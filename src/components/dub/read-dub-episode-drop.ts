@@ -1,21 +1,22 @@
 // Reading a drop as a dubbing episode, for the Import window. (COMEANDSEE
 // slice 2, board 78)
 //
-// Local only, once per drop: a drop that cannot be an episode costs nothing
-// beyond its names, and one that might be reads its VTTs first and stops there
-// unless one of them names a speaker on every cue. Anything unreadable means
-// "not an episode", and the drop goes on to today's import, which reports its
-// own errors.
+// Local only, once per drop: a drop that cannot be an episode (by its files'
+// kinds and counts: two subtitle files, one of them a VTT, at most two
+// spreadsheets and one film) costs nothing beyond its names. One that can be
+// is read once, here. A subtitle file that can't be read means "not an
+// episode", and the drop goes on to today's import, which reports its own
+// errors; a spreadsheet with no character column is kept, listed as not used.
 
 import { parseAudioVtt, type ParsedAudioVtt } from "@/lib/import/audio-vtt"
 import { decodeImportText } from "@/lib/import/ai-recipe"
 import type { PreparedImportFile } from "@/lib/import/import-service"
 import { parseCsvToSheet, parseXlsxToSheets } from "@/lib/parsers/spreadsheet"
 import { detectFileType, type FileReference } from "@/lib/parsers/types"
+import type { CameraState } from "@/lib/sync/cells-read-types"
 import {
   detectEpisodeRoles,
   episodeInputKind,
-  everyCueHasSpeaker,
   readEpisodeSheet,
   type DubEpisodeImport,
   type EpisodeInput,
@@ -43,9 +44,11 @@ export async function readDubEpisodeDrop(
   list: readonly File[],
   deps: ReadDubEpisodeDropDeps,
 ): Promise<DubEpisodeDrop | null> {
-  if (list.length < 2 || list.length > 4) return null
+  if (list.length < 2 || list.length > 5) return null
   const kinds = list.map((f) => episodeInputKind(f.name))
   if (kinds.some((k) => k === null)) return null
+  const count = (kind: EpisodeInput["kind"]) => kinds.filter((k) => k === kind).length
+  if (count("subtitle") !== 2 || count("sheet") > 2 || count("film") > 1) return null
   const vtts = list.filter((f) => detectFileType(f.name) === "vtt")
   if (vtts.length === 0) return null
   try {
@@ -55,7 +58,6 @@ export async function readDubEpisodeDrop(
       deps.onReading?.(file)
       heard.set(keyOf(file), parseAudioVtt(decodeImportText(await file.arrayBuffer(), file.name)))
     }
-    if (![...heard.values()].some((p) => everyCueHasSpeaker(p.cues))) return null
 
     const inputs: EpisodeInput[] = []
     const files = new Map<string, File>()
@@ -81,8 +83,9 @@ export async function readDubEpisodeDrop(
           ? [parseCsvToSheet(decodeImportText(await file.arrayBuffer(), file.name), file.name)]
           : await parseXlsxToSheets(await file.arrayBuffer())
         const sheet = readEpisodeSheet(sheets)
-        if (!sheet) return null
-        inputs.push({ key, name: file.name, kind, sheetRows: sheet.rows, sheetHasCamera: sheet.hasCamera })
+        inputs.push(sheet
+          ? { key, name: file.name, kind, sheetRows: sheet.rows, sheetHasCamera: sheet.hasCamera }
+          : { key, name: file.name, kind })
       } else {
         const ms = await deps.measureMs(file).catch(() => undefined)
         inputs.push({ key, name: file.name, kind, ...(ms !== undefined ? { durationSec: ms / 1000 } : {}) })
@@ -116,16 +119,25 @@ export function dubEpisodeImportFrom(
   }
   const sheetKey = [...roles].find(([, role]) => role === "sheet")?.[0]
   const filmKey = [...roles].find(([, role]) => role === "film")?.[0]
+  // A Dub sheet's names ride on the cues as speakers (so the upload writes
+  // them as it writes speaker tags); its camera is handed on beside them.
+  const parsed = drop.heard.get(plan.cues.key)!
+  const named = plan.dubCharacters
+  const dubCameras = new Map<string, CameraState>()
+  for (const [id, c] of named) if (c.cameraState) dubCameras.set(id, c.cameraState)
   return {
     episodeName: plan.episodeName,
     subtitlesName: plan.subtitlesName,
     dubName: plan.dubName,
     subtitleLines: plan.subtitles.lines,
     importSubtitles: (onProgress) => importSubtitles(file, renamed, onProgress),
-    heard: drop.heard.get(plan.cues.key)!,
+    heard: named.size > 0
+      ? { ...parsed, cues: parsed.cues.map((c) => (named.has(c.id) ? { ...c, speaker: named.get(c.id)!.castName } : c)) }
+      : parsed,
     cueFileName: plan.cues.fileName,
     timebase: plan.timebase,
     sheetRows: sheetKey ? drop.inputs.find((i) => i.key === sheetKey)?.sheetRows ?? null : null,
+    dubCameras: dubCameras.size > 0 ? dubCameras : null,
     film: filmKey ? drop.files.get(filmKey) ?? null : null,
   }
 }

@@ -6,7 +6,9 @@ import userEvent from "@testing-library/user-event"
 
 import { DubEpisodeImportPreview } from "./DubEpisodeImportPreview"
 import { detectEpisodeRoles, readEpisodeSheet, type EpisodeInput } from "@/lib/dub/dub-episode-import"
-import { HEARD_207_VTT, SHEET_207_CSV, SUBTITLES_207_VTT } from "@/lib/dub/dub-episode-import.fixtures"
+import {
+  CUE_SHEET_900_CSV, HEARD_207_VTT, HEARD_900_VTT, SHEET_207_CSV, SUB_SHEET_900_CSV, SUBTITLES_207_VTT, SUBTITLES_900_VTT,
+} from "@/lib/dub/dub-episode-import.fixtures"
 import { parseAudioVtt } from "@/lib/import/audio-vtt"
 import { parseCsvToSheet } from "@/lib/parsers/spreadsheet"
 import { parseTextFormat } from "@/lib/parsers/parse-text-formats"
@@ -117,5 +119,81 @@ describe("DubEpisodeImportPreview", () => {
     await user.click(await screen.findByRole("option", { name: "Leave out" }))
     expect(screen.getByTestId("dub-episode-incomplete")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Import 2 files" })).toBeDisabled()
+  })
+})
+
+// The 101 and 306 shape (made-up miniature): no speaker tags anywhere.
+const sheet900 = (key: string, name: string, csv: string): EpisodeInput => {
+  const read = readEpisodeSheet([parseCsvToSheet(csv, name)])!
+  return { key, name, kind: "sheet", sheetRows: read.rows, sheetHasCamera: read.hasCamera }
+}
+const SUBS_900 = subtitle("subs", "Sample_900_en.vtt", SUBTITLES_900_VTT)
+const CUES_900 = subtitle("cues", "900_audio_timestamps.vtt", HEARD_900_VTT)
+const SUB_SHEET_900 = sheet900("subSheet", "900_split sub_character_camera.xlsx", SUB_SHEET_900_CSV)
+const CUE_SHEET_900 = sheet900("cueSheet", "900_DL_camera.xlsx", CUE_SHEET_900_CSV)
+
+function renderUntagged(inputs: EpisodeInput[]) {
+  render(<DubEpisodeImportPreview inputs={inputs} initialRoles={detectEpisodeRoles(inputs)!} onImport={vi.fn()} onCancel={vi.fn()} />)
+}
+
+describe("DubEpisodeImportPreview, cue file without speakers", () => {
+  it("306's shape: the guessed roles, and characters from the subtitle sheet through the links", () => {
+    renderUntagged([SUB_SHEET_900, SUBS_900, CUES_900])
+    const rows = within(screen.getByRole("list", { name: "Files and their roles" })).getAllByRole("listitem")
+    expect(rows.map((r) => r.getAttribute("data-testid"))).toEqual([
+      "dub-episode-row-subs", "dub-episode-row-cues", "dub-episode-row-subSheet",
+    ])
+    expect(rows[1]).toHaveTextContent("Heard lines · 4 cues")
+    expect(rows[1]).not.toHaveTextContent("speaker")
+    expect(screen.getByRole("combobox", { name: "Role of 900_audio_timestamps.vtt" })).toHaveTextContent("Dubbing cue file")
+    expect(screen.getByRole("combobox", { name: "Role of 900_split sub_character_camera.xlsx" })).toHaveTextContent("Subtitle character sheet")
+    expect(screen.getByTestId("dub-episode-makes-dub")).toHaveTextContent("4 lines · audio only · characters through the links")
+    expect(screen.getByTestId("dub-episode-characters")).toHaveTextContent(
+      "Characters: from the subtitle sheet, passed to the Dub through the links.",
+    )
+  })
+
+  it("101's shape: the Dub sheet is a file with its own role, and the Dub's characters come from it", () => {
+    renderUntagged([SUBS_900, CUES_900, CUE_SHEET_900, SUB_SHEET_900])
+    const rows = within(screen.getByRole("list", { name: "Files and their roles" })).getAllByRole("listitem")
+    expect(rows.map((r) => r.getAttribute("data-testid"))).toEqual([
+      "dub-episode-row-subs", "dub-episode-row-cues", "dub-episode-row-subSheet", "dub-episode-row-cueSheet",
+    ])
+    expect(screen.getByRole("combobox", { name: "Role of 900_DL_camera.xlsx" })).toHaveTextContent("Dub character sheet")
+    expect(screen.getByTestId("dub-episode-makes-dub")).toHaveTextContent("4 lines · audio only · dub sheet")
+    expect(screen.getByTestId("dub-episode-characters")).toHaveTextContent(
+      "Characters: the Subtitles' from the subtitle sheet; the Dub's from the dub sheet.",
+    )
+    expect(screen.getByTestId("dub-episode-dub-only")).toHaveTextContent("INNKEEPER (1 line)")
+    expect(screen.getByTestId("dub-episode-dub-only")).not.toHaveTextContent("takes the camera")
+  })
+
+  it("no sheets: says there are no characters yet", () => {
+    renderUntagged([SUBS_900, CUES_900])
+    expect(screen.getByTestId("dub-episode-characters")).toHaveTextContent("No characters: name them later with the picker.")
+  })
+
+  it("a spreadsheet it can't use is listed as not used, with no menu", () => {
+    renderUntagged([SUBS_900, CUES_900, { key: "notes", name: "notes.xlsx", kind: "sheet" }])
+    const row = screen.getByTestId("dub-episode-row-notes")
+    expect(row).toHaveTextContent("No character column · not used")
+    expect(row).toHaveTextContent("Not used")
+    expect(within(row).queryByRole("combobox")).toBeNull()
+    expect(screen.getByRole("button", { name: "Import 2 files" })).toBeEnabled()
+  })
+
+  it("a wrong guess is fixed with the menus: swapping the two VTTs swaps the counts", async () => {
+    const user = userEvent.setup()
+    renderUntagged([SUBS_900, CUES_900, SUB_SHEET_900])
+    expect(screen.getByTestId("dub-episode-makes-subtitles")).toHaveTextContent("5 lines · text")
+    expect(screen.getByTestId("dub-episode-makes-dub")).toHaveTextContent("4 lines · audio only")
+    await user.click(screen.getByRole("combobox", { name: "Role of Sample_900_en.vtt" }))
+    await user.click(await screen.findByRole("option", { name: "Dubbing cue file" }))
+    expect(screen.getByRole("combobox", { name: "Role of Sample_900_en.vtt" })).toHaveTextContent("Dubbing cue file")
+    expect(screen.getByRole("combobox", { name: "Role of 900_audio_timestamps.vtt" })).toHaveTextContent("Subtitle file")
+    expect(screen.getByTestId("dub-episode-makes-subtitles")).toHaveTextContent("900_audio_timestamps · Subtitles")
+    expect(screen.getByTestId("dub-episode-makes-subtitles")).toHaveTextContent("4 lines · text")
+    expect(screen.getByTestId("dub-episode-makes-dub")).toHaveTextContent("5 lines · audio only")
+    expect(screen.getByRole("combobox", { name: "Role of 900_split sub_character_camera.xlsx" })).toHaveTextContent("Dub character sheet")
   })
 })

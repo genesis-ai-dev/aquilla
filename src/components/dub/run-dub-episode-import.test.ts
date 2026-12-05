@@ -33,6 +33,7 @@ function episode(over: Partial<DubEpisodeImport> = {}): DubEpisodeImport {
     cueFileName: "207_audio_timestamps.vtt",
     timebase: null,
     sheetRows: SHEET_ROWS,
+    dubCameras: null,
     film: null,
     ...over,
   }
@@ -107,6 +108,13 @@ describe("finishDubEpisodeImport", () => {
       kind: "update", type: "success",
       title: "207 · Subtitles and 207 · Dub are in, linked. 10 heard lines match a subtitle.",
     })
+  })
+
+  it("a Dub sheet's camera goes to the Dub step beside the cues (101's shape)", async () => {
+    const dubCameras = new Map([["c-1", "off" as const]])
+    const { d } = deps()
+    await finishDubEpisodeImport({ episode: episode({ dubCameras }), fileId: "subs", toastId: "t1" }, d)
+    expect(vi.mocked(d.importDub).mock.calls[0]![3].dubCameras).toBe(dubCameras)
   })
 
   it("a sheet that is not this file's is left off, said so, and the Dub is still made", async () => {

@@ -1,11 +1,12 @@
 // The dubbing-episode import preview. (COMEANDSEE slice 2, Media Redesign
 // board 78 B and 78.2; Q86, Q106)
 //
-// Shown by the Import window when a dropped batch holds a subtitle file and a
-// VTT whose every cue names its speaker. Each file's row says what it holds and
-// the role it was given from its contents, with a menu to change it; the box
-// below says the two files the import makes, linked; an amber note lists the
-// characters only the dub sheet names. "Import 2 files" hands the plan back to
+// Shown by the Import window when a dropped batch is one episode's files: two
+// subtitle files (one of them a VTT, the cue file), at most two character
+// sheets and a film. Each file's row says what it holds and the role guessed
+// for it, with a menu to change it; the box below says the two files the
+// import makes, linked, and where their characters come from; an amber note
+// lists the characters only the dub sheet names. "Import 2 files" hands the plan back to
 // the Import window, which closes and lets the workspace run today's steps.
 //
 // Fallback (weak hardware): everything here was parsed once, locally, when the
@@ -36,7 +37,7 @@ import { useT } from "@/lib/i18n/I18nProvider"
 
 type T = ReturnType<typeof useT>
 
-const ROLE_ORDER: Record<EpisodeRole, number> = { subtitles: 0, cues: 1, sheet: 2, film: 4, none: 5 }
+const ROLE_ORDER: Record<EpisodeRole, number> = { subtitles: 0, cues: 1, sheet: 2, cueSheet: 3, film: 4, none: 5 }
 const DUB_SHEET_ORDER = 3
 
 function roleLabel(t: T, role: EpisodeRole): string {
@@ -44,6 +45,7 @@ function roleLabel(t: T, role: EpisodeRole): string {
     case "subtitles": return t("importExport.dubEpisode.roleSubtitles")
     case "cues": return t("importExport.dubEpisode.roleCues")
     case "sheet": return t("importExport.dubEpisode.roleSheet")
+    case "cueSheet": return t("importExport.dubEpisode.roleDubSheet")
     case "film": return t("importExport.dubEpisode.roleFilm")
     case "none": return t("importExport.dubEpisode.roleNone")
   }
@@ -51,11 +53,13 @@ function roleLabel(t: T, role: EpisodeRole): string {
 
 /** What a file holds, read for the role it has now (a left-out file reads as
  *  what it would be by default). */
-function holds(t: T, input: EpisodeInput, role: EpisodeRole): string {
+function holds(t: T, input: EpisodeInput, role: EpisodeRole, plan: EpisodePlan | null): string {
   const facts = inputFacts(input)
   if (facts.heard && (role === "cues" || (role === "none" && facts.heard.allSpeakers))) {
-    return t("importExport.dubEpisode.holdsCues", { count: facts.heard.lines })
+    return t(facts.heard.allSpeakers ? "importExport.dubEpisode.holdsCues" : "importExport.dubEpisode.holdsCuesPlain",
+      { count: facts.heard.lines })
   }
+  if (facts.sheet === null) return t("importExport.dubEpisode.holdsSheetNotUsed")
   if (facts.subtitles) {
     return t("importExport.dubEpisode.holdsSubtitles", {
       count: facts.subtitles.lines,
@@ -64,10 +68,15 @@ function holds(t: T, input: EpisodeInput, role: EpisodeRole): string {
     })
   }
   if (facts.sheet) {
-    return t(facts.sheet.hasCamera ? "importExport.dubEpisode.holdsSheetCamera" : "importExport.dubEpisode.holdsSheet", {
+    const what = t(facts.sheet.hasCamera ? "importExport.dubEpisode.holdsSheetCamera" : "importExport.dubEpisode.holdsSheet", {
       count: facts.sheet.rows,
       characters: facts.sheet.characters,
     })
+    const dubSheet = plan?.dubSheet
+    if (role === "cueSheet" && dubSheet?.from === "sheet" && !dubSheet.fits) {
+      return `${what} · ${t("importExport.dubEpisode.cueSheetNoFit", { count: dubSheet.unmatchedRows })}`
+    }
+    return what
   }
   if (facts.film) {
     return facts.film.durationSec != null
@@ -75,6 +84,27 @@ function holds(t: T, input: EpisodeInput, role: EpisodeRole): string {
       : t("importExport.dubEpisode.holdsFilmUnknown")
   }
   return ""
+}
+
+const MAKES_DUB = {
+  speakers: "importExport.dubEpisode.makesDub",
+  dubSheet: "importExport.dubEpisode.makesDubSheet",
+  links: "importExport.dubEpisode.makesDubLinks",
+  none: "importExport.dubEpisode.makesDubNone",
+} as const
+
+/** Where each file's characters come from, in one plain sentence. */
+function charactersKey(plan: EpisodePlan) {
+  switch (plan.characters) {
+    case "speakers":
+      return plan.sheet ? "importExport.dubEpisode.charactersSpeakers" : "importExport.dubEpisode.charactersSpeakersNoSheet"
+    case "dubSheet":
+      return plan.sheet ? "importExport.dubEpisode.charactersDubSheet" : "importExport.dubEpisode.charactersDubSheetNoSheet"
+    case "links":
+      return "importExport.dubEpisode.charactersLinks"
+    case "none":
+      return "importExport.dubEpisode.charactersNone"
+  }
 }
 
 function iconFor(input: EpisodeInput, role: EpisodeRole) {
@@ -152,15 +182,19 @@ export function DubEpisodeImportPreview({ inputs, initialRoles, onCancel, onImpo
     const role = roles.get(input.key) ?? "none"
     return {
       order: ROLE_ORDER[role],
-      node: <Row key={input.key} icon={iconFor(input, role)} name={input.name} detail={holds(t, input, role)}
-        role={roleMenu(input)} testId={`dub-episode-row-${input.key}`} />,
+      node: <Row key={input.key} icon={iconFor(input, role)} name={input.name} detail={holds(t, input, role, plan)}
+        role={roleOptions(input).length > 1
+          ? roleMenu(input)
+          : <span className="px-2.5 text-sm text-muted-foreground">{t("importExport.dubEpisode.roleNotUsed")}</span>}
+        testId={`dub-episode-row-${input.key}`} />,
     }
   })
-  if (plan) {
+  if (plan?.dubSheet?.from === "speakers") {
+    const dubSheet = plan.dubSheet
     entries.push({
       order: DUB_SHEET_ORDER,
-      node: <Row key="dub-sheet" icon={Users} name={t("importExport.dubEpisode.dubSheetName", { fileName: plan.cues.fileName })}
-        detail={t("importExport.dubEpisode.holdsDubSheet", { count: plan.dubSheet.characters })}
+      node: <Row key="dub-sheet" icon={Users} name={t("importExport.dubEpisode.dubSheetName", { fileName: dubSheet.fromFileName })}
+        detail={t("importExport.dubEpisode.holdsDubSheet", { count: dubSheet.characters })}
         role={<span className="px-2.5 text-sm text-muted-foreground">{t("importExport.dubEpisode.roleDubSheet")}</span>}
         testId="dub-episode-row-dub-sheet" />,
     })
@@ -194,8 +228,11 @@ export function DubEpisodeImportPreview({ inputs, initialRoles, onCancel, onImpo
                 <span className="flex min-w-0 flex-wrap items-center gap-x-1.5" data-testid="dub-episode-makes-dub">
                   <FileAudio className="size-3.5 shrink-0" aria-hidden="true" />
                   <span className="min-w-0 truncate">{plan.dubName}</span>
-                  <span className="text-muted-foreground">{t("importExport.dubEpisode.makesDub", { count: plan.cues.lines })}</span>
+                  <span className="text-muted-foreground">{t(MAKES_DUB[plan.characters], { count: plan.cues.lines })}</span>
                   <FileLinkMark direction="from" otherName={plan.subtitlesName} />
+                </span>
+                <span className="text-muted-foreground" data-testid="dub-episode-characters">
+                  {t(charactersKey(plan))}
                 </span>
                 <span className="text-muted-foreground" data-testid="dub-episode-line-up">
                   {t("importExport.dubEpisode.lineUp", {

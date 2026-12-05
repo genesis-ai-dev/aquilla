@@ -122,3 +122,67 @@ export const SHEET_207_CSV = `ID,Source,endTime,startTime,timeStamp,Character La
 205,What do you know of the Order of the Zealots?,00:10:47.773,00:10:45.437,00:10:45.437 --> 00:10:47.773,ROMAN OFFICER #1   (Group),Group
 206,The Fourth Philosophy? l don't understand.,00:10:50.484,00:10:48.482,00:10:48.482 --> 00:10:50.484,SHMUEL   (Group),Group
 `
+
+// A made-up miniature episode in the shape of The Chosen 101 and 306: no
+// speaker tags anywhere; the subtitles split finer than the heard lines; a
+// subtitle sheet keyed to the subtitle lines by time, and (101 only) a Dub
+// sheet keyed to the heard lines, carrying their words, its own line numbers
+// and a camera. The heard lines' clock runs a touch late, as a 24 fps cue file
+// does against 23.976 fps subtitles.
+
+export const SUBTITLES_900_VTT = `WEBVTT
+
+1
+00:00:10.000 --> 00:00:11.500
+Where are you going?
+
+2
+00:00:11.600 --> 00:00:13.000
+To the market,
+
+3
+00:00:13.100 --> 00:00:14.500
+before the rain.
+
+4
+00:00:20.000 --> 00:00:21.000
+Wait for me!
+
+5
+00:00:21.100 --> 00:00:22.500
+Hurry, then.
+`
+
+export const HEARD_900_VTT = `WEBVTT
+
+10
+00:00:10.010 --> 00:00:11.510
+Where are you going?
+
+11
+00:00:11.712 --> 00:00:14.514
+To the market, before the rain.
+
+12
+00:00:20.120 --> 00:00:21.020
+Wait for me!
+
+14
+00:00:21.321 --> 00:00:22.522
+Hurry, then.
+`
+
+export const SUB_SHEET_900_CSV = `ID,Source,startTime,Character Label,Camera
+1,Where are you going?,00:00:10.000,NAOMI.   (ON),ON
+2,"To the market,",00:00:11.600,TOBIAS.   (Off),Off
+3,before the rain.,00:00:13.100,TOBIAS.   (Off),Off
+4,Wait for me!,00:00:20.000,NAOMI.   (ON),ON
+5,"Hurry, then.",00:00:21.100,TOBIAS.   (ON),ON
+`
+
+export const CUE_SHEET_900_CSV = `Line #,startTime,Character,Translation,Camera
+10,00:00:10.010,NAOMI   (ON),Where are you going?,ON
+11,00:00:11.712,TOBIAS   (Off),"To the market, before the rain.",Off
+12,00:00:20.120,NAOMI   (ON),Wait for me!,ON
+14,00:00:21.321,INNKEEPER   (Group),"Hurry, then.",Group
+`

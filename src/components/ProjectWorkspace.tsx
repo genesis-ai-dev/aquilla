@@ -6956,6 +6956,9 @@ export function ProjectWorkspace() {
         toastId: string
         dubName: string
         subtitleOverrides?: ReadonlyMap<string, { castName: string; cameraState?: CameraState }>
+        // A Dub sheet's camera per heard line (cue id); its names are already
+        // the cues' speakers.
+        dubCameras?: ReadonlyMap<string, CameraState>
       },
     ): Promise<{ heardLines: number } | null> => {
       if (!project?.id || !activeFile) return null
@@ -7104,6 +7107,18 @@ export function ProjectWorkspace() {
       // Non-fatal like the linker: the Dub is in, and characters can be set by
       // hand or by importing a sheet.
       try {
+        // A Dub sheet's camera is the line's own: written first, so the fill
+        // below leaves it be.
+        const ownCamera = new Map<string, CameraState>()
+        for (const c of uploaded.cues) {
+          const castName = uploaded.characters.get(c.id)
+          const cameraState = episode?.dubCameras?.get(c.id)
+          if (!castName || !cameraState) continue
+          await emitCastAssign({
+            projectId: project.id, fileId: uploaded.fileId, cellId: c.id, castName, cameraState, author: currentUsername,
+          })
+          ownCamera.set(c.id, cameraState)
+        }
         const subtitleViews = new Map<string, CellData>()
         for (const summary of cellStore.getAllSummaries()) {
           const view = cellStore.getCellView(summary.id)
@@ -7115,7 +7130,7 @@ export function ProjectWorkspace() {
         const inherited = planInheritedCharacters({
           dubLines: uploaded.cues.map((c) => {
             const castName = uploaded.characters.get(c.id)
-            return { id: c.id, startTime: c.startTime, metadata: castName ? { cast_name: castName } : undefined, cameraState: undefined }
+            return { id: c.id, startTime: c.startTime, metadata: castName ? { cast_name: castName } : undefined, cameraState: ownCamera.get(c.id) }
           }),
           textForCue: linkedTextForCue,
           subtitles: subtitleViews,
@@ -7130,7 +7145,7 @@ export function ProjectWorkspace() {
             author: currentUsername,
           })
         }
-        if (inherited.length > 0) {
+        if (inherited.length > 0 || ownCamera.size > 0) {
           await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
           refreshAudioCues()
         }

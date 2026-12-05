@@ -18,7 +18,9 @@ vi.mock("@/lib/import", async importOriginal => ({
 import { ImportDialog } from "./ImportDialog"
 import { importFile } from "@/lib/import"
 import type { DubEpisodeImport } from "@/lib/dub/dub-episode-import"
-import { HEARD_207_VTT, SHEET_207_CSV, SUBTITLES_207_VTT } from "@/lib/dub/dub-episode-import.fixtures"
+import {
+  HEARD_207_VTT, HEARD_900_VTT, SHEET_207_CSV, SUB_SHEET_900_CSV, SUBTITLES_207_VTT, SUBTITLES_900_VTT,
+} from "@/lib/dub/dub-episode-import.fixtures"
 
 beforeEach(() => { vi.clearAllMocks() })
 
@@ -93,6 +95,28 @@ describe("a dubbing episode dropped into Upload files", () => {
     ], { onDubEpisodeImport: vi.fn() })
     // Today's preview, not the episode's.
     await waitFor(() => expect(screen.queryByText(/a\.vtt/)).toBeInTheDocument())
+    expect(screen.queryByTestId("dub-episode-preview")).toBeNull()
+  })
+
+  it("306's shape, no speaker tags anywhere: still the episode preview, with the roles guessed", async () => {
+    drop([
+      new File([SUB_SHEET_900_CSV], "900_split sub_character_camera.csv", { type: "text/csv" }),
+      new File([SUBTITLES_900_VTT], "Sample_900_en.vtt", { type: "text/vtt" }),
+      new File([HEARD_900_VTT], "900_audio_timestamps.vtt", { type: "text/vtt" }),
+    ], { onDubEpisodeImport: vi.fn() })
+    expect(await screen.findByRole("heading", { name: "Import preview" })).toBeInTheDocument()
+    expect(screen.getByRole("combobox", { name: "Role of 900_audio_timestamps.vtt" })).toHaveTextContent("Dubbing cue file")
+    expect(screen.getByRole("combobox", { name: "Role of Sample_900_en.vtt" })).toHaveTextContent("Subtitle file")
+    expect(screen.getByTestId("dub-episode-characters")).toHaveTextContent(
+      "Characters: from the subtitle sheet, passed to the Dub through the links.",
+    )
+    expect(importFile).not.toHaveBeenCalled()
+  })
+
+  it("one spreadsheet alone is today's import", async () => {
+    drop([new File([SUB_SHEET_900_CSV], "900_split sub_character_camera.csv", { type: "text/csv" })], { onDubEpisodeImport: vi.fn() })
+    // Decided from the drop's size alone; give today's import a moment to show.
+    await new Promise((r) => setTimeout(r, 100))
     expect(screen.queryByTestId("dub-episode-preview")).toBeNull()
   })
 

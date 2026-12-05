@@ -2,27 +2,33 @@
 // "<episode> · Dub", linked. (COMEANDSEE slice 2, Media Redesign board 78;
 // Q86, Q106)
 //
-// The Chosen ships an episode as a subtitle file, a dubbing cue file (a VTT in
-// which every cue names its speaker, `<v SIMON>`), a subtitle character sheet,
-// and the film. Dropped together into the Import window, this module reads
-// each file's ROLE from its contents, never from its name, and works out what
-// the preview says before anything is written: the counts, the names of the
-// two files, how many heard lines the auto-linker would pair with a subtitle,
-// and which characters are only on the dub sheet.
+// The Chosen ships an episode as a subtitle file, a dubbing cue file (a VTT of
+// the heard lines; on 207 every cue names its speaker, `<v SIMON>`, on 101 and
+// 306 none does), one or two character sheets (one keyed to the subtitle
+// lines; on 101 a second keyed to the heard lines), and the film. Dropped
+// together into the Import window, this module guesses each file's ROLE and
+// works out what the preview says before anything is written: the counts, the
+// names of the two files, how many heard lines the auto-linker would pair with
+// a subtitle, where the characters come from, and which characters are only
+// on the dub sheet. A wrong guess is fixed with the role menus.
 //
 // Pure; no I/O. The Import window reads the files (locally, once per drop) and
 // hands their parsed contents here; the workspace then runs today's steps.
 
 import { detectFileType, type FileReference, type TranslatableString } from "@/lib/parsers/types"
 import type { ParsedAudioVtt } from "@/lib/import/audio-vtt"
-import type { CharacterRow, CharacterSheetColumns } from "@/lib/import/character-sheet"
-import { guessCharacterColumns, readCharacterRows } from "@/lib/import/character-sheet"
+import type { CameraState, CharacterRow, CharacterSheetColumns } from "@/lib/import/character-sheet"
+import { guessCharacterColumns, planCharacterAssignments, readCharacterRows } from "@/lib/import/character-sheet"
+import { planAudioCharacterAssignments } from "@/lib/import/audio-character-sheet"
 import { scaleCueTimes } from "@/lib/import/audio-vtt"
 import { planTimebaseCorrection, type TimebaseCorrection } from "@/lib/import/timebase"
 import { autoLinkable, pairedLineCounts, planCueLinks, type LinkableCue } from "@/lib/timeline/cue-links"
 
-/** What a dropped file can be in an episode. "none" leaves it out. */
-export type EpisodeRole = "subtitles" | "cues" | "sheet" | "film" | "none"
+/** What a dropped file can be in an episode. "none" leaves it out. "sheet" is
+ *  the subtitle character sheet (keyed to the subtitle lines); "cueSheet" the
+ *  Dub character sheet (keyed to the heard lines, like 101's
+ *  `audio_DL_camera_CODEX.xlsx`). */
+export type EpisodeRole = "subtitles" | "cues" | "sheet" | "cueSheet" | "film" | "none"
 
 /** A dropped file, as the Import window read it. */
 export interface EpisodeInput {
@@ -35,7 +41,8 @@ export interface EpisodeInput {
   /** A VTT read as a cue file (`parseAudioVtt`): speakers kept. Absent for
    *  SRT/SBV, which carry no speaker tags and so cannot be a cue file. */
   heardCues?: readonly TranslatableString[]
-  /** A character sheet's rows. */
+  /** A character sheet's rows. Absent for a spreadsheet with no character
+   *  column: it is listed as not used. */
   sheetRows?: readonly CharacterRow[]
   /** The sheet has a camera (a column, or "(ON)" in the name). */
   sheetHasCamera?: boolean
@@ -76,6 +83,10 @@ export interface DubEpisodeImport {
   /** The subtitle character sheet's rows, keyed to the new file's lines once
    *  it is open. */
   sheetRows: readonly CharacterRow[] | null
+  /** The Dub character sheet's camera for each heard line (cue id → camera),
+   *  when a sheet keyed to the heard lines was dropped. Its names are already
+   *  on `heard` as speakers. */
+  dubCameras: ReadonlyMap<string, CameraState> | null
   /** A film file to upload and link to the Subtitles file. */
   film: File | null
 }
@@ -91,37 +102,95 @@ export function roleOptions(input: EpisodeInput): EpisodeRole[] {
     case "subtitle":
       return [
         ...(input.subtitleCues ? (["subtitles"] as const) : []),
-        ...(everyCueHasSpeaker(input.heardCues) ? (["cues"] as const) : []),
+        // Any VTT can be the cue file; speaker tags are only the best clue.
+        ...(input.heardCues && input.heardCues.length > 0 ? (["cues"] as const) : []),
         "none",
       ]
     case "sheet":
-      return ["sheet", "none"]
+      return input.sheetRows ? ["sheet", "cueSheet", "none"] : ["none"]
     case "film":
       return ["film", "none"]
   }
 }
 
+/** A name that says "the heard lines": `audio`, `AUDIO_ONLY`, `timestamps`. */
+const CUE_FILE_NAME = /audio|timestamps/i
+
 /**
- * The roles read from the files' contents, or null when the drop is not one
- * dubbing episode (the Import window then carries on exactly as today).
+ * Which of the two VTTs is the cue file, by the best clue there is: the one
+ * whose every cue names a speaker; else the one whose name says audio
+ * (`audio`, `AUDIO_ONLY`, `timestamps`); else the one with fewer cues, since
+ * subtitles are split finer than the lines they subtitle (101: 650 against
+ * 548; 207: 805 against 670; 306: 1019 against 617). A guess: the role menus
+ * correct it.
+ */
+export function guessCueFile(pair: readonly [EpisodeInput, EpisodeInput]): EpisodeInput {
+  const [a, b] = pair
+  const tagged = pair.filter((i) => everyCueHasSpeaker(i.heardCues))
+  if (tagged.length === 1) return tagged[0]!
+  const named = pair.filter((i) => CUE_FILE_NAME.test(i.name))
+  if (named.length === 1) return named[0]!
+  return (b.heardCues?.length ?? Infinity) < (a.heardCues?.length ?? Infinity) ? b : a
+}
+
+/**
+ * Which lines a character sheet is keyed to, by trying it on both: the rows
+ * that find no subtitle line by time (the subtitle sheet's own matcher) against
+ * the rows that find no heard line by their words (the audio sheet's). Fewer
+ * misses wins; on a tie, a name that says audio makes it the Dub's. Measured on
+ * 101: the subtitle sheet misses 0 subtitle lines and 217 heard lines; the
+ * audio sheet misses 0 heard lines and 155 subtitle lines.
+ */
+function sheetSide(sheet: EpisodeInput, subs: EpisodeInput, cues: EpisodeInput): { role: "sheet" | "cueSheet"; margin: number } {
+  const rows = sheet.sheetRows ?? []
+  const subsMissed = planCharacterAssignments({ rows, cells: asLinkable(subs.subtitleCues ?? [], "s") }).unmatchedRows.length
+  const cuesMissed = planAudioCharacterAssignments({ rows, cues: asLinkable(cues.heardCues ?? [], "c") }).unmatchedRows.length
+  if (cuesMissed !== subsMissed) {
+    return { role: cuesMissed < subsMissed ? "cueSheet" : "sheet", margin: Math.abs(cuesMissed - subsMissed) }
+  }
+  return { role: CUE_FILE_NAME.test(sheet.name) ? "cueSheet" : "sheet", margin: 0 }
+}
+
+/**
+ * The roles guessed for a drop, or null when the drop is not one dubbing
+ * episode (the Import window then carries on exactly as today).
  *
- * One rule: exactly one VTT whose every cue names a speaker, exactly one other
- * subtitle file, at most one character sheet and at most one film, and nothing
- * else. Anything more (two episodes in one drop, a stray document) is today's
- * import, file by file.
+ * One rule: exactly two subtitle files, at least one of them a VTT that can be
+ * the cue file; at most two spreadsheets and at most one film; nothing else;
+ * and something that says "dubbing": a VTT whose every cue names a speaker, a
+ * VTT whose name says audio, or a character sheet. Speaker tags are not
+ * required (only 207's cue file has them), but two plain subtitle files with
+ * nothing else stay today's import, file by file, as do two episodes in one
+ * drop or a stray document. A spreadsheet with no character column is listed,
+ * not used.
  */
 export function detectEpisodeRoles(inputs: readonly EpisodeInput[]): Map<string, EpisodeRole> | null {
   const subtitleFiles = inputs.filter((i) => i.kind === "subtitle")
-  const tagged = subtitleFiles.filter((i) => everyCueHasSpeaker(i.heardCues))
-  const plain = subtitleFiles.filter((i) => !everyCueHasSpeaker(i.heardCues) && i.subtitleCues)
   const sheets = inputs.filter((i) => i.kind === "sheet")
   const films = inputs.filter((i) => i.kind === "film")
-  if (tagged.length !== 1 || plain.length !== 1 || subtitleFiles.length !== 2) return null
-  if (sheets.length > 1 || films.length > 1) return null
+  if (subtitleFiles.length !== 2 || sheets.length > 2 || films.length > 1) return null
+  const pair = subtitleFiles as [EpisodeInput, EpisodeInput]
+  const canBeCues = pair.filter((i) => roleOptions(i).includes("cues"))
+  if (canBeCues.length === 0) return null
+  const cues = canBeCues.length === 1 ? canBeCues[0]! : guessCueFile(pair)
+  const subs = pair.find((i) => i !== cues)!
+  if (!subs.subtitleCues) return null
+  const readable = sheets.filter((s) => s.sheetRows)
+  const saysDubbing = everyCueHasSpeaker(cues.heardCues) || CUE_FILE_NAME.test(cues.name) || readable.length > 0
+  if (!saysDubbing) return null
+
   const roles = new Map<string, EpisodeRole>()
-  roles.set(tagged[0]!.key, "cues")
-  roles.set(plain[0]!.key, "subtitles")
-  if (sheets[0]) roles.set(sheets[0].key, "sheet")
+  roles.set(cues.key, "cues")
+  roles.set(subs.key, "subtitles")
+  for (const s of sheets) if (!s.sheetRows) roles.set(s.key, "none")
+  const sides = readable.map((s) => ({ sheet: s, ...sheetSide(s, subs, cues) }))
+  if (sides.length === 2 && sides[0]!.role === sides[1]!.role) {
+    // Each role is one file's: the sheet that fits the side more surely keeps
+    // it, the other takes the other side.
+    const [keep, give] = sides[0]!.margin >= sides[1]!.margin ? [sides[0]!, sides[1]!] : [sides[1]!, sides[0]!]
+    give.role = keep.role === "sheet" ? "cueSheet" : "sheet"
+  }
+  for (const s of sides) roles.set(s.sheet.key, s.role)
   if (films[0]) roles.set(films[0].key, "film")
   return roles
 }
@@ -129,7 +198,9 @@ export function detectEpisodeRoles(inputs: readonly EpisodeInput[]): Map<string,
 /**
  * Give a file a new role from its menu. Each role is held by one file, so the
  * file that held it before takes this file's old role when it can, else is
- * left out. Returns a new map.
+ * left out. Swapping the two VTTs swaps the two sheets' roles with them: a
+ * sheet keyed to the file that was the subtitles is keyed to it still. Returns
+ * a new map.
  */
 export function changeRole(
   inputs: readonly EpisodeInput[],
@@ -142,9 +213,19 @@ export function changeRole(
   if (before === role) return next
   next.set(key, role)
   if (role === "none") return next
+  let swappedFiles = false
   for (const other of inputs) {
     if (other.key === key || roles.get(other.key) !== role) continue
-    next.set(other.key, roleOptions(other).includes(before) ? before : "none")
+    const taken = roleOptions(other).includes(before) ? before : "none"
+    next.set(other.key, taken)
+    if ((role === "subtitles" && taken === "cues") || (role === "cues" && taken === "subtitles")) swappedFiles = true
+  }
+  if (swappedFiles) {
+    for (const other of inputs) {
+      const held = roles.get(other.key)
+      if (held === "sheet") next.set(other.key, "cueSheet")
+      else if (held === "cueSheet") next.set(other.key, "sheet")
+    }
   }
   return next
 }
@@ -160,9 +241,11 @@ export function episodeNameFrom(subtitleFileName: string): string {
 export const subtitlesFileName = (episode: string): string => `${episode} · Subtitles`
 export const dubEpisodeFileName = (episode: string): string => `${episode} · Dub`
 
-/** A character's name as both sheets are compared: case and spacing aside. */
+/** A character's name as both sheets are compared: case, spacing and a
+ *  trailing full stop aside (101's subtitle sheet writes "ANDREW.", its audio
+ *  sheet "ANDREW"). */
 export function characterKey(name: string): string {
-  return name.replace(/\s+/g, " ").trim().toUpperCase()
+  return name.replace(/\s+/g, " ").trim().replace(/\s*\.+$/, "").toUpperCase()
 }
 
 /** m:ss, or h:mm:ss past the hour; whole seconds, rounded down. */
@@ -197,7 +280,8 @@ export interface InputFacts {
   subtitles?: { lines: number; firstStartSec: number; lastEndSec: number }
   /** A VTT read as cues: how many, and whether every one names a speaker. */
   heard?: { lines: number; allSpeakers: boolean }
-  sheet?: { rows: number; characters: number; hasCamera: boolean }
+  /** A spreadsheet; null when it has no character column (not used). */
+  sheet?: { rows: number; characters: number; hasCamera: boolean } | null
   film?: { durationSec: number | null }
 }
 
@@ -219,7 +303,8 @@ export function inputFacts(input: EpisodeInput): InputFacts {
         ...(input.heardCues ? { heard: { lines: input.heardCues.length, allSpeakers: everyCueHasSpeaker(input.heardCues) } } : {}),
       }
     case "sheet": {
-      const rows = input.sheetRows ?? []
+      if (!input.sheetRows) return { sheet: null }
+      const rows = input.sheetRows
       const characters = new Set(rows.filter((r) => r.castName.trim() !== "").map((r) => characterKey(r.castName))).size
       return { sheet: { rows: rows.length, characters, hasCamera: Boolean(input.sheetHasCamera) } }
     }
@@ -241,8 +326,21 @@ export interface EpisodePlan {
   subtitles: { key: string; fileName: string; lines: number; firstStartSec: number; lastEndSec: number }
   cues: { key: string; fileName: string; lines: number }
   sheet: { key: string; fileName: string; rows: number; characters: number; hasCamera: boolean } | null
-  /** Derived from the cue file's speaker tags; not a file. */
-  dubSheet: { fromFileName: string; characters: number }
+  /** The Dub's own character sheet: the cue file's speaker tags (not a file),
+   *  or a dropped sheet keyed to the heard lines. Null when there is neither.
+   *  A dropped sheet whose rows don't all find a heard line is not used
+   *  (`fits` false), the same refusal the subtitle sheet has. */
+  dubSheet:
+    | { from: "speakers"; fromFileName: string; characters: number }
+    | { from: "sheet"; key: string; fileName: string; characters: number; hasCamera: boolean; fits: boolean; unmatchedRows: number }
+    | null
+  /** Where the Dub's characters come from: its own sheet (speakers or a
+   *  dropped sheet), else the subtitle sheet through the links (rule 82.E),
+   *  else nowhere yet. */
+  characters: "speakers" | "dubSheet" | "links" | "none"
+  /** Heard line id → its character (and camera) from a dropped Dub sheet that
+   *  fits; empty otherwise. */
+  dubCharacters: ReadonlyMap<string, { castName: string; cameraState?: CameraState }>
   film: { key: string; fileName: string; durationSec: number | null } | null
   /** Today's auto-linker over the parsed lines: heard lines that pair with at
    *  least one subtitle, and those that pair with none. */
@@ -312,12 +410,45 @@ export function planEpisode(
   const cueFile = holding("cues")
   if (!subs?.subtitleCues || !cueFile?.heardCues) return null
   const sheetInput = holding("sheet")
+  const cueSheetInput = holding("cueSheet")
   const filmInput = holding("film")
 
   const subtitleCues = subs.subtitleCues
 
-  const timebase = timebaseFor(cueFile.heardCues, subtitleCues)
-  const heardCues = timebase ? scaleCueTimes(cueFile.heardCues, timebase.scale) : [...cueFile.heardCues]
+  // A Dub sheet is keyed to the heard lines by their words (101's sheet is a
+  // mirror of its cue file), on the cues as the file wrote them.
+  let dubSheet: EpisodePlan["dubSheet"] = null
+  const dubCharacters = new Map<string, { castName: string; cameraState?: CameraState }>()
+  if (cueSheetInput?.sheetRows) {
+    const fit = planAudioCharacterAssignments({ rows: cueSheetInput.sheetRows, cues: asLinkable(cueFile.heardCues, "") })
+    const fits = fit.unmatchedRows.length === 0 && fit.assignments.length > 0
+    if (fits) {
+      for (const a of fit.assignments) {
+        const cue = cueFile.heardCues[Number(a.cellId)]
+        if (cue) dubCharacters.set(cue.id, { castName: a.castName, ...(a.cameraState ? { cameraState: a.cameraState } : {}) })
+      }
+    }
+    dubSheet = {
+      from: "sheet",
+      key: cueSheetInput.key,
+      fileName: cueSheetInput.name,
+      characters: fit.distinctCharacters,
+      hasCamera: Boolean(cueSheetInput.sheetHasCamera),
+      fits,
+      unmatchedRows: fit.unmatchedRows.length,
+    }
+  }
+  // The sheet's names stand where it has one; the cue file's speaker tags
+  // elsewhere.
+  const ownCues = dubCharacters.size > 0
+    ? cueFile.heardCues.map((c) => {
+        const named = dubCharacters.get(c.id)
+        return named ? { ...c, speaker: named.castName } : c
+      })
+    : cueFile.heardCues
+
+  const timebase = timebaseFor(ownCues, subtitleCues)
+  const heardCues = timebase ? scaleCueTimes(ownCues, timebase.scale) : [...ownCues]
 
   // Today's auto-linker, exactly as "Import an audio VTT" runs it after the
   // upload, so the count here is the count the import will write.
@@ -347,6 +478,15 @@ export function planEpisode(
       .sort((a, b) => a.name.localeCompare(b.name))
   }
 
+  if (!dubSheet && linesBySpeaker.size > 0) {
+    dubSheet = { from: "speakers", fromFileName: cueFile.name, characters: linesBySpeaker.size }
+  }
+  const dubHasOwn = linesBySpeaker.size > 0
+  const characters: EpisodePlan["characters"] = dubHasOwn
+    ? (dubCharacters.size > 0 ? "dubSheet" : "speakers")
+    : sheet ? "links" : "none"
+  const dubHasCamera = dubSheet?.from === "sheet" && dubSheet.fits && dubSheet.hasCamera
+
   const episodeName = episodeNameFrom(subs.name)
   return {
     episodeName,
@@ -355,12 +495,14 @@ export function planEpisode(
     subtitles: { key: subs.key, fileName: subs.name, lines: subtitleCues.length, ...span(subtitleCues) },
     cues: { key: cueFile.key, fileName: cueFile.name, lines: heardCues.length },
     sheet,
-    dubSheet: { fromFileName: cueFile.name, characters: linesBySpeaker.size },
+    dubSheet,
+    characters,
+    dubCharacters,
     film: filmInput ? { key: filmInput.key, fileName: filmInput.name, durationSec: filmInput.durationSec ?? null } : null,
     lineUp: { matched, unmatched: heardCues.length - matched },
     dubOnly,
-    // A VTT cue file never carries a camera, so this is the sheet's question.
-    dubTakesCamera: Boolean(sheet?.hasCamera),
+    // A VTT cue file never carries a camera; a Dub sheet may.
+    dubTakesCamera: Boolean(sheet?.hasCamera) && !dubHasCamera,
     timebase,
     heardCues,
   }

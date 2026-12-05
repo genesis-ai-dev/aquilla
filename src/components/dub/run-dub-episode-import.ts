@@ -7,9 +7,10 @@
 //   2. once its lines have loaded (the workspace steps below are the open
 //      file's): the subtitle character sheet, by today's character import;
 //   3. the Dub, by the same steps "Import an audio VTT" runs (upload anchored
-//      to the Subtitles file, pair by time, the cue speakers as its
-//      characters, the camera from the subtitle lines — given the sheet's
-//      answers just written, which the cell views may not show yet);
+//      to the Subtitles file, pair by time, its own characters — the cue
+//      speakers, or a Dub sheet's names and camera — then whatever is still
+//      empty from the subtitle lines through the links, rule 82.E — given the
+//      sheet's answers just written, which the cell views may not show yet);
 //   4. the film, uploaded and linked once, to the Subtitles file (77.5).
 //
 // Fallbacks (weak networks): each step is today's step with today's retries,
@@ -83,6 +84,7 @@ export interface FinishDubEpisodeDeps {
       toastId: string
       dubName: string
       subtitleOverrides?: ReadonlyMap<string, { castName: string; cameraState?: CameraState }>
+      dubCameras?: ReadonlyMap<string, CameraState>
     },
   ): Promise<{ heardLines: number } | null>
   /** Today's film link (`applyLinkVideo`), named for the Subtitles file. */
@@ -135,6 +137,7 @@ export async function finishDubEpisodeImport(job: DubEpisodeJob, deps: FinishDub
     toastId,
     dubName: episode.dubName,
     ...(overrides ? { subtitleOverrides: overrides } : {}),
+    ...(episode.dubCameras ? { dubCameras: episode.dubCameras } : {}),
   })
   // The Dub step has said what went wrong in the shared toast; say how to
   // finish the episode by hand.

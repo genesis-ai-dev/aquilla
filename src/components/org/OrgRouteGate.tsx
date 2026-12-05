@@ -32,6 +32,8 @@ import { LoadingOverlay } from "@/components/ui/loading-overlay"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { OrgBreadcrumb } from "./OrgBreadcrumb"
 import { SignedOutWorkspace } from "./SignedOutWorkspace"
+import { OrgShellLoadingTemplate } from "./OrgShellLoadingTemplate"
+import { ThisComputerShortcut } from "@/components/this-computer/ThisComputerShortcut"
 
 export function OrgRouteGate() {
   const t = useT()
@@ -56,7 +58,7 @@ export function OrgRouteGate() {
   }
 
   if (isLoading) {
-    return <LoadingOverlay label={t("org.routeGate.loading")} data-testid="org-route-loading" />
+    return <OrgRouteLoading label={t("org.routeGate.loading")} />
   }
 
   if (error) {
@@ -72,7 +74,7 @@ export function OrgRouteGate() {
     // Platform admins can open any org; wait for that probe too so a catalog
     // org is not classified as missing before we know the caller is an operator.
     if (accessibleProjectsLoading || platformAdminLoading) {
-      return <LoadingOverlay label={t("org.routeGate.loading")} data-testid="org-route-loading" />
+      return <OrgRouteLoading label={t("org.routeGate.loading")} />
     }
     if (isPlatformAdmin) {
       return <Outlet />
@@ -96,6 +98,20 @@ export function OrgRouteGate() {
   }
 
   return <Outlet />
+}
+
+/** The gate waits inside the same shell the page behind it will draw. That
+ *  shell is inert while it is a template, so the desktop app's local
+ *  workspace gets its own way out of it. */
+function OrgRouteLoading({ label }: { label: string }) {
+  return (
+    <>
+      <LoadingOverlay label={label} data-testid="org-route-loading">
+        <OrgShellLoadingTemplate />
+      </LoadingOverlay>
+      <ThisComputerShortcut />
+    </>
+  )
 }
 
 function OrgAccessProblem({

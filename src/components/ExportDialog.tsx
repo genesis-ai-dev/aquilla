@@ -773,7 +773,7 @@ export function ExportDialog({
   const [lineAudioFormat, setLineAudioFormat] = useState<ExportDialogMemory["lineAudioFormat"]>("original")
   // Sam, question 93: mono loudness as heard (default) or as a meter reads it.
   const [monoLoudness, setMonoLoudness] = useState<ExportDialogMemory["monoLoudness"]>("heard")
-  const [episodeLayout, setEpisodeLayout] = useState<ExportDialogMemory["episodeLayout"]>("no-overlap")
+  const [episodeLayout, setEpisodeLayout] = useState<ExportDialogMemory["episodeLayout"]>("timed")
   // AQU-2811: the last full-episode preview, as an object URL. Dropped (and
   // revoked) on close and when the layout changes, so what plays is never an
   // older build than the settings on screen.

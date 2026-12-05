@@ -4,14 +4,17 @@
 // — the in-lane ruler, the Start and End flags, the selection, the cursor and
 // its actions — is drawn as board 40 draws it.
 
-import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react"
 import { Check, Plus, Trash2 } from "lucide-react"
 import { WaveformRect } from "@/components/audio/WaveformRect"
 import { TRIM_NUDGE_COARSE_SEC, TRIM_NUDGE_SEC } from "@/lib/audio/trim-edit"
+import { MIN_WAVE_PX } from "@/lib/audio/waveform-shape"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { joinsOf, round2, type ClipMix } from "@/lib/station/edit-list"
-import { viewPeaks } from "@/lib/station/render"
-import { formatStationLength, formatStationTime, rulerTicks } from "@/lib/station/time"
+import { viewPeaks, viewSamples, viewSigned } from "@/lib/station/render"
+import { formatStationLength, formatStationTime } from "@/lib/station/time"
+import { rulerTicksFor, snapStep, snapTime, waveModeFor } from "@/lib/station/zoom"
+import { TRACK_WAVE_FILL_CLASS } from "@/lib/timeline/track-colors"
 import { cn } from "@/lib/utils"
 import { isRange, type StationEditor } from "./useStationEditor"
 import { useBox } from "./useBox"
@@ -53,25 +56,109 @@ export function StationLane({ ed, editable, trackVars, generated, onDelete, onIn
   const pct = (x: number) => pctOf(x, va, w)
   const inView = (x: number) => x >= va - 1e-6 && x <= vb + 1e-6
 
+  // AQU-2670: the editor's zoom limits and the ruler read the lane's width.
+  const { setLaneWidth } = ed
+  useEffect(() => setLaneWidth(size.width), [setLaneWidth, size.width])
+  const rate = ed.pcm?.rate ?? ed.view.rate
   // Item 11: one peak per 2 px, drawn as it plays against a fixed headroom
   // (AQU-2664 evidence 72D/E/G): the volume and evening out set its height,
-  // never past the lane, and the fades shape the kept part.
+  // never past the lane, and the fades shape the kept part. AQU-2670 (board
+  // 84): only the visible span is ever drawn; close in, the signed shape of
+  // the voice's cycles (E), and under a sample per pixel a line through the
+  // samples themselves (F).
   const bins = Math.max(8, Math.round(size.width / 2))
+  const mode = waveModeFor(w, size.width, rate)
   const peaks = useMemo(
-    () => (ed.pcm ? viewPeaks(ed.placed, ed.lookup, va, vb, bins, ed.pcm.peak, ed.clip) : null),
-    [ed.pcm, ed.placed, ed.lookup, va, vb, bins, ed.clip],
+    () => (ed.pcm && mode === "peaks" ? viewPeaks(ed.placed, ed.lookup, va, vb, bins, ed.pcm.peak, ed.clip) : null),
+    [ed.pcm, ed.placed, ed.lookup, va, vb, bins, ed.clip, mode],
+  )
+  const signed = useMemo(
+    () => (ed.pcm && mode === "signed" ? viewSigned(ed.placed, ed.lookup, va, vb, bins, rate, ed.pcm.peak, ed.clip) : null),
+    [ed.pcm, ed.placed, ed.lookup, va, vb, bins, ed.clip, mode, rate],
+  )
+  const samples = useMemo(
+    () => (ed.pcm && mode === "samples" ? viewSamples(ed.placed, ed.lookup, va, vb, rate, ed.pcm.peak, ed.clip) : null),
+    [ed.pcm, ed.placed, ed.lookup, va, vb, ed.clip, mode, rate],
   )
 
+  // A place on the lane: on the snap grid (10 ms, then 1 ms), and where it is
+  // dropped once zoomed past that (board 84 G).
+  const snap = snapStep(w, size.width)
   const timeAt = (clientX: number) => {
     const r = box?.getBoundingClientRect()
     if (!r || r.width <= 0) return va
     const x = Math.max(0, Math.min(1, (clientX - r.left) / r.width))
-    return round2(va + x * w)
+    const tm = va + x * w
+    return snap === 0.01 ? round2(tm) : snapTime(tm, snap ?? 1 / rate)
+  }
+
+  // AQU-2670 (board 84 B): pinch, or ⌘ / Ctrl + scroll, zooms around the
+  // pointer (the timeline's gesture: lib/timeline/zoom-gesture.ts); a
+  // two-finger sideways scroll or Shift + scroll moves the view. A plain
+  // scroll is left to the page. Native, passive: false, so a pinch never
+  // zooms the browser.
+  const edRef = useRef(ed)
+  edRef.current = ed
+  useEffect(() => {
+    if (!box) return
+    const onWheel = (e: WheelEvent) => {
+      const cur = edRef.current
+      const r = box.getBoundingClientRect()
+      if (r.width <= 0) return
+      const frac = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
+      const { va: a, w: span, whole } = cur.view
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault()
+        cur.wheelZoom(e.deltaY, a + frac * span, frac)
+        return
+      }
+      const sideways = e.shiftKey ? e.deltaY || e.deltaX : Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : 0
+      if (!sideways || whole) return
+      e.preventDefault()
+      cur.setViewStart(Math.max(0, Math.min(cur.length - span, a + (sideways / r.width) * span)))
+    }
+    box.addEventListener("wheel", onWheel, { passive: false })
+    return () => box.removeEventListener("wheel", onWheel)
+  }, [box])
+  // Board 84 J: on an iPad, a two-finger pinch on the lane zooms around the
+  // fingers' midpoint (a finger pinch never reaches the page as a wheel).
+  const touches = useRef(new Map<number, { x: number; y: number }>())
+  // The fingers' spread (straight-line, review Nov 30: two fingers one above
+  // the other must not start a pinch at a few px) and their midpoint.
+  const spread = () => {
+    const [a, b] = [...touches.current.values()]
+    return { d: Math.max(40, Math.hypot(b.x - a.x, b.y - a.y)), mid: (a.x + b.x) / 2 }
+  }
+  const pinch = useRef<{ d0: number; w0: number; t: number } | null>(null)
+  const pinchMove = (e: PointerEvent<HTMLDivElement>): boolean => {
+    if (e.pointerType !== "touch" || !touches.current.has(e.pointerId)) return false
+    touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    const p = pinch.current
+    if (!p || touches.current.size < 2) return p != null
+    const { d, mid } = spread()
+    const r = box?.getBoundingClientRect()
+    const frac = r && r.width > 0 ? Math.max(0, Math.min(1, (mid - r.left) / r.width)) : 0.5
+    ed.zoomTo((p.w0 * p.d0) / d, p.t, frac)
+    return true
   }
 
   // Item 12: drag across to select, click for the cursor; a press while it
   // plays pauses it when you let go.
   const onLaneDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === "touch") {
+      touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (touches.current.size === 2) {
+        // A second finger: a pinch, not a selection.
+        const { d, mid } = spread()
+        const r = box?.getBoundingClientRect()
+        const frac = r && r.width > 0 ? Math.max(0, Math.min(1, (mid - r.left) / r.width)) : 0.5
+        pinch.current = { d0: d, w0: w, t: va + frac * w }
+        dragRef.current = null
+        ed.clearSel()
+        e.currentTarget.setPointerCapture?.(e.pointerId)
+        return
+      }
+    }
     if (e.button !== 0 || !ed.pcm) return
     e.preventDefault()
     e.currentTarget.setPointerCapture?.(e.pointerId)
@@ -98,6 +185,13 @@ export function StationLane({ ed, editable, trackVars, generated, onDelete, onIn
     else ed.setLiveTrim({ a: ed.trimA, b: Math.min(ed.length, Math.max(ed.trimA + 0.05, tm)) })
   }
   const onUp = (e: PointerEvent<HTMLElement>) => {
+    if (e.pointerType === "touch") {
+      touches.current.delete(e.pointerId)
+      if (pinch.current) {
+        if (touches.current.size === 0) pinch.current = null
+        return
+      }
+    }
     const d = dragRef.current
     dragRef.current = null
     if (!d) return
@@ -134,7 +228,11 @@ export function StationLane({ ed, editable, trackVars, generated, onDelete, onIn
   const inserted = ed.placed.filter((g) => g.ins && g.t1 > va && g.t0 < vb)
 
   return (
-    <div className="relative flex min-h-[190px] flex-1 flex-col px-3 pt-[62px]">
+    // Sam, Nov 30: the band above the lane is only as tall as the Start / End
+    // flags need (23 px and a little air). It used to keep 62 px free for the
+    // selection's action bar, which shows only while there is a selection; the
+    // bar now sits in the flags' row over the lane's top edge instead.
+    <div className="relative flex min-h-[158px] flex-1 flex-col px-3 pt-[30px]">
       <div
         ref={setBox}
         role="group"
@@ -142,8 +240,12 @@ export function StationLane({ ed, editable, trackVars, generated, onDelete, onIn
         aria-label={t("editor.station.laneTip")}
         data-testid="station-lane"
         onPointerDown={onLaneDown}
-        onPointerMove={onMove}
+        onPointerMove={(e) => {
+          if (pinchMove(e)) return
+          onMove(e)
+        }}
         onPointerUp={onUp}
+        onPointerCancel={onUp}
         onPointerEnter={() => {
           setHover(true)
           onHover?.(true)
@@ -170,18 +272,21 @@ export function StationLane({ ed, editable, trackVars, generated, onDelete, onIn
             testId="station-wave"
           >
             {/* Item 10: the ruler inside the lane — a faint line and a time each step. */}
-            {rulerTicks(va, vb).map((tk) => (
+            {/* AQU-2670 (board 84 C–F): seconds, then ms, then sample numbers. */}
+            {rulerTicksFor(va, vb, size.width, rate, formatStationTime).map((tk) => (
               <span
-                key={tk}
+                key={tk.t}
                 aria-hidden
                 className="pointer-events-none absolute top-0 bottom-0 w-px bg-foreground/10"
-                style={{ left: pct(tk) }}
+                style={{ left: pct(tk.t) }}
               >
                 <span className="absolute top-[7px] left-1 font-mono text-[9.5px] leading-[11px] whitespace-nowrap text-muted-foreground/70">
-                  {formatStationTime(tk)}
+                  {tk.label}
                 </span>
               </span>
             ))}
+            {signed ? <SignedWave lo={signed.lo} hi={signed.hi} /> : null}
+            {samples ? <SampleLine samples={samples} va={va} w={w} widthPx={size.width} /> : null}
           </WaveformRect>
         ) : null}
 
@@ -272,7 +377,7 @@ export function StationLane({ ed, editable, trackVars, generated, onDelete, onIn
           <div
             data-testid="station-actions"
             onPointerDown={(e) => e.stopPropagation()}
-            className="absolute -top-[62px] z-[6] flex -translate-x-1/2 flex-col items-center gap-1"
+            className="absolute -top-[30px] z-[6] flex -translate-x-1/2 flex-col items-center gap-1"
             style={{ left: `${mid}%` }}
           >
             <div className="flex items-center gap-0.5 rounded-md bg-popover p-[3px] whitespace-nowrap shadow-md ring-1 ring-border">
@@ -468,5 +573,74 @@ function Flag({
         />
       ) : null}
     </span>
+  )
+}
+
+/** Board 84 E: the signed shape, lowest to highest sample per column, about
+ *  the lane's middle, in the take's own ink, never thinner than MIN_WAVE_PX. */
+function SignedWave({ lo, hi }: { lo: Float32Array; hi: Float32Array }) {
+  const n = hi.length
+  const d = useMemo(() => {
+    if (n === 0) return ""
+    let top = `M0 ${(50 - hi[0] * 47).toFixed(2)}`
+    for (let i = 0; i < n; i++) top += ` L${(i + 0.5).toFixed(1)} ${(50 - hi[i] * 47).toFixed(2)}`
+    let bot = ""
+    for (let i = n - 1; i >= 0; i--) bot += ` L${(i + 0.5).toFixed(1)} ${(50 - lo[i] * 47).toFixed(2)}`
+    return `${top} L${n} ${(50 - hi[n - 1] * 47).toFixed(2)} L${n} ${(50 - lo[n - 1] * 47).toFixed(2)}${bot} L0 ${(50 - lo[0] * 47).toFixed(2)} Z`
+  }, [lo, hi, n])
+  return (
+    <svg
+      aria-hidden
+      data-testid="station-wave-signed"
+      viewBox={`0 0 ${n} 100`}
+      preserveAspectRatio="none"
+      className={cn("pointer-events-none absolute inset-0 h-full w-full", TRACK_WAVE_FILL_CLASS)}
+    >
+      {/* Sam, Nov 30: where the columns collapse (quiet audio, deep zoom) the
+          shape is still at least MIN_WAVE_PX thick — an outline of that width
+          in the same full ink, in screen px whatever the zoom (non-scaling),
+          so it never thins to a pale hairline. */}
+      <path d={d} strokeWidth={MIN_WAVE_PX} strokeLinejoin="round" vectorEffect="non-scaling-stroke" className="stroke-[color:var(--tl-track-wave)]" />
+    </svg>
+  )
+}
+
+/** Board 84 F: under a sample per pixel, a line through the samples with a
+ *  faint stem from the middle to each, and a dot on each once they are at
+ *  least 6 px apart (Pro Tools and Logic draw it this way). */
+function SampleLine({ samples, va, w, widthPx }: { samples: { t: number; v: number }[]; va: number; w: number; widthPx: number }) {
+  const x = (t: number) => ((t - va) / w) * 1000
+  const y = (v: number) => 50 - v * 47
+  const pts = samples.map((s) => `${x(s.t).toFixed(2)},${y(s.v).toFixed(2)}`).join(" ")
+  const apart = samples.length > 1 ? (widthPx * (samples[1].t - samples[0].t)) / w : 0
+  return (
+    <>
+      <svg aria-hidden data-testid="station-wave-samples" viewBox="0 0 1000 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
+        <line x1={0} y1={50} x2={1000} y2={50} strokeWidth={1} vectorEffect="non-scaling-stroke" className="stroke-foreground/30" />
+        {samples.map((s) => (
+          <line
+            key={s.t}
+            x1={x(s.t)}
+            y1={50}
+            x2={x(s.t)}
+            y2={y(s.v)}
+            strokeWidth={1}
+            vectorEffect="non-scaling-stroke"
+            className="stroke-[color:var(--tl-track-wave)] opacity-35"
+          />
+        ))}
+        <polyline points={pts} fill="none" strokeWidth={1.5} vectorEffect="non-scaling-stroke" className="stroke-[color:var(--tl-track-wave)]" />
+      </svg>
+      {apart >= 6
+        ? samples.map((s) => (
+            <span
+              key={`dot-${s.t}`}
+              aria-hidden
+              className="pointer-events-none absolute size-[5px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[color:var(--tl-track-wave)]"
+              style={{ left: `${x(s.t) / 10}%`, top: `${y(s.v)}%` }}
+            />
+          ))
+        : null}
+    </>
   )
 }

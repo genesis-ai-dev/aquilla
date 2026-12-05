@@ -63,6 +63,7 @@ import {
 
 export { laneIdResolveBinds, laneIdResolveSql } from './lane-id-sql'
 import { buildFileRevisionIndexStmts } from './file-revision-sql'
+import { lineEndMs, storedLine } from './volume-line'
 
 // AQU-1693: a concept's Bible entity link. Nothing upstream validates an
 // app-pushed term.* payload, so the projector coerces it: a malformed value
@@ -2515,16 +2516,32 @@ case 'cell.audio.attach': {
       if (!event.fileId || !event.cellId) {
         throw new Error(`cell.audio.gain event ${event.id} is missing fileId or cellId`)
       }
+      // AQU-2668: and its volume LINE (events/volume-line.ts). Stated (a list,
+      // or null/[] for none) it is written with the rest; ABSENT it is kept,
+      // so an older client's volume or fade edit never wipes a line it can't
+      // see. Review S4: a line past the end of the take's recording is dropped
+      // ALONE (the stored line stays) — the volume and fades still land, so a
+      // bad line never wipes the take's other settings.
+      const statesLine = Object.prototype.hasOwnProperty.call(p, 'gainPoints')
+      const lineJson = statesLine ? storedLine(p.gainPoints, `cell.audio.gain event ${event.id}`) : null
+      const endMs = lineEndMs(lineJson)
       stmts.push(
         db
           .prepare(
-            `UPDATE cell_audio SET gain_db = ?, fade_in_ms = ?, fade_out_ms = ?
+            `UPDATE cell_audio SET gain_db = ?, fade_in_ms = ?, fade_out_ms = ?,
+                    gain_points_json = CASE
+                      WHEN ? AND (?::double precision IS NULL OR duration_ms IS NULL OR ?::double precision <= duration_ms)
+                      THEN ? ELSE gain_points_json END
               WHERE project_id = ? AND file_id = ? AND cell_id = ? AND audio_id = ?`,
           )
           .bind(
             p.gainDb ?? null,
             p.fadeInMs ?? null,
             p.fadeOutMs ?? null,
+            statesLine,
+            endMs,
+            endMs,
+            lineJson,
             event.projectId,
             event.fileId,
             event.cellId,
@@ -2641,6 +2658,19 @@ case 'cell.audio.attach': {
         throw new Error(`cell.audio.cut event ${event.id} has a malformed payload`)
       }
       const atMs = Math.round(p.atMs)
+      // AQU-2668: the take's volume line, split at the cut by the client (each
+      // half with a point at the cut). Absent: the first piece keeps its line
+      // and the new piece gets the same one — on the recording's clock it
+      // plays the same.
+      const firstLine = p.firstGainPoints != null ? storedLine(p.firstGainPoints, `cell.audio.cut event ${event.id}`) : null
+      const secondLine = p.secondGainPoints != null ? storedLine(p.secondGainPoints, `cell.audio.cut event ${event.id}`) : null
+      // Review N2: the halves name the line they were split from, and land
+      // only while the take still has it. A colleague's newer line, landed in
+      // between, is never overwritten: both pieces keep it whole.
+      if ((firstLine != null || secondLine != null) && p.splitFromGainPoints == null) {
+        throw new Error(`cell.audio.cut event ${event.id} has a malformed payload (volume line halves without splitFromGainPoints)`)
+      }
+      const splitFrom = p.splitFromGainPoints != null ? storedLine(p.splitFromGainPoints, `cell.audio.cut event ${event.id}`) : null
       const cutEvent = { id: event.id, projectId: event.projectId, fileId: event.fileId, cellId: event.cellId, serverTs: event.serverTs, serverSeq: event.serverSeq }
       // 0. AQU-2492: the Redo. The piece is a removed piece of this take,
       //    over the same bytes, starting at the cut and running to the take's
@@ -2681,7 +2711,8 @@ case 'cell.audio.attach': {
               created_ts, lane_id, trim_start_ms, trim_end_ms, label, validator_count,
               created_by, role, target_offset_ms, recordings_offset_ms, piece_of,
               gain_db, fade_in_ms, fade_out_ms,
-              loudness_lufs, true_peak_db, loudness_from_ms, loudness_to_ms, even_target_lufs
+              loudness_lufs, true_peak_db, loudness_from_ms, loudness_to_ms, even_target_lufs,
+              gain_points_json
             )
             -- AQU-2733 review: the words' provenance travels with them, so a
             -- piece whose transcript a person corrected still reads corrected.
@@ -2694,7 +2725,8 @@ case 'cell.audio.attach': {
                    a.gain_db, NULL,
                    CASE WHEN a.fade_out_ms IS NULL THEN NULL
                         ELSE LEAST(a.fade_out_ms, COALESCE(a.trim_end_ms, a.duration_ms) - ?) END,
-                   a.loudness_lufs, a.true_peak_db, a.loudness_from_ms, a.loudness_to_ms, a.even_target_lufs
+                   a.loudness_lufs, a.true_peak_db, a.loudness_from_ms, a.loudness_to_ms, a.even_target_lufs,
+                   CASE WHEN a.gain_points_json IS NOT DISTINCT FROM ? THEN COALESCE(?, a.gain_points_json) ELSE a.gain_points_json END
               FROM cell_audio a
              WHERE a.project_id = ? AND a.file_id = ? AND a.cell_id = ? AND a.audio_id = ?
                AND a.deleted = 0 AND a.role = 'dub'
@@ -2709,6 +2741,8 @@ case 'cell.audio.attach': {
             atMs,
             p.newLabel ?? null,
             atMs,
+            splitFrom,
+            secondLine,
             event.projectId,
             event.fileId,
             event.cellId,
@@ -2739,7 +2773,8 @@ case 'cell.audio.attach': {
             `UPDATE cell_audio SET trim_end_ms = ?, label = COALESCE(?, label),
                     fade_out_ms = NULL,
                     fade_in_ms = CASE WHEN fade_in_ms IS NULL THEN NULL
-                                      ELSE LEAST(fade_in_ms, ? - COALESCE(trim_start_ms, 0)) END
+                                      ELSE LEAST(fade_in_ms, ? - COALESCE(trim_start_ms, 0)) END,
+                    gain_points_json = CASE WHEN gain_points_json IS NOT DISTINCT FROM ? THEN COALESCE(?, gain_points_json) ELSE gain_points_json END
               WHERE project_id = ? AND file_id = ? AND cell_id = ? AND audio_id = ?
                 AND ${cutLanded}`,
           )
@@ -2747,6 +2782,8 @@ case 'cell.audio.attach': {
             atMs,
             p.firstLabel ?? null,
             atMs,
+            splitFrom,
+            firstLine,
             event.projectId,
             event.fileId,
             event.cellId,

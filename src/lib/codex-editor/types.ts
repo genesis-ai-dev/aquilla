@@ -1,6 +1,8 @@
 // Mirrored from /Users/ryderwishart/frontierrnd/codex-editor/types/index.d.ts
 // Kept minimal to what Phase 1 parses.
 
+import type { GainPoint } from "@/lib/audio/volume-line";
+
 export type CodexCellKind = 1 | 2;
 
 export const CodexCellTypes = {
@@ -115,6 +117,10 @@ export interface CodexCellAttachment {
   gainDb?: number | null;
   fadeInMs?: number | null;
   fadeOutMs?: number | null;
+  /** AQU-2668: the clip's volume LINE (lib/audio/volume-line.ts), points on
+   *  its recording's clock; absent = flat at `gainDb`. With a line, `gainDb`
+   *  is its average, which only older copies and weak hardware play. */
+  gainPoints?: GainPoint[] | null;
   /** AQU-2664: the recording's measured loudness (LUFS) and true peak (dBTP),
    *  once (cell.audio.measure); absent = not measured yet. */
   loudnessLufs?: number | null;

@@ -32,6 +32,7 @@
 import type { CellData } from "@/hooks/useCells"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import type { AudioTimingMode } from "@/lib/parsers/types"
+import type { GainPoint } from "@/lib/audio/volume-line"
 import { buildLayerSchedule, layersSoundIn } from "@/lib/audio/play-queue-layers"
 import { isGeneratedTake, resolveTargetPieces, sourceClipAudioForCell } from "@/lib/audio/track-audio"
 import { isHiddenCell } from "@/lib/cells/hidden"
@@ -146,6 +147,10 @@ export interface AsHeardClip {
   evenTargetLufs?: number | null
   monoLoudness?: "heard" | "meter" | null
   trackGainDb?: number | null
+  /** AQU-2668: the take's volume LINE, on its recording's clock (the clock
+   *  `window` is on), the person's own points; the correction and the track's
+   *  volume go on top (clip-level.ts). Absent: flat at `gainDb`. */
+  gainPoints?: readonly GainPoint[] | null
   /** Null for the original, which nobody approves. A recording shared by
    *  several lines is approved only when every one of them being exported
    *  is approved on its own copy (finding 5). */
@@ -339,12 +344,13 @@ interface RawClip {
 
 type ClipLevelOf = Pick<
   AsHeardClip,
-  "gainDb" | "fadeInMs" | "fadeOutMs" | "loudnessLufs" | "truePeakDb" | "evenTargetLufs" | "monoLoudness" | "trackGainDb"
+  "gainDb" | "fadeInMs" | "fadeOutMs" | "loudnessLufs" | "truePeakDb" | "evenTargetLufs" | "monoLoudness" | "trackGainDb" | "gainPoints"
 >
 
 /** AQU-2664: every field of the take's level, so an export plays it by the
- *  one gain rule the mixer plays it by: evening out, its own volume and
- *  fades, and (stamped on by `withTrackVolumes`) its track's volume. */
+ *  one gain rule the mixer plays it by: evening out, its own volume (AQU-2668:
+ *  its volume line) and fades, and (stamped on by `withTrackVolumes`) its
+ *  track's volume. */
 function levelOf(att: CodexCellAttachment | undefined): ClipLevelOf {
   const a = att as (CodexCellAttachment & { monoLoudness?: "heard" | "meter" | null; trackGainDb?: number | null }) | undefined
   return {
@@ -356,6 +362,7 @@ function levelOf(att: CodexCellAttachment | undefined): ClipLevelOf {
     ...(a?.evenTargetLufs != null ? { evenTargetLufs: a.evenTargetLufs } : {}),
     ...(a?.monoLoudness ? { monoLoudness: a.monoLoudness } : {}),
     ...(a?.trackGainDb != null && a.trackGainDb !== 0 ? { trackGainDb: a.trackGainDb } : {}),
+    ...(Array.isArray(a?.gainPoints) && a.gainPoints.length > 0 ? { gainPoints: a.gainPoints } : {}),
   }
 }
 

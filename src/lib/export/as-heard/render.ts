@@ -34,7 +34,7 @@
 
 import { parseFrontierAudioUrl } from "@/lib/audio/upload"
 import { TARGET_RATE } from "@/lib/audio/decode-mono"
-import { applyClipLevelPcm } from "@/lib/export/clip-level"
+import { applyClipLevelPcm, lineRaiseOverFlat } from "@/lib/export/clip-level"
 import type { AsHeardClip } from "./list"
 
 /** How the export reads audio. Injected: Web Audio is browser-only, and tests
@@ -83,15 +83,22 @@ export interface ReadyClip {
 export const DAMAGED_ABOVE = 4
 
 /** `block` with each damaged sample silenced (a copy, when it has one), its
- *  loudest sample, and where the damage was. */
-export function withoutDamage(block: Float32Array): { block: Float32Array; peak: number; damage: [number, number][] } {
+ *  loudest sample, and where the damage was.
+ *
+ *  AQU-2668: a take's volume LINE reaches +24 dB (Sam, Nov 30), past the +6
+ *  dB this threshold assumes. `raisedBy(i)` is how far the line raises sample
+ *  `i` past +6 dB (a multiplier, 1 where it doesn't; clip-level.ts
+ *  `lineRaiseOverFlat`), and the threshold rises with it there, so a word the
+ *  person raised is judged as if raised +6 dB: sound, never damage. Read only
+ *  for a sample already past DAMAGED_ABOVE. */
+export function withoutDamage(block: Float32Array, raisedBy?: (i: number) => number): { block: Float32Array; peak: number; damage: [number, number][] } {
   let out = block
   let peak = 0
   const damage: [number, number][] = []
   for (let i = 0; i < block.length; i++) {
     const v = block[i] < 0 ? -block[i] : block[i]
     // A NaN fails this.
-    if (v <= DAMAGED_ABOVE) {
+    if (v <= DAMAGED_ABOVE || (raisedBy && v <= DAMAGED_ABOVE * raisedBy(i))) {
       if (v > peak) peak = v
       continue
     }
@@ -414,10 +421,14 @@ export class ClipStore {
         const window = pcm.subarray(start, end)
         // The kept part at its volume and fades, as the timeline plays it.
         // Kept as floats: nothing is rounded before it is mixed.
-        const kept = applyClipLevelPcm(window, TARGET_RATE, clip)
+        // AQU-2668: a volume line is on the recording's clock, so the kept
+        // part names where it starts on it (the first sample cut).
+        const keptStartMs = (start / TARGET_RATE) * 1000
+        const kept = applyClipLevelPcm(window, TARGET_RATE, clip, keptStartMs)
         // AQU-2488 (fifth review, Nov 10): its damage judged here, in this
-        // take alone, at its own volume.
-        const clean = withoutDamage(kept)
+        // take alone, at its own volume. AQU-2668: a line's raise past +6 dB
+        // is the person's, not damage (`lineRaiseOverFlat`).
+        const clean = withoutDamage(kept, lineRaiseOverFlat(clip, TARGET_RATE, keptStartMs))
         const copied = (kept !== window ? kept.byteLength : 0) + (clean.block !== kept ? clean.block.byteLength : 0)
         this.retain(copied)
         this.hold(i, { blob: new Blob([clean.block as Float32Array<ArrayBuffer>]), samples: kept.length, peak: clean.peak, damage: clean.damage })

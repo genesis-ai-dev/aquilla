@@ -31,7 +31,6 @@ import { markProjectOpened } from "@/lib/frontier/opened-shared-store"
 import { useProjectLifecycle } from "@/hooks/useProjectLifecycle"
 import { InactiveProjectBanner } from "@/components/InactiveProjectBanner"
 import { LinkSeedFailedBanner } from "@/components/LinkSeedFailedNotice"
-import { downloadProjectBundle } from "@/lib/sync/export-bundle"
 import { downloadImportedOriginal, downloadImportedOriginalsZip } from "@/lib/file-original-download"
 import { AssignWork } from "./AssignWork"
 import { TeamValidationList } from "./TeamValidationList"
@@ -1677,24 +1676,6 @@ export function ProjectOverview() {
     }
   }
 
-  async function handleDownloadBundle() {
-    if (!jwt || !project) return
-    const fileId = project.files[0]?.id
-    if (!fileId) {
-      setError(t("org.projectOverview.noFilesToExport"))
-      return
-    }
-    setBusy(true)
-    setError(null)
-    try {
-      await downloadProjectBundle({ projectId: id, projectName: project.name, jwt, fileId })
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-
   async function handleArchive() {
     if (!jwt) return
     setBusy(true)
@@ -1991,7 +1972,7 @@ export function ProjectOverview() {
                         {t("common.restore")}
                       </Button>
                     )}
-                    {/* Archive + Download + Lifecycle + Offline moved into overflow menu */}
+                    {/* Archive + Lifecycle + Offline moved into overflow menu */}
                     {(canManage || canToggleLifecycle || isTauriRuntime()) && !isArchived && (
                       <DropdownMenu>
                         <DropdownMenuTrigger
@@ -2007,15 +1988,6 @@ export function ProjectOverview() {
                           }
                         />
                         <DropdownMenuContent align="end" className="min-w-40">
-                          {canManage && (
-                            <DropdownMenuItem
-                              onClick={handleDownloadBundle}
-                              disabled={busy || (project?.files.length ?? 0) === 0}
-                            >
-                              <Download className="size-4" />
-                              {t("org.projectOverview.downloadDeliverable")}
-                            </DropdownMenuItem>
-                          )}
                           {canToggleLifecycle && (
                             <DropdownMenuItem
                               onClick={handleToggleLifecycle}

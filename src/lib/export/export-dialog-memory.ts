@@ -64,9 +64,11 @@ export const DEFAULT_EXPORT_MEMORY: ExportDialogMemory = {
   includeChapterHeadings: false,
   lineAudioFormat: "original",
   monoLoudness: "heard",
-  // A voice-only dub, which is what most full-episode exports are, never
-  // wants two lines heard at once. A dub that must stay in sync picks "timed".
-  episodeLayout: "no-overlap",
+  // Every line at its own time. A dub that goes back under the picture has to
+  // land each line on its cue, and "no-overlap" moved lines silently — up to a
+  // second late after a run of long takes (Wendi, 2026-12-04: a line cued at
+  // 1:03.05 exported at 1:04.22). A voice-only dub opts into "no-overlap".
+  episodeLayout: "timed",
 }
 
 interface Entry {

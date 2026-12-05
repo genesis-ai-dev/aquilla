@@ -16,7 +16,8 @@ import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
-import type { Concept, ConceptExternalIds, TermMatchOptions, TermRendering } from "@/lib/terminology/types"
+import type { Concept, ConceptExternalIds, ConceptPronunciation, TermMatchOptions, TermRendering } from "@/lib/terminology/types"
+import { PronunciationSection } from "@/components/terminology/PronunciationSection"
 import { renderingStatusLabelKey } from "@/lib/terminology/types"
 import type { TermMatchingSettings } from "@/lib/terminology/types"
 import type { CellData } from "@/hooks/useCells"
@@ -395,6 +396,11 @@ export interface TerminologyTermDetailProps {
   bibleLink?: { defaultBook?: string }
   /** AQU-1693: link this concept to a Bible entity, or unlink it (`undefined`). */
   onExternalIdsChange?: (conceptId: string, externalIds: ConceptExternalIds | undefined) => void | Promise<void>
+  /** Save how the source term is said (a spelling and/or a clip), or clear it (`undefined`). */
+  onPronunciationChange?: (
+    conceptId: string,
+    pronunciation: ConceptPronunciation | undefined,
+  ) => void | Promise<void>
 }
 
 // ─── Main component ───────────────────────────────────────────────────────────
@@ -422,6 +428,7 @@ export function TerminologyTermDetail({
   onSetUpAffixes,
   bibleLink,
   onExternalIdsChange,
+  onPronunciationChange,
   occurrenceTotal,
   enforcedTotal,
   infringedTotal,
@@ -653,6 +660,13 @@ export function TerminologyTermDetail({
           onCaseSensitiveChange={onCaseSensitiveChange}
           onSetUpAffixes={onSetUpAffixes}
         />
+        {onPronunciationChange && (
+          <PronunciationSection
+            concept={concept}
+            canEdit={canManageTermbase}
+            onChange={onPronunciationChange}
+          />
+        )}
         {bibleLink && onExternalIdsChange && (
           <BibleEntityLinkSection
             concept={concept}

@@ -49,6 +49,7 @@ import { eventLaneTag } from '../../../src/lib/lanes/event-lane'
 import { visibleCellIdSql, visibleSourceSql } from './hidden-cells-scope'
 import { liveCellIdSql, liveSourceSql } from './tombstoned-cells-scope'
 import { coerceExternalIds } from '../../../src/lib/terminology/external-ids'
+import { coercePronunciation, hasPronunciation } from '../../../src/lib/terminology/pronunciation'
 import { buildRemovedCellArchiveStmt, buildRemovedCellRestoreStmts } from './removed-cell-archive'
 import {
   CUT_LEVEL_UNCHANGED_SQL,
@@ -77,6 +78,20 @@ function createExternalIdsJson(raw: unknown): string | null {
 function updateExternalIdsJson(raw: unknown): string | null {
   const ids = raw === undefined ? undefined : coerceExternalIds(raw)
   return ids === undefined ? null : JSON.stringify(ids)
+}
+
+// A concept's pronunciation, coerced for the same reason as the link above.
+
+/** term.create: the pronunciation as JSON, or NULL (absent, malformed or empty). */
+function createPronunciationJson(raw: unknown): string | null {
+  const value = raw === undefined ? undefined : coercePronunciation(raw)
+  return hasPronunciation(value) ? JSON.stringify(value) : null
+}
+
+/** term.update, for COALESCE: NULL leaves the column alone (absent or malformed); `{}` clears. */
+function updatePronunciationJson(raw: unknown): string | null {
+  const value = raw === undefined ? undefined : coercePronunciation(raw)
+  return value === undefined ? null : JSON.stringify(value)
 }
 
 // A single event row as it lives in Postgres. JSON.parse on `payload` is the
@@ -3272,8 +3287,8 @@ case 'cell.audio.attach': {
             // is an idempotent no-op rather than a duplicate concept.
             `INSERT INTO concepts (
               concept_id, project_id, source_term, renderings, notes,
-              status, case_sensitive, match_options, external_ids, created_by, created_at, updated_at, deleted_at
-            ) VALUES (?, ?, ?, ${STAMP_RENDERINGS_SQL}, ?, ?, ?, ?::text::jsonb, ?::text::jsonb, ?, ?, ?, NULL)
+              status, case_sensitive, match_options, external_ids, pronunciation, created_by, created_at, updated_at, deleted_at
+            ) VALUES (?, ?, ?, ${STAMP_RENDERINGS_SQL}, ?, ?, ?, ?::text::jsonb, ?::text::jsonb, ?::text::jsonb, ?, ?, ?, NULL)
             ON CONFLICT(concept_id) DO NOTHING`,
           )
           .bind(
@@ -3287,6 +3302,7 @@ case 'cell.audio.attach': {
             p.caseSensitive ? 1 : 0,
             p.match === undefined ? null : JSON.stringify(p.match),
             createExternalIdsJson(p.externalIds),
+            createPronunciationJson(p.pronunciation),
             event.author,
             event.serverTs,
             event.serverTs,
@@ -3322,6 +3338,7 @@ case 'cell.audio.attach': {
                case_sensitive = COALESCE(?, case_sensitive),
                match_options  = COALESCE(?::text::jsonb, match_options),
                external_ids   = COALESCE(?::text::jsonb, external_ids),
+               pronunciation  = COALESCE(?::text::jsonb, pronunciation),
                updated_at     = ?
              WHERE concept_id = ? AND project_id = ? AND deleted_at IS NULL`,
           )
@@ -3332,6 +3349,7 @@ case 'cell.audio.attach': {
             p.caseSensitive === undefined ? null : p.caseSensitive ? 1 : 0,
             p.match === undefined ? null : JSON.stringify(p.match),
             updateExternalIdsJson(p.externalIds),
+            updatePronunciationJson(p.pronunciation),
             event.serverTs,
             p.conceptId,
             event.projectId,

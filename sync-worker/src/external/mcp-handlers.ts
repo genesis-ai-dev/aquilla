@@ -32,6 +32,7 @@ import { handleExternalQualityRequest } from './quality-routes'
 import { handleExternalChangesetsRequest } from './changesets-route'
 import { handleExternalTranscriptionRequest } from './transcription-route'
 import { listProjectsForCredential } from './projects-list'
+import { decodeCursor, encodeCursor } from './pagination'
 import { loadProjectDetail } from './project-detail'
 import { ORG_MEMBER_COMMAND_KINDS } from './commands-org-members'
 import { listOrgMembers, ORG_MEMBERS_READ_FLOOR, resolveOrgMemberLevel } from './org-members-read'
@@ -551,12 +552,19 @@ async function listProjects(
   }
   // Shared with REST GET /api/v1/external/projects (projects-list.ts) so the
   // two adapters can never drift.
-  const projects = await listProjectsForCredential(
+  const offset = decodeCursor(str(args, 'cursor'))
+  const { projects, total } = await listProjectsForCredential(
     env.AQUILLA_PG,
     cred,
-    { ...(orgId !== undefined ? { orgId } : {}), tool: 'list_projects' },
+    {
+      ...(orgId !== undefined ? { orgId } : {}),
+      ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
+      offset,
+      tool: 'list_projects',
+    },
   )
-  return ok({ projects })
+  const seen = offset + projects.length
+  return ok({ projects, total, nextCursor: seen < total ? encodeCursor(seen) : null })
 }
 
 async function getProject(

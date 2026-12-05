@@ -163,7 +163,7 @@ export async function prepareCellFields(
   }
   const refs = collectRefs(plan)
   const [states, files] = await Promise.all([
-    resolveCellStates(db, projectId, refs.cellRefs),
+    resolveCellStates(db, projectId, refs.cellRefs, env.SNAPSHOTS),
     loadFiles(db, projectId, refs.fileIds),
   ])
 
@@ -277,7 +277,7 @@ export async function commitCellFields(
   if (wasStaged) {
     const refs = collectRefs(plan)
     const [states, files] = await Promise.all([
-      resolveCellStates(db, projectId, refs.cellRefs),
+      resolveCellStates(db, projectId, refs.cellRefs, env.SNAPSHOTS),
       loadFiles(db, projectId, refs.fileIds),
     ])
     const stale = async (message: string): Promise<Response> => {

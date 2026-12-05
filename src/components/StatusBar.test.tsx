@@ -211,8 +211,8 @@ describe("StatusBar and audio figures", () => {
   it("keeps the text summary and adds the audio badges on a file with both", () => {
     const { container } = view({ total: 10, translated: 8, validated: 5, recorded: 4, audioValidated: 1 })
     expect(plain(container)).toContain("8 translated (80%)")
-    expect(plain(container)).toContain("3 unvalidated")
-    expect(plain(container)).toContain("5 validated")
+    expect(plain(container)).toContain("3 translated, not validated")
+    expect(plain(container)).toContain("5 text validated")
     expect(plain(container)).toContain("3 recorded, not validated")
     expect(plain(container)).toContain("1 audio validated")
   })

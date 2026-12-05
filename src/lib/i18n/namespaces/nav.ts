@@ -380,9 +380,9 @@ export const nav = defineNamespace({
     "nav.fileRow.expand": "Expand",
     "nav.fileRow.importedAsTooltip": "{name} (imported as {originalName})",
     "nav.fileRow.progressAriaLabel": "{translated}% translated, {validated}% validated",
-    "nav.fileRow.audioProgressAriaLabel": "{recorded}% recorded, {audioValidated}% audio validated",
+    "nav.fileRow.audioProgressAriaLabel": "{recorded}% recorded, {audioValidated}% of audio validated",
     "nav.fileRow.progressWithAudioAriaLabel":
-      "{translated}% translated, {validated}% validated, {recorded}% recorded, {audioValidated}% audio validated",
+      "{translated}% translated, {validated}% of text validated, {recorded}% recorded, {audioValidated}% of audio validated",
     "nav.fileRow.fileActions": "File actions",
     // Export menu item reuses nav.workspaceActions.export (same phrase, same act).
     // Assign-work menu item reuses dialog.assign.title (same phrase, same act).
@@ -477,8 +477,8 @@ export const nav = defineNamespace({
     "nav.outbox.eventReorderCell": "Reorder cell",
     "nav.outbox.eventSourceEdit": "Source edit",
     "nav.outbox.eventNewSourceCell": "New source cell",
-    "nav.outbox.eventValidate": "Validate",
-    "nav.outbox.eventUnvalidate": "Unvalidate",
+    "nav.outbox.eventValidate": "Validate Text",
+    "nav.outbox.eventUnvalidate": "Unvalidate text",
     "nav.outbox.eventNewComment": "New comment",
     "nav.outbox.eventEditComment": "Edit comment",
     "nav.outbox.eventDeleteComment": "Delete comment",
@@ -487,8 +487,8 @@ export const nav = defineNamespace({
     "nav.outbox.eventAttachAudio": "Attach audio",
     "nav.outbox.eventSelectAudio": "Select audio",
     "nav.outbox.eventRemoveAudio": "Remove audio",
-    "nav.outbox.eventValidateAudio": "Validate recording",
-    "nav.outbox.eventUnvalidateAudio": "Unvalidate recording",
+    "nav.outbox.eventValidateAudio": "Validate Audio",
+    "nav.outbox.eventUnvalidateAudio": "Unvalidate audio",
     "nav.outbox.previewEditRef": "→ edit {id}",
     "nav.outbox.previewAudioSlot": "{slot} slot",
     "nav.outbox.previewAudio": "audio",
@@ -1551,7 +1551,7 @@ export const nav = defineNamespace({
         description:
           "AQU-2111: the same slot's label on a file whose target language has no " +
           "written form, so the row draws only the audio bar. 'Recorded' is lines " +
-          "that have a take; 'audio validated' is lines whose recording has been " +
+          "that have a take; 'of audio validated' is lines whose recording has been " +
           "signed off.",
         placeholders: {
           recorded: "Percent of the file's lines with a recording, 0-100.",
@@ -1561,10 +1561,12 @@ export const nav = defineNamespace({
       "nav.fileRow.progressWithAudioAriaLabel": {
         description:
           "AQU-2111: the same slot's label on a file that has both target text and " +
-          "recordings, so the row draws a text bar above an audio bar.",
+          "recordings, so the row draws a text bar above an audio bar. AQU-2862: " +
+          "each validated figure names its kind ('of text validated', 'of audio " +
+          "validated'), because a bare 'validated' could mean either.",
         placeholders: {
           translated: "Percent of the file's cells translated, 0-100.",
-          validated: "Percent of the file's cells validated, 0-100.",
+          validated: "Percent of the file's cells whose text is validated, 0-100.",
           recorded: "Percent of the file's lines with a recording, 0-100.",
           audioValidated: "Percent of the file's lines whose audio is validated, 0-100.",
         },
@@ -1846,8 +1848,8 @@ export const nav = defineNamespace({
       "nav.outbox.eventReorderCell": { description: "Row title for a target cell reorder." },
       "nav.outbox.eventSourceEdit": { description: "Row title for an edit to a source (not target) cell." },
       "nav.outbox.eventNewSourceCell": { description: "Row title for a newly created source cell." },
-      "nav.outbox.eventValidate": { description: "Row title for marking a cell's translation validated." },
-      "nav.outbox.eventUnvalidate": { description: "Row title for removing a cell's validated mark." },
+      "nav.outbox.eventValidate": { description: "Row title for marking a cell's translation validated. AQU-2862: 'Validate Text', the twin of eventValidateAudio ('Validate Audio'), since the outbox lists both kinds." },
+      "nav.outbox.eventUnvalidate": { description: "Row title for removing a cell's text validation." },
       "nav.outbox.eventNewComment": { description: "Row title for a newly posted comment." },
       "nav.outbox.eventEditComment": { description: "Row title for an edited comment." },
       "nav.outbox.eventDeleteComment": { description: "Row title for a deleted comment." },
@@ -1856,7 +1858,7 @@ export const nav = defineNamespace({
       "nav.outbox.eventAttachAudio": { description: "Row title for attaching an audio recording to a cell." },
       "nav.outbox.eventSelectAudio": { description: "Row title for choosing which attached audio take is active." },
       "nav.outbox.eventRemoveAudio": { description: "Row title for removing an attached audio recording." },
-      "nav.outbox.eventValidateAudio": { description: "Row title for marking one audio take validated. The word is 'validate', never 'approve' (AQU-290 glossary)." },
+      "nav.outbox.eventValidateAudio": { description: "Row title for marking one audio take validated. AQU-2862: 'Validate Audio', the twin of eventValidate ('Validate Text'). The word is 'validate', never 'approve' (AQU-290 glossary)." },
       "nav.outbox.eventUnvalidateAudio": { description: "Row title for withdrawing a validation from one audio take." },
       "nav.outbox.previewEditRef": {
         description:

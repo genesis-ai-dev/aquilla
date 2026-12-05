@@ -81,7 +81,7 @@ describe("the Station", () => {
     const done = makeTake({ validators: ["rita"], validatorCount: 1 })
     render(<StationHeader host={makeHost(done)} take={done} target={target} />)
     expect(screen.queryByTestId("station-approve")).toBeNull()
-    expect(screen.getByTestId("station-status").textContent).toContain("Approved")
+    expect(screen.getByTestId("station-status").textContent).toContain("Validated")
   })
 
   // AQU-2733 review 5: the app's automatic vote on your own fresh take is not
@@ -92,8 +92,8 @@ describe("the Station", () => {
     const host = makeHost(take, { voteState: () => ({ canVote: true, voted: false, auto: true }) })
     render(<StationHeader host={host} take={take} target={{ fileId: "f1", cellId: "c331", audioId: "t2.webm" }} />)
     expect(screen.getByTestId("station-status").textContent).not.toContain("✓")
-    expect(screen.getByTestId("station-status").textContent).toContain("Approved automatically")
-    expect(screen.getByTestId("station-approve").textContent).toBe("Approve it yourself")
+    expect(screen.getByTestId("station-status").textContent).toContain("Validated automatically")
+    expect(screen.getByTestId("station-approve").textContent).toBe("Validate it yourself")
     fireEvent.click(screen.getByTestId("station-approve"))
     expect(host.vote).toHaveBeenCalledWith("c331", "t2.webm", true)
     expect(approvalState(take.att, 1)).toEqual({ approved: false, count: 0 })

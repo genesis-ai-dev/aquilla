@@ -440,6 +440,11 @@ export const workspace = defineNamespace({
     "workspace.statusBar.audioSummary": "{total} lines · {translated} recorded {pct}",
     "workspace.statusBar.unvalidatedAudioBadge": "{count} recorded, not validated",
     "workspace.statusBar.audioValidatedBadge": "{count} audio validated",
+    // AQU-2862: the text twins of the two audio badges, used instead of
+    // unvalidatedBadge and terminology.livingMemory.validatedCount when the
+    // footer shows audio badges too, so "validated" never means either kind.
+    "workspace.statusBar.textUnvalidatedBadge": "{count} translated, not validated",
+    "workspace.statusBar.textValidatedBadge": "{count} text validated",
     // Media redesign: the footer of a language that delivers Text and audio
     // counts the lines done on both halves, and says what is left of each.
     "workspace.statusBar.bothSummary": "{total} lines · {done} done {pct}",
@@ -2034,6 +2039,24 @@ export const workspace = defineNamespace({
           "AQU-2111: small badge in the status footer counting lines whose " +
           "recording has been validated.",
         placeholders: { count: "How many lines have validated audio." },
+      },
+      "workspace.statusBar.textUnvalidatedBadge": {
+        description:
+          "AQU-2862: small badge in the status footer counting lines whose text is " +
+          "translated but not validated yet. Shown instead of " +
+          "workspace.statusBar.unvalidatedBadge when the footer also shows the audio " +
+          "badges, so it mirrors workspace.statusBar.unvalidatedAudioBadge " +
+          "('recorded, not validated') and the two kinds never read alike. {count} " +
+          "is a plain number, not itself bidi-isolated.",
+        placeholders: { count: "How many translated lines are not validated." },
+      },
+      "workspace.statusBar.textValidatedBadge": {
+        description:
+          "AQU-2862: small badge in the status footer counting lines whose text has " +
+          "been validated. Shown only when the footer also shows the audio badges; " +
+          "it is the text twin of workspace.statusBar.audioValidatedBadge, so the " +
+          "word for text must be as plain as the word for audio there.",
+        placeholders: { count: "How many lines have validated text." },
       },
 
       "workspace.updateBanner.updateAvailable": {

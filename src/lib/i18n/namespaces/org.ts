@@ -459,8 +459,8 @@ export const org = defineNamespace({
     // the project overview's archived languages, and the org projects table's
     // expanded per-language rows. A row prints only the halves its language
     // owes, so neither key ever stands in for a missing figure.
-    "org.orgHome.pctTextValidated": "{pct}% text validated",
-    "org.orgHome.pctAudioValidated": "{pct}% audio validated",
+    "org.orgHome.pctTextValidated": "{pct}% of text validated",
+    "org.orgHome.pctAudioValidated": "{pct}% of audio validated",
     // AQU-883: the project directory backs shared/guest projects; its failure used to
     // be indistinguishable from an empty list, so it gets its own announced state.
     "org.orgHome.projectDirectoryError.title": "Couldn’t load your project directory",
@@ -2851,7 +2851,7 @@ export const org = defineNamespace({
           "headings — the project overview's archived languages, and the org projects " +
           "table's expanded per-language rows. Unlike the Languages table's 'Text " +
           "Validated' header this one names itself in a short lower-case phrase after " +
-          "the percentage. 'text' distinguishes it from the audio figure beside it " +
+          "the percentage ('of text validated', AQU-2862). 'text' distinguishes it from the audio figure beside it " +
           "(org.orgHome.pctAudioValidated) — the share of the language's lines whose " +
           "TRANSLATION a reviewer has signed off, not its recordings. Shown only for a " +
           "language that delivers text.",
@@ -2859,11 +2859,11 @@ export const org = defineNamespace({
       },
       "org.orgHome.pctAudioValidated": {
         description:
-          "A language's approved-RECORDINGS figure on the rows that carry no column " +
+          "A language's validated-RECORDINGS figure on the rows that carry no column " +
           "headings, the twin of org.orgHome.pctTextValidated and shown only for a " +
           "language that owes audio. 'audio' distinguishes it from the text figure " +
           "beside it — the share of the language's lines whose RECORDING a reviewer has " +
-          "approved, not its translations.",
+          "validated, not its translations. AQU-2862: reads 'of audio validated'.",
         placeholders: { pct: "Whole-number audio-validated percentage, e.g. 20." },
       },
       "org.orgHome.organizationsPanel.countFraction": {

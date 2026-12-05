@@ -366,10 +366,12 @@ function ProgressLine({ icon: Icon, swatchClassName, label, value }: {
  * The swatch costs the column 8px: 64px is the narrowest that fits icon,
  * swatch and "100 %" in Geist at this size without spilling into the row.
  */
-function TextProgressColumn({ translated, validated, total }: {
+function TextProgressColumn({ translated, validated, total, besideAudio = false }: {
   translated: number
   validated: number
   total: number
+  /** The audio column stands beside this one (the "both" view). */
+  besideAudio?: boolean
 }) {
   const t = useT()
   const f = useFormat()
@@ -387,7 +389,11 @@ function TextProgressColumn({ translated, validated, total }: {
       <ProgressLine
         icon={CheckCheck}
         swatchClassName={PROGRESS_BG.textValidated}
-        label={t("editor.milestone.percentValidated", { percent: percent(validated, total) })}
+        label={t(
+          // AQU-2862: beside the audio column a bare "validated" could mean either.
+          besideAudio ? "editor.milestone.percentTextValidated" : "editor.milestone.percentValidated",
+          { percent: percent(validated, total) },
+        )}
         value={asPercent(validated)}
       />
     </span>
@@ -438,7 +444,7 @@ function ProgressSummary({ view, translated, validated, total, audioRecorded = 0
   return (
     <>
       {view !== "audio" && (
-        <TextProgressColumn translated={translated} validated={validated} total={total} />
+        <TextProgressColumn translated={translated} validated={validated} total={total} besideAudio={view !== "text"} />
       )}
       {view !== "text" && (
         <AudioProgressColumn audioRecorded={audioRecorded} audioValidated={audioValidated} total={total} />

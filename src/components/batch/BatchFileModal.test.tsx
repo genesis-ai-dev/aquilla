@@ -74,7 +74,7 @@ describe("BatchFileModal — validation", () => {
     expect(screen.queryByText(/can be batch-validated/)).toBeNull()
     expect(screen.queryByText(/left for individual review/)).toBeNull()
     expect(screen.queryByText(/Skipped \d+ cells/)).toBeNull()
-    await user.click(screen.getByRole("button", { name: "Validate text cells" }))
+    await user.click(screen.getByRole("button", { name: "Validate Text" }))
     expect(onConfirmValidate).toHaveBeenCalledWith({
       includeReadyCells: true,
       includeSignedByOthers: true,
@@ -88,7 +88,7 @@ describe("BatchFileModal — validation", () => {
     const user = userEvent.setup()
     const { onConfirmValidate } = renderModal()
     await user.click(screen.getByRole("checkbox", { name: /1 unvalidated AI draft/ }))
-    await user.click(screen.getByRole("button", { name: "Validate text cells" }))
+    await user.click(screen.getByRole("button", { name: "Validate Text" }))
     expect(onConfirmValidate).toHaveBeenCalledWith({
       includeReadyCells: true,
       includeSignedByOthers: true,
@@ -104,7 +104,7 @@ describe("BatchFileModal — validation", () => {
     const ai = screen.getByRole("checkbox", { name: /1 unvalidated AI draft/ })
     expect(ai).toHaveAttribute("aria-disabled", "true")
     expect(screen.getByText(/one at a time/)).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "Validate text cells" }))
+    await user.click(screen.getByRole("button", { name: "Validate Text" }))
     expect(onConfirmValidate).toHaveBeenCalledWith({
       includeReadyCells: true,
       includeSignedByOthers: true,
@@ -161,7 +161,7 @@ describe("BatchFileModal — open check flags (AQU-2507)", () => {
     })
     await user.click(screen.getByRole("checkbox", { name: "Include cells with unresolved checks" }))
     expect(screen.getByText("Validate 2 cells?")).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "Validate text cells" }))
+    await user.click(screen.getByRole("button", { name: "Validate Text" }))
     expect(onConfirmValidate).toHaveBeenCalledWith({
       includeReadyCells: true,
       includeSignedByOthers: true,
@@ -260,7 +260,7 @@ describe("BatchFileModal — a teammate's signature", () => {
     expect(screen.getByText("Validate 3 cells?")).toBeInTheDocument()
     await user.click(screen.getByRole("checkbox", { name: "Include cells that already have enough signatures" }))
     expect(screen.getByText("Validate 2 cells?")).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "Validate text cells" }))
+    await user.click(screen.getByRole("button", { name: "Validate Text" }))
     expect(onConfirmValidate).toHaveBeenCalledWith({
       includeReadyCells: true,
       includeSignedByOthers: false,
@@ -284,11 +284,11 @@ describe("BatchFileModal — nothing checked", () => {
     })
     expect(screen.getByText("Validate 1 cell?")).toBeInTheDocument()
     await user.click(screen.getByRole("checkbox", { name: "Include cells nobody has validated" }))
-    expect(screen.getByText("Batch validate this file")).toBeInTheDocument()
+    expect(screen.getByText("Batch validate text in this file")).toBeInTheDocument()
     expect(screen.queryByText(/can be batch-validated/)).toBeNull()
     expect(screen.queryByText(/you left unchecked/)).toBeNull()
     expect(screen.queryByText(/you had already validated/)).toBeNull()
-    expect(screen.getByRole("button", { name: "Validate text cells" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Validate Text" })).toBeDisabled()
   })
 })
 
@@ -317,7 +317,7 @@ describe("BatchFileModal — a chapter with nothing left to validate", () => {
       expect(screen.getByRole("checkbox", { name })).toHaveAttribute("aria-disabled", "true")
     }
     expect(screen.queryByText("What this run includes")).toBeNull()
-    const confirm = screen.getByRole("button", { name: "Validate text cells" })
+    const confirm = screen.getByRole("button", { name: "Validate Text" })
     expect(confirm).toBeDisabled()
     await user.click(confirm)
     expect(onConfirmValidate).not.toHaveBeenCalled()
@@ -328,7 +328,7 @@ describe("BatchFileModal — a chapter with nothing left to validate", () => {
     expect(next).toHaveTextContent("Nothing to validate in GEN 2")
     expect(next).toHaveTextContent("1 still needs a translation")
     expect(next).not.toHaveTextContent("already validated")
-    expect(screen.getByRole("button", { name: "Validate text cells" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Validate Text" })).toBeDisabled()
   })
 })
 
@@ -410,7 +410,7 @@ describe("BatchFileModal — chapter of the open book", () => {
     await user.click(await screen.findByRole("option", { name: "Whole book" }))
     expect(screen.getByText("1 cell nobody has validated.")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Show 2 flagged cells" })).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "Validate text cells" }))
+    await user.click(screen.getByRole("button", { name: "Validate Text" }))
     expect(onConfirmValidate).toHaveBeenCalledWith({
       includeReadyCells: true,
       includeSignedByOthers: true,
@@ -439,7 +439,7 @@ describe("BatchFileModal — chapter of the open book", () => {
     await user.click(await screen.findByRole("option", { name: "Whole book" }))
     expect(screen.getByRole("combobox", { name: "Chapter" })).toHaveTextContent("Whole book")
     expect(screen.getByText("3 cells nobody has validated.")).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "Validate text cells" }))
+    await user.click(screen.getByRole("button", { name: "Validate Text" }))
     expect(onConfirmValidate).toHaveBeenCalledWith(expect.objectContaining({ chapter: WHOLE_BOOK }))
   })
 

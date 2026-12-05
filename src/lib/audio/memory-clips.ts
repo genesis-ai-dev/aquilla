@@ -8,9 +8,12 @@
 // A SHORT clip — a take, an effect, a footstep — is decoded into memory here
 // instead, and played straight into the mixer from a buffer, with no player:
 //
-//     buffer ─▶ take gain (its volume, its fades) ─▶ track gain ─▶ main volume ─▶ peak guard ─▶ out
+//     buffer ─▶ take gain (its volume, its fades) ─▶ [its volume line] ─▶ track gain ─▶ main volume ─▶ peak guard ─▶ out
 //
-// the same graph a routed player feeds (mixer.ts), so it sounds the same. A
+// the same graph a routed player feeds (mixer.ts), so it sounds the same.
+// AQU-2668: a take whose volume is a LINE gets the second gain node a routed
+// player gets, carrying the line (mixer.ts `scheduleClipLevel`); where it
+// can't be made, the take plays flat at its line's average, never silent. A
 // buffer costs nothing to start, so hundreds can sound at once, and each starts
 // on the context clock, on the very sample it is due.
 //
@@ -28,7 +31,7 @@
 import { isHandheldDevice } from "@/lib/platform"
 import { SCHEDULE_AHEAD_SEC } from "./clip-preview-window"
 import { micIsHeld } from "./mic-hold"
-import { mixerInput, scheduleClipLevel, type ClipLevels } from "./mixer"
+import { mixerInput, partsLine, scheduleClipLevel, type ClipLevels } from "./mixer"
 import { getOutputContext, peekOutputContext } from "./output-context"
 
 /**
@@ -290,7 +293,20 @@ export function createMemoryVoice(opts: {
   const { buffer, level } = opts
   const end = Math.min(opts.stopAtSec ?? buffer.duration, buffer.duration)
   const gain = ctx.createGain()
-  gain.connect(out)
+  // AQU-2668: a level with a volume line gets its line node after the fades.
+  let lineGain: GainNode | null = null
+  if (level && partsLine(level)) {
+    try {
+      lineGain = ctx.createGain()
+      gain.connect(lineGain)
+      lineGain.connect(out)
+    } catch {
+      try { lineGain?.disconnect() } catch { /* never wired */ }
+      try { gain.disconnect() } catch { /* never wired */ }
+      lineGain = null
+    }
+  }
+  if (!lineGain) gain.connect(out)
 
   let pos = Math.max(0, Math.min(opts.atSec, end))
   let muted = opts.muted
@@ -304,7 +320,7 @@ export function createMemoryVoice(opts: {
 
   const reschedule = (): void => {
     const now = source ? Math.max(ctx.currentTime, startedAt) : ctx.currentTime
-    scheduleClipLevel(gain.gain, { now, pos: position(), rate: 1, paused: source == null, muted }, level)
+    scheduleClipLevel(gain.gain, { now, pos: position(), rate: 1, paused: source == null, muted }, level, lineGain?.gain ?? null)
   }
 
   const release = (src: AudioBufferSourceNode): void => {
@@ -325,6 +341,7 @@ export function createMemoryVoice(opts: {
           if (done || source) return
           done = true
           try { gain.disconnect() } catch { /* already gone */ }
+          try { lineGain?.disconnect() } catch { /* already gone */ }
           voice.onended?.()
         })
         return
@@ -340,6 +357,7 @@ export function createMemoryVoice(opts: {
         done = true
         try { src.disconnect() } catch { /* already gone */ }
         try { gain.disconnect() } catch { /* already gone */ }
+        try { lineGain?.disconnect() } catch { /* already gone */ }
         voice.onended?.()
       }
       source = src
@@ -365,6 +383,7 @@ export function createMemoryVoice(opts: {
         source = null
       }
       try { gain.disconnect() } catch { /* already gone */ }
+      try { lineGain?.disconnect() } catch { /* already gone */ }
     },
     positionSec: position,
     get paused() {

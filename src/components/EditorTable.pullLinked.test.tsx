@@ -151,6 +151,8 @@ const actionsWith = (over: Partial<NonNullable<Parameters<typeof EditorActionsPr
     pull: vi.fn(),
     holdsLinked: () => false,
     subtitlesName: "207 · Subtitles",
+    changedFor: () => false,
+    pullAgain: vi.fn(),
     ...over,
   },
 })
@@ -198,5 +200,39 @@ describe("EditorTable — Pull linked text on a Dub line", () => {
     const mark = await screen.findByTestId("dub-pulled-mark-708")
     expect(mark.textContent).toBe("pulled from 207 · Subtitles")
     expect(screen.queryByTestId("dub-pulled-mark-704")).toBeNull()
+  })
+})
+
+// COMEANDSEE slice 2 (board 80 I): "subtitle changed · Pull again".
+describe("EditorTable — subtitle changed · Pull again", () => {
+  it("replaces the pulled-from mark, and Pull again is a real button for that line", async () => {
+    const actions = actionsWith({ holdsLinked: () => true, changedFor: (id: string) => id === "708" })
+    renderTable({}, actions)
+    const mark = await screen.findByTestId("dub-changed-mark-708")
+    expect(mark.textContent).toBe("subtitle changed·Pull again")
+    expect(screen.queryByTestId("dub-pulled-mark-708")).toBeNull()
+    const button = within(mark).getByRole("button", { name: "Pull again" })
+    fireEvent.click(button)
+    expect(actions.pullLinkedText.pullAgain).toHaveBeenCalledWith("708")
+  })
+
+  it("is not drawn while the subtitle is unchanged: the pulled-from mark stands", async () => {
+    renderTable({}, actionsWith({ holdsLinked: (id: string) => id === "708" }))
+    await screen.findByTestId("dub-pulled-mark-708")
+    expect(screen.queryByTestId("dub-changed-mark-708")).toBeNull()
+  })
+
+  it("asks the workspace with the line's own text", async () => {
+    const changedFor = vi.fn(() => false)
+    renderTable({}, actionsWith({ changedFor }))
+    await screen.findByText("Why did you wake me up and not the others?")
+    expect(changedFor).toHaveBeenCalledWith("708", "لماذا أيقظتني ولم توقظ غيري؟")
+  })
+
+  it("someone who cannot write here sees the note, without the Pull again button", async () => {
+    renderTable({ project: projectAt(ROLE.VIEWER) }, actionsWith({ changedFor: (id: string) => id === "708" }))
+    const mark = await screen.findByTestId("dub-changed-mark-708")
+    expect(mark.textContent).toBe("subtitle changed")
+    expect(screen.queryByTestId("dub-pull-again-708")).toBeNull()
   })
 })

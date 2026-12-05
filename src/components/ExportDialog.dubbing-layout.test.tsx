@@ -11,7 +11,7 @@
 // the deliverables, so they get the top of the dialog.
 
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { render, screen, fireEvent, within } from "@testing-library/react"
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react"
 
 import { ExportDialog } from "./ExportDialog"
 import type { CellData } from "@/hooks/useCells"
@@ -20,6 +20,7 @@ vi.mock("@/lib/export/export-service", () => ({ downloadBlob: vi.fn() }))
 vi.mock("@/hooks/useProjectCells", () => ({ useProjectCells: vi.fn() }))
 
 import { useProjectCells } from "@/hooks/useProjectCells"
+import { downloadBlob } from "@/lib/export/export-service"
 
 const mockProjectCells = vi.mocked(useProjectCells)
 
@@ -429,6 +430,110 @@ describe("subtitle VTT against audio VTT", () => {
     )
     dubbing({ audioSiblingName: null })
     openSection("VTT export")
+    expect(screen.getByRole("button", { name: /Download episode\.vtt/i })).toBeInTheDocument()
+  })
+})
+
+// ── COMEANDSEE slice 2, board 83: each file of a pair delivers on its own ──
+
+describe("an episode's two files export separately", () => {
+  const dub = (over: Record<string, unknown> = {}) =>
+    dubbing({
+      activeFileName: "207 · Dub",
+      // The Dub's takes are on its own lines; the workspace hands those over
+      // as both the rows and the recordings, with no sibling.
+      cells: [recorded("d1", 10), recorded("d2", 12)],
+      audioCells: [recorded("d1", 10), recorded("d2", 12)],
+      audioSiblingName: null,
+      dubPair: { role: "dub", otherName: "207 · Subtitles" },
+      ...over,
+    })
+  const subtitles = (over: Record<string, unknown> = {}) =>
+    dubbing({
+      activeFileName: "207 · Subtitles",
+      audioSiblingName: "207 · Dub",
+      dubPair: { role: "subtitles", otherName: "207 · Dub" },
+      ...over,
+    })
+
+  it("names the file in the window's title", () => {
+    dub()
+    expect(screen.getByRole("heading", { name: "Export · 207 · Dub" })).toBeInTheDocument()
+  })
+
+  it("gives a Dub its Audio card, armed by its own takes", () => {
+    dub()
+    const card = within(screen.getByTestId("export-audio-card"))
+    expect(card.getByText("By character")).toBeInTheDocument()
+    expect(card.getByRole("button", { name: /Export audio/i })).toBeEnabled()
+  })
+
+  it("gives a Dub a Heard lines VTT card, with no choice and no _audio name", () => {
+    dub()
+    openSection("Heard lines VTT")
+    const card = within(screen.getByTestId("export-subtitle-card"))
+    expect(screen.queryByText("VTT export")).not.toBeInTheDocument()
+    expect(card.queryByRole("radio", { name: /Audio VTT/i })).not.toBeInTheDocument()
+    // The heard lines have no translation to put a source line under.
+    expect(card.queryByText(/Include the source text/)).not.toBeInTheDocument()
+    expect(card.getByRole("button", { name: /Download 207 · Dub\.vtt/i })).toBeInTheDocument()
+    expect(screen.getByText("Export to another format")).toBeInTheDocument()
+  })
+
+  it("writes the Dub's own lines with their characters as the heard lines", async () => {
+    dub({
+      cells: [{ ...recorded("d1", 10), translated: "Whoa, whoa!" }],
+      audioCells: [{ ...recorded("other", 30), translated: "Not this one" }],
+    })
+    openSection("Heard lines VTT")
+    fireEvent.click(screen.getByRole("button", { name: /Download 207 · Dub\.vtt/i }))
+    await waitFor(() => expect(vi.mocked(downloadBlob)).toHaveBeenCalled())
+    const [blob, name] = vi.mocked(downloadBlob).mock.calls[0]
+    expect(name).toBe("207 · Dub.vtt")
+    const text = await (blob as Blob).text()
+    expect(text).toContain("<v JESUS>")
+    expect(text).toContain("Whoa, whoa!")
+    expect(text).not.toContain("Not this one")
+  })
+
+  it("gives a Subtitles file with a Dub no Audio card", () => {
+    subtitles()
+    expect(screen.getByRole("heading", { name: "Export · 207 · Subtitles" })).toBeInTheDocument()
+    expect(screen.queryByTestId("export-audio-card")).not.toBeInTheDocument()
+    expect(screen.getByTestId("export-subtitle-card")).toBeInTheDocument()
+  })
+
+  it("shows the heard lines disabled on the Subtitles file, naming the Dub", () => {
+    subtitles()
+    openSection("VTT export")
+    expect(screen.getByRole("radio", { name: /Subtitle VTT/i })).toBeChecked()
+    const audio = screen.getByRole("radio", { name: "Audio VTT · now on 207 · Dub" })
+    // Base UI marks a disabled radio with aria-disabled (it is a span).
+    expect(audio).toHaveAttribute("aria-disabled", "true")
+    fireEvent.click(audio)
+    expect(audio).not.toBeChecked()
+    expect(screen.getByRole("button", { name: /Download 207 · Subtitles\.vtt/i })).toBeInTheDocument()
+  })
+
+  it("keeps the Subtitles file on its subtitles when audio VTT was remembered", () => {
+    window.localStorage.setItem(
+      "aq.exportdlg.v1",
+      JSON.stringify([
+        { userId: "local", projectId: "p1", state: { subtitleTarget: "audio", section: "audio" } },
+      ]),
+    )
+    subtitles()
+    // The remembered Audio section is not there, so the subtitles open.
+    expect(screen.getByRole("button", { name: /Download 207 · Subtitles\.vtt/i })).toBeVisible()
+    expect(screen.getByRole("radio", { name: /Subtitle VTT/i })).toBeChecked()
+  })
+
+  it("leaves a subtitle file without a Dub exactly as it was", () => {
+    dubbing({ audioSiblingName: null })
+    expect(screen.getByRole("heading", { name: "Export" })).toBeInTheDocument()
+    expect(screen.getByTestId("export-audio-card")).toBeInTheDocument()
+    openSection("VTT export")
+    expect(screen.queryByRole("radio", { name: /Audio VTT/i })).not.toBeInTheDocument()
     expect(screen.getByRole("button", { name: /Download episode\.vtt/i })).toBeInTheDocument()
   })
 })

@@ -13,8 +13,17 @@
 // `reload()` re-reads the subtitles (the Pull window does, so its counts are
 // never older than the moment it opened). Offline, the read fails and `status`
 // says so; nothing is written from a failed read.
+//
+// COMEANDSEE slice 2 (board 80 I): a third one-shot read, the open Dub's OWN
+// target rows in the open language (the same paged read, after first paint),
+// kept only for what each line was last pulled with (`pulledText`) →
+// `pulled`. A pull, its Undo and Redo patch it locally (`patchPulled`), so the
+// mark follows without a re-read; a local patch also outlives a read that
+// lands after it. Fallback: an older server sends no `pulledText`, so the map
+// stays empty and no "subtitle changed" mark ever shows (exactly slice 1);
+// a failed read leaves it empty too. No per-line request.
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { useFileCellLinks } from "@/hooks/useFileCellLinks"
 import type { PullSubtitleLine } from "@/lib/dub/pull-linked-text"
@@ -44,9 +53,14 @@ export interface UseDubLinkedTextResult {
   subtitles: ReadonlyMap<string, PullSubtitleLine>
   status: DubLinkedStatus
   reload(): Promise<ReadonlyMap<string, PullSubtitleLine> | null>
+  /** Dub line id → what the last pull put there (only lines with a record). */
+  pulled: ReadonlyMap<string, string>
+  /** Record (text) or clear (null) lines' pull records locally, after a pull, Undo or Redo. */
+  patchPulled(entries: ReadonlyArray<{ cellId: string; text: string | null }>): void
 }
 
 const EMPTY: ReadonlyMap<string, PullSubtitleLine> = new Map()
+const NO_PULLS: ReadonlyMap<string, string> = new Map()
 
 export function useDubLinkedText({
   projectId,
@@ -106,5 +120,51 @@ export function useDubLinkedText({
     void read()
   }, [read])
 
-  return { links, linksLoaded, linksError: Boolean(linksReadError), subtitles, status, reload: read }
+  // ── 80 I: the Dub's own pull records ──
+  const [serverPulled, setServerPulled] = useState<ReadonlyMap<string, string>>(NO_PULLS)
+  // Local patches since this Dub/lane opened: text = recorded, null = cleared.
+  const [localPulled, setLocalPulled] = useState<ReadonlyMap<string, string | null>>(new Map())
+  useEffect(() => {
+    setServerPulled(NO_PULLS)
+    setLocalPulled(new Map())
+    if (!active || !projectId || !dubFileId) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const token = await getTokenRef.current(dubFileId)
+        if (!token) throw new Error("No read token for the dub file")
+        const rows = await fetchAllFileCells(projectId, dubFileId, token, "target", lane || undefined)
+        if (cancelled) return
+        const byId = new Map<string, string>()
+        for (const row of rows) {
+          if ((row.targetLang ?? "") !== lane) continue
+          if (typeof row.pulledText === "string") byId.set(row.cellId, row.pulledText)
+        }
+        setServerPulled(byId)
+      } catch (cause) {
+        // No record read = no "subtitle changed" mark (slice 1's behaviour).
+        if (!cancelled) console.warn("[dub] couldn't read the dub's pull records", cause)
+      }
+    })()
+    return () => { cancelled = true }
+  }, [active, projectId, dubFileId, lane])
+  const patchPulled = useCallback((entries: ReadonlyArray<{ cellId: string; text: string | null }>) => {
+    if (entries.length === 0) return
+    setLocalPulled((cur) => {
+      const next = new Map(cur)
+      for (const e of entries) next.set(e.cellId, e.text)
+      return next
+    })
+  }, [])
+  const pulled = useMemo<ReadonlyMap<string, string>>(() => {
+    if (localPulled.size === 0) return serverPulled
+    const merged = new Map(serverPulled)
+    for (const [cellId, text] of localPulled) {
+      if (text === null) merged.delete(cellId)
+      else merged.set(cellId, text)
+    }
+    return merged
+  }, [serverPulled, localPulled])
+
+  return { links, linksLoaded, linksError: Boolean(linksReadError), subtitles, status, reload: read, pulled, patchPulled }
 }

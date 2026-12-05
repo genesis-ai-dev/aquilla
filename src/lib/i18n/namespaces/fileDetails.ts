@@ -20,6 +20,10 @@ export const fileDetails = defineNamespace({
     // Media redesign slice 2: a language that counts its recordings.
     "fileDetails.audioProgressValue": "{recorded} of {total} lines recorded · {approved} validated",
     "fileDetails.bothProgressValue": "{done} of {total} lines done on text and audio",
+    // COMEANDSEE slice 2 (board 77 C, Q84): a Dub file's own Delivers.
+    "fileDetails.delivers": "Delivers",
+    "fileDetails.deliversInfoLabel": "About what this file delivers",
+    "fileDetails.deliversDubInfo": "A Dub starts audio only: its recordings are its progress. Switched to text and audio, it also counts its text, and shows two bars.",
     "fileDetails.rename": "Rename",
     "fileDetails.reimport": "Re-import",
     "fileDetails.renameDialogTitle": "Rename file",
@@ -57,6 +61,20 @@ export const fileDetails = defineNamespace({
           "Metadata row label for the file's source format (value is an acronym like " +
           "USFM or DOCX). Short noun.",
         maxLength: 20,
+      },
+      "fileDetails.delivers": {
+        description:
+          "Metadata row label on a Dub file (the dubbing workflow's file of heard lines and " +
+          "recordings): what the file delivers, Audio or Text and audio. Same word as the " +
+          "'Delivers' choice in Project settings → Languages.",
+      },
+      "fileDetails.deliversInfoLabel": {
+        description: "Screen-reader label of the (i) button beside 'Delivers' on a Dub file; it opens a short explanation.",
+      },
+      "fileDetails.deliversDubInfo": {
+        description:
+          "Explanation opened by the (i) beside 'Delivers' on a Dub file. 'Dub' is the product's " +
+          "name for the file of heard lines in a dubbing episode; 'two bars' are the file's progress bars.",
       },
       "fileDetails.corpus": {
         description:

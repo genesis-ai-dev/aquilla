@@ -173,6 +173,14 @@ describe("what the performer reads", () => {
     expect(screen.getByTestId("rec-cue-reference")).toHaveTextContent("Whoa!")
   })
 
+  it("says plainly when a heard line has no text at all, and still shows the cue (COMEANDSEE slice 2, board 81 C)", () => {
+    // Cue 34 of 207: a background exclamation, no subtitle, no Dub text yet.
+    renderModal(() => ({ text: "", reference: "Whoa, whoa, whoa, whoa!", noText: true }))
+    expect(screen.getByTestId("rec-no-text")).toHaveTextContent("No text to read. Record what you hear in the film.")
+    expect(screen.getByTestId("rec-read-aloud")).not.toHaveTextContent("not translated")
+    expect(screen.getByTestId("rec-cue-reference")).toHaveTextContent("This cue: Whoa, whoa, whoa, whoa!")
+  })
+
   // THE REGRESSION (Sam, 2026-08-14: "video in the recording modal has been
   // lost… no expand video button anymore"). Recording moved onto the audio
   // cues, so `activeCell.fileId` became the hidden cue sibling — which carries

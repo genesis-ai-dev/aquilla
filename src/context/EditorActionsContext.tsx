@@ -283,6 +283,19 @@ export interface PullLinkedTextActions {
   holdsLinked(cellId: string, text: string): boolean
   /** The Subtitles file's name, for the mark. */
   subtitlesName: string
+  /**
+   * COMEANDSEE slice 2 (board 80 I): the line was pulled, and its linked
+   * subtitles' text has changed since — "subtitle changed · Pull again",
+   * drawn instead of the "pulled from" mark. False without a pull record
+   * (never pulled, emptied since, or an older server), which is slice 1.
+   */
+  changedFor(cellId: string, text: string): boolean
+  /**
+   * Board 80 I / I2: Pull again. An untouched line (it still holds exactly
+   * what was pulled) is refilled at once, as one Undo step; a line edited
+   * since the pull asks first ("Pull again into line N?").
+   */
+  pullAgain(cellId: string): void
 }
 
 const EditorActionsContext = createContext<EditorActionsContextValue>({})

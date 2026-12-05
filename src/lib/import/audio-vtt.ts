@@ -159,6 +159,10 @@ export interface UploadAudioCueFileArgs {
   /** Names the sibling after its anchor, so the two are recognisable together
    *  in the one place siblings do surface: the server's row. */
   anchorFileName: string
+  /** The Dub's own name, when the caller has chosen one (the dubbing-episode
+   *  import names both files after the episode, board 78). Absent: named
+   *  after its anchor, `dubFileName`. */
+  name?: string
   /** The picked file's name, kept in the import manifest as provenance. */
   sourceFileName: string
   cues: TranslatableString[]
@@ -237,7 +241,7 @@ export async function uploadAudioCueFile(
     fileId,
     file: {
       id: uuidv7(),
-      name: dubFileName(args.anchorFileName),
+      name: args.name ?? dubFileName(args.anchorFileName),
       fileType: "vtt",
       // `role` is the discriminator; `kind: "vtt"` keeps `fileType` deriving as
       // an ordinary subtitle type, so no FileType union has to learn about it.

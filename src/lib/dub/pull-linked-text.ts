@@ -103,3 +103,50 @@ export function holdsLinkedText(
   if (own === "") return false
   return own === linkedTextFor(line.id, textForCue, subtitles).trim()
 }
+
+// ── COMEANDSEE slice 2 (board 80 I / I2): "subtitle changed · Pull again" ──
+//
+// A pull leaves a record on the line: the exact text it put there
+// (`cells.pulled_text`, read back as `pulledText`). Three strings decide
+// everything, compared trimmed like the mark above:
+//   - the line's text now,
+//   - the record (what the last pull put there; none when never pulled or
+//     emptied since),
+//   - the linked subtitles' text now (`linkedTextFor`).
+// The subtitle changed when the record differs from the subtitles now. Whether
+// the line is "yours" is whether it differs from the record. The line is never
+// overwritten by the mark; "Pull again" refills an untouched line, and asks
+// first on a line you edited.
+
+export interface PulledLineState {
+  /** The line's own text now. */
+  text: string
+  /** What the last pull put on the line; null/undefined when there is no record. */
+  pulled: string | null | undefined
+  /** The linked subtitles' text now ("" when none or not translated). */
+  linkedNow: string
+}
+
+/**
+ * Board 80 I: show "subtitle changed · Pull again" on this line. Only a
+ * non-empty line with a record, whose subtitles now hold different text than
+ * was pulled, and something to pull again (the subtitles have text, and it is
+ * not already what the line holds).
+ */
+export function subtitleChangedSincePull({ text, pulled, linkedNow }: PulledLineState): boolean {
+  const own = text.trim()
+  if (own === "" || pulled == null) return false
+  const record = pulled.trim()
+  const now = linkedNow.trim()
+  if (record === "" || now === "") return false
+  return record !== now && own !== now
+}
+
+/**
+ * Board 80 I / I2: what "Pull again" does on this line — refill it at once
+ * ("untouched": it still holds exactly what was pulled), or ask first
+ * ("edited": someone changed it since the pull).
+ */
+export function pullAgainKind({ text, pulled }: Pick<PulledLineState, "text" | "pulled">): "untouched" | "edited" {
+  return pulled != null && text.trim() === pulled.trim() ? "untouched" : "edited"
+}

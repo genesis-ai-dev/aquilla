@@ -247,6 +247,8 @@ export const audio = defineNamespace({
     "audio.recordingModal.readAloudLabel": "Read aloud",
     "audio.recordingModal.editTextTooltip": "Edit this text",
     "audio.recordingModal.notTranslated": "not translated",
+    // COMEANDSEE slice 2 (board 81 C): a heard line with no text and none linked.
+    "audio.recordingModal.noTextToRead": "No text to read. Record what you hear in the film.",
     "audio.recordingModal.countingHint": "Recording starts in…",
     "audio.recordingModal.countingGo": "GO",
     "audio.recordingModal.recordingStatus": "Recording",
@@ -2085,6 +2087,13 @@ export const audio = defineNamespace({
           "Tooltip and screen-reader label on the small pencil beside the 'Read aloud' " +
           "caption. Clicking it closes the recorder and puts the cursor in this line's " +
           "translation in the editor, so a mistake in the script can be fixed right away.",
+      },
+      "audio.recordingModal.noTextToRead": {
+        description:
+          "Italic line shown in the recorder, where the script to read aloud would be, for a heard line " +
+          "(dubbing) that has no text of its own and no subtitle linked to it, e.g. a background " +
+          "exclamation. The performer records what they hear in the film instead. Below it the cue's " +
+          "own English is shown after 'This cue:'.",
       },
       "audio.recordingModal.notTranslated": {
         description:

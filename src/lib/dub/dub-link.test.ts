@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest"
 
 import { isHiddenTimelineFile, isListedFile, type FileReference } from "@/lib/parsers/types"
-import { buildFileLinks, dubFileName, newestDubBySubtitles, withDubDefaults } from "./dub-link"
+import { buildFileLinks, dubFileName, filmOwnerId, formatFilmLength, lineUpCandidates, newestDubBySubtitles, withDubDefaults } from "./dub-link"
 
 const file = (over: Partial<FileReference>): FileReference => ({
   id: "x",
@@ -54,13 +54,20 @@ describe("withDubDefaults", () => {
     expect(shown.corpusMarker).toBe("The Chosen · Season 2")
   })
 
-  it("never borrows the film: the film controls write what they read", () => {
+  it("plays its Subtitles file's film: one film per episode (slice 2)", () => {
     const [, shown] = withDubDefaults([subtitles, dub])
-    expect(shown.coreMediaUrl).toBeUndefined()
+    expect(shown.coreMediaUrl).toBe("https://cdn.example/207/master.m3u8")
+  })
+
+  it("shows the Subtitles file's film even over a film stored on the Dub, and none when it has none", () => {
+    const stray = { ...dub, coreMediaUrl: "https://cdn.example/other.m3u8" }
+    expect(withDubDefaults([subtitles, stray])[1].coreMediaUrl).toBe("https://cdn.example/207/master.m3u8")
+    const bare = { ...subtitles, coreMediaUrl: undefined }
+    expect(withDubDefaults([bare, stray])[1].coreMediaUrl).toBeNull()
   })
 
   it("keeps the Dub's own folder", () => {
-    const own = { ...dub, corpusMarker: "Dubs" }
+    const own = { ...dub, corpusMarker: "Dubs", coreMediaUrl: subtitles.coreMediaUrl }
     const files = [subtitles, own]
     expect(withDubDefaults(files)).toBe(files)
   })
@@ -74,5 +81,41 @@ describe("withDubDefaults", () => {
 describe("dubFileName", () => {
   it("names a new Dub after its Subtitles file", () => {
     expect(dubFileName("The Chosen 207 - Reckoning")).toBe("The Chosen 207 - Reckoning · Dub")
+  })
+})
+
+describe("filmOwnerId", () => {
+  it("sends a Dub's film controls to its Subtitles file, so a film is never stored on a Dub", () => {
+    expect(filmOwnerId("0194-dub", [subtitles, dub])).toBe("0193-sub")
+    expect(filmOwnerId("0193-sub", [subtitles, dub])).toBe("0193-sub")
+  })
+
+  it("keeps a Dub whose Subtitles file is gone on itself", () => {
+    expect(filmOwnerId("0194-dub", [dub])).toBe("0194-dub")
+  })
+})
+
+describe("lineUpCandidates", () => {
+  it("lists its own Subtitles file first and pickable; other files say whether they share the film", () => {
+    const sameFilm = file({ id: "0195-alt", name: "207 · Subtitles (alt)", coreMediaUrl: subtitles.coreMediaUrl })
+    const shown = withDubDefaults([other, subtitles, dub, sameFilm])
+    const list = lineUpCandidates(shown[2], shown)
+    expect(list.map((c) => [c.id, c.sameFilm, c.pickable])).toEqual([
+      ["0193-sub", true, true],
+      ["0195-alt", true, false],
+      ["0190-206", false, false],
+    ])
+  })
+
+  it("never offers a hidden companion", () => {
+    const track = file({ id: "0196-track", role: "timeline-content" })
+    expect(lineUpCandidates(dub, [subtitles, dub, track]).map((c) => c.id)).toEqual(["0193-sub"])
+  })
+})
+
+describe("formatFilmLength", () => {
+  it("says 42:06 for episode 207, and hours when there are any", () => {
+    expect(formatFilmLength(2526)).toBe("42:06")
+    expect(formatFilmLength(3723)).toBe("1:02:03")
   })
 })

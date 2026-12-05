@@ -989,6 +989,9 @@ export const importExport = defineNamespace({
     "importExport.dialog.srtExportSectionTitle": "SRT export",
     "importExport.dialog.vttExportSectionTitle": "VTT export",
     "importExport.dialog.subtitleTargetGroupAriaLabel": "Which subtitles to export",
+    "importExport.dialog.titleWithFile": "Export · {fileName}",
+    "importExport.dialog.heardLinesSectionTitle": "Heard lines {format}",
+    "importExport.dialog.audioTargetOnDub": "Audio {format} · now on {dubName}",
     "importExport.dialog.lossyWarningAriaLabel": "Lossy format warning",
     "importExport.dialog.lossyWarningText":
       "This format is lossy — inline markup, paragraph structure, and some metadata will not " +
@@ -1848,6 +1851,80 @@ export const importExport = defineNamespace({
     "importExport.recordingChoice.transcribeAndImport": "Transcribe and import",
     "importExport.recordingChoice.findsLines": "It finds the lines from the words, at sentence ends and real pauses, and fills in each line's text.",
     "importExport.recordingChoice.later": "You can import the recording whole now and transcribe it later.",
+    // COMEANDSEE slice 2 (board 78): a dubbing episode's files dropped together.
+    "importExport.dubEpisode.title": "Import preview",
+    "importExport.dubEpisode.description": "{episode} · each file's role, read from its contents. Change a role with its menu.",
+    "importExport.dubEpisode.list": "Files and their roles",
+    "importExport.dubEpisode.holdsSubtitles": plural({
+      one: "Subtitles · {count} cue · {from} – {to}",
+      other: "Subtitles · {count} cues · {from} – {to}",
+    }),
+    "importExport.dubEpisode.holdsCues": plural({
+      one: "Heard lines · {count} cue, with a speaker",
+      other: "Heard lines · {count} cues, every one with a speaker",
+    }),
+    "importExport.dubEpisode.holdsSheet": plural({
+      one: "{count} row · {characters} characters",
+      other: "{count} rows · {characters} characters",
+    }),
+    "importExport.dubEpisode.holdsSheetCamera": plural({
+      one: "{count} row · {characters} characters · camera on/off",
+      other: "{count} rows · {characters} characters · camera on/off",
+    }),
+    "importExport.dubEpisode.dubSheetName": "speakers in {fileName}",
+    "importExport.dubEpisode.holdsDubSheet": plural({ one: "{count} character", other: "{count} characters" }),
+    "importExport.dubEpisode.holdsFilm": "Film · {length}",
+    "importExport.dubEpisode.holdsFilmUnknown": "Film",
+    "importExport.dubEpisode.roleSubtitles": "Subtitle file",
+    "importExport.dubEpisode.roleCues": "Dubbing cue file",
+    "importExport.dubEpisode.roleSheet": "Subtitle character sheet",
+    "importExport.dubEpisode.roleDubSheet": "Dub character sheet",
+    "importExport.dubEpisode.roleFilm": "The film",
+    "importExport.dubEpisode.roleNone": "Leave out",
+    "importExport.dubEpisode.roleMenu": "Role of {fileName}",
+    "importExport.dubEpisode.makesTitle": "This makes two files, linked",
+    "importExport.dubEpisode.makesSubtitles": plural({
+      one: "{count} line · text · subtitle sheet",
+      other: "{count} lines · text · subtitle sheet",
+    }),
+    "importExport.dubEpisode.makesSubtitlesNoSheet": plural({ one: "{count} line · text", other: "{count} lines · text" }),
+    "importExport.dubEpisode.makesDub": plural({
+      one: "{count} line · audio only · cue file speakers",
+      other: "{count} lines · audio only · cue file speakers",
+    }),
+    "importExport.dubEpisode.lineUp": "Both follow the film. Lined up by time: {matched}; {unmatched}.",
+    "importExport.dubEpisode.lineUpMatched": plural({
+      one: "{count} heard line matches a subtitle",
+      other: "{count} heard lines match a subtitle",
+    }),
+    "importExport.dubEpisode.lineUpUnmatched": plural({ one: "{count} matches none", other: "{count} match none" }),
+    "importExport.dubEpisode.dubOnlyTitle": plural({
+      one: "{count} character is only on the dub sheet",
+      other: "{count} characters are only on the dub sheet",
+    }),
+    "importExport.dubEpisode.dubOnlyLines": plural({ one: "{name} ({count} line)", other: "{name} ({count} lines)" }),
+    "importExport.dubEpisode.dubOnlyNote":
+      "Each file keeps its own sheet. These are listed for a lead in the character check; until a lead " +
+      "settles one, the Dub keeps its own sheet's answer.",
+    "importExport.dubEpisode.dubOnlyCamera": "The dub sheet has no camera, so the Dub takes the camera from the subtitle sheet.",
+    "importExport.dubEpisode.incomplete": "Give one file the Subtitle file role and one the Dubbing cue file role to import this episode.",
+    "importExport.dubEpisode.import": "Import 2 files",
+    "importExport.dubEpisode.offline": "A dubbing episode can't be imported while offline.",
+    "importExport.dubEpisode.progressSubtitles": "Importing {name}…",
+    "importExport.dubEpisode.progressSubtitlesCount": "Importing {name} — {done} of {total} lines…",
+    "importExport.dubEpisode.progressOpening": "Opening {name}…",
+    "importExport.dubEpisode.progressSheet": "Applying the subtitle character sheet to {name}…",
+    "importExport.dubEpisode.progressFilm": "Linking the film to {name}…",
+    "importExport.dubEpisode.failed": "Couldn't import {name}: {reason}",
+    "importExport.dubEpisode.done": plural({
+      one: "{subtitles} and {dub} are in, linked. {count} heard line matches a subtitle.",
+      other: "{subtitles} and {dub} are in, linked. {count} heard lines match a subtitle.",
+    }),
+    "importExport.dubEpisode.dubNotMade":
+      "{name} is in, but its Dub wasn't made. Add it on the timeline with Sources › Source cues.",
+    "importExport.dubEpisode.sheetNotApplied":
+      "The subtitle character sheet doesn't fit {name}, so it wasn't applied. Import it with Import characters.",
+    "importExport.dubEpisode.filmNotLinked": "The film couldn't be linked to {name}. Link it with Film on the timeline.",
   },
   context: {
     _context: {
@@ -2835,6 +2912,26 @@ export const importExport = defineNamespace({
       "importExport.dialog.subtitleTargetGroupAriaLabel": {
         description:
           "Accessible name for the radio group choosing which subtitles to export: the translated lines, or the lines heard in the recorded audio.",
+      },
+      "importExport.dialog.titleWithFile": {
+        description:
+          "Title of the Export dialog when the open file is one half of a dubbing episode (its Subtitles file or its Dub). " +
+          "The two files export separately, so the title names the one being exported.",
+        placeholders: { fileName: "The open file's name, e.g. \"207 · Dub\" — not translated." },
+      },
+      "importExport.dialog.heardLinesSectionTitle": {
+        description:
+          "Heading of the Export dialog's subtitle card on a Dub file: the subtitle file of the lines heard in the recorded audio, each with its character.",
+        placeholders: { format: "Subtitle format name, \"VTT\" or \"SRT\" — not translated." },
+      },
+      "importExport.dialog.audioTargetOnDub": {
+        description:
+          "A disabled choice in the Export dialog's subtitle card on a Subtitles file that has a Dub: the heard-lines subtitle file " +
+          "is no longer exported here but from the Dub file, which this names.",
+        placeholders: {
+          format: "Subtitle format name, \"VTT\" or \"SRT\" — not translated.",
+          dubName: "The Dub file's name, e.g. \"207 · Dub\" — not translated.",
+        },
       },
       "importExport.dialog.lossyWarningAriaLabel": {
         description: "Accessible name for the lossy-format warning banner on the Export dialog.",
@@ -5615,6 +5712,53 @@ export const importExport = defineNamespace({
       "importExport.recordingChoice.transcribeAndImport": { description: "Primary button of the cost step: import the recording(s) and transcribe them, finding their lines.", maxLength: 32 },
       "importExport.recordingChoice.findsLines": { description: "Note in the cost step: what transcribing does to the recording." },
       "importExport.recordingChoice.later": { description: "Added after the reason transcription isn't available, in the last import step." },
+      // COMEANDSEE slice 2 (board 78): the dubbing-episode import preview. An
+      // episode of a dubbed film arrives as a subtitle file, a dubbing cue file
+      // (what is actually SAID in the film, each cue naming its speaker), a
+      // subtitle character sheet and the film. One import makes two linked files
+      // from them: "<episode> · Subtitles" (text) and "<episode> · Dub" (audio).
+      "importExport.dubEpisode.title": { description: "Title of the preview shown when the files of one dubbing episode are dropped into the Import window together.", maxLength: 40 },
+      "importExport.dubEpisode.description": { description: "Line under the preview's title. Starts with the episode's name, then says each file's role was read from what is inside it and can be changed with the menu on its row.", placeholders: { episode: "The episode's name, taken from the subtitle file's name, e.g. 'TheChosen_207_en_SingleSpeaker_v2'. Do not translate." } },
+      "importExport.dubEpisode.list": { description: "Accessible name of the list of dropped files and their roles (screen readers only)." },
+      "importExport.dubEpisode.holdsSubtitles": { description: "What the subtitle file holds, under its name in the preview: how many subtitle cues and the time they run from and to.", placeholders: { count: "Number of subtitle cues; governs the plural.", from: "Time of the first cue, e.g. '0:37'.", to: "End of the last cue, e.g. '40:23'." } },
+      "importExport.dubEpisode.holdsCues": { description: "What the dubbing cue file holds: its heard lines (what is spoken in the film), every one naming who speaks it.", placeholders: { count: "Number of cues; governs the plural." } },
+      "importExport.dubEpisode.holdsSheet": { description: "What the subtitle character sheet (a spreadsheet) holds: its rows and how many different characters it names.", placeholders: { count: "Number of rows; governs the plural.", characters: "Number of different characters (always several)." } },
+      "importExport.dubEpisode.holdsSheetCamera": { description: "Same as holdsSheet, for a sheet that also says whether each line's speaker is on camera or off.", placeholders: { count: "Number of rows; governs the plural.", characters: "Number of different characters (always several)." } },
+      "importExport.dubEpisode.dubSheetName": { description: "Name shown in the row for the Dub character sheet, which is not a file: it is the list of speakers named inside the cue file.", placeholders: { fileName: "The cue file's name, e.g. '207_audio_timestamps.vtt'. Do not translate." } },
+      "importExport.dubEpisode.holdsDubSheet": { description: "What the Dub character sheet holds: how many different speakers the cue file names.", placeholders: { count: "Number of characters; governs the plural." } },
+      "importExport.dubEpisode.holdsFilm": { description: "What the film file is, under its name.", placeholders: { length: "The film's length, e.g. '42:06'." } },
+      "importExport.dubEpisode.holdsFilmUnknown": { description: "Shown under the film's name when its length could not be read." },
+      "importExport.dubEpisode.roleSubtitles": { description: "A role in the preview's menu: this file is the episode's subtitles (it becomes the Subtitles file).", maxLength: 32 },
+      "importExport.dubEpisode.roleCues": { description: "A role in the preview's menu: this file is the dubbing cue file (it becomes the Dub).", maxLength: 32 },
+      "importExport.dubEpisode.roleSheet": { description: "A role in the preview's menu: this spreadsheet names the character (and camera) of each subtitle line.", maxLength: 32 },
+      "importExport.dubEpisode.roleDubSheet": { description: "The role shown for the speakers inside the cue file: the Dub's own character sheet.", maxLength: 32 },
+      "importExport.dubEpisode.roleFilm": { description: "A role in the preview's menu: this video is the episode's film.", maxLength: 32 },
+      "importExport.dubEpisode.roleNone": { description: "A role in the preview's menu: leave this file out of the import.", maxLength: 32 },
+      "importExport.dubEpisode.roleMenu": { description: "Accessible name of the role menu on a file's row (screen readers only).", placeholders: { fileName: "The file's name. Do not translate." } },
+      "importExport.dubEpisode.makesTitle": { description: "Heading of the box that says what the import will make: two files, linked to each other." },
+      "importExport.dubEpisode.makesSubtitles": { description: "Shown after the Subtitles file's name in that box: its lines, that it holds text, and that the subtitle character sheet goes on it.", placeholders: { count: "Number of lines; governs the plural." } },
+      "importExport.dubEpisode.makesSubtitlesNoSheet": { description: "Same as makesSubtitles when no subtitle character sheet was dropped.", placeholders: { count: "Number of lines; governs the plural." } },
+      "importExport.dubEpisode.makesDub": { description: "Shown after the Dub's name in that box: its lines, that it holds audio only, and that its characters are the speakers in the cue file.", placeholders: { count: "Number of lines; governs the plural." } },
+      "importExport.dubEpisode.lineUp": { description: "Last line of that box: both files play against the film, and how the heard lines pair with subtitles by time. The two counts are lineUpMatched and lineUpUnmatched.", placeholders: { matched: "importExport.dubEpisode.lineUpMatched, already filled in.", unmatched: "importExport.dubEpisode.lineUpUnmatched, already filled in." } },
+      "importExport.dubEpisode.lineUpMatched": { description: "Fragment inside lineUp: how many heard lines pair with at least one subtitle.", placeholders: { count: "Number of heard lines; governs the plural." } },
+      "importExport.dubEpisode.lineUpUnmatched": { description: "Fragment inside lineUp, after lineUpMatched: how many heard lines pair with no subtitle (they are heard lines too).", placeholders: { count: "Number of heard lines; governs the plural." } },
+      "importExport.dubEpisode.dubOnlyTitle": { description: "Heading of the amber note listing characters the cue file names that the subtitle character sheet does not.", placeholders: { count: "Number of such characters; governs the plural." } },
+      "importExport.dubEpisode.dubOnlyLines": { description: "One character in that note, with how many heard lines they have. Several are joined with ' · '.", placeholders: { name: "The character's name as the cue file writes it. Do not translate.", count: "Number of heard lines; governs the plural." } },
+      "importExport.dubEpisode.dubOnlyNote": { description: "Explains, in that note, that the two files keep separate character sheets, and what happens to a disagreement until a lead settles it in the character check." },
+      "importExport.dubEpisode.dubOnlyCamera": { description: "Added to that note when the subtitle sheet says who is on camera: the cue file does not, so the Dub takes the camera from the subtitles." },
+      "importExport.dubEpisode.incomplete": { description: "Shown instead of the 'makes two files' box when the role menus leave no subtitle file or no cue file. Names the two roles as the menus write them." },
+      "importExport.dubEpisode.import": { description: "Primary button of the preview: import the episode as its two files.", maxLength: 32 },
+      "importExport.dubEpisode.offline": { description: "Error when the import is started with no network." },
+      "importExport.dubEpisode.progressSubtitles": { description: "Progress message while the subtitles file is being made.", placeholders: { name: "The new file's name, e.g. 'TheChosen_207 · Subtitles'. Do not translate." } },
+      "importExport.dubEpisode.progressSubtitlesCount": { description: "Same progress message with how many of its lines are saved so far.", placeholders: { name: "The new file's name. Do not translate.", done: "Lines saved so far.", total: "All its lines." } },
+      "importExport.dubEpisode.progressOpening": { description: "Progress message while the new subtitles file opens, before the Dub is made from it.", placeholders: { name: "The new file's name. Do not translate." } },
+      "importExport.dubEpisode.progressSheet": { description: "Progress message while the subtitle character sheet's characters are written onto the Subtitles file.", placeholders: { name: "The Subtitles file's name. Do not translate." } },
+      "importExport.dubEpisode.progressFilm": { description: "Progress message while the film is uploaded and linked to the Subtitles file.", placeholders: { name: "The Subtitles file's name. Do not translate." } },
+      "importExport.dubEpisode.failed": { description: "Error when the Subtitles file could not be made; nothing was made.", placeholders: { name: "The file's name. Do not translate.", reason: "The error message, already in the reader's language or plain technical text." } },
+      "importExport.dubEpisode.done": { description: "Success message at the end: both files are made and linked, and how many heard lines paired with a subtitle.", placeholders: { subtitles: "The Subtitles file's name. Do not translate.", dub: "The Dub's name. Do not translate.", count: "Number of heard lines that paired; governs the plural." } },
+      "importExport.dubEpisode.dubNotMade": { description: "Warning when the Subtitles file was made but the Dub was not. Says how to add it later: the timeline's Sources menu, item Source cues.", placeholders: { name: "The Subtitles file's name. Do not translate." } },
+      "importExport.dubEpisode.sheetNotApplied": { description: "Warning when the subtitle character sheet's rows don't match the new file's lines, so it was left off. 'Import characters' is the existing dialog's name.", placeholders: { name: "The Subtitles file's name. Do not translate." } },
+      "importExport.dubEpisode.filmNotLinked": { description: "Warning when the film could not be uploaded or linked. 'Film' is the timeline's existing Film control.", placeholders: { name: "The Subtitles file's name. Do not translate." } },
     },
   },
   surfaces: [],

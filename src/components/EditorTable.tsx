@@ -25,6 +25,7 @@ import {
   ArrowUp,
   ArrowDown,
   ArrowDownToLine,
+  TriangleAlert,
   Clock,
   Copy,
   MoreHorizontal,
@@ -6562,7 +6563,11 @@ function EditorRow({
   const onPullLinkedForCell = pullLinkedText && editable && pullLinkedText.offered(cell.id, rowTargetText)
     ? () => pullLinkedText.pull(cell.id)
     : undefined
-  const pulledFromName = pullLinkedText?.holdsLinked(cell.id, rowTargetText) ? pullLinkedText.subtitlesName : null
+  // COMEANDSEE slice 2 (board 80 I): "subtitle changed · Pull again" takes the
+  // "pulled from" mark's place when the line's subtitle changed since its pull.
+  const subtitleChanged = pullLinkedText?.changedFor(cell.id, rowTargetText) ?? false
+  const pulledFromName = !subtitleChanged && pullLinkedText?.holdsLinked(cell.id, rowTargetText) ? pullLinkedText.subtitlesName : null
+  const onPullAgainForCell = subtitleChanged && pullLinkedText && editable ? () => pullLinkedText.pullAgain(cell.id) : undefined
   // AQU-2426: a line of source audio (never a take) can be split into lines,
   // and a whole recording over about a minute says it isn't split yet.
   const sourceLine = useMemo(
@@ -9953,6 +9958,28 @@ function EditorRow({
               >
                 <ArrowDownToLine className="h-3 w-3 shrink-0" aria-hidden="true" />
                 <span className="truncate">{t("editor.dub.pulledMark", { name: pulledFromName })}</span>
+              </span>
+            )}
+            {subtitleChanged && (
+              <span
+                data-testid={`dub-changed-mark-${cell.id}`}
+                className="inline-flex min-w-0 items-center gap-1 text-[11.5px] leading-none text-amber-700 dark:text-amber-400"
+              >
+                <TriangleAlert className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span className="truncate">{t("editor.dub.changedMark")}</span>
+                {onPullAgainForCell && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      data-testid={`dub-pull-again-${cell.id}`}
+                      onClick={(e) => { e.stopPropagation(); onPullAgainForCell() }}
+                      className="shrink-0 rounded-sm text-sky-700 underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-sky-300"
+                    >
+                      {t("editor.dub.pullAgain")}
+                    </button>
+                  </>
+                )}
               </span>
             )}
             <CellPresenceBadges peers={remoteCellPresence} />

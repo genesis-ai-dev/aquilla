@@ -1,0 +1,121 @@
+// Board 78 B and 78.2: the dubbing-episode import preview, on 207's own shapes.
+
+import { describe, expect, it, vi } from "vitest"
+import { render, screen, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+
+import { DubEpisodeImportPreview } from "./DubEpisodeImportPreview"
+import { detectEpisodeRoles, readEpisodeSheet, type EpisodeInput } from "@/lib/dub/dub-episode-import"
+import { HEARD_207_VTT, SHEET_207_CSV, SUBTITLES_207_VTT } from "@/lib/dub/dub-episode-import.fixtures"
+import { parseAudioVtt } from "@/lib/import/audio-vtt"
+import { parseCsvToSheet } from "@/lib/parsers/spreadsheet"
+import { parseTextFormat } from "@/lib/parsers/parse-text-formats"
+
+const subtitle = (key: string, name: string, text: string): EpisodeInput => ({
+  key, name, kind: "subtitle",
+  subtitleCues: parseTextFormat({ fileType: "vtt", text, name })[0]!.strings,
+  heardCues: parseAudioVtt(text).cues,
+})
+const sheet = readEpisodeSheet([parseCsvToSheet(SHEET_207_CSV, "207_subs_split_camera.xlsx")])!
+const INPUTS: EpisodeInput[] = [
+  // Dropped in no particular order.
+  { key: "film", name: "TheChosen_207.mp4", kind: "film", durationSec: 2526.4 },
+  subtitle("cues", "207_audio_timestamps.vtt", HEARD_207_VTT),
+  { key: "sheet", name: "207_subs_split_camera.xlsx", kind: "sheet", sheetRows: sheet.rows, sheetHasCamera: sheet.hasCamera },
+  subtitle("subs", "TheChosen_207_en_SingleSpeaker_v2.vtt", SUBTITLES_207_VTT),
+]
+const ROLES = detectEpisodeRoles(INPUTS)!
+
+function renderPreview() {
+  const onImport = vi.fn()
+  const onCancel = vi.fn()
+  render(<DubEpisodeImportPreview inputs={INPUTS} initialRoles={ROLES} onImport={onImport} onCancel={onCancel} />)
+  return { onImport, onCancel }
+}
+
+describe("DubEpisodeImportPreview", () => {
+  it("names the episode and says the roles were read from the files", () => {
+    renderPreview()
+    expect(screen.getByRole("heading", { name: "Import preview" })).toBeInTheDocument()
+    expect(screen.getByText(
+      "TheChosen_207_en_SingleSpeaker_v2 · each file's role, read from its contents. Change a role with its menu.",
+    )).toBeInTheDocument()
+  })
+
+  it("shows five rows in the board's order, each with what it holds and its role", () => {
+    renderPreview()
+    const rows = within(screen.getByRole("list", { name: "Files and their roles" })).getAllByRole("listitem")
+    expect(rows.map((r) => r.getAttribute("data-testid"))).toEqual([
+      "dub-episode-row-subs", "dub-episode-row-cues", "dub-episode-row-sheet", "dub-episode-row-dub-sheet", "dub-episode-row-film",
+    ])
+    expect(rows[0]).toHaveTextContent("TheChosen_207_en_SingleSpeaker_v2.vtt")
+    expect(rows[0]).toHaveTextContent("Subtitles · 12 cues · 0:37 – 10:50")
+    expect(rows[1]).toHaveTextContent("Heard lines · 11 cues, every one with a speaker")
+    expect(rows[2]).toHaveTextContent("12 rows · 5 characters · camera on/off")
+    expect(rows[3]).toHaveTextContent("speakers in 207_audio_timestamps.vtt")
+    expect(rows[3]).toHaveTextContent("6 characters")
+    expect(rows[3]).toHaveTextContent("Dub character sheet")
+    expect(rows[4]).toHaveTextContent("Film · 42:06")
+    expect(screen.getByRole("combobox", { name: "Role of TheChosen_207_en_SingleSpeaker_v2.vtt" })).toHaveTextContent("Subtitle file")
+    expect(screen.getByRole("combobox", { name: "Role of 207_audio_timestamps.vtt" })).toHaveTextContent("Dubbing cue file")
+    expect(screen.getByRole("combobox", { name: "Role of 207_subs_split_camera.xlsx" })).toHaveTextContent("Subtitle character sheet")
+    expect(screen.getByRole("combobox", { name: "Role of TheChosen_207.mp4" })).toHaveTextContent("The film")
+    // The dub sheet is not a file: no menu.
+    expect(within(rows[3]!).queryByRole("combobox")).toBeNull()
+  })
+
+  it("says the two files it makes, linked, and how they line up", () => {
+    renderPreview()
+    const subs = screen.getByTestId("dub-episode-makes-subtitles")
+    expect(subs).toHaveTextContent("TheChosen_207_en_SingleSpeaker_v2 · Subtitles")
+    expect(subs).toHaveTextContent("12 lines · text · subtitle sheet")
+    expect(within(subs).getByTestId("file-link-mark-to")).toBeInTheDocument()
+    const dub = screen.getByTestId("dub-episode-makes-dub")
+    expect(dub).toHaveTextContent("TheChosen_207_en_SingleSpeaker_v2 · Dub")
+    expect(dub).toHaveTextContent("11 lines · audio only · cue file speakers")
+    expect(within(dub).getByTestId("file-link-mark-from")).toBeInTheDocument()
+    expect(screen.getByTestId("dub-episode-line-up")).toHaveTextContent(
+      "Both follow the film. Lined up by time: 10 heard lines match a subtitle; 1 matches none.",
+    )
+  })
+
+  it("lists the characters only on the dub sheet, in amber", () => {
+    renderPreview()
+    const box = screen.getByTestId("dub-episode-dub-only")
+    expect(box).toHaveTextContent("2 characters are only on the dub sheet")
+    expect(box).toHaveTextContent("ROMAN SOLDIER #1 (1 line) · ROMAN SOLDIER #3 (1 line)")
+    expect(box).toHaveTextContent("Each file keeps its own sheet. These are listed for a lead in the character check; until a lead settles one, the Dub keeps its own sheet's answer.")
+    expect(box).toHaveTextContent("The dub sheet has no camera, so the Dub takes the camera from the subtitle sheet.")
+  })
+
+  it("Import 2 files hands back the plan; Cancel cancels", async () => {
+    const user = userEvent.setup()
+    const { onImport, onCancel } = renderPreview()
+    await user.click(screen.getByRole("button", { name: "Import 2 files" }))
+    expect(onImport).toHaveBeenCalledTimes(1)
+    const [plan, roles] = onImport.mock.calls[0]!
+    expect(plan).toMatchObject({ subtitlesName: "TheChosen_207_en_SingleSpeaker_v2 · Subtitles", dubName: "TheChosen_207_en_SingleSpeaker_v2 · Dub" })
+    expect(roles.get("film")).toBe("film")
+    await user.click(screen.getByRole("button", { name: "Cancel" }))
+    expect(onCancel).toHaveBeenCalled()
+  })
+
+  it("leaving the sheet out with its menu takes away its sentence and the amber note", async () => {
+    const user = userEvent.setup()
+    renderPreview()
+    await user.click(screen.getByRole("combobox", { name: "Role of 207_subs_split_camera.xlsx" }))
+    await user.click(await screen.findByRole("option", { name: "Leave out" }))
+    expect(screen.getByTestId("dub-episode-makes-subtitles")).toHaveTextContent("12 lines · text")
+    expect(screen.getByTestId("dub-episode-makes-subtitles")).not.toHaveTextContent("subtitle sheet")
+    expect(screen.queryByTestId("dub-episode-dub-only")).toBeNull()
+  })
+
+  it("with no cue file left, says what is missing and cannot import", async () => {
+    const user = userEvent.setup()
+    renderPreview()
+    await user.click(screen.getByRole("combobox", { name: "Role of 207_audio_timestamps.vtt" }))
+    await user.click(await screen.findByRole("option", { name: "Leave out" }))
+    expect(screen.getByTestId("dub-episode-incomplete")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Import 2 files" })).toBeDisabled()
+  })
+})

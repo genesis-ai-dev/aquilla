@@ -2,7 +2,14 @@
 // shapes (the Arabic is the boards' mock-up text).
 import { describe, expect, it } from "vitest"
 
-import { holdsLinkedText, linkedTextFor, planPull, type PullSubtitleLine } from "./pull-linked-text"
+import {
+  holdsLinkedText,
+  linkedTextFor,
+  planPull,
+  pullAgainKind,
+  subtitleChangedSincePull,
+  type PullSubtitleLine,
+} from "./pull-linked-text"
 
 const S = (id: string, translated: string, startTime: number): [string, PullSubtitleLine] => [id, { id, translated, startTime }]
 const SUBS = new Map<string, PullSubtitleLine>([
@@ -75,5 +82,38 @@ describe("the pulled mark", () => {
     expect(holdsLinkedText(line("706", "لا أريدك أن توقظ الآخرين."), LINKS, SUBS)).toBe(false)
     expect(holdsLinkedText(line("706"), LINKS, SUBS)).toBe(false)
     expect(holdsLinkedText(line("34", "x"), LINKS, SUBS)).toBe(false)
+  })
+})
+
+// COMEANDSEE slice 2 (board 80 I / I2): the board's 699 (untouched) and 701
+// (edited) after subtitle 697-1 changed from "متّى." to "يا متّى.".
+describe("subtitle changed · Pull again", () => {
+  const was = "متّى."
+  const now = "يا متّى."
+  it("marks an untouched line whose subtitle changed (699), and Pull again refills it at once", () => {
+    const state = { text: was, pulled: was, linkedNow: now }
+    expect(subtitleChangedSincePull(state)).toBe(true)
+    expect(pullAgainKind(state)).toBe("untouched")
+  })
+  it("marks an edited line whose subtitle changed (701), and Pull again asks first", () => {
+    const state = { text: "متّى!", pulled: was, linkedNow: now }
+    expect(subtitleChangedSincePull(state)).toBe(true)
+    expect(pullAgainKind(state)).toBe("edited")
+  })
+  it("no mark while the subtitle still says what was pulled, even on an edited line (J)", () => {
+    expect(subtitleChangedSincePull({ text: "متّى!", pulled: was, linkedNow: was })).toBe(false)
+    expect(subtitleChangedSincePull({ text: was, pulled: ` ${was} `, linkedNow: was })).toBe(false)
+  })
+  it("no mark without a record: never pulled, emptied since, or an older server (slice 1)", () => {
+    expect(subtitleChangedSincePull({ text: was, pulled: null, linkedNow: now })).toBe(false)
+    expect(subtitleChangedSincePull({ text: was, pulled: undefined, linkedNow: now })).toBe(false)
+    expect(pullAgainKind({ text: was, pulled: null })).toBe("edited")
+  })
+  it("no mark on an empty line (it offers a plain pull instead)", () => {
+    expect(subtitleChangedSincePull({ text: "  ", pulled: was, linkedNow: now })).toBe(false)
+  })
+  it("no mark when there is nothing to pull again: subtitle emptied, or the line already says it", () => {
+    expect(subtitleChangedSincePull({ text: was, pulled: was, linkedNow: "" })).toBe(false)
+    expect(subtitleChangedSincePull({ text: now, pulled: was, linkedNow: now })).toBe(false)
   })
 })

@@ -160,6 +160,13 @@ interface Props {
     reference?: string | null
     castName?: string | null
     cameraState?: CameraState | null
+    /**
+     * COMEANDSEE slice 2 (board 81 C): a heard line with no text of its own and
+     * none linked to it. The window says so plainly ("No text to read. Record
+     * what you hear in the film.") instead of "not translated", and still
+     * records; `reference` is the cue's own English ("This cue: …", Q96).
+     */
+    noText?: boolean
   } | null
   /**
    * AQU-646 stage 4: the file whose linked picture this recording is against.
@@ -2171,7 +2178,9 @@ export function AudioRecordingModal({
                   lineHeight: `${Math.round(readAloudPx * readAloudRatio)}px`,
                 }}
               >
-                {readAloudText || (deliversAudioOnly ? null : (
+                {readAloudText || (deliversAudioOnly ? null : readAloud?.noText ? (
+                  <span data-testid="rec-no-text" className="text-base text-muted-foreground/60 italic">{t("audio.recordingModal.noTextToRead")}</span>
+                ) : (
                   <span className="text-base text-muted-foreground/60 italic">{t("audio.recordingModal.notTranslated")}</span>
                 ))}
               </p>

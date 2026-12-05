@@ -59,7 +59,7 @@ import {
   type EventsWriteResponse,
 } from './commit-gates'
 import { changesetAuthorityDenied } from './authority'
-import { resolveCellStates } from './preconditions'
+import { resolveCellStates, type CellState } from './preconditions'
 import { isPlanSatisfied } from './supersede'
 import { resolveSupersedeState } from './supersede-state'
 import { compilePlanImport } from './import-manifest'
@@ -396,6 +396,7 @@ export async function commitChangesetCore(
   //     would false-positive; the stored ids + /events idempotency make the
   //     re-apply safe regardless.
   let confirmationId: string | null = cs.confirmationId ?? null
+  let liveStates: Map<string, CellState> | null = null
   if (cs.status === 'staged') {
     // Expiry.
     if (new Date(cs.expiresAt).getTime() < Date.now()) {
@@ -409,7 +410,7 @@ export async function commitChangesetCore(
     // Re-check preconditions against the live projection BEFORE we take the
     // commit or touch the confirmation — a drifted plan must be rejected without
     // burning the approval.
-    const liveStates = await resolveCellStates(db, projectId, cs.preconditions)
+    liveStates = await resolveCellStates(db, projectId, cs.preconditions, env.SNAPSHOTS)
     const drift: { fileId: string; cellId: string }[] = []
     for (const pre of cs.preconditions) {
       const s = liveStates.get(laneCellKey(pre.fileId, pre.cellId, pre.laneId))
@@ -585,16 +586,24 @@ export async function commitChangesetCore(
   )
   // A current plan stores lanes.id. An older staged plan may still store a
   // tag; stampStoredLaneId writes that tag as targetLang and does not alias it.
+  // AQU-2459 Phase B: on a crash-retry (status='committing'), the staged drift
+  // gate above was skipped; hydrate virtual source content hashes if needed so
+  // re-posted target.cell.commit events still pin sourceContentHash.
+  if (liveStates === null && env.SNAPSHOTS && cs.preconditions.length > 0) {
+    liveStates = await resolveCellStates(db, projectId, cs.preconditions, env.SNAPSHOTS)
+  }
   const laneRows = (await loadProjectSettings(db, projectId)).lanes ?? []
   const eventsByFile = new Map<string, RawEvent<'target.cell.commit'>[]>()
   const allEventIds: string[] = []
   const clientTs = Date.now()
   for (const pre of cs.preconditions) {
-    const cmd = commandByCell.get(laneCellKey(pre.fileId, pre.cellId, pre.laneId))
+    const preKey = laneCellKey(pre.fileId, pre.cellId, pre.laneId)
+    const cmd = commandByCell.get(preKey)
     if (!cmd) continue
     const laneStamp = stampStoredLaneId(cmd.laneId, laneRows)
+    const sourceContentHash = liveStates?.get(preKey)?.sourceContentHash ?? null
     const ev: RawEvent<'target.cell.commit'> = {
-      id: plannedSet.get(laneCellKey(pre.fileId, pre.cellId, pre.laneId)) ?? uuidv7(),
+      id: plannedSet.get(preKey) ?? uuidv7(),
       schemaVersion: 1,
       kind: 'target.cell.commit',
       projectId,
@@ -620,6 +629,7 @@ export async function commitChangesetCore(
         // elsewhere, so the cell must not land as a pending AI draft.
         ...(cmd.importOrigin ? { imported_origin: cmd.importOrigin } : {}),
         sourceEventId: pre.sourceEventId,
+        ...(sourceContentHash ? { sourceContentHash } : {}),
       },
       clientTs,
     }
@@ -1521,7 +1531,12 @@ async function commitLinkMedia(
     // Re-check the target cell still exists (lane-independent — the
     // default-lane entry reports source/any-lane-target existence, so the
     // command's own laneId is deliberately left out of the lookup).
-    const cellStates = await resolveCellStates(db, projectId, [{ fileId: cmd.fileId, cellId: cmd.cellId }])
+    const cellStates = await resolveCellStates(
+      db,
+      projectId,
+      [{ fileId: cmd.fileId, cellId: cmd.cellId }],
+      env.SNAPSHOTS,
+    )
     const s = cellStates.get(laneCellKey(cmd.fileId, cmd.cellId))
     if (!s || (!s.sourceExists && !s.targetExists)) {
       await db

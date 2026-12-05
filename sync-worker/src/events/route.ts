@@ -938,10 +938,11 @@ export async function handleEventsWriteRequest(
   // later rejects is a harmless read.
   const candidateIds = new Set<string>()
   const chainCells = new Map<string, CellKey>()
+  const virtualSeedCells = new Map<string, CellKey>()
   const sourceCommitCells = new Map<string, CellKey>()
   const validateCells = new Map<string, CellKey>()
-  /** The edits this request's cell.validate events name (AQU-1571). */
-  const validateEditIds = new Set<string>()
+  // Replay checks and validation pins both need existence in the same event log.
+  const eventIdsToRead = new Set<string>()
   const validateTakes = new Map<string, TakeKey>()
   /** Takes this request attaches, with the urls it attaches them under (see
    *  the cell.audio.attach note below). */
@@ -974,6 +975,16 @@ export async function handleEventsWriteRequest(
     if (isChainMutatingKind(e.kind)) {
       chainCells.set(key, { projectId: e.projectId, fileId: e.fileId, cellId: e.cellId })
     }
+    // AQU-2459 Phase B: non-chained source mutations (e.g. source.cell.visibility.set,
+    // source.cell.metadata.patch, source.cell.reanchor, cell.audio.attach) still
+    // UPDATE cells WHERE side = 'source' and must materialize a sparse overlay
+    // row when the file is virtual.
+    if (
+      (typeof e.kind === 'string' && e.kind.startsWith('source.cell.') && e.kind !== 'source.cell.create') ||
+      e.kind === 'cell.audio.attach'
+    ) {
+      virtualSeedCells.set(key, { projectId: e.projectId, fileId: e.fileId, cellId: e.cellId })
+    }
     // FRO-476: local source.cell.commit is the kind the live-mode lock
     // rejects (see prefetchLiveMirrorLocks). source.cell.mirror is exempt —
     // it's how the lock's own content gets updated.
@@ -986,7 +997,7 @@ export async function handleEventsWriteRequest(
     if (e.kind === 'cell.validate') {
       validateCells.set(key, { projectId: e.projectId, fileId: e.fileId, cellId: e.cellId })
       const editEventId = (e.payload as { editEventId?: unknown } | undefined)?.editEventId
-      if (typeof editEventId === 'string' && editEventId) validateEditIds.add(editEventId)
+      if (typeof editEventId === 'string' && editEventId) eventIdsToRead.add(editEventId)
     }
     // AQU-490: the audio twin (see prefetchTakeRecorders), gathered on the
     // same terms — before the project's allowSelfValidationAudio setting is
@@ -1025,21 +1036,25 @@ export async function handleEventsWriteRequest(
       }
     }
   }
+  for (const id of candidateIds) eventIdsToRead.add(id)
+  const headLookupCells =
+    virtualSeedCells.size === 0
+      ? [...chainCells.values()]
+      : [...new Map([...chainCells, ...virtualSeedCells]).values()]
   const [
     existingIds, chainWinners, cellHeads, virtualCellHeads, liveMirrorLocks, commentAuthors, validateTargets,
-    takeRecorders, knownEditIds,
+    takeRecorders,
   ] = await Promise.all([
-      readExistingEventIds(db, candidateIds),
+      readExistingEventIds(db, eventIdsToRead),
       prefetchChainWinners(db, [...chainCells.values()]),
-      prefetchCellHeads(db, [...chainCells.values()]),
+      prefetchCellHeads(db, headLookupCells),
       env.SNAPSHOTS
-        ? loadVirtualSourceCellHeads(db, env.SNAPSHOTS, [...chainCells.values()])
+        ? loadVirtualSourceCellHeads(db, env.SNAPSHOTS, headLookupCells)
         : Promise.resolve(new Map()),
       prefetchLiveMirrorLocks(db, [...sourceCommitCells.values()]),
       prefetchCommentAuthors(db, foreignComments),
       prefetchLastEditors(db, [...validateCells.values()]),
       prefetchTakeRecorders(db, [...validateTakes.values()]),
-      readExistingEventIds(db, validateEditIds),
     ])
 
   // AQU-2459 Phase B: supplement `cellHeads` with virtual source cell heads
@@ -1618,7 +1633,7 @@ export async function handleEventsWriteRequest(
           if (
             editEventId !== undefined &&
             !editedHere &&
-            !knownEditIds.has(editEventId) &&
+            !existingIds.has(editEventId) &&
             !validateTargets.heads.has(editEventId)
           ) {
             rejected.push({

@@ -574,6 +574,7 @@ export async function prepareChangesetCore(
       db,
       projectId,
       visibility.map((c) => ({ fileId: c.fileId, cellId: c.cellId })),
+      env.SNAPSHOTS,
     )
     for (const c of visibility) {
       const state = visibilityStates.get(laneCellKey(c.fileId, c.cellId))
@@ -741,7 +742,7 @@ export async function prepareChangesetCore(
 
   // Resolve live per-(cell, lane) state and build committable preconditions +
   // summary.
-  const states = await resolveCellStates(db, projectId, commands)
+  const states = await resolveCellStates(db, projectId, commands, env.SNAPSHOTS)
   const preconditions: CellPrecondition[] = []
   let translationsAdded = 0
   let translationsModified = 0
@@ -1163,6 +1164,7 @@ async function prepareLinkMedia(
     db,
     projectId,
     cmds.map(({ fileId, cellId }) => ({ fileId, cellId })),
+    env.SNAPSHOTS,
   )
   const plannedLinkMedia: NonNullable<PlannedEventIds['linkMedia']> = []
 

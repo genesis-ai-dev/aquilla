@@ -14,12 +14,13 @@ import {
   resolveProjectRoleViaGrants,
   type ChainLink,
 } from "../../../db/shared/access-grants"
-import { resolveProjectRole } from "./project-permissions"
+import { resolveProjectRole, resolveProjectRoles } from "./project-permissions"
 import { platformAdminEmailsParam } from "../middleware/platform-admin"
 import {
   canViewRoster,
   getEffectiveOrgRole,
   getProjectRosterListFloor,
+  getProjectRosterListFloors,
   getRosterViewMinRole,
 } from "./org-permissions"
 
@@ -167,6 +168,16 @@ export class ViewerScope {
   private projectRoles = new Map<string, number | null>()
 
   constructor(private env: Env, readonly viewer: AuthUser) {}
+
+  async preloadOrgProjects(orgId: number, ids: string[]) {
+    const [roles, floors] = await Promise.all([
+      resolveProjectRoles(this.env, this.viewer, ids),
+      getProjectRosterListFloors(this.env, orgId, ids),
+    ])
+    for (const [id, role] of roles) this.projectRoles.set(id, role?.level ?? null)
+    for (const [id, floor] of floors) this.projectFloors.set(id, floor)
+    return roles
+  }
 
   async orgRole(orgId: number): Promise<number | null> {
     if (!this.orgRoles.has(orgId)) this.orgRoles.set(orgId, await getEffectiveOrgRole(this.env, orgId, this.viewer))

@@ -460,6 +460,9 @@ export interface AsHeardWritten {
   files?: ClipFileRecord[]
   /** Clips only: the files are in a folder per track. */
   foldered?: boolean
+  /** Clips with `onEntry` (AQU-2838): files handed out as they were written,
+   *  and so not in `entries`. */
+  streamed?: number
 }
 
 interface WriteContext {
@@ -775,6 +778,21 @@ export interface ClipOptions {
   prefix?: string
   /** AQU-2560: a scripture file's takes are named by verse (`ScriptureNaming`). */
   scripture?: ScriptureNaming
+  /**
+   * AQU-2838 (slow machines): each file, handed out the moment it is written
+   * (into a zip being written as it goes) and then let go: never kept in
+   * `entries`, so the export never holds every file at once. A failure here
+   * stops the export; it is never counted as a recording that could not be
+   * read.
+   */
+  onEntry?: (entry: AsHeardEntry) => Promise<void>
+  /**
+   * AQU-2838: the tracks that get a folder, when this is one part of an
+   * export split in parts: worked out from the whole export, so every part
+   * has the same folders (and manifest.csv the same columns). Absent: from
+   * this list's own files.
+   */
+  folderTrackIds?: readonly string[]
 }
 
 /**
@@ -852,6 +870,15 @@ export async function writeClips(
   const tick = progressOf(ctx, list.clips.length)
   const claim = uniqueEntryNames()
   const entries: AsHeardEntry[] = []
+  let streamed = 0
+  const emit = async (entry: AsHeardEntry): Promise<void> => {
+    if (!ctx.onEntry) {
+      entries.push(entry)
+      return
+    }
+    await ctx.onEntry(entry)
+    streamed += 1
+  }
   const fileOfClip = new Map<number, string>()
   const referenceOf = new Map(list.lines.map((l) => [l.cellId, l.reference]))
   // AQU-2488 (sixth review, Nov 11): takes nobody had measured that this
@@ -859,7 +886,9 @@ export async function writeClips(
   const unreadToCopy = ctx.as === "original" ? (ctx.unreadToCopy ?? []) : []
   // ONE FOLDER PER TRACK (Sam, 2026-08-26), and only when more than one track
   // has something in the export.
-  const contributing = [...new Set([...list.clips.filter((c) => !c.withheld).map((c) => c.trackId), ...unreadToCopy.map((t) => t.trackId)])]
+  const contributing = ctx.folderTrackIds
+    ? [...ctx.folderTrackIds]
+    : [...new Set([...list.clips.filter((c) => !c.withheld).map((c) => c.trackId), ...unreadToCopy.map((t) => t.trackId)])]
   const folders = new Map<string, string>()
   const trackName = trackNameOf(ctx)
   const files: ClipFileRecord[] = []
@@ -980,7 +1009,7 @@ export async function writeClips(
           const stored = await store.storedBytes(i)?.catch(() => null)
           if (stored && stored.bytes.length > 0) {
             name = claim(`${folder ? `${folder}/` : ""}${clipFileStem({ ...clip, piece: undefined }, referenceOf.get(clip.cellId) ?? null, ctx.prefix, ctx.scripture)}.${stored.ext}`)
-            entries.push({ name, data: new Blob([stored.bytes as BlobPart], { type: audioMimeForExt(stored.ext) }) })
+            await emit({ name, data: new Blob([stored.bytes as BlobPart], { type: audioMimeForExt(stored.ext) }) })
             if (key != null) copiedRecording.set(key, name)
           }
         }
@@ -999,7 +1028,7 @@ export async function writeClips(
         if (down) notes.turnedDownIn(name, down.db, down.at)
         const silenced = silencedClip.get(i)
         if (silenced != null) notes.silencedIn(name, silenced)
-        entries.push({ name, data })
+        await emit({ name, data })
         files.push({
           path: name,
           trackId: clip.trackId,
@@ -1048,7 +1077,7 @@ export async function writeClips(
       if (!bytes || bytes.length === 0) continue
       const folder = folders.get(take.trackId)
       name = claim(`${folder ? `${folder}/` : ""}${clipFileStem({ cellId: take.cellId, lineNumber: take.line.lineNumber, character: take.line.character }, take.line.reference, ctx.prefix, ctx.scripture)}.${parsed.ext}`)
-      entries.push({ name, data: new Blob([bytes as BlobPart], { type: audioMimeForExt(parsed.ext) }) })
+      await emit({ name, data: new Blob([bytes as BlobPart], { type: audioMimeForExt(parsed.ext) }) })
       copiedRecording.set(key, name)
     }
     unreadRows.push({
@@ -1068,7 +1097,7 @@ export async function writeClips(
   })
   const done = summary(list, store)
   return {
-    entries, rows: [...notes.apply(rows), ...unreadRows], files, foldered: folders.size > 0, totalSec: list.totalSec, silencedSamples: notes.silencedSamples, turnedDown: notes.turnedDownDb,
+    entries, streamed, rows: [...notes.apply(rows), ...unreadRows], files, foldered: folders.size > 0, totalSec: list.totalSec, silencedSamples: notes.silencedSamples, turnedDown: notes.turnedDownDb,
     ...done, copiedUnread: [...done.copiedUnread, ...unreadCopied], written: done.written + unreadCopied.length,
   }
 }

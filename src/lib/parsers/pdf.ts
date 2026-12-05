@@ -49,17 +49,42 @@ export interface PdfImport {
 
 export interface PdfParseOptions {
   cellUnit?: CellUnit
-  /** Test hook: the read's time budget (READ_BUDGET_MS). */
+  /** Test hook: a fixed time budget for the whole read, in place of
+   *  `readBudgetMs` (it does not grow with the page count). */
   budgetMs?: number
+  /** Test hook: how long one page may take (PAGE_BUDGET_MS). */
+  pageBudgetMs?: number
+  /** AQU-2838: called as each page starts to be read (1-based), with the
+   *  page count, so a slow device shows it is still moving. */
+  onProgress?: (page: number, pages: number) => void
   /** Test hook: how long loading the reader may take (READER_LOAD_TIMEOUT_MS). */
   loadTimeoutMs?: number
 }
 
 /** AQU-2551 review finding 4: a crafted PDF held a tab for 74 s at 1.65 GB.
- *  One rule bounds every read: past this time it stops, pdf.js's loading
- *  task is destroyed (which ends its worker) and the PDF is refused as too
- *  complex. A real 58-page Word PDF reads in about 2 s. */
+ *  A budget bounds every read: past it the read stops, pdf.js's loading task
+ *  is destroyed (which ends its worker) and the PDF is refused as too
+ *  complex. A real 58-page Word PDF reads in about 2 s on a Mac.
+ *
+ *  AQU-2838 (slow machines): an old iPad is often 5–8× slower, so a fixed
+ *  20 s refused ordinary 300-page books there. The budget now follows the
+ *  read's progress: opening the PDF has READ_BUDGET_MS; once its page count
+ *  is known the whole read has `readBudgetMs(pages)`, and each page has
+ *  PAGE_BUDGET_MS of its own. A hostile file still stalls on one page (or
+ *  opening) and is stopped there. */
 export const READ_BUDGET_MS = 20_000
+/** AQU-2838: what each page adds to the whole read's budget. */
+export const READ_BUDGET_PER_PAGE_MS = 500
+/** AQU-2838: the whole read never runs longer than this. */
+export const READ_BUDGET_CAP_MS = 180_000
+/** AQU-2838: one page (its text, drawing and tags) may take this long. */
+export const PAGE_BUDGET_MS = 8_000
+
+/** AQU-2838: the whole read's budget for a PDF of `pages` pages: 20 s plus
+ *  0.5 s a page, at most 3 minutes. */
+export function readBudgetMs(pages: number): number {
+  return Math.min(READ_BUDGET_CAP_MS, READ_BUDGET_MS + READ_BUDGET_PER_PAGE_MS * Math.max(0, Math.floor(pages)))
+}
 
 /** AQU-2551 (browser pass, finding 6c): the budget measures only the reading.
  *  It starts once pdf.js's code and its worker have loaded; on a slow network
@@ -265,7 +290,7 @@ export async function extractPdfImport(buffer: ArrayBuffer, options?: PdfParseOp
  *  import's own reader, and send the server only this text (review findings
  *  1–3: the server no longer parses PDFs). A footnote stays at its mark, in
  *  brackets. Throws `PdfReadError` for a PDF it refuses, as the import does. */
-export async function extractPdfText(buffer: ArrayBuffer, options?: Pick<PdfParseOptions, "budgetMs" | "loadTimeoutMs">): Promise<string> {
+export async function extractPdfText(buffer: ArrayBuffer, options?: Pick<PdfParseOptions, "budgetMs" | "pageBudgetMs" | "loadTimeoutMs" | "onProgress">): Promise<string> {
   const read = await readPdfParagraphs(buffer, (text) => ` [${text}]`, options)
   return read.paragraphs.map((p) => p.text).join("\n")
 }
@@ -284,7 +309,7 @@ interface PdfParagraphsRead {
 async function readPdfParagraphs(
   buffer: ArrayBuffer,
   footnote: (text: string) => string,
-  { budgetMs = READ_BUDGET_MS, loadTimeoutMs = READER_LOAD_TIMEOUT_MS }: Pick<PdfParseOptions, "budgetMs" | "loadTimeoutMs"> = {},
+  { budgetMs, pageBudgetMs = PAGE_BUDGET_MS, loadTimeoutMs = READER_LOAD_TIMEOUT_MS, onProgress }: Pick<PdfParseOptions, "budgetMs" | "pageBudgetMs" | "loadTimeoutMs" | "onProgress"> = {},
 ): Promise<PdfParagraphsRead> {
   const { pdfjs, port, pdfWorker } = await openReader(loadTimeoutMs)
   // The budget, from here: the reader has loaded. In the browser pdf.js
@@ -292,8 +317,16 @@ async function readPdfParagraphs(
   // being read: every wait on pdf.js races it. Where pdf.js runs on this
   // thread (tests), timers wait for it, so the clock is also read after
   // every wait.
-  const tooComplex = () => new PdfReadError("too-complex", `PDF took over ${budgetMs} ms to read`)
-  const deadline = performance.now() + budgetMs
+  // AQU-2838: two limits, whichever comes first: the whole read's (opening
+  // has READ_BUDGET_MS, then `readBudgetMs(pages)`) and the current page's.
+  const started = performance.now()
+  const pageLimit = budgetMs != null ? Math.min(pageBudgetMs, budgetMs) : pageBudgetMs
+  let deadline = started + (budgetMs ?? READ_BUDGET_MS)
+  let pageDeadline = Infinity
+  const tooComplex = () =>
+    new PdfReadError("too-complex", performance.now() > pageDeadline
+      ? `PDF page took over ${pageLimit} ms to read`
+      : `PDF took over ${Math.round(deadline - started)} ms to read`)
   // AQU-2551 (browser run): pdf.js's own destroy() waits for its worker, and a
   // worker busy decoding one huge stream answers only when it is done (54 s
   // for a 1 GB stream). So in the browser the reader owns the worker, and the
@@ -304,17 +337,34 @@ async function readPdfParagraphs(
    *  failed): pdf.js is then not waited for. */
   let abandoned = false
   let timer: ReturnType<typeof setTimeout> | undefined
+  let abandon: (err: PdfReadError) => void = () => {}
   const stopped = new Promise<never>((_, reject) => {
-    const abandon = (err: PdfReadError) => {
+    abandon = (err: PdfReadError) => {
       if (abandoned) return
       abandoned = true
+      clearTimeout(timer)
       port?.terminate()
       reject(err)
     }
-    timer = setTimeout(() => abandon(tooComplex()), budgetMs)
     // a worker that dies while reading is the reader failing, never the PDF
     port?.addEventListener("error", () => abandon(new PdfReadError("reader", "PDF reader worker failed")))
   })
+  /** (Re)sets the one timer to the nearer of the two limits. */
+  const arm = () => {
+    clearTimeout(timer)
+    if (abandoned) return
+    timer = setTimeout(() => abandon(tooComplex()), Math.max(0, Math.min(deadline, pageDeadline) - performance.now()))
+  }
+  /** AQU-2838: a page starts; it has its own limit from now. */
+  const startPage = () => {
+    pageDeadline = performance.now() + pageLimit
+    arm()
+  }
+  const endPages = () => {
+    pageDeadline = Infinity
+    arm()
+  }
+  arm()
   /** Ends pdf.js: politely when it is idle, at once when the read was given up. */
   const finish = async (): Promise<void> => {
     clearTimeout(timer)
@@ -330,7 +380,7 @@ async function readPdfParagraphs(
   stopped.catch(() => {})
   const within = async <T,>(work: Promise<T>): Promise<T> => {
     const value = await Promise.race([work, stopped])
-    if (performance.now() > deadline) throw tooComplex()
+    if (performance.now() > Math.min(deadline, pageDeadline)) throw tooComplex()
     return value
   }
   // pdf.js transfers (detaches) the bytes it is given: hand it a copy.
@@ -373,7 +423,14 @@ async function readPdfParagraphs(
     const pages: PdfPageContent[] = []
     const imageOnlyPages: number[] = []
     const pageSizes = new Map<number, PdfPageSize>()
+    // AQU-2838: the page count is known: the whole read's budget grows with it.
+    if (budgetMs == null) {
+      deadline = started + readBudgetMs(doc.numPages)
+      arm()
+    }
     for (let n = 1; n <= doc.numPages; n++) {
+      onProgress?.(n, doc.numPages)
+      startPage()
       const page = await within(doc.getPage(n))
       try {
         const content = await within(page.getTextContent({ includeMarkedContent: true }))
@@ -394,6 +451,7 @@ async function readPdfParagraphs(
         page.cleanup()
       }
     }
+    endPages()
     if (pages.length === 0) {
       if (imageOnlyPages.length > 0) throw new PdfReadError("scanned", "PDF is a scanned image with no text")
       throw new PdfReadError("empty", "PDF has no text")
@@ -418,6 +476,7 @@ async function readPdfParagraphs(
       for (const p of pages) {
         const fonts = fontsOf(p)
         if ([...fonts].every((f) => faces.has(f))) continue
+        startPage()
         const page = await within(doc.getPage(p.n))
         try {
           await within(page.getOperatorList())
@@ -432,6 +491,8 @@ async function readPdfParagraphs(
       }
     } catch {
       return
+    } finally {
+      endPages()
     }
     for (const p of pages) {
       p.items = p.items.map((it) => {

@@ -416,7 +416,7 @@ function episodePlan(args: EpisodeEstimateArgs): AsHeardArgs {
 
 /** A take nobody has measured, given its line's length for the estimate
  *  (the export decodes it to learn the real one). */
-function withStandInLengths(cells: readonly CellData[]): CellData[] {
+export function withStandInLengths(cells: readonly CellData[]): CellData[] {
   return cells.map((cell) => {
     const lineMs = cell.startTime != null && cell.endTime != null ? Math.round((cell.endTime - cell.startTime) * 1000) : 0
     if (lineMs <= 0 || !cell.attachments) return cell

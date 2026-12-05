@@ -326,6 +326,31 @@ const PDF_TEXT_REQUIRED: Record<"app" | "api", string> = {
   api: "PDFs can't be read through the API: send the document's text as a .txt or .md file, or upload the PDF in the app.",
 }
 
+/** AQU-2838 (slow networks): the app may send the text gzipped, as a
+ *  `textGz` file part, in place of the `text` field (an old page still sends
+ *  `text`, which wins when both come). Only as much is unzipped as the route
+ *  keeps (`maxChars`), so a small zip that would unpack to gigabytes stops
+ *  there. Null when it is not valid gzip: the upload is then refused as
+ *  having no text, and the app sends the plain text instead. */
+export async function gunzipText(gz: Blob, maxChars: number): Promise<string | null> {
+  if (typeof DecompressionStream === "undefined") return null
+  try {
+    const reader = gz.stream().pipeThrough(new DecompressionStream("gzip")).pipeThrough(new TextDecoderStream()).getReader()
+    let out = ""
+    for (;;) {
+      if (out.length > maxChars) {
+        await reader.cancel().catch(() => {})
+        return out
+      }
+      const { done, value } = await reader.read()
+      if (done) return out
+      out += value
+    }
+  } catch {
+    return null
+  }
+}
+
 /** AQU-2551 re-review finding 6: a PDF form of up to ~31 MB was held three
  *  times at once (the raw body, the parsed form, the file's buffer), about
  *  80–90 MB of a Worker's 128 MB. Now: a declared Content-Length over the cap
@@ -352,23 +377,27 @@ export async function readPdfForm(
   }))
   let file: ReturnType<FormData["get"]>
   let text: ReturnType<FormData["get"]>
+  let textGz: ReturnType<FormData["get"]>
   try {
     const form = await new Response(capped ?? null, { headers: { "content-type": headers.get("content-type") ?? "" } }).formData()
     file = form.get("file")
     text = form.get("text")
+    textGz = form.get("textGz")
   } catch {
     return { ok: false, reason: tooLarge ? "too-large" : "bad-form" }
   }
   if (!file || typeof file === "string") return { ok: false, reason: "bad-form" }
-  if (typeof text !== "string") return { ok: false, reason: "no-text" }
-  const bytes = new Uint8Array(await (file as File).arrayBuffer())
-  file = null
   // A form sends its text's line ends as CRLF; the text is stored with LF.
   // Only the first MAX_KB_TEXT_CHARS + 1 characters are kept (the one past
   // the cap tells the route the text was cut), so the line-end pass runs
   // over no more than that. A CRLF shrinks to one character, so a raw prefix
   // twice that long always holds them, whatever its line ends.
   const kept = MAX_KB_TEXT_CHARS + 1
+  if (typeof text !== "string" && textGz && typeof textGz !== "string") text = await gunzipText(textGz as Blob, 2 * kept)
+  textGz = null
+  if (typeof text !== "string") return { ok: false, reason: "no-text" }
+  const bytes = new Uint8Array(await (file as File).arrayBuffer())
+  file = null
   return { ok: true, bytes, text: text.slice(0, 2 * kept).replace(/\r\n?/g, "\n").slice(0, kept) }
 }
 

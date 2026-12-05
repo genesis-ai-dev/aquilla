@@ -574,6 +574,9 @@ export const importExport = defineNamespace({
     "importExport.upload.oneSpreadsheetAtATime": "Import one spreadsheet at a time so you can map its columns.",
     "importExport.upload.readingFile": "Reading {fileName}…",
     "importExport.upload.analyzingFile": "Analyzing {fileName}…",
+    // AQU-2838: a long PDF on a slow device shows it is still moving.
+    "importExport.upload.readingPdfPage": "Reading {fileName}: page {page} of {pages}…",
+    "importExport.pdfReadingPage": "Reading page {page} of {pages}…",
     "importExport.upload.parseFailed": "Parse failed",
     "importExport.upload.finishingUp": "Finishing up…",
     "importExport.upload.finalizationFailed": "Import finalization failed",
@@ -768,6 +771,19 @@ export const importExport = defineNamespace({
       "You can close this window and keep working while it is prepared. A notice in the corner " +
       "shows progress, lets you cancel, and tells you when the download starts.",
     "importExport.dialog.episodeConfirmStart": "Start export",
+    // AQU-2838 (slow machines): audio by line over what this device can hold
+    // at once (about 300 MB on an iPad or phone) offers to come out in parts.
+    "importExport.dialog.lineSplitTitle": "Download it in parts?",
+    "importExport.dialog.lineSplitBody": plural({
+      one: "These recordings come to about {size}, more than this device can safely hold at once. Aquilla can download them as {count} smaller zip file instead, one after another. Each line keeps its number.",
+      other: "These recordings come to about {size}, more than this device can safely hold at once. Aquilla can download them as {count} smaller zip files instead, one after another. Each line keeps its number.",
+    }),
+    "importExport.dialog.lineSplitParts": plural({
+      one: "Download {count} file",
+      other: "Download {count} files",
+    }),
+    "importExport.dialog.lineSplitWhole": "Export as one file",
+    "importExport.status.linePart": "Part {part} of {parts}: {progress}",
     // AQU-2811: full-episode layout and preview.
     "importExport.dialog.episodeLayout": "When a line runs long",
     "importExport.dialog.episodeLayoutNoOverlap": "Push the next line later",
@@ -1343,7 +1359,10 @@ export const importExport = defineNamespace({
     // AQU-2551: the server no longer reads PDFs; the app reads them. Seen only
     // when a page from before that change sends a PDF to the server.
     "importExport.errors.pdfServerRefused": "Reload the page, then add this PDF again.",
-    "importExport.errors.pdfTooComplex": "This PDF is too complex to read. Save it again from the program that made it, or import the original document.",
+    // AQU-2838: an old iPad or a slow laptop can run out of time on an
+    // ordinary long PDF, so the message does not only blame the file.
+    "importExport.errors.pdfTooComplex":
+      "This PDF took too long to read. It may be very complex, or this device may be too slow for it. Try it on a faster computer, or save it again from the program that made it.",
 
     // — Import preview notices: src/lib/import.ts — non-fatal, shown in the
     //   PreviewPanel's "Review before importing" list alongside the row count
@@ -2688,6 +2707,46 @@ export const importExport = defineNamespace({
         description: "Parse-phase progress label on the Upload files panel for a file needing AI-assisted format detection.",
         placeholders: { fileName: "Name of the file being analyzed — not translated." },
       },
+      "importExport.dialog.lineSplitTitle": {
+        description: "Title of the question shown before an 'audio by line' export that is too big for this device (an iPad or phone holds about 300 MB at once).",
+      },
+      "importExport.dialog.lineSplitBody": {
+        description: "Body of that question. The export can come out as several zip files, downloaded one after another, each ending at a chapter where the file has chapters; line numbers stay the same in every file.",
+        placeholders: {
+          size: "Estimated size, such as '640 MB' — the number is already formatted.",
+          count: "How many zip files the split export makes; also governs the plural form.",
+        },
+      },
+      "importExport.dialog.lineSplitParts": {
+        description: "Button that downloads the export as several smaller zip files.",
+        placeholders: { count: "How many zip files; also governs the plural form." },
+      },
+      "importExport.dialog.lineSplitWhole": {
+        description: "Button that exports it as one zip file anyway. Where the browser can, it asks where to save and writes straight to that file.",
+      },
+      "importExport.status.linePart": {
+        description: "Progress while a split 'audio by line' export runs, one zip file after another.",
+        placeholders: {
+          part: "Which zip file is being made now, from 1.",
+          parts: "How many zip files in all.",
+          progress: "The progress of this part, already worded (for example 'Collecting 12/80…').",
+        },
+      },
+      "importExport.upload.readingPdfPage": {
+        description: "Progress label on the import's Upload files panel while a PDF is read page by page in the browser; on a slow device a long PDF can take minutes.",
+        placeholders: {
+          fileName: "Name of the PDF being read — not translated.",
+          page: "The page being read now, from 1.",
+          pages: "How many pages the PDF has.",
+        },
+      },
+      "importExport.pdfReadingPage": {
+        description: "Progress line in the rule import dialog and on the Knowledge Base's upload button while a PDF is read page by page in the browser, before its text is used or uploaded.",
+        placeholders: {
+          page: "The page being read now, from 1.",
+          pages: "How many pages the PDF has.",
+        },
+      },
       "importExport.upload.uploadingFile": {
         description: "Upload-phase progress label on the Upload files panel, naming the file currently uploading.",
         placeholders: { fileName: "Name of the file currently uploading — not translated." },
@@ -3390,7 +3449,7 @@ export const importExport = defineNamespace({
         description: "Shown when the app's PDF reader was still downloading after two minutes (a slow or weak network), so the PDF was not read yet. The PDF is not at fault; importing it again keeps waiting on the same download.",
       },
       "importExport.errors.pdfTooComplex": {
-        description: "Shown when a PDF takes too long to read (a damaged or deliberately crafted file), so the app stopped reading it. Saving it again from the program that made it (Word, InDesign…) usually gives a normal PDF; the person can also import that program's own document instead.",
+        description: "Shown when a PDF takes too long to read, so the app stopped reading it. The cause is either the file (damaged, or deliberately crafted) or a slow device such as an old iPad. A faster computer, or saving it again from the program that made it (Word, InDesign…), usually works.",
       },
       "importExport.errors.pdfServerRefused": {
         description: "Shown in the rule import or the Knowledge Base when the server refused a PDF because the app had not read it first (a page left open across an update). Reloading the page fixes it.",

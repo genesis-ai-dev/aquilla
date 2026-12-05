@@ -19,17 +19,29 @@
 // with the box on it is left out, and its reason says how to get it. Files are named by the line's own number among every line
 // of the file, hidden or not, and its reference, so hiding a line renames
 // nothing.
+//
+// AQU-2838 (slow machines): the zip is written as the files are, each handed
+// to the zip the moment it is ready and then let go (zip-stream.ts), to a
+// Blob or straight to a file the person picked (`sink`). An export bigger
+// than this device can hold at once (`perLineBudgetBytes`) can come out in
+// parts (`splitPerLineExport`, `onlyCells`), each ending at a chapter where
+// the file has chapters; every line keeps its number and its place on the
+// export's clock in every part.
 
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
-import { asHeardCharacterOf, type ResolveCharacterName } from "./audio-by-character"
+import { parseFrontierAudioUrl } from "@/lib/audio/upload"
+import { hasClipLevel } from "@/lib/export/clip-level"
+import { asHeardCharacterOf, withStandInLengths, type ResolveCharacterName } from "./audio-by-character"
 import { stripInternalIds } from "./internal-id-names"
-import { scriptureNaming } from "./scripture-line-names"
-import { asHeardTracksFromCells, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
+import { scriptureLines, scriptureNaming } from "./scripture-line-names"
+import { lineNumbersOf } from "./audio-line-labels"
+import { asHeardTracksFromCells, buildAsHeardList, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
 import type { SkippedClip } from "./as-heard/render"
-import { bundleAsHeard, exportAsHeard, reportOf, type AsHeardReport } from "./as-heard/run"
+import { exportAsHeard, inPlainWords, listEntries, reportOf, type AsHeardReport } from "./as-heard/run"
 import { fileTitlePart, withoutPathParts, type ClipFileRecord } from "./as-heard/write"
-import type { ExportFormat } from "./as-heard/encode"
+import { exportFormatOf, type ExportFormat } from "./as-heard/encode"
+import { blobZipSink, ZipStreamWriter, type ZipSink } from "./zip-stream"
 
 /**
  * AQU-1575: what each take becomes in the zip. "original" copies a recording
@@ -75,10 +87,18 @@ export interface ExportPerLineArgs {
   /** AQU-2488 / AQU-2489: the file format (a format module id or the format); WAV, 16-bit, 48 kHz, mono unless given. */
   audioFormat?: ExportFormat
   signal?: AbortSignal
+  /**
+   * AQU-2838: export only these lines (one part of a split export). Lines
+   * keep the numbers, and the places on the export's clock, they have in the
+   * whole file, so L047 is still the forty-seventh line whichever part it
+   * lands in.
+   */
+  onlyCells?: ReadonlySet<string>
 }
 
-export interface ExportPerLineResult extends AsHeardReport {
-  blob: Blob
+export interface ExportPerLineResult<B extends Blob | null = Blob | null> extends AsHeardReport {
+  /** The zip, or null when it was written straight to a file (`sink`). */
+  blob: B
   /** Files written (the list beside them not counted). */
   files: number
   /** Recordings the export held, written or not. */
@@ -99,7 +119,15 @@ export interface ExportPerLineResult extends AsHeardReport {
   clipFiles: ClipFileRecord[]
 }
 
-export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<ExportPerLineResult> {
+export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<ExportPerLineResult<Blob>> {
+  return (await exportAudioPerLineTo(undefined, args)) as ExportPerLineResult<Blob>
+}
+
+/**
+ * AQU-2838: the same, written to `sink` (a file the person picked), where
+ * the result's `blob` is null. Without one, a Blob built in parts.
+ */
+export async function exportAudioPerLineTo(sink: ZipSink | undefined, args: ExportPerLineArgs): Promise<ExportPerLineResult> {
   const tracks = args.tracks ?? asHeardTracksFromCells(args.cells)
   // AQU-1461: an id in the file's name rides into every entry of the zip.
   const fileStem = args.fileBase ? stripInternalIds(args.fileBase).trim() : ""
@@ -114,32 +142,195 @@ export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<Expor
   const scripture = args.scriptureNaming
     ? scriptureNaming(args.cells, { projectName: args.scriptureNaming.projectName, langCode: args.langCode }) ?? undefined
     : undefined
-  // AQU-2488 (Sam, Nov 10): THE WAV BOX CHANGES THE FILE FORMAT AND NOTHING
-  // ELSE. Ticked or not, the list, the line numbers, the names and each WAV's
-  // time stamp are the same; only how each take is written differs.
-  const exported = await exportAsHeard(
-    {
-      cells: args.cells, timing: args.timing, tracks,
-      exportSlots: args.exportSlots, includeOriginal: args.includeOriginal, keepSilentLines: args.keepSilentLines,
-      characterOf: asHeardCharacterOf(args.settings, args.resolveName),
-      onlyApproved: args.onlyApproved, approvalsNeeded: args.approvalsNeeded,
-      io: { projectId: args.projectId, fetchBytes: args.fetchBytes, decode: args.decode, signal: args.signal },
-      format: args.audioFormat, onProgress: args.onProgress,
-    },
-    { shape: "clips", as: args.format === "wav" ? "encoded" : "original", prefix, scripture },
-  )
-  // On every exported track (AQU-2488, review, Nov 9).
-  const report = reportOf(exported)
-  return {
-    blob: await bundleAsHeard(exported, { signal: args.signal }),
-    files: exported.entries.length,
-    clips: exported.clips + report.untimed + report.notASection,
-    skipped: exported.skipped.length,
-    skippedClips: exported.skipped,
-    copiedUnread: exported.copiedUnread,
-    silenced: exported.withheld,
-    peakPcmBytes: exported.peakPcmBytes,
-    ...report,
-    clipFiles: exported.files ?? [],
+  // AQU-2838 (slow machines): each file goes into the zip as soon as it is
+  // written and is let go, never all held for the end.
+  const zip = new ZipStreamWriter(sink ?? blobZipSink(), { signal: args.signal })
+  try {
+    // AQU-2488 (Sam, Nov 10): THE WAV BOX CHANGES THE FILE FORMAT AND NOTHING
+    // ELSE. Ticked or not, the list, the line numbers, the names and each WAV's
+    // time stamp are the same; only how each take is written differs.
+    const exported = await exportAsHeard(
+      {
+        cells: args.cells, timing: args.timing, tracks,
+        exportSlots: args.exportSlots, includeOriginal: args.includeOriginal, keepSilentLines: args.keepSilentLines,
+        characterOf: asHeardCharacterOf(args.settings, args.resolveName),
+        onlyApproved: args.onlyApproved, approvalsNeeded: args.approvalsNeeded,
+        io: { projectId: args.projectId, fetchBytes: args.fetchBytes, decode: args.decode, signal: args.signal },
+        format: args.audioFormat, onProgress: args.onProgress,
+      },
+      {
+        shape: "clips", as: args.format === "wav" ? "encoded" : "original", prefix, scripture,
+        onlyLineIds: args.onlyCells,
+        onEntry: (entry) => zip.add(entry.name, entry.data),
+      },
+    )
+    // The lists beside the audio, last: they describe every file above.
+    for (const entry of listEntries(exported)) await zip.add(entry.name, entry.data)
+    const blob = await zip.finish()
+    // On every exported track (AQU-2488, review, Nov 9).
+    const report = reportOf(exported)
+    return {
+      blob,
+      files: exported.entries.length + (exported.streamed ?? 0),
+      clips: exported.clips + report.untimed + report.notASection,
+      skipped: exported.skipped.length,
+      skippedClips: exported.skipped,
+      copiedUnread: exported.copiedUnread,
+      silenced: exported.withheld,
+      peakPcmBytes: exported.peakPcmBytes,
+      ...report,
+      clipFiles: exported.files ?? [],
+    }
+  } catch (err) {
+    // A zip that could not be written stops the export (it is never counted
+    // as a recording that could not be read), and a half-written file is
+    // thrown away.
+    await zip.abort()
+    throw inPlainWords(err)
   }
+}
+
+/** AQU-2838: the parts of a split export, told as one. */
+export function mergePerLineResults(parts: readonly ExportPerLineResult[]): Omit<ExportPerLineResult, "blob"> {
+  const sum = (pick: (r: ExportPerLineResult) => number | undefined) => parts.reduce((n, r) => n + (pick(r) ?? 0), 0)
+  return {
+    files: sum((r) => r.files),
+    clips: sum((r) => r.clips),
+    skipped: sum((r) => r.skipped),
+    skippedClips: parts.flatMap((r) => r.skippedClips),
+    copiedUnread: parts.flatMap((r) => r.copiedUnread ?? []),
+    silenced: sum((r) => r.silenced),
+    peakPcmBytes: parts.reduce((m, r) => Math.max(m, r.peakPcmBytes), 0),
+    untimed: sum((r) => r.untimed),
+    notASection: sum((r) => r.notASection),
+    silencedSamples: sum((r) => r.silencedSamples),
+    turnedDown: parts.flatMap((r) => r.turnedDown ?? []),
+    clipFiles: parts.flatMap((r) => r.clipFiles),
+  }
+}
+
+/**
+ * AQU-2838 (slow machines): how big an export may grow before the person is
+ * offered to split it (Sam, Work Review q240). The zip is written as it goes,
+ * but on an iPad or phone the finished Blob still lives in the tab's memory,
+ * and Safari ends a tab well before 1 GB. A computer keeps a much larger one.
+ */
+export const PER_LINE_TOUCH_BUDGET_BYTES = 300 * 1024 * 1024
+export const PER_LINE_DESKTOP_BUDGET_BYTES = 2 * 1024 * 1024 * 1024
+
+/** An iPad, iPhone or Android device (iPadOS says it is a Mac, but has touch). */
+function isTouchDevice(): boolean {
+  if (typeof navigator !== "undefined" && (navigator.maxTouchPoints ?? 0) > 1) return true
+  return typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches
+}
+
+export function perLineBudgetBytes(touch = isTouchDevice()): number {
+  return touch ? PER_LINE_TOUCH_BUDGET_BYTES : PER_LINE_DESKTOP_BUDGET_BYTES
+}
+
+/** What the estimate reads: the export's own list, before anything is fetched. */
+export type PerLineShape = Pick<
+  ExportPerLineArgs,
+  | "cells" | "settings" | "resolveName" | "timing" | "tracks" | "exportSlots" | "includeOriginal" | "keepSilentLines"
+  | "format" | "onlyApproved" | "approvalsNeeded" | "audioFormat"
+>
+
+/** Bytes a second of a stored recording copied as saved: a WAV is counted as
+ *  16-bit 48 kHz mono (most are that or less); anything else (webm, mp3, m4a)
+ *  at 128 kbit/s, more than any of them use. */
+const STORED_WAV_BYTES_PER_SEC = 48_000 * 2
+const COMPRESSED_BYTES_PER_SEC = 16_000
+/** A take with no length on record, nor on its line. */
+const UNKNOWN_TAKE_SEC = 10
+/** A file's header and its zip entry, about. */
+const PER_FILE_BYTES = 200
+
+/** Each line's estimated bytes in the zip, by cell id. */
+function estimateByCell(args: PerLineShape): Map<string, number> {
+  const tracks = args.tracks ?? asHeardTracksFromCells(args.cells)
+  // The export's own list: a take nobody has measured is given its line's
+  // length (the export decodes it to learn the real one).
+  const list = buildAsHeardList({
+    cells: withStandInLengths([...args.cells]), timing: args.timing, tracks,
+    exportSlots: args.exportSlots, includeOriginal: args.includeOriginal, keepSilentLines: args.keepSilentLines,
+    characterOf: asHeardCharacterOf(args.settings, args.resolveName),
+    onlyApproved: args.onlyApproved, approvalsNeeded: args.approvalsNeeded,
+  })
+  const format = exportFormatOf(args.audioFormat)
+  const encodedPerSec = format.container === "wav" ? format.sampleRate * format.channels * (format.bitDepth / 8) : format.bitrate / 8
+  const out = new Map<string, number>()
+  const add = (cellId: string, bytes: number) => out.set(cellId, (out.get(cellId) ?? 0) + bytes)
+  for (const clip of list.clips) {
+    if (clip.withheld) continue
+    const sec = Math.max(0, clip.endSec - clip.startSec)
+    // As the writer decides (as-heard/write, `writeClips`): copied as saved
+    // only when the WAV box is off and the recording plays whole at its
+    // recorded level; anything else is written in the export's format.
+    const copied = args.format !== "wav" && !hasClipLevel(clip) && clip.window.start <= 0 && clip.openEnd
+    const ext = parseFrontierAudioUrl(clip.url)?.ext ?? ""
+    const perSec = copied ? (ext === "wav" ? STORED_WAV_BYTES_PER_SEC : COMPRESSED_BYTES_PER_SEC) : encodedPerSec
+    add(clip.cellId, Math.ceil(sec * perSec) + PER_FILE_BYTES)
+  }
+  // A take with no length on record and no line to borrow one from.
+  for (const u of list.unmeasured) add(u.cellId, Math.ceil(UNKNOWN_TAKE_SEC * encodedPerSec) + PER_FILE_BYTES)
+  return out
+}
+
+/** AQU-2838: about how big the zip will be, before anything is fetched. */
+export function estimatePerLineZipBytes(args: PerLineShape): number {
+  let total = 0
+  for (const b of estimateByCell(args).values()) total += b
+  return total
+}
+
+/**
+ * AQU-2838: every line in parts that each fit `budget`, in line order. A part
+ * ends at a chapter's end where the file has chapters (a scripture file), so
+ * a chapter is split only when it alone is over the budget; other files are
+ * cut wherever the budget runs out. Lines with nothing to export go with the
+ * lines around them, so each part's lists name them.
+ */
+export function splitPerLineExport(args: PerLineShape, budget: number): string[][] {
+  const sizes = estimateByCell(args)
+  const numbers = lineNumbersOf(args.cells)
+  const ordered = [...args.cells].sort((a, b) => (numbers.get(a.id) ?? 0) - (numbers.get(b.id) ?? 0))
+  const scripture = scriptureLines(args.cells)
+  const chapterOf = (id: string) => {
+    const at = scripture?.get(id)
+    return at ? `${at.book} ${at.chapter}` : null
+  }
+  // Grouped by chapter (each line its own group without).
+  const groups: { ids: string[]; bytes: number }[] = []
+  let lastChapter: string | null = null
+  for (const cell of ordered) {
+    const bytes = sizes.get(cell.id) ?? 0
+    const chapter = chapterOf(cell.id)
+    const last = groups[groups.length - 1]
+    if (last && chapter != null && chapter === lastChapter) {
+      last.ids.push(cell.id)
+      last.bytes += bytes
+    } else groups.push({ ids: [cell.id], bytes })
+    lastChapter = chapter
+  }
+  const parts: { ids: string[]; bytes: number }[] = []
+  for (const g of groups) {
+    const last = parts[parts.length - 1]
+    if (last && last.bytes + g.bytes <= budget) {
+      last.ids.push(...g.ids)
+      last.bytes += g.bytes
+    } else if (g.bytes <= budget || g.ids.length === 1) {
+      parts.push({ ids: [...g.ids], bytes: g.bytes })
+    } else {
+      // One chapter over the budget on its own: cut it by lines.
+      for (const id of g.ids) {
+        const at = parts[parts.length - 1]
+        const b = sizes.get(id) ?? 0
+        if (at && at.bytes + b <= budget) {
+          at.ids.push(id)
+          at.bytes += b
+        } else parts.push({ ids: [id], bytes: b })
+      }
+    }
+  }
+  return parts.map((p) => p.ids)
 }

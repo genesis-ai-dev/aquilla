@@ -59,7 +59,12 @@ export type AsHeardShape =
       noOverlap?: boolean
     }
   | ({ shape: "stems" } & StemOptions)
-  | ({ shape: "clips" } & ClipOptions)
+  | ({
+      shape: "clips"
+      /** AQU-2838 (slow machines): one part of an export split in parts —
+       *  only these lines' files and rows (`partOfList`). Absent: every line. */
+      onlyLineIds?: ReadonlySet<string>
+    } & ClipOptions)
 
 export interface AsHeardExport extends AsHeardWritten {
   /** AQU-2488 (second review, Nov 9): Clips only — lines whose sound is in
@@ -237,7 +242,7 @@ function longestFileSec(lists: readonly AsHeardList[], shape: AsHeardShape, trac
  * not in the browser's own words ("The requested file could not be read,
  * typically due to permission problems…").
  */
-function inPlainWords(err: unknown): unknown {
+export function inPlainWords(err: unknown): unknown {
   const ranOut = err instanceof RangeError || (err instanceof DOMException && (err.name === "NotReadableError" || err.name === "QuotaExceededError"))
   return ranOut
     ? new AudioFormatError("write-failed", "The browser ran out of memory or storage while writing the audio, so the export stopped.", { cause: err })
@@ -287,7 +292,13 @@ async function runExport(job: AsHeardJob, shape: AsHeardShape): Promise<AsHeardE
   const measured = await measureTakes(listArgs, io)
   const args: AsHeardArgs = { ...listArgs, cells: measured.cells }
   const ctx = { io, format, codecs, tracks: job.tracks, originalName }
-  const { whole, lists } = listsOf(args)
+  const built = listsOf(args)
+  // AQU-2838: one part of a split By line: the whole export's list, laid out
+  // and numbered as for the whole, cut down to the part's lines.
+  const part = shape.shape === "clips" && shape.onlyLineIds ? partOfList(built.whole, shape.onlyLineIds) : null
+  const whole = part ? part.list : built.whole
+  const lists = part ? [part.list] : built.lists
+  const unreadable = part ? measured.unreadable.filter((u) => part.lineIds.has(u.cellId)) : measured.unreadable
   // …and again on the measured lengths, before any of it is written.
   checkExportLength(format, longestFileSec(lists, shape, job.tracks), { stamped })
   // Every recording once: a clip that crosses a cut is in both parts, whole,
@@ -295,7 +306,7 @@ async function runExport(job: AsHeardJob, shape: AsHeardShape): Promise<AsHeardE
   const listed = whole.clips.length
   // A take that could not even be measured is still a recording the file
   // holds: counted, so "none could be read" is never told as "none found".
-  const clips = listed + measured.unreadable.length
+  const clips = listed + unreadable.length
   const counted = new Set<string>()
   let doneBefore = 0
   const progressFor = (list: AsHeardList) => {
@@ -308,7 +319,7 @@ async function runExport(job: AsHeardJob, shape: AsHeardShape): Promise<AsHeardE
 
   const out: AsHeardExport = {
     entries: [], rows: [], sharedRows: [], layout: {},
-    skipped: measured.unreadable.map(({ slot: _slot, ...u }) => u), copiedUnread: [], withheld: 0, written: 0, totalSec: 0, peakPcmBytes: 0, peakStoredBytes: 0, peakCutBytes: 0, silencedSamples: 0, turnedDown: [], lists, whole, clips,
+    skipped: unreadable.map(({ slot: _slot, ...u }) => u), copiedUnread: [], withheld: 0, written: 0, totalSec: 0, peakPcmBytes: 0, peakStoredBytes: 0, peakCutBytes: 0, silencedSamples: 0, turnedDown: [], lists, whole, clips,
   }
   const add = (written: AsHeardWritten): void => {
     out.entries.push(...written.entries)
@@ -316,6 +327,7 @@ async function runExport(job: AsHeardJob, shape: AsHeardShape): Promise<AsHeardE
     out.skipped.push(...written.skipped)
     out.copiedUnread.push(...written.copiedUnread)
     out.withheld += written.withheld
+    if (written.streamed) out.streamed = (out.streamed ?? 0) + written.streamed
     out.written += written.written
     out.totalSec += written.totalSec
     out.peakPcmBytes = Math.max(out.peakPcmBytes, written.peakPcmBytes)
@@ -348,8 +360,14 @@ async function runExport(job: AsHeardJob, shape: AsHeardShape): Promise<AsHeardE
   } else {
     // AQU-2488 (sixth review, Nov 11): with the WAV box off, a take nobody
     // had measured that this browser cannot decode is copied as saved too.
-    const unreadToCopy = shape.as === "original" ? unreadTakesToCopy(measured.unreadable, whole, listArgs) : []
-    const written = await writeClips(lists[0], { ...ctx, ...shape, unreadToCopy, onProgress: progressFor(lists[0]) })
+    const everyUnreadToCopy = shape.as === "original" ? unreadTakesToCopy(measured.unreadable, built.whole, listArgs) : []
+    const unreadToCopy = part ? everyUnreadToCopy.filter((t) => part.lineIds.has(t.cellId)) : everyUnreadToCopy
+    // AQU-2838: every part of a split export has the whole export's folders.
+    const folderTrackIds = part
+      ? [...new Set([...built.whole.clips.filter((c) => !c.withheld).map((c) => c.trackId), ...everyUnreadToCopy.map((t) => t.trackId)])]
+      : undefined
+    const { onlyLineIds: _only, ...clipOptions } = shape
+    const written = await writeClips(lists[0], { ...ctx, ...clipOptions, folderTrackIds, unreadToCopy, onProgress: progressFor(lists[0]) })
     add(written)
     // …and is no longer among those that could not be read.
     const copied = new Set(written.copiedUnread.map((c) => `${c.cellId}\u0000${c.audioId}`))
@@ -360,7 +378,7 @@ async function runExport(job: AsHeardJob, shape: AsHeardShape): Promise<AsHeardE
     // file.
     out.layout = { trackColumn: written.foldered === true, alsoLines: true }
   }
-  const everyRow = everyRecordedLine(out.rows, whole, args, measured.unreadable, {
+  const everyRow = everyRecordedLine(out.rows, whole, args, unreadable, {
     onePerFile: shape.shape === "clips",
     // AQU-2488 (sixth review, Nov 11): Clips in the export's format cannot
     // write a recording this browser cannot decode; said so, and the way out.
@@ -369,6 +387,27 @@ async function runExport(job: AsHeardJob, shape: AsHeardShape): Promise<AsHeardE
   out.rows = everyRow.rows
   out.sharedRows = everyRow.shared
   return out
+}
+
+/**
+ * AQU-2838 (slow machines): ONE PART OF A BY LINE EXPORT SPLIT IN PARTS. The
+ * whole list, on the whole export's clock (so every part's manifest.csv
+ * places its files on the same clock, and each line keeps its number), with
+ * only the part's lines in it: their clips, and every other line not asked
+ * for. A line whose sound is in another line's file goes with that file.
+ */
+export function partOfList(whole: AsHeardList, ids: ReadonlySet<string>): { list: AsHeardList; lineIds: Set<string> } {
+  const carrierOf = (l: AsHeardLine) => (l.state === "shared" && l.sharedWith ? l.sharedWith : l.cellId)
+  const lineIds = new Set(whole.lines.filter((l) => ids.has(carrierOf(l))).map((l) => l.cellId))
+  const notInPart = ({ sharedWith: _shared, hidden: _hidden, ...l }: AsHeardLine): AsHeardLine => ({ ...l, state: "not-asked", startSec: null, endSec: null })
+  return {
+    list: {
+      ...whole,
+      clips: whole.clips.filter((c) => lineIds.has(c.cellId)),
+      lines: whole.lines.map((l) => (lineIds.has(l.cellId) ? l : notInPart(l))),
+    },
+    lineIds,
+  }
 }
 
 /**

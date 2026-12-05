@@ -828,7 +828,7 @@ describe("the two validated-by lists are spaced alike", () => {
         />
       </I18nProvider>,
     )
-    await userEvent.click(screen.getByRole("button", { name: /Validated by others/ }))
+    await userEvent.click(screen.getByRole("button", { name: /Text validated by others/ }))
     const textList = (await screen.findAllByRole("dialog")).find((el) => el !== audioList)!
 
     expect(boxClasses(audioRow)).toBe(boxClasses(validatorRow(textList, "bo")))

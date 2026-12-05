@@ -170,7 +170,7 @@ afterEach(() => {
 describe("EditorTable — text validation blocked where the server would refuse it", () => {
   it("greys the reader's own latest change and sends nothing on a click", async () => {
     renderTable(projectWith({ allowSelfValidation: false }), makeStore([target("bonjour", "tester")]))
-    const button = await screen.findByRole("button", { name: /^Not validated — .*\.$/ })
+    const button = await screen.findByRole("button", { name: /^Text not validated — .*\.$/ })
     expect(button).toHaveAttribute("aria-disabled", "true")
     expect(await reasonOf(button)).toHaveTextContent(OWN_EDIT)
     fireEvent.click(button)
@@ -209,7 +209,7 @@ describe("EditorTable — text validation blocked where the server would refuse 
     emitCellValidate.mockClear()
 
     renderTable(project, makeStore(rows, ""), "")
-    const button = await screen.findByRole("button", { name: /^Not validated — .*\.$/ })
+    const button = await screen.findByRole("button", { name: /^Text not validated — .*\.$/ })
     expect(button).toHaveAttribute("aria-disabled", "true")
     fireEvent.click(button)
     expect(emitCellValidate).not.toHaveBeenCalled()
@@ -217,7 +217,7 @@ describe("EditorTable — text validation blocked where the server would refuse 
 
   it("reads as unavailable under a minimum role above the reader's", async () => {
     renderTable(projectWith({ validationRoleFloor: "project_lead" }, ROLE.CONTRIBUTOR), makeStore([target("bonjour", "alice")]))
-    const button = await screen.findByRole("button", { name: /^Not validated — .*\.$/ })
+    const button = await screen.findByRole("button", { name: /^Text not validated — .*\.$/ })
     expect(button).toHaveAttribute("aria-disabled", "true")
     expect(await reasonOf(button)).toHaveTextContent("Text validation unavailable")
     fireEvent.click(button)
@@ -226,7 +226,7 @@ describe("EditorTable — text validation blocked where the server would refuse 
 
   it("reads as unavailable to a reader left off the named-validator list", async () => {
     renderTable(projectWith({ validationNamedUsers: ["alice"] }), makeStore([target("bonjour", "alice")]))
-    const button = await screen.findByRole("button", { name: /^Not validated — .*\.$/ })
+    const button = await screen.findByRole("button", { name: /^Text not validated — .*\.$/ })
     expect(await reasonOf(button)).toHaveTextContent("Text validation unavailable")
     fireEvent.click(button)
     expect(emitCellValidate).not.toHaveBeenCalled()
@@ -241,7 +241,7 @@ describe("EditorTable — text validation blocked where the server would refuse 
     renderTable(projectWith({ allowSelfValidation: false }), makeStore([target("", "alice")]))
     fireEvent.click(await screen.findByRole("button", { name: "Use this translation" }))
     await vi.waitFor(() => expect(emitTargetCellCommit).toHaveBeenCalledTimes(1), { timeout: STALL_WATCHDOG_MS })
-    const button = await screen.findByRole("button", { name: /^Not validated — .*\.$/ })
+    const button = await screen.findByRole("button", { name: /^Text not validated — .*\.$/ })
     expect(button).toHaveAttribute("aria-disabled", "true")
     fireEvent.click(button)
     expect(emitCellValidate).not.toHaveBeenCalled()
@@ -295,7 +295,7 @@ describe("EditorTable — the reviewer banner agrees with the checks", () => {
 
   it("shows no banner for a contributor, whatever the validation rules", async () => {
     renderTable(projectWith({ validationNamedUsers: ["alice"] }, ROLE.CONTRIBUTOR), makeStore([target("bonjour", "alice")]))
-    await screen.findByRole("button", { name: /^Not validated — .*\.$/ })
+    await screen.findByRole("button", { name: /^Text not validated — .*\.$/ })
     expect(screen.queryByText(CANNOT)).not.toBeInTheDocument()
   })
 })

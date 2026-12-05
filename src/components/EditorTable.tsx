@@ -9955,7 +9955,7 @@ function EditorRow({
                 data-ai-draft-label
                 className={cn(
                   "inline-flex shrink-0 items-center text-[10px] leading-none text-muted-foreground",
-                  !(lowMemoryActive && lockHolderLabel) && "ms-auto",
+                  !(lowMemoryActive && lockHolderLabel) && remoteCellPresence.length === 0 && "ms-auto",
                 )}
               >
                 {t("editor.ai.draftBadge")}

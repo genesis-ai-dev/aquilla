@@ -2566,13 +2566,13 @@ export const editor = defineNamespace({
     "editor.validation.noContentTooltip": "No text to validate",
     "editor.validation.ariaNoContent": "No text to validate — {ref}.",
     "editor.validation.ariaValidatedByYou":
-      "Validated by you, {ref}. Click to see the list, where you can remove your validation.",
-    "editor.validation.ariaValidatedByYouNoAction": "Validated by you, {ref}.",
+      "Text validated by you, {ref}. Click to see the list, where you can remove your validation.",
+    "editor.validation.ariaValidatedByYouNoAction": "Text validated by you, {ref}.",
     "editor.validation.ariaValidatedByOthers":
-      "Validated by others — {ref}. Click to add your validation.",
-    "editor.validation.ariaNotValidated": "Not validated — {ref}. Click to validate.",
-    "editor.validation.ariaNotValidatedNoAction": "Not validated — {ref}.",
-    "editor.validation.ariaValidatedByOthersNoAction": "Validated by others — {ref}.",
+      "Text validated by others — {ref}. Click to add your validation.",
+    "editor.validation.ariaNotValidated": "Text not validated — {ref}. Click to validate.",
+    "editor.validation.ariaNotValidatedNoAction": "Text not validated — {ref}.",
+    "editor.validation.ariaValidatedByOthersNoAction": "Text validated by others — {ref}.",
     "editor.validation.validatedBy": "Text validated by",
     "editor.readOnly.reviewerNoTextValidation":
       "Viewing as reviewer. You can comment, but this project does not let you validate text.",

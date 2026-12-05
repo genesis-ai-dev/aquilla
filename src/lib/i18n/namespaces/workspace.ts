@@ -2047,7 +2047,7 @@ export const workspace = defineNamespace({
           "workspace.statusBar.unvalidatedBadge when the footer also shows the audio " +
           "badges, so it mirrors workspace.statusBar.unvalidatedAudioBadge " +
           "('recorded, not validated') and the two kinds never read alike. {count} " +
-          "is a plain number, not itself bidi-isolated.",
+          "arrives already bidi-isolated.",
         placeholders: { count: "How many translated lines are not validated." },
       },
       "workspace.statusBar.textValidatedBadge": {

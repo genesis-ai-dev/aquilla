@@ -37,8 +37,8 @@ import { stripInternalIds } from "./internal-id-names"
 import { scriptureLines, scriptureNaming } from "./scripture-line-names"
 import { lineNumbersOf } from "./audio-line-labels"
 import { asHeardTracksFromCells, buildAsHeardList, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
-import type { SkippedClip } from "./as-heard/render"
-import { exportAsHeard, inPlainWords, listEntries, reportOf, type AsHeardReport } from "./as-heard/run"
+import { throwIfAborted, type SkippedClip } from "./as-heard/render"
+import { exportAsHeard, inPlainWords, listEntries, measureJob, partCarrierOf, reportOf, type AsHeardJob, type AsHeardReport, type MeasuredTakes } from "./as-heard/run"
 import { fileTitlePart, withoutPathParts, type ClipFileRecord } from "./as-heard/write"
 import { exportFormatOf, type ExportFormat } from "./as-heard/encode"
 import { blobZipSink, ZipStreamWriter, type ZipSink } from "./zip-stream"
@@ -94,10 +94,14 @@ export interface ExportPerLineArgs {
    * lands in.
    */
   onlyCells?: ReadonlySet<string>
+  /** AQU-2838 (review, Dec 5): the whole export's takes, already measured
+   *  (`exportAudioPerLineInParts` measures once for every part). */
+  measured?: MeasuredTakes
 }
 
 export interface ExportPerLineResult<B extends Blob | null = Blob | null> extends AsHeardReport {
-  /** The zip, or null when it was written straight to a file (`sink`). */
+  /** The zip, or null when it was written straight to a file (`sink`), or
+   *  (to a file) when it held no audio and was thrown away. */
   blob: B
   /** Files written (the list beside them not counted). */
   files: number
@@ -119,6 +123,19 @@ export interface ExportPerLineResult<B extends Blob | null = Blob | null> extend
   clipFiles: ClipFileRecord[]
 }
 
+/** The as-heard job By line runs: the one place its arguments are read, so
+ *  measuring for a split export measures exactly what each part would. */
+function jobOf(args: ExportPerLineArgs): AsHeardJob {
+  return {
+    cells: args.cells, timing: args.timing, tracks: args.tracks ?? asHeardTracksFromCells(args.cells),
+    exportSlots: args.exportSlots, includeOriginal: args.includeOriginal, keepSilentLines: args.keepSilentLines,
+    characterOf: asHeardCharacterOf(args.settings, args.resolveName),
+    onlyApproved: args.onlyApproved, approvalsNeeded: args.approvalsNeeded,
+    io: { projectId: args.projectId, fetchBytes: args.fetchBytes, decode: args.decode, signal: args.signal },
+    format: args.audioFormat, onProgress: args.onProgress, measured: args.measured,
+  }
+}
+
 export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<ExportPerLineResult<Blob>> {
   return (await exportAudioPerLineTo(undefined, args)) as ExportPerLineResult<Blob>
 }
@@ -128,7 +145,6 @@ export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<Expor
  * the result's `blob` is null. Without one, a Blob built in parts.
  */
 export async function exportAudioPerLineTo(sink: ZipSink | undefined, args: ExportPerLineArgs): Promise<ExportPerLineResult> {
-  const tracks = args.tracks ?? asHeardTracksFromCells(args.cells)
   // AQU-1461: an id in the file's name rides into every entry of the zip.
   const fileStem = args.fileBase ? stripInternalIds(args.fileBase).trim() : ""
   // AQU-2488 (third review, Nov 10): the file's own name whole, so two
@@ -150,28 +166,30 @@ export async function exportAudioPerLineTo(sink: ZipSink | undefined, args: Expo
     // ELSE. Ticked or not, the list, the line numbers, the names and each WAV's
     // time stamp are the same; only how each take is written differs.
     const exported = await exportAsHeard(
-      {
-        cells: args.cells, timing: args.timing, tracks,
-        exportSlots: args.exportSlots, includeOriginal: args.includeOriginal, keepSilentLines: args.keepSilentLines,
-        characterOf: asHeardCharacterOf(args.settings, args.resolveName),
-        onlyApproved: args.onlyApproved, approvalsNeeded: args.approvalsNeeded,
-        io: { projectId: args.projectId, fetchBytes: args.fetchBytes, decode: args.decode, signal: args.signal },
-        format: args.audioFormat, onProgress: args.onProgress,
-      },
+      jobOf(args),
       {
         shape: "clips", as: args.format === "wav" ? "encoded" : "original", prefix, scripture,
         onlyLineIds: args.onlyCells,
         onEntry: (entry) => zip.add(entry.name, entry.data),
       },
     )
-    // The lists beside the audio, last: they describe every file above.
-    for (const entry of listEntries(exported)) await zip.add(entry.name, entry.data)
-    const blob = await zip.finish()
+    const files = exported.entries.length + (exported.streamed ?? 0)
+    let blob: Blob | null = null
+    if (sink && files === 0) {
+      // AQU-2838 (review, Dec 5): a file the person picked that would hold
+      // the lists and no audio is thrown away, as a Blob of none is never
+      // downloaded.
+      await zip.abort()
+    } else {
+      // The lists beside the audio, last: they describe every file above.
+      for (const entry of listEntries(exported)) await zip.add(entry.name, entry.data)
+      blob = await zip.finish()
+    }
     // On every exported track (AQU-2488, review, Nov 9).
     const report = reportOf(exported)
     return {
       blob,
-      files: exported.entries.length + (exported.streamed ?? 0),
+      files,
       clips: exported.clips + report.untimed + report.notASection,
       skipped: exported.skipped.length,
       skippedClips: exported.skipped,
@@ -191,8 +209,8 @@ export async function exportAudioPerLineTo(sink: ZipSink | undefined, args: Expo
 }
 
 /** AQU-2838: the parts of a split export, told as one. */
-export function mergePerLineResults(parts: readonly ExportPerLineResult[]): Omit<ExportPerLineResult, "blob"> {
-  const sum = (pick: (r: ExportPerLineResult) => number | undefined) => parts.reduce((n, r) => n + (pick(r) ?? 0), 0)
+export function mergePerLineResults(parts: readonly Omit<ExportPerLineResult, "blob">[]): Omit<ExportPerLineResult, "blob"> {
+  const sum = (pick: (r: Omit<ExportPerLineResult, "blob">) => number | undefined) => parts.reduce((n, r) => n + (pick(r) ?? 0), 0)
   return {
     files: sum((r) => r.files),
     clips: sum((r) => r.clips),
@@ -259,7 +277,13 @@ function estimateByCell(args: PerLineShape): Map<string, number> {
   const format = exportFormatOf(args.audioFormat)
   const encodedPerSec = format.container === "wav" ? format.sampleRate * format.channels * (format.bitDepth / 8) : format.bitrate / 8
   const out = new Map<string, number>()
-  const add = (cellId: string, bytes: number) => out.set(cellId, (out.get(cellId) ?? 0) + bytes)
+  // AQU-2838 (review, Dec 5): a line's files are counted in the part they
+  // go in (`partCarrierOf`, the rule `partOfList` cuts by).
+  const carrierOf = partCarrierOf(list)
+  const add = (cellId: string, bytes: number) => {
+    const owner = carrierOf(cellId)
+    out.set(owner, (out.get(owner) ?? 0) + bytes)
+  }
   for (const clip of list.clips) {
     if (clip.withheld) continue
     const sec = Math.max(0, clip.endSec - clip.startSec)
@@ -288,7 +312,9 @@ export function estimatePerLineZipBytes(args: PerLineShape): number {
  * ends at a chapter's end where the file has chapters (a scripture file), so
  * a chapter is split only when it alone is over the budget; other files are
  * cut wherever the budget runs out. Lines with nothing to export go with the
- * lines around them, so each part's lists name them.
+ * lines around them, so each part's lists name them. AQU-2838 (review, Dec
+ * 5): NO PART IS EMPTY: a part with nothing to export (its lines' files are
+ * all in other parts) goes in with the part after it, or the last before it.
  */
 export function splitPerLineExport(args: PerLineShape, budget: number): string[][] {
   const sizes = estimateByCell(args)
@@ -332,5 +358,61 @@ export function splitPerLineExport(args: PerLineShape, budget: number): string[]
       }
     }
   }
-  return parts.map((p) => p.ids)
+  const kept: { ids: string[]; bytes: number }[] = []
+  let carried: string[] = []
+  for (const p of parts) {
+    if (p.bytes > 0) {
+      kept.push({ ids: [...carried, ...p.ids], bytes: p.bytes })
+      carried = []
+    } else carried.push(...p.ids)
+  }
+  if (carried.length > 0) {
+    if (kept.length > 0) kept[kept.length - 1].ids.push(...carried)
+    else kept.push({ ids: carried, bytes: 0 })
+  }
+  return kept.map((p) => p.ids)
+}
+
+/**
+ * AQU-2838 (slow machines; review, Dec 5): BY LINE, IN PARTS, start to end.
+ * The whole export's takes are measured once (`measureJob`) and every part
+ * reads those lengths, so no take is fetched to be measured more than once
+ * and every part's lists agree. Each part is handed to `deliver` the moment
+ * it is made and is then let go: only its counts and notes are kept, so a
+ * split export holds one part at a time. Parts are numbered by what was
+ * delivered (a part with no audio is not), and `sink` (one part only) gets
+ * the one file the person picked.
+ */
+export async function exportAudioPerLineInParts(
+  args: Omit<ExportPerLineArgs, "onlyCells" | "measured" | "onProgress">,
+  parts: readonly (readonly string[] | null)[],
+  opts: {
+    sink?: ZipSink
+    deliver: (blob: Blob, n: number) => void
+    onProgress?: (part: number, done: number, total: number) => void
+    /** One part's run; absent, `exportAudioPerLineTo`. */
+    run?: (sink: ZipSink | undefined, args: ExportPerLineArgs) => Promise<ExportPerLineResult>
+  },
+): Promise<Omit<ExportPerLineResult, "blob"> & { delivered: number }> {
+  const sink = parts.length === 1 ? opts.sink : undefined
+  const measured = parts.length > 1 ? await measureJob(jobOf(args)) : undefined
+  const told: Omit<ExportPerLineResult, "blob">[] = []
+  let delivered = 0
+  // One part, run, handed over and let go, in a call of its own, so nothing
+  // of this loop keeps its zip alive while the next part is made.
+  const onePart = async (i: number, part: readonly string[] | null): Promise<Omit<ExportPerLineResult, "blob">> => {
+    const { blob, ...summary } = await (opts.run ?? exportAudioPerLineTo)(sink, {
+      ...args,
+      onlyCells: part ? new Set(part) : undefined,
+      measured,
+      onProgress: (done, total) => opts.onProgress?.(i, done, total),
+    })
+    if (blob && summary.files > 0) opts.deliver(blob, ++delivered)
+    return summary
+  }
+  for (const [i, part] of parts.entries()) {
+    if (i > 0) throwIfAborted(args.signal)
+    told.push(await onePart(i, part))
+  }
+  return { ...mergePerLineResults(told), delivered }
 }

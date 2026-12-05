@@ -40,6 +40,22 @@ export interface AsHeardJob extends AsHeardArgs {
   onProgress?: (done: number, total: number) => void
   /** What the original is called, in the list and as a stem. */
   originalName?: string
+  /** AQU-2838 (review, Dec 5): the takes already measured for the whole
+   *  export (`measureJob`), so every part of a split export reads the same
+   *  lengths and nothing is fetched to be measured twice. Absent: measured
+   *  here. */
+  measured?: MeasuredTakes
+}
+
+/** What `measureTakes` hands back: the lines with every take's length, and
+ *  the takes that could not be measured. */
+export type MeasuredTakes = { cells: CellData[]; unreadable: MeasuredUnread[] }
+
+/** The takes nobody has measured, measured for `job` as its export measures
+ *  them (AQU-2838, review, Dec 5: once for every part of a split export). */
+export function measureJob(job: AsHeardJob): Promise<MeasuredTakes> {
+  const { io, format: _f, codecs: _c, onProgress: _p, originalName: _o, measured: _m, ...listArgs } = job
+  return measureTakes(listArgs, io)
 }
 
 export type AsHeardShape =
@@ -257,7 +273,7 @@ export function exportAsHeard(job: AsHeardJob, shape: AsHeardShape): Promise<AsH
 }
 
 async function runExport(job: AsHeardJob, shape: AsHeardShape): Promise<AsHeardExport> {
-  const { io, format: asked, codecs, onProgress, originalName, ...listArgs } = job
+  const { io, format: asked, codecs, onProgress, originalName, measured: measuredBefore, ...listArgs } = job
   const format = exportFormatOf(asked)
   // A browser that cannot write the format is told so before anything is
   // fetched (AQU-2488 / AQU-2489, second review, Nov 9: the one place the
@@ -289,7 +305,7 @@ async function runExport(job: AsHeardJob, shape: AsHeardShape): Promise<AsHeardE
   // length — the one fetch that comes before the final check. It is safe:
   // nothing is written until that check passes, and a refused export writes
   // nothing at all.
-  const measured = await measureTakes(listArgs, io)
+  const measured = measuredBefore ?? (await measureTakes(listArgs, io))
   const args: AsHeardArgs = { ...listArgs, cells: measured.cells }
   const ctx = { io, format, codecs, tracks: job.tracks, originalName }
   const built = listsOf(args)
@@ -390,6 +406,18 @@ async function runExport(job: AsHeardJob, shape: AsHeardShape): Promise<AsHeardE
 }
 
 /**
+ * AQU-2838 (review, Dec 5): the line whose part a line's files go in: its
+ * own, or, for a line whose sound is in another line's file, that line's.
+ * The one rule the split's size estimate and `partOfList` both read, so a
+ * part is sized by the files it will hold.
+ */
+export function partCarrierOf(whole: AsHeardList): (cellId: string) => string {
+  const carrier = new Map<string, string>()
+  for (const l of whole.lines) if (l.state === "shared" && l.sharedWith) carrier.set(l.cellId, l.sharedWith)
+  return (cellId) => carrier.get(cellId) ?? cellId
+}
+
+/**
  * AQU-2838 (slow machines): ONE PART OF A BY LINE EXPORT SPLIT IN PARTS. The
  * whole list, on the whole export's clock (so every part's manifest.csv
  * places its files on the same clock, and each line keeps its number), with
@@ -397,8 +425,8 @@ async function runExport(job: AsHeardJob, shape: AsHeardShape): Promise<AsHeardE
  * for. A line whose sound is in another line's file goes with that file.
  */
 export function partOfList(whole: AsHeardList, ids: ReadonlySet<string>): { list: AsHeardList; lineIds: Set<string> } {
-  const carrierOf = (l: AsHeardLine) => (l.state === "shared" && l.sharedWith ? l.sharedWith : l.cellId)
-  const lineIds = new Set(whole.lines.filter((l) => ids.has(carrierOf(l))).map((l) => l.cellId))
+  const carrierOf = partCarrierOf(whole)
+  const lineIds = new Set(whole.lines.filter((l) => ids.has(carrierOf(l.cellId))).map((l) => l.cellId))
   const notInPart = ({ sharedWith: _shared, hidden: _hidden, ...l }: AsHeardLine): AsHeardLine => ({ ...l, state: "not-asked", startSec: null, endSec: null })
   return {
     list: {

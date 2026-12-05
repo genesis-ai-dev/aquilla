@@ -10,6 +10,7 @@
 import { HOLD_PATIENCE_MS } from "./hold-rules"
 import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
 import { TakeTooLargeError } from "./read-capped"
+import { fetchWithTimeout, type FetchTimeoutOptions } from "@/lib/sync/fetch-timeout"
 // AQU-2086: the id convention lives in db/shared so the Agent API's LinkMedia
 // compile step (sync-worker) mints the same cell-seeded ids the recorder does.
 import { audioIdSeededWith, buildAudioId } from "../../../db/shared/audio-id"
@@ -245,7 +246,7 @@ export interface FetchCellAudioArgs {
   orLastFailure?: boolean
   /** AQU-2835: refuse a recording bigger than this. */
   maxBytes?: number
-  /** AQU-2835: the request (take-bytes.ts hands in one with a stall limit). */
+  /** The request. Default: `fetchWithTimeout` under WHOLE_TAKE_LIMITS. */
   fetchFn?: (url: string, init: RequestInit) => Promise<Response>
   /** AQU-2837: bytes received so far, of the declared size. */
   onProgress?: (received: number, total: number | null) => void
@@ -378,6 +379,18 @@ export function __resetTakeDownloadsForTests(): void {
 
 const takeKey = (a: { projectId: string; fileId: string; audioId: string; ext: string }): string =>
   `${a.projectId}/${a.fileId}/${a.audioId}.${a.ext}`
+
+/** AQU-2835: every whole-take download — whoever starts it, and so whoever
+ *  joins it — gives up only when NOTHING arrives for 20 s (a 17 MB WAV at
+ *  1 Mbit/s is not cut off while it is still coming), has a 15-minute
+ *  backstop, and is tried again after a dropped connection comes back. */
+export const WHOLE_TAKE_LIMITS = {
+  stallMs: 20_000,
+  totalMs: 15 * 60_000,
+  retryDelaysMs: [1_000, 4_000],
+} as const satisfies FetchTimeoutOptions
+
+const wholeTakeFetch = (url: string, init: RequestInit): Promise<Response> => fetchWithTimeout(url, init, WHOLE_TAKE_LIMITS)
 
 /** Fetch an uploaded audio blob back from sync-worker. Returns the raw
  *  bytes; the caller wraps them in a Blob for the <audio> element. */
@@ -517,9 +530,9 @@ async function runWhole(d: WholeDownload, args: FetchCellAudioArgs): Promise<Uin
     d.request = request
     try {
       const from = d.buf ? d.got : 0
-      // AQU-2835: the request of the asker that started the download
-      // (take-bytes.ts hands in one with a stall limit and a retry).
-      const res = await (args.fetchFn ?? fetch)(audioEndpoint(projectId, fileId, audioId, ext), {
+      // AQU-2835: the stall limit and retry are the download's own
+      // (WHOLE_TAKE_LIMITS), so every asker that joins it has them too.
+      const res = await (args.fetchFn ?? wholeTakeFetch)(audioEndpoint(projectId, fileId, audioId, ext), {
         headers: { Authorization: `Bearer ${token}`, ...(from > 0 ? { Range: `bytes=${from}-` } : {}) },
         signal: request.signal,
       })

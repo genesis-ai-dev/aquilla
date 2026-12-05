@@ -12,16 +12,16 @@
 // refused past `maxBytes` so a phone never pulls an hour of audio for a line.
 
 import { audioCacheGet, audioCachePut } from "./bytes-cache"
-import { audioEndpoint, fetchCellAudio, type SyncTokenForFile } from "./upload"
+import { WHOLE_TAKE_LIMITS, audioEndpoint, fetchCellAudio, type SyncTokenForFile } from "./upload"
 import { readCapped } from "./read-capped"
 import { fetchWithTimeout, type FetchTimeoutOptions } from "@/lib/sync/fetch-timeout"
 
 /** Give up when no bytes arrive for this long. */
-export const TAKE_STALL_MS = 20_000
+export const TAKE_STALL_MS = WHOLE_TAKE_LIMITS.stallMs
 /** A backstop on one download, answer included. */
-export const TAKE_TOTAL_MS = 15 * 60_000
+export const TAKE_TOTAL_MS = WHOLE_TAKE_LIMITS.totalMs
 /** Waits before trying a dropped download again. */
-const RETRY_DELAYS_MS = [1_000, 4_000] as const
+const RETRY_DELAYS_MS = WHOLE_TAKE_LIMITS.retryDelaysMs
 /** The most a range read may pull when the server sends everything instead. */
 export const RANGE_FALLBACK_MAX_BYTES = 150 * 1024 * 1024
 
@@ -91,7 +91,9 @@ export async function getTakeBytes(args: TakeBytesArgs): Promise<Uint8Array> {
     audioId: args.audioId,
     ext: args.ext,
     getSyncToken: args.getSyncToken,
-    fetchFn: (url, init) => fetchWithTimeout(url, init, limits(args)),
+    // The download's own limits are WHOLE_TAKE_LIMITS; only a caller's own
+    // stall limit or network (tests) needs a request of its own.
+    ...(args.fetchFn || args.stallMs != null ? { fetchFn: (url: string, init: RequestInit) => fetchWithTimeout(url, init, limits(args)) } : {}),
     ...(args.signal ? { signal: args.signal } : {}),
     ...(args.maxBytes != null ? { maxBytes: args.maxBytes } : {}),
     ...(args.onProgress ? { onProgress: args.onProgress } : {}),

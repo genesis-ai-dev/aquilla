@@ -300,16 +300,17 @@ describe("one stream per take: a window read of a take whose whole download is o
 // AQU-2501 (browser re-check, Nov 12, D): with the server failing, a take was
 // asked for 3-5 times before its line, by the warmer, the waveform and
 // playback fetching ahead, one after another.
+// (A 500, not a 503: a busy server's 503 is tried again first, WHOLE_TAKE_LIMITS.)
 describe("a download that failed is the answer for those who ask after it in the background", () => {
   const args = { projectId: "p1", fileId: "f1", audioId: "x1", ext: "wav", getSyncToken: async () => "tok" }
   it("the warmer and the waveform get the last failure with no request; a line opening asks afresh, and once it comes it is asked as before", async () => {
     const spy = vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(new Response("down", { status: 503 }))
+      .mockResolvedValueOnce(new Response("down", { status: 500 }))
       .mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "Content-Length": "3" } }))
       .mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "Content-Length": "3" } }))
-    await expect(fetchCellAudio(args)).rejects.toThrow("503")
-    await expect(fetchCellAudio({ ...args, orLastFailure: true })).rejects.toThrow("503")
-    await expect(fetchCellAudio({ ...args, orLastFailure: true })).rejects.toThrow("503")
+    await expect(fetchCellAudio(args)).rejects.toThrow("500")
+    await expect(fetchCellAudio({ ...args, orLastFailure: true })).rejects.toThrow("500")
+    await expect(fetchCellAudio({ ...args, orLastFailure: true })).rejects.toThrow("500")
     expect(spy).toHaveBeenCalledTimes(1)
     expect([...await fetchCellAudio(args)]).toEqual([1, 2, 3]) // asked afresh
     expect(spy).toHaveBeenCalledTimes(2)
@@ -321,10 +322,10 @@ describe("a download that failed is the answer for those who ask after it in the
   // failed reads — every Stop and jump — and when the browser is back online.
   for (const how of ["a Stop or a jump", "the browser back online"] as const) it(`forgotten at ${how}: the next background ask asks the store again`, async () => {
     const spy = vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(new Response("down", { status: 503 }))
+      .mockResolvedValueOnce(new Response("down", { status: 500 }))
       .mockResolvedValueOnce(new Response(new Uint8Array([4, 5]), { status: 200, headers: { "Content-Length": "2" } }))
-    await expect(fetchCellAudio(args)).rejects.toThrow("503")
-    await expect(fetchCellAudio({ ...args, orLastFailure: true })).rejects.toThrow("503")
+    await expect(fetchCellAudio(args)).rejects.toThrow("500")
+    await expect(fetchCellAudio({ ...args, orLastFailure: true })).rejects.toThrow("500")
     if (how === "a Stop or a jump") forgetTakeFailures()
     else globalThis.dispatchEvent(new Event("online"))
     expect([...await fetchCellAudio({ ...args, orLastFailure: true })]).toEqual([4, 5])
@@ -513,5 +514,76 @@ describe("audioIdSeededWith", () => {
   it("is false for missing inputs", () => {
     expect(audioIdSeededWith(undefined, CELL_ID)).toBe(false)
     expect(audioIdSeededWith("audio-x-1-2", "")).toBe(false)
+  })
+})
+
+// AQU-2835 (review): the shared whole download used the request of whoever
+// started it. Playback, the warmer and the waveform start a plain one, so
+// the Station, transcription or Join joining it lost the 20 s stall limit and
+// the retry. Now the limits are the download's own (WHOLE_TAKE_LIMITS).
+describe("every whole-take download has the stall limit and the retry, for every asker", () => {
+  const args = { projectId: "p1", fileId: "f1", audioId: "j1", ext: "wav", getSyncToken: async () => "tok" }
+  const file = Uint8Array.from({ length: 300 }, (_, i) => i % 251)
+  afterEach(() => vi.useRealTimers())
+
+  /** A response that sends `bytes` and then nothing more, never ending. */
+  function stalledAfter(bytes: Uint8Array, signal: AbortSignal | null | undefined, total: number): Response {
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        if (bytes.byteLength) c.enqueue(bytes)
+        signal?.addEventListener("abort", () => { try { c.error(new DOMException("aborted", "AbortError")) } catch { /* closed */ } })
+      },
+    })
+    return new Response(body, { status: 200, headers: { "Content-Length": String(total) } })
+  }
+
+  it("a connection that stalls before answering is tried again, and a joiner gets the bytes", async () => {
+    vi.useFakeTimers()
+    let calls = 0
+    vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => {
+      calls += 1
+      if (calls === 1) {
+        // Never answers; ends only when the request is aborted.
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
+        })
+      }
+      return Promise.resolve(new Response(file.slice(), { status: 200, headers: { "Content-Length": String(file.length) } }))
+    })
+    const starter = fetchCellAudio(args) // playback: a plain ask
+    const joiner = fetchCellAudio(args) // the Station joins it
+    await vi.advanceTimersByTimeAsync(19_000)
+    expect(calls).toBe(1)
+    await vi.advanceTimersByTimeAsync(1_000 + 1_000 + 10) // the stall limit, then the retry's wait
+    expect(calls).toBe(2)
+    expect([...await joiner]).toEqual([...file])
+    expect([...await starter]).toEqual([...file])
+  })
+
+  it("a dropped connection is tried again, for the joiner too", async () => {
+    vi.useFakeTimers()
+    let calls = 0
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      calls += 1
+      if (calls === 1) throw new TypeError("Failed to fetch")
+      return new Response(file.slice(), { status: 200, headers: { "Content-Length": String(file.length) } })
+    })
+    void fetchCellAudio(args).catch(() => {})
+    const joiner = fetchCellAudio(args)
+    await vi.advanceTimersByTimeAsync(1_010)
+    expect(calls).toBe(2)
+    expect([...await joiner]).toEqual([...file])
+  })
+
+  it("a body that stops arriving fails after 20 s of nothing, for the joiner too — it never hangs", async () => {
+    vi.useFakeTimers()
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => stalledAfter(file.slice(0, 100), init?.signal, file.length))
+    const starter = fetchCellAudio(args)
+    const joiner = fetchCellAudio(args)
+    const s = expect(starter).rejects.toMatchObject({ name: "RequestTimeoutError", kind: "stall" })
+    const j = expect(joiner).rejects.toMatchObject({ name: "RequestTimeoutError", kind: "stall" })
+    await vi.advanceTimersByTimeAsync(20_100)
+    await s
+    await j
   })
 })

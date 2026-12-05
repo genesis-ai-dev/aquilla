@@ -232,7 +232,9 @@ function watchBody(
       finish()
       return reader.cancel(reason)
     },
-  })
+    // Pulled only when read: no chunk is held here ahead of its reader (a
+    // whole take is read into one buffer as it comes, upload.ts).
+  }, { highWaterMark: 0 })
   return new Response(stream, { status: res.status, statusText: res.statusText, headers: res.headers })
 }
 

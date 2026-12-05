@@ -778,7 +778,6 @@ export const org = defineNamespace({
     "org.projectOverview.inactiveBadge": "Inactive",
     // "Restore" → common.restore (identical text)
     "org.projectOverview.moreActionsAria": "More actions",
-    "org.projectOverview.downloadDeliverable": "Download deliverable",
     "org.projectOverview.markAsActive": "Mark as active",
     "org.projectOverview.markAsInactive": "Mark as inactive",
     "org.projectOverview.archive": "Archive",
@@ -913,7 +912,6 @@ export const org = defineNamespace({
     "org.projectOverview.openAssignmentsStat": "{count} open · {percent}",
     "org.projectOverview.viewActivityAria": "View activity for {username}",
     "org.projectOverview.hide": "Hide",
-    "org.projectOverview.noFilesToExport": "This project has no files to export yet.",
     "org.projectOverview.archiveForbidden": "Only owners can archive a project.",
     "org.projectOverview.restoreForbidden": "Only owners can restore a project.",
     "org.projectOverview.loadingVerses": "Loading verses…",

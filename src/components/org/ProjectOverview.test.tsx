@@ -254,10 +254,6 @@ vi.mock("@/lib/sync/cloud-projects", async (importOriginal) => ({
   }),
   resolveCloudProjectResult: vi.fn(async () => ({ ok: true as const, project: { id: "p1", orgId: 1 } })),
 }))
-const downloadProjectBundle = vi.fn()
-vi.mock("@/lib/sync/export-bundle", () => ({
-  downloadProjectBundle: (...a: unknown[]) => downloadProjectBundle(...a),
-}))
 
 // AQU-500: stub the shared download helper so CSV-export tests can assert on
 // the blob/filename it was called with, without touching the DOM anchor click.
@@ -1220,28 +1216,6 @@ describe("ProjectOverview archive/restore", () => {
     await screen.findByRole("button", { name: "Open project" })
     await waitFor(() => expect(fetchProjectPlan).toHaveBeenCalled())
     expect(screen.queryByTestId("overview-archived-notice")).not.toBeInTheDocument()
-  })
-
-  it("maintainer sees Download deliverable in overflow; clicking triggers the bundle download", async () => {
-    useProject.mockReturnValue({
-      project: projectRecord({ level: 600, files: [{ id: "f1", name: "GEN", type: "usfm", createdAt: "x", cellCount: 0 }] }),
-      status: "ready",
-      refresh,
-    })
-    fetchSyncToken.mockResolvedValue({ token: "tok" })
-    fetchProjectFiles.mockResolvedValue([fileSummary(1)])
-    downloadProjectBundle.mockResolvedValue(undefined)
-    renderOverview()
-
-    // Open overflow
-    const moreBtn = await screen.findByRole("button", { name: "More actions" })
-    fireEvent.click(moreBtn)
-
-    const btn = await screen.findByRole("menuitem", { name: "Download deliverable" })
-    fireEvent.click(btn)
-    await waitFor(() =>
-      expect(downloadProjectBundle).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p1", fileId: "f1" })),
-    )
   })
 
   it("non-maintainer does not see the overflow menu", async () => {

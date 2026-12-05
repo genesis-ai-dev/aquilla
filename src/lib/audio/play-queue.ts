@@ -3727,7 +3727,12 @@ export function queueLivePlace(): {
 
 export function queueLiveClockSec(): number | null {
   if (state.kind !== "playing") return null
-  if (progOwnsProgressClock()) {
+  // The programme running the show, a selected-lines run's own included: its
+  // clock is the one `progress.currentTime` publishes either way (for a run,
+  // its chosen lines end to end; `queueLivePlace` says which line that is,
+  // `runLine`, and the timeline places it on its own layout). Only the file's
+  // own position (`progOwnsProgressClock`) excludes a run; this clock does not.
+  if (timingMode === "audioFirst" && programme != null && progIndex >= 0) {
     // AQU-2501 (merged with the playhead's live clock): following the
     // recordings, the programme keeps its own clock (`progLiveSec`: the audio
     // clock, else the players, else a silent hold's timer) — the one it

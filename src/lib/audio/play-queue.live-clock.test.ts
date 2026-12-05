@@ -10,6 +10,7 @@ import {
   getQueueState,
   pauseQueue,
   queueLiveClockSec,
+  queueLivePlace,
   setQueueLayerTrackSlots,
   setQueueTargetSlots,
   setQueueTimingMode,
@@ -149,5 +150,23 @@ describe("the queue's clock, read live (Sam, Nov 30)", () => {
     pauseQueue()
     await settle()
     expect(queueLiveClockSec()).toBeNull()
+  })
+
+  it("Play selected, following the recordings: the run's own clock is read live too, as a place in its line", async () => {
+    // Lines 1 and 3 chosen (a snapshot run: its own programme, from 0).
+    startQueue({ ...ctxFor([line("l1", true), line("l3", true)]), snapshot: true }, 0)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "l1" })
+    const take = el("l1")!
+    take.tick(0.25)
+    take.currentTime = 0.73 // between its ticks
+    const place = queueLivePlace()
+    expect(place?.sec).toBeCloseTo(0.73, 5)
+    expect(place?.runLine?.cellId).toBe("l1")
+    expect(place?.runLine?.sec).toBeCloseTo(0.73, 5)
+    // The same clock the run publishes, and the same line.
+    take.tick(0.73)
+    expect(place?.sec).toBeCloseTo(getQueueProgress().currentTime, 5)
+    expect(getQueueProgress().runLine?.cellId).toBe("l1")
   })
 })

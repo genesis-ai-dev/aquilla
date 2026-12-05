@@ -385,6 +385,8 @@ export const ar: Catalog = {
   "error.monday.removeLink": "تعذّر إزالة رابط لوحة Monday.com.",
   "error.monday.analyze": "تعذّر إنشاء اقتراح لتخطيط اللوحة.",
   "error.monday.sync": "تعذّر رفع هذا المشروع إلى Monday.com.",
+  "error.monday.addColumns": "تعذّر إضافة الأعمدة إلى لوحة Monday.com.",
+  "error.monday.newBoard": "تعذّر إنشاء اللوحة الجديدة في Monday.com.",
   "error.airtable.loadConnection": "تعذّر تحميل حالة الاتصال بـAirtable.",
   "error.airtable.connect": "تعذّر ربط Airtable. حاول مرة أخرى.",
   "error.airtable.tokenRejected": "لم يقبل Airtable هذا الرمز. تأكّد من نسخه بالكامل ومن أنه لم يُحذف.",

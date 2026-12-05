@@ -385,6 +385,8 @@ export const th: Catalog = {
   "error.monday.removeLink": "ไม่สามารถลบลิงก์บอร์ด Monday.com ได้",
   "error.monday.analyze": "ไม่สามารถสร้างคำแนะนำการจับคู่บอร์ดได้",
   "error.monday.sync": "ไม่สามารถส่งโปรเจกต์นี้ไปยัง Monday.com ได้",
+  "error.monday.addColumns": "เพิ่มคอลัมน์ลงในบอร์ด Monday.com ไม่สำเร็จ",
+  "error.monday.newBoard": "สร้างบอร์ดใหม่ใน Monday.com ไม่สำเร็จ",
   "error.airtable.loadConnection": "โหลดสถานะการเชื่อมต่อ Airtable ไม่สำเร็จ",
   "error.airtable.connect": "เชื่อมต่อ Airtable ไม่สำเร็จ โปรดลองอีกครั้ง",
   "error.airtable.tokenRejected": "Airtable ไม่ยอมรับโทเค็นนี้ โปรดตรวจสอบว่าคุณคัดลอกโทเค็นครบถ้วนและโทเค็นยังไม่ถูกลบ",

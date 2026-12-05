@@ -385,6 +385,8 @@ export const my: Catalog = {
   "error.monday.removeLink": "Monday.com ဘုတ်လင့်ခ်ကို မဖယ်ရှားနိုင်ပါ။",
   "error.monday.analyze": "ဘုတ်နှိုင်းယှဉ်မှု အကြံပြုချက်ကို မဖန်တီးနိုင်ပါ။",
   "error.monday.sync": "ဤပရောဂျက်ကို Monday.com သို့ မပို့နိုင်ပါ။",
+  "error.monday.addColumns": "Monday.com ဘုတ်သို့ ကော်လံများ ထည့်၍ မရပါ။",
+  "error.monday.newBoard": "Monday.com တွင် ဘုတ်အသစ်ကို ဖန်တီး၍ မရပါ။",
   "error.airtable.loadConnection": "Airtable ချိတ်ဆက်မှု အခြေအနေကို ဖွင့်၍ မရပါ။",
   "error.airtable.connect": "Airtable ကို ချိတ်ဆက်၍ မရပါ။ ထပ်မံကြိုးစားပါ။",
   "error.airtable.tokenRejected": "Airtable က ဤတိုကင်ကို လက်မခံပါ။ တိုကင်တစ်ခုလုံးကို ကူးယူထားပြီး ၎င်းကို မဖျက်ရသေးကြောင်း စစ်ဆေးပါ။",

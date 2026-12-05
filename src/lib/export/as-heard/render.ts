@@ -456,8 +456,9 @@ export class ClipStore {
         // (./peak-guard), on its own, after its whole gain, so only its loud
         // moments come down and the file sounds like what was heard. Nothing
         // under the guard's threshold moves, and nothing it hands on passes
-        // full scale, so such a take never turns its file down (./encode,
-        // `turnDownDb`). Every other take keeps the Nov 10 rule.
+        // full scale, so such a take alone never turns its file down
+        // (./encode, `turnDownDb`; two overlapping can still sum past it).
+        // Every other take keeps the Nov 10 rule.
         let block = clean.block
         let peak = clean.peak
         if (this.guardLines && lineOf(clip) != null && clean.peak > GUARD_THRESHOLD) {

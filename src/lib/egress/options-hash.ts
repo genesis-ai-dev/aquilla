@@ -21,8 +21,11 @@ import type { EgressOptions } from "./types"
  * v5 — AQU-2488 (Sam, Nov 10): every manifest.csv has one clock (its four
  * source_* columns are gone), and a file of one voice that would pass full
  * scale is turned down whole, by one amount its rows state.
+ * v6 — Sam, Dec 5 (question 245): in a file of one voice, a take with a
+ * volume line is squashed as Play squashes it rather than turning the file
+ * down, and its row says so.
  */
-export const EGRESS_ENGINE_VERSION = 5
+export const EGRESS_ENGINE_VERSION = 6
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource)

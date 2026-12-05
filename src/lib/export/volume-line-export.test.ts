@@ -383,6 +383,27 @@ describe("question 245: a take raised with its volume line, in a file of one voi
     let first = 0
     while (first < wav.samples && wav.at(first / RATE) === 0) first++
     expect(Math.abs(wav.at(first / RATE + 0.5) - 0.5)).toBeLessThan(STEP)
+    // (A turned-down file would have this second lowered too. One chapter is
+    // a bare WAV, with no list to read a note from.)
+  })
+})
+
+describe("question 245: where the guard does nothing more", () => {
+  it("a take whose line keeps it under −1 dBFS comes out exactly as rendered, with no note", async () => {
+    const audio = audioFor("c1")
+    const result = await exportAudioPerLine({ cells: [lined(timedLine("c1", 10, 13))], settings: undefined, projectId: "p1", langCode: "es", timing: "source", tracks: [MAIN], format: "wav", fetchBytes: audio.fetchBytes, decode: audio.decode })
+    const wav = await wavSamples(await onlyWav(result.blob))
+    expectRef(wav.at, 0)
+    expect((await manifest(result.blob))[0].note).toBe("")
+  })
+
+  it("Full episode with two voices: the raised take goes through the guard once, not twice", async () => {
+    const audio = fakeAudio({ [takeId("c1", undefined)]: { sec: 2, level: 0.5 }, [takeId("c2", undefined)]: { sec: 2, level: 0.3 } })
+    const cells = [hot(timedLine("c1", 1, 3)), withTake(timedLine("c2", 5, 7), { ms: 2000 })]
+    const result = await exportAudioByCharacter({ cells, settings: undefined, resolveName: (cell: CellData) => (cell.id === "c1" ? "MARY" : "JOHN"), projectId: "p1", langCode: "es", timing: "source", tracks: [MAIN], singleTrack: true, fetchBytes: audio.fetchBytes, decode: audio.decode })
+    const wav = await wavSamples(result.blob)
+    expect(Math.abs(wav.at(2.5) - ceiling(guardedLevel(0.5 * Math.pow(10, 24 / 20))))).toBeLessThan(STEP)
+    expect(Math.abs(wav.at(6) - 0.3)).toBeLessThan(STEP)
   })
 })
 
@@ -412,5 +433,7 @@ describe("question 245, scope (a): anything else too loud keeps the Nov 10 rule"
     expect(note("c1")).toContain("turned down 4.1 dB")
     expect(wav.at(6)).toBeCloseTo(0.8 * Math.pow(10, (6 - 4.1) / 20), 3)
     expect(Math.abs(wav.at(1.5) - 0.5 * Math.pow(10, -4.1 / 20))).toBeLessThan(STEP)
+    // Its loud stretch: squashed first, then turned down with the rest.
+    expect(Math.abs(wav.at(2.5) - ceiling(guardedLevel(0.5 * Math.pow(10, 24 / 20))) * Math.pow(10, -4.1 / 20))).toBeLessThan(STEP)
   })
 })

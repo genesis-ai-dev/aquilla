@@ -9,8 +9,10 @@
 //
 // This is the same guard for a file that is written rather than played, with
 // the same settings, made the way an offline limiter can be: it looks ahead.
-// AQU-2488 (Sam, Nov 10): only a Mix goes through it. A file of one voice is
-// its recordings, turned down whole if it would pass full scale (./encode).
+// AQU-2488 (Sam, Nov 10): a Mix goes through it whole. A file of one voice is
+// its recordings, turned down whole if it would pass full scale (./encode),
+// except (Sam, Dec 5, question 245) that each take in it with a volume line
+// goes through it on its own (`guardWhole`).
 //
 //   - Above -1 dBFS each sample's level is held to Play's curve: 1 dB more out
 //     for every 20 dB more in (ratio 20, hard knee).
@@ -99,8 +101,9 @@ export function guardedLevel(level: number): number {
  * `flush()` the rest at the end. In total it hands back exactly as many
  * samples as it was given, in the same places.
  *
- * AQU-2488 (Sam, Nov 10): only a Mix goes through it, always, as Play's mix
- * does. Its samples are numbers (past +24 dBFS only where a volume line
+ * AQU-2488 (Sam, Nov 10): a Mix goes through it, always, as Play's mix
+ * does (and, Dec 5, a take with a volume line in a file of one voice, on its
+ * own: `guardWhole`). Its samples are numbers (past +24 dBFS only where a volume line
  * raises them; `ceiling` holds them under full scale): a damaged one is silenced
  * in its own take, before anything is summed (./render, `withoutDamage`).
  */
@@ -261,10 +264,15 @@ export const GUARD_THRESHOLD = 10 ** (PEAK_GUARD.thresholdDb / 20)
  */
 export function guardWhole(block: Float32Array, sampleRate = 48_000): Float32Array {
   const guard = new PeakGuard(sampleRate)
-  const head = guard.process(block)
-  const tail = guard.flush()
+  // Fed a piece at a time, so no second copy of the take is held.
+  const PIECE = 1 << 16
   const out = new Float32Array(block.length)
-  out.set(head, 0)
-  out.set(tail, head.length)
+  let n = 0
+  for (let at = 0; at < block.length; at += PIECE) {
+    const piece = guard.process(block.subarray(at, Math.min(block.length, at + PIECE)))
+    out.set(piece, n)
+    n += piece.length
+  }
+  out.set(guard.flush(), n)
   return out
 }

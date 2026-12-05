@@ -574,6 +574,7 @@ export async function prepareChangesetCore(
       db,
       projectId,
       visibility.map((c) => ({ fileId: c.fileId, cellId: c.cellId })),
+      env.SNAPSHOTS,
     )
     for (const c of visibility) {
       const state = visibilityStates.get(laneCellKey(c.fileId, c.cellId))
@@ -741,7 +742,7 @@ export async function prepareChangesetCore(
 
   // Resolve live per-(cell, lane) state and build committable preconditions +
   // summary.
-  const states = await resolveCellStates(db, projectId, commands)
+  const states = await resolveCellStates(db, projectId, commands, env.SNAPSHOTS)
   const preconditions: CellPrecondition[] = []
   let translationsAdded = 0
   let translationsModified = 0
@@ -1163,6 +1164,7 @@ async function prepareLinkMedia(
     db,
     projectId,
     cmds.map(({ fileId, cellId }) => ({ fileId, cellId })),
+    env.SNAPSHOTS,
   )
   const plannedLinkMedia: NonNullable<PlannedEventIds['linkMedia']> = []
 
@@ -1305,7 +1307,11 @@ async function prepareCreateProject(
     command: 'CreateProject',
     projectName: cmd.name,
     newProjectId: definitiveProjectId,
-    targetOrg: orgId == null ? 'personal' : String(orgId),
+    // The org's NAME, never its id: the id means nothing to the person
+    // approving. It rides separately in targetOrgId for telling apart two
+    // orgs with the same name.
+    targetOrg: orgId == null ? 'personal' : await resolveOrgLabel(db, orgId),
+    ...(orgId == null ? {} : { targetOrgId: String(orgId) }),
     ...(cmd.lanes !== undefined && cmd.lanes.length > 0
       ? {
           newProjectLanguages: cmd.lanes.map((lane) => `${lane.role}:${lane.language}`).join(', '),
@@ -1314,6 +1320,16 @@ async function prepareCreateProject(
     warnings: [],
   }
   return stageReceiptOnlyChangeset(db, cred, urlProjectId, id, 'ask', cmd, plannedIds, summary, env)
+}
+
+/** An org's display name for an approval summary; a nameless org reads as
+ *  'an unnamed organization' rather than falling back to its id. */
+async function resolveOrgLabel(db: AquillaDb, orgId: number): Promise<string> {
+  const row = await db
+    .prepare(`SELECT name FROM organizations WHERE id = ?`)
+    .bind(orgId)
+    .first<{ name: string | null }>()
+  return row?.name?.trim() || 'an unnamed organization'
 }
 
 /** The credential's minting user, in plain language, for the approval summary.

@@ -169,7 +169,7 @@ export const editor = defineNamespace({
       one: "{count} cell with stale source",
       other: "{count} cells with stale source",
     }),
-    "editor.reimport.sourceReview": "The source text changed in a re-import. The translation was kept. Validating this cell clears the highlight.",
+    "editor.reimport.sourceReview": "Re-importing updated the source text and kept your translation. Validate this line to clear the highlight.",
     "editor.reimport.sourceReviewInfo": "Why this line is highlighted",
 
     // — Per-cell action rail ————————————————————————————————————————
@@ -190,12 +190,25 @@ export const editor = defineNamespace({
       one: "Show {count} more cell",
       other: "Show {count} more cells",
     }),
-    "editor.health.estimatePending": "Automatic estimate pending",
+    "editor.health.estimatePending": "Waiting for more validated lines",
     "editor.health.estimate": "Automatic estimate {raw}%",
-    "editor.health.estimateTrend": "Automatic estimate {raw}% · local trend {trend}%",
-    "editor.health.evidenceUnavailable": "Pre-translation source evidence unavailable",
-    "editor.health.evidence": "Source evidence {raw}%",
-    "editor.health.evidenceTrend": "Source evidence {raw}% · local trend {trend}%",
+    "editor.health.estimateTrend": "Automatic estimate {raw}% · nearby average {trend}%",
+    "editor.health.evidenceUnavailable": "No project source match yet",
+    "editor.health.evidence": "Project source match {raw}%",
+    "editor.health.evidenceTrend": "Project source match {raw}% · nearby average {trend}%",
+    "editor.health.projectBasedNote": plural({
+      one: "Estimated from {count} validated line in this project.",
+      other: "Estimated from {count} validated lines in this project.",
+    }),
+    "editor.health.projectBasedDraftNote": plural({
+      one: "Estimated from {count} translated draft in this project.",
+      other: "Estimated from {count} translated drafts in this project.",
+    }),
+    "editor.health.consistencyLabel": "Project consistency",
+    "editor.health.consistencyHelp": "Matches how your project translates similar source lines.",
+    "editor.health.naturalnessLabel": "Project naturalness",
+    "editor.health.naturalnessHelp": "Matches the wording and flow of validated lines in this project.",
+    "editor.health.signalsHeading": "What stood out",
     "editor.ai.copyError": "Copy error",
     "editor.ai.copyErrorDone": "Copied",
 
@@ -2125,7 +2138,7 @@ export const editor = defineNamespace({
     "editor.row.hideCell": "Hide cell",
     "editor.row.showCell": "Show cell",
     "editor.row.hiddenBadgeTooltip":
-      "Hidden — not shown to translators and left out of exports.",
+      "Hidden from translators and left out of exports.",
     "editor.row.hiddenBadgeAria": "Hidden cell",
     // Deliberately NOT plural()-wrapped: "hidden" does not inflect, and the
     // indicator sits in a crowded toolbar where the shortest true string wins.
@@ -2147,13 +2160,13 @@ export const editor = defineNamespace({
     "editor.row.aligningStyles": "{cellRef}: Aligning styles…",
     "editor.row.draftPreviewReady": "{cellRef}: Translation preview available",
     "editor.assurance.validatedWithInfractions":
-      "Validation is authoritative, but automatic checks still found an issue.",
+      "A person validated this line, but automatic checks still found an issue.",
     "editor.assurance.validatedClean":
-      "Human review is complete. Automatic check results remain available as context.",
+      "A person validated this line, and automatic checks found no issues.",
     "editor.assurance.lowerSupport":
-      "Lower health — review terminology and context closely.",
+      "This line differs from similar validated lines in your project. Check its terms and wording.",
     "editor.assurance.betterSupport":
-      "Better health — human review is still required.",
+      "This line matches your project's validated lines well. A reviewer still needs to validate it.",
 
     // AQU-646, keyed 2026-08-20: the audio-VTT import dialog, the character-
     // sheet import dialog, the character-check drawer and the pairing drawer.
@@ -2811,8 +2824,8 @@ export const editor = defineNamespace({
     "editor.source.idmlProtected":
       "IDML source text is protected because changing it would break the link to the original InDesign layout.",
     "editor.source.formattingLossTooltip":
-      "Source has inline formatting that the target does not preserve. Formatting " +
-      "will be lost on export.",
+      "The source text has styling (like italics or footnotes) missing from this " +
+      "translation, so that styling won't appear in exports.",
 
     // — AI drafting on the target side ————————————————————————————
     "editor.ai.draftBadge": "AI draft · review required",
@@ -2849,16 +2862,16 @@ export const editor = defineNamespace({
       other: "{count} endorsements · health {percent}%",
     }),
     "editor.expansion.lowerSupport":
-      "Lower health — review terminology and context closely.",
+      "This line differs from similar validated lines in your project. Check its terms and wording.",
     "editor.expansion.betterSupport":
-      "Better health — human review is still required.",
+      "This line matches your project's validated lines well. A reviewer still needs to validate it.",
 
     // — Expansion tab: back-translation ————————————————————————————
     "editor.bt.label": "Back-translation",
     "editor.bt.explainTooltip":
-      "A literal back-translation into your source language, for comparing with " +
-      "the original. AI can misread, and the statistical gloss tracks your corpus " +
-      "— treat both as checks, not proof.",
+      "A literal translation back into your source language so you can check the " +
+      "meaning. Both AI and the word-for-word gloss can make mistakes, so compare " +
+      "them against the original.",
     "editor.bt.needsAiTooltip":
       "Sign in or add an AI model in project settings to generate back-translations",
     "editor.bt.regenerateTooltip": "Regenerate back-translation",
@@ -2867,11 +2880,11 @@ export const editor = defineNamespace({
     "editor.bt.contributorRequired": "Contributor+ required to edit back-translations",
     "editor.bt.failed": "Back-translation failed",
     "editor.bt.translateFirst":
-      "Translate this cell first to generate a back-translation.",
+      "Translate this line first to generate a back-translation.",
     "editor.bt.staleWarning":
-      "This back-translation describes an earlier version of the translation",
+      "The translation changed after this back-translation was made.",
     "editor.bt.emptyPitch":
-      "Reverse-translate this cell literally, then compare the result with the source.",
+      "Generate a literal back-translation of this line to check its meaning against the source.",
     "editor.bt.readingItBack": "Generating back-translation…",
     "editor.bt.readItBack": "Generate back-translation",
     "editor.bt.needsAiHint":
@@ -2883,21 +2896,20 @@ export const editor = defineNamespace({
     "editor.bt.freshLabel": "Matches this translation",
     "editor.bt.pairsDisagree": "Statistical gloss differs",
     "editor.bt.pairsLive":
-      "Statistical gloss from project pairs — updates as you translate",
+      "Word-for-word gloss from your project's translations — updates as you work",
     "editor.bt.usePairsInstead": "Use this gloss",
     "editor.bt.statisticalGloss": "Statistical gloss",
-    "editor.bt.statisticalGlossSub": "— word-for-word, from this project's own pairs",
+    "editor.bt.statisticalGlossSub": "— word-for-word, from this project's translations",
     "editor.bt.glossDescriptor":
-      "Direct word-for-word translation, built from this project's translated pairs.",
+      "Word-for-word gloss built from this project's existing translations.",
     "editor.bt.aiHeading": "AI back-translation",
     "editor.bt.aiDescriptor":
-      "A smoothed, re-worded reading of the translation, generated by AI.",
+      "Natural-sounding back-translation written by AI.",
     "editor.bt.glossNotEnoughPairs":
-      "Not enough translated pairs in this project to build a gloss yet.",
+      "Translate a few more lines in this project to build a word-for-word gloss.",
     "editor.bt.glossDisclaimer":
-      "Built statistically from this project's translated pairs — no AI involved. " +
-      "It's only as good as the corpus so far: expect rough, literal, sometimes " +
-      "wrong word choices. Use it as a hint, not a reading.",
+      "Built from your project's existing translations without AI. Early on, word " +
+      "choices will be rough and literal — use it as a quick cross-check.",
     "editor.bt.glossEditTooltip": "Correct this gloss",
     "editor.bt.glossEditAria": "Correct the statistical gloss",
     "editor.bt.glossCorrected": "Corrected by a translator",
@@ -2922,7 +2934,7 @@ export const editor = defineNamespace({
     "editor.btColumn.hide": "Hide the back-translation column",
     "editor.btColumn.options": "Back-translation options",
     "editor.btColumn.about":
-      "Each translation, translated back so you can check that the meaning carried over. It is a check, not proof.",
+      "Translates each line back into the source language so you can check the meaning.",
     "editor.btColumn.liveLabel": "Update as translations change",
     "editor.btColumn.liveDescription":
       "For everyone on this project. Each saved translation is back-translated, which uses AI credits.",
@@ -2958,8 +2970,8 @@ export const editor = defineNamespace({
     "editor.audio.recordShort": "Record",
     "editor.audio.heardLineAt": "Heard line · {range}",
     "editor.audio.heardLineShared": plural({
-      one: "Also performs {count} other subtitle line — a new or different take changes it too.",
-      other: "Also performs {count} other subtitle lines — a new or different take changes those too.",
+      one: "Shared with {count} other subtitle line — changing this recording updates that line too.",
+      other: "Shared with {count} other subtitle lines — changing this recording updates those lines too.",
     }),
 
     // — Recording tab: the take that plays, and the others (2026-09-29) ————
@@ -3014,7 +3026,7 @@ export const editor = defineNamespace({
     "editor.cellLabel.add": "Add label",
     "editor.cellLabel.edit": "Edit label",
     "editor.metadata.showOnCells": "Show {key} on cells",
-    "editor.issues.none": "No translation rule issues on this cell.",
+    "editor.issues.none": "No check warnings on this line.",
     "editor.issues.waived": "Waived",
     "editor.issues.notYetValidated":
       "Not yet validated — confidence on this line is still low",
@@ -4923,8 +4935,31 @@ export const editor = defineNamespace({
         placeholders: { raw: "Score as a whole-number percentage." },
       },
       "editor.health.evidenceTrend": {
-        description: "Same as the source evidence line, with the local trend after a middle dot.",
-        placeholders: { raw: "Score as a whole-number percentage.", trend: "Local trend as a whole-number percentage." },
+        description: "Same as the source match line, with the nearby average after a middle dot.",
+        placeholders: { raw: "Score as a whole-number percentage.", trend: "Nearby average as a whole-number percentage." },
+      },
+      "editor.health.projectBasedNote": {
+        description: "Note in the Cell Details -> Health tab explaining that the composite score is estimated from validated lines in this project.",
+        placeholders: { count: "Number of validated project lines used as the baseline." },
+      },
+      "editor.health.projectBasedDraftNote": {
+        description: "Note in the Cell Details -> Health tab when the estimate uses translated drafts as the baseline because fewer than 8 lines are validated.",
+        placeholders: { count: "Number of translated draft lines used as the baseline." },
+      },
+      "editor.health.consistencyLabel": {
+        description: "Card heading for the project-based consistency sub-score inside Cell Details -> Health.",
+      },
+      "editor.health.consistencyHelp": {
+        description: "Short plain-language explanation under the Project consistency sub-score.",
+      },
+      "editor.health.naturalnessLabel": {
+        description: "Card heading for the project-based naturalness sub-score inside Cell Details -> Health.",
+      },
+      "editor.health.naturalnessHelp": {
+        description: "Short plain-language explanation under the Project naturalness sub-score.",
+      },
+      "editor.health.signalsHeading": {
+        description: "Subheading above specific words, typo suggestions, or missing project terms flagged on the line.",
       },
       "editor.ai.copyError": {
         description: "Small button in the AI status popover that copies the raw error text to the clipboard. Imperative.",

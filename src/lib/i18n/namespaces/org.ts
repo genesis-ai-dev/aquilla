@@ -69,6 +69,43 @@ export const org = defineNamespace({
     // -- AQU-1352 §3.7 roster wiring (ProjectMembersPage) --
     // -- AQU-1352 §3.6 People & access page (AQU-1072) --
     "org.access.page.title": "People & access",
+    // -- Accounts the organization creates for its people, and their rescue --
+    "org.accounts.create.open": "Create account",
+    "org.accounts.create.title": "Create an account for a team member",
+    "org.accounts.create.description":
+      "They join {org} right away and get an email with a link to choose their own password. You never see or set a password.",
+    "org.accounts.create.usernameHint": "They sign in with this. It can't be changed later.",
+    "org.accounts.create.emailHint": "The link to choose a password goes here.",
+    "org.accounts.create.submit": "Create account",
+    "org.accounts.create.submitting": "Creating…",
+    "org.accounts.create.errorUsername": "Usernames are 3 to 50 characters.",
+    "org.accounts.create.errorExists":
+      "That username or email already has an account. If it's theirs, invite them by email instead.",
+    "org.accounts.create.errorDevAccess": "That email isn't on the access list for this environment.",
+    "org.accounts.create.errorGeneric": "Couldn't create the account. Nothing was created; try again.",
+    "org.accounts.create.doneTitle": "Account {username} created",
+    "org.accounts.create.doneSent":
+      "They're a member of {org} now. We emailed {email} a link to choose a password. It works once and expires in 7 days.",
+    "org.accounts.create.doneNotSent":
+      "The account exists, but the email to {email} could not be sent. Get a link to give them yourself.",
+    "org.accounts.create.getLink": "Get a link",
+    "org.accounts.errorRateLimited": "Too many requests. Try again in an hour.",
+    "org.accounts.rescue.open": "Reset password",
+    "org.accounts.rescue.openAriaLabel": "Reset password for {name}",
+    "org.accounts.rescue.title": "Reset the password for {username}?",
+    "org.accounts.rescue.description":
+      "This creates a link to choose a new password. We email it to them, and you can copy it to give them yourself. Their current password keeps working until the link is used. They'll see in their activity log that you did this.",
+    "org.accounts.rescue.submit": "Create link",
+    "org.accounts.rescue.submitting": "Creating…",
+    "org.accounts.rescue.errorGeneric": "Couldn't create a link for this account.",
+    "org.accounts.rescue.doneTitle": "Link created",
+    "org.accounts.rescue.doneSent": "We emailed the link to {email}. It works once and expires in 24 hours.",
+    "org.accounts.rescue.doneNotSent": "The email to {email} could not be sent. The link works once and expires in 24 hours.",
+    "org.accounts.rescue.theirAddress": "their address",
+    "org.accounts.rescue.linkHint": "If {username} can't get to that mailbox, give them this link yourself. Anyone who has it can set the password.",
+    "org.accounts.rescue.linkWithheld":
+      "This account now also has access outside this organization, so the link is only sent by email and can't be copied here.",
+    "org.accounts.passwordNotSet": "Password not set",
     "org.access.manage": "Manage access",
     "org.access.page.treeView": "By scope",
     "org.access.page.noDirect": "No direct grants",
@@ -2102,6 +2139,57 @@ export const org = defineNamespace({
         "Organizations, teams, members and invitations — the permanent chrome above a project: the org switcher, breadcrumb trail, member and team management, invite flows and permission surfaces. Most of these strings sit in a narrow header or sidebar that is on screen on every route, so they compete for horizontal space with the project's own content.",
     },
     keys: {
+      "org.accounts.create.open": {
+        description: "Button in the header of the People & access page, for organization Maintainers and Owners. Opens a dialog that creates a new user account for a team member (username, email, role). Different from inviting: the person does not sign up themselves.",
+      },
+      "org.accounts.create.description": {
+        description: "Explains what creating an account does, under the dialog title.",
+        placeholders: { org: "The organization's name; not translated." },
+      },
+      "org.accounts.create.doneTitle": {
+        description: "Dialog title after the account was created.",
+        placeholders: { username: "The new account's username; not translated." },
+      },
+      "org.accounts.create.doneSent": {
+        description: "Confirmation after the account was created and the email with the set-password link was sent.",
+        placeholders: { org: "The organization's name; not translated.", email: "The new member's email address." },
+      },
+      "org.accounts.create.doneNotSent": {
+        description: "Shown instead of the confirmation when the account was created but the email could not be sent. A 'Get a link' button follows.",
+        placeholders: { email: "The new member's email address." },
+      },
+      "org.accounts.create.getLink": {
+        description: "Button that opens the reset-password dialog for the account just created, so the creator can copy a set-password link.",
+      },
+      "org.accounts.rescue.open": {
+        description: "Small button on a person's row in the People roster, shown only for accounts this organization created. Opens a dialog that creates a link for choosing a new password. Keep it short.",
+      },
+      "org.accounts.rescue.openAriaLabel": {
+        description: "Accessible name of that button.",
+        placeholders: { name: "The person's name; not translated." },
+      },
+      "org.accounts.rescue.title": {
+        description: "Title of the dialog that confirms creating a set-password link for someone else's account.",
+        placeholders: { username: "The account's username; not translated." },
+      },
+      "org.accounts.rescue.doneSent": {
+        description: "After the link was created and emailed to the account's holder.",
+        placeholders: { email: "The account holder's email address, or the phrase from org.accounts.rescue.theirAddress when it is not shown." },
+      },
+      "org.accounts.rescue.doneNotSent": {
+        description: "After the link was created but the email could not be sent.",
+        placeholders: { email: "The account holder's email address, or the phrase from org.accounts.rescue.theirAddress." },
+      },
+      "org.accounts.rescue.theirAddress": {
+        description: "Stands in for an email address inside org.accounts.rescue.doneSent / doneNotSent when the address is not shown to this viewer. Lower case, mid-sentence.",
+      },
+      "org.accounts.rescue.linkHint": {
+        description: "Above the copyable set-password link.",
+        placeholders: { username: "The account's username; not translated." },
+      },
+      "org.accounts.passwordNotSet": {
+        description: "Small badge on a person's row in the People roster: the organization created this account and the person has not chosen a password yet, so they have never signed in.",
+      },
       "org.access.tree.kindFolder": {
         description: "Small grey label after a folder's name in the People & access tree. A folder groups projects inside an organization (stored as a team). Lower case, one word if possible.",
       },

@@ -17,7 +17,9 @@ import {
   EDITOR_SURFACE_TOOLBAR_CLASS,
 } from "@/components/editor-surface-toolbar"
 import { OverflowMenu, type OverflowMenuItem } from "@/components/OverflowMenu"
+import posthog from "@/lib/posthog"
 import { applyStagedEvents, type ApplyContext } from "@/lib/agent/apply"
+import { TargetLaneUnresolvedError } from "@/lib/sync/events-emit"
 import type { AgentProposal } from "@/lib/agent/protocol"
 import { formatProgress } from "@/lib/agent/run-state"
 import { useAgentSession } from "@/lib/agent/session-store"
@@ -161,6 +163,8 @@ export function AgentWorkbench({ agent, credits, fileNames, editorHref, onCollap
   // was applied (that would re-offer applied drafts and drop Undo).
   const decided = state.decided
   const [applying, setApplying] = useState(false)
+  /** AQU-2865: the last apply failure, shown on the review screen. */
+  const [applyError, setApplyError] = useState<string | null>(null)
   const [searchParams, setSearchParams] = useSearchParams()
   const conversationId = searchParams.get(CONVERSATION_PARAM) ?? TEAM_CHAT_CONVERSATION
   const view = readAgentWorkspaceView(searchParams)
@@ -251,6 +255,42 @@ export function AgentWorkbench({ agent, credits, fileNames, editorHref, onCollap
   )
 
   // ── Accept / reject ──────────────────────────────────────────────────────
+  /**
+   * AQU-2865: an apply that throws must SAY so. `acceptRows` used to be
+   * `try { … } finally { setApplying(false) }` with no catch, and its callers
+   * use `void onAccept(…)`, so a refused write became an unhandled promise
+   * rejection: the rows stayed "draft", nothing landed in the cell, and the
+   * only trace was a console line. The message is shown on the review screen,
+   * the rows stay pending (no `decide` call ran), and the failure is reported.
+   */
+  const describeApplyFailure = useCallback(
+    (err: unknown): string => {
+      if (err instanceof TargetLaneUnresolvedError) {
+        return err.reason === "lanes-loading"
+          ? t("agent.workingSet.applyFailedLanesLoading")
+          : t("agent.workingSet.applyFailedNoLane")
+      }
+      return err instanceof Error && err.message ? err.message : t("agent.workingSet.applyFailedUnknown")
+    },
+    [t],
+  )
+  const reportApplyFailure = useCallback(
+    (err: unknown, action: "accept" | "undo", cellIds: string[]) => {
+      setApplyError(describeApplyFailure(err))
+      posthog.scope(undefined, agent.author).captureException(
+        err instanceof Error ? err : new Error(String(err)),
+        {
+          surface: "agent_review_drafts",
+          action,
+          project_id: agent.projectId,
+          cell_count: cellIds.length,
+          reason: err instanceof TargetLaneUnresolvedError ? err.reason : undefined,
+        },
+      )
+    },
+    [agent.author, agent.projectId, describeApplyFailure],
+  )
+
   const acceptRows = useCallback(
     async (toApply: { row: WorkingSetRow; value: string }[]) => {
       const staged = toApply.filter(({ row }) => row.stagedEvent && row.proposalId)
@@ -263,6 +303,7 @@ export function AgentWorkbench({ agent, credits, fileNames, editorHref, onCollap
         display: { ...row.stagedEvent!.display, after: value },
       }))
       setApplying(true)
+      setApplyError(null)
       try {
         const eventIds = await applyStagedEvents(events, applyContext)
         decide(
@@ -278,11 +319,14 @@ export function AgentWorkbench({ agent, credits, fileNames, editorHref, onCollap
           ]),
         )
         await agent.onApplied?.(eventIds, staged.map(({ row }) => row.cellId))
+      } catch (err) {
+        // Nothing was decided, so every row stays pending and can be retried.
+        reportApplyFailure(err, "accept", staged.map(({ row }) => row.cellId))
       } finally {
         setApplying(false)
       }
     },
-    [applyContext, agent, decide],
+    [applyContext, agent, decide, reportApplyFailure],
   )
 
   // ── Undo (compensation, not deletion): emit commits restoring each
@@ -295,6 +339,7 @@ export function AgentWorkbench({ agent, credits, fileNames, editorHref, onCollap
       )
       if (plan.events.length === 0) return
       setApplying(true)
+      setApplyError(null)
       try {
         const eventIds = await applyStagedEvents(plan.events, applyContext)
         decide(
@@ -308,11 +353,14 @@ export function AgentWorkbench({ agent, credits, fileNames, editorHref, onCollap
           ]),
         )
         await agent.onApplied?.(eventIds, plan.cellIds)
+      } catch (err) {
+        // The accepted rows keep their accepted state: nothing was restored.
+        reportApplyFailure(err, "undo", plan.cellIds)
       } finally {
         setApplying(false)
       }
     },
-    [decided, applyContext, agent, decide],
+    [decided, applyContext, agent, decide, reportApplyFailure],
   )
 
   const rejectRow = useCallback(
@@ -488,6 +536,7 @@ export function AgentWorkbench({ agent, credits, fileNames, editorHref, onCollap
             jwt={agent.jwt}
             author={agent.author}
             roleLevel={agent.roleLevel}
+            lane={agent.context.lane}
             renderChannel={renderChannel}
           />
         </TabsContent>}
@@ -512,6 +561,7 @@ export function AgentWorkbench({ agent, credits, fileNames, editorHref, onCollap
                 title={t("agent.team.reviewDrafts")}
                 language={workspace?.targetLanguage}
                 busy={applying}
+                error={applyError}
                 lintRow={lintRow}
                 onAccept={(row, value) => acceptRows([{ row, value }])}
                 onAcceptAll={(valueFor) => acceptRows(pending.map((row) => ({ row, value: valueFor(row) })))}

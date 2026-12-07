@@ -108,7 +108,7 @@ const cue = {
 
 type ReadAloudFor = ComponentProps<typeof AudioRecordingModal>["readAloudFor"]
 
-function renderModal(readAloudFor?: ReadAloudFor) {
+function renderModal(readAloudFor?: ReadAloudFor, onGenerate?: ComponentProps<typeof AudioRecordingModal>["onGenerate"]) {
   renderWithTooltips(
     <AudioRecordingModal
       open
@@ -118,6 +118,7 @@ function renderModal(readAloudFor?: ReadAloudFor) {
       username="sam"
       onActiveCellChange={() => {}}
       readAloudFor={readAloudFor}
+      onGenerate={onGenerate}
       onClose={() => {}}
     />,
   )
@@ -406,5 +407,39 @@ describe("the edit-text pencil", () => {
     renderModal(() => ({ text: "Paie-moi" }))
     expect(screen.getByTestId("rec-read-aloud")).toHaveTextContent("Paie-moi")
     expect(screen.queryByTestId("rec-edit-text")).toBeNull()
+  })
+})
+
+// COMEANDSEE batch 2 (board 81 A/B): the window on a Dub line.
+describe("on a Dub line", () => {
+  beforeEach(() => localStorage.clear())
+
+  it("is headed 'Heard line 702' (D5), else the line's label as before", () => {
+    renderModal(() => ({ text: "يا معلّم؟", title: "Heard line 702" }))
+    expect(screen.getByTestId("rec-line-title")).toHaveTextContent("Heard line 702")
+  })
+
+  it("says when the words are the Dub's own text, pulled then trimmed (M6)", () => {
+    renderModal(() => ({ text: "لا أريدك أن توقظ الآخرين.", origin: "trimmed" }))
+    expect(screen.getByTestId("rec-text-origin")).toHaveTextContent("from the Dub's own text (pulled, then trimmed)")
+  })
+
+  it("adds no note for a linked subtitle's words", () => {
+    renderModal(() => ({ text: "يا معلّم؟" }))
+    expect(screen.queryByTestId("rec-text-origin")).toBeNull()
+  })
+
+  it("offers Generate with the line's voice, reading the words shown (D6)", () => {
+    const onGenerate = vi.fn(async () => true)
+    renderModal(() => ({ text: "يا معلّم؟", generateVoice: "Hadi" }), onGenerate)
+    const button = screen.getByTestId("rec-generate")
+    expect(button).toHaveTextContent("Generate with Hadi")
+    fireEvent.click(button)
+    expect(onGenerate).toHaveBeenCalledWith("cue-1", "يا معلّم؟")
+  })
+
+  it("offers no Generate on a line with nothing to read", () => {
+    renderModal(() => ({ text: "", noText: true, generateVoice: "Hadi" }), vi.fn(async () => true))
+    expect(screen.queryByTestId("rec-generate")).toBeNull()
   })
 })

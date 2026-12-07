@@ -12434,14 +12434,24 @@ export function ProjectWorkspace() {
     const linked = own || !dubPullReady ? "" : linkedTextFor(cellId, dubLinked.links.textForCue, dubLinked.subtitles).trim()
     const text = own || linked
     const castName = typeof cell.metadata?.cast_name === "string" && cell.metadata.cast_name ? cell.metadata.cast_name : null
+    // COMEANDSEE batch 2 (board 81): "Heard line 702" (D5); where the line's
+    // own words came from (M6: pulled, then trimmed); "Generate with Hadi" (D6).
+    const number = lineNumberFor(cellId)
+    const pulled = own ? dubLinked.pulled.get(cellId) : undefined
+    const origin = !own ? null : pulled === undefined ? "own" as const : pulled.trim() === own ? "pulled" as const : "trimmed" as const
+    const mayGenerate = Boolean(frontierSession) && !dubWriteFrozenRef.current
     return {
       text,
       reference: cell.original?.trim() || null,
       castName,
       cameraState: cell.cameraState ?? null,
       ...(text ? {} : { noText: true }),
+      title: number ? t("audio.recordingModal.heardLineTitle", { number }) : null,
+      origin,
+      generateVoice: mayGenerate ? resolveCastVoice(tts.laneSettings, cell, cell.ttsSettings?.voiceId).name : null,
     }
-  }, [cellStore, getActiveCell, dubPullReady, dubLinked.links, dubLinked.subtitles])
+  }, [cellStore, getActiveCell, dubPullReady, dubLinked.links, dubLinked.subtitles, dubLinked.pulled, lineNumberFor,
+    frontierSession, tts.laneSettings, t])
   // Set below, where the lane's write gate is worked out; the pull reads it at
   // the moment it runs (the row checks its own `editable` before offering).
   const dubWriteFrozenRef = useRef(true)
@@ -20594,9 +20604,11 @@ export function ProjectWorkspace() {
   // the "validate all" workspace action.
   // Smart Extensions (apiRev 3): "Voice" for one cell, as the rail's voice
   // button does it — the cell's cast voice, durably attached to the line.
-  const handleGenerateCellVoice = useCallback(async (cellId: string): Promise<boolean> => {
+  const handleGenerateCellVoice = useCallback(async (cellId: string, readText?: string): Promise<boolean> => {
     const cell = getActiveCell(cellId)
-    const text = (cell?.translated ?? "").trim()
+    // COMEANDSEE batch 2 (D6): the recorder on a Dub may hand the words it
+    // shows (a line's linked subtitle while it has none of its own).
+    const text = (readText ?? cell?.translated ?? "").trim()
     if (!cell || !text || !project?.id || !frontierSession) return false
     const voice = resolveCastVoice(tts.laneSettings, cell)
     // AQU-510: the extension shows the reason this throws, so give it the
@@ -20632,6 +20644,17 @@ export function ProjectWorkspace() {
     await handleCellCommitted(cell.id)
     return true
   }, [getActiveCell, project?.id, frontierSession, tts.laneSettings, activeSourceLanguage, activeTargetLanguage, currentUsername, activeLane, handleCellCommitted])
+
+  // COMEANDSEE batch 2 (D6): the recorder's Generate. A failure says why, as
+  // the row's own Generate does, and the recorder stays open on the line.
+  const generateFromRecorder = useCallback(async (cellId: string, text: string): Promise<boolean> => {
+    try {
+      return await handleGenerateCellVoice(cellId, text)
+    } catch (e) {
+      toast.add({ title: e instanceof Error ? e.message : String(e), type: "error" })
+      return false
+    }
+  }, [handleGenerateCellVoice])
 
   // Smart Extensions (apiRev 2 + 3): what an `editor` extension mounted for
   // the active file reaches through the bridge — the same live focus locks,
@@ -23746,6 +23769,8 @@ export function ProjectWorkspace() {
           // COMEANDSEE slice 2 (board 81): a Dub reads its own text, else its
           // linked subtitles', else says it has none.
           readAloudFor={audioCueCells ? resolveCueReadAloud : activeDubSubtitles ? resolveDubReadAloud : undefined}
+          // COMEANDSEE batch 2 (D6): "Generate with …" on a Dub line.
+          onGenerate={activeDubSubtitles ? generateFromRecorder : undefined}
           // Media redesign slice 2: an Audio language reads the source. A Dub
           // never does: its text IS the script, even while it delivers audio.
           deliversAudioOnly={activeLaneDelivers === "audio" && !activeDubSubtitles}

@@ -249,6 +249,11 @@ export const audio = defineNamespace({
     "audio.recordingModal.notTranslated": "not translated",
     // COMEANDSEE slice 2 (board 81 C): a heard line with no text and none linked.
     "audio.recordingModal.noTextToRead": "No text to read. Record what you hear in the film.",
+    "audio.recordingModal.heardLineTitle": "Heard line {number}",
+    "audio.recordingModal.generateWith": "Generate with {voice}",
+    "audio.recordingModal.originOwn": "from the Dub's own text",
+    "audio.recordingModal.originPulled": "from the Dub's own text (pulled)",
+    "audio.recordingModal.originTrimmed": "from the Dub's own text (pulled, then trimmed)",
     "audio.recordingModal.countingHint": "Recording starts in…",
     "audio.recordingModal.countingGo": "GO",
     "audio.recordingModal.recordingStatus": "Recording",
@@ -2087,6 +2092,33 @@ export const audio = defineNamespace({
           "Tooltip and screen-reader label on the small pencil beside the 'Read aloud' " +
           "caption. Clicking it closes the recorder and puts the cursor in this line's " +
           "translation in the editor, so a mistake in the script can be fixed right away.",
+      },
+      "audio.recordingModal.heardLineTitle": {
+        description:
+          "Heading of the recording window on a dubbing (Dub) file: the line being recorded, by its number " +
+          "in the Dub's table. A heard line is one line of speech from the film's audio cue file.",
+        placeholders: { number: "The line's number in the table, e.g. 702" },
+      },
+      "audio.recordingModal.generateWith": {
+        description:
+          "Button beside Upload in the recording window: make this line's take with a synthetic voice instead " +
+          "of recording it, reading the text shown above.",
+        placeholders: { voice: "The voice's name, e.g. Hadi" },
+      },
+      "audio.recordingModal.originOwn": {
+        description:
+          "Small note under the text to read in the recording window on a dubbing (Dub) file: the words are " +
+          "the Dub line's own text (typed there), not its linked subtitle's.",
+      },
+      "audio.recordingModal.originPulled": {
+        description:
+          "Small note under the text to read in the recording window on a dubbing (Dub) file: the words are the " +
+          "Dub line's own text, pulled (copied) from its linked subtitle and not changed since.",
+      },
+      "audio.recordingModal.originTrimmed": {
+        description:
+          "Small note under the text to read in the recording window on a dubbing (Dub) file: the words are the " +
+          "Dub line's own text, pulled (copied) from its linked subtitle and then edited, usually shortened to fit the line.",
       },
       "audio.recordingModal.noTextToRead": {
         description:

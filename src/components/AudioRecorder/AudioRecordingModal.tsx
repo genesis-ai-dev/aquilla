@@ -10,7 +10,7 @@
 
 import { waitingTake } from "@/lib/audio/waiting-take"
 import { type ChangeEvent, cloneElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { Check, ChevronLeft, ChevronRight, ChevronsRight, ChevronUp, Lock, Maximize2, Mic, Minimize2, PanelBottom, Pencil, RefreshCw, RotateCcw, Settings2, Square, Timer, TimerOff, Upload, Volume2, VolumeX, X } from "lucide-react"
+import { ArrowDownToLine, Check, ChevronLeft, ChevronRight, ChevronsRight, ChevronUp, Lock, Maximize2, Mic, Minimize2, PanelBottom, Pencil, RefreshCw, RotateCcw, Settings2, Sparkles, Square, Timer, TimerOff, Upload, Volume2, VolumeX, X } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { Button } from "@/components/ui/button"
@@ -167,7 +167,22 @@ interface Props {
      * records; `reference` is the cue's own English ("This cue: …", Q96).
      */
     noText?: boolean
+    /** COMEANDSEE batch 2 (D5, board 81): the window's heading for this line,
+     *  "Heard line 702" on a Dub. Absent: the line's label, else "Cell N". */
+    title?: string | null
+    /** COMEANDSEE batch 2 (M6, board 81 B): where the words came from when
+     *  they are the line's OWN text on a Dub — "own" typed, "pulled" as
+     *  pulled from its subtitle, "trimmed" pulled then edited. Absent: no note
+     *  (the line's own text on any other file, or a linked subtitle's). */
+    origin?: "own" | "pulled" | "trimmed" | null
+    /** COMEANDSEE batch 2 (D6, board 81 A/B): the voice "Generate with …"
+     *  would use for this line. Absent: no Generate button. */
+    generateVoice?: string | null
   } | null
+  /** COMEANDSEE batch 2 (D6): make this line's take with its voice, reading
+   *  the given words (the line's own, else its linked subtitle's). Resolves
+   *  true when a take was made. */
+  onGenerate?: (cellId: string, text: string) => Promise<boolean>
   /**
    * AQU-646 stage 4: the file whose linked picture this recording is against.
    *
@@ -424,7 +439,7 @@ export type AudioRecordingModalProps = Props
 export function AudioRecordingModal({
   open, project, cells: allCells, activeCellId, targetSlot = RECORDING_SLOT, laneTag, timelineTracks, username,
   onActiveCellChange, onTakeSaved, onLastTakeRemoved, readAloudFor, filmFileId, filmWindowStartSec = 0, onEditText, onClose,
-  deliversAudioOnly = false,
+  deliversAudioOnly = false, onGenerate,
 }: Props) {
   const t = useT()
   // Sam's decision (hidden lines on the timeline): Next, Previous, the
@@ -602,6 +617,13 @@ export function AudioRecordingModal({
     : readAloud?.text ?? activeCell?.translated ?? ""
   const readAloudReference = deliversAudioOnly ? null : readAloud?.reference ?? null
   const readAloudCast = readAloud?.castName ?? null
+  const lineTitle = readAloud?.title
+    || (activeCell ? activeCell.cellLabel ?? t("audio.recordingModal.cellFallback", { index: activeIndex + 1 }) : "")
+  const readAloudOrigin = deliversAudioOnly ? null : readAloud?.origin ?? null
+  // D6: Generate beside Upload, while one runs, and what went wrong.
+  const [generating, setGenerating] = useState<string | null>(null)
+  const [generateError, setGenerateError] = useState<string | null>(null)
+  const generateVoice = onGenerate && readAloudText.trim() ? readAloud?.generateVoice ?? null : null
   const readAloudCamera = cameraLabel(readAloud?.cameraState ?? undefined)
   // Re-fit when the column's WIDTH changes (window resize) — a narrower box
   // rewraps and can need a smaller size. Width only: the box's height is what
@@ -1876,9 +1898,7 @@ export function AudioRecordingModal({
         showCloseButton={false}
       >
         <DialogTitle className="sr-only">
-          {t("audio.recordingModal.dialogTitle", {
-            cellLabel: activeCell.cellLabel ?? t("audio.recordingModal.cellFallback", { index: activeIndex + 1 }),
-          })}
+          {t("audio.recordingModal.dialogTitle", { cellLabel: lineTitle })}
         </DialogTitle>
 
         {/* ─── THE PICTURE ──────────────────────────────────────────────────
@@ -1925,8 +1945,8 @@ export function AudioRecordingModal({
               of this is what shredded into three wrapped columns at 400px. */}
           <div className="shrink-0 border-b px-4 py-3">
             <div className="flex items-center gap-2">
-              <span className="min-w-0 flex-1 truncate text-sm font-semibold">
-                {activeCell.cellLabel ?? t("audio.recordingModal.cellFallback", { index: activeIndex + 1 })}
+              <span data-testid="rec-line-title" className="min-w-0 flex-1 truncate text-sm font-semibold">
+                {lineTitle}
               </span>
               {/* Only when a film EXISTS but is collapsed — a line without one
                   never offers to show a picture it does not have. */}
@@ -2196,6 +2216,19 @@ export function AudioRecordingModal({
               >
                 <span className="font-medium">{t("audio.recordingModal.cueReferenceLabel")} </span>
                 {readAloudReference}
+              </p>
+            )}
+            {readAloudOrigin && readAloudText.trim() && (
+              <p
+                data-testid="rec-text-origin"
+                className="mt-1.5 flex items-center gap-1 text-[11px] leading-snug text-muted-foreground/80"
+              >
+                <ArrowDownToLine className="h-3 w-3 shrink-0" />
+                {t(
+                  readAloudOrigin === "trimmed" ? "audio.recordingModal.originTrimmed"
+                    : readAloudOrigin === "pulled" ? "audio.recordingModal.originPulled"
+                      : "audio.recordingModal.originOwn",
+                )}
               </p>
             )}
           </div>
@@ -2522,6 +2555,35 @@ export function AudioRecordingModal({
             {/* i18n-exempt "idle"/"error" are RecorderPhase union tags, not copy */}
             {(displayPhase === "idle" || displayPhase === "error") && (
               <div className="flex gap-2">
+                {/* COMEANDSEE batch 2 (D6, board 81): "Generate with Hadi"
+                    beside Upload, reading the words shown above (the line's
+                    own, else its linked subtitle's). Online only, like Upload. */}
+                {generateVoice && activeCell && (
+                  <AppTooltip content={online ? generateError : OFFLINE_MESSAGE} disabledTriggerClassName="min-w-0 flex-1">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      data-testid="rec-generate"
+                      data-error={generateError ?? undefined}
+                      disabled={!online || generating !== null}
+                      onClick={() => {
+                        const cellId = activeCell.id
+                        stayOnThisLine()
+                        setGenerating(cellId)
+                        setGenerateError(null)
+                        void onGenerate!(cellId, readAloudText.trim())
+                          .catch((e: unknown) => setGenerateError(e instanceof Error ? e.message : String(e)))
+                          .finally(() => setGenerating(null))
+                      }}
+                      className="h-9 w-full min-w-0 flex-1 bg-muted/30 text-xs font-normal text-muted-foreground"
+                    >
+                      {generating === activeCell.id
+                        ? <RefreshCw className="mr-1.5 h-3.5 w-3.5 shrink-0 animate-spin" />
+                        : <Sparkles className="mr-1.5 h-3.5 w-3.5 shrink-0" />}
+                      <span className="truncate">{t("audio.recordingModal.generateWith", { voice: generateVoice })}</span>
+                    </Button>
+                  </AppTooltip>
+                )}
                 <input
                   ref={uploadInputRef}
                   type="file"

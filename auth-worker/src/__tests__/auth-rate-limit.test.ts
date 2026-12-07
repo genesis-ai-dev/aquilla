@@ -110,13 +110,21 @@ describe("password-reset verify/reset attempt throttling", () => {
       expect(res.status).toBe(400)
     }
 
-    // Next attempt is throttled even with a real, valid token.
-    await seedToken("rl5", "rl5-real-token", soon())
+    // The next wrong token is throttled...
     const throttled = await reqJson("/api/v2/auth/password-reset/verify", {
+      username: "rl5",
+      token: "not-a-real-token",
+    })
+    expect(throttled.status).toBe(429)
+    // ...and the real link is not. This asserted 429 until 2026-12-07: the
+    // username is not a secret, so the lock let anyone who knew it keep the
+    // owner's real link dead (routes/auth.ts refuseResetAttempt).
+    await seedToken("rl5", "rl5-real-token", soon())
+    const real = await reqJson("/api/v2/auth/password-reset/verify", {
       username: "rl5",
       token: "rl5-real-token",
     })
-    expect(throttled.status).toBe(429)
+    expect(real.status).toBe(200)
   })
 
   it("locks out further reset attempts after too many wrong tokens for the same username", async () => {
@@ -131,13 +139,20 @@ describe("password-reset verify/reset attempt throttling", () => {
       expect(res.status).toBe(400)
     }
 
-    await seedToken("rl6", "rl6-real-token", soon())
     const throttled = await reqJson("/api/v2/auth/password-reset/reset", {
+      username: "rl6",
+      token: "not-a-real-token",
+      new_password: "new-password-1",
+    })
+    expect(throttled.status).toBe(429)
+    // The real link still resets the password (see the verify test above).
+    await seedToken("rl6", "rl6-real-token", soon())
+    const real = await reqJson("/api/v2/auth/password-reset/reset", {
       username: "rl6",
       token: "rl6-real-token",
       new_password: "new-password-1",
     })
-    expect(throttled.status).toBe(429)
+    expect(real.status).toBe(200)
   })
 
   it("does not throttle a user who only fails a couple of verify attempts", async () => {

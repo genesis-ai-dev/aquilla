@@ -401,42 +401,60 @@ accessLinks.post("/:token/redeem", zValidator("json", redeemSchema), async (c) =
     return c.json(DEAD_LINK, 401)
   }
 
-  let pinOk = false
+  // [Pen test] Auth & session (2026-12-07): charge the guess BEFORE checking
+  // it, in one statement that also re-reads the lock. The lock above is judged
+  // from the row read at the top of the request, and the failure used to be
+  // counted only after the slow hash, so guesses sent together were all
+  // compared: the counter was exact (2026-07-27) but the five-guess lock held
+  // nothing back. Redeeming mints a full session for the bound account, so the
+  // lock is the only thing between a short PIN and that account. Same shape as
+  // the checking-link join (sync-worker/src/checking/route.ts). A correct PIN
+  // clears the charge below, as it always cleared the count.
+  let charged = false
   try {
-    pinOk = await verifyPasswordWerkzeugScrypt(pin, link.pin_hash)
+    charged = !!(await c.env.AQUILLA_PG.prepare(
+      `UPDATE project_access_links
+          SET failed_attempts = failed_attempts + 1,
+              locked_until = CASE
+                WHEN failed_attempts + 1 >= ? THEN ?
+                ELSE locked_until
+              END
+        WHERE token = ? AND revoked_at IS NULL
+          AND (locked_until IS NULL OR locked_until <= now())
+        RETURNING token`,
+    )
+      .bind(MAX_FAILED_ATTEMPTS, new Date(Date.now() + LOCKOUT_MS).toISOString(), token)
+      .first())
   } catch (err) {
-    // A corrupt stored hash is an ops problem, not a caller-visible one.
-    console.error("[access-links] PIN verify failed:", err)
-    pinOk = false
+    // An uncharged guess is not compared: fail closed.
+    console.error("[access-links] attempt charge failed:", err)
+  }
+
+  let pinOk = false
+  if (charged) {
+    try {
+      pinOk = await verifyPasswordWerkzeugScrypt(pin, link.pin_hash)
+    } catch (err) {
+      // A corrupt stored hash is an ops problem, not a caller-visible one.
+      console.error("[access-links] PIN verify failed:", err)
+      pinOk = false
+    }
   }
 
   if (!pinOk) {
-    // [Pen test] Auth & session mgmt (2026-07-27): the previous read-then-write
-    // (SELECT failed_attempts, then UPDATE with the value read earlier) let
-    // concurrent/parallelized guesses race the counter — several requests
-    // could read the same failed_attempts value before any of them committed
-    // the increment, letting more than MAX_FAILED_ATTEMPTS guesses land before
-    // the lockout engaged. The increment and lockout decision now happen in a
-    // single atomic UPDATE, closing that race.
-    const lockIfTripped = new Date(Date.now() + LOCKOUT_MS).toISOString()
-    try {
-      await c.env.AQUILLA_PG.prepare(
-        `UPDATE project_access_links
-            SET failed_attempts = failed_attempts + 1,
-                locked_until = CASE
-                  WHEN failed_attempts + 1 >= ? THEN ?
-                  ELSE locked_until
-                END,
-                revoked_at = CASE
-                  WHEN failed_attempts + 1 >= ? THEN CURRENT_TIMESTAMP
-                  ELSE revoked_at
-                END
-          WHERE token = ?`,
-      )
-        .bind(MAX_FAILED_ATTEMPTS, lockIfTripped, MAX_LIFETIME_FAILED_ATTEMPTS, token)
-        .run()
-    } catch (err) {
-      console.error("[access-links] attempt bump failed:", err)
+    // Lifetime cap: a wrong guess that brings the count to the cap kills the
+    // link. Kept out of the charge so a correct PIN never revokes its own link.
+    if (charged) {
+      try {
+        await c.env.AQUILLA_PG.prepare(
+          `UPDATE project_access_links SET revoked_at = CURRENT_TIMESTAMP
+            WHERE token = ? AND revoked_at IS NULL AND failed_attempts >= ?`,
+        )
+          .bind(token, MAX_LIFETIME_FAILED_ATTEMPTS)
+          .run()
+      } catch (err) {
+        console.error("[access-links] lifetime cap check failed:", err)
+      }
     }
     await recordAuthEvent(c.env.AQUILLA_PG, "access_link_redeem", ipIdent, false)
     return c.json(DEAD_LINK, 401)

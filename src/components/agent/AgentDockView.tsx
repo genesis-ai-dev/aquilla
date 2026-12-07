@@ -221,14 +221,17 @@ function ScopedAgentDockView({
         jwt,
         request: {
           projectId,
-          context: { fileId: candidate.id },
+          // AQU-2865: keep the active lane — a run with no lane stages drafts
+          // that name no lane, and those cannot be accepted. The focused cell
+          // is NOT carried over: it belongs to the file being replaced.
+          context: { fileId: candidate.id, ...(context.lane !== undefined ? { lane: context.lane } : {}) },
           ...(translatorProfile ? { translatorProfile } : {}),
           // AQU-2263: the last step of the language the assistant answers in.
           appLanguage: appLanguageName(),
         },
       })
     },
-    [jwt, state.isStreaming, latestRunId, send, projectId, t],
+    [jwt, state.isStreaming, latestRunId, send, projectId, context.lane, t],
   )
 
   // Run a prompt handed in from a suggested action (tapped in chat mode, which

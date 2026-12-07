@@ -85,7 +85,7 @@ import { applyRowOverlays } from "./editor-row-overlays"
 import type { ScoredPair } from "@/lib/search/dual-index"
 import { infractionSeverity, type TranslationRule, type RuleInfraction, type ProjectRecord, type ProjectTtsSettings, type OrderedBy, type FileType } from "@/lib/parsers/types"
 import { translateRuleName } from "@/lib/lqa/builtin-resolver"
-import { formatCellIssueLine, summarizeCellIssues } from "@/lib/rules/cell-issue-summary"
+import { formatCellIssueLine, summarizeCellIssues, type CellIssueLine } from "@/lib/rules/cell-issue-summary"
 import { formatInfractionReason } from "@/lib/rules/format-infraction"
 import { CellIssueLines } from "@/components/cell/CellIssueLines"
 import { isPartnerScriptureCell } from "@/lib/partners/registry"
@@ -116,6 +116,8 @@ import { needsAttentionFromConfidence, resolveDecayConfig } from "@/lib/health/d
 import { readValidationCount, readValidationCountAudio } from "@/lib/progress/read-validation-count"
 import { StaleSourceIndicator } from "./StaleSourceIndicator"
 import { HealthRibbon } from "./HealthRibbon"
+import { CellHealthTab } from "@/components/cell/CellHealthTab"
+import type { CellHealthBreakdown } from "@/lib/health/fastiso-mapping"
 import { type HealthRibbonPoint } from "@/lib/health/health-ribbon"
 import { createScopedRibbonCache } from "@/lib/health/scoped-ribbon"
 import { useHealthCalculationsEnabled } from "@/lib/health/kill-switch"
@@ -1091,6 +1093,12 @@ interface EditorTableProps {
    *  Omit to hide the overflow action (callers that are not the editor). */
   onAlignStyles?: (cell: CellData) => void | Promise<boolean>
   healthMap: Map<string, number>
+  /** FastIso client-side sub-span anomaly overlays (per cell). Optional. */
+  fastIsoSpansByCellId?: ReadonlyMap<string, HealthDisplaySpan[]>
+  /** FastIso diagnostic lines appended to the HealthRibbon popover (per cell). Optional. */
+  fastIsoIssuesByCellId?: ReadonlyMap<string, CellIssueLine[]>
+  /** Project-based Consistency + Naturalness breakdown shown in Cell Details -> Health. Optional. */
+  fastIsoBreakdownByCellId?: ReadonlyMap<string, CellHealthBreakdown>
   infractions?: Map<string, RuleInfraction[]>
   rules?: TranslationRule[]
   // onInfractionClick moved to EditorActionsContext (FRO perf cleanup) — pure
@@ -1360,6 +1368,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
   isCompletionConfigured, isCompletionAvailable,
   completing, examples, errors, previews, exampleOriginFor, onClearCellErrors,
   onCompleteSingle, onPrefetchCompletion, onCompleteBatch, onCompleteParagraph, onAlignStyles, healthMap,
+  fastIsoSpansByCellId, fastIsoIssuesByCellId, fastIsoBreakdownByCellId,
   infractions = EMPTY_INFRACTION_MAP, rules = [],
   isBacktranslationConfigured, onBacktranslate, backtranslating, backtranslationErrors,
   backtranslationByCellId,
@@ -3474,6 +3483,9 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
           cellError={errors.get(cell.id)}
           previewText={markedPreviewText(cell, previews.get(cell.id))}
           healthRibbonPoint={healthRibbonByCellId.get(cell.id) ?? HEALTH_DISABLED_POINT}
+          fastIsoSpans={fastIsoSpansByCellId?.get(cell.id)}
+          fastIsoIssues={fastIsoIssuesByCellId?.get(cell.id)}
+          fastIsoBreakdown={fastIsoBreakdownByCellId?.get(cell.id)}
           cellInfractions={infractions.get(cell.id) ?? EMPTY_INFRACTIONS}
           ruleMap={ruleMap}
           onCompleteSingle={onCompleteSingle}
@@ -4940,6 +4952,9 @@ interface MemoizedRowProps {
   cellError?: string
   previewText?: string
   healthRibbonPoint: HealthRibbonPoint
+  fastIsoSpans?: readonly HealthDisplaySpan[]
+  fastIsoIssues?: readonly CellIssueLine[]
+  fastIsoBreakdown?: CellHealthBreakdown
   /** AQU-2654: this cell's slice of the table's `infractions` map. */
   cellInfractions: RuleInfraction[]
   ruleMap: Map<string, TranslationRule>
@@ -5183,7 +5198,7 @@ function RowWithUiState(props: Omit<MemoizedRowProps, "isEditorActive" | "isRowF
 
 const MemoizedRow = React.memo(function MemoizedRow(props: MemoizedRowProps) {
   const {
-    cell, linkedTakes, audioColumn, audioOnlyLane, cellExamples, exampleOriginFor, completingState, cellError, previewText, healthRibbonPoint, cellInfractions,
+    cell, linkedTakes, audioColumn, audioOnlyLane, cellExamples, exampleOriginFor, completingState, cellError, previewText, healthRibbonPoint, fastIsoSpans, fastIsoIssues, fastIsoBreakdown, cellInfractions,
     isBacktranslating, backtranslationError, openCommentCount,
     rowIndex, contentNumber, versePart, gridCols, castGutter, ttsSettings,
     onDragStart: onDragStartParent, onDragEnter: onDragEnterParent,
@@ -5338,6 +5353,9 @@ const MemoizedRow = React.memo(function MemoizedRow(props: MemoizedRowProps) {
         highlights={highlights}
         error={error}
         healthRibbonPoint={healthRibbonPoint}
+        fastIsoSpans={fastIsoSpans}
+        fastIsoIssues={fastIsoIssues}
+        fastIsoBreakdown={fastIsoBreakdown}
         cellInfractions={activeInfractions}
         waivedInfractions={waivedInfractions}
         ruleMap={ruleMap}
@@ -5533,6 +5551,9 @@ interface EditorRowProps {
   highlights: ReturnType<typeof buildHighlightsFromExamples>
   error?: string
   healthRibbonPoint: HealthRibbonPoint
+  fastIsoSpans?: readonly HealthDisplaySpan[]
+  fastIsoIssues?: readonly CellIssueLine[]
+  fastIsoBreakdown?: CellHealthBreakdown
   cellInfractions: RuleInfraction[]
   waivedInfractions: RuleInfraction[]
   ruleMap: Map<string, TranslationRule>
@@ -6468,7 +6489,7 @@ function EditorRow({
   onRowFocusPin, onRowFocusRelease, onClearCellErrors, onActivateEditor, getEditorActivationVersion, onDeactivateEditor,
   username, activeLane = "", editable, canValidate, canEditSource, sourceReadOnlyReason, readOnlyReason, isCompletionConfigured, isCompletionAvailable, isLoading,
   completionPreview, loadingPhase,
-  cellExamples, exampleOriginFor, highlights, error, healthRibbonPoint,
+  cellExamples, exampleOriginFor, highlights, error, healthRibbonPoint, fastIsoSpans, fastIsoIssues, fastIsoBreakdown,
   cellInfractions, waivedInfractions, ruleMap,
   onCompleteSingle,
   onCompleteParagraph, onAlignStyles, paragraphGroupSize, paragraphDraftableCount, paragraphGroupInFlight,
@@ -7307,6 +7328,14 @@ function EditorRow({
     return out
   }, [cellInfractions, waivedInfractions, waivedKeys, ruleSeverity])
   const healthDisplaySpans = useMemo<HealthDisplaySpan[]>(() => {
+    if (
+      fastIsoSpans
+      && fastIsoSpans.length > 0
+      && cell.status !== "validated"
+      && (liveTargetText == null || liveTargetText === visibleTranslated)
+    ) {
+      return [...fastIsoSpans]
+    }
     if (!healthScoreColorCoding || !cell.aiDrafted) return []
     const draftText = liveTargetText ?? visibleTranslated
     if (!draftText?.trim()) return []
@@ -7330,6 +7359,8 @@ function EditorRow({
         : undefined,
     }))
   }, [
+    fastIsoSpans,
+    cell.status,
     healthScoreColorCoding,
     cell.aiDrafted,
     cell.aiDraft?.exampleIds,
@@ -8543,6 +8574,10 @@ function EditorRow({
     () => summarizeCellIssues(cellInfractions, ruleMap, t),
     [cellInfractions, ruleMap, t],
   )
+  const ribbonIssueLines = useMemo(
+    () => (fastIsoIssues && fastIsoIssues.length > 0 ? [...issueLines, ...fastIsoIssues] : issueLines),
+    [issueLines, fastIsoIssues],
+  )
   const issueHint = issueLines.length === 0 && cellNeedsAttention
     ? t("editor.issues.notYetValidated")
     : undefined
@@ -9350,7 +9385,7 @@ function EditorRow({
             point={healthRibbonPoint}
             hasMajorIssue={hasMajorInfraction}
             hasIssue={hasAnyIssue}
-            issues={issueLines}
+            issues={ribbonIssueLines}
             issueHint={issueHint}
             className="top-0 bottom-0 md:hidden"
             testId="health-ribbon-mobile"
@@ -9904,7 +9939,7 @@ function EditorRow({
               point={healthRibbonPoint}
               hasMajorIssue={hasMajorInfraction}
               hasIssue={hasAnyIssue}
-              issues={issueLines}
+              issues={ribbonIssueLines}
               issueHint={issueHint}
               className="hidden md:block"
             />
@@ -10785,48 +10820,14 @@ function EditorRow({
               icon: <Activity className="h-3 w-3" />,
               label: t("editor.expansion.retrievalSupport"),
               renderContent: () => (
-                <div className="space-y-1.5 py-3 text-xs text-muted-foreground">
-                  {healthRibbonPoint.stage === "validated" ? (
-                    <>
-                      <p className="font-medium text-foreground">{t("agentWorkspace.assuranceValidated")}</p>
-                      <p>
-                        {cellInfractions.length > 0
-                          ? t("editor.assurance.validatedWithInfractions")
-                          : t("editor.assurance.validatedClean")}
-                      </p>
-                    </>
-                  ) : healthRibbonPoint.stage === "automatic" ? (
-                    healthValue === undefined ? (
-                      <p>{t("agentWorkspace.healthAwaiting")}</p>
-                    ) : (
-                      <>
-                        <p>
-                          {t("agentWorkspace.cellEstimate")} <span className="font-medium text-foreground">{Math.round(healthValue)}%</span>
-                          {smoothedHealthValue !== undefined && (
-                            <> {t("agentWorkspace.localTrend")} <span className="font-medium text-foreground">{Math.round(smoothedHealthValue)}%</span></>
-                          )}
-                        </p>
-                        <p>
-                          {cellNeedsAttention
-                            ? t("editor.assurance.lowerSupport")
-                            : t("editor.assurance.betterSupport")}
-                        </p>
-                      </>
-                    )
-                  ) : healthValue === undefined ? (
-                    <p>{t("agentWorkspace.sourceEvidenceUnavailable")}</p>
-                  ) : (
-                    <>
-                      <p>
-                        {t("agentWorkspace.sourceEvidence")} <span className="font-medium text-foreground">{Math.round(healthValue)}%</span>
-                        {smoothedHealthValue !== undefined && (
-                          <> {t("agentWorkspace.localTrend")} <span className="font-medium text-foreground">{Math.round(smoothedHealthValue)}%</span></>
-                        )}
-                      </p>
-                      <p>{t("agentWorkspace.sourceEvidenceHelp")}</p>
-                    </>
-                  )}
-                </div>
+                <CellHealthTab
+                  point={healthRibbonPoint}
+                  healthValue={healthValue}
+                  smoothedHealthValue={smoothedHealthValue}
+                  cellNeedsAttention={cellNeedsAttention}
+                  infractionCount={cellInfractions.length}
+                  breakdown={fastIsoBreakdown}
+                />
               ),
             },
             {

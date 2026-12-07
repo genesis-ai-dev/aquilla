@@ -378,6 +378,19 @@ interface CellKey {
   cellId: string
 }
 
+/**
+ * AQU-2459 Phase B: the kinds whose projection UPDATEs the cell's
+ * `side = 'source'` row, so on a virtual source file (no source rows until
+ * one is touched) the row must be seeded from the manifest first. A character
+ * (`cast.assign`, from a character sheet, a Dub taking its subtitles'
+ * characters, or the cast picker) and a typed label (`cell.label.set`) write
+ * that row too; without the seed they were accepted and then lost.
+ */
+export function seedsVirtualSourceRow(kind: string): boolean {
+  if (kind.startsWith('source.cell.')) return kind !== 'source.cell.create'
+  return kind === 'cell.audio.attach' || kind === 'cast.assign' || kind === 'cell.label.set'
+}
+
 function cellKeyOf(projectId: string, fileId: string, cellId: string): string {
   return `${projectId}\0${fileId}\0${cellId}`
 }
@@ -1190,10 +1203,7 @@ export async function handleEventsWriteRequest(
     // source.cell.metadata.patch, source.cell.reanchor, cell.audio.attach) still
     // UPDATE cells WHERE side = 'source' and must materialize a sparse overlay
     // row when the file is virtual.
-    if (
-      (typeof e.kind === 'string' && e.kind.startsWith('source.cell.') && e.kind !== 'source.cell.create') ||
-      e.kind === 'cell.audio.attach'
-    ) {
+    if (typeof e.kind === 'string' && seedsVirtualSourceRow(e.kind)) {
       virtualSeedCells.set(key, { projectId: e.projectId, fileId: e.fileId, cellId: e.cellId })
     }
     // FRO-476: local source.cell.commit is the kind the live-mode lock
@@ -2201,8 +2211,7 @@ export async function handleEventsWriteRequest(
       updateProjection &&
       rawEvent.fileId &&
       rawEvent.cellId &&
-      (rawEvent.kind.startsWith('source.cell.') || rawEvent.kind === 'cell.audio.attach') &&
-      rawEvent.kind !== 'source.cell.create'
+      seedsVirtualSourceRow(rawEvent.kind)
     ) {
       const ck = cellKeyOf(rawEvent.projectId, rawEvent.fileId, rawEvent.cellId)
       if (unmaterializedVirtualSources.has(ck)) {

@@ -311,6 +311,24 @@ the fix was applied — the series' standard decisive check.
 * Root `npx tsc -b --force`: **exit 0, no diagnostics.**
 * `pnpm run check:doc-pins`: **257 pins resolve across 425 docs.**
 
+**One unsound assertion found while running the regression surface, and
+fixed here.** [FACT] `access-links.test.ts`'s mint case pinned "the PIN is
+stored hashed, never in plaintext" with
+`expect(row.pin_hash).not.toContain("4821")`. `pin_hash` is
+`scrypt:N:r:p$salt$digest` with a **128-hex-character** digest, so a
+four-digit PIN appears somewhere inside it with probability ~125 x 16^-4 ≈
+**0.19%, about one run in 520** — it failed once in a full `auth-worker` run
+on this branch and passed in isolation. Captured instance:
+`…6a65152a48219393…`, the PIN at offset 147 of the digest. The assertion also
+proved nothing in either direction: a hash legitimately contains arbitrary
+digit runs, and one containing none would be no safer. It now asserts on the
+hash's three sections — scheme prefix, a non-empty salt, a 128-hex digest, and
+that none of them (nor the whole string) **is** the PIN — which refuses a
+plaintext store on four counts, an unsalted one on three, and a truncated
+digest on one. Pre-existing (it arrived with the file in `2389ae37`) and
+unrelated to this pass's subject; fixed because it is a random red in a
+required shard. **[JUDGMENT** that a sound assertion beats a re-run.**]**
+
 Environment note, for whoever re-runs this: dependencies are **not** installed
 in this container at session start. Use **`pnpm install --ignore-scripts`** at
 the repo root and **`pnpm install`** in `auth-worker` (it is its own pnpm

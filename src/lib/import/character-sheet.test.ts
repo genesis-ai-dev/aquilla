@@ -67,6 +67,8 @@ describe("guessCharacterColumns", () => {
     expect(g).toEqual({
       character: 0, camera: 2, start: 1, range: null, text: null, lineNumber: null,
     })
+    // Come and See's workbook header is the plural "Character Labels".
+    expect(guessCharacterColumns(["ID", "Source", "startTime", "Character Labels"])?.character).toBe(3)
   })
 })
 

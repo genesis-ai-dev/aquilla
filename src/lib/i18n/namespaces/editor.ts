@@ -2520,6 +2520,12 @@ export const editor = defineNamespace({
     "editor.format.underlineTooltip": "Underline (Cmd+U)",
     "editor.format.strikethrough": "Strikethrough",
     "editor.format.code": "Inline code",
+    "editor.format.menu": "Formatting",
+    "editor.format.styleSegmentsOnly":
+      "This InDesign file carries its formatting in style segments, so bold and "
+      + "italic are not typed in here. Turn on “{option}” to see each segment "
+      + "and drag its edges.",
+    "editor.format.unavailable": "Click into the text first.",
     "editor.conflict.changedElsewhere": "This cell changed elsewhere while you were editing.",
     "editor.conflict.discardAndReload": "Discard and reload",
     "editor.footnotes.deletePrompt": "Delete footnote {label}?",
@@ -9631,6 +9637,32 @@ export const editor = defineNamespace({
           "monospaced code inside a normal line. 'Inline' distinguishes it from a " +
           "whole code block.",
         maxLength: 18,
+      },
+      "editor.format.menu": {
+        description:
+          "Tooltip and screen-reader name of the icon-only button in a focused "
+          + "cell's floating action rail that opens the bold/italic/underline "
+          + "buttons. The noun for the act of styling text, not a file format.",
+        maxLength: 20,
+      },
+      "editor.format.styleSegmentsOnly": {
+        description:
+          "Text inside that menu when the cell comes from an InDesign (IDML) "
+          + "file, where formatting belongs to the source's style segments "
+          + "rather than to marks the translator types. Two sentences: why the "
+          + "buttons are not here, then what to switch on instead. The curly "
+          + "quotes around the placeholder name a checkbox in the view menu.",
+        placeholders: {
+          option:
+            "The exact, already-translated name of that view option "
+            + "('Visible style segments') — translate it the same way here.",
+        },
+      },
+      "editor.format.unavailable": {
+        description:
+          "Shown in place of the formatting buttons in the rare case the menu "
+          + "is open with no live text cursor to apply a mark to. It tells the "
+          + "user the one thing that fixes it. Full sentence.",
       },
       "editor.conflict.changedElsewhere": {
         description:

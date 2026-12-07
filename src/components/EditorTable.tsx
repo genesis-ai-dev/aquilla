@@ -148,6 +148,7 @@ import {
 import { EMPTY_GLOSS_READING, type GlossReading } from "@/lib/completion/gloss-record"
 import { ContextualDraftCard } from "./contextual/ContextualDraftCard"
 import { CellActionRail, RailButton, isInteractiveTarget } from "./CellActionRail"
+import { CellFormattingMenu } from "./cell/CellFormattingMenu"
 import { AlignStylesButton } from "./cell/AlignStylesButton"
 import { PassToStyleSegmentsButton } from "./cell/PassToStyleSegmentsButton"
 import { useStyleSegmentEdgeDrag } from "./cell/useStyleSegmentEdgeDrag"
@@ -8685,10 +8686,18 @@ function EditorRow({
   // AQU-354: does a rail control specifically hold focus? Used to pin the rail
   // open (an in-progress interaction must never be idle-collapsed).
   const [railHasFocus, setRailHasFocus] = useState(false)
-  // AQU-200: the rail's `⋯` overflow. Lifted here (rather than owned by
-  // CellActionRail) because the rail's pin has to know about it — the popup
-  // portals out of the rail, so onFocusCapture can't.
-  const [railOverflowOpen, setRailOverflowOpen] = useState(false)
+  // AQU-200 / AQU-2874: which of the rail's popups is open — its `⋯` overflow
+  // or its formatting menu. Lifted here (rather than owned by CellActionRail)
+  // because the rail's pin has to know: both popups portal OUT of the rail, so
+  // onFocusCapture never sees the focus that moved into them. ONE piece of
+  // state for both, because at most one can be open (the row re-renders on
+  // every change here — decision 0013 — and opening one popup with another
+  // already open closes it, which is what a user expects anyway).
+  const [railPopup, setRailPopup] = useState<"overflow" | "formatting" | null>(null)
+  const railOverflowOpen = railPopup === "overflow"
+  const railFormattingOpen = railPopup === "formatting"
+  const setRailOverflowOpen = (open: boolean) => setRailPopup(open ? "overflow" : null)
+  const setRailFormattingOpen = (open: boolean) => setRailPopup(open ? "formatting" : null)
 
   // ── Expansion state ───────────────────────────────────────────────────────
   // AQU-2654: `getAlignmentModel` and `getStatisticalBt` are identity-stable
@@ -8814,6 +8823,7 @@ function EditorRow({
     showMicDeniedHelp,
     showGenerateConfirm,
     overflowOpen: railOverflowOpen,
+    formattingOpen: railFormattingOpen,
     hasFocusWithin,
     remoteChangedWhileFocused,
   })
@@ -9360,10 +9370,13 @@ function EditorRow({
         // inside its own popup, which portals out of this row — that Escape
         // never reaches here and base-ui dismisses it as before.
         onKeyDownCapture={(event) => {
-          if (event.key !== "Escape" || !railOverflowOpen) return
+          if (event.key !== "Escape") return
+          // AQU-2874: the formatting menu opens the same way (caret kept in
+          // the editor), so its Escape needs the same shield.
+          if (railPopup === null) return
           event.preventDefault()
           event.stopPropagation()
-          setRailOverflowOpen(false)
+          setRailPopup(null)
         }}
       >
         {/* AQU-1333: caret park for the activation window. Inert and invisible
@@ -10504,6 +10517,21 @@ function EditorRow({
               // so it costs at most one extra button on a minority of rows.
               primary={
                 <>
+                  {/* AQU-2874: the visible way into Bold/Italic. Only while
+                      this row's cell IS the open editor — formatting needs a
+                      caret to act on, and the read surface has none. An IDML
+                      cell keeps the button and explains where that file's
+                      formatting lives instead (the selection bubble is not
+                      mounted there at all), so formatting is never silently
+                      missing. */}
+                  {isEditorActive && editable && !isLoading && !lockHolderLabel && (
+                    <CellFormattingMenu
+                      getEditor={() => translatedEditorRef.current?.getEditor() ?? null}
+                      styleSegmentsOnly={Boolean(idmlConfiguration) && !idmlPreview}
+                      open={railFormattingOpen}
+                      onOpenChange={setRailFormattingOpen}
+                    />
+                  )}
                   {/* Media redesign slice 2 (P2.3): no AI drafting in a
                       language that delivers Audio and no text. */}
                   {!audioOnlyLane && (

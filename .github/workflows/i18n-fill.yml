@@ -71,27 +71,29 @@ permissions:
   contents: read
 
 jobs:
+  # Translates, checks and tests with a read-only token. This job runs every
+  # dependency and the model's client, so it holds nothing that can push: what
+  # it made leaves it as an artifact, a patch of catalog files and nothing else.
   fill:
     runs-on: ubuntu-latest
     # `inputs` is empty on a push and on the schedule, so those keep 75.
     timeout-minutes: ${{ inputs.backlog && 180 || 75 }}
     permissions:
-      contents: write # push the i18n/fill branch and merge its pull request
-      pull-requests: write # open, update and merge that pull request
-      actions: write # start dev-deploy.yml after the merge
+      contents: read
+    outputs:
+      changed: ${{ steps.changes.outputs.changed }}
+      sha: ${{ steps.changes.outputs.sha }}
+      landable: ${{ steps.landable.outputs.landable }}
     env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      FILL_BRANCH: i18n/fill
       # The dispatch inputs reach the steps as environment values, never as
       # script text: `locales` is typed by a person.
       FILL_BACKLOG: ${{ inputs.backlog }}
       FILL_LOCALES: ${{ inputs.locales }}
-      # Quoted: the titles hold ": ", which ends a plain YAML value.
-      FILL_TITLE: "${{ inputs.backlog && 'chore(i18n): translate the backlog of older interface strings' || 'chore(i18n): translate new and reworded interface strings' }}"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: dev
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
@@ -118,6 +120,7 @@ jobs:
       - name: See what changed
         id: changes
         run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           git add -A
           if git diff --cached --quiet; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -130,6 +133,7 @@ jobs:
       # The pull request below merges with no person and no walk because it is
       # generated catalog data and nothing else (docs/decisions/0014). This is
       # the same path test the release plan applies, on the same function.
+      # The land job asks it again of the patch it receives.
       - name: Refuse anything but generated catalog files
         if: steps.changes.outputs.changed == 'true'
         run: |
@@ -149,25 +153,105 @@ jobs:
         if: steps.changes.outputs.changed == 'true'
         run: pnpm vitest run src/lib/i18n
 
-      - name: Push the branch
+      - name: Hand the change to the land job
         if: steps.changes.outputs.changed == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/fill"
+          git diff --cached --binary > "$RUNNER_TEMP/fill/catalogs.patch"
+          cp i18n-todo/fill-summary.md "$RUNNER_TEMP/fill/fill-summary.md"
+      - if: steps.changes.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: i18n-fill
+          path: ${{ runner.temp }}/fill/
+          retention-days: 7
+          if-no-files-found: error
+      # Set only when every step above passed. The coverage step below can
+      # still turn this job red (a string the model could not translate), and
+      # what did translate lands anyway, as it did before the split.
+      - name: Mark the patch landable
+        id: landable
+        if: steps.changes.outputs.changed == 'true'
+        run: echo "landable=true" >> "$GITHUB_OUTPUT"
+
+      # Last, and on every run: red while any string outside the baseline is
+      # still English, whether this run had work or not.
+      - name: Every locale is translated
+        run: pnpm i18n:coverage
+
+  # Lands the fill's patch. A fresh runner that installs nothing and runs no
+  # repository code but the path check (release-plan.mjs imports only Node
+  # built-ins), so the token that can push and merge into dev never shares a
+  # machine with a dependency or the model's answer as code. dev needs no
+  # approving review and this merge waits only for the preview build, so that
+  # token is a path to production.
+  land:
+    needs: fill
+    # Not skipped when only the coverage step failed: `landable` is set after
+    # the translate, path, test and upload steps all passed.
+    if: ${{ !cancelled() && needs.fill.outputs.landable == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write # push the i18n/fill branch and merge its pull request
+      pull-requests: write # open, update and merge that pull request
+      actions: write # read the fill's artifact; start dev-deploy.yml after the merge
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      FILL_BRANCH: i18n/fill
+      FILL_SHA: ${{ needs.fill.outputs.sha }}
+      # Quoted: the titles hold ": ", which ends a plain YAML value.
+      FILL_TITLE: "${{ inputs.backlog && 'chore(i18n): translate the backlog of older interface strings' || 'chore(i18n): translate new and reworded interface strings' }}"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The commit the fill translated from, not whatever dev is now: the
+          # patch applies to it, and the pull request merges it forward.
+          ref: ${{ needs.fill.outputs.sha }}
+          persist-credentials: false
+
+      - name: Apply the fill's patch, if it holds only catalog files
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name i18n-fill --dir "$RUNNER_TEMP/fill"
+          git apply --numstat "$RUNNER_TEMP/fill/catalogs.patch" | cut -f3- | node --input-type=module -e '
+            import { readFileSync } from "node:fs"
+            import { isLocaleCatalogOnly } from "./scripts/release-plan.mjs"
+            const files = readFileSync(0, "utf8").split("\n").filter(Boolean)
+            if (!isLocaleCatalogOnly(files)) {
+              console.error("::error::The patch changes a file that is not a generated locale catalog:\n" + files.join("\n"))
+              process.exit(1)
+            }
+          '
+          git apply --index "$RUNNER_TEMP/fill/catalogs.patch"
+          git diff --cached --stat
+          # A catalog is a TypeScript module, so its path says nothing about
+          # what it runs: each file must be exactly what the importer writes,
+          # one "key": <JSON value> per line.
+          git diff --cached --name-only -z | xargs -0 node scripts/locale-catalog-shape.mjs
+
+      - name: Push the branch
         run: |
           git config user.name "aquilla-release-bot"
           git config user.email "release-bot@aquilla.app"
           git commit -m "$FILL_TITLE" -m "Written by the fill job (.github/workflows/i18n-fill.yml). Unreviewed machine translation, generated files only."
+          # The checkout keeps no credentials, so the push is given the token
+          # for itself only, the way actions/checkout would have.
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
           # Forced: the branch is rebuilt from dev on every run, and replaces
           # what an earlier run left if its pull request never merged.
-          git push --force origin "HEAD:refs/heads/${FILL_BRANCH}"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+            push --force origin "HEAD:refs/heads/${FILL_BRANCH}"
 
       - name: Open the pull request
-        if: steps.changes.outputs.changed == 'true'
         id: pr
         run: |
           title="$FILL_TITLE"
+          body="$RUNNER_TEMP/fill/fill-summary.md"
           number="$(gh pr list --base dev --head "$FILL_BRANCH" --state open --json number --jq '.[0].number // empty')"
           if [ -n "$number" ]; then
-            gh pr edit "$number" --title "$title" --body-file i18n-todo/fill-summary.md
-          elif ! gh pr create --base dev --head "$FILL_BRANCH" --title "$title" --body-file i18n-todo/fill-summary.md; then
+            gh pr edit "$number" --title "$title" --body-file "$body"
+          elif ! gh pr create --base dev --head "$FILL_BRANCH" --title "$title" --body-file "$body"; then
             echo "::error::Could not open the pull request. If the message above says GitHub Actions is not permitted to create pull requests, turn on Settings → Actions → General → 'Allow GitHub Actions to create and approve pull requests'. The translations are on the ${FILL_BRANCH} branch."
             exit 1
           else
@@ -180,22 +264,18 @@ jobs:
       # passed on the branch, and accepts it after. Past the deadline the pull
       # request stays open for a person, and the next run replaces it.
       - name: Merge once the preview build has passed
-        if: steps.changes.outputs.changed == 'true'
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
         run: |
           deadline=$((SECONDS + 2400))
-          until gh pr merge "${{ steps.pr.outputs.number }}" --merge; do
+          until gh pr merge "$PR_NUMBER" --merge; do
             if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "::error::Pull request #${{ steps.pr.outputs.number }} was not mergeable within 40 minutes. Read its checks; the next run rebuilds it from dev."
+              echo "::error::Pull request #$PR_NUMBER was not mergeable within 40 minutes. Read its checks; the next run rebuilds it from dev."
               exit 1
             fi
             sleep 30
           done
 
       - name: Deploy dev with the translations
-        if: steps.changes.outputs.changed == 'true' && vars.AUTO_DEV_DEPLOY == 'on'
+        if: vars.AUTO_DEV_DEPLOY == 'on'
         run: gh workflow run dev-deploy.yml --ref dev
-
-      # Last, and on every run: red while any string outside the baseline is
-      # still English, whether this run had work or not.
-      - name: Every locale is translated
-        run: pnpm i18n:coverage

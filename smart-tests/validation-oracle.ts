@@ -1,6 +1,6 @@
 import type { ProjectedCellRow, SeededFileEvent } from "../e2e/helpers/seed-project"
 
-/** A reviewer signs off on exactly one translation, and on nothing else. */
+/** A reviewer signs off on (or retracts sign-off on) exactly one translation, and on nothing else. */
 export interface ValidationContract {
   cellId: string
   author: string
@@ -30,12 +30,54 @@ export function validationLogClean(
   const [only] = signOffs
   return signOffs.length === 1 && only.kind === "cell.validate"
     && only.author === contract.author
+    && (only.cellId === undefined || only.cellId === contract.cellId)
 }
 
 /**
- * Sign-off must not rewrite translations. Compare value and chain head for
- * every row, and `validated` for every row except the intended target — the
- * one field this journey is allowed to change.
+ * The intended target row no longer carries a sign-off, and every other
+ * target row's validation state is unchanged from baseline.
+ */
+export function retractionLanded(
+  contract: ValidationContract, rows: ProjectedCellRow[],
+): boolean {
+  const baselineValidated = new Map(
+    contract.baseline
+      .filter((row) => row.side === "target")
+      .map((row) => [row.cellId, row.validated]),
+  )
+  const targets = rows.filter((row) => row.side === "target")
+  const intended = targets.filter((row) => row.cellId === contract.cellId)
+  return intended.length === 1 && !intended[0].validated
+    && targets.length === baselineValidated.size
+    && targets.every((row) => row.cellId === contract.cellId || row.validated === baselineValidated.get(row.cellId))
+}
+
+/**
+ * A clean retraction leaves exactly the seeded `cell.validate` followed by a
+ * matching `cell.unvalidate` by the reviewer on the intended cell, with no
+ * stray validation events on any other cell.
+ */
+export function retractionLogClean(
+  contract: ValidationContract, events: SeededFileEvent[],
+): boolean {
+  const signOffs = events.filter((event) =>
+    event.kind === "cell.validate" || event.kind === "cell.unvalidate")
+  if (signOffs.length !== 2) return false
+  const [granted, withdrawn] = signOffs
+  const matchesCell = (event: SeededFileEvent) =>
+    event.cellId === undefined || event.cellId === contract.cellId
+  return granted.kind === "cell.validate"
+    && withdrawn.kind === "cell.unvalidate"
+    && granted.author === contract.author
+    && withdrawn.author === contract.author
+    && matchesCell(granted)
+    && matchesCell(withdrawn)
+}
+
+/**
+ * Sign-off or retraction must not rewrite translations. Compare value and
+ * chain head for every row, and `validated` for every row except the intended
+ * target — the one field this journey is allowed to change.
  */
 export function translationsUntouched(
   contract: ValidationContract, rows: ProjectedCellRow[],

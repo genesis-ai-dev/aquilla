@@ -81,4 +81,27 @@ describe("OrgSwitcher — This computer", () => {
     expect(option.querySelector(".lucide-check")).not.toBeNull()
     expect(screen.getByRole("option", { name: /acme/i }).querySelector(".lucide-check")).toBeNull()
   })
+
+  // A slow or absent connection must not hide the one destination that needs
+  // no network: the switcher is the sidebar's only way to This computer.
+  it("in the desktop app, is reachable before the organization list has arrived", async () => {
+    tauri.on = true
+    listMyOrgs.mockReturnValue(new Promise(() => {}))
+    await renderAt("/orgs/all")
+    await act(async () => { screen.getByRole("combobox", { name: /organization switcher/i }).click() })
+    const option = await screen.findByRole("option", { name: /this computer/i })
+    await act(async () => { option.click() })
+    await waitFor(() => expect(screen.getByTestId("loc")).toHaveTextContent("/this-computer"))
+  })
+
+  it("in the web app, still waits for the organization list", async () => {
+    listMyOrgs.mockReturnValue(new Promise(() => {}))
+    render(
+      <MemoryRouter initialEntries={["/orgs/all"]}>
+        <OrgProvider><OrgSwitcher /><LocationProbe /></OrgProvider>
+      </MemoryRouter>,
+    )
+    await act(async () => {})
+    expect(screen.queryByRole("combobox", { name: /organization switcher/i })).not.toBeInTheDocument()
+  })
 })

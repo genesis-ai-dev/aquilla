@@ -27,12 +27,12 @@ function description(point: HealthRibbonPoint, t: TFunction): string {
   const raw = point.rawScore === undefined ? undefined : Math.round(point.rawScore)
   const trend = point.smoothedScore === undefined ? undefined : Math.round(point.smoothedScore)
 
-  if (point.stage === "validated") return "100% assurance · human validated"
+  if (point.stage === "validated") return t("agentWorkspace.humanValidated")
   if (point.stage === "automatic") {
-    if (raw === undefined) return "Automatic health awaiting evidence"
+    if (raw === undefined) return t("editor.health.estimatePending")
     return trend === undefined || trend === raw
-      ? `Automatic health ${raw}%`
-      : `Automatic health ${raw}% · local trend ${trend}%`
+      ? t("editor.health.estimate", { raw })
+      : t("editor.health.estimateTrend", { raw, trend })
   }
   if (raw === undefined) return t("editor.health.evidenceUnavailable")
   return trend === undefined || trend === raw

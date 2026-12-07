@@ -53,6 +53,7 @@ import {
   X,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { useTakeDeselected } from "./useTakeDeselected"
 import { useHistoryView } from "@/lib/history/useHistory"
 import { stepLabel } from "@/lib/history/step-label"
 import { beforeHistoryMove, redoLast, undoLast, type HistoryResult } from "@/lib/history/history"
@@ -373,6 +374,10 @@ export interface TimelineEditorProps {
   onEditInStation?(cellId: string, audioId: string): void
   /** AQU-2327: a plain click chose a take (the Station follows it while it shows). */
   onTakeChosen?(cellId: string, audioId: string): void
+  /** AQU-2811: the selected take was dropped (a click off it, onto another
+   *  line or a cue, or its track hidden). The Voices rail leaves the clip
+   *  inspector for Make speech. */
+  onTakeDeselected?(): void
   voteStateFor?(cellId: string, audioId: string): { canVote: boolean; voted: boolean; auto?: boolean; refusal?: string }
   /** AQU-2585: why the take menu's Split here, Re-record, Rename, Delete take
    *  or approval cannot run for this person; each is greyed out with it.
@@ -1380,6 +1385,7 @@ export function TimelineEditor({
   onVoteTake,
   onEditInStation,
   onTakeChosen,
+  onTakeDeselected,
   voteStateFor,
   takeMenuRefusals,
   onHistoryResult,
@@ -2988,6 +2994,7 @@ export function TimelineEditor({
   // not over it: S does nothing.
   const takeSel = selectedTake && selectedTake.cellId === selectedId ? selectedTake : null
   const takeSelCellFor = (slot: string) => (takeSel?.slot === slot ? takeSel.cellId : null)
+  useTakeDeselected(takeSel != null, onTakeDeselected)
   function selectedTakeCutAtPlayhead(): { cellId: string; audioId: string; atMs: number } | null {
     if (!takeSel) return null
     const sec = clock.displaySec()

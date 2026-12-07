@@ -65,6 +65,7 @@
 // may lower or remove it — see visibilityFloorWriteRefusal.
 
 import { Hono } from "hono"
+import type { Context } from "hono"
 import { zValidator } from "@hono/zod-validator"
 import { z } from "zod"
 import { pushDirtyLinksAfterResponse } from "../lib/integrations/push"
@@ -73,12 +74,13 @@ import { leadMaySaveTtsSettings, incomingRewritesHiddenVoices } from "../../../s
 import { ROLE, type AuthUser } from "../types"
 import { loadVirtualSourceFile, type ManifestR2Bucket } from "../../../db/shared/virtual-source-store"
 import { ROLE_NAMES, resolveProjectRole } from "../services/project-permissions"
+import { roleWithoutUnelevatedAdmin } from "../services/elevation-gate"
 import { roleRequiredBody, type RoleRequiredBody } from "../lib/role-denial"
 import {
   getTermbaseEditMinRoleForProject,
-  getOrgCountStructuralCellsForProject,
   getLanguageEditMinRoleForProject,
   getProjectOrgPolicy,
+  getProjectRosterListFloor,
   type ProjectOrgPolicy,
 } from "../services/org-permissions"
 import {
@@ -131,8 +133,8 @@ import {
 import { loadOrgValidationDefaults } from "../../../db/shared/validation-threshold"
 import { ttsSettingsCapProblem } from "../../../db/shared/tts-settings-caps"
 import { castNameFromCellMetadata, copyCastsOntoSplitPieces, splitPieceBelongsTo, type SplitCastSource } from "../../../src/lib/audio/split-cast"
-import { mediaDefaultsFromOrgSettings, type MediaDefaults } from "../../../db/shared/media-setting-defaults"
-import { isSourceTextTier, type SourceTextTier } from "../../../db/shared/source-text-floor"
+import type { MediaDefaults } from "../../../db/shared/media-setting-defaults"
+import type { SourceTextTier } from "../../../db/shared/source-text-floor"
 import { readLegacyServerInstructions } from "../../../db/shared/load-translation-instructions"
 import { storedTranslationInstructions } from "../../../db/shared/translation-instructions"
 
@@ -249,8 +251,7 @@ async function withOrgDefaults(
   orgSourceTextFloor: SourceTextTier | null
   legacyProjectBriefText: string
 }> {
-  const [orgCountStructuralCells, orgThresholds, policy, orgMediaDefaults, orgSourceTextFloor, legacyProjectBriefText] = await Promise.all([
-    getOrgCountStructuralCellsForProject(env, projectId),
+  const [orgThresholds, policy, legacyProjectBriefText] = await Promise.all([
     // AQU-1771: the org's validation defaults, null when it set none. Read
     // here for the same reason as countStructuralCells: a project member who
     // is not in the org cannot read the org settings route.
@@ -259,9 +260,6 @@ async function withOrgDefaults(
     // need, for the same reason — plus the visibility floors this project
     // actually enforces, its own stricter values included.
     getProjectOrgPolicy(env, projectId, response.settings),
-    // AQU-1768: and its media defaults, for the same reason.
-    loadOrgMediaDefaults(env, projectId),
-    loadOrgSourceTextFloor(env, projectId),
     // AQU-2342: the agent's legacy free-text brief, a migrate-on-read source of
     // the project instructions the browser cannot read itself. Only while the
     // project has stored no instructions — after that no reader uses it.
@@ -269,7 +267,7 @@ async function withOrgDefaults(
       ? readLegacyServerInstructions(env.AQUILLA_PG, projectId)
       : Promise.resolve(""),
   ])
-  const { visibility } = policy
+  const { visibility, orgCountStructuralCells, orgMediaDefaults, orgSourceTextFloor } = policy
   return {
     ...response,
     orgCountStructuralCells,
@@ -296,55 +294,6 @@ async function withOrgDefaults(
     orgMediaDefaults,
     orgSourceTextFloor,
     legacyProjectBriefText,
-  }
-}
-
-/**
- * AQU-2647: the source-text floor the project's org set. Null when it set
- * none, the value is not a rung this build knows, or the project has no org.
- * A failed read reports none, so the floor stays the built-in Maintainer.
- */
-async function loadOrgSourceTextFloor(
-  env: AuthHonoEnv["Bindings"],
-  projectId: string,
-): Promise<SourceTextTier | null> {
-  try {
-    const row = await env.AQUILLA_PG.prepare(
-      `SELECT os.settings
-         FROM projects p
-         JOIN org_settings os ON os.org_id = p.org_id
-        WHERE p.id = ?`,
-    ).bind(projectId).first<{ settings: string | null }>()
-    const parsed: unknown = row?.settings ? JSON.parse(row.settings) : null
-    const tier = parsed && typeof parsed === "object"
-      ? (parsed as { sourceTextFloor?: unknown }).sourceTextFloor
-      : undefined
-    return isSourceTextTier(tier) ? tier : null
-  } catch {
-    return null
-  }
-}
-
-/**
- * AQU-1768: the media defaults the project's org set (valid values only;
- * empty when it set none or the project has no org). Best-effort: a failed
- * read reports none, so the page shows each control's built-in default rather
- * than failing the settings response.
- */
-async function loadOrgMediaDefaults(
-  env: AuthHonoEnv["Bindings"],
-  projectId: string,
-): Promise<MediaDefaults> {
-  try {
-    const row = await env.AQUILLA_PG.prepare(
-      `SELECT os.settings
-         FROM projects p
-         JOIN org_settings os ON os.org_id = p.org_id
-        WHERE p.id = ?`,
-    ).bind(projectId).first<{ settings: string | null }>()
-    return mediaDefaultsFromOrgSettings(row?.settings ? JSON.parse(row.settings) : null)
-  } catch {
-    return {}
   }
 }
 
@@ -554,8 +503,45 @@ projectSettings.on(
     const projectId = c.req.param("projectId") as string
     const body = c.req.valid("json")
 
-    const role = await resolveProjectRole(c.env, user, projectId)
-    if (!role) return c.json({ error: "no access to project" }, 403)
+    const resolved = await resolveProjectRole(c.env, user, projectId)
+    if (!resolved) return c.json({ error: "no access to project" }, 403)
+    // OPS-62 (OPSEC review 2026-12-07): cross-tenant platform-admin power is
+    // stripped for the whole of this write unless the session is elevated,
+    // and the gate below then judges what GENUINELY remains.
+    //
+    // `resolveProjectRole` contributes { source: "platform", level: 700 } for
+    // every platform operator, and SETTINGS_WRITE_MIN_ROLE is 600 — so before
+    // this an un-elevated admin JWT rewrote the settings blob of every project
+    // on the platform: the project's own visibility and import floors (which
+    // AQU-1771 / AQU-2305 only hold "stricter than the org", so they can be
+    // loosened back to it), `projectLeadsManageVoices` — the gate the voice
+    // wall reads — and `translationInstructions` / `draftingSettings`, which
+    // ride in every drafting prompt (AQU-2342, AQU-2259).
+    //
+    // De-escalating here rather than at each carve-out is deliberate: the
+    // floor this route applies is not one number (maintainer, or one of five
+    // key-exact carve-outs), and every one of them is below 700. Running the
+    // whole existing gate on the de-escalated role therefore needs no second
+    // copy of that ladder and cannot fall open. For a non-admin
+    // `roleWithoutUnelevatedAdmin` returns its argument on the `source` check
+    // alone, so nothing about an ordinary save changes — including the 403 an
+    // ordinary caller below the floor already got.
+    //
+    // `role` is also what the read wall and AQU-1771's floor check see. An
+    // operator resting on platform power never reaches them now; one with a
+    // genuine grant is judged on that grant, which is the conservative
+    // direction and the same choice OPS-60 made in returning the de-escalated
+    // level.
+    const role = await roleWithoutUnelevatedAdmin(c, user, projectId, resolved)
+    if (!role) {
+      return c.json(
+        {
+          error:
+            "elevation required to change this project's settings with platform-admin access",
+        },
+        403,
+      )
+    }
     // AQU-1595: the four language keys are lane rows, not settings. The same
     // list and message the external commands use. An echo of a stored key is
     // still "includes" — the client omits them, and the write below copies the
@@ -971,6 +957,56 @@ async function denyLanguageWrite(
 }
 
 /**
+ * OPS-62 (OPSEC review 2026-12-07): the WRITE form of the gate above, and the
+ * reason this file now has two.
+ *
+ * `denyLanguageWrite` resolves through `resolveProjectRole`, which contributes
+ * `{ source: "platform", level: 700 }` for every platform operator. The
+ * language floor is `ROLE.PROJECT_LEAD` (500) unless the org stored a stricter
+ * one, and even an explicit Maintainer (600) is below 700 — so an un-elevated
+ * admin JWT cleared all five lane-row writes on every project on the platform:
+ * creating a language (which also writes LANE GRANTS from its `grants` body,
+ * the rows the read wall enforces and OPS-56 closed one PUT away from here),
+ * renaming or re-languaging one, flipping `records_audio` / `delivers` — which
+ * decide what every number on the dashboard counts — and ARCHIVING one, which
+ * AQU-1462/1463 made a hard write-lock that interrupts a translator
+ * mid-session.
+ *
+ * So: strip platform power unless the session is elevated, then re-apply the
+ * floor to what genuinely remains — the OPS-53 / OPS-56 / OPS-58 / OPS-60
+ * shape. The genuine floor is checked FIRST, so an ordinary caller's refusal
+ * stays byte-identical (`languageWriteDenial`, with its role/source detail)
+ * and only an operator resting on platform power sees the elevation message.
+ *
+ * `roleWithoutUnelevatedAdmin`, not `projectElevationDenial`, for the reason
+ * services/elevation-gate.ts documents: `source === "platform"` also describes
+ * an operator who is a genuine Maintainer of this project's own org, and
+ * refusing them would lock operators out of their own work rather than out of
+ * other tenants'.
+ *
+ * The two READS on this floor keep `denyLanguageWrite` above — see the OPSEC
+ * review's residuals.
+ */
+async function denyLanguageWriteOrElevation(
+  c: Context<AuthHonoEnv>,
+  user: AuthUser,
+  projectId: string,
+) {
+  const role = await resolveProjectRole(c.env, user, projectId)
+  if (!role) return { error: "no access to project" }
+  const floor = await getLanguageEditMinRoleForProject(c.env, projectId)
+  if (role.level < floor) return languageWriteDenial(floor, role)
+  const effective = await roleWithoutUnelevatedAdmin(c, user, projectId, role)
+  if (!effective || effective.level < floor) {
+    return {
+      error:
+        "elevation required to change this project's languages with platform-admin access",
+    }
+  }
+  return null
+}
+
+/**
  * AQU-1816: a lane-row write relays to the project DO the way the settings
  * PATCH and the archive route already do, so a workspace open in another tab
  * (or for another member) lists the new or renamed lane without a reload.
@@ -1010,6 +1046,44 @@ async function pushMondayAfterLaneChange(
 // stays in step so events, the external API, and older clients still resolve
 // a lane by its legacy tag. The id is never shown. A duplicate display name
 // is refused; the database does not have a unique constraint on name.
+/**
+ * OPS-63 (OPSEC review 2026-12-07): is this caller below the floor on naming
+ * this project's members?
+ *
+ * The create-lane offer list is a ROSTER READ — `username` and `displayName`
+ * for every direct member on another lane — and it was gated only by the
+ * language floor. AQU-1308's contract is that the project-roster floor is the
+ * LOWER of the org's `rosterViewMinRole` (AQU-485, default 600) and its
+ * `assignmentMinRole` (AQU-1037, default 500), raised by the project's own
+ * stricter value (AQU-1771), and that an org which "genuinely wants the roster
+ * hidden from its leads must raise `assignmentMinRole` to match". On the
+ * defaults that floor is 500 — the same as the language floor — so this
+ * changes nothing for anybody on defaults. It bites in exactly the two cases
+ * where the old gate contradicted a control someone had deliberately set:
+ *
+ *   * the org raised `assignmentMinRole` (the documented way to hide the
+ *     roster from leads), and the offer list kept naming people to them;
+ *   * the PROJECT closed its own roster (`rosterViewMinRole` in its settings
+ *     blob), which AQU-1771 added precisely so that "a project lead cannot
+ *     read a roster the project closed to them".
+ *
+ * `getProjectRosterListFloor` is the same resolver `GET …/members` and the
+ * mention candidates use, so there is one answer to "may this caller name
+ * this project's members", not two. Teams are not roster rows and are
+ * unaffected: a team's name and size are what AQU-2563 attaches to a project.
+ */
+async function rosterNamesHiddenFrom(
+  env: AuthHonoEnv["Bindings"],
+  projectId: string,
+  level: number,
+): Promise<boolean> {
+  const project = await env.AQUILLA_PG.prepare("SELECT org_id FROM projects WHERE id = ?")
+    .bind(projectId)
+    .first<{ org_id: number | null }>()
+  const floor = await getProjectRosterListFloor(env, projectId, project?.org_id ?? null)
+  return floor != null && level < floor
+}
+
 // AQU-2355: the people and teams on this project's other lanes, for the
 // create-lane step to offer (unticked). Same floor as creating a lane. A caller
 // below Maintainer is offered only people and teams on lanes they can read.
@@ -1023,6 +1097,12 @@ projectSettings.get("/:projectId/lanes/grant-candidates", authMiddleware, async 
     id: user.id,
     roleLevel: role?.level ?? 0,
   })
+  // OPS-63: the people half is a roster read. Same wording as the member-list
+  // routes, and additive — the client already treats an absent `people` as
+  // "offers nobody, and the lane is still created".
+  if (await rosterNamesHiddenFrom(c.env, projectId, role?.level ?? 0)) {
+    return c.json({ ...candidates, people: [], rosterHidden: true as const })
+  }
   return c.json(candidates)
 })
 
@@ -1033,17 +1113,25 @@ projectSettings.post(
   async (c) => {
     const user = c.get("user")
     const projectId = c.req.param("projectId") as string
-    const denied = await denyLanguageWrite(c.env, user, projectId)
+    const denied = await denyLanguageWriteOrElevation(c, user, projectId)
     if (denied) return c.json(denied, 403)
     const body = c.req.valid("json")
     // AQU-2355: the picks are checked against the offer before anything is
     // written, so a refused pick leaves no lane behind.
     const callerRole = (await resolveProjectRole(c.env, user, projectId))?.level ?? 0
     const picks = body.grants ?? {}
-    const offered =
+    const loaded =
       (picks.userIds?.length ?? 0) + (picks.teamIds?.length ?? 0) > 0
         ? await loadNewLaneGrantCandidates(c.env.AQUILLA_PG, projectId, { id: user.id, roleLevel: callerRole })
         : null
+    // OPS-63: the offer this write validates against is the one the read
+    // above would have shown, roster floor included — you cannot grant a lane
+    // to people you may not name. A `userIds` pick then fails `unofferedPicks`
+    // (400) instead of writing a grant, and `teamIds` is untouched.
+    const offered =
+      loaded && (await rosterNamesHiddenFrom(c.env, projectId, callerRole))
+        ? { ...loaded, people: [] }
+        : loaded
     if (offered) {
       const problem = unofferedPicks(offered, picks)
       if (problem) return c.json({ error: problem }, 400)
@@ -1123,7 +1211,7 @@ projectSettings.patch(
     const user = c.get("user")
     const projectId = c.req.param("projectId") as string
     const laneId = c.req.param("laneId") as string
-    const denied = await denyLanguageWrite(c.env, user, projectId)
+    const denied = await denyLanguageWriteOrElevation(c, user, projectId)
     if (denied) return c.json(denied, 403)
     const body = c.req.valid("json")
     const result = await updateTargetLane(c.env.AQUILLA_PG, projectId, laneId, {
@@ -1192,7 +1280,7 @@ projectSettings.post(
     const user = c.get("user")
     const projectId = c.req.param("projectId") as string
     const laneId = c.req.param("laneId") as string
-    const denied = await denyLanguageWrite(c.env, user, projectId)
+    const denied = await denyLanguageWriteOrElevation(c, user, projectId)
     if (denied) return c.json(denied, 403)
     const result = await setTargetLaneRecordsAudio(
       c.env.AQUILLA_PG,
@@ -1222,7 +1310,7 @@ projectSettings.post(
     const user = c.get("user")
     const projectId = c.req.param("projectId") as string
     const laneId = c.req.param("laneId") as string
-    const denied = await denyLanguageWrite(c.env, user, projectId)
+    const denied = await denyLanguageWriteOrElevation(c, user, projectId)
     if (denied) return c.json(denied, 403)
     const result = await setTargetLaneDelivers(
       c.env.AQUILLA_PG,
@@ -1246,7 +1334,7 @@ projectSettings.post(
     const user = c.get("user")
     const projectId = c.req.param("projectId") as string
     const laneId = c.req.param("laneId") as string
-    const denied = await denyLanguageWrite(c.env, user, projectId)
+    const denied = await denyLanguageWriteOrElevation(c, user, projectId)
     if (denied) return c.json(denied, 403)
     const archived = c.req.valid("json").archived
     const result = await setTargetLaneArchived(c.env.AQUILLA_PG, projectId, laneId, archived)
@@ -1351,6 +1439,20 @@ projectSettings.post(
     if (!role) return c.json({ error: "no access to project" }, 403)
     if (role.level < ROLE.PROJECT_LEAD) {
       return c.json({ error: "role >= project lead required" }, 403)
+    }
+    // OPS-62: PROJECT_LEAD (500) is below the platform contribution (700), so
+    // this copy — which writes the tenant's ttsSettings blob — was reachable
+    // on platform power alone. Genuine floor first, as above, so an ordinary
+    // caller's 403 is the byte-identical one directly above this.
+    const effective = await roleWithoutUnelevatedAdmin(c, user, projectId, role)
+    if (!effective || effective.level < ROLE.PROJECT_LEAD) {
+      return c.json(
+        {
+          error:
+            "elevation required to copy voice casts onto split pieces with platform-admin access",
+        },
+        403,
+      )
     }
     const { fileId, splits } = c.req.valid("json")
     const ready = await splitsReadyToCopy(c.env.AQUILLA_PG, projectId, fileId, splits, c.env.SNAPSHOTS)

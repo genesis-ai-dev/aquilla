@@ -14,6 +14,10 @@ TOTP codes are six digits, SHA-1, 30-second steps with one-step clock tolerance.
 Each time step and recovery code can succeed once, including concurrent requests.
 Ten mutation attempts per account/deployment per five minutes are enforced by an
 atomic Postgres counter. Successful operations count toward the limit.
+Behind that burst limit, twenty wrong six-digit codes per account per 24 hours
+is the cap (`SECOND_FACTOR_MAX_WRONG_CODES_PER_DAY`); past it a six-digit code
+is refused as `rate_limited` and a recovery code still works. The same cap
+applies to the emailed code and to the account-settings authenticator.
 
 ## Deployment
 

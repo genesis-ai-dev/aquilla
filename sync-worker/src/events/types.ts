@@ -41,6 +41,12 @@ export interface TermMatchOptionsPayload {
   excludedForms?: string[]
 }
 
+/** Mirrors `ConceptPronunciation` in src/lib/terminology/model.ts. */
+export interface ConceptPronunciationPayload {
+  phonetic?: string
+  audioId?: string
+}
+
 /** Mirrors `ConceptExternalIds` in src/lib/terminology/model.ts (AQU-1693). */
 export interface ConceptExternalIdsPayload {
   acai?: string
@@ -1133,6 +1139,8 @@ export interface EventPayloads {
     match?: TermMatchOptionsPayload
     /** AQU-1693: the Bible entity the concept names. */
     externalIds?: ConceptExternalIdsPayload
+    /** How to say the source term. */
+    pronunciation?: ConceptPronunciationPayload
   }
   // Partial patch. Only the keys present are written — absent keys keep their
   // projected value, so two people editing DIFFERENT fields of the same
@@ -1147,6 +1155,8 @@ export interface EventPayloads {
     match?: TermMatchOptionsPayload
     /** AQU-1693: replaces the links wholesale when present; `{}` unlinks. */
     externalIds?: ConceptExternalIdsPayload
+    /** Replaces the pronunciation wholesale; `{}` clears it. */
+    pronunciation?: ConceptPronunciationPayload
   }
   'term.delete': {
     conceptId: string // soft-delete: stamps deleted_at

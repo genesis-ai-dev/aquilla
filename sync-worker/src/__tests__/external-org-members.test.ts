@@ -265,7 +265,9 @@ describe('AddOrgMember — happy path', () => {
     expect(prep.changeset.summary.orgMemberUsername).toBe('bob')
     expect(prep.changeset.summary.orgMemberNewRole).toBe('contributor')
     expect(prep.changeset.summary.orgMemberCurrentRole).toBe('not a member')
-    expect(prep.changeset.summary.targetOrg).toContain('Acme')
+    // The org by name only; the id stays out of what the approver reads.
+    expect(prep.changeset.summary.targetOrg).toBe('Acme')
+    expect(prep.changeset.summary.targetOrgId).toBe(String(ORG_ID))
 
     // No approval → refused, and no row written.
     const denied = await commit(env, token, prep.changeset.id)

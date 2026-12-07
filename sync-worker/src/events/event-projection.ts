@@ -49,6 +49,7 @@ import { eventLaneTag } from '../../../src/lib/lanes/event-lane'
 import { visibleCellIdSql, visibleSourceSql } from './hidden-cells-scope'
 import { liveCellIdSql, liveSourceSql } from './tombstoned-cells-scope'
 import { coerceExternalIds } from '../../../src/lib/terminology/external-ids'
+import { coercePronunciation, hasPronunciation } from '../../../src/lib/terminology/pronunciation'
 import { buildRemovedCellArchiveStmt, buildRemovedCellRestoreStmts } from './removed-cell-archive'
 import {
   CUT_LEVEL_UNCHANGED_SQL,
@@ -77,6 +78,20 @@ function createExternalIdsJson(raw: unknown): string | null {
 function updateExternalIdsJson(raw: unknown): string | null {
   const ids = raw === undefined ? undefined : coerceExternalIds(raw)
   return ids === undefined ? null : JSON.stringify(ids)
+}
+
+// A concept's pronunciation, coerced for the same reason as the link above.
+
+/** term.create: the pronunciation as JSON, or NULL (absent, malformed or empty). */
+function createPronunciationJson(raw: unknown): string | null {
+  const value = raw === undefined ? undefined : coercePronunciation(raw)
+  return hasPronunciation(value) ? JSON.stringify(value) : null
+}
+
+/** term.update, for COALESCE: NULL leaves the column alone (absent or malformed); `{}` clears. */
+function updatePronunciationJson(raw: unknown): string | null {
+  const value = raw === undefined ? undefined : coercePronunciation(raw)
+  return value === undefined ? null : JSON.stringify(value)
 }
 
 // A single event row as it lives in Postgres. JSON.parse on `payload` is the
@@ -189,6 +204,238 @@ export function buildBulkTargetCellCommitStmt(
       ai_drafted = excluded.ai_drafted,
       lane_id = COALESCE(excluded.lane_id, cells.lane_id)`,
   ).bind(...binds)
+}
+
+export interface BulkGatedTargetCellCommitItem {
+  event: PersistedEvent<'target.cell.commit'>
+  chainGate: ChainSlot
+}
+
+/**
+ * Multi-row gated projection for `target.cell.commit` batches in `POST /events`.
+ * Preserves AD-2 `chain_claims` + head-CAS (`cells.event_id = parent_id`) arbitration
+ * and returns the `event_id` of every row that actually advanced `cells`.
+ */
+export function buildBulkGatedTargetCellCommitStmt(
+  db: AquillaDb,
+  items: readonly BulkGatedTargetCellCommitItem[],
+): AquillaStatement {
+  if (items.length === 0) throw new Error('buildBulkGatedTargetCellCommitStmt: empty items')
+  const placeholders = Array(items.length)
+    .fill('(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .join(',\n')
+  const binds: unknown[] = []
+  for (const { event, chainGate } of items) {
+    if (!event.fileId || !event.cellId) {
+      throw new Error(`target.cell.commit event ${event.id} is missing fileId or cellId`)
+    }
+    const tp = event.payload as EventPayloads['target.cell.commit']
+    const value = tp.value ?? ''
+    const valueHtml = tp.valueHtml ?? null
+    const sourceEventId = tp.sourceEventId ?? null
+    const sourceContentHash = tp.sourceContentHash ?? null
+    const aiDrafted = tp.ai_suggestion ? 1 : 0
+    const aiDraft = aiDrafted ? JSON.stringify(tp.ai_draft ?? null) : null
+    const laneTag = laneOfEvent(event.kind, tp)
+    const wordCount = countWords(value)
+    const hash = contentHash(value)
+    binds.push(
+      event.projectId,
+      event.fileId,
+      event.cellId,
+      laneTag,
+      value,
+      valueHtml,
+      event.id,
+      event.parentId ?? null,
+      chainGate.parentKey,
+      sourceEventId,
+      sourceContentHash,
+      event.author,
+      event.serverTs,
+      wordCount,
+      hash,
+      aiDrafted,
+      aiDraft,
+    )
+  }
+  return db
+    .prepare(
+      `WITH input(
+  project_id, file_id, cell_id, lane_tag, value, value_html,
+  event_id, parent_id, parent_key, source_event_id, source_content_hash,
+  author, server_ts, word_count, content_hash, ai_drafted, ai_draft
+) AS (
+  VALUES ${placeholders}
+),
+resolved AS (
+  SELECT
+    i.project_id,
+    i.file_id,
+    i.cell_id,
+    (SELECT id FROM public.lanes
+      WHERE project_id = i.project_id AND role = 'target' AND legacy_tag = i.lane_tag) AS lane_id,
+    i.value,
+    i.value_html::text AS value_html,
+    i.event_id,
+    i.parent_id::text AS parent_id,
+    i.parent_key,
+    i.source_event_id::text AS source_event_id,
+    i.source_content_hash::text AS source_content_hash,
+    i.author,
+    i.server_ts::bigint AS server_ts,
+    i.word_count::integer AS word_count,
+    i.content_hash,
+    i.ai_drafted::integer AS ai_drafted,
+    i.ai_draft::text::jsonb AS ai_draft
+  FROM input i
+  WHERE EXISTS (
+    SELECT 1 FROM chain_claims cc
+     WHERE cc.project_id = i.project_id
+       AND cc.file_id = i.file_id
+       AND cc.cell_id = i.cell_id
+       AND cc.parent_key = i.parent_key
+       AND cc.event_id = i.event_id
+  )
+),
+updated AS (
+  UPDATE cells c
+     SET value               = r.value,
+         value_html          = r.value_html,
+         event_id            = r.event_id,
+         source_event_id     = r.source_event_id,
+         source_content_hash = r.source_content_hash,
+         last_editor         = r.author,
+         last_edit_at        = r.server_ts,
+         word_count          = r.word_count,
+         content_hash        = r.content_hash,
+         validated           = 0,
+         endorsement_count   = 0,
+         ai_drafted          = r.ai_drafted,
+         ai_draft            = r.ai_draft,
+         lane_id             = COALESCE(r.lane_id, c.lane_id)
+    FROM resolved r
+   WHERE c.project_id = r.project_id
+     AND c.file_id    = r.file_id
+     AND c.cell_id    = r.cell_id
+     AND c.lane_id    = r.lane_id
+     AND c.event_id   = r.parent_id
+  RETURNING c.event_id
+),
+inserted AS (
+  INSERT INTO cells (
+    project_id, file_id, cell_id, side, value, value_html, type,
+    canonical_ref, anchor_cell_id, event_id, source_event_id,
+    source_content_hash,
+    last_editor, last_edit_at, validated, word_count, content_hash,
+    ai_drafted, ai_draft, lane_id
+  )
+  SELECT
+    r.project_id, r.file_id, r.cell_id, 'target', r.value, r.value_html, NULL,
+    NULL, NULL, r.event_id, r.source_event_id,
+    r.source_content_hash,
+    r.author, r.server_ts, 0, r.word_count, r.content_hash,
+    r.ai_drafted, r.ai_draft, r.lane_id
+  FROM resolved r
+  WHERE NOT EXISTS (SELECT 1 FROM updated u WHERE u.event_id = r.event_id)
+  ON CONFLICT (project_id, file_id, cell_id, lane_id) DO NOTHING
+  RETURNING event_id
+)
+SELECT event_id FROM updated
+UNION ALL
+SELECT event_id FROM inserted`,
+    )
+    .bind(...binds)
+}
+
+/**
+ * Multi-row Autopilot draft reconciliation for `target.cell.commit` batches.
+ * Mirrors the single-row `contextual_drafts` + `contextual_run_events` statement
+ * in `buildEventProjectionStmts` (AQU-826 / AQU-1610).
+ */
+export function buildBulkContextualDraftReconcileStmt(
+  db: AquillaDb,
+  events: readonly PersistedEvent<'target.cell.commit'>[],
+): AquillaStatement {
+  if (events.length === 0) throw new Error('buildBulkContextualDraftReconcileStmt: empty events')
+  const placeholders = Array(events.length).fill('(?, ?, ?, ?, ?, ?, ?, ?)').join(',\n')
+  const binds: unknown[] = []
+  for (const event of events) {
+    if (!event.fileId || !event.cellId) {
+      throw new Error(`target.cell.commit event ${event.id} is missing fileId or cellId`)
+    }
+    const tp = event.payload as EventPayloads['target.cell.commit']
+    const value = tp.value ?? ''
+    const laneTag = laneOfEvent(event.kind, tp)
+    binds.push(
+      event.projectId,
+      event.fileId,
+      event.cellId,
+      laneTag,
+      value,
+      event.id,
+      event.author,
+      event.serverTs,
+    )
+  }
+  return db
+    .prepare(
+      `WITH input(
+  project_id, file_id, cell_id, lane_tag, value, event_id, author, server_ts
+) AS (
+  VALUES ${placeholders}
+),
+reconciled AS (
+  UPDATE contextual_drafts AS draft
+     SET status = CASE WHEN draft.text = i.value THEN 'applied' ELSE 'superseded' END,
+         reviewed_at = to_timestamp(i.server_ts::double precision / 1000.0),
+         reviewed_by = i.author
+    FROM input i
+   WHERE draft.project_id = i.project_id
+     AND draft.file_id    = i.file_id
+     AND draft.cell_id    = i.cell_id
+     AND draft.created_at <= to_timestamp(i.server_ts::double precision / 1000.0)
+     AND draft.status     = 'proposed'
+     AND draft.lane_id    = (
+           SELECT id FROM public.lanes
+            WHERE project_id = i.project_id AND role = 'target' AND legacy_tag = i.lane_tag
+         )
+     AND EXISTS (
+           SELECT 1
+             FROM cells AS projected
+            WHERE projected.project_id = i.project_id
+              AND projected.file_id    = i.file_id
+              AND projected.cell_id    = i.cell_id
+              AND projected.side       = 'target'
+              AND projected.lane_id    = draft.lane_id
+              AND projected.event_id   = i.event_id
+         )
+  RETURNING draft.id, draft.run_id, draft.project_id,
+            draft.file_id, draft.cell_id, draft.status,
+            i.event_id AS commit_event_id,
+            i.server_ts::double precision AS commit_server_ts
+)
+INSERT INTO contextual_run_events
+  (id, run_id, project_id, file_id, kind, span_id, span_label,
+   status, phase, summary, details, created_at)
+SELECT commit_event_id, run_id, project_id, file_id, 'draft_reviewed', NULL, NULL,
+       status,
+       NULL,
+       CASE WHEN status = 'applied' THEN 'Draft applied' ELSE 'Draft superseded' END,
+       jsonb_build_object(
+         'draftId', left(id, 256),
+         'cellId', left(cell_id, 256),
+         'outcome', status
+       ),
+       to_timestamp(commit_server_ts / 1000.0)
+  FROM reconciled
+ WHERE octet_length(run_id) <= 512
+   AND octet_length(project_id) <= 512
+   AND octet_length(file_id) <= 512
+   AND commit_event_id ~ '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-7[0-9A-Fa-f]{3}-[89ABab][0-9A-Fa-f]{3}-[0-9A-Fa-f]{12}$'
+ON CONFLICT (id) DO NOTHING`,
+    )
+    .bind(...binds)
 }
 
 /**
@@ -657,6 +904,156 @@ export function buildBulkSourceCellCreateStmt(
         lane_id        = COALESCE(excluded.lane_id, cells.lane_id)`,
     )
     .bind(...binds)
+}
+
+/** Max rows per multi-row `source.cell.mirror` projection INSERT. Each row
+ *  binds 24–26 parameters, so 500 rows (~13k binds) stays well below
+ *  postgres.js's 65,534-bind limit while turning hundreds of single-row
+ *  statements into one statement. */
+const MIRROR_BULK_CELL_ROWS = 500
+
+/**
+ * Multi-row projection for `source.cell.mirror` events (mirrorSync fast path).
+ *
+ * Preserves byte-identical semantics to `buildEventProjectionStmts`'s
+ * `source.cell.mirror` case:
+ *   - Only touches `side = 'source'` rows (via `laneIdResolveSql('source')`);
+ *     target rows and validations are never touched.
+ *   - Preserves the monotonic guard
+ *     `WHERE cells.upstream_seq IS NULL OR cells.upstream_seq < excluded.upstream_seq`.
+ *   - Groups non-deleted, non-adopt rows by `(hiddenProvided, standsInFor)` so
+ *     absent `hidden` leaves existing `hidden_at` untouched and `upstream_cell_id`
+ *     is only written for adopted stand-ins (pre-0140 schema compatibility).
+ *   - Delegates rare `deleted` and `adopt` rows to `buildEventProjectionStmts`
+ *     with `deferFileCounters: true`.
+ */
+export function buildBulkSourceCellMirrorStmts(
+  db: AquillaDb,
+  events: readonly PersistedEvent[],
+): AquillaStatement[] {
+  if (events.length === 0) return []
+  const stmts: AquillaStatement[] = []
+  const buckets = new Map<string, { hiddenProvided: boolean; standsInFor: boolean; rows: PersistedEvent[] }>()
+
+  for (const event of events) {
+    if (event.kind !== 'source.cell.mirror') {
+      buildEventProjectionStmts(db, event, stmts, { deferFileCounters: true })
+      continue
+    }
+    const p = event.payload as EventPayloads['source.cell.mirror']
+    if (!event.fileId || !event.cellId) {
+      throw new Error(`source.cell.mirror event ${event.id} is missing fileId or cellId`)
+    }
+    if (p.deleted || p.adopt === true) {
+      buildEventProjectionStmts(db, event, stmts, { deferFileCounters: true })
+      continue
+    }
+    const hiddenProvided = typeof p.hidden === 'boolean'
+    const standsInFor = p.upstream.cellId !== event.cellId
+    const key = `${hiddenProvided ? 1 : 0}:${standsInFor ? 1 : 0}`
+    let bucket = buckets.get(key)
+    if (!bucket) {
+      bucket = { hiddenProvided, standsInFor, rows: [] }
+      buckets.set(key, bucket)
+    }
+    bucket.rows.push(event)
+  }
+
+  for (const { hiddenProvided, standsInFor, rows } of buckets.values()) {
+    // Postgres rejects ON CONFLICT DO UPDATE touching the same key twice in
+    // one statement; last-wins matches sequential per-row upserts.
+    const byCell = new Map<string, PersistedEvent>()
+    for (const event of rows) {
+      byCell.set(`${event.projectId}\0${event.fileId}\0${event.cellId}`, event)
+    }
+    const deduped = [...byCell.values()]
+    const upstreamCellCol = standsInFor ? ', upstream_cell_id' : ''
+    const upstreamCellVal = standsInFor ? ', ?' : ''
+    const upstreamCellAssign = standsInFor ? 'upstream_cell_id  = excluded.upstream_cell_id,' : ''
+    const hiddenAtAssign = hiddenProvided ? 'hidden_at         = excluded.hidden_at,' : ''
+    const rowPlaceholder =
+      `(?, ?, ?, 'source', ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, ?, ?, ` +
+      `?, ?, ?, ?, ?, ?, ?::text::jsonb, ?, ?, NULL, ?${upstreamCellVal}, ${laneIdResolveSql('source')})`
+
+    for (let i = 0; i < deduped.length; i += MIRROR_BULK_CELL_ROWS) {
+      const chunk = deduped.slice(i, i + MIRROR_BULK_CELL_ROWS)
+      const binds: unknown[] = []
+      for (const event of chunk) {
+        const p = event.payload as EventPayloads['source.cell.mirror']
+        const value = p.value ?? ''
+        const valueHtml = p.valueHtml ?? null
+        const hiddenAt = hiddenProvided && p.hidden ? event.serverTs : null
+        binds.push(
+          event.projectId,
+          event.fileId,
+          event.cellId,
+          value,
+          valueHtml,
+          p.type ?? null,
+          p.canonicalRef ?? null,
+          p.anchorCellId ?? null,
+          event.id,
+          event.author,
+          event.serverTs,
+          countWords(value),
+          contentHash(value),
+          p.startMs ?? null,
+          p.endMs ?? null,
+          p.medium ?? null,
+          p.sequenceIndex ?? null,
+          p.transcription ?? null,
+          p.cameraState ?? null,
+          p.metadata != null ? JSON.stringify(p.metadata) : null,
+          p.upstream.eventId,
+          p.upstream.seq,
+          hiddenAt,
+          ...(standsInFor ? [p.upstream.cellId] : []),
+          ...laneIdResolveBinds('source', event.projectId, ''),
+        )
+      }
+      const placeholders = Array(chunk.length).fill(rowPlaceholder).join(',\n')
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO cells (
+              project_id, file_id, cell_id, side, value, value_html, type,
+              canonical_ref, anchor_cell_id, event_id, source_event_id,
+              last_editor, last_edit_at, validated, word_count, content_hash,
+              start_ms, end_ms, medium, sequence_index, transcription, camera_state, metadata,
+              upstream_event_id, upstream_seq, tombstoned_at, hidden_at${upstreamCellCol}, lane_id
+            ) VALUES ${placeholders}
+            ON CONFLICT (project_id, file_id, cell_id, lane_id) DO UPDATE SET
+              ${hiddenAtAssign}
+              ${upstreamCellAssign}
+              value             = excluded.value,
+              value_html        = excluded.value_html,
+              type              = COALESCE(excluded.type, cells.type),
+              canonical_ref     = COALESCE(excluded.canonical_ref, cells.canonical_ref),
+              anchor_cell_id    = COALESCE(excluded.anchor_cell_id, cells.anchor_cell_id),
+              event_id          = excluded.event_id,
+              last_editor       = excluded.last_editor,
+              last_edit_at      = excluded.last_edit_at,
+              word_count        = excluded.word_count,
+              content_hash      = excluded.content_hash,
+              start_ms          = COALESCE(excluded.start_ms, cells.start_ms),
+              end_ms            = COALESCE(excluded.end_ms, cells.end_ms),
+              medium            = COALESCE(excluded.medium, cells.medium),
+              sequence_index    = COALESCE(excluded.sequence_index, cells.sequence_index),
+              transcription     = COALESCE(excluded.transcription, cells.transcription),
+              camera_state      = COALESCE(excluded.camera_state, cells.camera_state),
+              metadata          = COALESCE(excluded.metadata, cells.metadata),
+              upstream_event_id = excluded.upstream_event_id,
+              upstream_seq      = excluded.upstream_seq,
+              tombstoned_at     = NULL,
+              lane_id           = COALESCE(excluded.lane_id, cells.lane_id)
+            WHERE cells.upstream_seq IS NULL OR cells.upstream_seq < excluded.upstream_seq`,
+          )
+          .bind(...binds),
+      )
+    }
+  }
+
+  return stmts
 }
 
 /** Caller hint: which projection tables this event will touch. */
@@ -3272,8 +3669,8 @@ case 'cell.audio.attach': {
             // is an idempotent no-op rather than a duplicate concept.
             `INSERT INTO concepts (
               concept_id, project_id, source_term, renderings, notes,
-              status, case_sensitive, match_options, external_ids, created_by, created_at, updated_at, deleted_at
-            ) VALUES (?, ?, ?, ${STAMP_RENDERINGS_SQL}, ?, ?, ?, ?::text::jsonb, ?::text::jsonb, ?, ?, ?, NULL)
+              status, case_sensitive, match_options, external_ids, pronunciation, created_by, created_at, updated_at, deleted_at
+            ) VALUES (?, ?, ?, ${STAMP_RENDERINGS_SQL}, ?, ?, ?, ?::text::jsonb, ?::text::jsonb, ?::text::jsonb, ?, ?, ?, NULL)
             ON CONFLICT(concept_id) DO NOTHING`,
           )
           .bind(
@@ -3287,6 +3684,7 @@ case 'cell.audio.attach': {
             p.caseSensitive ? 1 : 0,
             p.match === undefined ? null : JSON.stringify(p.match),
             createExternalIdsJson(p.externalIds),
+            createPronunciationJson(p.pronunciation),
             event.author,
             event.serverTs,
             event.serverTs,
@@ -3322,6 +3720,7 @@ case 'cell.audio.attach': {
                case_sensitive = COALESCE(?, case_sensitive),
                match_options  = COALESCE(?::text::jsonb, match_options),
                external_ids   = COALESCE(?::text::jsonb, external_ids),
+               pronunciation  = COALESCE(?::text::jsonb, pronunciation),
                updated_at     = ?
              WHERE concept_id = ? AND project_id = ? AND deleted_at IS NULL`,
           )
@@ -3332,6 +3731,7 @@ case 'cell.audio.attach': {
             p.caseSensitive === undefined ? null : p.caseSensitive ? 1 : 0,
             p.match === undefined ? null : JSON.stringify(p.match),
             updateExternalIdsJson(p.externalIds),
+            updatePronunciationJson(p.pronunciation),
             event.serverTs,
             p.conceptId,
             event.projectId,

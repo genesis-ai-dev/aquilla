@@ -1027,6 +1027,25 @@ describe("OrgHome — project-directory load failure (AQU-883)", () => {
     )
   }
 
+  it("keeps project rows usable while totals load, fail and retry", async () => {
+    const { getPortfolioAggregates, getPortfolio } = await import("@/lib/frontier/portfolio")
+    let rejectSummary!: (reason: Error) => void
+    vi.mocked(getPortfolioAggregates).mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      rejectSummary = reject
+    }))
+    await renderAllOrgs([{ orgId: 1, projects: await getPortfolio("jwt", 1) }])
+    expect(await screen.findByText("Legacy Translation")).toBeVisible()
+    expect(screen.queryByTestId("organizations-panel")).toBeNull()
+
+    await act(async () => rejectSummary(new Error("Summary unavailable")))
+    const alert = await screen.findByRole("alert")
+    expect(alert).toHaveTextContent("Summary unavailable")
+    expect(screen.getByText("Legacy Translation")).toBeVisible()
+    fireEvent.click(within(alert).getByRole("button", { name: /retry/i }))
+    expect(await screen.findByTestId("organizations-panel")).toBeVisible()
+    expect(screen.queryByText("Summary unavailable")).toBeNull()
+  })
+
   // AQU-1488. WHY: a member invited to one project but never to its org read
   // "Projects 0" in these totals beside a table listing that project: the totals
   // asked only for member orgs. The org they hold a project in is asked for too

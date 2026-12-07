@@ -56,6 +56,9 @@ import {
   ADMIN_ELEVATION_VERIFY_MAX_FAILURES,
   countRecentEvents,
   recordAuthEvent,
+  recordWrongSecondFactorCode,
+  secondFactorGuessesSpent,
+  secondFactorIdentifier,
 } from "../utils/rate-limit"
 
 const admin = new Hono<AuthHonoEnv>()
@@ -210,7 +213,12 @@ admin.post("/elevation/verify", zValidator("json", elevationVerifySchema), async
     identifier,
     { onlyFailures: true },
   )
-  if (recentFailures >= ADMIN_ELEVATION_VERIFY_MAX_FAILURES) {
+  // The window above is fifteen minutes; this is the day (utils/rate-limit.ts).
+  const dayBucket = secondFactorIdentifier("admin-email", "all", user.id)
+  if (
+    recentFailures >= ADMIN_ELEVATION_VERIFY_MAX_FAILURES ||
+    (await secondFactorGuessesSpent(c.env.AQUILLA_PG, dayBucket))
+  ) {
     return c.json(
       { error: "rate_limited", message: "Too many attempts. Please try again later." },
       429,
@@ -246,6 +254,7 @@ admin.post("/elevation/verify", zValidator("json", elevationVerifySchema), async
   }
   if (!match) {
     await recordAuthEvent(c.env.AQUILLA_PG, "admin_elevation_verify", identifier, false)
+    await recordWrongSecondFactorCode(c.env.AQUILLA_PG, dayBucket)
     return c.json(
       { error: "invalid_code", message: "That code is invalid or has expired." },
       400,

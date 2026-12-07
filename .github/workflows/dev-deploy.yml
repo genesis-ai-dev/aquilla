@@ -20,6 +20,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: dev-deploy
@@ -69,3 +70,81 @@ jobs:
         run: pnpm neon:apply:dev
       - name: Deploy dev
         run: pnpm run deploy:aquilla:dev
+      - name: Mint aquilla-dispatch token
+        id: dispatch_app
+        if: vars.AQUILLA_DISPATCH_CLIENT_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.AQUILLA_DISPATCH_CLIENT_ID }}
+          private-key: ${{ secrets.AQUILLA_DISPATCH_PRIVATE_KEY }}
+          owner: genesis-ai-dev
+          repositories: aquilla-bots
+          permission-contents: write
+      - name: Dispatch dev QA walks and Linear lifecycle
+        if: steps.dispatch_app.outputs.token != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DISPATCH_TOKEN: ${{ steps.dispatch_app.outputs.token }}
+          BEFORE_SHA: ${{ github.event.before }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          range=""
+          if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            range="${BEFORE_SHA}..HEAD"
+          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            range="HEAD~1..HEAD"
+          else
+            exit 0
+          fi
+
+          migration_prs=()
+          lifecycle_prs=()
+
+          while IFS= read -r sha; do
+            [ -n "$sha" ] || continue
+            has_mig="false"
+            if [ -n "$(git diff-tree --no-commit-id --name-only -r "$sha" -- 'db/postgres/migrations/*.sql')" ]; then
+              has_mig="true"
+            fi
+
+            prs="$(gh api "repos/${REPO}/commits/${sha}/pulls" \
+              --jq '[.[] | select(.merged_at != null) | .number] | unique | .[]' 2>/dev/null || true)"
+            if [ -z "$prs" ]; then
+              subject="$(git log -1 --format=%s "$sha")"
+              prs="$(node -e '
+                const s = process.argv[1] || "";
+                const m = s.match(/\(#(\d+)\)/) || s.match(/Merge pull request #(\d+)/);
+                if (m) console.log(m[1]);
+              ' "$subject")"
+            fi
+
+            while IFS= read -r pr; do
+              [[ "$pr" =~ ^[0-9]+$ ]] || continue
+              if [ "$has_mig" = "true" ]; then
+                migration_prs+=("$pr")
+              else
+                lifecycle_prs+=("$pr")
+              fi
+            done <<< "$prs"
+          done < <(git rev-list --first-parent "$range")
+
+          if [ "${#migration_prs[@]}" -gt 0 ]; then
+            while IFS= read -r pr; do
+              [ -n "$pr" ] || continue
+              GH_TOKEN="$DISPATCH_TOKEN" gh api repos/genesis-ai-dev/aquilla-bots/dispatches \
+                -f event_type=dev_deployed \
+                -F "client_payload[pr_number]=${pr}"
+              echo "Dispatched dev_deployed for migration PR #${pr}"
+            done < <(printf '%s\n' "${migration_prs[@]}" | sort -nu)
+          fi
+
+          if [ "${#lifecycle_prs[@]}" -gt 0 ]; then
+            pr_csv="$(printf '%s\n' "${lifecycle_prs[@]}" | sort -nu | paste -sd, -)"
+            GH_TOKEN="$DISPATCH_TOKEN" gh api repos/genesis-ai-dev/aquilla-bots/dispatches \
+              -f event_type=qa_dev_deployed \
+              -f "client_payload[pr_numbers]=${pr_csv}"
+            echo "Dispatched qa_dev_deployed for PR(s): ${pr_csv}"
+          fi

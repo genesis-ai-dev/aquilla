@@ -363,6 +363,7 @@ export const ru: Catalog = {
   "error.network.elevationRequired": "Подтвердите себя кодом администратора и повторите попытку.",
   "error.network.notFound": "Этого объекта больше не существует{contextSuffix}.",
   "error.network.conflict": "Возник конфликт{contextSuffix} — обновите страницу и попробуйте снова.",
+  "error.network.lastProjectOwner": "У этого проекта должен быть хотя бы один владелец. Назначьте роль «Владелец» другому человеку, прежде чем удалить этого владельца.",
   "error.network.gone": "Этот объект удалён окончательно{contextSuffix}.",
   "error.network.tooManyRequests": "Слишком много запросов — подождите немного и попробуйте снова.",
   "error.network.serverError": "На сервере произошла ошибка. Попробуйте снова через минуту.",

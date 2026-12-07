@@ -380,6 +380,7 @@ export const am: Catalog = {
   "error.network.elevationRequired": "በአስተዳዳሪ ኮድዎ ያረጋግጡ፣ ከዚያ እንደገና ይሞክሩ።",
   "error.network.notFound": "ያ ንጥል ከእንግዲህ የለም{contextSuffix}።",
   "error.network.conflict": "ግጭት ተፈጥሯል{contextSuffix} — እባክዎ ያድሱ እና እንደገና ይሞክሩ።",
+  "error.network.lastProjectOwner": "ይህ ፕሮጀክት ቢያንስ አንድ ባለቤት ያስፈልገዋል። ይህን ባለቤት ከማስወገድዎ በፊት ለሌላ ሰው የባለቤት ሚና ይስጡ።",
   "error.network.gone": "ያ ንጥል እስከመጨረሻ ተወግዷል{contextSuffix}።",
   "error.network.tooManyRequests": "ጥያቄዎች በጣም በዙ — እባክዎ ትንሽ ይጠብቁ እና እንደገና ይሞክሩ።",
   "error.network.serverError": "በአገልጋዩ ላይ የሆነ ስህተት ተከስቷል። እባክዎ ከትንሽ ቆይታ በኋላ እንደገና ይሞክሩ።",

@@ -373,6 +373,7 @@ export const es: Catalog = {
   "error.network.elevationRequired": "Verifica con tu código de administrador e inténtalo de nuevo.",
   "error.network.notFound": "Ese elemento ya no existe{contextSuffix}.",
   "error.network.conflict": "Hubo un conflicto{contextSuffix} — actualiza e inténtalo de nuevo.",
+  "error.network.lastProjectOwner": "Este proyecto necesita al menos un propietario. Asigna el rol de Propietario a otra persona antes de quitar a este propietario.",
   "error.network.gone": "Ese elemento se eliminó de forma permanente{contextSuffix}.",
   "error.network.tooManyRequests": "Demasiadas solicitudes — espera un momento e inténtalo de nuevo.",
   "error.network.serverError": "Algo salió mal en el servidor. Inténtalo de nuevo en un momento.",

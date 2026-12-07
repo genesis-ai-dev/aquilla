@@ -380,6 +380,7 @@ export const ur: Catalog = {
   "error.network.elevationRequired": "اپنے ایڈمن کوڈ سے تصدیق کریں، پھر دوبارہ کوشش کریں۔",
   "error.network.notFound": "وہ چیز اب موجود نہیں{contextSuffix}۔",
   "error.network.conflict": "تصادم ہو گیا{contextSuffix} — براہ کرم تازہ کر کے دوبارہ کوشش کریں۔",
+  "error.network.lastProjectOwner": "اس منصوبے کے لیے کم از کم ایک مالک ضروری ہے۔ اس مالک کو ہٹانے سے پہلے کسی اور کو مالک کا کردار دیں۔",
   "error.network.gone": "وہ چیز مستقل ہٹا دی گئی ہے{contextSuffix}۔",
   "error.network.tooManyRequests": "درخواستیں بہت زیادہ ہیں — براہ کرم تھوڑی دیر رک کر دوبارہ کوشش کریں۔",
   "error.network.serverError": "سرور پر کچھ غلط ہو گیا۔ براہ کرم تھوڑی دیر میں دوبارہ کوشش کریں۔",

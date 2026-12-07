@@ -354,6 +354,7 @@ export const id: Catalog = {
   "error.network.elevationRequired": "Verifikasi dengan kode admin Anda, lalu coba lagi.",
   "error.network.notFound": "Item itu sudah tidak ada{contextSuffix}.",
   "error.network.conflict": "Terjadi konflik{contextSuffix} — silakan muat ulang dan coba lagi.",
+  "error.network.lastProjectOwner": "Proyek ini memerlukan setidaknya satu pemilik. Berikan peran Pemilik kepada orang lain sebelum menghapus pemilik ini.",
   "error.network.gone": "Item itu telah dihapus permanen{contextSuffix}.",
   "error.network.tooManyRequests": "Terlalu banyak permintaan — mohon tunggu sebentar lalu coba lagi.",
   "error.network.serverError": "Terjadi kesalahan di server. Silakan coba lagi sebentar lagi.",

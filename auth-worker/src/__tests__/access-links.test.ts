@@ -79,7 +79,20 @@ describe("POST /api/v2/access-links (mint)", () => {
       .bind(body.token)
       .first<{ pin_hash: string }>()
     expect(row?.pin_hash.startsWith("scrypt:")).toBe(true)
-    expect(row?.pin_hash).not.toContain("4821")
+    // Asserted on the hash's own three sections, NOT with
+    // `expect(pin_hash).not.toContain("4821")`, which is what this line was
+    // until the OPSEC pass of 2026-12-07 caught it failing at random in a
+    // full `auth-worker` run. The digest is 128 random hex characters, so a
+    // four-digit PIN turns up somewhere inside it about once in 520 runs
+    // (~125 positions x 16^-4) — a real flake in a required shard, and the
+    // assertion proved nothing either way: a hash legitimately contains
+    // arbitrary digit runs, and one containing none would still be a hash.
+    // The property worth pinning is that nothing stored IS the PIN.
+    const [scheme, salt, digest] = (row?.pin_hash ?? "").split("$")
+    expect(scheme?.startsWith("scrypt:")).toBe(true)
+    expect(salt).toBeTruthy()
+    expect(digest).toMatch(/^[0-9a-f]{128}$/)
+    expect([row?.pin_hash, scheme, salt, digest]).not.toContain("4821")
 
     // Membership was ensured for the bound account so it can read on arrival.
     const member = await env.AQUILLA_PG.prepare(
@@ -288,24 +301,31 @@ describe("POST /api/v2/access-links/:token/redeem", () => {
     expect(row?.locked_until).not.toBeNull()
   })
 
-  it("counts every failed attempt exactly once under concurrent guesses (no lost updates)", async () => {
-    // [Pen test] Auth & session mgmt (2026-07-27): the old read-then-write
-    // (SELECT failed_attempts, then UPDATE with the value read earlier) let
-    // parallel guesses race the counter — several requests could read the
-    // same value before any of them wrote the increment back, undercounting
-    // failures. Firing N concurrent wrong-PIN redemptions must land exactly N
-    // increments.
+  it("compares at most five guesses when many are sent together", async () => {
+    // [Pen test] Auth & session (2026-12-07): the lock was judged from the row
+    // read before the slow hash and the failure counted after it, so guesses
+    // sent together were all compared — the counter reached N, which is what
+    // this test used to assert, and the five-guess lock stopped none of them.
+    // Each guess is now charged, and the lock re-read, before it is compared.
     const token = await setup("4821")
-    const N = 8
+    const N = 8 // the test pool allows eight statements in flight
     const results = await Promise.all(Array.from({ length: N }, () => redeem(token, "0000")))
     for (const r of results) expect(r.status).toBe(401)
 
     const row = await env.AQUILLA_PG.prepare(
-      "SELECT failed_attempts FROM project_access_links WHERE token = ?",
+      "SELECT failed_attempts, locked_until FROM project_access_links WHERE token = ?",
     )
       .bind(token)
-      .first<{ failed_attempts: number }>()
-    expect(row?.failed_attempts).toBe(N)
+      .first<{ failed_attempts: number; locked_until: string | null }>()
+    expect(row?.failed_attempts).toBe(5)
+    expect(row?.locked_until).not.toBeNull()
+  })
+
+  it("does not let the right PIN through alongside a burst of wrong ones once the lock trips", async () => {
+    const token = await setup("4821")
+    for (let i = 0; i < 5; i++) expect((await redeem(token, "0000")).status).toBe(401)
+    const results = await Promise.all(Array.from({ length: 6 }, () => redeem(token, "4821")))
+    for (const r of results) expect(r.status).toBe(401)
   })
 
   it("revokes the link once lifetime failures hit the cap, even after lockouts expire", async () => {

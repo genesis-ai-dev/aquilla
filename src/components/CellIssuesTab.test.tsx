@@ -147,7 +147,7 @@ describe("CellIssuesTab (AQU-1133)", () => {
   it("renders the empty state when the cell has no infractions at all", () => {
     renderTab({ activeInfractions: [], waivedInfractions: [] })
 
-    expect(screen.getByText("No translation rule issues on this cell.")).toBeTruthy()
+    expect(screen.getByText("No check warnings on this line.")).toBeTruthy()
     expect(document.querySelector("[data-issue-row]")).toBeNull()
   })
 })

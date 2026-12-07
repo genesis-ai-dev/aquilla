@@ -400,6 +400,7 @@ const LEDGER: Record<string, LedgerState> = {
   "org-settings.ts": "decides", // D7 (the org's live vendor keys)
   "orgs.ts": "decides",
   "project-members.ts": "decides", // AQU-1322's original eleven
+  "project-settings.ts": "decides", // OPS-62 (SEVEN writes, not OPS-48's "1": the settings blob, five lane-row writes, and the split-cast copy)
   "projects.ts": "decides", // AQU-1322
   "source-linking.ts": "decides", // OPS-51 (the hard delete, and the link)
   "sync-token.ts": "decides", // OPS-44 (the mint)
@@ -432,14 +433,27 @@ const LEDGER: Record<string, LedgerState> = {
   // resolved not on its own but by gating the shared helper behind it,
   // taking its 1 ranked write and twelve more the ledger could not see.
   //
-  // `project-settings.ts` is the new head (1 write). Read its OPS-48 row with
-  // suspicion: every count in this block was wrong when a pass finally opened
-  // the file — OPS-58 found 6 writes where "2" was recorded, and OPS-60 found
-  // 13 where the four invisible routers were recorded as nothing at all.
-  "project-settings.ts": "undecided", // OPS-48: 1 write
-  "ai-smart-edits.ts": "undecided", // OPS-48: 1 write
-  "ai-interventions.ts": "undecided", // OPS-48: 1 write
-  "agent-artifacts.ts": "undecided", // OPS-48: 1 write
+  // `ai-smart-edits.ts` is the new head. Read every OPS-48 count in this block
+  // with suspicion: each one was wrong when a pass finally opened the file —
+  // OPS-58 found 6 writes where "2" was recorded, OPS-60 found 13 where four
+  // invisible routers were recorded as nothing at all, and OPS-62 found 7
+  // where "1" was recorded. OPS-62 re-counted the three rows below by grep at
+  // its own commit (route registrations + their floors, NOT by opening them),
+  // which is a better starting point than OPS-48's ranking and still not
+  // evidence of how much:
+  //
+  //   * ai-smart-edits.ts — THREE POSTs, and two of them (`/suggest`, `/llm`)
+  //     are paid model calls. `/suggest` and `/feedback` sit at ROLE.VIEWER
+  //     (100), so platform power is not even needed to be *admitted* — but an
+  //     operator holds no genuine grant at all on a tenant project, which is
+  //     the OPS-60 "spends the tenant's money" harm reached from a lower
+  //     floor. Open this one next.
+  //   * ai-interventions.ts — 1 write (POST, CONTRIBUTOR) + 2 reads. OPS-48's
+  //     count looks right here.
+  //   * agent-artifacts.ts — 1 write (POST, CONTRIBUTOR) that puts R2 bytes.
+  "ai-smart-edits.ts": "undecided", // 3 writes (2 paid AI calls, floors VIEWER/VIEWER/CONTRIBUTOR)
+  "ai-interventions.ts": "undecided", // 1 write (CONTRIBUTOR)
+  "agent-artifacts.ts": "undecided", // 1 write (CONTRIBUTOR, R2 put)
   // The rest: reads, AI proxies and helpers OPS-48 did not rank as writes.
   // Unread by this series as elevation surfaces — which is the state this
   // ledger exists to keep visible, not a judgment that they are fine.
@@ -654,6 +668,50 @@ describe("the platform-elevation census is an assertion, not a document (OPS-52)
     expect(helper).toContain("elevation required to ")
   })
 
+  /**
+   * OPS-62: the read/write split inside project-settings.ts.
+   *
+   * Same reason as CONTEXTUAL_GATES above, one router down. The language floor
+   * is reached through two local helpers — `denyLanguageWrite` (the two READS
+   * AQU-2003 leaves open to an un-elevated operator: `/lanes/grant-candidates`
+   * and `/lanes/:laneId/last-change`) and `denyLanguageWriteOrElevation` (the
+   * five lane-row WRITES, where platform power is stripped unless elevated).
+   * The ledger's `decides` row cannot record which call site reached which, so
+   * the counts are pinned here: a new lane write added on the read helper
+   * fails this assertion instead of shipping open.
+   *
+   * A changed count is not necessarily a bug. It is a prompt to say which gate
+   * the new call site wanted, in a file whose whole finding was five lane
+   * writes and a settings blob resting on platform power.
+   */
+  const PROJECT_SETTINGS_GATES = { reads: 2, writes: 5 } as const
+
+  it("project-settings.ts keeps OPS-62's read/write gate split", () => {
+    const src = sources.get("project-settings.ts") as string
+    expect(src, "project-settings.ts is pinned but not on disk").toBeDefined()
+    const count = (symbol: string) =>
+      (src.match(new RegExp(`\\b${symbol}\\s*\\(`, "g")) ?? []).length
+    // The two names do not overlap: the regex requires `(` straight after the
+    // name, and `denyLanguageWriteOrElevation(` has `OrElevation` in between.
+    // Each count is one definition plus its call sites, so drop the
+    // definition.
+    const writes = count("denyLanguageWriteOrElevation") - 1
+    const reads = count("denyLanguageWrite") - 1
+    expect({ reads, writes }).toEqual(PROJECT_SETTINGS_GATES)
+
+    // And the three gates must actually strip platform power: the write
+    // helper, the settings blob write, and the split-cast copy.
+    expect(src).toContain("roleWithoutUnelevatedAdmin(")
+    expect((src.match(/roleWithoutUnelevatedAdmin\(/g) ?? []).length).toBe(3)
+    for (const wording of [
+      "elevation required to change this project's languages with platform-admin access",
+      "elevation required to change this project's settings with platform-admin access",
+      "elevation required to copy voice casts onto split pieces with platform-admin access",
+    ]) {
+      expect(src).toContain(wording)
+    }
+  })
+
   it("the count is what the review series last reported", () => {
     const tally = (s: LedgerState) => Object.values(LEDGER).filter((v) => v === s).length
     // 10-26 re-measured 13 of 48 covered (deciding, or delegating to a guard
@@ -686,8 +744,14 @@ describe("the platform-elevation census is an assertion, not a document (OPS-52)
     // `helperImportsOf`). So the denominator moves 55 → 59 and the covered
     // count 24 → 30: +1 deciding, +5 delegating, −2 undecided.
     // AQU-2741 adds a read-only org comments route with no separate elevation decision.
+    // 12-07: OPS-62 promotes project-settings.ts — the head of the undecided
+    // queue, recorded by OPS-48 as "1 write" and in fact SEVEN: the settings
+    // blob (maintainer floor, and the project's own visibility/import floors
+    // live in it), five lane-row writes behind the org's languageEditMinRole
+    // (create — which also writes lane grants — rename, records-audio,
+    // delivers, archive), and the split-cast copy at PROJECT_LEAD; 31 of 60.
     expect({ decides: tally("decides"), delegates: tally("delegates"), undecided: tally("undecided") })
-      .toEqual({ decides: 22, delegates: 8, undecided: 30 })
+      .toEqual({ decides: 23, delegates: 8, undecided: 29 })
     expect(tally("decides") + tally("delegates") + tally("undecided")).toBe(
       Object.keys(LEDGER).length,
     )

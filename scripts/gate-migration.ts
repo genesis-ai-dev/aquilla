@@ -301,14 +301,18 @@ export function catalogDiff(migrated: Catalog, committed: Catalog): string[] {
   return problems
 }
 
-export async function checkMigrations(baseDir: string, headDir: string): Promise<{ added: string[]; problems: string[] }> {
+export async function checkMigrations(
+  baseDir: string,
+  headDir: string,
+): Promise<{ added: string[]; problems: string[]; errors: string[]; reviewItems: string[] }> {
   const delta = migrationDelta(baseDir, headDir)
-  const problems: string[] = []
-  for (const name of delta.edited) problems.push(`${name}: an existing migration file was edited; environments that already ran it will not run the new text`)
-  for (const name of delta.removed) problems.push(`${name}: an existing migration file was removed`)
+  const errors: string[] = []
+  const reviewItems: string[] = []
+  for (const name of delta.edited) errors.push(`${name}: an existing migration file was edited; environments that already ran it will not run the new text`)
+  for (const name of delta.removed) errors.push(`${name}: an existing migration file was removed`)
   const read = (name: string) => readFileSync(path.join(headDir, MIGRATIONS, name), "utf8")
   for (const name of delta.added) {
-    for (const problem of classifyMigration(name, read(name)).problems) problems.push(`${name}: ${problem}`)
+    for (const problem of classifyMigration(name, read(name)).problems) reviewItems.push(`${name}: ${problem}`)
   }
   // Drift is checked even when a statement is off the list: the person who
   // reviews that statement should see both findings at once.
@@ -317,11 +321,11 @@ export async function checkMigrations(baseDir: string, headDir: string): Promise
   try {
     const migrated = await catalogOf([[baseSchema], ...delta.added.map((name) => asBatches(read(name)))])
     const committed = await catalogOf([[headSchema]])
-    problems.push(...catalogDiff(migrated, committed))
+    errors.push(...catalogDiff(migrated, committed))
   } catch (error) {
-    problems.push(`applying the new migrations to the base schema failed: ${error instanceof Error ? error.message : String(error)}`)
+    errors.push(`applying the new migrations to the base schema failed: ${error instanceof Error ? error.message : String(error)}`)
   }
-  return { added: delta.added, problems }
+  return { added: delta.added, problems: [...errors, ...reviewItems], errors, reviewItems }
 }
 
 async function main(): Promise<number> {
@@ -334,10 +338,13 @@ async function main(): Promise<number> {
     return bad.length ? 1 : 0
   }
   if (mode === "check" && args.length === 2) {
-    const { added, problems } = await checkMigrations(args[0], args[1])
-    for (const problem of problems) console.log(`✗ ${problem}`)
-    if (!problems.length) console.log(`✓ migration gate: ${added.length ? added.join(", ") : "no new migration files"}; additive, and the result is schema.sql`)
-    return problems.length ? 1 : 0
+    const { added, errors, reviewItems } = await checkMigrations(args[0], args[1])
+    for (const error of errors) console.log(`✗ ${error}`)
+    for (const item of reviewItems) console.log(`⚠ needs a person: ${item}`)
+    if (errors.length) return 1
+    if (reviewItems.length) return 3
+    console.log(`✓ migration gate: ${added.length ? added.join(", ") : "no new migration files"}; additive, and the result is schema.sql`)
+    return 0
   }
   console.error("usage: gate-migration.ts check <baseDir> <headDir> | additive <file.sql>...")
   return 2

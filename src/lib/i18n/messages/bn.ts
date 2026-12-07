@@ -380,6 +380,7 @@ export const bn: Catalog = {
   "error.network.elevationRequired": "অ্যাডমিন কোড দিয়ে যাচাই করুন, তারপর আবার চেষ্টা করুন।",
   "error.network.notFound": "সেই জিনিসটি আর নেই{contextSuffix}।",
   "error.network.conflict": "একটি সংঘর্ষ হয়েছে{contextSuffix} — রিফ্রেশ করে আবার চেষ্টা করুন।",
+  "error.network.lastProjectOwner": "এই প্রকল্পে অন্তত একজন মালিক থাকতে হবে। এই মালিককে সরানোর আগে অন্য কাউকে মালিকের ভূমিকা দিন।",
   "error.network.gone": "সেই জিনিসটি স্থায়ীভাবে সরানো হয়েছে{contextSuffix}।",
   "error.network.tooManyRequests": "অনুরোধ অনেক বেশি — একটু অপেক্ষা করে আবার চেষ্টা করুন।",
   "error.network.serverError": "সার্ভারে কিছু একটা ভুল হয়েছে। একটু পরে আবার চেষ্টা করুন।",

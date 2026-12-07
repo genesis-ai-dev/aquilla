@@ -379,6 +379,7 @@ export const ha: Catalog = {
   "error.network.elevationRequired": "Ku tabbatar da lambar gudanarwa, sannan ku sake gwadawa.",
   "error.network.notFound": "Wannan abu ba ya nan kuma{contextSuffix}.",
   "error.network.conflict": "An samu karo{contextSuffix} — ku sabunta kuma ku sake gwadawa.",
+  "error.network.lastProjectOwner": "Wannan aiki yana buƙatar aƙalla mai mallaka ɗaya. Ku ba wani matsayin Mai mallaka kafin cire wannan mai mallakar.",
   "error.network.gone": "An cire wannan abu har abada{contextSuffix}.",
   "error.network.tooManyRequests": "Buƙatoci sun yi yawa — ku jira ɗan lokaci kuma ku sake gwadawa.",
   "error.network.serverError": "Wani abu ya lalace a sabar. Ku sake gwadawa nan da ɗan lokaci.",

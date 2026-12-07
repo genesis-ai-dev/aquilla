@@ -74,8 +74,8 @@ export function walkHolds(walk, policy = DEFAULT_WALK_POLICY) {
 // green gate (release-risk.mjs AREA_GATES; `gates` is the list of areas
 // whose gate check passed on the PR's head, from release-plan-walk.mjs),
 // or its walk holds under the policy above. The `release:approved` label is
-// a person's sign-off after the manual QA path, and clears both: once a
-// person has signed, the line picks the PR like any other.
+// a person's sign-off for risk holds ONLY: it clears holding areas, never a
+// walk hold (QA Walk Plan v4 Step 8).
 //
 // A direct commit (`direct: true`, no PR number) has no walk, no gate run
 // and no PR to carry the label, so none of that is read for it: it is ready
@@ -83,8 +83,8 @@ export function walkHolds(walk, policy = DEFAULT_WALK_POLICY) {
 // otherwise until a person picks it onto a release branch by hand.
 export function prHolds(pr, policy = DEFAULT_WALK_POLICY) {
   if (pr.direct) return !isLocaleCatalogOnly(pr.files ?? [])
-  if (pr.approved) return false
-  return holdingAreas(pr.areas ?? [], pr.gates).length > 0 || walkHolds(pr.walk, policy)
+  const riskHolds = !pr.approved && holdingAreas(pr.areas ?? [], pr.gates).length > 0
+  return riskHolds || walkHolds(pr.walk, policy)
 }
 
 // The reason a held direct commit carries. release-cut.mjs keys the notes'
@@ -97,7 +97,7 @@ export const NOT_A_PR = "not a PR"
 export function holdReason(pr) {
   const areas = holdingAreas(pr.areas ?? [], pr.gates)
   if (pr.direct) return areas.length ? `${NOT_A_PR}; touches ${areas.join(", ")}` : NOT_A_PR
-  if (areas.length) return `touches ${areas.join(", ")}`
+  if (!pr.approved && areas.length) return `touches ${areas.join(", ")}`
   return `walk ${pr.walk}`
 }
 

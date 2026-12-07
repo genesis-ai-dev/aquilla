@@ -84,7 +84,7 @@ const AREA_PATTERNS = [
   ],
   [
     "export",
-    /^src\/lib\/export\/|^packages\/idml-roundtrip\/|^src\/lib\/parsers\/usfm-lossless\/|^sync-worker\/src\/events\/(export-route|export-bundle-route|plaintext-export|usfm-export-plan)\.ts$/,
+    /^src\/lib\/export\/|^packages\/idml-roundtrip\/|^src\/lib\/parsers\/usfm-lossless\/|^sync-worker\/src\/events\/(export-route|plaintext-export|usfm-export-plan)\.ts$/,
   ],
   ["sync", /^(sync-worker\/src\/|src\/lib\/sync\/)/],
   // Filled in by classifyFiles (a workflow is infra or ci, never both); the

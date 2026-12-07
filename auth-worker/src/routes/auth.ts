@@ -1,5 +1,5 @@
 import { accountMutation } from "../lib/account-mutation"
-import { requireSettingsProof, deployment, securityFactor, consumeFactor, securityAttempt } from "../lib/account-security"
+import { requireSettingsProof, deployment, securityFactor, consumeFactor, noteWrongFactorCode, securityAttempt } from "../lib/account-security"
 import { ANALYTICS_CONSENT_KEY, ANALYTICS_DISCLOSURE_VERSION, parseAnalyticsDecision } from "../../../shared/analytics-consent"
 // Auth routes ported from frontier-server/cloudflare/src/routes/auth.ts.
 //
@@ -1424,6 +1424,29 @@ async function deliverPasswordReset(c: Context<AuthHonoEnv>, email: string, retu
     return c.json(genericResponse)
 }
 
+/**
+ * Answer a reset attempt whose link did not check out.
+ *
+ * [Pen test] Auth & session (2026-12-07). The attempt throttle is keyed on the
+ * username, which is not a secret (collaborators see it), and it used to be
+ * checked before the link was looked at. Ten junk tokens every fifteen minutes
+ * therefore kept an account's real reset link answering 429 for as long as
+ * someone cared to send them: whoever held a stolen password could stop the
+ * owner resetting it. The lock now refuses only a link that is wrong. The
+ * token is 122 random bits, so a caller presenting the right one is not
+ * guessing, and wrong ones are still refused once the count is spent.
+ */
+async function refuseResetAttempt(
+  c: Context<AuthHonoEnv>,
+  identifier: string,
+  locked: boolean,
+  error: string,
+): Promise<Response> {
+  if (locked) return c.json({ error: "Too many attempts. Please try again later." }, 429)
+  await recordAuthEvent(c.env.AQUILLA_PG, "password_reset_attempt", identifier, false)
+  return c.json({ error }, 400)
+}
+
 auth.post(
   "/password-reset/verify",
   zValidator("json", verifyResetTokenSchema),
@@ -1443,22 +1466,16 @@ auth.post(
         identifier,
         { onlyFailures: true },
       )
-      if (recentFailures >= PASSWORD_RESET_ATTEMPT_MAX_FAILURES) {
-        return c.json(
-          { error: "Too many attempts. Please try again later." },
-          429,
-        )
-      }
+      // Read before the lookup, applied only to a link that fails it: see
+      // refuseResetAttempt.
+      const locked = recentFailures >= PASSWORD_RESET_ATTEMPT_MAX_FAILURES
 
       const user = await c.env.AQUILLA_PG.prepare(
         "SELECT id FROM users WHERE username = ?",
       )
         .bind(username)
         .first<{ id: number }>()
-      if (!user) {
-        await recordAuthEvent(c.env.AQUILLA_PG, "password_reset_attempt", identifier, false)
-        return c.json({ error: "Invalid token" }, 400)
-      }
+      if (!user) return refuseResetAttempt(c, identifier, locked, "Invalid token")
 
       // [Pen test] Auth & session mgmt (2026-08-24): match on the SHA-256
       // digest, never on stored plaintext. The pre-0080 `token_hash IS NULL`
@@ -1475,10 +1492,7 @@ auth.post(
       )
         .bind(user.id, await sha256Hex(token))
         .first<ResetTokenRow>()
-      if (!resetToken) {
-        await recordAuthEvent(c.env.AQUILLA_PG, "password_reset_attempt", identifier, false)
-        return c.json({ error: "Invalid token" }, 400)
-      }
+      if (!resetToken) return refuseResetAttempt(c, identifier, locked, "Invalid token")
 
       const expiresAt = new Date(resetToken.expires_at)
       if (expiresAt < new Date()) {
@@ -1487,8 +1501,7 @@ auth.post(
         )
           .bind(user.id)
           .run()
-        await recordAuthEvent(c.env.AQUILLA_PG, "password_reset_attempt", identifier, false)
-        return c.json({ error: "Token expired" }, 400)
+        return refuseResetAttempt(c, identifier, locked, "Token expired")
       }
       await recordAuthEvent(c.env.AQUILLA_PG, "password_reset_attempt", identifier, true)
       return c.json({ message: "Token is valid" })
@@ -1515,22 +1528,16 @@ auth.post(
         identifier,
         { onlyFailures: true },
       )
-      if (recentFailures >= PASSWORD_RESET_ATTEMPT_MAX_FAILURES) {
-        return c.json(
-          { error: "Too many attempts. Please try again later." },
-          429,
-        )
-      }
+      // Read before the lookup, applied only to a link that fails it: see
+      // refuseResetAttempt.
+      const locked = recentFailures >= PASSWORD_RESET_ATTEMPT_MAX_FAILURES
 
       const user = await c.env.AQUILLA_PG.prepare(
         "SELECT id FROM users WHERE username = ?",
       )
         .bind(username)
         .first<{ id: number }>()
-      if (!user) {
-        await recordAuthEvent(c.env.AQUILLA_PG, "password_reset_attempt", identifier, false)
-        return c.json({ error: "Invalid token" }, 400)
-      }
+      if (!user) return refuseResetAttempt(c, identifier, locked, "Invalid token")
 
       // [Pen test] Auth & session mgmt (2026-08-24): match on the SHA-256
       // digest, never on stored plaintext. The pre-0080 `token_hash IS NULL`
@@ -1547,10 +1554,7 @@ auth.post(
       )
         .bind(user.id, await sha256Hex(token))
         .first<ResetTokenRow>()
-      if (!resetToken) {
-        await recordAuthEvent(c.env.AQUILLA_PG, "password_reset_attempt", identifier, false)
-        return c.json({ error: "Invalid token" }, 400)
-      }
+      if (!resetToken) return refuseResetAttempt(c, identifier, locked, "Invalid token")
       const expiresAt = new Date(resetToken.expires_at)
       if (expiresAt < new Date()) {
         await c.env.AQUILLA_PG.prepare(
@@ -1558,8 +1562,7 @@ auth.post(
         )
           .bind(user.id)
           .run()
-        await recordAuthEvent(c.env.AQUILLA_PG, "password_reset_attempt", identifier, false)
-        return c.json({ error: "Token expired" }, 400)
+        return refuseResetAttempt(c, identifier, locked, "Token expired")
       }
       await recordAuthEvent(c.env.AQUILLA_PG, "password_reset_attempt", identifier, true)
 
@@ -1657,6 +1660,8 @@ auth.post(
 
       return c.json({ message: "Password reset successful" })
     } catch (error) {
+      // A wrong authenticator code counts toward the day's cap, here as in settings.
+      await noteWrongFactorCode(c, error)
       if(error instanceof Error && ["settings_verification_required","invalid_code","rate_limited"].includes(error.message)) return c.json({error:error.message},403)
       console.error("Password reset error:", error)
       return c.json({ error: "Failed to reset password" }, 500)

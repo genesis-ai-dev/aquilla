@@ -70,6 +70,9 @@ export const REGISTER_MAX_PER_IP = 15
 // consistency and as defense-in-depth against a future weaker token format.
 // Scoped per-username, counting failures only, so a legitimate user retrying
 // a stale/mistyped link a few times never gets locked out.
+// (2026-12-07: the lock refuses WRONG links only. A username is not a secret,
+// so a lock that also refused the right link let anyone keep an account's
+// owner from resetting its password; see routes/auth.ts refuseResetAttempt.)
 export const PASSWORD_RESET_ATTEMPT_MAX_FAILURES = 10
 
 // [Pen test] API security & data exposure (2026-08-13): POST /api/v2/credentials
@@ -132,6 +135,7 @@ export type RateLimitKind =
   | "email_change_destination"
   | "org_account_create"
   | "org_account_rescue"
+  | "second_factor_code"
 
 // [Pen test] Auth & session (2026-11-30). The email-change code is six digits
 // and each request allows five guesses, but a new request reset the guesses
@@ -146,6 +150,41 @@ export type RateLimitKind =
 export const EMAIL_CHANGE_DAY_MINUTES = 24 * 60
 export const EMAIL_CHANGE_MAX_WRONG_CODES_PER_DAY = 15
 export const EMAIL_CHANGE_MAX_SENDS_PER_DESTINATION_PER_DAY = 6
+
+// [Pen test] Auth & session (2026-12-07). The six-digit second factors had a
+// burst limit and nothing behind it. The authenticator gates (account settings
+// in lib/account-security.ts, platform-admin step-up in routes/admin-totp.ts)
+// allow ten attempts per five minutes and accept three time steps, so a
+// session that is not its owner's could try 2,880 codes a day at 3 in a
+// million each: about 0.9% a day, better than even over the 90 days a session
+// can live. The emailed admin code (routes/admin.ts) allowed 960 a day. A
+// day-long count of WRONG codes bounds the long run: twenty a day is under one
+// chance in ten thousand, and nobody reading codes off their own phone gets
+// twenty wrong. Recovery codes are 128-bit and are not counted or refused, so
+// the owner of a spent account still has a way in.
+export const SECOND_FACTOR_DAY_MINUTES = 24 * 60
+export const SECOND_FACTOR_MAX_WRONG_CODES_PER_DAY = 20
+
+/** One bucket per gate and account: the three gates guard different things. */
+export function secondFactorIdentifier(
+  gate: "account" | "admin-totp" | "admin-email",
+  scope: string,
+  userId: string | number,
+): string {
+  return `factor:${gate}:${scope}:${userId}`
+}
+
+/** True once the account has spent the day's wrong codes at this gate. */
+export async function secondFactorGuessesSpent(db: AquillaDb, identifier: string): Promise<boolean> {
+  const wrong = await countRecentEvents(db, "second_factor_code", identifier, {
+    onlyFailures: true, windowMinutes: SECOND_FACTOR_DAY_MINUTES,
+  })
+  return wrong >= SECOND_FACTOR_MAX_WRONG_CODES_PER_DAY
+}
+
+export function recordWrongSecondFactorCode(db: AquillaDb, identifier: string): Promise<void> {
+  return recordAuthEvent(db, "second_factor_code", identifier, false)
+}
 
 /**
  * Keep `auth_rate_limit_events` bounded.

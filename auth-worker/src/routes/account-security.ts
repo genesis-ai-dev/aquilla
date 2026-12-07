@@ -17,6 +17,7 @@ import {
   requireSettingsProof,
   requireCurrentSecuritySession,
   consumeFactor,
+  noteWrongFactorCode,
   encryptAccountSeed,
   decryptAccountSeed,
 } from "../lib/account-security"
@@ -42,7 +43,9 @@ routes.use(
     await next()
   },
 )
-routes.onError((error, c) => {
+routes.onError(async (error, c) => {
+  // The transaction that refused the code has rolled back by now.
+  await noteWrongFactorCode(c, error)
   const known = [
     "rate_limited",
     "invalid_password",

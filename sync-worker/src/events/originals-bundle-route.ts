@@ -10,7 +10,7 @@
 // with R2 `head()` (metadata only) so the skip/404 contract above is unchanged,
 // then each original's bytes are piped straight into the response.
 //
-// Auth: same exportMinRole floor as export/bundle (AQU-253).
+// Auth: same exportMinRole floor as the single-file export route (AQU-253).
 
 import { attachmentDisposition } from "./content-disposition"
 import { verifyTokenForProject } from "../auth"

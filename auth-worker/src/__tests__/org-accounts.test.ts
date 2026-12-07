@@ -305,6 +305,28 @@ describe("POST /api/v2/orgs/:orgId/accounts/:userId/rescue — the org rescues a
     expect((await login("nia", "nias-new-password-3")).status).toBe(200)
   })
 
+  it("answers 'unavailable', not a server error, on a database the migration has not reached", async () => {
+    // People & access loads this list for every Maintainer. Previews share a
+    // database that is migrated only from dev, so the route meets one without
+    // the creator columns before the migration is applied.
+    const unmigrated = {
+      ...env,
+      AQUILLA_PG: new Proxy(env.AQUILLA_PG, {
+        get(target, prop) {
+          if (prop !== "prepare") return Reflect.get(target, prop, target)
+          return (sql: string) => {
+            if (sql.includes("u.created_in_org_id")) throw new Error('column u.created_in_org_id does not exist')
+            return target.prepare(sql)
+          }
+        },
+      }),
+    }
+    const list = await app.request("/api/v2/orgs/1/accounts", { headers: authHeader(await jwtFor("wendi")) }, unmigrated as typeof env)
+    expect(list.status).toBe(503)
+    expect(((await list.json()) as { code: string }).code).toBe("unavailable")
+    expect((await rescue("wendi", 999, unmigrated)).status).toBe(503)
+  })
+
   it("refuses the reset when the link's origin cannot be read", async () => {
     // The origin decides whether a rescue link is checked again. If a failed
     // read counted as "ordinary link", a database blip would skip that check.

@@ -258,15 +258,28 @@ async function rescuableAccounts(
   const caller = c.get("user")
   const callerRole = await maintainerRole(c, orgId)
   if (typeof callerRole !== "number") return callerRole
-  const { results } = await c.env.AQUILLA_PG.prepare(
-    `SELECT u.id, u.username, u.email, u.created_by_user_id,
-            (u.password_hash IS NOT NULL) AS has_password, m.role_level
-       FROM users u JOIN org_members m ON m.user_id = u.id AND m.org_id = ?
-      WHERE u.created_in_org_id = ? AND (?::bigint IS NULL OR u.id = ?::bigint)
-      ORDER BY LOWER(u.username)`,
-  )
-    .bind(orgId, orgId, onlyUserId ?? null, onlyUserId ?? null)
-    .all<CreatedAccountRow>()
+  let results: CreatedAccountRow[]
+  try {
+    ({ results } = await c.env.AQUILLA_PG.prepare(
+      `SELECT u.id, u.username, u.email, u.created_by_user_id,
+              (u.password_hash IS NOT NULL) AS has_password, m.role_level
+         FROM users u JOIN org_members m ON m.user_id = u.id AND m.org_id = ?
+        WHERE u.created_in_org_id = ? AND (?::bigint IS NULL OR u.id = ?::bigint)
+        ORDER BY LOWER(u.username)`,
+    )
+      .bind(orgId, orgId, onlyUserId ?? null, onlyUserId ?? null)
+      .all<CreatedAccountRow>())
+  } catch (err) {
+    const message = String(err instanceof Error ? err.message : err)
+    // A database migration 0219 has not reached has no org-created accounts
+    // to list or rescue. Say "unavailable", as account creation does there,
+    // rather than a bare 500 on a page that loads this for every Maintainer.
+    if (message.includes("created_by_user_id") || message.includes("created_in_org_id")) {
+      console.error("[org-accounts] schema not ready for org-created accounts (migration 0219):", message)
+      return c.json({ error: "Account rescue is temporarily unavailable", code: "unavailable" }, 503)
+    }
+    throw err
+  }
   // An Owner rescues any account the org created; a Maintainer only the ones
   // they created themselves. Either way never a peer or a superior: an account
   // later promoted to the caller's own level is out of the caller's reach.

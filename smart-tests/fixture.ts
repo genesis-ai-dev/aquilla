@@ -19,28 +19,30 @@ import { readTargetLane } from "./target-lane"
 
 const directory = path.dirname(fileURLToPath(import.meta.url))
 
-/** Real Bible chapter USFM fixture (Psalm 23, 6 verses PSA 23:1–PSA 23:6). */
-export const PRACTICE_FIXTURE_PATH = path.join(directory, "fixtures/psalm-23.usfm")
-export const PRACTICE_FIRST_REF = "PSA 23:1"
-export const PRACTICE_FIRST_SOURCE = "The Lord is my shepherd; I shall not want."
-export const PRACTICE_LAST_REF = "PSA 23:6"
+/**
+ * Complete real Bible chapter USFM fixture (Psalm 134, 3 verses PSA 134:1–3).
+ * Keeping the chapter to 3 verses keeps the editor under Jev's ~100-action
+ * observation window (~72 controls) even when dropdown menus or popovers open.
+ */
+export const PRACTICE_FIXTURE_PATH = path.join(directory, "fixtures/psalm-134.usfm")
+export const PRACTICE_FIRST_REF = "PSA 134:1"
+export const PRACTICE_FIRST_SOURCE =
+  "Behold, bless the Lord, all you servants of the Lord, who stand by night in the house of the Lord!"
+export const PRACTICE_LAST_REF = "PSA 134:3"
 export const PRACTICE_LAST_SOURCE =
-  "Surely goodness and mercy shall follow me all the days of my life, and I shall dwell in the house of the Lord forever."
+  "May the Lord bless you from Zion, he who made heaven and earth."
 
 /**
- * Clean Swahili Psalm 23 translations for pre-translated journeys (validation,
- * retraction, and find-and-replace). "Bwana" appears in verses 1 and 6 only,
- * giving find-and-replace an exact 2-matched / 4-unmatched contract without
+ * Clean Swahili Psalm 134 translations for pre-translated journeys (validation,
+ * retraction, and find-and-replace). "Bwana" appears in verses 1 and 3 only,
+ * giving find-and-replace an exact 2-matched / 1-unmatched contract without
  * triggering stray digit lint warnings.
  */
 export const PRACTICE_FIND_TERM = "Bwana"
 export const PRACTICE_TRANSLATIONS = [
-  "Bwana ni mchungaji wangu, sitapungukiwa na kitu.",
-  "Katika malisho ya majani mabichi hunilaza, kando ya maji ya utulivu huniongoza.",
-  "Hunihuisha nafsi yangu na kuniongoza katika njia za haki kwa ajili ya jina lake.",
-  "Naam, nijapopita kati ya bonde la uvuli wa mauti, sitaogopa mabaya, kwa maana wewe upo pamoja nami.",
-  "Waandaa meza mbele yangu machoni pa watesi wangu, umenipaka mafuta kichwani pangu.",
-  "Hakika wema na fadhili zitanifuata siku zote za maisha yangu, nami nitakaa nyumbani mwa Bwana milele.",
+  "Tazama, mhimidini Bwana, enyi watumishi wote, mnaosimama nyumbani mwake wakati wa usiku.",
+  "Inueni mikono yenu patakatifuni, mkimbariki Muumba wenu.",
+  "Bwana akubariki toka Sayuni, yeye aliyeziumba mbingu na nchi.",
 ] as const
 
 export async function prepareEdit() {
@@ -209,7 +211,7 @@ export async function seedCellValidation(
   return rows
 }
 
-/** A reviewer starts from a fully translated, wholly unvalidated Psalm 23 file. */
+/** A reviewer starts from a fully translated, wholly unvalidated Psalm 134 file. */
 export async function prepareValidation() {
   const fixture = await prepareEdit()
   const baseline = await seedTargetTranslations(fixture.session, fixture.seeded)
@@ -225,7 +227,7 @@ export async function prepareValidation() {
   }
 }
 
-/** A reviewer starts from a fully translated Psalm 23 file with PSA 23:6 already signed off by them. */
+/** A reviewer starts from a fully translated Psalm 134 file with PSA 134:3 already signed off by them. */
 export async function prepareRetractValidation() {
   const fixture = await prepareEdit()
   const translated = await seedTargetTranslations(fixture.session, fixture.seeded)
@@ -243,7 +245,7 @@ export async function prepareRetractValidation() {
   }
 }
 
-/** A translator starts from a fully translated Psalm 23 file where 2 of 6 verses contain PRACTICE_FIND_TERM. */
+/** A translator starts from a fully translated Psalm 134 file where 2 of 3 verses contain PRACTICE_FIND_TERM. */
 export async function prepareFindReplace() {
   const fixture = await prepareEdit()
   const baseline = await seedTargetTranslations(fixture.session, fixture.seeded)

@@ -103,12 +103,17 @@ describe("retractionLanded & retractionLogClean", () => {
     cellId: "c1", author: "alice", baseline: validatedBaseline,
   }
 
-  it("accepts a retracted sign-off leaving other rows untouched", () => {
+  it("accepts a retracted sign-off in both oldest-first and newest-first event order", () => {
     expect(retractionLanded(retractContract, baseline)).toBe(true)
     expect(retractionLogClean(retractContract, [
       commit,
       signOff({ cellId: "c1" }),
       signOff({ id: "v2", cellId: "c1", kind: "cell.unvalidate" }),
+    ])).toBe(true)
+    expect(retractionLogClean(retractContract, [
+      signOff({ id: "v2", cellId: "c1", kind: "cell.unvalidate" }),
+      signOff({ id: "v1", cellId: "c1" }),
+      commit,
     ])).toBe(true)
   })
 

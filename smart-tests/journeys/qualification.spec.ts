@@ -113,7 +113,7 @@ test("oracle qualification: rejects an unretracted validation and accepts a real
       await readSeededFileEvents(session.jwt, seeded.projectId, seeded.fileId))).toBe(false)
 
     await button.click()
-    const remove = page.getByRole("button", { name: "Remove your validation" })
+    const remove = page.getByRole("button", { name: "Remove your validation", exact: true })
     await expect(remove).toBeVisible({ timeout: 10_000 })
     await remove.click()
     await expect(button).toHaveAttribute("aria-pressed", "false", { timeout: 15_000 })

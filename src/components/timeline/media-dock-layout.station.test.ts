@@ -46,4 +46,12 @@ describe("the References panel's place in the dock", () => {
     expect(l.areas.lr).toEqual(["film", "references"])
     expect(l.active.lr).toBe("film")
   })
+
+  it("with every panel saved on the left, it goes behind the text there, not into a column of its own", () => {
+    localStorage.setItem("aquilla:mediaDock:f1", JSON.stringify({ areas: { ll: ["film", "text", "station"], lr: [] }, active: { ll: "text", lr: null } }))
+    const l = readStoredDock("f1")!
+    expect(l.areas).toEqual({ ll: ["film", "text", "station", "references"], lr: [] })
+    expect(l.active.ll).toBe("text")
+    expect(dockView(l, { film: true, references: true }).exists("lr")).toBe(false)
+  })
 })

@@ -269,8 +269,15 @@ export function readStoredDock(fileId: string | null | undefined): DockLayout | 
       if (areas.ll.includes(p) || areas.lr.includes(p)) continue
       // The Station's home is wherever the text is (an arrangement saved
       // before it existed gains it there, behind the text).
-      // References, saved before it existed, gain it on the right.
-      const home: DockArea = p === "film" ? "ll" : p === "station" ? (areas.ll.includes("text") ? "ll" : "lr") : "lr"
+      // References, saved before it existed, gain it on the right — unless
+      // nothing is there (every panel moved left), when it goes behind the
+      // text rather than opening a new column of its own.
+      const textArea: DockArea = areas.ll.includes("text") ? "ll" : "lr"
+      const home: DockArea =
+        p === "film" ? "ll"
+          : p === "station" ? textArea
+            : p === "references" ? (areas.lr.length > 0 ? "lr" : textArea)
+              : "lr"
       areas[home].push(p)
     }
     const active = {

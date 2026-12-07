@@ -858,15 +858,14 @@ export function ExportDialog({
           ? "audio"
           : firstEverOpen && isDubbingFile && nativeFormatId != null
             ? "subtitle"
-            : remembered.section === "audio" && !showsAudioCard
-              ? "subtitle"
-              : remembered.section,
+            : remembered.section,
       )
       // …and, nothing chosen yet, a timed file that delivers Audio exports the
       // Full episode: one file that lines up with the film (board 83 A).
-      // Every other file keeps By character, the default it has always had.
+      // Every other file keeps By character, the default it has always had
+      // (review, Dec 7: only a subtitle-type file, which offers Full episode).
       setAudioMode(
-        firstEverOpen && delivers === "audio" && cells.some((c) => c.startTime != null)
+        firstEverOpen && isDubbingFile && delivers === "audio" && cells.some((c) => c.startTime != null)
           ? "audio-episode"
           : remembered.audioMode,
       )

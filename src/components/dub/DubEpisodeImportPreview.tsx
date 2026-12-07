@@ -148,7 +148,10 @@ export function DubEpisodeImportPreview({ inputs, initialRoles, onCancel, onImpo
   const [roles, setRoles] = useState<ReadonlyMap<string, EpisodeRole>>(initialRoles)
   // D8: the cue file's speakers as the Dub's sheet, or left out.
   const [speakersLeftOut, setSpeakersLeftOut] = useState(false)
-  const plan = useMemo(() => planEpisode(inputs, roles, { ignoreSpeakers: speakersLeftOut }), [inputs, roles, speakersLeftOut])
+  // Review, Dec 7: "Leave out" belongs to the speakers row, which a dropped
+  // Dub sheet replaces; once that row is gone the choice no longer applies.
+  const leaveOutSpeakers = speakersLeftOut && !inputs.some((i) => roles.get(i.key) === "cueSheet")
+  const plan = useMemo(() => planEpisode(inputs, roles, { ignoreSpeakers: leaveOutSpeakers }), [inputs, roles, leaveOutSpeakers])
   // The description names the episode before the roles settle too.
   const subtitleInput = inputs.find((i) => roles.get(i.key) === "subtitles")
     ?? inputs.find((i) => initialRoles.get(i.key) === "subtitles")

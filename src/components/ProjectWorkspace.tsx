@@ -20628,7 +20628,9 @@ export function ProjectWorkspace() {
     // shows (a line's linked subtitle while it has none of its own).
     const text = (readText ?? cell?.translated ?? "").trim()
     if (!cell || !text || !project?.id || !frontierSession) return false
-    const voice = resolveCastVoice(tts.laneSettings, cell)
+    // Review, Dec 7: the line's own voice too, as the recorder's "Generate
+    // with {voice}" names it (and every other generate path reads it).
+    const voice = resolveCastVoice(tts.laneSettings, cell, cell.ttsSettings?.voiceId)
     // AQU-510: the extension shows the reason this throws, so give it the
     // same localized, actionable sentence the built-in voice button shows
     // (AQU-891's categoriser), never a raw provider payload.

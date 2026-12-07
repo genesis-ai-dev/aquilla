@@ -169,6 +169,9 @@ import {
 import { laneTargetLanguages, resolveActiveTargetLanguage } from "./project-workspace-lane-target"
 import { useAudioCueCells } from "@/hooks/useAudioCueCells"
 import { useDubLinkedText } from "@/hooks/useDubLinkedText"
+import {
+  heardLineFor, pairedSubtitles, referenceCells, subtitleReadout, type ReferenceLaneProps,
+} from "@/lib/dub/reference-lane"
 import { filmOwnerId, formatFilmLength, lineUpCandidates, withDubDefaults } from "@/lib/dub/dub-link"
 import { dubDelivers, fileDelivers, pairFileProgress, pairRole } from "@/lib/dub/file-delivers"
 import { planInheritedCharacters } from "@/lib/dub/dub-characters"
@@ -181,6 +184,10 @@ const FILE_DELIVERS_STEP = "file.delivers"
 interface FileDeliversStepData { fileId: string; before: LaneDelivers | null; after: LaneDelivers | null }
 /** COMEANDSEE slice 1: one whole pull, undone and redone as one batch. */
 const DUB_PULL_STEP = "dub.pull"
+/** COMEANDSEE batch 1 (D3, board 18): whether a Dub's lanes also show on its
+ *  Subtitles file ("both ways"). Off until the References panel (batch 3)
+ *  gives it its per-reference control. */
+const DUB_SHOWN_BOTH_WAYS = false
 /**
  * Slice 2 (80 I): `before` / `beforePulled` are set by Pull again, which
  * replaces a line that had text: Undo puts that text (and its pull record)
@@ -196,7 +203,7 @@ import {
   createCaptionRowsImporter, createTrackRowsPromoter, importTimelineTextTrack,
   isRowsAlreadyThereRefusal,
 } from "@/lib/import/timeline-text"
-import { sourceClipAudioForCell } from "@/lib/audio/track-audio"
+import { isGeneratedTake, sourceClipAudioForCell } from "@/lib/audio/track-audio"
 import { scaleCueTimes, uploadAudioCueFile, type ParsedAudioVtt } from "@/lib/import/audio-vtt"
 import {
   importSubtitleSourceCells,
@@ -5631,6 +5638,36 @@ export function ProjectWorkspace() {
       ),
     [audioCueSiblings],
   )
+  // ── COMEANDSEE slice 1b: the open Dub's Subtitles file (board 80, Q95) ──
+  // Read up here, beside the cue sibling, because the pairing writes below
+  // work from either file of the pair (batch 1, D4).
+  // The open file is a Dub when it is an audio cue file whose Subtitles file
+  // (its anchor) is in the project. Its links and the Subtitles file's text in
+  // the open language are read once the editor has painted (useDubLinkedText).
+  const activeDubSubtitles = useMemo(() => {
+    if (!activeFile || !isAudioCueFile(activeFile) || !activeFile.anchorFileId) return null
+    return (hydratedProject?.files ?? []).find((f) => f.id === activeFile.anchorFileId) ?? null
+  }, [activeFile, hydratedProject?.files])
+  /**
+   * COMEANDSEE batch 1 (D3, board 18): References go one way. A Subtitles file
+   * whose Dub is in the project no longer carries the Dub's work: no heard
+   * lines or their takes on its timeline or under its rows, no recording and
+   * no voices from it. The Dub's lanes would show here only "both ways", which
+   * has no control yet (the References panel, batch 3), so for now never.
+   * Display and entry points only: nothing is written or moved. Not an
+   * imported film, whose own lines hold its takes (AQU-2460).
+   */
+  const hideDubWork =
+    !DUB_SHOWN_BOTH_WAYS && audioCueSibling !== null && isSubtitleFile
+    && !(activeFile?.coreMediaUrl ?? "").startsWith("frontier-audio://")
+  const dubLinked = useDubLinkedText({
+    projectId: project?.id ?? null,
+    dubFileId: activeDubSubtitles ? (activeFileId ?? null) : null,
+    subtitlesFileId: activeDubSubtitles?.id ?? null,
+    lane: activeLane,
+    enabled: editorFirstPaint,
+    getToken: getTokenForFile,
+  })
   /**
    * Every file the project report walks, each already paired with its hidden
    * audio-cue sibling and that sibling's recorded timing correction.
@@ -5726,8 +5763,31 @@ export function ProjectWorkspace() {
   })
   // Decision 11: the pairings as they stand, for the Undo steps below to read
   // at the moment they run (the toggle paints them locally first).
-  const cueLinksRef = useRef({ index: cueLinks, loaded: cueLinksLoaded })
-  cueLinksRef.current = { index: cueLinks, loaded: cueLinksLoaded }
+  //
+  // COMEANDSEE batch 1 (D4): the pairings are kept with the Dub and worked on
+  // from either file of the pair. On the Dub they are its own links (read by
+  // useDubLinkedText); on its Subtitles file, the read above. Same events,
+  // same rows, either way: `cell_links` from the subtitle line to the heard
+  // line.
+  const pairFiles = activeDubSubtitles && activeFileId
+    ? { subtitlesId: activeDubSubtitles.id, dubId: activeFileId }
+    : audioCueSibling && activeFileId
+      ? { subtitlesId: activeFileId, dubId: audioCueSibling.id }
+      : null
+  const pairSubtitlesId = pairFiles?.subtitlesId ?? null
+  const pairDubId = pairFiles?.dubId ?? null
+  const pairLinks = activeDubSubtitles
+    ? {
+        index: dubLinked.links, rows: dubLinked.linkRows, rejected: dubLinked.rejected,
+        loaded: dubLinked.linksLoaded, setLocal: dubLinked.setLinkLocally, refresh: dubLinked.refreshLinks,
+      }
+    : {
+        index: cueLinks, rows: cueLinkRows, rejected: cueLinkRejections,
+        loaded: cueLinksLoaded, setLocal: setCueLinkLocally, refresh: refreshCueLinks,
+      }
+  const setPairLinkLocally = pairLinks.setLocal
+  const cueLinksRef = useRef({ index: pairLinks.index, loaded: pairLinks.loaded })
+  cueLinksRef.current = { index: pairLinks.index, loaded: pairLinks.loaded }
 
   // AQU-646 (2026-08-27): THE CUE CELLS ARE RESOLVED HERE, beside the links
   // they belong with, and not 4,800 lines below where they used to sit.
@@ -5769,7 +5829,7 @@ export function ProjectWorkspace() {
   // the subtitle lines, and their recordings. Until all three are back, a
   // line's audio check cannot say "no audio" — it does not know yet.
   const heardLinesLoading =
-    audioCueSibling != null &&
+    audioCueSibling != null && !hideDubWork &&
     (audioCues === null || audioCuesLoading || !cueLinksLoaded || !cueAudioLoaded)
   // Dragging a take on a cue: the anchor the drag writes lands in the CUE
   // cell's metadata, and useAudioCueCells reads its file ONCE (frozen
@@ -5838,17 +5898,18 @@ export function ProjectWorkspace() {
    */
   const writeCueLinks = useCallback(
     async (changes: ReadonlyArray<CueLinkWrite>): Promise<boolean> => {
-      if (!project?.id || !activeFileId || !audioCueSibling) return false
+      if (!project?.id || !pairSubtitlesId || !pairDubId) return false
+      const setLocal = setPairLinkLocally
       // Painted all at once, in one render, then queued one by one: undoing a
       // re-pair writes hundreds (review, Oct 29).
-      for (const { textCellId, cueCellId, linked } of changes) setCueLinkLocally(textCellId, cueCellId, linked)
+      for (const { textCellId, cueCellId, linked } of changes) setLocal(textCellId, cueCellId, linked)
       for (const [i, { textCellId, cueCellId, linked, origin, confidence }] of changes.entries()) {
         try {
           await emitCellLinkSet({
             projectId: project.id,
-            fileId: activeFileId,
+            fileId: pairSubtitlesId,
             cellId: textCellId,
-            toFileId: audioCueSibling.id,
+            toFileId: pairDubId,
             toCellId: cueCellId,
             linked,
             origin: origin ?? "manual",
@@ -5858,14 +5919,14 @@ export function ProjectWorkspace() {
         } catch (e) {
           console.warn("[cue-links] toggle failed", e)
           // Put the paint back where the server still has it.
-          for (const c of changes.slice(i)) setCueLinkLocally(c.textCellId, c.cueCellId, !c.linked)
+          for (const c of changes.slice(i)) setLocal(c.textCellId, c.cueCellId, !c.linked)
           toast.add({ type: "error", title: "Couldn't save that pairing." })
           return false
         }
       }
       return true
     },
-    [project?.id, activeFileId, audioCueSibling, currentUsername, setCueLinkLocally],
+    [project?.id, pairSubtitlesId, pairDubId, currentUsername, setPairLinkLocally],
   )
   const handleToggleCueLink = useCallback(
     async (textCellId: string, cueCellId: string, linked: boolean) => {
@@ -12356,21 +12417,8 @@ export function ProjectWorkspace() {
   }, [canSplitLines, transcribeBlockNow, openSplitIntoLines, splitAtPausesNow, t])
 
   // ── COMEANDSEE slice 1b: Pull linked text on a Dub file (board 80, Q95) ──
-  // The open file is a Dub when it is an audio cue file whose Subtitles file
-  // (its anchor) is in the project. Its links and the Subtitles file's text in
-  // the open language are read once the editor has painted (useDubLinkedText).
-  const activeDubSubtitles = useMemo(() => {
-    if (!activeFile || !isAudioCueFile(activeFile) || !activeFile.anchorFileId) return null
-    return (hydratedProject?.files ?? []).find((f) => f.id === activeFile.anchorFileId) ?? null
-  }, [activeFile, hydratedProject?.files])
-  const dubLinked = useDubLinkedText({
-    projectId: project?.id ?? null,
-    dubFileId: activeDubSubtitles ? (activeFileId ?? null) : null,
-    subtitlesFileId: activeDubSubtitles?.id ?? null,
-    lane: activeLane,
-    enabled: editorFirstPaint,
-    getToken: getTokenForFile,
-  })
+  // (The Dub's links and its Subtitles file's lines are read up beside the
+  // cue sibling: `activeDubSubtitles` / `dubLinked`.)
   const dubPullReady = activeDubSubtitles !== null && dubLinked.status === "ready" && dubLinked.linksLoaded && !dubLinked.linksError
   /**
    * COMEANDSEE slice 2 (board 81): what the recorder reads on a Dub line — its
@@ -12660,7 +12708,9 @@ export function ProjectWorkspace() {
     onAttachmentAdded: handleAttachmentAdded,
     onOpenTerminologyConcept: handleOpenTerminologyConcept,
     onAiSetupNeeded: handleAiSetupNeeded,
-    onOpenRecording: handleOpenRecording,
+    // COMEANDSEE batch 1 (D3): nothing is recorded from a Subtitles file; its
+    // heard lines are recorded on the Dub.
+    onOpenRecording: hideDubWork ? undefined : handleOpenRecording,
     onTrainFromTake: trainFromTake, // AQU-1758 / AQU-2291: the Recording tab's take
     onLineVoicePicked: handleLineVoicePicked, // AQU-2212: a pick acts on the line
     onApplyLineVoice: handleApplyLineVoice, // AQU-2212: "Change to …" / "Generate · …"
@@ -12698,7 +12748,7 @@ export function ProjectWorkspace() {
     // a line's "Edit timestamps" is unavailable, with the reason.
     followsRecordings: timingMode === "audioFirst",
     pullLinkedText: pullLinkedTextActions, // COMEANDSEE slice 1 (board 80)
-  }), [handleInfractionClick, handleOpenComments, handleOpenHistory, handleOpenAttachment, attachmentsByCell, handleAttachmentAdded, handleOpenTerminologyConcept, handleAiSetupNeeded, handleOpenRecording, trainFromTake, handleLineVoicePicked, handleApplyLineVoice, addVoiceForLine, handleMediaRowActivate, handleAssignCastVoice, handleClearCastVoice, handleCountCastLines, handleTakeSaved, handleLastTakeRemoved, lineNumberFor, audioHomeFor, myScopes, cellStore, handleAddLineAt, handleInsertCellBeside, handleRemoveCell, handleRequestSplitAtQuotes, splitLinesActions, handleSetCellHiddenStable, handleSetMilestoneFromCell, handleRetimeSubtitle, timingLocked, canUnlockTiming, handleOpenTimingSettings, timingMode, pullLinkedTextActions])
+  }), [handleInfractionClick, handleOpenComments, handleOpenHistory, handleOpenAttachment, attachmentsByCell, handleAttachmentAdded, handleOpenTerminologyConcept, handleAiSetupNeeded, handleOpenRecording, hideDubWork, trainFromTake, handleLineVoicePicked, handleApplyLineVoice, addVoiceForLine, handleMediaRowActivate, handleAssignCastVoice, handleClearCastVoice, handleCountCastLines, handleTakeSaved, handleLastTakeRemoved, lineNumberFor, audioHomeFor, myScopes, cellStore, handleAddLineAt, handleInsertCellBeside, handleRemoveCell, handleRequestSplitAtQuotes, splitLinesActions, handleSetCellHiddenStable, handleSetMilestoneFromCell, handleRetimeSubtitle, timingLocked, canUnlockTiming, handleOpenTimingSettings, timingMode, pullLinkedTextActions])
 
 
   // Drives the editor-area rendering: loading skeleton vs. empty state vs.
@@ -14060,6 +14110,13 @@ export function ProjectWorkspace() {
   // it can never put a cell in this set. Without that check a subtitle file
   // with one attached video would report itself fully translated. AQU-2411: a
   // take migrated from Codex, whose id carries no line id, does count.
+  // COMEANDSEE batch 1 (D3): whether this file's OWN lines hold any take — a
+  // Subtitles file that recorded on itself before its Dub existed keeps its
+  // Target audio row for them.
+  const ownLinesHoldTakes = useMemo(() => {
+    for (const entry of workspaceAudioByCellId.values()) if (Object.keys(entry.attachments).length > 0) return true
+    return false
+  }, [workspaceAudioByCellId])
   const ownTakeCellIds = useMemo(() => {
     const ids = new Set<string>()
     const shared = sharedSelections(workspaceAudioByCellId.values())
@@ -15535,11 +15592,13 @@ export function ProjectWorkspace() {
   const linkedTakesByCell = useMemo(
     () =>
       buildLinkedTakes({
-        cueCells: audioCueCells,
+        // COMEANDSEE batch 1 (D3): a Subtitles file carries none of its
+        // Dub's takes; they are on the Dub's own rows.
+        cueCells: hideDubWork ? null : audioCueCells,
         cuesForText: cueLinks.cuesForText,
         textForCue: cueLinks.textForCue,
       }),
-    [audioCueCells, cueLinks],
+    [audioCueCells, cueLinks, hideDubWork],
   )
 
   /**
@@ -15556,15 +15615,40 @@ export function ProjectWorkspace() {
    * so a pairing accepted in it disappears from it. Cheap — a bracketing walk
    * over ~550 cues — and only while the drawer is showing.
    */
+  // COMEANDSEE batch 1 (D4): on a Dub the same list, from the Dub's side —
+  // its own lines are the heard lines, its Subtitles file's lines (read by
+  // useDubLinkedText) the subtitles. Computed whenever both reads are in, not
+  // only while the drawer is open, because the Check menu shows its count
+  // ("3 to review", board 9). Keyed on the line COUNT, not every edit: a
+  // heard line's time and English do not change while the Dub is open (cue
+  // timing is locked, Q96), and typing the script changes neither.
+  const dubLineCount = activeDubSubtitles && !cellsLoading ? cellSummaries.length : 0
+  const dubSubtitleCells = useMemo(
+    () => [...dubLinked.subtitles.values()].filter((l) => typeof l.startTime === "number"),
+    [dubLinked.subtitles],
+  )
+  const dubReview = useMemo(() => {
+    if (!activeDubSubtitles || dubLineCount === 0) return null
+    if (dubLinked.status !== "ready" || !dubLinked.linksLoaded || dubLinked.linksError) return null
+    return reviewCueLinks({
+      textCells: dubSubtitleCells,
+      audioCues: cellStore.getAllSummaries(),
+      links: dubLinked.linkRows,
+      rejected: dubLinked.rejected,
+    })
+  }, [activeDubSubtitles, dubLineCount, dubLinked.status, dubLinked.linksLoaded, dubLinked.linksError,
+    dubSubtitleCells, dubLinked.linkRows, dubLinked.rejected, cellStore])
   const cueLinkReview = useMemo(() => {
-    if (!cueLinkDrawerOpen || !audioCues) return null
+    if (!cueLinkDrawerOpen) return null
+    if (activeDubSubtitles) return dubReview
+    if (!audioCues) return null
     return reviewCueLinks({
       textCells: readAtVersion(cellStoreVersion, () => cellStore.getAllSummaries()),
       audioCues,
       links: cueLinkRows,
       rejected: cueLinkRejections,
     })
-  }, [cueLinkDrawerOpen, audioCues, cueLinkRows, cueLinkRejections, cellStore, cellStoreVersion])
+  }, [cueLinkDrawerOpen, activeDubSubtitles, dubReview, audioCues, cueLinkRows, cueLinkRejections, cellStore, cellStoreVersion])
 
   /** Resolve only the drawer rows being rendered, using the store's ID index.
    * Recreate the reader on edits so visible review rows stay current; a closed
@@ -15576,6 +15660,14 @@ export function ProjectWorkspace() {
     [cellStore, cellStoreVersion],
   )
   const cueLinkCueById = useMemo(() => new Map((audioCues ?? []).map((c) => [c.id, c])), [audioCues])
+  // …and on a Dub, the other way round: the subtitles come from the read, the
+  // heard lines are the Dub's own rows.
+  const dubCueById = useMemo(
+    () => readAtVersion(cellStoreVersion, () => ({
+      get: (id: string) => cellStore.getCellSummary(id) ?? undefined,
+    })),
+    [cellStore, cellStoreVersion],
+  )
 
   /** Accept or reject one proposed pairing. A rejection is the SAME event with
    *  `linked: false` — it writes a tombstone the review list then skips, so a
@@ -15597,16 +15689,20 @@ export function ProjectWorkspace() {
    * wants are unlinked out loud, because silence would leave them standing.
    */
   const handleRepairAllCueLinks = useCallback(async () => {
-    if (!project?.id || !activeFile || !audioCueSibling || !audioCues) return
+    // COMEANDSEE batch 1 (D4): from either file of the pair. On a Dub, its
+    // own lines are the heard lines and the read subtitles the text.
+    const textCells = activeDubSubtitles ? dubSubtitleCells : null
+    const heard = activeDubSubtitles ? cellStore.getAllSummaries() : audioCues
+    if (!project?.id || !activeFile || !pairSubtitlesId || !pairDubId || !heard) return
     setCueLinksPending(true)
     try {
       // AQU-1147: fresh read at call time, no version dependency (see handleResolveCharacter).
       const diff = diffCueLinks({
-        current: cueLinks,
+        current: pairLinks.index,
         wanted: autoLinkable(
           planCueLinks({
-            textCells: cellStore.getAllSummaries(),
-            audioCues,
+            textCells: textCells ?? cellStore.getAllSummaries(),
+            audioCues: heard,
           }),
         ),
       })
@@ -15616,9 +15712,9 @@ export function ProjectWorkspace() {
       ]) {
         await emitCellLinkSet({
           projectId: project.id,
-          fileId: activeFile.id,
+          fileId: pairSubtitlesId,
           cellId: e.textCellId,
-          toFileId: audioCueSibling.id,
+          toFileId: pairDubId,
           toCellId: e.cueCellId,
           linked: e.linked,
           origin: "auto",
@@ -15632,7 +15728,7 @@ export function ProjectWorkspace() {
       // one batch. A pairing it removed keeps who made it (a person's stays
       // pinned) and its score, so it comes back as it was.
       if (changed > 0) {
-        const was = new Map(cueLinkRows.map((r) => [`${r.fromCellId} ${r.toCellId}`, r]))
+        const was = new Map(pairLinks.rows.map((r) => [`${r.fromCellId} ${r.toCellId}`, r]))
         recordStep<CueLinksData>({
           kind: "cue.links",
           data: {
@@ -15655,7 +15751,7 @@ export function ProjectWorkspace() {
           fileName: activeFileNameRef.current,
         })
       }
-      refreshCueLinks()
+      pairLinks.refresh()
       toast.add({ type: "success", title: changed === 0
           ? "The pairings came out the same."
           : `Re-paired the cues — changed ${changed} pairing${changed === 1 ? "" : "s"}.` })
@@ -15666,28 +15762,34 @@ export function ProjectWorkspace() {
       setCueLinksPending(false)
     }
   }, [
-    project?.id, activeFile, audioCueSibling, audioCues, cueLinks, cueLinkRows, currentUsername,
-    getTokenForProjectFile, refreshCueLinks, cellStore,
+    project?.id, activeFile, activeDubSubtitles, dubSubtitleCells, audioCues, pairSubtitlesId, pairDubId,
+    pairLinks.index, pairLinks.rows, pairLinks.refresh, currentUsername, getTokenForProjectFile, cellStore,
   ])
 
   // ── COMEANDSEE slice 2 (board 79 A/B): "Line up with another file on the
-  // same film…" from a Dub's ⋯ menu. The pairings live with the Subtitles
-  // file (they always have, 79.C), so "Line up" opens that file; when the Dub
-  // has no pairings yet it pairs them by time first (today's re-pair, one Undo
-  // step), then opens today's Pairings list. Never moves a time (Q96).
+  // same film…" from a Dub's ⋯ menu. Batch 1 (D4, boards 9/18/79 C): the
+  // pairings are kept with the Dub, so Line up opens them ON THE DUB, beside
+  // its own timeline; from the Subtitles file (its Check menu) it opens the
+  // Dub first. When there are no pairings yet it pairs them by time first
+  // (today's re-pair, one Undo step), then opens the Pairings list. Never
+  // moves a time (Q96).
   const [lineUpOpen, setLineUpOpen] = useState(false)
-  // Which Subtitles file to open the Pairings on, and from which Dub. Cleared
-  // as soon as someone opens any third file, so it never fires later.
+  // Which Dub to open the Pairings on, and from which file. Cleared as soon as
+  // someone opens any third file, so it never fires later.
   const pendingLineUpRef = useRef<{ target: string; from: string | null } | null>(null)
   const lineUpCandidateList = useMemo(
     () => (lineUpOpen && activeFile && isAudioCueFile(activeFile) ? lineUpCandidates(activeFile, project?.files ?? []) : []),
     [lineUpOpen, activeFile, project?.files],
   )
-  const startLineUp = useCallback((subtitlesId: string) => {
+  const [lineUpNonce, setLineUpNonce] = useState(0)
+  const startLineUp = useCallback(() => {
     setLineUpOpen(false)
-    pendingLineUpRef.current = { target: subtitlesId, from: activeFileId ?? null }
-    if (subtitlesId !== activeFileId) workspaceTabs.openFile(subtitlesId)
-  }, [activeFileId, workspaceTabs])
+    const dubId = activeDubSubtitles ? (activeFileId ?? null) : (audioCueSibling?.id ?? null)
+    if (!dubId) return
+    pendingLineUpRef.current = { target: dubId, from: activeFileId ?? null }
+    if (dubId !== activeFileId) workspaceTabs.openFile(dubId)
+    else setLineUpNonce((n) => n + 1)
+  }, [activeFileId, activeDubSubtitles, audioCueSibling?.id, workspaceTabs])
   useEffect(() => {
     const pending = pendingLineUpRef.current
     if (!pending) return
@@ -15696,15 +15798,56 @@ export function ProjectWorkspace() {
       return
     }
     if (cellsLoading || !editorFirstPaint || !cellSummaries.every((c) => c.fileId === pending.target)) return
-    if (!audioCueSibling || !audioCues || !cueLinksLoaded) return
+    if (!activeDubSubtitles || dubLinked.status !== "ready" || !dubLinked.linksLoaded || dubLinked.linksError) return
     pendingLineUpRef.current = null
     void (async () => {
       const mayPair = canPerform("cell.link.set", project?.syncRole?.level ?? null)
-      if (cueLinkRows.length === 0 && mayPair) await handleRepairAllCueLinks()
+      if (dubLinked.linkRows.length === 0 && mayPair) await handleRepairAllCueLinks()
+      setCharacterCheckOpen(false)
+      setCheckOpen(false)
       setCueLinkDrawerOpen(true)
     })()
-  }, [activeFileId, cellsLoading, editorFirstPaint, cellSummaries, audioCueSibling, audioCues, cueLinksLoaded, cueLinkRows.length,
-    handleRepairAllCueLinks, project?.syncRole?.level])
+  }, [activeFileId, cellsLoading, editorFirstPaint, cellSummaries, activeDubSubtitles, dubLinked.status,
+    dubLinked.linksLoaded, dubLinked.linksError, dubLinked.linkRows.length, handleRepairAllCueLinks,
+    project?.syncRole?.level, lineUpNonce])
+  // COMEANDSEE batch 1 (D4, board 9): the Check menu's "Line up with …" on
+  // either file of the pair, with what is left to review on the Dub.
+  const timelineLineUp = useMemo(() => {
+    const other = activeDubSubtitles ?? (hideDubWork ? audioCueSibling : null)
+    if (!other) return null
+    return {
+      label: t("editor.timeline.lineUpWith", { file: fileDisplayName(other) }),
+      badge: dubReview
+        ? (dubReview.actionable === 0
+            ? t("editor.timeline.cueLinkNothingToReview")
+            : t("editor.timeline.cueLinkToReview", { count: dubReview.actionable }))
+        : null,
+      onClick: startLineUp,
+    }
+  }, [activeDubSubtitles, hideDubWork, audioCueSibling, dubReview, startLineUp, t])
+  // COMEANDSEE batch 1 (M1/D2, board 9): the Dub's reference lane — its
+  // Subtitles file's lines, read-only and silent, the selected heard line's
+  // subtitles ringed, and the readout "Heard 19 · Subtitle 85". Absent until
+  // the Subtitles file's lines are read (offline: simply absent).
+  const dubReferenceLane = useMemo<ReferenceLaneProps | null>(() => {
+    if (!activeDubSubtitles || dubLinked.status !== "ready" || dubLinked.subtitles.size === 0) return null
+    const links = dubLinked.links
+    const subtitles = dubLinked.subtitles
+    return {
+      name: t("editor.timeline.laneSubtitle"),
+      sub: t("editor.timeline.referenceLaneSub", { file: fileDisplayName(activeDubSubtitles) }),
+      cells: referenceCells(subtitles, activeDubSubtitles.id),
+      pairedIds: (cellId) => new Set(cellId ? (links.textForCue.get(cellId) ?? []) : []),
+      heardFor: (subtitleId) => heardLineFor(subtitleId, links, (id) => cellStore.getCellSummary(id)?.startTime),
+      readout: (cellId) => {
+        if (!cellStore.getCellSummary(cellId)) return null
+        return {
+          heard: lineNumberFor(cellId),
+          subtitles: subtitleReadout(pairedSubtitles(cellId, links, subtitles)),
+        }
+      },
+    }
+  }, [activeDubSubtitles, dubLinked.status, dubLinked.subtitles, dubLinked.links, cellStore, lineNumberFor, t])
 
   /** The subtitle rows a take on this cell counts towards. Without audio cues
    *  a take counts for its own cell, which is what it always did. */
@@ -16893,9 +17036,36 @@ export function ProjectWorkspace() {
       // of its own.
       sequenceOrdered: !activeFileTimeOrdered,
       hasSourceAudio: audioMergedCells.some((c) => sourceClipAudioForCell(c) != null),
+      // COMEANDSEE batch 1 (D1): a Dub's source row is Source cues.
+      isDub: activeDubSubtitles !== null,
+      // COMEANDSEE batch 1 (D3): a Subtitles file records on its Dub, so it
+      // has no Target audio row, unless its own lines already hold takes
+      // (older data: those stay where they are, on their row).
+      recordsElsewhere: hideDubWork && !ownLinesHoldTakes,
     }),
-    [isSubtitleFile, audioMergedCells, audioCues, activeFile?.coreMediaUrl, activeFileTimeOrdered],
+    [isSubtitleFile, audioMergedCells, audioCues, activeFile?.coreMediaUrl, activeFileTimeOrdered,
+      activeDubSubtitles, hideDubWork, ownLinesHoldTakes],
   )
+  // COMEANDSEE batch 1 (D1, board 9): a Dub's rows say what they hold —
+  // "English · from the audio cue file", "Spanish script", "takes · recorded"
+  // (today's "takes · generated" while every take on it is a generated voice).
+  const dubTrackSubs = useMemo(() => {
+    if (!activeDubSubtitles) return undefined
+    let anyTake = false
+    let allGenerated = true
+    for (const entry of workspaceAudioByCellId.values()) {
+      for (const [audioId, att] of Object.entries(entry.attachments)) {
+        anyTake = true
+        if (!isGeneratedTake(entry, audioId, att)) allGenerated = false
+      }
+    }
+    const lane = laneLabels[activeLane] ?? activeLaneTargetLanguage ?? ""
+    return {
+      "source-subtitles": t("editor.timeline.dubSourceCuesSub", { language: activeSourceLanguage ?? "" }),
+      "target-subtitles": t("editor.timeline.dubScriptSub", { language: lane }),
+      ...(anyTake && allGenerated ? {} : { "target-audio": t("editor.timeline.takesRecordedSub") }),
+    }
+  }, [activeDubSubtitles, workspaceAudioByCellId, laneLabels, activeLane, activeLaneTargetLanguage, activeSourceLanguage, t])
   // Stage 1 wired the real merge before anything wrote to it; stage 3 is the
   // first emitter. This is the SETTLED list — what the server says, with no
   // in-flight drag laid over it — and it is what the overlay is reconciled
@@ -21456,6 +21626,7 @@ export function ProjectWorkspace() {
     <StatusBar
       className="p-0"
       progress={editorStatusBarProgress}
+      heardLines={activeDubSubtitles !== null}
       getHealthByCell={getStatusBarHealth}
       nameCells={nameStatusBarCells}
       projectHealth={projectHealth}
@@ -21640,7 +21811,10 @@ export function ProjectWorkspace() {
                 <div className="flex h-full min-h-0 flex-col overflow-hidden p-2">
                   <Suspense fallback={<LoadingPanel label={t("common.loading")} />}>
                   <VoiceSidebar
-                    cells={audioMergedCells}
+                    // COMEANDSEE batch 1 (D3, board 82 A): "the Subtitles file
+                    // has no voices" — no lines of its own to voice here, and
+                    // no Make speech; casting is on the Dub.
+                    cells={hideDubWork ? EMPTY_CELL_DATA : audioMergedCells}
                     project={audioProject ?? project}
                     projectId={project.id}
                     tts={tts}
@@ -21651,7 +21825,7 @@ export function ProjectWorkspace() {
                     laneId={activeLaneId}
                     leadsManageVoices={project.projectLeadsManageVoices === true && activeLaneId != null}
                     clip={inspectedClip}
-                    makeSpeech={makeSpeechForRail}
+                    makeSpeech={hideDubWork ? undefined : makeSpeechForRail}
                   />
                   </Suspense>
                 </div>
@@ -22561,9 +22735,15 @@ export function ProjectWorkspace() {
                     charactersWriting={characterWrite != null}
                     characterDisagreements={characterAgreement?.open.length ?? 0}
                     onReviewCharacterDisagreements={openCharacterCheck}
-                    hasAudioCueTrack={audioCueSibling !== null}
-                    audioCues={audioCues}
-                    targetCells={timelineHeardCells}
+                    // COMEANDSEE batch 1 (D3): a Subtitles file shows none of
+                    // its Dub's lanes (one-way References, board 18).
+                    hasAudioCueTrack={audioCueSibling !== null && !hideDubWork}
+                    audioCues={hideDubWork ? null : audioCues}
+                    targetCells={hideDubWork ? null : timelineHeardCells}
+                    // COMEANDSEE batch 1 (D4, M1/D2): Line up in the Check menu,
+                    // and on a Dub its Subtitles file's lines as the last row.
+                    lineUp={timelineLineUp}
+                    referenceLane={dubReferenceLane}
                     cueLinks={cueLinks}
                     cueLinksFailed={Boolean(cueLinksError)}
                     cueLinksPending={cueLinksPending}
@@ -22575,6 +22755,7 @@ export function ProjectWorkspace() {
                     onScrubStart={handleTimelineScrubStart}
                     onScrubEnd={handleTimelineScrubEnd}
                     tracks={timelineTracks}
+                    trackSubs={dubTrackSubs}
                     textTrackCells={timelineText.cellsByFile}
                     onHiddenTracksChange={onHiddenTimelineTracks}
                     textTrackErrors={timelineText.errors}
@@ -22590,7 +22771,7 @@ export function ProjectWorkspace() {
                     // Media redesign, layout: Full screen, Fold and the ⋯, in
                     // the timeline's corner cell beside "Tracks".
                     layoutControls={regionControls(dock, "tl")}
-                    onOpenRecording={handleOpenRecording}
+                    onOpenRecording={hideDubWork ? undefined : handleOpenRecording}
                     onPickGhost={makeSpeechForRail ? handlePickGhost : undefined}
                     pickedGhostIds={pickedGhostSet}
                     makingSpeechCellIds={makingSpeechCellIds}
@@ -22908,6 +23089,7 @@ export function ProjectWorkspace() {
             backtranslationByCellId={backtranslationCache}
             linkedTakesByCell={linkedTakesByCell}
             heardLinesLoading={heardLinesLoading}
+            dubFile={activeDubSubtitles !== null}
             cellOpenCommentCount={liveCellOpenCommentCount}
             getTokenForFile={getTokenForFile}
             getAlignmentModel={getAlignmentModel}
@@ -23074,7 +23256,7 @@ export function ProjectWorkspace() {
             !!historyCell ||
             attachmentsDrawerOpen ||
             // AQU-646: the pairing and character drawers live in this slot too.
-            (cueLinkDrawerOpen && !!audioCueSibling) ||
+            (cueLinkDrawerOpen && (!!audioCueSibling || !!activeDubSubtitles)) ||
             characterCheckOpen
           if (!hasRightAside) return undefined
           return (
@@ -23168,6 +23350,38 @@ export function ProjectWorkspace() {
             {/* Sits in the SAME slot as the file-check drawer, inside the
                 content box — the file tabs, breadcrumbs and import button live
                 above it and a drawer has no business covering them. */}
+            {/* COMEANDSEE batch 1 (D4, boards 9/79 C): on a Dub, the same
+                list from the Dub's side, titled with both files. */}
+            {cueLinkDrawerOpen && activeDubSubtitles && activeFile && (
+              <Suspense fallback={null}>
+              <CueLinkDrawer
+                review={cueLinkReview}
+                pending={cueLinksPending}
+                textById={dubLinked.subtitles}
+                cueById={dubCueById}
+                title={t("editor.timeline.cueLinkTitleFiles", {
+                  dub: fileDisplayName(activeFile),
+                  subtitles: fileDisplayName(activeDubSubtitles),
+                })}
+                linkingMode={false}
+                onClose={closeCueLinkDrawer}
+                onNavigate={(cueCellId) => {
+                  // A heard line is a row of the Dub: its chip and its row.
+                  setTimelineActivateRequest({ cellId: cueCellId, nonce: Date.now() })
+                  setSelection([cueCellId], cueCellId)
+                  editorRef.current?.scrollToCellId(cueCellId, { flash: true, follow: "engage" })
+                }}
+                onNavigateText={(textCellId) => {
+                  // A subtitle has no row on the Dub: go to its time.
+                  const at = dubLinked.subtitles.get(textCellId)?.startTime
+                  if (typeof at === "number") handleTimelineSeekToTime(at)
+                }}
+                onPair={(t, c) => handleReviewPair(t, c, true)}
+                onReject={(t, c) => handleReviewPair(t, c, false)}
+                onRepairAll={() => void handleRepairAllCueLinks()}
+              />
+              </Suspense>
+            )}
             {cueLinkDrawerOpen && audioCueSibling && (
               <Suspense fallback={null}>
               <CueLinkDrawer
@@ -23367,6 +23581,7 @@ export function ProjectWorkspace() {
               <StatusBar
                 className={showAudioToolbar ? "px-0 py-0.5" : undefined}
                 progress={editorStatusBarProgress}
+                heardLines={activeDubSubtitles !== null}
                 getHealthByCell={getStatusBarHealth}
                 nameCells={nameStatusBarCells}
                 projectHealth={projectHealth}

@@ -23,6 +23,8 @@ import type { StagedEvent } from "./protocol"
 import { isSupportedApplyKind, type SupportedApplyKind } from "./role-floors"
 import { resolveTargetCommitParent } from "@/lib/sync/target-commit-parent"
 import { captureCellValidation } from "@/lib/cell-telemetry"
+import { resolveStagedTargetLane, targetLanePayload } from "@/lib/lanes/target-lane-ref"
+import { getProjectLaneHint, getProjectTargetLanes } from "@/lib/sync/project-target-lanes"
 
 /**
  * Sentinel fileId for project-scoped comment.* events.
@@ -30,6 +32,55 @@ import { captureCellValidation } from "@/lib/cell-telemetry"
  * (same constant useComments.ts uses).
  */
 const PROJECT_SENTINEL_FILE_ID = "__project__"
+
+/**
+ * Kinds whose projection writes a row keyed by lane — the ones `events-emit`
+ * refuses when they name no lane of the project (LANE_ADDRESSED_KINDS there).
+ */
+const LANE_ADDRESSED_APPLY_KINDS = new Set<string>([
+  "target.cell.commit",
+  "target.cell.create",
+  "cell.validate",
+])
+
+/**
+ * AQU-2865: give a lane-less staged payload its lane before it is queued.
+ *
+ * Drafts staged before the server learned to resolve the run's lane carry no
+ * `laneId` and no `targetLang`, and `enqueueEvents` refuses such a write on a
+ * project whose lanes all carry a real tag (`TargetLaneUnresolvedError`) — so
+ * Accept could not apply them at all. `resolveStagedTargetLane` answers with
+ * the lane the person is working in, or the project's only one; a payload that
+ * already names a lane is passed through untouched.
+ *
+ * When the lane stays unresolved (several lanes, none active) the payload is
+ * left exactly as staged so the emit layer raises its own error — the apply
+ * path must never guess which language a draft belongs to.
+ */
+function withStagedLane(
+  kind: string,
+  projectId: string,
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!LANE_ADDRESSED_APPLY_KINDS.has(kind)) return payload
+  const rows = getProjectTargetLanes(projectId)
+  // Nothing in this tab has opened the project's lanes: the server stays
+  // authoritative, exactly as `withResolvedTargetLane` leaves it.
+  if (rows === undefined) return payload
+  const resolved = resolveStagedTargetLane(
+    rows,
+    {
+      targetLang: typeof payload.targetLang === "string" ? payload.targetLang : "",
+      laneId: typeof payload.laneId === "string" ? payload.laneId : null,
+    },
+    getProjectLaneHint(projectId),
+  )
+  if (!resolved.ok) return payload
+  const { targetLang: _tag, laneId: _id, ...rest } = payload
+  void _tag
+  void _id
+  return { ...rest, ...targetLanePayload(resolved.lane) }
+}
 
 export class UnsupportedAgentEventError extends Error {
   kind: string
@@ -108,8 +159,13 @@ function buildAppliedEvent(ev: StagedEvent, ctx: ApplyContext): AppliedEvent {
         parentId,
         author: ctx.author,
         // Verbatim passthrough: keeps ai_suggestion / agent_run_id /
-        // sourceEventId exactly as the server staged them.
-        payload: ev.payload as OutboxPayloadFor<"target.cell.commit">,
+        // sourceEventId exactly as the server staged them. Only the lane is
+        // resolved (AQU-2865) — a lane-less staged draft would be refused.
+        payload: withStagedLane(
+          "target.cell.commit",
+          ctx.projectId,
+          ev.payload,
+        ) as OutboxPayloadFor<"target.cell.commit">,
       } }
     }
 
@@ -137,11 +193,11 @@ function buildAppliedEvent(ev: StagedEvent, ctx: ApplyContext): AppliedEvent {
         author: ctx.author,
         // Verbatim passthrough (keeps ai_suggestion / agent_run_id); cellId and
         // anchorCellId go last so an absent key can't shadow the fallback.
-        payload: {
+        payload: withStagedLane(ev.kind, ctx.projectId, {
           ...ev.payload,
           cellId,
           anchorCellId: (ev.payload.anchorCellId as string | null | undefined) ?? null,
-        } as OutboxPayloadFor<"source.cell.create" | "target.cell.create">,
+        }) as OutboxPayloadFor<"source.cell.create" | "target.cell.create">,
       } }
     }
 
@@ -189,6 +245,10 @@ function buildAppliedEvent(ev: StagedEvent, ctx: ApplyContext): AppliedEvent {
         throw new Error("agent apply: cell.validate needs an editEventId")
       }
       const { fileId, cellId } = ev
+      const payload = withStagedLane("cell.validate", ctx.projectId, {
+        ...ev.payload,
+        editEventId,
+      })
       return {
         input: {
           id,
@@ -198,7 +258,7 @@ function buildAppliedEvent(ev: StagedEvent, ctx: ApplyContext): AppliedEvent {
           cellId,
           parentId: null,
           author: ctx.author,
-          payload: { ...ev.payload, editEventId } as OutboxPayloadFor<"cell.validate">,
+          payload: payload as OutboxPayloadFor<"cell.validate">,
         },
         // AQU-1572: this path enqueues the event itself rather than through
         // `emitCellValidate`, so the emit seam never sees it and it reports its
@@ -210,7 +270,7 @@ function buildAppliedEvent(ev: StagedEvent, ctx: ApplyContext): AppliedEvent {
             projectId: ctx.projectId,
             fileId,
             cellId,
-            lane: typeof ev.payload.targetLang === "string" ? ev.payload.targetLang : "",
+            lane: typeof payload.targetLang === "string" ? payload.targetLang : "",
             source: "agent",
             surface: "proposal",
           }, analytics),

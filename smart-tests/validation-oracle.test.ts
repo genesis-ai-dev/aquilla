@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
-  translationsUntouched, validationLanded, validationLogClean,
+  retractionLanded, retractionLogClean, translationsUntouched, validationLanded, validationLogClean,
   type ValidationContract,
 } from "./validation-oracle"
 import type { ProjectedCellRow, SeededFileEvent } from "../e2e/helpers/seed-project"
@@ -94,5 +94,33 @@ describe("translationsUntouched", () => {
 
   it("rejects a lost row", () => {
     expect(translationsUntouched(contract, baseline.slice(1))).toBe(false)
+  })
+})
+
+describe("retractionLanded & retractionLogClean", () => {
+  const validatedBaseline = [source("c1"), target("c1", true), source("c2"), target("c2")]
+  const retractContract: ValidationContract = {
+    cellId: "c1", author: "alice", baseline: validatedBaseline,
+  }
+
+  it("accepts a retracted sign-off leaving other rows untouched", () => {
+    expect(retractionLanded(retractContract, baseline)).toBe(true)
+    expect(retractionLogClean(retractContract, [
+      commit,
+      signOff({ cellId: "c1" }),
+      signOff({ id: "v2", cellId: "c1", kind: "cell.unvalidate" }),
+    ])).toBe(true)
+  })
+
+  it("rejects a cell that is still validated", () => {
+    expect(retractionLanded(retractContract, validatedBaseline)).toBe(false)
+  })
+
+  it("rejects missing unvalidate event or wrong cell retraction", () => {
+    expect(retractionLogClean(retractContract, [signOff({ cellId: "c1" })])).toBe(false)
+    expect(retractionLogClean(retractContract, [
+      signOff({ cellId: "c1" }),
+      signOff({ id: "v2", cellId: "c2", kind: "cell.unvalidate" }),
+    ])).toBe(false)
   })
 })

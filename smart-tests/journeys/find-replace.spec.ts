@@ -20,7 +20,8 @@ test("Jev find and replace: replace-all", async ({ browser }, testInfo) => {
   const goal = `In project "${seeded.projectName}", file "${seeded.fileName}", `
     + `open Search, switch to Find & replace, open the full Find & Replace panel, `
     + `find "${contract.findTerm}", set Replacement text to "${contract.replaceTerm}", `
-    + `and apply Replace all so every matching translation updates. Do not edit cells manually.`
+    + `and click the Replace button (such as "Replace 2 cells" or "Replace all"). `
+    + `Once the replacement finishes, stop — you are done. Do not edit cells manually.`
   let inputObserved = false
   let agent: AgentRun | null = null
   let outcome: Outcome = { verdict: "inconclusive", checks: {}, reason: "Verification did not complete." }

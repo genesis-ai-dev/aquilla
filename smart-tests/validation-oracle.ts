@@ -53,9 +53,10 @@ export function retractionLanded(
 }
 
 /**
- * A clean retraction leaves exactly the seeded `cell.validate` followed by a
+ * A clean retraction leaves exactly the seeded `cell.validate` and one
  * matching `cell.unvalidate` by the reviewer on the intended cell, with no
- * stray validation events on any other cell.
+ * stray validation events on any other cell. `GET /events` returns rows
+ * newest-first, so do not assume array order.
  */
 export function retractionLogClean(
   contract: ValidationContract, events: SeededFileEvent[],
@@ -63,15 +64,16 @@ export function retractionLogClean(
   const signOffs = events.filter((event) =>
     event.kind === "cell.validate" || event.kind === "cell.unvalidate")
   if (signOffs.length !== 2) return false
-  const [granted, withdrawn] = signOffs
+  const granted = signOffs.find((event) => event.kind === "cell.validate")
+  const withdrawn = signOffs.find((event) => event.kind === "cell.unvalidate")
+  if (!granted || !withdrawn) return false
   const matchesCell = (event: SeededFileEvent) =>
     event.cellId === undefined || event.cellId === contract.cellId
-  return granted.kind === "cell.validate"
-    && withdrawn.kind === "cell.unvalidate"
-    && granted.author === contract.author
+  return granted.author === contract.author
     && withdrawn.author === contract.author
     && matchesCell(granted)
     && matchesCell(withdrawn)
+    && withdrawn.id > granted.id
 }
 
 /**

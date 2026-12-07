@@ -388,7 +388,15 @@ interface CellKey {
  */
 export function seedsVirtualSourceRow(kind: string): boolean {
   if (kind.startsWith('source.cell.')) return kind !== 'source.cell.create'
-  return kind === 'cell.audio.attach' || kind === 'cast.assign' || kind === 'cell.label.set'
+  return (
+    kind === 'cell.audio.attach' ||
+    kind === 'cast.assign' ||
+    kind === 'cell.label.set' ||
+    // Timing edits write the source-side row too: without it a moved line
+    // (or one lane's timing) on a freshly imported file is lost on reload.
+    kind === 'cell.retime' ||
+    kind === 'cell.lane.retime'
+  )
 }
 
 function cellKeyOf(projectId: string, fileId: string, cellId: string): string {

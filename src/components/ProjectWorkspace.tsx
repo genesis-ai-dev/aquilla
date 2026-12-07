@@ -595,6 +595,7 @@ import {
   useVideoClockPlaying,
 } from "@/lib/timeline/video-clock"
 import { setVideoDurationSec, useVideoDurationSec } from "@/lib/timeline/video-duration"
+import { filmLinkDurationSec } from "@/lib/video/film-link-duration"
 import { uiSlotRef } from "@/lib/ui-slots"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { MediaPanelsMenu } from "@/components/timeline/MediaPanelsMenu"
@@ -15791,6 +15792,23 @@ export function ProjectWorkspace() {
     () => (lineUpOpen && activeFile && isAudioCueFile(activeFile) ? lineUpCandidates(activeFile, project?.files ?? []) : []),
     [lineUpOpen, activeFile, project?.files],
   )
+  // COMEANDSEE batch 2 (D15, board 79 B: "805 lines · same film, 42:06"): the
+  // Dub plays its Subtitles' film, so the length is that film's. Known when the
+  // film has played here; otherwise read once from its stream's playlists.
+  // Unknown (offline, an uploaded film not yet played) leaves the length off.
+  const lineUpFilmUrl = lineUpOpen ? (activeDubSubtitles?.coreMediaUrl ?? activeFile?.coreMediaUrl ?? null) : null
+  const lineUpFilmKnownSec = useVideoDurationSec(lineUpFilmUrl)
+  const [lineUpFilmReadSec, setLineUpFilmReadSec] = useState<{ url: string; sec: number } | null>(null)
+  useEffect(() => {
+    if (!lineUpFilmUrl || lineUpFilmKnownSec != null || !/^https?:/i.test(lineUpFilmUrl)) return
+    const abort = new AbortController()
+    void filmLinkDurationSec(lineUpFilmUrl, { signal: abort.signal }).then((sec) => {
+      if (!abort.signal.aborted && sec != null) setLineUpFilmReadSec({ url: lineUpFilmUrl, sec })
+    })
+    return () => abort.abort()
+  }, [lineUpFilmUrl, lineUpFilmKnownSec])
+  const lineUpFilmSec = lineUpFilmKnownSec
+    ?? (lineUpFilmReadSec && lineUpFilmReadSec.url === lineUpFilmUrl ? lineUpFilmReadSec.sec : null)
   const [lineUpNonce, setLineUpNonce] = useState(0)
   const startLineUp = useCallback(() => {
     setLineUpOpen(false)
@@ -24468,7 +24486,7 @@ export function ProjectWorkspace() {
         <LineUpDialog
           open
           candidates={lineUpCandidateList}
-          filmLength={videoDurationForTable ? formatFilmLength(videoDurationForTable) : null}
+          filmLength={lineUpFilmSec ? formatFilmLength(lineUpFilmSec) : null}
           onLineUp={startLineUp}
           onCancel={() => setLineUpOpen(false)}
         />

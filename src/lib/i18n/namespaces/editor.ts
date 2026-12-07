@@ -1270,7 +1270,7 @@ export const editor = defineNamespace({
     "editor.dub.pullLead": "Fills empty lines with the {language} of the subtitles they are linked to.",
     "editor.dub.pullLeadNoLanguage": "Fills empty lines with the translation of the subtitles they are linked to.",
     "editor.dub.pullFills": plural({ one: "empty line will be filled", other: "empty lines will be filled" }),
-    "editor.dub.pullKept": plural({ one: "already has text and stays as it is", other: "already have text and stay as they are" }),
+    "editor.dub.pullKept": plural({ one: "has your text and stays as it is", other: "have your text and stay as they are" }),
     "editor.dub.pullNoLink": plural({ one: "has no linked subtitle and stays empty", other: "have no linked subtitle and stay empty" }),
     "editor.dub.pullNotTranslated": plural({
       one: "is linked to subtitles not translated yet and stays empty",

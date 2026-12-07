@@ -4,6 +4,7 @@ import { useMilestoneWindowStart } from "@/hooks/useMilestoneWindowStart"
 import { useValidatedEvidenceVersion } from "@/hooks/useValidatedEvidenceVersion"
 import { authorNameFor, useLocalAuthorName } from "@/lib/store/local-author-name"
 import { fileDisplayName } from "@/lib/file-display-name"
+import { fileReferences, readBothWays, referenceLaneCells, useBothWays } from "@/lib/files/file-references"
 import { useShowExtensionDataFiles } from "@/lib/tools/show-data-files"
 import { recordModelCall, type RecordModelCall } from "@/lib/ai-interventions/client"
 import { useCharacterSheetCells } from "@/hooks/useCharacterSheetCells"
@@ -184,10 +185,6 @@ const FILE_DELIVERS_STEP = "file.delivers"
 interface FileDeliversStepData { fileId: string; before: LaneDelivers | null; after: LaneDelivers | null }
 /** COMEANDSEE slice 1: one whole pull, undone and redone as one batch. */
 const DUB_PULL_STEP = "dub.pull"
-/** COMEANDSEE batch 1 (D3, board 18): whether a Dub's lanes also show on its
- *  Subtitles file ("both ways"). Off until the References panel (batch 3)
- *  gives it its per-reference control. */
-const DUB_SHOWN_BOTH_WAYS = false
 /**
  * Slice 2 (80 I): `before` / `beforePulled` are set by Pull again, which
  * replaces a line that had text: Undo puts that text (and its pull record)
@@ -824,6 +821,9 @@ const TimelineEditor = lazy(() =>
 )
 const AgentWorkbench = lazy(() =>
   import("./agent/AgentWorkbench").then((m) => ({ default: m.AgentWorkbench })),
+)
+const ReferencesPanel = lazy(() =>
+  import("./timeline/ReferencesPanel").then((m) => ({ default: m.ReferencesPanel })),
 )
 const StationPanel = lazy(() =>
   import("@/components/station/StationPanel").then((m) => ({ default: m.StationPanel })),
@@ -5653,13 +5653,13 @@ export function ProjectWorkspace() {
    * COMEANDSEE batch 1 (D3, board 18): References go one way. A Subtitles file
    * whose Dub is in the project no longer carries the Dub's work: no heard
    * lines or their takes on its timeline or under its rows, no recording and
-   * no voices from it. The Dub's lanes would show here only "both ways", which
-   * has no control yet (the References panel, batch 3), so for now never.
+   * no voices from it. "Both ways" (the References panel, batch 3) shows the
+   * Dub's lines here as a read-only reference lane, never its editable rows.
    * Display and entry points only: nothing is written or moved. Not an
    * imported film, whose own lines hold its takes (AQU-2460).
    */
   const hideDubWork =
-    !DUB_SHOWN_BOTH_WAYS && audioCueSibling !== null && isSubtitleFile
+    audioCueSibling !== null && isSubtitleFile
     && !(activeFile?.coreMediaUrl ?? "").startsWith("frontier-audio://")
   const dubLinked = useDubLinkedText({
     projectId: project?.id ?? null,
@@ -15877,6 +15877,35 @@ export function ProjectWorkspace() {
     }
   }, [activeDubSubtitles, dubLinked.status, dubLinked.subtitles, dubLinked.links, cellStore, lineNumberFor, t])
 
+  // ── COMEANDSEE batch 3 (M2, board 18): References ──
+  // What this file shows (its anchor) and what shows it (files anchored to
+  // it), from the files' links alone (file-references.ts, q247–249).
+  const fileRefs = useMemo(
+    () => fileReferences(activeFile, hydratedProject?.files ?? []),
+    [activeFile, hydratedProject?.files],
+  )
+  const [refersBothWays, setRefersBothWays] = useBothWays(fileRefs.refersTo ? activeFileId : null)
+  // The newest file that refers here is the one the timeline follows
+  // (`audioCueSibling`); its "both ways" draws its lines as a reference lane.
+  const shownHereBy = fileRefs.referredBy[0] ?? null
+  const [shownHereBothWays] = useBothWays(shownHereBy?.id ?? null)
+  const bothWaysLane = useMemo<ReferenceLaneProps | null>(() => {
+    if (!hideDubWork || !shownHereBothWays || !audioCueSibling || shownHereBy?.id !== audioCueSibling.id || !audioCues) return null
+    const cells = referenceLaneCells(audioCues)
+    if (cells.length === 0) return null
+    const links = cueLinks
+    return {
+      name: fileDisplayName(audioCueSibling),
+      sub: t("editor.references.bothWaysLaneSub"),
+      cells,
+      // Here the open file's lines are the subtitles: the selected one rings
+      // the heard lines that perform it, and a heard line selects its first.
+      pairedIds: (cellId) => new Set(cellId ? (links.cuesForText.get(cellId) ?? []) : []),
+      heardFor: (heardId) => links.textForCue.get(heardId)?.[0] ?? null,
+      readout: () => null,
+    }
+  }, [hideDubWork, shownHereBothWays, audioCueSibling, shownHereBy?.id, audioCues, cueLinks, t])
+
   /** The subtitle rows a take on this cell counts towards. Without audio cues
    *  a take counts for its own cell, which is what it always did. */
   const linkedTextIdsFor = useCallback(
@@ -17668,6 +17697,7 @@ export function ProjectWorkspace() {
     fileId: activeFileId,
     timelineStacked,
     filmPresent: filmShown,
+    referencesPresent: fileRefs.refersTo !== null || fileRefs.referredBy.length > 0,
     start: mediaStart,
     left: dockLeft,
     // A hidden text panel stays mounted (frozen, or a tab behind the film), so
@@ -22796,7 +22826,7 @@ export function ProjectWorkspace() {
                     // COMEANDSEE batch 1 (D4, M1/D2): Line up in the Check menu,
                     // and on a Dub its Subtitles file's lines as the last row.
                     lineUp={timelineLineUp}
-                    referenceLane={dubReferenceLane}
+                    referenceLane={dubReferenceLane ?? bothWaysLane}
                     cueLinks={cueLinks}
                     cueLinksFailed={Boolean(cueLinksError)}
                     cueLinksPending={cueLinksPending}
@@ -23239,6 +23269,34 @@ export function ProjectWorkspace() {
               <CellRowsLoadStatus progress={cellLoadProgress} loading={cellsLoading} error={cellsError || carryOnWaitingOnRecordings} onRetryClick={retryCellsAndRecordings} />
               </>,
                     dock.hosts.text,
+                  )
+                : null}
+              {/* COMEANDSEE batch 3 (M2): References, a tab on the right. */}
+              {dock.hosts.references && timelineStacked && dock.view.present.includes("references")
+                ? createPortal(
+                    <Suspense fallback={null}>
+                      <ReferencesPanel
+                        refersTo={fileRefs.refersTo ? {
+                          id: fileRefs.refersTo.id,
+                          name: fileDisplayName(fileRefs.refersTo),
+                          status: dubLinked.status,
+                          readAt: dubLinked.readAt,
+                          onReadAgain: () => {
+                            void dubLinked.reload()
+                            dubLinked.refreshLinks()
+                          },
+                          bothWays: refersBothWays,
+                          onBothWaysChange: setRefersBothWays,
+                        } : null}
+                        referredBy={fileRefs.referredBy.map((f) => ({
+                          id: f.id,
+                          name: fileDisplayName(f),
+                          bothWays: f.id === shownHereBy?.id ? shownHereBothWays : readBothWays(f.id),
+                        }))}
+                        lineUp={activeDubSubtitles ? { toReview: dubReview?.actionable ?? null, onOpen: startLineUp } : null}
+                      />
+                    </Suspense>,
+                    dock.hosts.references,
                   )
                 : null}
               {/* AQU-2327: the Station, once — a tab beside Lines (the text). */}

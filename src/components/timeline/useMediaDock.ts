@@ -104,6 +104,9 @@ export interface UseMediaDockInput {
   timelineStacked: boolean
   /** A film is linked and shown (`shouldShowVideoPane`). */
   filmPresent: boolean
+  /** The file refers to another file, or another refers to it (COMEANDSEE
+   *  batch 3): the References tab. Absent: no tab. */
+  referencesPresent?: boolean
   /** The sizes this file starts from, by its kind (media-layout-start.ts). */
   start: StartingLayout
   left: DockLeftPanel
@@ -185,8 +188,8 @@ function moveKeepingScroll(root: HTMLElement, into: HTMLElement): void {
 }
 
 export function useMediaDock(input: UseMediaDockInput) {
-  const { fileId, timelineStacked, filmPresent, start, left, onBeforeHideText } = input
-  const presence = useMemo(() => ({ film: filmPresent }), [filmPresent])
+  const { fileId, timelineStacked, filmPresent, referencesPresent = false, start, left, onBeforeHideText } = input
+  const presence = useMemo(() => ({ film: filmPresent, references: referencesPresent }), [filmPresent, referencesPresent])
 
   const [layout, setLayout] = useState<DockLayout>(() => readStoredDock(fileId) ?? startDockLayout())
   // Per file, read on switch: the panels do not remount with the file. Read
@@ -317,7 +320,7 @@ export function useMediaDock(input: UseMediaDockInput) {
       el.dataset.mediaPanel = panel
       return el
     }
-    return { film: make("film"), text: make("text"), station: make("station") } as Record<DockPanel, HTMLDivElement | null>
+    return { film: make("film"), text: make("text"), station: make("station"), references: make("references") } as Record<DockPanel, HTMLDivElement | null>
   })
   // Moving a host and showing or hiding it changes the node itself, which a
   // value from state may not have done to it; the DOM work reaches the same
@@ -733,7 +736,7 @@ export function useMediaDock(input: UseMediaDockInput) {
         return
       }
       if (e.altKey && !mod && !e.shiftKey && !isTyping(e.target)) {
-        const target = ({ Digit1: "timeline", Digit2: "film", Digit3: "text", Digit4: "station" } as const)[e.code as "Digit1"]
+        const target = ({ Digit1: "timeline", Digit2: "film", Digit3: "text", Digit4: "station", Digit5: "references" } as const)[e.code as "Digit1"]
         if (target) {
           e.preventDefault()
           k.show(target)

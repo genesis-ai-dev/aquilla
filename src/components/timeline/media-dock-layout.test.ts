@@ -116,7 +116,7 @@ describe("the docking model", () => {
         JSON.stringify({ areas: { ll: ["film", "nope"], lr: ["film"] }, folded: { tl: "yes" }, fullUndo: ["ll", 3, "left:files"] }),
       )
       const l = readStoredDock("f1")!
-      expect(l.areas).toEqual({ ll: ["film"], lr: ["text", "station"] })
+      expect(l.areas).toEqual({ ll: ["film"], lr: ["text", "station", "references"] })
       expect(l.folded.tl).toBe(false)
       expect(l.fullUndo).toEqual(["ll", "left:files"])
       localStorage.setItem("aquilla:mediaDock:f1", "{not json")

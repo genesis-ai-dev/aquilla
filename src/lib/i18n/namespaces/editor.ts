@@ -1103,6 +1103,22 @@ export const editor = defineNamespace({
     "editor.timeline.cueLinkTitleFiles": "Pairings · {dub} ← {subtitles}",
     "editor.column.dubSourceNoun": "heard lines",
     "editor.column.dubTargetNoun": "script",
+    // COMEANDSEE batch 3 (M2, board 18): the References panel in the media
+    // view's dock, and the lane a referring file draws "both ways".
+    "editor.references.title": "References",
+    "editor.references.outHint":
+      "Shown read-only as its own row on the timeline and beside each line in the recorder, and as text you can pull in. Paired by time.",
+    "editor.references.statusReading": "Reading…",
+    "editor.references.statusRead": "Read {time}",
+    "editor.references.statusError": "Couldn't read it",
+    "editor.references.readAgain": "Read again",
+    "editor.references.bothWays": "Show this file there too (both ways)",
+    "editor.references.inHint": "{file} shows itself here too (both ways), as a read-only row on the timeline.",
+    "editor.references.emptyReferredBy": "No references. {file} refers to this file; tick “both ways” there to see it here.",
+    "editor.references.referredBy": "{file} refers to this file; tick “both ways” there to see it here.",
+    "editor.references.lineUp": "Line up",
+    "editor.references.openPairings": "Open the Pairings",
+    "editor.references.bothWaysLaneSub": "both ways · reference",
     "editor.milestone.heardLinesRange": "Heard lines {range}",
     "editor.milestone.heardLineCount": plural({ one: "{count} heard line", other: "{count} heard lines" }),
     "editor.timeline.laneUntimed": "Untimed",
@@ -8732,6 +8748,79 @@ export const editor = defineNamespace({
           "On a Dub file, follows the target language's name in the table's Target column heading: " +
           "'Target [Spanish] script'. The script is the words the dubbing actors say.",
         maxLength: 20,
+      },
+      "editor.references.title": {
+        description:
+          "Name of a panel in the media view (a tab beside Lines and Station, and a row in the Panels menu): " +
+          "the other files of the project this file shows beside its own lines, and the files that show it.",
+        maxLength: 20,
+      },
+      "editor.references.outHint": {
+        description:
+          "Under the other file's name in the References panel: what referring to that file does. Its lines " +
+          "appear read-only as their own row on this file's timeline and next to each line in the recording " +
+          "window, and their text can be pulled into this file. 'Paired by time': each line is matched to the " +
+          "other file's lines that play at the same time.",
+      },
+      "editor.references.statusReading": {
+        description: "Small status beside the other file's name in the References panel while its lines are being read.",
+        maxLength: 20,
+      },
+      "editor.references.statusRead": {
+        description:
+          "Small green status beside the other file's name in the References panel: its lines were read at this " +
+          "time of day. They are not re-read by themselves; 'Read again' does that.",
+        placeholders: { time: "A time of day, e.g. '14:02'." },
+        maxLength: 24,
+      },
+      "editor.references.statusError": {
+        description:
+          "Small amber status beside the other file's name in the References panel: its lines could not be read " +
+          "(usually offline). The Read again button beside it tries again.",
+        maxLength: 24,
+      },
+      "editor.references.readAgain": {
+        description: "Tooltip and screen-reader name of the small refresh button that reads the other file's lines again.",
+        maxLength: 24,
+      },
+      "editor.references.bothWays": {
+        description:
+          "Checkbox in the References panel. When ticked, this file also appears on the other file's timeline, " +
+          "as a read-only row, for the person who ticked it. 'There' is the other file named above.",
+        maxLength: 50,
+      },
+      "editor.references.inHint": {
+        description:
+          "In the References panel of a file that another file refers to, when that other file has 'both ways' on: " +
+          "it also appears on this file's timeline, read-only.",
+        placeholders: { file: "The referring file's name, e.g. '207 · Dub'." },
+      },
+      "editor.references.emptyReferredBy": {
+        description:
+          "The References panel of a file that shows no other file, when another file refers to it: how to make " +
+          "that file appear here too. 'There' is that file; the quoted words are the checkbox's label.",
+        placeholders: { file: "The referring file's name, e.g. '207 · Dub'." },
+      },
+      "editor.references.referredBy": {
+        description:
+          "The same as the 'No references…' line, when this file already shows something else in the panel.",
+        placeholders: { file: "The referring file's name, e.g. '207 · Dub'." },
+      },
+      "editor.references.lineUp": {
+        description:
+          "Heading in the References panel of a file that refers to another: matching this file's lines with " +
+          "the other file's lines. Followed by how many pairings are worth a look.",
+        maxLength: 20,
+      },
+      "editor.references.openPairings": {
+        description: "Button beside 'Line up' in the References panel: opens the Pairings list, where each match is reviewed.",
+        maxLength: 24,
+      },
+      "editor.references.bothWaysLaneSub": {
+        description:
+          "10px sub-label under a read-only timeline row showing another file's lines, which appears because " +
+          "that file has 'both ways' on. The row's own name is the other file's name.",
+        maxLength: 32,
       },
       "editor.milestone.heardLinesRange": {
         description:

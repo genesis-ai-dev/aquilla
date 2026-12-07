@@ -60,6 +60,9 @@ export interface UseDubLinkedTextResult {
    *  number too, for the reference lane and the Pairings list). */
   subtitles: ReadonlyMap<string, DubSubtitleLine>
   status: DubLinkedStatus
+  /** When the last read of the subtitles landed (ms), for the References
+   *  panel's "Read 14:02" (batch 3). Null before the first. */
+  readAt: number | null
   reload(): Promise<ReadonlyMap<string, DubSubtitleLine> | null>
   /** Dub line id → what the last pull put there (only lines with a record). */
   pulled: ReadonlyMap<string, string>
@@ -88,6 +91,7 @@ export function useDubLinkedText({
   })
   const [subtitles, setSubtitles] = useState<ReadonlyMap<string, DubSubtitleLine>>(EMPTY)
   const [status, setStatus] = useState<DubLinkedStatus>("idle")
+  const [readAt, setReadAt] = useState<number | null>(null)
   const generationRef = useRef(0)
   // The caller builds `getToken` inline; key the read on the ids alone.
   const getTokenRef = useRef(getToken)
@@ -109,6 +113,7 @@ export function useDubLinkedText({
       const byId = subtitleLinesFromRows(rows, lane)
       setSubtitles(byId)
       setStatus("ready")
+      setReadAt(Date.now())
       return byId
     } catch (cause) {
       if (generation !== generationRef.current) return null
@@ -170,6 +175,6 @@ export function useDubLinkedText({
 
   return {
     links, linksLoaded, linksError: Boolean(linksReadError), linkRows, rejected, setLinkLocally, refreshLinks,
-    subtitles, status, reload: read, pulled, patchPulled,
+    subtitles, status, readAt, reload: read, pulled, patchPulled,
   }
 }

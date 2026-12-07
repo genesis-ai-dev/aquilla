@@ -360,6 +360,7 @@ export const ms: Catalog = {
   "error.network.elevationRequired": "Sahkan dengan kod pentadbir anda, kemudian cuba lagi.",
   "error.network.notFound": "Item itu tidak lagi wujud{contextSuffix}.",
   "error.network.conflict": "Konflik berlaku{contextSuffix} — sila muat semula dan cuba lagi.",
+  "error.network.lastProjectOwner": "Projek ini memerlukan sekurang-kurangnya seorang pemilik. Berikan peranan Pemilik kepada orang lain sebelum mengalih keluar pemilik ini.",
   "error.network.gone": "Item itu telah dibuang secara kekal{contextSuffix}.",
   "error.network.tooManyRequests": "Terlalu banyak permintaan — sila tunggu sebentar dan cuba lagi.",
   "error.network.serverError": "Sesuatu tidak kena pada pelayan. Sila cuba lagi sebentar lagi.",

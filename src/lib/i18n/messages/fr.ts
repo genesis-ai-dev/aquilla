@@ -354,6 +354,7 @@ export const fr: Catalog = {
   "error.network.elevationRequired": "Vérifiez votre identité avec votre code administrateur, puis réessayez.",
   "error.network.notFound": "Cet élément n'existe plus{contextSuffix}.",
   "error.network.conflict": "Un conflit est survenu{contextSuffix} — veuillez actualiser et réessayer.",
+  "error.network.lastProjectOwner": "Ce projet doit avoir au moins un propriétaire. Attribuez le rôle Propriétaire à une autre personne avant de retirer ce propriétaire.",
   "error.network.gone": "Cet élément a été définitivement supprimé{contextSuffix}.",
   "error.network.tooManyRequests": "Trop de requêtes — veuillez patienter un instant et réessayer.",
   "error.network.serverError": "Un problème est survenu sur le serveur. Veuillez réessayer dans un instant.",

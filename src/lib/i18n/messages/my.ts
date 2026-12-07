@@ -362,6 +362,7 @@ export const my: Catalog = {
   "error.network.elevationRequired": "သင်၏ စီမံခန့်ခွဲသူကုဒ်ဖြင့် အတည်ပြုပြီး ထပ်ကြိုးစားပါ။",
   "error.network.notFound": "ထိုအရာ မရှိတော့ပါ{contextSuffix}။",
   "error.network.conflict": "ပဋိပက္ခ တစ်ခု ဖြစ်ပွားခဲ့ပါသည်{contextSuffix} — ကျေးဇူးပြု၍ စာမျက်နှာကို ပြန်လည်ဖွင့်ပြီး ထပ်မံကြိုးစားပါ။",
+  "error.network.lastProjectOwner": "ဤပရောဂျက်တွင် အနည်းဆုံး ပိုင်ရှင်တစ်ဦး ရှိရပါမည်။ ဤပိုင်ရှင်ကို မဖယ်ရှားမီ အခြားသူတစ်ဦးအား ပိုင်ရှင်အခန်းကဏ္ဍ ပေးပါ။",
   "error.network.gone": "ထိုအရာကို အပြီးတိုင် ဖယ်ရှားလိုက်ပါပြီ{contextSuffix}။",
   "error.network.tooManyRequests": "တောင်းဆိုမှု များလွန်းနေပါသည် — ခဏစောင့်ပြီး ထပ်မံကြိုးစားပါ။",
   "error.network.serverError": "ဆာဗာတွင် တစ်ခုခု မှားယွင်းသွားပါသည်။ ခဏအကြာတွင် ထပ်မံကြိုးစားပါ။",

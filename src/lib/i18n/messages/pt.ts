@@ -376,6 +376,7 @@ export const pt: Catalog = {
   "error.network.elevationRequired": "Verifique com seu código de administrador e tente novamente.",
   "error.network.notFound": "Esse item não existe mais{contextSuffix}.",
   "error.network.conflict": "Houve um conflito{contextSuffix} — atualize e tente novamente.",
+  "error.network.lastProjectOwner": "Este projeto precisa de pelo menos um proprietário. Atribua a função de Proprietário a outra pessoa antes de remover este proprietário.",
   "error.network.gone": "Esse item foi removido permanentemente{contextSuffix}.",
   "error.network.tooManyRequests": "Muitas solicitações — espere um momento e tente novamente.",
   "error.network.serverError": "Algo deu errado no servidor. Tente novamente em instantes.",

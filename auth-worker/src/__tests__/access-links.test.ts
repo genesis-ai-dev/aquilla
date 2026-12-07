@@ -288,24 +288,31 @@ describe("POST /api/v2/access-links/:token/redeem", () => {
     expect(row?.locked_until).not.toBeNull()
   })
 
-  it("counts every failed attempt exactly once under concurrent guesses (no lost updates)", async () => {
-    // [Pen test] Auth & session mgmt (2026-07-27): the old read-then-write
-    // (SELECT failed_attempts, then UPDATE with the value read earlier) let
-    // parallel guesses race the counter — several requests could read the
-    // same value before any of them wrote the increment back, undercounting
-    // failures. Firing N concurrent wrong-PIN redemptions must land exactly N
-    // increments.
+  it("compares at most five guesses when many are sent together", async () => {
+    // [Pen test] Auth & session (2026-12-07): the lock was judged from the row
+    // read before the slow hash and the failure counted after it, so guesses
+    // sent together were all compared — the counter reached N, which is what
+    // this test used to assert, and the five-guess lock stopped none of them.
+    // Each guess is now charged, and the lock re-read, before it is compared.
     const token = await setup("4821")
-    const N = 8
+    const N = 8 // the test pool allows eight statements in flight
     const results = await Promise.all(Array.from({ length: N }, () => redeem(token, "0000")))
     for (const r of results) expect(r.status).toBe(401)
 
     const row = await env.AQUILLA_PG.prepare(
-      "SELECT failed_attempts FROM project_access_links WHERE token = ?",
+      "SELECT failed_attempts, locked_until FROM project_access_links WHERE token = ?",
     )
       .bind(token)
-      .first<{ failed_attempts: number }>()
-    expect(row?.failed_attempts).toBe(N)
+      .first<{ failed_attempts: number; locked_until: string | null }>()
+    expect(row?.failed_attempts).toBe(5)
+    expect(row?.locked_until).not.toBeNull()
+  })
+
+  it("does not let the right PIN through alongside a burst of wrong ones once the lock trips", async () => {
+    const token = await setup("4821")
+    for (let i = 0; i < 5; i++) expect((await redeem(token, "0000")).status).toBe(401)
+    const results = await Promise.all(Array.from({ length: 6 }, () => redeem(token, "4821")))
+    for (const r of results) expect(r.status).toBe(401)
   })
 
   it("revokes the link once lifetime failures hit the cap, even after lockouts expire", async () => {

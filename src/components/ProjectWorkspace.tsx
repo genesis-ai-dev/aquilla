@@ -254,6 +254,7 @@ import {
   timelineCellsForMilestoneSplit, timelineChaptersOf, type TimelineChapter,
 } from "@/lib/timeline/sequence-timeline"
 import { useMilestoneSplit } from "@/lib/store/milestone-split-pref"
+import { getPlayThrough } from "@/lib/store/play-through-pref"
 import { filmAndSourcesShown } from "@/lib/media/film-and-sources"
 import { applyChapterPick, nextChapterForPlayAll, planChapterPick, rowEndsPlayback } from "@/lib/timeline/chapter-pick"
 import { pauseAllTransports } from "@/lib/audio/transport-pause"
@@ -17307,6 +17308,24 @@ export function ProjectWorkspace() {
   )
   // The bottom strip reads its own audio and merges it in; it gets the same
   // lines by id (the heard lines, already merged, when it plays them).
+  // Sam, Dec 7: the chapters (a book) or milestones the play bar's "Play
+  // through" switch is about: the file's own divisions, whether or not the
+  // timeline is split into them. Fewer than two, and there is no switch.
+  const playDivisions = useMemo(
+    () => (timelineEditorVisible
+      ? readAtVersion(cellStoreVersion, () => cellStore.getNavigationIndex())
+      : EMPTY_MILESTONE_PAGES),
+    [timelineEditorVisible, cellStore, cellStoreVersion],
+  )
+  const playThrough = useMemo(() => {
+    if (playDivisions.length < 2) return null
+    const divisionByCell = new Map<string, string>()
+    for (const division of playDivisions) for (const id of division.cellIds) divisionByCell.set(id, division.key)
+    return {
+      kind: sequenceTimeline ? ("chapters" as const) : ("milestones" as const),
+      divisionOf: (cellId: string) => divisionByCell.get(cellId) ?? null,
+    }
+  }, [playDivisions, sequenceTimeline])
   const timelineBarCells = useMemo(
     () => stripLinesFor(playbackCells, timelineCells, audioMergedCells, legacyCells),
     [audioMergedCells, legacyCells, timelineCells, playbackCells],
@@ -17400,10 +17419,11 @@ export function ProjectWorkspace() {
   useEffect(() => onQueueRanOut((ctx) => {
     const run = chapterRunRef.current
     // Sam, Nov 12: nor a run of chosen lines ("Play selected").
-    // Split into milestones plays the page on screen and stops. The arrows
-    // turn the page; starting the next milestone here would play lines the
-    // timeline is no longer drawing.
-    if (!run || ctx.snapshot || ctx.only || run.oneMilestone) return
+    // Sam, Dec 7: the play bar's "Play through" switch decides whether Play
+    // goes on into the next chapter or milestone, the same with the timeline
+    // split into milestones or not. Split, going on turns the page first
+    // (`setChosenScopeKey` below), so the timeline draws the lines that play.
+    if (!run || ctx.snapshot || ctx.only || !getPlayThrough()) return
     const played = chapterOfCell(run.chapters, ctx.cells[0]?.id)
     if (!played) return
     // A run that already holds the later chapters plays them itself. Starting
@@ -22386,6 +22406,7 @@ export function ProjectWorkspace() {
                 freeTiming={timingMode === "audioFirst"}
                 lane={activeLane}
                 programmeTracks={programmeTracks}
+                playThrough={playThrough}
               />
             ) : null}
             {/* i18n-exempt "tray" is a footnote view-mode token, not copy */}

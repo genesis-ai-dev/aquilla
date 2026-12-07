@@ -5,15 +5,17 @@
 // voicing a single line, but listening to the take in sequence happens here.
 
 import { progressSpanFraction, progressSpanSec } from "@/lib/audio/transport"
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react"
 import {
-  ChevronDown, Pause, Play, SkipBack, SkipForward, Volume2, VolumeX,
+  Pause, Play, SkipBack, SkipForward, SlidersHorizontal, Volume2, VolumeX,
 } from "lucide-react"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { Spinner } from "@/components/ui/spinner"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Slider } from "@/components/ui/slider"
+import { Switch } from "@/components/ui/switch"
+import { setPlayThrough, usePlayThrough } from "@/lib/store/play-through-pref"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { VoiceAvatar } from "@/components/voice/VoiceAvatar"
 import { cn } from "@/lib/utils"
@@ -36,7 +38,6 @@ import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
 import type { FrontierSession } from "@/lib/frontier/types"
 
-const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const
 
 interface Props {
   cells: CellData[]
@@ -82,6 +83,13 @@ interface Props {
    * nothing else: the status lives in the top bar's ring.
    */
   variant?: "bar" | "strip"
+  /**
+   * Sam, Dec 7: the file's chapters (a book) or milestones, for the settings
+   * button's "Play through" switch. `divisionOf` names the chapter or
+   * milestone a line is in. Absent: the file has neither, and the switch is
+   * not shown.
+   */
+  playThrough?: { kind: "chapters" | "milestones"; divisionOf: (cellId: string) => string | null } | null
 }
 
 /** A running clock: the whole seconds gone by. Past an hour, `h:mm:ss`. */
@@ -103,7 +111,7 @@ function fmtLength(s: number): string {
 export function VoicePlaybackBar({
   cells: rawCells, projectId, session, settings, onActiveCell, startCellId, coreMediaUrl,
   videoPaneOnScreen = false, timelineDurationSec = 0, virtualSoundingCellId = null, freeTiming = false, below,
-  lane, variant = "bar", programmeTracks,
+  lane, variant = "bar", programmeTracks, playThrough = null,
 }: Props) {
   const t = useT()
 
@@ -221,6 +229,34 @@ export function VoicePlaybackBar({
 
   const isPlaying = transport.playing
   const isLoading = transport.kind === "loading" || !audioLoaded
+
+  // Sam, Dec 7: with "Play through" off, Play stops where the next chapter or
+  // milestone begins. A run of the whole book plays every chapter itself, so
+  // the stop is made here, as the playhead crosses into the next one, by the
+  // same pause the button makes (whichever engine drives). A run that plays
+  // out at its own end is the workspace's (`onQueueRanOut`), which then does
+  // not go on. Paused, the next press of Play starts the new one.
+  const playThroughOn = usePlayThrough()
+  const divisionOf = playThrough?.divisionOf
+  const playingDivisionRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!isPlaying || !activeCell || !divisionOf) {
+      if (!isPlaying) playingDivisionRef.current = null
+      return
+    }
+    const now = divisionOf(activeCell.id)
+    const was = playingDivisionRef.current
+    playingDivisionRef.current = now
+    if (playThroughOn || was == null || now == null || now === was) return
+    playingDivisionRef.current = null
+    if (drivesVideo) videoController?.pause()
+    else pauseQueue()
+  }, [isPlaying, activeCell, divisionOf, playThroughOn, drivesVideo, videoController])
+  const changeRate = useCallback((r: number) => {
+    // EVERY ENGINE THAT IS SOUNDING (see the bar's speed comment below).
+    setQueueRate(r)
+    if (drivesVideo) videoController?.setRate(r)
+  }, [drivesVideo, videoController])
 
   const startAt = useCallback((from: number, explicit = false) => {
     if (!session?.jwt) return
@@ -359,9 +395,27 @@ export function VoicePlaybackBar({
         data-testid="media-play-strip"
         className="@container relative flex h-10 shrink-0 items-center border-t border-border bg-muted/30 px-2"
       >
-        <span className="hidden shrink-0 text-[11.5px] tabular-nums text-muted-foreground @md:inline" data-testid="transport-time">
-          {fmtTime(currentTime)} / {fmtLength(shownLengthSec)}
-        </span>
+        {/* Sam, Dec 7: the time, then the volume and its mute, at the left. */}
+        <div className="flex min-w-0 shrink-0 items-center gap-2">
+          <span className="hidden shrink-0 text-[11.5px] tabular-nums text-muted-foreground @md:inline" data-testid="transport-time">
+            {fmtTime(currentTime)} / {fmtLength(shownLengthSec)}
+          </span>
+          <VolumeControl
+            compact
+            withSlider
+            volume={volume}
+            muted={drivesVideo ? !sourceAudible : volume === 0}
+            what={drivesVideo ? "the film's own sound" : "playback"}
+            onChange={(v) => (drivesVideo ? videoController?.setVolume(v) : setQueueVolume(v))}
+            onToggleMute={() => {
+              if (drivesVideo && fileId) {
+                toggleAudibility(fileId, "source")
+                return
+              }
+              setQueueVolume(volume === 0 ? 1 : 0)
+            }}
+          />
+        </div>
         <div className="absolute left-1/2 flex -translate-x-1/2 items-center gap-1" data-testid="top-transport">
           <IconButton small title={t("audio.playbackBar.previousLine")} disabled={!canPlay} onClick={() => stepLine(-1)}>
             <SkipBack className="h-3.5 w-3.5" />
@@ -387,29 +441,9 @@ export function VoicePlaybackBar({
             <SkipForward className="h-3.5 w-3.5" />
           </IconButton>
         </div>
+        {/* Sam, Dec 7: speed and "Play through" behind one settings button. */}
         <div className="ms-auto flex shrink-0 items-center gap-1">
-          <SpeedButton
-            compact
-            rate={rate}
-            onChange={(r) => {
-              setQueueRate(r)
-              if (drivesVideo) videoController?.setRate(r)
-            }}
-          />
-          <VolumeControl
-            compact
-            volume={volume}
-            muted={drivesVideo ? !sourceAudible : volume === 0}
-            what={drivesVideo ? "the film's own sound" : "playback"}
-            onChange={(v) => (drivesVideo ? videoController?.setVolume(v) : setQueueVolume(v))}
-            onToggleMute={() => {
-              if (drivesVideo && fileId) {
-                toggleAudibility(fileId, "source")
-                return
-              }
-              setQueueVolume(volume === 0 ? 1 : 0)
-            }}
-          />
+          <PlaySettings compact rate={rate} onRate={changeRate} playThrough={playThrough?.kind ?? null} />
         </div>
       </div>
     )
@@ -454,8 +488,9 @@ export function VoicePlaybackBar({
 
         {/* Transport */}
         <div className="flex shrink-0 items-center gap-0.5 self-center">
-          <SpeedButton
+          <PlaySettings
             rate={rate}
+            playThrough={playThrough?.kind ?? null}
             // EVERY ENGINE THAT IS SOUNDING, not whichever one drives
             // (2026-08-27, verified by Sam on a real film). The dubs always
             // fire through the queue's overlay pool no matter who owns the
@@ -465,11 +500,8 @@ export function VoicePlaybackBar({
             // clock) and then played at 1x internally: every take started on
             // cue and drifted within itself while the film ran fast. The
             // elements keep their pitch at speed by browser default, same as
-            // the film.
-            onChange={(r) => {
-              setQueueRate(r)
-              if (drivesVideo) videoController?.setRate(r)
-            }}
+            // the film. (`changeRate`.)
+            onRate={changeRate}
           />
           <IconButton title={t("audio.playbackBar.previousLine")} disabled={!canPlay} onClick={() => stepLine(-1)}>
             <SkipBack className="h-4 w-4" />
@@ -584,52 +616,93 @@ function BarScrubber({ fraction, onSeek, disabled }: {
   )
 }
 
-function SpeedButton({ rate, onChange, compact = false }: { rate: number; onChange: (r: number) => void; compact?: boolean }) {
+/** Speeds the slider snaps to: steps of 0.05× from 0.5× to 2×. */
+const SPEED_MIN = 0.5
+const SPEED_MAX = 2
+function fmtRate(r: number): string {
+  return String(Math.round(r * 100) / 100)
+}
+
+/**
+ * Sam, Dec 7: one settings button where the speed menu was. Inside: the speed
+ * on a slider (0.5× to 2×, with a way back to 1×), and, on a file with
+ * chapters or milestones, whether Play carries on into the next one.
+ */
+function PlaySettings({ rate, onRate, playThrough, compact = false }: {
+  rate: number
+  onRate: (r: number) => void
+  playThrough: "chapters" | "milestones" | null
+  compact?: boolean
+}) {
   const t = useT()
-  const [open, setOpen] = useState(false)
+  const on = usePlayThrough()
+  const label = t("audio.playbackBar.playSettings")
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <AppTooltip content={t("audio.playbackBar.playbackSpeed")}>
+    <Popover>
+      <AppTooltip content={label}>
         <PopoverTrigger
           render={
-            compact ? (
-              // The strip's outlined "1× ⌄", 22 px tall.
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                className="h-[22px] gap-0.5 px-1.5 tabular-nums"
-                data-testid="transport-speed"
-              >
-                {rate}×
-                <ChevronDown className="size-3" />
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                variant="ghost"
-                className="min-w-9 px-1.5 tabular-nums"
-              >
-                {rate}x
-              </Button>
-            )
+            <Button
+              type="button"
+              variant="ghost"
+              size={compact ? "icon-xs" : "icon-sm"}
+              aria-label={label}
+              data-testid="transport-settings"
+            >
+              <SlidersHorizontal className="size-4" />
+            </Button>
           }
         />
       </AppTooltip>
-      <PopoverContent align="center" side="top" className="w-24 p-1">
-        {SPEEDS.map((s) => (
-          <button
-            key={s}
-            type="button"
-            onClick={() => { onChange(s); setOpen(false) }}
-            className={cn(
-              "flex w-full items-center justify-center rounded px-2 py-1 text-sm tabular-nums hover:bg-accent/50",
-              s === rate && "bg-primary/10 font-medium",
-            )}
-          >
-            {s}x
-          </button>
-        ))}
+      <PopoverContent align="end" side="top" className="w-64 p-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium">{t("audio.playbackBar.playbackSpeed")}</span>
+          <span className="flex items-center gap-2">
+            {rate !== 1 ? (
+              <button
+                type="button"
+                onClick={() => onRate(1)}
+                className="text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+              >
+                {t("audio.playbackBar.speedBackToNormal")}
+              </button>
+            ) : null}
+            <span className="min-w-9 text-end text-xs tabular-nums" data-testid="transport-speed">{fmtRate(rate)}×</span>
+          </span>
+        </div>
+        <Slider
+          min={SPEED_MIN}
+          max={SPEED_MAX}
+          step={0.05}
+          value={[rate]}
+          onValueChange={(next) => {
+            const v = Array.isArray(next) ? next[0] : next
+            onRate(Math.round(v * 100) / 100)
+          }}
+          aria-label={t("audio.playbackBar.playbackSpeed")}
+          className="mt-2.5"
+        />
+        <div className="mt-1.5 flex justify-between text-[10px] tabular-nums text-muted-foreground">
+          <span>{SPEED_MIN}×</span>
+          <span>{SPEED_MAX}×</span>
+        </div>
+        {playThrough ? (
+          // A div, not a label: a label around the switch sends its click on to
+          // the switch a second time, and the switch flips back.
+          <div className="mt-3 flex items-start justify-between gap-3 border-t border-border pt-3">
+            <span className="min-w-0">
+              <span id="play-through-label" className="block text-xs font-medium">
+                {playThrough === "chapters" ? t("audio.playbackBar.playThroughChapters") : t("audio.playbackBar.playThroughMilestones")}
+              </span>
+              <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                {playThrough === "chapters"
+                  ? (on ? t("audio.playbackBar.playThroughChaptersOn") : t("audio.playbackBar.playThroughChaptersOff"))
+                  : (on ? t("audio.playbackBar.playThroughMilestonesOn") : t("audio.playbackBar.playThroughMilestonesOff"))}
+              </span>
+            </span>
+            <Switch size="sm" className="mt-0.5" checked={on} onCheckedChange={(v) => setPlayThrough(v)} aria-labelledby="play-through-label" data-testid="transport-play-through" />
+          </div>
+        ) : null}
       </PopoverContent>
     </Popover>
   )
@@ -653,6 +726,7 @@ function VolumeControl({
   onChange,
   onToggleMute,
   compact = false,
+  withSlider = false,
 }: {
   volume: number
   muted: boolean
@@ -663,8 +737,10 @@ function VolumeControl({
   what: string
   onChange: (v: number) => void
   onToggleMute: () => void
-  /** The media view's strip: the speaker alone, and it mutes where it sits. */
+  /** The media view's strip: a small speaker. */
   compact?: boolean
+  /** Sam, Dec 7: the strip shows the slider too, beside the time. */
+  withSlider?: boolean
 }) {
   const t = useT()
   const label = `${muted ? t("audio.playbackBar.unmute") : t("audio.playbackBar.mute")} ${what}`
@@ -685,7 +761,7 @@ function VolumeControl({
   )
   // The strip has no room for a slider, and opening one hid the mute behind a
   // second click. The speaker itself is the mute.
-  if (compact) return speaker
+  if (compact && !withSlider) return speaker
   return (
     <div className="flex items-center gap-2">
       {speaker}
@@ -703,7 +779,8 @@ function VolumeControl({
           if (muted && v > 0) onToggleMute()
         }}
         aria-label={t("common.volume")}
-        className="hidden w-24 sm:block"
+        className={compact ? "hidden w-20 @sm:block" : "hidden w-24 sm:block"}
+        data-testid={compact ? "transport-volume-slider" : undefined}
       />
     </div>
   )

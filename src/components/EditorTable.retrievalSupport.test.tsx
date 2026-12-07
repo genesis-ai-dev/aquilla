@@ -1,6 +1,6 @@
 /**
- * Retrieval-support summary — WHY: the line "Cell estimate {p}% · local trend
- * {p}%" lives in a paragraph that is deliberately muted, and the figures are
+ * Retrieval-support summary — WHY: the line "Project estimate {p}% · nearby
+ * average {p}%" lives in a paragraph that is deliberately muted, and the figures are
  * the only things in it a reviewer is reading for. Both carry
  * `font-medium text-foreground` to lift them out of that paragraph; an earlier
  * i18n pass interpolated figures like these as bare text, so the numbers sank
@@ -93,7 +93,7 @@ function makeStore(): CellStore {
       value: "hello",
       valueHtml: null,
       type: "text",
-      canonicalRef: "GEN 1:1",
+      canonicalRef: null,
       anchorCellId: null,
       eventId: "cell-1-source",
       sourceEventId: null,
@@ -108,12 +108,43 @@ function makeStore(): CellStore {
       value: "bonjour",
       valueHtml: null,
       type: "text",
-      canonicalRef: "GEN 1:1",
+      canonicalRef: null,
       anchorCellId: null,
       eventId: "cell-1-target",
       sourceEventId: "cell-1-source",
       lastEditor: "tester",
       lastEditAt: 2,
+      validated: false,
+      wordCount: 1,
+      endorsementCount: 3,
+    },
+    {
+      cellId: "cell-2",
+      side: "source",
+      value: "world",
+      valueHtml: null,
+      type: "text",
+      canonicalRef: null,
+      anchorCellId: null,
+      eventId: "cell-2-source",
+      sourceEventId: null,
+      lastEditor: null,
+      lastEditAt: 3,
+      validated: false,
+      wordCount: 1,
+    },
+    {
+      cellId: "cell-2",
+      side: "target",
+      value: "monde",
+      valueHtml: null,
+      type: "text",
+      canonicalRef: null,
+      anchorCellId: null,
+      eventId: "cell-2-target",
+      sourceEventId: "cell-2-source",
+      lastEditor: "tester",
+      lastEditAt: 4,
       validated: false,
       wordCount: 1,
       endorsementCount: 3,
@@ -141,7 +172,7 @@ describe("EditorTable retrieval-support summary", () => {
             previews={new Map()}
             onCompleteSingle={() => {}}
             onCompleteBatch={() => {}}
-            healthMap={new Map([["cell-1", 72]])}
+            healthMap={new Map([["cell-1", 72], ["cell-2", 95]])}
             lineNumbersEnabled={false}
             cellLabelsEnabled={false}
             sourceTextDirection="ltr"
@@ -151,21 +182,21 @@ describe("EditorTable retrieval-support summary", () => {
       </QueryClientProvider>,
     )
 
-    fireEvent.click(await screen.findByRole("button", { name: "Open cell details" }))
+    fireEvent.click((await screen.findAllByRole("button", { name: "Open cell details" }))[0])
     fireEvent.click(await screen.findByRole("tab", { name: "Health" }))
 
-    // Assert the elements and their classes: "Cell estimate 72% · local trend
-    // 72%" reads identically flattened, so a text-only assertion would have
-    // passed on a version that lost the emphasis.
-    const figures = screen.getAllByText("72%")
-    expect(figures).toHaveLength(2)
-    for (const figure of figures) {
+    // Assert the elements and their classes: "Project estimate 72% · nearby
+    // average 82%" reads identically flattened, so a text-only assertion would
+    // have passed on a version that lost the emphasis.
+    const estimateFigure = screen.getByText("72%")
+    const trendFigure = screen.getByText("82%")
+    for (const figure of [estimateFigure, trendFigure]) {
       expect(figure.tagName).toBe("SPAN")
       expect(figure).toHaveClass("font-medium")
       expect(figure).toHaveClass("text-foreground")
     }
-    expect(figures[0].parentElement?.textContent).toBe(
-      "Cell estimate 72% · local trend 72%",
+    expect(estimateFigure.parentElement?.textContent).toBe(
+      "Project estimate 72% · nearby average 82%",
     )
   })
 })

@@ -1367,6 +1367,11 @@ const TRACK_RENDER: Record<
 
 const NO_SUMMARY_SPANS: SummarySpan[] = []
 const NO_RINGED: ReadonlySet<string> = new Set()
+/** The Check menu's Line up item: the Pairings drawer's own violet link
+ *  (COMEANDSEE batch 1, board 9). */
+function LineUpIcon({ className }: { className?: string }) {
+  return <Link2 className={cn(className, "text-violet-600 dark:text-violet-400")} />
+}
 
 /**
  * The colour of the dot beside a track's name.
@@ -2619,7 +2624,7 @@ export function TimelineEditor({
       items.push({
         id: "check-line-up",
         label: lineUp.label,
-        icon: Link2,
+        icon: LineUpIcon,
         badge: lineUp.badge ? (
           <span data-testid="tl-line-up-badge" className="text-[11px] text-muted-foreground">{lineUp.badge}</span>
         ) : undefined,

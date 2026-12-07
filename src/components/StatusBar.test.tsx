@@ -431,3 +431,11 @@ describe("StatusBar background checks", () => {
     expect(screen.queryByTestId("status-bar-checking")).toBeNull()
   })
 })
+
+// COMEANDSEE batch 1 (D13, board 9): on a Dub the footer counts heard lines.
+it("says heard lines on a Dub, and lines elsewhere", () => {
+  const { container, rerender } = render(<StatusBar cells={cells} healthMap={new Map()} projectHealth={0} heardLines />)
+  expect(container.textContent?.replace(/[\u2066-\u2069]/g, "")).toMatch(/2 heard lines · 1 translated/)
+  rerender(<StatusBar cells={cells} healthMap={new Map()} projectHealth={0} />)
+  expect(container.textContent).not.toMatch(/heard/)
+})

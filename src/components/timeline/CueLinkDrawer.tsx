@@ -276,14 +276,14 @@ export function CueLinkDrawer({
     >
       <header className="flex items-center gap-2 border-b border-border px-3 py-2">
         <Link2 className="h-4 w-4 text-violet-600 dark:text-violet-400" />
-        <span data-testid="cue-link-title" className="min-w-0 truncate text-sm font-medium">{title ?? t("editor.timeline.cueLinkTitle")}</span>
+        <span data-testid="cue-link-title" title={title} className="min-w-0 truncate text-sm font-medium">{title ?? t("editor.timeline.cueLinkTitle")}</span>
         {pending ? (
-          <span className="flex items-center gap-1 text-xs text-muted-foreground">
+          <span className="flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-muted-foreground">
             <Spinner className="h-3 w-3" /> {t("editor.timeline.cueLinkWorking")}
           </span>
         ) : (
           review && (
-            <span data-testid="cue-link-actionable" className="text-xs text-muted-foreground">
+            <span data-testid="cue-link-actionable" className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
               {review.actionable === 0
                 ? t("editor.timeline.cueLinkNothingToReview")
                 : t("editor.timeline.cueLinkToReview", { count: review.actionable })}

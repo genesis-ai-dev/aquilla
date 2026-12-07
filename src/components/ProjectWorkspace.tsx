@@ -2392,9 +2392,9 @@ export function ProjectWorkspace() {
   }, [laneRows, activeLaneId])
   /**
    * COMEANDSEE slice 2 (board 77 B/C, Q84): what the OPEN FILE delivers. A
-   * Dub delivers its own setting (Audio until a lead switches it), the
-   * Subtitles file of a pair delivers Text, and every other file its
-   * language's choice (`fileDelivers`). Everything below that reads
+   * Dub delivers its own setting (Audio until a lead switches it), and every
+   * other file, a Subtitles file included, its language's choice
+   * (`fileDelivers`; no Subtitles special case, q247). Everything below that reads
    * `activeLaneDelivers` is about the open file — its footer, audio column,
    * text tools — so it follows the file. The other files' bars read
    * `languageDelivers` (`editorFileProgress`).
@@ -17028,7 +17028,9 @@ export function ProjectWorkspace() {
       // null = no sibling file at all, so no cues and no row. An EMPTY array is
       // a sibling still loading: the row exists, drawn empty, rather than
       // appearing a moment after the timeline settles.
-      hasAudioCues: audioCues !== null,
+      // COMEANDSEE batch 1 (D3): …and none on a Subtitles file, whose Dub
+      // carries its heard lines.
+      hasAudioCues: audioCues !== null && !hideDubWork,
       // Sam, Oct 29: a linked film's own sound lives on the film track and
       // never makes a Source audio row (see tracks.ts).
       hasLinkedFilm: Boolean(activeFile?.coreMediaUrl),
@@ -21826,6 +21828,7 @@ export function ProjectWorkspace() {
                     leadsManageVoices={project.projectLeadsManageVoices === true && activeLaneId != null}
                     clip={inspectedClip}
                     makeSpeech={hideDubWork ? undefined : makeSpeechForRail}
+                    noLinesHere={hideDubWork}
                   />
                   </Suspense>
                 </div>

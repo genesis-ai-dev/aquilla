@@ -3912,7 +3912,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
                   {project.sourceLanguage}
                 </Badge>
               )}
-              {dubFile && <span data-testid="table-source-noun">{t("editor.column.dubSourceNoun")}</span>}
+              {dubFile && <span data-testid="table-source-noun" className="whitespace-nowrap">{t("editor.column.dubSourceNoun")}</span>}
             </div>
           ) : (
             <GutterMarks numbers={lineNumbersEnabled ? (scriptureNumbering ? "verse" : "cell") : null} />
@@ -3926,7 +3926,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
                 {project.sourceLanguage}
               </Badge>
             )}
-            {dubFile && !castGutter && <span data-testid="table-source-noun">{t("editor.column.dubSourceNoun")}</span>}
+            {dubFile && !castGutter && <span data-testid="table-source-noun" className="whitespace-nowrap">{t("editor.column.dubSourceNoun")}</span>}
             <AddBibleMenu />
           </div>
           <BibleColumnHeaders />
@@ -4048,7 +4048,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
                 {activeLaneLabel}
               </Badge>
             )}
-            {dubFile && <span data-testid="table-target-noun">{t("editor.column.dubTargetNoun")}</span>}
+            {dubFile && <span data-testid="table-target-noun" className="whitespace-nowrap">{t("editor.column.dubTargetNoun")}</span>}
             <BacktranslationColumnToggle />
           </div>
           <BacktranslationColumnHeader />

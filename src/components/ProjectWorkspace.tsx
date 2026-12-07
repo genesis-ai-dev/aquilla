@@ -3252,6 +3252,9 @@ export function ProjectWorkspace() {
     if (next >= 0) editorRef.current?.focusCellEditorIndex(next)
   }, [findNextUnfinished])
   const activeFile = activeFileId ? project?.files.find((f) => f.id === activeFileId) : null
+  // COMEANDSEE 77.5: a Dub shows its Subtitles file's film, and an uploaded
+  // film is fetched from the file it was uploaded to: the film's owner.
+  const activeFilmFileId = activeFileId ? filmOwnerId(activeFileId, project?.files ?? []) : undefined
   // AQU-2559: a Bible book can open as one continuous document instead of the
   // table. Chosen per file on this device; only the Text view has it. A book
   // is whatever the Web page export calls one, so a book from any format —
@@ -22710,6 +22713,7 @@ export function ProjectWorkspace() {
                     onCueActivated={handleCueActivated}
                     activateRequest={timelineActivateRequest}
                     coreMediaUrl={activeFile.coreMediaUrl ?? null}
+                    filmFileId={activeFilmFileId}
                     soundSource={timelineSoundSource}
                     // AQU-646 stage 6B: the trim handles are withheld when the
                     // thing playing would ignore a dub's trims — and the
@@ -22975,6 +22979,7 @@ export function ProjectWorkspace() {
                   // AQU-646 stage 2: the pane's header now carries the
                   // film's mute button, and audibility is stored per file.
                   fileId={activeFile.id}
+                  filmFileId={activeFilmFileId}
                   cells={filmPaneCells}
                   seek={videoSeek}
                   togglePlay={videoToggle}

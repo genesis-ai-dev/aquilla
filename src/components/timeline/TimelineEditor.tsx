@@ -267,6 +267,9 @@ type LaneWindow = { startSec: number; endSec: number }
 export interface TimelineEditorProps {
   cells: CellData[]
   coreMediaUrl: string | null
+  /** The file `coreMediaUrl` is stored under, when it is not `fileId`: a Dub
+   *  plays its Subtitles file's film (COMEANDSEE 77.5). Defaults to `fileId`. */
+  filmFileId?: string
   /** AQU-2426: a Source audio clip's own menu (Split into lines…) and its "Not split into lines yet" notice. */
   sourceClipExtras?: (cell: CellData) => Pick<import("./TimelineCard").TimelineCardProps, "recordingMenu" | "notice"> | null
   /**
@@ -1384,6 +1387,7 @@ function LineUpIcon({ className }: { className?: string }) {
 export function TimelineEditor({
   cells,
   coreMediaUrl,
+  filmFileId,
   sourceClipExtras,
   editable,
   fileId,
@@ -1619,7 +1623,7 @@ export function TimelineEditor({
   // horizontal list draws its own copy of the lane (useFilmFrames).
   const filmFrames = useFilmFrames({
     src: coreMediaUrl ?? "",
-    fileId,
+    fileId: filmFileId ?? fileId,
     projectId: project?.id,
     session,
     enabled: Boolean(coreMediaUrl),
@@ -4832,7 +4836,7 @@ export function TimelineEditor({
     return (
       <FilmTrackLane
         src={coreMediaUrl}
-        fileId={fileId}
+        fileId={filmFileId ?? fileId}
         projectId={project?.id}
         session={session}
         filmSec={filmTrackSec || null}

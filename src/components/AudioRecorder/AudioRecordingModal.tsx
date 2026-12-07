@@ -8,6 +8,7 @@
 // "capture-and-save" hook is not reused here because the modal adds a
 // preview/retake step between stop and upload.
 
+import { filmOwnerId as filmOwnerOf } from "@/lib/dub/dub-link"
 import { waitingTake } from "@/lib/audio/waiting-take"
 import { type ChangeEvent, cloneElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { ArrowDownToLine, Check, ChevronLeft, ChevronRight, ChevronsRight, ChevronUp, Lock, Maximize2, Mic, Minimize2, PanelBottom, Pencil, RefreshCw, RotateCcw, Settings2, Sparkles, Square, Timer, TimerOff, Upload, Volume2, VolumeX, X } from "lucide-react"
@@ -548,13 +549,16 @@ export function AudioRecordingModal({
   // Stage 4: the picture belongs to the file being TRANSLATED, which is no
   // longer the file the take is written to — see `filmFileId`.
   const filmOwnerId = filmFileId ?? activeCell?.fileId
+  // COMEANDSEE 77.5: a Dub's film is its Subtitles file's, stored (and so
+  // fetched) under that file.
+  const filmStoredUnder = filmOwnerId ? filmOwnerOf(filmOwnerId, project.files ?? []) : undefined
   const storedFilmUrl = useMemo(() => {
-    const raw = project.files?.find((f) => f.id === filmOwnerId)?.coreMediaUrl
+    const raw = project.files?.find((f) => f.id === filmStoredUnder)?.coreMediaUrl
     return raw && (isLinkableVideoUrl(raw) || parseFrontierAudioUrl(raw)) ? raw : null
-  }, [project.files, filmOwnerId])
+  }, [project.files, filmStoredUnder])
   const filmUrl = useMediaPictureUrl({
     src: storedFilmUrl ?? "", projectId: project.id,
-    fileId: filmOwnerId ?? "", session, retryKey: 0,
+    fileId: filmStoredUnder ?? "", session, retryKey: 0,
   }) || null
 
   // Two layouts, one control (Sam's design exploration, 2026-08-13). Expanded

@@ -19,9 +19,9 @@ test("Jev find and replace: replace-all", async ({ browser }, testInfo) => {
   const { page, context } = await authenticatedPage(browser, session, seeded)
   const goal = `In project "${seeded.projectName}", file "${seeded.fileName}", `
     + `open Search, switch to Find & replace, open the full Find & Replace panel, `
-    + `find "${contract.findTerm}", enter "${contract.replaceTerm}" into Replacement text, `
-    + `and click the "Replace 2 cells" button to apply the replacement across matching translations. `
-    + `Do not stop until you have clicked the Replace button. Do not edit cells manually.`
+    + `find "${contract.findTerm}", and enter "${contract.replaceTerm}" into Replacement text. `
+    + `Typing only shows a preview and does NOT save anything — you MUST click the "Replace 2 cells" button to commit the change. `
+    + `Do not edit cells manually.`
   let replacementTyped = false
   let inputObserved = false
   let agent: AgentRun | null = null

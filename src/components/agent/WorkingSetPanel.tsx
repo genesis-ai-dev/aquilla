@@ -55,6 +55,9 @@ export interface WorkingSetPanelProps {
   lintRow?: (row: WorkingSetRow, text: string) => string[]
   /** Disables the apply buttons while an apply is in flight. */
   busy?: boolean
+  /** AQU-2865: why the last apply failed. Shown above the rows, which stay
+   *  pending — an apply that fails silently looks exactly like a no-op. */
+  error?: string | null
   /** Hide source when it already has a dedicated workbench pane. */
   showSource?: boolean
   /** Pane heading; defaults to the legacy label. */
@@ -75,6 +78,7 @@ export const WorkingSetPanel = forwardRef<WorkingSetPanelHandle, WorkingSetPanel
     onJumpToCell,
     lintRow,
     busy,
+    error,
     showSource = true,
     title = "Working set",
     language,
@@ -229,6 +233,19 @@ export const WorkingSetPanel = forwardRef<WorkingSetPanelHandle, WorkingSetPanel
             </Button>
           )}
         </div>
+
+        {error && (
+          <div
+            role="alert"
+            data-testid="working-set-apply-error"
+            className="flex shrink-0 items-start gap-1.5 border-b border-destructive/30 bg-destructive/10 px-3 py-2 text-[11px] text-destructive"
+          >
+            <AlertTriangle aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />
+            <span>
+              {t("agent.workingSet.applyFailed")} {error}
+            </span>
+          </div>
+        )}
 
         <div className="min-h-0 flex-1 overflow-y-auto">
           {rows.map((row, idx) => (

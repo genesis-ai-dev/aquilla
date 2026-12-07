@@ -20,8 +20,10 @@ describe("fileDelivers", () => {
     expect(fileDelivers({ ...dub, delivers: "text_and_audio" }, FILES, "audio")).toBe("text_and_audio")
   })
 
-  it("the Subtitles file of a pair delivers Text: its recordings are the Dub's", () => {
-    expect(fileDelivers(subtitles, FILES, "text_and_audio")).toBe("text")
+  it("the Subtitles file of a pair delivers its language's choice, like any file (q247)", () => {
+    expect(fileDelivers(subtitles, FILES, "text_and_audio")).toBe("text_and_audio")
+    expect(fileDelivers(subtitles, FILES, "audio")).toBe("audio")
+    expect(fileDelivers(subtitles, FILES, "text")).toBe("text")
   })
 
   it("every other file delivers its language's choice, unchanged", () => {
@@ -51,11 +53,17 @@ describe("the rows' own bars", () => {
     ["0190-206", { total: 700, translated: 0, validated: 0, recorded: 0, audioValidated: 0, delivers: "audio" }],
   ])
 
-  it("Subtitles draws text only; the Dub draws its own audio (B)", () => {
+  it("each file draws its own lines by what it delivers; the Dub's audio stays on the Dub (B, q247)", () => {
     const rows = pairFileProgress(planned, own, FILES)
-    expect(rows.get("0193-sub")).toEqual({ total: 805, translated: 690, validated: 443, delivers: "text" })
+    // Its language delivers Audio, and none of the takes are on its own lines.
+    expect(rows.get("0193-sub")).toEqual({ total: 805, translated: 0, validated: 0, recorded: 0, audioValidated: 0, delivers: "audio" })
     expect(rows.get("0194-dub")).toEqual({ total: 670, translated: 96, validated: 80, recorded: 96, audioValidated: 80, delivers: "audio" })
     expect(rows.get("0190-206")).toBe(planned.get("0190-206"))
+  })
+
+  it("a Subtitles file in a Text language draws its text, as any file does", () => {
+    const text = new Map<string, FileStats>([["0193-sub", { total: 805, translated: 690, validated: 443, delivers: "text" }]])
+    expect(pairFileProgress(text, own, FILES).get("0193-sub")).toEqual({ total: 805, translated: 690, validated: 443, delivers: "text" })
   })
 
   it("a Dub switched to text and audio draws both halves (C)", () => {

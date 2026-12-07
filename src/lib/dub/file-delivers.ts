@@ -1,12 +1,13 @@
 // What each file of an episode delivers, and its row's progress figures.
 // (COMEANDSEE slice 2, boards 77 B/C; Q84, Oct 22 "Delivers per file")
 //
-// ONE RULE, three cases that fall out of the C system:
+// ONE RULE:
 //   - A Dub delivers its own setting: Audio until a lead switches it to Text
 //     and audio (Q84). Its recordings are on its own lines, so it counts them.
-//   - The Subtitles file of a pair delivers Text. Its recordings are not on it
-//     (they are the Dub's), so it never draws or counts audio.
-//   - Every other file delivers its language's choice, exactly as before.
+//   - Every other file, the Subtitles file of a pair included, delivers its
+//     language's choice, exactly as before. No special case for a Subtitles
+//     file (Sam, q247 Dec 7: the file reference system stays
+//     organization-agnostic); its row counts only what is on its own lines.
 //
 // Org-level totals (dashboard, plan board, Monday) are unchanged: the server
 // already counts an episode's text on the Subtitles file and its recordings on
@@ -47,14 +48,12 @@ export function fileDelivers(
   switch (pairRole(file, files)) {
     case "dub":
       return dubDelivers(file!)
-    case "subtitles":
-      return "text"
     default:
       return language
   }
 }
 
-/** A Subtitles row: its text figures only, never audio. */
+/** A Text row from a file's own figures: its text figures only. */
 function asText(stats: FileStats): FileStats {
   return {
     total: stats.total,
@@ -66,9 +65,11 @@ function asText(stats: FileStats): FileStats {
 }
 
 /**
- * A Dub row from its OWN figures (the files listing's row for the Dub: its
- * text counters, and its takes, which are on its own lines). Shaped the way
- * the row and the Details window read an Audio / Text-and-audio file.
+ * A row from a file's OWN figures (the files listing's row for it: its text
+ * counters, and the takes on its own lines). Shaped the way the row and the
+ * Details window read a Text / Audio / Text-and-audio file. Used for both
+ * files of a pair: the Dub with its own setting, the Subtitles file with its
+ * language's.
  */
 export function dubRowStats(own: FileStats, delivers: LaneDelivers): FileStats {
   const recorded = Math.min(own.recorded ?? 0, own.total)
@@ -112,8 +113,12 @@ export function pairFileProgress(
   for (const [subtitlesId, dub] of newestDubBySubtitles(files)) {
     if (!files.some((f) => f.id === subtitlesId)) continue
     if (subtitlesId !== skip) {
-      const sub = own.get(subtitlesId) ?? progress.get(subtitlesId)
-      if (sub) out.set(subtitlesId, asText(sub))
+      // Its own lines' figures, by what its language delivers: the plan's row
+      // for it also holds the Dub's recordings (the server counts an episode's
+      // takes across both files), which are the Dub's row's, not this one's.
+      const mine = own.get(subtitlesId)
+      const delivers = progress.get(subtitlesId)?.delivers ?? mine?.delivers
+      if (mine && isLaneDelivers(delivers)) out.set(subtitlesId, dubRowStats(mine, delivers))
     }
     if (dub.id !== skip) {
       const mine = own.get(dub.id)

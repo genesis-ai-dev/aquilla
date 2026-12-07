@@ -86,7 +86,7 @@ export interface CharacterSheetColumns {
 }
 
 const HEADER_PATTERNS: { key: keyof CharacterSheetColumns; test: RegExp }[] = [
-  { key: "character", test: /^(character|character labels?|cast|cast[_ ]?name|speaker|voice)$/i },
+  { key: "character", test: /^(character|character label|character labels|cast|cast[_ ]?name|speaker|voice)$/i },
   { key: "camera", test: /^(camera|camera state|angle|on[/ ]off)$/i },
   { key: "start", test: /^(start|start[_ ]?time|begin|in)$/i },
   { key: "range", test: /^(timestamp|time[_ ]?stamp|timecode|range|cue)$/i },

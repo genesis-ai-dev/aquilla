@@ -79,7 +79,20 @@ describe("POST /api/v2/access-links (mint)", () => {
       .bind(body.token)
       .first<{ pin_hash: string }>()
     expect(row?.pin_hash.startsWith("scrypt:")).toBe(true)
-    expect(row?.pin_hash).not.toContain("4821")
+    // Asserted on the hash's own three sections, NOT with
+    // `expect(pin_hash).not.toContain("4821")`, which is what this line was
+    // until the OPSEC pass of 2026-12-07 caught it failing at random in a
+    // full `auth-worker` run. The digest is 128 random hex characters, so a
+    // four-digit PIN turns up somewhere inside it about once in 520 runs
+    // (~125 positions x 16^-4) — a real flake in a required shard, and the
+    // assertion proved nothing either way: a hash legitimately contains
+    // arbitrary digit runs, and one containing none would still be a hash.
+    // The property worth pinning is that nothing stored IS the PIN.
+    const [scheme, salt, digest] = (row?.pin_hash ?? "").split("$")
+    expect(scheme?.startsWith("scrypt:")).toBe(true)
+    expect(salt).toBeTruthy()
+    expect(digest).toMatch(/^[0-9a-f]{128}$/)
+    expect([row?.pin_hash, scheme, salt, digest]).not.toContain("4821")
 
     // Membership was ensured for the bound account so it can read on arrival.
     const member = await env.AQUILLA_PG.prepare(

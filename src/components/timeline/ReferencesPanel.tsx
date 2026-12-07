@@ -69,7 +69,7 @@ function CardHead({ name, status }: { name: string; status?: React.ReactNode }) 
   return (
     <div className="flex min-w-0 items-center gap-1.5">
       <Link2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-      <span className="min-w-0 flex-1 truncate text-sm font-medium" title={name}>{name}</span>
+      <span className="min-w-0 flex-1 truncate text-sm font-semibold" title={name}>{name}</span>
       {status}
     </div>
   )
@@ -154,7 +154,7 @@ export function ReferencesPanel({ refersTo, referredBy, lineUp }: ReferencesPane
       ))}
       {lineUp && (
         <div data-testid="references-line-up" className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1">
-          <span className="text-sm font-medium">{t("editor.references.lineUp")}</span>
+          <span className="text-sm font-semibold">{t("editor.references.lineUp")}</span>
           {lineUp.toReview !== null && (
             <span
               data-testid="references-line-up-count"

@@ -1107,13 +1107,13 @@ export const editor = defineNamespace({
     // view's dock, and the lane a referring file draws "both ways".
     "editor.references.title": "References",
     "editor.references.outHint":
-      "Shown read-only as its own row on the timeline and beside each line in the recorder, and as text you can pull in. Paired by time.",
+      "Shown read-only as its own row on the timeline (while it follows the source) and beside each line in the recorder, and as text you can pull in. Paired by time.",
     "editor.references.statusReading": "Reading…",
     "editor.references.statusRead": "Read {time}",
     "editor.references.statusError": "Couldn't read it",
     "editor.references.readAgain": "Read again",
     "editor.references.bothWays": "Show this file there too (both ways)",
-    "editor.references.inHint": "{file} shows itself here too (both ways), as a read-only row on the timeline.",
+    "editor.references.inHint": "{file} shows itself here too (both ways), as a read-only row on the timeline while it follows the source.",
     "editor.references.emptyReferredBy": "No references. {file} refers to this file; tick “both ways” there to see it here.",
     "editor.references.referredBy": "{file} refers to this file; tick “both ways” there to see it here.",
     "editor.references.lineUp": "Line up",
@@ -8758,7 +8758,8 @@ export const editor = defineNamespace({
       "editor.references.outHint": {
         description:
           "Under the other file's name in the References panel: what referring to that file does. Its lines " +
-          "appear read-only as their own row on this file's timeline and next to each line in the recording " +
+          "appear read-only as their own row on this file's timeline (only while the timeline's timing is set to " +
+          "'Follows source', the timing menu's own words) and next to each line in the recording " +
           "window, and their text can be pulled into this file. 'Paired by time': each line is matched to the " +
           "other file's lines that play at the same time.",
       },
@@ -8792,7 +8793,8 @@ export const editor = defineNamespace({
       "editor.references.inHint": {
         description:
           "In the References panel of a file that another file refers to, when that other file has 'both ways' on: " +
-          "it also appears on this file's timeline, read-only.",
+          "it also appears on this file's timeline, read-only, while the timeline's timing is set to 'Follows source' " +
+          "(the timing menu's own words).",
         placeholders: { file: "The referring file's name, e.g. '207 · Dub'." },
       },
       "editor.references.emptyReferredBy": {

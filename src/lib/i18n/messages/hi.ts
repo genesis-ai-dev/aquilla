@@ -379,6 +379,7 @@ export const hi: Catalog = {
   "error.network.elevationRequired": "अपने एडमिन कोड से पुष्टि करें, फिर दोबारा कोशिश करें।",
   "error.network.notFound": "वह चीज़ अब मौजूद नहीं है{contextSuffix}।",
   "error.network.conflict": "टकराव हुआ{contextSuffix} — ताज़ा करें और फिर कोशिश करें।",
+  "error.network.lastProjectOwner": "इस प्रोजेक्ट में कम से कम एक स्वामी होना चाहिए। इस स्वामी को हटाने से पहले किसी और को स्वामी की भूमिका दें।",
   "error.network.gone": "वह चीज़ स्थायी रूप से हटा दी गई है{contextSuffix}।",
   "error.network.tooManyRequests": "बहुत अधिक अनुरोध — थोड़ी देर रुकें और फिर कोशिश करें।",
   "error.network.serverError": "सर्वर पर कुछ गड़बड़ हो गई। थोड़ी देर बाद फिर कोशिश करें।",

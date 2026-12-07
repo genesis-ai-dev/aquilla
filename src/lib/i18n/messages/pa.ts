@@ -380,6 +380,7 @@ export const pa: Catalog = {
   "error.network.elevationRequired": "ਆਪਣੇ ਐਡਮਿਨ ਕੋਡ ਨਾਲ ਤਸਦੀਕ ਕਰੋ, ਫਿਰ ਮੁੜ ਕੋਸ਼ਿਸ਼ ਕਰੋ.",
   "error.network.notFound": "ਉਹ ਚੀਜ਼ ਹੁਣ ਮੌਜੂਦ ਨਹੀਂ{contextSuffix}.",
   "error.network.conflict": "ਟਕਰਾਅ ਹੋ ਗਿਆ{contextSuffix} — ਕਿਰਪਾ ਕਰਕੇ ਤਾਜ਼ਾ ਕਰੋ ਅਤੇ ਮੁੜ ਕੋਸ਼ਿਸ਼ ਕਰੋ.",
+  "error.network.lastProjectOwner": "ਇਸ ਪ੍ਰੋਜੈਕਟ ਲਈ ਘੱਟੋ-ਘੱਟ ਇੱਕ ਮਾਲਕ ਲਾਜ਼ਮੀ ਹੈ। ਇਸ ਮਾਲਕ ਨੂੰ ਹਟਾਉਣ ਤੋਂ ਪਹਿਲਾਂ ਕਿਸੇ ਹੋਰ ਨੂੰ ਮਾਲਕ ਦੀ ਭੂਮਿਕਾ ਦਿਓ।",
   "error.network.gone": "ਉਹ ਚੀਜ਼ ਹਮੇਸ਼ਾ ਲਈ ਹਟਾ ਦਿੱਤੀ ਗਈ ਹੈ{contextSuffix}.",
   "error.network.tooManyRequests": "ਬਹੁਤ ਜ਼ਿਆਦਾ ਬੇਨਤੀਆਂ — ਕਿਰਪਾ ਕਰਕੇ ਥੋੜ੍ਹਾ ਉਡੀਕੋ ਅਤੇ ਮੁੜ ਕੋਸ਼ਿਸ਼ ਕਰੋ.",
   "error.network.serverError": "ਸਰਵਰ ਉੱਤੇ ਕੁਝ ਗਲਤ ਹੋ ਗਿਆ. ਕਿਰਪਾ ਕਰਕੇ ਥੋੜ੍ਹੀ ਦੇਰ ਵਿੱਚ ਮੁੜ ਕੋਸ਼ਿਸ਼ ਕਰੋ.",

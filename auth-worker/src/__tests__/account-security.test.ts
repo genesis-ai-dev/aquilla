@@ -288,6 +288,69 @@ it("limits overlapping factor guesses even when the session is valid", async () 
   ).toBe(429)
 })
 
+// [Pen test] Auth & session (2026-12-07): the burst limit (ten per five
+// minutes) was the only bound on six-digit guesses, so a session that is not
+// its owner's could try 2,880 a day. The burst window is aged out by hand here
+// to stand in for the day passing.
+describe("day-long cap on wrong authenticator codes", () => {
+  const ageBurstWindow = () =>
+    env.AQUILLA_PG.prepare(
+      "UPDATE account_security_attempts SET started_at=now()-interval '6 minutes'",
+    ).run()
+  const step = () => Math.floor(Date.now() / 30000)
+  /** Six digits that match none of the three steps the server accepts. */
+  async function wrongCode(secret: string) {
+    const live = await Promise.all([-1, 0, 1].map((d) => totp(secret, step() + d)))
+    return ["000000", "111111", "222222", "333333"].find((c) => !live.includes(c))!
+  }
+  async function spendTheDay(secret: string, guess: (code: string) => Promise<Response> | Response, refused: number) {
+    const wrong = await wrongCode(secret)
+    for (let i = 0; i < 20; i++) {
+      if (i % 5 === 0) await ageBurstWindow()
+      expect((await guess(wrong)).status).toBe(refused)
+    }
+    await ageBurstWindow()
+  }
+  it("refuses the right code once the day's wrong guesses are spent, and still takes a recovery code", async () => {
+    const s = await enroll()
+    await spendTheDay(s.secret, (code) => call("security/verify", { code }), 403)
+    // enroll() used the current step, so the next one is the fresh right code.
+    const right = await call("security/verify", { code: await totp(s.secret, step() + 1) })
+    expect(right.status).toBe(429)
+    expect(await right.json()).toEqual({ error: "rate_limited" })
+    expect(
+      (await call("security/verify", { code: s.recoveryCodes[0], recovery: true })).status,
+    ).toBe(200)
+  })
+  it("leaves a person who mistypes a few codes alone", async () => {
+    const s = await enroll()
+    const wrong = await wrongCode(s.secret)
+    for (let i = 0; i < 5; i++)
+      expect((await call("security/verify", { code: wrong })).status).toBe(403)
+    expect(
+      (await call("security/verify", { code: await totp(s.secret, step() + 1) })).status,
+    ).toBe(200)
+  })
+  it("counts wrong codes sent with a password-reset link toward the same cap", async () => {
+    const s = await enroll()
+    const token = "reset-proof-for-day-cap-test"
+    await env.AQUILLA_PG.prepare(
+      "INSERT INTO password_reset_tokens(user_id,token_hash,expires_at,email_at_issue) VALUES(1,?,now()+interval '1 hour','alice@example.com')",
+    )
+      .bind(await sha256Hex(token))
+      .run()
+    const body = { token, username: "alice", new_password: "another strong password" }
+    await spendTheDay(s.secret, (code) => call("password-reset/reset", { ...body, factor_code: code }), 403)
+    const right = await call("password-reset/reset", { ...body, factor_code: await totp(s.secret, step() + 1) })
+    expect(right.status).toBe(403)
+    expect(await right.json()).toEqual({ error: "rate_limited" })
+    // The link is unspent and the owner's recovery code still completes it.
+    expect(
+      (await call("password-reset/reset", { ...body, factor_code: s.recoveryCodes[0], recovery: true })).status,
+    ).toBe(200)
+  })
+})
+
 it("invalidates old recovery codes and grants when recovery codes are replaced", async () => {
   const s = await enroll()
   const other = await jwtFor("alice", Math.floor(Date.now() / 1000) - 60)

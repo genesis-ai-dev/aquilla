@@ -1648,7 +1648,6 @@
     "terminology.common.statusApproved": "2687f86ed6784b8a",
     "terminology.common.statusSuggested": "8ad7037556d07941",
     "terminology.common.statusOld": "cba06b5736faf67e",
-    "terminology.common.managed": "8f2de600bf940a26",
     "terminology.common.occurrenceCount": "8c4a5ee674da380f",
     "terminology.editor.loadingGlossary": "db8178db6ebb8b2f",
     "terminology.editor.loadingTermDetails": "d86ea9d866d59fd3",
@@ -2141,8 +2140,6 @@
     "projectSettings.monday.connectButton": "2de9fab1b9193ccc",
     "projectSettings.monday.applyAndPushButton": "234a9b4b6dc2066b",
     "rules.loadingLabel": "69e9b10ee8945897",
-    "terminology.common.notesLabel": "8a7525b1492fb848",
-    "terminology.common.statusLabel": "920e413c7d411b61",
     "terminology.addConcept.title": "9bbcfd426266fe6e",
     "terminology.addConcept.description": "d918876f2682d040",
     "terminology.addConcept.sourceTermPlaceholder": "ed7971368dda1011",
@@ -5419,7 +5416,8 @@
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
     "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
     "error.monday.addColumns": "4d9fd147855c90af",
-    "error.monday.newBoard": "6d5713207989ded9"
+    "error.monday.newBoard": "6d5713207989ded9",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "my": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -7062,7 +7060,6 @@
     "terminology.common.statusApproved": "2687f86ed6784b8a",
     "terminology.common.statusSuggested": "8ad7037556d07941",
     "terminology.common.statusOld": "cba06b5736faf67e",
-    "terminology.common.managed": "8f2de600bf940a26",
     "terminology.common.occurrenceCount": "8c4a5ee674da380f",
     "terminology.editor.loadingGlossary": "db8178db6ebb8b2f",
     "terminology.editor.loadingTermDetails": "d86ea9d866d59fd3",
@@ -7564,8 +7561,6 @@
     "projectSettings.monday.connectButton": "2de9fab1b9193ccc",
     "projectSettings.monday.applyAndPushButton": "234a9b4b6dc2066b",
     "rules.loadingLabel": "69e9b10ee8945897",
-    "terminology.common.notesLabel": "8a7525b1492fb848",
-    "terminology.common.statusLabel": "920e413c7d411b61",
     "terminology.addConcept.title": "9bbcfd426266fe6e",
     "terminology.addConcept.description": "d918876f2682d040",
     "terminology.addConcept.sourceTermPlaceholder": "ed7971368dda1011",
@@ -10823,7 +10818,8 @@
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
     "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
     "error.monday.addColumns": "4d9fd147855c90af",
-    "error.monday.newBoard": "6d5713207989ded9"
+    "error.monday.newBoard": "6d5713207989ded9",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "ms": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -12448,7 +12444,6 @@
     "terminology.common.statusApproved": "2687f86ed6784b8a",
     "terminology.common.statusSuggested": "8ad7037556d07941",
     "terminology.common.statusOld": "cba06b5736faf67e",
-    "terminology.common.managed": "8f2de600bf940a26",
     "terminology.common.occurrenceCount": "8c4a5ee674da380f",
     "terminology.editor.loadingGlossary": "db8178db6ebb8b2f",
     "terminology.editor.loadingTermDetails": "d86ea9d866d59fd3",
@@ -12958,7 +12953,6 @@
     "projectSettings.monday.connectButton": "2de9fab1b9193ccc",
     "projectSettings.monday.applyAndPushButton": "234a9b4b6dc2066b",
     "rules.loadingLabel": "69e9b10ee8945897",
-    "terminology.common.notesLabel": "8a7525b1492fb848",
     "terminology.addConcept.title": "9bbcfd426266fe6e",
     "terminology.addConcept.description": "d918876f2682d040",
     "terminology.addConcept.sourceTermPlaceholder": "ed7971368dda1011",
@@ -13385,7 +13379,6 @@
     "importExport.manifestWarnings.invalidTiming": "ff4bf5f102c48f17",
     "projectSettings.section.import": "2cff9baabf56ca00",
     "projectSettings.members.actionsForRow": "a9fcc1a177734ed8",
-    "terminology.common.statusLabel": "920e413c7d411b61",
     "settings.rosterProgress.optionViewer": "3e7a2f837413f772",
     "settings.rosterProgress.optionContributor": "ed3cf512affe7b6d",
     "settings.rosterProgress.optionProjectLead": "96bede1f0d5294b1",
@@ -16211,7 +16204,8 @@
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
     "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
     "error.monday.addColumns": "4d9fd147855c90af",
-    "error.monday.newBoard": "6d5713207989ded9"
+    "error.monday.newBoard": "6d5713207989ded9",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "ar": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -17865,7 +17859,6 @@
     "terminology.common.statusApproved": "2687f86ed6784b8a",
     "terminology.common.statusSuggested": "8ad7037556d07941",
     "terminology.common.statusOld": "cba06b5736faf67e",
-    "terminology.common.managed": "8f2de600bf940a26",
     "terminology.common.occurrenceCount": "8c4a5ee674da380f",
     "terminology.editor.loadingGlossary": "db8178db6ebb8b2f",
     "terminology.editor.loadingTermDetails": "d86ea9d866d59fd3",
@@ -18362,8 +18355,6 @@
     "projectSettings.monday.connectButton": "2de9fab1b9193ccc",
     "projectSettings.monday.applyAndPushButton": "234a9b4b6dc2066b",
     "rules.loadingLabel": "69e9b10ee8945897",
-    "terminology.common.notesLabel": "8a7525b1492fb848",
-    "terminology.common.statusLabel": "920e413c7d411b61",
     "terminology.addConcept.title": "9bbcfd426266fe6e",
     "terminology.addConcept.description": "d918876f2682d040",
     "terminology.addConcept.sourceTermPlaceholder": "ed7971368dda1011",
@@ -21628,7 +21619,8 @@
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
     "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
     "error.monday.addColumns": "4d9fd147855c90af",
-    "error.monday.newBoard": "6d5713207989ded9"
+    "error.monday.newBoard": "6d5713207989ded9",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "zh-Hans": {
     "common.save": "1509f561f2416598",
@@ -25386,7 +25378,6 @@
     "terminology.common.statusApproved": "2687f86ed6784b8a",
     "terminology.common.statusSuggested": "8ad7037556d07941",
     "terminology.common.statusOld": "cba06b5736faf67e",
-    "terminology.common.managed": "8f2de600bf940a26",
     "terminology.common.occurrenceCount": "8c4a5ee674da380f",
     "terminology.editor.loadingGlossary": "db8178db6ebb8b2f",
     "terminology.editor.loadingTermDetails": "d86ea9d866d59fd3",
@@ -25504,8 +25495,6 @@
     "terminology.store.mergeMinConcepts": "0e35e7f76c08129d",
     "terminology.store.survivorNotInMergeIds": "d6c7894ffde62aed",
     "terminology.store.conceptNotFound": "82cfcf486552f994",
-    "terminology.common.notesLabel": "8a7525b1492fb848",
-    "terminology.common.statusLabel": "920e413c7d411b61",
     "terminology.addConcept.title": "9bbcfd426266fe6e",
     "terminology.addConcept.description": "d918876f2682d040",
     "terminology.addConcept.sourceTermPlaceholder": "ed7971368dda1011",
@@ -28319,7 +28308,8 @@
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
     "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
     "error.monday.addColumns": "4d9fd147855c90af",
-    "error.monday.newBoard": "6d5713207989ded9"
+    "error.monday.newBoard": "6d5713207989ded9",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "zh-Hant": {
     "common.save": "1509f561f2416598",
@@ -32077,7 +32067,6 @@
     "terminology.common.statusApproved": "2687f86ed6784b8a",
     "terminology.common.statusSuggested": "8ad7037556d07941",
     "terminology.common.statusOld": "cba06b5736faf67e",
-    "terminology.common.managed": "8f2de600bf940a26",
     "terminology.common.occurrenceCount": "8c4a5ee674da380f",
     "terminology.editor.loadingGlossary": "db8178db6ebb8b2f",
     "terminology.editor.loadingTermDetails": "d86ea9d866d59fd3",
@@ -32195,8 +32184,6 @@
     "terminology.store.mergeMinConcepts": "0e35e7f76c08129d",
     "terminology.store.survivorNotInMergeIds": "d6c7894ffde62aed",
     "terminology.store.conceptNotFound": "82cfcf486552f994",
-    "terminology.common.notesLabel": "8a7525b1492fb848",
-    "terminology.common.statusLabel": "920e413c7d411b61",
     "terminology.addConcept.title": "9bbcfd426266fe6e",
     "terminology.addConcept.description": "d918876f2682d040",
     "terminology.addConcept.sourceTermPlaceholder": "ed7971368dda1011",
@@ -35012,7 +34999,8 @@
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
     "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
     "error.monday.addColumns": "4d9fd147855c90af",
-    "error.monday.newBoard": "6d5713207989ded9"
+    "error.monday.newBoard": "6d5713207989ded9",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "id": {
     "common.save": "1509f561f2416598",
@@ -39367,7 +39355,6 @@
     "terminology.common.statusApproved": "2687f86ed6784b8a",
     "terminology.common.statusSuggested": "8ad7037556d07941",
     "terminology.common.statusOld": "cba06b5736faf67e",
-    "terminology.common.managed": "8f2de600bf940a26",
     "terminology.common.occurrenceCount": "8c4a5ee674da380f",
     "terminology.editor.loadingGlossary": "db8178db6ebb8b2f",
     "terminology.editor.loadingTermDetails": "d86ea9d866d59fd3",
@@ -39601,7 +39588,6 @@
     "terminology.store.mergeMinConcepts": "0e35e7f76c08129d",
     "terminology.store.survivorNotInMergeIds": "d6c7894ffde62aed",
     "terminology.store.conceptNotFound": "82cfcf486552f994",
-    "terminology.common.notesLabel": "8a7525b1492fb848",
     "terminology.addConcept.title": "9bbcfd426266fe6e",
     "terminology.addConcept.description": "d918876f2682d040",
     "terminology.addConcept.sourceTermPlaceholder": "ed7971368dda1011",
@@ -41773,7 +41759,8 @@
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
     "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
     "error.monday.addColumns": "4d9fd147855c90af",
-    "error.monday.newBoard": "6d5713207989ded9"
+    "error.monday.newBoard": "6d5713207989ded9",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "ru": {
     "common.save": "1509f561f2416598",
@@ -46225,7 +46212,6 @@
     "terminology.common.statusApproved": "2687f86ed6784b8a",
     "terminology.common.statusSuggested": "8ad7037556d07941",
     "terminology.common.statusOld": "cba06b5736faf67e",
-    "terminology.common.managed": "8f2de600bf940a26",
     "terminology.common.occurrenceCount": "8c4a5ee674da380f",
     "terminology.editor.loadingGlossary": "db8178db6ebb8b2f",
     "terminology.editor.loadingTermDetails": "d86ea9d866d59fd3",
@@ -46460,8 +46446,6 @@
     "terminology.store.mergeMinConcepts": "0e35e7f76c08129d",
     "terminology.store.survivorNotInMergeIds": "d6c7894ffde62aed",
     "terminology.store.conceptNotFound": "82cfcf486552f994",
-    "terminology.common.notesLabel": "8a7525b1492fb848",
-    "terminology.common.statusLabel": "920e413c7d411b61",
     "terminology.addConcept.title": "9bbcfd426266fe6e",
     "terminology.addConcept.description": "d918876f2682d040",
     "terminology.addConcept.sourceTermPlaceholder": "ed7971368dda1011",
@@ -48584,7 +48568,8 @@
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
     "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
     "error.monday.addColumns": "4d9fd147855c90af",
-    "error.monday.newBoard": "6d5713207989ded9"
+    "error.monday.newBoard": "6d5713207989ded9",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "fr": {
     "common.save": "1509f561f2416598",
@@ -52971,7 +52956,6 @@
     "terminology.common.statusApproved": "2687f86ed6784b8a",
     "terminology.common.statusSuggested": "8ad7037556d07941",
     "terminology.common.statusOld": "cba06b5736faf67e",
-    "terminology.common.managed": "8f2de600bf940a26",
     "terminology.editor.loadingGlossary": "db8178db6ebb8b2f",
     "terminology.editor.loadingTermDetails": "d86ea9d866d59fd3",
     "terminology.editor.errorRequiresProjectLead": "c437c37151c887ee",
@@ -53197,7 +53181,6 @@
     "terminology.store.mergeMinConcepts": "0e35e7f76c08129d",
     "terminology.store.survivorNotInMergeIds": "d6c7894ffde62aed",
     "terminology.store.conceptNotFound": "82cfcf486552f994",
-    "terminology.common.statusLabel": "920e413c7d411b61",
     "terminology.addConcept.title": "9bbcfd426266fe6e",
     "terminology.addConcept.description": "d918876f2682d040",
     "terminology.addConcept.sourceTermPlaceholder": "ed7971368dda1011",
@@ -55306,7 +55289,8 @@
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
     "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
     "error.monday.addColumns": "4d9fd147855c90af",
-    "error.monday.newBoard": "6d5713207989ded9"
+    "error.monday.newBoard": "6d5713207989ded9",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "es": {
     "common.save": "1509f561f2416598",
@@ -61171,7 +61155,6 @@
     "terminology.common.statusApproved": "2687f86ed6784b8a",
     "terminology.common.statusSuggested": "8ad7037556d07941",
     "terminology.common.statusOld": "cba06b5736faf67e",
-    "terminology.common.managed": "8f2de600bf940a26",
     "terminology.common.occurrenceCount": "8c4a5ee674da380f",
     "terminology.editor.loadingGlossary": "db8178db6ebb8b2f",
     "terminology.editor.loadingTermDetails": "d86ea9d866d59fd3",
@@ -61413,8 +61396,6 @@
     "terminology.store.mergeMinConcepts": "0e35e7f76c08129d",
     "terminology.store.survivorNotInMergeIds": "d6c7894ffde62aed",
     "terminology.store.conceptNotFound": "82cfcf486552f994",
-    "terminology.common.notesLabel": "8a7525b1492fb848",
-    "terminology.common.statusLabel": "920e413c7d411b61",
     "terminology.addConcept.title": "9bbcfd426266fe6e",
     "terminology.addConcept.description": "d918876f2682d040",
     "terminology.addConcept.sourceTermPlaceholder": "ed7971368dda1011",
@@ -63974,7 +63955,8 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "pt": {
     "common.save": "1509f561f2416598",
@@ -69845,7 +69827,6 @@
     "terminology.common.statusApproved": "2687f86ed6784b8a",
     "terminology.common.statusSuggested": "8ad7037556d07941",
     "terminology.common.statusOld": "cba06b5736faf67e",
-    "terminology.common.managed": "8f2de600bf940a26",
     "terminology.common.occurrenceCount": "8c4a5ee674da380f",
     "terminology.editor.loadingGlossary": "db8178db6ebb8b2f",
     "terminology.editor.loadingTermDetails": "d86ea9d866d59fd3",
@@ -70087,7 +70068,6 @@
     "terminology.store.mergeMinConcepts": "0e35e7f76c08129d",
     "terminology.store.survivorNotInMergeIds": "d6c7894ffde62aed",
     "terminology.store.conceptNotFound": "82cfcf486552f994",
-    "terminology.common.notesLabel": "8a7525b1492fb848",
     "terminology.addConcept.title": "9bbcfd426266fe6e",
     "terminology.addConcept.description": "d918876f2682d040",
     "terminology.addConcept.sourceTermPlaceholder": "ed7971368dda1011",
@@ -72646,7 +72626,8 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "sw": {
     "common.save": "1509f561f2416598",
@@ -78792,7 +78773,6 @@
     "terminology.common.statusApproved": "2687f86ed6784b8a",
     "terminology.common.statusSuggested": "8ad7037556d07941",
     "terminology.common.statusOld": "cba06b5736faf67e",
-    "terminology.common.managed": "8f2de600bf940a26",
     "terminology.common.occurrenceCount": "8c4a5ee674da380f",
     "terminology.editor.loadingGlossary": "db8178db6ebb8b2f",
     "terminology.editor.loadingTermDetails": "d86ea9d866d59fd3",
@@ -79035,8 +79015,6 @@
     "terminology.store.mergeMinConcepts": "0e35e7f76c08129d",
     "terminology.store.survivorNotInMergeIds": "d6c7894ffde62aed",
     "terminology.store.conceptNotFound": "82cfcf486552f994",
-    "terminology.common.notesLabel": "8a7525b1492fb848",
-    "terminology.common.statusLabel": "920e413c7d411b61",
     "terminology.addConcept.title": "9bbcfd426266fe6e",
     "terminology.addConcept.description": "d918876f2682d040",
     "terminology.addConcept.sourceTermPlaceholder": "ed7971368dda1011",
@@ -81713,7 +81691,8 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "hi": {
     "common.save": "1509f561f2416598",
@@ -87632,7 +87611,6 @@
     "terminology.common.statusApproved": "2687f86ed6784b8a",
     "terminology.common.statusSuggested": "8ad7037556d07941",
     "terminology.common.statusOld": "cba06b5736faf67e",
-    "terminology.common.managed": "8f2de600bf940a26",
     "terminology.common.occurrenceCount": "8c4a5ee674da380f",
     "terminology.editor.loadingGlossary": "db8178db6ebb8b2f",
     "terminology.editor.loadingTermDetails": "d86ea9d866d59fd3",
@@ -87875,8 +87853,6 @@
     "terminology.store.mergeMinConcepts": "0e35e7f76c08129d",
     "terminology.store.survivorNotInMergeIds": "d6c7894ffde62aed",
     "terminology.store.conceptNotFound": "82cfcf486552f994",
-    "terminology.common.notesLabel": "8a7525b1492fb848",
-    "terminology.common.statusLabel": "920e413c7d411b61",
     "terminology.addConcept.title": "9bbcfd426266fe6e",
     "terminology.addConcept.description": "d918876f2682d040",
     "terminology.addConcept.sourceTermPlaceholder": "ed7971368dda1011",
@@ -90442,7 +90418,8 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "ha": {
     "common.save": "1509f561f2416598",
@@ -96613,7 +96590,6 @@
     "terminology.common.statusApproved": "2687f86ed6784b8a",
     "terminology.common.statusSuggested": "8ad7037556d07941",
     "terminology.common.statusOld": "cba06b5736faf67e",
-    "terminology.common.managed": "8f2de600bf940a26",
     "terminology.common.occurrenceCount": "8c4a5ee674da380f",
     "terminology.editor.loadingGlossary": "db8178db6ebb8b2f",
     "terminology.editor.loadingTermDetails": "d86ea9d866d59fd3",
@@ -96856,8 +96832,6 @@
     "terminology.store.mergeMinConcepts": "0e35e7f76c08129d",
     "terminology.store.survivorNotInMergeIds": "d6c7894ffde62aed",
     "terminology.store.conceptNotFound": "82cfcf486552f994",
-    "terminology.common.notesLabel": "8a7525b1492fb848",
-    "terminology.common.statusLabel": "920e413c7d411b61",
     "terminology.addConcept.title": "9bbcfd426266fe6e",
     "terminology.addConcept.description": "d918876f2682d040",
     "terminology.addConcept.sourceTermPlaceholder": "ed7971368dda1011",
@@ -99527,7 +99501,8 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "ur": {
     "common.save": "1509f561f2416598",
@@ -105684,7 +105659,6 @@
     "terminology.common.statusApproved": "2687f86ed6784b8a",
     "terminology.common.statusSuggested": "8ad7037556d07941",
     "terminology.common.statusOld": "cba06b5736faf67e",
-    "terminology.common.managed": "8f2de600bf940a26",
     "terminology.common.occurrenceCount": "8c4a5ee674da380f",
     "terminology.editor.loadingGlossary": "db8178db6ebb8b2f",
     "terminology.editor.loadingTermDetails": "d86ea9d866d59fd3",
@@ -105927,8 +105901,6 @@
     "terminology.store.mergeMinConcepts": "0e35e7f76c08129d",
     "terminology.store.survivorNotInMergeIds": "d6c7894ffde62aed",
     "terminology.store.conceptNotFound": "82cfcf486552f994",
-    "terminology.common.notesLabel": "8a7525b1492fb848",
-    "terminology.common.statusLabel": "920e413c7d411b61",
     "terminology.addConcept.title": "9bbcfd426266fe6e",
     "terminology.addConcept.description": "d918876f2682d040",
     "terminology.addConcept.sourceTermPlaceholder": "ed7971368dda1011",
@@ -108608,7 +108580,8 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "bn": {
     "common.save": "1509f561f2416598",
@@ -114787,7 +114760,6 @@
     "terminology.common.statusApproved": "2687f86ed6784b8a",
     "terminology.common.statusSuggested": "8ad7037556d07941",
     "terminology.common.statusOld": "cba06b5736faf67e",
-    "terminology.common.managed": "8f2de600bf940a26",
     "terminology.common.occurrenceCount": "8c4a5ee674da380f",
     "terminology.editor.loadingGlossary": "db8178db6ebb8b2f",
     "terminology.editor.loadingTermDetails": "d86ea9d866d59fd3",
@@ -115030,8 +115002,6 @@
     "terminology.store.mergeMinConcepts": "0e35e7f76c08129d",
     "terminology.store.survivorNotInMergeIds": "d6c7894ffde62aed",
     "terminology.store.conceptNotFound": "82cfcf486552f994",
-    "terminology.common.notesLabel": "8a7525b1492fb848",
-    "terminology.common.statusLabel": "920e413c7d411b61",
     "terminology.addConcept.title": "9bbcfd426266fe6e",
     "terminology.addConcept.description": "d918876f2682d040",
     "terminology.addConcept.sourceTermPlaceholder": "ed7971368dda1011",
@@ -117725,7 +117695,8 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "am": {
     "common.save": "1509f561f2416598",
@@ -123899,7 +123870,6 @@
     "terminology.common.statusApproved": "2687f86ed6784b8a",
     "terminology.common.statusSuggested": "8ad7037556d07941",
     "terminology.common.statusOld": "cba06b5736faf67e",
-    "terminology.common.managed": "8f2de600bf940a26",
     "terminology.common.occurrenceCount": "8c4a5ee674da380f",
     "terminology.editor.loadingGlossary": "db8178db6ebb8b2f",
     "terminology.editor.loadingTermDetails": "d86ea9d866d59fd3",
@@ -124141,8 +124111,6 @@
     "terminology.store.mergeMinConcepts": "0e35e7f76c08129d",
     "terminology.store.survivorNotInMergeIds": "d6c7894ffde62aed",
     "terminology.store.conceptNotFound": "82cfcf486552f994",
-    "terminology.common.notesLabel": "8a7525b1492fb848",
-    "terminology.common.statusLabel": "920e413c7d411b61",
     "terminology.addConcept.title": "9bbcfd426266fe6e",
     "terminology.addConcept.description": "d918876f2682d040",
     "terminology.addConcept.sourceTermPlaceholder": "ed7971368dda1011",
@@ -126828,7 +126796,8 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "pa": {
     "common.save": "1509f561f2416598",
@@ -132993,7 +132962,6 @@
     "terminology.common.statusApproved": "2687f86ed6784b8a",
     "terminology.common.statusSuggested": "8ad7037556d07941",
     "terminology.common.statusOld": "cba06b5736faf67e",
-    "terminology.common.managed": "8f2de600bf940a26",
     "terminology.common.occurrenceCount": "8c4a5ee674da380f",
     "terminology.editor.loadingGlossary": "db8178db6ebb8b2f",
     "terminology.editor.loadingTermDetails": "d86ea9d866d59fd3",
@@ -133236,8 +133204,6 @@
     "terminology.store.mergeMinConcepts": "0e35e7f76c08129d",
     "terminology.store.survivorNotInMergeIds": "d6c7894ffde62aed",
     "terminology.store.conceptNotFound": "82cfcf486552f994",
-    "terminology.common.notesLabel": "8a7525b1492fb848",
-    "terminology.common.statusLabel": "920e413c7d411b61",
     "terminology.addConcept.title": "9bbcfd426266fe6e",
     "terminology.addConcept.description": "d918876f2682d040",
     "terminology.addConcept.sourceTermPlaceholder": "ed7971368dda1011",
@@ -135923,6 +135889,7 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   }
 }

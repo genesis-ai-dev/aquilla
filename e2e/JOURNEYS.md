@@ -78,10 +78,10 @@ provide advisory evidence; they do not silently replace a release check.
 | --- | --- | --- |
 | Open a project and file, edit the intended translation, preserve every other source/target, and read the correction in server state and a fresh session | Normal; immediate hard navigation after input; delayed HTTP | `smart-tests/journeys/edit-durability.spec.ts` |
 | Rename a project, rename a file, or post exactly one comment on the intended cell; retain identities and all translation content | Separate reset fixture per outcome; authoritative API and fresh browser verification | `smart-tests/journeys/project-outcomes.spec.ts` |
-| Sign off on exactly one finished translation; keep every other row unsigned and every translation byte unchanged | Normal; immediate hard navigation the moment the control flips | `smart-tests/journeys/validation-outcomes.spec.ts` |
-| Reject a missing write and a corrupted target, accept a real durable edit | Model-free oracle qualification | `smart-tests/journeys/qualification.spec.ts` |
-| Reject an unsigned file and a misplaced sign-off, accept a real validation | Model-free oracle qualification | `smart-tests/journeys/qualification.spec.ts` |
-| Expose meaningful controls to Jev's actual DOM reader, and activate a target before offering fill | Eight initial route surfaces and editor activation | `smart-tests/journeys/dom-audit.spec.ts` |
+| Sign off on or retract sign-off on exactly one finished translation in Psalm 23; keep every other row's validation state and every translation byte unchanged | Normal sign-off; immediate hard navigation on sign-off; retract via validator popover | `smart-tests/journeys/validation-outcomes.spec.ts` |
+| Find and replace a repeated term across translated Psalm 23 verses while leaving unmatched verses and source rows unchanged | Replace all via Search -> Find & replace panel; authoritative projection and fresh session | `smart-tests/journeys/find-replace.spec.ts` |
+| Reject missing/broken edits, unsigned/misplaced/unretracted validations, and partial find-and-replace; accept real outcomes | Model-free oracle qualifications | `smart-tests/journeys/qualification.spec.ts` |
+| Expose meaningful controls to Jev's actual DOM reader across two target lanes, Search dock, editor activation, and validation popover | Eight initial route surfaces, Search entry, editor activation, validation gutter & withdraw popover | `smart-tests/journeys/dom-audit.spec.ts` |
 
 ### Planned smart journeys
 
@@ -94,17 +94,12 @@ the covered outcome actually is rather than what it was meant to be.
 
 | # | Outcome a user cares about | Authoritative oracle | Adverse condition | Why adaptive |
 | --- | --- | --- | --- | --- |
-| 1 | A reviewer withdraws a sign-off they gave in error, and the row stops counting as approved | `cell_validators` projection plus the event log holding both a `cell.validate` and its `cell.unvalidate` | Withdraw immediately after granting, before the first flush | The withdraw control lives inside a popover the sign-off journey never opens |
-| 2 | Two people edit the same cell offline and both edits survive reconcile, with one winning head | Per-cell history: both commits logged, exactly one projected head, loser reported in `stale[]` | Partition one writer, edit both, then rejoin | The parent-chain rule is the core architecture claim and has no adaptive coverage |
-| 3 | A translator finds and replaces a term across a file without touching unmatched cells | Projection: every matched cell changed, every unmatched cell's value and chain head identical | Navigate away mid-replace | Replace is destructive at scale; a wrong match set is invisible in the UI |
-| 4 | An invited member joins and sees exactly the projects their role allows | `projects` read as the invitee, plus a denied read on an unshared project | Accept the invite in a second browser session | Permission leaks are the highest-severity failure and need a real second identity |
-| 5 | An export round-trips: what a user downloads re-imports to the same cells | Re-import the downloaded bytes and compare projections cell by cell | Export while one cell has an unflushed edit | Byte-level fidelity is what the product promises publishers |
-| 6 | A staged agent changeset only reaches translations after a human approves it | Projection unchanged while staged; changed only after approval; changeset row's status | Reject one changeset, approve another | The approval gate is a safety property; it must fail closed |
-| 7 | A source re-import updates source text and leaves every human translation intact | Projection: source values change, target values and target heads do not | Re-import while a target edit is in flight | The destructive path most likely to silently lose human work |
-| 8 | A contributor records audio on a cell and it plays back after a reload | R2 object plus the cell's audio projection | Reload before the upload completes | Media upload has no adaptive coverage and fails differently from text |
-
-Rows 1 and 3 are the cheapest to add next: both reuse the existing seeded
-file and need no second identity or media fixture.
+| 1 | Two people edit the same cell offline and both edits survive reconcile, with one winning head | Per-cell history: both commits logged, exactly one projected head, loser reported in `stale[]` | Partition one writer, edit both, then rejoin | The parent-chain rule is the core architecture claim and has no adaptive coverage |
+| 2 | An invited member joins and sees exactly the projects their role allows | `projects` read as the invitee, plus a denied read on an unshared project | Accept the invite in a second browser session | Permission leaks are the highest-severity failure and need a real second identity |
+| 3 | An export round-trips: what a user downloads re-imports to the same cells | Re-import the downloaded bytes and compare projections cell by cell | Export while one cell has an unflushed edit | Byte-level fidelity is what the product promises publishers |
+| 4 | A staged agent changeset only reaches translations after a human approves it | Projection unchanged while staged; changed only after approval; changeset row's status | Reject one changeset, approve another | The approval gate is a safety property; it must fail closed |
+| 5 | A source re-import updates source text and leaves every human translation intact | Projection: source values change, target values and target heads do not | Re-import while a target edit is in flight | The destructive path most likely to silently lose human work |
+| 6 | A contributor records audio on a cell and it plays back after a reload | R2 object plus the cell's audio projection | Reload before the upload completes | Media upload has no adaptive coverage and fails differently from text |
 
 ## Adversarial journeys (deployed dev, advisory)
 

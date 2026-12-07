@@ -14,6 +14,7 @@ export async function notifyProjectDoFileProgressChanged(
   projectId: string,
   fileId: string,
   fileCreated: boolean,
+  files?: readonly string[],
 ): Promise<void> {
   if (!env.ProjectSync) throw new Error('ProjectSync DO not bound')
   const id = env.ProjectSync.idFromName(projectId)
@@ -23,6 +24,7 @@ export async function notifyProjectDoFileProgressChanged(
     project: projectId,
     file: fileId,
     fileCreated,
+    ...(files && files.length > 0 ? { files: [...files] } : {}),
   }
   const response = await stub.fetch('http://do.internal/__broadcast', {
     method: 'POST',

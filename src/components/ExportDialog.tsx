@@ -466,14 +466,21 @@ export interface ExportDialogProps {
    */
   audioSiblingName?: string | null
   /**
-   * COMEANDSEE slice 2 (board 83): each file of a dubbing pair delivers on its
-   * own. "dub": the open file is an episode's Dub, so the Audio card exports
-   * its own takes and the VTT card is its heard lines. "subtitles": the open
-   * file has a Dub, so it delivers subtitles only (no Audio card; the Audio
-   * VTT choice is shown disabled and names the Dub). Absent: today's window.
+   * COMEANDSEE slice 2 (board 83): which half of a dubbing pair the file is.
+   * "dub": an episode's Dub, so the Audio card exports its own takes and the
+   * VTT card is its heard lines. "subtitles": the file has a Dub, so the VTT
+   * card's "Audio VTT" choice is shown disabled and names the Dub (the heard
+   * lines live there). Otherwise the window is any file's: no special case
+   * for a Subtitles file (q247, Dec 7). Absent: today's window.
    * `otherName` is the other file's name.
    */
   dubPair?: { role: "dub" | "subtitles"; otherName: string } | null
+  /**
+   * COMEANDSEE batch 2 (D9, board 83): what the open file delivers. A file
+   * that delivers Audio opens on its Audio card; a first-ever opening opens
+   * on the card of what the file delivers. Absent: today's opening.
+   */
+  delivers?: "text" | "audio" | "text_and_audio" | null
   /**
    * Who is looking. The dialog remembers its last selection per project AND
    * per user (Sam, 2026-08-20), so two people sharing a machine do not
@@ -623,6 +630,7 @@ export function ExportDialog({
   reportFiles,
   characterResolutions,
   audioSiblingName,
+  delivers = null,
   dubPair = null,
   currentUsername = "local",
   sourceLanguage = "und",
@@ -813,10 +821,15 @@ export function ExportDialog({
   /** Set once this opening has restored, so the save effect below cannot run
    *  before it. See there for what goes wrong without it. */
   const isDubbingFile = isSubtitleImportFile({ type: activeFileType })
+  /** COMEANDSEE batch 2 (D10, board 83 B): the other subtitle format, as a
+   *  card of its own under the file's own one (SRT under VTT, VTT under SRT). */
+  const siblingSubtitleFormat: "vtt" | "srt" | null =
+    isDubbingFile && (nativeFormatId === "vtt" || nativeFormatId === "srt") ? (nativeFormatId === "vtt" ? "srt" : "vtt") : null
   /** Board 83: which half of a dubbing pair this file is, if any. */
   const dubRole = dubPair?.role ?? null
-  /** A Subtitles file with a Dub delivers subtitles only: no Audio card. */
-  const showsAudioCard = dubRole !== "subtitles"
+  /** Every dubbing file has its Audio card, a Subtitles file with a Dub
+   *  included: it delivers what it is set up to deliver (q247). */
+  const showsAudioCard = true
   const restoredRef = useRef(false)
   useEffect(() => {
     if (!open) restoredRef.current = false
@@ -837,16 +850,26 @@ export function ExportDialog({
       // a user who deliberately collapses everything is remembered as such,
       // which is why "no memory yet" and "remembered null" are distinguished.
       const firstEverOpen = !hasExportMemory(currentUsername, projectId)
+      // COMEANDSEE batch 2 (D9, board 83): a file that delivers Audio opens
+      // on its Audio card (the Dub); a first-ever opening opens on the card of
+      // what the file delivers. One rule for every file.
       setOpenSection(
-        firstEverOpen && isDubbingFile && nativeFormatId != null
-          ? "subtitle"
-          // Board 83: a remembered Audio section on a file that has no Audio
-          // card opens its subtitles instead of nothing.
-          : remembered.section === "audio" && !showsAudioCard
+        isDubbingFile && delivers === "audio"
+          ? "audio"
+          : firstEverOpen && isDubbingFile && nativeFormatId != null
             ? "subtitle"
-            : remembered.section,
+            : remembered.section === "audio" && !showsAudioCard
+              ? "subtitle"
+              : remembered.section,
       )
-      setAudioMode(remembered.audioMode)
+      // …and, nothing chosen yet, a timed file that delivers Audio exports the
+      // Full episode: one file that lines up with the film (board 83 A).
+      // Every other file keeps By character, the default it has always had.
+      setAudioMode(
+        firstEverOpen && delivers === "audio" && cells.some((c) => c.startTime != null)
+          ? "audio-episode"
+          : remembered.audioMode,
+      )
       setSubtitleTarget(remembered.subtitleTarget)
       setVttCueSplitting(remembered.cueSplitting)
       setVttExcludeLabels(remembered.excludeLabels)
@@ -880,7 +903,7 @@ export function ExportDialog({
       restoredRef.current = true
     }
     prevOpenRef.current = open
-  }, [open, nativeFormatId, currentUsername, projectId, isDubbingFile, roundTripWord, activeFileType, roundTripAvailable, showsAudioCard])
+  }, [open, nativeFormatId, currentUsername, projectId, isDubbingFile, roundTripWord, activeFileType, roundTripAvailable, showsAudioCard, delivers, cells])
   const [dumpIncludeRefs, setDumpIncludeRefs] = useState(false)
 
   // AQU-437: Filename control state. Default changes with scope/format.
@@ -1249,12 +1272,11 @@ export function ExportDialog({
       return true
     })
     if (!isDubbingFile) return visible
-    const featured = new Set<string>(["audio-by-character", "audio-episode", "audio-by-line", "audio-chapter", nativeFormatId ?? ""])
+    const featured = new Set<string>(["audio-by-character", "audio-episode", "audio-by-line", "audio-chapter", nativeFormatId ?? "", siblingSubtitleFormat ?? ""])
     const rest = visible.filter((f) => !featured.has(f.id))
     // The sibling subtitle format leads: a file imported as VTT features VTT
     // and offers SRT here, and the other way round.
     const first: string[] = [
-      activeFileType === "srt" ? "vtt" : "srt",
       "character-sheets",
       "metadata-csv",
       "project-report",
@@ -1264,7 +1286,7 @@ export function ExportDialog({
       return at === -1 ? first.length : at
     }
     return [...rest].sort((a, b) => rank(a.id) - rank(b.id))
-  }, [activeFileType, formatOptions, hasSdbhFiles, hasTimedCells, isDubbingFile, nativeFormatId, offersHtmlPage, roundTripAvailable, roundTripWord])
+  }, [activeFileType, formatOptions, hasSdbhFiles, hasTimedCells, isDubbingFile, nativeFormatId, offersHtmlPage, roundTripAvailable, roundTripWord, siblingSubtitleFormat])
 
 
   // A selected format can also vanish without a file switch (sdbh-xml is
@@ -3166,6 +3188,41 @@ export function ExportDialog({
                       {t("importExport.dialog.downloadFile", {
                         fileName: `${buildExportStem(false)}${effectiveSubtitleTarget === "audio" && dubRole !== "dub" ? "_audio" : ""}${nativeOption.ext}`,
                       })}
+                    </span>
+                  </Button>
+                </div>
+              </details>
+            )}
+            {siblingSubtitleFormat && (
+              <details
+                data-testid="export-sibling-card"
+                open={openSection === "sibling"}
+                onToggle={(e) => toggleSection("sibling", (e.currentTarget as HTMLDetailsElement).open)}
+                className="group/sec rounded-xl border border-border/60 bg-accent/30 px-3 py-2.5"
+              >
+                <summary className="flex cursor-pointer list-none items-baseline gap-2 select-none">
+                  <span className="inline-block text-muted-foreground group-open/sec:rotate-90" aria-hidden="true">›</span>
+                  <span className="text-sm font-medium">
+                    {t(siblingSubtitleFormat === "srt" ? "importExport.dialog.srtExportSectionTitle" : "importExport.dialog.vttExportSectionTitle")}
+                  </span>
+                  <span className="ml-auto font-mono text-xs text-muted-foreground">.{siblingSubtitleFormat}</span>
+                </summary>
+                <div className="mt-2.5 flex flex-col gap-2.5">
+                  <Button
+                    size="lg"
+                    variant="outline"
+                    className={WRAPPING_DOWNLOAD_BUTTON}
+                    onClick={() => handleExport(siblingSubtitleFormat)}
+                    disabled={!activeFileId || isBusy}
+                    aria-busy={isBusy}
+                  >
+                    {isBusy ? (
+                      <Spinner className="mt-0.5" aria-hidden="true" />
+                    ) : (
+                      <Download className="mt-0.5 h-4 w-4" aria-hidden="true" />
+                    )}
+                    <span className={WRAPPING_DOWNLOAD_LABEL}>
+                      {t("importExport.dialog.downloadFile", { fileName: `${buildExportStem(false)}.${siblingSubtitleFormat}` })}
                     </span>
                   </Button>
                 </div>

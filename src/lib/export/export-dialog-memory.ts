@@ -25,7 +25,7 @@ const MAX_ENTRIES = 50
 
 /** Which of the three sections is open. `null` is all-collapsed, which is what
  *  a first-ever open looks like. */
-export type ExportSection = "audio" | "subtitle" | "fold"
+export type ExportSection = "audio" | "subtitle" | "sibling" | "fold"
 
 /** Which file the subtitle section exports: the subtitle rows, or the audio
  *  cues that were imported beside them. */
@@ -77,7 +77,7 @@ interface Entry {
   state: ExportDialogMemory
 }
 
-const SECTIONS: readonly ExportSection[] = ["audio", "subtitle", "fold"]
+const SECTIONS: readonly ExportSection[] = ["audio", "subtitle", "sibling", "fold"]
 const AUDIO_MODES: readonly ExportDialogMemory["audioMode"][] = [
   "audio-by-character",
   "audio-episode",

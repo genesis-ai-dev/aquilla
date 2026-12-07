@@ -24048,7 +24048,12 @@ export function ProjectWorkspace() {
           // active file's OWN merged cells rather than `legacyCells`, because a
           // file with no cue sibling at all — an audio-first import, say —
           // carries its takes directly and would otherwise be unexportable.
-          audioCells={audioCueCells ?? exportAudioCells}
+          // COMEANDSEE batch 2 (#10, q247): a Subtitles file's Audio card is
+          // its own lines' takes, as on any file; the heard lines' takes are
+          // the Dub's, exported from the Dub.
+          audioCells={hideDubWork ? exportAudioCells : audioCueCells ?? exportAudioCells}
+          // D9: a file that delivers Audio opens on its Audio card.
+          delivers={activeLaneDelivers}
           reportFiles={reportFiles}
           characterResolutions={tts.settings?.characterResolutions}
           // Whether there is a SECOND file to export — the heard lines as their
@@ -24058,7 +24063,7 @@ export function ProjectWorkspace() {
           audioSiblingName={audioCueSibling?.name ?? null}
           // COMEANDSEE slice 2 (board 83): each file of a dubbing pair delivers
           // on its own. A Dub exports its own takes and heard lines; its
-          // Subtitles file exports subtitles only.
+          // Subtitles file exports what it delivers, like any file (q247).
           dubPair={
             activeDubSubtitles
               ? { role: "dub", otherName: activeDubSubtitles.name }

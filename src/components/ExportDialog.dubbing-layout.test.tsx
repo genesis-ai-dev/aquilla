@@ -142,25 +142,32 @@ describe("the fold stops repeating what is featured", () => {
     expect(screen.queryByRole("radio", { name: /^WEBVTT/i })).not.toBeInTheDocument()
   })
 
-  it("leads with the sibling subtitle format and the metadata sheet", () => {
+  // COMEANDSEE batch 2 (D10, board 83 B): the sibling subtitle format is a
+  // card of its own now, so the fold leads with the metadata sheet.
+  it("leads with the metadata sheet; the sibling subtitle format has its own card", () => {
     dubbing()
+    expect(screen.getByTestId("export-sibling-card")).toHaveTextContent("SRT export")
     openFold()
     const radios = screen.getAllByRole("radio").map((r) => r.getAttribute("aria-label") ?? "")
-    const srt = radios.findIndex((l) => /SRT/i.test(l))
     const meta = radios.findIndex((l) => /Metadata/i.test(l))
     const tsv = radios.findIndex((l) => /TSV/i.test(l))
-    expect(srt).toBeGreaterThanOrEqual(0)
-    expect(srt).toBeLessThan(tsv)
+    expect(radios.some((l) => /SRT/i.test(l))).toBe(false)
     expect(meta).toBeLessThan(tsv)
   })
 
   it("mirrors for a file imported as SRT", () => {
     dubbing({ activeFileType: "srt", activeFileName: "episode.srt", projectFiles: [{ id: "f1", name: "episode.srt", type: "srt" }] })
+    expect(screen.getByTestId("export-sibling-card")).toHaveTextContent("VTT export")
     openFold()
     const radios = screen.getAllByRole("radio").map((r) => r.getAttribute("aria-label") ?? "")
-    // VTT is the sibling here, and SRT is the one featured above.
-    expect(radios.some((l) => /WEBVTT/i.test(l))).toBe(true)
+    expect(radios.some((l) => /WEBVTT/i.test(l))).toBe(false)
     expect(radios.some((l) => /^SRT/i.test(l))).toBe(false)
+  })
+
+  it("downloads the sibling format from its card", () => {
+    dubbing()
+    fireEvent.click(screen.getByText("SRT export"))
+    expect(screen.getByRole("button", { name: /Download episode\.srt/i })).toBeInTheDocument()
   })
 })
 
@@ -365,8 +372,9 @@ describe("the three sections open one at a time", () => {
       activeFileName: "episode.srt",
       projectFiles: [{ id: "f1", name: "episode.srt", type: "srt" }],
     })
-    expect(screen.getByText("SRT export")).toBeInTheDocument()
-    expect(screen.queryByText("VTT export")).not.toBeInTheDocument()
+    // The file's own card says SRT; the VTT one under it is the sibling's.
+    expect(screen.getByTestId("export-subtitle-card")).toHaveTextContent("SRT export")
+    expect(screen.getByTestId("export-subtitle-card")).not.toHaveTextContent("VTT export")
   })
 })
 
@@ -496,11 +504,17 @@ describe("an episode's two files export separately", () => {
     expect(text).not.toContain("Not this one")
   })
 
-  it("gives a Subtitles file with a Dub no Audio card", () => {
+  it("gives a Subtitles file with a Dub its Audio card, like any file (q247)", () => {
     subtitles()
     expect(screen.getByRole("heading", { name: "Export · 207 · Subtitles" })).toBeInTheDocument()
-    expect(screen.queryByTestId("export-audio-card")).not.toBeInTheDocument()
+    expect(screen.getByTestId("export-audio-card")).toBeInTheDocument()
     expect(screen.getByTestId("export-subtitle-card")).toBeInTheDocument()
+  })
+
+  it("opens a file that delivers Audio on its Audio card, Full episode first (D9, board 83 A)", () => {
+    dub({ delivers: "audio" })
+    expect(screen.getByTestId("export-audio-card")).toHaveAttribute("open")
+    expect(screen.getByRole("radio", { name: /Full episode/ })).toBeChecked()
   })
 
   it("shows the heard lines disabled on the Subtitles file, naming the Dub", () => {
@@ -515,15 +529,15 @@ describe("an episode's two files export separately", () => {
     expect(screen.getByRole("button", { name: /Download 207 · Subtitles\.vtt/i })).toBeInTheDocument()
   })
 
-  it("keeps the Subtitles file on its subtitles when audio VTT was remembered", () => {
+  it("keeps the Subtitles file on its subtitles VTT when audio VTT was remembered", () => {
     window.localStorage.setItem(
       "aq.exportdlg.v1",
       JSON.stringify([
-        { userId: "local", projectId: "p1", state: { subtitleTarget: "audio", section: "audio" } },
+        { userId: "local", projectId: "p1", state: { subtitleTarget: "audio", section: "subtitle" } },
       ]),
     )
     subtitles()
-    // The remembered Audio section is not there, so the subtitles open.
+    // The heard lines are on the Dub, so the remembered Audio VTT cannot be it.
     expect(screen.getByRole("button", { name: /Download 207 · Subtitles\.vtt/i })).toBeVisible()
     expect(screen.getByRole("radio", { name: /Subtitle VTT/i })).toBeChecked()
   })

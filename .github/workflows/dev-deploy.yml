@@ -70,23 +70,12 @@ jobs:
         run: pnpm neon:apply:dev
       - name: Deploy dev
         run: pnpm run deploy:aquilla:dev
-      - name: Mint aquilla-dispatch token
-        id: dispatch_app
+      - name: Resolve deployed PRs
+        id: deployed_prs
         if: vars.AQUILLA_DISPATCH_CLIENT_ID != ''
-        continue-on-error: true
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ vars.AQUILLA_DISPATCH_CLIENT_ID }}
-          private-key: ${{ secrets.AQUILLA_DISPATCH_PRIVATE_KEY }}
-          owner: genesis-ai-dev
-          repositories: aquilla-bots
-          permission-contents: write
-      - name: Dispatch dev QA walks and Linear lifecycle
-        if: steps.dispatch_app.outputs.token != ''
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DISPATCH_TOKEN: ${{ steps.dispatch_app.outputs.token }}
           BEFORE_SHA: ${{ github.event.before }}
           REPO: ${{ github.repository }}
         run: |
@@ -131,20 +120,53 @@ jobs:
             done <<< "$prs"
           done < <(git rev-list --first-parent "$range")
 
+          mig_csv=""
           if [ "${#migration_prs[@]}" -gt 0 ]; then
-            while IFS= read -r pr; do
-              [ -n "$pr" ] || continue
-              GH_TOKEN="$DISPATCH_TOKEN" gh api repos/genesis-ai-dev/aquilla-bots/dispatches \
+            mig_csv="$(printf '%s\n' "${migration_prs[@]}" | sort -nu | paste -sd, -)"
+          fi
+          life_csv=""
+          if [ "${#lifecycle_prs[@]}" -gt 0 ]; then
+            life_csv="$(printf '%s\n' "${lifecycle_prs[@]}" | sort -nu | paste -sd, -)"
+          fi
+
+          echo "migration_prs=${mig_csv}" >> "$GITHUB_OUTPUT"
+          echo "lifecycle_prs=${life_csv}" >> "$GITHUB_OUTPUT"
+      - name: Mint aquilla-dispatch token
+        id: dispatch_app
+        if: >-
+          vars.AQUILLA_DISPATCH_CLIENT_ID != '' &&
+          (steps.deployed_prs.outputs.migration_prs != '' || steps.deployed_prs.outputs.lifecycle_prs != '')
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.AQUILLA_DISPATCH_CLIENT_ID }}
+          private-key: ${{ secrets.AQUILLA_DISPATCH_PRIVATE_KEY }}
+          owner: genesis-ai-dev
+          repositories: aquilla-bots
+          permission-contents: write
+      - name: Dispatch dev QA walks and Linear lifecycle
+        if: steps.dispatch_app.outputs.token != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.dispatch_app.outputs.token }}
+          MIGRATION_PRS: ${{ steps.deployed_prs.outputs.migration_prs }}
+          LIFECYCLE_PRS: ${{ steps.deployed_prs.outputs.lifecycle_prs }}
+        run: |
+          set -euo pipefail
+          if [ -n "$MIGRATION_PRS" ]; then
+            IFS=',' read -r -a mig_arr <<< "$MIGRATION_PRS"
+            for pr in "${mig_arr[@]}"; do
+              [[ "$pr" =~ ^[0-9]+$ ]] || continue
+              gh api repos/genesis-ai-dev/aquilla-bots/dispatches \
                 -f event_type=dev_deployed \
                 -F "client_payload[pr_number]=${pr}"
               echo "Dispatched dev_deployed for migration PR #${pr}"
-            done < <(printf '%s\n' "${migration_prs[@]}" | sort -nu)
+            done
           fi
 
-          if [ "${#lifecycle_prs[@]}" -gt 0 ]; then
-            pr_csv="$(printf '%s\n' "${lifecycle_prs[@]}" | sort -nu | paste -sd, -)"
-            GH_TOKEN="$DISPATCH_TOKEN" gh api repos/genesis-ai-dev/aquilla-bots/dispatches \
+          if [ -n "$LIFECYCLE_PRS" ]; then
+            gh api repos/genesis-ai-dev/aquilla-bots/dispatches \
               -f event_type=qa_dev_deployed \
-              -f "client_payload[pr_numbers]=${pr_csv}"
-            echo "Dispatched qa_dev_deployed for PR(s): ${pr_csv}"
+              -f "client_payload[pr_numbers]=${LIFECYCLE_PRS}"
+            echo "Dispatched qa_dev_deployed for PR(s): ${LIFECYCLE_PRS}"
           fi

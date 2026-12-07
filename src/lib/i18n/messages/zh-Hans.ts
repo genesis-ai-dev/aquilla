@@ -362,6 +362,7 @@ export const zh_Hans: Catalog = {
   "error.network.elevationRequired": "请使用您的管理员验证码进行验证，然后重试。",
   "error.network.notFound": "{contextSuffix}该项目已不存在。",
   "error.network.conflict": "{contextSuffix}发生冲突 — 请刷新后再试一次。",
+  "error.network.lastProjectOwner": "此项目至少需要一位拥有者。移除此拥有者之前，请先授予其他人“拥有者”角色。",
   "error.network.gone": "{contextSuffix}该项目已被永久移除。",
   "error.network.tooManyRequests": "要求次数过多 — 请稍候片刻再试一次。",
   "error.network.serverError": "服务器端发生了一些问题。请稍后再试一次。",

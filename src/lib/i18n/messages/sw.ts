@@ -380,6 +380,7 @@ export const sw: Catalog = {
   "error.network.elevationRequired": "Thibitisha kwa msimbo wako wa msimamizi, kisha jaribu tena.",
   "error.network.notFound": "Kitu hicho hakipo tena{contextSuffix}.",
   "error.network.conflict": "Kumetokea mgongano{contextSuffix} — tafadhali onyesha upya na ujaribu tena.",
+  "error.network.lastProjectOwner": "Mradi huu unahitaji angalau mmiliki mmoja. Mpe mtu mwingine jukumu la Mmiliki kabla ya kumwondoa mmiliki huyu.",
   "error.network.gone": "Kitu hicho kimeondolewa kabisa{contextSuffix}.",
   "error.network.tooManyRequests": "Maombi ni mengi mno — tafadhali subiri kidogo na ujaribu tena.",
   "error.network.serverError": "Kumetokea tatizo kwenye seva. Tafadhali jaribu tena baada ya muda mfupi.",

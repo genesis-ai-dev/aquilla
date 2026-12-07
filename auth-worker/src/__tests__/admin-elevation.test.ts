@@ -184,6 +184,31 @@ describe("step-up elevation flow", () => {
   })
 })
 
+// [Pen test] Auth & session (2026-12-07): ten wrong codes per fifteen minutes
+// was the only bound, which is 960 guesses a day at the emailed code. The
+// fifteen-minute window is aged out by hand to stand in for the day passing.
+describe("day-long cap on wrong emailed codes", () => {
+  it("refuses the right code once the day's wrong guesses are spent", async () => {
+    await seedUser(7, "root")
+    const jwt = await jwtFor("root")
+    const { devCode } = (await (await requestCode(jwt)).json()) as { devCode: string }
+    const wrong = devCode === "000000" ? "111111" : "000000"
+    for (let i = 0; i < 20; i++) {
+      if (i % 5 === 0)
+        await env.AQUILLA_PG.prepare(
+          "UPDATE auth_rate_limit_events SET created_at=now()-interval '20 minutes' WHERE kind='admin_elevation_verify'",
+        ).run()
+      expect((await verifyCode(jwt, wrong)).status).toBe(400)
+    }
+    await env.AQUILLA_PG.prepare(
+      "UPDATE auth_rate_limit_events SET created_at=now()-interval '20 minutes' WHERE kind='admin_elevation_verify'",
+    ).run()
+    const right = await verifyCode(jwt, devCode)
+    expect(right.status).toBe(429)
+    expect((await right.json()) as { error: string }).toMatchObject({ error: "rate_limited" })
+  })
+})
+
 // ── OPS-35 (2026-09-21): elevation is bound to the session, not the account ──
 //
 // The gate exists to stop a caller who already holds a valid but NON-elevated

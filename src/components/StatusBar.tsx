@@ -35,6 +35,9 @@ interface StatusBarProps {
    * so a short list of findings is not read as the whole file's.
    */
   checksPending?: number
+  /** COMEANDSEE batch 1 (D13, board 9): the file is a Dub, whose lines are
+   *  heard lines ("28 heard lines · 16 recorded (57%)"). */
+  heardLines?: boolean
   /**
    * AQU-1083: `progress` must already reflect the project's structural-cell
    * policy — this footer no longer sees cells, so it cannot apply it itself.
@@ -60,6 +63,7 @@ export function statusBarFigure(progress: FileStats): { fraction: number; audio:
 
 export function StatusBar({
   progress, getHealthByCell, nameCells, projectHealth, staleSourceCount, onJumpToCell, checksPending = 0, className,
+  heardLines = false,
 }: StatusBarProps) {
   const { locale, t } = useI18n()
   const { total, translated, validated } = progress
@@ -126,12 +130,14 @@ export function StatusBar({
         </DecayBreakdown>
         <span className="whitespace-nowrap" data-testid="status-bar-summary">
           {bothDone
-            ? t("workspace.statusBar.bothSummary", {
+            ? t(heardLines ? "workspace.statusBar.bothSummaryHeard" : "workspace.statusBar.bothSummary", {
                 total: totalDisplay,
                 done: bidiIsolate(formatNumber(validated, locale)),
                 pct: pctDisplay,
               })
-            : t(audioOnly ? "workspace.statusBar.audioSummary" : "workspace.statusBar.summary", {
+            : t(audioOnly
+                ? (heardLines ? "workspace.statusBar.audioSummaryHeard" : "workspace.statusBar.audioSummary")
+                : (heardLines ? "workspace.statusBar.summaryHeard" : "workspace.statusBar.summary"), {
                 total: totalDisplay,
                 translated: translatedDisplay,
                 pct: pctDisplay,

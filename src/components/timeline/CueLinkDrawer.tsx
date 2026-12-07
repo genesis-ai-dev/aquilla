@@ -37,7 +37,14 @@ interface Props {
   /** The matcher is writing pairings right now. */
   pending?: boolean
   textById: Pick<ReadonlyMap<string, LinkableCue>, "get">
-  cueById: ReadonlyMap<string, LinkableCue>
+  cueById: Pick<ReadonlyMap<string, LinkableCue>, "get">
+  /** COMEANDSEE batch 1 (D4, board 79 C): the heading when the drawer pairs
+   *  two files — "Pairings · 207 · Dub ← 207 · Subtitles". Absent: "Pairings". */
+  title?: string
+  /** Whether linking mode is on with the drawer (the Subtitles file's
+   *  timeline). False on a Dub, which pairs with Pair / Not a pair alone, so
+   *  the "Linking is on" line is not shown. Absent: true. */
+  linkingMode?: boolean
   onClose(): void
   /**
    * Show this pairing in context: the cue on the timeline, and the subtitle
@@ -245,6 +252,8 @@ export function CueLinkDrawer({
   pending = false,
   textById,
   cueById,
+  title,
+  linkingMode = true,
   onClose,
   onNavigate,
   onNavigateText,
@@ -267,7 +276,7 @@ export function CueLinkDrawer({
     >
       <header className="flex items-center gap-2 border-b border-border px-3 py-2">
         <Link2 className="h-4 w-4 text-violet-600 dark:text-violet-400" />
-        <span className="text-sm font-medium">{t("editor.timeline.cueLinkTitle")}</span>
+        <span data-testid="cue-link-title" className="min-w-0 truncate text-sm font-medium">{title ?? t("editor.timeline.cueLinkTitle")}</span>
         {pending ? (
           <span className="flex items-center gap-1 text-xs text-muted-foreground">
             <Spinner className="h-3 w-3" /> {t("editor.timeline.cueLinkWorking")}
@@ -298,12 +307,12 @@ export function CueLinkDrawer({
           mode". A line here is present exactly while the mode is, which a
           toast cannot be; the confusing state was one where nothing on screen
           said which way it was set. */}
-      <p
+      {linkingMode && <p
         data-testid="cue-link-mode-note"
         className="border-b border-border bg-violet-50 px-3 py-1.5 text-[11px] text-violet-700 dark:bg-violet-950/40 dark:text-violet-300"
       >
         {t("editor.timeline.cueLinkModeNote")}
-      </p>
+      </p>}
 
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
         {/* Its natural home: this is where you are when you decide the pairings

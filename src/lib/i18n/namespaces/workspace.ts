@@ -443,6 +443,10 @@ export const workspace = defineNamespace({
     // Media redesign: the footer of a language that delivers Text and audio
     // counts the lines done on both halves, and says what is left of each.
     "workspace.statusBar.bothSummary": "{total} lines · {done} done {pct}",
+    // COMEANDSEE batch 1 (board 9): the same three on a Dub file, whose lines are heard lines.
+    "workspace.statusBar.summaryHeard": "{total} heard lines · {translated} translated {pct}",
+    "workspace.statusBar.audioSummaryHeard": "{total} heard lines · {translated} recorded {pct}",
+    "workspace.statusBar.bothSummaryHeard": "{total} heard lines · {done} done {pct}",
     "workspace.statusBar.textLeftBadge": "Text left: {count}",
     "workspace.statusBar.audioLeftBadge": "Audio left: {count}",
     // AQU-2655: the file's checks are still running in the background; {count}
@@ -510,6 +514,10 @@ export const workspace = defineNamespace({
     "workspace.chipStrip.sourceLabel": "Source:",
     "workspace.chipStrip.targetLabel": "Target:",
     "workspace.chipStrip.diffLabel": "Diff:",
+    // COMEANDSEE batch 1 (board 9): a Dub line's readout, and its subtitles'.
+    "workspace.chipStrip.heardRange": "Heard {number}: {range}",
+    "workspace.chipStrip.subtitleRange": "Subtitle {first}: {range}",
+    "workspace.chipStrip.subtitlesRange": "Subtitles {first}–{last}: {range}",
     "workspace.chipStrip.startOverlapTooltip": "This target audio starts during the previous verse's target audio",
     "workspace.chipStrip.startOverlapValue": "Start overlap: −{sec}s",
     "workspace.chipStrip.endOverlapTooltip": "This target audio runs into the next verse's target audio",
@@ -2009,6 +2017,36 @@ export const workspace = defineNamespace({
         placeholders: { count: "How many cells are unvalidated." },
         screenshot: "workspace-nav",
       },
+      "workspace.statusBar.summaryHeard": {
+        description:
+          "workspace.statusBar.summary on a Dub file, whose lines are heard lines (the lines spoken in " +
+          "the film). All three values arrive already formatted and bidi-isolated.",
+        placeholders: {
+          total: "Already-formatted total heard-line count.",
+          translated: "Already-formatted count of heard lines with text.",
+          pct: "Already-formatted percentage in parentheses, e.g. '(42%)'.",
+        },
+      },
+      "workspace.statusBar.audioSummaryHeard": {
+        description:
+          "workspace.statusBar.audioSummary on a Dub file, whose lines are heard lines (the lines spoken " +
+          "in the film). All three values arrive already formatted and bidi-isolated.",
+        placeholders: {
+          total: "Already-formatted total heard-line count.",
+          translated: "Already-formatted count of heard lines with a recording.",
+          pct: "Already-formatted percentage in parentheses, e.g. '(42%)'.",
+        },
+      },
+      "workspace.statusBar.bothSummaryHeard": {
+        description:
+          "workspace.statusBar.bothSummary on a Dub file, whose lines are heard lines (the lines spoken " +
+          "in the film). All three values arrive already formatted and bidi-isolated.",
+        placeholders: {
+          total: "Already-formatted total heard-line count.",
+          done: "Already-formatted count of heard lines done on both text and audio.",
+          pct: "Already-formatted percentage in parentheses, e.g. '(42%)'.",
+        },
+      },
       "workspace.statusBar.audioSummary": {
         description:
           "AQU-2111: the same footer status line on an audio-only file — one whose " +
@@ -2179,6 +2217,28 @@ export const workspace = defineNamespace({
         description:
           "Empty-state prompt in the per-chip stats strip under the " +
           "timeline lanes, shown when no clip is selected/playing/touched.",
+      },
+      "workspace.chipStrip.heardRange": {
+        description:
+          "Timing readout under the timeline on a Dub file: the selected heard line's number and its " +
+          "time range in the film, e.g. 'Heard 19: 5:23.0–5:27.3'.",
+        placeholders: { number: "The heard line's number.", range: "Its time range, already formatted." },
+      },
+      "workspace.chipStrip.subtitleRange": {
+        description:
+          "Second pill of that readout: the one subtitle (in the episode's Subtitles file) the heard " +
+          "line performs, its number and time range.",
+        placeholders: { first: "The subtitle's number.", range: "Its time range, already formatted." },
+      },
+      "workspace.chipStrip.subtitlesRange": {
+        description:
+          "Second pill of that readout when the heard line performs several subtitles: the first and " +
+          "last subtitle numbers, and the range from the first's start to the last's end.",
+        placeholders: {
+          first: "The first subtitle's number.",
+          last: "The last subtitle's number.",
+          range: "The time range, already formatted.",
+        },
       },
       "workspace.chipStrip.sourceLabel": {
         description:

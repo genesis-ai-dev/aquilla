@@ -1093,6 +1093,18 @@ export const editor = defineNamespace({
     "editor.timeline.laneSourceAudioSub": "original speech",
     "editor.timeline.laneTargetAudio": "Target audio",
     "editor.timeline.laneTargetAudioSub": "takes · generated",
+    // COMEANDSEE batch 1 (board 9): a Dub file's rows, and the reference lane
+    // that shows its Subtitles file's lines under them.
+    "editor.timeline.dubSourceCuesSub": "{language} · from the audio cue file",
+    "editor.timeline.dubScriptSub": "{language} script",
+    "editor.timeline.takesRecordedSub": "takes · recorded",
+    "editor.timeline.referenceLaneSub": "from {file} · reference",
+    "editor.timeline.lineUpWith": "Line up with {file}",
+    "editor.timeline.cueLinkTitleFiles": "Pairings · {dub} ← {subtitles}",
+    "editor.column.dubSourceNoun": "heard lines",
+    "editor.column.dubTargetNoun": "script",
+    "editor.milestone.heardLinesRange": "Heard lines {range}",
+    "editor.milestone.heardLineCount": plural({ one: "{count} heard line", other: "{count} heard lines" }),
     "editor.timeline.laneUntimed": "Untimed",
     "editor.timeline.laneUntimedSub": "no timecode yet",
     // AQU-2252 (Sam, Oct 29): an added track made a layer — music, sound
@@ -8665,6 +8677,72 @@ export const editor = defineNamespace({
           "editor.timeline.laneSourceAudio; 'target' is the translation side, the " +
           "same sense as the Target column in the editor. 128px label column.",
         maxLength: 16,
+      },
+      "editor.timeline.dubSourceCuesSub": {
+        description:
+          "10px sub-label under the 'Source cues' track name on a Dub file (a dubbing file made from " +
+          "an audio cue file: its lines are the heard lines of the film). Says the lines' language and " +
+          "where they came from. Keep it short.",
+        placeholders: { language: "The source language's name, e.g. 'English'." },
+        maxLength: 40,
+      },
+      "editor.timeline.dubScriptSub": {
+        description:
+          "10px sub-label under the 'Target text' track name on a Dub file: the dub script, the words " +
+          "to be spoken, in the open language.",
+        placeholders: { language: "The open target language's name, e.g. 'Spanish'." },
+        maxLength: 30,
+      },
+      "editor.timeline.takesRecordedSub": {
+        description:
+          "10px sub-label under the Target audio track name on a Dub file, whose takes are recordings " +
+          "(the counterpart of editor.timeline.laneTargetAudioSub, 'takes · generated'). Keep the " +
+          "two-word shape with the middle dot.",
+        maxLength: 22,
+      },
+      "editor.timeline.referenceLaneSub": {
+        description:
+          "10px sub-label under that read-only row: which file its lines come from, and that it is " +
+          "only for reference (it cannot be edited here).",
+        placeholders: { file: "The other file's name, e.g. '207 · Subtitles'." },
+        maxLength: 40,
+      },
+      "editor.timeline.lineUpWith": {
+        description:
+          "Item in the timeline's Check menu on a Dub file (or its Subtitles file): opens the list of " +
+          "pairings between the heard lines of the Dub and the subtitles of the other file, to review " +
+          "them. 'Line up' is the name of that tool elsewhere in the app.",
+        placeholders: { file: "The other file's name, e.g. '207 · Subtitles'." },
+      },
+      "editor.timeline.cueLinkTitleFiles": {
+        description:
+          "Heading of the Pairings drawer when it pairs two files: the Dub file's heard lines with the " +
+          "Subtitles file's lines. The arrow points from the subtitles to the dub, the way the link goes " +
+          "(the Dub refers to the Subtitles file). Same 'Pairings' as editor.timeline.cueLinkTitle.",
+        placeholders: { dub: "The Dub file's name.", subtitles: "The Subtitles file's name." },
+      },
+      "editor.column.dubSourceNoun": {
+        description:
+          "On a Dub file, follows the source language's name in the table's Source column heading: " +
+          "'Source [English] heard lines'. The heard lines are the lines spoken in the film.",
+        maxLength: 20,
+      },
+      "editor.column.dubTargetNoun": {
+        description:
+          "On a Dub file, follows the target language's name in the table's Target column heading: " +
+          "'Target [Spanish] script'. The script is the words the dubbing actors say.",
+        maxLength: 20,
+      },
+      "editor.milestone.heardLinesRange": {
+        description:
+          "On a Dub file, the label of a section in the line navigator above the table: the numbers of " +
+          "its first and last heard lines.",
+        placeholders: { range: "The line numbers, e.g. '18–22'." },
+      },
+      "editor.milestone.heardLineCount": {
+        description:
+          "On a Dub file, beside a section's label in the line navigator: how many heard lines it holds.",
+        placeholders: { count: "Number of heard lines." },
       },
       "editor.timeline.laneTargetAudioSub": {
         description:

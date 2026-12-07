@@ -220,6 +220,7 @@ import { TimelineHorizontalList, TimelineScrollingRuler } from "./TimelineHorizo
 import { TimelineOrigin } from "./timeline-origin"
 import { createTimelineScrollBus, TimelineScrollBusContext, type TimelineScrollBus } from "./timeline-scroll-bus"
 import { TimelineLane } from "./TimelineLane"
+import type { ReferenceLaneProps } from "@/lib/dub/reference-lane"
 import { TargetAudioLane, type ChangeVoiceMenuState, type TakeMenuActions, type TakeRoomsMove, type TargetAudioItem } from "./TargetAudioLane"
 import type { TakeMenuRefusals } from "./take-menu-refusals"
 import { MenuItemBody } from "@/components/ui/menu-item-body"
@@ -485,6 +486,24 @@ export interface TimelineEditorProps {
   characterDisagreements?: number
   /** Open the list of those disagreements. */
   onReviewCharacterDisagreements?(): void
+  /**
+   * COMEANDSEE batch 1 (D4, board 9): the Check menu's "Line up with 207 ·
+   * Subtitles" on a Dub (or "… · Dub" on its Subtitles file), with its "N to
+   * review" badge. Absent: no item.
+   */
+  lineUp?: { label: string; badge: string | null; onClick(): void } | null
+  /**
+   * COMEANDSEE batch 1 (D1, board 9): a row's sub-line by kind, where the file
+   * says what it holds better than the kind does (a Dub: "English · from the
+   * audio cue file", "Spanish script", "takes · recorded").
+   */
+  trackSubs?: Partial<Record<TrackKind, string>>
+  /**
+   * COMEANDSEE batch 1 (M1/D2, board 9): another file's lines, read-only and
+   * silent, as the last row ("Subtitles · from 207 · Subtitles · reference").
+   * Not a track: nothing about it is stored, renamed or reordered.
+   */
+  referenceLane?: ReferenceLaneProps | null
   /**
    * May this person use the CHECK tools at all?
    *
@@ -1347,6 +1366,7 @@ const TRACK_RENDER: Record<
 }
 
 const NO_SUMMARY_SPANS: SummarySpan[] = []
+const NO_RINGED: ReadonlySet<string> = new Set()
 
 /**
  * The colour of the dot beside a track's name.
@@ -1412,6 +1432,9 @@ export function TimelineEditor({
   charactersWriting = false,
   characterDisagreements = 0,
   onReviewCharacterDisagreements,
+  lineUp,
+  trackSubs,
+  referenceLane,
   canCheck = true,
   targetCells,
   takeCellsFor,
@@ -2590,6 +2613,19 @@ export function TimelineEditor({
    */
   const checkMenuItems = useMemo<OverflowMenuItem[]>(() => {
     const items: OverflowMenuItem[] = []
+    // COMEANDSEE batch 1 (D4, board 9): Line up with the other file of the
+    // pair, first, with what is left to review.
+    if (lineUp && canCheck) {
+      items.push({
+        id: "check-line-up",
+        label: lineUp.label,
+        icon: Link2,
+        badge: lineUp.badge ? (
+          <span data-testid="tl-line-up-badge" className="text-[11px] text-muted-foreground">{lineUp.badge}</span>
+        ) : undefined,
+        onClick: lineUp.onClick,
+      })
+    }
     if (linkingAvailable) {
       items.push({
         id: "check-links",
@@ -2622,7 +2658,7 @@ export function TimelineEditor({
     return items
   }, [
     linkingAvailable, linkingMode, cueLinksPending, onLinkingModeChange,
-    onReviewCharacterDisagreements, characterDisagreements, canCheck,
+    onReviewCharacterDisagreements, characterDisagreements, canCheck, lineUp,
   ])
 
   const sourceMenuItems = useMemo<OverflowMenuItem[]>(() => {
@@ -4624,6 +4660,12 @@ export function TimelineEditor({
         : null,
   }
 
+  // COMEANDSEE batch 1 (D2): the selected heard line's subtitles, ringed.
+  const referenceRinged = useMemo(
+    () => referenceLane?.pairedIds(selectedId) ?? NO_RINGED,
+    [referenceLane, selectedId],
+  )
+
   const laneProps = {
     layout,
     pxPerSec,
@@ -5880,7 +5922,39 @@ export function TimelineEditor({
         {coreMediaUrl && !filmFolder && filmLane(win)}
         {filmFolderLanes(win)}
         {renderTrackRows(startSec, endSec)}
+        {referenceLaneRow(win)}
       </>
+    )
+  }
+
+  /** COMEANDSEE batch 1 (M1/D2): the reference lane's cards, read-only. The
+   *  selected heard line's paired subtitles wear the selection ring; a click
+   *  selects the heard line that performs the subtitle. */
+  function referenceLaneRow(win: LaneWindow): ReactNode {
+    if (!referenceLane || audioFirst) return null
+    return (
+      <div data-testid="tl-reference-lane" className="bg-muted/40">
+        <TimelineLane
+          cells={referenceLane.cells}
+          variant="reference"
+          pxPerSec={pxPerSec}
+          viewStartSec={win.startSec}
+          viewEndSec={win.endSec}
+          selectedId={null}
+          ringedIds={referenceRinged}
+          editable={false}
+          retimable={false}
+          onSelect={(subtitleId) => {
+            const heard = referenceLane.heardFor(subtitleId)
+            if (heard) selectLine(heard)
+          }}
+          onRetime={() => {}}
+          onSeek={(subtitleId) => {
+            const card = referenceLane.cells.find((c) => c.id === subtitleId)
+            if (card && typeof card.startTime === "number") seekTo(card.startTime)
+          }}
+        />
+      </div>
     )
   }
 
@@ -6341,7 +6415,7 @@ export function TimelineEditor({
                         // lines", as inside an imported film's folder.
                         : track.kind === "source-audio" && dialogue.length === 0 && (audioCues?.length ?? 0) > 0
                           ? t("editor.timeline.filmFolderCuesSub")
-                          : render.sub
+                          : (trackSubs?.[track.kind] ?? render.sub)
                     }
                     dot={render.dot}
                     // Every row but a FOLDER, which is a heading rather than a
@@ -6535,6 +6609,19 @@ export function TimelineEditor({
                   </Fragment>
                 )
               })}
+              {/* COMEANDSEE batch 1 (M1, board 9): the referenced file's
+                  lines, last, muted, with nothing to mute, move or rename. */}
+              {referenceLane && !audioFirst && (
+                <LaneLabel
+                  data-testid="tl-reference-label"
+                  name={referenceLane.name}
+                  sub={referenceLane.sub}
+                  dot={TRACK_DOT_CLASS}
+                  hueVars={trackHueVarsFor("source-subtitles", null)}
+                  dimmed
+                  collapsed={gutterCollapsed}
+                />
+              )}
               {/* SUB-37: the untimed parking strip only exists when something is
                   actually untimed — an always-on empty row read as a mystery. */}
               {untimed.length > 0 && (
@@ -6675,6 +6762,7 @@ export function TimelineEditor({
         session={session ?? null}
         chipStripSlot={chipStripSlot}
         header={mediaTextHeaderProps}
+        pairingReadout={referenceLane?.readout}
       />
       {/* Both lanes' clicks arrive at one `toggleLink`, so one dialog covers
           making and breaking alike. Rendered unconditionally and gated on its

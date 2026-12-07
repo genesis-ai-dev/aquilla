@@ -36,7 +36,7 @@ export interface TimelineLaneProps {
   /** AQU-646 stage 2: "target-subtitle" draws the same cells as "subtitle" with
    *  their translation on the chip — a third variant so the row is
    *  distinguishable in the DOM, and so TimelineCard keeps the text policy. */
-  variant: "subtitle" | "dialogue" | "target-subtitle"
+  variant: "subtitle" | "dialogue" | "target-subtitle" | "reference"
   /** SUB-53: resolves where each card sits — the frozen file clock in dubbing
    *  mode, the laid-out programme in audio-first. Absent = dubbing. */
   layout?: TimelineLayout
@@ -46,6 +46,10 @@ export interface TimelineLaneProps {
   selectedId: string | null
   /** AQU-928: the rest of the section selection (batch scope), primary aside. */
   multiSelectedIds?: ReadonlySet<string>
+  /** COMEANDSEE batch 1 (D2): cards that wear the selection ring without being
+   *  the selection — a reference lane's subtitles paired with the selected
+   *  heard line. */
+  ringedIds?: ReadonlySet<string>
   editable: boolean
   /** Round 6: whether cards in this lane may be retimed at all. */
   retimable: boolean
@@ -93,6 +97,7 @@ export function TimelineLane({
   viewEndSec,
   selectedId,
   multiSelectedIds,
+  ringedIds,
   editable,
   retimable,
   canRetimeCell,
@@ -273,7 +278,7 @@ export function TimelineLane({
           pxPerSec={pxPerSec}
           laneStartSec={0}
           variant={variant}
-          selected={selectedId === c.id}
+          selected={selectedId === c.id || Boolean(ringedIds?.has(c.id))}
           multiSelected={multiSelectedIds?.has(c.id)}
           editable={editable}
           retimable={cardRetimable}

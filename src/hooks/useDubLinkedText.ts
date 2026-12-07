@@ -26,8 +26,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { useFileCellLinks } from "@/hooks/useFileCellLinks"
-import type { PullSubtitleLine } from "@/lib/dub/pull-linked-text"
-import type { CueLinkIndex } from "@/lib/sync/cell-links-read"
+import { subtitleLinesFromRows, type DubSubtitleLine } from "@/lib/dub/reference-lane"
+import type { CueLink, CueLinkIndex, CueLinkRejection } from "@/lib/sync/cell-links-read"
 import { fetchAllFileCells } from "@/lib/sync/cells-read"
 
 export type DubLinkedStatus = "idle" | "loading" | "ready" | "error"
@@ -50,16 +50,24 @@ export interface UseDubLinkedTextResult {
   linksLoaded: boolean
   /** The pairings could not be read (offline, or refused). */
   linksError: boolean
-  subtitles: ReadonlyMap<string, PullSubtitleLine>
+  /** COMEANDSEE batch 1 (D4): the same pairings as rows, the dismissed pairs,
+   *  the local paint and a re-read, so the Pairings list works on the Dub. */
+  linkRows: readonly CueLink[]
+  rejected: readonly CueLinkRejection[]
+  setLinkLocally(textCellId: string, cueCellId: string, linked: boolean): void
+  refreshLinks(): void
+  /** The Subtitles file's lines (batch 1: with their English, end time and
+   *  number too, for the reference lane and the Pairings list). */
+  subtitles: ReadonlyMap<string, DubSubtitleLine>
   status: DubLinkedStatus
-  reload(): Promise<ReadonlyMap<string, PullSubtitleLine> | null>
+  reload(): Promise<ReadonlyMap<string, DubSubtitleLine> | null>
   /** Dub line id → what the last pull put there (only lines with a record). */
   pulled: ReadonlyMap<string, string>
   /** Record (text) or clear (null) lines' pull records locally, after a pull, Undo or Redo. */
   patchPulled(entries: ReadonlyArray<{ cellId: string; text: string | null }>): void
 }
 
-const EMPTY: ReadonlyMap<string, PullSubtitleLine> = new Map()
+const EMPTY: ReadonlyMap<string, DubSubtitleLine> = new Map()
 const NO_PULLS: ReadonlyMap<string, string> = new Map()
 
 export function useDubLinkedText({
@@ -71,18 +79,21 @@ export function useDubLinkedText({
   getToken,
 }: UseDubLinkedTextArgs): UseDubLinkedTextResult {
   const active = enabled && Boolean(projectId && dubFileId && subtitlesFileId)
-  const { index: links, hasLoaded: linksLoaded, error: linksReadError } = useFileCellLinks({
+  const {
+    index: links, hasLoaded: linksLoaded, error: linksReadError,
+    rows: linkRows, rejected, setLinkLocally, refresh: refreshLinks,
+  } = useFileCellLinks({
     projectId,
     fileId: active ? dubFileId : null,
   })
-  const [subtitles, setSubtitles] = useState<ReadonlyMap<string, PullSubtitleLine>>(EMPTY)
+  const [subtitles, setSubtitles] = useState<ReadonlyMap<string, DubSubtitleLine>>(EMPTY)
   const [status, setStatus] = useState<DubLinkedStatus>("idle")
   const generationRef = useRef(0)
   // The caller builds `getToken` inline; key the read on the ids alone.
   const getTokenRef = useRef(getToken)
   getTokenRef.current = getToken
 
-  const read = useCallback(async (): Promise<ReadonlyMap<string, PullSubtitleLine> | null> => {
+  const read = useCallback(async (): Promise<ReadonlyMap<string, DubSubtitleLine> | null> => {
     const generation = ++generationRef.current
     if (!active || !projectId || !subtitlesFileId) {
       setSubtitles(EMPTY)
@@ -95,16 +106,7 @@ export function useDubLinkedText({
       if (!token) throw new Error("No read token for the subtitles file")
       const rows = await fetchAllFileCells(projectId, subtitlesFileId, token, undefined, lane || undefined)
       if (generation !== generationRef.current) return null
-      const byId = new Map<string, PullSubtitleLine>()
-      for (const row of rows) {
-        const line = byId.get(row.cellId) ?? { id: row.cellId, translated: "" }
-        if (row.side === "source") {
-          if (typeof row.startMs === "number") line.startTime = row.startMs / 1000
-        } else if ((row.targetLang ?? "") === lane) {
-          line.translated = row.value
-        }
-        byId.set(row.cellId, line)
-      }
+      const byId = subtitleLinesFromRows(rows, lane)
       setSubtitles(byId)
       setStatus("ready")
       return byId
@@ -166,5 +168,8 @@ export function useDubLinkedText({
     return merged
   }, [serverPulled, localPulled])
 
-  return { links, linksLoaded, linksError: Boolean(linksReadError), subtitles, status, reload: read, pulled, patchPulled }
+  return {
+    links, linksLoaded, linksError: Boolean(linksReadError), linkRows, rejected, setLinkLocally, refreshLinks,
+    subtitles, status, reload: read, pulled, patchPulled,
+  }
 }

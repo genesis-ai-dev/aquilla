@@ -25,6 +25,7 @@
 import type { CameraState } from "@/lib/sync/cells-read-types"
 import type { CellData } from "@/hooks/useCells"
 import type { CueLinkIndex } from "@/lib/sync/cell-links-read"
+import { mergeCamera, ownCastName } from "@/lib/timeline/cast-name"
 
 export interface CueCharacter {
   /** Distinct cast names, in document order. Empty when nobody is named. */
@@ -43,24 +44,9 @@ export interface CueCharacter {
 
 const EMPTY: CueCharacter = { names: [], cameraState: undefined }
 
-/**
- * The character the CELL ITSELF names — `metadata.cast_name`, as written by the
- * character sheet's `cast.assign` event. Exported (AQU-1018) because the editor
- * row's corner label needs the same answer this module already computes, and a
- * second copy of the typeof/empty-string guard is exactly the kind that ends up
- * one arm behind.
- */
-export const ownCastName = (cell: Pick<CellData, "metadata">): string | null =>
-  cell.metadata && typeof cell.metadata.cast_name === "string" && cell.metadata.cast_name !== ""
-    ? cell.metadata.cast_name
-    : null
-
-/** One state, or `mixed` when they disagree. Undefined when none are known. */
-export function mergeCamera(states: readonly (CameraState | undefined)[]): CameraState | undefined {
-  const known = [...new Set(states.filter((s): s is CameraState => Boolean(s)))]
-  if (known.length === 0) return undefined
-  return known.length === 1 ? known[0] : "mixed"
-}
+// `ownCastName` and `mergeCamera` live in cast-name.ts (no hook types, so a
+// maintenance script can use them too: COMEANDSEE batch 2, M3).
+export { ownCastName, mergeCamera }
 
 export interface ResolveCueCharacterArgs {
   /** The cell being described — an audio cue, or an ordinary text cell. */

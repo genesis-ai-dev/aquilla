@@ -26,6 +26,9 @@ import { makeMaintenancePostgres } from "../db/shim/postgres"
 import {
   decideConversionGate,
   episodeFileIds,
+  episodePairs,
+  loadInheritedCharacters,
+  writeInheritedCharacters,
   formatProjectPlan,
   listConversionCandidates,
   loadProjectFiles,
@@ -72,6 +75,8 @@ interface ProjectResult {
   plan: ProjectConversionPlan
   applied: boolean
   written: number
+  /** M3: heard lines given a character or camera. */
+  characters: number
   error?: string
 }
 
@@ -90,8 +95,8 @@ async function main(): Promise<void> {
     target: process.env.AQUILLA_NEON_TARGET?.trim() || undefined,
     localUrl: process.env.AQUILLA_LOCAL_PG_URL?.trim() || undefined,
     applyCommand: APPLY_COMMAND,
-    action: "rename dubbing files",
-    productionNote: "Names only; the dry-run report holds every old name.",
+    action: "rename dubbing files and fill their characters",
+    productionNote: "Names, and characters/cameras only where a heard line has none; the dry-run report holds every old name.",
   })
   if (gate.kind === "refuse") {
     console.error(gate.message)
@@ -112,18 +117,26 @@ async function main(): Promise<void> {
     for (const row of candidates) {
       const files = await loadProjectFiles(db, row.project_id)
       const holdings = await loadProjectHoldings(db, row.project_id, episodeFileIds(files))
+      const pairs = episodePairs(files)
+      holdings.inherited = await loadInheritedCharacters(db, row.project_id, pairs)
       const plan = planProjectConversion({ projectId: row.project_id, projectName: row.project_name }, files, holdings)
-      const result: ProjectResult = { plan, applied: false, written: 0 }
-      if (apply && plan.renames.length > 0) {
+      const result: ProjectResult = { plan, applied: false, written: 0, characters: 0 }
+      if (apply && (plan.renames.length > 0 || plan.characters.length > 0)) {
         try {
           result.written = await writeRenames(db, plan.projectId, plan.renames, author)
+          // Only the episodes the plan accepted (a refused one is left alone).
+          const accepted = new Set(plan.episodes.map((e) => e.dub.fileId))
+          result.characters = await writeInheritedCharacters(db, plan.projectId, pairs.filter((p) => accepted.has(p.dubId)), author)
           result.applied = true
         } catch (err) {
           result.error = err instanceof Error ? err.message : String(err)
         }
       }
       console.log(formatProjectPlan(plan, { applied: result.applied }))
-      if (result.applied) console.log(`  renamed ${result.written} file${result.written === 1 ? "" : "s"}`)
+      if (result.applied) {
+        console.log(`  renamed ${result.written} file${result.written === 1 ? "" : "s"}; ` +
+          `${result.characters} heard line${result.characters === 1 ? "" : "s"} given a character or camera`)
+      }
       if (result.error) console.log(`  FAILED: ${result.error} — re-run; renames already written are skipped`)
       results.push(result)
     }
@@ -144,7 +157,7 @@ async function main(): Promise<void> {
         JSON.stringify(
           {
             mode: apply ? "apply" : "dry-run",
-            projects: results.map((r) => ({ ...r.plan, applied: r.applied, written: r.written, error: r.error })),
+            projects: results.map((r) => ({ ...r.plan, applied: r.applied, written: r.written, characters: r.characters, error: r.error })),
           },
           null,
           2,

@@ -19,11 +19,11 @@
 // a voice nobody is; it is left for a person to name with today's picker
 // (Q105). Pure; no I/O.
 
-import type { CellData } from "@/hooks/useCells"
 import type { CameraState } from "@/lib/sync/cells-read-types"
-import { mergeCamera, ownCastName } from "@/lib/timeline/cue-character"
+import { mergeCamera, ownCastName } from "@/lib/timeline/cast-name"
 
-type CharacterCell = Pick<CellData, "id" | "metadata" | "cameraState" | "startTime">
+/** What the rule reads of a line (a CellData fits; so does a database row). */
+type CharacterCell = { id: string; metadata?: Record<string, unknown> | null; cameraState?: CameraState; startTime?: number }
 
 export interface InheritedCharacter {
   cellId: string

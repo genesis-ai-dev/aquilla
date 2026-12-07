@@ -16,6 +16,9 @@ import {
   planProjectConversion,
   renameEvent,
   renameEventId,
+  episodePairs,
+  loadInheritedCharacters,
+  writeInheritedCharacters,
   subtitlesTargetName,
   writeRenames,
   type ProjectFileRow,
@@ -77,7 +80,7 @@ describe("planProjectConversion", () => {
     expect(text).toContain(`→ "${EP} · Dub"`)
     expect(text).toContain("650 → the link, Subtitles → Dub, one way")
     expect(text).toContain("the Dub starts Audio (nothing written")
-    expect(text).toContain("Nothing changes until the deploy runs it for real (2 renames planned)")
+    expect(text).toContain("Nothing changes until the deploy runs it for real (2 renames, 0 character writes planned)")
   })
 
   it("skips an episode already converted, and renames only the half that is not", () => {
@@ -196,7 +199,7 @@ const SCHEMA = `
   );
   CREATE TABLE cells (
     project_id TEXT NOT NULL, file_id TEXT NOT NULL, cell_id TEXT NOT NULL, side TEXT NOT NULL,
-    lane_id TEXT NOT NULL, metadata JSONB, tombstoned_at BIGINT,
+    lane_id TEXT NOT NULL, metadata JSONB, tombstoned_at BIGINT, start_ms BIGINT, camera_state TEXT,
     PRIMARY KEY (project_id, file_id, cell_id, lane_id)
   );
   CREATE TABLE cell_audio (
@@ -328,5 +331,39 @@ describe("against Postgres", () => {
     expect(back.renames.length).toBeGreaterThan(0)
     expect((await pg.query(`SELECT count(*)::int AS n FROM events`)).rows[0]).toEqual({ n: 2 + back.renames.length })
     expect((await pg.query(`SELECT name FROM files WHERE id = $1`, [SUB])).rows[0]).toEqual({ name: `${EP} · Subtitles` })
+  })
+
+  // COMEANDSEE batch 2 (M3; Q106, board 82 E): a converted Dub's heard lines
+  // take the character and camera of the subtitles they are paired with.
+  it("fills each heard line's empty character/camera from its paired subtitles, once", async () => {
+    await pg.query(`UPDATE cells SET camera_state = 'on', start_ms = 1000 WHERE file_id = $1 AND cell_id = 's0' AND side = 'source'`, [SUB])
+    await pg.query(`UPDATE cells SET camera_state = 'off', start_ms = 2000 WHERE file_id = $1 AND cell_id = 's1' AND side = 'source'`, [SUB])
+    await pg.query(`UPDATE cells SET metadata = NULL WHERE file_id = $1 AND cell_id = 'c1' AND side = 'source'`, [CUE])
+    for (const [from, to] of [["s0", "c0"], ["s1", "c1"]]) {
+      await pg.query(`INSERT INTO cell_links (project_id, kind, from_file_id, from_cell_id, to_file_id, to_cell_id) VALUES ('p207', 'text-audio', $1, $2, $3, $4)`, [SUB, from, CUE, to])
+    }
+    const files = await loadProjectFiles(db, "p207")
+    const holdings = await loadProjectHoldings(db, "p207", episodeFileIds(files))
+    holdings.inherited = await loadInheritedCharacters(db, "p207", episodePairs(files))
+    const plan = planProjectConversion({ projectId: "p207", projectName: null }, files, holdings)
+    expect(plan.episodes[0]!.inherits).toBe(2)
+    expect(plan.characters).toEqual([{ fileId: CUE, changes: [
+      { cellId: "c0", castName: "SIMON", cameraState: "on" },
+      { cellId: "c1", castName: "JESUS", cameraState: "off" },
+    ] }])
+    expect(formatProjectPlan(plan)).toContain("2 heard lines take the character/camera of their paired subtitles")
+
+    expect(await writeInheritedCharacters(db, "p207", episodePairs(files), "maintenance")).toBe(2)
+    const rows = await pg.query<{ cell_id: string; cast: string | null; camera_state: string | null }>(
+      `SELECT cell_id, metadata ->> 'cast_name' AS cast, camera_state FROM cells WHERE file_id = $1 AND side = 'source' AND cell_id IN ('c0','c1','c2') ORDER BY cell_id`, [CUE])
+    expect(rows.rows).toEqual([
+      { cell_id: "c0", cast: "SIMON", camera_state: "on" },
+      { cell_id: "c1", cast: "JESUS", camera_state: "off" },
+      { cell_id: "c2", cast: "SIMON", camera_state: null },
+    ])
+    const kinds = await pg.query<{ kind: string }>(`SELECT kind FROM events ORDER BY server_seq`)
+    expect(kinds.rows.map((r) => r.kind)).toEqual(["cast.assign", "cast.assign"])
+    // A re-run finds nothing left to fill.
+    expect(await writeInheritedCharacters(db, "p207", episodePairs(files), "maintenance")).toBe(0)
   })
 })

@@ -7,10 +7,19 @@
 // WHAT CONVERTS. An episode used to be one visible subtitle file plus a hidden
 // "audio cue file" (files.role = 'audio-cues', anchor_file_id = the subtitle
 // file), named "<episode> · audio cues". Slice 1 lists that cue file as the
-// episode's Dub. The conversion only RENAMES: the subtitle file "X" becomes
+// episode's Dub. The conversion RENAMES: the subtitle file "X" becomes
 // "X · Subtitles" and the cue file becomes "X · Dub". No line, take, approval,
-// character, pairing or film moves; the Dub's Delivers stays unset, which
-// already means Audio.
+// pairing or film moves; the Dub's Delivers stays unset, which already means
+// Audio.
+//
+// CHARACTERS (COMEANDSEE batch 2, M3; Q106, boards 77 D, 80 A, 82 B/E). A
+// converted Dub's heard lines take the character and camera of the subtitle
+// lines they are paired with, by the app's own rule (`planInheritedCharacters`
+// in src/lib/dub/dub-characters.ts, what an episode import and a sheet import
+// already do): only EMPTY fields are filled, a line's own name or camera
+// always stands, and a name is taken only when its subtitles name exactly one
+// character. Written as ordinary `cast.assign` events, so a re-run finds
+// nothing left to fill.
 //
 // WHICH CUE FILE. Per Subtitles file, the newest live cue file (the greatest
 // id: UUIDv7, so the newest), the app's own rule (`newestDubBySubtitles` in
@@ -28,6 +37,8 @@ import { createHash } from "node:crypto"
 import type { AquillaDb, AquillaStatement } from "../db/shim/postgres"
 import { allocateSeqRange, buildBulkEventInsertStmts, buildSettleSeqRangeStmt } from "../sync-worker/src/events/event-insert"
 import { buildEventProjectionStmts } from "../sync-worker/src/events/event-projection"
+import { planInheritedCharacters, type InheritedCharacter } from "../src/lib/dub/dub-characters"
+import type { CameraState } from "../src/lib/sync/cells-read-types"
 
 export { decidePruneGate as decideConversionGate, PRODUCTION_FLAG } from "./phantom-voice-prune"
 
@@ -128,6 +139,8 @@ export interface ProjectHoldings {
   byFile: Map<string, FileHoldings>
   /** "fromFileId→toFileId" → live pairings between them. */
   pairings: Map<string, number>
+  /** M3: Dub file id → what its heard lines take from their subtitles. */
+  inherited?: Map<string, InheritedCharacter[]>
 }
 
 function placeholders(n: number): string {
@@ -208,6 +221,8 @@ export interface ConvertEpisode {
   dub: EpisodeFileSide & { heardLines: number; takes: number; approvedTakes: number; castLines: number }
   /** Live pairings between the two files, either direction. */
   pairings: number
+  /** M3: heard lines that take a character or camera from their subtitles. */
+  inherits: number
 }
 
 export type RefusalReason = "anchor-missing" | "anchor-deleted" | "replaced" | "name-taken"
@@ -227,6 +242,8 @@ export interface ProjectConversionPlan {
   refused: RefusedCueFile[]
   /** Every rename to write, Subtitles before Dub per episode. */
   renames: FileRename[]
+  /** M3: the characters to write, per Dub file. */
+  characters: { fileId: string; changes: InheritedCharacter[] }[]
 }
 
 const NO_HOLDINGS: FileHoldings = { takes: 0, approvedTakes: 0, castLines: 0 }
@@ -250,6 +267,56 @@ function cueFilesByAnchor(files: readonly ProjectFileRow[]): Map<string, Project
 }
 
 /** The ids a project's plan needs holdings for: each live cue file and its anchor. */
+/** Each episode's two files: the newest live cue file and the file it anchors to. */
+export function episodePairs(files: readonly ProjectFileRow[]): { subtitlesId: string; dubId: string }[] {
+  const out: { subtitlesId: string; dubId: string }[] = []
+  for (const [anchorId, cues] of cueFilesByAnchor(files)) if (anchorId) out.push({ subtitlesId: anchorId, dubId: cues[0].id })
+  return out
+}
+
+/** Both files' live lines, with their character and camera. */
+export const CHARACTER_CELLS_SQL = `SELECT file_id, cell_id, start_ms, camera_state, metadata ->> 'cast_name' AS cast_name
+    FROM cells
+   WHERE project_id = ? AND file_id IN (?, ?) AND side = 'source' AND tombstoned_at IS NULL`
+
+/** The live pairings, subtitle line → heard line. */
+export const EPISODE_LINKS_SQL = `SELECT from_cell_id, to_cell_id
+    FROM cell_links
+   WHERE project_id = ? AND kind = 'text-audio' AND linked = 1 AND from_file_id = ? AND to_file_id = ?`
+
+type CharacterRow = { file_id: string; cell_id: string; start_ms: number | string | null; camera_state: string | null; cast_name: string | null }
+
+/** M3: per episode, what the Dub's heard lines take from their subtitles. */
+export async function loadInheritedCharacters(
+  db: AquillaDb,
+  projectId: string,
+  pairs: readonly { subtitlesId: string; dubId: string }[],
+): Promise<Map<string, InheritedCharacter[]>> {
+  const out = new Map<string, InheritedCharacter[]>()
+  for (const { subtitlesId, dubId } of pairs) {
+    const cells = await db.prepare(CHARACTER_CELLS_SQL).bind(projectId, subtitlesId, dubId).all<CharacterRow>()
+    const links = await db.prepare(EPISODE_LINKS_SQL).bind(projectId, subtitlesId, dubId)
+      .all<{ from_cell_id: string; to_cell_id: string }>()
+    const asCell = (r: CharacterRow) => ({
+      id: r.cell_id,
+      startTime: r.start_ms == null ? undefined : Number(r.start_ms) / 1000,
+      metadata: r.cast_name ? { cast_name: r.cast_name } : undefined,
+      cameraState: (r.camera_state ?? undefined) as CameraState | undefined,
+    })
+    const subtitles = new Map(cells.results.filter((r) => r.file_id === subtitlesId).map((r) => [r.cell_id, asCell(r)]))
+    const dubLines = cells.results.filter((r) => r.file_id === dubId).map(asCell)
+    const textForCue = new Map<string, string[]>()
+    for (const l of links.results) {
+      const list = textForCue.get(l.to_cell_id)
+      if (list) list.push(l.from_cell_id)
+      else textForCue.set(l.to_cell_id, [l.from_cell_id])
+    }
+    const changes = planInheritedCharacters({ dubLines, textForCue, subtitles })
+    if (changes.length > 0) out.set(dubId, changes)
+  }
+  return out
+}
+
 export function episodeFileIds(files: readonly ProjectFileRow[]): string[] {
   const ids: string[] = []
   for (const [anchorId, cues] of cueFilesByAnchor(files)) {
@@ -291,6 +358,7 @@ export function planProjectConversion(
     episodes: [],
     refused: [],
     renames: [],
+    characters: [],
   }
 
   const groups = [...cueFilesByAnchor(files).entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -369,7 +437,10 @@ export function planProjectConversion(
       },
       pairings:
         (holdings.pairings.get(pairKey(anchor.id, cue.id)) ?? 0) + (holdings.pairings.get(pairKey(cue.id, anchor.id)) ?? 0),
+      inherits: holdings.inherited?.get(cue.id)?.length ?? 0,
     })
+    const inherited = holdings.inherited?.get(cue.id)
+    if (inherited?.length) plan.characters.push({ fileId: cue.id, changes: inherited })
     if (subBecomes) {
       plan.renames.push({ fileId: anchor.id, from: anchor.name, to: subBecomes })
       release(anchor.name, anchor.id)
@@ -408,12 +479,21 @@ export function formatProjectPlan(plan: ProjectConversionPlan, opts: { applied?:
     )
     out.push(`    Pairings        ${ep.pairings} → the link, Subtitles → Dub, one way (nothing written)`)
     out.push(`    Character sheets → each file keeps its own`)
+    out.push(
+      ep.inherits > 0
+        ? `    Characters      → ${n(ep.inherits, "heard line")} take the character/camera of their paired subtitles (empty fields only)`
+        : `    Characters      → nothing to take from the subtitles`,
+    )
     out.push(`    Delivers        → the Dub starts Audio (nothing written: that is the default)`)
   }
   for (const r of plan.refused) out.push(`  CANNOT CONVERT "${r.name}" (${r.fileId}): ${r.detail}`)
   if (plan.episodes.length === 0 && plan.refused.length === 0) out.push(`  no dubbing files`)
-  if (!opts.applied && plan.renames.length > 0) {
-    out.push(`  Nothing changes until the deploy runs it for real (${n(plan.renames.length, "rename")} planned).`)
+  const characterWrites = plan.characters.reduce((sum, c) => sum + c.changes.length, 0)
+  if (!opts.applied && (plan.renames.length > 0 || characterWrites > 0)) {
+    out.push(
+      `  Nothing changes until the deploy runs it for real (${n(plan.renames.length, "rename")}, ` +
+        `${n(characterWrites, "character write")} planned).`,
+    )
   }
   return out.join("\n")
 }
@@ -475,6 +555,65 @@ export async function writeRenames(
     const firstSeq = await allocateSeqRange(db, projectId, chunk.length)
     const now = Date.now()
     const events = chunk.map((r, j) => renameEvent(projectId, r, author, now, firstSeq + j))
+    const stmts: AquillaStatement[] = buildBulkEventInsertStmts(
+      db,
+      events.map(({ payload, ...e }) => ({ ...e, payloadJson: JSON.stringify(payload) })),
+    )
+    for (const event of events) buildEventProjectionStmts(db, event, stmts)
+    stmts.push(buildSettleSeqRangeStmt(db, projectId, firstSeq))
+    await db.batch(stmts)
+    written += chunk.length
+  }
+  return written
+}
+
+// ---------------------------------------------------------------------------
+// M3: the characters
+
+export function castAssignEventId(projectId: string, fileId: string, cellId: string, serverSeq: number): string {
+  const hex = createHash("sha256").update(`dub-conversion-cast:${projectId}:${fileId}:${cellId}:${serverSeq}`).digest("hex")
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+}
+
+/** The `cast.assign` event for one heard line, as the app's own fill sends it. */
+export function castAssignEvent(
+  projectId: string, fileId: string, change: InheritedCharacter, author: string, now: number, serverSeq: number,
+) {
+  return {
+    id: castAssignEventId(projectId, fileId, change.cellId, serverSeq),
+    schemaVersion: 1,
+    projectId,
+    fileId,
+    cellId: change.cellId,
+    parentId: null,
+    kind: "cast.assign" as const,
+    author,
+    payload: { castName: change.castName, ...(change.cameraState ? { cameraState: change.cameraState } : {}) },
+    clientTs: now,
+    serverTs: now,
+    serverSeq,
+  }
+}
+
+/**
+ * Write each Dub's inherited characters as `cast.assign` events, the same
+ * path as the renames. Re-planned against the database first, so a line
+ * someone named since the dry run keeps its name.
+ */
+export async function writeInheritedCharacters(
+  db: AquillaDb,
+  projectId: string,
+  pairs: readonly { subtitlesId: string; dubId: string }[],
+  author: string,
+): Promise<number> {
+  const fresh = await loadInheritedCharacters(db, projectId, pairs)
+  const all = [...fresh].flatMap(([fileId, changes]) => changes.map((change) => ({ fileId, change })))
+  let written = 0
+  for (let i = 0; i < all.length; i += RENAME_CHUNK) {
+    const chunk = all.slice(i, i + RENAME_CHUNK)
+    const firstSeq = await allocateSeqRange(db, projectId, chunk.length)
+    const now = Date.now()
+    const events = chunk.map(({ fileId, change }, j) => castAssignEvent(projectId, fileId, change, author, now, firstSeq + j))
     const stmts: AquillaStatement[] = buildBulkEventInsertStmts(
       db,
       events.map(({ payload, ...e }) => ({ ...e, payloadJson: JSON.stringify(payload) })),

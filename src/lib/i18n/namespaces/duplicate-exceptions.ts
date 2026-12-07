@@ -796,15 +796,6 @@ export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
     "features that happen to share the generic English verb — the object " +
     "being applied differs in each, and several target languages would " +
     "translate the verb differently depending on that object.",
-  "terminology.common.statusLabel":
-    "Field/column label for a TERM's review status (draft/active/deprecated) in " +
-    "the Terminology page's own add/edit-concept dialog and concepts table. " +
-    "org.orgHome.projectsPanel.statusLabel is the column header for a PROJECT's " +
-    "own status in the org-home projects table — an unrelated entity with its own " +
-    "status vocabulary. Both happen to be the single English word 'Status', but " +
-    "many languages lexicalize 'a term's review state' and 'a project's state' " +
-    "differently, or decline the noun differently depending on the thing it " +
-    "describes.",
   "audio.voice.clear":
     "One of a fixed set of one-word Gemini TTS voice tone descriptions (see " +
     "audio.voice.bright) — an ADJECTIVE describing how a voice sounds ('distinct, " +

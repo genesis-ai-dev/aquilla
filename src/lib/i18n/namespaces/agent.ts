@@ -542,6 +542,12 @@ export const agent = defineNamespace({
     "agent.workingSet.editDraftAriaLabel": "Edit draft for {ref}",
     "agent.workingSet.acceptDraftAriaLabel": "Accept draft for {ref}",
     "agent.workingSet.rejectDraftAriaLabel": "Reject draft for {ref}",
+    "agent.workingSet.applyFailed": "Nothing was applied — these drafts are still waiting.",
+    "agent.workingSet.applyFailedNoLane":
+      "The drafts do not say which language they belong to. Open the language you are translating into and accept them again.",
+    "agent.workingSet.applyFailedLanesLoading":
+      "This project’s languages are still loading. Try again in a moment.",
+    "agent.workingSet.applyFailedUnknown": "The change could not be saved.",
     "agent.workingSet.outcome.accepted": "✓ accepted",
     "agent.workingSet.outcome.edited": "✓ edited & accepted",
     "agent.workingSet.outcome.rejected": "rejected",
@@ -1166,6 +1172,32 @@ export const agent = defineNamespace({
           "Tooltip on a working-set row's destination-file name (AQU-846), naming " +
           "the file the accepted draft will land in.",
         placeholders: { fileName: "Display name of the destination file." },
+      },
+      "agent.workingSet.applyFailed": {
+        description:
+          "Lead sentence of the error shown on the agent's draft-review screen when " +
+          "accepting (or undoing) drafts failed: it states that NOTHING was written " +
+          "and the drafts are still pending, so the person knows they can retry. One " +
+          "of the reason strings below, or a raw error message, follows it in the " +
+          "same sentence.",
+      },
+      "agent.workingSet.applyFailedNoLane": {
+        description:
+          "Reason appended to the apply-failure message when the drafts name no " +
+          "target language and the project has several, so the app cannot tell which " +
+          "language they belong to (AQU-2865). 'Language' here means one of the " +
+          "project's translation languages, not the app's interface language.",
+      },
+      "agent.workingSet.applyFailedLanesLoading": {
+        description:
+          "Reason appended to the apply-failure message when the project's list of " +
+          "translation languages has not finished loading, so the drafts cannot be " +
+          "written yet. Retrying shortly works.",
+      },
+      "agent.workingSet.applyFailedUnknown": {
+        description:
+          "Reason appended to the apply-failure message when the failure carried no " +
+          "message of its own — a last-resort fallback, kept deliberately plain.",
       },
       "agent.workingSet.editDraftAriaLabel": {
         description:

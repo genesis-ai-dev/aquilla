@@ -128,7 +128,7 @@ async function renderTable({
   await screen.findByText(TARGET_TEXT)
 }
 
-const REIMPORT_NOTE = "The source text changed in a re-import. The translation was kept. Validating this cell clears the highlight."
+const REIMPORT_NOTE = "Re-importing updated the source text and kept your translation. Validate this line to clear the highlight."
 
 describe("EditorTable row notes open on click (AQU-2260 third pass)", () => {
   it("explains a re-import highlight from an (i) on click, with no hover title on the row", async () => {

@@ -1,6 +1,7 @@
 export const ACCOUNT_ID: string
 export const PREVIEW_WORKER_NAMES: string[]
 export const DEFAULT_IDLE_DAYS: number
+export const RELEASE_IDLE_DAYS: number
 export const MAX_DELETIONS_PER_WORKER: number
 
 /** One entry of GET /accounts/{account}/workers/workers/{worker}/previews. */
@@ -39,8 +40,10 @@ export function selectStalePreviews(options: {
   previews: CloudflarePreview[]
   currentAlias?: string | null
   liveAliases?: Set<string> | null
+  releaseAliases?: Set<string> | null
   now?: number
   idleDays?: number
+  releaseIdleDays?: number
   limit?: number
 }): StaleSelection
 
@@ -53,6 +56,7 @@ export type ExecFile = (
 export interface LiveBranchAliases {
   source: "git" | "github" | null
   aliases: Set<string> | null
+  releaseAliases: Set<string> | null
 }
 
 export function liveBranchAliases(options?: {

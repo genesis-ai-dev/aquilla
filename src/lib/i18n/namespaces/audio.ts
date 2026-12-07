@@ -8,6 +8,7 @@ export const audio = defineNamespace({
     // NewVoiceModal — create/edit a voice (TTS engine config, a ready-made
     // character, or a voice trained from a real person's recordings).
     "audio.newVoice.createLabel": "New voice",
+    "audio.voices.importCharacterSheet": "Import character sheet",
     "audio.newVoice.titleEdit": "Edit voice",
     "audio.newVoice.tabTts": "TTS voice",
     "audio.newVoice.tabClone": "Clone voice",
@@ -1055,6 +1056,7 @@ export const audio = defineNamespace({
           "the filled-star button in the voice editor's footer (no visible label). " +
           "Noun, not a verb.",
       },
+      "audio.voices.importCharacterSheet": { description: "Link-style button under 'New voice' in the Voices panel: imports a spreadsheet that says which character speaks each line (and whether the camera is on them), matched to the file's lines by time.", maxLength: 32 },
       "audio.newVoice.createLabel": {
         description:
           "Label meaning 'start creating a new voice'. Used twice with the same " +

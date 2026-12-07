@@ -21870,6 +21870,10 @@ export function ProjectWorkspace() {
                     clip={inspectedClip}
                     makeSpeech={hideDubWork ? undefined : makeSpeechForRail}
                     noLinesHere={hideDubWork}
+                    // COMEANDSEE batch 2 (M5, board 9): the character sheet
+                    // is imported from Voices, under New voice.
+                    onImportCharacters={activeFile && !hideDubWork ? () => setImportCharactersOpen(true) : undefined}
+                    canImportCharacters={canManageSources}
                   />
                   </Suspense>
                 </div>
@@ -22735,7 +22739,9 @@ export function ProjectWorkspace() {
                     // AQU-646 stage 2: the audio VTT. The import writes cells,
                     // so it sits behind the SAME source.* floor as the add-line
                     // button above and for the same reason.
-                    onRequestImportAudioVtt={() => setImportAudioVttOpen(true)}
+                    // COMEANDSEE batch 2 (B3): a Dub IS the cue file; it
+                    // has no other cue file to import.
+                    onRequestImportAudioVtt={isAudioCueFile(activeFile) ? undefined : () => setImportAudioVttOpen(true)}
                     canImportAudioVtt={canManageSources}
                     onRequestImportCaptions={canManageSources && activeFile
                       ? () => openCaptionDialog(activeFile.id) : undefined}
@@ -22765,7 +22771,8 @@ export function ProjectWorkspace() {
                     subtitleCueCount={timelineTextCellCount}
                     // Writes cell metadata rather than creating cells, so it
                     // sits at the contributor floor `cast.assign` requires.
-                    onRequestImportCharacters={() => setImportCharactersOpen(true)}
+                    // …and its character sheet is imported from Voices (M5).
+                    onRequestImportCharacters={isAudioCueFile(activeFile) ? undefined : () => setImportCharactersOpen(true)}
                     canImportCharacters={canManageSources}
                     // PROJECT_LEAD, not the contributor floor the underlying
                     // events sit at: the checks are SETUP work, done before a

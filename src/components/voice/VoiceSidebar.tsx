@@ -58,6 +58,9 @@ interface VoiceSidebarProps {
   /** COMEANDSEE batch 1 (D3, board 82 A): a Subtitles file whose Dub carries
    *  the voices — no line counts ("0/47 voiced") are shown for it. */
   noLinesHere?: boolean
+  /** COMEANDSEE batch 2 (M5): "Import character sheet" under New voice. */
+  onImportCharacters?: () => void
+  canImportCharacters?: boolean
   /** AQU-2577: the speech clip selected on the timeline, shown in the inspector. */
   clip?: {
     cell: CellData
@@ -87,6 +90,7 @@ interface VoiceSidebarProps {
 export function VoiceSidebar({
   project, projectId, tts, session, username,
   targetLanguage, fileId, cells, laneId, leadsManageVoices, clip, makeSpeech, noLinesHere = false,
+  onImportCharacters, canImportCharacters,
 }: VoiceSidebarProps) {
   const t = useT()
   const { locale } = useI18n()
@@ -272,6 +276,8 @@ export function VoiceSidebar({
             cells={cells}
             roleLevel={project.syncRole?.level ?? null}
             leadsManageVoices={leadsManageVoices ?? project.projectLeadsManageVoices === true}
+            onImportCharacters={onImportCharacters}
+            canImportCharacters={canImportCharacters}
           />
         </div>
       </div>

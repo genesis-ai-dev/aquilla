@@ -779,7 +779,9 @@ function VolumeControl({
           if (muted && v > 0) onToggleMute()
         }}
         aria-label={t("common.volume")}
-        className={compact ? "hidden w-20 @sm:block" : "hidden w-24 sm:block"}
+        // The slider is full width by its own rule (data-horizontal:w-full), which
+        // beats a plain width: the width is set on the same variant.
+        className={compact ? "hidden shrink-0 data-horizontal:w-20 @sm:block" : "hidden shrink-0 data-horizontal:w-24 sm:block"}
         data-testid={compact ? "transport-volume-slider" : undefined}
       />
     </div>

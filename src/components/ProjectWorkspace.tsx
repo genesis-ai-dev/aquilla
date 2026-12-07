@@ -101,12 +101,20 @@ import { needsAttentionFromConfidence, resolveDecayConfig } from "@/lib/health/d
 import { buildHealthRibbon, type HealthRibbonPoint } from "@/lib/health/health-ribbon"
 import { ribbonInputFor, type RibbonEvidenceReaders } from "@/lib/health/ribbon-inputs"
 import { chapterHealthBuilderFor } from "@/lib/health/chapter-health"
-import { createHealthCardNamer, healthCardRows } from "@/lib/health/health-card-rows"
+import { createHealthCardNamer, effectiveProjectHealth, healthCardRows } from "@/lib/health/health-card-rows"
 import { useHealthCalculationsEnabled, setHealthCalculationsEnabled } from "@/lib/health/kill-switch"
 import { resolveWorkbenchWindow } from "@/lib/agent/workbench-window"
-import { formatCellIssueLine, summarizeCellIssues } from "@/lib/rules/cell-issue-summary"
+import { formatCellIssueLine, summarizeCellIssues, type CellIssueLine } from "@/lib/rules/cell-issue-summary"
 import { partitionInfractions } from "@/lib/rules/waivers"
-import { useCellConfidence } from "@/hooks/useCellConfidence"
+import { useFastIsoHealth } from "@/hooks/useFastIsoHealth"
+import {
+  buildCellHealthBreakdown,
+  formatDualHealthIssueLines,
+  type CellHealthBreakdown,
+} from "@/lib/health/fastiso-mapping"
+
+const EMPTY_FASTISO_ISSUES = new Map<string, CellIssueLine[]>()
+const EMPTY_FASTISO_BREAKDOWNS = new Map<string, CellHealthBreakdown>()
 import { useRules } from "@/hooks/useRules"
 import { useStyleRules } from "@/hooks/useStyleRules"
 import { buildApplicabilityIndex, cellCoordinates, resolveEffectiveRules } from "@/lib/rules/applicability"
@@ -9411,13 +9419,9 @@ export function ProjectWorkspace() {
   // fetchProjectFiles source). Then open one file and confirm its bars stay
   // live-accurate (move on validation) rather than freezing at the snapshot value.
 
-  // AD-14 health-as-confidence (AQU-641): derive per-cell health on read from
-  // FTS similarity to validated cells, and supply it to the editor's automatic
-  // health stage. Without the overlay the
-  // endorsement path is binary (0% until Validate, then 100%) because the
-  // neighborhood-endorsement loop was never built — the graded score IS this
-  // overlay, so it is ON by default. Kill switch (revert to binary baseline):
-  // `localStorage.setItem("health-confidence-overlay","0")` then reload.
+  // AD-14 project-based health: client-side dual-axis WASM (Consistency +
+  // Naturalness) derived from this project's validated lines. Kill switch
+  // (revert to binary baseline): `localStorage.setItem("health-confidence-overlay","0")`.
   const confidenceOverlayEnabled = useMemo(() => {
     try {
       return localStorage.getItem("health-confidence-overlay") !== "0"
@@ -9425,29 +9429,65 @@ export function ProjectWorkspace() {
       return true
     }
   }, [])
-  const confidenceOverlayActive = healthCalculationsEnabled
-    && confidenceOverlayEnabled
-    && Boolean(project?.id && activeFileId && frontierSession?.jwt)
   // Reactive version of focusedCellIdRef (declared further down) for the agent
-  // panel's context wiring and for confidence scoring, which skips the cell
-  // being edited until focus leaves it.
+  // panel's context wiring and on-demand span localization.
   const [focusedCellId, setFocusedCellId] = useState<string | null>(null)
-  const confidence = useCellConfidence({
+  const fastIsoActive = healthCalculationsEnabled && confidenceOverlayEnabled && Boolean(activeFileId)
+  const fastIso = useFastIsoHealth({
     projectId: project?.id,
     fileId: activeFileId ?? undefined,
-    getToken: activeFileId ? () => getTokenForFile(activeFileId) : undefined,
+    lane: activeLane || undefined,
+    getToken: activeFileId && frontierSession?.jwt ? () => getTokenForFile(activeFileId) : undefined,
     cells: cellSummaries,
-    enabled: confidenceOverlayActive,
-    perHopDecay: project?.decaySettings?.perHopDecay,
+    enabled: fastIsoActive,
     focusedCellId,
   })
+  const { fastIsoIssuesByCellId, fastIsoBreakdownByCellId } = useMemo(() => {
+    if (!fastIsoActive || (fastIso.breakdowns.size === 0 && fastIso.natBreakdowns.size === 0)) {
+      return {
+        fastIsoIssuesByCellId: EMPTY_FASTISO_ISSUES,
+        fastIsoBreakdownByCellId: EMPTY_FASTISO_BREAKDOWNS,
+      }
+    }
+    const issuesMap = new Map<string, CellIssueLine[]>()
+    const breakdownMap = new Map<string, CellHealthBreakdown>()
+    const ids = new Set([...fastIso.breakdowns.keys(), ...fastIso.natBreakdowns.keys()])
+    for (const cellId of ids) {
+      const isoBreakdown = fastIso.breakdowns.get(cellId)
+      const isoSpanReport = fastIso.spanReports.get(cellId)
+      const natBreakdown = fastIso.natBreakdowns.get(cellId)
+      const natSpanReport = fastIso.natSpanReports.get(cellId)
+      issuesMap.set(
+        cellId,
+        formatDualHealthIssueLines({ isoBreakdown, isoSpanReport, natBreakdown, natSpanReport }),
+      )
+      breakdownMap.set(
+        cellId,
+        buildCellHealthBreakdown({
+          overall: fastIso.healthMap.get(cellId),
+          isoBreakdown,
+          isoSpanReport,
+          natBreakdown,
+          natSpanReport,
+          baseline: "validated",
+          corpusCount: fastIso.corpusCount,
+        }),
+      )
+    }
+    return { fastIsoIssuesByCellId: issuesMap, fastIsoBreakdownByCellId: breakdownMap }
+  }, [
+    fastIsoActive,
+    fastIso.breakdowns,
+    fastIso.natBreakdowns,
+    fastIso.spanReports,
+    fastIso.natSpanReports,
+    fastIso.healthMap,
+    fastIso.corpusCount,
+  ])
   const effectiveHealthMap = useMemo(() => {
-    if (!confidenceOverlayActive) return healthMap
-    // For synced projects, absence of automatic evidence is unknown — not the
-    // endorsement fallback's false zero. Validated cells and fetched estimates
-    // are seeded by useCellConfidence; the ribbon handles validation as 100 too.
-    return confidence.healthMap
-  }, [confidenceOverlayActive, healthMap, confidence.healthMap])
+    if (fastIsoActive) return fastIso.healthMap
+    return healthMap
+  }, [fastIsoActive, fastIso.healthMap, healthMap])
 
   // AQU-1104: built incrementally. Every commit bumps the store version, and
   // rebuilding this map from all summaries (a fresh Map plus an object per
@@ -12111,8 +12151,14 @@ export function ProjectWorkspace() {
   // AQU-2278: the card ranks the lines the footer counts, and names only the
   // drags it shows, by the app's one rule for a line (lib/cells/line-name.ts).
   const getStatusBarHealth = useCallback(
-    () => healthCardRows(cellSummaries, healthMap, countStructuralCells),
-    [cellSummaries, healthMap, countStructuralCells],
+    () => healthCardRows(cellSummaries, effectiveHealthMap, countStructuralCells),
+    [cellSummaries, effectiveHealthMap, countStructuralCells],
+  )
+  const statusBarProjectHealth = useMemo(
+    () => fastIsoActive
+      ? effectiveProjectHealth(cellSummaries, effectiveHealthMap, countStructuralCells)
+      : projectHealth,
+    [fastIsoActive, cellSummaries, effectiveHealthMap, countStructuralCells, projectHealth],
   )
   const healthCardNamer = useMemo(() => createHealthCardNamer(cellStore), [cellStore])
   const activeFileOrderedBy = activeFile ? fileOrderedBy(activeFile) : undefined
@@ -20731,7 +20777,7 @@ export function ProjectWorkspace() {
       progress={editorStatusBarProgress}
       getHealthByCell={getStatusBarHealth}
       nameCells={nameStatusBarCells}
-      projectHealth={projectHealth}
+      projectHealth={statusBarProjectHealth}
       staleSourceCount={staleCellIds.size}
       onJumpToCell={jumpToCellId}
     />
@@ -22162,7 +22208,11 @@ export function ProjectWorkspace() {
             onCompleteSingle={handleCompleteSingle} onPrefetchCompletion={prefetchSingleEvidence} onCompleteBatch={completeBatch}
             onCompleteParagraph={handleCompleteParagraph}
             onAlignStyles={handleAlignStyles}
-            healthMap={tableHealthMap} infractions={tableInfractions} rules={rules}
+            healthMap={tableHealthMap}
+            fastIsoSpansByCellId={fastIsoActive ? fastIso.spansByCellId : undefined}
+            fastIsoIssuesByCellId={fastIsoActive ? fastIsoIssuesByCellId : undefined}
+            fastIsoBreakdownByCellId={fastIsoActive ? fastIsoBreakdownByCellId : undefined}
+            infractions={tableInfractions} rules={rules}
             isBacktranslationConfigured={isBacktranslationConfigured}
             onBacktranslate={runBacktranslation}
             onSaveBacktranslation={saveBacktranslation}
@@ -22634,7 +22684,7 @@ export function ProjectWorkspace() {
                 progress={editorStatusBarProgress}
                 getHealthByCell={getStatusBarHealth}
                 nameCells={nameStatusBarCells}
-                projectHealth={projectHealth}
+                projectHealth={statusBarProjectHealth}
                 staleSourceCount={staleCellIds.size}
                 onJumpToCell={jumpToCellId}
                 checksPending={health.infractionsPending}

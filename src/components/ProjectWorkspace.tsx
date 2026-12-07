@@ -21508,6 +21508,10 @@ export function ProjectWorkspace() {
               context: {
                 fileId: agentScopeFile?.id ?? activeFileId ?? undefined,
                 cellId: agentScopeFile?.id === activeFileId ? focusedCellId ?? undefined : undefined,
+                // AQU-2865: the lane the run drafts INTO. Omitting it left the
+                // run with no lane, so every draft it staged was lane-less and
+                // could not be accepted at all.
+                lane: activeLane,
               },
               rules,
               resolveCell: resolveCellById,
@@ -23774,6 +23778,8 @@ export function ProjectWorkspace() {
             context: {
               fileId: activeFileId ?? undefined,
               cellId: focusedCellId ?? undefined,
+              // AQU-2865: see the workbench's context above.
+              lane: activeLane,
             },
             rules,
             resolveCell: resolveCellById,

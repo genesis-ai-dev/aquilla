@@ -43,7 +43,7 @@ vi.mock('../events/route', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../events/route')>()
   return {
     ...actual,
-    handleEventsWriteRequest: async (request: Request, env: unknown, ctx?: unknown) => {
+    handleEventsWriteRequest: async (request: Request, env: unknown, ctx?: unknown, ...rest: unknown[]) => {
       if (request.method === 'POST' && new URL(request.url).pathname === '/events') {
         perimeter.tokensSeen.push(request.headers.get('Authorization') ?? '')
         perimeter.offsetMs += perimeter.advanceMsPerCall
@@ -57,6 +57,7 @@ vi.mock('../events/route', async (importOriginal) => {
         request,
         env as Parameters<typeof actual.handleEventsWriteRequest>[1],
         ctx as Parameters<typeof actual.handleEventsWriteRequest>[2],
+        ...(rest as [Parameters<typeof actual.handleEventsWriteRequest>[3]]),
       )
     },
   }
@@ -95,6 +96,7 @@ async function seedProject(cellCount: number, opts?: Parameters<typeof makeTestD
     {
       projects: [{ id: PROJECT, name: 'P', created_by: 99, org_id: null }],
       project_members: [{ project_id: PROJECT, user_id: 1, role_level: 400 }],
+      files: [{ id: FILE, project_id: PROJECT, name: 'Big' }],
       cells: sourceCells(cellCount),
     },
     opts,
@@ -223,27 +225,25 @@ describe('AQU-1852 — a changeset above the perimeter cap applies fully', () =>
 
 describe('AQU-1852 — a long apply refreshes its internal write token', () => {
   it('re-mints mid-apply instead of losing the tail to "token expired"', async () => {
-    const tdb = await seedProject(600)
+    const tdb = await seedProject(1200)
     const env = makeEnv(tdb.db)
     const token = await credToken(tdb)
 
-    const { body: prep } = await prepare(env, token, setTranslations(600))
+    const { body: prep } = await prepare(env, token, setTranslations(1200))
 
-    // Each of the 6 write POSTs advances the clock 90s, so the apply spans 540s
-    // — well past the 300s life of the token minted at its start. The perimeter
-    // verifies `exp` against the same clock, so an un-refreshed token really
-    // does expire here, exactly as it does on a slow production apply.
+    // Three chunks (500, 500, 200), advancing the clock 160s per call so the
+    // apply spans 480s — well past the 300s life of the token minted at its
+    // start. The perimeter verifies `exp` against the same clock, so an
+    // un-refreshed token really does expire here.
     const realNow = Date.now()
     vi.spyOn(Date, 'now').mockImplementation(() => realNow + perimeter.offsetMs)
-    perimeter.advanceMsPerCall = 90_000
+    perimeter.advanceMsPerCall = 160_000
 
     const { res, body } = await commit(env, token, prep.changeset.id)
     expect(res.status).toBe(200)
-    // Before the fix the last two chunks came back rejected with
-    // "token expired" and the changeset still closed as `committed`.
     expect(body.receipt.warnings.filter((w: { message: string }) => /expired/i.test(w.message))).toEqual([])
-    expect(body.receipt.appliedCount).toBe(600)
-    expect(await targetCommitCount(tdb)).toBe(600)
+    expect(body.receipt.appliedCount).toBe(1200)
+    expect(await targetCommitCount(tdb)).toBe(1200)
     expect(await changesetStatus(tdb, prep.changeset.id)).toBe('committed')
 
     // It refreshed rather than reusing one token for the whole apply.
@@ -259,15 +259,19 @@ describe('AQU-1852 — a mid-apply stop is visible and resumable', () => {
 
     const { body: prep } = await prepare(env, token, setTranslations(600))
 
-    // Let the first two chunks (100 events each) land, then refuse.
+    // Let the first chunk (500 events) land, then refuse the second chunk.
     perimeter.calls = 0
-    perimeter.refuseAfterChunks = 2
+    perimeter.refuseAfterChunks = 1
     const first = await commit(env, token, prep.changeset.id)
     expect(first.res.status).toBe(500)
     expect(first.body.error.code).toBe('job_failed')
     expect(first.body.error.message).toContain('apply stopped partway')
-    expect(first.body.error.details.appliedCount).toBe(200)
+    expect(first.body.error.details.appliedCount).toBe(500)
     expect(first.body.error.details.retryable).toBe(true)
+
+    // Counters still match the 500-cell durable prefix after partial apply.
+    const midFiles = await tdb.rows<{ id: string; filled_count: number }>('files')
+    expect(midFiles.map((f) => [f.id, f.filled_count])).toEqual([[FILE, 500]])
 
     // The changeset is NOT stranded silently: it still sits in the
     // retry-resumable state, and its receipt names the events that landed.
@@ -279,14 +283,14 @@ describe('AQU-1852 — a mid-apply stop is visible and resumable', () => {
     ).rows[0]
     expect(mid.status).toBe('committing')
     const partial = (typeof mid.receipt === 'string' ? JSON.parse(mid.receipt) : mid.receipt) as any
-    expect(partial.appliedCount).toBe(200)
-    expect(partial.eventIds).toHaveLength(200)
+    expect(partial.appliedCount).toBe(500)
+    expect(partial.eventIds).toHaveLength(500)
     expect(partial.warnings.some((w: { code: string }) => w.code === 'apply_incomplete')).toBe(true)
 
     const appliedFirst = new Set<string>(partial.eventIds)
 
     // Retry: the stored planned ids mean the re-post is idempotent, so the
-    // 200 that already landed are not duplicated.
+    // 500 that already landed are not duplicated.
     perimeter.refuseAfterChunks = Number.POSITIVE_INFINITY
     const retry = await commit(env, token, prep.changeset.id)
     expect(retry.res.status).toBe(200)
@@ -299,6 +303,33 @@ describe('AQU-1852 — a mid-apply stop is visible and resumable', () => {
     for (const id of appliedFirst) expect(retried.has(id)).toBe(true)
 
     expect(await changesetStatus(tdb, prep.changeset.id)).toBe('committed')
+    const finalFiles = await tdb.rows<{ id: string; filled_count: number }>('files')
+    expect(finalFiles.map((f) => [f.id, f.filled_count])).toEqual([[FILE, 600]])
+  }, 120_000)
+
+  it('recomputes file counters/progress ONCE across a multi-chunk SetTranslation commit', async () => {
+    let recomputeCount = 0
+    const tdb = await seedProject(600, {
+      onStatement: (sql) => {
+        if (sql.includes('UPDATE files SET') && sql.includes('cell_count')) {
+          recomputeCount += 1
+        }
+      },
+    })
+    const env = makeEnv(tdb.db)
+    const token = await credToken(tdb)
+
+    const { body: prep } = await prepare(env, token, setTranslations(600))
+    const { res, body } = await commit(env, token, prep.changeset.id)
+    expect(res.status).toBe(200)
+    expect(body.receipt.appliedCount).toBe(600)
+
+    // Two internal /events calls (500 + 100), but only one file recompute pass.
+    expect(perimeter.calls).toBe(2)
+    expect(recomputeCount).toBe(1)
+
+    const files = await tdb.rows<{ id: string; filled_count: number }>('files')
+    expect(files.map((f) => [f.id, f.filled_count])).toEqual([[FILE, 600]])
   }, 120_000)
 })
 

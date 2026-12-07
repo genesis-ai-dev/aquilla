@@ -248,7 +248,7 @@ export function VoicePlaybackBar({
   // milestone added while playing does not look like one. The place is kept
   // through the queue's `loading` between lines (`running`, not `playing`).
   // A layout effect, so the next chapter is heard for as short a moment as can be.
-  const playThroughOn = usePlayThrough(playThrough?.kind ?? "chapters")
+  const playThroughOn = usePlayThrough()
   const divisionOf = playThrough?.divisionOf
   const running = transport.running
   const tickRef = useRef<{ at: number; serial: number; source: string; file: string | null } | null>(null)
@@ -671,7 +671,7 @@ function PlaySettings({ rate, onRate, playThrough, compact = false }: {
   compact?: boolean
 }) {
   const t = useT()
-  const on = usePlayThrough(playThrough ?? "chapters")
+  const on = usePlayThrough()
   const labelId = useId()
   const label = t("audio.playbackBar.playSettings")
   return (
@@ -738,7 +738,7 @@ function PlaySettings({ rate, onRate, playThrough, compact = false }: {
                   : (on ? t("audio.playbackBar.playThroughMilestonesOn") : t("audio.playbackBar.playThroughMilestonesOff"))}
               </span>
             </span>
-            <Switch size="sm" className="mt-0.5" checked={on} onCheckedChange={(v) => setPlayThrough(playThrough, v)} aria-labelledby={labelId} data-testid="transport-play-through" />
+            <Switch size="sm" className="mt-0.5" checked={on} onCheckedChange={(v) => setPlayThrough(v)} aria-labelledby={labelId} data-testid="transport-play-through" />
           </div>
         ) : null}
       </PopoverContent>

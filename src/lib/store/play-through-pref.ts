@@ -3,62 +3,55 @@
  * plays out, does Play carry on into the next one, or stop there?
  *
  * Sam, Dec 7: the play bar's settings button holds this switch beside the
- * speed. Two of them, remembered apart, each with its own default:
- *  - chapters (a book): ON. What Play has always done: Play all carries on.
- *  - milestones: OFF (Sam's answer to question 146). Play stops at the end of
- *    a milestone, whether the file follows its source or its recordings; the
- *    switch turns it on.
+ * speed. One switch, OFF by default: Play stops at the end of each chapter or
+ * milestone, and the switch turns carrying on into the next one on. It is
+ * called "chapters" on a Bible book and "milestones" on any other file; the
+ * same setting either way.
  * A device setting like the split into milestones: it is about the listening
- * pass being done on this screen. Only a choice that differs from the
- * default is stored.
+ * pass being done on this screen. Only "on" is stored.
  *
- * Keys: `aq.play-through.chapters.v1` ("off"), `aq.play-through.milestones.v1`
- * ("on"); absent = the default.
+ * Key: `aq.play-through.v2` ("on"); absent = off.
  */
 
 import { useSyncExternalStore } from "react"
 
+/** What the switch is called on this file: chapters on a Bible book, milestones elsewhere. */
 export type PlayThroughKind = "chapters" | "milestones"
 
-const DEFAULT: Record<PlayThroughKind, boolean> = { chapters: true, milestones: false }
-const KEY: Record<PlayThroughKind, string> = {
-  chapters: "aq.play-through.chapters.v1",
-  milestones: "aq.play-through.milestones.v1",
-}
+const KEY = "aq.play-through.v2"
 
 const listeners = new Set<() => void>()
-const cached: Partial<Record<PlayThroughKind, boolean>> = {}
+let cached: boolean | undefined
 
 function notify(): void {
   for (const l of listeners) l()
 }
 
-function read(kind: PlayThroughKind): boolean {
-  if (typeof localStorage === "undefined") return DEFAULT[kind]
+function read(): boolean {
+  if (typeof localStorage === "undefined") return false
   try {
-    const v = localStorage.getItem(KEY[kind])
-    return v === "on" ? true : v === "off" ? false : DEFAULT[kind]
+    return localStorage.getItem(KEY) === "on"
   } catch {
-    return DEFAULT[kind]
+    return false
   }
 }
 
-function peek(kind: PlayThroughKind): boolean {
-  if (cached[kind] === undefined) cached[kind] = read(kind)
-  return cached[kind] as boolean
+function peek(): boolean {
+  if (cached === undefined) cached = read()
+  return cached
 }
 
 /** True when Play carries on into the next chapter (or milestone). */
-export function getPlayThrough(kind: PlayThroughKind): boolean {
-  return peek(kind)
+export function getPlayThrough(): boolean {
+  return peek()
 }
 
-export function setPlayThrough(kind: PlayThroughKind, on: boolean): void {
-  cached[kind] = on
+export function setPlayThrough(on: boolean): void {
+  cached = on
   if (typeof localStorage !== "undefined") {
     try {
-      if (on === DEFAULT[kind]) localStorage.removeItem(KEY[kind])
-      else localStorage.setItem(KEY[kind], on ? "on" : "off")
+      if (on) localStorage.setItem(KEY, "on")
+      else localStorage.removeItem(KEY)
     } catch {
       // quota / access denied: the in-memory cache still reflects the change
     }
@@ -73,13 +66,12 @@ function subscribe(listener: () => void): () => void {
   }
 }
 
-/** Reactive read of one kind's play-through preference. */
-export function usePlayThrough(kind: PlayThroughKind): boolean {
-  return useSyncExternalStore(subscribe, () => peek(kind), () => DEFAULT[kind])
+/** Reactive read of the play-through preference. */
+export function usePlayThrough(): boolean {
+  return useSyncExternalStore(subscribe, peek, () => false)
 }
 
-/** Test helper: forget the cached snapshots so a fresh localStorage is read. */
+/** Test helper: forget the cached snapshot so a fresh localStorage is read. */
 export function resetPlayThroughCacheForTests(): void {
-  delete cached.chapters
-  delete cached.milestones
+  cached = undefined
 }

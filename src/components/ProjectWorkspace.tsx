@@ -17323,9 +17323,8 @@ export function ProjectWorkspace() {
   // are not divisions a person made (review, Dec 7). Playing the heard lines
   // (a subtitle file over its audio cues), each heard line is placed in its
   // milestone as the split places it: by its pair, else where it starts.
-  // Chapters on a book, milestones on any other file: the one answer both the
-  // switch and the end of a run read (review, Dec 7: a book split into
-  // milestones is still a book, and its switch says chapters).
+  // What the switch is called: chapters on a Bible book (split into
+  // milestones or not), milestones on any other file. One setting either way.
   const playThroughKind: PlayThroughKind = sequenceTimeline ? "chapters" : "milestones"
   const playThrough = useMemo(() => {
     const divisions = playDivisions.filter((d) =>
@@ -17376,8 +17375,6 @@ export function ProjectWorkspace() {
     onScreen: TimelineChapter | null
     /** Split into milestones: a pick plays that milestone, and the run stops there. */
     oneMilestone: boolean
-    /** Which "Play through" switch decides whether a run that plays out goes on. */
-    kind: PlayThroughKind
   } | null>(null)
   const handleChapterPicked = useCallback((key: string): boolean => {
     setChosenScopeKey(key)
@@ -17421,9 +17418,9 @@ export function ProjectWorkspace() {
       ? milestonePages.map((page) => ({ key: page.key, cellIds: page.cellIds }))
       : null
     chapterRunRef.current = milestoneChapters
-      ? { chapters: milestoneChapters, cells: timelineLines, onScreen: timelineChapter, oneMilestone: true, kind: playThroughKind }
+      ? { chapters: milestoneChapters, cells: timelineLines, onScreen: timelineChapter, oneMilestone: true }
       : timelineScopes.length > 0
-        ? { chapters: timelineScopes, cells: timelineLines, onScreen: timelineChapter, oneMilestone: false, kind: playThroughKind }
+        ? { chapters: timelineScopes, cells: timelineLines, onScreen: timelineChapter, oneMilestone: false }
         : null
     showChapterOfCellRef.current = (cellId) => {
       const chapter = chapterOfCell(timelineScopes, cellId)
@@ -17440,8 +17437,8 @@ export function ProjectWorkspace() {
     // goes on into the next chapter or milestone, the same with the timeline
     // split into milestones or not. Split, going on turns the page first
     // (`setChosenScopeKey` below), so the timeline draws the lines that play.
-    // Chapters go on by default; milestones stop by default (question 146).
-    if (!run || ctx.snapshot || ctx.only || !getPlayThrough(run.kind)) return
+    // Off by default, on a book and on any other file alike (Sam, Dec 7).
+    if (!run || ctx.snapshot || ctx.only || !getPlayThrough()) return
     const played = chapterOfCell(run.chapters, ctx.cells[0]?.id)
     if (!played) return
     // A run that already holds the later chapters plays them itself. Starting

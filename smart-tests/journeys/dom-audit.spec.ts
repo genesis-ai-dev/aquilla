@@ -113,7 +113,7 @@ test("DOM audit: a validated row exposes its withdraw popover to Jev's snapshot"
     const before = await observeDom(page)
     expect(before.actions.some((action) => action.kind === "click" && action.label === label)).toBe(true)
     await control.click()
-    await expect(page.getByRole("button", { name: "Remove your validation" })).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByRole("button", { name: "Remove your validation", exact: true })).toBeVisible({ timeout: 10_000 })
     const after = await observeDom(page)
     expect(after.actions.some((action) => action.kind === "click" && action.label === "Remove your validation")).toBe(true)
     await testInfo.attach("dom-audit", {

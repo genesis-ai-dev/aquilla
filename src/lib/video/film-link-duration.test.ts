@@ -1,4 +1,4 @@
-// COMEANDSEE batch 2 (M4): a linked film's length from its HLS playlists.
+// COMEANDSEE batch 2 (D15): a linked film's length from its HLS playlists.
 import { describe, expect, it } from "vitest"
 import { filmLinkDurationSec, firstRendition, mediaPlaylistSec } from "./film-link-duration"
 

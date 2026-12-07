@@ -302,13 +302,7 @@ describe("episodeClock", () => {
   })
 })
 
-describe("COMEANDSEE batch 2: film links and speakers left out", () => {
-  it("names a film link by its host and file", async () => {
-    const { filmLinkName } = await import("./dub-episode-import")
-    expect(filmLinkName("https://cdn.thechosen.media/videos/cmk/master.m3u8")).toBe("cdn.thechosen.media/…/master.m3u8")
-    expect(filmLinkName("not a url")).toBe("not a url")
-  })
-
+describe("COMEANDSEE batch 2: speakers left out", () => {
   it("strips speaker tags and leaves the rest of each line", async () => {
     const { withoutSpeakers } = await import("./dub-episode-import")
     const out = withoutSpeakers([{ id: "a", original: "Hi", start: 1, end: 2, speaker: "SIMON" } as never])

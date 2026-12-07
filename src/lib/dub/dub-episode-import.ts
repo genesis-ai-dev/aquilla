@@ -48,10 +48,6 @@ export interface EpisodeInput {
   sheetHasCamera?: boolean
   /** The film's length, when it could be read. */
   durationSec?: number
-  /** COMEANDSEE batch 2 (M4, board 78 B): a film LINKED by its address (an
-   *  HLS stream such as The Chosen's master.m3u8, or any video link) rather
-   *  than dropped as a file. */
-  url?: string
 }
 
 /** The kind of input a dropped file can be, from its name; null for anything
@@ -93,8 +89,6 @@ export interface DubEpisodeImport {
   dubCameras: ReadonlyMap<string, CameraState> | null
   /** A film file to upload and link to the Subtitles file. */
   film: File | null
-  /** …or a film's address, linked as it is, with no upload (M4). */
-  filmUrl?: string | null
 }
 
 /** Every cue names its speaker: what makes a VTT a dubbing cue file. */
@@ -347,7 +341,7 @@ export interface EpisodePlan {
   /** Heard line id → its character (and camera) from a dropped Dub sheet that
    *  fits; empty otherwise. */
   dubCharacters: ReadonlyMap<string, { castName: string; cameraState?: CameraState }>
-  film: { key: string; fileName: string; durationSec: number | null; url?: string } | null
+  film: { key: string; fileName: string; durationSec: number | null } | null
   /** Today's auto-linker over the parsed lines: heard lines that pair with at
    *  least one subtitle, and those that pair with none. */
   lineUp: { matched: number; unmatched: number }
@@ -405,19 +399,6 @@ export function withoutSpeakers(cues: readonly TranslatableString[]): Translatab
     delete rest.speaker
     return rest
   })
-}
-
-/** "https://cdn.thechosen.media/videos/abc/master.m3u8" →
- *  "cdn.thechosen.media/…/master.m3u8": a film link as its row names it. */
-export function filmLinkName(url: string): string {
-  try {
-    const u = new URL(url)
-    const parts = u.pathname.split("/").filter(Boolean)
-    const last = parts.at(-1) ?? ""
-    return parts.length > 1 ? `${u.host}/…/${last}` : `${u.host}${u.pathname === "/" ? "" : u.pathname}`
-  } catch {
-    return url
-  }
 }
 
 const asLinkable = (cues: readonly TranslatableString[], prefix: string): LinkableCue[] =>
@@ -533,9 +514,7 @@ export function planEpisode(
     dubSheet,
     characters,
     dubCharacters,
-    film: filmInput
-      ? { key: filmInput.key, fileName: filmInput.name, durationSec: filmInput.durationSec ?? null, ...(filmInput.url ? { url: filmInput.url } : {}) }
-      : null,
+    film: filmInput ? { key: filmInput.key, fileName: filmInput.name, durationSec: filmInput.durationSec ?? null } : null,
     lineUp: { matched, unmatched: heardCues.length - matched },
     dubOnly,
     // A VTT cue file never carries a camera; a Dub sheet may.

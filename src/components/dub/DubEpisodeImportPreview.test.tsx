@@ -141,7 +141,7 @@ describe("DubEpisodeImportPreview, cue file without speakers", () => {
     renderUntagged([SUB_SHEET_900, SUBS_900, CUES_900])
     const rows = within(screen.getByRole("list", { name: "Files and their roles" })).getAllByRole("listitem")
     expect(rows.map((r) => r.getAttribute("data-testid"))).toEqual([
-      "dub-episode-row-subs", "dub-episode-row-cues", "dub-episode-row-subSheet", "dub-episode-row-film-link",
+      "dub-episode-row-subs", "dub-episode-row-cues", "dub-episode-row-subSheet"
     ])
     expect(rows[1]).toHaveTextContent("Heard lines · 4 cues")
     expect(rows[1]).not.toHaveTextContent("speaker")
@@ -157,7 +157,7 @@ describe("DubEpisodeImportPreview, cue file without speakers", () => {
     renderUntagged([SUBS_900, CUES_900, CUE_SHEET_900, SUB_SHEET_900])
     const rows = within(screen.getByRole("list", { name: "Files and their roles" })).getAllByRole("listitem")
     expect(rows.map((r) => r.getAttribute("data-testid"))).toEqual([
-      "dub-episode-row-subs", "dub-episode-row-cues", "dub-episode-row-subSheet", "dub-episode-row-cueSheet", "dub-episode-row-film-link",
+      "dub-episode-row-subs", "dub-episode-row-cues", "dub-episode-row-subSheet", "dub-episode-row-cueSheet"
     ])
     expect(screen.getByRole("combobox", { name: "Role of 900_DL_camera.xlsx" })).toHaveTextContent("Dub character sheet")
     expect(screen.getByTestId("dub-episode-makes-dub")).toHaveTextContent("4 lines · audio only · dub sheet")
@@ -198,30 +198,13 @@ describe("DubEpisodeImportPreview, cue file without speakers", () => {
   })
 })
 
-// COMEANDSEE batch 2 (board 78 B): a linked film, the dub sheet's menu, and
-// "Both follow the film" only with a film.
+// COMEANDSEE batch 2 (board 78 B): the dub sheet's menu, and "Both follow the
+// film" only with a film.
 describe("DubEpisodeImportPreview, batch 2", () => {
   it("says 'Both follow the film' only when there is a film (D7)", () => {
     renderUntagged([SUBS_900, CUES_900])
     expect(screen.getByTestId("dub-episode-line-up")).not.toHaveTextContent("Both follow the film")
     expect(screen.getByTestId("dub-episode-line-up")).toHaveTextContent("Lined up by time")
-  })
-
-  it("links a film by its address and lists it as The film (M4)", async () => {
-    const user = userEvent.setup()
-    const onImport = vi.fn()
-    render(<DubEpisodeImportPreview inputs={[SUBS_900, CUES_900]} initialRoles={detectEpisodeRoles([SUBS_900, CUES_900])!} onImport={onImport} onCancel={vi.fn()}
-      measureFilmLink={async () => 2526} />)
-    await user.click(screen.getByTestId("dub-episode-link-film"))
-    await user.type(screen.getByTestId("dub-episode-film-link-input"), "https://cdn.example.org/videos/abc/master.m3u8")
-    await user.click(screen.getByRole("button", { name: "Link" }))
-    const row = screen.getByTestId("dub-episode-row-film-link")
-    expect(row).toHaveTextContent("cdn.example.org/…/master.m3u8")
-    expect(await within(row).findByText("Film · 42:06")).toBeInTheDocument()
-    expect(screen.getByRole("combobox", { name: "Role of cdn.example.org/…/master.m3u8" })).toHaveTextContent("The film")
-    expect(screen.getByTestId("dub-episode-line-up")).toHaveTextContent("Both follow the film")
-    await user.click(screen.getByRole("button", { name: "Import 2 files" }))
-    expect(onImport.mock.calls[0]![0].film).toMatchObject({ url: "https://cdn.example.org/videos/abc/master.m3u8" })
   })
 
   it("leaves the cue file's speakers out with the dub sheet's menu (D8)", async () => {

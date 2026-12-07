@@ -1,12 +1,12 @@
-// A linked film's length, for the dubbing import preview's film row ("Film ·
-// 42:06"). (COMEANDSEE batch 2, M4, board 78 B)
+// A linked film's length, for the Line up chooser ("805 lines · same film,
+// 42:06") when the film has not played here yet. (COMEANDSEE batch 2, D15)
 //
 // An HLS stream (The Chosen's master.m3u8) says its length in its playlists:
 // the master names its renditions, a rendition lists its segments with their
 // durations (#EXTINF). Two small text reads, no video decoded. A plain video
 // link is asked for its metadata only. Anything else (a YouTube page), or a
-// read that fails (offline, a server that refuses), is "unknown": the row then
-// says "Film" with no length, and nothing else waits on it.
+// read that fails (offline, a server that refuses), is "unknown": the length is
+// then left off, and nothing else waits on it.
 
 import { isHlsSource } from "@/lib/video/hls-levels"
 

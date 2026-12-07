@@ -141,8 +141,6 @@ export function dubEpisodeImportFrom(
     timebase: plan.timebase,
     sheetRows: sheetKey ? drop.inputs.find((i) => i.key === sheetKey)?.sheetRows ?? null : null,
     dubCameras: dubCameras.size > 0 ? dubCameras : null,
-    // M4: a linked film is linked as it is; a dropped one is uploaded.
-    film: plan.film?.url ? null : filmKey ? drop.files.get(filmKey) ?? null : null,
-    filmUrl: plan.film?.url ?? null,
+    film: filmKey ? drop.files.get(filmKey) ?? null : null,
   }
 }

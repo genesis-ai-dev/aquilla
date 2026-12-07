@@ -46,8 +46,8 @@ importers:
         specifier: ^2.1.0
         version: 2.1.0
       '@frontierrnd/translation-naturalness':
-        specifier: ^1.0.0
-        version: 1.0.0
+        specifier: ^1.0.1
+        version: 1.0.1
       '@huggingface/transformers':
         specifier: ^4.3.2
         version: 4.3.2(@types/node@26.6.6)
@@ -1033,8 +1033,8 @@ packages:
   '@frontierrnd/translation-consistency@2.1.0':
     resolution: {integrity: sha512-4Tp7B1l2rAiL4hMMy+/3rNJ4A7Y9kU4pXbJ5aBLO29UTx8oC09f02LJqc+MxcGdknQdj9UhEe+/foJnhsr3hUg==}
 
-  '@frontierrnd/translation-naturalness@1.0.0':
-    resolution: {integrity: sha512-H/VRTlKAmrSlpLI16gnp3WQBD9wqATC/7GUAPDow3pmm4QC/M4mADZluU984FjZy+FYFPrvmEvFM/J3YPBIc5w==}
+  '@frontierrnd/translation-naturalness@1.0.1':
+    resolution: {integrity: sha512-HgowK7U1zVpBewVpPmWmNtWHTOHdhBp6PTvs6NPoIVHJqbafcxC5HtZTo23fBMmoMrxhjh50Xq8KH9+YChzg/g==}
 
   '@huggingface/jinja@0.5.11':
     resolution: {integrity: sha512-YzEzwM5oQf4r0vs7ifWQ+yuVR1YkAHrjERQ+a8WRsStHHp4NRBg+NesjiFc+X2AFUpRvvrIeHDS1xFy9jY/IjQ==}
@@ -7622,7 +7622,7 @@ snapshots:
 
   '@frontierrnd/translation-consistency@2.1.0': {}
 
-  '@frontierrnd/translation-naturalness@1.0.0': {}
+  '@frontierrnd/translation-naturalness@1.0.1': {}
 
   '@huggingface/jinja@0.5.11': {}
 

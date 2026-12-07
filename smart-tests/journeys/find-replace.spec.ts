@@ -12,16 +12,17 @@ import type { Outcome } from "../outcome"
 import { observeDom } from "../dom"
 
 // A translator uses Search -> Find & replace to replace a repeated term across
-// Psalm 23 translations without touching unmatched verses or source text.
+// Psalm 134 translations without touching unmatched verses or source text.
 test("Jev find and replace: replace-all", async ({ browser }, testInfo) => {
   const fixture = await prepareFindReplace()
   const { seeded, session, contract } = fixture
   const { page, context } = await authenticatedPage(browser, session, seeded)
   const goal = `In project "${seeded.projectName}", file "${seeded.fileName}", `
     + `open Search, switch to Find & replace, open the full Find & Replace panel, `
-    + `find "${contract.findTerm}", set Replacement text to "${contract.replaceTerm}", `
-    + `and click the Replace button (such as "Replace 2 cells" or "Replace all"). `
-    + `Once the replacement finishes, stop — you are done. Do not edit cells manually.`
+    + `find "${contract.findTerm}", enter "${contract.replaceTerm}" into Replacement text, `
+    + `and click the "Replace 2 cells" button to apply the replacement across matching translations. `
+    + `Do not stop until you have clicked the Replace button. Do not edit cells manually.`
+  let replacementTyped = false
   let inputObserved = false
   let agent: AgentRun | null = null
   let outcome: Outcome = { verdict: "inconclusive", checks: {}, reason: "Verification did not complete." }
@@ -38,12 +39,21 @@ test("Jev find and replace: replace-all", async ({ browser }, testInfo) => {
     agent = await runJev(page, goal, {
       onEvidence: (value) => { agent = value },
       onAction: async (action) => {
-        if (action.kind !== "fill") return false
-        inputObserved ||= await page.locator("input, textarea").evaluateAll(
-          (elements, value) => elements.some((element) =>
-            ((element as HTMLInputElement).value ?? "").trim() === value),
-          contract.replaceTerm,
-        )
+        if (action.kind === "fill") {
+          replacementTyped ||= await page.locator("input, textarea").evaluateAll(
+            (elements, value) => elements.some((element) =>
+              ((element as HTMLInputElement).value ?? "").trim() === value),
+            contract.replaceTerm,
+          )
+          return false
+        }
+        // Only mark inputObserved once the agent actually clicks the Replace apply button
+        // after typing the replacement text — otherwise an agent stopping early would read
+        // as a false product_failure instead of inconclusive.
+        if (replacementTyped && action.kind === "click" && /^Replace\s+(\d+|all)/i.test(action.label)) {
+          inputObserved = true
+          return true
+        }
         return false
       },
     })

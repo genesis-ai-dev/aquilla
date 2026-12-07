@@ -88,7 +88,7 @@ test("DOM audit: the validation control is a named entry point on a translated r
       && action.label?.startsWith("Not validated")).length).toBe(seeded.cellIds.length)
     await testInfo.attach("dom-audit", {
       body: JSON.stringify({
-        scope: "The editor's validation gutter on a fully translated Psalm 23 file.",
+        scope: "The editor's validation gutter on a fully translated Psalm 134 file.",
         label, reports: [report],
       }, null, 2),
       contentType: "application/json",
@@ -114,8 +114,12 @@ test("DOM audit: a validated row exposes its withdraw popover to Jev's snapshot"
     expect(before.actions.some((action) => action.kind === "click" && action.label === label)).toBe(true)
     await control.click()
     await expect(page.getByRole("button", { name: "Remove your validation", exact: true })).toBeVisible({ timeout: 10_000 })
-    const after = await observeDom(page)
-    expect(after.actions.some((action) => action.kind === "click" && action.label === "Remove your validation")).toBe(true)
+    // Poll across the popover's brief opacity transition so observeDom sees the settled control.
+    let after = await observeDom(page)
+    await expect.poll(async () => {
+      after = await observeDom(page)
+      return after.actions.some((action) => action.kind === "click" && action.label === "Remove your validation")
+    }, { timeout: 5_000 }).toBe(true)
     await testInfo.attach("dom-audit", {
       body: JSON.stringify({
         scope: "The validated-row check and its Remove your validation popover action.",

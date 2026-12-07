@@ -40,7 +40,6 @@ export const terminology = defineNamespace({
     "terminology.common.statusApproved": "approved",
     "terminology.common.statusSuggested": "suggested",
     "terminology.common.statusOld": "old",
-    "terminology.common.managed": "Managed",
     "terminology.common.occurrenceCount": plural({
       one: "{count} occurrence",
       other: "{count} occurrences",
@@ -508,10 +507,6 @@ export const terminology = defineNamespace({
     "terminology.store.mergeMinConcepts": "Merging requires at least 2 concepts.",
     "terminology.store.survivorNotInMergeIds": "The survivor concept must be one of the concepts being merged.",
     "terminology.store.conceptNotFound": "Concept {id} not found.",
-
-    // ── Shared field labels reused across TerminologyPage.tsx's own dialogs ──
-    "terminology.common.notesLabel": "Notes",
-    "terminology.common.statusLabel": "Status",
 
     // ── AddConceptDialog.tsx ("Add to terminology" popover) ────────────────
     "terminology.addConcept.title": "Add to terminology",
@@ -1112,19 +1107,6 @@ export const terminology = defineNamespace({
           "exists — an invariant guard, not an expected user-facing flow; {id} is the " +
           "missing concept's own id (not translated).",
         placeholders: { id: "The missing concept's own id, verbatim (not translated)." },
-      },
-      "terminology.common.notesLabel": {
-        description:
-          "Field label for the free-text notes field on a concept — used both as the " +
-          "'Add/edit concept' dialog's field label and as the concepts table's column " +
-          "heading. 'Notes' here means translator-facing usage guidance for the term, " +
-          "not code comments.",
-      },
-      "terminology.common.statusLabel": {
-        description:
-          "Field label for a concept's review status (draft/active/deprecated) — used " +
-          "both as the 'Add/edit concept' dialog's select label and as the concepts " +
-          "table's column heading. Terminology status, not a system/network status.",
       },
       "terminology.addConcept.title": {
         description:

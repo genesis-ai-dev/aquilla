@@ -5,7 +5,7 @@
 // voicing a single line, but listening to the take in sequence happens here.
 
 import { progressSpanFraction, progressSpanSec } from "@/lib/audio/transport"
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react"
+import { useCallback, useEffect, useId, useMemo, useRef, type ReactNode } from "react"
 import {
   Pause, Play, SkipBack, SkipForward, SlidersHorizontal, Volume2, VolumeX,
 } from "lucide-react"
@@ -15,12 +15,12 @@ import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
-import { setPlayThrough, usePlayThrough } from "@/lib/store/play-through-pref"
+import { setPlayThrough, usePlayThrough, type PlayThroughKind } from "@/lib/store/play-through-pref"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { VoiceAvatar } from "@/components/voice/VoiceAvatar"
 import { cn } from "@/lib/utils"
 import {
-  linesPlaybackStopsAt, pauseQueue, queueClockIsFileTime, resumeQueue, seekQueueToTime,
+  getQueueJumpSerial, linesPlaybackStopsAt, pauseQueue, queueClockIsFileTime, resumeQueue, seekQueueToTime,
   setQueueRate, setQueueVolume, skipBack, skipForward, startQueue, updateQueueCells, useProgrammeFilm,
 } from "@/lib/audio/play-queue"
 import { toggleAudibility, useQueueAudibility } from "@/lib/audio/audibility"
@@ -85,11 +85,12 @@ interface Props {
   variant?: "bar" | "strip"
   /**
    * Sam, Dec 7: the file's chapters (a book) or milestones, for the settings
-   * button's "Play through" switch. `divisionOf` names the chapter or
-   * milestone a line is in. Absent: the file has neither, and the switch is
-   * not shown.
+   * button's "Play through" switch. `divisionOf` gives the place (0, 1, 2, …)
+   * of the chapter or milestone a line is in, for the lines this bar plays
+   * (heard lines too). Absent: the file has neither, and the switch is not
+   * shown.
    */
-  playThrough?: { kind: "chapters" | "milestones"; divisionOf: (cellId: string) => string | null } | null
+  playThrough?: { kind: PlayThroughKind; divisionOf: (cellId: string) => number | null } | null
 }
 
 /** A running clock: the whole seconds gone by. Past an hour, `h:mm:ss`. */
@@ -232,26 +233,50 @@ export function VoicePlaybackBar({
 
   // Sam, Dec 7: with "Play through" off, Play stops where the next chapter or
   // milestone begins. A run of the whole book plays every chapter itself, so
-  // the stop is made here, as the playhead crosses into the next one, by the
-  // same pause the button makes (whichever engine drives). A run that plays
-  // out at its own end is the workspace's (`onQueueRanOut`), which then does
-  // not go on. Paused, the next press of Play starts the new one.
-  const playThroughOn = usePlayThrough()
+  // the stop is made here, by the same pause the button makes (whichever
+  // engine drives). A run that plays out at its own end is the workspace's
+  // (`onQueueRanOut`), which then does not go on.
+  //
+  // Only Play RUNNING ON into the next one is a crossing (review, Dec 7): a
+  // pick in the chapter picker, a click on the timeline, a seek, Previous and
+  // Next are jumps, and play on in the chapter they land in. Driving the queue,
+  // the queue counts every deliberate move (`getQueueJumpSerial`); driving the
+  // film, a jump is a leap of the film's clock (or this bar's own Next and
+  // Previous). The place is kept through the queue's `loading` between lines
+  // (`running`, not `playing`), and through lines in no chapter.
+  const playThroughOn = usePlayThrough(playThrough?.kind ?? "chapters")
   const divisionOf = playThrough?.divisionOf
-  const playingDivisionRef = useRef<string | null>(null)
+  const running = transport.running
+  const lastPlaceRef = useRef<{ division: number; at: number; serial: number } | null>(null)
+  const jumpedRef = useRef(false)
   useEffect(() => {
-    if (!isPlaying || !activeCell || !divisionOf) {
-      if (!isPlaying) playingDivisionRef.current = null
+    if (!running) {
+      lastPlaceRef.current = null
+      jumpedRef.current = false
       return
     }
-    const now = divisionOf(activeCell.id)
-    const was = playingDivisionRef.current
-    playingDivisionRef.current = now
-    if (playThroughOn || was == null || now == null || now === was) return
-    playingDivisionRef.current = null
+    if (!divisionOf || !transport.cellId) return
+    const serial = getQueueJumpSerial()
+    const division = divisionOf(transport.cellId)
+    const last = lastPlaceRef.current
+    if (division == null) {
+      if (last) last.at = currentTime
+      return
+    }
+    lastPlaceRef.current = { division, at: currentTime, serial }
+    if (!last || last.division === division) return
+    const jumped = jumpedRef.current
+    jumpedRef.current = false
+    if (playThroughOn || jumped || division !== last.division + 1) return
+    if (drivesVideo) {
+      const step = currentTime - last.at
+      if (step < -0.05 || step > 1.5) return
+    } else if (serial !== last.serial) return
+    lastPlaceRef.current = null
     if (drivesVideo) videoController?.pause()
     else pauseQueue()
-  }, [isPlaying, activeCell, divisionOf, playThroughOn, drivesVideo, videoController])
+  }, [running, transport.cellId, currentTime, divisionOf, playThroughOn, drivesVideo, videoController])
+
   const changeRate = useCallback((r: number) => {
     // EVERY ENGINE THAT IS SOUNDING (see the bar's speed comment below).
     setQueueRate(r)
@@ -341,6 +366,7 @@ export function VoicePlaybackBar({
   }, [drivesVideo, cells])
   const stepLine = useCallback(
     (dir: -1 | 1) => {
+      jumpedRef.current = true
       if (!drivesVideo) {
         // AQU-2495 (review, Nov 9): with nothing playing, a run that has ended
         // left the queue holding ITS lines, which may be a chapter the person
@@ -395,16 +421,15 @@ export function VoicePlaybackBar({
         data-testid="media-play-strip"
         className="@container relative flex h-10 shrink-0 items-center border-t border-border bg-muted/30 px-2"
       >
-        {/* Sam, Dec 7: the time, then the volume and its mute, at the left. */}
-        <div className="flex min-w-0 shrink-0 items-center gap-2">
-          <span className="hidden shrink-0 text-[11.5px] tabular-nums text-muted-foreground @md:inline" data-testid="transport-time">
-            {fmtTime(currentTime)} / {fmtLength(shownLengthSec)}
-          </span>
+        {/* Sam, Dec 7: the volume and its mute at the left; the time at the
+            right beside the settings, so the two sides balance. */}
+        <div className="flex min-w-0 items-center gap-2">
           <VolumeControl
             compact
             withSlider
             volume={volume}
             muted={drivesVideo ? !sourceAudible : volume === 0}
+            muteIsVolume={!drivesVideo}
             what={drivesVideo ? "the film's own sound" : "playback"}
             onChange={(v) => (drivesVideo ? videoController?.setVolume(v) : setQueueVolume(v))}
             onToggleMute={() => {
@@ -441,8 +466,12 @@ export function VoicePlaybackBar({
             <SkipForward className="h-3.5 w-3.5" />
           </IconButton>
         </div>
-        {/* Sam, Dec 7: speed and "Play through" behind one settings button. */}
-        <div className="ms-auto flex shrink-0 items-center gap-1">
+        {/* Sam, Dec 7: the time, then speed and "Play through" behind one
+            settings button, at the right. */}
+        <div className="ms-auto flex shrink-0 items-center gap-2">
+          <span className="hidden shrink-0 text-[11.5px] tabular-nums text-muted-foreground @md:inline" data-testid="transport-time">
+            {fmtTime(currentTime)} / {fmtLength(shownLengthSec)}
+          </span>
           <PlaySettings compact rate={rate} onRate={changeRate} playThrough={playThrough?.kind ?? null} />
         </div>
       </div>
@@ -536,6 +565,7 @@ export function VoicePlaybackBar({
             // disagree. Driving the queue there is no such flag and mute stays
             // what it always was: volume 0.
             muted={drivesVideo ? !sourceAudible : volume === 0}
+            muteIsVolume={!drivesVideo}
             // Driving the film this reaches the SOURCE flag only, so the dub
             // takes playing over the picture are untouched — which is exactly
             // what an operator wants and could not tell from the word "Mute".
@@ -631,11 +661,12 @@ function fmtRate(r: number): string {
 function PlaySettings({ rate, onRate, playThrough, compact = false }: {
   rate: number
   onRate: (r: number) => void
-  playThrough: "chapters" | "milestones" | null
+  playThrough: PlayThroughKind | null
   compact?: boolean
 }) {
   const t = useT()
-  const on = usePlayThrough()
+  const on = usePlayThrough(playThrough ?? "chapters")
+  const labelId = useId()
   const label = t("audio.playbackBar.playSettings")
   return (
     <Popover>
@@ -681,6 +712,7 @@ function PlaySettings({ rate, onRate, playThrough, compact = false }: {
           }}
           aria-label={t("audio.playbackBar.playbackSpeed")}
           className="mt-2.5"
+          data-testid="transport-speed-slider"
         />
         <div className="mt-1.5 flex justify-between text-[10px] tabular-nums text-muted-foreground">
           <span>{SPEED_MIN}×</span>
@@ -691,7 +723,7 @@ function PlaySettings({ rate, onRate, playThrough, compact = false }: {
           // the switch a second time, and the switch flips back.
           <div className="mt-3 flex items-start justify-between gap-3 border-t border-border pt-3">
             <span className="min-w-0">
-              <span id="play-through-label" className="block text-xs font-medium">
+              <span id={labelId} className="block text-xs font-medium">
                 {playThrough === "chapters" ? t("audio.playbackBar.playThroughChapters") : t("audio.playbackBar.playThroughMilestones")}
               </span>
               <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
@@ -700,7 +732,7 @@ function PlaySettings({ rate, onRate, playThrough, compact = false }: {
                   : (on ? t("audio.playbackBar.playThroughMilestonesOn") : t("audio.playbackBar.playThroughMilestonesOff"))}
               </span>
             </span>
-            <Switch size="sm" className="mt-0.5" checked={on} onCheckedChange={(v) => setPlayThrough(v)} aria-labelledby="play-through-label" data-testid="transport-play-through" />
+            <Switch size="sm" className="mt-0.5" checked={on} onCheckedChange={(v) => setPlayThrough(playThrough, v)} aria-labelledby={labelId} data-testid="transport-play-through" />
           </div>
         ) : null}
       </PopoverContent>
@@ -727,6 +759,7 @@ function VolumeControl({
   onToggleMute,
   compact = false,
   withSlider = false,
+  muteIsVolume = false,
 }: {
   volume: number
   muted: boolean
@@ -739,8 +772,11 @@ function VolumeControl({
   onToggleMute: () => void
   /** The media view's strip: a small speaker. */
   compact?: boolean
-  /** Sam, Dec 7: the strip shows the slider too, beside the time. */
+  /** Sam, Dec 7: the strip shows the slider too. */
   withSlider?: boolean
+  /** Driving the queue, mute IS volume 0: the slider's own value unmutes, and
+   *  the mute button must not be pressed as well (it would jump to full). */
+  muteIsVolume?: boolean
 }) {
   const t = useT()
   const label = `${muted ? t("audio.playbackBar.unmute") : t("audio.playbackBar.mute")} ${what}`
@@ -776,7 +812,7 @@ function VolumeControl({
           // Reaching for the slider is asking to hear it. Leaving the mute on
           // would make the slider look broken — you would drag it up and get
           // nothing, with the reason two panes away.
-          if (muted && v > 0) onToggleMute()
+          if (muted && v > 0 && !muteIsVolume) onToggleMute()
         }}
         aria-label={t("common.volume")}
         // The slider is full width by its own rule (data-horizontal:w-full), which

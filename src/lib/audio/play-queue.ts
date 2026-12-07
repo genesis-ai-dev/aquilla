@@ -181,14 +181,17 @@ export function __setQueuePlaybackForTests(next: {
   playing: boolean
   /** The run's length; left as it was when absent. */
   duration?: number
+  /** The line is loading (the queue between lines): running, not playing. */
+  loading?: boolean
 }): void {
   // A tick on the same line publishes progress alone, as a playing element's
   // `timeupdate` does; a fresh state object here would re-render every state
   // subscriber on each tick, which real playback never does.
-  const nextCellId = next.playing ? next.cellId : null
-  const currentCellId = state.kind === "playing" ? state.cellId : null
+  const kind = next.loading ? "loading" : "playing"
+  const nextCellId = next.playing || next.loading ? next.cellId : null
+  const currentCellId = state.kind === kind ? state.cellId : null
   if (nextCellId !== currentCellId || (nextCellId == null && state !== IDLE)) {
-    state = nextCellId ? { kind: "playing", cellIndex: 0, cellId: nextCellId } : IDLE
+    state = nextCellId ? { kind, cellIndex: 0, cellId: nextCellId } : IDLE
     notify()
   }
   progress = { ...progress, currentTime: next.currentTime, ...(next.duration != null ? { duration: next.duration } : {}) }
@@ -3246,6 +3249,16 @@ export interface PlayContext {
 
 let activeContext: PlayContext | null = null
 
+/**
+ * Sam, Dec 7 ("Play through" off): counts every deliberate move of playback
+ * (a start, a seek, Next or Previous, a stop). Play running on by itself from
+ * one line into the next never changes it, so a reader that sees the playing
+ * line move into another chapter with the count unchanged knows Play ran on
+ * into it, and was not sent there.
+ */
+let jumpSerial = 0
+export function getQueueJumpSerial(): number { return jumpSerial }
+
 /** Returns the next cell index (>= startIndex) that has playable audio. */
 function findNextPlayable(cells: CellData[], startIndex: number): number {
   for (let i = startIndex; i < cells.length; i++) {
@@ -5055,6 +5068,7 @@ function progStartIndexFor(cells: readonly CellData[], fromIndex: number): numbe
 }
 
 export function startQueue(ctx: PlayContext, fromIndex: number, explicit = false): void {
+  jumpSerial++
   activeContext = ctx
   if (timingMode === "audioFirst" && progEngageForContext()) {
     progLayersPurge() // AQU-2252: a fresh start
@@ -5109,6 +5123,7 @@ export function startQueueAtCell(
   index: number,
   opts: { atSeconds?: number; play?: boolean } = {},
 ): void {
+  jumpSerial++
   activeContext = ctx
   if (timingMode === "audioFirst" && progEngageForContext()) {
     // A file laid out as a programme has no per-clip second to aim at: start
@@ -5129,6 +5144,7 @@ export function startQueueAtCell(
  * False — and nothing moves — when the run is not on this line.
  */
 export function seekQueueInCell(cellId: string, seconds: number): boolean {
+  jumpSerial++
   const ctx = activeContext
   if (!ctx) return false
   if (state.kind !== "playing" && state.kind !== "paused" && state.kind !== "loading") return false
@@ -5168,6 +5184,7 @@ export function seekQueueInCell(cellId: string, seconds: number): boolean {
  * No-op when the queue is idle — use startQueueAtTime from idle.
  */
 export function seekQueueToTime(seconds: number, opts: { play?: boolean } = {}): void {
+  jumpSerial++
   const ctx = activeContext
   if (!ctx) return
   if (state.kind === "idle" || state.kind === "error") return
@@ -5220,6 +5237,7 @@ function syncPlayState(wantPlay: boolean): void {
  *  position — clicking a section / the ruler while the queue is idle. Falls
  *  back to the first playable cell when no window owns the time. */
 export function startQueueAtTime(ctx: PlayContext, seconds: number, opts: { play?: boolean } = {}): void {
+  jumpSerial++
   activeContext = ctx
   if (timingMode === "audioFirst" && progEngageForContext()) {
     progSeekTo(seconds, opts.play ?? true)
@@ -5411,6 +5429,7 @@ export async function resumeQueue(): Promise<void> {
 }
 
 export function stopQueue(): void {
+  jumpSerial++
   progClearGate()
   progClearLead()
   progForgetFilmQuiet()
@@ -5444,6 +5463,7 @@ function dubbingSkipAnchor(): number {
 }
 
 export function skipForward(): void {
+  jumpSerial++
   if (!activeContext) return
   if (timingMode === "audioFirst" && progIndex >= 0) {
     const next = progNextPlayable(progIndex + 1)
@@ -5474,6 +5494,7 @@ export function skipForward(): void {
 }
 
 export function skipBack(): void {
+  jumpSerial++
   if (!activeContext) return
   if (timingMode === "audioFirst" && progIndex >= 0) {
     // AQU-2252: from the stretch after the last line, back is the last line.

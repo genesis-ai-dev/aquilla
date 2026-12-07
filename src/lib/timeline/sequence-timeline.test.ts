@@ -5,6 +5,7 @@ import type { CellData } from "@/hooks/useCells"
 import {
   chapterOfCell,
   hasRealChapters,
+  heardLinesByMilestone,
   heardLinesOfMilestone,
   milestoneWindowStartSec,
   recorderLinesFor,
@@ -261,6 +262,13 @@ describe("heardLinesOfMilestone", () => {
   it("a paired heard line goes with its earliest paired line's milestone", () => {
     expect(ids(heardLinesOfMilestone(heard, pages[2], all, pages, textForCue))).toEqual(["c4", "c6"])
     expect(ids(heardLinesOfMilestone(heard, pages[0], all, pages, textForCue))).toEqual(["c1", "c5", "c7"])
+  })
+
+  // Sam, Dec 7: the play bar's "Play through milestones" places every heard
+  // line at once, by the same rule.
+  it("heardLinesByMilestone places every heard line where heardLinesOfMilestone does", () => {
+    const by = heardLinesByMilestone(heard, pages, textForCue)
+    expect(by.map(ids)).toEqual(pages.map((page) => ids(heardLinesOfMilestone(heard, page, all, pages, textForCue))))
   })
 
   it("an unpaired one in a gap goes to the next milestone, one after the last to the last", () => {

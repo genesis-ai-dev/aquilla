@@ -250,7 +250,7 @@ import { startQueue, getQueueState, seekQueueToTime, setQueueTimingMode,
   onQueueRanOut, queuePlaybackAsk, stopQueue, setProgrammeSourceVoicedByFilm, setProgrammeFilm, useQueueStateValue } from "@/lib/audio/play-queue"
 import { selectQueueStateForFile } from "@/lib/audio/queue-scope"
 import {
-  chapterOfCell, heardLinesOfMilestone, recorderLinesFor, resolveTimelineChapter, scopeCells, sequenceTimelineCells, showsPartOfFile,
+  chapterOfCell, heardLinesByMilestone, heardLinesOfMilestone, recorderLinesFor, resolveTimelineChapter, scopeCells, sequenceTimelineCells, showsPartOfFile,
   timelineCellsForMilestoneSplit, timelineChaptersOf, type TimelineChapter,
 } from "@/lib/timeline/sequence-timeline"
 import { useMilestoneSplit } from "@/lib/store/milestone-split-pref"
@@ -17317,15 +17317,30 @@ export function ProjectWorkspace() {
       : EMPTY_MILESTONE_PAGES),
     [timelineEditorVisible, cellStore, cellStoreVersion],
   )
+  // Each line's place (0, 1, 2, …) among them. Only the file's own: the
+  // "part" and "time-range" entries the index invents for a file without any
+  // are not divisions a person made (review, Dec 7). Playing the heard lines
+  // (a subtitle file over its audio cues), each heard line is placed in its
+  // milestone as the split places it: by its pair, else where it starts.
   const playThrough = useMemo(() => {
-    if (playDivisions.length < 2) return null
-    const divisionByCell = new Map<string, string>()
-    for (const division of playDivisions) for (const id of division.cellIds) divisionByCell.set(id, division.key)
+    const divisions = playDivisions.filter((d) => {
+      const kind = (d as { kind?: string }).kind
+      return kind !== "part" && kind !== "time-range"
+    })
+    if (divisions.length < 2) return null
+    const placeByCell = new Map<string, number>()
+    divisions.forEach((d, i) => { for (const id of d.cellIds) if (!placeByCell.has(id)) placeByCell.set(id, i) })
+    if (heardLinesPlay && audioCueCells) {
+      const byId = new Map(timelineLines.map((c) => [c.id, c]))
+      const pages = divisions.map((d) => d.cellIds.flatMap((id) => byId.get(id) ?? []))
+      heardLinesByMilestone(audioCueCells, pages, cueLinks.textForCue)
+        .forEach((cues, i) => { for (const cue of cues) placeByCell.set(cue.id, i) })
+    }
     return {
       kind: sequenceTimeline ? ("chapters" as const) : ("milestones" as const),
-      divisionOf: (cellId: string) => divisionByCell.get(cellId) ?? null,
+      divisionOf: (cellId: string) => placeByCell.get(cellId) ?? null,
     }
-  }, [playDivisions, sequenceTimeline])
+  }, [playDivisions, sequenceTimeline, heardLinesPlay, audioCueCells, timelineLines, cueLinks])
   const timelineBarCells = useMemo(
     () => stripLinesFor(playbackCells, timelineCells, audioMergedCells, legacyCells),
     [audioMergedCells, legacyCells, timelineCells, playbackCells],
@@ -17423,7 +17438,8 @@ export function ProjectWorkspace() {
     // goes on into the next chapter or milestone, the same with the timeline
     // split into milestones or not. Split, going on turns the page first
     // (`setChosenScopeKey` below), so the timeline draws the lines that play.
-    if (!run || ctx.snapshot || ctx.only || !getPlayThrough()) return
+    // Chapters go on by default; milestones stop by default (question 146).
+    if (!run || ctx.snapshot || ctx.only || !getPlayThrough(run.oneMilestone ? "milestones" : "chapters")) return
     const played = chapterOfCell(run.chapters, ctx.cells[0]?.id)
     if (!played) return
     // A run that already holds the later chapters plays them itself. Starting

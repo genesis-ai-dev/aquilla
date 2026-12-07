@@ -1070,7 +1070,9 @@ describe("OrgHome — project-directory load failure (AQU-883)", () => {
     const errorCard = await screen.findByTestId("project-directory-error")
     expect(errorCard).toBeInTheDocument()
     // Member orgs loaded fine, so the org panel must NOT claim a failure...
-    expect(screen.getByText("Come and See")).toBeInTheDocument()
+    // Awaited: the org list and the project directory load apart, and the
+    // error card can land a render before the org rows do.
+    expect(await screen.findByText("Come and See")).toBeInTheDocument()
     // ...and the misleading "No projects yet." must not stand in for the error.
     expect(screen.queryByText("No projects yet.")).not.toBeInTheDocument()
     expect(within(errorCard).getByRole("button", { name: /retry/i })).toBeInTheDocument()

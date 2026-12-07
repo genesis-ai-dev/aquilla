@@ -689,10 +689,10 @@ describe("VoicePlaybackBar — the strip's Play follows \"Skip lines with nothin
 // Sam, Dec 7: one settings button where the speed menu was: the speed on a
 // slider, and on a file with chapters or milestones, "Play through".
 describe("VoicePlaybackBar — play settings and Play through", () => {
-  const divisions = { a: 0, b: 1, c: 2 } as Record<string, number>
+  const divisions = { a: "ch1", a2: "ch1", b: "ch2", c: "ch3" } as Record<string, string>
   const playThrough = { kind: "chapters" as const, divisionOf: (id: string) => divisions[id] ?? null }
   const milestones = { ...playThrough, kind: "milestones" as const }
-  const three = [cell({ id: "a" }), cell({ id: "b" }), cell({ id: "c" })]
+  const three = [cell({ id: "a" }), cell({ id: "a2" }), cell({ id: "b" }), cell({ id: "c" })]
   const at = (cellId: string | null, currentTime: number, playing = true) =>
     act(() => __setQueuePlaybackForTests({ cellId, currentTime, playing, duration: 12 }))
 
@@ -767,12 +767,32 @@ describe("VoicePlaybackBar — play settings and Play through", () => {
     expect(pauseQueue).not.toHaveBeenCalled()
   })
 
-  it("off: a jump over a chapter is not a crossing", () => {
+  it("off: running on past an empty chapter still stops", () => {
     setPlayThrough("chapters", false)
     render(<VoicePlaybackBar variant="strip" cells={three} projectId="p" session={null} settings={undefined} playThrough={playThrough} />)
     at("a", 0.5)
-    at("c", 8.1)
-    expect(pauseQueue).not.toHaveBeenCalled()
+    at("c", 8.1) // chapter 2 had nothing to play: the queue stepped over it by itself
+    expect(pauseQueue).toHaveBeenCalledTimes(1)
+  })
+
+  it("off: after Next within a chapter, the next chapter end still stops", () => {
+    setPlayThrough("chapters", false)
+    render(<VoicePlaybackBar variant="strip" cells={three} projectId="p" session={null} settings={undefined} playThrough={playThrough} />)
+    at("a", 0.5)
+    act(() => stopQueue()) // Next: a deliberate move
+    at("a2", 2.0)
+    at("a2", 2.5)
+    at("b", 4.1) // ran on
+    expect(pauseQueue).toHaveBeenCalledTimes(1)
+  })
+
+  it("off: a stretch with no line playing between chapters does not hide the crossing", () => {
+    setPlayThrough("chapters", false)
+    render(<VoicePlaybackBar variant="strip" cells={three} projectId="p" session={null} settings={undefined} playThrough={playThrough} />)
+    at("a", 0.5)
+    act(() => __setQueuePlaybackForTests({ cellId: "", currentTime: 3, playing: false, loading: true, duration: 12 }))
+    at("b", 4.1)
+    expect(pauseQueue).toHaveBeenCalledTimes(1)
   })
 
   it("on: plays on into the next chapter", () => {

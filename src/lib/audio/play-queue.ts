@@ -191,7 +191,7 @@ export function __setQueuePlaybackForTests(next: {
   const nextCellId = next.playing || next.loading ? next.cellId : null
   const currentCellId = state.kind === kind ? state.cellId : null
   if (nextCellId !== currentCellId || (nextCellId == null && state !== IDLE)) {
-    state = nextCellId ? { kind, cellIndex: 0, cellId: nextCellId } : IDLE
+    state = nextCellId != null ? { kind, cellIndex: 0, cellId: nextCellId } : IDLE
     notify()
   }
   progress = { ...progress, currentTime: next.currentTime, ...(next.duration != null ? { duration: next.duration } : {}) }

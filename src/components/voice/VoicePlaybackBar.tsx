@@ -5,7 +5,7 @@
 // voicing a single line, but listening to the take in sequence happens here.
 
 import { progressSpanFraction, progressSpanSec } from "@/lib/audio/transport"
-import { useCallback, useEffect, useId, useMemo, useRef, type ReactNode } from "react"
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, type ReactNode } from "react"
 import {
   Pause, Play, SkipBack, SkipForward, SlidersHorizontal, Volume2, VolumeX,
 } from "lucide-react"
@@ -85,12 +85,11 @@ interface Props {
   variant?: "bar" | "strip"
   /**
    * Sam, Dec 7: the file's chapters (a book) or milestones, for the settings
-   * button's "Play through" switch. `divisionOf` gives the place (0, 1, 2, …)
-   * of the chapter or milestone a line is in, for the lines this bar plays
-   * (heard lines too). Absent: the file has neither, and the switch is not
-   * shown.
+   * button's "Play through" switch. `divisionOf` names the chapter or
+   * milestone a line is in, for the lines this bar plays (heard lines too).
+   * Absent: the file has neither, and the switch is not shown.
    */
-  playThrough?: { kind: PlayThroughKind; divisionOf: (cellId: string) => number | null } | null
+  playThrough?: { kind: PlayThroughKind; divisionOf: (cellId: string) => string | null } | null
 }
 
 /** A running clock: the whole seconds gone by. Past an hour, `h:mm:ss`. */
@@ -237,45 +236,48 @@ export function VoicePlaybackBar({
   // engine drives). A run that plays out at its own end is the workspace's
   // (`onQueueRanOut`), which then does not go on.
   //
-  // Only Play RUNNING ON into the next one is a crossing (review, Dec 7): a
+  // Only Play RUNNING ON into another one is a crossing (reviews, Dec 7): a
   // pick in the chapter picker, a click on the timeline, a seek, Previous and
-  // Next are jumps, and play on in the chapter they land in. Driving the queue,
-  // the queue counts every deliberate move (`getQueueJumpSerial`); driving the
-  // film, a jump is a leap of the film's clock (or this bar's own Next and
-  // Previous). The place is kept through the queue's `loading` between lines
-  // (`running`, not `playing`), and through lines in no chapter.
+  // Next are jumps, and play on in the chapter they land in. Every tick while
+  // running looks for a jump (the queue counts deliberate moves,
+  // `getQueueJumpSerial`; the film's clock leaps), silences and lines in no
+  // chapter included, and the next chapter seen decides. Running on past an
+  // empty chapter is still a crossing; chapters are told apart by name, so a
+  // milestone added while playing does not look like one. The place is kept
+  // through the queue's `loading` between lines (`running`, not `playing`).
+  // A layout effect, so the pause lands before the next chapter is heard.
   const playThroughOn = usePlayThrough(playThrough?.kind ?? "chapters")
   const divisionOf = playThrough?.divisionOf
   const running = transport.running
-  const lastPlaceRef = useRef<{ division: number; at: number; serial: number } | null>(null)
+  const tickRef = useRef<{ at: number; serial: number } | null>(null)
+  const lastDivisionRef = useRef<string | null>(null)
   const jumpedRef = useRef(false)
-  useEffect(() => {
-    if (!running) {
-      lastPlaceRef.current = null
-      jumpedRef.current = false
-      return
-    }
-    if (!divisionOf || !transport.cellId) return
+  useLayoutEffect(() => {
+    // Not running (paused, or the queue on no line of this file for a moment):
+    // the place is kept. A restart elsewhere is a deliberate move, which the
+    // queue's count or the film's clock shows; Play after a pause goes on
+    // from the same place.
+    if (!running) return
     const serial = getQueueJumpSerial()
-    const division = divisionOf(transport.cellId)
-    const last = lastPlaceRef.current
-    if (division == null) {
-      if (last) last.at = currentTime
-      return
+    const prev = tickRef.current
+    if (prev) {
+      if (drivesVideo) {
+        const step = currentTime - prev.at
+        if (step < -0.05 || step > 1.5 * Math.max(1, rate)) jumpedRef.current = true
+      } else if (serial !== prev.serial) jumpedRef.current = true
     }
-    lastPlaceRef.current = { division, at: currentTime, serial }
-    if (!last || last.division === division) return
+    tickRef.current = { at: currentTime, serial }
+    const division = divisionOf && transport.cellId ? divisionOf(transport.cellId) : null
+    if (division == null) return
+    const last = lastDivisionRef.current
     const jumped = jumpedRef.current
+    lastDivisionRef.current = division
     jumpedRef.current = false
-    if (playThroughOn || jumped || division !== last.division + 1) return
-    if (drivesVideo) {
-      const step = currentTime - last.at
-      if (step < -0.05 || step > 1.5) return
-    } else if (serial !== last.serial) return
-    lastPlaceRef.current = null
+    if (last == null || last === division || jumped || playThroughOn) return
+    lastDivisionRef.current = null
     if (drivesVideo) videoController?.pause()
     else pauseQueue()
-  }, [running, transport.cellId, currentTime, divisionOf, playThroughOn, drivesVideo, videoController])
+  }, [running, transport.cellId, currentTime, divisionOf, playThroughOn, drivesVideo, videoController, rate])
 
   const changeRate = useCallback((r: number) => {
     // EVERY ENGINE THAT IS SOUNDING (see the bar's speed comment below).
@@ -366,7 +368,6 @@ export function VoicePlaybackBar({
   }, [drivesVideo, cells])
   const stepLine = useCallback(
     (dir: -1 | 1) => {
-      jumpedRef.current = true
       if (!drivesVideo) {
         // AQU-2495 (review, Nov 9): with nothing playing, a run that has ended
         // left the queue holding ITS lines, which may be a chapter the person

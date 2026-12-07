@@ -59,7 +59,7 @@ describe("scrolling a book's table into another chapter (AQU-1758)", () => {
     const body = source.slice(start, source.indexOf("\n  }), [])", start))
     // Chapters and milestones each have their own switch (question 146:
     // milestones stop by default, chapters go on).
-    expect(body).toContain('!getPlayThrough(run.oneMilestone ? "milestones" : "chapters")')
+    expect(body).toContain("!getPlayThrough(run.kind)")
     expect(body).toContain("setChosenScopeKey(next.key)")
   })
 

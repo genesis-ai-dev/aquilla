@@ -2215,4 +2215,51 @@ describe("AQU-1885: colo-shared ordering cache", () => {
     expect(decodeOrder('{"v":1,"slots":["sideways\u0000"],"ids":["a"],"slotOf":[0]}')).toBeNull()
     expect(decodeOrder('{"v":1,"slots":["nosep"],"ids":["a"],"slotOf":[0]}')).toBeNull()
   })
+
+  it("does not emit a cacheable ETag or poison chainCache on an empty read while a write allocation is pending", async () => {
+    // Reproduces the mirror-sync race: events landed at server_seq=5 with an
+    // unsettled seq_allocations row, while the file's cells rows are still empty.
+    const { db } = await makeTestDb({
+      cells: [],
+      events: [makeEvent({ id: "e-mirror-1", server_seq: 5, cell_id: "c1" })],
+    })
+    await db
+      .prepare("INSERT INTO seq_allocations (project_id, first_seq, last_seq) VALUES (?, ?, ?)")
+      .bind("proj-a", 5, 5)
+      .run()
+    const token = await makeTestToken(SECRET, { projectId: "proj-a", fileId: "file-x" })
+    const read = () =>
+      handleCellsReadRequest(
+        new Request("https://w/api/v1/projects/proj-a/files/file-x/cells", {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        envWith(db),
+      )
+
+    const duringWrite = (await read())!
+    expect(duringWrite.status).toBe(200)
+    expect(duringWrite.headers.get("ETag")).toBeNull()
+    expect(duringWrite.headers.get("Cache-Control")).toBe("private, no-store")
+    expect(((await duringWrite.json()) as { cells: unknown[] }).cells).toEqual([])
+
+    // Now the cell row finishes projecting under the SAME maxSeq (5) and settles.
+    await db
+      .prepare(
+        `INSERT INTO cells (project_id, file_id, cell_id, side, value, event_id, last_edit_at, validated, word_count, lane_id)
+         VALUES ('proj-a', 'file-x', 'c1', 'source', 'Mirrored text', 'e-mirror-1', 1000, 0, 2, '')`,
+      )
+      .run()
+    await db.prepare("DELETE FROM seq_allocations WHERE project_id = ?").bind("proj-a").run()
+
+    // Neither browser ETag nor isolate chainCache was poisoned: the next read
+    // immediately returns the materialized cell with normal ETag caching.
+    const afterWrite = (await read())!
+    expect(afterWrite.status).toBe(200)
+    expect(afterWrite.headers.get("ETag")).toBe('"file-x:0:0:5"')
+    expect(afterWrite.headers.get("Cache-Control")).toBe("private, no-cache")
+    const body = (await afterWrite.json()) as { cells: Array<{ cellId: string; value: string }> }
+    expect(body.cells).toHaveLength(1)
+    expect(body.cells[0]).toMatchObject({ cellId: "c1", value: "Mirrored text" })
+    await db.close()
+  })
 })

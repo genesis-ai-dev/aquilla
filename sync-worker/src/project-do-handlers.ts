@@ -181,12 +181,15 @@ export interface ServerProjectSettingsUpdated {
   project: string
   version: number
 }
-/** Sent after the first, file-creating bulk-import chunk has committed. */
+/** Sent after a bulk import or mirror sync commits files/cells. */
 export interface ServerFileProgressUpdated {
   t: "file.progress.updated"
   project: string
   file: string
   fileCreated: boolean
+  /** Optional list of all touched downstream files in a coalesced batch
+   *  (e.g. a completed mirror sync). Omitted on single-file notifications. */
+  files?: string[]
 }
 /**
  * AQU-1832: a file's post-commit progress, pushed instead of polled.

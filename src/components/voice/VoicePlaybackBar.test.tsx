@@ -27,7 +27,7 @@ vi.mock("@/lib/audio/play-queue", async (importActual) => {
 // A film owns the clock. `useVideoController` is how the bar reaches it, and
 // `useTransportForFile` is what reports WHO is driving — both stubbed so the
 // speed test can put the bar in the film-driven state without a video element.
-const videoController = vi.hoisted(() => ({ setRate: vi.fn(), setVolume: vi.fn() }))
+const videoController = vi.hoisted(() => ({ setRate: vi.fn(), setVolume: vi.fn(), pause: vi.fn() }))
 const transportSource = vi.hoisted(() => ({ value: "queue" as "queue" | "video" }))
 // AQU-1565 follow-up: what the bar asked the transport, so a test can see the
 // playback source it read from the store.
@@ -70,6 +70,7 @@ vi.mock("@/lib/timeline/programme", async (importActual) => {
 })
 
 import { VoicePlaybackBar } from "./VoicePlaybackBar"
+import { noteClockSeek } from "@/lib/timeline/video-clock"
 import { startQueue, setQueueRate, pauseQueue, setProgrammeFilm, __setQueuePlaybackForTests, stopQueue, setQueueVolume, getQueueProgress } from "@/lib/audio/play-queue"
 import { layOutProgramme } from "@/lib/timeline/programme"
 import { TimingModeControl } from "@/components/timeline/TimingModeControl"
@@ -793,6 +794,27 @@ describe("VoicePlaybackBar — play settings and Play through", () => {
     act(() => __setQueuePlaybackForTests({ cellId: "", currentTime: 3, playing: false, loading: true, duration: 12 }))
     at("b", 4.1)
     expect(pauseQueue).toHaveBeenCalledTimes(1)
+  })
+
+  it("film: Play running on still stops when the clock leaps over silent lines", () => {
+    setPlayThrough("chapters", false)
+    transportSource.value = "video"
+    videoController.pause.mockClear()
+    render(<VoicePlaybackBar variant="strip" cells={three} projectId="p" session={null} settings={undefined} playThrough={playThrough} />)
+    at("a", 0.5)
+    at("b", 9.0) // skipping silent lines moves the clock several seconds in one tick
+    expect(videoController.pause).toHaveBeenCalledTimes(1)
+  })
+
+  it("film: a short seek into the next chapter (Next, a click) plays on", () => {
+    setPlayThrough("chapters", false)
+    transportSource.value = "video"
+    videoController.pause.mockClear()
+    render(<VoicePlaybackBar variant="strip" cells={three} projectId="p" session={null} settings={undefined} playThrough={playThrough} />)
+    at("a", 3.3)
+    act(() => noteClockSeek())
+    at("b", 4.0)
+    expect(videoController.pause).not.toHaveBeenCalled()
   })
 
   it("on: plays on into the next chapter", () => {

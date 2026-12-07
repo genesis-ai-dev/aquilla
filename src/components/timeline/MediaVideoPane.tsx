@@ -41,6 +41,7 @@ import {
   setVideoVolume,
   useVideoSoundingCellId,
   useVideoVolume,
+  noteClockSeek,
 } from "@/lib/timeline/video-clock"
 import { clearVideoControllerIf, setVideoController, type VideoController } from "@/lib/timeline/video-controller"
 import { claimActiveAudio, clearActiveAudioIf, type ActiveAudioController } from "@/lib/audio/audio-coordinator"
@@ -1063,6 +1064,7 @@ export function MediaVideoPane({
    *  coalescer and its drain cannot drift apart. */
   const applySeekRef = useRef<(sec: number) => void>(() => {})
   applySeekRef.current = (sec: number) => {
+    noteClockSeek()
     const video = videoRef.current
     if (!video) return
     try {
@@ -1205,6 +1207,7 @@ export function MediaVideoPane({
       },
       isPaused: () => videoRef.current?.paused ?? true,
       seek: (sec) => {
+        noteClockSeek()
         const video = videoRef.current
         if (!video) return
         const at = Math.max(0, sec)

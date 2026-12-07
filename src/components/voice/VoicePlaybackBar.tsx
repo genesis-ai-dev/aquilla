@@ -27,6 +27,7 @@ import { toggleAudibility, useQueueAudibility } from "@/lib/audio/audibility"
 import { useTransportForFile } from "@/hooks/useTransportForFile"
 import { usePlaybackSource } from "@/lib/audio/playback-source"
 import { useVideoController } from "@/lib/timeline/video-controller"
+import { getClockSeekSerial } from "@/lib/timeline/video-clock"
 import { spacebarShouldToggle } from "@/lib/audio/playback-keys"
 import { isTopAudioShortcutOwner, pushAudioShortcutOverride } from "@/lib/audio/audio-coordinator"
 import { resolveCastVoice } from "@/lib/audio/voices"
@@ -240,16 +241,17 @@ export function VoicePlaybackBar({
   // pick in the chapter picker, a click on the timeline, a seek, Previous and
   // Next are jumps, and play on in the chapter they land in. Every tick while
   // running looks for a jump (the queue counts deliberate moves,
-  // `getQueueJumpSerial`; the film's clock leaps), silences and lines in no
+  // `getQueueJumpSerial`; the film and virtual clock count seeks,
+  // `getClockSeekSerial`), silences and lines in no
   // chapter included, and the next chapter seen decides. Running on past an
   // empty chapter is still a crossing; chapters are told apart by name, so a
   // milestone added while playing does not look like one. The place is kept
   // through the queue's `loading` between lines (`running`, not `playing`).
-  // A layout effect, so the pause lands before the next chapter is heard.
+  // A layout effect, so the next chapter is heard for as short a moment as can be.
   const playThroughOn = usePlayThrough(playThrough?.kind ?? "chapters")
   const divisionOf = playThrough?.divisionOf
   const running = transport.running
-  const tickRef = useRef<{ at: number; serial: number } | null>(null)
+  const tickRef = useRef<{ at: number; serial: number; source: string; file: string | null } | null>(null)
   const lastDivisionRef = useRef<string | null>(null)
   const jumpedRef = useRef(false)
   useLayoutEffect(() => {
@@ -258,15 +260,18 @@ export function VoicePlaybackBar({
     // queue's count or the film's clock shows; Play after a pause goes on
     // from the same place.
     if (!running) return
-    const serial = getQueueJumpSerial()
+    // The film and the virtual clock count the seeks asked of them as the
+    // queue counts its moves (third review, Dec 7: a clock's leap is no guide;
+    // skipping silent lines leaps, a short Next does not). A clock running
+    // backwards, another engine or another file is a jump too.
+    const serial = drivesVideo ? getClockSeekSerial() : getQueueJumpSerial()
+    const source = transport.source
+    const file = fileId ?? null
     const prev = tickRef.current
-    if (prev) {
-      if (drivesVideo) {
-        const step = currentTime - prev.at
-        if (step < -0.05 || step > 1.5 * Math.max(1, rate)) jumpedRef.current = true
-      } else if (serial !== prev.serial) jumpedRef.current = true
+    if (prev && (serial !== prev.serial || source !== prev.source || file !== prev.file || currentTime < prev.at - 0.05)) {
+      jumpedRef.current = true
     }
-    tickRef.current = { at: currentTime, serial }
+    tickRef.current = { at: currentTime, serial, source, file }
     const division = divisionOf && transport.cellId ? divisionOf(transport.cellId) : null
     if (division == null) return
     const last = lastDivisionRef.current
@@ -277,7 +282,7 @@ export function VoicePlaybackBar({
     lastDivisionRef.current = null
     if (drivesVideo) videoController?.pause()
     else pauseQueue()
-  }, [running, transport.cellId, currentTime, divisionOf, playThroughOn, drivesVideo, videoController, rate])
+  }, [running, transport.cellId, transport.source, fileId, currentTime, divisionOf, playThroughOn, drivesVideo, videoController])
 
   const changeRate = useCallback((r: number) => {
     // EVERY ENGINE THAT IS SOUNDING (see the bar's speed comment below).

@@ -144,10 +144,12 @@ export async function finishDubEpisodeImport(job: DubEpisodeJob, deps: FinishDub
   // The shared toast never stays spinning: it ends here as a warning.
   if (!dub) toast.update(toastId, { type: "warning", title: t("importExport.dubEpisode.dubNotMade", { name }), timeout: 10_000 })
 
-  if (episode.film) {
+  if (episode.film || episode.filmUrl) {
     if (dub) toast.update(toastId, { type: "loading", title: t("importExport.dubEpisode.progressFilm", { name }) })
     try {
-      const url = await (deps.uploadFilm ?? ((f, id) => uploadFilmFile(f, id, deps)))(episode.film, fileId)
+      // M4: a linked film (an HLS stream) is linked as it is, no upload.
+      const url = episode.filmUrl
+        ?? await (deps.uploadFilm ?? ((f, id) => uploadFilmFile(f, id, deps)))(episode.film!, fileId)
       await deps.linkFilm(url, fileId)
     } catch (e) {
       console.warn("[dub-episode] film link failed", e)

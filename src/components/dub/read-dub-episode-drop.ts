@@ -18,6 +18,7 @@ import {
   detectEpisodeRoles,
   episodeInputKind,
   readEpisodeSheet,
+  withoutSpeakers,
   type DubEpisodeImport,
   type EpisodeInput,
   type EpisodePlan,
@@ -121,7 +122,9 @@ export function dubEpisodeImportFrom(
   const filmKey = [...roles].find(([, role]) => role === "film")?.[0]
   // A Dub sheet's names ride on the cues as speakers (so the upload writes
   // them as it writes speaker tags); its camera is handed on beside them.
-  const parsed = drop.heard.get(plan.cues.key)!
+  const read = drop.heard.get(plan.cues.key)!
+  // D8: speakers left out are not written as the Dub's characters.
+  const parsed = plan.speakersLeftOut ? { ...read, cues: withoutSpeakers(read.cues) } : read
   const named = plan.dubCharacters
   const dubCameras = new Map<string, CameraState>()
   for (const [id, c] of named) if (c.cameraState) dubCameras.set(id, c.cameraState)
@@ -138,6 +141,8 @@ export function dubEpisodeImportFrom(
     timebase: plan.timebase,
     sheetRows: sheetKey ? drop.inputs.find((i) => i.key === sheetKey)?.sheetRows ?? null : null,
     dubCameras: dubCameras.size > 0 ? dubCameras : null,
-    film: filmKey ? drop.files.get(filmKey) ?? null : null,
+    // M4: a linked film is linked as it is; a dropped one is uploaded.
+    film: plan.film?.url ? null : filmKey ? drop.files.get(filmKey) ?? null : null,
+    filmUrl: plan.film?.url ?? null,
   }
 }

@@ -1917,6 +1917,11 @@ export const importExport = defineNamespace({
       other: "{count} lines · audio only · cue file speakers",
     }),
     "importExport.dubEpisode.lineUp": "Both follow the film. Lined up by time: {matched}; {unmatched}.",
+    "importExport.dubEpisode.lineUpNoFilm": "Lined up by time: {matched}; {unmatched}.",
+    "importExport.dubEpisode.filmLinkName": "No film yet",
+    "importExport.dubEpisode.filmLinkDetail": "Link the episode's film by its address",
+    "importExport.dubEpisode.filmLinkButton": "Link a film…",
+    "importExport.dubEpisode.filmLinkSave": "Link",
     "importExport.dubEpisode.lineUpMatched": plural({
       one: "{count} heard line matches a subtitle",
       other: "{count} heard lines match a subtitle",
@@ -5741,6 +5746,11 @@ export const importExport = defineNamespace({
       // (what is actually SAID in the film, each cue naming its speaker), a
       // subtitle character sheet and the film. One import makes two linked files
       // from them: "<episode> · Subtitles" (text) and "<episode> · Dub" (audio).
+      "importExport.dubEpisode.lineUpNoFilm": { description: "Last line of the dubbing import preview's summary when no film is part of the import: how the heard lines were lined up with the subtitles by their times.", placeholders: { matched: "e.g. '623 heard lines match a subtitle' (importExport.dubEpisode.lineUpMatched).", unmatched: "e.g. '47 match none' (importExport.dubEpisode.lineUpUnmatched)." } },
+      "importExport.dubEpisode.filmLinkName": { description: "Name on the film row of the dubbing import preview when no film file was dropped and none has been linked yet." },
+      "importExport.dubEpisode.filmLinkDetail": { description: "Small line under 'No film yet' in the dubbing import preview: the film can be linked by its web address (e.g. a streaming link) instead of a dropped file." },
+      "importExport.dubEpisode.filmLinkButton": { description: "Button on the film row of the dubbing import preview; opens a box to paste the film's web address.", maxLength: 24 },
+      "importExport.dubEpisode.filmLinkSave": { description: "Button beside the film address box in the dubbing import preview: link the film at that address.", maxLength: 12 },
       "importExport.dubEpisode.title": { description: "Title of the preview shown when the files of one dubbing episode are dropped into the Import window together.", maxLength: 40 },
       "importExport.dubEpisode.description": { description: "Line under the preview's title. Starts with the episode's name, then says each file's role was read from what is inside it and can be changed with the menu on its row.", placeholders: { episode: "The episode's name, taken from the subtitle file's name, e.g. 'TheChosen_207_en_SingleSpeaker_v2'. Do not translate." } },
       "importExport.dubEpisode.list": { description: "Accessible name of the list of dropped files and their roles (screen readers only)." },

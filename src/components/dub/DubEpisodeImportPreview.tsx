@@ -13,19 +13,23 @@
 // files were dropped; changing a role re-plans from those parses (the
 // auto-linker over a full episode is ~60 ms), never re-reads a file.
 
-import { useMemo, useState, type ReactNode } from "react"
-import { AudioLines, Captions, FileAudio, FileText, Film, Sheet, Users } from "lucide-react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { AudioLines, Captions, FileAudio, FileText, Film, Link2, Sheet, Users } from "lucide-react"
 
 import { FileLinkMark } from "@/components/FileRow"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { isLinkableVideoUrl } from "@/components/timeline/LinkVideoUrlDialog"
 import {
   Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
   changeRole,
+  characterKey,
   episodeClock,
   episodeNameFrom,
+  filmLinkName,
   inputFacts,
   planEpisode,
   roleOptions,
@@ -34,6 +38,7 @@ import {
   type EpisodeRole,
 } from "@/lib/dub/dub-episode-import"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { filmLinkDurationSec } from "@/lib/video/film-link-duration"
 
 type T = ReturnType<typeof useT>
 
@@ -140,12 +145,55 @@ export interface DubEpisodeImportPreviewProps {
   onCancel(): void
   /** "Import 2 files": the plan as it stands, and each file's role. */
   onImport(plan: EpisodePlan, roles: ReadonlyMap<string, EpisodeRole>): void
+  /** A linked film's length in seconds (M4); tests stand in for the read. */
+  measureFilmLink?: (url: string, signal: AbortSignal) => Promise<number | null>
 }
 
-export function DubEpisodeImportPreview({ inputs, initialRoles, onCancel, onImport }: DubEpisodeImportPreviewProps) {
+/** The film linked in the preview, as an input of its own (M4). */
+const FILM_LINK_KEY = "film-link"
+
+const measureByPlaylists = (url: string, signal: AbortSignal) => filmLinkDurationSec(url, { signal })
+
+export function DubEpisodeImportPreview({
+  inputs: dropped, initialRoles, onCancel, onImport, measureFilmLink = measureByPlaylists,
+}: DubEpisodeImportPreviewProps) {
   const t = useT()
   const [roles, setRoles] = useState<ReadonlyMap<string, EpisodeRole>>(initialRoles)
-  const plan = useMemo(() => planEpisode(inputs, roles), [inputs, roles])
+  // COMEANDSEE batch 2 (M4, board 78 B): with no film dropped, a film can be
+  // linked here by its address (The Chosen's films are HLS streams), and is
+  // then one more row, "The film", like a dropped one.
+  const droppedFilm = dropped.some((i) => i.kind === "film")
+  const [filmLink, setFilmLink] = useState<{ url: string; durationSec: number | null } | null>(null)
+  const [linkDraft, setLinkDraft] = useState<string | null>(null)
+  const inputs = useMemo<EpisodeInput[]>(() => filmLink
+    ? [...dropped, {
+        key: FILM_LINK_KEY, name: filmLinkName(filmLink.url), kind: "film", url: filmLink.url,
+        ...(filmLink.durationSec != null ? { durationSec: filmLink.durationSec } : {}),
+      }]
+    : [...dropped], [dropped, filmLink])
+  // Its length, read from the stream's playlists once it is linked. Unknown
+  // (offline, refused) leaves the row saying "Film".
+  const linkedUrl = filmLink?.url ?? null
+  useEffect(() => {
+    if (!linkedUrl) return
+    const abort = new AbortController()
+    void measureFilmLink(linkedUrl, abort.signal).then((sec) => {
+      if (!abort.signal.aborted && sec != null) {
+        setFilmLink((prev) => (prev && prev.url === linkedUrl ? { ...prev, durationSec: sec } : prev))
+      }
+    })
+    return () => abort.abort()
+  }, [linkedUrl, measureFilmLink])
+  // D8: the cue file's speakers as the Dub's sheet, or left out.
+  const [speakersLeftOut, setSpeakersLeftOut] = useState(false)
+  const plan = useMemo(() => planEpisode(inputs, roles, { ignoreSpeakers: speakersLeftOut }), [inputs, roles, speakersLeftOut])
+  const linkFilm = () => {
+    const url = (linkDraft ?? "").trim()
+    if (!isLinkableVideoUrl(url)) return
+    setFilmLink({ url, durationSec: null })
+    setRoles((prev) => new Map(prev).set(FILM_LINK_KEY, "film"))
+    setLinkDraft(null)
+  }
   // The description names the episode before the roles settle too.
   const subtitleInput = inputs.find((i) => roles.get(i.key) === "subtitles")
     ?? inputs.find((i) => initialRoles.get(i.key) === "subtitles")
@@ -189,14 +237,50 @@ export function DubEpisodeImportPreview({ inputs, initialRoles, onCancel, onImpo
         testId={`dub-episode-row-${input.key}`} />,
     }
   })
-  if (plan?.dubSheet?.from === "speakers") {
-    const dubSheet = plan.dubSheet
+  // The cue file's speakers, when it has them and no dropped Dub sheet
+  // stands in for them: a row of their own, with the same menu (D8, board 78 B:
+  // "Dub character sheet ▾"), so they can be left out like any input.
+  const speakersFile = inputs.find((i) => roles.get(i.key) === "cues")
+  const speakerCount = speakersFile?.heardCues
+    ? new Set(speakersFile.heardCues.map((c) => (c.speaker ?? "").trim()).filter(Boolean).map(characterKey)).size
+    : 0
+  const droppedDubSheet = inputs.some((i) => roles.get(i.key) === "cueSheet")
+  if (speakersFile && speakerCount > 0 && !droppedDubSheet) {
+    const role: EpisodeRole = speakersLeftOut ? "none" : "cueSheet"
+    const items = { cueSheet: roleLabel(t, "cueSheet"), none: roleLabel(t, "none") }
     entries.push({
-      order: DUB_SHEET_ORDER,
-      node: <Row key="dub-sheet" icon={Users} name={t("importExport.dubEpisode.dubSheetName", { fileName: dubSheet.fromFileName })}
-        detail={t("importExport.dubEpisode.holdsDubSheet", { count: dubSheet.characters })}
-        role={<span className="px-2.5 text-sm text-muted-foreground">{t("importExport.dubEpisode.roleDubSheet")}</span>}
+      order: speakersLeftOut ? ROLE_ORDER.none : DUB_SHEET_ORDER,
+      node: <Row key="dub-sheet" icon={Users} name={t("importExport.dubEpisode.dubSheetName", { fileName: speakersFile.name })}
+        detail={t("importExport.dubEpisode.holdsDubSheet", { count: speakerCount })}
+        role={
+          <Select value={role} items={items} onValueChange={(next) => setSpeakersLeftOut(next === "none")}>
+            <SelectTrigger size="sm" className="w-full min-w-0 bg-background"
+              aria-label={t("importExport.dubEpisode.roleMenu", { fileName: t("importExport.dubEpisode.dubSheetName", { fileName: speakersFile.name }) })}
+              data-testid="dub-episode-role-dub-sheet">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="cueSheet">{items.cueSheet}</SelectItem>
+              <SelectItem value="none">{items.none}</SelectItem>
+            </SelectContent>
+          </Select>
+        }
         testId="dub-episode-row-dub-sheet" />,
+    })
+  }
+  // M4: no film dropped and none linked yet: a row that links one.
+  if (!droppedFilm && !filmLink) {
+    entries.push({
+      order: ROLE_ORDER.film,
+      node: <Row key="film-link" icon={Film} name={t("importExport.dubEpisode.filmLinkName")}
+        detail={t("importExport.dubEpisode.filmLinkDetail")}
+        role={
+          <Button type="button" size="sm" variant="outline" className="w-full min-w-0" data-testid="dub-episode-link-film"
+            onClick={() => setLinkDraft((d) => (d === null ? "" : d))}>
+            <Link2 className="size-3.5" aria-hidden="true" /> {t("importExport.dubEpisode.filmLinkButton")}
+          </Button>
+        }
+        testId="dub-episode-row-film-link" />,
     })
   }
   const rows = entries.sort((a, b) => a.order - b.order).map((e) => e.node)
@@ -213,6 +297,28 @@ export function DubEpisodeImportPreview({ inputs, initialRoles, onCancel, onImpo
             <ul aria-label={t("importExport.dubEpisode.list")} className="overflow-hidden rounded-md border border-border">
               {rows}
             </ul>
+            {linkDraft !== null && (
+              <form
+                className="flex items-center gap-2"
+                data-testid="dub-episode-film-link-form"
+                onSubmit={(e) => { e.preventDefault(); linkFilm() }}
+              >
+                <Input
+                  autoFocus
+                  value={linkDraft}
+                  onChange={(e) => setLinkDraft(e.target.value)}
+                  placeholder={t("editor.timeline.linkVideoPlaceholder")}
+                  aria-label={t("editor.timeline.linkVideoAddressLabel")}
+                  data-testid="dub-episode-film-link-input"
+                />
+                <Button type="submit" size="sm" disabled={!isLinkableVideoUrl(linkDraft)}>
+                  {t("importExport.dubEpisode.filmLinkSave")}
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={() => setLinkDraft(null)}>
+                  {t("common.cancel")}
+                </Button>
+              </form>
+            )}
             {plan ? (
               <div className="flex flex-col gap-1.5 rounded-lg bg-muted px-3 py-2.5 text-sm" data-testid="dub-episode-makes">
                 <span className="font-semibold">{t("importExport.dubEpisode.makesTitle")}</span>
@@ -235,7 +341,8 @@ export function DubEpisodeImportPreview({ inputs, initialRoles, onCancel, onImpo
                   {t(charactersKey(plan))}
                 </span>
                 <span className="text-muted-foreground" data-testid="dub-episode-line-up">
-                  {t("importExport.dubEpisode.lineUp", {
+                  {/* D7: "Both follow the film" only when there is a film. */}
+                  {t(plan.film ? "importExport.dubEpisode.lineUp" : "importExport.dubEpisode.lineUpNoFilm", {
                     matched: t("importExport.dubEpisode.lineUpMatched", { count: plan.lineUp.matched }),
                     unmatched: t("importExport.dubEpisode.lineUpUnmatched", { count: plan.lineUp.unmatched }),
                   })}

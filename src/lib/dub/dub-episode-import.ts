@@ -48,6 +48,10 @@ export interface EpisodeInput {
   sheetHasCamera?: boolean
   /** The film's length, when it could be read. */
   durationSec?: number
+  /** COMEANDSEE batch 2 (M4, board 78 B): a film LINKED by its address (an
+   *  HLS stream such as The Chosen's master.m3u8, or any video link) rather
+   *  than dropped as a file. */
+  url?: string
 }
 
 /** The kind of input a dropped file can be, from its name; null for anything
@@ -89,6 +93,8 @@ export interface DubEpisodeImport {
   dubCameras: ReadonlyMap<string, CameraState> | null
   /** A film file to upload and link to the Subtitles file. */
   film: File | null
+  /** …or a film's address, linked as it is, with no upload (M4). */
+  filmUrl?: string | null
 }
 
 /** Every cue names its speaker: what makes a VTT a dubbing cue file. */
@@ -341,7 +347,7 @@ export interface EpisodePlan {
   /** Heard line id → its character (and camera) from a dropped Dub sheet that
    *  fits; empty otherwise. */
   dubCharacters: ReadonlyMap<string, { castName: string; cameraState?: CameraState }>
-  film: { key: string; fileName: string; durationSec: number | null } | null
+  film: { key: string; fileName: string; durationSec: number | null; url?: string } | null
   /** Today's auto-linker over the parsed lines: heard lines that pair with at
    *  least one subtitle, and those that pair with none. */
   lineUp: { matched: number; unmatched: number }
@@ -356,6 +362,8 @@ export interface EpisodePlan {
   timebase: TimebaseCorrection | null
   /** The cue file's lines with that correction applied. */
   heardCues: TranslatableString[]
+  /** D8: the cue file's speaker tags are left out (not the Dub's sheet). */
+  speakersLeftOut: boolean
 }
 
 function timebaseFor(
@@ -389,6 +397,29 @@ function timebaseFor(
     : null
 }
 
+/** The cue file's lines with no speaker tags (D8: its speakers left out). */
+export function withoutSpeakers(cues: readonly TranslatableString[]): TranslatableString[] {
+  return cues.map((c) => {
+    if (c.speaker === undefined) return c
+    const rest = { ...c }
+    delete rest.speaker
+    return rest
+  })
+}
+
+/** "https://cdn.thechosen.media/videos/abc/master.m3u8" →
+ *  "cdn.thechosen.media/…/master.m3u8": a film link as its row names it. */
+export function filmLinkName(url: string): string {
+  try {
+    const u = new URL(url)
+    const parts = u.pathname.split("/").filter(Boolean)
+    const last = parts.at(-1) ?? ""
+    return parts.length > 1 ? `${u.host}/…/${last}` : `${u.host}${u.pathname === "/" ? "" : u.pathname}`
+  } catch {
+    return url
+  }
+}
+
 const asLinkable = (cues: readonly TranslatableString[], prefix: string): LinkableCue[] =>
   cues.map((c, i) => ({
     id: `${prefix}${i}`,
@@ -404,6 +435,9 @@ const asLinkable = (cues: readonly TranslatableString[], prefix: string): Linkab
 export function planEpisode(
   inputs: readonly EpisodeInput[],
   roles: ReadonlyMap<string, EpisodeRole>,
+  /** COMEANDSEE batch 2 (D8): the cue file's speaker tags are left out as
+   *  the Dub's character sheet (its row's menu set to "Leave out"). */
+  options: { ignoreSpeakers?: boolean } = {},
 ): EpisodePlan | null {
   const holding = (role: EpisodeRole) => inputs.find((i) => roles.get(i.key) === role)
   const subs = holding("subtitles")
@@ -414,17 +448,18 @@ export function planEpisode(
   const filmInput = holding("film")
 
   const subtitleCues = subs.subtitleCues
+  const cueLines = options.ignoreSpeakers ? withoutSpeakers(cueFile.heardCues) : cueFile.heardCues
 
   // A Dub sheet is keyed to the heard lines by their words (101's sheet is a
   // mirror of its cue file), on the cues as the file wrote them.
   let dubSheet: EpisodePlan["dubSheet"] = null
   const dubCharacters = new Map<string, { castName: string; cameraState?: CameraState }>()
   if (cueSheetInput?.sheetRows) {
-    const fit = planAudioCharacterAssignments({ rows: cueSheetInput.sheetRows, cues: asLinkable(cueFile.heardCues, "") })
+    const fit = planAudioCharacterAssignments({ rows: cueSheetInput.sheetRows, cues: asLinkable(cueLines, "") })
     const fits = fit.unmatchedRows.length === 0 && fit.assignments.length > 0
     if (fits) {
       for (const a of fit.assignments) {
-        const cue = cueFile.heardCues[Number(a.cellId)]
+        const cue = cueLines[Number(a.cellId)]
         if (cue) dubCharacters.set(cue.id, { castName: a.castName, ...(a.cameraState ? { cameraState: a.cameraState } : {}) })
       }
     }
@@ -441,11 +476,11 @@ export function planEpisode(
   // The sheet's names stand where it has one; the cue file's speaker tags
   // elsewhere.
   const ownCues = dubCharacters.size > 0
-    ? cueFile.heardCues.map((c) => {
+    ? cueLines.map((c) => {
         const named = dubCharacters.get(c.id)
         return named ? { ...c, speaker: named.castName } : c
       })
-    : cueFile.heardCues
+    : cueLines
 
   const timebase = timebaseFor(ownCues, subtitleCues)
   const heardCues = timebase ? scaleCueTimes(ownCues, timebase.scale) : [...ownCues]
@@ -498,12 +533,15 @@ export function planEpisode(
     dubSheet,
     characters,
     dubCharacters,
-    film: filmInput ? { key: filmInput.key, fileName: filmInput.name, durationSec: filmInput.durationSec ?? null } : null,
+    film: filmInput
+      ? { key: filmInput.key, fileName: filmInput.name, durationSec: filmInput.durationSec ?? null, ...(filmInput.url ? { url: filmInput.url } : {}) }
+      : null,
     lineUp: { matched, unmatched: heardCues.length - matched },
     dubOnly,
     // A VTT cue file never carries a camera; a Dub sheet may.
     dubTakesCamera: Boolean(sheet?.hasCamera) && !dubHasCamera,
     timebase,
     heardCues,
+    speakersLeftOut: Boolean(options.ignoreSpeakers),
   }
 }

@@ -4953,8 +4953,6 @@
   "terminology.bibleLink.suggested": ["ar","fr","id","ms","my","ru","th","zh-Hans","zh-Hant"],
   "terminology.bibleLink.unlink": ["ar","fr","id","ms","my","ru","th","zh-Hans","zh-Hant"],
   "terminology.common.columnVerdict": ["fr"],
-  "terminology.common.notesLabel": ["fr"],
-  "terminology.common.statusLabel": ["id","pt"],
   "terminology.editor.addTermSuggestionDescription": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
   "terminology.editor.errorRequiresProjectLead": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
   "terminology.editor.errorSourceAndRenderingRequired": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],

@@ -328,6 +328,31 @@ describe("password reset — verify", () => {
   })
 })
 
+// [Pen test] Auth & session (2026-12-07): the attempt lock is keyed on the
+// username, which collaborators can see. It used to be checked before the
+// link, so ten junk tokens kept the owner's real link answering 429.
+describe("password reset — the attempt lock cannot be turned on the account's owner", () => {
+  it("still honours the real link after someone spends the username's attempts on junk", async () => {
+    await register("lockee", "lockee@example.com", "old-password-1")
+    await seedToken("lockee", "reallinktoken1234567890", soon())
+    for (let i = 0; i < 10; i++) {
+      const junk = await reqJson("/api/v2/auth/password-reset/verify", { token: `junk-${i}`, username: "lockee" })
+      expect(junk.status).toBe(400)
+    }
+    // Wrong links are refused from here, on both endpoints...
+    expect((await reqJson("/api/v2/auth/password-reset/verify", { token: "junk-again", username: "lockee" })).status).toBe(429)
+    expect((await reqJson("/api/v2/auth/password-reset/reset", {
+      token: "junk-again", username: "lockee", new_password: "attacker-password-1",
+    })).status).toBe(429)
+    // ...and the right one is not.
+    const real = { token: "reallinktoken1234567890", username: "lockee" }
+    expect((await reqJson("/api/v2/auth/password-reset/verify", real)).status).toBe(200)
+    expect((await reqJson("/api/v2/auth/password-reset/reset", { ...real, new_password: "new-password-1" })).status).toBe(200)
+    const login = await reqJson("/api/v2/auth/token", { username: "lockee", password: "new-password-1" })
+    expect(login.status).toBe(200)
+  })
+})
+
 describe("password reset — reset (full recovery loop)", () => {
   it("changes the password, lets the user log in with the new one, and consumes the token", async () => {
     await register("ruser4", "ruser4@example.com", "old-password-1")

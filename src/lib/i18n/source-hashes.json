@@ -5420,7 +5420,8 @@
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
     "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
     "error.monday.addColumns": "4d9fd147855c90af",
-    "error.monday.newBoard": "6d5713207989ded9"
+    "error.monday.newBoard": "6d5713207989ded9",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "my": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -10825,7 +10826,8 @@
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
     "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
     "error.monday.addColumns": "4d9fd147855c90af",
-    "error.monday.newBoard": "6d5713207989ded9"
+    "error.monday.newBoard": "6d5713207989ded9",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "ms": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -16214,7 +16216,8 @@
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
     "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
     "error.monday.addColumns": "4d9fd147855c90af",
-    "error.monday.newBoard": "6d5713207989ded9"
+    "error.monday.newBoard": "6d5713207989ded9",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "ar": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -21632,7 +21635,8 @@
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
     "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
     "error.monday.addColumns": "4d9fd147855c90af",
-    "error.monday.newBoard": "6d5713207989ded9"
+    "error.monday.newBoard": "6d5713207989ded9",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "zh-Hans": {
     "common.save": "1509f561f2416598",
@@ -28324,7 +28328,8 @@
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
     "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
     "error.monday.addColumns": "4d9fd147855c90af",
-    "error.monday.newBoard": "6d5713207989ded9"
+    "error.monday.newBoard": "6d5713207989ded9",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "zh-Hant": {
     "common.save": "1509f561f2416598",
@@ -35018,7 +35023,8 @@
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
     "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
     "error.monday.addColumns": "4d9fd147855c90af",
-    "error.monday.newBoard": "6d5713207989ded9"
+    "error.monday.newBoard": "6d5713207989ded9",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "id": {
     "common.save": "1509f561f2416598",
@@ -41780,7 +41786,8 @@
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
     "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
     "error.monday.addColumns": "4d9fd147855c90af",
-    "error.monday.newBoard": "6d5713207989ded9"
+    "error.monday.newBoard": "6d5713207989ded9",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "ru": {
     "common.save": "1509f561f2416598",
@@ -48592,7 +48599,8 @@
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
     "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
     "error.monday.addColumns": "4d9fd147855c90af",
-    "error.monday.newBoard": "6d5713207989ded9"
+    "error.monday.newBoard": "6d5713207989ded9",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "fr": {
     "common.save": "1509f561f2416598",
@@ -55315,7 +55323,8 @@
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
     "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
     "error.monday.addColumns": "4d9fd147855c90af",
-    "error.monday.newBoard": "6d5713207989ded9"
+    "error.monday.newBoard": "6d5713207989ded9",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "es": {
     "common.save": "1509f561f2416598",
@@ -63984,7 +63993,8 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "pt": {
     "common.save": "1509f561f2416598",
@@ -72657,7 +72667,8 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "sw": {
     "common.save": "1509f561f2416598",
@@ -81725,7 +81736,8 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "hi": {
     "common.save": "1509f561f2416598",
@@ -90455,7 +90467,8 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "ha": {
     "common.save": "1509f561f2416598",
@@ -99541,7 +99554,8 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "ur": {
     "common.save": "1509f561f2416598",
@@ -108623,7 +108637,8 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "bn": {
     "common.save": "1509f561f2416598",
@@ -117741,7 +117756,8 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "am": {
     "common.save": "1509f561f2416598",
@@ -126845,7 +126861,8 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   },
   "pa": {
     "common.save": "1509f561f2416598",
@@ -135941,6 +135958,7 @@
     "projectSettings.languages.grantSelectAll": "1fc9a387654d410f",
     "projectSettings.languages.grantTeamLine": "f7074701417f8c20",
     "projectSettings.languages.grantLoading": "1aa4fcebd0b211fc",
-    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d"
+    "projectSettings.languages.grantNoLanes": "3bd6c877dfc63b5d",
+    "error.network.lastProjectOwner": "a1ace431ee21372f"
   }
 }

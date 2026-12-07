@@ -362,6 +362,7 @@ export const ar: Catalog = {
   "error.network.elevationRequired": "تحقّق باستخدام رمز المشرف الخاص بك، ثم حاول مرة أخرى.",
   "error.network.notFound": "هذا العنصر لم يعد موجودًا{contextSuffix}.",
   "error.network.conflict": "حدث تعارض{contextSuffix} — يُرجى تحديث الصفحة والمحاولة مرة أخرى.",
+  "error.network.lastProjectOwner": "يحتاج هذا المشروع إلى مالك واحد على الأقل. امنح شخصًا آخر دور المالك قبل إزالة هذا المالك.",
   "error.network.gone": "تمت إزالة هذا العنصر نهائيًا{contextSuffix}.",
   "error.network.tooManyRequests": "عدد الطلبات كبير جدًا — يُرجى الانتظار لحظة والمحاولة مرة أخرى.",
   "error.network.serverError": "حدث خطأ ما في الخادم. يُرجى المحاولة مرة أخرى بعد قليل.",

@@ -362,6 +362,7 @@ export const th: Catalog = {
   "error.network.elevationRequired": "โปรดยืนยันด้วยรหัสผู้ดูแลระบบของคุณ แล้วลองอีกครั้ง",
   "error.network.notFound": "รายการนี้ไม่มีอยู่แล้ว{contextSuffix}.",
   "error.network.conflict": "เกิดความขัดแย้ง{contextSuffix} — กรุณารีเฟรชแล้วลองอีกครั้ง.",
+  "error.network.lastProjectOwner": "โปรเจกต์นี้ต้องมีเจ้าของอย่างน้อยหนึ่งคน ให้บทบาทเจ้าของแก่คนอื่นก่อนนำเจ้าของคนนี้ออก",
   "error.network.gone": "รายการนี้ถูกลบออกอย่างถาวรแล้ว{contextSuffix}.",
   "error.network.tooManyRequests": "คำขอมากเกินไป — กรุณารอสักครู่แล้วลองอีกครั้ง.",
   "error.network.serverError": "เกิดข้อผิดพลาดบนเซิร์ฟเวอร์ กรุณาลองอีกครั้งในอีกสักครู่.",

@@ -602,6 +602,23 @@ export async function commitChangesetCore(
     if (!cmd) continue
     const laneStamp = stampStoredLaneId(cmd.laneId, laneRows)
     const sourceContentHash = liveStates?.get(preKey)?.sourceContentHash ?? null
+    const effectiveAiDraft =
+      cmd.aiDraft ??
+      (cmd.externalAiDraft
+        ? {
+            model: cmd.externalAiDraft.model,
+            provider: cmd.externalAiDraft.provider ?? 'external-agent',
+            promptVersion: 'external-agent-v1',
+            exampleIds: [] as string[],
+            generatedAt: clientTs,
+            mode: 'agent' as const,
+            projectState: {
+              sourceLanguage: '',
+              targetLanguage: '',
+              approvedExampleCount: 0,
+            },
+          }
+        : undefined)
     const ev: RawEvent<'target.cell.commit'> = {
       id: plannedSet.get(preKey) ?? uuidv7(),
       schemaVersion: 1,
@@ -617,11 +634,10 @@ export async function commitChangesetCore(
         // targetLang is the frozen event key (the lane's legacy_tag). laneId
         // is lanes.id so resolveEventLane agrees.
         ...laneStamp,
-        // AQU-1186: a DraftCells expansion carries the copilot's provenance,
-        // so the projection sets ai_drafted = 1 and the cell reads back as a
-        // pending AI draft — identical to an in-app draft. Only the server
-        // sets this (validateCommands drops a caller-supplied aiDraft).
-        ...(cmd.aiDraft ? { ai_suggestion: true as const, ai_draft: cmd.aiDraft } : {}),
+        // AQU-1186: DraftCells or strictly validated externalAiDraft stamps
+        // `ai_suggestion` + `ai_draft` so the cell lands as `ai_drafted` awaiting
+        // human review. Only the server sets `ai_suggestion` / `ai_draft`.
+        ...(effectiveAiDraft ? { ai_suggestion: true as const, ai_draft: effectiveAiDraft } : {}),
         // AQU-1673: an "import as proposals" staging carries the uploaded
         // file's name, so the approved commit records that this text was
         // imported rather than typed or AI-drafted. Note it does NOT set

@@ -1126,6 +1126,7 @@ async function prepareTranslations(
         value: t?.value,
         ...(t?.valueHtml !== undefined ? { valueHtml: t.valueHtml } : {}),
         ...(t?.laneId !== undefined ? { laneId: t.laneId } : {}),
+        ...(t?.externalAiDraft !== undefined ? { externalAiDraft: t.externalAiDraft } : {}),
       })),
     )
   }

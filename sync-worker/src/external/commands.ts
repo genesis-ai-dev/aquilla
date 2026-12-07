@@ -207,6 +207,18 @@ export interface SetTranslationCommand {
    *  never sets `ai_suggestion`, so an imported cell does not read back as an
    *  AI draft. */
   importOrigin?: ImportedOriginProvenance
+  /** Strictly validated external AI-draft attribution; commit builds canonical
+   *  server-minted `ai_suggestion` + `ai_draft` (mode = 'agent') from these
+   *  two bounded strings only so external pipelines can still mark AI drafts. */
+  externalAiDraft?: ExternalAiDraftInput
+}
+
+export const EXTERNAL_AI_MODEL_MAX = 120
+export const EXTERNAL_AI_PROVIDER_MAX = 80
+
+export interface ExternalAiDraftInput {
+  model: string
+  provider?: string
 }
 
 /** Create a file and its source cells via the changeset pipeline (AQU-533 §5).
@@ -423,6 +435,22 @@ export function parseImportOrigin(raw: unknown): ImportedOriginProvenance | null
   return { fileName, importedAt: o.importedAt }
 }
 
+/** Validate caller-supplied external AI draft metadata and rebuild from known keys only. */
+export function parseExternalAiDraft(raw: unknown): ExternalAiDraftInput | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  const o = raw as Record<string, unknown>
+  if (typeof o.model !== 'string') return null
+  const model = o.model.trim()
+  if (model.length === 0 || model.length > EXTERNAL_AI_MODEL_MAX) return null
+  if (o.provider !== undefined) {
+    if (typeof o.provider !== 'string') return null
+    const provider = o.provider.trim()
+    if (provider.length === 0 || provider.length > EXTERNAL_AI_PROVIDER_MAX) return null
+    return { model, provider }
+  }
+  return { model }
+}
+
 function isNonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v.length > 0
 }
@@ -534,6 +562,20 @@ export function validateCommands(raw: unknown): ValidateCommandsResult {
         }
         importOrigin = parsed
       }
+      let externalAiDraft: ExternalAiDraftInput | undefined
+      if (c.externalAiDraft !== undefined) {
+        const parsed = parseExternalAiDraft(c.externalAiDraft)
+        if (!parsed) {
+          issues.push({
+            index,
+            message:
+              `SetTranslation.externalAiDraft must be { model: non-empty string (max ${EXTERNAL_AI_MODEL_MAX} chars), ` +
+              `provider?: non-empty string (max ${EXTERNAL_AI_PROVIDER_MAX} chars) } when present`,
+          })
+          return
+        }
+        externalAiDraft = parsed
+      }
       commands.push({
         kind: 'SetTranslation',
         fileId: c.fileId,
@@ -542,6 +584,7 @@ export function validateCommands(raw: unknown): ValidateCommandsResult {
         ...(c.valueHtml !== undefined ? { valueHtml: c.valueHtml } : {}),
         laneId: c.laneId,
         ...(importOrigin ? { importOrigin } : {}),
+        ...(externalAiDraft ? { externalAiDraft } : {}),
       })
       return
     }

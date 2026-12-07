@@ -534,7 +534,7 @@ const worker = {
     if (memberActivityResponse) return withCors(memberActivityResponse, request)
     const staleSourceResponse = await handleStaleSourceRequest(request, env)
     if (staleSourceResponse) return withCors(staleSourceResponse, request)
-    const linkSyncResponse = await handleLinkSyncRequest(request, env)
+    const linkSyncResponse = await handleLinkSyncRequest(request, env, routeCtx)
     if (linkSyncResponse) return withCors(linkSyncResponse, request)
     const mergeSiblingResponse = await handleMergeSiblingRequest(request, env)
     if (mergeSiblingResponse) return withCors(mergeSiblingResponse, request)

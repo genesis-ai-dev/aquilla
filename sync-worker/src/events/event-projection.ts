@@ -906,6 +906,156 @@ export function buildBulkSourceCellCreateStmt(
     .bind(...binds)
 }
 
+/** Max rows per multi-row `source.cell.mirror` projection INSERT. Each row
+ *  binds 24–26 parameters, so 500 rows (~13k binds) stays well below
+ *  postgres.js's 65,534-bind limit while turning hundreds of single-row
+ *  statements into one statement. */
+const MIRROR_BULK_CELL_ROWS = 500
+
+/**
+ * Multi-row projection for `source.cell.mirror` events (mirrorSync fast path).
+ *
+ * Preserves byte-identical semantics to `buildEventProjectionStmts`'s
+ * `source.cell.mirror` case:
+ *   - Only touches `side = 'source'` rows (via `laneIdResolveSql('source')`);
+ *     target rows and validations are never touched.
+ *   - Preserves the monotonic guard
+ *     `WHERE cells.upstream_seq IS NULL OR cells.upstream_seq < excluded.upstream_seq`.
+ *   - Groups non-deleted, non-adopt rows by `(hiddenProvided, standsInFor)` so
+ *     absent `hidden` leaves existing `hidden_at` untouched and `upstream_cell_id`
+ *     is only written for adopted stand-ins (pre-0140 schema compatibility).
+ *   - Delegates rare `deleted` and `adopt` rows to `buildEventProjectionStmts`
+ *     with `deferFileCounters: true`.
+ */
+export function buildBulkSourceCellMirrorStmts(
+  db: AquillaDb,
+  events: readonly PersistedEvent[],
+): AquillaStatement[] {
+  if (events.length === 0) return []
+  const stmts: AquillaStatement[] = []
+  const buckets = new Map<string, { hiddenProvided: boolean; standsInFor: boolean; rows: PersistedEvent[] }>()
+
+  for (const event of events) {
+    if (event.kind !== 'source.cell.mirror') {
+      buildEventProjectionStmts(db, event, stmts, { deferFileCounters: true })
+      continue
+    }
+    const p = event.payload as EventPayloads['source.cell.mirror']
+    if (!event.fileId || !event.cellId) {
+      throw new Error(`source.cell.mirror event ${event.id} is missing fileId or cellId`)
+    }
+    if (p.deleted || p.adopt === true) {
+      buildEventProjectionStmts(db, event, stmts, { deferFileCounters: true })
+      continue
+    }
+    const hiddenProvided = typeof p.hidden === 'boolean'
+    const standsInFor = p.upstream.cellId !== event.cellId
+    const key = `${hiddenProvided ? 1 : 0}:${standsInFor ? 1 : 0}`
+    let bucket = buckets.get(key)
+    if (!bucket) {
+      bucket = { hiddenProvided, standsInFor, rows: [] }
+      buckets.set(key, bucket)
+    }
+    bucket.rows.push(event)
+  }
+
+  for (const { hiddenProvided, standsInFor, rows } of buckets.values()) {
+    // Postgres rejects ON CONFLICT DO UPDATE touching the same key twice in
+    // one statement; last-wins matches sequential per-row upserts.
+    const byCell = new Map<string, PersistedEvent>()
+    for (const event of rows) {
+      byCell.set(`${event.projectId}\0${event.fileId}\0${event.cellId}`, event)
+    }
+    const deduped = [...byCell.values()]
+    const upstreamCellCol = standsInFor ? ', upstream_cell_id' : ''
+    const upstreamCellVal = standsInFor ? ', ?' : ''
+    const upstreamCellAssign = standsInFor ? 'upstream_cell_id  = excluded.upstream_cell_id,' : ''
+    const hiddenAtAssign = hiddenProvided ? 'hidden_at         = excluded.hidden_at,' : ''
+    const rowPlaceholder =
+      `(?, ?, ?, 'source', ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, ?, ?, ` +
+      `?, ?, ?, ?, ?, ?, ?::text::jsonb, ?, ?, NULL, ?${upstreamCellVal}, ${laneIdResolveSql('source')})`
+
+    for (let i = 0; i < deduped.length; i += MIRROR_BULK_CELL_ROWS) {
+      const chunk = deduped.slice(i, i + MIRROR_BULK_CELL_ROWS)
+      const binds: unknown[] = []
+      for (const event of chunk) {
+        const p = event.payload as EventPayloads['source.cell.mirror']
+        const value = p.value ?? ''
+        const valueHtml = p.valueHtml ?? null
+        const hiddenAt = hiddenProvided && p.hidden ? event.serverTs : null
+        binds.push(
+          event.projectId,
+          event.fileId,
+          event.cellId,
+          value,
+          valueHtml,
+          p.type ?? null,
+          p.canonicalRef ?? null,
+          p.anchorCellId ?? null,
+          event.id,
+          event.author,
+          event.serverTs,
+          countWords(value),
+          contentHash(value),
+          p.startMs ?? null,
+          p.endMs ?? null,
+          p.medium ?? null,
+          p.sequenceIndex ?? null,
+          p.transcription ?? null,
+          p.cameraState ?? null,
+          p.metadata != null ? JSON.stringify(p.metadata) : null,
+          p.upstream.eventId,
+          p.upstream.seq,
+          hiddenAt,
+          ...(standsInFor ? [p.upstream.cellId] : []),
+          ...laneIdResolveBinds('source', event.projectId, ''),
+        )
+      }
+      const placeholders = Array(chunk.length).fill(rowPlaceholder).join(',\n')
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO cells (
+              project_id, file_id, cell_id, side, value, value_html, type,
+              canonical_ref, anchor_cell_id, event_id, source_event_id,
+              last_editor, last_edit_at, validated, word_count, content_hash,
+              start_ms, end_ms, medium, sequence_index, transcription, camera_state, metadata,
+              upstream_event_id, upstream_seq, tombstoned_at, hidden_at${upstreamCellCol}, lane_id
+            ) VALUES ${placeholders}
+            ON CONFLICT (project_id, file_id, cell_id, lane_id) DO UPDATE SET
+              ${hiddenAtAssign}
+              ${upstreamCellAssign}
+              value             = excluded.value,
+              value_html        = excluded.value_html,
+              type              = COALESCE(excluded.type, cells.type),
+              canonical_ref     = COALESCE(excluded.canonical_ref, cells.canonical_ref),
+              anchor_cell_id    = COALESCE(excluded.anchor_cell_id, cells.anchor_cell_id),
+              event_id          = excluded.event_id,
+              last_editor       = excluded.last_editor,
+              last_edit_at      = excluded.last_edit_at,
+              word_count        = excluded.word_count,
+              content_hash      = excluded.content_hash,
+              start_ms          = COALESCE(excluded.start_ms, cells.start_ms),
+              end_ms            = COALESCE(excluded.end_ms, cells.end_ms),
+              medium            = COALESCE(excluded.medium, cells.medium),
+              sequence_index    = COALESCE(excluded.sequence_index, cells.sequence_index),
+              transcription     = COALESCE(excluded.transcription, cells.transcription),
+              camera_state      = COALESCE(excluded.camera_state, cells.camera_state),
+              metadata          = COALESCE(excluded.metadata, cells.metadata),
+              upstream_event_id = excluded.upstream_event_id,
+              upstream_seq      = excluded.upstream_seq,
+              tombstoned_at     = NULL,
+              lane_id           = COALESCE(excluded.lane_id, cells.lane_id)
+            WHERE cells.upstream_seq IS NULL OR cells.upstream_seq < excluded.upstream_seq`,
+          )
+          .bind(...binds),
+      )
+    }
+  }
+
+  return stmts
+}
+
 /** Caller hint: which projection tables this event will touch. */
 export type ProjectionTouches = 'cells' | 'cell_validators' | 'cell_waivers' | 'files' | 'cell_audio' | 'cell_audio_validators' | 'cell_attachments' | 'comments' | 'cell_backtranslations' | 'cell_glosses' | 'cell_links' | 'cell_word_morph' | 'concepts' | 'file_milestones'
 

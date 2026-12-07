@@ -42,6 +42,13 @@ export interface UseStaleSourceCellsOptions {
    * IDML v2 locator" until they are read again. Called once the sync settles.
    */
   onEnvelopesRepaired?: () => void
+  /**
+   * The lazy-pull sync actually mirrored new files or cells (`filesMirrored > 0`
+   * or `cellsMirrored > 0`). Never called when the sync was idle — lets the
+   * workspace refresh the file list / open file without adding any extra reads
+   * on normal (caught-up) file opens or focus returns.
+   */
+  onMirrorSynced?: (change: { filesMirrored: number; cellsMirrored: number; touchedFileIds?: string[] }) => void
 }
 
 export interface UseStaleSourceCellsResult {
@@ -124,24 +131,44 @@ function triggerLinkSync(projectId: string, jwt: string): Promise<boolean> {
   return runLinkSync(projectId, jwt).then((outcome) => outcome.ok)
 }
 
-/** `triggerLinkSync`, also saying whether the sync gave linked cells their
- *  import envelope (`envelopesRepaired` on the route's answer), and whether
- *  the server says it did nothing at all (`idle`). */
+/** `triggerLinkSync`, also reporting what the sync actually mirrored so the
+ *  caller can refresh files/cells ONLY when something changed (zero extra
+ *  reads when `idle`). */
 function runLinkSync(
   projectId: string,
   jwt: string,
-): Promise<{ ok: boolean; envelopesRepaired: boolean; idle: boolean }> {
+): Promise<{
+  ok: boolean
+  envelopesRepaired: boolean
+  idle: boolean
+  filesMirrored: number
+  cellsMirrored: number
+  touchedFileIds?: string[]
+}> {
   const url = `${syncWorkerHttpOrigin()}/api/v1/projects/${encodeURIComponent(projectId)}/link/sync`
   return fetch(url, { method: "POST", headers: { Authorization: `Bearer ${jwt}` } })
     .then(async (res) => {
-      if (!res.ok) return { ok: false, envelopesRepaired: false, idle: false }
+      if (!res.ok) return { ok: false, envelopesRepaired: false, idle: false, filesMirrored: 0, cellsMirrored: 0 }
       const body = (await res.json().catch(() => null)) as LinkSyncAnswer | null
       const repaired = typeof body?.envelopesRepaired === "number" && body.envelopesRepaired > 0
-      return { ok: true, envelopesRepaired: repaired, idle: linkSyncWasIdle(body) }
+      const filesMirrored = typeof body?.filesMirrored === "number" ? body.filesMirrored : 0
+      const cellsMirrored = typeof body?.cellsMirrored === "number" ? body.cellsMirrored : 0
+      const touchedFileIds =
+        Array.isArray(body?.touchedFileIds) && body.touchedFileIds.every((id): id is string => typeof id === "string")
+          ? body.touchedFileIds
+          : undefined
+      return {
+        ok: true,
+        envelopesRepaired: repaired,
+        idle: linkSyncWasIdle(body),
+        filesMirrored,
+        cellsMirrored,
+        ...(touchedFileIds && touchedFileIds.length > 0 ? { touchedFileIds } : {}),
+      }
     })
     .catch(() => {
       /* best-effort; the next lazy-pull trigger or manual sync catches it */
-      return { ok: false, envelopesRepaired: false, idle: false }
+      return { ok: false, envelopesRepaired: false, idle: false, filesMirrored: 0, cellsMirrored: 0 }
     })
 }
 
@@ -153,6 +180,7 @@ interface LinkSyncAnswer {
   filesMirrored?: unknown
   more?: unknown
   envelopesRepaired?: unknown
+  touchedFileIds?: unknown
 }
 
 /**
@@ -201,6 +229,8 @@ export function useStaleSourceCells(
   const { projectId, fileId, getToken, enabled = true } = opts
   const envelopesRepairedRef = useRef(opts.onEnvelopesRepaired)
   envelopesRepairedRef.current = opts.onEnvelopesRepaired
+  const mirrorSyncedRef = useRef(opts.onMirrorSynced)
+  mirrorSyncedRef.current = opts.onMirrorSynced
   const [staleCellIds, setStaleCellIds] =
     useState<ReadonlySet<string>>(EMPTY)
   const [tombstonedCellIds, setTombstonedCellIds] =
@@ -321,9 +351,18 @@ export function useStaleSourceCells(
         // re-trigger + re-schedule itself into a perpetual chain.
         if (postSyncRefetchRef.current) clearTimeout(postSyncRefetchRef.current)
         void runLinkSync(pid, jwt).then((outcome) => {
-          // Only for the project still open: the cells this would refresh are
-          // the open file's.
-          if (outcome.envelopesRepaired && projectRef.current === pid) envelopesRepairedRef.current?.()
+          // Only for the project still open: the cells/files this would refresh
+          // belong to this project.
+          if (projectRef.current === pid) {
+            if (outcome.envelopesRepaired) envelopesRepairedRef.current?.()
+            if (outcome.filesMirrored > 0 || outcome.cellsMirrored > 0) {
+              mirrorSyncedRef.current?.({
+                filesMirrored: outcome.filesMirrored,
+                cellsMirrored: outcome.cellsMirrored,
+                touchedFileIds: outcome.touchedFileIds,
+              })
+            }
+          }
           // The sync wrote nothing, so the read below raced nothing.
           if (outcome.idle) return
           postSyncRefetchRef.current = setTimeout(() => {

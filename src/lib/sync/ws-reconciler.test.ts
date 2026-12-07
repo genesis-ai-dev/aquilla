@@ -241,6 +241,11 @@ describe("parseProjectWsMessage", () => {
     ).toEqual({ t: "file.progress.updated", project: "p1", file: "f1", fileCreated: true })
     expect(
       parseProjectWsMessage(JSON.stringify({
+        t: "file.progress.updated", project: "p1", file: "f1", fileCreated: false, files: ["f1", "f2"],
+      })),
+    ).toEqual({ t: "file.progress.updated", project: "p1", file: "f1", fileCreated: false, files: ["f1", "f2"] })
+    expect(
+      parseProjectWsMessage(JSON.stringify({
         t: "file.progress.updated", project: "p1", file: "f1",
       })),
     ).toBeNull()
@@ -1629,5 +1634,49 @@ describe("file.progress.pushed (AQU-1832 live progress push)", () => {
     expect(applied({})).not.toHaveProperty("progressPushed")
     expect(applied({ progressPushed: false })).not.toHaveProperty("progressPushed")
     expect(applied({ progressPushed: "yes" })).not.toHaveProperty("progressPushed")
+  })
+
+  it("fileInventoryChanged recognizes unknown ids in coalesced files[] and jitterMs delays push sync", () => {
+    expect(
+      fileInventoryChanged(
+        { file: "f1", fileCreated: false, files: ["f1", "f-new"] },
+        new Set(["f1"]),
+      ),
+    ).toBe(true)
+    expect(
+      fileInventoryChanged(
+        { file: "f1", fileCreated: false, files: ["f1", "f2"] },
+        new Set(["f1", "f2"]),
+      ),
+    ).toBe(false)
+
+    const scheduled: Array<{ fn: () => void; ms: number }> = []
+    const triggerLinkSync = vi.fn()
+    const handle = createLinkUpstreamChangedHandler({
+      currentProjectId: () => "p1",
+      revalidateStaleSource: vi.fn(),
+      triggerLinkSync,
+      jitterMs: 2000,
+      random: () => 0.5,
+      now: () => 1000,
+      setTimer: (fn, ms) => {
+        scheduled.push({ fn, ms })
+        return () => {}
+      },
+    })
+    handle({
+      t: "link.upstream-changed",
+      project: "p1",
+      upstream: "up",
+      untilSeq: 10,
+      fileIds: ["f1"],
+      cellIds: [],
+      filesChanged: true,
+    })
+    expect(triggerLinkSync).not.toHaveBeenCalled()
+    expect(scheduled).toHaveLength(1)
+    expect(scheduled[0].ms).toBe(1000)
+    scheduled[0].fn()
+    expect(triggerLinkSync).toHaveBeenCalledWith({ filesChanged: true })
   })
 })

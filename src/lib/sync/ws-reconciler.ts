@@ -165,7 +165,7 @@ export type ProjectWsServerMessage =
   | { t: "lock.released"; cellId: string; by: { userId: string; ts: number } }
   | { t: "project.archived"; project: string; archivedAt?: string; deletedBy?: string }
   | { t: "project.settings.updated"; project: string; version: number }
-  | { t: "file.progress.updated"; project: string; file: string; fileCreated: boolean }
+  | { t: "file.progress.updated"; project: string; file: string; fileCreated: boolean; files?: string[] }
   /** AQU-1832: one file+lane's post-commit progress, shaped like the
    *  `/progress` body so it merges into the resource that read feeds. */
   | {
@@ -244,10 +244,16 @@ export function isOwnWriteEcho(
  * reload.
  */
 export function fileInventoryChanged(
-  msg: { file: string; fileCreated: boolean },
+  msg: { file: string; fileCreated: boolean; files?: readonly string[] },
   knownFileIds: { has(id: string): boolean },
 ): boolean {
-  return msg.fileCreated || !knownFileIds.has(msg.file)
+  if (msg.fileCreated || !knownFileIds.has(msg.file)) return true
+  if (msg.files) {
+    for (const id of msg.files) {
+      if (!knownFileIds.has(id)) return true
+    }
+  }
+  return false
 }
 
 /**
@@ -1105,7 +1111,13 @@ export function parseProjectWsMessage(raw: string): ProjectWsServerMessage | nul
       || typeof m.file !== "string"
       || typeof m.fileCreated !== "boolean"
     ) return null
-    return { t, project: m.project, file: m.file, fileCreated: m.fileCreated }
+    const files =
+      Array.isArray(m.files) && m.files.every((id): id is string => typeof id === "string") && m.files.length > 0
+        ? m.files
+        : undefined
+    return files
+      ? { t, project: m.project, file: m.file, fileCreated: m.fileCreated, files }
+      : { t, project: m.project, file: m.file, fileCreated: m.fileCreated }
   }
   if (t === "file.progress.pushed") {
     if (
@@ -1563,6 +1575,12 @@ export interface LinkUpstreamChangedHandlerOptions {
    *  collapse to one sync per project per window (spec: "one sync per 5s
    *  per project so bursts don't hammer the route"). */
   debounceMs?: number
+  /** Optional random jitter (0..jitterMs) to spread out concurrent live
+   *  downstreams when a popular upstream finishes a bulk import. Defaults to 0
+   *  so deterministic unit tests keep exact timing. */
+  jitterMs?: number
+  /** Injectable RNG in [0, 1) for tests. */
+  random?(): number
   /** Injectable clock for tests. */
   now?(): number
   /** Injectable timer for tests; returns a cancel function. */
@@ -1601,6 +1619,8 @@ export function createLinkUpstreamChangedHandler(
   options: LinkUpstreamChangedHandlerOptions,
 ): LinkUpstreamChangedHandler {
   const debounceMs = options.debounceMs ?? LINK_UPSTREAM_CHANGED_DEFAULT_DEBOUNCE_MS
+  const jitterMs = Math.max(0, options.jitterMs ?? 0)
+  const random = options.random ?? (() => Math.random())
   const now = options.now ?? (() => Date.now())
   const setTimer = options.setTimer ?? defaultSetTimer
   // -Infinity, not 0: with an injected `now: () => t` starting at t=0 (as
@@ -1640,7 +1660,9 @@ export function createLinkUpstreamChangedHandler(
 
   const arm = (): void => {
     if (disposed || running || cancelTimer) return
-    const wait = lastSyncAt + debounceMs - now()
+    const baseWait = Math.max(0, lastSyncAt + debounceMs - now())
+    const extra = jitterMs > 0 ? Math.floor(jitterMs * random()) : 0
+    const wait = baseWait + extra
     if (wait <= 0) {
       runSync()
       return

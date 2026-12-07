@@ -35,8 +35,11 @@
    * SPA builds only `pnpm install` at the repo root, so typechecking these
    * one-off tools here fails with TS2307 (e.g. bcryptjs / @noble/hashes).
    * AQU-1701: jev-shadow-eval.ts imports worker modules, whose Env needs the
-   * Workers types; its pure libs stay typechecked here. */
+   * Workers types; its pure libs stay typechecked here.
+   * scripts/partner-integrations loads the app's DOM-reading IDML code, which
+   * this project has no `lib` for; it has its own tsconfig.json. */
   "exclude": [
+    "scripts/partner-integrations",
     "scripts/jev-shadow-eval.ts",
     "scripts/migrate-users.ts",
     "scripts/mock-legacy-migration.ts",

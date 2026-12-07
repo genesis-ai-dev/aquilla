@@ -1,6 +1,9 @@
 import { test, expect } from "@playwright/test"
 import { buildIdentity } from "../build"
-import { prepareEdit, authenticatedPage, editorUrl, targetSurface } from "../fixture"
+import {
+  prepareEdit, authenticatedPage, editorUrl, targetSurface,
+  PRACTICE_FIRST_REF, PRACTICE_FIRST_SOURCE,
+} from "../fixture"
 import { runJev, JEV_REVISION, type AgentRun } from "../driver"
 import { mintSyncToken, readProjectedCells } from "../../e2e/helpers/seed-project"
 import { cellsUnchanged, commentMatches, verifiedOutcome } from "../project-oracle"
@@ -39,7 +42,7 @@ for (const journey of ["project-rename", "file-rename", "cell-comment"] as const
       ? `Rename project "${seeded.projectName}" to exactly "${expected}". Save the change. Keep its files and translations unchanged.`
       : journey === "file-rename"
         ? `Rename file "${seeded.fileName}" in project "${seeded.projectName}" to exactly "${expected}". Save the change. Keep the project name and all translations unchanged.`
-        : `In project "${seeded.projectName}", file "${seeded.fileName}", use the first row's More actions menu to add one cell comment beside "Welcome to the translation project.". Post exactly "${expected}". Keep all translations unchanged.`
+        : `In project "${seeded.projectName}", file "${seeded.fileName}", use the More actions menu on ${PRACTICE_FIRST_REF} to add one cell comment beside "${PRACTICE_FIRST_SOURCE}". Post exactly "${expected}". Keep all translations unchanged.`
     let inputObserved = false
     let agent: AgentRun | null = null
     let outcome: Outcome = { verdict: "inconclusive", checks: {}, reason: "Verification did not complete." }

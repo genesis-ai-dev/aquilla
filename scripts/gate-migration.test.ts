@@ -120,7 +120,7 @@ describe("checkMigrations", () => {
     const base = checkout(USERS, OLD)
     // schema.sql declares the column in place; the migration appends it.
     const head = checkout("CREATE TABLE users (id TEXT PRIMARY KEY, totp TEXT, email TEXT NOT NULL);\nCREATE INDEX idx_users_totp ON users(totp);\n", { ...OLD, "0002_totp.sql": ADD })
-    expect(await checkMigrations(base, head)).toEqual({ added: ["0002_totp.sql"], problems: [] })
+    expect(await checkMigrations(base, head)).toEqual({ added: ["0002_totp.sql"], problems: [], errors: [], reviewItems: [] })
   })
 
   it("fails when schema.sql and the migration disagree, in either direction, naming the object", async () => {
@@ -139,11 +139,16 @@ describe("checkMigrations", () => {
   it("fails on a statement off the list, an edited file, and a migration that does not apply", async () => {
     const base = checkout(USERS, OLD)
     const dropping = checkout("CREATE TABLE users (id TEXT PRIMARY KEY);\n", { ...OLD, "0002_drop.sql": "ALTER TABLE users DROP COLUMN email;\n" })
-    expect((await checkMigrations(base, dropping)).problems).toEqual(["0002_drop.sql: ALTER TABLE users: only ADD COLUMN is additive, not `DROP COLUMN email`"])
+    const dropRes = await checkMigrations(base, dropping)
+    expect(dropRes.problems).toEqual(["0002_drop.sql: ALTER TABLE users: only ADD COLUMN is additive, not `DROP COLUMN email`"])
+    expect(dropRes.errors).toEqual([])
+    expect(dropRes.reviewItems).toEqual(dropRes.problems)
     const edited = checkout(USERS, { "0001_users.sql": `${USERS}-- touched\n` })
-    expect((await checkMigrations(base, edited)).problems[0]).toMatch(/^0001_users\.sql: an existing migration file was edited/)
+    const editedRes = await checkMigrations(base, edited)
+    expect(editedRes.errors[0]).toMatch(/^0001_users\.sql: an existing migration file was edited/)
     const broken = checkout(USERS, { ...OLD, "0002_bad.sql": "CREATE INDEX idx_nope ON no_such_table(id);\n" })
-    expect((await checkMigrations(base, broken)).problems[0]).toMatch(/^applying the new migrations to the base schema failed/)
+    const brokenRes = await checkMigrations(base, broken)
+    expect(brokenRes.errors[0]).toMatch(/^applying the new migrations to the base schema failed/)
   })
 
   // The whole gate, not only the list: these migrations leave the catalog

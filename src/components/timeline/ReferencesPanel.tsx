@@ -20,6 +20,7 @@
 // No "Add a reference": a reference is made by the import that brings the
 // file in, and nothing yet links two existing files (see the batch 3 report).
 
+import { useState } from "react"
 import { Link2, RefreshCw } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -34,11 +35,18 @@ export type ReferenceReadStatus = "idle" | "loading" | "ready" | "error"
 export interface OutgoingReference {
   id: string
   name: string
-  /** The read of the other file's lines, as the timeline lane uses it. */
+  /** The first read of the other file's lines, as the timeline lane uses it. */
   status: ReferenceReadStatus
-  /** When the last read landed (ms). */
+  /** When the last good read landed (ms). */
   readAt: number | null
+  /** Read again is in flight; the last good read is still in use. */
+  refreshing: boolean
+  /** Read again failed; the last good read is still in use. */
+  refreshFailed: boolean
   onReadAgain(): void
+  /** Both ways can draw this file on the other one (`bothWaysRowPossible`).
+   *  False: no checkbox, since ticking it would show nothing. */
+  bothWaysPossible: boolean
   bothWays: boolean
   onBothWaysChange(on: boolean): void
 }
@@ -46,8 +54,13 @@ export interface OutgoingReference {
 export interface IncomingReference {
   id: string
   name: string
-  /** It also shows itself here (its own "both ways"). */
+  /** Its both ways can draw it here at all (`bothWaysRowPossible`). */
+  possible: boolean
+  /** It has both ways on. */
   bothWays: boolean
+  /** Its lines as read here, for the row: still reading, failed, or read
+   *  with no timed line. */
+  lines: "loading" | "ready" | "failed" | "empty"
 }
 
 export interface ReferencesPanelProps {
@@ -75,17 +88,32 @@ function CardHead({ name, status }: { name: string; status?: React.ReactNode }) 
   )
 }
 
-/** "Read 14:02" once the lines are in, kept as of the last read that landed. */
-function ReadStatus({ status, readAt, onReadAgain }: { status: ReferenceReadStatus; readAt: number | null; onReadAgain(): void }) {
+const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString()
+
+/** "Read 14:02" (with the date when not today), kept as of the last good read;
+ *  a failed Read again says so and keeps that time. */
+function ReadStatus({ reference: r }: { reference: OutgoingReference }) {
   const t = useT()
   const fmt = useFormat()
+  // "Today" as of this panel's mount (a lazy initial value, so the render stays
+  // pure); a read lands after it, so a read made today always shows its time.
+  const [mountedAt] = useState(() => Date.now())
+  const when = r.readAt === null
+    ? null
+    : r.readAt >= mountedAt || sameDay(r.readAt, mountedAt)
+      ? fmt.time(r.readAt)
+      : fmt.dateTime(r.readAt, { dateStyle: "medium", timeStyle: "short" })
+  const tone: "busy" | "warn" | "ok" =
+    r.status === "loading" || r.refreshing ? "busy" : r.status === "error" || r.refreshFailed ? "warn" : "ok"
   const words =
-    status === "loading"
+    r.status === "loading" || r.refreshing
       ? t("editor.references.statusReading")
-      : status === "error"
+      : r.status === "error"
         ? t("editor.references.statusError")
-        : status === "ready" && readAt !== null
-          ? t("editor.references.statusRead", { time: fmt.time(readAt) })
+        : r.status === "ready" && when !== null
+          ? r.refreshFailed
+            ? t("editor.references.statusRefreshFailed", { time: when })
+            : t("editor.references.statusRead", { time: when })
           : null
   return (
     <span className="flex shrink-0 items-center gap-0.5">
@@ -94,7 +122,7 @@ function ReadStatus({ status, readAt, onReadAgain }: { status: ReferenceReadStat
           data-testid="references-status"
           className={cn(
             "whitespace-nowrap text-[11px]",
-            status === "error" ? "text-amber-700 dark:text-amber-400" : status === "ready" ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground",
+            tone === "warn" ? "text-amber-700 dark:text-amber-400" : tone === "ok" ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground",
           )}
         >
           {words}
@@ -108,8 +136,8 @@ function ReadStatus({ status, readAt, onReadAgain }: { status: ReferenceReadStat
           className="text-muted-foreground hover:text-foreground"
           aria-label={t("editor.references.readAgain")}
           data-testid="references-read-again"
-          disabled={status === "loading"}
-          onClick={onReadAgain}
+          disabled={tone === "busy"}
+          onClick={r.onReadAgain}
         >
           <RefreshCw />
         </Button>
@@ -120,38 +148,49 @@ function ReadStatus({ status, readAt, onReadAgain }: { status: ReferenceReadStat
 
 export function ReferencesPanel({ refersTo, referredBy, lineUp }: ReferencesPanelProps) {
   const t = useT()
-  const shown = referredBy.filter((r) => r.bothWays)
-  const quiet = referredBy.filter((r) => !r.bothWays)
+  const shown = referredBy.filter((r) => r.possible && r.bothWays)
+  const quiet = referredBy.filter((r) => !(r.possible && r.bothWays))
   const nothingShown = !refersTo && shown.length === 0
   return (
     <div data-testid="references-panel" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
       {refersTo && (
         <Card testId="references-card-out">
-          <CardHead name={refersTo.name} status={<ReadStatus status={refersTo.status} readAt={refersTo.readAt} onReadAgain={refersTo.onReadAgain} />} />
+          <CardHead name={refersTo.name} status={<ReadStatus reference={refersTo} />} />
           <p className="text-muted-foreground">{t("editor.references.outHint")}</p>
-          <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-foreground">
-            <Checkbox
-              data-testid="references-both-ways"
-              checked={refersTo.bothWays}
-              onCheckedChange={(checked) => refersTo.onBothWaysChange(checked === true)}
-            />
-            {t("editor.references.bothWays")}
-          </label>
+          {refersTo.bothWaysPossible && (
+            <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-foreground">
+              <Checkbox
+                data-testid="references-both-ways"
+                checked={refersTo.bothWays}
+                onCheckedChange={(checked) => refersTo.onBothWaysChange(checked === true)}
+              />
+              {t("editor.references.bothWays")}
+            </label>
+          )}
         </Card>
       )}
       {shown.map((r) => (
         <Card key={r.id} testId={`references-card-in-${r.id}`}>
           <CardHead name={r.name} />
-          <p className="text-muted-foreground">{t("editor.references.inHint", { file: r.name })}</p>
+          <p data-testid={`references-card-in-${r.id}-hint`} className={cn(r.lines === "failed" ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground")}>
+            {r.lines === "failed"
+              ? t("editor.references.inReadFailed", { file: r.name })
+              : r.lines === "empty"
+                ? t("editor.references.inNoLines", { file: r.name })
+                : t("editor.references.inHint", { file: r.name })}
+          </p>
         </Card>
       ))}
-      {quiet.map((r, i) => (
-        <p key={r.id} data-testid={`references-referred-by-${r.id}`} className="text-xs text-muted-foreground">
-          {nothingShown && i === 0
-            ? t("editor.references.emptyReferredBy", { file: r.name })
-            : t("editor.references.referredBy", { file: r.name })}
-        </p>
-      ))}
+      {quiet.map((r, i) => {
+        const first = nothingShown && i === 0
+        return (
+          <p key={r.id} data-testid={`references-referred-by-${r.id}`} className="text-xs text-muted-foreground">
+            {r.possible
+              ? t(first ? "editor.references.emptyReferredBy" : "editor.references.referredBy", { file: r.name })
+              : t(first ? "editor.references.emptyReferredByOnly" : "editor.references.referredByOnly", { file: r.name })}
+          </p>
+        )
+      })}
       {lineUp && (
         <div data-testid="references-line-up" className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1">
           <span className="text-sm font-semibold">{t("editor.references.lineUp")}</span>

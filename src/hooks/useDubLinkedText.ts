@@ -63,6 +63,12 @@ export interface UseDubLinkedTextResult {
   /** When the last read of the subtitles landed (ms), for the References
    *  panel's "Read 14:02" (batch 3). Null before the first. */
   readAt: number | null
+  /** A re-read (Read again) is in flight. The last good read stays in use:
+   *  `status` stays "ready" and nothing drawn from it goes away. */
+  refreshing: boolean
+  /** The last re-read of the subtitles or the pairings failed (offline). The
+   *  last good read stays in use; the References card says so. */
+  refreshFailed: boolean
   reload(): Promise<ReadonlyMap<string, DubSubtitleLine> | null>
   /** Dub line id → what the last pull put there (only lines with a record). */
   pulled: ReadonlyMap<string, string>
@@ -89,9 +95,22 @@ export function useDubLinkedText({
     projectId,
     fileId: active ? dubFileId : null,
   })
+  // The pairings, the same way: once read for this Dub, a failed re-read keeps
+  // them (useFileCellLinks keeps its rows on error) and is reported as a
+  // refresh failure rather than as "the pairings could not be read".
+  const linksKey = active ? dubFileId : null
+  const [linksOkFor, setLinksOkFor] = useState<string | null>(null)
+  if (linksKey !== null && linksLoaded && !linksReadError && linksOkFor !== linksKey) setLinksOkFor(linksKey)
+  const linksHadGoodRead = linksKey !== null && linksOkFor === linksKey
   const [subtitles, setSubtitles] = useState<ReadonlyMap<string, DubSubtitleLine>>(EMPTY)
   const [status, setStatus] = useState<DubLinkedStatus>("idle")
   const [readAt, setReadAt] = useState<number | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const [subtitlesRefreshFailed, setSubtitlesRefreshFailed] = useState(false)
+  // Which file and language the subtitles in state were read for: a read of
+  // the same pair again is a REFRESH, and a failed refresh keeps what it had
+  // (weak networks: Read again offline must not wipe the reference row).
+  const loadedKeyRef = useRef<string | null>(null)
   const generationRef = useRef(0)
   // The caller builds `getToken` inline; key the read on the ids alone.
   const getTokenRef = useRef(getToken)
@@ -100,25 +119,40 @@ export function useDubLinkedText({
   const read = useCallback(async (): Promise<ReadonlyMap<string, DubSubtitleLine> | null> => {
     const generation = ++generationRef.current
     if (!active || !projectId || !subtitlesFileId) {
+      loadedKeyRef.current = null
       setSubtitles(EMPTY)
       setStatus("idle")
+      setRefreshing(false)
+      setSubtitlesRefreshFailed(false)
       return null
     }
-    setStatus("loading")
+    const key = `${subtitlesFileId}|${lane}`
+    const isRefresh = loadedKeyRef.current === key
+    if (isRefresh) setRefreshing(true)
+    else {
+      loadedKeyRef.current = null
+      setStatus("loading")
+      setSubtitlesRefreshFailed(false)
+    }
     try {
       const token = await getTokenRef.current(subtitlesFileId)
       if (!token) throw new Error("No read token for the subtitles file")
       const rows = await fetchAllFileCells(projectId, subtitlesFileId, token, undefined, lane || undefined)
       if (generation !== generationRef.current) return null
       const byId = subtitleLinesFromRows(rows, lane)
+      loadedKeyRef.current = key
       setSubtitles(byId)
       setStatus("ready")
       setReadAt(Date.now())
+      setRefreshing(false)
+      setSubtitlesRefreshFailed(false)
       return byId
     } catch (cause) {
       if (generation !== generationRef.current) return null
       console.warn("[dub] couldn't read the linked subtitles", cause)
-      setStatus("error")
+      setRefreshing(false)
+      if (isRefresh) setSubtitlesRefreshFailed(true)
+      else setStatus("error")
       return null
     }
   }, [active, projectId, subtitlesFileId, lane])
@@ -174,7 +208,9 @@ export function useDubLinkedText({
   }, [serverPulled, localPulled])
 
   return {
-    links, linksLoaded, linksError: Boolean(linksReadError), linkRows, rejected, setLinkLocally, refreshLinks,
-    subtitles, status, readAt, reload: read, pulled, patchPulled,
+    links, linksLoaded, linksError: Boolean(linksReadError) && !linksHadGoodRead, linkRows, rejected, setLinkLocally, refreshLinks,
+    subtitles, status, readAt, refreshing,
+    refreshFailed: subtitlesRefreshFailed || (Boolean(linksReadError) && linksHadGoodRead),
+    reload: read, pulled, patchPulled,
   }
 }

@@ -4,7 +4,7 @@ import { useMilestoneWindowStart } from "@/hooks/useMilestoneWindowStart"
 import { useValidatedEvidenceVersion } from "@/hooks/useValidatedEvidenceVersion"
 import { authorNameFor, useLocalAuthorName } from "@/lib/store/local-author-name"
 import { fileDisplayName } from "@/lib/file-display-name"
-import { fileReferences, readBothWays, referenceLaneCells, useBothWays } from "@/lib/files/file-references"
+import { bothWaysLane, bothWaysRowPossible, fileReferences, useBothWays } from "@/lib/files/file-references"
 import { useShowExtensionDataFiles } from "@/lib/tools/show-data-files"
 import { recordModelCall, type RecordModelCall } from "@/lib/ai-interventions/client"
 import { useCharacterSheetCells } from "@/hooks/useCharacterSheetCells"
@@ -5704,6 +5704,7 @@ export function ProjectWorkspace() {
 
   const {
     audioCues,
+    error: audioCuesError,
     isLoading: audioCuesLoading,
     refresh: refreshAudioCues,
     patchTiming: patchAudioCueTiming,
@@ -15885,26 +15886,32 @@ export function ProjectWorkspace() {
     [activeFile, hydratedProject?.files],
   )
   const [refersBothWays, setRefersBothWays] = useBothWays(fileRefs.refersTo ? activeFileId : null)
-  // The newest file that refers here is the one the timeline follows
-  // (`audioCueSibling`); its "both ways" draws its lines as a reference lane.
-  const shownHereBy = fileRefs.referredBy[0] ?? null
-  const [shownHereBothWays] = useBothWays(shownHereBy?.id ?? null)
-  const bothWaysLane = useMemo<ReferenceLaneProps | null>(() => {
-    if (!hideDubWork || !shownHereBothWays || !audioCueSibling || shownHereBy?.id !== audioCueSibling.id || !audioCues) return null
-    const cells = referenceLaneCells(audioCues)
-    if (cells.length === 0) return null
-    const links = cueLinks
-    return {
-      name: fileDisplayName(audioCueSibling),
+  // One rule for the checkbox, the cards and the row (bothWaysRowPossible):
+  // nothing offers "both ways" where the timeline would not draw it.
+  const refersBothWaysPossible = useMemo(
+    () => bothWaysRowPossible(activeFile, fileRefs.refersTo, hydratedProject?.files ?? []),
+    [activeFile, fileRefs.refersTo, hydratedProject?.files],
+  )
+  // Only the newest file that refers here can be drawn (the timeline follows
+  // it: `audioCueSibling`).
+  const shownHerePossible = useMemo(
+    () => bothWaysRowPossible(audioCueSibling, activeFile, hydratedProject?.files ?? []),
+    [audioCueSibling, activeFile, hydratedProject?.files],
+  )
+  const [shownHereBothWays] = useBothWays(shownHerePossible ? (audioCueSibling?.id ?? null) : null)
+  const bothWaysRow = useMemo<ReferenceLaneProps | null>(
+    () => bothWaysLane({
+      possible: shownHerePossible,
+      on: shownHereBothWays,
+      name: audioCueSibling ? fileDisplayName(audioCueSibling) : "",
       sub: t("editor.references.bothWaysLaneSub"),
-      cells,
-      // Here the open file's lines are the subtitles: the selected one rings
-      // the heard lines that perform it, and a heard line selects its first.
-      pairedIds: (cellId) => new Set(cellId ? (links.cuesForText.get(cellId) ?? []) : []),
-      heardFor: (heardId) => links.textForCue.get(heardId)?.[0] ?? null,
-      readout: () => null,
-    }
-  }, [hideDubWork, shownHereBothWays, audioCueSibling, shownHereBy?.id, audioCues, cueLinks, t])
+      lines: audioCuesError ? null : audioCues,
+      links: cueLinks,
+    }),
+    [shownHerePossible, shownHereBothWays, audioCueSibling, audioCuesError, audioCues, cueLinks, t],
+  )
+  const shownHereLines: "loading" | "ready" | "failed" | "empty" =
+    audioCuesError ? "failed" : audioCues === null || audioCuesLoading ? "loading" : bothWaysRow ? "ready" : "empty"
 
   /** The subtitle rows a take on this cell counts towards. Without audio cues
    *  a take counts for its own cell, which is what it always did. */
@@ -22826,7 +22833,7 @@ export function ProjectWorkspace() {
                     // COMEANDSEE batch 1 (D4, M1/D2): Line up in the Check menu,
                     // and on a Dub its Subtitles file's lines as the last row.
                     lineUp={timelineLineUp}
-                    referenceLane={dubReferenceLane ?? bothWaysLane}
+                    referenceLane={dubReferenceLane ?? bothWaysRow}
                     cueLinks={cueLinks}
                     cueLinksFailed={Boolean(cueLinksError)}
                     cueLinksPending={cueLinksPending}
@@ -23281,6 +23288,9 @@ export function ProjectWorkspace() {
                           name: fileDisplayName(fileRefs.refersTo),
                           status: dubLinked.status,
                           readAt: dubLinked.readAt,
+                          refreshing: dubLinked.refreshing,
+                          refreshFailed: dubLinked.refreshFailed,
+                          bothWaysPossible: refersBothWaysPossible,
                           onReadAgain: () => {
                             void dubLinked.reload()
                             dubLinked.refreshLinks()
@@ -23288,11 +23298,16 @@ export function ProjectWorkspace() {
                           bothWays: refersBothWays,
                           onBothWaysChange: setRefersBothWays,
                         } : null}
-                        referredBy={fileRefs.referredBy.map((f) => ({
-                          id: f.id,
-                          name: fileDisplayName(f),
-                          bothWays: f.id === shownHereBy?.id ? shownHereBothWays : readBothWays(f.id),
-                        }))}
+                        referredBy={fileRefs.referredBy.map((f) => {
+                          const followed = shownHerePossible && f.id === audioCueSibling?.id
+                          return {
+                            id: f.id,
+                            name: fileDisplayName(f),
+                            possible: followed,
+                            bothWays: followed && shownHereBothWays,
+                            lines: followed ? shownHereLines : "loading",
+                          }
+                        })}
                         lineUp={activeDubSubtitles ? { toReview: dubReview?.actionable ?? null, onOpen: startLineUp } : null}
                       />
                     </Suspense>,

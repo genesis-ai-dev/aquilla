@@ -9,6 +9,9 @@ const out = (over: Partial<Parameters<typeof ReferencesPanel>[0]["refersTo"] & o
   name: "207 · Subtitles",
   status: "ready" as const,
   readAt: Date.now(),
+  refreshing: false,
+  refreshFailed: false,
+  bothWaysPossible: true,
   onReadAgain: vi.fn(),
   bothWays: false,
   onBothWaysChange: vi.fn(),
@@ -37,12 +40,35 @@ describe("ReferencesPanel", () => {
   })
 
   it("on a referred-to file: where to turn both ways on, or the referring file's card", () => {
-    const { rerender } = render(<ReferencesPanel refersTo={null} referredBy={[{ id: "d", name: "207 · Dub", bothWays: false }]} lineUp={null} />)
+    const inc = { id: "d", name: "207 · Dub", possible: true, lines: "ready" as const }
+    const { rerender } = render(<ReferencesPanel refersTo={null} referredBy={[{ ...inc, bothWays: false }]} lineUp={null} />)
     expect(screen.getByTestId("references-referred-by-d").textContent).toBe(
       "No references. 207 · Dub refers to this file; tick “both ways” there to see it here.",
     )
     expect(screen.queryByTestId("references-line-up")).toBeNull()
-    rerender(<ReferencesPanel refersTo={null} referredBy={[{ id: "d", name: "207 · Dub", bothWays: true }]} lineUp={null} />)
+    rerender(<ReferencesPanel refersTo={null} referredBy={[{ ...inc, bothWays: true }]} lineUp={null} />)
     expect(screen.getByTestId("references-card-in-d").textContent).toContain("shows itself here too (both ways)")
+    rerender(<ReferencesPanel refersTo={null} referredBy={[{ ...inc, bothWays: true, lines: "failed" }]} lineUp={null} />)
+    expect(screen.getByTestId("references-card-in-d-hint").textContent).toMatch(/^Couldn't read 207 · Dub's lines/)
+    rerender(<ReferencesPanel refersTo={null} referredBy={[{ ...inc, bothWays: true, lines: "empty" }]} lineUp={null} />)
+    expect(screen.getByTestId("references-card-in-d-hint").textContent).toBe("207 · Dub has no timed lines to show here.")
+  })
+
+  it("where both ways cannot show anything: no checkbox, and no claim on the other side", () => {
+    const { rerender } = render(<ReferencesPanel refersTo={out({ bothWaysPossible: false })} referredBy={[]} lineUp={null} />)
+    expect(screen.queryByTestId("references-both-ways")).toBeNull()
+    rerender(<ReferencesPanel refersTo={null} referredBy={[{ id: "d", name: "207 · Dub", possible: false, bothWays: true, lines: "ready" }]} lineUp={null} />)
+    expect(screen.queryByTestId("references-card-in-d")).toBeNull()
+    expect(screen.getByTestId("references-referred-by-d").textContent).toBe("No references. 207 · Dub refers to this file.")
+  })
+
+  it("a failed Read again keeps the last read's time and says it failed; the date shows when not today", () => {
+    const { rerender } = render(<ReferencesPanel refersTo={out({ refreshFailed: true })} referredBy={[]} lineUp={null} />)
+    expect(screen.getByTestId("references-status").textContent).toMatch(/^Couldn't read again · read /)
+    rerender(<ReferencesPanel refersTo={out({ refreshing: true })} referredBy={[]} lineUp={null} />)
+    expect(screen.getByTestId("references-status").textContent).toBe("Reading…")
+    const lastYear = new Date(Date.now() - 400 * 86_400_000)
+    rerender(<ReferencesPanel refersTo={out({ readAt: lastYear.getTime() })} referredBy={[]} lineUp={null} />)
+    expect(screen.getByTestId("references-status").textContent).toContain(String(lastYear.getFullYear()))
   })
 })

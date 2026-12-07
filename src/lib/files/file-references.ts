@@ -19,8 +19,10 @@ import { useCallback, useSyncExternalStore } from "react"
 
 import type { CellData } from "@/hooks/useCells"
 import { isStructuralCell } from "@/lib/cells/structural"
-import { isListedFile, type FileReference } from "@/lib/parsers/types"
-import { importDisplayLabel } from "@/lib/scripture-reference"
+import type { ReferenceLaneProps } from "@/lib/dub/reference-lane"
+import { isAudioCueFile, isListedFile, isSubtitleImportFile, type FileReference } from "@/lib/parsers/types"
+import { cellNumberLabel, importDisplayLabel } from "@/lib/scripture-reference"
+import type { CueLinkIndex } from "@/lib/sync/cell-links-read"
 
 type RefFile = Pick<FileReference, "id" | "role" | "anchorFileId">
 
@@ -45,22 +47,85 @@ export function fileReferences<F extends RefFile>(active: F | null | undefined, 
 }
 
 /**
+ * Whether `referrer`'s "both ways" can draw it on `referenced`'s timeline.
+ * The one rule, used for the checkbox, the cards and the row alike, so none of
+ * them offers what the timeline will not show. True when:
+ *   - the referrer is an audio cue file anchored to the referenced file, and
+ *     the newest one (the one that file's timeline follows), and
+ *   - the referenced file is a subtitle import whose film is LINKED. On an
+ *     imported film the referrer's own rows already show there (AQU-2460), so
+ *     there is nothing to switch on.
+ */
+export function bothWaysRowPossible(
+  referrer: Pick<FileReference, "id" | "role" | "anchorFileId"> | null | undefined,
+  referenced: { id: string; type?: string | null; coreMediaUrl?: string | null } | null | undefined,
+  files: readonly Pick<FileReference, "id" | "role" | "anchorFileId">[],
+): boolean {
+  if (!referrer || !referenced || !isAudioCueFile(referrer) || referrer.anchorFileId !== referenced.id) return false
+  if (!isSubtitleImportFile(referenced) || (referenced.coreMediaUrl ?? "").startsWith("frontier-audio://")) return false
+  return !files.some((f) => f.id > referrer.id && isAudioCueFile(f) && f.anchorFileId === referenced.id)
+}
+
+/**
+ * The read-only row a referring file draws on the file it refers to, when it
+ * has both ways on (`on`) and the rule above allows it (`possible`). Null —
+ * no row — otherwise, and while its lines are not read or have no timed line.
+ * Here the open file's lines are the ones it pairs with: a selected line rings
+ * the referrer's lines paired with it, and a click on one of those selects its
+ * first paired line.
+ */
+export function bothWaysLane(args: {
+  possible: boolean
+  on: boolean
+  name: string
+  sub: string
+  /** The referrer's lines, null until read. */
+  lines: readonly CellData[] | null
+  links: CueLinkIndex
+}): ReferenceLaneProps | null {
+  const { possible, on, name, sub, lines, links } = args
+  if (!possible || !on || !lines) return null
+  const cells = referenceLaneCells(lines)
+  if (cells.length === 0) return null
+  return {
+    name,
+    sub,
+    cells,
+    pairedIds: (cellId) => new Set(cellId ? (links.cuesForText.get(cellId) ?? []) : []),
+    heardFor: (id) => links.textForCue.get(id)?.[0] ?? null,
+    readout: () => null,
+  }
+}
+
+/**
  * The cards a file's lines make in a reference lane on ANOTHER file's
- * timeline: every timed line, read-only, numbered as its own table numbers it
- * (an import's own label when it has one, else the count of numbered lines).
+ * timeline: every timed line, read-only, numbered through the table's own
+ * `cellNumberLabel` (an import's label, a verse reference, else the count of
+ * numbered lines). The table's `tableLineNumber` needs that file's open cell
+ * store, which a reference never has; the only input this cannot match is a
+ * verse split at its quotes, which a timed file does not have.
  */
 export function referenceLaneCells(cells: readonly CellData[]): CellData[] {
   const out: CellData[] = []
   let ordinal = 0
   for (const cell of cells) {
-    if (isStructuralCell(cell.type)) continue
-    const label = importDisplayLabel(cell.metadata)
-    if (label === null) continue
+    if (isStructuralCell(cell.type) || cell.type === "paratext") continue
+    const displayLabel = importDisplayLabel(cell.metadata)
+    if (displayLabel === null) continue
     ordinal += 1
     if (typeof cell.startTime !== "number") continue
+    const number = cellNumberLabel({
+      lineNumbersEnabled: true,
+      cellType: cell.type,
+      canonicalRef: cell.group,
+      sourceCanonicalRef: cell.globalReferences?.[0],
+      scriptureNumbering: false,
+      contentNumber: ordinal,
+      displayLabel,
+    })
     out.push({
       ...cell,
-      cellLabel: typeof label === "string" && label ? label : String(ordinal),
+      cellLabel: number ?? "",
       endTime: cell.endTime ?? cell.startTime,
       type: "cue",
     })

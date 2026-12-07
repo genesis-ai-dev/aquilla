@@ -1112,6 +1112,11 @@ export const editor = defineNamespace({
     "editor.references.statusRead": "Read {time}",
     "editor.references.statusError": "Couldn't read it",
     "editor.references.readAgain": "Read again",
+    "editor.references.statusRefreshFailed": "Couldn't read again · read {time}",
+    "editor.references.inReadFailed": "Couldn't read {file}'s lines, so its row isn't shown. Try again when you're back online.",
+    "editor.references.inNoLines": "{file} has no timed lines to show here.",
+    "editor.references.emptyReferredByOnly": "No references. {file} refers to this file.",
+    "editor.references.referredByOnly": "{file} refers to this file.",
     "editor.references.bothWays": "Show this file there too (both ways)",
     "editor.references.inHint": "{file} shows itself here too (both ways), as a read-only row on the timeline while it follows the source.",
     "editor.references.emptyReferredBy": "No references. {file} refers to this file; tick “both ways” there to see it here.",
@@ -8779,6 +8784,35 @@ export const editor = defineNamespace({
           "Small amber status beside the other file's name in the References panel: its lines could not be read " +
           "(usually offline). The Read again button beside it tries again.",
         maxLength: 24,
+      },
+      "editor.references.statusRefreshFailed": {
+        description:
+          "Small amber status beside the other file's name in the References panel: 'Read again' failed (usually " +
+          "offline), so what is shown is still the last read, made at this time.",
+        placeholders: { time: "A time of day, e.g. '14:02', or a date and time when not today." },
+        maxLength: 40,
+      },
+      "editor.references.inReadFailed": {
+        description:
+          "In the References panel of a file another file refers to with 'both ways' on: that file's lines could " +
+          "not be read (usually offline), so its read-only row is missing from the timeline for now.",
+        placeholders: { file: "The referring file's name, e.g. '207 · Dub'." },
+      },
+      "editor.references.inNoLines": {
+        description:
+          "Same place: that file has 'both ways' on, but none of its lines has a time, so there is nothing to draw " +
+          "on this file's timeline.",
+        placeholders: { file: "The referring file's name, e.g. '207 · Dub'." },
+      },
+      "editor.references.emptyReferredByOnly": {
+        description:
+          "The References panel of a file that shows no other file, when another file refers to it in a way that " +
+          "cannot be shown here (so there is no 'both ways' to switch on).",
+        placeholders: { file: "The referring file's name, e.g. '207 · Dub'." },
+      },
+      "editor.references.referredByOnly": {
+        description: "The same as the 'No references…' line, when this file already shows something else in the panel.",
+        placeholders: { file: "The referring file's name, e.g. '207 · Dub'." },
       },
       "editor.references.readAgain": {
         description: "Tooltip and screen-reader name of the small refresh button that reads the other file's lines again.",

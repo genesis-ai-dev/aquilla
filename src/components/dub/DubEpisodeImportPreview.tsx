@@ -16,7 +16,6 @@
 import { useMemo, useState, type ReactNode } from "react"
 import { AudioLines, Captions, FileAudio, FileText, Film, Sheet, Users } from "lucide-react"
 
-import { FileLinkMark } from "@/components/FileRow"
 import { Button } from "@/components/ui/button"
 import {
   Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -90,7 +89,6 @@ function holds(t: T, input: EpisodeInput, role: EpisodeRole, plan: EpisodePlan |
 const MAKES_DUB = {
   speakers: "importExport.dubEpisode.makesDub",
   dubSheet: "importExport.dubEpisode.makesDubSheet",
-  links: "importExport.dubEpisode.makesDubLinks",
   none: "importExport.dubEpisode.makesDubNone",
 } as const
 
@@ -101,10 +99,8 @@ function charactersKey(plan: EpisodePlan) {
       return plan.sheet ? "importExport.dubEpisode.charactersSpeakers" : "importExport.dubEpisode.charactersSpeakersNoSheet"
     case "dubSheet":
       return plan.sheet ? "importExport.dubEpisode.charactersDubSheet" : "importExport.dubEpisode.charactersDubSheetNoSheet"
-    case "links":
-      return "importExport.dubEpisode.charactersLinks"
     case "none":
-      return "importExport.dubEpisode.charactersNone"
+      return plan.sheet ? "importExport.dubEpisode.charactersSheetOnly" : "importExport.dubEpisode.charactersNone"
   }
 }
 
@@ -250,23 +246,14 @@ export function DubEpisodeImportPreview({ inputs, initialRoles, onCancel, onImpo
                     {t(plan.sheet ? "importExport.dubEpisode.makesSubtitles" : "importExport.dubEpisode.makesSubtitlesNoSheet",
                       { count: plan.subtitles.lines })}
                   </span>
-                  <FileLinkMark direction="to" otherName={plan.dubName} />
                 </span>
                 <span className="flex min-w-0 flex-wrap items-center gap-x-1.5" data-testid="dub-episode-makes-dub">
                   <FileAudio className="size-3.5 shrink-0" aria-hidden="true" />
                   <span className="min-w-0 truncate">{plan.dubName}</span>
                   <span className="text-muted-foreground">{t(MAKES_DUB[plan.characters], { count: plan.cues.lines })}</span>
-                  <FileLinkMark direction="from" otherName={plan.subtitlesName} />
                 </span>
                 <span className="text-muted-foreground" data-testid="dub-episode-characters">
                   {t(charactersKey(plan))}
-                </span>
-                <span className="text-muted-foreground" data-testid="dub-episode-line-up">
-                  {/* D7: "Both follow the film" only when there is a film. */}
-                  {t(plan.film ? "importExport.dubEpisode.lineUp" : "importExport.dubEpisode.lineUpNoFilm", {
-                    matched: t("importExport.dubEpisode.lineUpMatched", { count: plan.lineUp.matched }),
-                    unmatched: t("importExport.dubEpisode.lineUpUnmatched", { count: plan.lineUp.unmatched }),
-                  })}
                 </span>
               </div>
             ) : (
@@ -284,7 +271,6 @@ export function DubEpisodeImportPreview({ inputs, initialRoles, onCancel, onImpo
                 </span>
                 <span className="text-foreground/80">
                   {t("importExport.dubEpisode.dubOnlyNote")}
-                  {plan.dubTakesCamera && <> {t("importExport.dubEpisode.dubOnlyCamera")}</>}
                 </span>
               </div>
             )}

@@ -160,15 +160,15 @@ describe("character sheets, read by which lines they fit", () => {
 })
 
 describe("where the characters come from", () => {
-  it("306's shape: from the subtitle sheet, passed to the Dub through the links", () => {
+  it("306's shape: the subtitle sheet is the Subtitles' only; the Dub has none and takes none", () => {
     const inputs = [SUBS_900, CUES_900, SUB_SHEET_900]
     const plan = planEpisode(inputs, detectEpisodeRoles(inputs)!)!
-    expect(plan.characters).toBe("links")
+    expect(plan.characters).toBe("none")
     expect(plan.dubSheet).toBeNull()
     expect(plan.dubCharacters.size).toBe(0)
     expect(plan.dubOnly).toEqual([])
-    expect(plan.dubTakesCamera).toBe(true)
-    expect(plan).toMatchObject({ subtitles: { lines: 5 }, cues: { lines: 4 }, lineUp: { matched: 4, unmatched: 0 } })
+    expect(plan).toMatchObject({ subtitles: { lines: 5 }, cues: { lines: 4 } })
+    expect(plan).not.toHaveProperty("lineUp")
   })
 
   it("101's shape: the Dub's own from its sheet, names and camera, keyed by the words", () => {
@@ -183,8 +183,6 @@ describe("where the characters come from", () => {
     expect(plan.heardCues.map((c) => c.speaker)).toEqual(["NAOMI", "TOBIAS", "NAOMI", "INNKEEPER"])
     // "TOBIAS." on the subtitle sheet is TOBIAS; only the innkeeper is new.
     expect(plan.dubOnly).toEqual([{ name: "INNKEEPER", lines: 1 }])
-    // The Dub sheet has its own camera.
-    expect(plan.dubTakesCamera).toBe(false)
   })
 
   it("a Dub sheet that is not this cue file's is not used", () => {
@@ -244,7 +242,6 @@ describe("changing a role with its menu", () => {
     const plan = planEpisode(inputs, next)!
     expect(plan.sheet).toBeNull()
     expect(plan.dubOnly).toEqual([])
-    expect(plan.dubTakesCamera).toBe(false)
   })
 })
 
@@ -268,18 +265,11 @@ describe("what the preview says (207 excerpt)", () => {
     expect(episodeClock(plan.film!.durationSec!)).toBe("42:06")
   })
 
-  it("lines up by time with today's auto-linker: every heard line but the background one", () => {
-    // 192 ("Is there anything else you'd like to report?") has no subtitle.
-    expect(plan.lineUp).toEqual({ matched: 10, unmatched: 1 })
-  })
-
   it("lists the characters only on the dub sheet, with their lines", () => {
     expect(plan.dubOnly).toEqual([
       { name: "ROMAN SOLDIER #1", lines: 1 },
       { name: "ROMAN SOLDIER #3", lines: 1 },
     ])
-    // The subtitle sheet has a camera; the cue file never does.
-    expect(plan.dubTakesCamera).toBe(true)
   })
 
   it("compares names case and spacing aside", () => {

@@ -10,6 +10,7 @@ import {
   CUE_SHEET_900_CSV, HEARD_900_VTT, SUB_SHEET_900_CSV, SUBTITLES_900_VTT,
 } from "@/lib/dub/dub-episode-import.fixtures"
 import type { PreparedImportFile } from "@/lib/import/import-service"
+import type { FileReference } from "@/lib/parsers/types"
 import { parseTextFormat } from "@/lib/parsers/parse-text-formats"
 
 const file = (name: string, text: string) => new File([text], name)
@@ -47,14 +48,20 @@ describe("readDubEpisodeDrop", () => {
     expect(prepare).not.toHaveBeenCalled()
   })
 
-  it("the hand-off carries the Dub sheet's names as speakers and its camera beside them", async () => {
+  it("the hand-off imports the cue file as an ordinary file: the Dub sheet's names as speakers, its camera by line id", async () => {
     const drop = (await readDubEpisodeDrop([SUBS, CUES, SUB_SHEET, CUE_SHEET], deps))!
     expect(drop.roles.get("3:900_DL_camera.csv")).toBe("cueSheet")
     const plan = planEpisode(drop.inputs, drop.roles)!
-    const episode = dubEpisodeImportFrom(drop, plan, drop.roles, vi.fn())
-    expect(episode.heard.cues.map((c) => c.speaker)).toEqual(["NAOMI", "TOBIAS", "NAOMI", "INNKEEPER"])
-    expect([...episode.dubCameras!.values()]).toEqual(["on", "off", "on", "group"])
-    expect([...episode.dubCameras!.keys()]).toEqual(episode.heard.cues.map((c) => c.id))
+    const importOne = vi.fn(async (_f: File, p: PreparedImportFile) => ({ id: "x", name: p.results[0]!.name }) as FileReference)
+    const episode = dubEpisodeImportFrom(drop, plan, drop.roles, importOne)
+    await episode.importDub()
+    const [cueFile, prepared] = importOne.mock.calls[0]!
+    expect(cueFile.name).toBe("900_audio_timestamps.vtt")
+    const lines = prepared.results[0]!.strings
+    expect(prepared.results[0]!.name).toBe(plan.dubName)
+    expect(lines.map((c) => c.speaker)).toEqual(["NAOMI", "TOBIAS", "NAOMI", "INNKEEPER"])
+    expect([...episode.dubCameras!.values()].map((c) => c.cameraState)).toEqual(["on", "off", "on", "group"])
+    expect([...episode.dubCameras!.keys()]).toEqual(lines.map((c) => c.id))
     expect(episode.sheetRows).toHaveLength(5)
   })
 })

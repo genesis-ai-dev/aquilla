@@ -1,33 +1,30 @@
-// "Import 2 files": the dubbing-episode import's run. (COMEANDSEE slice 2,
-// board 78; Q86, Q106)
+// "Import 2 files": the episode import's run. (COMEANDSEE slice 2, board 78;
+// Q86, Sam Dec 8: the import links nothing)
 //
-// Today's steps, in one progress toast:
-//   1. the subtitle file, through today's subtitle import, as
-//      "<episode> · Subtitles" — then the workspace opens it;
-//   2. once its lines have loaded (the workspace steps below are the open
-//      file's): the subtitle character sheet, by today's character import;
-//   3. the Dub, by the same steps "Import an audio VTT" runs (upload anchored
-//      to the Subtitles file, pair by time, its own characters — the cue
-//      speakers, or a Dub sheet's names and camera — then whatever is still
-//      empty from the subtitle lines through the links, rule 82.E — given the
-//      sheet's answers just written, which the cell views may not show yet);
-//   4. the film, uploaded and linked once, to the Subtitles file (77.5).
+// Today's steps, in one progress toast, each file on its own:
+//   1. the subtitle file, through today's import of one file, as
+//      "<episode> · Subtitles";
+//   2. the cue file, the same way, as "<episode> · Dub": an ordinary file whose
+//      lines are its cues and whose characters are its speakers (or a Dub
+//      sheet's names); then the workspace opens the Subtitles file;
+//   3. once its lines have loaded: the subtitle character sheet, by today's
+//      character import, on the Subtitles file; a Dub sheet's camera on the
+//      Dub's own lines;
+//   4. the film, uploaded to and linked on each file made.
+// No reference, no pairing and no character copy between the two files: a
+// person adds a reference and lines up, from either file.
 //
 // Fallbacks (weak networks): each step is today's step with today's retries,
-// and every write after the subtitle upload is an outbox event. If the run
-// stops after the Subtitles file is made (tab closed, a step refused), the
-// file is complete on its own: the Dub can still be added with today's
-// "Import an audio VTT" (Sources › Source cues), the sheet with Import
-// characters, the film with Film. Nothing is half-made: the Dub's upload is
-// staged and published whole, as it always is.
+// and every write after the uploads is an outbox event. If the run stops part
+// way, each file made is complete on its own; the sheet can be applied with
+// Import characters and the film with Film. Nothing is half-made: each upload
+// is staged and published whole.
 
 import { toast } from "@/components/ui/toast"
 import { mediaOverLimitMessage } from "@/lib/audio/media-limit"
 import { buildAudioId, uploadCellAudio } from "@/lib/audio/upload"
 import type { DubEpisodeImport } from "@/lib/dub/dub-episode-import"
-import type { ParsedAudioVtt } from "@/lib/import/audio-vtt"
 import { planCharacterAssignments, type CharacterAssignmentPlan, type KeyableCell } from "@/lib/import/character-sheet"
-import type { TimebaseCorrection } from "@/lib/import/timebase"
 import { t } from "@/lib/i18n/standalone"
 import type { FileReference } from "@/lib/parsers/types"
 import type { CameraState } from "@/lib/sync/cells-read-types"
@@ -37,16 +34,18 @@ import { v7 as uuidv7 } from "uuid"
 export interface DubEpisodeJob {
   episode: DubEpisodeImport
   fileId: string
+  /** The Dub, when it was made. */
+  dubFileId: string | null
   toastId: string
 }
 
 /**
- * Step 1: the Subtitles file. Resolves with the job to finish once the file
- * is open, or null when nothing was made (the toast says why).
+ * Steps 1 and 2: the two files. Resolves with the job to finish once the
+ * Subtitles file is open, or null when nothing was made (the toast says why).
  */
 export async function startDubEpisodeImport(
   episode: DubEpisodeImport,
-  imported: (ref: FileReference) => Promise<void> | void,
+  imported: (refs: FileReference[]) => Promise<void> | void,
 ): Promise<DubEpisodeJob | null> {
   if (!navigator.onLine) {
     toast.add({ type: "error", title: t("importExport.dubEpisode.offline") })
@@ -54,19 +53,27 @@ export async function startDubEpisodeImport(
   }
   const name = episode.subtitlesName
   const toastId = toast.add({ type: "loading", title: t("importExport.dubEpisode.progressSubtitles", { name }), timeout: 0 })
+  const progress = (fileName: string) => (done: number, total: number) => {
+    if (done % 50 !== 0 && done !== total) return
+    toast.update(toastId, { type: "loading", title: t("importExport.dubEpisode.progressSubtitlesCount", { name: fileName, done, total }) })
+  }
   let ref: FileReference
   try {
-    ref = await episode.importSubtitles((done, total) => {
-      if (done % 50 !== 0 && done !== total) return
-      toast.update(toastId, { type: "loading", title: t("importExport.dubEpisode.progressSubtitlesCount", { name, done, total }) })
-    })
+    ref = await episode.importSubtitles(progress(name))
   } catch (e) {
     toast.update(toastId, { type: "error", title: t("importExport.dubEpisode.failed", { name, reason: e instanceof Error ? e.message : String(e) }) })
     return null
   }
+  let dub: FileReference | null = null
+  toast.update(toastId, { type: "loading", title: t("importExport.dubEpisode.progressSubtitles", { name: episode.dubName }) })
+  try {
+    dub = await episode.importDub(progress(episode.dubName))
+  } catch (e) {
+    console.warn("[dub-episode] the Dub was not made", e)
+  }
   toast.update(toastId, { type: "loading", title: t("importExport.dubEpisode.progressOpening", { name }) })
-  await imported(ref)
-  return { episode, fileId: ref.id, toastId }
+  await imported(dub ? [ref, dub] : [ref])
+  return { episode, fileId: ref.id, dubFileId: dub?.id ?? null, toastId }
 }
 
 export interface FinishDubEpisodeDeps {
@@ -75,19 +82,10 @@ export interface FinishDubEpisodeDeps {
   cells: readonly KeyableCell[]
   /** Today's character import on the open file (`handleImportCharacters`). */
   importCharacters(plan: CharacterAssignmentPlan, episode: { toastId: string }): Promise<void>
-  /** Today's "Import an audio VTT" on the open file (`handleImportAudioVtt`). */
-  importDub(
-    parsed: ParsedAudioVtt,
-    sourceFileName: string,
-    timebase: TimebaseCorrection | null,
-    episode: {
-      toastId: string
-      dubName: string
-      subtitleOverrides?: ReadonlyMap<string, { castName: string; cameraState?: CameraState }>
-      dubCameras?: ReadonlyMap<string, CameraState>
-    },
-  ): Promise<{ heardLines: number } | null>
-  /** Today's film link (`applyLinkVideo`), named for the Subtitles file. */
+  /** A Dub sheet's camera on the Dub's own lines (line id → its character
+   *  and camera). */
+  setCameras(fileId: string, lines: ReadonlyMap<string, { castName: string; cameraState: CameraState }>): Promise<void>
+  /** Today's film link (`applyLinkVideo`), named for the file. */
   linkFilm(url: string, fileId: string): Promise<void>
   getToken(fileId: string): Promise<string | null>
   /** Tests replace the upload. */
@@ -112,12 +110,11 @@ async function uploadFilmFile(file: File, fileId: string, deps: FinishDubEpisode
   return upload.url
 }
 
-/** Steps 2–4, once the Subtitles file is open with its lines loaded. */
+/** Steps 3 and 4, once the Subtitles file is open with its lines loaded. */
 export async function finishDubEpisodeImport(job: DubEpisodeJob, deps: FinishDubEpisodeDeps): Promise<void> {
-  const { episode, fileId, toastId } = job
+  const { episode, fileId, dubFileId, toastId } = job
   const name = episode.subtitlesName
 
-  let overrides: Map<string, { castName: string; cameraState?: CameraState }> | undefined
   if (episode.sheetRows && episode.sheetRows.length > 0) {
     const plan = planCharacterAssignments({ rows: episode.sheetRows, cells: deps.cells })
     // Today's refusal: a row with no line means the sheet is not this file's.
@@ -126,40 +123,34 @@ export async function finishDubEpisodeImport(job: DubEpisodeJob, deps: FinishDub
     } else {
       toast.update(toastId, { type: "loading", title: t("importExport.dubEpisode.progressSheet", { name }) })
       await deps.importCharacters(plan, { toastId })
-      overrides = new Map(plan.assignments.map((a) => [
-        a.cellId,
-        { castName: a.castName, ...(a.cameraState ? { cameraState: a.cameraState } : {}) },
-      ]))
     }
   }
 
-  const dub = await deps.importDub(episode.heard, episode.cueFileName, episode.timebase, {
-    toastId,
-    dubName: episode.dubName,
-    ...(overrides ? { subtitleOverrides: overrides } : {}),
-    ...(episode.dubCameras ? { dubCameras: episode.dubCameras } : {}),
-  })
-  // The Dub step has said what went wrong in the shared toast; say how to
-  // finish the episode by hand.
-  // The shared toast never stays spinning: it ends here as a warning.
-  if (!dub) toast.update(toastId, { type: "warning", title: t("importExport.dubEpisode.dubNotMade", { name }), timeout: 10_000 })
+  if (dubFileId && episode.dubCameras && episode.dubCameras.size > 0) {
+    // The Dub sheet's names are already its lines' characters (they rode in
+    // as speakers); its camera is written beside them.
+    try {
+      await deps.setCameras(dubFileId, episode.dubCameras)
+    } catch (e) {
+      console.warn("[dub-episode] the Dub sheet's camera was not written", e)
+    }
+  }
 
   if (episode.film) {
-    if (dub) toast.update(toastId, { type: "loading", title: t("importExport.dubEpisode.progressFilm", { name }) })
-    try {
-      const url = await (deps.uploadFilm ?? ((f, id) => uploadFilmFile(f, id, deps)))(episode.film, fileId)
-      await deps.linkFilm(url, fileId)
-    } catch (e) {
-      console.warn("[dub-episode] film link failed", e)
-      toast.add({ type: "warning", title: t("importExport.dubEpisode.filmNotLinked", { name }) })
+    // The film is each file's own: uploaded to and linked on each.
+    for (const [id, fileName] of [[fileId, name], ...(dubFileId ? [[dubFileId, episode.dubName]] : [])] as [string, string][]) {
+      toast.update(toastId, { type: "loading", title: t("importExport.dubEpisode.progressFilm", { name: fileName }) })
+      try {
+        const url = await (deps.uploadFilm ?? ((f, i) => uploadFilmFile(f, i, deps)))(episode.film, id)
+        await deps.linkFilm(url, id)
+      } catch (e) {
+        console.warn("[dub-episode] film link failed", e)
+        toast.add({ type: "warning", title: t("importExport.dubEpisode.filmNotLinked", { name: fileName }) })
+      }
     }
   }
 
-  if (dub) {
-    toast.update(toastId, {
-      type: "success",
-      title: t("importExport.dubEpisode.done", { subtitles: name, dub: episode.dubName, count: dub.heardLines }),
-      timeout: 8000,
-    })
-  }
+  toast.update(toastId, dubFileId
+    ? { type: "success", title: t("importExport.dubEpisode.done", { subtitles: name, dub: episode.dubName }), timeout: 8000 }
+    : { type: "warning", title: t("importExport.dubEpisode.dubNotMade", { name }), timeout: 10_000 })
 }

@@ -99,46 +99,50 @@ export async function readDubEpisodeDrop(
   }
 }
 
-/** The hand-off for "Import 2 files": the plan as the preview left it. */
+/** The hand-off for "Import 2 files": the plan as the preview left it. Each
+ *  file goes through today's import of one file, on its own. */
 export function dubEpisodeImportFrom(
   drop: DubEpisodeDrop,
   plan: EpisodePlan,
   roles: ReadonlyMap<string, EpisodeRole>,
-  importSubtitles: (
+  importOne: (
     file: File,
     prepared: PreparedImportFile,
     onProgress?: (done: number, total: number) => void,
   ) => Promise<FileReference>,
 ): DubEpisodeImport {
-  const file = drop.files.get(plan.subtitles.key)!
-  const ready = drop.prepared.get(plan.subtitles.key)!
-  // Today's subtitle import names the file after the upload; here it is
-  // "<episode> · Subtitles", and the upload's own name stays as provenance.
-  const renamed: PreparedImportFile = {
-    ...ready,
-    results: ready.results.map((r) => ({ ...r, name: plan.subtitlesName, originalName: r.originalName ?? file.name })),
+  const subsFile = drop.files.get(plan.subtitles.key)!
+  const subsReady = drop.prepared.get(plan.subtitles.key)!
+  // Today's import names the file after the upload; here it is the preview's
+  // name, and the upload's own name stays as provenance.
+  const renamedSubs: PreparedImportFile = {
+    ...subsReady,
+    results: subsReady.results.map((r) => ({ ...r, name: plan.subtitlesName, originalName: r.originalName ?? subsFile.name })),
   }
+  // The cue file's lines as the preview read them: its speakers (or a Dub
+  // sheet's names) as characters, D8's "leave out" applied, its clock
+  // corrected onto the film's frame grid. A cue's id is its line's id.
+  const cueFile = drop.files.get(plan.cues.key)!
+  const cueReady = drop.prepared.get(plan.cues.key)
+  const dubLines = plan.speakersLeftOut ? withoutSpeakers(plan.heardCues) : plan.heardCues
   const sheetKey = [...roles].find(([, role]) => role === "sheet")?.[0]
   const filmKey = [...roles].find(([, role]) => role === "film")?.[0]
-  // A Dub sheet's names ride on the cues as speakers (so the upload writes
-  // them as it writes speaker tags); its camera is handed on beside them.
-  const read = drop.heard.get(plan.cues.key)!
-  // D8: speakers left out are not written as the Dub's characters.
-  const parsed = plan.speakersLeftOut ? { ...read, cues: withoutSpeakers(read.cues) } : read
-  const named = plan.dubCharacters
-  const dubCameras = new Map<string, CameraState>()
-  for (const [id, c] of named) if (c.cameraState) dubCameras.set(id, c.cameraState)
+  const dubCameras = new Map<string, { castName: string; cameraState: CameraState }>()
+  for (const [id, c] of plan.dubCharacters) if (c.cameraState) dubCameras.set(id, { castName: c.castName, cameraState: c.cameraState })
   return {
     episodeName: plan.episodeName,
     subtitlesName: plan.subtitlesName,
     dubName: plan.dubName,
     subtitleLines: plan.subtitles.lines,
-    importSubtitles: (onProgress) => importSubtitles(file, renamed, onProgress),
-    heard: named.size > 0
-      ? { ...parsed, cues: parsed.cues.map((c) => (named.has(c.id) ? { ...c, speaker: named.get(c.id)!.castName } : c)) }
-      : parsed,
-    cueFileName: plan.cues.fileName,
-    timebase: plan.timebase,
+    importSubtitles: (onProgress) => importOne(subsFile, renamedSubs, onProgress),
+    importDub: (onProgress) => {
+      if (!cueReady?.results[0]) return Promise.reject(new Error(cueFile.name))
+      const one = cueReady.results[0]
+      return importOne(cueFile, {
+        ...cueReady,
+        results: [{ ...one, name: plan.dubName, originalName: one.originalName ?? cueFile.name, strings: [...dubLines] }],
+      }, onProgress)
+    },
     sheetRows: sheetKey ? drop.inputs.find((i) => i.key === sheetKey)?.sheetRows ?? null : null,
     dubCameras: dubCameras.size > 0 ? dubCameras : null,
     film: filmKey ? drop.files.get(filmKey) ?? null : null,

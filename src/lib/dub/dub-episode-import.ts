@@ -1,6 +1,7 @@
-// One import makes a dubbing episode: "<episode> · Subtitles" and
-// "<episode> · Dub", linked. (COMEANDSEE slice 2, Media Redesign board 78;
-// Q86, Q106)
+// One import makes an episode's files: "<episode> · Subtitles" and
+// "<episode> · Dub", each a file of its own, not linked (Sam, Dec 8: the
+// import links nothing; a person adds a reference). (COMEANDSEE slice 2,
+// Media Redesign board 78; Q86, Q106)
 //
 // The Chosen ships an episode as a subtitle file, a dubbing cue file (a VTT of
 // the heard lines; on 207 every cue names its speaker, `<v SIMON>`, on 101 and
@@ -8,21 +9,19 @@
 // lines; on 101 a second keyed to the heard lines), and the film. Dropped
 // together into the Import window, this module guesses each file's ROLE and
 // works out what the preview says before anything is written: the counts, the
-// names of the two files, how many heard lines the auto-linker would pair with
-// a subtitle, where the characters come from, and which characters are only
-// on the dub sheet. A wrong guess is fixed with the role menus.
+// names of the two files, where each file's characters come from, and which
+// characters are only on the dub sheet. A wrong guess is fixed with the role menus.
 //
 // Pure; no I/O. The Import window reads the files (locally, once per drop) and
 // hands their parsed contents here; the workspace then runs today's steps.
 
 import { detectFileType, type FileReference, type TranslatableString } from "@/lib/parsers/types"
-import type { ParsedAudioVtt } from "@/lib/import/audio-vtt"
 import type { CameraState, CharacterRow, CharacterSheetColumns } from "@/lib/import/character-sheet"
 import { guessCharacterColumns, planCharacterAssignments, readCharacterRows } from "@/lib/import/character-sheet"
 import { planAudioCharacterAssignments } from "@/lib/import/audio-character-sheet"
 import { scaleCueTimes } from "@/lib/import/audio-vtt"
 import { planTimebaseCorrection, type TimebaseCorrection } from "@/lib/import/timebase"
-import { autoLinkable, pairedLineCounts, planCueLinks, type LinkableCue } from "@/lib/timeline/cue-links"
+import type { LinkableCue } from "@/lib/timeline/cue-links"
 
 /** What a dropped file can be in an episode. "none" leaves it out. "sheet" is
  *  the subtitle character sheet (keyed to the subtitle lines); "cueSheet" the
@@ -75,19 +74,18 @@ export interface DubEpisodeImport {
   /** Imports the subtitle file as "<episode> · Subtitles" through today's
    *  subtitle import; resolves with the new file. */
   importSubtitles(onProgress?: (done: number, total: number) => void): Promise<FileReference>
-  /** The cue file as "Import an audio VTT" reads it, uncorrected… */
-  heard: ParsedAudioVtt
-  cueFileName: string
-  /** …and the correction that import would apply. */
-  timebase: TimebaseCorrection | null
+  /** Imports the cue file as "<episode> · Dub" through the same import, an
+   *  ordinary file of its own: its lines as the preview read them (its
+   *  speakers, or a Dub sheet's names, as characters). Not linked to the
+   *  Subtitles file. */
+  importDub(onProgress?: (done: number, total: number) => void): Promise<FileReference>
   /** The subtitle character sheet's rows, keyed to the new file's lines once
    *  it is open. */
   sheetRows: readonly CharacterRow[] | null
-  /** The Dub character sheet's camera for each heard line (cue id → camera),
-   *  when a sheet keyed to the heard lines was dropped. Its names are already
-   *  on `heard` as speakers. */
-  dubCameras: ReadonlyMap<string, CameraState> | null
-  /** A film file to upload and link to the Subtitles file. */
+  /** A Dub sheet's camera for each heard line (line id → its character and
+   *  camera), when a sheet keyed to the heard lines was dropped. */
+  dubCameras: ReadonlyMap<string, { castName: string; cameraState: CameraState }> | null
+  /** A film file to upload and link to each file made. */
   film: File | null
 }
 
@@ -335,22 +333,15 @@ export interface EpisodePlan {
     | { from: "sheet"; key: string; fileName: string; characters: number; hasCamera: boolean; fits: boolean; unmatchedRows: number }
     | null
   /** Where the Dub's characters come from: its own sheet (speakers or a
-   *  dropped sheet), else the subtitle sheet through the links (rule 82.E),
-   *  else nowhere yet. */
-  characters: "speakers" | "dubSheet" | "links" | "none"
+   *  dropped sheet), else nowhere yet. Never from the subtitle file. */
+  characters: "speakers" | "dubSheet" | "none"
   /** Heard line id → its character (and camera) from a dropped Dub sheet that
    *  fits; empty otherwise. */
   dubCharacters: ReadonlyMap<string, { castName: string; cameraState?: CameraState }>
   film: { key: string; fileName: string; durationSec: number | null } | null
-  /** Today's auto-linker over the parsed lines: heard lines that pair with at
-   *  least one subtitle, and those that pair with none. */
-  lineUp: { matched: number; unmatched: number }
   /** On the dub sheet and not on the subtitle sheet, by name. Empty
    *  without a subtitle sheet: there is nothing to compare with. */
   dubOnly: DubOnlyCharacter[]
-  /** The subtitle sheet has a camera and the cue file has none, so the Dub
-   *  takes its camera from the subtitles (slice 1's rule). */
-  dubTakesCamera: boolean
   /** The cue file's clock corrected onto the subtitles' frame grid, as
    *  "Import an audio VTT" does; null when they already agree. */
   timebase: TimebaseCorrection | null
@@ -466,14 +457,6 @@ export function planEpisode(
   const timebase = timebaseFor(ownCues, subtitleCues)
   const heardCues = timebase ? scaleCueTimes(ownCues, timebase.scale) : [...ownCues]
 
-  // Today's auto-linker, exactly as "Import an audio VTT" runs it after the
-  // upload, so the count here is the count the import will write.
-  const plans = autoLinkable(planCueLinks({
-    textCells: asLinkable(subtitleCues, "s"),
-    audioCues: asLinkable(heardCues, "c"),
-  }))
-  const matched = pairedLineCounts(plans).heardLines
-
   const linesBySpeaker = new Map<string, { name: string; lines: number }>()
   for (const c of heardCues) {
     const name = (c.speaker ?? "").replace(/\s+/g, " ").trim()
@@ -500,8 +483,7 @@ export function planEpisode(
   const dubHasOwn = linesBySpeaker.size > 0
   const characters: EpisodePlan["characters"] = dubHasOwn
     ? (dubCharacters.size > 0 ? "dubSheet" : "speakers")
-    : sheet ? "links" : "none"
-  const dubHasCamera = dubSheet?.from === "sheet" && dubSheet.fits && dubSheet.hasCamera
+    : "none"
 
   const episodeName = episodeNameFrom(subs.name)
   return {
@@ -515,10 +497,7 @@ export function planEpisode(
     characters,
     dubCharacters,
     film: filmInput ? { key: filmInput.key, fileName: filmInput.name, durationSec: filmInput.durationSec ?? null } : null,
-    lineUp: { matched, unmatched: heardCues.length - matched },
     dubOnly,
-    // A VTT cue file never carries a camera; a Dub sheet may.
-    dubTakesCamera: Boolean(sheet?.hasCamera) && !dubHasCamera,
     timebase,
     heardCues,
     speakersLeftOut: Boolean(options.ignoreSpeakers),

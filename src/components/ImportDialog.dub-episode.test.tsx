@@ -61,10 +61,8 @@ describe("a dubbing episode dropped into Upload files", () => {
       subtitlesName: "TheChosen_207_en_SingleSpeaker_v2 · Subtitles",
       dubName: "TheChosen_207_en_SingleSpeaker_v2 · Dub",
       subtitleLines: 12,
-      cueFileName: "207_audio_timestamps.vtt",
       film: null,
     })
-    expect(episode.heard.cues).toHaveLength(11)
     expect(episode.sheetRows).toHaveLength(12)
 
     // The subtitle import is today's, of the subtitle file, under its new name.
@@ -77,6 +75,19 @@ describe("a dubbing episode dropped into Upload files", () => {
       name: "TheChosen_207_en_SingleSpeaker_v2 · Subtitles",
       originalName: "TheChosen_207_en_SingleSpeaker_v2.vtt",
     })
+
+    // The Dub is the same import of one file, of the cue file, under its own
+    // name: an ordinary file, its speakers as characters, linked to nothing.
+    await episode.importDub()
+    const [cueFile, , dubPrepared] = vi.mocked(importFile).mock.calls[1]!
+    expect(cueFile.name).toBe("207_audio_timestamps.vtt")
+    expect(dubPrepared!.results[0]).toMatchObject({
+      name: "TheChosen_207_en_SingleSpeaker_v2 · Dub",
+      originalName: "207_audio_timestamps.vtt",
+    })
+    expect(dubPrepared!.results[0]!.strings).toHaveLength(11)
+    expect(dubPrepared!.results[0]!.strings[0]!.speaker).toBeTruthy()
+    expect(dubPrepared!.results[0]).not.toHaveProperty("anchorFileId")
   })
 
   it("Cancel goes back to the drop area with nothing imported", async () => {
@@ -108,7 +119,7 @@ describe("a dubbing episode dropped into Upload files", () => {
     expect(screen.getByRole("combobox", { name: "Role of 900_audio_timestamps.vtt" })).toHaveTextContent("Dubbing cue file")
     expect(screen.getByRole("combobox", { name: "Role of Sample_900_en.vtt" })).toHaveTextContent("Subtitle file")
     expect(screen.getByTestId("dub-episode-characters")).toHaveTextContent(
-      "Characters: from the subtitle sheet, passed to the Dub through the links.",
+      "Characters: the Subtitles' from the subtitle sheet; the Dub has none yet.",
     )
     expect(importFile).not.toHaveBeenCalled()
   })

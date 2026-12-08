@@ -185,7 +185,7 @@ describe("evening out on the clip (AQU-2664, board 72)", () => {
     expect(height()).toBeGreaterThan(quiet * 3)
   })
 
-  it("puts ≈ on an evened take's name bar, and the amber mark on one that couldn't go all the way", () => {
+  it("puts ≈ on an evened take's name bar, and no warning on one that couldn't go all the way (question 129)", () => {
     const { unmount } = render(<TargetAudioLane {...base} items={[measured({ loudnessLufs: -20, truePeakDb: -6, evenTargetLufs: -16 })]} />)
     const bar = screen.getByTestId("tl-target-c1-bar")
     const mark = screen.getByTestId("tl-target-c1-evened")
@@ -194,10 +194,9 @@ describe("evening out on the clip (AQU-2664, board 72)", () => {
     expect(screen.queryByTestId("tl-target-c1-even-held")).toBeNull()
     unmount()
     render(<TargetAudioLane {...base} items={[measured({ loudnessLufs: -30.4, truePeakDb: -4, evenTargetLufs: -16 })]} />)
-    const held = screen.getByTestId("tl-target-c1-even-held")
-    expect(held).toHaveAttribute("title", "Not raised all the way")
-    expect(held.className).toContain("text-amber-900")
-    expect(screen.queryByTestId("tl-target-c1-evened")).toBeNull()
+    // Held at the +12 dB cap: still evened, and marked like any evened take.
+    expect(screen.getByTestId("tl-target-c1-evened")).toHaveAttribute("title", "Evened out")
+    expect(screen.queryByTestId("tl-target-c1-even-held")).toBeNull()
   })
 
   it("marks nothing on a take that isn't evened", () => {

@@ -3392,3 +3392,10 @@ CREATE TABLE IF NOT EXISTS account_security_attempts (
  attempts INTEGER NOT NULL,
  PRIMARY KEY(user_id,deployment)
 );
+
+-- 0219_org_created_accounts.sql: who made an account for someone else, and for
+-- which organization; and how a set-password link reached its holder. See the
+-- migration for the rules (auth-worker routes/org-accounts.ts enforces them).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS created_by_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS created_in_org_id BIGINT;
+ALTER TABLE password_reset_tokens ADD COLUMN IF NOT EXISTS origin TEXT;

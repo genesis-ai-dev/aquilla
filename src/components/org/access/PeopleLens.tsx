@@ -5,8 +5,10 @@ import { ScopeBreadcrumb } from "@/components/access/ScopeBreadcrumb"
 import { roleLabel } from "@/components/access/labels"
 import { UserChip } from "@/components/UserChip"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { OrgAccessPerson } from "@/components/org/access/org-access-data"
+import type { RescuableAccount } from "@/lib/frontier/org-accounts"
 import {
   PEOPLE_FILTERS,
   formatReach,
@@ -41,6 +43,8 @@ export function PeopleLens({
   filterCounts,
   onFilter,
   orgId,
+  rescuable,
+  onRescue,
 }: {
   people: OrgAccessPerson[]
   placeCounts: PlaceCounts
@@ -48,6 +52,9 @@ export function PeopleLens({
   filterCounts: Record<PeopleFilter, number>
   onFilter: (filter: PeopleFilter) => void
   orgId: number | null
+  /** By user id: the accounts this organization created that the viewer may rescue. */
+  rescuable?: ReadonlyMap<string, RescuableAccount>
+  onRescue?: (person: OrgAccessPerson) => void
 }) {
   const t = useT()
   return (
@@ -88,7 +95,14 @@ export function PeopleLens({
           </TableHeader>
           <TableBody>
             {people.map((person) => (
-              <PersonRow key={person.userId} person={person} placeCounts={placeCounts} orgId={orgId} />
+              <PersonRow
+                key={person.userId}
+                person={person}
+                placeCounts={placeCounts}
+                orgId={orgId}
+                account={person.pendingInvite ? undefined : rescuable?.get(person.userId)}
+                onRescue={onRescue}
+              />
             ))}
           </TableBody>
         </Table>
@@ -138,10 +152,14 @@ function PersonRow({
   person,
   placeCounts,
   orgId,
+  account,
+  onRescue,
 }: {
   person: OrgAccessPerson
   placeCounts: PlaceCounts
   orgId: number | null
+  account?: RescuableAccount
+  onRescue?: (person: OrgAccessPerson) => void
 }) {
   const t = useT()
   const level = highestRoleLevel(person)
@@ -175,6 +193,21 @@ function PersonRow({
             )}
             {person.pendingInvite && (
               <Badge variant="outline" data-testid="invited-badge">{t("org.access.people.invited")}</Badge>
+            )}
+            {account && !account.passwordSet && (
+              <Badge variant="outline" data-testid="password-not-set-badge">{t("org.accounts.passwordNotSet")}</Badge>
+            )}
+            {account && onRescue && (
+              <Button
+                variant="ghost"
+                size="xs"
+                data-print-hide
+                data-testid="rescue-account"
+                aria-label={t("org.accounts.rescue.openAriaLabel", { name: person.displayName })}
+                onClick={() => onRescue(person)}
+              >
+                {t("org.accounts.rescue.open")}
+              </Button>
             )}
           </span>
           {(expiry || email) && <span className="text-xs text-muted-foreground">{expiry ?? email}</span>}

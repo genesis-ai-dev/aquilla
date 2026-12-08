@@ -141,6 +141,14 @@ export function takeGain(att: TakeGainFields | null | undefined): TakeGain {
   }
 }
 
+/** Question 129: how far below the target a take was left because it could
+ *  not be RAISED all the way (the +12 dB cap, or its peaks), to 0.1 dB. 0 when
+ *  it went all the way, or was held only coming down. The Station's quiet
+ *  note and the run's toast both read it. */
+export function raiseShortfallDb(g: Pick<TakeGain, "wantedDb" | "correctionDb">): number {
+  return Math.max(0, Math.round((g.wantedDb - g.correctionDb) * 10) / 10)
+}
+
 /** What the take's stages add up to, dB: the number the mixer's take node
  *  and every export apply (then its fades, then the track and main). */
 export function takeGainDb(att: TakeGainFields | null | undefined): number {

@@ -14,7 +14,7 @@
 import { useEffect, useId, useRef, useState } from "react"
 import { useTimelineOriginPx } from "./timeline-origin"
 import type { ReactNode } from "react"
-import { AudioLines, AudioWaveform, Check, CheckCheck, ChevronDown, ChevronsLeft, ChevronsRight, CloudAlert, CloudUpload, Ellipsis, EqualApproximately, GraduationCap, Mic, Pencil, Play, Scissors, Sparkles, Square, Trash2, TriangleAlert, VolumeX, X } from "lucide-react"
+import { AudioLines, AudioWaveform, Check, CheckCheck, ChevronDown, ChevronsLeft, ChevronsRight, CloudAlert, CloudUpload, Ellipsis, EqualApproximately, GraduationCap, Mic, Pencil, Play, Scissors, Sparkles, Square, Trash2, VolumeX, X } from "lucide-react"
 import {
   ContextMenu,
   ContextMenuContent,
@@ -536,11 +536,11 @@ function TargetAudioChip({
   // This chip's own take: its length, its trims and its placement. The geometry
   // and the drag both read it, so it is resolved once here.
   const chipAtt = cell.attachments?.[chip.item.audioId]
-  // AQU-2664 (board 72): an evened take wears ≈ on its name bar, or the amber
-  // mark when it couldn't go all the way; its waveform is drawn at the level
-  // it plays.
+  // AQU-2664 (board 72): an evened take wears ≈ on its name bar; its waveform
+  // is drawn at the level it plays. Question 129: a take the +12 dB cap held
+  // back wears the same ≈ (the cap is normal; the Station says so quietly).
   const chipGain = takeGain(chipAtt)
-  const evenMark = chipGain.evened && chipGain.measured ? (chipGain.held ? "held" : "evened") : null
+  const evened = chipGain.evened && chipGain.measured
   const waveScale = waveLevelScale(chipAtt)
   // AQU-1767: the first (or only) piece keeps the chip's historical test id;
   // later pieces add "-p2", "-p3"… so every piece is addressable.
@@ -1679,7 +1679,7 @@ function TargetAudioChip({
               </span>
             )}
             {/* AQU-2664 (board 72): after the name, in the bar's own ink. */}
-            {evenMark === "evened" && (
+            {evened && (
               <span
                 data-testid={`tl-target-${testKey}-evened`}
                 role="img"
@@ -1688,17 +1688,6 @@ function TargetAudioChip({
                 className="flex flex-none"
               >
                 <EqualApproximately className={barH >= 14 ? "h-2.5 w-2.5" : "h-[9px] w-[9px]"} strokeWidth={2.6} aria-hidden />
-              </span>
-            )}
-            {evenMark === "held" && (
-              <span
-                data-testid={`tl-target-${testKey}-even-held`}
-                role="img"
-                aria-label={t("editor.evenOut.clipHeld")}
-                title={t("editor.evenOut.clipHeld")}
-                className="flex flex-none text-amber-900 dark:text-amber-300"
-              >
-                <TriangleAlert className={barH >= 14 ? "h-2.5 w-2.5" : "h-[9px] w-[9px]"} strokeWidth={2.4} aria-hidden />
               </span>
             )}
             {/* SUB-48: an unmeasurable clip says so instead of quietly

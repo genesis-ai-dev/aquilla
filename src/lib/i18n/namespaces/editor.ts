@@ -1451,7 +1451,6 @@ export const editor = defineNamespace({
     "editor.mix.faderLocked": "Your role can't change a track's volume",
     "editor.mix.evenOff": "Even out loudness…",
     "editor.mix.evenFull": "Evened out · click to change",
-    "editor.mix.evenPart": "Evened out, some takes not all the way · click to change",
     // — AQU-2664: the Even out window (board 71) and its toasts (board 73) ——
     "editor.evenOut.menuItem": "Even out loudness…",
     "editor.evenOut.menuItemTracks": "Even out loudness ({count} tracks)…",
@@ -1483,13 +1482,14 @@ export const editor = defineNamespace({
     "editor.evenOut.waiting": "Another Even out is still running. This one starts when it ends.",
     "editor.evenOut.failed": "Couldn’t even out the takes. Try again.",
     "editor.evenOut.doneToast": plural({
-      one: "{count} take evened out to {lufs} LUFS.",
-      other: "{count} takes evened out to {lufs} LUFS.",
+      one: "Evened out {count} take to {lufs} LUFS.",
+      other: "Evened out {count} takes to {lufs} LUFS.",
     }),
     "editor.evenOut.heldToast": plural({
-      one: "{count} couldn’t go all the way up; it’s marked.",
-      other: "{count} couldn’t go all the way up; they’re marked.",
+      one: "{count} take was too quiet to bring all the way up, so it may need recording again.",
+      other: "{count} takes were too quiet to bring all the way up, so they may need recording again.",
     }),
+    "editor.evenOut.shortNote": "Some takes were too quiet to bring all the way up, so they may need recording again.",
     "editor.evenOut.clearedTake": "{take} on {line} is no longer evened. Your volume ({volume}) is kept.",
     "editor.evenOut.clearedTrack": plural({
       one: "{track}: {count} take no longer evened. Its own volume and the track’s are kept.",
@@ -1506,9 +1506,10 @@ export const editor = defineNamespace({
     "editor.evenOut.undo": "Undo",
     // — AQU-2664: how a take shows it (board 72) ———————————————————————
     "editor.evenOut.clipEvened": "Evened out",
-    "editor.evenOut.clipHeld": "Not raised all the way",
     "editor.station.evened": "Evened {db}",
-    "editor.station.evenedPart": "Evened {db}, not all the way",
+    "editor.station.tooQuiet": "Too quiet to bring all the way up, so it may need recording again.",
+    "editor.station.tooQuietWhyLabel": "Why it wasn’t brought all the way up",
+    "editor.station.tooQuietWhy": "Even out raises a take by at most 12 dB, and never so far that it would distort, so a very quiet recording doesn’t bring its background hiss up with it. This take is still {db} quieter than the others.",
     "editor.station.notEvened": "Not evened",
     "editor.station.yourVolume": "your volume {db}",
     "editor.station.evenAgain": "Even out again",
@@ -2613,6 +2614,12 @@ export const editor = defineNamespace({
     "editor.format.underlineTooltip": "Underline (Cmd+U)",
     "editor.format.strikethrough": "Strikethrough",
     "editor.format.code": "Inline code",
+    "editor.format.menu": "Formatting",
+    "editor.format.styleSegmentsOnly":
+      "This InDesign file carries its formatting in style segments, so bold and "
+      + "italic are not typed in here. Turn on “{option}” to see each segment "
+      + "and drag its edges.",
+    "editor.format.unavailable": "Click into the text first.",
     "editor.conflict.changedElsewhere": "This cell changed elsewhere while you were editing.",
     "editor.conflict.discardAndReload": "Discard and reload",
     "editor.footnotes.deletePrompt": "Delete footnote {label}?",
@@ -9645,7 +9652,6 @@ export const editor = defineNamespace({
       "editor.mix.faderLocked": { description: "Tooltip on a timeline track's volume slider for someone whose role cannot change it." },
       "editor.mix.evenOff": { description: "Tooltip and name of the ≈ button in a timeline track's header, before the track is evened out: opens the 'Even out loudness' window." },
       "editor.mix.evenFull": { description: "Tooltip and name of the lit ≈ button in a timeline track's header: the track's takes are evened out; a click opens the window to change it." },
-      "editor.mix.evenPart": { description: "Tooltip and name of the amber ≈ button in a timeline track's header: the track is evened out, but some takes could not be raised all the way (they would distort)." },
       "editor.evenOut.menuItem": { description: "Menu item (file menu and track menu) that opens the 'Even out loudness' window, which sets every take to the same loudness.", maxLength: 36 },
       "editor.evenOut.menuItemTracks": { description: "Track menu item with several tracks selected; opens the 'Even out loudness' window on them.", maxLength: 44, placeholders: { count: "How many tracks are selected (2 or more)." } },
       "editor.evenOut.title": { description: "Title of the window that sets every take to the same loudness.", maxLength: 40 },
@@ -9667,16 +9673,18 @@ export const editor = defineNamespace({
       "editor.evenOut.notAllowed": { description: "Shown when the person's role does not allow evening out takes." },
       "editor.evenOut.failed": { description: "Error toast when evening out takes failed." },
       "editor.evenOut.doneToast": { description: "Toast after evening out: how many takes now play at the loudness. Followed by an Undo button.", placeholders: { count: "How many takes were evened out.", lufs: "The loudness, like −16." } },
-      "editor.evenOut.heldToast": { description: "Second sentence of the toast after evening out, when some takes could not be raised all the way (they would distort); they are marked on the timeline.", placeholders: { count: "How many takes fell short." } },
+      "editor.evenOut.heldToast": { description: "Second sentence of the toast after evening out, when some takes were too quiet to raise all the way (raising them more would mostly raise hiss, or distort). A plain note, not a warning: the take may need recording again.", placeholders: { count: "How many takes fell short." } },
+      "editor.evenOut.shortNote": { description: "A quiet grey note in the 'Even out loudness' window, under the target: some evened takes in the chosen tracks were too quiet for evening out to raise all the way (it raises at most 12 dB, so hiss isn't raised), so they may need recording again. A plain note, not a warning." },
       "editor.evenOut.clearedTake": { description: "Toast after clearing evening out from one take in the Station.", placeholders: { take: "The take's name, like 'Take 2'.", line: "The line's name or number.", volume: "The take's own volume, like −2 dB." } },
       "editor.evenOut.clearedTrack": { description: "Toast after clearing evening out from one track's takes.", placeholders: { track: "The track's name.", count: "How many takes." } },
       "editor.evenOut.clearedTracks": { description: "Toast after clearing evening out from the takes of several selected tracks.", placeholders: { count: "How many takes." } },
       "editor.evenOut.clearedFile": { description: "Toast after clearing evening out from every take in the file.", placeholders: { count: "How many takes." } },
       "editor.evenOut.undo": { description: "The Undo button on an 'Even out loudness' toast.", maxLength: 12 },
       "editor.evenOut.clipEvened": { description: "Tooltip on the small ≈ mark on a timeline clip's name bar: the take is evened out." },
-      "editor.evenOut.clipHeld": { description: "Tooltip on the small warning mark on a timeline clip's name bar: evening out could not raise this take all the way (it would distort)." },
       "editor.station.evened": { description: "In the Station, under the play controls: how much evening out raised or lowered this take.", placeholders: { db: "A signed number of decibels, like +10.2 dB." } },
-      "editor.station.evenedPart": { description: "In the Station: how much evening out raised this take, when it could not go all the way (it would distort).", placeholders: { db: "A signed number of decibels, like +12.0 dB." } },
+      "editor.station.tooQuiet": { description: "In the Station, a quiet note under the evening-out line: this take was too quiet for evening out to raise it all the way to the others' loudness, so it may need recording again. A plain note, not a warning." },
+      "editor.station.tooQuietWhyLabel": { description: "Accessible name of the (i) button after the Station's 'too quiet' note; it opens the explanation below it." },
+      "editor.station.tooQuietWhy": { description: "The explanation the (i) opens under the Station's 'too quiet' note: why evening out stops raising a take (a 12 dB limit so hiss isn't raised, and never to distortion).", placeholders: { db: "How far the take still falls short, like 2.4 dB (no sign)." } },
       "editor.station.notEvened": { description: "In the Station, after evening out was cleared from this take." },
       "editor.station.yourVolume": { description: "In the Station's evening-out line: the take's own volume, which works on top of evening out. Lowercase, after a dot.", placeholders: { db: "A volume like −2 dB or 0 dB." } },
       "editor.station.evenAgain": { description: "Link in the Station's line after clearing: evens this take out again.", maxLength: 24 },
@@ -10094,6 +10102,32 @@ export const editor = defineNamespace({
           "monospaced code inside a normal line. 'Inline' distinguishes it from a " +
           "whole code block.",
         maxLength: 18,
+      },
+      "editor.format.menu": {
+        description:
+          "Tooltip and screen-reader name of the icon-only button in a focused "
+          + "cell's floating action rail that opens the bold/italic/underline "
+          + "buttons. The noun for the act of styling text, not a file format.",
+        maxLength: 20,
+      },
+      "editor.format.styleSegmentsOnly": {
+        description:
+          "Text inside that menu when the cell comes from an InDesign (IDML) "
+          + "file, where formatting belongs to the source's style segments "
+          + "rather than to marks the translator types. Two sentences: why the "
+          + "buttons are not here, then what to switch on instead. The curly "
+          + "quotes around the placeholder name a checkbox in the view menu.",
+        placeholders: {
+          option:
+            "The exact, already-translated name of that view option "
+            + "('Visible style segments') — translate it the same way here.",
+        },
+      },
+      "editor.format.unavailable": {
+        description:
+          "Shown in place of the formatting buttons in the rare case the menu "
+          + "is open with no live text cursor to apply a mark to. It tells the "
+          + "user the one thing that fixes it. Full sentence.",
       },
       "editor.conflict.changedElsewhere": {
         description:

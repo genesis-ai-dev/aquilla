@@ -44,7 +44,7 @@ import { DECODE_BUDGET_BYTES, decodeBudgetBytes, fitsDecodeBudget, isTouchDevice
 import { alignMp3Range, MP3_HEAD_BYTES, mp3SectionRange } from "./mp3-range"
 import type { TakeRange } from "./take-bytes"
 import { isNetworkFailure } from "@/lib/sync/fetch-timeout"
-import { DEFAULT_EVEN_TARGET_LUFS, evenOutCorrection } from "./take-gain"
+import { DEFAULT_EVEN_TARGET_LUFS, evenOutCorrection, raiseShortfallDb } from "./take-gain"
 
 export interface TakeRef {
   cellId: string
@@ -151,7 +151,8 @@ export interface EvenOutResult {
   /** Takes this run changed (written): the History step's count, and the
    *  toast's. `evened` also counts takes that already were at the target. */
   changed?: number
-  /** Of `held`, the ones this run changed. */
+  /** Of `held`, the ones this run changed that were too quiet to bring all the
+   *  way up (a take held only coming down is not counted). */
   heldChanged?: number
 }
 
@@ -343,10 +344,11 @@ async function evenOutMeasured(
   result.failed = written.failed
   result.stepId = written.stepId
   // Evidence 73A/B: what the toast counts — the takes this run changed (the
-  // History step's count), and the held ones among them.
+  // History step's count), and the ones among them too quiet to bring all the
+  // way up (question 129; a take held only coming down needs no note).
   const k = (t: TakeRef) => `${t.cellId}\u0000${t.audioId}`
   result.changed = written.landed.size
-  result.heldChanged = result.held.filter((h) => written.landed.has(k(h))).length
+  result.heldChanged = result.held.filter((h) => h.shortDb > 0 && written.landed.has(k(h))).length
   result.evened -= result.failed
   result.skipped = result.unmeasured + result.silent + result.gone
   return result
@@ -411,18 +413,25 @@ function* liveTakes(cells: readonly CellData[], slots: readonly string[] | undef
 
 /**
  * A track's ≈ (board 74): "none" while the track has no takes or any take on
- * it isn't evened out; "full" when every one is; "part" when every one is and
- * at least one couldn't go all the way (take-gain's `held`, drawn amber).
+ * it isn't evened out; "full" when every one is. Question 129: a take too quiet
+ * to bring all the way up is normal, so it lights the ≈ like any other (the
+ * Even out window says so quietly, from `shortTakesIn`).
  */
-export function evenStateOf(cells: readonly CellData[], slots: readonly string[]): "none" | "full" | "part" {
+export function evenStateOf(cells: readonly CellData[], slots: readonly string[]): "none" | "full" {
   let any = false
-  let held = false
   for (const [, a] of liveTakes(cells, slots)) {
     if (a.evenTargetLufs == null) return "none"
     any = true
-    if (!held && evenOutCorrection(a).held) held = true
   }
-  return !any ? "none" : held ? "part" : "full"
+  return any ? "full" : "none"
+}
+
+/** Question 129: how many evened takes were too quiet to bring all the way up
+ *  (a take held only coming down is not counted). */
+export function shortTakesIn(cells: readonly CellData[], opts: { slots?: readonly string[] } = {}): number {
+  let n = 0
+  for (const [, a] of liveTakes(cells, opts.slots)) if (a.evenTargetLufs != null && raiseShortfallDb(evenOutCorrection(a)) > 0) n++
+  return n
 }
 
 /** The evened takes a Clear over these tracks (or the file) would take back. */

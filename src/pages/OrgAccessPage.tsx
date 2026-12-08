@@ -6,14 +6,16 @@
  * the CSV / print export that replaces Access audit. The read lives in
  * `useOrgAccess`.
  */
-import { useState } from "react"
-import { Download, Printer } from "lucide-react"
+import { useEffect, useState } from "react"
+import { Download, Printer, UserPlus } from "lucide-react"
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { AppShell } from "@/components/AppShell"
 import { OrgSidebar } from "@/components/org/OrgSidebar"
 import { OrgBreadcrumb } from "@/components/org/OrgBreadcrumb"
 import { PeopleLens, PeoplePrintReport } from "@/components/org/access/PeopleLens"
 import { AccessFolderTree } from "@/components/org/access/AccessFolderTree"
+import { CreateAccountDialog } from "@/components/org/access/CreateAccountDialog"
+import { RescueAccountDialog } from "@/components/org/access/RescueAccountDialog"
 import { ProjectCreateDialog } from "@/components/ProjectCreateDialog"
 import { orgAccessCsv } from "@/components/org/access/org-access-data"
 import { Button } from "@/components/ui/button"
@@ -33,6 +35,7 @@ import {
   type PeopleFilter,
 } from "@/lib/access/people-lens"
 import { downloadBlob } from "@/lib/export/export-service"
+import { listRescuableAccounts, type RescuableAccount } from "@/lib/frontier/org-accounts"
 import { createTeam } from "@/lib/frontier/teams"
 import { projectLanguageSettingsPath } from "@/lib/navigation/org-paths"
 import { useT } from "@/lib/i18n/I18nProvider"
@@ -76,7 +79,29 @@ export function OrgAccessPage() {
   const canCreateProject = activeOrg != null && activeGuestOrg == null
   // The same rule as the old Teams page's New team button: org Maintainer or above.
   const canCreateFolder = activeOrg != null && activeGuestOrg == null && (activeOrg.role?.level ?? 0) >= 600
-  const newFolder = async (name: string) => {
+  // Creating an account for a team member, and rescuing one: the same rule.
+  const canManageAccounts = canCreateFolder
+  const [creatingAccount, setCreatingAccount] = useState(false)
+  const [rescuing, setRescuing] = useState<{ userId: string; username: string; email?: string | null } | null>(null)
+  // Keyed by org, so one org's accounts never mark another org's roster.
+  const [rescuable, setRescuable] = useState<{ orgId: number; byId: Map<string, RescuableAccount> } | null>(null)
+  const [accountsRevision, setAccountsRevision] = useState(0)
+  const jwt = session?.jwt ?? null
+  const accountsOrgId = canManageAccounts && activeOrg ? activeOrg.id : null
+  useEffect(() => {
+    if (!jwt || accountsOrgId == null) return
+    let cancelled = false
+    listRescuableAccounts(jwt, accountsOrgId).then(
+      (accounts) => {
+        if (!cancelled) setRescuable({ orgId: accountsOrgId, byId: new Map(accounts.map((a) => [a.userId, a])) })
+      },
+      // The roster still works without the rescue buttons.
+      () => {},
+    )
+    return () => { cancelled = true }
+  }, [jwt, accountsOrgId, accountsRevision])
+  const rescuableHere = rescuable && rescuable.orgId === accountsOrgId ? rescuable.byId : undefined
+    const newFolder = async (name: string) => {
     if (!session?.jwt || !activeOrg) throw new Error("not signed in")
     await createTeam(session.jwt, activeOrg.id, name)
     if (state.status === "ready") state.reload()
@@ -133,6 +158,12 @@ export function OrgAccessPage() {
             title={title}
             actions={
               <span data-print-hide className="flex items-center gap-2">
+                {canManageAccounts && (
+                  <Button size="sm" data-testid="create-account-open" onClick={() => setCreatingAccount(true)}>
+                    <UserPlus className="size-4" aria-hidden />
+                    {t("org.accounts.create.open")}
+                  </Button>
+                )}
                 {lens === "people" && (
                   <Button variant="outline" size="sm" onClick={() => window.print()} disabled={state.status !== "ready"}>
                     <Printer className="size-4" aria-hidden />
@@ -192,6 +223,8 @@ export function OrgAccessPage() {
                         filterCounts={filterCounts}
                         onFilter={setFilter}
                         orgId={activeOrg?.id ?? null}
+                        rescuable={rescuableHere}
+                        onRescue={(person) => setRescuing({ userId: person.userId, username: person.username ?? person.displayName, email: person.email })}
                       />
                     )}
                   </TabsContent>
@@ -205,6 +238,27 @@ export function OrgAccessPage() {
                   onOpenChange={(open) => { if (!open) setCreatingProject(null) }}
                   initialTeamIds={creatingProject.folderId == null ? undefined : [creatingProject.folderId]}
                   onCreated={() => state.reload()}
+                />
+              )}
+              {activeOrg && canManageAccounts && (
+                <CreateAccountDialog
+                  open={creatingAccount}
+                  onOpenChange={setCreatingAccount}
+                  orgId={activeOrg.id}
+                  orgName={activeOrg.name ?? ""}
+                  onCreated={() => {
+                    state.reload()
+                    setAccountsRevision((n) => n + 1)
+                  }}
+                  onGetLink={(account) => setRescuing({ userId: String(account.userId), username: account.username, email: account.email })}
+                />
+              )}
+              {activeOrg && rescuing && (
+                <RescueAccountDialog
+                  open
+                  onOpenChange={(open) => { if (!open) setRescuing(null) }}
+                  orgId={activeOrg.id}
+                  account={rescuing}
                 />
               )}
               {lens === "people" && (

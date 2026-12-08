@@ -51,6 +51,8 @@ export interface CloudFileSummary {
   timingMode?: "dubbing" | "audioFirst" | null
   /** COMEANDSEE slice 2: the file's own Delivers (a Dub's), absent ⇒ none. */
   delivers?: "text" | "audio" | "text_and_audio" | null
+  /** The file's added references (file.references.set); absent ⇒ none. */
+  references?: string[] | null
   /** Per-track deltas keyed by track id; absent ⇒ the file draws the three
    *  default tracks. NEVER the full track list — consume only through
    *  mergeTrackOverrides. */
@@ -483,6 +485,9 @@ export function minimalProjectRecord(summary: CloudProjectSummary): ProjectRecor
       ...(f.audioVttTimebase ? { audioVttTimebase: f.audioVttTimebase } : {}),
       ...(f.timingMode === "dubbing" || f.timingMode === "audioFirst" ? { timingMode: f.timingMode } : {}),
       ...(isLaneDelivers(f.delivers) ? { delivers: f.delivers } : {}),
+      ...(Array.isArray(f.references) && f.references.length > 0
+        ? { references: f.references.filter((id): id is string => typeof id === "string") }
+        : {}),
       // Shape-checked despite the declared type — this is raw JSON off the
       // wire. Entries pass through unread: mergeTrackOverrides is the only
       // validator, and narrowing here would drop a kind a newer client wrote.

@@ -1511,6 +1511,31 @@ export async function emitFileDeliversSet(input: FileDeliversSetInput): Promise<
   return eventId
 }
 
+export interface FileReferencesSetInput {
+  projectId: string
+  fileId: string
+  /** The file's added references, the whole list (ids of other files of the
+   *  same project); [] removes them all. */
+  references: readonly string[]
+  author: string
+  clientTs?: number
+}
+
+/** Emit a `file.references.set`: the other files this file shows beside its
+ *  own lines as read-only rows. Project lead floor. */
+export async function emitFileReferencesSet(input: FileReferencesSetInput): Promise<string> {
+  const { eventId } = await enqueueEvent({
+    kind: "file.references.set",
+    projectId: input.projectId,
+    fileId: input.fileId,
+    parentId: null,
+    author: input.author,
+    payload: { references: [...input.references] },
+    clientTs: input.clientTs,
+  })
+  return eventId
+}
+
 export interface FileTimingSetInput {
   projectId: string
   fileId: string

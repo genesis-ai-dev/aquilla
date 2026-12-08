@@ -148,6 +148,8 @@ export type OutboxEventKind =
   | "file.timing.set"
   // COMEANDSEE slice 2 (Q84): a file's own Delivers (a Dub), in files.meta.
   | "file.delivers.set"
+  // A file's added references (References panel), the whole list, in files.meta.
+  | "file.references.set"
   // Stage 1 (first-class timeline tracks): one track's presentation overrides
   // — rename, reorder, group — also in files.meta. DORMANT on arrival: the
   // pipeline ships complete, but nothing emits this kind until stage 3 puts
@@ -968,6 +970,11 @@ export interface OutboxEventPayloads {
   // its own (a Dub: Audio until a lead switches it). Null clears it.
   "file.delivers.set": {
     delivers: "text" | "audio" | "text_and_audio" | null
+  }
+  // The other files this file shows beside its own lines as read-only rows,
+  // the whole list in the order they were added; [] removes them all.
+  "file.references.set": {
+    references: string[]
   }
   // Stage 1: ONE track's presentation delta, merged per-field into
   // files.meta.trackOverrides[trackId]. `patch: null` deletes the entry —

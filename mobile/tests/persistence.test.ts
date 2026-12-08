@@ -47,6 +47,21 @@ describe('on-phone storage', () => {
     expect(second.store.line('ps1.6')?.target).toBe('Ka toru ve nalo.')
   })
 
+  test('a waiting edit to a validated line still leaves it not validated after reopening', () => {
+    const storage = new FakeDiskStorage()
+    const first = launch(storage, { online: false })
+    expect(first.store.line('ps1.2')?.validations.length).toBeGreaterThan(0)
+    first.store.editTarget('ps1.2', 'Changed while offline')
+    expect(first.store.line('ps1.2')?.validations).toEqual([])
+    const before = first.store.chapterStats('ps1')
+    // Closed straight away: only the outbox was written
+
+    const second = launch(storage, { online: false })
+    expect(second.store.line('ps1.2')?.target).toBe('Changed while offline')
+    expect(second.store.line('ps1.2')?.validations).toEqual([])
+    expect(second.store.chapterStats('ps1')).toEqual(before)
+  })
+
   test('several waiting edits, an added line and a removed line all come back in place', () => {
     const storage = new FakeDiskStorage()
     const first = launch(storage, { online: false })

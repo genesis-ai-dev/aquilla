@@ -36,6 +36,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react"
 import { tellHeldIntent, type VideoController } from "./video-controller"
 import { claimActiveAudio, clearActiveAudioIf, type ActiveAudioController } from "@/lib/audio/audio-coordinator"
+import { noteClockSeek } from "./video-clock"
 
 /**
  * How often the position is republished.
@@ -238,6 +239,7 @@ export function startVirtualClock(duration: number, start = 0): void {
     notify()
     return
   }
+  noteClockSeek()
   driving = true
   playing = false
   reanchor(startSec)
@@ -247,6 +249,7 @@ export function startVirtualClock(duration: number, start = 0): void {
 /** Hand it back — a film arrived, the file changed, the lens closed. */
 export function stopVirtualClock(): void {
   if (!driving) return
+  noteClockSeek()
   held = false // AQU-2501 (stage 2)
   stopTimer()
   driving = false
@@ -282,6 +285,7 @@ export function virtualClockPause(): void {
 }
 
 export function virtualClockSeek(sec: number): void {
+  noteClockSeek()
   if (!driving) return
   let clamped = Number.isFinite(sec) ? Math.max(0, durationSec > 0 ? Math.min(sec, durationSec) : sec) : 0
   // Playing, it never goes before the start: it would play the silence from

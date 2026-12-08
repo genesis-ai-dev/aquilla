@@ -178,10 +178,42 @@ export function heardLinesOfMilestone<T extends TimedLine>(
   textForCue: ReadonlyMap<string, readonly string[]>,
 ): T[] | null {
   if (!heard || milestone === all) return heard
-  const pageOf = new Map<string, number>()
-  pages.forEach((page, i) => { for (const line of page) if (!pageOf.has(line.id)) pageOf.set(line.id, i) })
+  const pageOf = pageIndexOf(pages)
   const target = milestone.length > 0 ? pageOf.get(milestone[0].id) ?? -1 : -1
   if (target < 0) return []
+  const placeOf = heardPlacer<T>(pages, pageOf, textForCue)
+  return heard.filter((cue) => placeOf(cue) === target)
+}
+
+/**
+ * Sam, Dec 7: every heard line's milestone at once, by the same rule as
+ * `heardLinesOfMilestone` (its pair, else where it starts): one list per
+ * page, in the pages' order. For the play bar's "Play through milestones".
+ */
+export function heardLinesByMilestone<T extends TimedLine>(
+  heard: readonly T[],
+  pages: readonly (readonly TimedLine[])[],
+  textForCue: ReadonlyMap<string, readonly string[]>,
+): T[][] {
+  const out: T[][] = pages.map(() => [])
+  if (pages.length === 0) return out
+  const placeOf = heardPlacer<T>(pages, pageIndexOf(pages), textForCue)
+  for (const cue of heard) out[placeOf(cue)]?.push(cue)
+  return out
+}
+
+function pageIndexOf(pages: readonly (readonly TimedLine[])[]): Map<string, number> {
+  const pageOf = new Map<string, number>()
+  pages.forEach((page, i) => { for (const line of page) if (!pageOf.has(line.id)) pageOf.set(line.id, i) })
+  return pageOf
+}
+
+/** Which page a heard line belongs to: by its pair, else by where it starts. */
+function heardPlacer<T extends TimedLine>(
+  pages: readonly (readonly TimedLine[])[],
+  pageOf: ReadonlyMap<string, number>,
+  textForCue: ReadonlyMap<string, readonly string[]>,
+): (cue: T) => number {
   // Where each milestone's time range ends (-Infinity: no times).
   const ends = pages.map((page) => {
     let end = -Infinity
@@ -211,7 +243,7 @@ export function heardLinesOfMilestone<T extends TimedLine>(
     }
     return Number.isFinite(earliest) ? earliest : byTime(cue.startTime)
   }
-  return heard.filter((cue) => placeOf(cue) === target)
+  return placeOf
 }
 
 /**

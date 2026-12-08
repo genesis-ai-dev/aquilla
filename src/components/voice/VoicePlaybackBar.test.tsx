@@ -21,13 +21,13 @@ vi.mock("@/hooks/useFrontierSession", () => ({
 // selectors). We only assert which index Play hands the queue (AQU-666).
 vi.mock("@/lib/audio/play-queue", async (importActual) => {
   const actual = await importActual<typeof import("@/lib/audio/play-queue")>()
-  return { ...actual, startQueue: vi.fn(), setQueueRate: vi.fn(), queueRunsChosenLines: vi.fn(() => false) }
+  return { ...actual, startQueue: vi.fn(), setQueueRate: vi.fn(), pauseQueue: vi.fn(), queueRunsChosenLines: vi.fn(() => false) }
 })
 
 // A film owns the clock. `useVideoController` is how the bar reaches it, and
 // `useTransportForFile` is what reports WHO is driving — both stubbed so the
 // speed test can put the bar in the film-driven state without a video element.
-const videoController = vi.hoisted(() => ({ setRate: vi.fn(), setVolume: vi.fn() }))
+const videoController = vi.hoisted(() => ({ setRate: vi.fn(), setVolume: vi.fn(), pause: vi.fn() }))
 const transportSource = vi.hoisted(() => ({ value: "queue" as "queue" | "video" }))
 // AQU-1565 follow-up: what the bar asked the transport, so a test can see the
 // playback source it read from the store.
@@ -70,7 +70,8 @@ vi.mock("@/lib/timeline/programme", async (importActual) => {
 })
 
 import { VoicePlaybackBar } from "./VoicePlaybackBar"
-import { startQueue, setQueueRate, setProgrammeFilm, queueRunsChosenLines, __setQueuePlaybackForTests } from "@/lib/audio/play-queue"
+import { noteClockSeek } from "@/lib/timeline/video-clock"
+import { startQueue, setQueueRate, pauseQueue, setProgrammeFilm, queueRunsChosenLines, __setQueuePlaybackForTests, stopQueue, setQueueVolume, getQueueProgress } from "@/lib/audio/play-queue"
 import { layOutProgramme } from "@/lib/timeline/programme"
 import { TimingModeControl } from "@/components/timeline/TimingModeControl"
 import { pushAudioShortcutOverride } from "@/lib/audio/audio-coordinator"
@@ -78,6 +79,7 @@ import type { CellData } from "@/hooks/useCells"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { __resetPlaybackSourceForTests, setPlaybackSource } from "@/lib/audio/playback-source"
 import { resetSkipSilentLinesPrefCacheForTests, setSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
+import { getPlayThrough, resetPlayThroughCacheForTests, setPlayThrough } from "@/lib/store/play-through-pref"
 
 function cell(over: Partial<CellData> = {}): CellData {
   return {
@@ -99,8 +101,8 @@ describe("VoicePlaybackBar", () => {
     expect(play.disabled).toBe(true)
     expect(screen.getByLabelText("Previous line")).toBeTruthy()
     expect(screen.getByLabelText("Next line")).toBeTruthy()
-    // The speed control reads "1x"; its purpose is carried by the tooltip.
-    await expectTooltip(screen.getByText("1x"), "Playback speed")
+    // Sam, Dec 7: the speed lives behind the settings button, named by its tooltip.
+    await expectTooltip(screen.getByLabelText("Play settings"), "Play settings")
     expect(screen.getByText("0:00 / 0:00")).toBeTruthy()
     expect(screen.getByText("No voiced lines yet")).toBeTruthy()
   })
@@ -347,9 +349,15 @@ describe("VoicePlaybackBar — Next and Previous with nothing playing (AQU-2495)
 // reads the clock) and then drifted within itself. Sam verified it live on a
 // real film before this was fixed.
 describe("VoicePlaybackBar — playback speed", () => {
-  const pickSpeed = (label: string) => {
-    fireEvent.click(screen.getByText("1x"))
-    fireEvent.click(screen.getByText(label))
+  // Sam, Dec 7: a slider in the settings panel, in steps of 0.05×. One key
+  // press from 1× is 1.05× (up) or 0.95× (down).
+  const pickSpeed = (key: "ArrowRight" | "ArrowLeft") => {
+    fireEvent.click(screen.getByLabelText("Play settings"))
+    // The thumb is unmeasured here (no layout), so it is hidden from the
+    // accessibility tree; its range input is what the keys reach.
+    const slider = screen.getByTestId("transport-speed-slider").querySelector("input[type=range]") as HTMLInputElement
+    expect(slider).toHaveAttribute("aria-label", "Playback speed")
+    fireEvent.keyDown(slider, { key })
   }
 
   beforeEach(() => {
@@ -360,25 +368,25 @@ describe("VoicePlaybackBar — playback speed", () => {
 
   it("tells the queue, so the dub overlays actually change speed", () => {
     render(<VoicePlaybackBar cells={[cell()]} projectId="p1" session={null} settings={undefined} />)
-    pickSpeed("1.5x")
-    expect(setQueueRate).toHaveBeenCalledWith(1.5)
+    pickSpeed("ArrowRight")
+    expect(setQueueRate).toHaveBeenCalledWith(1.05)
   })
 
   it("tells BOTH the film and the queue when the film owns the clock", () => {
     transportSource.value = "video"
     render(<VoicePlaybackBar cells={[cell()]} projectId="p1" session={null} settings={undefined} />)
-    pickSpeed("1.5x")
+    pickSpeed("ArrowRight")
     // The picture…
-    expect(videoController.setRate).toHaveBeenCalledWith(1.5)
+    expect(videoController.setRate).toHaveBeenCalledWith(1.05)
     // …and the takes playing over it. This is the assertion the old
     // `? :` failed: it reached exactly one of these two.
-    expect(setQueueRate).toHaveBeenCalledWith(1.5)
+    expect(setQueueRate).toHaveBeenCalledWith(1.05)
   })
 
   it("leaves the film alone when the queue owns the clock", () => {
     render(<VoicePlaybackBar cells={[cell()]} projectId="p1" session={null} settings={undefined} />)
-    pickSpeed("0.75x")
-    expect(setQueueRate).toHaveBeenCalledWith(0.75)
+    pickSpeed("ArrowLeft")
+    expect(setQueueRate).toHaveBeenCalledWith(0.95)
     expect(videoController.setRate).not.toHaveBeenCalled()
   })
 })
@@ -468,8 +476,12 @@ describe("VoicePlaybackBar — the media view's strip", () => {
       "Play all",
       "Next line",
     ])
-    expect(screen.getByTestId("transport-speed")).toBeInTheDocument()
+    // Sam, Dec 7: the volume and its mute sit at the left beside the time;
+    // speed lives behind the settings button at the right.
     expect(screen.getByTestId("transport-volume")).toBeInTheDocument()
+    expect(screen.getByTestId("transport-volume-slider")).toBeInTheDocument()
+    expect(screen.getByTestId("transport-settings")).toHaveAccessibleName("Play settings")
+    expect(screen.queryByTestId("transport-speed")).toBeNull()
     // No "now playing" line, no scrubber, no status.
     expect(screen.queryByRole("slider", { name: "Seek" })).toBeNull()
     expect(strip).not.toHaveTextContent(/Nothing playing|Press play/)
@@ -788,5 +800,157 @@ describe("VoicePlaybackBar — the strip's Play follows \"Skip lines with nothin
     expect(playOff()).toBe(false)
     act(() => setSkipSilentLinesPref(true))
     expect(playOff()).toBe(true)
+  })
+})
+
+
+// Sam, Dec 7: one settings button where the speed menu was: the speed on a
+// slider, and on a file with chapters or milestones, "Play through".
+describe("VoicePlaybackBar — play settings and Play through", () => {
+  const divisions = { a: "ch1", a2: "ch1", b: "ch2", c: "ch3" } as Record<string, string>
+  const playThrough = { kind: "chapters" as const, divisionOf: (id: string) => divisions[id] ?? null }
+  const milestones = { ...playThrough, kind: "milestones" as const }
+  const three = [cell({ id: "a" }), cell({ id: "a2" }), cell({ id: "b" }), cell({ id: "c" })]
+  const at = (cellId: string | null, currentTime: number, playing = true) =>
+    act(() => __setQueuePlaybackForTests({ cellId, currentTime, playing, duration: 12 }))
+
+  beforeEach(() => {
+    try {
+      localStorage.removeItem("aq.play-through.v2")
+    } catch { /* no storage */ }
+    resetPlayThroughCacheForTests()
+    vi.mocked(pauseQueue).mockClear()
+    transportSource.value = "queue"
+  })
+  afterEach(() => {
+    act(() => __setQueuePlaybackForTests({ cellId: null, currentTime: 0, playing: false, duration: 0 }))
+  })
+
+  it("shows no Play through switch on a file without chapters or milestones", () => {
+    render(<VoicePlaybackBar variant="strip" cells={three} projectId="p" session={null} settings={undefined} />)
+    fireEvent.click(screen.getByLabelText("Play settings"))
+    expect(screen.getByTestId("transport-speed-slider")).toBeInTheDocument()
+    expect(screen.queryByTestId("transport-play-through")).toBeNull()
+  })
+
+  it("names chapters on a book, starts off, and turning it on is remembered", () => {
+    render(<VoicePlaybackBar variant="strip" cells={three} projectId="p" session={null} settings={undefined} playThrough={playThrough} />)
+    fireEvent.click(screen.getByLabelText("Play settings"))
+    expect(screen.getByText("Play through chapters")).toBeInTheDocument()
+    expect(screen.getByText("Play stops at the end of each chapter.")).toBeInTheDocument()
+    const sw = screen.getByTestId("transport-play-through")
+    expect(sw).toHaveAttribute("aria-checked", "false")
+    fireEvent.click(sw)
+    expect(getPlayThrough()).toBe(true)
+    expect(localStorage.getItem("aq.play-through.v2")).toBe("on")
+    expect(screen.getByText("When a chapter ends, Play carries on into the next one.")).toBeInTheDocument()
+  })
+
+  it("names milestones on any other file: the same setting, off by default (Sam, Dec 7)", () => {
+    render(<VoicePlaybackBar variant="strip" cells={three} projectId="p" session={null} settings={undefined} playThrough={milestones} />)
+    fireEvent.click(screen.getByLabelText("Play settings"))
+    expect(screen.getByText("Play through milestones")).toBeInTheDocument()
+    expect(screen.getByTestId("transport-play-through")).toHaveAttribute("aria-checked", "false")
+    act(() => setPlayThrough(true))
+    expect(screen.getByTestId("transport-play-through")).toHaveAttribute("aria-checked", "true")
+  })
+
+  it("off: pauses when Play runs on into the next chapter", () => {
+    setPlayThrough(false)
+    render(<VoicePlaybackBar variant="strip" cells={three} projectId="p" session={null} settings={undefined} playThrough={playThrough} />)
+    at("a", 0.5)
+    expect(pauseQueue).not.toHaveBeenCalled()
+    at("b", 4.1)
+    expect(pauseQueue).toHaveBeenCalledTimes(1)
+  })
+
+  it("off: still stops when the next chapter's first line is loading, not yet playing", () => {
+    setPlayThrough(false)
+    render(<VoicePlaybackBar variant="strip" cells={three} projectId="p" session={null} settings={undefined} playThrough={playThrough} />)
+    at("a", 0.5)
+    act(() => __setQueuePlaybackForTests({ cellId: "b", currentTime: 4.0, playing: false, loading: true, duration: 12 }))
+    expect(pauseQueue).toHaveBeenCalledTimes(1)
+  })
+
+  it("off: a deliberate move into the next chapter (a pick, a seek, Next) plays on", () => {
+    setPlayThrough(false)
+    render(<VoicePlaybackBar variant="strip" cells={three} projectId="p" session={null} settings={undefined} playThrough={playThrough} />)
+    at("a", 0.5)
+    act(() => stopQueue()) // counts as a deliberate move, like a pick or a seek
+    at("b", 4.1)
+    expect(pauseQueue).not.toHaveBeenCalled()
+  })
+
+  it("off: running on past an empty chapter still stops", () => {
+    setPlayThrough(false)
+    render(<VoicePlaybackBar variant="strip" cells={three} projectId="p" session={null} settings={undefined} playThrough={playThrough} />)
+    at("a", 0.5)
+    at("c", 8.1) // chapter 2 had nothing to play: the queue stepped over it by itself
+    expect(pauseQueue).toHaveBeenCalledTimes(1)
+  })
+
+  it("off: after Next within a chapter, the next chapter end still stops", () => {
+    setPlayThrough(false)
+    render(<VoicePlaybackBar variant="strip" cells={three} projectId="p" session={null} settings={undefined} playThrough={playThrough} />)
+    at("a", 0.5)
+    act(() => stopQueue()) // Next: a deliberate move
+    at("a2", 2.0)
+    at("a2", 2.5)
+    at("b", 4.1) // ran on
+    expect(pauseQueue).toHaveBeenCalledTimes(1)
+  })
+
+  it("off: a stretch with no line playing between chapters does not hide the crossing", () => {
+    setPlayThrough(false)
+    render(<VoicePlaybackBar variant="strip" cells={three} projectId="p" session={null} settings={undefined} playThrough={playThrough} />)
+    at("a", 0.5)
+    act(() => __setQueuePlaybackForTests({ cellId: "", currentTime: 3, playing: false, loading: true, duration: 12 }))
+    at("b", 4.1)
+    expect(pauseQueue).toHaveBeenCalledTimes(1)
+  })
+
+  it("film: Play running on still stops when the clock leaps over silent lines", () => {
+    setPlayThrough(false)
+    transportSource.value = "video"
+    videoController.pause.mockClear()
+    render(<VoicePlaybackBar variant="strip" cells={three} projectId="p" session={null} settings={undefined} playThrough={playThrough} />)
+    at("a", 0.5)
+    at("b", 9.0) // skipping silent lines moves the clock several seconds in one tick
+    expect(videoController.pause).toHaveBeenCalledTimes(1)
+  })
+
+  it("film: a short seek into the next chapter (Next, a click) plays on", () => {
+    setPlayThrough(false)
+    transportSource.value = "video"
+    videoController.pause.mockClear()
+    render(<VoicePlaybackBar variant="strip" cells={three} projectId="p" session={null} settings={undefined} playThrough={playThrough} />)
+    at("a", 3.3)
+    act(() => noteClockSeek())
+    at("b", 4.0)
+    expect(videoController.pause).not.toHaveBeenCalled()
+  })
+
+  it("on: plays on into the next chapter", () => {
+    setPlayThrough(true)
+    render(<VoicePlaybackBar variant="strip" cells={three} projectId="p" session={null} settings={undefined} playThrough={playThrough} />)
+    at("a", 0.5)
+    at("b", 4.1)
+    expect(pauseQueue).not.toHaveBeenCalled()
+  })
+
+  it("off: a press of Play in the new chapter plays it, without stopping again at once", () => {
+    setPlayThrough(false)
+    render(<VoicePlaybackBar variant="strip" cells={three} projectId="p" session={null} settings={undefined} playThrough={playThrough} />)
+    at("b", 4.1)
+    expect(pauseQueue).not.toHaveBeenCalled()
+  })
+
+  it("dragging the volume up from muted, driving the queue, sets that volume (not full)", () => {
+    act(() => setQueueVolume(0))
+    render(<VoicePlaybackBar variant="strip" cells={three} projectId="p" session={null} settings={undefined} />)
+    const input = screen.getByTestId("transport-volume-slider").querySelector("input[type=range]") as HTMLInputElement
+    fireEvent.change(input, { target: { value: "0.3" } })
+    expect(getQueueProgress().volume).toBeCloseTo(0.3)
+    act(() => setQueueVolume(1))
   })
 })

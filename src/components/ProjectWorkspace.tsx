@@ -252,10 +252,11 @@ import { startQueue, getQueueState, seekQueueToTime, setQueueTimingMode,
   onQueueRanOut, queuePlaybackAsk, stopQueue, setProgrammeSourceVoicedByFilm, setProgrammeFilm, useQueueStateValue } from "@/lib/audio/play-queue"
 import { selectQueueStateForFile } from "@/lib/audio/queue-scope"
 import {
-  chapterOfCell, heardLinesOfMilestone, recorderLinesFor, resolveTimelineChapter, scopeCells, sequenceTimelineCells, showsPartOfFile,
+  chapterOfCell, heardLinesByMilestone, heardLinesOfMilestone, recorderLinesFor, resolveTimelineChapter, scopeCells, sequenceTimelineCells, showsPartOfFile,
   timelineCellsForMilestoneSplit, timelineChaptersOf, type TimelineChapter,
 } from "@/lib/timeline/sequence-timeline"
 import { useMilestoneSplit } from "@/lib/store/milestone-split-pref"
+import { getPlayThrough, type PlayThroughKind } from "@/lib/store/play-through-pref"
 import { filmAndSourcesShown } from "@/lib/media/film-and-sources"
 import { applyChapterPick, carryPlayAllOn, planChapterPick, rowEndsPlayback, type OpenBook } from "@/lib/timeline/chapter-pick"
 import { getSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
@@ -777,6 +778,7 @@ import {
 import {
   userMilestoneIdFromKey,
   type MilestoneRowAction,
+  isAppInventedMilestoneKind,
 } from "@/lib/editor/user-milestone-spans"
 import { normalizeMilestoneName, type FileMilestone } from "../../db/shared/file-milestones"
 import { useWorkspaceSlot, workspaceSlot } from "@/lib/workspace-slot"
@@ -17500,6 +17502,37 @@ export function ProjectWorkspace() {
     return leadHiddenLines({ showHidden: showHiddenCellsPref, mayHide: mayParkCellsInProject, lines: pageLines })
   }, [showHiddenCellsPref, mayParkCellsInProject, legacyCells, splitByMilestone, milestonePages, chosenScopeKey])
   const handleShowHiddenLine = useCallback((cellId: string) => requestShowCellRef.current(cellId), [])
+  // Sam, Dec 7: the chapters (a book) or milestones the play bar's "Play
+  // through" switch is about: the file's own divisions, whether or not the
+  // timeline is split into them. Fewer than two, and there is no switch.
+  const playDivisions = useMemo(
+    () => (timelineEditorVisible
+      ? readAtVersion(cellStoreVersion, () => cellStore.getNavigationIndex())
+      : EMPTY_MILESTONE_PAGES),
+    [timelineEditorVisible, cellStore, cellStoreVersion],
+  )
+  // Each line's place (0, 1, 2, …) among them. Only the file's own: the
+  // "part" and "time-range" entries the index invents for a file without any
+  // are not divisions a person made (review, Dec 7). Playing the heard lines
+  // (a subtitle file over its audio cues), each heard line is placed in its
+  // milestone as the split places it: by its pair, else where it starts.
+  // What the switch is called: chapters on a Bible book (split into
+  // milestones or not), milestones on any other file. One setting either way.
+  const playThroughKind: PlayThroughKind = sequenceTimeline ? "chapters" : "milestones"
+  const playThrough = useMemo(() => {
+    const divisions = playDivisions.filter((d) =>
+      !isAppInventedMilestoneKind((d as { kind?: Parameters<typeof isAppInventedMilestoneKind>[0] }).kind))
+    if (divisions.length < 2) return null
+    const keyByCell = new Map<string, string>()
+    for (const d of divisions) for (const id of d.cellIds) if (!keyByCell.has(id)) keyByCell.set(id, d.key)
+    if (heardLinesPlay && audioCueCells) {
+      const byId = new Map(timelineLines.map((c) => [c.id, c]))
+      const pages = divisions.map((d) => d.cellIds.flatMap((id) => byId.get(id) ?? []))
+      heardLinesByMilestone(audioCueCells, pages, cueLinks.textForCue)
+        .forEach((cues, i) => { for (const cue of cues) keyByCell.set(cue.id, divisions[i].key) })
+    }
+    return { kind: playThroughKind, divisionOf: (cellId: string) => keyByCell.get(cellId) ?? null }
+  }, [playDivisions, playThroughKind, heardLinesPlay, audioCueCells, timelineLines, cueLinks])
   // Review (Nov 27), finding 7: Play from the selected line — or, hidden since
   // it was selected, from the next line shown after it, never from the top.
   // The bottom strip reads its own audio and merges it in; it gets the same
@@ -17589,9 +17622,15 @@ export function ProjectWorkspace() {
       if (rowEndsPlayback({ rowKey: chapter.key, playingKey: queueChapterKeyRef.current, queueKind: getQueueState().kind })) stopQueue()
     }
   })
+  // Sam, Dec 7: the play bar's "Play through" switch decides whether Play
+  // goes on into the next chapter or milestone, the same with the timeline
+  // split into milestones or not. Split, going on turns the page
+  // (`setChosenScopeKey`), so the timeline draws the lines that play. Off by
+  // default, on a book and on any other file alike.
   // Question 59: with "Skip lines with nothing to play" off, that includes a
   // chapter nobody has recorded, played in silence (lib/timeline/chapter-pick).
   useEffect(() => onQueueRanOut((ctx, ran) => {
+    if (!getPlayThrough()) return
     const next = carryPlayAllOn(chapterRunRef.current, ctx, ran, getSkipSilentLinesPref())
     if (next) setChosenScopeKey(next.key)
   }), [])
@@ -22686,6 +22725,7 @@ export function ProjectWorkspace() {
                 freeTiming={timingMode === "audioFirst"}
                 lane={activeLane}
                 programmeTracks={programmeTracks}
+                playThrough={playThrough}
               />
             ) : null}
             {/* i18n-exempt "tray" is a footnote view-mode token, not copy */}

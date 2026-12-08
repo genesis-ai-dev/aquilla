@@ -209,6 +209,15 @@ export const audio = defineNamespace({
     "audio.playbackBar.playbackSpeed": "Playback speed",
     "audio.playbackBar.unmute": "Unmute",
     "audio.playbackBar.mute": "Mute",
+    // Sam, Dec 7: the play bar's settings button (speed and "Play through").
+    "audio.playbackBar.playSettings": "Play settings",
+    "audio.playbackBar.speedBackToNormal": "Back to 1×",
+    "audio.playbackBar.playThroughChapters": "Play through chapters",
+    "audio.playbackBar.playThroughChaptersOn": "When a chapter ends, Play carries on into the next one.",
+    "audio.playbackBar.playThroughChaptersOff": "Play stops at the end of each chapter.",
+    "audio.playbackBar.playThroughMilestones": "Play through milestones",
+    "audio.playbackBar.playThroughMilestonesOn": "When a milestone ends, Play carries on into the next one.",
+    "audio.playbackBar.playThroughMilestonesOff": "Play stops at the end of each milestone.",
 
     // CombinedBoundaryEditor — split a multi-line "Voice together" clip.
     "audio.boundaryEditor.title": "Split the combined clip by line",
@@ -1856,8 +1865,8 @@ export const audio = defineNamespace({
       },
       "audio.playbackBar.playbackSpeed": {
         description:
-          "Tooltip for the speed control button (labelled e.g. '1x', '1.5x') that " +
-          "opens a menu of playback speeds.",
+          "Label of the playback speed slider in the play bar's settings panel " +
+          "(and its accessible name).",
       },
       "audio.playbackBar.unmute": {
         description:
@@ -1868,6 +1877,38 @@ export const audio = defineNamespace({
         description:
           "Tooltip and accessible name for the volume button when audio is " +
           "currently audible (pressing it mutes).",
+      },
+      "audio.playbackBar.playSettings": {
+        description:
+          "Tooltip and accessible name of the play bar's settings button (a sliders " +
+          "icon). It opens a small panel with the playback speed and the 'Play through' switch.",
+      },
+      "audio.playbackBar.speedBackToNormal": {
+        description:
+          "Small link in the play settings panel, beside the speed, shown when the speed " +
+          "is not normal. It sets the playback speed back to normal (1×). Keep the '×'.",
+      },
+      "audio.playbackBar.playThroughChapters": {
+        description:
+          "Label of a switch in the play settings panel, on a book of the Bible: when on, " +
+          "playback continues from the end of one chapter into the next.",
+      },
+      "audio.playbackBar.playThroughChaptersOn": {
+        description: "Explanation under the 'Play through chapters' switch while it is on.",
+      },
+      "audio.playbackBar.playThroughChaptersOff": {
+        description: "Explanation under the 'Play through chapters' switch while it is off.",
+      },
+      "audio.playbackBar.playThroughMilestones": {
+        description:
+          "Label of a switch in the play settings panel, on a file divided into milestones " +
+          "(sections a person marks in the file): when on, playback continues from one milestone into the next.",
+      },
+      "audio.playbackBar.playThroughMilestonesOn": {
+        description: "Explanation under the 'Play through milestones' switch while it is on.",
+      },
+      "audio.playbackBar.playThroughMilestonesOff": {
+        description: "Explanation under the 'Play through milestones' switch while it is off.",
       },
       "audio.boundaryEditor.title": {
         description:

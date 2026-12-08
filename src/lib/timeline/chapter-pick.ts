@@ -171,7 +171,7 @@ export interface OpenBook {
   fileId: string | null
   chapters: readonly TimelineChapter[]
   cells: readonly CellData[]
-  /** Split into milestones: a pick plays that milestone, and the run stops there. */
+  /** Split into milestones: a pick plays that milestone. */
   oneMilestone?: boolean
 }
 
@@ -198,11 +198,10 @@ export function carryPlayAllOn(
   /** Question 59: "Skip lines with nothing to play" (absent: on). */
   skipSilent = true,
 ): TimelineChapter | null {
-  // Split into milestones plays the page on screen and stops. The arrows
-  // turn the page; starting the next milestone here would play lines the
-  // timeline is no longer drawing.
-  // Sam, Nov 12: nor a run of chosen lines ("Play selected").
-  if (!book || ctx.snapshot || ctx.only || book.oneMilestone) return null
+  // Sam, Dec 7: whether Play goes on at all is the play bar's "Play through"
+  // switch, asked by the caller, split into milestones or not (the caller
+  // turns the page). Sam, Nov 12: never a run of chosen lines ("Play selected").
+  if (!book || ctx.snapshot || ctx.only) return null
   const first = ctx.cells[0]
   if (!first || first.fileId !== book.fileId) return null
   const played = chapterOfCell(book.chapters, first.id)

@@ -238,13 +238,12 @@ describe("Play all carrying on into the next chapter (carryPlayAllOn)", () => {
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "r2v1" })
   })
 
-  // Dev's milestone split (merged into AQU-2503 Nov 27): split into milestones,
-  // Play all plays the page on screen and stops there.
-  it("split into milestones, a run of one milestone carries on into nothing", async () => {
-    expect(carryPlayAllOn({ ...book, oneMilestone: true }, { cells: RUTH.slice(0, 2), projectId: "p1", session }, { playing: true })).toBeNull()
+  // Sam, Dec 7: split into milestones, Play goes on into the next milestone
+  // too when "Play through" is on (the workspace asks the switch first).
+  it("split into milestones, a run of one milestone carries on into the next", async () => {
+    expect(carryPlayAllOn({ ...book, oneMilestone: true }, { cells: RUTH.slice(0, 2), projectId: "p1", session }, { playing: true })).toEqual(CHAPTERS[1])
     await settle()
-    expect(getQueueState().kind).toBe("idle")
-    expect(FakeAudio.instances).toEqual([])
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "r2v1" })
   })
 })
 

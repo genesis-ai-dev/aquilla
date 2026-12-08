@@ -3,6 +3,7 @@ package com.frontierrnd.aquilla
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.view.View
+import android.view.Window
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.DialogFragment
@@ -19,10 +20,14 @@ class MainActivity : NitroActivity() {
   // and any open sheet's own surface are set again here, because those were only set when they were created.
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
+    val dark = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     enableEdgeToEdge()
+    // enableEdgeToEdge reads light/dark from the window's resources, which can still be the old ones here, so the
+    // bar icons are set from the new configuration as well, now and once the switch has settled
+    setBarIcons(window, dark)
+    window.decorView.post { setBarIcons(window, dark) }
     val reload = AndroidHost.reload ?: return
     AndroidHost.attach(this, reload)
-    val dark = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     val attributes = theme.obtainStyledAttributes(intArrayOf(android.R.attr.colorBackground))
     val page = attributes.getColor(0, 0)
     attributes.recycle()
@@ -31,17 +36,19 @@ class MainActivity : NitroActivity() {
     restyleSheets(supportFragmentManager, sheetId, page, dark)
   }
 
+  private fun setBarIcons(window: Window, dark: Boolean) {
+    val bars = WindowCompat.getInsetsController(window, window.decorView)
+    bars.isAppearanceLightStatusBars = !dark
+    bars.isAppearanceLightNavigationBars = !dark
+  }
+
   private fun restyleSheets(manager: FragmentManager, sheetId: Int, page: Int, dark: Boolean) {
     for (fragment in manager.fragments) {
       if (fragment is DialogFragment) {
         val dialog = fragment.dialog
         val sheet = if (sheetId == 0) null else dialog?.findViewById<View>(sheetId)
         sheet?.backgroundTintList = ColorStateList.valueOf(page)
-        dialog?.window?.let { window ->
-          val bars = WindowCompat.getInsetsController(window, window.decorView)
-          bars.isAppearanceLightStatusBars = !dark
-          bars.isAppearanceLightNavigationBars = !dark
-        }
+        dialog?.window?.let { setBarIcons(it, dark) }
       }
       if (fragment.isAdded) restyleSheets(fragment.childFragmentManager, sheetId, page, dark)
     }

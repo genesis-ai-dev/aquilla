@@ -51,6 +51,7 @@ import {
 import { resetSkipSilentLinesPrefCacheForTests, setSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import { nextChapterForPlayAll } from "@/lib/timeline/chapter-pick"
 import { videoSyncAction } from "@/components/timeline/video-sync"
+import { HOLD_SAYS_LOADING_MS } from "./hold-rules"
 import { chapterOfCell, scopeCells, type TimelineChapter } from "@/lib/timeline/sequence-timeline"
 import type { CellData } from "@/hooks/useCells"
 
@@ -2015,8 +2016,13 @@ describe("a line under the film whose take gives up is crossed with the film, ne
     await wait()
     el("b1")!.tick(1)
     await wait()
+    // AQU-2501's one "loading" rule: a hold says "playing" (held) for its
+    // first HOLD_SAYS_LOADING_MS, then "loading", naming b2.
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+    expect(getQueueProgress().held).toBe(true)
+    await wait(HOLD_SAYS_LOADING_MS)
     expect(getQueueState()).toMatchObject({ kind: "loading", cellId: "b2" })
-    await wait(5_900)
+    await wait(5_900 - HOLD_SAYS_LOADING_MS)
     expect(getQueueState()).toMatchObject({ kind: "loading", cellId: "b2" })
     expect(getQueueProgress().currentTime).toBeCloseTo(1, 2)
     await wait(200)

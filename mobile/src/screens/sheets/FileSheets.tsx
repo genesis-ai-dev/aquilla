@@ -427,7 +427,7 @@ function LowMemoryRow() {
 export function ConnectionSheet() {
   const p = usePalette()
   const store = useProject()
-  const { transport } = useApp()
+  const { transport, isOnDisk } = useApp()
   const [ui, uiStore] = useUi()
   const nav = useNav()
   const s = store.settings
@@ -451,7 +451,7 @@ export function ConnectionSheet() {
     store.actAs(next)
     uiStore.stopSelecting()
   }
-  const roleName = (r: string) => r[0]!.toUpperCase() + r.slice(1)
+  const roleName = (r: string) => r[0]!.toUpperCase() + r.slice(1).replace(/_/g, ' ')
   return (
     <SheetScreen title="Connection and data" sub={`${file.book}, ${file.targetLanguage} Bible`} onClose={() => nav.goBack()}>
       <InfoCard>
@@ -463,6 +463,9 @@ export function ConnectionSheet() {
           </Pressable>
         </View>
         <T t="hint" color={p.quiet}>Typing, validating and comments work offline and send later.</T>
+        {isOnDisk ? null : (
+          <T t="hint" color={p.red}>This phone's storage couldn't open, so your work stays only until the app closes. Stay online so it can send.</T>
+        )}
       </InfoCard>
       <GroupLabel>Mobile data</GroupLabel>
       <Group>

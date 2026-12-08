@@ -130,6 +130,54 @@ describe('someone else changed the line', () => {
   })
 })
 
+describe('undo after a teammate', () => {
+  test('undo is refused, with a note, once someone else has changed the line', async () => {
+    const { store } = setup({ remoteEditLineId: 'ps1.3' })
+    const notes: string[] = []
+    store.onNotice((t) => notes.push(t))
+    store.editTarget('ps1.3', 'mine')
+    await store.syncNow()
+    await tick()
+    const theirs = store.line('ps1.3')!.target
+    expect(theirs).toContain('ka ta')
+    store.undo()
+    expect(store.line('ps1.3')!.target).toBe(theirs)
+    expect(notes).toEqual(['Someone changed this line since; undo would overwrite it.'])
+  })
+
+  test('typing after a teammate\'s change starts a new undo step instead of joining the old one', async () => {
+    const { store } = setup({ remoteEditLineId: 'ps1.3' })
+    store.editTarget('ps1.3', 'mine')
+    await store.syncNow()
+    await tick()
+    const theirs = store.line('ps1.3')!.target
+    store.editTarget('ps1.3', `${theirs} more`)
+    store.undo()
+    expect(store.line('ps1.3')!.target).toBe(theirs)
+  })
+})
+
+describe('refused by the server', () => {
+  test('a 403 drops that change with a note, and the rest still send', async () => {
+    const data = makeSampleProject(1_000_000)
+    const transport = new SampleTransport(data, { latencyMs: 1, refuse: (e) => (e.lineId === 'ps1.5' ? 'Contributors and above can edit.' : undefined) })
+    const store = new ProjectStore(data, SAMPLE_ME, transport, new MemoryStorage())
+    const notes: string[] = []
+    store.onNotice((t) => notes.push(t))
+    transport.setOnline(false)
+    store.editTarget('ps1.5', 'refused')
+    store.editTarget('ps1.6', 'accepted')
+    transport.setOnline(true)
+    await store.syncNow()
+    await tick()
+    expect(store.waitingCount).toBe(0)
+    expect(store.status.kind).toBe('synced')
+    expect(store.line('ps1.6')!.rev).toBeGreaterThan(0)
+    expect(notes.length).toBe(1)
+    expect(notes[0]).toContain('Psalms 1:5')
+  })
+})
+
 describe('roles', () => {
   test('a viewer cannot validate and is told who can', () => {
     const { store } = setup()
@@ -137,6 +185,35 @@ describe('roles', () => {
     const r = store.toggleValidation('ps1.5')
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.reason).toContain('Reviewers')
+  })
+  test('the website\'s rules: project leads assign and delete files; labels and milestones are for maintainers unless the project opens them', () => {
+    const { store } = setup()
+    store.setRole(SAMPLE_ME, 'project_lead')
+    expect(store.can('assignWork')).toBe(true)
+    expect(store.can('deleteFile')).toBe(true)
+    expect(store.can('setLabel')).toBe(false)
+    expect(store.can('setMilestone')).toBe(false)
+    store.project.policy = { cellLabelFloor: 'project_lead', milestoneFloor: 'project_lead' }
+    expect(store.can('setLabel')).toBe(true)
+    expect(store.can('setMilestone')).toBe(true)
+    store.setRole(SAMPLE_ME, 'contributor')
+    expect(store.can('assignWork')).toBe(false)
+    expect(store.can('setLabel')).toBe(false)
+    expect(store.setLabel('ps1.1', 'x').ok).toBe(false)
+    store.setRole(SAMPLE_ME, 'owner')
+    expect(store.can('changeLines')).toBe(true)
+  })
+
+  test('resolving a thread someone else opened needs a contributor; your own needs only a commenter', () => {
+    const { store } = setup()
+    const withThread = store.chapterLines('ps1').find((l) => l.comments.length > 0 && l.comments[0]!.author !== SAMPLE_ME)!
+    store.setRole(SAMPLE_ME, 'commenter')
+    expect(store.canResolveComments(withThread.id)).toBe(false)
+    expect(store.resolveComments(withThread.id).ok).toBe(false)
+    expect(store.addComment('ps1.6', 'mine').ok).toBe(true)
+    expect(store.canResolveComments('ps1.6')).toBe(true)
+    store.setRole(SAMPLE_ME, 'contributor')
+    expect(store.resolveComments(withThread.id).ok).toBe(true)
   })
 })
 

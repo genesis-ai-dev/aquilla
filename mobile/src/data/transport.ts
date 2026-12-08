@@ -8,6 +8,12 @@ export type PushResult = {
   accepted: Record<string, number>
   /** Lines someone else changed since our last sync, with who changed them. */
   remote: { line: Line; by: string }[]
+  /**
+   * Changes the server refused for good (a 403: the person's role doesn't allow it). They are dropped from the
+   * outbox with a note, so one refused change never holds up the rest. A failed request (no answer, a 5xx) rejects
+   * instead, and everything stays waiting.
+   */
+  refused?: { lineId: string; reason: string }[]
 }
 
 export interface SyncTransport {
@@ -34,7 +40,13 @@ export class SampleTransport implements SyncTransport {
 
   constructor(
     data: ProjectData,
-    private readonly options: { latencyMs?: number; remoteEditLineId?: string; bibles?: Record<string, Record<string, string>> } = {},
+    private readonly options: {
+      latencyMs?: number
+      remoteEditLineId?: string
+      bibles?: Record<string, Record<string, string>>
+      /** Tests: the server's 403 for an entry, as its reason. */
+      refuse?: (entry: OutboxEntry) => string | undefined
+    } = {},
   ) {
     this.server = JSON.parse(JSON.stringify(data.lines)) as Record<string, Line>
   }
@@ -64,7 +76,13 @@ export class SampleTransport implements SyncTransport {
     await this.wait()
     if (!this.online) throw new Error('No connection')
     const accepted: Record<string, number> = {}
+    const refused: NonNullable<PushResult['refused']> = []
     for (const e of entries) {
+      const reason = this.options.refuse?.(e)
+      if (reason) {
+        refused.push({ lineId: e.lineId, reason })
+        continue
+      }
       const current = this.server[e.lineId]
       const rev = (current?.rev ?? 0) + 1
       if (e.line === null) delete this.server[e.lineId]
@@ -88,7 +106,7 @@ export class SampleTransport implements SyncTransport {
       this.server[target] = changed
       remote.push({ line: changed, by: 'carol' })
     }
-    return { accepted, remote }
+    return { accepted, remote, refused }
   }
 
   async downloadBible(id: string): Promise<Record<string, string>> {

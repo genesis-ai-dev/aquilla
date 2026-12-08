@@ -4,15 +4,20 @@
 
 import { describe, expect, test } from 'bun:test'
 import { makeSampleProject, SAMPLE_ME } from '../src/data/sample'
-import { OUTBOX_KEY, PROJECT_KEY, ProjectStore, SETTINGS_KEY } from '../src/data/store'
+import { OUTBOX_KEY, PROJECT_KEY, ProjectStore, SETTINGS_KEY, STORAGE_VERSION } from '../src/data/store'
 import { MemoryStorage, type KeyValueStorage } from '../src/data/storage'
 import { SampleTransport } from '../src/data/transport'
 
 /** The in-memory fake of the phone's store, counting writes. */
 class FakeDiskStorage extends MemoryStorage {
   writes = 0
+  private all = new Set<string>()
+  keys() {
+    return [...this.all].filter((k) => this.get(k) !== undefined)
+  }
   override set(key: string, value: string) {
     this.writes += 1
+    this.all.add(key)
     super.set(key, value)
   }
 }
@@ -114,13 +119,69 @@ describe('on-phone storage', () => {
       if (key === PROJECT_KEY) projectWrites.push(value.length)
       set(key, value)
     }
-    for (const text of ['K', 'Ka', 'Ka t', 'Ka to']) store.editTarget('ps1.6', text)
+    for (const text of ['K', 'Ka', 'Ka t', 'Ka to']) {
+      store.editTarget('ps1.6', text)
+      await tick(150)
+    }
     expect(projectWrites.length).toBe(0)
-    await tick(350)
+    await tick(2100)
     expect(projectWrites.length).toBe(1)
   })
 
-  test('unreadable storage starts clean instead of crashing', () => {
+  test('a line removed, then put back by undo, is still in its chapter after reopening', () => {
+    const storage = new FakeDiskStorage()
+    const first = launch(storage, { online: false })
+    first.store.removeLine('ps1.4')
+    first.store.insertLine('ps1.1', 'below')
+    first.store.undo()
+    first.store.undo()
+    const order = first.store.chapter('ps1').lineIds
+    expect(order).toContain('ps1.4')
+
+    const second = launch(storage, { online: false })
+    expect(second.store.chapter('ps1').lineIds).toEqual(order)
+    expect(second.store.chapterLines('ps1').map((l) => l.id)).toContain('ps1.4')
+  })
+
+  test('the signed-in person always wins over who the app was acting as', () => {
+    const storage = new FakeDiskStorage()
+    const first = launch(storage, { online: false })
+    first.store.actAs('vera')
+    first.store.editTarget('ps1.6', 'x')
+    first.store.flush()
+    const second = launch(storage, { online: false })
+    expect(second.store.me.id).toBe(SAMPLE_ME)
+  })
+
+  test('stored values carry a version; the first builds\' unversioned values are migrated', () => {
+    const storage = new FakeDiskStorage()
+    const old = launch(new FakeDiskStorage(), { online: false })
+    old.store.editTarget('ps1.6', 'Old build edit')
+    // What the first builds wrote: bare values, and the project copy with who was signed in
+    storage.set(OUTBOX_KEY, JSON.stringify([{ lineId: 'ps1.6', line: old.store.line('ps1.6'), baseRev: 0, queuedAt: 1 }]))
+    storage.set(PROJECT_KEY, JSON.stringify({ data: old.store.project, me: 'vera' }))
+    storage.set(SETTINGS_KEY, JSON.stringify({ readingView: 'source' }))
+
+    const { store } = launch(storage, { online: false })
+    expect(store.line('ps1.6')?.target).toBe('Old build edit')
+    expect(store.settings.readingView).toBe('source')
+    expect(store.me.id).toBe(SAMPLE_ME)
+    store.flush()
+    for (const key of [OUTBOX_KEY, PROJECT_KEY]) expect(JSON.parse(storage.get(key)!).v).toBe(STORAGE_VERSION)
+  })
+
+  test('a value from a newer build is kept aside, never thrown away', () => {
+    const storage = new FakeDiskStorage()
+    const future = JSON.stringify({ v: STORAGE_VERSION + 1, data: [{ something: 'new' }] })
+    storage.set(OUTBOX_KEY, future)
+    const { store } = launch(storage, { online: false })
+    expect(store.waitingCount).toBe(0)
+    const aside = storage.keys().filter((k) => k.startsWith(`${OUTBOX_KEY}.kept.v${STORAGE_VERSION + 1}.`))
+    expect(aside.length).toBe(1)
+    expect(storage.get(aside[0]!)).toBe(future)
+  })
+
+  test('unreadable storage starts clean instead of crashing, and keeps the unreadable value aside', () => {
     const storage = new FakeDiskStorage()
     storage.set(PROJECT_KEY, '{not json')
     storage.set(OUTBOX_KEY, 'nope')
@@ -129,5 +190,6 @@ describe('on-phone storage', () => {
     expect(store.waitingCount).toBe(0)
     expect(store.settings.readingView).toBe('translation')
     expect(store.chapterLines('ps1').length).toBeGreaterThan(0)
+    expect(storage.keys().some((k) => k.startsWith(`${PROJECT_KEY}.kept.unreadable.`))).toBe(true)
   })
 })

@@ -2,7 +2,16 @@
 // kept on the phone, every change applies here first and waits in an outbox, and the sync transport sends it when
 // there is a connection. Nothing in the screens waits on the network.
 
-export type Role = 'viewer' | 'commenter' | 'reviewer' | 'contributor' | 'maintainer'
+export type Role = 'viewer' | 'commenter' | 'reviewer' | 'contributor' | 'project_lead' | 'maintainer' | 'owner'
+
+/** The project's own tiers on top of the role floors, as the website's project record carries them. */
+export type ProjectPolicy = {
+  cellLabelFloor?: 'project_lead' | 'maintainer'
+  milestoneFloor?: 'project_lead' | 'maintainer'
+  sourceTextFloor?: 'contributor' | 'project_lead' | 'maintainer'
+  commentCreateMinRole?: number
+  commentResolveMinRole?: number
+}
 
 export type Person = { id: string; name: string; role: Role }
 
@@ -83,6 +92,7 @@ export type ProjectData = {
   chapters: Record<string, Chapter>
   lines: Record<string, Line>
   otherBibles: OtherBible[]
+  policy?: ProjectPolicy
 }
 
 /** A change waiting to be sent. One per line: later edits to a waiting line replace the earlier one. */
@@ -92,6 +102,8 @@ export type OutboxEntry = {
   line: Line | null
   /** Chapter order after the change, when the change added or removed a line. */
   order?: { chapterId: string; lineIds: string[] }
+  /** Which change set `order`: the highest wins when the outbox is replayed after a restart. */
+  orderSeq?: number
   baseRev: number
   queuedAt: number
 }
@@ -156,6 +168,8 @@ export type UndoEntry = {
   /** Lines as they were before the change (`null` = the line didn't exist). */
   before: Record<string, Line | null>
   orderBefore?: { chapterId: string; lineIds: string[] }
+  /** Someone else has changed one of these lines since; undoing would overwrite their work. */
+  stale?: boolean
 }
 
 export function lineState(line: Line): LineState {

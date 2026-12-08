@@ -26,17 +26,18 @@ import { toOrrin } from './orrin'
 
 // Three keys, so a keystroke never rewrites the whole project: the outbox and the settings are small and written at
 // once (an edit is on disk before the next frame, even if the app is closed right after); the project copy can be
-// large and is written a moment later. On launch, waiting changes are laid back over the project copy, so an edit
-// made just before the app closed is there even when the project copy missed it.
+// large and is written only once changes have paused (the outbox already holds every change since, so the project
+// copy can lag without losing anything). On launch, waiting changes are laid back over the project copy, so an
+// edit made just before the app closed is there even when the project copy missed it.
 export const PROJECT_KEY = 'aquilla.project.v1'
 export const OUTBOX_KEY = 'aquilla.outbox.v1'
 export const SETTINGS_KEY = 'aquilla.settings.v1'
-const SAVE_DELAY_MS = 300
+const SAVE_DELAY_MS = 2000
 const SYNC_DELAY_MS = 700
 const COALESCE_MS = 2 * 60 * 1000
 const UNDO_LIMIT = 100
 
-type PersistedProject = { data: ProjectData; me: string }
+type PersistedProject = { data: ProjectData }
 
 export type ChapterStats = { total: number; validated: number; translated: number; ai: number; empty: number; hidden: number }
 
@@ -52,20 +53,60 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
 }
 
-/** Reads a stored JSON value; a missing or unreadable value gives undefined (the app starts clean, never crashes). */
-function readJson<T>(storage: KeyValueStorage, key: string): T | undefined {
+// Every stored value is { v, data }. STORAGE_VERSION is the shape this build writes; MIGRATIONS[n] turns version n
+// into n + 1. Version 0 is what the first builds wrote (the bare value, no envelope). A value from a newer build, or
+// one that can't be read, is kept aside under its own key (never thrown away) and the app starts clean.
+export const STORAGE_VERSION = 1
+const MIGRATIONS: Record<number, (key: string, data: unknown) => unknown> = {
+  // 0 → 1: the envelope itself; the project copy no longer keeps who was signed in (the signed-in person always wins)
+  0: (key, data) => {
+    if (key === PROJECT_KEY && data && typeof data === 'object' && 'data' in data) return { data: (data as { data: unknown }).data }
+    return data
+  },
+}
+
+export function keptAsideKey(key: string, why: string, at: number) {
+  return `${key}.kept.${why}.${at}`
+}
+
+function readStored<T>(storage: KeyValueStorage, key: string, now: number): T | undefined {
+  let raw: string | undefined
   try {
-    const raw = storage.get(key)
-    return raw === undefined ? undefined : (JSON.parse(raw) as T)
+    raw = storage.get(key)
+    if (raw === undefined) return undefined
+    const parsed = JSON.parse(raw) as unknown
+    const isEnvelope = !!parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof (parsed as { v?: unknown }).v === 'number' && 'data' in parsed
+    let v = isEnvelope ? (parsed as unknown as { v: number }).v : 0
+    let data = isEnvelope ? (parsed as { data: unknown }).data : parsed
+    if (v > STORAGE_VERSION || !Number.isInteger(v) || v < 0) {
+      storage.set(keptAsideKey(key, `v${v}`, now), raw)
+      return undefined
+    }
+    if (v < STORAGE_VERSION) {
+      while (v < STORAGE_VERSION) {
+        data = MIGRATIONS[v]!(key, data)
+        v += 1
+      }
+      writeStored(storage, key, data)
+    }
+    return data as T
   } catch {
+    if (raw !== undefined) storage.set(keptAsideKey(key, 'unreadable', now), raw)
     return undefined
   }
+}
+
+function writeStored(storage: KeyValueStorage, key: string, data: unknown) {
+  storage.set(key, JSON.stringify({ v: STORAGE_VERSION, data }))
 }
 
 export class ProjectStore {
   private data: ProjectData
   private outbox: OutboxEntry[]
   private undoList: UndoEntry[] = []
+  /** Orders the chapter-order changes in the outbox, so the newest order wins on replay (not the outbox position). */
+  private orderSeq = 0
+  private noticeListeners = new Set<(text: string) => void>()
   private listeners = new Set<() => void>()
   private revision = 0
   private meId: string
@@ -84,16 +125,29 @@ export class ProjectStore {
     private readonly storage: KeyValueStorage,
     private readonly now: () => number = () => Date.now(),
   ) {
-    const saved = readJson<PersistedProject>(storage, PROJECT_KEY)
+    const at = now()
+    const saved = readStored<PersistedProject>(storage, PROJECT_KEY, at)
     this.data = saved?.data ?? clone(initial)
-    this.meId = saved?.me ?? me
-    this.outbox = readJson<OutboxEntry[]>(storage, OUTBOX_KEY) ?? []
-    this.settings = { ...defaultSettings, ...readJson<Partial<PhoneSettings>>(storage, SETTINGS_KEY) }
-    for (const entry of this.outbox) {
+    // The signed-in person, always: acting as someone else (actAs) is a sample/test override for this session only
+    this.meId = me
+    const outbox = readStored<OutboxEntry[]>(storage, OUTBOX_KEY, at)
+    this.outbox = Array.isArray(outbox) ? outbox : []
+    this.settings = { ...defaultSettings, ...readStored<Partial<PhoneSettings>>(storage, SETTINGS_KEY, at) }
+    // Waiting changes go back over the project copy: every line as it was last changed, then each chapter's newest
+    // order (by orderSeq; entries from before orderSeq count by their place in the outbox, oldest first)
+    const newestOrder = new Map<string, { seq: number; lineIds: string[] }>()
+    this.outbox.forEach((entry, i) => {
       if (entry.line) this.data.lines[entry.lineId] = clone(entry.line)
       else delete this.data.lines[entry.lineId]
-      const chapter = entry.order ? this.data.chapters[entry.order.chapterId] : undefined
-      if (chapter && entry.order) this.data.chapters[chapter.id] = { ...chapter, lineIds: [...entry.order.lineIds] }
+      if (!entry.order) return
+      const seq = entry.orderSeq ?? i - this.outbox.length
+      const known = newestOrder.get(entry.order.chapterId)
+      if (!known || seq >= known.seq) newestOrder.set(entry.order.chapterId, { seq, lineIds: entry.order.lineIds })
+      this.orderSeq = Math.max(this.orderSeq, seq)
+    })
+    for (const [chapterId, { lineIds }] of newestOrder) {
+      const chapter = this.data.chapters[chapterId]
+      if (chapter) this.data.chapters[chapterId] = { ...chapter, lineIds: [...lineIds] }
     }
     // The first launch keeps the downloaded project on the phone straight away
     if (!saved) this.saveProject()
@@ -121,15 +175,30 @@ export class ProjectStore {
     for (const l of this.listeners) l()
   }
 
+  /** Short notes for the person (a refused change, a refused undo); the app shows them as toasts. */
+  onNotice(listener: (text: string) => void) {
+    this.noticeListeners.add(listener)
+    return () => {
+      this.noticeListeners.delete(listener)
+    }
+  }
+
+  private notice(text: string) {
+    for (const l of this.noticeListeners) l(text)
+  }
+
   private changed(lineIds: string[], order?: OutboxEntry['order']) {
     const at = this.now()
+    const seq = order ? ++this.orderSeq : undefined
     for (const id of lineIds) {
       const line = this.data.lines[id]
       const existing = this.outbox.findIndex((e) => e.lineId === id)
+      const previous = existing >= 0 ? this.outbox[existing] : undefined
       const entry: OutboxEntry = {
         lineId: id,
         line: line ? clone(line) : null,
-        order: order ?? (existing >= 0 ? this.outbox[existing]!.order : undefined),
+        order: order ?? previous?.order,
+        orderSeq: order ? seq : previous?.orderSeq,
         baseRev: line?.rev ?? 0,
         queuedAt: at,
       }
@@ -143,16 +212,17 @@ export class ProjectStore {
   }
 
   private saveOutbox() {
-    this.storage.set(OUTBOX_KEY, JSON.stringify(this.outbox))
+    writeStored(this.storage, OUTBOX_KEY, this.outbox)
   }
 
   private saveProject() {
-    const p: PersistedProject = { data: this.data, me: this.meId }
-    this.storage.set(PROJECT_KEY, JSON.stringify(p))
+    const p: PersistedProject = { data: this.data }
+    writeStored(this.storage, PROJECT_KEY, p)
   }
 
+  /** Debounced: the large project copy is written once changes pause, not while someone types. */
   private scheduleSave() {
-    if (this.saveTimer !== undefined) return
+    if (this.saveTimer !== undefined) clearTimeout(this.saveTimer)
     this.saveTimer = setTimeout(() => {
       this.saveTimer = undefined
       this.saveProject()
@@ -181,13 +251,19 @@ export class ProjectStore {
   }
 
   can(action: Action) {
-    return can(this.me.role, action)
+    return can(this.me.role, action, this.data.policy)
+  }
+
+  /** Resolving a thread: its author needs only the comment floor; anyone else needs the higher one. */
+  canResolveComments(lineId: string) {
+    const opener = this.data.lines[lineId]?.comments[0]?.author
+    return this.can(opener === undefined || opener === this.meId ? 'comment' : 'resolveOthersComments')
   }
 
   /** The (i) text for something I can't do, naming people who can. */
   whyNot(action: Action) {
-    const who = this.data.people.filter((p) => p.id !== this.meId && can(p.role, action)).map((p) => p.name)
-    return whyNot(action, who)
+    const who = this.data.people.filter((p) => p.id !== this.meId && can(p.role, action, this.data.policy)).map((p) => p.name)
+    return whyNot(action, who, this.data.policy)
   }
 
   file(fileId: string): FileInfo {
@@ -303,7 +379,7 @@ export class ProjectStore {
   private record(label: string, lineIds: string[], orderOf?: string, coalesceKey?: string) {
     const last = this.undoList[0]
     const at = this.now()
-    if (coalesceKey && last && last.label === coalesceKey && at - last.at < COALESCE_MS) {
+    if (coalesceKey && last && !last.stale && last.label === coalesceKey && at - last.at < COALESCE_MS) {
       last.at = at
       return
     }
@@ -435,7 +511,10 @@ export class ProjectStore {
   }
 
   resolveComments(lineId: string): Result {
-    if (!this.can('comment')) return { ok: false, reason: this.whyNot('comment') }
+    if (!this.canResolveComments(lineId)) {
+      const opener = this.data.lines[lineId]?.comments[0]?.author
+      return { ok: false, reason: this.whyNot(opener === undefined || opener === this.meId ? 'comment' : 'resolveOthersComments') }
+    }
     const line = this.mustLine(lineId)
     this.record(`Resolved the thread on ${this.refOf(line)}`, [lineId])
     this.data.lines[lineId] = { ...line, commentsResolved: true }
@@ -472,7 +551,7 @@ export class ProjectStore {
   }
 
   setLabel(lineId: string, label: string): Result {
-    if (!this.can('editTranslation')) return { ok: false, reason: this.whyNot('editTranslation') }
+    if (!this.can('setLabel')) return { ok: false, reason: this.whyNot('setLabel') }
     const line = this.mustLine(lineId)
     this.record(`Labelled ${this.refOf(line)}`, [lineId])
     this.data.lines[lineId] = { ...line, label: label.trim() || undefined }
@@ -562,9 +641,18 @@ export class ProjectStore {
     this.emit()
   }
 
+  /**
+   * Undoes the last change. Refused (with a note) when someone else has changed one of its lines since: putting the
+   * old copy back would overwrite their work.
+   */
   undo(): UndoEntry | undefined {
     const entry = this.undoList.shift()
     if (!entry) return undefined
+    if (entry.stale) {
+      this.notice('Someone changed this line since; undo would overwrite it.')
+      this.emit()
+      return undefined
+    }
     const ids = Object.keys(entry.before)
     for (const id of ids) {
       const before = entry.before[id]
@@ -587,7 +675,7 @@ export class ProjectStore {
 
   updateSettings(patch: Partial<PhoneSettings>) {
     this.settings = { ...this.settings, ...patch }
-    this.storage.set(SETTINGS_KEY, JSON.stringify(this.settings))
+    writeStored(this.storage, SETTINGS_KEY, this.settings)
     this.emit()
   }
 
@@ -615,6 +703,11 @@ export class ProjectStore {
       const result = await this.transport.push(sending)
       // Drop what was sent, unless it changed again while sending
       this.outbox = this.outbox.filter((e) => !sending.some((s) => s.lineId === e.lineId && s.queuedAt === e.queuedAt))
+      for (const { lineId, reason } of result.refused ?? []) {
+        const l = this.data.lines[lineId]
+        const ref = l ? this.refOf(l) : 'a line'
+        this.notice(`The server refused your change to ${ref}: ${reason} It stays on this phone only.`)
+      }
       for (const [id, rev] of Object.entries(result.accepted)) {
         const l = this.data.lines[id]
         if (l) this.data.lines[id] = { ...l, rev }
@@ -623,6 +716,8 @@ export class ProjectStore {
         const local = this.data.lines[remote.id]
         const isWaiting = this.outbox.some((e) => e.lineId === remote.id)
         if (!local) continue
+        // Undoing an earlier change to this line would now overwrite theirs
+        for (const u of this.undoList) if (remote.id in u.before) u.stale = true
         if (isWaiting) {
           // My unsent change wins; mark the line so I know someone else touched it too
           this.data.lines[remote.id] = { ...local, remoteChange: { by, at: this.now() } }
@@ -668,7 +763,6 @@ export class ProjectStore {
   /** Sample only: act as another person, to see the Viewer and Contributor screens. */
   actAs(personId: string) {
     this.meId = personId
-    this.scheduleSave()
     this.emit()
   }
 

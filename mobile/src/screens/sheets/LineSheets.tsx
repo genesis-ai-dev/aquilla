@@ -157,7 +157,7 @@ function TargetMenu({ line }: { line: Line }) {
       <Group>
         <Row icon="message-square" label="Comments" right={line.comments.length > 0 ? String(line.comments.length) : undefined} onPress={() => close(() => nav.navigate('Comments', { lineId: line.id }))} />
         <Row icon="flag" label="Footnote" disabledWhy={why('editTranslation')} onPress={() => elsewhere(nav, 'Footnote', 'Footnotes open as a full-height sheet with numbering or lettering and bold, italic and underline. That sheet is designed with rich text, which the phone editor does not have yet.')} />
-        <Row icon="tag" label="Label" right={line.label} disabledWhy={why('editTranslation')} onPress={() => close(() => nav.navigate('Label', { lineId: line.id }))} />
+        <Row icon="tag" label="Label" right={line.label} disabledWhy={why('setLabel')} onPress={() => close(() => nav.navigate('Label', { lineId: line.id }))} />
         <Row icon="paperclip" label="Attach a file" disabledWhy={why('editTranslation')} onPress={() => elsewhere(nav, 'Attach a file', "Attaching opens the phone's file picker. It comes with the media work (areas 5 and 6).")} />
       </Group>
 
@@ -292,7 +292,7 @@ export function CommentsSheet() {
           </View>
         </View>
       ))}
-      {line.comments.length > 0 && !line.commentsResolved && canComment ? (
+      {line.comments.length > 0 && !line.commentsResolved && store.canResolveComments(line.id) ? (
         <Group>
           <Row
             icon="circle-check"

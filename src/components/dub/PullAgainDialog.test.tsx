@@ -10,6 +10,7 @@ function renderDialog(over: Partial<Parameters<typeof PullAgainDialog>[0]> = {})
     line: "701",
     mine: "متّى!",
     theirs: "يا متّى.",
+    referenceName: "207 · Subtitles",
     onReplace: vi.fn(),
     onKeepMine: vi.fn(),
     ...over,
@@ -24,7 +25,7 @@ describe("PullAgainDialog", () => {
     expect(screen.getByText("Pull again into line 701?")).toBeTruthy()
     expect(screen.getByText("Line 701 has your own text. Pulling would replace it.")).toBeTruthy()
     expect(screen.getByText("Yours")).toBeTruthy()
-    expect(screen.getByText("Subtitle now")).toBeTruthy()
+    expect(screen.getByText("Now in 207 · Subtitles")).toBeTruthy()
     const mine = screen.getByTestId("pull-again-mine")
     const theirs = screen.getByTestId("pull-again-theirs")
     expect(mine.textContent).toBe("متّى!")

@@ -12521,18 +12521,19 @@ export function ProjectWorkspace() {
     }
   }, [pairedReference, dubPullReady, dubLinked.links, dubLinked.subtitles, dubPulled, pullDubLines, pullAgainDubLine])
   // Board 80 D: the whole file, from the file ⋯ menu, through its window.
-  const [dubPullWindow, setDubPullWindow] = useState<{ plan: PullPlan | null; status: "loading" | "ready" | "error"; busy: boolean } | null>(null)
+  const [dubPullWindow, setDubPullWindow] = useState<{ plan: PullPlan | null; status: "loading" | "ready" | "error" | "notLinedUp"; busy: boolean } | null>(null)
   const reloadDubSubtitles = dubLinked.reload
   const dubLinksUsable = dubLinked.linksLoaded && !dubLinked.linksError
+  const dubLinkCount = dubLinked.linkRows.length
   const openDubPullWindow = useCallback(async () => {
     setDubPullWindow({ plan: null, status: "loading", busy: false })
     // A fresh read, so the counts are never older than the window. Without
     // the pairings there is nothing honest to count, so that is an error too.
     const fresh = await reloadDubSubtitles()
     setDubPullWindow((cur) => cur && (fresh && dubLinksUsable
-      ? { ...cur, plan: planDubPull(null, fresh), status: "ready" }
+      ? { ...cur, plan: planDubPull(null, fresh), status: dubLinkCount === 0 ? "notLinedUp" : "ready" }
       : { ...cur, status: "error" }))
-  }, [reloadDubSubtitles, dubLinksUsable, planDubPull])
+  }, [reloadDubSubtitles, dubLinksUsable, dubLinkCount, planDubPull])
   const confirmDubPullWindow = useCallback(async () => {
     const plan = dubPullWindow?.plan
     if (!plan) return
@@ -23334,8 +23335,8 @@ export function ProjectWorkspace() {
                 textById={dubLinked.subtitles}
                 cueById={dubCueById}
                 title={t("editor.timeline.cueLinkTitleFiles", {
-                  dub: fileDisplayName(activeFile),
-                  subtitles: fileDisplayName(pairedReference),
+                  open: fileDisplayName(activeFile),
+                  reference: fileDisplayName(pairedReference),
                 })}
                 linkingMode={false}
                 onClose={closeCueLinkDrawer}
@@ -24402,8 +24403,16 @@ export function ProjectWorkspace() {
         <PullLinkedTextDialog
           open
           fileName={activeFile.name}
+          referenceName={pairedReference ? fileDisplayName(pairedReference) : ""}
           languageName={laneLabels[activeLane] || activeLaneTargetLanguage || null}
           plan={dubPullWindow.plan}
+          // With a reference but no pairings yet there is nothing to pull: the
+          // window says to line up first, and offers it.
+          onLineUp={pairedReference && canLineUp ? () => {
+            const refId = pairedReference.id
+            setDubPullWindow(null)
+            void startLineUp(refId)
+          } : undefined}
           status={dubPullWindow.status}
           busy={dubPullWindow.busy}
           onConfirm={() => void confirmDubPullWindow()}
@@ -24417,6 +24426,7 @@ export function ProjectWorkspace() {
           line={pullAgainAsk.line}
           mine={pullAgainAsk.mine}
           theirs={pullAgainAsk.theirs}
+          referenceName={pairedReference ? fileDisplayName(pairedReference) : ""}
           busy={pullAgainAsk.busy}
           onReplace={() => void confirmPullAgain()}
           onKeepMine={() => setPullAgainAsk(null)}

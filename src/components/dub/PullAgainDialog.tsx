@@ -27,12 +27,14 @@ export interface PullAgainDialogProps {
   mine: string
   /** The linked subtitles' text now. */
   theirs: string
+  /** The reference's name, where "theirs" comes from. */
+  referenceName: string
   busy?: boolean
   onReplace(): void
   onKeepMine(): void
 }
 
-export function PullAgainDialog({ open, line, mine, theirs, busy = false, onReplace, onKeepMine }: PullAgainDialogProps) {
+export function PullAgainDialog({ open, line, mine, theirs, referenceName, busy = false, onReplace, onKeepMine }: PullAgainDialogProps) {
   const t = useT()
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next && !busy) onKeepMine() }}>
@@ -44,7 +46,7 @@ export function PullAgainDialog({ open, line, mine, theirs, busy = false, onRepl
         <div className="grid grid-cols-[90px_1fr] items-baseline gap-x-2.5 gap-y-1.5 text-[13px]">
           <span className="text-muted-foreground">{t("editor.dub.pullAgainYours")}</span>
           <span data-testid="pull-again-mine" dir="auto" className="text-[15px] leading-relaxed">{mine}</span>
-          <span className="text-muted-foreground">{t("editor.dub.pullAgainTheirs")}</span>
+          <span className="text-muted-foreground">{t("editor.dub.pullAgainTheirs", { file: referenceName })}</span>
           <span data-testid="pull-again-theirs" dir="auto" className="text-[15px] leading-relaxed">{theirs}</span>
         </div>
         <DialogFooter>

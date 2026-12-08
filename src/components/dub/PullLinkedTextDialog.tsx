@@ -1,11 +1,13 @@
-// "Pull linked text into 207 · Dub": the whole-file pull, which says what it
-// will do before it does it. (COMEANDSEE slice 1, board 80 D2; Q95)
+// "Pull linked text into <file>": the whole-file pull from the reference the
+// file is lined up with, which says what it will do before it does it.
+// (COMEANDSEE slice 1, board 80 D2; Q95)
 //
-// The counts are real, from a fresh read of the Subtitles file taken when the
+// The counts are real, from a fresh read of the reference taken when the
 // window opened. A line with text of its own is never touched, so the numbers
-// are: how many empty lines get text, how many keep their own, how many have no
-// linked subtitle (background speech), and — only when there are any — how
-// many are linked to subtitles not translated yet in this language.
+// are: how many empty lines get text, how many keep their own, how many are
+// paired with nothing, and — only when there are any — how many are paired
+// with lines not translated yet in this language. With no pairings yet it
+// says to line up first, and offers it.
 
 import { Info } from "lucide-react"
 
@@ -24,14 +26,19 @@ import { useT } from "@/lib/i18n/I18nProvider"
 
 export interface PullLinkedTextDialogProps {
   open: boolean
-  /** The Dub file's name. */
+  /** The open file's name. */
   fileName: string
+  /** The reference's name, the file the text comes from. */
+  referenceName: string
   /** The open language's name ("Arabic"), or null when it has none. */
   languageName: string | null
   /** Null while the subtitles are being read, or when the read failed. */
   plan: PullPlan | null
-  status: "loading" | "ready" | "error"
+  /** "notLinedUp": no line is paired with the reference yet. */
+  status: "loading" | "ready" | "error" | "notLinedUp"
   busy?: boolean
+  /** Line up with the reference (shown when it is not lined up yet). */
+  onLineUp?: () => void
   onConfirm(): void
   onCancel(): void
 }
@@ -48,12 +55,14 @@ function CountRow({ count, text, strong, testId }: { count: number; text: string
 export function PullLinkedTextDialog({
   open,
   fileName,
+  referenceName,
   languageName,
   plan,
   status,
   busy = false,
   onConfirm,
   onCancel,
+  onLineUp,
 }: PullLinkedTextDialogProps) {
   const t = useT()
   const fills = plan?.fills.length ?? 0
@@ -64,19 +73,28 @@ export function PullLinkedTextDialog({
           <DialogTitle>{t("editor.dub.pullTitle", { name: fileName })}</DialogTitle>
           <DialogDescription>
             {languageName
-              ? t("editor.dub.pullLead", { language: languageName })
-              : t("editor.dub.pullLeadNoLanguage")}
+              ? t("editor.dub.pullLead", { language: languageName, file: referenceName })
+              : t("editor.dub.pullLeadNoLanguage", { file: referenceName })}
           </DialogDescription>
         </DialogHeader>
 
         {status === "loading" || (status === "ready" && !plan) ? (
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
             <Spinner className="h-3.5 w-3.5" />
-            {t("editor.dub.pullReading")}
+            {t("editor.dub.pullReading", { file: referenceName })}
           </p>
+        ) : status === "notLinedUp" ? (
+          <div data-testid="pull-linked-not-lined-up" className="flex flex-wrap items-center gap-2 text-sm">
+            <span>{t("editor.dub.pullNotLinedUp", { file: referenceName })}</span>
+            {onLineUp && (
+              <Button type="button" size="xs" variant="outline" data-testid="pull-linked-line-up" onClick={onLineUp}>
+                {t("editor.references.lineUp")}
+              </Button>
+            )}
+          </div>
         ) : status === "error" || !plan ? (
           <p data-testid="pull-linked-error" className="text-sm text-red-600 dark:text-red-400">
-            {t("editor.dub.pullOffline")}
+            {t("editor.dub.pullOffline", { file: referenceName })}
           </p>
         ) : (
           <div className="flex flex-col gap-3">

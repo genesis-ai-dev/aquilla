@@ -1097,7 +1097,7 @@ export const editor = defineNamespace({
     // that shows its Subtitles file's lines under them.
     "editor.timeline.referenceLaneSub": "from {file} · reference",
     "editor.timeline.lineUpWith": "Line up with {file}",
-    "editor.timeline.cueLinkTitleFiles": "Pairings · {dub} ← {subtitles}",
+    "editor.timeline.cueLinkTitleFiles": "Pairings · {open} ← {reference}",
     // COMEANDSEE batch 3 (M2, board 18): the References panel in the media
     // view's dock. One-way: a file shows the files it refers to.
     "editor.references.title": "References",
@@ -1280,20 +1280,21 @@ export const editor = defineNamespace({
     "editor.dub.pullLinked": "Pull linked text",
     "editor.dub.pullIntoEmpty": "Pull linked text into empty lines…",
     "editor.dub.pullTitle": "Pull linked text into {name}",
-    "editor.dub.pullLead": "Fills empty lines with the {language} of the subtitles they are linked to.",
-    "editor.dub.pullLeadNoLanguage": "Fills empty lines with the translation of the subtitles they are linked to.",
+    "editor.dub.pullLead": "Fills empty lines with the {language} of the lines of {file} they are paired with.",
+    "editor.dub.pullLeadNoLanguage": "Fills empty lines with the translation of the lines of {file} they are paired with.",
     "editor.dub.pullFills": plural({ one: "empty line will be filled", other: "empty lines will be filled" }),
     "editor.dub.pullKept": plural({ one: "has your text and stays as it is", other: "have your text and stay as they are" }),
-    "editor.dub.pullNoLink": plural({ one: "has no linked subtitle and stays empty", other: "have no linked subtitle and stay empty" }),
+    "editor.dub.pullNoLink": plural({ one: "is paired with nothing and stays empty", other: "are paired with nothing and stay empty" }),
     "editor.dub.pullNotTranslated": plural({
-      one: "is linked to subtitles not translated yet and stays empty",
-      other: "are linked to subtitles not translated yet and stay empty",
+      one: "is paired with lines not translated yet and stays empty",
+      other: "are paired with lines not translated yet and stay empty",
     }),
     "editor.dub.pullUndoNote": "Undo takes the whole pull back in one step.",
     "editor.dub.pullGo": plural({ one: "Fill {count} line", other: "Fill {count} lines" }),
     "editor.dub.pullNothing": "There are no empty lines to fill.",
-    "editor.dub.pullReading": "Reading the linked subtitles…",
-    "editor.dub.pullOffline": "The linked subtitles couldn't be read. Connect to pull linked text.",
+    "editor.dub.pullReading": "Reading {file}…",
+    "editor.dub.pullOffline": "{file} couldn't be read. Connect to pull linked text.",
+    "editor.dub.pullNotLinedUp": "No line is paired with {file} yet. Line up with {file} first.",
     "editor.dub.pulledMark": "pulled from {name}",
     "editor.dub.pullStep": "Pull linked text",
     "editor.dub.pullDone": plural({ one: "Filled {count} line from {name}.", other: "Filled {count} lines from {name}." }),
@@ -1309,12 +1310,12 @@ export const editor = defineNamespace({
     "editor.dub.lineUpInfoLabel": "About lining up",
     "editor.dub.lineUpInfoMore": "A line can cover several of the other file's lines (joined), one of them can cover several lines here (split), and a line with nothing under it stays unpaired. The other file becomes a reference of this one if it isn't already. Neither file's times move.",
     "editor.dub.lineUpGo": "Line up",
-    "editor.dub.changedMark": "subtitle changed",
+    "editor.dub.changedMark": "{file} changed",
     "editor.dub.pullAgain": "Pull again",
     "editor.dub.pullAgainTitle": "Pull again into line {line}?",
     "editor.dub.pullAgainLead": "Line {line} has your own text. Pulling would replace it.",
     "editor.dub.pullAgainYours": "Yours",
-    "editor.dub.pullAgainTheirs": "Subtitle now",
+    "editor.dub.pullAgainTheirs": "Now in {file}",
     "editor.dub.pullAgainKeep": "Keep mine",
     "editor.dub.pullAgainLineChanged": "The line changed while this was open. Nothing was replaced.",
     "editor.history.stepValidate": "Validate line",
@@ -8704,10 +8705,10 @@ export const editor = defineNamespace({
       },
       "editor.timeline.cueLinkTitleFiles": {
         description:
-          "Heading of the Pairings drawer when it pairs two files: the Dub file's heard lines with the " +
-          "Subtitles file's lines. The arrow points from the subtitles to the dub, the way the link goes " +
-          "(the Dub refers to the Subtitles file). Same 'Pairings' as editor.timeline.cueLinkTitle.",
-        placeholders: { dub: "The Dub file's name.", subtitles: "The Subtitles file's name." },
+          "Heading of the Pairings drawer when it pairs two files: the open file's lines with the lines of " +
+          "the reference file it is lined up with. The arrow points from the reference to the open file. " +
+          "Same 'Pairings' as editor.timeline.cueLinkTitle.",
+        placeholders: { open: "The open file's name.", reference: "The reference file's name." },
       },
       "editor.references.title": {
         description:
@@ -9262,26 +9263,39 @@ export const editor = defineNamespace({
         maxLength: 48,
       },
       "editor.dub.pullTitle": {
-        description: "Title of the window that fills a dub file's empty lines from the subtitles they are linked to.",
-        placeholders: { name: "The dub file's name (user content)." },
+        description: "Title of the window that fills a file's empty lines from the lines of a reference file they are paired with.",
+        placeholders: { name: "The open file's name (user content)." },
       },
       "editor.dub.pullLead": {
         description: "First sentence of the pull window.",
-        placeholders: { language: "The target language's name, e.g. 'Arabic'." },
+        placeholders: { language: "The target language's name, e.g. 'Arabic'.", file: "The reference file's name (user content)." },
       },
-      "editor.dub.pullLeadNoLanguage": { description: "First sentence of the pull window, when the language has no name to show." },
+      "editor.dub.pullLeadNoLanguage": {
+        description: "First sentence of the pull window, when the language has no name to show.",
+        placeholders: { file: "The reference file's name (user content)." },
+      },
       "editor.dub.pullFills": { description: "Pull window: follows a bold number, e.g. '612' + ' empty lines will be filled'. No number in the text." },
       "editor.dub.pullKept": { description: "Pull window: follows a bold number of lines that already have their own text and are left unchanged." },
-      "editor.dub.pullNoLink": { description: "Pull window: follows a bold number of lines linked to no subtitle (background speech), left empty." },
-      "editor.dub.pullNotTranslated": { description: "Pull window: follows a bold number of lines whose linked subtitles have no translation yet, left empty." },
+      "editor.dub.pullNoLink": { description: "Pull window: follows a bold number of lines paired with no line of the reference file, left empty." },
+      "editor.dub.pullNotTranslated": { description: "Pull window: follows a bold number of lines whose paired reference lines have no translation yet, left empty." },
       "editor.dub.pullUndoNote": { description: "Pull window: note that one Undo reverses the whole fill." },
       "editor.dub.pullGo": { description: "Pull window's confirm button.", placeholders: { count: "How many lines it fills." }, maxLength: 24 },
       "editor.dub.pullNothing": { description: "Pull window when no line would be filled." },
-      "editor.dub.pullReading": { description: "Pull window while it reads the linked subtitles from the server." },
-      "editor.dub.pullOffline": { description: "Pull window when the linked subtitles could not be read (usually offline)." },
+      "editor.dub.pullReading": {
+        description: "Pull window while it reads the reference file's lines from the server.",
+        placeholders: { file: "The reference file's name (user content)." },
+      },
+      "editor.dub.pullOffline": {
+        description: "Pull window when the reference file could not be read (usually offline).",
+        placeholders: { file: "The reference file's name (user content)." },
+      },
+      "editor.dub.pullNotLinedUp": {
+        description: "Pull window when no line is paired with the reference file yet, so nothing can be pulled. A 'Line up' button follows.",
+        placeholders: { file: "The reference file's name (user content)." },
+      },
       "editor.dub.pulledMark": {
-        description: "Small grey note above a dub line's text saying its text is exactly what was pulled from the linked subtitle file. Lower case, like a caption.",
-        placeholders: { name: "The subtitle file's name (user content)." },
+        description: "Small grey note above a line's text saying its text is exactly what was pulled from a reference file. Lower case, like a caption.",
+        placeholders: { name: "The reference file's name (user content)." },
         maxLength: 40,
       },
       "editor.dub.pullStep": { description: "Name of one step in the edit history (Undo/Redo): text was pulled into dub lines from their linked subtitles.", maxLength: 40 },
@@ -9313,8 +9327,8 @@ export const editor = defineNamespace({
       },
       "editor.dub.lineUpGo": { description: "Line-up window: the button that lines the two files up." },
       "editor.dub.changedMark": {
-        description: "Small amber note above a dub line's text: the subtitle this line was pulled from has changed since. Followed by ' · ' and the 'Pull again' link. Lower case, like a caption.",
-        maxLength: 30,
+        description: "Small amber note above a line's text: the reference line it was pulled from has changed since. Followed by ' · ' and the 'Pull again' link. Lower case, like a caption.",
+        placeholders: { file: "The reference file's name (user content)." },
       },
       "editor.dub.pullAgain": { description: "Link-styled button after the 'subtitle changed' note: fill the dub line with the subtitle's new text.", maxLength: 20 },
       "editor.dub.pullAgainTitle": {
@@ -9327,7 +9341,7 @@ export const editor = defineNamespace({
       },
       "editor.dub.pullAgainLineChanged": { description: "Toast after Replace in the Pull again window when the dub line's text changed while the window was open (an edit here or by someone else): nothing was written." },
       "editor.dub.pullAgainYours": { description: "Pull again window: label beside the line's current text (the user's own).", maxLength: 14 },
-      "editor.dub.pullAgainTheirs": { description: "Pull again window: label beside the linked subtitle's current text.", maxLength: 14 },
+      "editor.dub.pullAgainTheirs": { description: "Pull again window: label beside the paired reference line's current text.", placeholders: { file: "The reference file's name (user content)." } },
       "editor.dub.pullAgainKeep": { description: "Pull again window: button that closes it and leaves the line as it is.", maxLength: 20 },
       "editor.history.stepEditText": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the user edited the translation of a line (one editing session). A short verb phrase.", maxLength: 40 },
       "editor.history.stepValidate": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the user validated (approved) one line's translation. A short verb phrase.", maxLength: 40 },

@@ -9966,7 +9966,7 @@ function EditorRow({
                 className="inline-flex min-w-0 items-center gap-1 text-[11.5px] leading-none text-amber-700 dark:text-amber-400"
               >
                 <TriangleAlert className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span className="truncate">{t("editor.dub.changedMark")}</span>
+                <span className="truncate">{t("editor.dub.changedMark", { file: pullLinkedText?.subtitlesName ?? "" })}</span>
                 {onPullAgainForCell && (
                   <>
                     <span aria-hidden="true">·</span>

@@ -204,12 +204,12 @@ describe("EditorTable — Pull linked text on a Dub line", () => {
 })
 
 // COMEANDSEE slice 2 (board 80 I): "subtitle changed · Pull again".
-describe("EditorTable — subtitle changed · Pull again", () => {
+describe("EditorTable — <reference> changed · Pull again", () => {
   it("replaces the pulled-from mark, and Pull again is a real button for that line", async () => {
     const actions = actionsWith({ holdsLinked: () => true, changedFor: (id: string) => id === "708" })
     renderTable({}, actions)
     const mark = await screen.findByTestId("dub-changed-mark-708")
-    expect(mark.textContent).toBe("subtitle changed·Pull again")
+    expect(mark.textContent).toBe("207 · Subtitles changed·Pull again")
     expect(screen.queryByTestId("dub-pulled-mark-708")).toBeNull()
     const button = within(mark).getByRole("button", { name: "Pull again" })
     fireEvent.click(button)
@@ -232,7 +232,7 @@ describe("EditorTable — subtitle changed · Pull again", () => {
   it("someone who cannot write here sees the note, without the Pull again button", async () => {
     renderTable({ project: projectAt(ROLE.VIEWER) }, actionsWith({ changedFor: (id: string) => id === "708" }))
     const mark = await screen.findByTestId("dub-changed-mark-708")
-    expect(mark.textContent).toBe("subtitle changed")
+    expect(mark.textContent).toBe("207 · Subtitles changed")
     expect(screen.queryByTestId("dub-pull-again-708")).toBeNull()
   })
 })

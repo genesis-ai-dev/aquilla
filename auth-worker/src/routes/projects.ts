@@ -180,6 +180,9 @@ interface FileProjection {
   /** COMEANDSEE slice 2 (Q84): the file's own Delivers (file.delivers.set),
    *  read from files.meta. Omitted when it has none. */
   delivers?: "text" | "audio" | "text_and_audio"
+  /** The file's added references (file.references.set), read from
+   *  files.meta: the other files it shows as read-only rows. Omitted when none. */
+  references?: string[]
   /**
    * What the audio-VTT import did about drift, read from
    * `meta.aquillaImport.audioVtt.timebase`. Only ever present on an audio-cue
@@ -263,6 +266,7 @@ export async function loadFilesByProject(
     let coreMediaUrl: string | undefined
     let timingMode: "dubbing" | "audioFirst" | undefined
     let delivers: "text" | "audio" | "text_and_audio" | undefined
+    let references: string[] | undefined
     let audioVttTimebase: FileProjection["audioVttTimebase"]
     let trackOverrides: FileProjection["trackOverrides"]
     let displayLabel: string | undefined
@@ -273,6 +277,7 @@ export async function loadFilesByProject(
           coreMediaUrl?: unknown
           timingMode?: unknown
           delivers?: unknown
+          references?: unknown
           trackOverrides?: unknown
           source_text_direction?: string
           target_text_direction?: string
@@ -307,6 +312,10 @@ export async function loadFilesByProject(
         if (typeof m.coreMediaUrl === "string" && m.coreMediaUrl.trim()) coreMediaUrl = m.coreMediaUrl
         if (m.timingMode === "dubbing" || m.timingMode === "audioFirst") timingMode = m.timingMode
         if (m.delivers === "text" || m.delivers === "audio" || m.delivers === "text_and_audio") delivers = m.delivers
+        if (Array.isArray(m.references)) {
+          const ids = m.references.filter((id): id is string => typeof id === "string" && id.length > 0)
+          if (ids.length > 0) references = ids
+        }
         // `scale` is the only required field: a drift measured from the words
         // is exact even when neither frame rate could be named, so the labels
         // are optional by design and a record without a finite scale is noise.
@@ -361,6 +370,7 @@ export async function loadFilesByProject(
       ...(coreMediaUrl ? { coreMediaUrl } : {}),
       ...(timingMode ? { timingMode } : {}),
       ...(delivers ? { delivers } : {}),
+      ...(references ? { references } : {}),
       ...(audioVttTimebase ? { audioVttTimebase } : {}),
       ...(trackOverrides ? { trackOverrides } : {}),
       ...(displayLabel ? { displayLabel } : {}),

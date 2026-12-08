@@ -4216,6 +4216,17 @@ case 'cell.audio.attach': {
       return ['files']
     }
 
+    case 'file.references.set': {
+      // Rebuild path; the dispatch path (handlers/file-references-set.ts)
+      // uses the same shared SQL builder.
+      const p = event.payload as EventPayloads['file.references.set']
+      if (!event.fileId) {
+        throw new Error(`file.references.set event ${event.id} is missing fileId`)
+      }
+      stmts.push(buildFileReferencesSetStmt(db, event.projectId, event.fileId, event.id, p.references))
+      return ['files']
+    }
+
     case 'file.corpus.set': {
       const p = event.payload as EventPayloads['file.corpus.set']
       if (!event.fileId) {
@@ -4851,6 +4862,51 @@ export function buildFileDeliversSetStmt(
         WHERE id = ? AND project_id = ?`,
     )
     .bind(delivers, eventId, fileId, projectId)
+}
+
+/**
+ * A file's added references: the stored list, `files.meta.references`, set
+ * whole (or removed when empty) — the same shape as buildFileDeliversSetStmt.
+ * Total, for the rebuild: anything that is not a file id string, a repeat, or
+ * the file itself is dropped, never thrown on. Shared by the live handler and
+ * the rebuild projection.
+ */
+export function cleanFileReferences(fileId: string, references: unknown): string[] {
+  if (!Array.isArray(references)) return []
+  const out: string[] = []
+  for (const id of references) {
+    if (typeof id === 'string' && id && id !== fileId && !out.includes(id)) out.push(id)
+  }
+  return out
+}
+
+export function buildFileReferencesSetStmt(
+  db: AquillaDb,
+  projectId: string,
+  fileId: string,
+  eventId: string,
+  references: unknown,
+): AquillaStatement {
+  const NOW = "(extract(epoch from now()) * 1000)::bigint"
+  const list = cleanFileReferences(fileId, references)
+  if (list.length === 0) {
+    return db
+      .prepare(
+        `UPDATE files
+            SET meta = (COALESCE(NULLIF(meta, ''), '{}')::jsonb - 'references')::text,
+                event_id = ?, updated_at = ${NOW}
+          WHERE id = ? AND project_id = ?`,
+      )
+      .bind(eventId, fileId, projectId)
+  }
+  return db
+    .prepare(
+      `UPDATE files
+          SET meta = (COALESCE(NULLIF(meta, ''), '{}')::jsonb || jsonb_build_object('references', ?::jsonb))::text,
+              event_id = ?, updated_at = ${NOW}
+        WHERE id = ? AND project_id = ?`,
+    )
+    .bind(JSON.stringify(list), eventId, fileId, projectId)
 }
 
 export function buildFileTimingSetStmt(

@@ -202,6 +202,11 @@ export type EventKind =
   // in files.meta JSON. Non-chain-mutating; project lead floor, like the
   // language's Delivers choice and the file's timing.
   | 'file.delivers.set'
+  // The other files of the project this file shows beside its own lines, as
+  // read-only reference rows (References panel, "Add a reference"), stored in
+  // files.meta JSON as the whole list. One-way; the import-made anchor
+  // (anchorFileId) is separate. Non-chain-mutating; project lead floor.
+  | 'file.references.set'
   // Sidebar folder / corpus group for a file, stored in files.meta JSON.
   // Non-chain-mutating; contributor-level — same class as file.rename (label
   // cleanup), not track structure. Null clears the file back to Ungrouped.
@@ -1383,6 +1388,11 @@ export interface EventPayloads {
   // files.meta JSON; null clears it (a Dub then delivers Audio again).
   'file.delivers.set': {
     delivers: 'text' | 'audio' | 'text_and_audio' | null
+  }
+  // The file's added references: the whole list of file ids, in the order
+  // they were added, stored in files.meta.references; [] removes the key.
+  'file.references.set': {
+    references: string[]
   }
   // Stage 1: ONE track's presentation delta, merged per-field into
   // files.meta.trackOverrides[trackId]. `patch: null` deletes the entry —

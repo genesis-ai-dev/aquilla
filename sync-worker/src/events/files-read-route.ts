@@ -105,6 +105,9 @@ interface FileSummary {
   /** COMEANDSEE slice 2 (Q84): the file's own Delivers (file.delivers.set),
    *  read from meta. Null ⇒ none of its own (a Dub then delivers Audio). */
   delivers: 'text' | 'audio' | 'text_and_audio' | null
+  /** The file's added references (file.references.set), read from meta: the
+   *  ids of the other files it shows as read-only rows. [] ⇒ none. */
+  references: string[]
   /**
    * What the audio-VTT import did about drift, read from
    * `meta.aquillaImport.audioVtt.timebase`. Null on every file that is not an
@@ -198,6 +201,7 @@ function mapRow(row: FileRowRaw): FileSummary {
     coreMediaUrl?: string
     timingMode?: string
     delivers?: unknown
+    references?: unknown
     trackOverrides?: unknown
     aquillaImport?: { audioVtt?: { timebase?: unknown } }
     corpusMarker?: unknown
@@ -225,6 +229,7 @@ function mapRow(row: FileRowRaw): FileSummary {
     coreMediaUrl: meta.coreMediaUrl ?? null,
     timingMode: meta.timingMode === 'dubbing' || meta.timingMode === 'audioFirst' ? meta.timingMode : null,
     delivers: meta.delivers === 'text' || meta.delivers === 'audio' || meta.delivers === 'text_and_audio' ? meta.delivers : null,
+    references: Array.isArray(meta.references) ? meta.references.filter((id): id is string => typeof id === 'string') : [],
     audioVttTimebase: normalizeTimebase(meta.aquillaImport?.audioVtt?.timebase),
     trackOverrides: normalizeTrackOverrides(meta.trackOverrides),
     corpusMarker: resolveCorpusMarker(meta) ?? null,

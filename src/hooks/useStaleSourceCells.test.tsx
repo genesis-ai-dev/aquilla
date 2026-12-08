@@ -397,4 +397,51 @@ describe("useStaleSourceCells", () => {
     expect(syncPosts()).toBe(before)
     fetchSpy.mockRestore()
   })
+
+  it("calls onMirrorSynced only when the lazy-pull sync actually mirrored files or cells", async () => {
+    const onMirrorSynced = vi.fn()
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ranSync: true,
+            filesMirrored: 2,
+            cellsMirrored: 120,
+            more: false,
+            touchedFileIds: ["f1", "f2"],
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ranSync: false,
+            filesMirrored: 0,
+            cellsMirrored: 0,
+            more: false,
+          }),
+          { status: 200 },
+        ),
+      )
+    fetchMock.mockResolvedValue(makeResponse([]))
+
+    const { rerender } = renderHook(
+      ({ fileId }) =>
+        useStaleSourceCells({ projectId: "p1", fileId, getToken, onMirrorSynced }),
+      { initialProps: { fileId: "f1" } },
+    )
+    await waitFor(() => expect(onMirrorSynced).toHaveBeenCalledTimes(1))
+    expect(onMirrorSynced).toHaveBeenCalledWith({
+      filesMirrored: 2,
+      cellsMirrored: 120,
+      touchedFileIds: ["f1", "f2"],
+    })
+
+    // Switching to another file when the link is caught up (idle) does NOT fire onMirrorSynced.
+    rerender({ fileId: "f2" })
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    expect(onMirrorSynced).toHaveBeenCalledTimes(1)
+    fetchSpy.mockRestore()
+  })
 })

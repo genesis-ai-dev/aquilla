@@ -75,7 +75,6 @@ import { handleMigrateWebhookRequest } from "./events/migrate-webhook-route"
 import { handleSourceUploadRequest } from "./events/source-upload-route"
 import { handleRevisionsRequest } from "./events/revisions-route"
 import { handleExportSourceRequest } from "./events/export-route"
-import { handleExportBundleRequest } from "./events/export-bundle-route"
 import { handleOriginalDownloadRequest } from "./events/original-download-route"
 import { handleOriginalsBundleRequest } from "./events/originals-bundle-route"
 import { handleRebuildProjectionRequest } from "./events/rebuild"
@@ -99,6 +98,7 @@ import { handleBranchingSearchPassagesRequest } from "./events/branching-search-
 import { handleCommentsReadRequest } from "./events/comments-read-route"
 import { handleCellAttachmentsReadRequest } from "./events/cell-attachments-read-route"
 import { handleConceptsReadRequest } from "./events/concepts-read-route"
+import { handleTermPronunciationRequest } from "./term-pronunciation"
 import { handleConceptOccurrencesRequest } from "./events/concept-occurrences-route"
 import { handleTerminologyScanRequest } from "./events/terminology-scan-route"
 import { handleCellBacktranslationsReadRequest } from "./events/cell-backtranslations-read-route"
@@ -534,7 +534,7 @@ const worker = {
     if (memberActivityResponse) return withCors(memberActivityResponse, request)
     const staleSourceResponse = await handleStaleSourceRequest(request, env)
     if (staleSourceResponse) return withCors(staleSourceResponse, request)
-    const linkSyncResponse = await handleLinkSyncRequest(request, env)
+    const linkSyncResponse = await handleLinkSyncRequest(request, env, routeCtx)
     if (linkSyncResponse) return withCors(linkSyncResponse, request)
     const mergeSiblingResponse = await handleMergeSiblingRequest(request, env)
     if (mergeSiblingResponse) return withCors(mergeSiblingResponse, request)
@@ -552,6 +552,8 @@ const worker = {
     if (terminologyScanResponse) return withCors(terminologyScanResponse, request)
     const conceptsReadResponse = await handleConceptsReadRequest(request, env)
     if (conceptsReadResponse) return withCors(conceptsReadResponse, request)
+    const termPronunciationResponse = await handleTermPronunciationRequest(request, env)
+    if (termPronunciationResponse) return withCors(termPronunciationResponse, request)
     const btReadResponse = await handleCellBacktranslationsReadRequest(request, env)
     if (btReadResponse) return withCors(btReadResponse, request)
     const glossReadResponse = await handleCellGlossesReadRequest(request, env)
@@ -649,8 +651,6 @@ const worker = {
     if (revisionsResponse) return revisionsResponse
     const exportSourceResponse = await handleExportSourceRequest(request, env)
     if (exportSourceResponse) return exportSourceResponse
-    const exportBundleResponse = await handleExportBundleRequest(request, env)
-    if (exportBundleResponse) return exportBundleResponse
     const originalDownloadResponse = await handleOriginalDownloadRequest(request, env)
     if (originalDownloadResponse) return originalDownloadResponse
     const originalsBundleResponse = await handleOriginalsBundleRequest(request, env)

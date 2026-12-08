@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react"
 import { SearchSelect } from "@/components/ui/search-select"
-import { SettingMovedNote } from "@/components/settings/SettingMovedNote"
-import { settingMovedNotesShowing } from "@/lib/settings/setting-moved"
-import { authorNameFor, LOCAL_AUTHOR_NAME_SETTING_ID } from "@/lib/store/local-author-name"
+import { authorNameFor } from "@/lib/store/local-author-name"
 import { notifySmartExtensionsChanged } from "@/lib/tools/smart-extensions-enabled"
 import { Navigate, useLocation, useParams, useNavigate, useSearchParams, type Location } from "react-router-dom"
 import {
@@ -24,6 +22,7 @@ import { LoadingPanel } from "@/components/ui/loading-overlay"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Switch } from "@/components/ui/switch"
+import { DEFAULT_EXAMPLE_VALIDATION, type DraftingExampleValidation } from "../../db/shared/drafting-settings"
 import { OptionalMark } from "@/components/ui/field"
 import { Slider } from "@/components/ui/slider"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
@@ -112,6 +111,8 @@ import { ChecksRow, InstructionsRow } from "./ProjectSettings/AiGuidanceRows"
 import {
   resolveTimingLocked,
   createProjectLane,
+  fetchNewLaneGrantCandidates,
+  type NewLaneGrantPicks,
   renameProjectLane,
   setProjectLaneArchived,
   setProjectLaneDelivers,
@@ -250,7 +251,7 @@ interface SavedSettings {
   temperature: number
   top_k: number
   contextSize: ContextSize
-  useOnlyValidatedExamples: boolean
+  exampleValidation: DraftingExampleValidation
   main_chat_language: string
   fewShotExampleFormat: "source-and-target" | "target-only"
   completionBatchSize: number
@@ -319,7 +320,7 @@ function readSavedSettings(project: ProjectRecord): SavedSettings {
     temperature: project.completionSettings?.temperature ?? 0.3,
     top_k: project.completionSettings?.top_k ?? DEFAULT_APPROVED_EXAMPLE_COUNT,
     contextSize: project.completionSettings?.contextSize ?? "medium",
-    useOnlyValidatedExamples: true,
+    exampleValidation: project.completionSettings?.exampleValidation ?? DEFAULT_EXAMPLE_VALIDATION,
     main_chat_language: project.completionSettings?.main_chat_language ?? "",
     fewShotExampleFormat: project.completionSettings?.fewShotExampleFormat ?? "source-and-target",
     completionBatchSize: project.completionSettings?.completionBatchSize ?? MAX_BATCH_COMPLETIONS,
@@ -607,6 +608,8 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       allowDuplicateName?: boolean
       /** Media redesign: the add form's Delivers choice. */
       delivers?: LaneDelivers
+      /** AQU-2355: the people and teams ticked to get the new lane too. */
+      grants?: NewLaneGrantPicks
     },
   ) => {
     const jwt = session?.jwt
@@ -620,6 +623,13 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
     if (result.kind === "malformed_code") return "malformed_code" as const
     return "invalid" as const
   }, [session?.jwt, id, refreshSharedSettingsAfterWrite])
+
+  // AQU-2355: who the add form offers the new lane to.
+  const loadGrantCandidates = useCallback(async () => {
+    const jwt = session?.jwt
+    if (!jwt || !id) return null
+    return fetchNewLaneGrantCandidates(jwt, id)
+  }, [session?.jwt, id])
 
   // Media redesign slice 1: the "Delivers" choice on one language row.
   const setLaneDelivers = useCallback(async (laneId: string, delivers: LaneDelivers): Promise<LaneDeliversOutcome> => {
@@ -764,7 +774,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
   const canChangeShared = canEditShared && showsShared
   const {
     name, provider, endpoint, apiKey, model, maxTokens, temperature,
-    top_k: topK, contextSize, fewShotExampleFormat,
+    top_k: topK, contextSize, exampleValidation, fewShotExampleFormat,
     main_chat_language: mainChatLanguage, completionBatchSize, validationBatchSize,
     liveBacktranslation, backtranslationModel,
     autoSyncEnabled, autoSyncInterval, validationCount, validationCountAudio,
@@ -1026,8 +1036,6 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
         }
       : { id: "section-bible-resources", label: t("bibleData.card.title"), keywords: ["bible resources", "aquifer", "bibletranslation", "reference", "scholarly", "translation notes"] },
     { id: "section-import", label: t("projectSettings.section.import"), keywords: ["import", "usfm", "front matter", "book title", "book name", "introduction", "toc", "running header", "paratext", "door43"] },
-    // AQU-2259: only the "this setting moved" note is left here, until it expires.
-    { id: "section-user", label: t("projectSettings.section.user"), keywords: ["username", "author"], visible: settingMovedNotesShowing() },
     // AQU-1993: self-service, so it is NOT in the Members pane — that pane can
     // be hidden by the organization's member-list policy, which would hide the
     // way out from the very people who need it.
@@ -1062,6 +1070,9 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
     { id: "section-terminology", label: t("projectSettings.section.terminology"), keywords: ["terminology", "termbase", "glossary", "concepts", "matching", "prefix", "prefixes", "suffix", "suffixes", "affix", "affixes", "marks", "vowel points", "forms"] },
     { id: "section-termbase-sharing", label: t("projectSettings.section.termbaseSharing"), keywords: ["term base", "termbase", "publish", "subscribe", "org", "shared", "glossary"], visible: SHOW_TERMBASE_SHARING_IN_SETTINGS },
     { id: "section-ai-metrics", label: t("projectSettings.section.aiMetrics"), keywords: ["post-edit", "edit distance", "ai metrics", "magnitude", "levenshtein", "ned", "biblica"] },
+    // AQU-2811: the user's own ElevenLabs key (per user + device), also under
+    // Voice — Integrations is where people look to connect an outside account.
+    { id: "section-elevenlabs", label: t("projectSettings.section.elevenLabs"), keywords: ["elevenlabs", "eleven labs", "integration", "api key", "connect", "disconnect", "tts", "voices"] },
     // Monday.com board sync — cloud (synced) projects only: the link lives on
     // the server against the project's org connection.
     { id: "section-monday", label: t("projectSettings.section.monday"), keywords: ["monday", "integration", "board", "push", "progress sync", "project management"], visible: isCloudProject },
@@ -1147,7 +1158,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       description: t("projectSettings.group.generalDescription"),
       icon: SlidersHorizontal,
       hub: "project",
-      sectionIds: ["section-project-info", "section-languages", "section-cell-editing", "section-bible-resources", "section-import", "section-user", "section-leave-project"],
+      sectionIds: ["section-project-info", "section-languages", "section-cell-editing", "section-bible-resources", "section-import", "section-leave-project"],
     },
     {
       id: "members",
@@ -1218,7 +1229,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       description: t("projectSettings.group.integrationsDescription"),
       icon: Plug,
       hub: "integrations",
-      sectionIds: ["section-local-folder-sync", "section-monday", "section-airtable"],
+      sectionIds: ["section-local-folder-sync", "section-elevenlabs", "section-monday", "section-airtable"],
     },
     {
       id: "experimental",
@@ -1315,7 +1326,6 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       "section-languages",
       "section-bible-resources",
       "section-import",
-      "section-user",
       "section-leave-project",
       "section-members",
       "section-instructions",
@@ -1333,6 +1343,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       "section-terminology",
       "section-termbase-sharing",
       "section-local-folder-sync",
+      "section-elevenlabs",
       "section-monday",
       "section-airtable",
       "section-ai-metrics",
@@ -1662,6 +1673,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
             laneRecords={isCloudProject ? sharedLanes ?? undefined : undefined}
             onRenameLane={isCloudProject ? renameLane : undefined}
             onCreateLane={isCloudProject ? createLane : undefined}
+            onLoadGrantCandidates={isCloudProject ? loadGrantCandidates : undefined}
             onSetLaneArchived={isCloudProject ? setLaneArchived : undefined}
             onSetLaneDelivers={isCloudProject ? setLaneDelivers : undefined}
             onLoadLaneLastChange={isCloudProject ? loadLaneLastChange : undefined}
@@ -1959,21 +1971,6 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
           </div>
         )}
 
-        {searchGroupLabel("section-user")}
-        {sectionsToRender.some((s) => s.id === "section-user") && (
-          <div id="section-user">
-            <SettingsGroup label={t("projectSettings.section.user")}>
-              {/* AQU-2259: a person's own setting, so it lives in Preferences now. */}
-              <SettingMovedNote
-                to="/preferences"
-                target={LOCAL_AUTHOR_NAME_SETTING_ID}
-                where={[t("nav.account.preferences"), t("common.general")]}
-                onNavigate={requestNavigate}
-              />
-            </SettingsGroup>
-          </div>
-        )}
-
         {searchGroupLabel("section-leave-project")}
         {id && sectionsToRender.some((s) => s.id === "section-leave-project") && (
           <div id="section-leave-project">
@@ -2133,15 +2130,38 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                 }
               />
               <SettingsRow
-                label={<label htmlFor="validated-only">{t("projectSettings.ai.approvedExamplesOnlyLabel")}</label>}
-                description={t("projectSettings.ai.approvedExamplesOnlyDescription")}
+                saveId="draftingSettings.exampleValidation"
+                label={<label htmlFor="example-validation">{t("projectSettings.ai.exampleValidationLabel")}</label>}
+                description={t("projectSettings.ai.exampleValidationDescription")}
+                info={{
+                  label: t("projectSettings.ai.exampleValidationInfoAria"),
+                  content: t("projectSettings.ai.exampleValidationInfo"),
+                  testId: "settings-example-validation-info",
+                }}
                 control={
-                  <Switch
-                    id="validated-only"
-                    checked
-                    disabled
-                    aria-label={t("projectSettings.ai.approvedExamplesOnlyLabel")}
-                  />
+                  <Select
+                    items={{
+                      all: t("projectSettings.ai.exampleValidationAll"),
+                      validated: t("projectSettings.ai.exampleValidationValidated"),
+                      "fully-validated": t("projectSettings.ai.exampleValidationFullyValidated"),
+                    }}
+                    value={exampleValidation}
+                    onValueChange={(value) => {
+                      if (value && value !== exampleValidation) setDrafting("exampleValidation", value)
+                    }}
+                    disabled={!canChangeShared}
+                  >
+                    <SelectTrigger id="example-validation" aria-label={t("projectSettings.ai.exampleValidationLabel")} className="w-56 bg-background">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem value="all">{t("projectSettings.ai.exampleValidationAll")}</SelectItem>
+                        <SelectItem value="validated">{t("projectSettings.ai.exampleValidationValidated")}</SelectItem>
+                        <SelectItem value="fully-validated">{t("projectSettings.ai.exampleValidationFullyValidated")}</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
                 }
               />
               <SettingsRow
@@ -2921,6 +2941,19 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                 existingFiles={(project?.files ?? []).map((f) => ({ id: f.id, name: f.name }))}
                 getToken={getTokenForUpstreamPanel}
               />
+            </SettingsGroup>
+          </div>
+        )}
+
+        {searchGroupLabel("section-elevenlabs")}
+        {sectionsToRender.some((s) => s.id === "section-elevenlabs") && (
+          <div id="section-elevenlabs">
+            {/* AQU-2811: the same connect card as Voice, so connecting or
+                disconnecting here is the same key (src/lib/audio/elevenlabs/key.ts). */}
+            <SettingsGroup label={t("projectSettings.section.elevenLabs")}>
+              <SettingsRow label={t("projectSettings.elevenLabs.keyLabel")} description={t("projectSettings.voice.elevenLabsHelp")} block>
+                <ElevenLabsConnectCard projectId={id} session={session} />
+              </SettingsRow>
             </SettingsGroup>
           </div>
         )}

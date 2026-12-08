@@ -169,7 +169,7 @@ export const editor = defineNamespace({
       one: "{count} cell with stale source",
       other: "{count} cells with stale source",
     }),
-    "editor.reimport.sourceReview": "The source text changed in a re-import. The translation was kept. Validating this cell clears the highlight.",
+    "editor.reimport.sourceReview": "Re-importing updated the source text and kept your translation. Validate this line to clear the highlight.",
     "editor.reimport.sourceReviewInfo": "Why this line is highlighted",
 
     // — Per-cell action rail ————————————————————————————————————————
@@ -190,12 +190,25 @@ export const editor = defineNamespace({
       one: "Show {count} more cell",
       other: "Show {count} more cells",
     }),
-    "editor.health.estimatePending": "Automatic estimate pending",
+    "editor.health.estimatePending": "Waiting for more validated lines",
     "editor.health.estimate": "Automatic estimate {raw}%",
-    "editor.health.estimateTrend": "Automatic estimate {raw}% · local trend {trend}%",
-    "editor.health.evidenceUnavailable": "Pre-translation source evidence unavailable",
-    "editor.health.evidence": "Source evidence {raw}%",
-    "editor.health.evidenceTrend": "Source evidence {raw}% · local trend {trend}%",
+    "editor.health.estimateTrend": "Automatic estimate {raw}% · nearby average {trend}%",
+    "editor.health.evidenceUnavailable": "No project source match yet",
+    "editor.health.evidence": "Project source match {raw}%",
+    "editor.health.evidenceTrend": "Project source match {raw}% · nearby average {trend}%",
+    "editor.health.projectBasedNote": plural({
+      one: "Estimated from {count} validated line in this project.",
+      other: "Estimated from {count} validated lines in this project.",
+    }),
+    "editor.health.projectBasedDraftNote": plural({
+      one: "Estimated from {count} translated draft in this project.",
+      other: "Estimated from {count} translated drafts in this project.",
+    }),
+    "editor.health.consistencyLabel": "Project consistency",
+    "editor.health.consistencyHelp": "Matches how your project translates similar source lines.",
+    "editor.health.naturalnessLabel": "Project naturalness",
+    "editor.health.naturalnessHelp": "Matches the wording and flow of validated lines in this project.",
+    "editor.health.signalsHeading": "What stood out",
     "editor.ai.copyError": "Copy error",
     "editor.ai.copyErrorDone": "Copied",
 
@@ -560,6 +573,8 @@ export const editor = defineNamespace({
     // — Column names, reused wherever the two sides are named ——————————
     "editor.column.source": "Source",
     "editor.column.target": "Target",
+    "editor.column.resizeSplit": "Resize the Source and Target columns",
+    "editor.column.splitValue": "Source {source}%, Target {target}%",
 
     // — View-settings popover ————————————————————————————————————————
     "editor.view.settings": "Editor settings",
@@ -1202,6 +1217,8 @@ export const editor = defineNamespace({
     "editor.timeline.takeMenuSplitAtPlayhead": "Split at the playhead",
     "editor.timeline.takeMenuApprove": "Approve this take",
     "editor.timeline.takeMenuApprovePiece": "Approve this piece",
+    // AQU-2733: only the vote the app cast when you recorded it so far.
+    "editor.timeline.takeMenuApproveAuto": "Approved automatically — approve it yourself",
     "editor.timeline.takeMenuUnapprove": "Remove my approval",
     "editor.timeline.takeMenuRename": "Rename…",
     "editor.timeline.takeMenuDeleteTake": "Delete take",
@@ -1506,7 +1523,6 @@ export const editor = defineNamespace({
     // AQU-646: the video pane, the pairing overlay, and the small lane
     // affordances. Keyed 2026-08-20 — these surfaces were authored inline
     // while the dubbing workflow was being designed.
-    "editor.timeline.videoPaneTitle": "Film",
     // The media view's Text panel: its tab, and its name in the Panels menu.
     // (AQU-1119 named it, as a heading over the dialogue table.) It says
     // "Text" and not "Source text" because SOURCE and TARGET are the two
@@ -1650,6 +1666,8 @@ export const editor = defineNamespace({
     "editor.station.approved": "Approved",
     "editor.station.version": "Version {n}",
     "editor.station.approve": "Approve",
+    "editor.station.approveAuto": "Approve it yourself",
+    "editor.station.approvedAuto": "Approved automatically",
     "editor.station.approveTip": "Approve the clip on {line} (A)",
     "editor.station.approveTakeTip": "Approve the take (A)",
     "editor.station.undoTip": "Undo your last change to this recording",
@@ -1819,13 +1837,13 @@ export const editor = defineNamespace({
     "editor.dock.film": "Film",
     "editor.dock.bottomLeft": "Bottom left",
     "editor.dock.bottomRight": "Bottom right",
-    "editor.dock.fullScreenTip": "Full screen: fold everything else ({keys})",
+    "editor.dock.fullScreenTip": "Full screen: hide everything else ({keys})",
     "editor.dock.restoreTip": "Restore the other panels ({keys})",
     "editor.dock.restore": "Restore the other panels",
     "editor.dock.restoreShort": "Restore",
-    "editor.dock.foldAreaTip": "Fold this area ({keys}). Nothing is left behind; the Panels button brings it back.",
-    "editor.dock.foldTimelineTip": "Fold the timeline ({keys}). Nothing is left behind; the Panels button brings it back.",
-    "editor.dock.foldTimeline": "Fold the timeline",
+    "editor.dock.foldAreaTip": "Hide this area ({keys}). Nothing is left behind; the Panels button brings it back.",
+    "editor.dock.foldTimelineTip": "Hide timeline ({keys}). Nothing is left behind; the Panels button brings it back.",
+    "editor.dock.foldTimeline": "Hide timeline",
     "editor.dock.moreTip": "Move this panel, or more",
     "editor.dock.timelineMoreTip": "Timeline settings",
     // Sentence case mid-sentence (Sam, Oct 27): "Move to bottom left".
@@ -1842,16 +1860,16 @@ export const editor = defineNamespace({
     "editor.dock.panels": "Panels",
     "editor.dock.panelsTip": "Panels · {keys}",
     "editor.dock.whereTimeline": "Across the top",
-    "editor.dock.stateFolded": "folded",
+    "editor.dock.stateFolded": "hidden",
     "editor.dock.stateBehind": "a tab behind {panel}",
     "editor.dock.stateFull": "full screen",
-    "editor.dock.fullNote": "Full screen folded {folded}. Restoring unfolds just those.",
+    "editor.dock.fullNote": "Full screen hid {folded}. Restoring shows just those.",
     "editor.dock.fullOn": "Full screen is on",
     "editor.dock.fullInfoAria": "About full screen",
     "editor.dock.foldedTimeline": "the timeline",
     "editor.dock.foldedBottomLeft": "the bottom left",
     "editor.dock.foldedBottomRight": "the bottom right",
-    "editor.dock.foldedLeftPanel": "the left panel",
+    "editor.dock.foldedLeftPanel": "the left panel (down to its icons)",
     "editor.dock.resetLayout": "Reset layout",
     "editor.dock.resetInfoAria": "About your layout",
     "editor.dock.rememberedNote": "Remembered for you, for this file. Your teammates keep their own arrangement of {file}.",
@@ -1863,14 +1881,14 @@ export const editor = defineNamespace({
       "Reset layout returns to the starting layout for a scripture book: the timeline tall above the text.",
     "editor.dock.startPlain":
       "Reset layout returns to the starting layout: the timeline above the film and the text, at their usual sizes.",
-    "editor.dock.keysHint": "Panels {panels} · Full screen {full} · Fold {fold} · Restore {restore}",
+    "editor.dock.keysHint": "Panels {panels} · Full screen {full} · Hide {fold} · Restore {restore}",
     "editor.dock.statusTip": "Status: click for the details",
     "editor.dock.statusTitle": "{file} · status",
     "editor.dock.lastSaved": "Last saved {when}",
     "editor.dock.statusCloseNote": "Esc or a click elsewhere closes this.",
     "editor.dock.filmChange": "Change or clear the film…",
-    "editor.dock.filmHide": "Fold the film",
-    "editor.dock.filmShow": "Show the film panel",
+    "editor.dock.filmHide": "Hide film",
+    "editor.dock.filmShow": "Show film",
     "editor.timeline.folderExpandAria": "Show the tracks in {name}",
     "editor.timeline.folderCollapseAria": "Hide the tracks in {name}",
     "editor.timeline.trackMenuAria": "Track options for {name}",
@@ -2120,7 +2138,7 @@ export const editor = defineNamespace({
     "editor.row.hideCell": "Hide cell",
     "editor.row.showCell": "Show cell",
     "editor.row.hiddenBadgeTooltip":
-      "Hidden — not shown to translators and left out of exports.",
+      "Hidden from translators and left out of exports.",
     "editor.row.hiddenBadgeAria": "Hidden cell",
     // Deliberately NOT plural()-wrapped: "hidden" does not inflect, and the
     // indicator sits in a crowded toolbar where the shortest true string wins.
@@ -2142,13 +2160,13 @@ export const editor = defineNamespace({
     "editor.row.aligningStyles": "{cellRef}: Aligning styles…",
     "editor.row.draftPreviewReady": "{cellRef}: Translation preview available",
     "editor.assurance.validatedWithInfractions":
-      "Validation is authoritative, but automatic checks still found an issue.",
+      "A person validated this line, but automatic checks still found an issue.",
     "editor.assurance.validatedClean":
-      "Human review is complete. Automatic check results remain available as context.",
+      "A person validated this line, and automatic checks found no issues.",
     "editor.assurance.lowerSupport":
-      "Lower health — review terminology and context closely.",
+      "This line differs from similar validated lines in your project. Check its terms and wording.",
     "editor.assurance.betterSupport":
-      "Better health — human review is still required.",
+      "This line matches your project's validated lines well. A reviewer still needs to validate it.",
 
     // AQU-646, keyed 2026-08-20: the audio-VTT import dialog, the character-
     // sheet import dialog, the character-check drawer and the pairing drawer.
@@ -2502,6 +2520,12 @@ export const editor = defineNamespace({
     "editor.format.underlineTooltip": "Underline (Cmd+U)",
     "editor.format.strikethrough": "Strikethrough",
     "editor.format.code": "Inline code",
+    "editor.format.menu": "Formatting",
+    "editor.format.styleSegmentsOnly":
+      "This InDesign file carries its formatting in style segments, so bold and "
+      + "italic are not typed in here. Turn on “{option}” to see each segment "
+      + "and drag its edges.",
+    "editor.format.unavailable": "Click into the text first.",
     "editor.conflict.changedElsewhere": "This cell changed elsewhere while you were editing.",
     "editor.conflict.discardAndReload": "Discard and reload",
     "editor.footnotes.deletePrompt": "Delete footnote {label}?",
@@ -2587,8 +2611,15 @@ export const editor = defineNamespace({
 
     // — Audio validation (AQU-490): the same control, one vote per TAKE ——
     "editor.audioValidation.notValidatedTooltip": "Audio not validated — click to validate",
+    // AQU-2733: your only vote is the one the app cast when you recorded it.
+    "editor.audioValidation.autoValidatedTooltip": "Validated automatically when you recorded it — click to validate it yourself",
+    "editor.audioValidation.ariaAutoValidated": "Audio validated automatically — {ref}. Click to validate it yourself.",
     "editor.audioValidation.outOfScopeTooltip": "Outside your assigned files",
     "editor.audioValidation.unavailableTooltip": "Audio validation unavailable",
+    // AQU-2585: a project rule names itself.
+    "editor.audioValidation.roleFloorTooltip": "Only {role} and above can validate recordings in this project.",
+    "editor.audioValidation.namedValidatorsOnlyTooltip":
+      "Only the people named in this project's settings can validate recordings.",
     "editor.audioValidation.noAudioTooltip": "No audio to validate",
     "editor.audioValidation.ariaNoAudio": "No audio to validate — {ref}.",
     "editor.audioValidation.checkingTooltip": "Checking for audio…",
@@ -2602,6 +2633,8 @@ export const editor = defineNamespace({
       "Audio validated by others — {ref}. Click to add your validation.",
     "editor.audioValidation.ariaValidatedNoAction": "Audio validated — {ref}.",
     "editor.audioValidation.validateThisTake": "Validate this take",
+    "editor.audioValidation.validatedAutomatically": "Validated automatically",
+    "editor.audioValidation.validateItYourself": "Validate it yourself",
     "editor.audioValidation.validateThisPiece": "Validate this piece",
     "editor.audioValidation.ariaPiecesOneByOne":
       "You have validated {done} of {total} pieces — {ref}. Open the list to validate each piece.",
@@ -2675,7 +2708,7 @@ export const editor = defineNamespace({
     "editor.lane.setTargetLanguage": "Set target language",
     "editor.lane.changeTargetLanguage": "Change target language",
     "editor.lane.changeTargetLanguageItem": "Change target language…",
-    "editor.lane.addLaneItem": "Add language lane…",
+    "editor.lane.addLaneItem": "Manage language lanes…",
     "editor.lane.searchPlaceholder": "Search language lanes…",
     "editor.lane.searchAriaLabel": "Search language lanes",
     "editor.lane.searchEmpty": "No language lanes found.",
@@ -2797,8 +2830,8 @@ export const editor = defineNamespace({
     "editor.source.idmlProtected":
       "IDML source text is protected because changing it would break the link to the original InDesign layout.",
     "editor.source.formattingLossTooltip":
-      "Source has inline formatting that the target does not preserve. Formatting " +
-      "will be lost on export.",
+      "The source text has styling (like italics or footnotes) missing from this " +
+      "translation, so that styling won't appear in exports.",
 
     // — AI drafting on the target side ————————————————————————————
     "editor.ai.draftBadge": "AI draft · review required",
@@ -2835,16 +2868,16 @@ export const editor = defineNamespace({
       other: "{count} endorsements · health {percent}%",
     }),
     "editor.expansion.lowerSupport":
-      "Lower health — review terminology and context closely.",
+      "This line differs from similar validated lines in your project. Check its terms and wording.",
     "editor.expansion.betterSupport":
-      "Better health — human review is still required.",
+      "This line matches your project's validated lines well. A reviewer still needs to validate it.",
 
     // — Expansion tab: back-translation ————————————————————————————
     "editor.bt.label": "Back-translation",
     "editor.bt.explainTooltip":
-      "A literal back-translation into your source language, for comparing with " +
-      "the original. AI can misread, and the statistical gloss tracks your corpus " +
-      "— treat both as checks, not proof.",
+      "A literal translation back into your source language so you can check the " +
+      "meaning. Both AI and the word-for-word gloss can make mistakes, so compare " +
+      "them against the original.",
     "editor.bt.needsAiTooltip":
       "Sign in or add an AI model in project settings to generate back-translations",
     "editor.bt.regenerateTooltip": "Regenerate back-translation",
@@ -2853,11 +2886,11 @@ export const editor = defineNamespace({
     "editor.bt.contributorRequired": "Contributor+ required to edit back-translations",
     "editor.bt.failed": "Back-translation failed",
     "editor.bt.translateFirst":
-      "Translate this cell first to generate a back-translation.",
+      "Translate this line first to generate a back-translation.",
     "editor.bt.staleWarning":
-      "This back-translation describes an earlier version of the translation",
+      "The translation changed after this back-translation was made.",
     "editor.bt.emptyPitch":
-      "Reverse-translate this cell literally, then compare the result with the source.",
+      "Generate a literal back-translation of this line to check its meaning against the source.",
     "editor.bt.readingItBack": "Generating back-translation…",
     "editor.bt.readItBack": "Generate back-translation",
     "editor.bt.needsAiHint":
@@ -2869,24 +2902,28 @@ export const editor = defineNamespace({
     "editor.bt.freshLabel": "Matches this translation",
     "editor.bt.pairsDisagree": "Statistical gloss differs",
     "editor.bt.pairsLive":
-      "Statistical gloss from project pairs — updates as you translate",
+      "Word-for-word gloss from your project's translations — updates as you work",
     "editor.bt.usePairsInstead": "Use this gloss",
     "editor.bt.statisticalGloss": "Statistical gloss",
-    "editor.bt.statisticalGlossSub": "— word-for-word, from this project's own pairs",
+    "editor.bt.statisticalGlossSub": "— word-for-word, from this project's translations",
     "editor.bt.glossDescriptor":
-      "Direct word-for-word translation, built from this project's translated pairs.",
+      "Word-for-word gloss built from this project's existing translations.",
     "editor.bt.aiHeading": "AI back-translation",
     "editor.bt.aiDescriptor":
-      "A smoothed, re-worded reading of the translation, generated by AI.",
+      "Natural-sounding back-translation written by AI.",
     "editor.bt.glossNotEnoughPairs":
-      "Not enough translated pairs in this project to build a gloss yet.",
+      "Translate a few more lines in this project to build a word-for-word gloss.",
     "editor.bt.glossDisclaimer":
-      "Built statistically from this project's translated pairs — no AI involved. " +
-      "It's only as good as the corpus so far: expect rough, literal, sometimes " +
-      "wrong word choices. Use it as a hint, not a reading.",
+      "Built from your project's existing translations without AI. Early on, word " +
+      "choices will be rough and literal — use it as a quick cross-check.",
     "editor.bt.glossEditTooltip": "Correct this gloss",
     "editor.bt.glossEditAria": "Correct the statistical gloss",
     "editor.bt.glossCorrected": "Corrected by a translator",
+    // AQU-2736: a person's work stays on screen and is named as theirs.
+    "editor.bt.glossStaleWarning": "Corrected for an earlier version of the translation",
+    "editor.bt.correctedHeading": "Back-translation (by a translator)",
+    "editor.bt.correctedDescriptor": "Written or corrected by a translator. Automatic updates leave it alone.",
+    "editor.bt.confirmReplaceCorrected": "A translator wrote this back-translation. Replace it with a new AI back-translation?",
     "editor.bt.glossEditHint":
       "Your correction replaces the gloss for everyone on this project, and " +
       "teaches these word choices to the glosses of other cells. Clear the box " +
@@ -2903,7 +2940,7 @@ export const editor = defineNamespace({
     "editor.btColumn.hide": "Hide the back-translation column",
     "editor.btColumn.options": "Back-translation options",
     "editor.btColumn.about":
-      "Each translation, translated back so you can check that the meaning carried over. It is a check, not proof.",
+      "Translates each line back into the source language so you can check the meaning.",
     "editor.btColumn.liveLabel": "Update as translations change",
     "editor.btColumn.liveDescription":
       "For everyone on this project. Each saved translation is back-translated, which uses AI credits.",
@@ -2939,8 +2976,8 @@ export const editor = defineNamespace({
     "editor.audio.recordShort": "Record",
     "editor.audio.heardLineAt": "Heard line · {range}",
     "editor.audio.heardLineShared": plural({
-      one: "Also performs {count} other subtitle line — a new or different take changes it too.",
-      other: "Also performs {count} other subtitle lines — a new or different take changes those too.",
+      one: "Shared with {count} other subtitle line — changing this recording updates that line too.",
+      other: "Shared with {count} other subtitle lines — changing this recording updates those lines too.",
     }),
 
     // — Recording tab: the take that plays, and the others (2026-09-29) ————
@@ -2995,7 +3032,7 @@ export const editor = defineNamespace({
     "editor.cellLabel.add": "Add label",
     "editor.cellLabel.edit": "Edit label",
     "editor.metadata.showOnCells": "Show {key} on cells",
-    "editor.issues.none": "No translation rule issues on this cell.",
+    "editor.issues.none": "No check warnings on this line.",
     "editor.issues.waived": "Waived",
     "editor.issues.notYetValidated":
       "Not yet validated — confidence on this line is still low",
@@ -3678,6 +3715,17 @@ export const editor = defineNamespace({
       "editor.station.approve": {
         description: "Button in the Station's heading that approves the open recording.",
       },
+      "editor.station.approveAuto": {
+        description:
+          "The Station's Approve button when the only approval you have on the recording is the one the " +
+          "app gave automatically when you recorded it: pressing it makes the approval your own.",
+        maxLength: 24,
+      },
+      "editor.station.approvedAuto": {
+        description:
+          "A recording's state in the Station's heading when the only approval on it is the one the app gave " +
+          "automatically to the person who recorded it; it still waits for a person's approval. Follows a clock sign.",
+      },
       "editor.station.approveTip": {
         description: "Tooltip of the Station's Approve button; A is its keyboard shortcut.",
         placeholders: {
@@ -4251,44 +4299,44 @@ export const editor = defineNamespace({
       "editor.dock.fullScreenTip": {
         description:
           "Tooltip and screen-reader name of a panel's full-screen button: it " +
-          "folds every other panel (and the left sidebar) so this one fills the " +
+          "hides every other panel (and the left sidebar) so this one fills the " +
           "media view. Not browser full screen — the window does not change.",
         placeholders: { keys: "A keyboard shortcut as this computer writes it, e.g. ⌘⇧F on a Mac or Ctrl+Shift+F elsewhere. Never translate." },
       },
       "editor.dock.restoreTip": {
         description:
           "Tooltip and screen-reader name of that same button while its panel is " +
-          "full screen: it unfolds exactly the panels full screen folded.",
+          "full screen: it shows again exactly the panels full screen hid.",
         placeholders: { keys: "The key that does the same, 'Esc'. Never translate." },
       },
       "editor.dock.restore": {
         description:
           "Screen-reader name of the Restore button in the Panels menu, which " +
-          "unfolds the panels full screen folded, putting the media view back " +
+          "shows again the panels full screen hid, putting the media view back " +
           "as it was.",
       },
       "editor.dock.foldAreaTip": {
         description:
-          "Tooltip and screen-reader name of an area's fold button (a minus " +
+          "Tooltip and screen-reader name of an area's hide button (a minus " +
           "sign): the area disappears completely, and the Panels button at the " +
           "top right of the media view brings it back.",
         placeholders: { keys: "A keyboard shortcut as this computer writes it, e.g. ⌘⇧F on a Mac or Ctrl+Shift+F elsewhere. Never translate." },
       },
       "editor.dock.foldTimelineTip": {
         description:
-          "Tooltip and screen-reader name of the timeline's fold button (a minus " +
+          "Tooltip and screen-reader name of the timeline's hide button (a minus " +
           "sign beside 'Tracks'): the timeline disappears completely, and the " +
           "Panels button brings it back.",
         placeholders: { keys: "A keyboard shortcut as this computer writes it, e.g. ⌘⇧F on a Mac or Ctrl+Shift+F elsewhere. Never translate." },
       },
       "editor.dock.foldTimeline": {
-        description: "Menu item in the timeline's ⋯ menu that folds the timeline away completely.",
+        description: "Menu item in the timeline's ⋯ menu that hides the timeline completely. Its twin in the Panels menu shows it again.",
       },
       "editor.dock.moreTip": {
         description:
           "Tooltip and screen-reader name of the ⋯ button on a panel's strip, " +
           "which opens a menu to move the panel to the other area, make it full " +
-          "screen or fold it.",
+          "screen or hide it.",
       },
       "editor.dock.timelineMoreTip": {
         description:
@@ -4349,7 +4397,7 @@ export const editor = defineNamespace({
       "editor.dock.panels": {
         description:
           "Label of the button at the top right of the media view that lists its " +
-          "panels, shows any that are folded, and resets the layout — and the heading " +
+          "panels, shows any that are hidden, and resets the layout — and the heading " +
           "over the list of panels in its menu (shown in capitals there).",
         maxLength: 14,
       },
@@ -4360,12 +4408,12 @@ export const editor = defineNamespace({
       "editor.dock.whereTimeline": {
         description:
           "Where the timeline is, in the hover text of its row in the Panels menu: it " +
-          "always runs across the top of the media view and never moves (it can only be folded).",
+          "always runs across the top of the media view and never moves (it can only be hidden).",
       },
       "editor.dock.stateFolded": {
         description:
           "Lower-case word joined after a place with ' · ' in a Panels menu row's tooltip " +
-          "(e.g. 'Bottom left · folded'): the panel is folded away.",
+          "(e.g. 'Bottom left · hidden'): the panel is hidden.",
       },
       "editor.dock.stateBehind": {
         description:
@@ -4376,7 +4424,7 @@ export const editor = defineNamespace({
       "editor.dock.stateFull": {
         description:
           "Lower-case words joined after a place with ' · ' in a Panels menu row's tooltip: " +
-          "this panel is full screen, everything else folded.",
+          "this panel is full screen, everything else hidden.",
       },
       "editor.dock.fullOn": {
         description:
@@ -4386,33 +4434,34 @@ export const editor = defineNamespace({
       },
       "editor.dock.restoreShort": {
         description:
-          "The Restore button on that line: unfolds what full screen folded. Its screen-reader " +
+          "The Restore button on that line: shows again what full screen hid. Its screen-reader " +
           "name is editor.dock.restore. Short.",
         maxLength: 12,
       },
       "editor.dock.fullNote": {
         description:
           "Opened by the (i) on the full-screen line in the Panels menu, beneath that line: what " +
-          "full screen folded, and that restoring unfolds only those.",
+          "full screen hid, and that restoring shows only those.",
         placeholders: {
           folded:
             "A comma-separated list built from 'the timeline', 'the bottom left', " +
-            "'the bottom right' and 'the left panel'.",
+            "'the bottom right' and 'the left panel (down to its icons)'.",
         },
       },
       "editor.dock.foldedTimeline": {
-        description: "One entry in the list of what full screen folded (see editor.dock.fullNote).",
+        description: "One entry in the list of what full screen hid (see editor.dock.fullNote).",
       },
       "editor.dock.foldedBottomLeft": {
-        description: "One entry in the list of what full screen folded (see editor.dock.fullNote): the bottom-left area.",
+        description: "One entry in the list of what full screen hid (see editor.dock.fullNote): the bottom-left area.",
       },
       "editor.dock.foldedBottomRight": {
-        description: "One entry in the list of what full screen folded (see editor.dock.fullNote): the bottom-right area.",
+        description: "One entry in the list of what full screen hid (see editor.dock.fullNote): the bottom-right area.",
       },
       "editor.dock.foldedLeftPanel": {
         description:
-          "One entry in the list of what full screen folded (see editor.dock.fullNote): " +
-          "the app's left sidebar (files, search, voices…), folded to its icons.",
+          "One entry in the list of what full screen hid (see editor.dock.fullNote): " +
+          "the app's left sidebar (files, search, voices…). Full screen does not hide it " +
+          "completely, it narrows it to its column of icons, so the entry says so in brackets.",
       },
       "editor.dock.resetLayout": {
         description:
@@ -4422,7 +4471,7 @@ export const editor = defineNamespace({
       "editor.dock.fullInfoAria": {
         description:
           "Screen-reader name of the small (i) button on the full-screen line in the Panels menu, " +
-          "which opens what full screen folded (editor.dock.fullNote) beneath the line.",
+          "which opens what full screen hid (editor.dock.fullNote) beneath the line.",
       },
       "editor.dock.resetInfoAria": {
         description:
@@ -4452,7 +4501,7 @@ export const editor = defineNamespace({
         placeholders: {
           panels: "Shortcut, e.g. ⌘\\. Never translate.",
           full: "Shortcut, e.g. ⌘⇧F. Never translate.",
-          fold: "Shortcut, e.g. ⌘⇧H. Never translate.",
+          fold: "Shortcut for Hide, e.g. ⌘⇧H. Never translate.",
           restore: "Shortcut, 'Esc'. Never translate.",
         },
       },
@@ -4476,10 +4525,12 @@ export const editor = defineNamespace({
         description: "Item in the film button's menu that opens the dialog to change or clear the linked video.",
       },
       "editor.dock.filmHide": {
-        description: "Item in the film button's menu that folds the film's panel away.",
+        description: "Item in the film button's menu that hides the film's panel. Its twin is editor.dock.filmShow.",
       },
       "editor.dock.filmShow": {
-        description: "Item in the film button's menu that brings the folded film panel back.",
+        description:
+          "Item in the film button's menu that shows the hidden film panel again. Its twin is editor.dock.filmHide. " +
+          "Also the caption of the recording window's button that brings the film back beside the recorder.",
       },
       "editor.timeline.folderExpandAria": {
         description:
@@ -4890,8 +4941,31 @@ export const editor = defineNamespace({
         placeholders: { raw: "Score as a whole-number percentage." },
       },
       "editor.health.evidenceTrend": {
-        description: "Same as the source evidence line, with the local trend after a middle dot.",
-        placeholders: { raw: "Score as a whole-number percentage.", trend: "Local trend as a whole-number percentage." },
+        description: "Same as the source match line, with the nearby average after a middle dot.",
+        placeholders: { raw: "Score as a whole-number percentage.", trend: "Nearby average as a whole-number percentage." },
+      },
+      "editor.health.projectBasedNote": {
+        description: "Note in the Cell Details -> Health tab explaining that the composite score is estimated from validated lines in this project.",
+        placeholders: { count: "Number of validated project lines used as the baseline." },
+      },
+      "editor.health.projectBasedDraftNote": {
+        description: "Note in the Cell Details -> Health tab when the estimate uses translated drafts as the baseline because fewer than 8 lines are validated.",
+        placeholders: { count: "Number of translated draft lines used as the baseline." },
+      },
+      "editor.health.consistencyLabel": {
+        description: "Card heading for the project-based consistency sub-score inside Cell Details -> Health.",
+      },
+      "editor.health.consistencyHelp": {
+        description: "Short plain-language explanation under the Project consistency sub-score.",
+      },
+      "editor.health.naturalnessLabel": {
+        description: "Card heading for the project-based naturalness sub-score inside Cell Details -> Health.",
+      },
+      "editor.health.naturalnessHelp": {
+        description: "Short plain-language explanation under the Project naturalness sub-score.",
+      },
+      "editor.health.signalsHeading": {
+        description: "Subheading above specific words, typo suggestions, or missing project terms flagged on the line.",
       },
       "editor.ai.copyError": {
         description: "Small button in the AI status popover that copies the raw error text to the clipboard. Imperative.",
@@ -6523,6 +6597,23 @@ export const editor = defineNamespace({
           "search filter that looks only at translated text, as the badge marking a search " +
           "hit as target-language, and interpolated into other strings. Must pair " +
           "contrastively with editor.column.source.",
+      },
+      "editor.column.resizeSplit": {
+        description:
+          "Screen-reader name of the drag handle on the line between the editing table's " +
+          "Source and Target columns; dragging it widens one column and narrows the other. " +
+          "Imperative. Source and Target should match editor.column.source and editor.column.target.",
+      },
+      "editor.column.splitValue": {
+        description:
+          "What a screen reader announces as the position of the drag handle between the Source " +
+          "and Target columns: each column's share of the table's width. {source} and {target} " +
+          "are whole numbers; keep the percent sign as your language writes it. Source and Target " +
+          "should match editor.column.source and editor.column.target.",
+        placeholders: {
+          source: "The Source column's share of the width, a whole number from 0 to 100.",
+          target: "The Target column's share of the width, a whole number from 0 to 100.",
+        },
       },
       "editor.view.settings": {
         description:
@@ -8921,6 +9012,12 @@ export const editor = defineNamespace({
           "line) crosses it. Greyed out when the playhead is not on this take.",
         maxLength: 32,
       },
+      "editor.timeline.takeMenuApproveAuto": {
+        description:
+          "Item in a take's right-click menu when the only approval you have on the take is the one the app " +
+          "gave automatically when you recorded it: choosing it makes the approval your own (it does not remove it).",
+        maxLength: 60,
+      },
       "editor.timeline.takeMenuDeletePiece": {
         description:
           "Item in a take's right-click menu when the take has been cut: deletes only this " +
@@ -9541,6 +9638,32 @@ export const editor = defineNamespace({
           "whole code block.",
         maxLength: 18,
       },
+      "editor.format.menu": {
+        description:
+          "Tooltip and screen-reader name of the icon-only button in a focused "
+          + "cell's floating action rail that opens the bold/italic/underline "
+          + "buttons. The noun for the act of styling text, not a file format.",
+        maxLength: 20,
+      },
+      "editor.format.styleSegmentsOnly": {
+        description:
+          "Text inside that menu when the cell comes from an InDesign (IDML) "
+          + "file, where formatting belongs to the source's style segments "
+          + "rather than to marks the translator types. Two sentences: why the "
+          + "buttons are not here, then what to switch on instead. The curly "
+          + "quotes around the placeholder name a checkbox in the view menu.",
+        placeholders: {
+          option:
+            "The exact, already-translated name of that view option "
+            + "('Visible style segments') — translate it the same way here.",
+        },
+      },
+      "editor.format.unavailable": {
+        description:
+          "Shown in place of the formatting buttons in the rare case the menu "
+          + "is open with no live text cursor to apply a mark to. It tells the "
+          + "user the one thing that fixes it. Full sentence.",
+      },
       "editor.conflict.changedElsewhere": {
         description:
           "Amber banner above the editor when a teammate (or another device) " +
@@ -9891,6 +10014,18 @@ export const editor = defineNamespace({
           "they can spot themselves. Parenthesised, second person.",
         maxLength: 12,
       },
+      "editor.audioValidation.autoValidatedTooltip": {
+        description:
+          "AQU-2733. Tooltip on the audio validation control when the viewer's only vote on the " +
+          "recording is the one the app cast for them automatically when they recorded it. A click " +
+          "turns it into their own validation. The word is 'validate', never 'approve'.",
+      },
+      "editor.audioValidation.ariaAutoValidated": {
+        description:
+          "AQU-2733. Screen-reader name of the audio validation button when the viewer's only vote is " +
+          "the automatic one from recording the take. A click makes it their own validation.",
+        placeholders: { ref: "The line's reference, e.g. 'GEN 1:1'." },
+      },
       "editor.audioValidation.notValidatedTooltip": {
         description:
           "Tooltip on the audio validation control when the line's recording has not " +
@@ -9904,8 +10039,27 @@ export const editor = defineNamespace({
       },
       "editor.audioValidation.unavailableTooltip": {
         description:
-          "Tooltip when the viewer's role or the project's named-validator list does " +
-          "not let them validate recordings at all.",
+          "Fallback reason when a project rule does not let the viewer validate " +
+          "recordings and the rule cannot be named (an unknown role floor).",
+      },
+      "editor.audioValidation.roleFloorTooltip": {
+        description:
+          "Why the viewer cannot validate a recording: the project lets only this role " +
+          "and the roles above it validate audio. Shown in the audio validation control " +
+          "and behind the (i) of a greyed 'Approve this take' in a take's menu. One short " +
+          "sentence. The word is 'validate', never 'approve'. {role} is already a plural " +
+          "role noun, so the sentence takes a plural verb.",
+        placeholders: {
+          role: "Plural name of the lowest role that may validate audio in this project, " +
+            "e.g. \"Project Leads\" or \"Maintainers\", as common.role.* is translated.",
+        },
+      },
+      "editor.audioValidation.namedValidatorsOnlyTooltip": {
+        description:
+          "Why the viewer cannot validate a recording: the project's settings name the " +
+          "people who may validate audio, and the viewer is not one of them. Shown in the " +
+          "audio validation control and behind the (i) of a greyed 'Approve this take' in " +
+          "a take's menu. The word is 'validate', never 'approve'.",
       },
       "editor.audioValidation.ariaValidatedByOthers": {
         description:
@@ -9922,6 +10076,17 @@ export const editor = defineNamespace({
         placeholders: {
           ref: "The cell's reference or fallback row number. Do not translate.",
         },
+      },
+      "editor.audioValidation.validatedAutomatically": {
+        description:
+          "AQU-2733. Under the recorder's name in the 'Audio validated by' list (shown to everyone) when their vote on the recording is the " +
+          "one the app cast for them automatically when they recorded it — not one a person gave. The word is 'validate', never 'approve'.",
+      },
+      "editor.audioValidation.validateItYourself": {
+        description:
+          "AQU-2733. Small button beside your name in the 'Audio validated by' list when your vote is the automatic " +
+          "one: makes it your own validation. The word is 'validate', never 'approve'.",
+        maxLength: 24,
       },
       "editor.audioValidation.validateThisTake": {
         description:
@@ -10318,11 +10483,11 @@ export const editor = defineNamespace({
       "editor.lane.addLaneItem": {
         description:
           "Menu item inside the lane switcher, for a maintainer, that opens " +
-          "Languages settings to add another target-language lane. Shown even " +
+          "Languages settings, where lanes are added, renamed and archived. Shown even " +
           "when the project has only one lane. Trailing ellipsis means it opens " +
           "a further screen — keep it. Not shown to a member who can only see " +
           "some lanes.",
-        maxLength: 16,
+        maxLength: 24,
       },
       "editor.lane.searchAriaLabel": {
         description:
@@ -11234,6 +11399,27 @@ export const editor = defineNamespace({
           "shown is a human correction rather than the computed gloss. A reader " +
           "who cannot tell the two apart cannot weigh either.",
         maxLength: 26,
+      },
+      "editor.bt.glossStaleWarning": {
+        description:
+          "AQU-2736. Amber note above a translator's correction of the statistical gloss when the " +
+          "translation has changed since the correction was written. The correction is still shown.",
+      },
+      "editor.bt.correctedHeading": {
+        description:
+          "AQU-2736. Heading of the back-translation section, in place of 'AI back-translation', once " +
+          "a translator has written or corrected the back-translation by hand.",
+        maxLength: 40,
+      },
+      "editor.bt.correctedDescriptor": {
+        description:
+          "AQU-2736. One line under the 'Back-translation (by a translator)' heading. Says a person " +
+          "wrote it and that automatic back-translation runs do not replace it.",
+      },
+      "editor.bt.confirmReplaceCorrected": {
+        description:
+          "AQU-2736. Browser confirm when someone presses Refresh or Regenerate on a back-translation " +
+          "a translator wrote by hand. OK replaces it with a new AI back-translation; Cancel keeps it.",
       },
       "editor.bt.glossEditHint": {
         description:

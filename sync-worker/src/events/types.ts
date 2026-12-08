@@ -41,6 +41,12 @@ export interface TermMatchOptionsPayload {
   excludedForms?: string[]
 }
 
+/** Mirrors `ConceptPronunciation` in src/lib/terminology/model.ts. */
+export interface ConceptPronunciationPayload {
+  phonetic?: string
+  audioId?: string
+}
+
 /** Mirrors `ConceptExternalIds` in src/lib/terminology/model.ts (AQU-1693). */
 export interface ConceptExternalIdsPayload {
   acai?: string
@@ -677,6 +683,13 @@ export interface EventPayloads {
      */
     transcriptAi?: { model: string; at: number; changes: number }
     /**
+     * AQU-2733: these `timings` are a person's own words (a transcript they
+     * corrected and saved), not a transcription's. Kept in
+     * `cell_audio.transcript_by_person`; an attach with words and without it
+     * makes the transcript the machine's again.
+     */
+    byPerson?: boolean
+    /**
      * AQU-2327: a version saved from the Station (or made by its Remove noise):
      * which kinds of change it holds, each once ('deleted', 'inserted',
      * 'noise'), and the cells it went on. Read back from the event log by the
@@ -951,6 +964,9 @@ export interface EventPayloads {
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
     laneId?: string
+    /** AQU-2733: true when the recorder's app cast this vote for a fresh take
+     *  (AQU-490), not a person's verdict on the words. Absent = a person's. */
+    auto?: boolean
   }
   'cell.audio.unvalidate': {
     audioId: string
@@ -1123,6 +1139,8 @@ export interface EventPayloads {
     match?: TermMatchOptionsPayload
     /** AQU-1693: the Bible entity the concept names. */
     externalIds?: ConceptExternalIdsPayload
+    /** How to say the source term. */
+    pronunciation?: ConceptPronunciationPayload
   }
   // Partial patch. Only the keys present are written — absent keys keep their
   // projected value, so two people editing DIFFERENT fields of the same
@@ -1137,6 +1155,8 @@ export interface EventPayloads {
     match?: TermMatchOptionsPayload
     /** AQU-1693: replaces the links wholesale when present; `{}` unlinks. */
     externalIds?: ConceptExternalIdsPayload
+    /** Replaces the pronunciation wholesale; `{}` clears it. */
+    pronunciation?: ConceptPronunciationPayload
   }
   'term.delete': {
     conceptId: string // soft-delete: stamps deleted_at

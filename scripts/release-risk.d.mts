@@ -26,6 +26,9 @@ export function gateEnabled(area: string, env?: Record<string, string | undefine
 /** The holding areas of `areas` not cleared by a passed gate. */
 export function holdingAreas(areas: string[], passedGates?: string[]): string[]
 
+/** Holding areas in `areas` that have no automated gate in AREA_GATES (e.g. `infra`). */
+export function ungatedHoldingAreas(areas: string[]): string[]
+
 export const RISK_LABEL_PREFIX: string
 export const APPROVED_LABEL: string
 

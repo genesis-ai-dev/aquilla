@@ -19,7 +19,12 @@
 //     `manifest_r2_key` can never serve stale data.
 
 import type { AquillaDb } from "../shim/postgres"
-import { contentHashOf, type StoredRevisionManifest, type StoredRevisionUnit } from "./file-revision"
+import {
+  contentHashOf,
+  effectiveSourceContentHash,
+  type StoredRevisionManifest,
+  type StoredRevisionUnit,
+} from "./file-revision"
 
 /** Minimal R2 bucket surface needed to read manifests (matches CF R2Bucket + test fakes). */
 export interface ManifestR2Bucket {
@@ -174,6 +179,15 @@ export async function loadVirtualManifest(
 // ---------------------------------------------------------------------------
 
 /** Identical to `event-projection.ts::contentHash` (32-bit djb2 hex). */
+/**
+ * The hash a translation of this row is pinned to and checked against: its
+ * wording when it has any (a media line), otherwise its `revision_content_hash`.
+ * See `file-revision.ts::effectiveSourceContentHash`.
+ */
+export function virtualSourcePinHash(row: VirtualSourceRow): string {
+  return effectiveSourceContentHash(row.value, row.transcription, row.revision_content_hash)
+}
+
 export function djb2ContentHash(text: string): string {
   let hash = 5381
   for (let i = 0; i < text.length; i++) {
@@ -222,7 +236,7 @@ function isUndefinedColumnErr(err: unknown): boolean {
 /**
  * Look up a single file's virtual head metadata. Returns null when the file
  * does not exist, is not virtual (`source_virtual = FALSE`), or has no head
- * revision row yet. Safe on databases predating migration 0214.
+ * revision row yet. Safe on databases predating migration 0216.
  */
 export async function getVirtualFileHead(
   db: AquillaDb,

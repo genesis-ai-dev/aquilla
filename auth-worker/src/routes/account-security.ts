@@ -7,7 +7,7 @@ import {
   resolveSession,
   type AuthHonoEnv,
 } from "../middleware/auth"
-import { accountMutation } from "../lib/account-mutation"
+import { accountMutation, dropUnredeemedAgentGrants } from "../lib/account-mutation"
 import {
   deployment,
   securityFactor,
@@ -17,6 +17,7 @@ import {
   requireSettingsProof,
   requireCurrentSecuritySession,
   consumeFactor,
+  noteWrongFactorCode,
   encryptAccountSeed,
   decryptAccountSeed,
 } from "../lib/account-security"
@@ -42,7 +43,9 @@ routes.use(
     await next()
   },
 )
-routes.onError((error, c) => {
+routes.onError(async (error, c) => {
+  // The transaction that refused the code has rolled back by now.
+  await noteWrongFactorCode(c, error)
   const known = [
     "rate_limited",
     "invalid_password",
@@ -315,13 +318,15 @@ routes.post(
           )
           .bind(c.get("user").id)
           .run()
-        if (previous?.password)
+        if (previous?.password) {
           await db
             .prepare(
               "UPDATE api_credentials SET revoked_at=COALESCE(revoked_at,now()) WHERE user_id=?",
             )
             .bind(String(c.get("user").id))
             .run()
+          await dropUnredeemedAgentGrants(db, c.get("user").id)
+        }
         return row!.session_version
       },
     )
@@ -378,6 +383,7 @@ routes.post("/remove-password", async (c) => {
         )
         .bind(String(user.id))
         .run()
+      await dropUnredeemedAgentGrants(db, user.id)
       return row!.session_version
     },
   )

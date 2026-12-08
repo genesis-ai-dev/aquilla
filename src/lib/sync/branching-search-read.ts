@@ -1,7 +1,7 @@
 // Typed fetch wrapper for the sync-worker AD-13 branching-search route.
 //
 //   GET /api/v1/projects/:projectId/branching-search
-//     ?q=<text>[&topK=N][&validatedOnly=true][&excludeCellId=<uuid>][&targetLang=<lane>]
+//     ?q=<text>[&topK=N][&validation=<level>][&excludeCellId=<uuid>][&targetLang=<lane>]
 //
 // Returns the deterministic top-K cells the spec algorithm picked, plus a
 // provenance map of which pieces of the query each result covered. Used
@@ -12,6 +12,7 @@
 import { syncWorkerHttpOrigin } from "./sync-worker-url"
 import type { BranchingSearchResponse } from "./branching-search-read-types"
 import type { ScoredPair } from "@/lib/search/dual-index"
+import type { DraftingExampleValidation } from "../../../db/shared/drafting-settings"
 
 /**
  * Adapts a branching-search response to the `ScoredPair` shape the copilot and
@@ -63,8 +64,8 @@ export interface BranchingSearchArgs {
   jwt: string
   /** Override the server's default topK. Server caps at MAX_TOP_K (50). */
   topK?: number
-  /** Restrict the corpus to cells with a validated target. */
-  validatedOnly?: boolean
+  /** Which translated cells may be returned (`draftingSettings.exampleValidation`). */
+  validation?: DraftingExampleValidation
   /** Exclude this cellId from the corpus (e.g., the cell the copilot is
    *  completing — we never want it to retrieve itself). */
   excludeCellId?: string
@@ -85,7 +86,13 @@ export async function fetchBranchingSearch(
   const qs = new URLSearchParams()
   qs.set("q", args.query)
   if (args.topK !== undefined) qs.set("topK", String(args.topK))
-  if (args.validatedOnly) qs.set("validatedOnly", "true")
+  if (args.validation) {
+    qs.set("validation", args.validation)
+    // A sync-worker from before the three levels reads only this flag, and
+    // without it would search unreviewed cells too. It then applies the
+    // strictest level, which is the safe direction.
+    if (args.validation !== "all") qs.set("validatedOnly", "true")
+  }
   if (args.excludeCellId) qs.set("excludeCellId", args.excludeCellId)
   qs.set("targetLang", args.targetLang ?? "")
 

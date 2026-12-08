@@ -39,6 +39,29 @@ const step = (id: string): WorkflowStep => {
   return found
 }
 
+describe("delta sync — groups pass", () => {
+  it("applies GitLab groups/teams before importing users so new subgroups exist as teams", () => {
+    const groupsIndex = steps.findIndex((s) => s.id === "groups")
+    const usersIndex = steps.findIndex((s) => s.id === "users")
+    expect(groupsIndex).toBeGreaterThanOrEqual(0)
+    expect(groupsIndex).toBeLessThan(usersIndex)
+    expect(step("groups").run).toMatch(/migrate-groups\.ts --apply/)
+  })
+
+  it("keeps both credential paths and SYNC_SECRET_KEY in the groups environment", () => {
+    const env = step("groups").env ?? {}
+    expect(Object.keys(env)).toEqual(
+      expect.arrayContaining([
+        "FRONTIER_TOKEN",
+        "GITLAB_URL",
+        "FRONTIER_USERNAME",
+        "FRONTIER_PASSWORD",
+        "SYNC_SECRET_KEY",
+      ]),
+    )
+  })
+})
+
 describe("delta sync — users pass", () => {
   it("applies on the scheduled run, while the script itself stays dry-run by default", () => {
     expect(step("users").run).toMatch(/migrate-users\.ts --apply/)
@@ -60,7 +83,8 @@ describe("delta sync — users pass", () => {
 describe("delta sync — report", () => {
   const report = step("report")
 
-  it("reads the users step's outcome", () => {
+  it("reads the groups and users steps' outcomes", () => {
+    expect(report.env?.GROUPS_OUTCOME).toBe("${{ steps.groups.outcome }}")
     expect(report.env?.USERS_OUTCOME).toBe("${{ steps.users.outcome }}")
   })
 
@@ -86,10 +110,11 @@ describe("delta sync — report", () => {
     }
   })
 
-  it("never says ok when the users step did not succeed", () => {
-    // The headline is built from `problems`, which a non-success users
+  it("never says ok when the groups or users step did not succeed", () => {
+    // The headline is built from `problems`, which a non-success groups or users
     // outcome must contribute to — this is the AQU-1344 regression itself.
-    expect(report.run).toMatch(/u_outcome" != "success".*problems="users failed"/s)
+    expect(report.run).toMatch(/g_outcome" != "success".*problems="groups failed"/s)
+    expect(report.run).toMatch(/u_outcome" != "success".*users failed/s)
   })
 
   // Actions runs `run:` blocks under `bash -e`. `grep -c` prints 0 and exits
@@ -105,7 +130,9 @@ describe("delta sync — report", () => {
     expect(unguarded).toEqual([])
   })
 
-  it("exports the users outcome and counts for the Discord step", () => {
+  it("exports the groups and users outcomes and counts for the Discord step", () => {
+    expect(report.run).toMatch(/echo "g_outcome=/)
+    expect(report.run).toMatch(/echo "g_counts=/)
     expect(report.run).toMatch(/echo "u_outcome=/)
     expect(report.run).toMatch(/echo "u_counts=/)
   })
@@ -114,9 +141,12 @@ describe("delta sync — report", () => {
 describe("delta sync — Discord report", () => {
   const discord = steps.find((s) => s.name === "Post to Discord")!
 
-  it("carries the users outcome and counts into the message", () => {
+  it("carries the groups and users outcomes and counts into the message", () => {
+    expect(discord.env?.R_GOUTCOME).toBe("${{ steps.report.outputs.g_outcome }}")
+    expect(discord.env?.R_GCOUNTS).toBe("${{ steps.report.outputs.g_counts }}")
     expect(discord.env?.R_UOUTCOME).toBe("${{ steps.report.outputs.u_outcome }}")
     expect(discord.env?.R_UCOUNTS).toBe("${{ steps.report.outputs.u_counts }}")
+    expect(discord.run).toMatch(/Groups \(%s\): %s/)
     expect(discord.run).toMatch(/Users \(%s\): %s/)
   })
 

@@ -96,7 +96,7 @@ describe("text, votes, settings", () => {
       commitText: vi.fn(async () => {}),
       readTextVote: () => ({ editEventId: "e1", voted: true }),
       setTextVote: vi.fn(async () => {}),
-      readAudioVote: () => true,
+      readAudioVote: () => "mine",
       setAudioVote: vi.fn(async () => {}),
       readSettings: () => ({ validationCount: 2, timingLocked: false }),
       writeSettings: vi.fn(async () => {}),
@@ -128,9 +128,34 @@ describe("text, votes, settings", () => {
   it("an audio vote flips back while it is still as you left it", async () => {
     const { ctx, h } = edits()
     expect(await h["vote.audio"].undo({ cellId: "c", audioId: "a", voted: true })).toEqual({ kind: "done" })
-    expect(ctx.setAudioVote).toHaveBeenCalledWith("c", "a", false)
+    expect(ctx.setAudioVote).toHaveBeenCalledWith("c", "a", "none")
     const gone = edits({ readAudioVote: () => null })
     expect(await gone.h["vote.audio"].undo({ cellId: "c", audioId: "a", voted: true })).toEqual({ kind: "skipped", reason: "gone" })
+  })
+
+  // AQU-2733 review: record (the app casts your automatic vote), un-approve,
+  // Undo — the vote comes back automatic, not as an approval you never gave.
+  it("undoing the withdrawal of an automatic vote brings it back automatic; redo takes it away again", async () => {
+    const step = { cellId: "c", audioId: "a", voted: false, before: "auto" as const }
+    const removed = edits({ readAudioVote: () => "none" })
+    expect(await removed.h["vote.audio"].undo(step)).toEqual({ kind: "done" })
+    expect(removed.ctx.setAudioVote).toHaveBeenCalledWith("c", "a", "auto")
+    const back = edits({ readAudioVote: () => "auto" })
+    expect(await back.h["vote.audio"].redo(step)).toEqual({ kind: "done" })
+    expect(back.ctx.setAudioVote).toHaveBeenCalledWith("c", "a", "none")
+  })
+
+  it("undoing the approval that replaced your automatic vote puts the automatic one back", async () => {
+    const step = { cellId: "c", audioId: "a", voted: true, before: "auto" as const }
+    const approved = edits({ readAudioVote: () => "mine" })
+    expect(await approved.h["vote.audio"].undo(step)).toEqual({ kind: "done" })
+    expect(approved.ctx.setAudioVote).toHaveBeenCalledWith("c", "a", "auto")
+    const auto = edits({ readAudioVote: () => "auto" })
+    expect(await auto.h["vote.audio"].redo(step)).toEqual({ kind: "done" })
+    expect(auto.ctx.setAudioVote).toHaveBeenCalledWith("c", "a", "mine")
+    // Changed since (withdrawn by hand): left alone.
+    const none = edits({ readAudioVote: () => "none" })
+    expect(await none.h["vote.audio"].undo(step)).toEqual({ kind: "skipped", reason: "changed" })
   })
 
   it("a settings save goes back setting by setting; one changed since keeps its new value", async () => {

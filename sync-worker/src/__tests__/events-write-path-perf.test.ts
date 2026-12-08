@@ -468,3 +468,258 @@ describe('authorize() — settings reads are memoized per request', () => {
     expect(await statementsFor(6)).toBe(await statementsFor(2))
   }, 120_000)
 })
+
+describe('POST /events — bulk target.cell.commit coalescing', () => {
+  it('commits 50 target.cell.commit events in 1 write transaction with <= 6 SQL statements', async () => {
+    const td = (t = await makeTestDb({ files: [{ id: FILE, project_id: PROJECT, name: 'x' }] }))
+    const { db, batches } = recordingDb(td)
+
+    const events: RawEvent<'target.cell.commit'>[] = Array.from({ length: 50 }, (_, i) => ({
+      id: `0198a123-0000-7000-8000-${String(i + 1).padStart(12, '0')}`,
+      schemaVersion: 1,
+      kind: 'target.cell.commit',
+      projectId: PROJECT,
+      fileId: FILE,
+      cellId: `cell-${i}`,
+      parentId: null,
+      author: 'alice',
+      payload: {
+        value: `translated ${i}`,
+        sourceContentHash: `hash-${i}`,
+        ...(i === 0
+          ? {
+              ai_suggestion: true as const,
+              ai_draft: {
+                model: 'test-model',
+                provider: 'test-provider',
+                promptVersion: 'v1',
+                exampleIds: [],
+                generatedAt: 1000,
+                mode: 'batch' as const,
+                projectState: {
+                  sourceLanguage: 'en',
+                  targetLanguage: 'mgh',
+                  approvedExampleCount: 0,
+                },
+              },
+            }
+          : {}),
+      },
+      clientTs: 1000,
+    }))
+
+    const r = await post(db, events)
+    expect(r.rejected).toEqual([])
+    expect(r.stale).toEqual([])
+    expect(r.accepted).toHaveLength(50)
+
+    const writeTxns = batches.filter((b) => isWriteTxn(b.sql))
+    expect(writeTxns).toHaveLength(1)
+    expect(writeTxns[0].sql.length).toBeLessThanOrEqual(6)
+
+    const cellRows = await td.pg.query<{
+      cell_id: string
+      value: string
+      source_content_hash: string | null
+      ai_drafted: number
+      ai_draft: unknown
+    }>(`SELECT cell_id, value, source_content_hash, ai_drafted, ai_draft FROM cells WHERE side = 'target' ORDER BY cell_id`)
+    expect(cellRows.rows).toHaveLength(50)
+    const row0 = cellRows.rows.find((row) => row.cell_id === 'cell-0')!
+    expect(row0.value).toBe('translated 0')
+    expect(row0.source_content_hash).toBe('hash-0')
+    expect(row0.ai_drafted).toBe(1)
+    expect(row0.ai_draft).toEqual({
+      model: 'test-model',
+      provider: 'test-provider',
+      promptVersion: 'v1',
+      exampleIds: [],
+      generatedAt: 1000,
+      mode: 'batch',
+      projectState: {
+        sourceLanguage: 'en',
+        targetLanguage: 'mgh',
+        approvedExampleCount: 0,
+      },
+    })
+
+    const files = await td.rows<{ id: string; cell_count: number; filled_count: number }>('files')
+    expect(files.map((f) => [f.id, f.cell_count, f.filled_count])).toEqual([[FILE, 50, 50]])
+  })
+
+  it('preserves head updates, stale branches, same-batch chains, concurrent replays, and contextual_drafts reconciliation', async () => {
+    const td = (t = await makeTestDb({
+      files: [{ id: FILE, project_id: PROJECT, name: 'x' }],
+      cells: [
+        {
+          project_id: PROJECT,
+          file_id: FILE,
+          cell_id: 'cell-existing',
+          side: 'target',
+          value: 'v1',
+          event_id: '0198a123-0000-7000-8000-000000000010',
+          last_edit_at: 100,
+        },
+        {
+          project_id: PROJECT,
+          file_id: FILE,
+          cell_id: 'cell-stale',
+          side: 'target',
+          value: 'current-head',
+          event_id: '0198a123-0000-7000-8000-000000000011',
+          last_edit_at: 100,
+        },
+      ],
+    }))
+    await td.pg.query(
+      `INSERT INTO contextual_runs (id, project_id, file_id, status, lane_id)
+       VALUES ('run-1', $1, $2, 'done', (SELECT aquilla_test_resolve_target_lane($1, '')))`,
+      [PROJECT, FILE],
+    )
+    await td.pg.query(
+      `INSERT INTO contextual_drafts (id, run_id, project_id, file_id, cell_id, text, status, created_at, lane_id)
+       VALUES
+         ('draft-applied', 'run-1', $1, $2, 'cell-new-1', 'exact draft', 'proposed', to_timestamp(1), (SELECT aquilla_test_resolve_target_lane($1, ''))),
+         ('draft-superseded', 'run-1', $1, $2, 'cell-existing', 'old draft', 'proposed', to_timestamp(1), (SELECT aquilla_test_resolve_target_lane($1, '')))`,
+      [PROJECT, FILE],
+    )
+
+    const replayId = '0198a123-0000-7000-8000-000000000105'
+    let injectedReplay = false
+    const db: AquillaDb = {
+      prepare: (q) => td.db.prepare(q),
+      exec: (q) => td.db.exec(q),
+      close: () => td.db.close(),
+      batch: (stmts) => td.db.batch(stmts),
+      batchPipelined: async (stmts) => {
+        // Inject a concurrent commit of `replayId` right before the write txn
+        // runs so `readExistingEventIds` misses it and the bulk INSERT's
+        // `ON CONFLICT (id) DO NOTHING RETURNING id` handles the replay.
+        if (!injectedReplay && stmts.some((s) => sqlOf(s).includes('INSERT INTO events'))) {
+          injectedReplay = true
+          await td.pg.query(
+            `INSERT INTO events (id, schema_version, project_id, file_id, cell_id, parent_id, kind, author, payload, client_ts, server_ts, server_seq)
+             VALUES ($1, 1, $2, $3, 'cell-replay', NULL, 'target.cell.commit', 'alice', '{"value":"concurrent"}'::text, 1000, 1000, 999999)`,
+            [replayId, PROJECT, FILE],
+          )
+        }
+        return td.db.batchPipelined!(stmts)
+      },
+    }
+
+    const evNew1: RawEvent<'target.cell.commit'> = {
+      id: '0198a123-0000-7000-8000-000000000101',
+      schemaVersion: 1,
+      kind: 'target.cell.commit',
+      projectId: PROJECT,
+      fileId: FILE,
+      cellId: 'cell-new-1',
+      parentId: null,
+      author: 'alice',
+      payload: { value: 'exact draft' },
+      clientTs: 1000,
+    }
+    const evUpdateExisting: RawEvent<'target.cell.commit'> = {
+      id: '0198a123-0000-7000-8000-000000000102',
+      schemaVersion: 1,
+      kind: 'target.cell.commit',
+      projectId: PROJECT,
+      fileId: FILE,
+      cellId: 'cell-existing',
+      parentId: '0198a123-0000-7000-8000-000000000010',
+      author: 'alice',
+      payload: { value: 'v2' },
+      clientTs: 1000,
+    }
+    const evStale: RawEvent<'target.cell.commit'> = {
+      id: '0198a123-0000-7000-8000-000000000103',
+      schemaVersion: 1,
+      kind: 'target.cell.commit',
+      projectId: PROJECT,
+      fileId: FILE,
+      cellId: 'cell-stale',
+      parentId: '0198a123-0000-7000-8000-000000000000', // wrong head
+      author: 'alice',
+      payload: { value: 'should-not-overwrite' },
+      clientTs: 1000,
+    }
+    const evChain1: RawEvent<'target.cell.commit'> = {
+      id: '0198a123-0000-7000-8000-000000000104',
+      schemaVersion: 1,
+      kind: 'target.cell.commit',
+      projectId: PROJECT,
+      fileId: FILE,
+      cellId: 'cell-chain',
+      parentId: null,
+      author: 'alice',
+      payload: { value: 'chain-1' },
+      clientTs: 1000,
+    }
+    const evReplay: RawEvent<'target.cell.commit'> = {
+      id: replayId,
+      schemaVersion: 1,
+      kind: 'target.cell.commit',
+      projectId: PROJECT,
+      fileId: FILE,
+      cellId: 'cell-replay',
+      parentId: null,
+      author: 'alice',
+      payload: { value: 'concurrent' },
+      clientTs: 1000,
+    }
+    const evChain2: RawEvent<'target.cell.commit'> = {
+      id: '0198a123-0000-7000-8000-000000000106',
+      schemaVersion: 1,
+      kind: 'target.cell.commit',
+      projectId: PROJECT,
+      fileId: FILE,
+      cellId: 'cell-chain',
+      parentId: evChain1.id,
+      author: 'alice',
+      payload: { value: 'chain-2' },
+      clientTs: 1000,
+    }
+
+    const r = await post(db, [evNew1, evUpdateExisting, evStale, evChain1, evReplay, evChain2]) as EventsResponse & {
+      applied?: Array<{ id: string }>
+    }
+    expect(r.rejected).toEqual([])
+    expect(r.accepted.map((a) => a.id)).toEqual([
+      evNew1.id,
+      evUpdateExisting.id,
+      evStale.id,
+      evChain1.id,
+      evReplay.id,
+      evChain2.id,
+    ])
+    expect(r.stale).toEqual([{ id: evStale.id, fileId: FILE, cellId: 'cell-stale' }])
+    // Concurrent replay is excluded from `applied[]` and not reported stale.
+    expect(r.applied?.some((f) => f.id === evReplay.id)).toBe(false)
+
+    const cells = await td.pg.query<{ cell_id: string; value: string; event_id: string }>(
+      `SELECT cell_id, value, event_id FROM cells WHERE side = 'target' ORDER BY cell_id`,
+    )
+    const byCell = new Map(cells.rows.map((row) => [row.cell_id, row]))
+    expect(byCell.get('cell-new-1')?.value).toBe('exact draft')
+    expect(byCell.get('cell-existing')?.value).toBe('v2')
+    expect(byCell.get('cell-stale')?.value).toBe('current-head')
+    expect(byCell.get('cell-chain')?.value).toBe('chain-2')
+    expect(byCell.get('cell-chain')?.event_id).toBe(evChain2.id)
+
+    const drafts = await td.pg.query<{ id: string; status: string }>(
+      `SELECT id, status FROM contextual_drafts ORDER BY id`,
+    )
+    expect(drafts.rows).toEqual([
+      { id: 'draft-applied', status: 'applied' },
+      { id: 'draft-superseded', status: 'superseded' },
+    ])
+
+    const runEvents = await td.pg.query<{ id: string; status: string }>(
+      `SELECT id, status FROM contextual_run_events ORDER BY id`,
+    )
+    expect(runEvents.rows).toEqual([
+      { id: evNew1.id, status: 'applied' },
+      { id: evUpdateExisting.id, status: 'superseded' },
+    ])
+  })
+})

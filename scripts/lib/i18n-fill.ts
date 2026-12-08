@@ -25,6 +25,9 @@
  *
  * A string that fails goes back to the model once with the reason. One that
  * fails twice is left untranslated and listed; the next run tries it again.
+ *
+ * `parseFillArgs` reads the command's own arguments. It lives here so that
+ * what `--backlog` and `--locale` accept is tested with the rest.
  */
 import { parseLeafKey } from "../../src/lib/i18n/catalog-export"
 import { pluralMessageFor } from "../../src/lib/i18n/context"
@@ -57,6 +60,33 @@ export interface FillResult {
   kept: string[]
   /** Leaves with no usable answer after the retry, and why. */
   failed: Array<{ leaf: string; issue: string }>
+}
+
+export interface FillOptions {
+  /**
+   * Requests in flight at once for this packet. One is the fill that follows a
+   * merge, whose packets are a batch or two. A backlog packet is thousands of
+   * strings, so the command asks for more.
+   */
+  batchesAtOnce?: number
+  /** Called as each batch settles: how many have, of how many. */
+  onBatch?: (done: number, total: number) => void
+}
+
+/** What `pnpm i18n:fill` was asked to do. */
+export interface FillArgs {
+  /** Where the packets are written. The command has a default. */
+  dir?: string
+  /** The locales to translate. Empty means every locale. */
+  locales: string[]
+  /**
+   * Translate what the translation baseline still allows to be English as
+   * well: the strings that were already untranslated when the baseline was
+   * written, which the fill after a merge never reaches.
+   */
+  backlog: boolean
+  /** Stop before the import and leave the filled packets to read. */
+  dryRun: boolean
 }
 
 /**
@@ -121,6 +151,33 @@ const LOCALE_SCRIPT: Record<string, RegExp> = {
 export const BATCH_SIZE = 40
 
 /**
+ * Read the command's arguments. Throws on anything it does not know: a run
+ * costs model requests, so a mistyped option or locale must stop it, not run
+ * as something else.
+ */
+export function parseFillArgs(args: string[]): FillArgs {
+  const parsed: FillArgs = { locales: [], backlog: false, dryRun: false }
+  for (let at = 0; at < args.length; at++) {
+    const arg = args[at]
+    if (arg === "--dry-run") parsed.dryRun = true
+    else if (arg === "--backlog") parsed.backlog = true
+    else if (arg === "--locale") {
+      const code = args[++at]
+      if (code === undefined || code.startsWith("--")) throw new Error("--locale needs a locale code")
+      if (code === DEFAULT_LOCALE || LOCALE_BRIEFS[code] === undefined) {
+        throw new Error(
+          `"${code}" is not a locale the fill translates. It translates: ${Object.keys(LOCALE_BRIEFS).join(", ")}`,
+        )
+      }
+      if (!parsed.locales.includes(code)) parsed.locales.push(code)
+    } else if (arg.startsWith("--")) throw new Error(`unknown option ${arg}`)
+    else if (parsed.dir === undefined) parsed.dir = arg
+    else throw new Error(`unexpected argument "${arg}"`)
+  }
+  return parsed
+}
+
+/**
  * How many strings a locale may come back with unchanged before the answer is
  * not believed: a few product names and formats are expected, a quarter of the
  * packet is a model that did not translate.
@@ -138,6 +195,62 @@ export function keptLimit(packetSize: number): number {
 const placeholdersIn = (text: string): string[] => [...new Set([...text.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1]))]
 
 const withoutPlaceholders = (text: string) => text.replace(/\{[^{}]*\}/g, " ")
+
+/**
+ * A web address and a host name (`example.org`, which is also how an email
+ * address is caught: its domain), and a run of seven or more digits (a phone
+ * number). Lower-cased; a number by its digits alone, so `+1 (555) 010-9999`
+ * and `15550109999` are the same thing.
+ */
+const URL_PATTERN = /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"'{}]+/gi
+const HOST_PATTERN = /\b(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24}\b/gi
+const PHONE_PATTERN = /\+?\d[\d\s().-]{5,}\d/g
+
+function contactPoints(text: string): string[] {
+  const found: string[] = []
+  for (const m of text.matchAll(URL_PATTERN)) found.push(m[0].toLowerCase())
+  for (const m of text.matchAll(HOST_PATTERN)) found.push(m[0].toLowerCase())
+  for (const m of text.matchAll(PHONE_PATTERN)) {
+    const digits = m[0].replace(/\D/g, "")
+    if (digits.length >= 7) found.push(digits)
+  }
+  return found
+}
+
+/** Reserved for examples (RFC 2606), so a localized placeholder may use them. */
+const EXAMPLE_HOST = /(?:^|\.)(?:example\.(?:com|net|org)|example|test|invalid|localhost)$/
+
+let englishHosts: Set<string> | undefined
+
+/** Every host name the English interface mentions anywhere (monday.com, aquilla.app). */
+function hostsInEnglish(): Set<string> {
+  if (englishHosts) return englishHosts
+  englishHosts = new Set()
+  for (const value of Object.values(en) as MessageValue[]) {
+    for (const m of flat(value).matchAll(HOST_PATTERN)) englishHosts.add(m[0].toLowerCase())
+  }
+  return englishHosts
+}
+
+/**
+ * The links, host names and phone numbers a translation has that its English
+ * does not. The fill lands with no person reading it (i18n-fill.yml merges it
+ * and the release line carries it), so a model or provider that answers
+ * "Saved. Questions? Write to help@example.net" would put that address in
+ * front of every user of the locale. A translation has no reason to add one.
+ * Allowed: what the string's own English has, a host the English interface
+ * names elsewhere, and the reserved example domains a placeholder uses.
+ */
+export function addedContactPoints(english: string, value: string): string[] {
+  const source = withoutPlaceholders(english).toLowerCase()
+  const sourceDigits = source.replace(/\D/g, "")
+  return [...new Set(contactPoints(withoutPlaceholders(value)))].filter((point) => {
+    if (/^\d+$/.test(point)) return !sourceDigits.includes(point)
+    if (source.includes(point)) return false
+    if (point.includes("://")) return true
+    return !EXAMPLE_HOST.test(point) && !hostsInEnglish().has(point)
+  })
+}
 
 /** Every placeholder the English side of `key` can supply, plus its count variable. */
 function allowedPlaceholders(key: MessageKey): Set<string> {
@@ -168,6 +281,8 @@ export function leafIssue(locale: string, leaf: string, english: string, value: 
     const dropped = placeholdersIn(english).filter((name) => !used.has(name))
     if (dropped.length > 0) return `drops {${dropped.join("}, {")}}`
   }
+  const contact = addedContactPoints(english, value)
+  if (contact.length > 0) return `adds ${contact.join(", ")}, which the English does not have`
   const script = LOCALE_SCRIPT[locale]
   if (script && /\p{L}/u.test(withoutPlaceholders(english)) && !script.test(withoutPlaceholders(value))) {
     return `is not written in the script of this language`
@@ -332,65 +447,107 @@ function currentValue(catalog: Catalog, leaf: string): string | undefined {
   return category ? value.forms[category] : undefined
 }
 
+type BatchOutcome = Pick<FillResult, "translated" | "kept" | "failed">
+
+/**
+ * Translate one batch of a packet's leaves: ask, check each answer, and ask
+ * once more for the ones refused. It does not throw for a request that fails:
+ * that is an answer nobody gave, and its strings are reported as failed.
+ */
+async function fillBatch(
+  packet: Packet,
+  leaves: string[],
+  catalog: Catalog,
+  complete: Complete,
+): Promise<BatchOutcome> {
+  const { locale } = packet
+  const outcome: BatchOutcome = { translated: {}, kept: [], failed: [] }
+  const batch = leaves.map((leaf) => ({
+    leaf,
+    english: packet.messages[leaf],
+    note: packet.notes[leaf] ?? "",
+    current: currentValue(catalog, leaf),
+  }))
+  const existing = priorArt(leaves, catalog)
+  let pending = batch
+  let rejected: Record<string, string> = {}
+  for (let attempt = 0; attempt < 2 && pending.length > 0; attempt++) {
+    let reply: Record<string, string>
+    try {
+      reply = parseReply(await complete(buildPrompt(locale, pending, existing, rejected)))
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      rejected = Object.fromEntries(pending.map(({ leaf }) => [leaf, `the request failed: ${reason}`]))
+      continue
+    }
+    const next: typeof pending = []
+    rejected = {}
+    for (const entry of pending) {
+      const answer = reply[entry.leaf]
+      if (answer === undefined) {
+        rejected[entry.leaf] = "no answer for this id"
+        next.push(entry)
+        continue
+      }
+      const value = withEnglishEdges(entry.english, answer)
+      if (value === entry.english) {
+        outcome.kept.push(entry.leaf)
+        continue
+      }
+      const issue = leafIssue(locale, entry.leaf, entry.english, value)
+      if (issue === null) outcome.translated[entry.leaf] = value
+      else {
+        rejected[entry.leaf] = issue
+        next.push(entry)
+      }
+    }
+    pending = next
+  }
+  for (const { leaf } of pending) outcome.failed.push({ leaf, issue: rejected[leaf] ?? "no usable answer" })
+  return outcome
+}
+
 /**
  * Translate one packet. `catalog` is what the locale ships now: the source of
  * the existing translations in the prompt and of each stale string's current
  * value. A request that throws fails its own batch and no other.
+ *
+ * No batch reads another's answers (the existing translations in a prompt come
+ * from the shipped catalog), so `options.batchesAtOnce` changes how long a
+ * packet takes and nothing else: the result lists every batch in packet order.
  */
-export async function fillPacket(packet: Packet, catalog: Catalog, complete: Complete): Promise<FillResult> {
+export async function fillPacket(
+  packet: Packet,
+  catalog: Catalog,
+  complete: Complete,
+  options: FillOptions = {},
+): Promise<FillResult> {
   const { locale } = packet
   const result: FillResult = { locale, translated: {}, kept: [], failed: [] }
   if (locale === DEFAULT_LOCALE || LOCALE_BRIEFS[locale] === undefined) {
     throw new Error(`no translation brief for locale "${locale}": add it to LOCALE_BRIEFS in scripts/lib/i18n-fill.ts`)
   }
   const leaves = Object.keys(packet.messages)
+  const batches: string[][] = []
+  for (let at = 0; at < leaves.length; at += BATCH_SIZE) batches.push(leaves.slice(at, at + BATCH_SIZE))
 
-  for (let at = 0; at < leaves.length; at += BATCH_SIZE) {
-    const batch = leaves.slice(at, at + BATCH_SIZE).map((leaf) => ({
-      leaf,
-      english: packet.messages[leaf],
-      note: packet.notes[leaf] ?? "",
-      current: currentValue(catalog, leaf),
-    }))
-    const existing = priorArt(
-      batch.map((entry) => entry.leaf),
-      catalog,
-    )
-    let pending = batch
-    let rejected: Record<string, string> = {}
-    for (let attempt = 0; attempt < 2 && pending.length > 0; attempt++) {
-      let reply: Record<string, string>
-      try {
-        reply = parseReply(await complete(buildPrompt(locale, pending, existing, rejected)))
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error)
-        rejected = Object.fromEntries(pending.map(({ leaf }) => [leaf, `the request failed: ${reason}`]))
-        continue
+  const outcomes = new Array<BatchOutcome>(batches.length)
+  let next = 0
+  let done = 0
+  const workers = Math.max(1, Math.min(Math.floor(options.batchesAtOnce ?? 1), batches.length))
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      while (next < batches.length) {
+        const at = next++
+        outcomes[at] = await fillBatch(packet, batches[at], catalog, complete)
+        options.onBatch?.(++done, batches.length)
       }
-      const next: typeof pending = []
-      rejected = {}
-      for (const entry of pending) {
-        const answer = reply[entry.leaf]
-        if (answer === undefined) {
-          rejected[entry.leaf] = "no answer for this id"
-          next.push(entry)
-          continue
-        }
-        const value = withEnglishEdges(entry.english, answer)
-        if (value === entry.english) {
-          result.kept.push(entry.leaf)
-          continue
-        }
-        const issue = leafIssue(locale, entry.leaf, entry.english, value)
-        if (issue === null) result.translated[entry.leaf] = value
-        else {
-          rejected[entry.leaf] = issue
-          next.push(entry)
-        }
-      }
-      pending = next
-    }
-    for (const { leaf } of pending) result.failed.push({ leaf, issue: rejected[leaf] ?? "no usable answer" })
+    }),
+  )
+  for (const outcome of outcomes) {
+    Object.assign(result.translated, outcome.translated)
+    result.kept.push(...outcome.kept)
+    result.failed.push(...outcome.failed)
   }
 
   // A model that hands back a quarter of a packet unchanged did not translate

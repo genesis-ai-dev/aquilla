@@ -37,7 +37,9 @@ import { handleProgressReadRequest } from '../events/progress-read-route'
 import { handleRebuildProjectionRequest } from '../events/rebuild'
 import { handleSourceUploadRequest } from '../events/source-upload-route'
 import { handleImportReconcileRequest } from '../events/import-reconcile-route'
+import { handleExternalChangesetsRequest } from '../external/changesets-route'
 import { buildUsfmExportPlan } from '../events/usfm-export-plan'
+import { mintApiToken } from '../../../db/shared/api-credentials'
 import { makeTestDb } from './helpers/pg-test-db'
 import { makeTestToken } from './helpers/auth'
 import { resetVirtualSourceCacheForTests } from '../../../db/shared/virtual-source-store'
@@ -377,6 +379,114 @@ describe('AQU-2459 Phase B: pure virtual source cells', () => {
     expect(fileAfterRebuild.filled_count).toBe(2)
   })
 
+  it('cast.assign on a virtual source file writes cast_name onto the line (AQU-2876)', async () => {
+    const { db, rows } = await makeTestDb({
+      projects: [{ id: PROJECT, name: 'Cast Virtual', created_by: 1 }],
+      files: [
+        {
+          id: FILE_GEN,
+          project_id: PROJECT,
+          name: 'Episode',
+          event_id: 'ev-file-gen',
+          meta: JSON.stringify({ parserVersion: 'builtin:vtt@1', fileType: 'vtt' }),
+        },
+      ],
+    })
+    await db
+      .prepare(`INSERT INTO project_members (project_id, user_id, role_level) VALUES (?, 1, 600)`)
+      .bind(PROJECT)
+      .run()
+    const bucket = makeStubBucket()
+    const token = await makeTestToken(SECRET, { projectId: PROJECT, fileId: FILE_GEN, userId: 1, role: 600, username: 'ryder' })
+    const env = { SNAPSHOTS: bucket, AQUILLA_PG: db, SYNC_SECRET_KEY: SECRET, ADMIN_SECRET: ADMIN }
+
+    const revRes = await handleRevisionsRequest(
+      new Request(`https://x/api/v1/projects/${PROJECT}/files/${FILE_GEN}/revisions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          artifactSha256: SHA_1,
+          stamp: 'vtt@1',
+          virtual: true,
+          finalizeFollows: true,
+          units: [
+            verseUnit(0, 'c1', 'Hello there.'),
+            verseUnit(1, 'c2', 'I cannot sleep.'),
+          ],
+        }),
+      }),
+      env,
+    )
+    expect(revRes?.status).toBe(200)
+    const finRes = await handleBulkImportRequest(
+      new Request('https://x/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ projectId: PROJECT, fileId: FILE_GEN, cells: [], complete: true }),
+      }),
+      env,
+    )
+    expect(finRes?.status).toBe(200)
+    expect((await rows<{ side: string }>('cells')).filter((c) => c.side === 'source')).toHaveLength(0)
+
+    const cellsRes = await handleCellsReadRequest(
+      new Request(`https://x/api/v1/projects/${PROJECT}/files/${FILE_GEN}/cells?side=source`, {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      env,
+    )
+    const cellsBody = (await cellsRes!.json()) as { cells: Array<{ cellId: string }> }
+    const first = cellsBody.cells[0]
+    const second = cellsBody.cells[1]
+
+    const assignRes = await handleEventsWriteRequest(
+      new Request('https://x/events', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          events: [
+            {
+              id: '018f6b2e-0000-7000-8000-000000000c01',
+              schemaVersion: 1,
+              projectId: PROJECT,
+              fileId: FILE_GEN,
+              cellId: first.cellId,
+              parentId: null,
+              kind: 'cast.assign',
+              payload: { castName: 'MARY', cameraState: 'on' },
+              clientTs: Date.now(),
+            },
+          ],
+        }),
+      }),
+      env,
+    )
+    expect(assignRes?.status).toBe(200)
+    const assignBody = (await assignRes!.json()) as { accepted: Array<{ id: string }>; rejected: unknown[] }
+    expect(assignBody.rejected).toEqual([])
+    expect(assignBody.accepted.map((a) => a.id)).toEqual(['018f6b2e-0000-7000-8000-000000000c01'])
+
+    const sourceRows = await rows<{ cell_id: string; side: string; camera_state: string | null; metadata: { cast_name?: string } | null }>('cells')
+    const materialized = sourceRows.filter((c) => c.side === 'source')
+    expect(materialized.map((c) => c.cell_id)).toEqual([first.cellId])
+    expect(materialized[0].camera_state).toBe('on')
+    expect(materialized[0].metadata?.cast_name).toBe('MARY')
+
+    const after = (await (
+      await handleCellsReadRequest(
+        new Request(`https://x/api/v1/projects/${PROJECT}/files/${FILE_GEN}/cells?side=source`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        env,
+      )
+    )!.json()) as { cells: Array<{ cellId: string; cameraState: string | null; metadata: { cast_name?: string } | null }> }
+    expect(after.cells.find((c) => c.cellId === first.cellId)).toMatchObject({
+      cameraState: 'on',
+      metadata: { cast_name: 'MARY' },
+    })
+    expect(after.cells.find((c) => c.cellId === second.cellId)?.metadata?.cast_name).toBeUndefined()
+  })
+
   it('batch artifact binding and batch publish handle multi-book Paratext projects in one request each', async () => {
     const { db, rows } = await makeTestDb({
       projects: [{ id: PROJECT, name: 'Paratext Batch', created_by: 1 }],
@@ -672,5 +782,484 @@ describe('AQU-2459 Phase B: pure virtual source cells', () => {
     expect(cellsAfterReconcile.cells.find((c) => c.cellId === 'cell-gen-2-1')?.value).toBe(
       'Thus the heavens were finished.',
     )
+  })
+
+  it('keeps the head manifest when the assignment refresh fails after the revision has committed', async () => {
+    const { db, rows } = await makeTestDb({
+      projects: [{ id: PROJECT, name: 'Refresh Failure', created_by: 1 }],
+      files: [
+        {
+          id: FILE_GEN,
+          project_id: PROJECT,
+          name: 'Genesis',
+          event_id: 'ev-file-gen',
+          meta: JSON.stringify({ parserVersion: 'builtin:usfm@1', fileType: 'usfm' }),
+        },
+      ],
+    })
+    await db
+      .prepare(`INSERT INTO project_members (project_id, user_id, role_level) VALUES (?, 1, 600)`)
+      .bind(PROJECT)
+      .run()
+    const bucket = makeStubBucket()
+    const token = await makeTestToken(SECRET, { projectId: PROJECT, fileId: FILE_GEN, userId: 1, role: 600, username: 'ryder' })
+    const env = { SNAPSHOTS: bucket, AQUILLA_PG: db, SYNC_SECRET_KEY: SECRET }
+    const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
+    const postRev = (body: unknown) =>
+      handleRevisionsRequest(
+        new Request(`https://x/api/v1/projects/${PROJECT}/files/${FILE_GEN}/revisions`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+        }),
+        env,
+      )
+
+    expect(
+      (
+        await postRev({
+          artifactSha256: SHA_1,
+          stamp: 'usfm@1',
+          virtual: true,
+          units: [
+            { ...verseUnit(0, 'GEN 1:1', 'In the beginning God created the heavens.'), cellId: 'cell-gen-1-1' },
+            { ...verseUnit(1, 'GEN 1:2', 'Now the earth was formless.'), cellId: 'cell-gen-1-2' },
+          ],
+        })
+      )?.status,
+    ).toBe(200)
+
+    // An active chapter assignment is what makes revision 2 run the refresh.
+    const assignRes = await handleEventsWriteRequest(
+      new Request('https://x/events', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          events: [
+            {
+              id: '018f6b2e-0000-7000-8000-0000000000f1',
+              schemaVersion: 1,
+              projectId: PROJECT,
+              fileId: FILE_GEN,
+              cellId: null,
+              parentId: null,
+              kind: 'assignment.create',
+              payload: {
+                assignmentId: 'assign-gen-1',
+                assigneeUserId: 1,
+                scopeKind: 'chapter',
+                scopeLabel: 'GEN 1',
+                scope: [{ fileId: FILE_GEN, chapter: 'GEN 1' }],
+              },
+              clientTs: Date.now(),
+            },
+          ],
+        }),
+      }),
+      env,
+    )
+    expect(((await assignRes!.json()) as { rejected: unknown[] }).rejected).toEqual([])
+    const memberCellIds = async () =>
+      (
+        await db
+          .prepare(`SELECT cell_id FROM ${ASSIGNMENT_MEMBER_CELLS_SQL} ac WHERE assignment_id = ? ORDER BY cell_id`)
+          .bind('assign-gen-1')
+          .all<{ cell_id: string }>()
+      ).results.map((r) => r.cell_id)
+    expect(await memberCellIds()).toEqual(['cell-gen-1-1', 'cell-gen-1-2'])
+
+    // The database refuses the refresh's writes. The revision's own batch does
+    // not touch `assignment_cells`, so it still commits.
+    await db
+      .prepare(
+        `CREATE FUNCTION refuse_assignment_refresh() RETURNS trigger LANGUAGE plpgsql AS $fn$
+         BEGIN RAISE EXCEPTION 'assignment refresh refused (test)'; END $fn$`,
+      )
+      .run()
+    await db
+      .prepare(
+        `CREATE TRIGGER refuse_assignment_refresh BEFORE INSERT ON assignment_cells
+         FOR EACH ROW EXECUTE FUNCTION refuse_assignment_refresh()`,
+      )
+      .run()
+
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const rev2Res = await postRev({
+      artifactSha256: SHA_2,
+      stamp: 'usfm@1',
+      units: [
+        verseUnit(0, 'GEN 1:1', 'In the beginning God created the heavens.'),
+        verseUnit(1, 'GEN 1:2', 'Now the earth was formless and void.'),
+      ],
+    })
+    const refreshFailures = errorLog.mock.calls.filter((call) => String(call[0]).includes('assignment refresh failed'))
+    errorLog.mockRestore()
+
+    // The write is reported as the success it is, and the failure is logged.
+    expect(rev2Res?.status).toBe(200)
+    expect(refreshFailures).toHaveLength(1)
+
+    // Revision 2 is the head, and its manifest (the only copy of that
+    // revision's source) is still in R2.
+    const [fileRow] = await rows<{ head_revision_n: number }>('files')
+    expect(fileRow.head_revision_n).toBe(2)
+    const revisionRows = await rows<{ revision_n: number; manifest_r2_key: string }>('file_revisions')
+    const headKey = revisionRows.find((r) => Number(r.revision_n) === 2)!.manifest_r2_key
+    expect(await bucket.get(headKey)).not.toBeNull()
+
+    // A fresh isolate (empty manifest cache) still reads the file.
+    resetVirtualSourceCacheForTests()
+    const cellsRes = await handleCellsReadRequest(
+      new Request(`https://x/api/v1/projects/${PROJECT}/files/${FILE_GEN}/cells?side=source`, {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      env,
+    )
+    expect(cellsRes?.status).toBe(200)
+    const cellsBody = (await cellsRes!.json()) as { cells: Array<{ cellId: string; value: string }> }
+    expect(cellsBody.cells.map((c) => c.value)).toEqual([
+      'In the beginning God created the heavens.',
+      'Now the earth was formless and void.',
+    ])
+
+    // The assignment keeps the rows the previous revision gave it.
+    expect(await memberCellIds()).toEqual(['cell-gen-1-1', 'cell-gen-1-2'])
+  })
+
+  it('a media line with wording is fresh once its translation is saved, and stale once the wording is corrected', async () => {
+    const { db } = await makeTestDb({
+      projects: [{ id: PROJECT, name: 'Media Virtual', created_by: 1 }],
+      files: [
+        {
+          id: FILE_GEN,
+          project_id: PROJECT,
+          name: 'clip.mp4',
+          event_id: 'ev-file-media',
+          meta: JSON.stringify({ parserVersion: 'builtin:media@1', fileType: 'media' }),
+        },
+      ],
+    })
+    await db
+      .prepare(`INSERT INTO project_members (project_id, user_id, role_level) VALUES (?, 1, 600)`)
+      .bind(PROJECT)
+      .run()
+    const bucket = makeStubBucket()
+    const token = await makeTestToken(SECRET, { projectId: PROJECT, fileId: FILE_GEN, userId: 1, role: 600, username: 'ryder' })
+    const env = { SNAPSHOTS: bucket, AQUILLA_PG: db, SYNC_SECRET_KEY: SECRET }
+    const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
+
+    // The shape the media importer sends (src/lib/import.ts): every segment's
+    // `text` is the FILE NAME, and what a translator reads is `transcription`.
+    const segment = (i: number, transcription?: string) => ({
+      unitKey: `cell:seg-${i}`,
+      positional: true,
+      text: 'clip.mp4',
+      medium: 'media',
+      startMs: i * 2000,
+      endMs: (i + 1) * 2000,
+      sequenceIndex: i,
+      cellId: `seg-${i}`,
+      ...(transcription !== undefined ? { transcription } : {}),
+    })
+    const rev1Res = await handleRevisionsRequest(
+      new Request(`https://x/api/v1/projects/${PROJECT}/files/${FILE_GEN}/revisions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          artifactSha256: SHA_1,
+          stamp: 'media@1',
+          virtual: true,
+          finalizeFollows: true,
+          units: [segment(0, 'Hello there.'), segment(1, 'How are you?'), segment(2)],
+        }),
+      }),
+      env,
+    )
+    expect(rev1Res?.status).toBe(200)
+    const rev1 = (await rev1Res!.json()) as { eventId: string }
+
+    const postImport = (body: unknown) =>
+      handleBulkImportRequest(new Request('https://x/import', { method: 'POST', headers, body: JSON.stringify(body) }), env)
+    const postEvents = (events: unknown[]) =>
+      handleEventsWriteRequest(new Request('https://x/events', { method: 'POST', headers, body: JSON.stringify({ events }) }), env)
+    const sourceCells = async () =>
+      (
+        (await (
+          await handleCellsReadRequest(
+            new Request(`https://x/api/v1/projects/${PROJECT}/files/${FILE_GEN}/cells?side=source`, {
+              headers: { Authorization: `Bearer ${token}` },
+            }),
+            env,
+          )
+        )!.json()) as { cells: Array<{ cellId: string; eventId: string; sourceContentHash?: string }> }
+      ).cells
+    const staleCellIds = async () =>
+      (
+        (await (
+          await handleStaleSourceRequest(
+            new Request(`https://x/api/v1/projects/${PROJECT}/files/${FILE_GEN}/stale-source`, {
+              headers: { Authorization: `Bearer ${token}` },
+            }),
+            env,
+          )
+        )!.json()) as { staleCellIds: string[] }
+      ).staleCellIds.sort()
+
+    // Writer 1: a target-only import chunk, where the SERVER stamps the pin.
+    expect(
+      (
+        await postImport({
+          projectId: PROJECT,
+          fileId: FILE_GEN,
+          cells: [],
+          targets: [
+            { id: '018f6b2e-0000-7000-8000-0000000000a1', cellId: 'seg-1', parentId: rev1.eventId, value: 'Comment ça va ?' },
+          ],
+        })
+      )?.status,
+    ).toBe(200)
+    expect((await postImport({ projectId: PROJECT, fileId: FILE_GEN, cells: [], complete: true }))?.status).toBe(200)
+
+    // Writer 2: the editor, which pins whatever hash GET /cells handed it.
+    const read = await sourceCells()
+    const commit = (id: string, cellId: string, value: string) => {
+      const source = read.find((c) => c.cellId === cellId)!
+      return {
+        id,
+        schemaVersion: 1,
+        projectId: PROJECT,
+        fileId: FILE_GEN,
+        cellId,
+        parentId: null,
+        kind: 'target.cell.commit',
+        payload: { value, sourceEventId: source.eventId, sourceContentHash: source.sourceContentHash, targetLang: '' },
+        clientTs: Date.now(),
+      }
+    }
+    const commitRes = await postEvents([
+      commit('018f6b2e-0000-7000-8000-0000000000a2', 'seg-0', 'Bonjour.'),
+      // seg-2 has no wording, so its pin is the hash of the file name.
+      commit('018f6b2e-0000-7000-8000-0000000000a3', 'seg-2', '(musique)'),
+    ])
+    expect(((await commitRes!.json()) as { rejected: unknown[] }).rejected).toEqual([])
+
+    // Nothing has changed since any of the three were translated.
+    expect(await staleCellIds()).toEqual([])
+
+    // Correcting the wording (the editor resends the file name unchanged) is
+    // a real source change for that one line (AQU-646), and only that line.
+    const seg0 = read.find((c) => c.cellId === 'seg-0')!
+    const correction = await postEvents([
+      {
+        id: '018f6b2e-0000-7000-8000-0000000000a4',
+        schemaVersion: 1,
+        projectId: PROJECT,
+        fileId: FILE_GEN,
+        cellId: 'seg-0',
+        parentId: seg0.eventId,
+        kind: 'source.cell.commit',
+        payload: { value: 'clip.mp4', transcription: 'Hello there, friend.' },
+        clientTs: Date.now(),
+      },
+    ])
+    expect(((await correction!.json()) as { rejected: unknown[] }).rejected).toEqual([])
+    expect(await staleCellIds()).toEqual(['seg-0'])
+  })
+
+  it('external changesets (SetTranslation, HideCell, drift gate) resolve virtual source cells and stamp sourceContentHash', async () => {
+    const { db, pg, rows } = await makeTestDb({
+      projects: [{ id: PROJECT, name: 'Virtual MCP', created_by: 1 }],
+      files: [
+        {
+          id: FILE_GEN,
+          project_id: PROJECT,
+          name: 'Genesis',
+          event_id: 'ev-file-gen-mcp',
+          meta: JSON.stringify({ parserVersion: 'builtin:helloao@1', fileType: 'helloao' }),
+        },
+      ],
+    })
+    await pg.query(
+      `INSERT INTO users (id, username, email, password_hash) VALUES (1, 'ryder', 'ryder@x.com', 'h')
+       ON CONFLICT (id) DO NOTHING`,
+    )
+    await db
+      .prepare(`INSERT INTO project_members (project_id, user_id, role_level) VALUES (?, 1, 700)`)
+      .bind(PROJECT)
+      .run()
+    // Target lane for SetTranslation (AQU-1615 requires lanes.id).
+    const LANE_ID = 'lane-mgh'
+    await pg.query(
+      `INSERT INTO lanes (id, project_id, role, language, legacy_tag, position)
+       VALUES ($1, $2, 'target', 'Makhuwa-Meetto', 'mgh', 0)`,
+      [LANE_ID, PROJECT],
+    )
+    const { token: apiToken, tokenHash, tokenPrefix } = await mintApiToken()
+    await pg.query(
+      `INSERT INTO api_credentials (id, user_id, name, token_prefix, token_hash, mode, org_id, project_id)
+       VALUES ('00000000-0000-0000-0000-000000000901', '1', 'rosetta-mcp', $1, $2, 'act', NULL, $3)`,
+      [tokenPrefix, tokenHash, PROJECT],
+    )
+
+    const bucket = makeStubBucket()
+    const syncToken = await makeTestToken(SECRET, {
+      projectId: PROJECT,
+      fileId: FILE_GEN,
+      userId: 1,
+      role: 700,
+      username: 'ryder',
+    })
+    const env = {
+      SNAPSHOTS: bucket,
+      AQUILLA_PG: db,
+      SYNC_SECRET_KEY: SECRET,
+      ADMIN_SECRET: ADMIN,
+      BASE_URL: 'https://aquilla.app',
+    }
+
+    // 1. Publish pure-virtual revision 1 (0 side='source' rows in Postgres).
+    const rev1Res = await handleRevisionsRequest(
+      new Request(`https://x/api/v1/projects/${PROJECT}/files/${FILE_GEN}/revisions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${syncToken}` },
+        body: JSON.stringify({
+          artifactSha256: SHA_1,
+          stamp: 'helloao@1',
+          virtual: true,
+          finalizeFollows: true,
+          units: [
+            verseUnit(0, 'GEN 1:1', 'In the beginning God created the heavens and the earth.'),
+            verseUnit(1, 'GEN 1:2', 'Now the earth was formless and void.'),
+          ],
+        }),
+      }),
+      env,
+    )
+    expect(rev1Res?.status).toBe(200)
+    const finRes = await handleBulkImportRequest(
+      new Request('https://x/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${syncToken}` },
+        body: JSON.stringify({ projectId: PROJECT, fileId: FILE_GEN, cells: [], complete: true }),
+      }),
+      env,
+    )
+    expect(finRes?.status).toBe(200)
+
+    const cellsRes = await handleCellsReadRequest(
+      new Request(`https://x/api/v1/projects/${PROJECT}/files/${FILE_GEN}/cells`, {
+        headers: { Authorization: `Bearer ${syncToken}` },
+      }),
+      env,
+    )
+    const { cells: virtCells } = (await cellsRes!.json()) as {
+      cells: Array<{ cellId: string; canonicalRef: string; eventId: string; sourceContentHash?: string }>
+    }
+    const v1 = virtCells.find((c) => c.canonicalRef === 'GEN 1:1')!
+    const v2 = virtCells.find((c) => c.canonicalRef === 'GEN 1:2')!
+    expect((await rows<{ side: string }>('cells')).filter((r) => r.side === 'source')).toHaveLength(0)
+
+    const prepareExt = (commands: unknown[]) =>
+      handleExternalChangesetsRequest(
+        new Request(`https://w/api/v1/external/projects/${PROJECT}/changesets`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ commands }),
+        }),
+        env,
+      )
+    const commitExt = (changesetId: string) =>
+      handleExternalChangesetsRequest(
+        new Request(`https://w/api/v1/external/projects/${PROJECT}/changesets/${changesetId}/commit`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${apiToken}` },
+        }),
+        env,
+      )
+
+    // 2. Stage & commit SetTranslation against virtual source cells (+ 1 bogus id).
+    const prepRes = await prepareExt([
+      { kind: 'SetTranslation', fileId: FILE_GEN, cellId: v1.cellId, laneId: LANE_ID, value: 'Ompacero Nlhuku...' },
+      { kind: 'SetTranslation', fileId: FILE_GEN, cellId: v2.cellId, laneId: LANE_ID, value: 'Nihiku nne ilapo...' },
+      { kind: 'SetTranslation', fileId: FILE_GEN, cellId: 'missing-cell-id', laneId: LANE_ID, value: 'ignored' },
+    ])
+    expect(prepRes?.status).toBe(200)
+    const prepBody = (await prepRes!.json()) as {
+      changeset: { id: string }
+      summary: { translationsAdded: number; warnings: Array<{ code: string; cellId: string }> }
+    }
+    expect(prepBody.summary.translationsAdded).toBe(2)
+    expect(prepBody.summary.warnings).toEqual([
+      expect.objectContaining({ code: 'missing_cell', cellId: 'missing-cell-id' }),
+    ])
+
+    const commitRes = await commitExt(prepBody.changeset.id)
+    expect(commitRes?.status).toBe(200)
+    const commitBody = (await commitRes!.json()) as { receipt: { eventIds: string[] } }
+    expect(commitBody.receipt.eventIds).toHaveLength(2)
+
+    // Still 0 Postgres source rows; both target rows landed with source_event_id + source_content_hash!
+    const pgCells = await rows<{
+      side: string
+      cell_id: string
+      value: string
+      source_event_id: string | null
+      source_content_hash: string | null
+    }>('cells')
+    expect(pgCells.filter((r) => r.side === 'source')).toHaveLength(0)
+    const t1 = pgCells.find((r) => r.side === 'target' && r.cell_id === v1.cellId)!
+    const t2 = pgCells.find((r) => r.side === 'target' && r.cell_id === v2.cellId)!
+    expect(t1.value).toBe('Ompacero Nlhuku...')
+    expect(t1.source_event_id).toBe(v1.eventId)
+    expect(t1.source_content_hash).toBe(v1.sourceContentHash)
+    expect(t2.source_content_hash).toBe(v2.sourceContentHash)
+
+    // 3. Stage a second edit to v1, then publish revision 2 modifying ONLY v1 ->
+    //    drift gate rejects staged changeset as plan_stale AND /stale-source flags ONLY v1!
+    const stagedBeforeDrift = await prepareExt([
+      { kind: 'SetTranslation', fileId: FILE_GEN, cellId: v1.cellId, laneId: LANE_ID, value: 'Before rev2' },
+    ])
+    expect(stagedBeforeDrift?.status).toBe(200)
+    const stagedId = ((await stagedBeforeDrift!.json()) as { changeset: { id: string } }).changeset.id
+
+    const rev2Res = await handleRevisionsRequest(
+      new Request(`https://x/api/v1/projects/${PROJECT}/files/${FILE_GEN}/revisions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${syncToken}` },
+        body: JSON.stringify({
+          artifactSha256: SHA_2,
+          stamp: 'helloao@1',
+          virtual: true,
+          units: [
+            verseUnit(0, 'GEN 1:1', 'In the beginning God created the heavens and the earth (revised).'),
+            verseUnit(1, 'GEN 1:2', 'Now the earth was formless and void.'),
+          ],
+        }),
+      }),
+      env,
+    )
+    expect(rev2Res?.status).toBe(200)
+
+    const driftCommit = await commitExt(stagedId)
+    expect(driftCommit?.status).toBe(409)
+    expect(((await driftCommit!.json()) as { error: { code: string } }).error.code).toBe('plan_stale')
+
+    const staleRes = await handleStaleSourceRequest(
+      new Request(`https://x/api/v1/projects/${PROJECT}/files/${FILE_GEN}/stale-source?targetLang=mgh`, {
+        headers: { Authorization: `Bearer ${syncToken}` },
+      }),
+      env,
+    )
+    expect(((await staleRes!.json()) as { staleCellIds: string[] }).staleCellIds).toEqual([v1.cellId])
+
+    // 4. HideCell works on a virtual source cell (resolves sourceExists + sourceHidden).
+    const hidePrep = await prepareExt([{ kind: 'HideCell', fileId: FILE_GEN, cellId: v2.cellId }])
+    expect(hidePrep?.status).toBe(200)
+    const hideId = ((await hidePrep!.json()) as { changeset: { id: string } }).changeset.id
+    expect((await commitExt(hideId))?.status).toBe(200)
+
+    // Hiding the same virtual cell a second time is rejected as already hidden.
+    const hideAgain = await prepareExt([{ kind: 'HideCell', fileId: FILE_GEN, cellId: v2.cellId }])
+    expect(hideAgain?.status).toBe(400)
   })
 })

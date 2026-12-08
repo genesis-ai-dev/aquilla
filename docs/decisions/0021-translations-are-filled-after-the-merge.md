@@ -36,7 +36,9 @@ sidecar and the baseline, which is where catalog merge conflicts came from.
    them and imports the answers through the same importer a person uses.
 4. A model's answer is imported only if it passes
    `scripts/lib/i18n-fill.ts::leafIssue`: every placeholder kept and none
-   invented, and the locale's own script. A string that fails twice stays in
+   invented, the locale's own script, and no link, host name or phone number
+   the English does not have (`scripts/lib/i18n-fill.ts::addedContactPoints`;
+   nobody reads the fill before users do). A string that fails twice stays in
    English and is tried again by the next run.
 5. A string the model returns unchanged is recorded in the baseline for that
    locale, because the importer drops a value equal to English
@@ -46,9 +48,15 @@ sidecar and the baseline, which is where catalog merge conflicts came from.
 6. The result lands as one pull request the workflow opens and merges itself,
    and only when every file in it passes
    `scripts/release-plan.mjs::isLocaleCatalogOnly`. That is the trust record
-   0014 already gives a catalog-only commit.
-7. `pnpm i18n:coverage` is the workflow's last step. The job is red while any
-   string outside the baseline is still English.
+   0014 already gives a catalog-only commit. A catalog is a TypeScript module,
+   so the path is not enough on its own: each file must also be exactly what
+   the importer writes (`scripts/locale-catalog-shape.mjs::catalogFileIssue`).
+   The job that translates holds a read-only token and hands its change over as
+   a patch; a second job on a fresh runner, which installs nothing, checks the
+   patch again and is the only one with a token that can push and merge.
+7. `pnpm i18n:coverage` is the fill job's last step. The job is red while any
+   string outside the baseline is still English, and what did translate still
+   lands: the land job waits on every step before coverage, not on coverage.
 
 ## Consequences
 
@@ -78,8 +86,14 @@ sidecar and the baseline, which is where catalog merge conflicts came from.
   workflow runs for it. The workflow starts `dev-deploy.yml` itself; anything
   else that should follow a merge to `dev` does not.
 - The backlog the baseline allows (2,000 to 5,500 strings a locale) is not
-  filled by this job. `--new` packets hold only what the baseline does not
-  allow.
+  filled by a run that a merge or the schedule starts. `--new` packets hold
+  only what the baseline does not allow. Since 2026-12-03 a run a person
+  dispatches with `backlog` translates it, for the locales that run names
+  (`scripts/lib/i18n-fill.ts::parseFillArgs`): the packet is written without
+  `--new`, and everything after that is the same job. Nothing dispatches it on
+  its own, because a locale's backlog is over a hundred model requests and
+  when to spend them is a person's decision. A string a backlog run could not
+  translate stays in the baseline, so only another backlog run retries it.
 - `i18n-fill.yml` is classified `infra` by
   `scripts/release-risk.mjs::classifyFiles` like any new workflow, until
   someone decides it is off the release line.

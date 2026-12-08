@@ -23,7 +23,7 @@ importers:
     dependencies:
       '@aiden0z/pptx-renderer':
         specifier: 1.4.0
-        version: 1.4.0
+        version: 1.4.0(pdfjs-dist@6.5.438)
       '@aquilla/idml-roundtrip':
         specifier: workspace:2.0.3
         version: link:packages/idml-roundtrip
@@ -42,6 +42,12 @@ importers:
       '@fontsource-variable/geist':
         specifier: ^5.3.0
         version: 5.3.0
+      '@frontierrnd/translation-consistency':
+        specifier: ^2.1.0
+        version: 2.1.0
+      '@frontierrnd/translation-naturalness':
+        specifier: ^1.0.1
+        version: 1.0.1
       '@huggingface/transformers':
         specifier: ^4.3.2
         version: 4.3.2(@types/node@26.6.6)
@@ -159,6 +165,9 @@ importers:
       onnxruntime-web:
         specifier: 1.31.1
         version: 1.31.1
+      pdfjs-dist:
+        specifier: ^6.5.438
+        version: 6.5.438
       postgres:
         specifier: 4.0.0
         version: 4.0.0
@@ -1020,6 +1029,12 @@ packages:
 
   '@fontsource-variable/geist@5.3.0':
     resolution: {integrity: sha512-j0m+vLQuG5XAYoHtGCVu0spvlGreR3EzpECUVzkFmI1mTVnAO38l/NEPDCFgZ177JxzYJCLSmTQibIiYPilGrA==}
+
+  '@frontierrnd/translation-consistency@2.1.0':
+    resolution: {integrity: sha512-4Tp7B1l2rAiL4hMMy+/3rNJ4A7Y9kU4pXbJ5aBLO29UTx8oC09f02LJqc+MxcGdknQdj9UhEe+/foJnhsr3hUg==}
+
+  '@frontierrnd/translation-naturalness@1.0.1':
+    resolution: {integrity: sha512-HgowK7U1zVpBewVpPmWmNtWHTOHdhBp6PTvs6NPoIVHJqbafcxC5HtZTo23fBMmoMrxhjh50Xq8KH9+YChzg/g==}
 
   '@huggingface/jinja@0.5.11':
     resolution: {integrity: sha512-YzEzwM5oQf4r0vs7ifWQ+yuVR1YkAHrjERQ+a8WRsStHHp4NRBg+NesjiFc+X2AFUpRvvrIeHDS1xFy9jY/IjQ==}
@@ -5558,6 +5573,10 @@ packages:
     resolution: {integrity: sha512-Q3CG/cYvCO1ye4QKkuH7EXxs3VC/rI1/trd+qX2+PolbaKG0H+bgcZzrTt96mMyRtejk+JMCiLUn3y29W8qmFQ==}
     engines: {node: '>= 0.10'}
 
+  pdfjs-dist@6.5.438:
+    resolution: {integrity: sha512-vg8Pw1x+AFKy4AMDvhuWl5cOYV8d698UoEANoFFhc79hqXDnZQqnOXoxw3HG907WHOg1JYOvLhP756boddFxpA==}
+    engines: {node: '>=22.13.0 || >=24'}
+
   pend@1.2.0:
     resolution: {integrity: sha512-F3asv42UuXchdzt+xXqfW1OGlVBe+mxa2mqI0pg5yAHZPvFmY3Y6drSf/GQ1A86WgWEN9Kzh/WrgKa6iGcHXLg==}
 
@@ -6968,15 +6987,20 @@ packages:
   zwitch@2.0.4:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
 
+ignoredOptionalDependencies:
+  - '@napi-rs/canvas'
+
 snapshots:
 
   '@adobe/css-tools@4.5.0': {}
 
-  '@aiden0z/pptx-renderer@1.4.0':
+  '@aiden0z/pptx-renderer@1.4.0(pdfjs-dist@6.5.438)':
     dependencies:
       echarts: 6.1.0
       jszip: 3.10.2
       mtx-decompressor: 1.9.0
+    optionalDependencies:
+      pdfjs-dist: 6.5.438
 
   '@babel/code-frame@7.29.7':
     dependencies:
@@ -7595,6 +7619,10 @@ snapshots:
   '@floating-ui/utils@0.2.12': {}
 
   '@fontsource-variable/geist@5.3.0': {}
+
+  '@frontierrnd/translation-consistency@2.1.0': {}
+
+  '@frontierrnd/translation-naturalness@1.0.1': {}
 
   '@huggingface/jinja@0.5.11': {}
 
@@ -12533,6 +12561,8 @@ snapshots:
       safe-buffer: 5.2.1
       sha.js: 2.4.12
       to-buffer: 1.2.2
+
+  pdfjs-dist@6.5.438: {}
 
   pend@1.2.0:
     optional: true

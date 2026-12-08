@@ -20,7 +20,7 @@
 import type { Context } from "hono"
 import type { AuthHonoEnv } from "../middleware/auth"
 import { hasActiveElevation, isPlatformAdmin } from "../middleware/platform-admin"
-import { resolveGenuineProjectRole } from "./project-permissions"
+import { resolveGenuineProjectRole, resolveProjectRole } from "./project-permissions"
 import { getOrgMemberRole } from "./org-permissions"
 import type { AuthUser, RoleResolution } from "../types"
 
@@ -108,4 +108,24 @@ export async function orgLevelWithoutUnelevatedAdmin(
   if (!(await isPlatformAdmin(c))) return effectiveLevel
   if (await hasActiveElevation(c)) return effectiveLevel
   return getOrgMemberRole(c.env, orgId, user.id)
+}
+
+/**
+ * [Pen test 2026-12-08] The caller's role for a project-scoped WRITE: the live
+ * role, with platform-admin power removed unless this session is elevated.
+ *
+ * The agent-knowledge routes (agent-memory, scene-briefs, style-rules,
+ * agent-artifacts) resolved writes with bare `resolveProjectRole`, so an
+ * unelevated operator could approve a decision memory into another tenant's
+ * `translationInstructions` — the write OPS-62 closed on `PATCH /settings`.
+ * Reads keep using `resolveProjectRole`: viewing is not what needs elevation.
+ */
+export async function resolveProjectWriteRole(
+  c: Context<AuthHonoEnv>,
+  user: AuthUser,
+  projectId: string,
+): Promise<RoleResolution | null> {
+  const role = await resolveProjectRole(c.env, user, projectId)
+  if (!role) return null
+  return roleWithoutUnelevatedAdmin(c, user, projectId, role)
 }

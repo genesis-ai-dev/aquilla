@@ -2,9 +2,9 @@ import { useState } from "react"
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { expectClickNote, expectTooltip, renderWithTooltips } from "@/test-utils/tooltip"
-import { TimelineEditor } from "./TimelineEditor"
+import { expectClickNote, expectDisabledNote, expectTooltip, renderWithTooltips } from "@/test-utils/tooltip"
 import { toast } from "@/components/ui/toast"
+import { TimelineEditor } from "./TimelineEditor"
 import * as history from "@/lib/history/history"
 import { MediaTopBar } from "./MediaTopBar"
 import type { CellData } from "@/hooks/useCells"
@@ -13,6 +13,7 @@ import { selectQueueForFile, selectQueueStateForFile } from "@/lib/audio/queue-s
 import { sourceClipAudioForCell } from "@/lib/audio/track-audio"
 import { resetVideoDurationsForTests, setVideoDurationSec } from "@/lib/timeline/video-duration"
 import { deriveTracksForFile } from "@/lib/timeline/tracks"
+import { applyFilmSoundDb, getFilmSoundDb } from "@/lib/audio/track-volume"
 import { slotAudible, sourceHeard } from "@/lib/timeline/track-slots"
 import { buildCueLinkIndex } from "@/lib/sync/cell-links-read"
 import { ZOOM_DEFAULT, ZOOM_MAX } from "@/lib/timeline/scale"
@@ -487,6 +488,28 @@ describe("TimelineEditor", () => {
     expect(gated).toHaveAttribute("data-disabled")
     // …and the row they CAN use is not greyed out beside it.
     expect(screen.getByRole("menuitem", { name: /Characters/ })).not.toHaveAttribute("data-disabled")
+  })
+
+  // 2026-12-03: people could not find the Film row behind the icon-only
+  // Sources button, so a file with no film says "Link film" in the bar.
+  it("shows a labelled Link film button only while the file has no film and the user may link one", () => {
+    const onRequestLinkVideo = vi.fn()
+    const props = { fileId: "f2", editable: true, cells: [], onRetimeSubtitle: () => {}, onRequestLinkVideo }
+    const { rerender } = render(<TimelineEditor {...props} coreMediaUrl={null} />)
+    const button = screen.getByTestId("tl-link-film")
+    expect(button).toHaveTextContent("Link film")
+    fireEvent.click(button)
+    expect(onRequestLinkVideo).toHaveBeenCalledTimes(1)
+
+    // Already linked: Change lives in Sources, the bar stays lean.
+    rerender(<TimelineEditor {...props} coreMediaUrl="https://cdn/v.mp4" />)
+    expect(screen.queryByTestId("tl-link-film")).toBeNull()
+    // Not theirs to link: no button that cannot do anything.
+    rerender(<TimelineEditor {...props} coreMediaUrl={null} canLinkVideo={false} />)
+    expect(screen.queryByTestId("tl-link-film")).toBeNull()
+    // The project hides film and sources (a book project): neither shows.
+    rerender(<TimelineEditor {...props} coreMediaUrl={null} showSources={false} />)
+    expect(screen.queryByTestId("tl-link-film")).toBeNull()
   })
 
   // ── AQU-646: playhead follows the audio queue; clicks navigate playback ──
@@ -1171,6 +1194,160 @@ describe("TimelineEditor", () => {
       // dev's one solo rule (track-slots): the film is heard, the takes are not.
       expect(sourceHeard(lastAudibility!)).toBe(true)
       expect(slotAudible(lastAudibility!, "recording")).toBe(false)
+    })
+
+    // Sam, Nov 27: the film's row has a volume slider beside its M | S, like
+    // every track's. It is the film's own sound: stored on the Source audio
+    // row's id, and live on the film while it is dragged.
+    describe("the film's row has a volume slider", () => {
+      const linked = (over: Partial<React.ComponentProps<typeof TimelineEditor>> = {}) => (
+        <TimelineEditor
+          fileId="filmvol" coreMediaUrl="https://cdn/linked.webm" editable
+          cells={[cell({ id: "s1", original: "One", translated: "Uno", medium: "text", startTime: 0, endTime: 4 })]}
+          tracks={deriveTracksForFile(null, { isSubtitleImport: true, hasMediaCells: false, hasAudioCues: false })}
+          timingMode="audioFirst" onRetimeSubtitle={() => {}}
+          {...over}
+        />
+      )
+      afterEach(() => applyFilmSoundDb(0))
+
+      it("sits after the film's M | S and shows the film's stored level", () => {
+        setVideoDurationSec("https://cdn/linked.webm", 60)
+        render(linked({ filmVolumeDb: -9, onSetTrackVolume: () => {} }))
+        const filmRow = screen.getByTestId("tl-film-track-label")
+        const fader = within(filmRow).getByTestId("tl-fader-film")
+        expect(fader).toHaveAttribute("aria-valuenow", "-9")
+        const s = within(filmRow).getByTestId("tl-solo-source")
+        expect(s.compareDocumentPosition(fader) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(fader).not.toHaveAttribute("aria-disabled")
+      })
+
+      it("saves on the Source audio row's id, once, and moves the film's sound", () => {
+        setVideoDurationSec("https://cdn/linked.webm", 60)
+        const onSetTrackVolume = vi.fn()
+        render(linked({ filmVolumeDb: -9, onSetTrackVolume }))
+        fireEvent.pointerDown(screen.getByTestId("tl-fader-film"), { clientX: 10, pointerId: 1, button: 0, altKey: true })
+        expect(onSetTrackVolume).toHaveBeenCalledExactlyOnceWith("source-audio", 0)
+        expect(getFilmSoundDb()).toBe(0)
+      })
+
+      it("is drawn but never moved for someone who may not change it", () => {
+        setVideoDurationSec("https://cdn/linked.webm", 60)
+        render(linked())
+        expect(screen.getByTestId("tl-fader-film")).toHaveAttribute("aria-disabled", "true")
+      })
+    })
+
+    // Sam, Nov 27: with Split into milestones on, the timeline is a window
+    // onto the film's clock: opening a milestone brings the playhead (and so
+    // the film) to where it starts, and the timeline scrolls over the
+    // milestone's stretch of film only, with real film times on its ruler.
+    describe("a milestone's window onto the film", () => {
+      const PX = 38
+      const film = (over: Partial<React.ComponentProps<typeof TimelineEditor>> = {}) => (
+        <TimelineEditor
+          fileId="filmwin" coreMediaUrl="https://cdn/linked.webm" editable
+          cells={[
+            cell({ id: "s3", original: "Three", translated: "Tres", medium: "text", startTime: 750, endTime: 754 }),
+            cell({ id: "s4", original: "Four", translated: "Cuatro", medium: "text", startTime: 760, endTime: 770 }),
+          ]}
+          tracks={deriveTracksForFile(null, { isSubtitleImport: true, hasMediaCells: false, hasAudioCues: false })}
+          onRetimeSubtitle={() => {}}
+          {...over}
+        />
+      )
+      it("seeks to the window's start when a milestone opens, in either timing", () => {
+        setVideoDurationSec("https://cdn/linked.webm", 1200)
+        for (const timingMode of ["audioFirst", "dubbing"] as const) {
+          const onSeekToTime = vi.fn()
+          const view = render(film({ timingMode, milestoneWindow: { key: "f:m2", startSec: 750 }, onSeekToTime }))
+          expect(onSeekToTime).toHaveBeenCalledWith(750)
+          view.unmount()
+        }
+      })
+      it("seeks once per milestone opened: its start moving under an edit does not move the playhead", () => {
+        setVideoDurationSec("https://cdn/linked.webm", 1200)
+        const onSeekToTime = vi.fn()
+        const view = render(film({ timingMode: "dubbing", milestoneWindow: { key: "f:m2", startSec: 750 }, onSeekToTime }))
+        expect(onSeekToTime).toHaveBeenCalledTimes(1)
+        view.rerender(film({ timingMode: "dubbing", milestoneWindow: { key: "f:m2", startSec: 740 }, onSeekToTime }))
+        expect(onSeekToTime).toHaveBeenCalledTimes(1)
+        // Another milestone whose stretch already holds the playhead (a jump to
+        // a line in it put it there): left where it is.
+        view.rerender(film({ timingMode: "dubbing", milestoneWindow: { key: "f:m3", startSec: 745 }, onSeekToTime }))
+        expect(onSeekToTime).toHaveBeenCalledTimes(1)
+        // One that does not: to its start.
+        view.rerender(film({ timingMode: "dubbing", milestoneWindow: { key: "f:m4", startSec: 762 }, onSeekToTime }))
+        expect(onSeekToTime).toHaveBeenCalledTimes(2)
+        expect(onSeekToTime).toHaveBeenLastCalledWith(762)
+      })
+      // Evidence pass, Nov 27: a file opens with the queue paused on its first
+      // line (nobody pressed Play). Opening chapter 2 of a book left the
+      // playhead and the film at 0:00, left of the window, because a paused
+      // queue counted as "something plays".
+      it("seeks to the window's start with the queue paused (not playing) on a line before it", () => {
+        setVideoDurationSec("https://cdn/linked.webm", 1200)
+        const onSeekToTime = vi.fn()
+        mockQueueState = { kind: "paused", cellIndex: 0, cellId: "s3" }
+        try {
+          render(film({ timingMode: "audioFirst", milestoneWindow: { key: "f:m2", startSec: 750 }, onSeekToTime }))
+          expect(onSeekToTime).toHaveBeenCalledWith(750)
+        } finally {
+          mockQueueState = { kind: "idle" }
+        }
+      })
+      it("leaves the playhead to a queue that is playing", () => {
+        setVideoDurationSec("https://cdn/linked.webm", 1200)
+        const onSeekToTime = vi.fn()
+        mockQueueState = { kind: "playing", cellIndex: 0, cellId: "s3" }
+        try {
+          render(film({ timingMode: "audioFirst", milestoneWindow: { key: "f:m2", startSec: 750 }, onSeekToTime }))
+          expect(onSeekToTime).not.toHaveBeenCalled()
+        } finally {
+          mockQueueState = { kind: "idle" }
+        }
+      })
+      it("the whole file (no window) leaves the playhead alone and runs to the film's end", () => {
+        setVideoDurationSec("https://cdn/linked.webm", 1200)
+        const onSeekToTime = vi.fn()
+        render(film({ timingMode: "dubbing", onSeekToTime }))
+        expect(onSeekToTime).not.toHaveBeenCalled()
+        expect(Number(screen.getByTestId("tl-canvas").dataset.filePx)).toBeGreaterThanOrEqual(1200 * PX)
+      })
+      it("following the source, it scrolls over the milestone's stretch only, ruler in film time", () => {
+        setVideoDurationSec("https://cdn/linked.webm", 1200)
+        const onSeekToTime = vi.fn()
+        render(film({ timingMode: "dubbing", milestoneWindow: { key: "f:m2", startSec: 750 }, onSeekToTime }))
+        const px = Number(screen.getByTestId("tl-canvas").dataset.filePx)
+        // From 12:30 to the milestone's last line (12:50) and the track's pad.
+        expect(px).toBeGreaterThanOrEqual(20 * PX)
+        expect(px).toBeLessThan(30 * PX)
+        const ruler = screen.getByTestId("tl-ruler")
+        expect(ruler.textContent).toContain("12:30")
+        expect(ruler.textContent).not.toContain("0:00")
+        // The ruler's left edge is 12:30.
+        onSeekToTime.mockClear()
+        fireEvent.click(ruler, { clientX: 2 * PX })
+        expect(onSeekToTime).toHaveBeenLastCalledWith(752)
+      })
+      it("with an audio cue file, only the milestone's heard lines reach its end, not the whole cue file", () => {
+        setVideoDurationSec("https://cdn/linked.webm", 1200)
+        const cue = (id: string, startTime: number, endTime: number) =>
+          cell({ id, original: id, translated: "", medium: "text", startTime, endTime })
+        const heard = [cue("h3", 750, 755), cue("h4", 761, 769)]
+        render(film({
+          timingMode: "dubbing", milestoneWindow: { key: "f:m2", startSec: 750 },
+          audioCues: [cue("h1", 0, 4), ...heard, cue("h9", 1150, 1190)], targetCells: heard,
+        }))
+        expect(Number(screen.getByTestId("tl-canvas").dataset.filePx)).toBeLessThan(30 * PX)
+      })
+            it("following the recordings, the same: its lines laid out from 12:30", () => {
+        setVideoDurationSec("https://cdn/linked.webm", 1200)
+        render(film({ timingMode: "audioFirst", milestoneWindow: { key: "f:m2", startSec: 750 } }))
+        const px = Number(screen.getByTestId("tl-canvas").dataset.filePx)
+        expect(px).toBeLessThan(120 * PX)
+        expect(screen.getByTestId("tl-ruler").textContent).toContain("12:30")
+      })
     })
 
     it("saves the fader once, on Option-click, and only when it changed", () => {
@@ -7822,6 +7999,111 @@ describe("TimelineEditor — splitting takes (AQU-1767)", () => {
   })
 })
 
+// AQU-2585: below Contributor a take cannot be split (cell.audio.cut), and
+// the S key and the blade say so the way the take menu does, instead of
+// cutting a take that springs back with an error only in the browser log.
+// S and B show the reason in the app's error toast; the blade button is
+// greyed with the reason behind a click; the corner ⋯'s blade item keeps its
+// name with the reason behind its (i).
+describe("TimelineEditor — splitting refused below Contributor (AQU-2585)", () => {
+  beforeEach(() => { topOwner.value = 1 })
+  afterEach(() => { vi.restoreAllMocks() })
+  const REASON = "Viewers cannot perform this action — you need at least Contributor access."
+  const TAKE_ID = "audio-m2-1700000000-take.wav"
+  const takeCell = () =>
+    cell({
+      id: "m2", original: "Two", medium: "media", startTime: 10, endTime: 20,
+      selectedAudioId: TAKE_ID,
+      attachments: { [TAKE_ID]: { type: "audio", url: "frontier-audio://take", slot: "recording", durationMs: 4000 } },
+    })
+  const renderRefused = (refusals: { split?: string } = { split: REASON }) => {
+    const onCutTargets = vi.fn()
+    renderWithTooltips(
+      <TimelineEditor
+        fileId="f1" coreMediaUrl={null} editable cells={[takeCell()]}
+        onRetimeSubtitle={() => {}} onCutTargets={onCutTargets} takeMenuRefusals={refusals}
+      />,
+    )
+    const playheadTo = (sec: number) => fireEvent.click(screen.getByTestId("tl-ruler"), { clientX: sec * 38 })
+    return { onCutTargets, playheadTo, chip: () => screen.getByTestId("tl-target-m2") }
+  }
+
+  it("S does not split a selected take under the playhead, and says why in the error toast", () => {
+    const added = vi.spyOn(toast, "add")
+    const { onCutTargets, playheadTo, chip } = renderRefused()
+    playheadTo(12)
+    fireEvent.click(chip())
+    fireEvent.keyDown(window, { key: "s" })
+    expect(onCutTargets).not.toHaveBeenCalled()
+    expect(added).toHaveBeenCalledWith({ type: "error", title: REASON })
+  })
+
+  it("S with nothing to split stays silent, as it is for everyone", () => {
+    const added = vi.spyOn(toast, "add")
+    const { onCutTargets } = renderRefused()
+    fireEvent.keyDown(window, { key: "s" })
+    expect(onCutTargets).not.toHaveBeenCalled()
+    expect(added).not.toHaveBeenCalled()
+  })
+
+  it("B does not turn the blade on, and says why in the error toast", () => {
+    const added = vi.spyOn(toast, "add")
+    renderRefused()
+    fireEvent.keyDown(window, { key: "b" })
+    expect(screen.getByTestId("tl-blade-toggle")).toHaveAttribute("aria-pressed", "false")
+    expect(added).toHaveBeenCalledWith({ type: "error", title: REASON })
+  })
+
+  it("greys the blade button, with the reason behind a click", async () => {
+    renderRefused()
+    const blade = screen.getByTestId("tl-blade-toggle")
+    expect(blade).toBeDisabled()
+    await expectDisabledNote(blade, REASON)
+  })
+
+  it("still offers Split here in the take's menu, greyed, with the reason behind its (i)", async () => {
+    const { chip } = renderRefused()
+    fireEvent.pointerDown(chip(), { button: 2, clientX: 80, pointerId: 1 })
+    fireEvent.contextMenu(chip(), { button: 2, clientX: 80 })
+    const split = await screen.findByTestId("tl-take-menu-split")
+    expect(split.getAttribute("aria-disabled") === "true" || split.hasAttribute("data-disabled")).toBe(true)
+    expect(split).toHaveAccessibleDescription(REASON)
+    expect(screen.getByTestId("tl-take-menu-split-info")).toBeInTheDocument()
+  })
+
+  it("in the media view, the corner ⋯'s blade keeps its name, greyed, with the reason behind its (i)", async () => {
+    renderWithTooltips(
+      <>
+        <MediaTopBar afterTools={<span />} trailing={<span />} />
+        <TimelineEditor
+          fileId="f1" coreMediaUrl={null} editable cells={[takeCell()]}
+          onRetimeSubtitle={() => {}} onHistoryResult={vi.fn()} onCutTargets={vi.fn()}
+          takeMenuRefusals={{ split: REASON }}
+        />
+      </>,
+    )
+    const item = inTimelineSettings(() => screen.getByTestId("tl-menu-blade"))
+    expect(item).toHaveAttribute("aria-disabled", "true")
+    expect(item).toHaveAccessibleName("Blade: cut a take where you click")
+    expect(item).toHaveAccessibleDescription(REASON)
+    const text = screen.getByTestId("tl-menu-blade-reason")
+    expect(text).toHaveAttribute("data-open", "false")
+    await userEvent.click(within(screen.getByTestId("tl-menu-blade-info")).getByRole("button"))
+    expect(text).toHaveAttribute("data-open", "true")
+    expect(text).toHaveTextContent(REASON)
+  })
+
+  it("someone who may split sees no change: B turns the blade on and nothing is said", () => {
+    const added = vi.spyOn(toast, "add")
+    renderRefused({})
+    const blade = screen.getByTestId("tl-blade-toggle")
+    expect(blade).not.toBeDisabled()
+    fireEvent.keyDown(window, { key: "b" })
+    expect(blade).toHaveAttribute("aria-pressed", "true")
+    expect(added).not.toHaveBeenCalled()
+  })
+})
+
 // AQU-2499 (review, Nov 9): once the take menu named the take right-clicked,
 // Change voice on a music or effects layer's clip would have sent the music
 // through the voice converter. A layer's clips are not a line's voice.
@@ -8016,8 +8298,8 @@ describe("TimelineEditor — the media view's top bar (board 55, option E)", () 
     fireEvent.click(sources)
     const menu = await screen.findByRole("menu")
     const text = menu.textContent ?? ""
-    // The film (its name, Change, Fold), then the other sources.
-    const order = ["a.mp4", "Change", "Fold the film", "Sources", "Source cues"].map((word) => text.indexOf(word))
+    // The film (its name, Change, Hide), then the other sources.
+    const order = ["a.mp4", "Change", "Hide film", "Sources", "Source cues"].map((word) => text.indexOf(word))
     expect(order.every((i) => i >= 0)).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
     fireEvent.click(within(menu).getByTestId("top-film-hide"))
@@ -8047,6 +8329,19 @@ describe("TimelineEditor — the media view's top bar (board 55, option E)", () 
     fireEvent.click(sources)
     fireEvent.click(within(await screen.findByRole("menu")).getByTestId("top-film-change"))
     expect(onLink).toHaveBeenCalled()
+  })
+
+  // AQU-2575: a hidden film comes back with "Show film", the twin of "Hide film".
+  it("offers Show film while the film is hidden", async () => {
+    const film = { name: "a.mp4", hiddenByTiming: false, showing: false, onHide: vi.fn(), onShow: vi.fn() }
+    drawBar({ film })
+    fireEvent.click(await screen.findByTestId("tl-sources-menu"))
+    const menu = await screen.findByRole("menu")
+    const show = within(menu).getByTestId("top-film-show")
+    expect(show).toHaveTextContent(/^Show film$/)
+    expect(menu.textContent ?? "").not.toMatch(/\b(un)?fold(s|ed|ing)?\b/i)
+    fireEvent.click(show)
+    expect(film.onShow).toHaveBeenCalled()
   })
 
   it("with the setting off, a file without a film has no Sources at all, as before", async () => {

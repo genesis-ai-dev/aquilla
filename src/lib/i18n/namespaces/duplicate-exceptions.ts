@@ -466,6 +466,13 @@ export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
     "new file import. A settings-card noun heading vs an action-triggering verb " +
     "button — languages that nominalize headings but keep buttons imperative " +
     "need both spelled differently even though English collapses them.",
+  "importExport.recordingChoice.import":
+    "Commit button in the last import step for a recording with no subtitle " +
+    "file, sitting beside 'Import and transcribe…' and paired with it: it must " +
+    "take the same verb form as that sibling (Russian 'Импортировать', Hindi " +
+    "'आयात करें'). nav.workspaceActions.import is the workspace toolbar entry " +
+    "that opens the import screen, which several locales render as a noun " +
+    "('Импорт', 'আমদানি'). A toolbar destination vs a dialog's finishing verb.",
   "importExport.landing.badgeBeta":
     "Per-format maturity pill on one import-option card on the landing screen " +
     "('this specific importer is beta'). nav.beta.badge is the app-chrome pill " +
@@ -789,15 +796,6 @@ export const DUPLICATE_EXCEPTIONS: Record<string, string> = {
     "features that happen to share the generic English verb — the object " +
     "being applied differs in each, and several target languages would " +
     "translate the verb differently depending on that object.",
-  "terminology.common.statusLabel":
-    "Field/column label for a TERM's review status (draft/active/deprecated) in " +
-    "the Terminology page's own add/edit-concept dialog and concepts table. " +
-    "org.orgHome.projectsPanel.statusLabel is the column header for a PROJECT's " +
-    "own status in the org-home projects table — an unrelated entity with its own " +
-    "status vocabulary. Both happen to be the single English word 'Status', but " +
-    "many languages lexicalize 'a term's review state' and 'a project's state' " +
-    "differently, or decline the noun differently depending on the thing it " +
-    "describes.",
   "audio.voice.clear":
     "One of a fixed set of one-word Gemini TTS voice tone descriptions (see " +
     "audio.voice.bright) — an ADJECTIVE describing how a voice sounds ('distinct, " +

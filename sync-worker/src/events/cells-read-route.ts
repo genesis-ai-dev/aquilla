@@ -89,6 +89,7 @@ import { coloOrderCache, setColoOrderCacheForTests } from "./cells-order-cache"
 import {
   getVirtualFileHead,
   loadVirtualSourceFile,
+  virtualSourcePinHash,
   type VirtualSourceRow,
 } from "../../../db/shared/virtual-source-store"
 
@@ -267,7 +268,7 @@ function mapVirtualSourceRow(row: VirtualSourceRow): CellRowOut {
     cameraState: row.camera_state,
     metadata: row.metadata,
     laneId: row.lane_id,
-    sourceContentHash: row.revision_content_hash,
+    sourceContentHash: virtualSourcePinHash(row),
     ...(row.hidden_at != null ? { hidden: true as const } : {}),
   }
 }
@@ -1535,14 +1536,14 @@ export async function handleCellsReadRequest(
     ordered = [...byCell.values()].flat()
   }
 
-  if (cacheKey) {
+  if (cacheKey && ordered.length > 0) {
     const items: ChainCacheItem[] = ordered.map((r) => ({ cellId: r.cell_id, side: r.side, laneId: r.lane_id ?? "" }))
     chainCacheSet(cacheKey, { items, cachedAt: Date.now() })
     // AQU-1885: publish the ordering this walk just paid for to the whole
     // colo, so the stream's later pages do not pay it again on another
     // isolate. Same cap as the isolate-local tier: a file past it is simply
     // not cached (the pre-cache full walk, never wrong).
-    const colo = items.length > 0 && items.length <= CHAIN_CACHE_MAX_TOTAL_ITEMS ? coloOrderCache() : null
+    const colo = items.length <= CHAIN_CACHE_MAX_TOTAL_ITEMS ? coloOrderCache() : null
     if (colo) {
       const write = colo
         .put(cacheKey, items, Math.floor(CHAIN_CACHE_TTL_MS / 1000))
@@ -1562,6 +1563,19 @@ export async function handleCellsReadRequest(
   const slice = ordered.slice(offset, completePageEnd(ordered, offset, limit, paired, (r) => r.cell_id))
   const nextOffset = offset + slice.length
   const hasMore = nextOffset < ordered.length
+
+  // Never emit a cacheable ETag for an empty read while a project write is in
+  // flight (`pendingFloor != null`): if events landed before their projections
+  // settled, a cached 200 `{ cells: [] }` under the final `maxSeq` ETag would
+  // keep answering 304 Not Modified even after the cells appear. Populated
+  // files (and settled empty files) keep full ETag/304 caching unchanged.
+  const emptyDuringPendingWrite = ordered.length === 0 && liveWatermarks?.pendingFloor != null
+  const responseHeaders =
+    etag !== null
+      ? emptyDuringPendingWrite
+        ? { "Cache-Control": "private, no-store" }
+        : cacheHeaders(etag)
+      : undefined
 
   return Response.json(
     {
@@ -1586,6 +1600,6 @@ export async function handleCellsReadRequest(
       // overlaps the old one.
       projectEpoch,
     },
-    etag !== null ? { headers: cacheHeaders(etag) } : undefined,
+    responseHeaders ? { headers: responseHeaders } : undefined,
   )
 }

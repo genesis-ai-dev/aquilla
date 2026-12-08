@@ -16,7 +16,7 @@ import type { CellHistoryEntry, SourceLocation, CommentThread, CellTtsSettings }
 import type { CodexCellAttachment, EditTypeValue, ValidationEntry, WordTiming } from "@/lib/codex-editor/types"
 import type { CellAuditStats } from "./useCellsAuditStats"
 import { streamFileCells, fetchCellsByIds, fetchCellsDelta } from "@/lib/sync/cells-read"
-import { contentHashOf } from "../../db/shared/file-revision"
+import { effectiveSourceContentHash } from "../../db/shared/file-revision"
 import type { CellRow } from "@/lib/sync/cells-read-types"
 import { grantsVersionFromSyncToken, readCellsCache, writeCellsCache, mergeCellsDelta } from "@/lib/sync/cells-cache"
 import { peekOutboxShared, subscribeToOutbox } from "@/lib/sync/outbox"
@@ -457,7 +457,8 @@ export function buildCellData(
     aiDraft: target?.aiDraft ?? undefined,
     sourceEventId: source?.eventId,
     sourceContentHash:
-      source?.sourceContentHash ?? (source ? contentHashOf(source.value) : undefined),
+      source?.sourceContentHash ??
+      (source ? effectiveSourceContentHash(source.value, source.transcription) : undefined),
     targetEventId: target?.eventId,
     targetSourceEventId: target?.sourceEventId ?? null,
     context: cueContext,

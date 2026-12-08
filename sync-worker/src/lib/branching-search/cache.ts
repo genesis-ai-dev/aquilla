@@ -68,7 +68,8 @@ export async function resolveCorpusEventMax(
 export async function hashQueryParams(parts: {
   q: string
   topK: number
-  validatedOnly: boolean
+  /** The corpus restriction (`LoadCorpusArgs.validation`); absent = none. */
+  validation?: string
   excludeCellId: string | null
   /** Lane tag; omitted/`undefined` hashes as `""` (default lane). */
   targetLang?: string
@@ -76,7 +77,7 @@ export async function hashQueryParams(parts: {
   const payload = [
     parts.q,
     String(parts.topK),
-    parts.validatedOnly ? "1" : "0",
+    parts.validation ?? "",
     parts.excludeCellId ?? "",
     parts.targetLang ?? "",
   ].join(" ")

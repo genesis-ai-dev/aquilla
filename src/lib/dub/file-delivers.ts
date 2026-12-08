@@ -1,13 +1,8 @@
 // What each file of an episode delivers, and its row's progress figures.
 // (COMEANDSEE slice 2, boards 77 B/C; Q84, Oct 22 "Delivers per file")
 //
-// ONE RULE:
-//   - A Dub delivers its own setting: Audio until a lead switches it to Text
-//     and audio (Q84). Its recordings are on its own lines, so it counts them.
-//   - Every other file, the Subtitles file of a pair included, delivers its
-//     language's choice, exactly as before. No special case for a Subtitles
-//     file (Sam, q247 Dec 7: the file reference system stays
-//     organization-agnostic); its row counts only what is on its own lines.
+// Every file delivers its language's choice (Sam, Dec 8: Delivers is set per
+// language only); no file has a setting of its own.
 //
 // Org-level totals (dashboard, plan board, Monday) are unchanged: the server
 // already counts an episode's text on the Subtitles file and its recordings on
@@ -18,40 +13,9 @@
 import { newestDubBySubtitles } from "@/lib/dub/dub-link"
 import { isLaneDelivers, type LaneDelivers } from "@/lib/lanes/lane-delivers"
 import type { FileStats } from "@/lib/progress/file-summary-progress"
-import { isAudioCueFile, type FileReference } from "@/lib/parsers/types"
+import type { FileReference } from "@/lib/parsers/types"
 
-type DeliversFile = Pick<FileReference, "id" | "name" | "role" | "anchorFileId" | "delivers">
-
-/** What a Dub delivers: its own choice, else Audio (Q84: "a Dub starts audio only"). */
-export function dubDelivers(file: Pick<FileReference, "delivers">): LaneDelivers {
-  return isLaneDelivers(file.delivers) ? file.delivers : "audio"
-}
-
-/** Which role a file plays in an episode pair, if any. */
-export function pairRole(
-  file: Pick<FileReference, "id" | "role" | "anchorFileId"> | null | undefined,
-  files: readonly Pick<FileReference, "id" | "role" | "anchorFileId">[],
-): "dub" | "subtitles" | null {
-  if (!file) return null
-  if (isAudioCueFile(file)) {
-    return file.anchorFileId && files.some((f) => f.id === file.anchorFileId) ? "dub" : null
-  }
-  return files.some((f) => isAudioCueFile(f) && f.anchorFileId === file.id) ? "subtitles" : null
-}
-
-/** THE rule: what this file delivers. `language` is its language's choice. */
-export function fileDelivers(
-  file: DeliversFile | null | undefined,
-  files: readonly DeliversFile[],
-  language: LaneDelivers | null,
-): LaneDelivers | null {
-  switch (pairRole(file, files)) {
-    case "dub":
-      return dubDelivers(file!)
-    default:
-      return language
-  }
-}
+type DeliversFile = Pick<FileReference, "id" | "name" | "role" | "anchorFileId">
 
 /** A Text row from a file's own figures: its text figures only. */
 function asText(stats: FileStats): FileStats {
@@ -67,9 +31,8 @@ function asText(stats: FileStats): FileStats {
 /**
  * A row from a file's OWN figures (the files listing's row for it: its text
  * counters, and the takes on its own lines). Shaped the way the row and the
- * Details window read a Text / Audio / Text-and-audio file. Used for both
- * files of a pair: the Dub with its own setting, the Subtitles file with its
- * language's.
+ * Details window read a Text / Audio / Text-and-audio file, by its
+ * language's choice.
  */
 export function dubRowStats(own: FileStats, delivers: LaneDelivers): FileStats {
   const recorded = Math.min(own.recorded ?? 0, own.total)
@@ -112,18 +75,20 @@ export function pairFileProgress(
   const out = new Map(progress)
   for (const [subtitlesId, dub] of newestDubBySubtitles(files)) {
     if (!files.some((f) => f.id === subtitlesId)) continue
+    // Each file's own lines' figures, by what its language delivers: the
+    // plan's row for an anchored Subtitles file also holds its cue file's
+    // recordings (the server counts them across both, for older data), which
+    // are the cue file's row's, not this one's.
+    const language = progress.get(subtitlesId)?.delivers ?? own.get(subtitlesId)?.delivers
     if (subtitlesId !== skip) {
-      // Its own lines' figures, by what its language delivers: the plan's row
-      // for it also holds the Dub's recordings (the server counts an episode's
-      // takes across both files), which are the Dub's row's, not this one's.
       const mine = own.get(subtitlesId)
-      const delivers = progress.get(subtitlesId)?.delivers ?? mine?.delivers
-      if (mine && isLaneDelivers(delivers)) out.set(subtitlesId, dubRowStats(mine, delivers))
+      if (mine && isLaneDelivers(language)) out.set(subtitlesId, dubRowStats(mine, language))
     }
     if (dub.id !== skip) {
       const mine = own.get(dub.id)
-      if (mine) out.set(dub.id, dubRowStats(mine, dubDelivers(dub)))
-      else out.delete(dub.id)
+      const delivers = progress.get(dub.id)?.delivers ?? mine?.delivers ?? language
+      if (mine && isLaneDelivers(delivers)) out.set(dub.id, dubRowStats(mine, delivers))
+      else if (!mine) out.delete(dub.id)
     }
   }
   return out

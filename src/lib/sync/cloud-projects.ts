@@ -4,7 +4,6 @@
 // to the server when IDB misses — so pasting a project URL into a second
 // browser resolves instead of spinning "Loading..." forever.
 
-import { isLaneDelivers } from "@/lib/lanes/lane-delivers"
 import type { FileType, ProjectRecord } from "@/lib/parsers/types"
 import type { PersistedTrackOverrides } from "@/lib/timeline/tracks"
 import { FRONTIER_API_URL } from "./sync-token"
@@ -49,7 +48,8 @@ export interface CloudFileSummary {
   audioVttTimebase?: { fromFps?: string; toFps?: string; scale: number } | null
   /** The file's audio timing mode; absent ⇒ the project default applies. */
   timingMode?: "dubbing" | "audioFirst" | null
-  /** COMEANDSEE slice 2: the file's own Delivers (a Dub's), absent ⇒ none. */
+  /** COMEANDSEE slice 2: a file's own Delivers, no longer read (Dec 8:
+   *  Delivers is per language only). Still sent by the server. */
   delivers?: "text" | "audio" | "text_and_audio" | null
   /** The file's added references (file.references.set); absent ⇒ none. */
   references?: string[] | null
@@ -484,7 +484,6 @@ export function minimalProjectRecord(summary: CloudProjectSummary): ProjectRecor
       ...(f.coreMediaUrl ? { coreMediaUrl: f.coreMediaUrl } : {}),
       ...(f.audioVttTimebase ? { audioVttTimebase: f.audioVttTimebase } : {}),
       ...(f.timingMode === "dubbing" || f.timingMode === "audioFirst" ? { timingMode: f.timingMode } : {}),
-      ...(isLaneDelivers(f.delivers) ? { delivers: f.delivers } : {}),
       ...(Array.isArray(f.references) && f.references.length > 0
         ? { references: f.references.filter((id): id is string => typeof id === "string") }
         : {}),

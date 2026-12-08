@@ -1487,30 +1487,6 @@ export async function emitFileVideoSet(input: FileVideoSetInput): Promise<string
   return eventId
 }
 
-export interface FileDeliversSetInput {
-  projectId: string
-  fileId: string
-  /** What the file delivers; null clears its own choice (a Dub: Audio again). */
-  delivers: "text" | "audio" | "text_and_audio" | null
-  author: string
-  clientTs?: number
-}
-
-/** Emit a `file.delivers.set` (COMEANDSEE slice 2, Q84): a Dub's own Delivers.
- *  Project lead floor: the server rejects lower roles. */
-export async function emitFileDeliversSet(input: FileDeliversSetInput): Promise<string> {
-  const { eventId } = await enqueueEvent({
-    kind: "file.delivers.set",
-    projectId: input.projectId,
-    fileId: input.fileId,
-    parentId: null,
-    author: input.author,
-    payload: { delivers: input.delivers },
-    clientTs: input.clientTs,
-  })
-  return eventId
-}
-
 export interface FileReferencesSetInput {
   projectId: string
   fileId: string

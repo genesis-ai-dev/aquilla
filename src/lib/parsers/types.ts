@@ -1075,13 +1075,6 @@ export interface FileReference {
    */
   timingMode?: AudioTimingMode | null
   /**
-   * COMEANDSEE slice 2 (board 77 C, Q84): what this file delivers, when it
-   * has a choice of its own. Stored in files.meta JSON (set via the
-   * `file.delivers.set` event). Only a Dub reads it — see `fileDelivers` in
-   * src/lib/dub/file-delivers.ts; absent ⇒ a Dub delivers Audio.
-   */
-  delivers?: import("@/lib/lanes/lane-delivers").LaneDelivers | null
-  /**
    * The other files of the project this file shows beside its own lines, as
    * read-only reference rows, added in the References panel. Stored in
    * files.meta JSON (`file.references.set`). Separate from `anchorFileId`,

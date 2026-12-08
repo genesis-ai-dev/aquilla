@@ -175,15 +175,12 @@ import {
   heardLineFor, pairedSubtitles, referenceCells, subtitleReadout, type ReferenceLaneProps,
 } from "@/lib/dub/reference-lane"
 import { filmOwnerId, formatFilmLength, lineUpCandidates, withDubDefaults } from "@/lib/dub/dub-link"
-import { dubDelivers, fileDelivers, pairFileProgress, pairRole } from "@/lib/dub/file-delivers"
+import { pairFileProgress } from "@/lib/dub/file-delivers"
 import { planInheritedCharacters } from "@/lib/dub/dub-characters"
 import type { DubEpisodeImport } from "@/lib/dub/dub-episode-import"
 import { finishDubEpisodeImport, startDubEpisodeImport, type DubEpisodeJob } from "./dub/run-dub-episode-import"
 import { holdsLinkedText, linkedTextFor, planPull, pullAgainKind, subtitleChangedSincePull, type PullFill, type PullPlan, type PullSubtitleLine } from "@/lib/dub/pull-linked-text"
 import type { PullLinkedTextActions } from "@/context/EditorActionsContext"
-/** COMEANDSEE slice 2 (77.C): a Dub's own Delivers, one Undo step. */
-const FILE_DELIVERS_STEP = "file.delivers"
-interface FileDeliversStepData { fileId: string; before: LaneDelivers | null; after: LaneDelivers | null }
 /** References panel: adding or removing a reference, one Undo step. */
 const FILE_REFERENCES_STEP = "file.references"
 const NO_PAIRED_IDS: ReadonlySet<string> = new Set()
@@ -384,7 +381,7 @@ import {
   buildFileScopedTokenFetcher,
   buildProjectAwareMinter,
 } from "@/lib/sync/cqrs-bridge"
-import { canHarmonize, emitCastAssign, emitCellLabelSet, emitSourceCellCommit, emitCellHarmonize, emitSourceCellVisibilitySet, emitTargetCellCommit, emitTargetCellCommits, emitCellBacktranslationSet, emitCellGlossSet, emitFileRename, emitFileCorpusSet, emitFileReorder, emitFileDelete, emitFileRestore, emitCellValidate, emitCellAudioValidate, emitCellUnvalidate, emitCellAudioUnvalidate, emitCellAudioSelect, emitCellAudioDeselect, emitSourceCellRestore, emitCellRetime, emitCellLaneRetime, emitCellAudioTrim, emitCellAudioGain, emitCellAudioEven, emitCellAudioMeasure, emitCellAudioPlace, emitCellAudioCut, emitCellAudioUncut, emitCellAudioRemove, emitCellAudioRename, emitCellLinkSet, emitFileVideoSet, emitFileDeliversSet, emitFileReferencesSet, emitFileTimingSet, emitFileTrackSet, emitFileMilestoneSet, emitFileMilestoneRemove, emitTermCreate, emitTermUpdate, enqueueEvents } from "@/lib/sync/events-emit"
+import { canHarmonize, emitCastAssign, emitCellLabelSet, emitSourceCellCommit, emitCellHarmonize, emitSourceCellVisibilitySet, emitTargetCellCommit, emitTargetCellCommits, emitCellBacktranslationSet, emitCellGlossSet, emitFileRename, emitFileCorpusSet, emitFileReorder, emitFileDelete, emitFileRestore, emitCellValidate, emitCellAudioValidate, emitCellUnvalidate, emitCellAudioUnvalidate, emitCellAudioSelect, emitCellAudioDeselect, emitSourceCellRestore, emitCellRetime, emitCellLaneRetime, emitCellAudioTrim, emitCellAudioGain, emitCellAudioEven, emitCellAudioMeasure, emitCellAudioPlace, emitCellAudioCut, emitCellAudioUncut, emitCellAudioRemove, emitCellAudioRename, emitCellLinkSet, emitFileVideoSet, emitFileReferencesSet, emitFileTimingSet, emitFileTrackSet, emitFileMilestoneSet, emitFileMilestoneRemove, emitTermCreate, emitTermUpdate, enqueueEvents } from "@/lib/sync/events-emit"
 import { autoLinkable, pairedLineCounts, planCueLinks } from "@/lib/timeline/cue-links"
 import type { CharacterAssignmentPlan } from "@/lib/import/character-sheet"
 import { postSplitCastCopies, resolveCellEditingFloor, resolveTimingLocked } from "@/lib/sync/project-settings"
@@ -653,7 +650,7 @@ import {
   NO_LANE_TAKES,
   planUnitsToFileProgress,
 } from "@/lib/progress/editor-lane-progress"
-import { isLaneDelivers, laneCountsAudio, laneRowDelivers, type LaneDelivers } from "@/lib/lanes/lane-delivers"
+import { laneCountsAudio, laneRowDelivers } from "@/lib/lanes/lane-delivers"
 import { useProjectPlan } from "@/hooks/useProjectPlan"
 import { applyPushedFileProgress, expectPushedFileProgress, invalidateFileProgress, invalidateProjectFileProgress, setLocalFileProgress } from "@/lib/progress/file-progress-resource"
 import { applyStructuralPolicy, isStructuralCell } from "@/lib/cells/structural"
@@ -2397,45 +2394,12 @@ export function ProjectWorkspace() {
     return row ? laneRowDelivers(row) : null
   }, [laneRows, activeLaneId])
   /**
-   * COMEANDSEE slice 2 (board 77 B/C, Q84): what the OPEN FILE delivers. A
-   * Dub delivers its own setting (Audio until a lead switches it), and every
-   * other file, a Subtitles file included, its language's choice
-   * (`fileDelivers`; no Subtitles special case, q247). Everything below that reads
-   * `activeLaneDelivers` is about the open file — its footer, audio column,
-   * text tools — so it follows the file. The other files' bars read
-   * `languageDelivers` (`editorFileProgress`).
+   * What the open file delivers: its language's choice, as every file (Sam,
+   * Dec 8: Delivers is set per language only). Kept as its own name for the
+   * places that are about the open file — its footer, audio column, text
+   * tools.
    */
-  // A Delivers switch this tab wrote, shown (and undoable) before the project
-  // read brings it back — the film's `filmWrittenRef` pattern. An entry
-  // drops once the read agrees.
-  const [deliversWritten, setDeliversWritten] = useState<ReadonlyMap<string, LaneDelivers | null>>(() => new Map())
-  const deliversFiles = useMemo(() => {
-    const files = hydratedProject?.files ?? []
-    if (deliversWritten.size === 0) return files
-    return files.map((f) => (deliversWritten.has(f.id) ? { ...f, delivers: deliversWritten.get(f.id) ?? null } : f))
-  }, [hydratedProject?.files, deliversWritten])
-  useEffect(() => {
-    if (deliversWritten.size === 0) return
-    const files = hydratedProject?.files ?? []
-    const stale = [...deliversWritten].filter(([id, v]) => {
-      const f = files.find((x) => x.id === id)
-      return !f || (isLaneDelivers(f.delivers) ? f.delivers : null) === v
-    })
-    if (stale.length === 0) return
-    setDeliversWritten((prev) => {
-      const next = new Map(prev)
-      for (const [id] of stale) next.delete(id)
-      return next
-    })
-  }, [hydratedProject?.files, deliversWritten])
-  const activeFileForDelivers = useMemo(
-    () => (activeFileId ? deliversFiles.find((f) => f.id === activeFileId) ?? null : null),
-    [activeFileId, deliversFiles],
-  )
-  const activeLaneDelivers = useMemo(
-    () => fileDelivers(activeFileForDelivers, deliversFiles, languageDelivers),
-    [activeFileForDelivers, deliversFiles, languageDelivers],
-  )
+  const activeLaneDelivers = languageDelivers
   const laneCountsRecordings = laneCountsAudio(activeLaneDelivers)
   const languageCountsRecordings = laneCountsAudio(languageDelivers)
   // AQU-1326: opening a file used to fan out every workspace data hook at
@@ -5525,70 +5489,6 @@ export function ProjectWorkspace() {
   )
   useEffect(() => { applyLinkVideoRef.current = applyLinkVideo }, [applyLinkVideo])
 
-  /**
-   * COMEANDSEE slice 2 (board 77 C, Q84): a lead switches what a Dub delivers
-   * (Audio, or Text and audio). One files.meta key, one Undo step; a refusal
-   * says so and changes nothing.
-   */
-  const writeFileDelivers = useCallback(
-    async (fileId: string, delivers: LaneDelivers | null): Promise<boolean> => {
-      if (!project?.id) return false
-      try {
-        await emitFileDeliversSet({ projectId: project.id, fileId, delivers, author: currentUsername })
-        let refused = false
-        await flushOutboxBatch({
-          getTokenForFile: getTokenForProjectFile,
-          onRejected: (entries) => { refused ||= entries.some((r) => r.kind === "file.delivers.set" && r.fileId === fileId) },
-        })
-        if (refused) throw new Error("refused")
-        setDeliversWritten((prev) => new Map(prev).set(fileId, delivers))
-        refresh()
-        return true
-      } catch {
-        toast.add({ type: "error", title: canPerform("file.delivers.set", project.syncRole?.level ?? null)
-          ? t("editor.dub.deliversFailed")
-          : denialMessageForEvent(t, "file.delivers.set", project.syncRole?.level ?? null, ROLE.PROJECT_LEAD) })
-        return false
-      }
-    },
-    [project?.id, project?.syncRole?.level, currentUsername, getTokenForProjectFile, refresh, t],
-  )
-  const fileDeliversNowRef = useRef<(fileId: string) => LaneDelivers | null | undefined>(() => undefined)
-  fileDeliversNowRef.current = (fileId) => {
-    const f = deliversFiles.find((x) => x.id === fileId)
-    return f ? (isLaneDelivers(f.delivers) ? f.delivers : null) : undefined
-  }
-  const setDubDelivers = useCallback(async (fileId: string, next: LaneDelivers) => {
-    const file = deliversFiles.find((f) => f.id === fileId)
-    if (!file) return
-    const before = isLaneDelivers(file.delivers) ? file.delivers : null
-    const after = next === "audio" ? null : next // Audio is a Dub's default: stored as none.
-    if (before === after) return
-    if (!(await writeFileDelivers(fileId, after))) return
-    recordStep<FileDeliversStepData>({
-      kind: FILE_DELIVERS_STEP,
-      data: { fileId, before, after },
-      labelKey: "editor.dub.deliversStep",
-      fileId,
-      fileName: file.name,
-    })
-  }, [deliversFiles, writeFileDelivers])
-  useEffect(() => registerStepKinds({
-    [FILE_DELIVERS_STEP]: {
-      undo: async (d: FileDeliversStepData) => {
-        const now = fileDeliversNowRef.current(d.fileId)
-        if (now === undefined) return { kind: "skipped", reason: "gone" }
-        if (now !== d.after) return { kind: "skipped", reason: "changed" }
-        return (await writeFileDelivers(d.fileId, d.before)) ? { kind: "done" } : { kind: "failed", error: new Error("refused") }
-      },
-      redo: async (d: FileDeliversStepData) => {
-        const now = fileDeliversNowRef.current(d.fileId)
-        if (now === undefined) return { kind: "skipped", reason: "gone" }
-        if (now !== d.before) return { kind: "skipped", reason: "changed" }
-        return (await writeFileDelivers(d.fileId, d.after)) ? { kind: "done" } : { kind: "failed", error: new Error("refused") }
-      },
-    } as StepHandler<never>,
-  }), [writeFileDelivers])
   // Flow B (2026-08-05; AQU-2227): linking a film that will move the file onto
   // Follows source says so first. NOTE the mode is computed INLINE — the
   // `timingMode` const is declared ~2,700 lines below this callback (a
@@ -14260,21 +14160,14 @@ export function ProjectWorkspace() {
     } else {
       rows = planUnitsToFileProgress(lanePlan.units, languageDelivers)
     }
-    // …then COMEANDSEE slice 2 (77.4 / 77.C): each episode's two rows on
-    // their own — Subtitles its text, the Dub its own recordings (and text,
-    // once switched) — from the files listing's own figures for each.
-    rows = pairFileProgress(rows, allFilesProgressSnapshot, deliversFiles, activeFileId)
-    // The open file is live, counted by what IT delivers.
-    if (activeFileId) {
-      if (laneCountsRecordings && editorStatusBarProgress.total > 0) rows.set(activeFileId, editorStatusBarProgress)
-      else if (!laneCountsRecordings && activeLaneDelivers !== languageDelivers) {
-        const live = fileProgress.get(activeFileId)
-        if (live) rows.set(activeFileId, { ...live, delivers: activeLaneDelivers })
-      }
-    }
+    // …then COMEANDSEE slice 2 (77.4): each episode's two rows on their own,
+    // from the files listing's own figures for each.
+    rows = pairFileProgress(rows, allFilesProgressSnapshot, hydratedProject?.files ?? [], activeFileId)
+    // The open file is live.
+    if (activeFileId && laneCountsRecordings && editorStatusBarProgress.total > 0) rows.set(activeFileId, editorStatusBarProgress)
     return rows
-  }, [languageCountsRecordings, laneCountsRecordings, fileProgress, lanePlan.units, languageDelivers, activeLaneDelivers,
-    activeFileId, editorStatusBarProgress, allFilesProgressSnapshot, deliversFiles])
+  }, [languageCountsRecordings, laneCountsRecordings, fileProgress, lanePlan.units, languageDelivers,
+    activeFileId, editorStatusBarProgress, allFilesProgressSnapshot, hydratedProject?.files])
 
   // AQU-2110: and which of those lines are AUDIO VALIDATED, so the chapter
   // picker's rollup can show the audio pair — a chapter on an audio-only
@@ -24526,15 +24419,6 @@ export function ProjectWorkspace() {
         onOpenChange={(v) => { if (!v) setDetailsFileId(null) }}
         file={detailsFileId ? project.files.find((f) => f.id === detailsFileId) ?? null : null}
         progress={detailsFileId ? editorFileProgress.get(detailsFileId) : undefined}
-        // COMEANDSEE slice 2 (77.C): a Dub's own Delivers; a lead switches it.
-        dubDelivers={(() => {
-          const f = detailsFileId ? project.files.find((x) => x.id === detailsFileId) : undefined
-          if (!f || pairRole(f, project.files) !== "dub") return undefined
-          const value = dubDelivers(deliversFiles.find((x) => x.id === f.id) ?? f)
-          return canPerform("file.delivers.set", project.syncRole?.level ?? null)
-            ? { value, onChange: (next: LaneDelivers) => { void setDubDelivers(f.id, next) } }
-            : { value }
-        })()}
       />
       <RenameDialog
         open={renameFileId !== null}

@@ -171,6 +171,8 @@ import {
 import { laneTargetLanguages, resolveActiveTargetLanguage } from "./project-workspace-lane-target"
 import { useAudioCueCells } from "@/hooks/useAudioCueCells"
 import { useDubLinkedText } from "@/hooks/useDubLinkedText"
+import { buildCueLinkIndex, EMPTY_CUE_LINK_INDEX, type CueLink, type CueLinkRejection } from "@/lib/sync/cell-links-read"
+import { pairingView } from "@/lib/dub/pairing-view"
 import {
   heardLineFor, pairedSubtitles, referenceCells, subtitleReadout, type ReferenceLaneProps,
 } from "@/lib/dub/reference-lane"
@@ -182,6 +184,8 @@ import { holdsLinkedText, linkedTextFor, planPull, pullAgainKind, subtitleChange
 import type { PullLinkedTextActions } from "@/context/EditorActionsContext"
 /** References panel: adding or removing a reference, one Undo step. */
 const FILE_REFERENCES_STEP = "file.references"
+const NO_CUE_LINKS: CueLink[] = []
+const NO_CUE_REJECTIONS: CueLinkRejection[] = []
 const NO_PAIRED_IDS: ReadonlySet<string> = new Set()
 interface FileReferencesStepData { fileId: string; before: string[]; after: string[] }
 /** COMEANDSEE slice 1: one whole pull, undone and redone as one batch. */
@@ -5683,9 +5687,8 @@ export function ProjectWorkspace() {
   // SUBTITLE file — the route returns edges from both sides, so this single
   // request covers the cue sibling too and no second read is needed.
   const {
-    index: cueLinks,
-    rows: cueLinkRows,
-    rejected: cueLinkRejections,
+    rows: cueLinkRowsAll,
+    rejected: cueLinkRejectionsAll,
     error: cueLinksError,
     hasLoaded: cueLinksLoaded,
     setLinkLocally: setCueLinkLocally,
@@ -5694,6 +5697,18 @@ export function ProjectWorkspace() {
     projectId: project?.id ?? null,
     fileId: audioCueSibling ? (activeFileId ?? null) : null,
   })
+  // The read returns every link touching this file; the cue sibling's are
+  // only those to the sibling (a file that refers to this one keeps its own
+  // pairs with it, which are not the sibling's).
+  const cueLinkView = useMemo(
+    () => audioCueSibling && activeFileId
+      ? pairingView({ rows: cueLinkRowsAll, rejected: cueLinkRejectionsAll, openFileId: audioCueSibling.id, referenceFileId: activeFileId })
+      : null,
+    [audioCueSibling, activeFileId, cueLinkRowsAll, cueLinkRejectionsAll],
+  )
+  const cueLinkRows = cueLinkView?.rows ?? NO_CUE_LINKS
+  const cueLinkRejections = cueLinkView?.rejected ?? NO_CUE_REJECTIONS
+  const cueLinks = useMemo(() => (cueLinkRows.length === 0 ? EMPTY_CUE_LINK_INDEX : buildCueLinkIndex(cueLinkRows)), [cueLinkRows])
   // Decision 11: the pairings as they stand, for the Undo steps below to read
   // at the moment they run (the toggle paints them locally first).
   //
@@ -5709,6 +5724,15 @@ export function ProjectWorkspace() {
       : null
   const pairSubtitlesId = pairFiles?.subtitlesId ?? null
   const pairDubId = pairFiles?.dubId ?? null
+  // New pairs are written the way the stored ones already go, so the same two
+  // files lined up from either side keep one set of pairs (pairing-view.ts).
+  const pairStoredFromReference = pairedReference ? dubLinked.storedFromReference : true
+  const pairLinkEnds = useCallback(
+    (textCellId: string, cueCellId: string) => pairStoredFromReference
+      ? { fileId: pairSubtitlesId!, cellId: textCellId, toFileId: pairDubId!, toCellId: cueCellId }
+      : { fileId: pairDubId!, cellId: cueCellId, toFileId: pairSubtitlesId!, toCellId: textCellId },
+    [pairStoredFromReference, pairSubtitlesId, pairDubId],
+  )
   const pairLinks = pairedReference
     ? {
         index: dubLinked.links, rows: dubLinked.linkRows, rejected: dubLinked.rejected,
@@ -5840,10 +5864,7 @@ export function ProjectWorkspace() {
         try {
           await emitCellLinkSet({
             projectId: project.id,
-            fileId: pairSubtitlesId,
-            cellId: textCellId,
-            toFileId: pairDubId,
-            toCellId: cueCellId,
+            ...pairLinkEnds(textCellId, cueCellId),
             linked,
             origin: origin ?? "manual",
             ...(confidence != null ? { confidence } : {}),
@@ -5859,7 +5880,7 @@ export function ProjectWorkspace() {
       }
       return true
     },
-    [project?.id, pairSubtitlesId, pairDubId, currentUsername, setPairLinkLocally],
+    [project?.id, pairSubtitlesId, pairDubId, pairLinkEnds, currentUsername, setPairLinkLocally],
   )
   const handleToggleCueLink = useCallback(
     async (textCellId: string, cueCellId: string, linked: boolean) => {
@@ -15515,10 +15536,7 @@ export function ProjectWorkspace() {
       ]) {
         await emitCellLinkSet({
           projectId: project.id,
-          fileId: pairSubtitlesId,
-          cellId: e.textCellId,
-          toFileId: pairDubId,
-          toCellId: e.cueCellId,
+          ...pairLinkEnds(e.textCellId, e.cueCellId),
           linked: e.linked,
           origin: "auto",
           confidence: e.confidence,
@@ -15565,7 +15583,7 @@ export function ProjectWorkspace() {
       setCueLinksPending(false)
     }
   }, [
-    project?.id, activeFile, pairedReference, dubSubtitleCells, audioCues, pairSubtitlesId, pairDubId,
+    project?.id, activeFile, pairedReference, dubSubtitleCells, audioCues, pairSubtitlesId, pairDubId, pairLinkEnds,
     pairLinks.index, pairLinks.rows, pairLinks.refresh, currentUsername, getTokenForProjectFile, cellStore,
   ])
 

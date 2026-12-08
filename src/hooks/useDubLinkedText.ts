@@ -27,7 +27,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { useFileCellLinks } from "@/hooks/useFileCellLinks"
 import { subtitleLinesFromRows, type DubSubtitleLine } from "@/lib/dub/reference-lane"
-import type { CueLink, CueLinkIndex, CueLinkRejection } from "@/lib/sync/cell-links-read"
+import { buildCueLinkIndex, EMPTY_CUE_LINK_INDEX, type CueLink, type CueLinkIndex, type CueLinkRejection } from "@/lib/sync/cell-links-read"
+import { pairingView } from "@/lib/dub/pairing-view"
 import { fetchAllFileCells } from "@/lib/sync/cells-read"
 
 export type DubLinkedStatus = "idle" | "loading" | "ready" | "error"
@@ -50,6 +51,9 @@ export interface UseDubLinkedTextResult {
   linksLoaded: boolean
   /** The pairings could not be read (offline, or refused). */
   linksError: boolean
+  /** The stored pairs go reference → open file; false: the other way. New
+   *  pairs are written the same way (pairing-view.ts). */
+  storedFromReference: boolean
   /** COMEANDSEE batch 1 (D4): the same pairings as rows, the dismissed pairs,
    *  the local paint and a re-read, so the Pairings list works on the Dub. */
   linkRows: readonly CueLink[]
@@ -89,8 +93,8 @@ export function useDubLinkedText({
 }: UseDubLinkedTextArgs): UseDubLinkedTextResult {
   const active = enabled && Boolean(projectId && dubFileId && subtitlesFileId)
   const {
-    index: links, hasLoaded: linksLoaded, error: linksReadError,
-    rows: linkRows, rejected, setLinkLocally, refresh: refreshLinks,
+    hasLoaded: linksLoaded, error: linksReadError,
+    rows: allLinkRows, rejected: allRejected, setLinkLocally: setStoredLinkLocally, refresh: refreshLinks,
   } = useFileCellLinks({
     projectId,
     fileId: active ? dubFileId : null,
@@ -207,7 +211,29 @@ export function useDubLinkedText({
     return merged
   }, [serverPulled, localPulled])
 
+  // Only the pairs between the open file and this reference, read the same
+  // way round from either side (pairing-view.ts; review Dec 8).
+  const view = useMemo(
+    () => dubFileId && subtitlesFileId
+      ? pairingView({
+          rows: allLinkRows, rejected: allRejected, openFileId: dubFileId, referenceFileId: subtitlesFileId,
+          referenceCellIds: new Set(subtitles.keys()),
+        })
+      : { rows: [], rejected: [], storedFromReference: true },
+    [allLinkRows, allRejected, dubFileId, subtitlesFileId, subtitles],
+  )
+  const linkRows = view.rows
+  const rejected = view.rejected
+  const storedFromReference = view.storedFromReference
+  const links = useMemo(() => (linkRows.length === 0 ? EMPTY_CUE_LINK_INDEX : buildCueLinkIndex(linkRows)), [linkRows])
+  const setLinkLocally = useCallback(
+    (textCellId: string, cueCellId: string, linked: boolean) =>
+      storedFromReference ? setStoredLinkLocally(textCellId, cueCellId, linked) : setStoredLinkLocally(cueCellId, textCellId, linked),
+    [storedFromReference, setStoredLinkLocally],
+  )
+
   return {
+    storedFromReference,
     links, linksLoaded, linksError: Boolean(linksReadError) && !linksHadGoodRead, linkRows, rejected, setLinkLocally, refreshLinks,
     subtitles, status, readAt, refreshing,
     refreshFailed: subtitlesRefreshFailed || (Boolean(linksReadError) && linksHadGoodRead),

@@ -14,45 +14,48 @@ const out = (over: Partial<OutgoingReference> = {}): OutgoingReference => ({
   readAt: Date.now(),
   refreshing: false,
   refreshFailed: false,
-  anchor: true,
   onReadAgain: vi.fn(),
   ...over,
 })
 
 describe("ReferencesPanel", () => {
-  it("on a referring file: the other file, Read again, and Line up; no both-ways checkbox", () => {
-    const ref = out()
+  it("a reference card: the other file, Read again, and Line up on it; no both-ways checkbox", () => {
     const onOpen = vi.fn()
-    render(<ReferencesPanel refersTo={[ref]} referredBy={[]} add={null} lineUp={{ toReview: 4, onOpen }} />)
+    const ref = out({ lineUp: { toReview: 4, onOpen } })
+    render(<ReferencesPanel refersTo={[ref, out({ id: "x", name: "Script", lineUp: { toReview: null, onOpen: vi.fn() } })]} referredBy={[]} add={null} />)
     expect(screen.getByTestId("references-card-s").textContent).toContain("207 · Subtitles")
-    expect(screen.getByTestId("references-status").textContent).toMatch(/^Read /)
+    const card = within(screen.getByTestId("references-card-s"))
+    expect(card.getByTestId("references-status").textContent).toMatch(/^Read /)
     expect(screen.queryByRole("checkbox")).toBeNull()
     expect(screen.queryByTestId("references-remove-s")).toBeNull()
-    fireEvent.click(screen.getByTestId("references-read-again"))
+    fireEvent.click(card.getByTestId("references-read-again"))
     expect(ref.onReadAgain).toHaveBeenCalled()
-    expect(screen.getByTestId("references-line-up-count").textContent).toBe("4 to review")
-    fireEvent.click(screen.getByTestId("references-open-pairings"))
+    // Only the one lined up has a count; every card has Line up.
+    expect(screen.getAllByTestId("references-line-up-count").map((e) => e.textContent)).toEqual(["4 to review"])
+    expect(screen.getByTestId("references-open-pairings-x")).toBeTruthy()
+    fireEvent.click(screen.getByTestId("references-open-pairings-s"))
     expect(onOpen).toHaveBeenCalled()
   })
 
   it("says when the other file could not be read", () => {
-    render(<ReferencesPanel refersTo={[out({ status: "error" })]} referredBy={[]} add={null} lineUp={null} />)
+    render(<ReferencesPanel refersTo={[out({ status: "error" })]} referredBy={[]} add={null} />)
     expect(screen.getByTestId("references-status").textContent).toBe("Couldn't read it")
   })
 
   it("a file another one refers to: a plain list of those files, no toggles", () => {
-    render(<ReferencesPanel refersTo={[]} referredBy={[{ id: "d", name: "207 · Dub" }]} add={null} lineUp={null} />)
+    render(<ReferencesPanel refersTo={[]} referredBy={[{ id: "d", name: "207 · Dub" }]} add={null} />)
     expect(screen.getByTestId("references-empty").textContent).toBe("No references.")
     expect(screen.getByTestId("references-referred-by").textContent).toBe("Referred to by207 · Dub")
     expect(screen.queryByRole("checkbox")).toBeNull()
   })
 
-  it("an added reference has Remove", () => {
+  it("a reference has Remove; without Line up for someone who may not pair", () => {
     const onRemove = vi.fn()
-    render(<ReferencesPanel refersTo={[out({ id: "x", name: "Script", anchor: false, onRemove })]} referredBy={[]} add={null} lineUp={null} />)
+    render(<ReferencesPanel refersTo={[out({ id: "x", name: "Script", onRemove })]} referredBy={[]} add={null} />)
     expect(screen.getByTestId("references-card-x").textContent).toContain("Shown read-only as its own row")
     fireEvent.click(screen.getByTestId("references-remove-x"))
     expect(onRemove).toHaveBeenCalled()
+    expect(screen.queryByTestId("references-line-up-x")).toBeNull()
   })
 
   it("Add a reference: a plain menu of the other listed files, not the file itself or unlisted ones", async () => {
@@ -65,35 +68,36 @@ describe("ReferencesPanel", () => {
     ]
     const open = { ...files[0], references: ["notes"] }
     const addable = addableReferences(open, files)
-    // Not itself, not its anchor or an added one (already shown), not a companion.
-    expect(addable.map((f) => f.id)).toEqual(["script"])
+    // Not itself, not one already shown, not a companion. Its import's link
+    // (the anchor) is an ordinary file to add.
+    expect(addable.map((f) => f.id)).toEqual(["subs", "script"])
     const onAdd = vi.fn()
-    render(<ReferencesPanel refersTo={[]} referredBy={[]} add={{ files: addable, onAdd }} lineUp={null} />)
+    render(<ReferencesPanel refersTo={[]} referredBy={[]} add={{ files: addable, onAdd }} />)
     await userEvent.click(screen.getByTestId("references-add"))
     const menu = await screen.findByRole("menu")
-    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Script"])
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["207 · Subtitles", "Script"])
     await userEvent.click(within(menu).getByRole("menuitem", { name: "Script" }))
     expect(onAdd).toHaveBeenCalledWith("script")
   })
 
   it("with nothing left to add, the menu says so", async () => {
-    render(<ReferencesPanel refersTo={[]} referredBy={[]} add={{ files: [], onAdd: vi.fn() }} lineUp={null} />)
+    render(<ReferencesPanel refersTo={[]} referredBy={[]} add={{ files: [], onAdd: vi.fn() }} />)
     await userEvent.click(screen.getByTestId("references-add"))
     expect((await screen.findByRole("menuitem")).textContent).toBe("No other files to add")
   })
 
   it("someone who may not change references sees no Add", () => {
-    render(<ReferencesPanel refersTo={[]} referredBy={[]} add={null} lineUp={null} />)
+    render(<ReferencesPanel refersTo={[]} referredBy={[]} add={null} />)
     expect(screen.queryByTestId("references-add")).toBeNull()
   })
 
   it("a failed Read again keeps the last read's time and says it failed; the date shows when not today", () => {
-    const { rerender } = render(<ReferencesPanel refersTo={[out({ refreshFailed: true })]} referredBy={[]} add={null} lineUp={null} />)
+    const { rerender } = render(<ReferencesPanel refersTo={[out({ refreshFailed: true })]} referredBy={[]} add={null} />)
     expect(screen.getByTestId("references-status").textContent).toMatch(/^Couldn't read again · read /)
-    rerender(<ReferencesPanel refersTo={[out({ refreshing: true })]} referredBy={[]} add={null} lineUp={null} />)
+    rerender(<ReferencesPanel refersTo={[out({ refreshing: true })]} referredBy={[]} add={null} />)
     expect(screen.getByTestId("references-status").textContent).toBe("Reading…")
     const lastYear = new Date(Date.now() - 400 * 86_400_000)
-    rerender(<ReferencesPanel refersTo={[out({ readAt: lastYear.getTime() })]} referredBy={[]} add={null} lineUp={null} />)
+    rerender(<ReferencesPanel refersTo={[out({ readAt: lastYear.getTime() })]} referredBy={[]} add={null} />)
     expect(screen.getByTestId("references-status").textContent).toContain(String(lastYear.getFullYear()))
   })
 })

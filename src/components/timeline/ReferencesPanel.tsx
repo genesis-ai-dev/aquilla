@@ -9,10 +9,10 @@
 //
 // What it shows, top to bottom:
 //   - a card per file this one refers to: its name, how fresh the read is (with
-//     Read again), what the reference does, and Remove on one a person added;
+//     Read again), what the reference does, Remove, and Line up (with what is
+//     left to review on the one lined up);
 //   - "Add a reference": a plain menu of the project's other files;
-//   - the files that refer to this one, as a plain list;
-//   - "Line up" with what is left to review, opening the Pairings.
+//   - the files that refer to this one, as a plain list.
 //
 // One-way (Sam, Dec 8): to show this file on another, open that one and add
 // this file there.
@@ -41,11 +41,11 @@ export interface OutgoingReference {
   /** Read again failed; the last good read is still in use. */
   refreshFailed: boolean
   onReadAgain(): void
-  /** Made by an import: shown beside each line in the recorder and pullable
-   *  as text too, which an added reference is not (yet). */
-  anchor: boolean
-  /** Remove it (an added reference, for someone who may). */
+  /** Remove it (for someone who may). */
   onRemove?: () => void
+  /** Line up with it and open the Pairings. `toReview` on the one lined up
+   *  (its pairings read), else null. Absent for someone who may not. */
+  lineUp?: { toReview: number | null; onOpen(): void }
 }
 
 export interface ReferringFile {
@@ -58,8 +58,6 @@ export interface ReferencesPanelProps {
   referredBy: readonly ReferringFile[]
   /** "Add a reference": the files it offers. Null for someone who may not. */
   add: { files: readonly ReferringFile[]; onAdd(fileId: string): void } | null
-  /** On a referring file: what is left to review, and the way to the Pairings. */
-  lineUp: { toReview: number | null; onOpen(): void } | null
 }
 
 function Card({ children, testId }: { children: React.ReactNode; testId: string }) {
@@ -138,7 +136,7 @@ function ReadStatus({ reference: r }: { reference: OutgoingReference }) {
   )
 }
 
-export function ReferencesPanel({ refersTo, referredBy, add, lineUp }: ReferencesPanelProps) {
+export function ReferencesPanel({ refersTo, referredBy, add }: ReferencesPanelProps) {
   const t = useT()
   return (
     <div data-testid="references-panel" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
@@ -170,7 +168,31 @@ export function ReferencesPanel({ refersTo, referredBy, add, lineUp }: Reference
               </>
             }
           />
-          <p className="text-muted-foreground">{t(r.anchor ? "editor.references.outHint" : "editor.references.addedHint")}</p>
+          <p className="text-muted-foreground">{t("editor.references.addedHint")}</p>
+          {r.lineUp && (
+            <div data-testid={`references-line-up-${r.id}`} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              {r.lineUp.toReview !== null && (
+                <span
+                  data-testid="references-line-up-count"
+                  className={cn("text-xs", r.lineUp.toReview > 0 ? "text-orange-700 dark:text-orange-400" : "text-muted-foreground")}
+                >
+                  {r.lineUp.toReview > 0
+                    ? t("editor.timeline.cueLinkToReview", { count: r.lineUp.toReview })
+                    : t("editor.timeline.cueLinkNothingToReview")}
+                </span>
+              )}
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="ms-auto"
+                data-testid={`references-open-pairings-${r.id}`}
+                onClick={r.lineUp.onOpen}
+              >
+                {t("editor.references.lineUp")}
+              </Button>
+            </div>
+          )}
         </Card>
       ))}
       {add && (
@@ -204,24 +226,6 @@ export function ReferencesPanel({ refersTo, referredBy, add, lineUp }: Reference
               {r.name}
             </span>
           ))}
-        </div>
-      )}
-      {lineUp && (
-        <div data-testid="references-line-up" className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1">
-          <span className="text-sm font-semibold">{t("editor.references.lineUp")}</span>
-          {lineUp.toReview !== null && (
-            <span
-              data-testid="references-line-up-count"
-              className={cn("text-xs", lineUp.toReview > 0 ? "text-orange-700 dark:text-orange-400" : "text-muted-foreground")}
-            >
-              {lineUp.toReview > 0
-                ? t("editor.timeline.cueLinkToReview", { count: lineUp.toReview })
-                : t("editor.timeline.cueLinkNothingToReview")}
-            </span>
-          )}
-          <Button type="button" size="xs" variant="outline" className="ms-auto" data-testid="references-open-pairings" onClick={lineUp.onOpen}>
-            {t("editor.references.openPairings")}
-          </Button>
         </div>
       )}
     </div>

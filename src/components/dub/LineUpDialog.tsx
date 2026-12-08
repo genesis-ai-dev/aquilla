@@ -1,12 +1,12 @@
-// "Line up with another file on the same film": the chooser a Dub's ⋯ menu
-// opens. (COMEANDSEE slice 2, board 79 A/B; Q86, Q96)
+// "Line up with another file": the chooser the ⋯ menu opens on any file.
+// (COMEANDSEE slice 2, board 79 A/B; Q86, Q96; Sam Dec 8: any file, any
+// reference, q248)
 //
-// Lists the project's files with their line count and whether they play the
-// same film. Today only the Dub's own Subtitles file can be picked: lining a
-// Dub up with a DIFFERENT file would re-anchor it, which is an open call. The
-// (i) says what lining up does, as a click toggle (never a hover). "Line up"
-// never moves either file's times (Q96): it pairs by time and opens today's
-// Pairings list.
+// Lists the project's other files with their line count and whether they play
+// the same film, the open file's references first. Any can be picked; one that
+// is not a reference yet becomes one. The (i) says what lining up does, as a
+// click toggle (never a hover). "Line up" never moves either file's times
+// (Q96): it pairs by time and opens today's Pairings list.
 
 import { Button } from "@/components/ui/button"
 import {
@@ -36,7 +36,7 @@ export interface LineUpDialogProps {
 export function LineUpDialog({ open, candidates, filmLength, busy = false, onLineUp, onCancel }: LineUpDialogProps) {
   const t = useT()
   const [infoOpen, toggleInfo] = useInfoOpen()
-  const [picked, setPicked] = useState<string | null>(() => candidates.find((c) => c.pickable)?.id ?? null)
+  const [picked, setPicked] = useState<string | null>(() => candidates[0]?.id ?? null)
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onCancel() }}>
       <DialogContent data-testid="line-up-dialog" className="sm:max-w-[460px]">
@@ -50,13 +50,11 @@ export function LineUpDialog({ open, candidates, filmLength, busy = false, onLin
           className="flex max-h-72 flex-col gap-0.5 overflow-y-auto"
         >
           {candidates.map((c) => {
-            const why = c.pickable
+            const why = c.sameFilm
               ? filmLength
                 ? t("editor.dub.lineUpSameFilmLength", { count: c.cellCount, length: filmLength })
                 : t("editor.dub.lineUpSameFilm", { count: c.cellCount })
-              : c.sameFilm
-                ? t("editor.dub.lineUpOtherFile", { count: c.cellCount })
-                : t("editor.dub.lineUpDifferentFilm")
+              : t("editor.dub.lineUpOtherFile", { count: c.cellCount })
             return (
               <label
                 key={c.id}
@@ -64,10 +62,9 @@ export function LineUpDialog({ open, candidates, filmLength, busy = false, onLin
                 className={cn(
                   "flex items-start gap-2.5 rounded-lg px-2 py-1.5 text-sm transition-colors",
                   picked === c.id ? "bg-muted/60" : "hover:bg-accent/40",
-                  !c.pickable && "opacity-50",
                 )}
               >
-                <RadioGroupItem value={c.id} className="mt-0.5 shrink-0" disabled={!c.pickable} />
+                <RadioGroupItem value={c.id} className="mt-0.5 shrink-0" />
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="truncate font-medium leading-tight">{c.name}</span>
                   <span className="text-xs leading-relaxed text-muted-foreground">{why}</span>
@@ -98,7 +95,7 @@ export function LineUpDialog({ open, candidates, filmLength, busy = false, onLin
           <Button
             type="button"
             data-testid="line-up-confirm"
-            disabled={busy || !picked || !candidates.some((c) => c.id === picked && c.pickable)}
+            disabled={busy || !picked || !candidates.some((c) => c.id === picked)}
             onClick={() => { if (picked) onLineUp(picked) }}
           >
             {t("editor.dub.lineUpGo")}

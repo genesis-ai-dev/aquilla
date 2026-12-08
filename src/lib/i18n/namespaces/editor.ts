@@ -1106,15 +1106,12 @@ export const editor = defineNamespace({
     // COMEANDSEE batch 3 (M2, board 18): the References panel in the media
     // view's dock. One-way: a file shows the files it refers to.
     "editor.references.title": "References",
-    "editor.references.outHint":
-      "Shown read-only as its own row on the timeline (while it follows the source) and beside each line in the recorder, and as text you can pull in. Paired by time.",
     "editor.references.statusReading": "Reading…",
     "editor.references.statusRead": "Read {time}",
     "editor.references.statusError": "Couldn't read it",
     "editor.references.readAgain": "Read again",
     "editor.references.statusRefreshFailed": "Couldn't read again · read {time}",
     "editor.references.lineUp": "Line up",
-    "editor.references.openPairings": "Open the Pairings",
     "editor.references.empty": "No references.",
     "editor.references.addedHint": "Shown read-only as its own row on the timeline, while it follows the source.",
     "editor.references.add": "Add a reference",
@@ -1312,15 +1309,14 @@ export const editor = defineNamespace({
     "editor.dub.deliversStep": "Change what the Dub delivers",
     "editor.dub.deliversFailed": "Couldn't save what this file delivers.",
     // COMEANDSEE slice 2 (board 79 A/B): line up a Dub with its Subtitles file.
-    "editor.dub.lineUpMenu": "Line up with another file on the same film…",
-    "editor.dub.lineUpTitle": "Line up with another file on the same film",
+    "editor.dub.lineUpMenu": "Line up with another file…",
+    "editor.dub.lineUpTitle": "Line up with another file",
     "editor.dub.lineUpSameFilm": plural({ one: "{count} line · same film", other: "{count} lines · same film" }),
     "editor.dub.lineUpSameFilmLength": plural({ one: "{count} line · same film, {length}", other: "{count} lines · same film, {length}" }),
-    "editor.dub.lineUpOtherFile": plural({ one: "{count} line · same film · not this Dub's subtitles", other: "{count} lines · same film · not this Dub's subtitles" }),
-    "editor.dub.lineUpDifferentFilm": "a different film",
-    "editor.dub.lineUpInfo": "Pairs each heard line with the subtitles it covers, by time.",
+    "editor.dub.lineUpOtherFile": plural({ one: "{count} line", other: "{count} lines" }),
+    "editor.dub.lineUpInfo": "Pairs each line of this file with the other file's lines it covers, by time.",
     "editor.dub.lineUpInfoLabel": "About lining up",
-    "editor.dub.lineUpInfoMore": "A heard line can cover several subtitles (joined), a subtitle can cover several heard lines (split), and a heard line with no subtitle stays unpaired. The link goes one way: Subtitles → Dub. Neither file's times move.",
+    "editor.dub.lineUpInfoMore": "A line can cover several of the other file's lines (joined), one of them can cover several lines here (split), and a line with nothing under it stays unpaired. The other file becomes a reference of this one if it isn't already. Neither file's times move.",
     "editor.dub.lineUpGo": "Line up",
     "editor.dub.changedMark": "subtitle changed",
     "editor.dub.pullAgain": "Pull again",
@@ -8762,14 +8758,6 @@ export const editor = defineNamespace({
           "the other files of the project this file shows beside its own lines, and the files that show it.",
         maxLength: 20,
       },
-      "editor.references.outHint": {
-        description:
-          "Under the other file's name in the References panel: what referring to that file does. Its lines " +
-          "appear read-only as their own row on this file's timeline (only while the timeline's timing is set to " +
-          "'Follows source', the timing menu's own words) and next to each line in the recording " +
-          "window, and their text can be pulled into this file. 'Paired by time': each line is matched to the " +
-          "other file's lines that play at the same time.",
-      },
       "editor.references.statusReading": {
         description: "Small status beside the other file's name in the References panel while its lines are being read.",
         maxLength: 20,
@@ -8800,8 +8788,8 @@ export const editor = defineNamespace({
       },
       "editor.references.lineUp": {
         description:
-          "Heading in the References panel of a file that refers to another: matching this file's lines with " +
-          "the other file's lines. Followed by how many pairings are worth a look.",
+          "Button on each reference card in the References panel: pairs this file's lines with that file's " +
+          "lines by time and opens the Pairings list. On the one lined up, how many pairings are worth a look sits beside it.",
         maxLength: 20,
       },
       "editor.references.empty": {
@@ -8852,10 +8840,6 @@ export const editor = defineNamespace({
       "editor.references.removeStep": {
         description: "Undo history entry: a reference was removed in the References panel.",
         maxLength: 40,
-      },
-      "editor.references.openPairings": {
-        description: "Button beside 'Line up' in the References panel: opens the Pairings list, where each match is reviewed.",
-        maxLength: 24,
       },
       "editor.milestone.heardLinesRange": {
         description:
@@ -9366,9 +9350,9 @@ export const editor = defineNamespace({
       },
       "editor.dub.deliversFailed": { description: "Error toast when switching what a Dub file delivers could not be saved." },
       "editor.dub.lineUpMenu": {
-        description: "File menu item on a Dub file (dubbing): opens a window to pair each heard line with the subtitles of another file that plays the same film. Ends with an ellipsis because it opens a window.",
+        description: "File menu item on any file: opens a window to pair each of this file's lines with the lines of another file, by time. Ends with an ellipsis because it opens a window.",
       },
-      "editor.dub.lineUpTitle": { description: "Title of the window that lines up a Dub file with a subtitle file on the same film." },
+      "editor.dub.lineUpTitle": { description: "Title of the window that lines up the open file with another file of the project." },
       "editor.dub.lineUpSameFilm": {
         description: "Line-up window: under a file's name, its number of lines and that it plays the same film as the Dub.",
         placeholders: { count: "Number of lines in the file." },
@@ -9378,14 +9362,13 @@ export const editor = defineNamespace({
         placeholders: { count: "Number of lines in the file.", length: "The film's length, e.g. 42:06." },
       },
       "editor.dub.lineUpOtherFile": {
-        description: "Line-up window: a greyed file on the same film that cannot be picked here, because it is not this Dub's own subtitle file.",
+        description: "Line-up window: under a file's name when it does not play the same film as the open file: its line count.",
         placeholders: { count: "Number of lines in the file." },
       },
-      "editor.dub.lineUpDifferentFilm": { description: "Line-up window: under a greyed file's name, saying it plays a different film so it cannot be picked." },
       "editor.dub.lineUpInfo": { description: "Line-up window: one sentence saying what lining up does; an (i) beside it opens more." },
       "editor.dub.lineUpInfoLabel": { description: "Screen-reader label of the (i) in the line-up window." },
       "editor.dub.lineUpInfoMore": {
-        description: "Line-up window: the longer explanation the (i) opens. 'Subtitles → Dub' names the two files of a dubbing episode; keep the arrow.",
+        description: "Line-up window: the longer explanation the (i) opens: how lines pair, that the other file becomes a reference, and that no times move.",
       },
       "editor.dub.lineUpGo": { description: "Line-up window: the button that lines the two files up." },
       "editor.dub.changedMark": {

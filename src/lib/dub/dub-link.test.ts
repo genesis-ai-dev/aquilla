@@ -97,18 +97,18 @@ describe("filmOwnerId", () => {
 })
 
 describe("lineUpCandidates", () => {
-  it("lists its own Subtitles file first and pickable; other files say whether they share the film", () => {
+  it("offers every other file from any file: its references first, then the same film, then the rest", () => {
     const sameFilm = file({ id: "0195-alt", name: "207 · Subtitles (alt)", coreMediaUrl: subtitles.coreMediaUrl })
-    const shown = withDubDefaults([other, subtitles, dub, sameFilm])
-    const list = lineUpCandidates(shown[2], shown)
-    expect(list.map((c) => [c.id, c.sameFilm, c.pickable])).toEqual([
-      ["0193-sub", true, true],
-      ["0195-alt", true, false],
-      ["0190-206", false, false],
+    const open = file({ id: "0197-script", name: "207 · Script", coreMediaUrl: subtitles.coreMediaUrl, references: ["0190-206"] })
+    const list = lineUpCandidates(open, [subtitles, other, open, sameFilm])
+    expect(list.map((c) => [c.id, c.referenced, c.sameFilm])).toEqual([
+      ["0190-206", true, false],
+      ["0193-sub", false, true],
+      ["0195-alt", false, true],
     ])
   })
 
-  it("never offers a hidden companion", () => {
+  it("never offers a hidden companion or the file itself", () => {
     const track = file({ id: "0196-track", role: "timeline-content" })
     expect(lineUpCandidates(dub, [subtitles, dub, track]).map((c) => c.id)).toEqual(["0193-sub"])
   })

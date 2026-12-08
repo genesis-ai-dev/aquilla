@@ -14,7 +14,7 @@
 // is never stored on a Dub — an unlink + Undo on the Dub restores the
 // Subtitles file's film (the Nov 30 review).
 
-import { isAudioCueFile, isHiddenTimelineFile, type FileReference } from "@/lib/parsers/types"
+import { isAudioCueFile, isListedFile, type FileReference } from "@/lib/parsers/types"
 
 export type FileLinkDirection = "to" | "from"
 
@@ -94,35 +94,35 @@ export function filmOwnerId(
   return files.some((f) => f.id === file.anchorFileId) ? file.anchorFileId : fileId
 }
 
-/** One file in the "Line up with another file on the same film" chooser (board 79 B). */
+/** One file in the "Line up with another file" chooser (board 79 B). */
 export interface LineUpCandidate {
   id: string
   name: string
   cellCount: number
-  /** Plays the same film as the Dub. */
+  /** Plays the same film as the open file. */
   sameFilm: boolean
-  /** Can be picked: today, only the Dub's own Subtitles file (re-anchoring is an open call). */
-  pickable: boolean
+  /** Already one of the open file's references. */
+  referenced: boolean
 }
 
 /**
- * The files a Dub could be lined up with: every ordinary file (no Dub, no hidden companion), its
- * own Subtitles file first. "Same film" compares the stored films (the Dub's
- * is its Subtitles file's, `withDubDefaults`).
+ * Every other listed file the open file can line up with (Sam, Dec 8: any
+ * file, any reference). Its references first, then the same film, then the
+ * rest; picking one that is not a reference yet adds it.
  */
 export function lineUpCandidates(
-  dub: Pick<FileReference, "id" | "anchorFileId" | "coreMediaUrl">,
+  open: Pick<FileReference, "id" | "coreMediaUrl" | "references">,
   files: readonly Pick<FileReference, "id" | "name" | "role" | "cellCount" | "coreMediaUrl">[],
 ): LineUpCandidate[] {
-  const film = dub.coreMediaUrl ?? null
+  const film = open.coreMediaUrl ?? null
+  const refs = open.references ?? []
   const out: LineUpCandidate[] = []
   for (const f of files) {
-    if (f.id === dub.id || isHiddenTimelineFile(f)) continue
-    const own = f.id === dub.anchorFileId
-    const sameFilm = own || (film !== null && (f.coreMediaUrl ?? null) === film)
-    out.push({ id: f.id, name: f.name, cellCount: f.cellCount, sameFilm, pickable: own })
+    if (f.id === open.id || !isListedFile(f)) continue
+    const sameFilm = film !== null && (f.coreMediaUrl ?? null) === film
+    out.push({ id: f.id, name: f.name, cellCount: f.cellCount, sameFilm, referenced: refs.includes(f.id) })
   }
-  return out.sort((a, b) => Number(b.pickable) - Number(a.pickable) || Number(b.sameFilm) - Number(a.sameFilm))
+  return out.sort((a, b) => Number(b.referenced) - Number(a.referenced) || Number(b.sameFilm) - Number(a.sameFilm))
 }
 
 /** The name a newly imported Dub gets: "<subtitle file> · Dub" (board 77). */

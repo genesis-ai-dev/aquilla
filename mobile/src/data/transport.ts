@@ -1,0 +1,99 @@
+// How the phone talks to the server. The store only ever calls a SyncTransport, so the sample's fake can later be
+// swapped for one that speaks the real sync API (events, revisions) without touching the screens.
+
+import type { Line, OutboxEntry, ProjectData } from './types'
+
+export type PushResult = {
+  /** New server revision per line that was accepted. */
+  accepted: Record<string, number>
+  /** Lines someone else changed since our last sync, with who changed them. */
+  remote: { line: Line; by: string }[]
+}
+
+export interface SyncTransport {
+  /** False when there is no connection; the store then keeps changes in its outbox. */
+  readonly isOnline: boolean
+  /** Sends waiting changes and brings back what others changed. Rejects on a failed request. */
+  push(entries: OutboxEntry[]): Promise<PushResult>
+  /** Downloads an extra Bible's verses (Other Bibles → Load). */
+  downloadBible(id: string): Promise<Record<string, string>>
+  /** Lets the store react when the connection comes and goes. Returns an unsubscribe function. */
+  onConnectivityChange(listener: (isOnline: boolean) => void): () => void
+}
+
+/**
+ * A pretend server for the sample project. It keeps its own copy of the lines, answers after a short delay, and,
+ * once, has "carol" change a line so the phone can show "carol changed this". `setOnline(false)` stands in for
+ * losing signal.
+ */
+export class SampleTransport implements SyncTransport {
+  private online = true
+  private readonly listeners = new Set<(isOnline: boolean) => void>()
+  private readonly server: Record<string, Line>
+  private carolHasEdited = false
+
+  constructor(
+    data: ProjectData,
+    private readonly options: { latencyMs?: number; remoteEditLineId?: string; bibles?: Record<string, Record<string, string>> } = {},
+  ) {
+    this.server = JSON.parse(JSON.stringify(data.lines)) as Record<string, Line>
+  }
+
+  get isOnline() {
+    return this.online
+  }
+
+  setOnline(isOnline: boolean) {
+    if (this.online === isOnline) return
+    this.online = isOnline
+    for (const l of this.listeners) l(isOnline)
+  }
+
+  onConnectivityChange(listener: (isOnline: boolean) => void) {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  private wait() {
+    return new Promise<void>((resolve) => setTimeout(resolve, this.options.latencyMs ?? 450))
+  }
+
+  async push(entries: OutboxEntry[]): Promise<PushResult> {
+    await this.wait()
+    if (!this.online) throw new Error('No connection')
+    const accepted: Record<string, number> = {}
+    for (const e of entries) {
+      const current = this.server[e.lineId]
+      const rev = (current?.rev ?? 0) + 1
+      if (e.line === null) delete this.server[e.lineId]
+      else this.server[e.lineId] = { ...e.line, rev }
+      accepted[e.lineId] = rev
+    }
+    const remote: PushResult['remote'] = []
+    const target = this.options.remoteEditLineId
+    if (!this.carolHasEdited && target && this.server[target]) {
+      this.carolHasEdited = true
+      const line = this.server[target]!
+      const text = line.target.replace(/\.$/, '') + ', ka ta.'
+      const changed: Line = {
+        ...line,
+        target: text,
+        validations: [],
+        isAiDraft: false,
+        history: [{ id: `${line.id}.remote`, text, author: 'carol', at: Date.now() }, ...line.history],
+        rev: line.rev + 1,
+      }
+      this.server[target] = changed
+      remote.push({ line: changed, by: 'carol' })
+    }
+    return { accepted, remote }
+  }
+
+  async downloadBible(id: string): Promise<Record<string, string>> {
+    await this.wait()
+    if (!this.online) throw new Error('No connection')
+    return this.options.bibles?.[id] ?? {}
+  }
+}

@@ -1,0 +1,95 @@
+// Type for the phone design (area 3 fresh mock-up): scripture in Literata (q182), everything else in Schibsted
+// Grotesk. Sizes and line heights are the mock-up's CSS in points. Fonts are bundled, so they work offline; if a
+// face ever fails to load, NitroUI falls back to the system font at the same size and line height.
+
+import type { FontAsset } from 'nitro-ui-renderer'
+import literataRegular from '../assets/fonts/Literata-Regular.ttf'
+import literataText from '../assets/fonts/Literata-Text.ttf'
+import literataSemibold from '../assets/fonts/Literata-Semibold.ttf'
+import literataItalic from '../assets/fonts/Literata-Italic.ttf'
+import grotRegular from '../assets/fonts/SchibstedGrotesk-Regular.ttf'
+import grotSemiBold from '../assets/fonts/SchibstedGrotesk-SemiBold.ttf'
+import grotBold from '../assets/fonts/SchibstedGrotesk-Bold.ttf'
+
+export const fonts = {
+  lit: literataRegular,
+  litText: literataText,
+  litSemibold: literataSemibold,
+  litItalic: literataItalic,
+  grot: grotRegular,
+  grotSemi: grotSemiBold,
+  grotBold: grotBold,
+} satisfies Record<string, FontAsset>
+
+export type TypeStyle = { font: FontAsset; size: number; lineHeight: number }
+
+const t = (font: FontAsset, size: number, lineHeightRatio: number): TypeStyle => ({
+  font,
+  size,
+  lineHeight: Math.round(size * lineHeightRatio * 10) / 10,
+})
+
+/** Named after the mock-up's CSS classes they come from. */
+export const type = {
+  // Scripture
+  heroTitle: t(fonts.litSemibold, 36, 1.1), // .hero h1
+  target: t(fonts.litText, 19.5, 1.6), // .card .tt
+  source: t(fonts.lit, 16.5, 1.58), // .card .st
+  headingTarget: t(fonts.litSemibold, 21, 1.35), // .card.hdg .tt
+  headingSource: t(fonts.litItalic, 16.5, 1.58), // .card.hdg .st
+  backTranslation: t(fonts.litItalic, 15, 1.45), // .card .bt
+  reading: t(fonts.lit, 20, 1.74), // .page p
+  readingUntranslated: t(fonts.litItalic, 20, 1.74), // .page .un
+  pageTitle: t(fonts.litSemibold, 15, 1.4), // .page .ptitle
+  pageHeading: t(fonts.litItalic, 19, 1.4), // .page h2
+  editorSource: t(fonts.lit, 17, 1.58), // .etx
+  editorTarget: t(fonts.litText, 23, 1.55), // .eta .big
+  dockChapter: t(fonts.litSemibold, 19, 1.15), // .dock .ch b
+  editorRef: t(fonts.litSemibold, 19, 1.2), // .edh .mid b
+  result: t(fonts.lit, 17, 1.55), // .res .rx
+  version: t(fonts.lit, 17.5, 1.55), // .ver p
+  stat: t(fonts.litSemibold, 26, 1.2), // .stat b
+  chapterRow: t(fonts.litSemibold, 18, 1.2), // .crow .nm b
+  startTitle: t(fonts.litSemibold, 21, 1.3), // .startc .h
+  endTitle: t(fonts.litSemibold, 23, 1.25), // .endch h3
+
+  // Interface
+  verseNumber: t(fonts.grotBold, 15, 1.58), // .card .vn
+  dropCap: t(fonts.grotBold, 76, 0.95), // .page .drop
+  superscript: t(fonts.grotBold, 12.5, 1.2), // .page sup
+  headerTitle: t(fonts.grotBold, 18, 1.15), // .hd .tl b
+  headerSub: t(fonts.grot, 14, 1.3), // .hd .tl small
+  headerButton: t(fonts.grotSemi, 16, 1.2), // .tb
+  label: t(fonts.grotSemi, 14, 1.3), // .card .lbl
+  state: t(fonts.grotSemi, 15, 1.3), // .st-ok and friends
+  meterCaption: t(fonts.grot, 15, 1.4), // .hero .cap
+  meterCaptionBold: t(fonts.grotSemi, 15, 1.4),
+  dockSub: t(fonts.grot, 13, 1.2), // .dock .ch small
+  sheetTitle: t(fonts.grotBold, 20, 1.2), // .shh .t b
+  sheetSub: t(fonts.grot, 14.5, 1.3), // .shh .t small
+  groupLabel: t(fonts.grotSemi, 14.5, 1.3), // .gl
+  row: t(fonts.grot, 17, 1.3), // .ro
+  rowStrong: t(fonts.grotSemi, 17, 1.3), // .ro.pri
+  rowSub: t(fonts.grot, 14, 1.35), // .ro .sub
+  rowRight: t(fonts.grot, 15.5, 1.3), // .ro .rt
+  rowRightStrong: t(fonts.grotSemi, 15.5, 1.3), // .ro .rt.b
+  body: t(fonts.grot, 16, 1.45), // .sinfo, .cmt p (16.5)
+  bodyStrong: t(fonts.grotSemi, 16, 1.45),
+  hint: t(fonts.grot, 15, 1.4), // .hint
+  button: t(fonts.grotBold, 17, 1.2), // .btn
+  buttonSmall: t(fonts.grotBold, 16, 1.2), // .startc .btn, .edh .vbtn
+  editorDone: t(fonts.grotBold, 17, 1.2), // .edh .done
+  editorHead: t(fonts.grotSemi, 14.5, 1.3), // .ehead
+  key: t(fonts.grotSemi, 15.5, 1.2), // .acc .k
+  segment: t(fonts.grotSemi, 15, 1.2), // .seg a
+  tab: t(fonts.grotSemi, 15.5, 1.2), // .tabs2 a
+  field: t(fonts.grot, 17, 1.3), // .fld
+  resultRef: t(fonts.grotBold, 14.5, 1.3), // .res .rf
+  resultField: t(fonts.grot, 14, 1.3), // .res .rf small
+  toast: t(fonts.grot, 16, 1.3), // .toast
+  toastAction: t(fonts.grotBold, 16, 1.3),
+  small: t(fonts.grot, 14, 1.35),
+  avatar: t(fonts.grotBold, 14, 1.2),
+} satisfies Record<string, TypeStyle>
+
+export type TypeName = keyof typeof type

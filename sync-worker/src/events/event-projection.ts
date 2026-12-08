@@ -4902,7 +4902,7 @@ export function buildFileReferencesSetStmt(
   return db
     .prepare(
       `UPDATE files
-          SET meta = (COALESCE(NULLIF(meta, ''), '{}')::jsonb || jsonb_build_object('references', ?::jsonb))::text,
+          SET meta = (COALESCE(NULLIF(meta, ''), '{}')::jsonb || jsonb_build_object('references', ?::text::jsonb))::text,
               event_id = ?, updated_at = ${NOW}
         WHERE id = ? AND project_id = ?`,
     )

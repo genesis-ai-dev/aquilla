@@ -162,8 +162,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe("under the built-in clock or a film", () => {
-  it("never plays a hidden line's take, nor makes it ready", async () => {
+// Question 273 (Sam, Dec 8): "if the cell that is hidden is part of a list of
+// source cells with timestamps, then it goes away, but all the other cells
+// timestamps are the same, so itll play through there with silence ... it has
+// nothing to do with whether or not a film is linked." Following the source,
+// the built-in clock and a linked film drive the takes through the same
+// driver, so a hidden timed line is silence there either way and the next
+// line plays at its own time; with an imported recording under the lines the
+// recording plays through it (below).
+describe("timed lines under the built-in clock or a linked film (one driver): a hidden line's stretch is silence", () => {
+  it("never plays a hidden line's take, nor makes it ready, and the next line keeps its time", async () => {
     const cells = [hidden(line("a", 2, 6)), line("b", 7, 11)]
     expect(planUpcomingDubs(cells, 1, { masterIsExternal: true }).map((n) => n.cellId)).toEqual(["b"])
     startExternalDubs(ctxFor(cells))
@@ -173,6 +181,9 @@ describe("under the built-in clock or a film", () => {
     tickExternalDubs(2.05)
     await settle()
     expect(heard("a")).toBe(false)
+    tickExternalDubs(4)
+    await settle()
+    expect(heard("b")).toBe(false) // nothing closed up: b waits for 7 s
     tickExternalDubs(7.02)
     await settle()
     expect(heard("b")).toBe(true)

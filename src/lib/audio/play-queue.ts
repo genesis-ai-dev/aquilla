@@ -1966,11 +1966,14 @@ function progSlotHasSound(slot: ProgrammeSlot): boolean {
  * its time on the timeline in silence, the playhead runs across it, and the
  * next line follows. On, the default, it is stepped over as it always was.
  *
- * Hidden lines (AQU-2503, Sam, Nov 9): gone from the timeline, as a removed
- * line is. Following the recordings it is not laid out, so the lines after it
- * close up. Following the source the workspace hands the queue and the dub
- * driver no hidden line, so its time is a gap: the film or the recording plays
- * on through it and the next line is the one playing. A hidden row played from
+ * Hidden lines (AQU-2503, Sam, Nov 9; question 273, Dec 8): gone from the
+ * timeline, as a removed line is, and never this function's question — a film
+ * linked or not changes nothing. Lines with no times of their own (and every
+ * file following the recordings) are laid out end to end, so the space is
+ * removed and the lines after it close up. Following the source, lines keep
+ * their own times: the workspace hands the queue and the dub driver no hidden
+ * line, so its time is a gap played through in silence (the film or the
+ * recording runs on) and the next line is the one playing. A hidden row played from
  * the Text table (a lead with "Show hidden cells" on) still never sounds its
  * takes (`planTargetOverlay`).
  */

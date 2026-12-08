@@ -1441,18 +1441,25 @@ describe("Skip lines with nothing to play lands only where there is nothing at a
       expect(getQueueProgress().filmClock).toBe(false)
     })
 
-    it("a hidden line with nothing left to play there is crossed with the film too, its take silent", async () => {
+    // Question 273 (Sam, Dec 8): "if it does not have timestamps, then the
+    // space is removed. it has nothing to do with whether or not a film is
+    // linked." These lines have no times, so a hidden one takes no time: the
+    // line after it plays straight after the line before, with or without a
+    // film behind them, and nothing of the hidden line sounds.
+    it.each([
+      ["with no film", false],
+      ["with a linked film", true],
+    ])("a hidden line among lines with no times has its space removed, %s", async (_label, withFilm) => {
       const hidden = { ...line("b2", 4_000), hidden: true } as CellData
       const cells = [line("b1", 2_000), hidden, line("b3", 1_000)]
-      linkFilm(12, cells)
+      if (withFilm) linkFilm(12, cells)
       startQueue(ctxFor(cells), 0)
       await wait()
       el("b1")!.tick(2)
       await wait()
-      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b2" })
+      expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "b3" })
       expect(getQueueProgress().currentTime).toBeCloseTo(2, 1)
-      await wait(1_000)
-      expect(getQueueProgress().currentTime).toBeCloseTo(3, 1)
+      expect(el("b3")!.paused).toBe(false)
       expect(el("b2")).toBeUndefined()
     })
 

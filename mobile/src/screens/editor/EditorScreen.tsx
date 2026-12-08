@@ -11,7 +11,7 @@
 // the system back gesture and dragging the header down all just close it.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useKeyboardInset, useSafeAreaInsets, View, type TextInputEdit, type TextInputRef } from 'nitro-ui-renderer'
+import { useKeyboardInset, useSafeAreaInsets, View, type TextInputChange, type TextInputEdit, type TextInputRef } from 'nitro-ui-renderer'
 import { usePalette } from '../../design/aquilla'
 import { lineState, shortRef } from '../../data/types'
 import { continuation, suggestNextWords } from '../../data/orrin'
@@ -21,7 +21,7 @@ import { Icon, type IconName } from '../../ui/Icon'
 import { Pressable } from '../../ui/parts'
 import { T } from '../../ui/T'
 import { Input } from '../../ui/Input'
-import { ghostTextAvailable } from '../../native/phone'
+import { ghostTextAvailable, setCaret } from '../../native/phone'
 import { usePan, useTap } from '../../ui/gestures'
 import { ToastView } from '../common'
 import { useUi } from '../../app/state'
@@ -33,7 +33,7 @@ export function EditorScreen() {
   const insets = useSafeAreaInsets()
   const keyboard = useKeyboardInset()
   const { lineId, editSource } = useParams('Editor')
-  const { ui } = useApp()
+  const { ui, isOnDisk } = useApp()
   const [uiState] = useUi()
   const store = useProject()
   const nav = useNav()
@@ -48,8 +48,13 @@ export function EditorScreen() {
   const input = useRef<TextInputRef>(null)
   const sourceInput = useRef<TextInputRef>(null)
   const [text, setText] = useState(line?.target ?? '')
+  // What is typed but not saved yet, per field; saved together after a pause (one outbox write, not one per key)
   const pending = useRef<{ lineId: string; text: string } | undefined>(undefined)
+  const pendingSource = useRef<{ lineId: string; text: string } | undefined>(undefined)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  // A replacement made while the keyboard was composing a word: NitroUI applies it once the word is confirmed, so
+  // that is the value to save then (with the caret to put back), not the confirmed word's text
+  const heldReplace = useRef<{ text: string; caret: number } | undefined>(undefined)
   const allowNewline = useRef(false)
   const [showFormat, setShowFormat] = useState(false)
   const [showWords, setShowWords] = useState(false)
@@ -61,8 +66,22 @@ export function EditorScreen() {
     if (timer.current !== undefined) clearTimeout(timer.current)
     timer.current = undefined
     const p2 = pending.current
+    const src = pendingSource.current
     pending.current = undefined
+    pendingSource.current = undefined
+    if (src) store.editSource(src.lineId, src.text)
     if (p2) store.editTarget(p2.lineId, p2.text)
+  }
+  const scheduleSave = () => {
+    if (timer.current !== undefined) clearTimeout(timer.current)
+    timer.current = setTimeout(flush, SAVE_DELAY_MS)
+  }
+  /** After the field was set from code: nothing typed is waiting any more (it would overwrite what was set). */
+  const dropPending = () => {
+    if (timer.current !== undefined) clearTimeout(timer.current)
+    timer.current = undefined
+    pending.current = undefined
+    heldReplace.current = undefined
   }
 
   // A new line: show its text, clear "someone else changed this", and save whatever was typed on the last one
@@ -102,16 +121,38 @@ export function EditorScreen() {
     return edit.proposedText
   }
 
-  const onTextChanged = (value: string) => {
+  const onTextChanged = (change: TextInputChange) => {
+    // Mid-word on a composing keyboard: show it, but save once, when the word is confirmed
+    if (change.markedTextRange) {
+      setText(change.text)
+      if (timer.current !== undefined) clearTimeout(timer.current)
+      timer.current = undefined
+      return
+    }
+    const held = heldReplace.current
+    heldReplace.current = undefined
+    const value = held ? held.text : change.text
+    if (held && input.current) setCaret(input.current, held.caret)
     setText(value)
     pending.current = { lineId, text: value }
-    if (timer.current !== undefined) clearTimeout(timer.current)
-    timer.current = setTimeout(flush, SAVE_DELAY_MS)
+    scheduleSave()
   }
 
-  const replaceText = (value: string) => {
-    input.current?.setText(value)
-    onTextChanged(value)
+  /** Sets the field from code (a suggestion, a word, a line break) and puts the caret after what was inserted. */
+  const replaceText = (value: string, caret = value.length) => {
+    const field = input.current
+    if (field?.markedTextRange) {
+      // NitroUI holds setText back until the word being composed is confirmed; save and place the caret then
+      field.setText(value)
+      heldReplace.current = { text: value, caret }
+      setText(value)
+      return
+    }
+    field?.setText(value)
+    if (field) setCaret(field, caret)
+    setText(value)
+    pending.current = { lineId, text: value }
+    scheduleSave()
   }
 
   const suggestion = line && store.settings.suggestNextWords && canEdit ? suggestNextWords(line.source, text) : ''
@@ -160,26 +201,31 @@ export function EditorScreen() {
     if (!r.ok) ui.toast(r.reason)
   }
   const draft = () => {
+    // Save what was typed first, so the AI draft replaces it (and a late save can't write it back over the draft)
+    flush()
     const r = store.draftWithAI([line.id], text.trim() === '' ? 'empty-only' : 'replace')
     if (r.ok) {
       const value = store.line(line.id)?.target ?? ''
       input.current?.setText(value)
+      dropPending()
       setText(value)
       ui.toast('AI draft in place. Your words are in Edit history.', { label: 'Undo', run: () => undo() })
     } else ui.toast(r.reason)
   }
   const undo = () => {
     flush()
-    const entry = store.undo()
+    const hadAny = store.undoEntries.length > 0
+    store.undo()
     const value = store.line(line.id)?.target ?? ''
     input.current?.setText(value)
+    dropPending()
     setText(value)
-    if (!entry) ui.toast('Nothing to undo.')
+    if (!hadAny) ui.toast('Nothing to undo.')
   }
   const lineBreak = () => {
     const value = input.current?.text ?? text
     const caret = input.current?.selectedTextRange?.end ?? value.length
-    replaceText(`${value.slice(0, caret)}\n${value.slice(caret)}`)
+    replaceText(`${value.slice(0, caret)}\n${value.slice(caret)}`, caret + 1)
   }
   const format = () => ui.toast("Bold, italic and the rest need rich text, which NitroUI's text field doesn't have yet.")
 
@@ -235,7 +281,10 @@ export function EditorScreen() {
               accentColor={p.blue}
               multiline
               defaultValue={line.source}
-              onTextChanged={(c) => store.editSource(line.id, c.text)}
+              onTextChanged={(c) => {
+                pendingSource.current = { lineId: line.id, text: c.text }
+                if (!c.markedTextRange) scheduleSave()
+              }}
               layout={{ minHeight: 90 }}
             />
           </View>
@@ -248,7 +297,7 @@ export function EditorScreen() {
       <View layout={{ flex: 1, paddingTop: 10, paddingRight: 12, paddingLeft: 30 }}>
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 40 }}>
           <T t="editorHead" color={p.quiet}>{`${file.targetLanguage} translation`}</T>
-          <T t="editorHead" color={canEdit ? p.leaf : p.quiet}>{canEdit ? 'Saved' : 'Read only'}</T>
+          <T t="editorHead" color={canEdit && isOnDisk ? p.leaf : p.quiet}>{!canEdit ? 'Read only' : isOnDisk ? 'Saved' : 'Kept until the app closes'}</T>
           <View layout={{ flex: 1 }} />
           <HeadIcon icon="play" size={20} onPress={() => ui.toast('Playing a line is designed with listening (area 5).')} />
           <HeadIcon icon="mic" size={20} onPress={() => ui.toast('Recording is designed with listening (area 5).')} />
@@ -269,7 +318,7 @@ export function EditorScreen() {
             defaultValue={line.target}
             placeholder={canEdit ? 'Write the translation' : 'Viewers can read this line'}
             onBeforeTextChange={onBeforeTextChange}
-            onTextChanged={(c) => onTextChanged(c.text)}
+            onTextChanged={onTextChanged}
             ghost={inlineGhost ? ghost : ''}
             ghostColor={p.quiet}
             onAcceptGhost={acceptSuggestion}

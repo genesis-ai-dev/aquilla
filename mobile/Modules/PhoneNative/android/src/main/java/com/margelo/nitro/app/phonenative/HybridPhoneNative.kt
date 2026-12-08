@@ -59,6 +59,14 @@ class HybridPhoneNative : HybridPhoneNativeSpec() {
     return true
   }
 
+  override fun setSelection(input: HybridTextInputSpec, start: Double, end: Double): Boolean {
+    val native = input as? NativeView ?: return false
+    val view = native.nativeState.view as? EditText ?: return false
+    val length = view.text?.length ?: 0
+    view.setSelection(start.toInt().coerceIn(0, length), end.toInt().coerceIn(0, length))
+    return true
+  }
+
   override fun copyText(text: String) {
     val context = AndroidHost.context
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

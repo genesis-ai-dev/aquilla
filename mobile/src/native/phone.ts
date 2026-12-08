@@ -58,6 +58,15 @@ export function setGhostText(input: TextInputRef, ghost: string, color: number, 
   }
 }
 
+/** Puts the caret at a UTF-16 offset (after inserting text before it). False = it couldn't; the caret stays put. */
+export function setCaret(input: TextInputRef, at: number): boolean {
+  try {
+    return phone()?.setSelection(input, at, at) ?? false
+  } catch {
+    return false
+  }
+}
+
 /** Puts text on the clipboard. False = it couldn't. */
 export function copyText(text: string): boolean {
   try {

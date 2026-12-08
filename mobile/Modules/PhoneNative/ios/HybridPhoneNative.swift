@@ -50,6 +50,23 @@ final class HybridPhoneNative: HybridPhoneNativeSpec {
     return true
   }
 
+  func setSelection(input: (any HybridTextInputSpec), start: Double, end: Double) throws -> Bool {
+    func clamp(_ value: Double, _ length: Int) -> Int { max(0, min(Int(value), length)) }
+    if let textView = input.view as? UITextView {
+      let length = (textView.text as NSString).length
+      let from = clamp(start, length)
+      textView.selectedRange = NSRange(location: from, length: max(0, clamp(end, length) - from))
+      return true
+    }
+    if let field = input.view as? UITextField,
+       let from = field.position(from: field.beginningOfDocument, offset: clamp(start, (field.text as NSString?)?.length ?? 0)),
+       let to = field.position(from: field.beginningOfDocument, offset: clamp(end, (field.text as NSString?)?.length ?? 0)) {
+      field.selectedTextRange = field.textRange(from: from, to: to)
+      return true
+    }
+    return false
+  }
+
   func copyText(text: String) throws {
     UIPasteboard.general.string = text
   }

@@ -19,6 +19,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.EditText
+import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.abs
 
@@ -189,8 +190,12 @@ internal class GhostText private constructor(private val view: EditText) :
   override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 
   companion object {
-    private val all = WeakHashMap<EditText, GhostText>()
+    // The value is weak too: a GhostText holds its view, so a strong value would keep every field it ever drew on
+    // alive. The view itself keeps its GhostText (its overlay and listeners), so the pair lives exactly as long as
+    // the field.
+    private val all = WeakHashMap<EditText, WeakReference<GhostText>>()
 
-    fun of(view: EditText): GhostText = all.getOrPut(view) { GhostText(view) }
+    fun of(view: EditText): GhostText =
+      all[view]?.get() ?: GhostText(view).also { all[view] = WeakReference(it) }
   }
 }

@@ -32,6 +32,11 @@ export declare class PhoneNative extends HybridObject {
    * onAccept runs when the grey words are tapped or Tab is pressed. Returns false when the input can't show them.
    */
   setGhostText(input: TextInput, ghost: string, color: number, onAccept: () => void): boolean
+  /**
+   * Puts the caret (or a selection) at UTF-16 offsets in a mounted TextInput, clamped to its text. NitroUI's setText
+   * keeps the old caret index, which leaves the caret behind text inserted before it. Returns false when it can't.
+   */
+  setSelection(input: TextInput, start: number, end: number): boolean
   /** Puts plain text on the system clipboard. */
   copyText(text: string): void
   /** Opens the system share sheet with plain text. */

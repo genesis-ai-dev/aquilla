@@ -271,10 +271,6 @@ export interface TrackDerivationContext {
    *  file of its own. Its source lines ARE the heard lines, so its source row
    *  is the Source cues row. Absent reads as false. */
   isDub?: boolean
-  /** COMEANDSEE (board 18, one-way References): the file's recordings are
-   *  made on another file (its Dub), and its own lines hold none, so it has
-   *  no Target audio row. Absent reads as false. */
-  recordsElsewhere?: boolean
 }
 
 /** Own-key check rather than `in`, because these strings arrive from remote
@@ -391,9 +387,7 @@ export function deriveDefaultTracks(context?: TrackDerivationContext | null): Ti
     //
     // What it holds here is always the cues, so it is the Source cues row.
     ...(context.hasAudioCues ? [trackRow("source-audio", SOURCE_CUES_TRACK_NAME)] : []),
-    // A Subtitles file whose recordings are made on its Dub draws no takes
-    // row (board 18).
-    ...(context.recordsElsewhere ? [] : [trackRow("target-audio")]),
+    trackRow("target-audio"),
   ]
 }
 

@@ -517,29 +517,15 @@ describe("an episode's two files export separately", () => {
     expect(screen.getByRole("radio", { name: /Full episode/ })).toBeChecked()
   })
 
-  it("shows the heard lines disabled on the Subtitles file, naming the Dub", () => {
+  it("offers the Subtitles file its Audio VTT like any file with audio cues (q247)", () => {
     subtitles()
     openSection("VTT export")
     expect(screen.getByRole("radio", { name: /Subtitle VTT/i })).toBeChecked()
-    const audio = screen.getByRole("radio", { name: "Audio VTT · now on 207 · Dub" })
-    // Base UI marks a disabled radio with aria-disabled (it is a span).
-    expect(audio).toHaveAttribute("aria-disabled", "true")
+    const audio = screen.getByRole("radio", { name: /^Audio VTT/ })
+    expect(audio).not.toHaveAttribute("aria-disabled", "true")
     fireEvent.click(audio)
-    expect(audio).not.toBeChecked()
-    expect(screen.getByRole("button", { name: /Download 207 · Subtitles\.vtt/i })).toBeInTheDocument()
-  })
-
-  it("keeps the Subtitles file on its subtitles VTT when audio VTT was remembered", () => {
-    window.localStorage.setItem(
-      "aq.exportdlg.v1",
-      JSON.stringify([
-        { userId: "local", projectId: "p1", state: { subtitleTarget: "audio", section: "subtitle" } },
-      ]),
-    )
-    subtitles()
-    // The heard lines are on the Dub, so the remembered Audio VTT cannot be it.
-    expect(screen.getByRole("button", { name: /Download 207 · Subtitles\.vtt/i })).toBeVisible()
-    expect(screen.getByRole("radio", { name: /Subtitle VTT/i })).toBeChecked()
+    expect(audio).toBeChecked()
+    expect(screen.getByRole("button", { name: /Download 207 · Subtitles_audio\.vtt/i })).toBeInTheDocument()
   })
 
   it("leaves a subtitle file without a Dub exactly as it was", () => {

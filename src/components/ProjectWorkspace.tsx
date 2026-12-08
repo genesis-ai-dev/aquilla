@@ -5657,17 +5657,6 @@ export function ProjectWorkspace() {
     if (!activeFile || !isAudioCueFile(activeFile) || !activeFile.anchorFileId) return null
     return (hydratedProject?.files ?? []).find((f) => f.id === activeFile.anchorFileId) ?? null
   }, [activeFile, hydratedProject?.files])
-  /**
-   * COMEANDSEE batch 1 (D3, board 18): References go one way. A Subtitles file
-   * whose Dub is in the project no longer carries the Dub's work: no heard
-   * lines or their takes on its timeline or under its rows, no recording and
-   * no voices from it.
-   * Display and entry points only: nothing is written or moved. Not an
-   * imported film, whose own lines hold its takes (AQU-2460).
-   */
-  const hideDubWork =
-    audioCueSibling !== null && isSubtitleFile
-    && !(activeFile?.coreMediaUrl ?? "").startsWith("frontier-audio://")
   const dubLinked = useDubLinkedText({
     projectId: project?.id ?? null,
     dubFileId: activeDubSubtitles ? (activeFileId ?? null) : null,
@@ -5837,7 +5826,7 @@ export function ProjectWorkspace() {
   // the subtitle lines, and their recordings. Until all three are back, a
   // line's audio check cannot say "no audio" — it does not know yet.
   const heardLinesLoading =
-    audioCueSibling != null && !hideDubWork &&
+    audioCueSibling != null &&
     (audioCues === null || audioCuesLoading || !cueLinksLoaded || !cueAudioLoaded)
   // Dragging a take on a cue: the anchor the drag writes lands in the CUE
   // cell's metadata, and useAudioCueCells reads its file ONCE (frozen
@@ -12728,7 +12717,7 @@ export function ProjectWorkspace() {
     onAiSetupNeeded: handleAiSetupNeeded,
     // COMEANDSEE batch 1 (D3): nothing is recorded from a Subtitles file; its
     // heard lines are recorded on the Dub.
-    onOpenRecording: hideDubWork ? undefined : handleOpenRecording,
+    onOpenRecording: handleOpenRecording,
     onTrainFromTake: trainFromTake, // AQU-1758 / AQU-2291: the Recording tab's take
     onLineVoicePicked: handleLineVoicePicked, // AQU-2212: a pick acts on the line
     onApplyLineVoice: handleApplyLineVoice, // AQU-2212: "Change to …" / "Generate · …"
@@ -12766,7 +12755,7 @@ export function ProjectWorkspace() {
     // a line's "Edit timestamps" is unavailable, with the reason.
     followsRecordings: timingMode === "audioFirst",
     pullLinkedText: pullLinkedTextActions, // COMEANDSEE slice 1 (board 80)
-  }), [handleInfractionClick, handleOpenComments, handleOpenHistory, handleOpenAttachment, attachmentsByCell, handleAttachmentAdded, handleOpenTerminologyConcept, handleAiSetupNeeded, handleOpenRecording, hideDubWork, trainFromTake, handleLineVoicePicked, handleApplyLineVoice, addVoiceForLine, handleMediaRowActivate, handleAssignCastVoice, handleClearCastVoice, handleCountCastLines, handleTakeSaved, handleLastTakeRemoved, lineNumberFor, audioHomeFor, myScopes, cellStore, handleAddLineAt, handleInsertCellBeside, handleRemoveCell, handleRequestSplitAtQuotes, splitLinesActions, handleSetCellHiddenStable, handleSetMilestoneFromCell, handleRetimeSubtitle, timingLocked, canUnlockTiming, handleOpenTimingSettings, timingMode, pullLinkedTextActions])
+  }), [handleInfractionClick, handleOpenComments, handleOpenHistory, handleOpenAttachment, attachmentsByCell, handleAttachmentAdded, handleOpenTerminologyConcept, handleAiSetupNeeded, handleOpenRecording, trainFromTake, handleLineVoicePicked, handleApplyLineVoice, addVoiceForLine, handleMediaRowActivate, handleAssignCastVoice, handleClearCastVoice, handleCountCastLines, handleTakeSaved, handleLastTakeRemoved, lineNumberFor, audioHomeFor, myScopes, cellStore, handleAddLineAt, handleInsertCellBeside, handleRemoveCell, handleRequestSplitAtQuotes, splitLinesActions, handleSetCellHiddenStable, handleSetMilestoneFromCell, handleRetimeSubtitle, timingLocked, canUnlockTiming, handleOpenTimingSettings, timingMode, pullLinkedTextActions])
 
 
   // Drives the editor-area rendering: loading skeleton vs. empty state vs.
@@ -14128,13 +14117,6 @@ export function ProjectWorkspace() {
   // it can never put a cell in this set. Without that check a subtitle file
   // with one attached video would report itself fully translated. AQU-2411: a
   // take migrated from Codex, whose id carries no line id, does count.
-  // COMEANDSEE batch 1 (D3): whether this file's OWN lines hold any take — a
-  // Subtitles file that recorded on itself before its Dub existed keeps its
-  // Target audio row for them.
-  const ownLinesHoldTakes = useMemo(() => {
-    for (const entry of workspaceAudioByCellId.values()) if (Object.keys(entry.attachments).length > 0) return true
-    return false
-  }, [workspaceAudioByCellId])
   const ownTakeCellIds = useMemo(() => {
     const ids = new Set<string>()
     const shared = sharedSelections(workspaceAudioByCellId.values())
@@ -15610,13 +15592,11 @@ export function ProjectWorkspace() {
   const linkedTakesByCell = useMemo(
     () =>
       buildLinkedTakes({
-        // COMEANDSEE batch 1 (D3): a Subtitles file carries none of its
-        // Dub's takes; they are on the Dub's own rows.
-        cueCells: hideDubWork ? null : audioCueCells,
+        cueCells: audioCueCells,
         cuesForText: cueLinks.cuesForText,
         textForCue: cueLinks.textForCue,
       }),
-    [audioCueCells, cueLinks, hideDubWork],
+    [audioCueCells, cueLinks],
   )
 
   /**
@@ -15848,7 +15828,10 @@ export function ProjectWorkspace() {
   // COMEANDSEE batch 1 (D4, board 9): the Check menu's "Line up with …" on
   // either file of the pair, with what is left to review on the Dub.
   const timelineLineUp = useMemo(() => {
-    const other = activeDubSubtitles ?? (hideDubWork ? audioCueSibling : null)
+    // Line up is unchanged here (it waits on Sam's call on file links): on a
+    // Subtitles file with a Dub, as before, except on an imported film.
+    const other = activeDubSubtitles
+      ?? (audioCueSibling !== null && isSubtitleFile && !(activeFile?.coreMediaUrl ?? "").startsWith("frontier-audio://") ? audioCueSibling : null)
     if (!other) return null
     return {
       label: t("editor.timeline.lineUpWith", { file: fileDisplayName(other) }),
@@ -15859,7 +15842,7 @@ export function ProjectWorkspace() {
         : null,
       onClick: startLineUp,
     }
-  }, [activeDubSubtitles, hideDubWork, audioCueSibling, dubReview, startLineUp, t])
+  }, [activeDubSubtitles, isSubtitleFile, activeFile?.coreMediaUrl, audioCueSibling, dubReview, startLineUp, t])
   // COMEANDSEE batch 1 (M1/D2, board 9): the Dub's reference lane — its
   // Subtitles file's lines, read-only and silent, the selected heard line's
   // subtitles ringed, and the readout "Heard 19 · Subtitle 85". Absent until
@@ -17189,9 +17172,7 @@ export function ProjectWorkspace() {
       // null = no sibling file at all, so no cues and no row. An EMPTY array is
       // a sibling still loading: the row exists, drawn empty, rather than
       // appearing a moment after the timeline settles.
-      // COMEANDSEE batch 1 (D3): …and none on a Subtitles file, whose Dub
-      // carries its heard lines.
-      hasAudioCues: audioCues !== null && !hideDubWork,
+      hasAudioCues: audioCues !== null,
       // Sam, Oct 29: a linked film's own sound lives on the film track and
       // never makes a Source audio row (see tracks.ts).
       hasLinkedFilm: Boolean(activeFile?.coreMediaUrl),
@@ -17201,13 +17182,9 @@ export function ProjectWorkspace() {
       hasSourceAudio: audioMergedCells.some((c) => sourceClipAudioForCell(c) != null),
       // COMEANDSEE batch 1 (D1): a Dub's source row is Source cues.
       isDub: activeDubSubtitles !== null,
-      // COMEANDSEE batch 1 (D3): a Subtitles file records on its Dub, so it
-      // has no Target audio row, unless its own lines already hold takes
-      // (older data: those stay where they are, on their row).
-      recordsElsewhere: hideDubWork && !ownLinesHoldTakes,
     }),
     [isSubtitleFile, audioMergedCells, audioCues, activeFile?.coreMediaUrl, activeFileTimeOrdered,
-      activeDubSubtitles, hideDubWork, ownLinesHoldTakes],
+      activeDubSubtitles],
   )
   // COMEANDSEE batch 1 (D1, board 9): a Dub's rows say what they hold —
   // "English · from the audio cue file", "Spanish script", "takes · recorded"
@@ -21993,10 +21970,7 @@ export function ProjectWorkspace() {
                 <div className="flex h-full min-h-0 flex-col overflow-hidden p-2">
                   <Suspense fallback={<LoadingPanel label={t("common.loading")} />}>
                   <VoiceSidebar
-                    // COMEANDSEE batch 1 (D3, board 82 A): "the Subtitles file
-                    // has no voices" — no lines of its own to voice here, and
-                    // no Make speech; casting is on the Dub.
-                    cells={hideDubWork ? EMPTY_CELL_DATA : audioMergedCells}
+                    cells={audioMergedCells}
                     project={audioProject ?? project}
                     projectId={project.id}
                     tts={tts}
@@ -22007,11 +21981,10 @@ export function ProjectWorkspace() {
                     laneId={activeLaneId}
                     leadsManageVoices={project.projectLeadsManageVoices === true && activeLaneId != null}
                     clip={inspectedClip}
-                    makeSpeech={hideDubWork ? undefined : makeSpeechForRail}
-                    noLinesHere={hideDubWork}
+                    makeSpeech={makeSpeechForRail}
                     // COMEANDSEE batch 2 (M5, board 9): the character sheet
                     // is imported from Voices, under New voice.
-                    onImportCharacters={activeFile && !hideDubWork ? () => setImportCharactersOpen(true) : undefined}
+                    onImportCharacters={activeFile ? () => setImportCharactersOpen(true) : undefined}
                     canImportCharacters={canManageSources}
                   />
                   </Suspense>
@@ -22926,11 +22899,9 @@ export function ProjectWorkspace() {
                     charactersWriting={characterWrite != null}
                     characterDisagreements={characterAgreement?.open.length ?? 0}
                     onReviewCharacterDisagreements={openCharacterCheck}
-                    // COMEANDSEE batch 1 (D3): a Subtitles file shows none of
-                    // its Dub's lanes (one-way References, board 18).
-                    hasAudioCueTrack={audioCueSibling !== null && !hideDubWork}
-                    audioCues={hideDubWork ? null : audioCues}
-                    targetCells={hideDubWork ? null : timelineHeardCells}
+                    hasAudioCueTrack={audioCueSibling !== null}
+                    audioCues={audioCues}
+                    targetCells={timelineHeardCells}
                     // COMEANDSEE batch 1 (D4, M1/D2): Line up in the Check menu,
                     // and on a Dub its Subtitles file's lines as the last row.
                     lineUp={timelineLineUp}
@@ -22962,7 +22933,7 @@ export function ProjectWorkspace() {
                     // Media redesign, layout: Full screen, Fold and the ⋯, in
                     // the timeline's corner cell beside "Tracks".
                     layoutControls={regionControls(dock, "tl")}
-                    onOpenRecording={hideDubWork ? undefined : handleOpenRecording}
+                    onOpenRecording={handleOpenRecording}
                     onPickGhost={makeSpeechForRail ? handlePickGhost : undefined}
                     pickedGhostIds={pickedGhostSet}
                     makingSpeechCellIds={makingSpeechCellIds}
@@ -24261,10 +24232,7 @@ export function ProjectWorkspace() {
           // active file's OWN merged cells rather than `legacyCells`, because a
           // file with no cue sibling at all — an audio-first import, say —
           // carries its takes directly and would otherwise be unexportable.
-          // COMEANDSEE batch 2 (#10, q247): a Subtitles file's Audio card is
-          // its own lines' takes, as on any file; the heard lines' takes are
-          // the Dub's, exported from the Dub.
-          audioCells={hideDubWork ? exportAudioCells : audioCueCells ?? exportAudioCells}
+          audioCells={audioCueCells ?? exportAudioCells}
           // D9: a file that delivers Audio opens on its Audio card.
           delivers={activeLaneDelivers}
           reportFiles={reportFiles}

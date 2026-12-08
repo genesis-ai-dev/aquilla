@@ -676,13 +676,8 @@ describe("COMEANDSEE batch 1: the Dub and its Subtitles file (boards 9, 18)", ()
     expect(rows[0].name).toBe("Heard")
   })
 
-  it("draws no Target audio row on a Subtitles file that records on its Dub (D3)", () => {
-    const rows = deriveDefaultTracks({ ...SUBTITLE_IMPORT, recordsElsewhere: true })
-    expect(rows.map((r) => r.id)).toEqual(["source-subtitles", "target-subtitles"])
-  })
-
   it("leaves every other shape as it was", () => {
-    expect(deriveDefaultTracks({ ...MEDIA, recordsElsewhere: true, isDub: true }).map((r) => r.name))
+    expect(deriveDefaultTracks({ ...MEDIA, isDub: true }).map((r) => r.name))
       .toEqual(deriveDefaultTracks(MEDIA).map((r) => r.name))
   })
 })

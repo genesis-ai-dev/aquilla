@@ -468,10 +468,9 @@ export interface ExportDialogProps {
   /**
    * COMEANDSEE slice 2 (board 83): which half of a dubbing pair the file is.
    * "dub": an episode's Dub, so the Audio card exports its own takes and the
-   * VTT card is its heard lines. "subtitles": the file has a Dub, so the VTT
-   * card's "Audio VTT" choice is shown disabled and names the Dub (the heard
-   * lines live there). Otherwise the window is any file's: no special case
-   * for a Subtitles file (q247, Dec 7). Absent: today's window.
+   * VTT card is its heard lines. Otherwise, a Subtitles file included, the
+   * window is any file's: no special case (q247, Dec 7). Absent: today's
+   * window.
    * `otherName` is the other file's name.
    */
   dubPair?: { role: "dub" | "subtitles"; otherName: string } | null
@@ -1196,13 +1195,10 @@ export function ExportDialog({
   /** What the subtitle section will actually export. Falls back to the
    *  subtitle rows whenever the audio choice is not available, so a remembered
    *  "audio" from a file that had a sibling cannot strand a file that has none. */
-  // Board 83: on a dubbing pair the file decides, not the remembered choice.
-  // A Dub's VTT IS its heard lines; a Subtitles file with a Dub delivers its
-  // subtitles (the heard lines moved to the Dub).
+  // Board 83: a Dub's VTT IS its heard lines.
   const effectiveSubtitleTarget: SubtitleTarget =
     dubRole === "dub" ? "audio"
-      : dubRole === "subtitles" ? "subtitle"
-        : subtitleTarget === "audio" && hasAudioSibling ? "audio" : "subtitle"
+      : subtitleTarget === "audio" && hasAudioSibling ? "audio" : "subtitle"
 
   // AQU-2183: html does project scope too, through its own orchestrator (a zip
   // of book pages plus an index), not through buildProjectZip's one-entry-per-file shape.
@@ -3104,10 +3100,7 @@ export function ExportDialog({
                       one: `audioCells` falls back to this file's own rows when
                       no sibling was imported, so an ungated choice would
                       re-export the subtitles under an "_audio" name. */}
-                  {/* Board 83: a Subtitles file with a Dub still shows the
-                      choice, the heard lines disabled and naming the Dub, so
-                      the person sees where they went. */}
-                  {(dubRole === "subtitles" || (dubRole === null && hasAudioSibling)) && (
+                  {dubRole !== "dub" && hasAudioSibling && (
                     <RadioGroup
                       value={effectiveSubtitleTarget}
                       onValueChange={(v) => setSubtitleTarget(v as SubtitleTarget)}
@@ -3120,21 +3113,11 @@ export function ExportDialog({
                           label: `Subtitle ${nativeOption.id.toUpperCase()}`,
                           hint: "The translated lines, timed to the film — the file this project produces.",
                         },
-                        dubRole === "subtitles"
-                          ? {
-                              id: "audio" as const,
-                              label: t("importExport.dialog.audioTargetOnDub", {
-                                format: nativeOption.id.toUpperCase(),
-                                dubName: dubPair?.otherName ?? "",
-                              }),
-                              hint: "",
-                              disabled: true,
-                            }
-                          : {
-                              id: "audio" as const,
-                              label: `Audio ${nativeOption.id.toUpperCase()}`,
-                              hint: "The heard lines from the audio cues, in their own timings — what was actually said, for checking the dub against the picture.",
-                            },
+                        {
+                          id: "audio" as const,
+                          label: `Audio ${nativeOption.id.toUpperCase()}`,
+                          hint: "The heard lines from the audio cues, in their own timings — what was actually said, for checking the dub against the picture.",
+                        },
                       ] as { id: SubtitleTarget; label: string; hint: string; disabled?: boolean }[]).map((choice) => (
                         <label
                           key={choice.id}

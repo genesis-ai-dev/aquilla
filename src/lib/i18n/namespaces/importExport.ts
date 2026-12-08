@@ -991,7 +991,6 @@ export const importExport = defineNamespace({
     "importExport.dialog.subtitleTargetGroupAriaLabel": "Which subtitles to export",
     "importExport.dialog.titleWithFile": "Export · {fileName}",
     "importExport.dialog.heardLinesSectionTitle": "Heard lines {format}",
-    "importExport.dialog.audioTargetOnDub": "Audio {format} · now on {dubName}",
     "importExport.dialog.lossyWarningAriaLabel": "Lossy format warning",
     "importExport.dialog.lossyWarningText":
       "This format is lossy — inline markup, paragraph structure, and some metadata will not " +
@@ -2948,15 +2947,6 @@ export const importExport = defineNamespace({
         description:
           "Heading of the Export dialog's subtitle card on a Dub file: the subtitle file of the lines heard in the recorded audio, each with its character.",
         placeholders: { format: "Subtitle format name, \"VTT\" or \"SRT\" — not translated." },
-      },
-      "importExport.dialog.audioTargetOnDub": {
-        description:
-          "A disabled choice in the Export dialog's subtitle card on a Subtitles file that has a Dub: the heard-lines subtitle file " +
-          "is no longer exported here but from the Dub file, which this names.",
-        placeholders: {
-          format: "Subtitle format name, \"VTT\" or \"SRT\" — not translated.",
-          dubName: "The Dub file's name, e.g. \"207 · Dub\" — not translated.",
-        },
       },
       "importExport.dialog.lossyWarningAriaLabel": {
         description: "Accessible name for the lossy-format warning banner on the Export dialog.",

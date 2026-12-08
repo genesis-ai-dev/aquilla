@@ -55,9 +55,6 @@ interface VoiceSidebarProps {
    * passes false when the open lane is not one this lead can write.
    */
   leadsManageVoices?: boolean
-  /** COMEANDSEE batch 1 (D3, board 82 A): a Subtitles file whose Dub carries
-   *  the voices — no line counts ("0/47 voiced") are shown for it. */
-  noLinesHere?: boolean
   /** COMEANDSEE batch 2 (M5): "Import character sheet" under New voice. */
   onImportCharacters?: () => void
   canImportCharacters?: boolean
@@ -89,7 +86,7 @@ interface VoiceSidebarProps {
 
 export function VoiceSidebar({
   project, projectId, tts, session, username,
-  targetLanguage, fileId, cells, laneId, leadsManageVoices, clip, makeSpeech, noLinesHere = false,
+  targetLanguage, fileId, cells, laneId, leadsManageVoices, clip, makeSpeech,
   onImportCharacters, canImportCharacters,
 }: VoiceSidebarProps) {
   const t = useT()
@@ -272,7 +269,7 @@ export function VoiceSidebar({
             projectId={projectId}
             fileId={fileId}
             session={session}
-            castStats={noLinesHere ? undefined : tts.castStats}
+            castStats={tts.castStats}
             cells={cells}
             roleLevel={project.syncRole?.level ?? null}
             leadsManageVoices={leadsManageVoices ?? project.projectLeadsManageVoices === true}

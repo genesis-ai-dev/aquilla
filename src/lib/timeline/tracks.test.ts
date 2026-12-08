@@ -657,27 +657,3 @@ describe("track volume (AQU-2664)", () => {
     expect(deriveTracksForFile(null).every((tr) => tr.volumeDb === undefined)).toBe(true)
   })
 })
-
-describe("COMEANDSEE batch 1: the Dub and its Subtitles file (boards 9, 18)", () => {
-  it("names a Dub's source row Source cues (D1), same kind, id and seat", () => {
-    const rows = deriveDefaultTracks({ ...SUBTITLE_IMPORT, isDub: true })
-    expect(rows.map((r) => [r.id, r.name])).toEqual([
-      ["source-subtitles", SOURCE_CUES_TRACK_NAME],
-      ["target-subtitles", "Target text"],
-      ["target-audio", "Target audio"],
-    ])
-  })
-
-  it("a rename still wins over the Dub's derived name", () => {
-    const rows = deriveTracksForFile(
-      { trackOverrides: { "source-subtitles": { name: "Heard" } } },
-      { ...SUBTITLE_IMPORT, isDub: true },
-    )
-    expect(rows[0].name).toBe("Heard")
-  })
-
-  it("leaves every other shape as it was", () => {
-    expect(deriveDefaultTracks({ ...MEDIA, isDub: true }).map((r) => r.name))
-      .toEqual(deriveDefaultTracks(MEDIA).map((r) => r.name))
-  })
-})

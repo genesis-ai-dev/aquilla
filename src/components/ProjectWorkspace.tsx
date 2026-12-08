@@ -201,7 +201,7 @@ import {
   createCaptionRowsImporter, createTrackRowsPromoter, importTimelineTextTrack,
   isRowsAlreadyThereRefusal,
 } from "@/lib/import/timeline-text"
-import { isGeneratedTake, sourceClipAudioForCell } from "@/lib/audio/track-audio"
+import { sourceClipAudioForCell } from "@/lib/audio/track-audio"
 import { scaleCueTimes, uploadAudioCueFile, type ParsedAudioVtt } from "@/lib/import/audio-vtt"
 import {
   importSubtitleSourceCells,
@@ -12231,37 +12231,36 @@ export function ProjectWorkspace() {
   // cue sibling: `pairedReference` / `dubLinked`.)
   const dubPullReady = pairedReference !== null && dubLinked.status === "ready" && dubLinked.linksLoaded && !dubLinked.linksError
   /**
-   * COMEANDSEE slice 2 (board 81): what the recorder reads on a Dub line — its
-   * own text (B), else its linked subtitles' text, the same string a pull
-   * would give it (A), else nothing, said plainly (C). "This cue:" is the
-   * cue's own English (Q96). Until the subtitles are read (or offline) an
-   * empty line simply reads as having no text.
+   * COMEANDSEE slice 2 (board 81): what the recorder reads on any line — its
+   * own text, else the text of the reference lines it is paired with (the
+   * same string a pull would give it), else today's "not translated". Until
+   * the reference is read (or offline, or with none) an empty line simply
+   * reads as having no text.
    */
-  const resolveDubReadAloud = useCallback((cellId: string) => {
+  const resolveLinkedReadAloud = useCallback((cellId: string) => {
     const cell = cellStore.getCellView(cellId) ?? getActiveCell(cellId)
     if (!cell) return null
     const own = (cell.translated ?? "").trim()
     const linked = own || !dubPullReady ? "" : linkedTextFor(cellId, dubLinked.links.textForCue, dubLinked.subtitles).trim()
     const text = own || linked
     const castName = typeof cell.metadata?.cast_name === "string" && cell.metadata.cast_name ? cell.metadata.cast_name : null
-    // COMEANDSEE batch 2 (board 81): "Heard line 702" (D5); where the line's
-    // own words came from (M6: pulled, then trimmed); "Generate with Hadi" (D6).
-    const number = lineNumberFor(cellId)
+    // COMEANDSEE batch 2 (board 81): where the line's own words came from
+    // when they were pulled (M6: pulled, then trimmed); "Generate with Hadi" (D6).
     const pulled = own ? dubLinked.pulled.get(cellId) : undefined
-    const origin = !own ? null : pulled === undefined ? "own" as const : pulled.trim() === own ? "pulled" as const : "trimmed" as const
+    const origin = pulled === undefined ? null : pulled.trim() === own ? "pulled" as const : "trimmed" as const
     const mayGenerate = Boolean(frontierSession) && !dubWriteFrozenRef.current
     return {
       text,
-      reference: cell.original?.trim() || null,
+      // Under words borrowed from a reference, the line's own source ("This
+      // cue: …", Q96); under its own words, nothing new.
+      reference: !own && linked ? cell.original?.trim() || null : null,
       castName,
       cameraState: cell.cameraState ?? null,
-      ...(text ? {} : { noText: true }),
-      title: number ? t("audio.recordingModal.heardLineTitle", { number }) : null,
       origin,
       generateVoice: mayGenerate ? resolveCastVoice(tts.laneSettings, cell, cell.ttsSettings?.voiceId).name : null,
     }
-  }, [cellStore, getActiveCell, dubPullReady, dubLinked.links, dubLinked.subtitles, dubLinked.pulled, lineNumberFor,
-    frontierSession, tts.laneSettings, t])
+  }, [cellStore, getActiveCell, dubPullReady, dubLinked.links, dubLinked.subtitles, dubLinked.pulled,
+    frontierSession, tts.laneSettings])
   // Set below, where the lane's write gate is worked out; the pull reads it at
   // the moment it runs (the row checks its own `editable` before offering).
   const dubWriteFrozenRef = useRef(true)
@@ -16160,8 +16159,7 @@ export function ProjectWorkspace() {
   // isn't frozen) — the same gate its take menu has. Assigned on every
   // render, like the resolver below.
   const lineVoiceGenerateReady = (cell: CellData): boolean =>
-    // COMEANDSEE slice 2: a Dub's text is its script, even while it delivers audio.
-    (activeLaneDelivers !== "audio" || pairedReference !== null) && Boolean(cell.translated?.trim()) && cell.type !== "paratext" &&
+    activeLaneDelivers !== "audio" && Boolean(cell.translated?.trim()) && cell.type !== "paratext" &&
     browserOnline && backendReachable !== false
   const lineVoiceBusy = (cellId: string): boolean => {
     const status = getTtsStatus(ttsStatusKey(cellId))
@@ -16953,32 +16951,9 @@ export function ProjectWorkspace() {
       // of its own.
       sequenceOrdered: !activeFileTimeOrdered,
       hasSourceAudio: audioMergedCells.some((c) => sourceClipAudioForCell(c) != null),
-      // COMEANDSEE batch 1 (D1): a Dub's source row is Source cues.
-      isDub: pairedReference !== null,
     }),
-    [isSubtitleFile, audioMergedCells, audioCues, activeFile?.coreMediaUrl, activeFileTimeOrdered,
-      pairedReference],
+    [isSubtitleFile, audioMergedCells, audioCues, activeFile?.coreMediaUrl, activeFileTimeOrdered],
   )
-  // COMEANDSEE batch 1 (D1, board 9): a Dub's rows say what they hold —
-  // "English · from the audio cue file", "Spanish script", "takes · recorded"
-  // (today's "takes · generated" while every take on it is a generated voice).
-  const dubTrackSubs = useMemo(() => {
-    if (!pairedReference) return undefined
-    let anyTake = false
-    let allGenerated = true
-    for (const entry of workspaceAudioByCellId.values()) {
-      for (const [audioId, att] of Object.entries(entry.attachments)) {
-        anyTake = true
-        if (!isGeneratedTake(entry, audioId, att)) allGenerated = false
-      }
-    }
-    const lane = laneLabels[activeLane] ?? activeLaneTargetLanguage ?? ""
-    return {
-      "source-subtitles": t("editor.timeline.dubSourceCuesSub", { language: activeSourceLanguage ?? "" }),
-      "target-subtitles": t("editor.timeline.dubScriptSub", { language: lane }),
-      ...(anyTake && allGenerated ? {} : { "target-audio": t("editor.timeline.takesRecordedSub") }),
-    }
-  }, [pairedReference, workspaceAudioByCellId, laneLabels, activeLane, activeLaneTargetLanguage, activeSourceLanguage, t])
   // Stage 1 wired the real merge before anything wrote to it; stage 3 is the
   // first emitter. This is the SETTLED list — what the server says, with no
   // in-flight drag laid over it — and it is what the overlay is reconciled
@@ -20862,8 +20837,9 @@ export function ProjectWorkspace() {
       })
     }
 
-    // COMEANDSEE slice 1 (board 80 D): on a Dub file, fill its empty lines
-    // from the subtitles they are linked to, through a window that counts.
+    // COMEANDSEE slice 1 (board 80 D): on a file lined up with a reference,
+    // fill its empty lines from the reference lines they are paired with,
+    // through a window that counts.
     if (pairedReference) {
       fileRuns.push({
         id: "dub-pull-linked",
@@ -21561,7 +21537,6 @@ export function ProjectWorkspace() {
     <StatusBar
       className="p-0"
       progress={editorStatusBarProgress}
-      heardLines={pairedReference !== null}
       getHealthByCell={getStatusBarHealth}
       nameCells={nameStatusBarCells}
       projectHealth={projectHealth}
@@ -22628,9 +22603,7 @@ export function ProjectWorkspace() {
                     // AQU-646 stage 2: the audio VTT. The import writes cells,
                     // so it sits behind the SAME source.* floor as the add-line
                     // button above and for the same reason.
-                    // COMEANDSEE batch 2 (B3): a Dub IS the cue file; it
-                    // has no other cue file to import.
-                    onRequestImportAudioVtt={isAudioCueFile(activeFile) ? undefined : () => setImportAudioVttOpen(true)}
+                    onRequestImportAudioVtt={() => setImportAudioVttOpen(true)}
                     canImportAudioVtt={canManageSources}
                     onRequestImportCaptions={canManageSources && activeFile
                       ? () => openCaptionDialog(activeFile.id) : undefined}
@@ -22660,8 +22633,7 @@ export function ProjectWorkspace() {
                     subtitleCueCount={timelineTextCellCount}
                     // Writes cell metadata rather than creating cells, so it
                     // sits at the contributor floor `cast.assign` requires.
-                    // …and its character sheet is imported from Voices (M5).
-                    onRequestImportCharacters={isAudioCueFile(activeFile) ? undefined : () => setImportCharactersOpen(true)}
+                    onRequestImportCharacters={() => setImportCharactersOpen(true)}
                     canImportCharacters={canManageSources}
                     // PROJECT_LEAD, not the contributor floor the underlying
                     // events sit at: the checks are SETUP work, done before a
@@ -22693,7 +22665,6 @@ export function ProjectWorkspace() {
                     onScrubStart={handleTimelineScrubStart}
                     onScrubEnd={handleTimelineScrubEnd}
                     tracks={timelineTracks}
-                    trackSubs={dubTrackSubs}
                     textTrackCells={timelineText.cellsByFile}
                     onHiddenTracksChange={onHiddenTimelineTracks}
                     textTrackErrors={timelineText.errors}
@@ -23028,7 +22999,6 @@ export function ProjectWorkspace() {
             backtranslationByCellId={backtranslationCache}
             linkedTakesByCell={linkedTakesByCell}
             heardLinesLoading={heardLinesLoading}
-            dubFile={pairedReference !== null}
             cellOpenCommentCount={liveCellOpenCommentCount}
             getTokenForFile={getTokenForFile}
             getAlignmentModel={getAlignmentModel}
@@ -23563,7 +23533,6 @@ export function ProjectWorkspace() {
               <StatusBar
                 className={showAudioToolbar ? "px-0 py-0.5" : undefined}
                 progress={editorStatusBarProgress}
-                heardLines={pairedReference !== null}
                 getHealthByCell={getStatusBarHealth}
                 nameCells={nameStatusBarCells}
                 projectHealth={projectHealth}
@@ -23724,12 +23693,12 @@ export function ProjectWorkspace() {
           username={currentUsername}
           // COMEANDSEE slice 2 (board 81): a Dub reads its own text, else its
           // linked subtitles', else says it has none.
-          readAloudFor={audioCueCells ? resolveCueReadAloud : pairedReference ? resolveDubReadAloud : undefined}
-          // COMEANDSEE batch 2 (D6): "Generate with …" on a Dub line.
-          onGenerate={pairedReference ? generateFromRecorder : undefined}
-          // Media redesign slice 2: an Audio language reads the source. A Dub
-          // never does: its text IS the script, even while it delivers audio.
-          deliversAudioOnly={activeLaneDelivers === "audio" && !pairedReference}
+          // An Audio language reads the source, as before (deliversAudioOnly).
+          readAloudFor={audioCueCells ? resolveCueReadAloud : activeLaneDelivers === "audio" ? undefined : resolveLinkedReadAloud}
+          // COMEANDSEE batch 2 (D6): "Generate with …" on any line with words.
+          onGenerate={generateFromRecorder}
+          // Media redesign slice 2: an Audio language reads the source.
+          deliversAudioOnly={activeLaneDelivers === "audio"}
           // The take goes to the cue sibling; the PICTURE belongs to the file
           // on screen. Always passed, not just in the cue arrangement, so the
           // two can never drift apart again.

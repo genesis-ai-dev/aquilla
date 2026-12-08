@@ -353,18 +353,18 @@ describe("TimelineTimingRow — overlap pills explain themselves on a click", ()
   })
 })
 
-// COMEANDSEE batch 1 (board 9, D2): on a Dub the line reads "Heard 19: …"
+// COMEANDSEE batch 1 (board 9, D2): on a file lined up with a reference the line reads "Line 19: …"
 // and its subtitles follow; the take's own pills still follow when it has one.
 describe("TimelineTimingRow on a Dub", () => {
-  it("reads 'Heard 19' then 'Subtitle 85'", () => {
+  it("reads 'Line 19' then 'Paired 85'", () => {
     render(
       <TimelineTimingRow
         cell={cell({ original: "x", startTime: 323, endTime: 327.3 })}
         pairing={{ heard: "19", subtitles: { first: "85", last: "85", count: 1, startSec: 323.1, endSec: 325.5 } }}
       />,
     )
-    expect(screen.getByTestId("tl-detail-heard")).toHaveTextContent("Heard 19: 5:23.0–5:27.3")
-    expect(screen.getByTestId("tl-detail-subtitles")).toHaveTextContent("Subtitle 85: 5:23.1–5:25.5")
+    expect(screen.getByTestId("tl-detail-heard")).toHaveTextContent("Line 19: 5:23.0–5:27.3")
+    expect(screen.getByTestId("tl-detail-subtitles")).toHaveTextContent("Paired 85: 5:23.1–5:25.5")
     expect(screen.queryByText(/Source:/)).toBeNull()
   })
 
@@ -375,11 +375,11 @@ describe("TimelineTimingRow on a Dub", () => {
         pairing={{ heard: "4", subtitles: { first: "84", last: "86", count: 3, startSec: 9.5, endSec: 13 } }}
       />,
     )
-    expect(screen.getByTestId("tl-detail-subtitles")).toHaveTextContent("Subtitles 84–86: 0:09.5–0:13.0")
+    expect(screen.getByTestId("tl-detail-subtitles")).toHaveTextContent("Paired 84–86: 0:09.5–0:13.0")
     rerender(
       <TimelineTimingRow cell={cell({ original: "x", startTime: 10, endTime: 12 })} pairing={{ heard: "4", subtitles: null }} />,
     )
-    expect(screen.getByTestId("tl-detail-heard")).toHaveTextContent("Heard 4: 0:10.0–0:12.0")
+    expect(screen.getByTestId("tl-detail-heard")).toHaveTextContent("Line 4: 0:10.0–0:12.0")
     expect(screen.queryByTestId("tl-detail-subtitles")).toBeNull()
   })
 })

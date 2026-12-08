@@ -161,21 +161,10 @@ interface Props {
     reference?: string | null
     castName?: string | null
     cameraState?: CameraState | null
-    /**
-     * COMEANDSEE slice 2 (board 81 C): a heard line with no text of its own and
-     * none linked to it. The window says so plainly ("No text to read. Record
-     * what you hear in the film.") instead of "not translated", and still
-     * records; `reference` is the cue's own English ("This cue: …", Q96).
-     */
-    noText?: boolean
-    /** COMEANDSEE batch 2 (D5, board 81): the window's heading for this line,
-     *  "Heard line 702" on a Dub. Absent: the line's label, else "Cell N". */
-    title?: string | null
     /** COMEANDSEE batch 2 (M6, board 81 B): where the words came from when
-     *  they are the line's OWN text on a Dub — "own" typed, "pulled" as
-     *  pulled from its subtitle, "trimmed" pulled then edited. Absent: no note
-     *  (the line's own text on any other file, or a linked subtitle's). */
-    origin?: "own" | "pulled" | "trimmed" | null
+     *  the line's OWN text was pulled from a reference — "pulled" unchanged,
+     *  "trimmed" pulled then edited. Absent: no note. */
+    origin?: "pulled" | "trimmed" | null
     /** COMEANDSEE batch 2 (D6, board 81 A/B): the voice "Generate with …"
      *  would use for this line. Absent: no Generate button. */
     generateVoice?: string | null
@@ -621,8 +610,7 @@ export function AudioRecordingModal({
     : readAloud?.text ?? activeCell?.translated ?? ""
   const readAloudReference = deliversAudioOnly ? null : readAloud?.reference ?? null
   const readAloudCast = readAloud?.castName ?? null
-  const lineTitle = readAloud?.title
-    || (activeCell ? activeCell.cellLabel ?? t("audio.recordingModal.cellFallback", { index: activeIndex + 1 }) : "")
+  const lineTitle = activeCell ? activeCell.cellLabel ?? t("audio.recordingModal.cellFallback", { index: activeIndex + 1 }) : ""
   const readAloudOrigin = deliversAudioOnly ? null : readAloud?.origin ?? null
   // D6: Generate beside Upload, while one runs, and what went wrong.
   const [generating, setGenerating] = useState<string | null>(null)
@@ -2202,9 +2190,7 @@ export function AudioRecordingModal({
                   lineHeight: `${Math.round(readAloudPx * readAloudRatio)}px`,
                 }}
               >
-                {readAloudText || (deliversAudioOnly ? null : readAloud?.noText ? (
-                  <span data-testid="rec-no-text" className="text-base text-muted-foreground/60 italic">{t("audio.recordingModal.noTextToRead")}</span>
-                ) : (
+                {readAloudText || (deliversAudioOnly ? null : (
                   <span className="text-base text-muted-foreground/60 italic">{t("audio.recordingModal.notTranslated")}</span>
                 ))}
               </p>
@@ -2228,11 +2214,7 @@ export function AudioRecordingModal({
                 className="mt-1.5 flex items-center gap-1 text-[11px] leading-snug text-muted-foreground/80"
               >
                 <ArrowDownToLine className="h-3 w-3 shrink-0" />
-                {t(
-                  readAloudOrigin === "trimmed" ? "audio.recordingModal.originTrimmed"
-                    : readAloudOrigin === "pulled" ? "audio.recordingModal.originPulled"
-                      : "audio.recordingModal.originOwn",
-                )}
+                {t(readAloudOrigin === "trimmed" ? "audio.recordingModal.originTrimmed" : "audio.recordingModal.originPulled")}
               </p>
             )}
           </div>

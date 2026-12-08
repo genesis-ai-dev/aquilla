@@ -1095,14 +1095,9 @@ export const editor = defineNamespace({
     "editor.timeline.laneTargetAudioSub": "takes · generated",
     // COMEANDSEE batch 1 (board 9): a Dub file's rows, and the reference lane
     // that shows its Subtitles file's lines under them.
-    "editor.timeline.dubSourceCuesSub": "{language} · from the audio cue file",
-    "editor.timeline.dubScriptSub": "{language} script",
-    "editor.timeline.takesRecordedSub": "takes · recorded",
     "editor.timeline.referenceLaneSub": "from {file} · reference",
     "editor.timeline.lineUpWith": "Line up with {file}",
     "editor.timeline.cueLinkTitleFiles": "Pairings · {dub} ← {subtitles}",
-    "editor.column.dubSourceNoun": "heard lines",
-    "editor.column.dubTargetNoun": "script",
     // COMEANDSEE batch 3 (M2, board 18): the References panel in the media
     // view's dock. One-way: a file shows the files it refers to.
     "editor.references.title": "References",
@@ -1123,8 +1118,6 @@ export const editor = defineNamespace({
     "editor.references.writeFailed": "Couldn't change this file's references. Try again when you're back online.",
     "editor.references.addStep": "Add a reference",
     "editor.references.removeStep": "Remove a reference",
-    "editor.milestone.heardLinesRange": "Heard lines {range}",
-    "editor.milestone.heardLineCount": plural({ one: "{count} heard line", other: "{count} heard lines" }),
     "editor.timeline.laneUntimed": "Untimed",
     "editor.timeline.laneUntimedSub": "no timecode yet",
     // AQU-2252 (Sam, Oct 29): an added track made a layer — music, sound
@@ -1306,8 +1299,6 @@ export const editor = defineNamespace({
     "editor.dub.pullDone": plural({ one: "Filled {count} line from {name}.", other: "Filled {count} lines from {name}." }),
     "editor.dub.pullFailed": "Couldn't pull the linked text.",
     // COMEANDSEE slice 2 (board 77 C): a Dub's own Delivers.
-    "editor.dub.deliversStep": "Change what the Dub delivers",
-    "editor.dub.deliversFailed": "Couldn't save what this file delivers.",
     // COMEANDSEE slice 2 (board 79 A/B): line up a Dub with its Subtitles file.
     "editor.dub.lineUpMenu": "Line up with another file…",
     "editor.dub.lineUpTitle": "Line up with another file",
@@ -8697,28 +8688,6 @@ export const editor = defineNamespace({
           "same sense as the Target column in the editor. 128px label column.",
         maxLength: 16,
       },
-      "editor.timeline.dubSourceCuesSub": {
-        description:
-          "10px sub-label under the 'Source cues' track name on a Dub file (a dubbing file made from " +
-          "an audio cue file: its lines are the heard lines of the film). Says the lines' language and " +
-          "where they came from. Keep it short.",
-        placeholders: { language: "The source language's name, e.g. 'English'." },
-        maxLength: 40,
-      },
-      "editor.timeline.dubScriptSub": {
-        description:
-          "10px sub-label under the 'Target text' track name on a Dub file: the dub script, the words " +
-          "to be spoken, in the open language.",
-        placeholders: { language: "The open target language's name, e.g. 'Spanish'." },
-        maxLength: 30,
-      },
-      "editor.timeline.takesRecordedSub": {
-        description:
-          "10px sub-label under the Target audio track name on a Dub file, whose takes are recordings " +
-          "(the counterpart of editor.timeline.laneTargetAudioSub, 'takes · generated'). Keep the " +
-          "two-word shape with the middle dot.",
-        maxLength: 22,
-      },
       "editor.timeline.referenceLaneSub": {
         description:
           "10px sub-label under that read-only row: which file its lines come from, and that it is " +
@@ -8739,18 +8708,6 @@ export const editor = defineNamespace({
           "Subtitles file's lines. The arrow points from the subtitles to the dub, the way the link goes " +
           "(the Dub refers to the Subtitles file). Same 'Pairings' as editor.timeline.cueLinkTitle.",
         placeholders: { dub: "The Dub file's name.", subtitles: "The Subtitles file's name." },
-      },
-      "editor.column.dubSourceNoun": {
-        description:
-          "On a Dub file, follows the source language's name in the table's Source column heading: " +
-          "'Source [English] heard lines'. The heard lines are the lines spoken in the film.",
-        maxLength: 20,
-      },
-      "editor.column.dubTargetNoun": {
-        description:
-          "On a Dub file, follows the target language's name in the table's Target column heading: " +
-          "'Target [Spanish] script'. The script is the words the dubbing actors say.",
-        maxLength: 20,
       },
       "editor.references.title": {
         description:
@@ -8840,17 +8797,6 @@ export const editor = defineNamespace({
       "editor.references.removeStep": {
         description: "Undo history entry: a reference was removed in the References panel.",
         maxLength: 40,
-      },
-      "editor.milestone.heardLinesRange": {
-        description:
-          "On a Dub file, the label of a section in the line navigator above the table: the numbers of " +
-          "its first and last heard lines.",
-        placeholders: { range: "The line numbers, e.g. '18–22'." },
-      },
-      "editor.milestone.heardLineCount": {
-        description:
-          "On a Dub file, beside a section's label in the line navigator: how many heard lines it holds.",
-        placeholders: { count: "Number of heard lines." },
       },
       "editor.timeline.laneTargetAudioSub": {
         description:
@@ -9344,11 +9290,6 @@ export const editor = defineNamespace({
         placeholders: { count: "How many lines were filled.", name: "The subtitle file's name (user content)." },
       },
       "editor.dub.pullFailed": { description: "Error toast when filling dub lines failed." },
-      "editor.dub.deliversStep": {
-        description: "Name of one step in the edit history (Undo/Redo): a lead switched what a Dub file delivers (Audio, or Text and audio). 'Dub' is the dubbing workflow's file of heard lines.",
-        maxLength: 40,
-      },
-      "editor.dub.deliversFailed": { description: "Error toast when switching what a Dub file delivers could not be saved." },
       "editor.dub.lineUpMenu": {
         description: "File menu item on any file: opens a window to pair each of this file's lines with the lines of another file, by time. Ends with an ellipsis because it opens a window.",
       },

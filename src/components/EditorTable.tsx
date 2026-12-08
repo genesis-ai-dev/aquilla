@@ -1118,11 +1118,6 @@ interface EditorTableProps {
   /** A dubbing file whose heard lines' takes are still being read (they arrive
    *  after the line's own audio). Until then no line can say "no audio". */
   heardLinesLoading?: boolean
-  /** COMEANDSEE batch 1 (D13, board 9): the open file is a Dub, whose lines
-   *  are heard lines: the headings read "Source [English] heard lines" and
-   *  "Target [Spanish] script", and the navigator "Heard lines 18–22 · 28
-   *  heard lines". */
-  dubFile?: boolean
   /** Called when user saves a BT edit. Parent emits `cell.backtranslation.set`. */
   onSaveBacktranslation?: (cell: CellData, btText: string, polished: boolean) => void
   /** AQU-1408 §1: called when the user saves a correction to the statistical
@@ -1373,7 +1368,6 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
   backtranslationByCellId,
   linkedTakesByCell,
   heardLinesLoading = false,
-  dubFile = false,
   onSaveBacktranslation, onSaveGloss, onSaveCellLabel, getStatisticalBt, btCorpusSignal,
   cellOpenCommentCount,
   onSeekToCue,
@@ -2833,23 +2827,6 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
   const { sequentialNumberByCellId, paragraphGroupInfoByCellId, versePartByCellId } = useMemo(() =>
     readAtVersion(cellStoreVersion, () => structureCache.read(fileCellIds, cellStore)),
   [cellStore, cellStoreVersion, fileCellIds, structureCache])
-  // COMEANDSEE batch 1 (D13): on a Dub, a time section is named by its heard
-  // lines' numbers and counted in heard lines. Keys are unchanged, so the
-  // navigator's selection and pages are exactly today's.
-  const navigatorItems = useMemo(() => {
-    if (!dubFile) return milestoneNavigationItems
-    return milestoneNavigationItems.map((item) => {
-      if (item.kind !== "time-range") return item
-      const entry = milestoneNavigation.find((e) => e.key === item.key)
-      const numbers = (entry?.cellIds ?? []).map((id) => sequentialNumberByCellId.get(id)).filter((n): n is number => n != null)
-      const range = numbers.length > 0 ? `${Math.min(...numbers)}–${Math.max(...numbers)}` : null
-      return {
-        ...item,
-        ...(range ? { label: t("editor.milestone.heardLinesRange", { range }) } : {}),
-        description: t("editor.milestone.heardLineCount", { count: item.total }),
-      }
-    })
-  }, [dubFile, milestoneNavigationItems, milestoneNavigation, sequentialNumberByCellId, t])
 
   // Grid layout: [gutter] [source] [target]. The gutter is one fixed track
   // holding select + status-badges (flex-col) + verse number in a tight
@@ -3760,7 +3737,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
           >
             <div className="min-w-0 max-w-full flex-1 lg:flex-none">
               <MilestoneNavigator
-                items={navigatorItems}
+                items={milestoneNavigationItems}
                 activeKey={activeChapterLabel!}
                 activeSubsectionKey={activeSubsectionKey}
                 onSelect={handleChapterSelect}
@@ -3840,7 +3817,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
         ? createPortal(
             <div className="flex min-w-0 items-center gap-2">
               <MilestoneNavigator
-                items={navigatorItems}
+                items={milestoneNavigationItems}
                 activeKey={activeChapterLabel}
                 activeSubsectionKey={activeSubsectionKey}
                 onSelect={handleChapterSelect}
@@ -3912,7 +3889,6 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
                   {project.sourceLanguage}
                 </Badge>
               )}
-              {dubFile && <span data-testid="table-source-noun" className="whitespace-nowrap">{t("editor.column.dubSourceNoun")}</span>}
             </div>
           ) : (
             <GutterMarks numbers={lineNumbersEnabled ? (scriptureNumbering ? "verse" : "cell") : null} />
@@ -3926,7 +3902,6 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
                 {project.sourceLanguage}
               </Badge>
             )}
-            {dubFile && !castGutter && <span data-testid="table-source-noun" className="whitespace-nowrap">{t("editor.column.dubSourceNoun")}</span>}
             <AddBibleMenu />
           </div>
           <BibleColumnHeaders />
@@ -4048,7 +4023,6 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
                 {activeLaneLabel}
               </Badge>
             )}
-            {dubFile && <span data-testid="table-target-noun" className="whitespace-nowrap">{t("editor.column.dubTargetNoun")}</span>}
             <BacktranslationColumnToggle />
           </div>
           <BacktranslationColumnHeader />

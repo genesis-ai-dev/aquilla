@@ -267,10 +267,6 @@ export interface TrackDerivationContext {
    *  attached source clip), so a book or document has source audio to draw.
    *  Absent reads as false. */
   hasSourceAudio?: boolean
-  /** COMEANDSEE (board 9): the file is a Dub, the audio cue file listed as a
-   *  file of its own. Its source lines ARE the heard lines, so its source row
-   *  is the Source cues row. Absent reads as false. */
-  isDub?: boolean
 }
 
 /** Own-key check rather than `in`, because these strings arrive from remote
@@ -375,8 +371,7 @@ export function deriveDefaultTracks(context?: TrackDerivationContext | null): Ti
   }
 
   return [
-    // COMEANDSEE (board 9): a Dub's source lines are the heard lines.
-    context.isDub ? trackRow("source-subtitles", SOURCE_CUES_TRACK_NAME) : trackRow("source-subtitles"),
+    trackRow("source-subtitles"),
     trackRow("target-subtitles"),
     // No audio VTT imported yet means no cues, and a row with nothing to draw
     // is worse than no row: it reads as "this episode has no speech".

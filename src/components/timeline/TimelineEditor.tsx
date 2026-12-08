@@ -496,12 +496,6 @@ export interface TimelineEditorProps {
    */
   lineUp?: { label: string; badge: string | null; onClick(): void } | null
   /**
-   * COMEANDSEE batch 1 (D1, board 9): a row's sub-line by kind, where the file
-   * says what it holds better than the kind does (a Dub: "English · from the
-   * audio cue file", "Spanish script", "takes · recorded").
-   */
-  trackSubs?: Partial<Record<TrackKind, string>>
-  /**
    * COMEANDSEE batch 1 (M1/D2, board 9): other files' lines, read-only and
    * silent, one row each after the tracks ("Subtitles · from 207 · Subtitles
    * · reference"), in the order given: the file's references. Not tracks:
@@ -1444,7 +1438,6 @@ export function TimelineEditor({
   characterDisagreements = 0,
   onReviewCharacterDisagreements,
   lineUp,
-  trackSubs,
   referenceLanes = NO_REFERENCE_LANES,
   canCheck = true,
   targetCells,
@@ -6438,7 +6431,7 @@ export function TimelineEditor({
                         // lines", as inside an imported film's folder.
                         : track.kind === "source-audio" && dialogue.length === 0 && (audioCues?.length ?? 0) > 0
                           ? t("editor.timeline.filmFolderCuesSub")
-                          : (trackSubs?.[track.kind] ?? render.sub)
+                          : render.sub
                     }
                     dot={render.dot}
                     // Every row but a FOLDER, which is a heading rather than a

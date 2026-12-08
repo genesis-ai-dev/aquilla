@@ -174,14 +174,6 @@ describe("what the performer reads", () => {
     expect(screen.getByTestId("rec-cue-reference")).toHaveTextContent("Whoa!")
   })
 
-  it("says plainly when a heard line has no text at all, and still shows the cue (COMEANDSEE slice 2, board 81 C)", () => {
-    // Cue 34 of 207: a background exclamation, no subtitle, no Dub text yet.
-    renderModal(() => ({ text: "", reference: "Whoa, whoa, whoa, whoa!", noText: true }))
-    expect(screen.getByTestId("rec-no-text")).toHaveTextContent("No text to read. Record what you hear in the film.")
-    expect(screen.getByTestId("rec-read-aloud")).not.toHaveTextContent("not translated")
-    expect(screen.getByTestId("rec-cue-reference")).toHaveTextContent("This cue: Whoa, whoa, whoa, whoa!")
-  })
-
   // THE REGRESSION (Sam, 2026-08-14: "video in the recording modal has been
   // lost… no expand video button anymore"). Recording moved onto the audio
   // cues, so `activeCell.fileId` became the hidden cue sibling — which carries
@@ -410,21 +402,17 @@ describe("the edit-text pencil", () => {
   })
 })
 
-// COMEANDSEE batch 2 (board 81 A/B): the window on a Dub line.
-describe("on a Dub line", () => {
+// COMEANDSEE batch 2 (board 81 A/B): the window on a line paired with a
+// reference — the same on every file.
+describe("on a line with a reference", () => {
   beforeEach(() => localStorage.clear())
 
-  it("is headed 'Heard line 702' (D5), else the line's label as before", () => {
-    renderModal(() => ({ text: "يا معلّم؟", title: "Heard line 702" }))
-    expect(screen.getByTestId("rec-line-title")).toHaveTextContent("Heard line 702")
-  })
-
-  it("says when the words are the Dub's own text, pulled then trimmed (M6)", () => {
+  it("says when the line's own words were pulled from a reference, then trimmed (M6)", () => {
     renderModal(() => ({ text: "لا أريدك أن توقظ الآخرين.", origin: "trimmed" }))
-    expect(screen.getByTestId("rec-text-origin")).toHaveTextContent("from the Dub's own text (pulled, then trimmed)")
+    expect(screen.getByTestId("rec-text-origin")).toHaveTextContent("pulled from a reference, then trimmed")
   })
 
-  it("adds no note for a linked subtitle's words", () => {
+  it("adds no note for a paired line's words", () => {
     renderModal(() => ({ text: "يا معلّم؟" }))
     expect(screen.queryByTestId("rec-text-origin")).toBeNull()
   })
@@ -439,7 +427,7 @@ describe("on a Dub line", () => {
   })
 
   it("offers no Generate on a line with nothing to read", () => {
-    renderModal(() => ({ text: "", noText: true, generateVoice: "Hadi" }), vi.fn(async () => true))
+    renderModal(() => ({ text: "", generateVoice: "Hadi" }), vi.fn(async () => true))
     expect(screen.queryByTestId("rec-generate")).toBeNull()
   })
 })

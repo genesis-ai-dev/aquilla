@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest"
 
+// take-bytes (AQU-2835) reads the whole-take download limits from ./upload at import.
+const TAKE_LIMITS = { stallMs: 20_000, totalMs: 900_000, retryDelaysMs: [] }
+
 describe("generateAndAttachCellVoice routing", () => {
   it("inworld voice uses the server TTS path, not client synth", async () => {
     vi.resetModules()
@@ -17,7 +20,7 @@ describe("generateAndAttachCellVoice routing", () => {
     vi.doMock("@/lib/sync/events-emit", () => ({ emitCellAudioAttach: emitAttach }))
     vi.doMock("./audio-attachments-bus", () => ({ notifyAudioAttachmentsChanged: vi.fn(), injectOptimisticAudioAttachment: vi.fn() }))
     vi.doMock("./sync-token-fetcher", () => ({ audioSyncTokenFetcherForSession: () => async () => "tok" }))
-    vi.doMock("./upload", () => ({
+    vi.doMock("./upload", () => ({ WHOLE_TAKE_LIMITS: TAKE_LIMITS,
       buildAudioId: () => "id", uploadCellAudio: vi.fn(),
       fetchCellAudio: vi.fn(async () => new ArrayBuffer(4)),
     }))
@@ -73,7 +76,7 @@ describe("generateAndAttachCellVoice routing", () => {
     vi.doMock("@/lib/sync/events-emit", () => ({ emitCellAudioAttach: emitAttach }))
     vi.doMock("./audio-attachments-bus", () => ({ notifyAudioAttachmentsChanged: vi.fn(), injectOptimisticAudioAttachment: vi.fn() }))
     vi.doMock("./sync-token-fetcher", () => ({ audioSyncTokenFetcherForSession: () => async () => "tok" }))
-    vi.doMock("./upload", () => ({
+    vi.doMock("./upload", () => ({ WHOLE_TAKE_LIMITS: TAKE_LIMITS,
       buildAudioId: () => "id", uploadCellAudio: vi.fn(),
       fetchCellAudio: vi.fn(async () => new ArrayBuffer(4)),
     }))
@@ -113,7 +116,7 @@ describe("generateAndAttachCellVoice routing", () => {
     vi.doMock("@/lib/sync/events-emit", () => ({ emitCellAudioAttach: emitAttach }))
     vi.doMock("./audio-attachments-bus", () => ({ notifyAudioAttachmentsChanged: vi.fn(), injectOptimisticAudioAttachment: vi.fn() }))
     vi.doMock("./sync-token-fetcher", () => ({ audioSyncTokenFetcherForSession: () => async () => "tok" }))
-    vi.doMock("./upload", () => ({ buildAudioId: () => "id", uploadCellAudio: vi.fn(), fetchCellAudio: fetchAudio }))
+    vi.doMock("./upload", () => ({ WHOLE_TAKE_LIMITS: TAKE_LIMITS, buildAudioId: () => "id", uploadCellAudio: vi.fn(), fetchCellAudio: fetchAudio }))
     vi.doMock("./voice-clone", () => ({ convertToLibraryVoice: vi.fn() }))
     vi.doMock("./voices", () => ({
       resolveVoice: () => ({
@@ -157,7 +160,7 @@ describe("generateAndAttachCellVoice routing", () => {
     vi.doMock("@/lib/sync/events-emit", () => ({ emitCellAudioAttach: emitAttach }))
     vi.doMock("./audio-attachments-bus", () => ({ notifyAudioAttachmentsChanged: vi.fn(), injectOptimisticAudioAttachment: vi.fn() }))
     vi.doMock("./sync-token-fetcher", () => ({ audioSyncTokenFetcherForSession: () => async () => "tok" }))
-    vi.doMock("./upload", () => ({ buildAudioId: () => "id", uploadCellAudio: vi.fn(), fetchCellAudio: vi.fn(async () => new ArrayBuffer(4)) }))
+    vi.doMock("./upload", () => ({ WHOLE_TAKE_LIMITS: TAKE_LIMITS, buildAudioId: () => "id", uploadCellAudio: vi.fn(), fetchCellAudio: vi.fn(async () => new ArrayBuffer(4)) }))
     vi.doMock("./voice-clone", () => ({ convertToLibraryVoice: vi.fn() }))
     vi.doMock("./voices", () => ({
       resolveVoice: () => ({
@@ -194,7 +197,7 @@ describe("generateAndAttachCellVoice routing", () => {
     vi.doMock("@/lib/sync/events-emit", () => ({ emitCellAudioAttach: emitAttach }))
     vi.doMock("./audio-attachments-bus", () => ({ notifyAudioAttachmentsChanged: vi.fn(), injectOptimisticAudioAttachment: vi.fn() }))
     vi.doMock("./sync-token-fetcher", () => ({ audioSyncTokenFetcherForSession: () => async () => "tok" }))
-    vi.doMock("./upload", () => ({
+    vi.doMock("./upload", () => ({ WHOLE_TAKE_LIMITS: TAKE_LIMITS,
       buildAudioId: () => "id", uploadCellAudio: vi.fn(),
       fetchCellAudio: vi.fn(async () => new ArrayBuffer(4)),
     }))
@@ -234,7 +237,7 @@ describe("generateAndAttachCellVoice routing", () => {
     vi.doMock("@/lib/sync/events-emit", () => ({ emitCellAudioAttach: vi.fn(async () => {}) }))
     vi.doMock("./audio-attachments-bus", () => ({ notifyAudioAttachmentsChanged: vi.fn(), injectOptimisticAudioAttachment: vi.fn() }))
     vi.doMock("./sync-token-fetcher", () => ({ audioSyncTokenFetcherForSession: () => async () => "tok" }))
-    vi.doMock("./upload", () => ({
+    vi.doMock("./upload", () => ({ WHOLE_TAKE_LIMITS: TAKE_LIMITS,
       buildAudioId: () => "id", uploadCellAudio: vi.fn(),
       fetchCellAudio: vi.fn(async () => new ArrayBuffer(4)),
     }))
@@ -276,7 +279,7 @@ describe("generateAndAttachCellVoice routing", () => {
     vi.doMock("@/lib/sync/events-emit", () => ({ emitCellAudioAttach: vi.fn(async () => {}) }))
     vi.doMock("./audio-attachments-bus", () => ({ notifyAudioAttachmentsChanged: vi.fn(), injectOptimisticAudioAttachment: vi.fn() }))
     vi.doMock("./sync-token-fetcher", () => ({ audioSyncTokenFetcherForSession: () => async () => "tok" }))
-    vi.doMock("./upload", () => ({
+    vi.doMock("./upload", () => ({ WHOLE_TAKE_LIMITS: TAKE_LIMITS,
       buildAudioId: () => "id", uploadCellAudio: vi.fn(),
       fetchCellAudio: vi.fn(async () => new ArrayBuffer(4)),
     }))
@@ -311,7 +314,7 @@ describe("generateAndAttachCellVoice routing", () => {
     vi.doMock("@/lib/sync/events-emit", () => ({ emitCellAudioAttach: vi.fn(async () => {}) }))
     vi.doMock("./audio-attachments-bus", () => ({ notifyAudioAttachmentsChanged: vi.fn(), injectOptimisticAudioAttachment: vi.fn() }))
     vi.doMock("./sync-token-fetcher", () => ({ audioSyncTokenFetcherForSession: () => async () => "tok" }))
-    vi.doMock("./upload", () => ({
+    vi.doMock("./upload", () => ({ WHOLE_TAKE_LIMITS: TAKE_LIMITS,
       buildAudioId: () => "id", uploadCellAudio: vi.fn(),
       fetchCellAudio: vi.fn(async () => new ArrayBuffer(4)),
     }))
@@ -353,7 +356,7 @@ describe("generateAndAttachCellVoice routing", () => {
     vi.doMock("@/lib/sync/events-emit", () => ({ emitCellAudioAttach: vi.fn(async () => {}) }))
     vi.doMock("./audio-attachments-bus", () => ({ notifyAudioAttachmentsChanged: vi.fn(), injectOptimisticAudioAttachment: vi.fn() }))
     vi.doMock("./sync-token-fetcher", () => ({ audioSyncTokenFetcherForSession: () => async () => "tok" }))
-    vi.doMock("./upload", () => ({
+    vi.doMock("./upload", () => ({ WHOLE_TAKE_LIMITS: TAKE_LIMITS,
       buildAudioId: () => "id", uploadCellAudio: vi.fn(),
       fetchCellAudio: vi.fn(async () => new ArrayBuffer(4)),
     }))
@@ -417,7 +420,7 @@ describe("generateAndAttachCellVoice routing", () => {
       notifyAudioAttachmentsChanged: vi.fn(), injectOptimisticAudioAttachment: vi.fn(),
     }))
     vi.doMock("./sync-token-fetcher", () => ({ audioSyncTokenFetcherForSession: () => async () => "tok" }))
-    vi.doMock("./upload", () => ({
+    vi.doMock("./upload", () => ({ WHOLE_TAKE_LIMITS: TAKE_LIMITS,
       buildAudioId: () => "base-id", uploadCellAudio: upload,
       fetchCellAudio: vi.fn(async () => new ArrayBuffer(4)),
     }))

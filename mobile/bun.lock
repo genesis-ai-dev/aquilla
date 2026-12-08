@@ -5,6 +5,8 @@
     "": {
       "name": "aquillamobile",
       "dependencies": {
+        "app-phonenative": "workspace:*",
+        "nitro-mmkv": "0.4.0",
         "nitro-ui-cli": "0.3.0",
         "nitro-ui-core": "0.3.0",
         "nitro-ui-glass": "0.3.0",
@@ -15,6 +17,14 @@
       "devDependencies": {
         "@types/react": "19.3.0",
         "typescript": "7.0.2",
+      },
+    },
+    "Modules/PhoneNative": {
+      "name": "app-phonenative",
+      "version": "0.0.0",
+      "dependencies": {
+        "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
+        "nitro-ui-renderer": "0.3.0",
       },
     },
   },
@@ -175,6 +185,8 @@
 
     "ansi-styles": ["ansi-styles@6.2.3", "", {}, "sha512-4Dj6M28JB+oAH8kFkTLUo+a2jwOFkuqb3yucU0CANcRRUbxS0cP0nZYCGjcc3BNXwRIsUVmDGgzawme7zvJHvg=="],
 
+    "app-phonenative": ["app-phonenative@workspace:Modules/PhoneNative"],
+
     "balanced-match": ["balanced-match@4.0.4", "", {}, "sha512-BLrgEcRTwX2o6gGxGOCNyMvGSp35YofuYzw9h1IMTRmKqttAZZVU67bdb9Pr2vUHA8+j3i2tJfjO6C6+4myGTA=="],
 
     "brace-expansion": ["brace-expansion@5.1.2", "", { "dependencies": { "balanced-match": "^4.0.2" } }, "sha512-ELhY3JEerIBbhgW+rh0/8glkZAaMqn1x3BAvp3yTULSEGozMK/5PT6WTdBgsdvJqwwmv7MAQNOydfYbvK1Vgfw=="],
@@ -278,6 +290,8 @@
     "nitro-hermes-linux-x64": ["nitro-hermes-linux-x64@0.0.0-g26fbb82fad39d9d06901adb1d6d630dacc84c877.b3bb940fc2ef06cd7", "", { "os": "linux", "cpu": "x64" }, "sha512-e/b8Cg4tb66oOKm3JEseHkF8ELI1MLBvX0enTHyTNFO1Hd879hhHmlLgV5UBd958ZwlNfFQ1Wr0kUJ78p4Vd0Q=="],
 
     "nitro-hermes-windows64": ["nitro-hermes-windows64@0.0.0-g26fbb82fad39d9d06901adb1d6d630dacc84c877.b3bb940fc2ef06cd7", "", { "os": "win32", "cpu": "x64" }, "sha512-cUx2bJ+AeRmqxtcVounaWB2mx6WTte0+s9DaoNQtUb4soJJtZfhG1XWv2j9Ke/eh4uN7ad+cSe4WO9hRa7RtsA=="],
+
+    "nitro-mmkv": ["nitro-mmkv@0.4.0", "", { "dependencies": { "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8" } }, "sha512-T/okYWhzd9o5c2GTr4dIJUt3YX1/msJsqH9dz4I1JYFRT4HPnCHkkf0Sh7IW50QyQw/H88NBBVuUIIOmM7gjEw=="],
 
     "nitro-networking": ["nitro-networking@0.3.0", "", { "dependencies": { "event-target-shim": "5.0.1", "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8", "web-streams-polyfill": "4.2.0" } }, "sha512-sdSaHV0ey6v80WbwilxNxSdt5YtLErzzInOTjvyA0c5SXU2JJ7aG5oqTiYkz1xoDNZhxYpfYwW1RoH1jSxmVyQ=="],
 

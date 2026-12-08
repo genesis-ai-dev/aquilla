@@ -3,7 +3,7 @@
 
 import { createContext, useContext, useSyncExternalStore, type ReactNode } from 'react'
 import { makeSampleProject, orrinOldVersion, SAMPLE_ME } from '../data/sample'
-import { MemoryStorage } from '../data/storage'
+import { openDeviceStorage } from '../data/deviceStorage'
 import { ProjectStore } from '../data/store'
 import { SampleTransport } from '../data/transport'
 
@@ -86,13 +86,19 @@ class UiStore {
   }
 }
 
+const PRETEND_OFFLINE_KEY = 'aquilla.sample.pretendOffline'
+
 export type App = { store: ProjectStore; ui: UiStore; transport: SampleTransport }
 
 /** The sample project with a pretend server. A real build swaps SampleTransport for the sync API's transport. */
 export function createSampleApp(): App {
   const data = makeSampleProject()
+  const { storage } = openDeviceStorage()
   const transport = new SampleTransport(data, { remoteEditLineId: 'ps1.3', bibles: { 'orrin-old': orrinOldVersion(data) } })
-  const store = new ProjectStore(data, SAMPLE_ME, transport, new MemoryStorage())
+  // "Pretend there is no signal" lasts across a restart too, so waiting edits stay waiting until it is switched off
+  if (storage.get(PRETEND_OFFLINE_KEY) === '1') transport.setOnline(false)
+  transport.onConnectivityChange((isOnline) => (isOnline ? storage.remove(PRETEND_OFFLINE_KEY) : storage.set(PRETEND_OFFLINE_KEY, '1')))
+  const store = new ProjectStore(data, SAMPLE_ME, transport, storage)
   const ui = new UiStore({ fileId: 'psalms', chapterId: 'ps1' })
   return { store, ui, transport }
 }

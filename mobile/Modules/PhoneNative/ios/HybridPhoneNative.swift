@@ -1,0 +1,88 @@
+internal import CoreText
+internal import Foundation
+internal import NitroModules
+internal import NitroUIRenderer
+internal import UIKit
+
+// The app's small native helpers (q268, q270). Every call arrives on the main thread.
+final class HybridPhoneNative: HybridPhoneNativeSpec {
+
+  // q268: NitroUI 0.3.0's TextInput draws 17pt system text with no font or colour props. Its UIKit view is public
+  // through the renderer's View contract (a UITextView when multiline, a UITextField otherwise). The bundled font is
+  // read from the asset catalog as NitroUI's release builds store it; when it isn't there (a dev-server build), the
+  // field keeps the system font at the right size and still gets the colours.
+  func styleTextInput(input: (any HybridTextInputSpec), style: TextInputStyle) throws -> Bool {
+    let view: UIView = input.view
+    let size = CGFloat(style.fontSize)
+    let font = style.font.flatMap { Self.bundledFont(named: $0, size: size) } ?? .systemFont(ofSize: size)
+    let color = UIColor(rgba: UInt32(truncatingIfNeeded: Int64(style.color)))
+    let placeholderColor = UIColor(rgba: UInt32(truncatingIfNeeded: Int64(style.placeholderColor)))
+    if let textView = view as? UITextView {
+      textView.font = font
+      textView.textColor = color
+      for case let label as UILabel in textView.subviews {
+        label.font = font
+        label.textColor = placeholderColor
+      }
+    } else if let field = view as? UITextField {
+      field.font = font
+      field.textColor = color
+      if let placeholder = field.placeholder {
+        field.attributedPlaceholder = NSAttributedString(string: placeholder, attributes: [.foregroundColor: placeholderColor])
+      }
+    } else {
+      return false
+    }
+    if let accent = style.accentColor {
+      view.tintColor = UIColor(rgba: UInt32(truncatingIfNeeded: Int64(accent)))
+    }
+    view.invalidateIntrinsicContentSize()
+    view.setNeedsLayout()
+    return true
+  }
+
+  func copyText(text: String) throws {
+    UIPasteboard.general.string = text
+  }
+
+  func shareText(text: String, title: String?) throws {
+    present(items: [text], subject: title)
+  }
+
+  func shareFile(fileName: String, contents: String, mimeType: String, title: String?) throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("shared", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let url = directory.appendingPathComponent((fileName as NSString).lastPathComponent)
+    try contents.write(to: url, atomically: true, encoding: .utf8)
+    present(items: [url], subject: title)
+  }
+
+  private func present(items: [Any], subject: String?) {
+    let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
+    if let subject { sheet.setValue(subject, forKey: "subject") }
+    guard let top = Self.topViewController() else { return }
+    // iPad shows the sheet as a popover, which needs an anchor
+    sheet.popoverPresentationController?.sourceView = top.view
+    sheet.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.maxY, width: 0, height: 0)
+    top.present(sheet, animated: true)
+  }
+
+  private static func topViewController() -> UIViewController? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let window = scenes.flatMap { $0.windows }.first { $0.isKeyWindow } ?? scenes.first?.windows.first
+    var top = window?.rootViewController
+    while let presented = top?.presentedViewController { top = presented }
+    return top
+  }
+
+  private static var fonts: [String: CTFontDescriptor] = [:]
+
+  private static func bundledFont(named name: String, size: CGFloat) -> UIFont? {
+    if let descriptor = fonts[name] { return CTFontCreateWithFontDescriptor(descriptor, size, nil) as UIFont }
+    guard let asset = NSDataAsset(name: name),
+      let descriptor = CTFontManagerCreateFontDescriptorFromData(asset.data as CFData)
+    else { return nil }
+    fonts[name] = descriptor
+    return CTFontCreateWithFontDescriptor(descriptor, size, nil) as UIFont
+  }
+}

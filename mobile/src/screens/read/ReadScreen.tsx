@@ -10,7 +10,7 @@
 // Tap a verse: the same full-screen editor (Done comes back here). Long-press a verse: the ⋯ of the text you are
 // reading. Swipe the page left or right: switch Translation and Source.
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo } from 'react'
 import { createListDataSource, List, Text, useSafeAreaInsets, View, type ListItem } from 'nitro-ui-renderer'
 import { metrics, usePalette } from '../../design/aquilla'
 import { type as styles } from '../../design/type'
@@ -40,7 +40,10 @@ export function ReadScreen() {
   useProject()
   const [ui, uiStore] = useUi()
   const nav = useNav()
-  const [view, setView] = useState<View2>('translation')
+  // Kept in the phone settings, so the reading view opens on the text it was left on (q269)
+  const view: View2 = store.settings.readingView
+  const setView = (next: View2 | ((v: View2) => View2)) =>
+    store.updateSettings({ readingView: typeof next === 'function' ? next(store.settings.readingView) : next })
   const chapter = store.chapter(ui.chapterId)
   const scale = store.settings.textScale
 

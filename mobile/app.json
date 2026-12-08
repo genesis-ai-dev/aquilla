@@ -2,6 +2,7 @@
   "name": "AquillaMobile",
   "modules": [
     "Modules/*",
-    "node_modules/nitro-ui-glass"
+    "node_modules/nitro-ui-glass",
+    "node_modules/nitro-mmkv"
   ]
 }

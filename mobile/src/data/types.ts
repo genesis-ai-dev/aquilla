@@ -105,6 +105,8 @@ export type SyncStatus =
 /** Settings for this file on this phone (View options, Editor settings, Connection and data). */
 export type PhoneSettings = {
   textScale: number
+  /** The reading view's Translation · Source switch (q271: never "Both"). */
+  readingView: 'translation' | 'source'
   lens: 'text' | 'media' | 'transcribe' | 'agent'
   showBackTranslation: boolean
   showHiddenLines: boolean
@@ -126,6 +128,7 @@ export type PhoneSettings = {
 
 export const defaultSettings: PhoneSettings = {
   textScale: 1,
+  readingView: 'translation',
   lens: 'text',
   showBackTranslation: false,
   showHiddenLines: false,

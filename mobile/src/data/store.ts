@@ -24,13 +24,19 @@ import {
 } from './types'
 import { toOrrin } from './orrin'
 
-const STORAGE_KEY = 'aquilla.project.v1'
+// Three keys, so a keystroke never rewrites the whole project: the outbox and the settings are small and written at
+// once (an edit is on disk before the next frame, even if the app is closed right after); the project copy can be
+// large and is written a moment later. On launch, waiting changes are laid back over the project copy, so an edit
+// made just before the app closed is there even when the project copy missed it.
+export const PROJECT_KEY = 'aquilla.project.v1'
+export const OUTBOX_KEY = 'aquilla.outbox.v1'
+export const SETTINGS_KEY = 'aquilla.settings.v1'
 const SAVE_DELAY_MS = 300
 const SYNC_DELAY_MS = 700
 const COALESCE_MS = 2 * 60 * 1000
 const UNDO_LIMIT = 100
 
-type Persisted = { data: ProjectData; outbox: OutboxEntry[]; settings: PhoneSettings; me: string }
+type PersistedProject = { data: ProjectData; me: string }
 
 export type ChapterStats = { total: number; validated: number; translated: number; ai: number; empty: number; hidden: number }
 
@@ -44,6 +50,16 @@ function newId(prefix: string) {
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
+}
+
+/** Reads a stored JSON value; a missing or unreadable value gives undefined (the app starts clean, never crashes). */
+function readJson<T>(storage: KeyValueStorage, key: string): T | undefined {
+  try {
+    const raw = storage.get(key)
+    return raw === undefined ? undefined : (JSON.parse(raw) as T)
+  } catch {
+    return undefined
+  }
 }
 
 export class ProjectStore {
@@ -68,19 +84,19 @@ export class ProjectStore {
     private readonly storage: KeyValueStorage,
     private readonly now: () => number = () => Date.now(),
   ) {
-    const saved = storage.get(STORAGE_KEY)
-    if (saved) {
-      const p = JSON.parse(saved) as Persisted
-      this.data = p.data
-      this.outbox = p.outbox
-      this.settings = { ...defaultSettings, ...p.settings }
-      this.meId = p.me
-    } else {
-      this.data = clone(initial)
-      this.outbox = []
-      this.settings = { ...defaultSettings }
-      this.meId = me
+    const saved = readJson<PersistedProject>(storage, PROJECT_KEY)
+    this.data = saved?.data ?? clone(initial)
+    this.meId = saved?.me ?? me
+    this.outbox = readJson<OutboxEntry[]>(storage, OUTBOX_KEY) ?? []
+    this.settings = { ...defaultSettings, ...readJson<Partial<PhoneSettings>>(storage, SETTINGS_KEY) }
+    for (const entry of this.outbox) {
+      if (entry.line) this.data.lines[entry.lineId] = clone(entry.line)
+      else delete this.data.lines[entry.lineId]
+      const chapter = entry.order ? this.data.chapters[entry.order.chapterId] : undefined
+      if (chapter && entry.order) this.data.chapters[chapter.id] = { ...chapter, lineIds: [...entry.order.lineIds] }
     }
+    // The first launch keeps the downloaded project on the phone straight away
+    if (!saved) this.saveProject()
     this.lastSyncedAt = this.now()
     transport.onConnectivityChange((isOnline) => {
       this.emit()
@@ -120,18 +136,34 @@ export class ProjectStore {
       if (existing >= 0) this.outbox[existing] = entry
       else this.outbox.push(entry)
     }
+    this.saveOutbox()
     this.scheduleSave()
     this.scheduleSync(SYNC_DELAY_MS)
     this.emit()
+  }
+
+  private saveOutbox() {
+    this.storage.set(OUTBOX_KEY, JSON.stringify(this.outbox))
+  }
+
+  private saveProject() {
+    const p: PersistedProject = { data: this.data, me: this.meId }
+    this.storage.set(PROJECT_KEY, JSON.stringify(p))
   }
 
   private scheduleSave() {
     if (this.saveTimer !== undefined) return
     this.saveTimer = setTimeout(() => {
       this.saveTimer = undefined
-      const p: Persisted = { data: this.data, outbox: this.outbox, settings: this.settings, me: this.meId }
-      this.storage.set(STORAGE_KEY, JSON.stringify(p))
+      this.saveProject()
     }, SAVE_DELAY_MS)
+  }
+
+  /** Writes the project copy now instead of a moment later (the outbox and settings are always written at once). */
+  flush() {
+    if (this.saveTimer !== undefined) clearTimeout(this.saveTimer)
+    this.saveTimer = undefined
+    this.saveProject()
   }
 
   // ---------------------------------------------------------------- reading
@@ -555,7 +587,7 @@ export class ProjectStore {
 
   updateSettings(patch: Partial<PhoneSettings>) {
     this.settings = { ...this.settings, ...patch }
-    this.scheduleSave()
+    this.storage.set(SETTINGS_KEY, JSON.stringify(this.settings))
     this.emit()
   }
 
@@ -604,7 +636,9 @@ export class ProjectStore {
       this.failure = this.transport.isOnline ? (error instanceof Error ? error.message : 'Sync failed') : undefined
     } finally {
       this.isSyncing = false
-      this.scheduleSave()
+      // Project copy first, then the shorter outbox: a sent edit must be in one or the other at every moment
+      this.flush()
+      this.saveOutbox()
       this.emit()
       if (this.outbox.length > 0 && this.transport.isOnline && !this.failure) this.scheduleSync(SYNC_DELAY_MS)
     }
@@ -634,12 +668,14 @@ export class ProjectStore {
   /** Sample only: act as another person, to see the Viewer and Contributor screens. */
   actAs(personId: string) {
     this.meId = personId
+    this.scheduleSave()
     this.emit()
   }
 
   /** Sample only: change a person's role. */
   setRole(personId: string, role: Role) {
     this.data.people = this.data.people.map((p) => (p.id === personId ? { ...p, role } : p))
+    this.scheduleSave()
     this.emit()
   }
 }

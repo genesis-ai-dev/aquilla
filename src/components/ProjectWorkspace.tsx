@@ -17518,7 +17518,7 @@ export function ProjectWorkspace() {
   // milestone as the split places it: by its pair, else where it starts.
   // What the switch is called: chapters on a Bible book (split into
   // milestones or not), milestones on any other file. One setting either way.
-  const playThroughKind: PlayThroughKind = sequenceTimeline ? "chapters" : "milestones"
+  const playThroughKind: PlayThroughKind = activeFileIsBibleBook ? "chapters" : "milestones"
   const playThrough = useMemo(() => {
     const divisions = playDivisions.filter((d) =>
       !isAppInventedMilestoneKind((d as { kind?: Parameters<typeof isAppInventedMilestoneKind>[0] }).kind))

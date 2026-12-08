@@ -234,6 +234,7 @@ export const auth = defineNamespace({
 
     // --- Reset password (/reset-password) ----------------------------------
     "auth.resetPassword.title": "Reset your password",
+    "auth.resetPassword.setupTitle": "Choose your password",
     "auth.resetPassword.accountPrefix": "Account:",
     "auth.resetPassword.verifyingLink": "Verifying link…",
     "auth.resetPassword.newPasswordLabel": "New password",
@@ -724,6 +725,11 @@ export const auth = defineNamespace({
           "Names the action the whole password-reset form performs, as its heading. Shared " +
           "by the /reset-password page, the sign-in page's 'forgot password' mode, and the " +
           "same form when it opens as a dialog from the account menu.",
+      },
+      "auth.resetPassword.setupTitle": {
+        description:
+          "Heading of the /reset-password page when it is opened from the email sent to someone whose account " +
+          "was created for them by their organization: they are choosing a first password, not resetting one.",
       },
       "auth.resetPassword.accountPrefix": {
         description:

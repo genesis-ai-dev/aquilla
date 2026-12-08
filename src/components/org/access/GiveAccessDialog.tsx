@@ -155,7 +155,8 @@ function GiveAccessBody({
   const preview: PreviewState = !sig ? { status: "idle" } : answer?.sig === sig ? answer.state : { status: "loading" }
   const ready = preview.status === "ready" && person != null && role != null && place != null
   // The limit belongs to the kind of place; before one is picked there is nothing to state.
-  const inviteCap = person?.kind === "invite" && place ? inviteCapText(t, place.scope.type) : null
+  // The notice, when there is one, already opens with the cap: don't state it twice.
+  const inviteCap = person?.kind === "invite" && place && !notice ? inviteCapText(t, place.scope.type) : null
 
   const submit = async () => {
     if (!ready || !jwt || submitting) return

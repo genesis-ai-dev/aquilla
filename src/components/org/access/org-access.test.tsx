@@ -274,16 +274,19 @@ describe("OrgAccessPage folder tree", () => {
       fireEvent.click(within(lead() as HTMLElement).getByRole("radio"))
       expect(within(lead() as HTMLElement).getByRole("radio")).toHaveAttribute("aria-checked", "false")
       // The selection is cleared and explained, so nothing can be added under a role the user never picked.
-      expect(within(popover).getByTestId("add-person-role-notice")).toHaveTextContent(/An invitation carries at most Contributor/i)
       expect(within(popover).getByTestId("add-person-submit")).toBeDisabled()
       expect(within(popover).getByTestId("add-person-submit")).not.toHaveTextContent(/Add as/i)
-      // The rule and the way past it, plus where Maintainer actually lives.
-      expect(within(popover).getByTestId("add-person-invite-cap")).toHaveTextContent(/carries at most Contributor.*change their role once they've accepted/i)
+      // One paragraph: why the role went, and the way past the cap. Never the cap twice over.
+      const capLine = within(popover).getByTestId("add-person-invite-cap")
+      expect(capLine).toHaveTextContent(/An invitation carries at most Contributor, so the role was cleared\. To give Project Lead, change their role once they've accepted\./i)
+      expect(capLine.textContent?.match(/carries at most/gi)).toHaveLength(1)
+      expect(within(popover).queryByTestId("add-person-role-notice")).toBeNull()
       expect(within(popover).getByTestId("add-person-maintainer-hint")).toHaveTextContent(/Maintainer is given on the organization or a team/i)
 
       // Picking an offered role clears the notice and arms the button on that role.
       fireEvent.click(within(popover.querySelector('[data-role-level="400"]') as HTMLElement).getByRole("radio"))
-      expect(within(popover).queryByTestId("add-person-role-notice")).toBeNull()
+      // The cap is still stated, now without the "so the role was cleared" opener.
+      expect(within(popover).getByTestId("add-person-invite-cap")).toHaveTextContent(/^An invitation carries at most Contributor\. To give Project Lead/i)
       expect(within(popover).getByTestId("add-person-submit")).toHaveTextContent("Add as Contributor")
       fireEvent.click(within(popover).getByTestId("add-person-submit"))
       await waitFor(() => expect(submitGrant).toHaveBeenCalledOnce())

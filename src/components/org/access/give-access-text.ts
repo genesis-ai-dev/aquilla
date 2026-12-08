@@ -36,13 +36,19 @@ export function rolesAboveInviteCap(type: GrantScopeType): number[] {
  * it — the person's role is changed once they accept. `null` where the cap
  * takes nothing away (a language lane stops at Contributor regardless), so the
  * picker says nothing rather than explaining a limit nobody can hit.
+ *
+ * Pass the `reset` that choosing the invite produced and the line opens with
+ * that instead, so the cap is stated once rather than twice over.
  */
-export function inviteCapText(t: TFunction, type: GrantScopeType): string | null {
+export function inviteCapText(t: TFunction, type: GrantScopeType, reset?: RoleReset | null): string | null {
   const cap = INVITE_ROLE_CAP[type]
   const above = rolesAboveInviteCap(type)
   if (cap === null || above.length === 0) return null
-  return t("org.access.give.inviteCap", {
-    cap: roleLabel(t, cap),
+  const lead = reset?.reason === "above_invite_cap"
+    ? roleResetText(t, reset)
+    : t("org.access.give.inviteCap", { cap: roleLabel(t, cap) })
+  const route = t("org.access.give.inviteCapAfterAccept", {
     role: above.map((role) => roleLabel(t, role)).join(", "),
   })
+  return `${lead} ${route}`
 }

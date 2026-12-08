@@ -106,7 +106,8 @@ function AddPersonForm({
   const roles = offeredRoles(type, cap, { invite })
   const fallback = roles.includes(DEFAULT_ROLE[type]) ? DEFAULT_ROLE[type] : roles[roles.length - 1] ?? null
   const role = reset != null ? null : picked != null && roles.includes(picked) ? picked : fallback
-  const inviteCap = invite ? inviteCapText(t, type) : null
+  // One paragraph: why the picked role went (when it did), the cap, and the way past it.
+  const inviteCap = invite ? inviteCapText(t, type, reset) : null
   // Users look for Maintainer on a project; it is an organization/team role.
   const maintainerHint = type === "project" || type === "lane"
 
@@ -238,10 +239,11 @@ function AddPersonForm({
           </RadioGroup>
         )}
         {/* The cap and the way past it, stated where the roles are, not after a surprise. */}
-        {inviteCap && <p data-testid="add-person-invite-cap" className="mt-1 text-xs text-muted-foreground">{inviteCap}</p>}
+        {inviteCap && <p role="status" data-testid="add-person-invite-cap" className="mt-1 text-xs text-muted-foreground">{inviteCap}</p>}
         {maintainerHint && <p data-testid="add-person-maintainer-hint" className="mt-1 text-xs text-muted-foreground">{t("org.access.give.maintainerElsewhere")}</p>}
       </fieldset>
-      {reset && <p role="status" data-testid="add-person-role-notice" className="text-sm text-muted-foreground">{roleResetText(t, reset)}</p>}
+      {/* A place whose cap takes nothing away cannot produce a reset; the fallback is belt and braces. */}
+      {reset && !inviteCap && <p role="status" data-testid="add-person-role-notice" className="text-sm text-muted-foreground">{roleResetText(t, reset)}</p>}
       {failed && <p role="alert" className="text-sm text-destructive">{t("org.access.tree.addFailed")}</p>}
       <Button type="button" disabled={!person || role == null || submitting} onClick={() => void submit()} data-testid="add-person-submit">
         {role == null ? t("org.access.tree.addPickRole") : t("org.access.tree.addAs", { role: roleLabel(t, role) })}

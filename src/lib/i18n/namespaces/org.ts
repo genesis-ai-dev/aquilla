@@ -188,7 +188,8 @@ export const org = defineNamespace({
     "org.access.give.reset.above_cap": "{role} is above your own role there ({cap}), so the role was cleared.",
     "org.access.give.reset.above_invite_cap": "An invitation carries at most {cap}, so the role was cleared.",
     // -- AQU-2880: the invitation cap, said out loud instead of silently lowering the picked role --
-    "org.access.give.inviteCap": "An invitation carries at most {cap}. To give {role}, change their role once they've accepted.",
+    "org.access.give.inviteCap": "An invitation carries at most {cap}.",
+    "org.access.give.inviteCapAfterAccept": "To give {role}, change their role once they've accepted.",
     "org.access.give.roleNeedsAccount": "An invitation can't carry this role",
     "org.access.give.maintainerElsewhere": "Maintainer is given on the organization or a team, not here.",
     "org.access.give.whatChanges": "What changes",
@@ -2530,11 +2531,12 @@ export const org = defineNamespace({
         placeholders: { cap: "Localized label of the highest role an invitation carries there." },
       },
       "org.access.give.inviteCap": {
-        description: "AQU-2880: line under the role list of the add-person popover and the Give access dialog when the chosen person is an email invitation. States the highest role an invitation carries at this kind of place, and that a higher role is set after the person accepts.",
-        placeholders: {
-          cap: "Localized label of the highest role an invitation carries there, e.g. \"Contributor\".",
-          role: "Localized label(s) of the role(s) an invitation cannot carry there, comma-separated, e.g. \"Project lead\".",
-        },
+        description: "AQU-2880: first sentence of the line under the role list of the add-person popover and the Give access dialog when the chosen person is an email invitation. States the highest role an invitation carries at this kind of place. Followed in the same paragraph by org.access.give.inviteCapAfterAccept.",
+        placeholders: { cap: "Localized label of the highest role an invitation carries there, e.g. \"Contributor\"." },
+      },
+      "org.access.give.inviteCapAfterAccept": {
+        description: "AQU-2880: second sentence of that line — the way to give a role an invitation cannot carry, namely changing the person's role once they have accepted the invitation. Follows either org.access.give.inviteCap or org.access.give.reset.above_invite_cap in the same paragraph.",
+        placeholders: { role: "Localized label(s) of the role(s) an invitation cannot carry there, comma-separated, e.g. \"Project Lead\"." },
       },
       "org.access.give.roleNeedsAccount": {
         description: "AQU-2880: reason shown in place of the one-line summary under a role in the add-person popover's role list when that role is disabled because the chosen person is an email invitation rather than an existing account. Short.",

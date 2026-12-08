@@ -1,12 +1,28 @@
 // Aquilla on the phone, area 3: reading and editing text. The sample project (data/sample.ts) stands in for a
-// downloaded project until the app talks to the sync API.
+// downloaded project until the app talks to the sync API. Screens are full pages; menus are native bottom sheets.
 
 import { useState } from 'react'
 import { NavigationContainer, createStackNavigator } from 'nitro-ui-navigation'
 import { AppProvider, createSampleApp } from './app/state'
 import { sheetHeights, type Routes } from './app/routes'
 import { WorkScreen } from './screens/work/WorkScreen'
+import { ReadScreen } from './screens/read/ReadScreen'
+import { EditorScreen } from './screens/editor/EditorScreen'
+import { SearchScreen } from './screens/search/SearchScreen'
 import { ElsewhereSheet } from './screens/sheets/Elsewhere'
+import { CommentsSheet, HistorySheet, LabelSheet, LineMenuSheet, OtherBiblesSheet } from './screens/sheets/LineSheets'
+import {
+  ChaptersSheet,
+  ConfirmDeleteSheet,
+  ConnectionSheet,
+  EditorSettingsSheet,
+  ExportSheet,
+  FileMenuSheet,
+  ReadingTextSheet,
+  SelectionMoreSheet,
+  UndoHistorySheet,
+  ViewOptionsSheet,
+} from './screens/sheets/FileSheets'
 
 const Stack = createStackNavigator<Routes>()
 
@@ -24,6 +40,24 @@ export function App() {
       <NavigationContainer>
         <Stack.Navigator screenOptions={{ headerShown: false }}>
           <Stack.Screen name="Work" component={WorkScreen} />
+          <Stack.Screen name="Read" component={ReadScreen} />
+          <Stack.Screen name="Editor" component={EditorScreen} />
+          <Stack.Screen name="Search" component={SearchScreen} />
+          <Stack.Screen name="LineMenu" component={LineMenuSheet} options={sheet(sheetHeights.half)} />
+          <Stack.Screen name="Comments" component={CommentsSheet} options={sheet(sheetHeights.half)} />
+          <Stack.Screen name="History" component={HistorySheet} options={sheet(sheetHeights.half)} />
+          <Stack.Screen name="OtherBibles" component={OtherBiblesSheet} options={sheet(sheetHeights.half)} />
+          <Stack.Screen name="Label" component={LabelSheet} options={sheet(sheetHeights.short)} />
+          <Stack.Screen name="Chapters" component={ChaptersSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="ViewOptions" component={ViewOptionsSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="FileMenu" component={FileMenuSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="Export" component={ExportSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="EditorSettings" component={EditorSettingsSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="Connection" component={ConnectionSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="UndoHistory" component={UndoHistorySheet} options={sheet(sheetHeights.half)} />
+          <Stack.Screen name="SelectionMore" component={SelectionMoreSheet} options={sheet(sheetHeights.half)} />
+          <Stack.Screen name="ReadingText" component={ReadingTextSheet} options={sheet(sheetHeights.short)} />
+          <Stack.Screen name="ConfirmDelete" component={ConfirmDeleteSheet} options={sheet(sheetHeights.short)} />
           <Stack.Screen name="Elsewhere" component={ElsewhereSheet} options={sheet(sheetHeights.short)} />
         </Stack.Navigator>
       </NavigationContainer>

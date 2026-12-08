@@ -16,11 +16,25 @@ function useLatest<T>(value: T) {
   return ref
 }
 
+// NitroUI 0.3.0 has no "require the inner gesture to fail", so on Android a tap on a button inside a tappable
+// card fires both. A button press claims the tap; a container's tap waits a moment and yields to a claim.
+let lastClaim = 0
+export function claimTap() {
+  lastClaim = Date.now()
+}
+const YIELD_MS = 60
+
 export function useTap(onTap: (() => void) | undefined) {
   const latest = useLatest(onTap)
   const gesture = useMemo(() => {
     const g = new TapGestureRecognizer()
-    g.onTap = () => latest.current?.()
+    g.onTap = () => {
+      const at = Date.now()
+      setTimeout(() => {
+        if (lastClaim >= at - YIELD_MS) return
+        latest.current?.()
+      }, YIELD_MS)
+    }
     return g
   }, [latest])
   useEffect(() => () => gesture.dispose(), [gesture])

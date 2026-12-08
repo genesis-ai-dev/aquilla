@@ -119,6 +119,9 @@ export type PhoneSettings = {
   draftAsYouRead: boolean
   saveMobileData: boolean
   keepFileOnDevice: boolean
+  keyTerms: 'Focused line' | 'All lines' | 'Off'
+  footnotes: 'Hidden' | 'Shown'
+  textDirection: 'Automatic' | 'Left to right' | 'Right to left'
 }
 
 export const defaultSettings: PhoneSettings = {
@@ -138,6 +141,9 @@ export const defaultSettings: PhoneSettings = {
   // On by default on phones: an iPhone can't tell Wi-Fi from mobile data
   saveMobileData: true,
   keepFileOnDevice: false,
+  keyTerms: 'Focused line',
+  footnotes: 'Hidden',
+  textDirection: 'Automatic',
 }
 
 export type UndoEntry = {

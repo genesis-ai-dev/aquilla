@@ -25,6 +25,7 @@ export function NumberedText({
   scale = 1,
   gap = 8,
   paddingRight,
+  superscript,
 }: {
   number: string
   text: string
@@ -35,6 +36,8 @@ export function NumberedText({
   scale?: number
   gap?: number
   paddingRight?: number
+  /** Raise the number to the top of the line, like a printed Bible's verse numbers. */
+  superscript?: boolean
 }) {
   const s = styles[t]
   const n = styles[numberT]
@@ -47,9 +50,9 @@ export function NumberedText({
       <Text
         font={n.font}
         fontSize={n.size * scale}
-        lineHeight={s.lineHeight * scale}
+        lineHeight={(superscript ? n.lineHeight : s.lineHeight) * scale}
         color={numberColor}
-        layout={{ position: 'absolute', left: 0, top: 0 }}
+        layout={{ position: 'absolute', left: 0, top: superscript ? ((s.lineHeight - s.size) / 2) * scale : 0 }}
       >
         {number}
       </Text>

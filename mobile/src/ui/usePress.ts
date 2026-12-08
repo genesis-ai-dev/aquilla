@@ -1,6 +1,7 @@
 // Press handling with HeroUI Native's scale feedback (Apache-2.0, see design/HEROUI-NOTICE.md): the pressed view
 // shrinks a little while a finger is down and springs back on release. Uses NitroUI's view.animate.
 
+import { claimTap } from './gestures'
 import { useEffect, useMemo, useRef } from 'react'
 import { AnimationCurve, GestureRecognizerState, LongPressGestureRecognizer, type ViewSpec } from 'nitro-ui-renderer'
 import { motion } from '../design/tokens'
@@ -22,6 +23,7 @@ export function usePress(onPress: (() => void) | undefined, pressedScale: number
         scaleTo(view, latest.current.pressedScale, motion.pressDuration / 1000)
       } else if (recognizer.state === GestureRecognizerState.Ended) {
         scaleTo(view, 1, motion.pressDuration / 1000)
+        claimTap()
         latest.current.onPress?.()
       } else if (recognizer.state === GestureRecognizerState.Cancelled || recognizer.state === GestureRecognizerState.Failed) {
         scaleTo(view, 1, motion.pressDuration / 1000)

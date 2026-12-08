@@ -42,6 +42,8 @@ function palette(scheme: ColorScheme) {
     onInverse: isDark ? '#0C1118' : '#FFFFFF',
     inverseSoft: isDark ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.12)',
     inverseLink: isDark ? '#0E6EAC' : '#9DB6FF',
+    // NitroUI 0.3.0's TextInput always draws black system text, so text fields stay light in dark mode
+    inputFill: isDark ? '#DCE3EE' : '#FFFFFF',
     keybar: isDark ? '#2B2E35' : '#D3D7DE', // the bar above the keyboard
     key: isDark ? '#5C5F66' : '#FFFFFF',
     leafWash: isDark ? 'rgba(79,199,138,0.14)' : 'rgba(17,128,74,0.12)',

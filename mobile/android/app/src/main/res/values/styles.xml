@@ -2,5 +2,7 @@
   <style name="NitroUITheme" parent="Theme.Material3.DayNight.NoActionBar">
     <item name="android:windowLightStatusBar">true</item>
     <item name="android:windowLightNavigationBar">true</item>
+    <!-- Bottom sheets paint this colour; it matches the sheet pages (design/colors.ts sheet) -->
+    <item name="android:colorBackground">#F2F5FA</item>
   </style>
 </resources>

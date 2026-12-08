@@ -23,6 +23,7 @@ import { z } from "zod"
 import { authMiddleware, type AuthHonoEnv } from "../middleware/auth"
 import { ROLE } from "../types"
 import { resolveProjectRole } from "../services/project-permissions"
+import { resolveProjectWriteRole } from "../services/elevation-gate"
 import {
   proposeSceneBrief,
   listSceneBriefs,
@@ -66,7 +67,12 @@ async function requireRole(
   floor: number,
 ): Promise<{ ok: true; level: number } | { ok: false; res: Response }> {
   const user = c.get("user")
-  const role = await resolveProjectRole(c.env, user, projectId)
+  // Every floor above Viewer guards a write; those need platform power to be
+  // elevated (resolveProjectWriteRole). Viewer floors are the GET routes.
+  const role =
+    floor > ROLE.VIEWER
+      ? await resolveProjectWriteRole(c, user, projectId)
+      : await resolveProjectRole(c.env, user, projectId)
   if (!role || role.level < floor) {
     const { body, status } = errorJson(
       "permission_denied",
@@ -277,7 +283,7 @@ sceneBriefs.patch(
       return c.json(err, status)
     }
 
-    const role = await resolveProjectRole(c.env, user, projectId)
+    const role = await resolveProjectWriteRole(c, user, projectId)
     const isLead = !!role && role.level >= ROLE.PROJECT_LEAD
     const isOwnProposal =
       !!role &&

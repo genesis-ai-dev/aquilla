@@ -5,12 +5,13 @@
  */
 
 import { describe, expect, it } from "vitest"
+import { codeForLanguageLabel } from "@/lib/lanes/backfill-plan"
 import { parseCodexNotebook } from "@/lib/codex-editor/parse-codex"
 import { projectIdFor } from "@/lib/migrate/ids"
 import type { IngestEvent } from "@/lib/migrate/types"
 import { makeBiblicaIdml, paragraph, run } from "@/partner-integrations/biblica/__fixtures__/biblica-idml"
 import { currentBsbStems } from "./current-files"
-import { bsbProjectId, bsbProjectName } from "./destination"
+import { bsbProjectId, bsbProjectName, laneLanguageLabel } from "./destination"
 import { cellEvents, fileCreateEvent, migrationKey, type EventOptions } from "./events"
 import { pairCodexCells } from "./pair-cells"
 import { alignPendingCells, copiesOfOneFile, planFile, proveExport, readBiblicaPackage } from "./plan-file"
@@ -224,6 +225,18 @@ describe("the project a migration creates", () => {
     expect(bsbProjectId(legacyId)).toBe(bsbProjectId(legacyId))
     expect([projectIdFor(legacyId, "local"), projectIdFor(legacyId, "gitlab")])
       .not.toContain(bsbProjectId(legacyId))
+  })
+  it("maps Codex language tags to Aquilla lane labels whose BCP 47 codes derive cleanly", () => {
+    expect(["eng", "en", "fra", "fre", "fr", "ara", "arb", "ar", "hin", "hi", "por", "fr-CA", "French", "custom-tag", "", undefined].map(laneLanguageLabel))
+      .toEqual([
+        "English", "English",
+        "French", "French", "French",
+        "Arabic", "Arabic", "Arabic",
+        "Hindi", "Hindi",
+        "Portuguese", "Canadian French", "French", "custom-tag", undefined, undefined,
+      ])
+    expect(["eng", "fra", "ara", "hin"].map((tag) => codeForLanguageLabel(laneLanguageLabel(tag))))
+      .toEqual(["en", "fr", "ar", "hi"])
   })
 })
 

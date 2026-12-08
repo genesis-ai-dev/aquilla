@@ -151,3 +151,72 @@ export async function createDestination(session: AquillaSession, destination: De
   }
   if (!response.ok) await refuse(response, `creating "${destination.name}" in ${destination.orgName}`)
 }
+
+interface LaneItem {
+  readonly id: string
+  readonly role: "source" | "target"
+  readonly language: string | null
+  readonly legacyTag: string | null
+}
+
+export interface LaneLanguagesResult {
+  readonly source?: string
+  readonly target?: string
+  readonly updated: readonly ("source" | "target")[]
+}
+
+/**
+ * Name the project's source and default target lanes when they are still blank.
+ *
+ * `POST /api/v2/projects` creates an unnamed source lane and `/migrate/ingest`
+ * creates an unnamed default (`""`) target lane for Codex commits. Setting
+ * their `language` via the app's own lane-edit route gives the UI, exports and
+ * AI real language labels while leaving any language a maintainer later edited
+ * untouched on re-runs.
+ */
+export async function setLaneLanguages(
+  session: AquillaSession,
+  projectId: string,
+  languages: { readonly source?: string; readonly target?: string },
+): Promise<LaneLanguagesResult> {
+  const settingsResponse = await get(session, `/projects/${encodeURIComponent(projectId)}/settings`)
+  if (!settingsResponse.ok) await refuse(settingsResponse, `reading lanes for project ${projectId}`)
+  const { lanes = [] } = await settingsResponse.json() as { lanes?: LaneItem[] }
+
+  const patchLane = async (lane: LaneItem, language: string): Promise<void> => {
+    const response = await fetch(
+      `${session.authBase}/api/v2/projects/${encodeURIComponent(projectId)}/lanes/${encodeURIComponent(lane.id)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.jwt}` },
+        body: JSON.stringify({ language }),
+      },
+    )
+    if (!response.ok) await refuse(response, `setting ${lane.role} lane language to "${language}"`)
+  }
+
+  const updated: ("source" | "target")[] = []
+  const sourceLane = lanes.find((lane) => lane.role === "source")
+  let source = sourceLane?.language?.trim() || undefined
+  if (sourceLane && !source && languages.source) {
+    await patchLane(sourceLane, languages.source)
+    source = languages.source
+    updated.push("source")
+  }
+
+  const targetLane =
+    lanes.find((lane) => lane.role === "target" && lane.legacyTag === "") ??
+    lanes.find((lane) => lane.role === "target")
+  let target = targetLane?.language?.trim() || undefined
+  if (targetLane && !target && languages.target) {
+    await patchLane(targetLane, languages.target)
+    target = languages.target
+    updated.push("target")
+  }
+
+  return {
+    ...(source ? { source } : {}),
+    ...(target ? { target } : {}),
+    updated,
+  }
+}

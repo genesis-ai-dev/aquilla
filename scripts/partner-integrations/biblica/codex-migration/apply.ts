@@ -36,6 +36,7 @@ import {
 } from "@/lib/idml/align-reimported-targets"
 import type { CellRow, CellsPage } from "@/lib/sync/cells-read-types"
 import { uploadSourceOriginal } from "@/lib/sync/source-upload"
+import { laneLanguageLabel } from "@/partner-integrations/biblica/codex-migration/destination"
 import {
   cellEvents,
   fileCreateEvent,
@@ -47,7 +48,7 @@ import type { FilePlan } from "@/partner-integrations/biblica/codex-migration/pl
 import { summarizeFile } from "@/partner-integrations/biblica/codex-migration/report"
 import type { CodexProject } from "@/partner-integrations/biblica/codex-migration/types"
 import { installMigrateRunnerHeader } from "../../../lib/migrate-runner-header"
-import { createDestination, refuse, type AquillaSession, type Destination } from "./aquilla-project"
+import { createDestination, refuse, setLaneLanguages, type AquillaSession, type Destination } from "./aquilla-project"
 
 const INGEST_CHUNK = 1000
 const LOCAL_SYNC = "http://127.0.0.1:8789"
@@ -260,9 +261,25 @@ export async function applyMigration(args: ApplyArgs): Promise<number> {
 
   const fileEvents = plans.map((plan) => fileCreateEvent(plan, options))
   const planned = plans.map((plan) => cellEvents(plan, options))
+  let commentEvents: IngestEvent[] = []
+  let droppedComments = 0
+  if (project.comments !== undefined) {
+    const migrated = new Set(plans.flatMap((plan) => {
+      const fileId = planFileId(projectKey, plan)
+      return plan.cells.map((cell) => `${fileId}\u0000${cell.cellId}`)
+    }))
+    const comments = mapComments(project.comments, {
+      projectId: aquillaProjectId,
+      projectKey,
+      fallbackTs: options.fallbackTs,
+    })
+    commentEvents = comments.filter((event) => migrated.has(`${event.fileId ?? ""}\u0000${event.cellId ?? ""}`))
+    droppedComments = comments.length - commentEvents.length
+  }
   const ours = new Set<string>([
     ...fileEvents.map((event) => event.id),
     ...planned.flatMap((events) => events.map((event) => event.id)),
+    ...commentEvents.map((event) => event.id),
   ])
   const existing = await existingEventIds(environment, aquillaProjectId)
   let already = 0
@@ -306,20 +323,10 @@ export async function applyMigration(args: ApplyArgs): Promise<number> {
   }
 
   if (project.comments !== undefined) {
-    const migrated = new Set(plans.flatMap((plan) => {
-      const fileId = planFileId(projectKey, plan)
-      return plan.cells.map((cell) => `${fileId}\u0000${cell.cellId}`)
-    }))
-    const comments = mapComments(project.comments, {
-      projectId: aquillaProjectId,
-      projectKey,
-      fallbackTs: options.fallbackTs,
-    })
-    const kept = comments.filter((event) => migrated.has(`${event.fileId ?? ""}\u0000${event.cellId ?? ""}`))
-    if (kept.length < comments.length) {
-      console.log(`  ${comments.length - kept.length} comment(s) are on cells the package has no paragraph for and were not migrated`)
+    if (droppedComments > 0) {
+      console.log(`  ${droppedComments} comment(s) are on cells the package has no paragraph for and were not migrated`)
     }
-    await ingest(environment, aquillaProjectId, kept, "comments")
+    await ingest(environment, aquillaProjectId, commentEvents, "comments")
   }
 
   if (args.audio) await applyAudio(args, options, getToken)
@@ -331,6 +338,14 @@ export async function applyMigration(args: ApplyArgs): Promise<number> {
     body: JSON.stringify({ projectId: aquillaProjectId, fileIds }),
   })
   if (!finalized.ok) await refuse(finalized, "finalize")
+
+  const laneResult = await setLaneLanguages(args.session, aquillaProjectId, {
+    ...(laneLanguageLabel(sourceLanguage) ? { source: laneLanguageLabel(sourceLanguage) } : {}),
+    ...(laneLanguageLabel(targetLanguage) ? { target: laneLanguageLabel(targetLanguage) } : {}),
+  })
+  if (laneResult.updated.length > 0) {
+    console.log(`  lanes: source "${laneResult.source ?? "(unset)"}", target "${laneResult.target ?? "(unset)"}"`)
+  }
 
   console.log("\nRead back from Aquilla:")
   let mismatched = 0

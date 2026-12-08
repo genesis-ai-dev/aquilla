@@ -14,9 +14,11 @@
  */
 
 import { v5 as uuidv5 } from "uuid"
+import { languagesEqual } from "@/lib/language-normalize"
+import { LANGUAGES, NAMED_VARIETY_LANGUAGES, nameForLanguageCode } from "@/lib/languages/catalog"
 import { AQUILLA_MIGRATION_NS } from "@/lib/migrate/ids"
 
-const LANGUAGE_NAMES: Readonly<Record<string, string>> = {
+const BSB_TARGET_LANGUAGES: Readonly<Record<string, string>> = {
   fr: "French",
   fra: "French",
   fre: "French",
@@ -27,11 +29,39 @@ const LANGUAGE_NAMES: Readonly<Record<string, string>> = {
   hin: "Hindi",
 }
 
+const LANE_LANGUAGE_OVERRIDES: Readonly<Record<string, string>> = {
+  en: "English",
+  eng: "English",
+  ...BSB_TARGET_LANGUAGES,
+}
+
 /** "French BSB" for `fra`, or nothing for a language this migration was not written for. */
 export function bsbProjectName(targetLanguageTag: string | undefined): string | undefined {
   const primary = targetLanguageTag?.trim().toLowerCase().split(/[-_]/)[0]
-  const language = primary ? LANGUAGE_NAMES[primary] : undefined
+  const language = primary ? BSB_TARGET_LANGUAGES[primary] : undefined
   return language ? `${language} BSB` : undefined
+}
+
+/**
+ * The human-readable language label Aquilla stores on a lane row ("English",
+ * "French", "Arabic", "Hindi") so `codeForLanguageLabel` derives its BCP 47
+ * code on read and the UI shows a language name rather than a raw 639-3 tag.
+ */
+export function laneLanguageLabel(tag: string | undefined): string | undefined {
+  const trimmed = tag?.trim()
+  if (!trimmed) return undefined
+  const byCode = nameForLanguageCode(trimmed)
+  if (byCode) return byCode
+  const primary = trimmed.toLowerCase().split(/[-_]/)[0]
+  if (primary && LANE_LANGUAGE_OVERRIDES[primary]) return LANE_LANGUAGE_OVERRIDES[primary]
+  const lower = trimmed.toLowerCase()
+  const byName =
+    NAMED_VARIETY_LANGUAGES.find((entry) => entry.name.toLowerCase() === lower) ??
+    LANGUAGES.find((entry) => entry.name.toLowerCase() === lower)
+  if (byName) return byName.name
+  const normalized = LANGUAGES.find((entry) => languagesEqual(trimmed, entry.name))
+  if (normalized) return normalized.name
+  return trimmed
 }
 
 /**

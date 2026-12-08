@@ -348,6 +348,7 @@ const DECISION_SYMBOLS = [
   "projectElevationDenial",
   "hasActiveElevation",
   "requireAdminElevation",
+  "resolveProjectWriteRole",
 ] as const
 
 type LedgerState = "decides" | "delegates" | "undecided"
@@ -385,6 +386,8 @@ const LEDGER: Record<string, LedgerState> = {
   "_integration-helpers.ts": "decides", // OPS-49, for all three routers below
   "_contextual-helpers.ts": "decides", // OPS-60, for all five contextual/team routers below
   "access-links.ts": "decides",
+  "agent-artifacts.ts": "decides", // AQU-2885 (the R2 upload, via resolveProjectWriteRole)
+  "agent-memory.ts": "decides", // AQU-2885 (memory writes + decision approval, which reaches translationInstructions)
   "agent-connect.ts": "decides",
   "changeset-approvals.ts": "decides", // OPS-47
   "email-change.ts": "decides", // AQU-957: moving an admin email grant requires active elevation; bootstrap grants require operator coordination.
@@ -402,7 +405,9 @@ const LEDGER: Record<string, LedgerState> = {
   "project-members.ts": "decides", // AQU-1322's original eleven
   "project-settings.ts": "decides", // OPS-62 (SEVEN writes, not OPS-48's "1": the settings blob, five lane-row writes, and the split-cast copy)
   "projects.ts": "decides", // AQU-1322
+  "scene-briefs.ts": "decides", // AQU-2885 (brief writes via resolveProjectWriteRole)
   "source-linking.ts": "decides", // OPS-51 (the hard delete, and the link)
+  "style-rules.ts": "decides", // AQU-2885 (style-rule writes via resolveProjectWriteRole)
   "sync-token.ts": "decides", // OPS-44 (the mint)
   "termbase-subscriptions.ts": "decides", // OPS-53 (the org's consent flag, and the standing Q19 grant)
 
@@ -451,14 +456,13 @@ const LEDGER: Record<string, LedgerState> = {
   //   * ai-interventions.ts — 1 write (POST, CONTRIBUTOR) + 2 reads. OPS-48's
   //     count looks right here.
   //   * agent-artifacts.ts — 1 write (POST, CONTRIBUTOR) that puts R2 bytes.
+  //     AQU-2885 gated it (resolveProjectWriteRole); it now records "decides".
   "ai-smart-edits.ts": "undecided", // 3 writes (2 paid AI calls, floors VIEWER/VIEWER/CONTRIBUTOR)
   "ai-interventions.ts": "undecided", // 1 write (CONTRIBUTOR)
-  "agent-artifacts.ts": "undecided", // 1 write (CONTRIBUTOR, R2 put)
   // The rest: reads, AI proxies and helpers OPS-48 did not rank as writes.
   // Unread by this series as elevation surfaces — which is the state this
   // ledger exists to keep visible, not a judgment that they are fine.
   "access-audit.ts": "undecided",
-  "agent-memory.ts": "undecided",
   "agent-sessions.ts": "undecided",
   "agent.ts": "undecided",
   "ai-harmonize.ts": "undecided",
@@ -475,8 +479,6 @@ const LEDGER: Record<string, LedgerState> = {
   "import-recording-names.ts": "undecided", // #1763 (AQU-2302): resolves project + org roles, decides nothing
   "import-sandbox.ts": "undecided",
   "org-comments.ts": "undecided", // Read-only. Org and project roles can include platform power.
-  "scene-briefs.ts": "undecided",
-  "style-rules.ts": "undecided",
   "tools-build.ts": "undecided",
   "tools-web.ts": "undecided",
   "tools.ts": "undecided",
@@ -750,8 +752,12 @@ describe("the platform-elevation census is an assertion, not a document (OPS-52)
     // live in it), five lane-row writes behind the org's languageEditMinRole
     // (create — which also writes lane grants — rename, records-audio,
     // delivers, archive), and the split-cast copy at PROJECT_LEAD; 31 of 60.
+    // 12-08: AQU-2885 promotes agent-artifacts.ts, agent-memory.ts,
+    // scene-briefs.ts and style-rules.ts — their writes now resolve through
+    // resolveProjectWriteRole, so an unelevated operator can no longer approve
+    // a decision memory into a tenant's translationInstructions; 35 of 60.
     expect({ decides: tally("decides"), delegates: tally("delegates"), undecided: tally("undecided") })
-      .toEqual({ decides: 23, delegates: 8, undecided: 29 })
+      .toEqual({ decides: 27, delegates: 8, undecided: 25 })
     expect(tally("decides") + tally("delegates") + tally("undecided")).toBe(
       Object.keys(LEDGER).length,
     )

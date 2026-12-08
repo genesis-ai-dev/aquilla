@@ -191,6 +191,8 @@ export class ProjectStore {
         s.hidden += 1
         continue
       }
+      // Progress counts verses, as the mock-up's "4 of 6 validated" does; headings are not lines to finish
+      if (l.kind === 'heading') continue
       s.total += 1
       const st = lineState(l)
       if (st === 'validated') s.validated += 1

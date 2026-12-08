@@ -1,0 +1,125 @@
+// App-wide state: the project store (data/store.ts) and a small UI store for what several screens share — the
+// open chapter, the ticked lines, the card half a sheet was opened from, and the message at the bottom (toast).
+
+import { createContext, useContext, useSyncExternalStore, type ReactNode } from 'react'
+import { makeSampleProject, orrinOldVersion, SAMPLE_ME } from '../data/sample'
+import { MemoryStorage } from '../data/storage'
+import { ProjectStore } from '../data/store'
+import { SampleTransport } from '../data/transport'
+
+export type Toast = { id: number; text: string; action?: { label: string; run: () => void } }
+
+export type UiState = {
+  fileId: string
+  chapterId: string
+  /** Ticked lines while selecting; undefined when not selecting. */
+  selection?: ReadonlySet<string>
+  /** The card half outlined in blue while its ⋯ sheet is open. */
+  focus?: { lineId: string; half: 'source' | 'target' }
+  /** A line to bring into view (after Search, Next unfinished, or the editor's Done). */
+  reveal?: { lineId: string; nonce: number }
+  /** The card swiped open to show Comment and More. */
+  swipedOpen?: string
+  toast?: Toast
+}
+
+class UiStore {
+  private state: UiState
+  private listeners = new Set<() => void>()
+  private toastTimer: ReturnType<typeof setTimeout> | undefined
+  private toastId = 0
+
+  constructor(initial: UiState) {
+    this.state = initial
+  }
+
+  subscribe = (l: () => void) => {
+    this.listeners.add(l)
+    return () => {
+      this.listeners.delete(l)
+    }
+  }
+
+  get = () => this.state
+
+  set(patch: Partial<UiState>) {
+    this.state = { ...this.state, ...patch }
+    for (const l of this.listeners) l()
+  }
+
+  /** Shows a message at the bottom for a few seconds, with an optional action such as Undo. */
+  toast(text: string, action?: Toast['action']) {
+    this.toastId += 1
+    const id = this.toastId
+    this.set({ toast: { id, text, action } })
+    if (this.toastTimer !== undefined) clearTimeout(this.toastTimer)
+    this.toastTimer = setTimeout(() => {
+      if (this.state.toast?.id === id) this.set({ toast: undefined })
+    }, action ? 5000 : 3200)
+  }
+
+  hideToast() {
+    this.set({ toast: undefined })
+  }
+
+  startSelecting(first?: string) {
+    this.set({ selection: new Set(first ? [first] : []), swipedOpen: undefined })
+  }
+
+  toggleTick(lineId: string) {
+    const next = new Set(this.state.selection ?? [])
+    if (next.has(lineId)) next.delete(lineId)
+    else next.add(lineId)
+    this.set({ selection: next })
+  }
+
+  tickAll(lineIds: string[]) {
+    this.set({ selection: new Set(lineIds) })
+  }
+
+  stopSelecting() {
+    this.set({ selection: undefined })
+  }
+
+  reveal(lineId: string) {
+    this.set({ reveal: { lineId, nonce: Date.now() } })
+  }
+}
+
+export type App = { store: ProjectStore; ui: UiStore; transport: SampleTransport }
+
+/** The sample project with a pretend server. A real build swaps SampleTransport for the sync API's transport. */
+export function createSampleApp(): App {
+  const data = makeSampleProject()
+  const transport = new SampleTransport(data, { remoteEditLineId: 'ps1.3', bibles: { 'orrin-old': orrinOldVersion(data) } })
+  const store = new ProjectStore(data, SAMPLE_ME, transport, new MemoryStorage())
+  const ui = new UiStore({ fileId: 'psalms', chapterId: 'ps1' })
+  return { store, ui, transport }
+}
+
+const AppContext = createContext<App | undefined>(undefined)
+
+export function AppProvider({ app, children }: { app: App; children: ReactNode }) {
+  return <AppContext.Provider value={app}>{children}</AppContext.Provider>
+}
+
+export function useApp(): App {
+  const app = useContext(AppContext)
+  if (!app) throw new Error('useApp outside AppProvider')
+  return app
+}
+
+/** The project store; the component re-renders whenever the project changes. */
+export function useProject(): ProjectStore {
+  const { store } = useApp()
+  useSyncExternalStore(store.subscribe, store.getRevision)
+  return store
+}
+
+export function useUi(): [UiState, UiStore] {
+  const { ui } = useApp()
+  const state = useSyncExternalStore(ui.subscribe, ui.get)
+  return [state, ui]
+}
+
+export type { UiStore }

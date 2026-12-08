@@ -1,0 +1,51 @@
+// Every screen and sheet in area 3. Screens are full pages (`card`); sheets are native bottom sheets (`modal`).
+
+import { useNavigation, useRoute } from 'nitro-ui-navigation'
+import type { RouteProp } from '@react-navigation/core'
+import type { StackNavigationProp } from 'nitro-ui-navigation'
+
+export type Routes = {
+  // Screens
+  Work: undefined
+  Read: undefined
+  Editor: { lineId: string; editSource?: boolean }
+  Search: { tab?: SearchTab }
+  // Sheets
+  LineMenu: { lineId: string; half: 'source' | 'target' }
+  OtherBibles: { lineId: string }
+  Chapters: undefined
+  ViewOptions: undefined
+  FileMenu: undefined
+  Export: undefined
+  EditorSettings: undefined
+  Connection: undefined
+  Comments: { lineId: string }
+  History: { lineId: string }
+  UndoHistory: undefined
+  SelectionMore: undefined
+  Label: { lineId: string }
+  ReadingText: undefined
+  ConfirmDelete: undefined
+  /** A function that keeps its place here but whose screen another area designs. */
+  Elsewhere: { title: string; text: string }
+}
+
+export type SearchTab = 'search' | 'passages' | 'replace' | 'bible'
+
+export type Nav = StackNavigationProp<Routes>
+
+export function useNav(): Nav {
+  return useNavigation<Nav>()
+}
+
+/** Sheet heights, as fractions of the screen (Android allows three). */
+export const sheetHeights = {
+  half: [0.62, 0.95],
+  tall: [0.85, 0.95],
+  short: [0.5, 0.95],
+} as const
+
+/** The current screen's params. */
+export function useParams<K extends keyof Routes>(_name: K): Routes[K] {
+  return useRoute<RouteProp<Routes, K>>().params as Routes[K]
+}

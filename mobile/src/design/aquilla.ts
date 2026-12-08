@@ -35,8 +35,8 @@ function palette(scheme: ColorScheme) {
     scrim: c.backdrop,
     // Phone-only roles
     mark: isDark ? '#6B5517' : '#FFE49B', // search match highlight
-    // NitroUI has no backdrop blur, so the dock is a near-opaque fill (the mock-up's Low-memory look)
-    dock: isDark ? 'rgba(28,36,50,0.96)' : 'rgba(255,255,255,0.95)',
+    // NitroUI has no backdrop blur, so the dock is a solid fill (the mock-up's Low-memory look)
+    dock: isDark ? '#1C2432' : '#FFFFFF',
     // The selection bar and toasts are inverted: ink fill, paper words
     inverse: isDark ? '#E8EDF5' : '#16203A',
     onInverse: isDark ? '#0C1118' : '#FFFFFF',

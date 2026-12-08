@@ -1,0 +1,58 @@
+// A blue verse number at the start of scripture text, "as in a printed Bible" (mock-up). NitroUI's Text has no
+// inline spans, so the number is its own Text laid over the start of the first line, and the scripture begins with
+// enough no-break spaces to leave room for it. The rest of the paragraph wraps under the number, as in the mock-up.
+
+import { Text, View, type ColorValue } from 'nitro-ui-renderer'
+import { type as styles, type TypeName } from '../design/type'
+
+// Advance widths of Schibsted Grotesk Bold's digits, as a fraction of the font size
+const DIGIT: Record<string, number> = { '0': 0.632, '1': 0.404, '2': 0.597, '3': 0.603, '4': 0.627, '5': 0.616, '6': 0.616, '7': 0.568, '8': 0.612, '9': 0.617 }
+// Literata's no-break space is 0.2 em
+const NBSP_EM = 0.2
+
+export function indentFor(label: string, numberSize: number, textSize: number, gap: number): string {
+  const width = [...label].reduce((sum, ch) => sum + (DIGIT[ch] ?? 0.6) * numberSize, 0) + gap
+  return ' '.repeat(Math.max(1, Math.round(width / (NBSP_EM * textSize))))
+}
+
+export function NumberedText({
+  number,
+  text,
+  t,
+  numberT,
+  color,
+  numberColor,
+  scale = 1,
+  gap = 8,
+  paddingRight,
+}: {
+  number: string
+  text: string
+  t: TypeName
+  numberT: TypeName
+  color: ColorValue
+  numberColor: ColorValue
+  scale?: number
+  gap?: number
+  paddingRight?: number
+}) {
+  const s = styles[t]
+  const n = styles[numberT]
+  const indent = indentFor(number, n.size * scale, s.size * scale, gap)
+  return (
+    <View layout={{ paddingRight }}>
+      <Text font={s.font} fontSize={s.size * scale} lineHeight={s.lineHeight * scale} color={color}>
+        {indent + text}
+      </Text>
+      <Text
+        font={n.font}
+        fontSize={n.size * scale}
+        lineHeight={s.lineHeight * scale}
+        color={numberColor}
+        layout={{ position: 'absolute', left: 0, top: 0 }}
+      >
+        {number}
+      </Text>
+    </View>
+  )
+}

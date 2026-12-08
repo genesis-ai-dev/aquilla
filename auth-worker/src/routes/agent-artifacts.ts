@@ -28,7 +28,7 @@ import { Hono } from "hono"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
 import { authMiddleware, type AuthHonoEnv } from "../middleware/auth"
 import { ROLE } from "../types"
-import { resolveProjectRole } from "../services/project-permissions"
+import { resolveProjectWriteRole } from "../services/elevation-gate"
 
 const agentArtifacts = new Hono<AuthHonoEnv>()
 
@@ -83,7 +83,7 @@ agentArtifacts.post("/:projectId/agent-artifacts", authMiddleware, async (c) => 
   }
 
   const user = c.get("user")
-  const role = await resolveProjectRole(c.env, user, projectId)
+  const role = await resolveProjectWriteRole(c, user, projectId)
   if (!role || role.level < ROLE.CONTRIBUTOR) {
     const { body, status } = errorJson(
       "permission_denied",

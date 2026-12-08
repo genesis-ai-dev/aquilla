@@ -51,11 +51,6 @@ export interface GroupableFile {
    * straight through to the name-derived rules below.
    */
   sortIndex?: number
-  /** COMEANDSEE batch 2 (D11): a Dub (role "audio-cues") follows the file
-   *  it is anchored to. */
-  id?: string
-  role?: string
-  anchorFileId?: string | null
 }
 
 // File types whose members may be Scripture books even when the record
@@ -200,29 +195,6 @@ export function sameGroup(a: string, b: string): boolean {
   return normalize(a) === normalize(b)
 }
 
-/**
- * COMEANDSEE batch 2 (D11, board 77 B: "207 · Subtitles", then "207 · Dub"):
- * a Dub sits right after the Subtitles file it is linked from, wherever the
- * name order put it ("Dub" sorts before "Subtitles"). A Dub someone placed by
- * hand stays where they put it; a Dub whose Subtitles are not in the list
- * keeps its place.
- */
-export function dubsAfterTheirSubtitles<T extends GroupableFile>(files: T[]): T[] {
-  const ids = new Set(files.map((f) => f.id).filter(Boolean))
-  const follows = (f: T) =>
-    f.role === "audio-cues" && f.anchorFileId && f.anchorFileId !== f.id && ids.has(f.anchorFileId)
-    && usableSortIndex(f.sortIndex) === undefined
-  const moving = files.filter(follows)
-  if (moving.length === 0) return files
-  const out = files.filter((f) => !follows(f))
-  for (const dub of moving) {
-    const at = out.findIndex((f) => f.id === dub.anchorFileId)
-    if (at === -1) out.push(dub)
-    else out.splice(at + 1, 0, dub)
-  }
-  return out
-}
-
 export function groupByCorpus<T extends GroupableFile>(
   files: T[],
 ): CorpusGroup<T>[] {
@@ -249,7 +221,6 @@ export function groupByCorpus<T extends GroupableFile>(
 
   for (const group of groupsByKey.values()) {
     group.files.sort((a, b) => corpusFileCompare(group.label, a, b))
-    group.files = dubsAfterTheirSubtitles(group.files)
   }
   // Marker-less files (e.g. existing Codex projects that never carried a
   // corpusMarker) still read like a Bible: canonical book order first, with
@@ -269,7 +240,7 @@ export function groupByCorpus<T extends GroupableFile>(
   })
 
   if (ungrouped.length > 0) {
-    named.push({ label: UNGROUPED_GROUP, labelKey: "nav.fileList.ungroupedLabel", files: dubsAfterTheirSubtitles(ungrouped) })
+    named.push({ label: UNGROUPED_GROUP, labelKey: "nav.fileList.ungroupedLabel", files: ungrouped })
   }
   return named
 }

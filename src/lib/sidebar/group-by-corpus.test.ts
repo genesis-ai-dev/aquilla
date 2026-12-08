@@ -341,18 +341,13 @@ describe("groupLabelForMarker", () => {
   })
 })
 
-describe("COMEANDSEE batch 2 (D11): a Dub follows its Subtitles", () => {
+describe("a Dub sorts like any file (q87)", () => {
   const subs = { id: "s7", name: "Season 2 · Episode 7 · Subtitles", corpusMarker: "Season 2" }
   const dub = { id: "d7", name: "Season 2 · Episode 7 · Dub", corpusMarker: "Season 2", role: "audio-cues", anchorFileId: "s7" }
   const subs8 = { id: "s8", name: "Season 2 · Episode 8 · Subtitles", corpusMarker: "Season 2" }
 
-  it("puts the Dub right after the Subtitles it is linked from", () => {
+  it("takes its place by name, not after the file it was imported with", () => {
     const [group] = groupByCorpus([dub, subs8, subs])
-    expect(group!.files.map((f) => f.id)).toEqual(["s7", "d7", "s8"])
-  })
-
-  it("leaves a hand-placed Dub where it was put, and a Dub without its Subtitles in place", () => {
-    expect(groupByCorpus([{ ...dub, sortIndex: 1 }, subs])[0]!.files.map((f) => f.id)).toEqual(["d7", "s7"])
-    expect(groupByCorpus([dub, subs8])[0]!.files.map((f) => f.id)).toEqual(["d7", "s8"])
+    expect(group!.files.map((f) => f.id)).toEqual(["d7", "s7", "s8"])
   })
 })

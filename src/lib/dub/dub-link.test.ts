@@ -49,9 +49,9 @@ describe("buildFileLinks", () => {
 })
 
 describe("withDubDefaults", () => {
-  it("puts a Dub with no folder of its own in its Subtitles file's", () => {
+  it("files a Dub like any file: no borrowed folder", () => {
     const [, shown] = withDubDefaults([subtitles, dub])
-    expect(shown.corpusMarker).toBe("The Chosen · Season 2")
+    expect(shown.corpusMarker).toBe(dub.corpusMarker)
   })
 
   it("plays its Subtitles file's film: one film per episode (slice 2)", () => {
@@ -68,6 +68,7 @@ describe("withDubDefaults", () => {
 
   it("keeps the Dub's own folder", () => {
     const own = { ...dub, corpusMarker: "Dubs", coreMediaUrl: subtitles.coreMediaUrl }
+    expect(withDubDefaults([subtitles, { ...own, corpusMarker: undefined }])[1].corpusMarker).toBeUndefined()
     const files = [subtitles, own]
     expect(withDubDefaults(files)).toBe(files)
   })

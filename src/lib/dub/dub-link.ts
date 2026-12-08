@@ -4,9 +4,8 @@
 // An episode's dub cue file (`role: "audio-cues"`, anchored to its subtitle
 // file) is listed as its own file, the Dub. The link between the two is the
 // anchor the cue file has always carried; nothing new is stored. This module
-// reads that link for the two places that show it: the small mark after each
-// name in the file list (board 77, Q87), and the Dub's borrowed folder (it
-// sits with its Subtitles file).
+// reads that link for the small mark after each name in the file list
+// (board 77, Q87). The Dub files and sorts like any file.
 //
 // The film belongs to the EPISODE and is stored on the Subtitles file
 // (slice 2; board 83's note: "the film is linked once per episode and both
@@ -60,15 +59,14 @@ export function buildFileLinks(files: readonly LinkableFile[]): Map<string, File
 }
 
 /**
- * The Dub as the workspace shows it: in its Subtitles file's folder unless it
- * has its own, and playing its Subtitles file's film. Display only — the
- * stored row is unchanged; moving the Dub writes the Dub as for any file, and
- * the film controls write the film's owner (`filmOwnerId`), never the Dub.
+ * An anchored cue file (older imports) plays its Subtitles file's film. Display
+ * only — the stored row is unchanged, and the film controls write the film's
+ * owner (`filmOwnerId`). It files and sorts like any file: no borrowed folder.
  *
  * Returns the same array when nothing needs filling, so the workspace's memo
  * chain keeps its identities.
  */
-export function withDubDefaults<F extends Pick<FileReference, "id" | "role" | "anchorFileId" | "corpusMarker" | "coreMediaUrl">>(
+export function withDubDefaults<F extends Pick<FileReference, "id" | "role" | "anchorFileId" | "coreMediaUrl">>(
   files: F[],
 ): F[] {
   const byId = new Map(files.map((f) => [f.id, f]))
@@ -76,16 +74,9 @@ export function withDubDefaults<F extends Pick<FileReference, "id" | "role" | "a
   const out = files.map((f) => {
     if (!isAudioCueFile(f) || !f.anchorFileId) return f
     const subtitles = byId.get(f.anchorFileId)
-    if (!subtitles) return f
-    const folder = !f.corpusMarker && subtitles.corpusMarker ? subtitles.corpusMarker : null
-    const film = (subtitles.coreMediaUrl ?? null) !== (f.coreMediaUrl ?? null) ? (subtitles.coreMediaUrl ?? null) : undefined
-    if (folder === null && film === undefined) return f
+    if (!subtitles || (subtitles.coreMediaUrl ?? null) === (f.coreMediaUrl ?? null)) return f
     changed = true
-    return {
-      ...f,
-      ...(folder !== null ? { corpusMarker: folder } : {}),
-      ...(film !== undefined ? { coreMediaUrl: film } : {}),
-    }
+    return { ...f, coreMediaUrl: subtitles.coreMediaUrl ?? null }
   })
   return changed ? out : files
 }

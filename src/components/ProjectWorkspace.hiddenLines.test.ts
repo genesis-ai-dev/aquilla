@@ -275,7 +275,8 @@ describe("playback is told which lines are gone, in every view", () => {
   it("Play all carries on into the next chapter of the book that is open", () => {
     has("? { fileId: activeFileId ?? null, chapters: milestoneChapters, cells: timelineLines, onScreen: timelineChapter, oneMilestone: true }")
     has("? { fileId: activeFileId ?? null, chapters: timelineScopes, cells: timelineLines, onScreen: timelineChapter, oneMilestone: false }")
-    has("const next = carryPlayAllOn(chapterRunRef.current, ctx, ran) if (next) setChosenScopeKey(next.key)")
+    // Question 59: with Skip off it carries on into an unrecorded chapter too.
+    has("const next = carryPlayAllOn(chapterRunRef.current, ctx, ran, getSkipSilentLinesPref()) if (next) setChosenScopeKey(next.key)")
   })
 })
 

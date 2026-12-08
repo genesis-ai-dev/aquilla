@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest"
 
 import { isHiddenTimelineFile, isListedFile, type FileReference } from "@/lib/parsers/types"
-import { buildFileLinks, dubFileName, filmOwnerId, formatFilmLength, lineUpCandidates, newestDubBySubtitles, withDubDefaults } from "./dub-link"
+import { buildFileLinks, dubFileName, filmOwnerId, filmStoredUnder, formatFilmLength, lineUpCandidates, newestDubBySubtitles, withDubDefaults } from "./dub-link"
 
 const file = (over: Partial<FileReference>): FileReference => ({
   id: "x",
@@ -94,6 +94,25 @@ describe("filmOwnerId", () => {
 
   it("keeps a Dub whose Subtitles file is gone on itself", () => {
     expect(filmOwnerId("0194-dub", [dub])).toBe("0194-dub")
+  })
+})
+
+describe("filmStoredUnder", () => {
+  // An episode import uploads the film once, under the Subtitles file, and
+  // links both files to that one address.
+  const stored = "frontier-audio://audio-0201-sub-1765000000000-abc123def.mp4"
+  const subs = { id: "0201-sub", coreMediaUrl: stored }
+  const own = { id: "0202-dub", coreMediaUrl: stored }
+
+  it("fetches a film linked on two files from the file it is stored under", () => {
+    expect(filmStoredUnder("0202-dub", [subs, own])).toBe("0201-sub")
+    expect(filmStoredUnder("0201-sub", [subs, own])).toBe("0201-sub")
+  })
+
+  it("fetches a stream, or a film stored under no other file here, from the file itself", () => {
+    const stream = { ...own, coreMediaUrl: "https://example.org/207/master.m3u8" }
+    expect(filmStoredUnder("0202-dub", [subs, stream])).toBe("0202-dub")
+    expect(filmStoredUnder("0202-dub", [own])).toBe("0202-dub")
   })
 })
 

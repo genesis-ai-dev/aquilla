@@ -137,11 +137,19 @@ export async function finishDubEpisodeImport(job: DubEpisodeJob, deps: FinishDub
   }
 
   if (episode.film) {
-    // The film is each file's own: uploaded to and linked on each.
+    // Uploaded once, stored under the Subtitles file, and linked on each file:
+    // its address names the file it is stored under (`filmStoredUnder`). A
+    // failed upload is not tried again for the Dub; each file says so.
+    toast.update(toastId, { type: "loading", title: t("importExport.dubEpisode.progressFilm", { name }) })
+    let url: string | null = null
+    try {
+      url = await (deps.uploadFilm ?? ((f, i) => uploadFilmFile(f, i, deps)))(episode.film, fileId)
+    } catch (e) {
+      console.warn("[dub-episode] film upload failed", e)
+    }
     for (const [id, fileName] of [[fileId, name], ...(dubFileId ? [[dubFileId, episode.dubName]] : [])] as [string, string][]) {
-      toast.update(toastId, { type: "loading", title: t("importExport.dubEpisode.progressFilm", { name: fileName }) })
       try {
-        const url = await (deps.uploadFilm ?? ((f, i) => uploadFilmFile(f, i, deps)))(episode.film, id)
+        if (!url) throw new Error("the film was not uploaded")
         await deps.linkFilm(url, id)
       } catch (e) {
         console.warn("[dub-episode] film link failed", e)

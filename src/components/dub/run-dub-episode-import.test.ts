@@ -90,7 +90,7 @@ describe("startDubEpisodeImport", () => {
 })
 
 describe("finishDubEpisodeImport", () => {
-  it("the sheet on the Subtitles, then the film on each file, in one toast; nothing crosses files", async () => {
+  it("the sheet on the Subtitles, then the film uploaded once and linked on each file, in one toast", async () => {
     const film = new File(["x"], "207.mp4", { type: "video/mp4" })
     const { d, order } = deps()
     await finishDubEpisodeImport({ episode: episode({ film }), ...JOB }, d)
@@ -101,8 +101,11 @@ describe("finishDubEpisodeImport", () => {
     expect(plan.unmatchedRows).toEqual([])
     expect(plan.assignments).toHaveLength(12)
 
+    // One upload, stored under the Subtitles file; both files link that address.
+    expect(d.uploadFilm).toHaveBeenCalledTimes(1)
+    expect(d.uploadFilm).toHaveBeenCalledWith(film, "subs")
     expect(d.linkFilm).toHaveBeenCalledWith("https://audio.example/subs/film.mp4", "subs")
-    expect(d.linkFilm).toHaveBeenCalledWith("https://audio.example/dub/film.mp4", "dub")
+    expect(d.linkFilm).toHaveBeenCalledWith("https://audio.example/subs/film.mp4", "dub")
     expect(d.setCameras).not.toHaveBeenCalled()
     expect(toastCalls.at(-1)).toMatchObject({
       kind: "update", type: "success",
@@ -142,6 +145,7 @@ describe("finishDubEpisodeImport", () => {
     const film = new File(["x"], "207.mp4", { type: "video/mp4" })
     const { d } = deps({ uploadFilm: vi.fn(async () => { throw new Error("offline") }) })
     await finishDubEpisodeImport({ episode: episode({ film }), ...JOB }, d)
+    expect(d.uploadFilm).toHaveBeenCalledTimes(1)
     expect(toastCalls).toContainEqual(expect.objectContaining({
       type: "warning", title: "The film couldn't be linked to 207 · Subtitles. Link it with Film on the timeline.",
     }))

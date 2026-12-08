@@ -176,7 +176,7 @@ import { pairingView } from "@/lib/dub/pairing-view"
 import {
   heardLineFor, pairedSubtitles, referenceCells, subtitleReadout, type ReferenceLaneProps,
 } from "@/lib/dub/reference-lane"
-import { filmOwnerId, formatFilmLength, lineUpCandidates, withDubDefaults } from "@/lib/dub/dub-link"
+import { filmOwnerId, filmStoredUnder, formatFilmLength, lineUpCandidates, withDubDefaults } from "@/lib/dub/dub-link"
 import { pairFileProgress } from "@/lib/dub/file-delivers"
 import type { DubEpisodeImport } from "@/lib/dub/dub-episode-import"
 import { finishDubEpisodeImport, startDubEpisodeImport, type DubEpisodeJob } from "./dub/run-dub-episode-import"
@@ -3226,7 +3226,7 @@ export function ProjectWorkspace() {
   const activeFile = activeFileId ? project?.files.find((f) => f.id === activeFileId) : null
   // COMEANDSEE 77.5: a Dub shows its Subtitles file's film, and an uploaded
   // film is fetched from the file it was uploaded to: the film's owner.
-  const activeFilmFileId = activeFileId ? filmOwnerId(activeFileId, project?.files ?? []) : undefined
+  const activeFilmFileId = activeFileId ? filmStoredUnder(activeFileId, project?.files ?? []) : undefined
   // AQU-2559: a Bible book can open as one continuous document instead of the
   // table. Chosen per file on this device; only the Text view has it. A book
   // is whatever the Web page export calls one, so a book from any format —

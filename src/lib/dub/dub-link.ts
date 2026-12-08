@@ -15,6 +15,7 @@
 // Subtitles file's film (the Nov 30 review).
 
 import { isAudioCueFile, isListedFile, type FileReference } from "@/lib/parsers/types"
+import { audioIdSeededWith } from "../../../db/shared/audio-id"
 
 export type FileLinkDirection = "to" | "from"
 
@@ -92,6 +93,26 @@ export function filmOwnerId(
   const file = files.find((f) => f.id === fileId)
   if (!file || !isAudioCueFile(file) || !file.anchorFileId) return fileId
   return files.some((f) => f.id === file.anchorFileId) ? file.anchorFileId : fileId
+}
+
+/**
+ * The file a film shown on `fileId` is FETCHED from. An uploaded film is stored
+ * under the file it was uploaded to, and its address names that file (its audio
+ * id is seeded with the file id), so two files can link one stored film: an
+ * episode import uploads the film once and links both files to it (review,
+ * Dec 8). A stream address, or a film stored under no other file here, is
+ * fetched from the film's owner (`filmOwnerId`).
+ */
+export function filmStoredUnder(
+  fileId: string,
+  files: readonly Pick<FileReference, "id" | "role" | "anchorFileId" | "coreMediaUrl">[],
+): string {
+  const owner = filmOwnerId(fileId, files)
+  const url = files.find((f) => f.id === owner)?.coreMediaUrl ?? ""
+  const m = /^frontier-audio:\/\/(.+)\.[^.]+$/.exec(url)
+  if (!m) return owner
+  const stored = files.find((f) => f.id !== owner && audioIdSeededWith(m[1], f.id))
+  return stored ? stored.id : owner
 }
 
 /** One file in the "Line up with another file" chooser (board 79 B). */

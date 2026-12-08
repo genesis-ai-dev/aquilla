@@ -101,12 +101,20 @@ import { needsAttentionFromConfidence, resolveDecayConfig } from "@/lib/health/d
 import { buildHealthRibbon, type HealthRibbonPoint } from "@/lib/health/health-ribbon"
 import { ribbonInputFor, type RibbonEvidenceReaders } from "@/lib/health/ribbon-inputs"
 import { chapterHealthBuilderFor } from "@/lib/health/chapter-health"
-import { createHealthCardNamer, healthCardRows } from "@/lib/health/health-card-rows"
+import { createHealthCardNamer, effectiveProjectHealth, healthCardRows } from "@/lib/health/health-card-rows"
 import { useHealthCalculationsEnabled, setHealthCalculationsEnabled } from "@/lib/health/kill-switch"
 import { resolveWorkbenchWindow } from "@/lib/agent/workbench-window"
-import { formatCellIssueLine, summarizeCellIssues } from "@/lib/rules/cell-issue-summary"
+import { formatCellIssueLine, summarizeCellIssues, type CellIssueLine } from "@/lib/rules/cell-issue-summary"
 import { partitionInfractions } from "@/lib/rules/waivers"
-import { useCellConfidence } from "@/hooks/useCellConfidence"
+import { useFastIsoHealth } from "@/hooks/useFastIsoHealth"
+import {
+  buildCellHealthBreakdown,
+  formatDualHealthIssueLines,
+  type CellHealthBreakdown,
+} from "@/lib/health/fastiso-mapping"
+
+const EMPTY_FASTISO_ISSUES = new Map<string, CellIssueLine[]>()
+const EMPTY_FASTISO_BREAKDOWNS = new Map<string, CellHealthBreakdown>()
 import { useRules } from "@/hooks/useRules"
 import { useStyleRules } from "@/hooks/useStyleRules"
 import { buildApplicabilityIndex, cellCoordinates, resolveEffectiveRules } from "@/lib/rules/applicability"
@@ -490,6 +498,7 @@ import { useTranscriptionProvider } from "@/lib/audio/transcription-preference"
 import { setMicHeld } from "@/lib/audio/mic-hold"
 import { startOutputDeviceWatch } from "@/lib/audio/output-device-watch"
 import { AgentDockPanel } from "./AgentDockPanel"
+import { bibleSummaryFor } from "@/lib/summary-prompts"
 import { AgentMiniChat } from "./agent/AgentMiniChat"
 import type { ContextChip } from "@/lib/agent/context-chip"
 import { CheckFindingsDrawer } from "./CheckFindingsDrawer"
@@ -497,7 +506,7 @@ import { FileChapterToolbar, type FileChapterToolbarProps } from "./FileChapterT
 import { runDeterministicCheck, type CheckRunResult } from "@/lib/check/deterministic-check"
 import { useBibleChecks } from "@/hooks/useBibleChecks"
 import { SearchDockPanel } from "./SearchDockPanel"
-import { SearchResultsView } from "./search/SearchResultsView"
+import { SearchResultsView, UnderSearchResults } from "./search/SearchResultsView"
 import { LeftDock } from "./LeftDock"
 import { useWorkspaceDockTabs } from "@/hooks/useWorkspaceDockTabs"
 import { useFileFilterFocus } from "@/hooks/useFileFilterFocus"
@@ -569,8 +578,9 @@ import { setVideoDurationSec, useVideoDurationSec } from "@/lib/timeline/video-d
 import { uiSlotRef } from "@/lib/ui-slots"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { MediaPanelsMenu } from "@/components/timeline/MediaPanelsMenu"
-import { mediaFileKind, startingLayout } from "@/components/timeline/media-layout-start"
+import { isScriptureBook, mediaFileKind, startingLayout } from "@/components/timeline/media-layout-start"
 import { useMediaDock } from "@/components/timeline/useMediaDock"
+import { MEDIA_VIEW_BODY_CLASS } from "@/components/timeline/media-dock-layout"
 import { MediaDockBody } from "@/components/timeline/MediaDockBody"
 import { StationMenuItems } from "@/components/station/StationHistory"
 import type { StationHost, StationTake } from "@/components/station/station-host"
@@ -2948,6 +2958,12 @@ export function ProjectWorkspace() {
   // editor table can decorate stale rows with the AlertTriangle badge.
   // One fetch per (projectId, fileId) — flattened to a boolean per row
   // inside EditorTable.
+  // Dedupe ref shared between the DO `file.progress.updated` broadcast and the
+  // lazy-pull `onMirrorSynced` HTTP callback so the tab that triggered
+  // `/link/sync` refreshes once instead of twice.
+  const lastMirrorBroadcastAtRef = useRef<number>(0)
+  const onMirrorSyncedRef = useRef<(change: { filesMirrored: number; cellsMirrored: number; touchedFileIds?: string[] }) => void>(() => {})
+
   // FRO-477 (§6) — upstreamStaleCellIds surfaces inherited (ancestor-chain)
   // staleness alongside the existing direct staleCellIds; both flatten to
   // per-row booleans inside EditorTable the same way.
@@ -2966,6 +2982,7 @@ export function ProjectWorkspace() {
     // the open file was read before it finished. `revalidateCells` is declared
     // below, hence the ref.
     onEnvelopesRepaired: () => revalidateCellsRef.current(),
+    onMirrorSynced: (change) => onMirrorSyncedRef.current(change),
   })
   // The outbox warning is an immediate, provisional signal from the write
   // response. Clear it once the authoritative content-aware read for this
@@ -9423,13 +9440,9 @@ export function ProjectWorkspace() {
   // fetchProjectFiles source). Then open one file and confirm its bars stay
   // live-accurate (move on validation) rather than freezing at the snapshot value.
 
-  // AD-14 health-as-confidence (AQU-641): derive per-cell health on read from
-  // FTS similarity to validated cells, and supply it to the editor's automatic
-  // health stage. Without the overlay the
-  // endorsement path is binary (0% until Validate, then 100%) because the
-  // neighborhood-endorsement loop was never built — the graded score IS this
-  // overlay, so it is ON by default. Kill switch (revert to binary baseline):
-  // `localStorage.setItem("health-confidence-overlay","0")` then reload.
+  // AD-14 project-based health: client-side dual-axis WASM (Consistency +
+  // Naturalness) derived from this project's validated lines. Kill switch
+  // (revert to binary baseline): `localStorage.setItem("health-confidence-overlay","0")`.
   const confidenceOverlayEnabled = useMemo(() => {
     try {
       return localStorage.getItem("health-confidence-overlay") !== "0"
@@ -9437,29 +9450,65 @@ export function ProjectWorkspace() {
       return true
     }
   }, [])
-  const confidenceOverlayActive = healthCalculationsEnabled
-    && confidenceOverlayEnabled
-    && Boolean(project?.id && activeFileId && frontierSession?.jwt)
   // Reactive version of focusedCellIdRef (declared further down) for the agent
-  // panel's context wiring and for confidence scoring, which skips the cell
-  // being edited until focus leaves it.
+  // panel's context wiring and on-demand span localization.
   const [focusedCellId, setFocusedCellId] = useState<string | null>(null)
-  const confidence = useCellConfidence({
+  const fastIsoActive = healthCalculationsEnabled && confidenceOverlayEnabled && Boolean(activeFileId)
+  const fastIso = useFastIsoHealth({
     projectId: project?.id,
     fileId: activeFileId ?? undefined,
-    getToken: activeFileId ? () => getTokenForFile(activeFileId) : undefined,
+    lane: activeLane || undefined,
+    getToken: activeFileId && frontierSession?.jwt ? () => getTokenForFile(activeFileId) : undefined,
     cells: cellSummaries,
-    enabled: confidenceOverlayActive,
-    perHopDecay: project?.decaySettings?.perHopDecay,
+    enabled: fastIsoActive,
     focusedCellId,
   })
+  const { fastIsoIssuesByCellId, fastIsoBreakdownByCellId } = useMemo(() => {
+    if (!fastIsoActive || (fastIso.breakdowns.size === 0 && fastIso.natBreakdowns.size === 0)) {
+      return {
+        fastIsoIssuesByCellId: EMPTY_FASTISO_ISSUES,
+        fastIsoBreakdownByCellId: EMPTY_FASTISO_BREAKDOWNS,
+      }
+    }
+    const issuesMap = new Map<string, CellIssueLine[]>()
+    const breakdownMap = new Map<string, CellHealthBreakdown>()
+    const ids = new Set([...fastIso.breakdowns.keys(), ...fastIso.natBreakdowns.keys()])
+    for (const cellId of ids) {
+      const isoBreakdown = fastIso.breakdowns.get(cellId)
+      const isoSpanReport = fastIso.spanReports.get(cellId)
+      const natBreakdown = fastIso.natBreakdowns.get(cellId)
+      const natSpanReport = fastIso.natSpanReports.get(cellId)
+      issuesMap.set(
+        cellId,
+        formatDualHealthIssueLines({ isoBreakdown, isoSpanReport, natBreakdown, natSpanReport }),
+      )
+      breakdownMap.set(
+        cellId,
+        buildCellHealthBreakdown({
+          overall: fastIso.healthMap.get(cellId),
+          isoBreakdown,
+          isoSpanReport,
+          natBreakdown,
+          natSpanReport,
+          baseline: "validated",
+          corpusCount: fastIso.corpusCount,
+        }),
+      )
+    }
+    return { fastIsoIssuesByCellId: issuesMap, fastIsoBreakdownByCellId: breakdownMap }
+  }, [
+    fastIsoActive,
+    fastIso.breakdowns,
+    fastIso.natBreakdowns,
+    fastIso.spanReports,
+    fastIso.natSpanReports,
+    fastIso.healthMap,
+    fastIso.corpusCount,
+  ])
   const effectiveHealthMap = useMemo(() => {
-    if (!confidenceOverlayActive) return healthMap
-    // For synced projects, absence of automatic evidence is unknown — not the
-    // endorsement fallback's false zero. Validated cells and fetched estimates
-    // are seeded by useCellConfidence; the ribbon handles validation as 100 too.
-    return confidence.healthMap
-  }, [confidenceOverlayActive, healthMap, confidence.healthMap])
+    if (fastIsoActive) return fastIso.healthMap
+    return healthMap
+  }, [fastIsoActive, fastIso.healthMap, healthMap])
 
   // AQU-1104: built incrementally. Every commit bumps the store version, and
   // rebuilding this map from all summaries (a fresh Map plus an object per
@@ -10090,22 +10139,13 @@ export function ProjectWorkspace() {
   )
   const [focusedCellCanonicalRef, setFocusedCellCanonicalRef] = useState<string | null>(null)
 
-  // Scripture context for the chat dock's Summarize book/chapter buttons. A
-  // "Bible file" is one whose format is scripture (usfm/ebible/helloao), carries
-  // a corpus marker, or whose focused cell has a canonical ref. The chapter is
-  // the ref minus the verse, e.g. "GEN 1:1" → "GEN 1".
-  const bibleSummary = useMemo(() => {
-    if (!activeFile) return null
-    const isScripture =
-      ["usfm", "ebible", "helloao"].includes(activeFile.type) ||
-      Boolean(activeFile.corpusMarker) ||
-      Boolean(focusedCellCanonicalRef)
-    if (!isScripture) return null
-    const chapterRef = focusedCellCanonicalRef
-      ? focusedCellCanonicalRef.split(":")[0].trim()
-      : null
-    return { bookName: activeFile.name, chapterRef }
-  }, [activeFile, focusedCellCanonicalRef])
+  // Scripture context for the chat dock's Summarize book/chapter buttons.
+  // AQU-2497 (review, Nov 9): by the app's Scripture-content check, never by
+  // the sidebar folder (summary-prompts.ts says which files count).
+  const bibleSummary = useMemo(
+    () => bibleSummaryFor(activeFile, focusedCellCanonicalRef),
+    [activeFile, focusedCellCanonicalRef],
+  )
 
   // Parallel-bibles sidebar (helloao): open state persisted per project, plus
   // the canonical ref the panel follows. Fed by two signals, most recent
@@ -10219,6 +10259,25 @@ export function ProjectWorkspace() {
   // callback through this ref instead.
   const refreshAllFilesProgressRef = useRef(refreshAllFilesProgress)
   refreshAllFilesProgressRef.current = refreshAllFilesProgress
+  onMirrorSyncedRef.current = (change) => {
+    // If the DO `file.progress.updated` broadcast just landed for this sync,
+    // skip the duplicate HTTP-triggered refresh.
+    if (Date.now() - lastMirrorBroadcastAtRef.current < 1500) return
+    const pid = project?.id
+    if (!pid) return
+    if (change.filesMirrored > 0) {
+      invalidateProjectFileProgress(pid)
+      void refreshAllFilesProgressRef.current().catch(() => {})
+      refresh()
+    }
+    if (change.cellsMirrored > 0) {
+      const currentFile = activeFileIdRef.current
+      const touchesOpenFile =
+        currentFile !== null &&
+        (!change.touchedFileIds || change.touchedFileIds.includes(currentFile))
+      if (touchesOpenFile) revalidateCellsRef.current()
+    }
+  }
   const presenceStaleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const clearPresenceStaleTimer = useCallback(() => {
@@ -10292,6 +10351,7 @@ export function ProjectWorkspace() {
       // so a frame that lands mid-sync is owed another one.
       handleLinkUpstreamChanged = createLinkUpstreamChangedHandler({
         currentProjectId: () => pid,
+        jitterMs: 2000,
         revalidateStaleSource: () => staleSourceRefetchRef.current(),
         triggerLinkSync: async ({ filesChanged }) => {
           const synced = await syncStaleSourceNowRef.current()
@@ -10584,9 +10644,15 @@ export function ProjectWorkspace() {
               ))
             } else if (msg.t === "file.progress.updated") {
               if (msg.project !== pid) return
+              lastMirrorBroadcastAtRef.current = Date.now()
               // The frame names no lane; the record on screen is the open
-              // lane's (AQU-2118).
-              invalidateFileProgress(pid, msg.file, activeLaneRef.current)
+              // lane's (AQU-2118). A coalesced multi-file mirror sync carries
+              // `msg.files`, so drop the whole project's progress cache once.
+              if (msg.files && msg.files.length > 1) {
+                invalidateProjectFileProgress(pid)
+              } else {
+                invalidateFileProgress(pid, msg.file, activeLaneRef.current)
+              }
               void refreshAllFilesProgressRef.current().catch(() => {
                 // The next normal sidebar refresh retries a transient token or
                 // network failure. Do not turn a realtime hint into an
@@ -10602,10 +10668,15 @@ export function ProjectWorkspace() {
               // reload storm.
               if (fileInventoryChanged(msg, projectFileIdsRef.current)) {
                 refresh()
-              } else if (activeFileIdRef.current === msg.file) {
-                // The bulk uploader emits this final frame only after every
-                // concurrent chunk committed, so one full read is enough for
-                // a collaborator who already has that file open.
+              }
+              const currentFile = activeFileIdRef.current
+              const touchedOpenFile =
+                currentFile !== null &&
+                (currentFile === msg.file || (msg.files?.includes(currentFile) ?? false))
+              if (touchedOpenFile) {
+                // The bulk uploader or mirror sync emits this frame only after
+                // its cells committed, so one read is enough for a collaborator
+                // who already has a touched file open.
                 revalidateCellsRef.current()
               }
             } else if (msg.t === "project.settings.updated") {
@@ -12123,8 +12194,14 @@ export function ProjectWorkspace() {
   // AQU-2278: the card ranks the lines the footer counts, and names only the
   // drags it shows, by the app's one rule for a line (lib/cells/line-name.ts).
   const getStatusBarHealth = useCallback(
-    () => healthCardRows(cellSummaries, healthMap, countStructuralCells),
-    [cellSummaries, healthMap, countStructuralCells],
+    () => healthCardRows(cellSummaries, effectiveHealthMap, countStructuralCells),
+    [cellSummaries, effectiveHealthMap, countStructuralCells],
+  )
+  const statusBarProjectHealth = useMemo(
+    () => fastIsoActive
+      ? effectiveProjectHealth(cellSummaries, effectiveHealthMap, countStructuralCells)
+      : projectHealth,
+    [fastIsoActive, cellSummaries, effectiveHealthMap, countStructuralCells, projectHealth],
   )
   const healthCardNamer = useMemo(() => createHealthCardNamer(cellStore), [cellStore])
   const activeFileOrderedBy = activeFile ? fileOrderedBy(activeFile) : undefined
@@ -16775,10 +16852,15 @@ export function ProjectWorkspace() {
         hasVideo: Boolean(activeFile?.coreMediaUrl),
         isSubtitleFile,
         hasAudioCues: audioCueSibling !== null,
-        isScripture:
-          ["usfm", "ebible", "helloao"].includes(activeFile?.type ?? "") || Boolean(activeFile?.corpusMarker),
+        // AQU-2497 (review, Nov 9): by the app's Scripture-content check or a
+        // partner's Bible-edition import profile, not its sidebar folder.
+        isScripture: isScriptureBook({
+          type: activeFile?.type,
+          hasScriptureContent: activeFile?.hasScriptureContent,
+          importProfile: activeFile?.importProfile,
+        }),
       }),
-    [activeFile?.coreMediaUrl, activeFile?.type, activeFile?.corpusMarker, isSubtitleFile, audioCueSibling],
+    [activeFile?.coreMediaUrl, activeFile?.type, activeFile?.hasScriptureContent, activeFile?.importProfile, isSubtitleFile, audioCueSibling],
   )
   // AQU-2343: any file whose film panel shows starts from the film shares.
   const filmShown = showVideoPane && Boolean(activeFile?.coreMediaUrl)
@@ -16796,6 +16878,8 @@ export function ProjectWorkspace() {
     filmPresent: filmShown,
     start: mediaStart,
     left: dockLeft,
+    // AQU-2341 (review, Nov 9): under the search results its keys stand down.
+    covered: searchExpandedQuery !== null,
     // A hidden text panel stays mounted (frozen, or a tab behind the film), so
     // a cell being edited would keep focus and keep taking keystrokes out of
     // sight. Blurring runs the editor's real path: TipTap commits the text,
@@ -20745,7 +20829,7 @@ export function ProjectWorkspace() {
       progress={editorStatusBarProgress}
       getHealthByCell={getStatusBarHealth}
       nameCells={nameStatusBarCells}
-      projectHealth={projectHealth}
+      projectHealth={statusBarProjectHealth}
       staleSourceCount={staleCellIds.size}
       onJumpToCell={jumpToCellId}
     />
@@ -21575,7 +21659,13 @@ export function ProjectWorkspace() {
             className="relative flex h-full w-full flex-col"
             {...(timelineStacked ? { "data-media-editor": "" } : {})}
           >
+            {/* AQU-2341 (review, Nov 9): everything the expanded results cover
+                is inert while they do, so neither the focus nor a key reaches
+                a view nobody can see. Two stretches, because the results (and
+                the drafting pill over them) sit between and stay live. */}
+            <UnderSearchResults covered={searchExpandedQuery !== null}>
             <ExtensionsBar choice={extensionEditorChoice} fileId={activeFile?.id ?? null} />
+            </UnderSearchResults>
             {/* FRO-309: Expanded search results overlay */}
             {searchExpandedQuery !== null && (
               <div className="absolute inset-0 z-20 bg-background">
@@ -21607,6 +21697,7 @@ export function ProjectWorkspace() {
                 canControl={currentRoleLevel >= ROLE.CONTRIBUTOR}
               />
             )}
+            <UnderSearchResults covered={searchExpandedQuery !== null}>
             {timelineStacked && activeFile && project ? (
               // Media redesign, layout: ONE 40 px bar for the whole view, in
               // two groups (canvas board 55, option E). Left: the timeline's
@@ -21645,7 +21736,9 @@ export function ProjectWorkspace() {
                 }
               />
             ) : null}
-            <div className="min-h-0 flex-1">
+            {/* Its own stacking context, under the expanded search results
+                above (AQU-2341; see MEDIA_VIEW_BODY_CLASS). */}
+            <div className={MEDIA_VIEW_BODY_CLASS}>
               {/* 2026-08-07: ONE EditorTable across both lenses; the media lens
                   stacks the timeline above it. The provider wraps both so the
                   table's row actions work identically in either position. */}
@@ -21717,6 +21810,8 @@ export function ProjectWorkspace() {
                   <Suspense fallback={<LoadingPanel label={t("common.loading")} />}>
                   <TimelineEditor
                     cells={timelineCells}
+                    // AQU-2341 (review, Nov 9): under the search results its keys stand down.
+                    covered={searchExpandedQuery !== null}
                     sourceClipExtras={sourceClipExtras}
                     // AQU-1758: a book's text has no times to drag it to.
                     sequenceOrdered={!activeFileTimeOrdered}
@@ -22176,7 +22271,11 @@ export function ProjectWorkspace() {
             onCompleteSingle={handleCompleteSingle} onPrefetchCompletion={prefetchSingleEvidence} onCompleteBatch={completeBatch}
             onCompleteParagraph={handleCompleteParagraph}
             onAlignStyles={handleAlignStyles}
-            healthMap={tableHealthMap} infractions={tableInfractions} rules={rules}
+            healthMap={tableHealthMap}
+            fastIsoSpansByCellId={fastIsoActive ? fastIso.spansByCellId : undefined}
+            fastIsoIssuesByCellId={fastIsoActive ? fastIsoIssuesByCellId : undefined}
+            fastIsoBreakdownByCellId={fastIsoActive ? fastIsoBreakdownByCellId : undefined}
+            infractions={tableInfractions} rules={rules}
             isBacktranslationConfigured={isBacktranslationConfigured}
             onBacktranslate={runBacktranslation}
             onSaveBacktranslation={saveBacktranslation}
@@ -22324,6 +22423,7 @@ export function ProjectWorkspace() {
                 onClose={() => setFootnoteViewMode("off")}
               />
             )}
+            </UnderSearchResults>
           </div>
         ) : (
           <CellAreaPlaceholder
@@ -22648,7 +22748,7 @@ export function ProjectWorkspace() {
                 progress={editorStatusBarProgress}
                 getHealthByCell={getStatusBarHealth}
                 nameCells={nameStatusBarCells}
-                projectHealth={projectHealth}
+                projectHealth={statusBarProjectHealth}
                 staleSourceCount={staleCellIds.size}
                 onJumpToCell={jumpToCellId}
                 checksPending={health.infractionsPending}

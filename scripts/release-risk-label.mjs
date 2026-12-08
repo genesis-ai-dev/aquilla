@@ -8,7 +8,7 @@
 // Usage: node scripts/release-risk-label.mjs <pr-number>
 //   GITHUB_TOKEN   pull-requests: write
 import { pathToFileURL } from "node:url"
-import { APPROVED_LABEL, RISK_LABEL_PREFIX, classifyFiles, riskLabelsFor } from "./release-risk.mjs"
+import { APPROVED_LABEL, RISK_LABEL_PREFIX, classifyFiles, riskLabelsFor, ungatedHoldingAreas } from "./release-risk.mjs"
 
 const REPO = "genesis-ai-dev/aquilla"
 
@@ -52,15 +52,16 @@ async function main() {
   if (!number || !token) throw new Error("usage: GITHUB_TOKEN=… node scripts/release-risk-label.mjs <pr-number>")
   const files = await prFiles(number, token)
   const { areas, pathHolds } = classifyFiles(files)
+  const ungated = ungatedHoldingAreas(areas)
   const pr = await githubApi(`/pulls/${number}`, { token })
   const current = (pr?.labels ?? []).map((label) => label.name)
   const { add, remove } = labelDelta(current, areas)
   if (add.length) await githubApi(`/issues/${number}/labels`, { token, method: "POST", body: { labels: add } })
   for (const label of remove) await githubApi(`/issues/${number}/labels/${encodeURIComponent(label)}`, { token, method: "DELETE" })
-  console.log(JSON.stringify({ number, files: files.length, areas, pathHolds, add, remove }))
+  console.log(JSON.stringify({ number, files: files.length, areas, pathHolds, ungated, add, remove }))
   if (process.env.GITHUB_OUTPUT) {
     const { appendFileSync } = await import("node:fs")
-    appendFileSync(process.env.GITHUB_OUTPUT, `holds=${pathHolds}\nareas=${areas.join(",")}\n`)
+    appendFileSync(process.env.GITHUB_OUTPUT, `holds=${pathHolds}\nareas=${areas.join(",")}\nungated=${ungated.join(",")}\n`)
   }
 }
 

@@ -85,7 +85,7 @@ import { applyRowOverlays } from "./editor-row-overlays"
 import type { ScoredPair } from "@/lib/search/dual-index"
 import { infractionSeverity, type TranslationRule, type RuleInfraction, type ProjectRecord, type ProjectTtsSettings, type OrderedBy, type FileType } from "@/lib/parsers/types"
 import { translateRuleName } from "@/lib/lqa/builtin-resolver"
-import { formatCellIssueLine, summarizeCellIssues } from "@/lib/rules/cell-issue-summary"
+import { formatCellIssueLine, summarizeCellIssues, type CellIssueLine } from "@/lib/rules/cell-issue-summary"
 import { formatInfractionReason } from "@/lib/rules/format-infraction"
 import { CellIssueLines } from "@/components/cell/CellIssueLines"
 import { isPartnerScriptureCell } from "@/lib/partners/registry"
@@ -116,6 +116,8 @@ import { needsAttentionFromConfidence, resolveDecayConfig } from "@/lib/health/d
 import { readValidationCount, readValidationCountAudio } from "@/lib/progress/read-validation-count"
 import { StaleSourceIndicator } from "./StaleSourceIndicator"
 import { HealthRibbon } from "./HealthRibbon"
+import { CellHealthTab } from "@/components/cell/CellHealthTab"
+import type { CellHealthBreakdown } from "@/lib/health/fastiso-mapping"
 import { type HealthRibbonPoint } from "@/lib/health/health-ribbon"
 import { createScopedRibbonCache } from "@/lib/health/scoped-ribbon"
 import { useHealthCalculationsEnabled } from "@/lib/health/kill-switch"
@@ -146,6 +148,7 @@ import {
 import { EMPTY_GLOSS_READING, type GlossReading } from "@/lib/completion/gloss-record"
 import { ContextualDraftCard } from "./contextual/ContextualDraftCard"
 import { CellActionRail, RailButton, isInteractiveTarget } from "./CellActionRail"
+import { CellFormattingMenu } from "./cell/CellFormattingMenu"
 import { AlignStylesButton } from "./cell/AlignStylesButton"
 import { PassToStyleSegmentsButton } from "./cell/PassToStyleSegmentsButton"
 import { useStyleSegmentEdgeDrag } from "./cell/useStyleSegmentEdgeDrag"
@@ -1091,6 +1094,12 @@ interface EditorTableProps {
    *  Omit to hide the overflow action (callers that are not the editor). */
   onAlignStyles?: (cell: CellData) => void | Promise<boolean>
   healthMap: Map<string, number>
+  /** FastIso client-side sub-span anomaly overlays (per cell). Optional. */
+  fastIsoSpansByCellId?: ReadonlyMap<string, HealthDisplaySpan[]>
+  /** FastIso diagnostic lines appended to the HealthRibbon popover (per cell). Optional. */
+  fastIsoIssuesByCellId?: ReadonlyMap<string, CellIssueLine[]>
+  /** Project-based Consistency + Naturalness breakdown shown in Cell Details -> Health. Optional. */
+  fastIsoBreakdownByCellId?: ReadonlyMap<string, CellHealthBreakdown>
   infractions?: Map<string, RuleInfraction[]>
   rules?: TranslationRule[]
   // onInfractionClick moved to EditorActionsContext (FRO perf cleanup) — pure
@@ -1360,6 +1369,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
   isCompletionConfigured, isCompletionAvailable,
   completing, examples, errors, previews, exampleOriginFor, onClearCellErrors,
   onCompleteSingle, onPrefetchCompletion, onCompleteBatch, onCompleteParagraph, onAlignStyles, healthMap,
+  fastIsoSpansByCellId, fastIsoIssuesByCellId, fastIsoBreakdownByCellId,
   infractions = EMPTY_INFRACTION_MAP, rules = [],
   isBacktranslationConfigured, onBacktranslate, backtranslating, backtranslationErrors,
   backtranslationByCellId,
@@ -3474,6 +3484,9 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
           cellError={errors.get(cell.id)}
           previewText={markedPreviewText(cell, previews.get(cell.id))}
           healthRibbonPoint={healthRibbonByCellId.get(cell.id) ?? HEALTH_DISABLED_POINT}
+          fastIsoSpans={fastIsoSpansByCellId?.get(cell.id)}
+          fastIsoIssues={fastIsoIssuesByCellId?.get(cell.id)}
+          fastIsoBreakdown={fastIsoBreakdownByCellId?.get(cell.id)}
           cellInfractions={infractions.get(cell.id) ?? EMPTY_INFRACTIONS}
           ruleMap={ruleMap}
           onCompleteSingle={onCompleteSingle}
@@ -4940,6 +4953,9 @@ interface MemoizedRowProps {
   cellError?: string
   previewText?: string
   healthRibbonPoint: HealthRibbonPoint
+  fastIsoSpans?: readonly HealthDisplaySpan[]
+  fastIsoIssues?: readonly CellIssueLine[]
+  fastIsoBreakdown?: CellHealthBreakdown
   /** AQU-2654: this cell's slice of the table's `infractions` map. */
   cellInfractions: RuleInfraction[]
   ruleMap: Map<string, TranslationRule>
@@ -5183,7 +5199,7 @@ function RowWithUiState(props: Omit<MemoizedRowProps, "isEditorActive" | "isRowF
 
 const MemoizedRow = React.memo(function MemoizedRow(props: MemoizedRowProps) {
   const {
-    cell, linkedTakes, audioColumn, audioOnlyLane, cellExamples, exampleOriginFor, completingState, cellError, previewText, healthRibbonPoint, cellInfractions,
+    cell, linkedTakes, audioColumn, audioOnlyLane, cellExamples, exampleOriginFor, completingState, cellError, previewText, healthRibbonPoint, fastIsoSpans, fastIsoIssues, fastIsoBreakdown, cellInfractions,
     isBacktranslating, backtranslationError, openCommentCount,
     rowIndex, contentNumber, versePart, gridCols, castGutter, ttsSettings,
     onDragStart: onDragStartParent, onDragEnter: onDragEnterParent,
@@ -5338,6 +5354,9 @@ const MemoizedRow = React.memo(function MemoizedRow(props: MemoizedRowProps) {
         highlights={highlights}
         error={error}
         healthRibbonPoint={healthRibbonPoint}
+        fastIsoSpans={fastIsoSpans}
+        fastIsoIssues={fastIsoIssues}
+        fastIsoBreakdown={fastIsoBreakdown}
         cellInfractions={activeInfractions}
         waivedInfractions={waivedInfractions}
         ruleMap={ruleMap}
@@ -5533,6 +5552,9 @@ interface EditorRowProps {
   highlights: ReturnType<typeof buildHighlightsFromExamples>
   error?: string
   healthRibbonPoint: HealthRibbonPoint
+  fastIsoSpans?: readonly HealthDisplaySpan[]
+  fastIsoIssues?: readonly CellIssueLine[]
+  fastIsoBreakdown?: CellHealthBreakdown
   cellInfractions: RuleInfraction[]
   waivedInfractions: RuleInfraction[]
   ruleMap: Map<string, TranslationRule>
@@ -6468,7 +6490,7 @@ function EditorRow({
   onRowFocusPin, onRowFocusRelease, onClearCellErrors, onActivateEditor, getEditorActivationVersion, onDeactivateEditor,
   username, activeLane = "", editable, canValidate, canEditSource, sourceReadOnlyReason, readOnlyReason, isCompletionConfigured, isCompletionAvailable, isLoading,
   completionPreview, loadingPhase,
-  cellExamples, exampleOriginFor, highlights, error, healthRibbonPoint,
+  cellExamples, exampleOriginFor, highlights, error, healthRibbonPoint, fastIsoSpans, fastIsoIssues, fastIsoBreakdown,
   cellInfractions, waivedInfractions, ruleMap,
   onCompleteSingle,
   onCompleteParagraph, onAlignStyles, paragraphGroupSize, paragraphDraftableCount, paragraphGroupInFlight,
@@ -7307,6 +7329,14 @@ function EditorRow({
     return out
   }, [cellInfractions, waivedInfractions, waivedKeys, ruleSeverity])
   const healthDisplaySpans = useMemo<HealthDisplaySpan[]>(() => {
+    if (
+      fastIsoSpans
+      && fastIsoSpans.length > 0
+      && cell.status !== "validated"
+      && (liveTargetText == null || liveTargetText === visibleTranslated)
+    ) {
+      return [...fastIsoSpans]
+    }
     if (!healthScoreColorCoding || !cell.aiDrafted) return []
     const draftText = liveTargetText ?? visibleTranslated
     if (!draftText?.trim()) return []
@@ -7330,6 +7360,8 @@ function EditorRow({
         : undefined,
     }))
   }, [
+    fastIsoSpans,
+    cell.status,
     healthScoreColorCoding,
     cell.aiDrafted,
     cell.aiDraft?.exampleIds,
@@ -8543,6 +8575,10 @@ function EditorRow({
     () => summarizeCellIssues(cellInfractions, ruleMap, t),
     [cellInfractions, ruleMap, t],
   )
+  const ribbonIssueLines = useMemo(
+    () => (fastIsoIssues && fastIsoIssues.length > 0 ? [...issueLines, ...fastIsoIssues] : issueLines),
+    [issueLines, fastIsoIssues],
+  )
   const issueHint = issueLines.length === 0 && cellNeedsAttention
     ? t("editor.issues.notYetValidated")
     : undefined
@@ -8650,10 +8686,18 @@ function EditorRow({
   // AQU-354: does a rail control specifically hold focus? Used to pin the rail
   // open (an in-progress interaction must never be idle-collapsed).
   const [railHasFocus, setRailHasFocus] = useState(false)
-  // AQU-200: the rail's `⋯` overflow. Lifted here (rather than owned by
-  // CellActionRail) because the rail's pin has to know about it — the popup
-  // portals out of the rail, so onFocusCapture can't.
-  const [railOverflowOpen, setRailOverflowOpen] = useState(false)
+  // AQU-200 / AQU-2874: which of the rail's popups is open — its `⋯` overflow
+  // or its formatting menu. Lifted here (rather than owned by CellActionRail)
+  // because the rail's pin has to know: both popups portal OUT of the rail, so
+  // onFocusCapture never sees the focus that moved into them. ONE piece of
+  // state for both, because at most one can be open (the row re-renders on
+  // every change here — decision 0013 — and opening one popup with another
+  // already open closes it, which is what a user expects anyway).
+  const [railPopup, setRailPopup] = useState<"overflow" | "formatting" | null>(null)
+  const railOverflowOpen = railPopup === "overflow"
+  const railFormattingOpen = railPopup === "formatting"
+  const setRailOverflowOpen = (open: boolean) => setRailPopup(open ? "overflow" : null)
+  const setRailFormattingOpen = (open: boolean) => setRailPopup(open ? "formatting" : null)
 
   // ── Expansion state ───────────────────────────────────────────────────────
   // AQU-2654: `getAlignmentModel` and `getStatisticalBt` are identity-stable
@@ -8779,6 +8823,7 @@ function EditorRow({
     showMicDeniedHelp,
     showGenerateConfirm,
     overflowOpen: railOverflowOpen,
+    formattingOpen: railFormattingOpen,
     hasFocusWithin,
     remoteChangedWhileFocused,
   })
@@ -9325,10 +9370,13 @@ function EditorRow({
         // inside its own popup, which portals out of this row — that Escape
         // never reaches here and base-ui dismisses it as before.
         onKeyDownCapture={(event) => {
-          if (event.key !== "Escape" || !railOverflowOpen) return
+          if (event.key !== "Escape") return
+          // AQU-2874: the formatting menu opens the same way (caret kept in
+          // the editor), so its Escape needs the same shield.
+          if (railPopup === null) return
           event.preventDefault()
           event.stopPropagation()
-          setRailOverflowOpen(false)
+          setRailPopup(null)
         }}
       >
         {/* AQU-1333: caret park for the activation window. Inert and invisible
@@ -9350,7 +9398,7 @@ function EditorRow({
             point={healthRibbonPoint}
             hasMajorIssue={hasMajorInfraction}
             hasIssue={hasAnyIssue}
-            issues={issueLines}
+            issues={ribbonIssueLines}
             issueHint={issueHint}
             className="top-0 bottom-0 md:hidden"
             testId="health-ribbon-mobile"
@@ -9904,7 +9952,7 @@ function EditorRow({
               point={healthRibbonPoint}
               hasMajorIssue={hasMajorInfraction}
               hasIssue={hasAnyIssue}
-              issues={issueLines}
+              issues={ribbonIssueLines}
               issueHint={issueHint}
               className="hidden md:block"
             />
@@ -10469,6 +10517,21 @@ function EditorRow({
               // so it costs at most one extra button on a minority of rows.
               primary={
                 <>
+                  {/* AQU-2874: the visible way into Bold/Italic. Only while
+                      this row's cell IS the open editor — formatting needs a
+                      caret to act on, and the read surface has none. An IDML
+                      cell keeps the button and explains where that file's
+                      formatting lives instead (the selection bubble is not
+                      mounted there at all), so formatting is never silently
+                      missing. */}
+                  {isEditorActive && editable && !isLoading && !lockHolderLabel && (
+                    <CellFormattingMenu
+                      getEditor={() => translatedEditorRef.current?.getEditor() ?? null}
+                      styleSegmentsOnly={Boolean(idmlConfiguration) && !idmlPreview}
+                      open={railFormattingOpen}
+                      onOpenChange={setRailFormattingOpen}
+                    />
+                  )}
                   {/* Media redesign slice 2 (P2.3): no AI drafting in a
                       language that delivers Audio and no text. */}
                   {!audioOnlyLane && (
@@ -10785,48 +10848,14 @@ function EditorRow({
               icon: <Activity className="h-3 w-3" />,
               label: t("editor.expansion.retrievalSupport"),
               renderContent: () => (
-                <div className="space-y-1.5 py-3 text-xs text-muted-foreground">
-                  {healthRibbonPoint.stage === "validated" ? (
-                    <>
-                      <p className="font-medium text-foreground">{t("agentWorkspace.assuranceValidated")}</p>
-                      <p>
-                        {cellInfractions.length > 0
-                          ? t("editor.assurance.validatedWithInfractions")
-                          : t("editor.assurance.validatedClean")}
-                      </p>
-                    </>
-                  ) : healthRibbonPoint.stage === "automatic" ? (
-                    healthValue === undefined ? (
-                      <p>{t("agentWorkspace.healthAwaiting")}</p>
-                    ) : (
-                      <>
-                        <p>
-                          {t("agentWorkspace.cellEstimate")} <span className="font-medium text-foreground">{Math.round(healthValue)}%</span>
-                          {smoothedHealthValue !== undefined && (
-                            <> {t("agentWorkspace.localTrend")} <span className="font-medium text-foreground">{Math.round(smoothedHealthValue)}%</span></>
-                          )}
-                        </p>
-                        <p>
-                          {cellNeedsAttention
-                            ? t("editor.assurance.lowerSupport")
-                            : t("editor.assurance.betterSupport")}
-                        </p>
-                      </>
-                    )
-                  ) : healthValue === undefined ? (
-                    <p>{t("agentWorkspace.sourceEvidenceUnavailable")}</p>
-                  ) : (
-                    <>
-                      <p>
-                        {t("agentWorkspace.sourceEvidence")} <span className="font-medium text-foreground">{Math.round(healthValue)}%</span>
-                        {smoothedHealthValue !== undefined && (
-                          <> {t("agentWorkspace.localTrend")} <span className="font-medium text-foreground">{Math.round(smoothedHealthValue)}%</span></>
-                        )}
-                      </p>
-                      <p>{t("agentWorkspace.sourceEvidenceHelp")}</p>
-                    </>
-                  )}
-                </div>
+                <CellHealthTab
+                  point={healthRibbonPoint}
+                  healthValue={healthValue}
+                  smoothedHealthValue={smoothedHealthValue}
+                  cellNeedsAttention={cellNeedsAttention}
+                  infractionCount={cellInfractions.length}
+                  breakdown={fastIsoBreakdown}
+                />
               ),
             },
             {

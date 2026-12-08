@@ -26,6 +26,14 @@
 // src/lib/dub/dub-link.ts). An older one a newer one replaced is left as it is
 // and reported.
 //
+// REFERENCES (review Dec 8). An import's link is no longer a reference, so an
+// older Dub would lose its row, its pairings and Pull. Fixed in the data: each
+// converted episode's Dub gets its Subtitles file as a reference and the
+// Subtitles file gets its Dub, both ways, as ordinary `file.references.set`
+// events (the References panel's own write), each list keeping what the file
+// already had. A file that already refers to the other is left alone, so a
+// re-run finds nothing to do.
+//
 // THE WRITE. Ordinary `file.rename` events, the app's own rename, so History
 // and every open copy see a rename: the canonical events row with a
 // server_seq, and the projection's own update of `files.name`, in one batch
@@ -99,7 +107,8 @@ export async function listConversionCandidates(
  * whose source lines live only in its revision manifest.
  */
 export const PROJECT_FILES_SQL = `SELECT id, name, role, anchor_file_id, deleted_at,
-         cell_count, filled_count, approved_count
+         cell_count, filled_count, approved_count,
+         (COALESCE(NULLIF(meta, ''), '{}')::jsonb -> 'references')::text AS references
     FROM files
    WHERE project_id = ?
    ORDER BY id`
@@ -113,12 +122,20 @@ export interface ProjectFileRow {
   cell_count: number
   filled_count: number
   approved_count: number
+  /** The file's added references (`files.meta.references`). */
+  references?: string[] | null
+}
+
+function asReferences(value: unknown): string[] {
+  const list = typeof value === "string" ? (() => { try { return JSON.parse(value) as unknown } catch { return [] } })() : value
+  return Array.isArray(list) ? list.filter((x): x is string => typeof x === "string" && x.length > 0) : []
 }
 
 export async function loadProjectFiles(db: AquillaDb, projectId: string): Promise<ProjectFileRow[]> {
   const { results } = await db.prepare(PROJECT_FILES_SQL).bind(projectId).all<ProjectFileRow>()
   return results.map((r) => ({
     ...r,
+    references: asReferences(r.references),
     cell_count: Number(r.cell_count ?? 0),
     filled_count: Number(r.filled_count ?? 0),
     approved_count: Number(r.approved_count ?? 0),
@@ -223,6 +240,16 @@ export interface ConvertEpisode {
   pairings: number
   /** M3: heard lines that take a character or camera from their subtitles. */
   inherits: number
+  /** References still to add: the Dub → its Subtitles file, the Subtitles → its Dub. */
+  referencesToAdd: number
+}
+
+/** One file's reference list as it will stand. */
+export interface ReferenceWrite {
+  fileId: string
+  /** The list the plan saw. */
+  from: string[]
+  to: string[]
 }
 
 export type RefusalReason = "anchor-missing" | "anchor-deleted" | "replaced" | "name-taken"
@@ -244,6 +271,8 @@ export interface ProjectConversionPlan {
   renames: FileRename[]
   /** M3: the characters to write, per Dub file. */
   characters: { fileId: string; changes: InheritedCharacter[] }[]
+  /** The reference lists to write (each file sees the other). */
+  references: ReferenceWrite[]
 }
 
 const NO_HOLDINGS: FileHoldings = { takes: 0, approvedTakes: 0, castLines: 0 }
@@ -359,6 +388,7 @@ export function planProjectConversion(
     refused: [],
     renames: [],
     characters: [],
+    references: [],
   }
 
   const groups = [...cueFilesByAnchor(files).entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -414,8 +444,13 @@ export function planProjectConversion(
     const dubHeld = holdings.byFile.get(cue.id) ?? NO_HOLDINGS
     const subBecomes = anchor.name.trim() === subtitlesTo ? null : subtitlesTo
     const dubBecomes = cue.name.trim() === dubTo ? null : dubTo
+    const referenceWrites: ReferenceWrite[] = []
+    for (const [f, other] of [[cue, anchor.id], [anchor, cue.id]] as const) {
+      const now = f.references ?? []
+      if (!now.includes(other)) referenceWrites.push({ fileId: f.id, from: [...now], to: [...now, other] })
+    }
     plan.episodes.push({
-      status: subBecomes || dubBecomes ? "convert" : "already-converted",
+      status: subBecomes || dubBecomes || referenceWrites.length > 0 ? "convert" : "already-converted",
       subtitles: {
         fileId: anchor.id,
         name: anchor.name,
@@ -438,7 +473,9 @@ export function planProjectConversion(
       pairings:
         (holdings.pairings.get(pairKey(anchor.id, cue.id)) ?? 0) + (holdings.pairings.get(pairKey(cue.id, anchor.id)) ?? 0),
       inherits: holdings.inherited?.get(cue.id)?.length ?? 0,
+      referencesToAdd: referenceWrites.length,
     })
+    plan.references.push(...referenceWrites)
     const inherited = holdings.inherited?.get(cue.id)
     if (inherited?.length) plan.characters.push({ fileId: cue.id, changes: inherited })
     if (subBecomes) {
@@ -484,15 +521,19 @@ export function formatProjectPlan(plan: ProjectConversionPlan, opts: { applied?:
         ? `    Characters      → ${n(ep.inherits, "heard line")} take the character/camera of their paired subtitles (empty fields only)`
         : `    Characters      → nothing to take from the subtitles`,
     )
-    out.push(`    Delivers        → the Dub starts Audio (nothing written: that is the default)`)
+    out.push(
+      ep.referencesToAdd > 0
+        ? `    References      → ${n(ep.referencesToAdd, "reference")} added, so each file shows the other`
+        : `    References      → each file already shows the other`,
+    )
   }
   for (const r of plan.refused) out.push(`  CANNOT CONVERT "${r.name}" (${r.fileId}): ${r.detail}`)
   if (plan.episodes.length === 0 && plan.refused.length === 0) out.push(`  no dubbing files`)
   const characterWrites = plan.characters.reduce((sum, c) => sum + c.changes.length, 0)
-  if (!opts.applied && (plan.renames.length > 0 || characterWrites > 0)) {
+  if (!opts.applied && (plan.renames.length > 0 || characterWrites > 0 || plan.references.length > 0)) {
     out.push(
       `  Nothing changes until the deploy runs it for real (${n(plan.renames.length, "rename")}, ` +
-        `${n(characterWrites, "character write")} planned).`,
+        `${n(characterWrites, "character write")}, ${n(plan.references.length, "reference list")} planned).`,
     )
   }
   return out.join("\n")
@@ -624,4 +665,68 @@ export async function writeInheritedCharacters(
     written += chunk.length
   }
   return written
+}
+
+// ---------------------------------------------------------------------------
+// References (review Dec 8)
+
+export function referencesEventId(projectId: string, fileId: string, serverSeq: number): string {
+  const hex = createHash("sha256").update(`dub-conversion-references:${projectId}:${fileId}:${serverSeq}`).digest("hex")
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+}
+
+/** The `file.references.set` event for one file, as the References panel sends it. */
+export function referencesEvent(projectId: string, write: ReferenceWrite, author: string, now: number, serverSeq: number) {
+  return {
+    id: referencesEventId(projectId, write.fileId, serverSeq),
+    schemaVersion: 1,
+    projectId,
+    fileId: write.fileId,
+    cellId: null,
+    parentId: null,
+    kind: "file.references.set" as const,
+    author,
+    payload: { references: write.to },
+    clientTs: now,
+    serverTs: now,
+    serverSeq,
+  }
+}
+
+/**
+ * Write each reference list as a `file.references.set` event, the same path
+ * as the renames. Re-checked against the database first: a file whose list
+ * changed since the dry run is re-planned from what it holds now (its own
+ * references kept, the other file added), and one that already refers to the
+ * other file is skipped.
+ */
+export async function writeReferences(
+  db: AquillaDb,
+  projectId: string,
+  writes: readonly ReferenceWrite[],
+  author: string,
+): Promise<number> {
+  const current = new Map((await loadProjectFiles(db, projectId)).map((f) => [f.id, f.references ?? []]))
+  const live: ReferenceWrite[] = []
+  for (const w of writes) {
+    const now = current.get(w.fileId)
+    if (!now) continue
+    const added = w.to.filter((id) => !w.from.includes(id))
+    if (added.every((id) => now.includes(id))) continue
+    live.push({ fileId: w.fileId, from: now, to: [...now, ...added.filter((id) => !now.includes(id))] })
+  }
+  for (let i = 0; i < live.length; i += RENAME_CHUNK) {
+    const chunk = live.slice(i, i + RENAME_CHUNK)
+    const firstSeq = await allocateSeqRange(db, projectId, chunk.length)
+    const now = Date.now()
+    const events = chunk.map((w, j) => referencesEvent(projectId, w, author, now, firstSeq + j))
+    const stmts: AquillaStatement[] = buildBulkEventInsertStmts(
+      db,
+      events.map(({ payload, ...e }) => ({ ...e, payloadJson: JSON.stringify(payload) })),
+    )
+    for (const event of events) buildEventProjectionStmts(db, event, stmts)
+    stmts.push(buildSettleSeqRangeStmt(db, projectId, firstSeq))
+    await db.batch(stmts)
+  }
+  return live.length
 }

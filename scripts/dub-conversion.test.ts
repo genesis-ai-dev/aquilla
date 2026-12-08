@@ -20,6 +20,7 @@ import {
   loadInheritedCharacters,
   writeInheritedCharacters,
   subtitlesTargetName,
+  writeReferences,
   writeRenames,
   type ProjectFileRow,
 } from "./dub-conversion"
@@ -79,18 +80,32 @@ describe("planProjectConversion", () => {
     expect(text).toContain(`"${EP}" (805 subtitle lines, 790 translated, 700 approved`)
     expect(text).toContain(`→ "${EP} · Dub"`)
     expect(text).toContain("650 → the link, Subtitles → Dub, one way")
-    expect(text).toContain("the Dub starts Audio (nothing written")
-    expect(text).toContain("Nothing changes until the deploy runs it for real (2 renames, 0 character writes planned)")
+    // Each file gets the other as a reference, keeping what it had.
+    expect(plan.references).toEqual([
+      { fileId: CUE, from: [], to: [SUB] },
+      { fileId: SUB, from: [], to: [CUE] },
+    ])
+    expect(text).toContain("References      → 2 references added, so each file shows the other")
+    expect(text).toContain("Nothing changes until the deploy runs it for real (2 renames, 0 character writes, 2 reference lists planned)")
   })
 
   it("skips an episode already converted, and renames only the half that is not", () => {
-    const done = planProjectConversion(P, [file(SUB, `${EP} · Subtitles`), cue(CUE, `${EP} · Dub`, SUB)])
+    const done = planProjectConversion(P, [
+      file(SUB, `${EP} · Subtitles`, { references: ["other", CUE] }),
+      cue(CUE, `${EP} · Dub`, SUB, { references: [SUB] }),
+    ])
+    expect(done.references).toEqual([])
     expect(done.renames).toEqual([])
     expect(done.episodes[0].status).toBe("already-converted")
     expect(formatProjectPlan(done)).toContain("already converted, skipped")
 
-    const half = planProjectConversion(P, [file(SUB, `${EP} · Subtitles`), cue(CUE, `${EP} · audio cues`, SUB)])
+    const half = planProjectConversion(P, [file(SUB, `${EP} · Subtitles`, { references: ["other"] }), cue(CUE, `${EP} · audio cues`, SUB)])
     expect(half.renames).toEqual([{ fileId: CUE, from: `${EP} · audio cues`, to: `${EP} · Dub` }])
+    // A file's own references are kept; only the other file is added.
+    expect(half.references).toEqual([
+      { fileId: CUE, from: [], to: [SUB] },
+      { fileId: SUB, from: ["other"], to: ["other", CUE] },
+    ])
   })
 
   it("converts the newest cue file and reports the older one it replaced, untouched", () => {
@@ -195,7 +210,7 @@ const SCHEMA = `
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, role TEXT, anchor_file_id TEXT,
     event_id TEXT NOT NULL DEFAULT 'seed', deleted_at BIGINT, updated_at BIGINT,
     cell_count INTEGER NOT NULL DEFAULT 0, filled_count INTEGER NOT NULL DEFAULT 0,
-    approved_count INTEGER NOT NULL DEFAULT 0
+    approved_count INTEGER NOT NULL DEFAULT 0, meta TEXT NOT NULL DEFAULT '{}'
   );
   CREATE TABLE cells (
     project_id TEXT NOT NULL, file_id TEXT NOT NULL, cell_id TEXT NOT NULL, side TEXT NOT NULL,
@@ -318,10 +333,18 @@ describe("against Postgres", () => {
 
     // Replaying the same renames writes no second copy.
     await writeRenames(db, "p207", plan.renames, "maintenance")
-    expect((await pg.query(`SELECT count(*)::int AS n FROM events`)).rows[0]).toEqual({ n: 2 })
-    // And a re-plan finds nothing left to rename.
+    expect((await pg.query(`SELECT count(*)::int AS n FROM events WHERE kind = 'file.rename'`)).rows[0]).toEqual({ n: 2 })
+    // The references, both ways, as file.references.set events; a second
+    // write and a re-plan find nothing to do.
+    expect(await writeReferences(db, "p207", plan.references, "maintenance")).toBe(2)
+    const metas = await pg.query<{ id: string; meta: string }>(`SELECT id, meta FROM files WHERE project_id = 'p207' ORDER BY id`)
+    expect(metas.rows.map((r) => JSON.parse(r.meta).references)).toEqual([[CUE], [SUB]])
+    expect((await pg.query(`SELECT count(*)::int AS n FROM events WHERE kind = 'file.references.set'`)).rows[0]).toEqual({ n: 2 })
+    expect(await writeReferences(db, "p207", plan.references, "maintenance")).toBe(0)
+    // And a re-plan finds nothing left to rename or add.
     const again = planProjectConversion({ projectId: "p207", projectName: null }, await loadProjectFiles(db, "p207"))
     expect(again.renames).toEqual([])
+    expect(again.references).toEqual([])
     expect(again.episodes[0].status).toBe("already-converted")
 
     // Renamed back by hand, then converted again: a NEW event, in History.
@@ -329,7 +352,7 @@ describe("against Postgres", () => {
     const back = planProjectConversion({ projectId: "p207", projectName: null }, await loadProjectFiles(db, "p207"))
     expect(await writeRenames(db, "p207", back.renames, "maintenance")).toBe(back.renames.length)
     expect(back.renames.length).toBeGreaterThan(0)
-    expect((await pg.query(`SELECT count(*)::int AS n FROM events`)).rows[0]).toEqual({ n: 2 + back.renames.length })
+    expect((await pg.query(`SELECT count(*)::int AS n FROM events WHERE kind = 'file.rename'`)).rows[0]).toEqual({ n: 2 + back.renames.length })
     expect((await pg.query(`SELECT name FROM files WHERE id = $1`, [SUB])).rows[0]).toEqual({ name: `${EP} · Subtitles` })
   })
 

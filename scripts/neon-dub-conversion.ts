@@ -34,6 +34,7 @@ import {
   loadProjectFiles,
   loadProjectHoldings,
   planProjectConversion,
+  writeReferences,
   writeRenames,
   PRODUCTION_FLAG,
   type ProjectConversionPlan,
@@ -77,6 +78,8 @@ interface ProjectResult {
   written: number
   /** M3: heard lines given a character or camera. */
   characters: number
+  /** Reference lists written (each episode's two files see each other). */
+  references: number
   error?: string
 }
 
@@ -120,13 +123,14 @@ async function main(): Promise<void> {
       const pairs = episodePairs(files)
       holdings.inherited = await loadInheritedCharacters(db, row.project_id, pairs)
       const plan = planProjectConversion({ projectId: row.project_id, projectName: row.project_name }, files, holdings)
-      const result: ProjectResult = { plan, applied: false, written: 0, characters: 0 }
-      if (apply && (plan.renames.length > 0 || plan.characters.length > 0)) {
+      const result: ProjectResult = { plan, applied: false, written: 0, characters: 0, references: 0 }
+      if (apply && (plan.renames.length > 0 || plan.characters.length > 0 || plan.references.length > 0)) {
         try {
           result.written = await writeRenames(db, plan.projectId, plan.renames, author)
           // Only the episodes the plan accepted (a refused one is left alone).
           const accepted = new Set(plan.episodes.map((e) => e.dub.fileId))
           result.characters = await writeInheritedCharacters(db, plan.projectId, pairs.filter((p) => accepted.has(p.dubId)), author)
+          result.references = await writeReferences(db, plan.projectId, plan.references, author)
           result.applied = true
         } catch (err) {
           result.error = err instanceof Error ? err.message : String(err)
@@ -135,20 +139,22 @@ async function main(): Promise<void> {
       console.log(formatProjectPlan(plan, { applied: result.applied }))
       if (result.applied) {
         console.log(`  renamed ${result.written} file${result.written === 1 ? "" : "s"}; ` +
-          `${result.characters} heard line${result.characters === 1 ? "" : "s"} given a character or camera`)
+          `${result.characters} heard line${result.characters === 1 ? "" : "s"} given a character or camera; ` +
+          `${result.references} reference list${result.references === 1 ? "" : "s"} written`)
       }
       if (result.error) console.log(`  FAILED: ${result.error} — re-run; renames already written are skipped`)
       results.push(result)
     }
 
     const renames = results.reduce((sum, r) => sum + r.plan.renames.length, 0)
+    const referenceLists = results.reduce((sum, r) => sum + r.plan.references.length, 0)
     const episodes = results.reduce((sum, r) => sum + r.plan.episodes.filter((e) => e.status === "convert").length, 0)
     const refused = results.reduce((sum, r) => sum + r.plan.refused.length, 0)
     console.log(
-      `${apply ? "APPLY" : "DRY RUN"}: ${episodes} episode(s) to convert, ${renames} rename(s), ` +
+      `${apply ? "APPLY" : "DRY RUN"}: ${episodes} episode(s) to convert, ${renames} rename(s), ${referenceLists} reference list(s), ` +
         `${refused} file(s) cannot convert, on ${results.length} project(s)`,
     )
-    if (!apply && renames > 0) {
+    if (!apply && (renames > 0 || referenceLists > 0)) {
       console.log("Nothing changes until the deploy runs it for real: re-run with --apply --only <projectId> once this report is read.")
     }
     if (outPath) {
@@ -157,7 +163,7 @@ async function main(): Promise<void> {
         JSON.stringify(
           {
             mode: apply ? "apply" : "dry-run",
-            projects: results.map((r) => ({ ...r.plan, applied: r.applied, written: r.written, characters: r.characters, error: r.error })),
+            projects: results.map((r) => ({ ...r.plan, applied: r.applied, written: r.written, characters: r.characters, references: r.references, error: r.error })),
           },
           null,
           2,

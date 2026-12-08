@@ -251,7 +251,10 @@ export async function runLocalFolderSyncPass(
 
   // ── 2. Aquilla translations → local output subfolder ───────────────────────
   if (!opts.skipWriteBack && link.writeBackEnabled) {
-    const templateCheck = validateOutputTemplate(link.outputTemplate)
+    const trackedSources = new Set(Object.keys(nextMappings))
+    const templateCheck = validateOutputTemplate(link.outputTemplate, {
+      sourceRelPaths: [...trackedSources],
+    })
     if (!templateCheck.ok) {
       stats.errors.push(`Invalid output path template: ${templateCheck.error}`)
     } else {
@@ -280,6 +283,13 @@ export async function runLocalFolderSyncPass(
               lang: lane.lang,
               exportExt: exported.ext,
             })
+
+            // The template check uses the source extension; an exporter that
+            // changes it could still land on another tracked source. Never write there.
+            if (trackedSources.has(outPath)) {
+              stats.errors.push(`export ${relPath} (${lane.lang}): refusing to overwrite source file ${outPath}`)
+              continue
+            }
 
             // Skip writing if identical bytes were already written to this exact output path.
             if (

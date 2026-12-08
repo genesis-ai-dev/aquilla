@@ -61,6 +61,27 @@ describe("local-folder-sync path templates", () => {
     expect(validateOutputTemplate(template).ok).toBe(false)
   })
 
+  // QA walk on PR #2283: `books/{stem}{ext}` passed the "has a subfolder" rule
+  // and its own example (books/genesis.usfm) was the source path it overwrites.
+  // A subfolder is only safe if it is not the folder the sources live in, so the
+  // check has to resolve the template against the real source paths.
+  it.each([
+    ["the source's own folder", "books/{stem}{ext}", ["books/genesis.usfm"]],
+    ["{dir}/{file} mirrors every source onto itself", "{dir}/{file}", ["books/genesis.usfm"]],
+    ["a root source under {file} in a static folder that is the source folder", "ot/{file}", ["ot/01GEN.usfm"]],
+  ])("rejects a template that lands on a source file: %s", (_label, template, sources) => {
+    const result = validateOutputTemplate(template, { sourceRelPaths: sources })
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error).toContain(sources[0])
+  })
+
+  it("accepts templates that never resolve onto a tracked source", () => {
+    const sources = ["books/genesis.usfm", "ot/01GEN.usfm", "intro.md"]
+    expect(validateOutputTemplate(DEFAULT_OUTPUT_TEMPLATE, { sourceRelPaths: sources }).ok).toBe(true)
+    expect(validateOutputTemplate("translations/{lang}/{dir}/{file}", { sourceRelPaths: sources }).ok).toBe(true)
+    expect(validateOutputTemplate("books/{stem}_{lang}{ext}", { sourceRelPaths: sources }).ok).toBe(true)
+  })
+
   it("extracts static output root prefix and ignores generated outputs and temp files", () => {
     expect(outputRootPrefix(DEFAULT_OUTPUT_TEMPLATE)).toBe("translations")
     expect(outputRootPrefix("{dir}/translations/{stem}_{lang}{ext}")).toBeNull()

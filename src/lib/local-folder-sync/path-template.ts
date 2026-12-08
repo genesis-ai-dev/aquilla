@@ -111,8 +111,21 @@ export function normalizeExt(ext: string | undefined, fallback: string): string 
   return candidate.startsWith(".") ? candidate : `.${candidate}`
 }
 
+export interface ValidateOutputTemplateOptions {
+  /**
+   * Source paths tracked in the linked folder. A template is refused when it
+   * resolves onto any of them, since write-back would overwrite that source.
+   * A static subfolder alone does not prove safety: `books/{stem}{ext}` is the
+   * source path itself when the sources live in `books/`.
+   */
+  sourceRelPaths?: readonly string[]
+}
+
 /** Validate a user-entered output path template before saving or resolving. */
-export function validateOutputTemplate(template: string): TemplateValidationResult {
+export function validateOutputTemplate(
+  template: string,
+  opts: ValidateOutputTemplateOptions = {},
+): TemplateValidationResult {
   const trimmed = template.trim()
   if (!trimmed) {
     return { ok: false, error: "Output path template cannot be empty." }
@@ -141,6 +154,20 @@ export function validateOutputTemplate(template: string): TemplateValidationResu
       error: "Include a subfolder (e.g. translations/...) or {lang} so exports never overwrite source files.",
     }
   }
+  if (opts.sourceRelPaths && opts.sourceRelPaths.length > 0) {
+    const sources = new Set(opts.sourceRelPaths.map(normalizeRelPath))
+    for (const relPath of sources) {
+      // Exporters keep the source format, so the source's own extension is
+      // the case that can collide.
+      const resolved = applyOutputTemplate(trimmed, { relPath, lang: "xx" })
+      if (sources.has(resolved)) {
+        return {
+          ok: false,
+          error: `This path would overwrite the source file ${resolved}. Use a different subfolder or add {lang}.`,
+        }
+      }
+    }
+  }
   return { ok: true }
 }
 
@@ -150,6 +177,14 @@ export function resolveOutputPath(template: string, input: ResolveOutputPathInpu
   if (!check.ok) {
     throw new Error(check.error)
   }
+  const collapsed = applyOutputTemplate(template, input)
+  if (!collapsed || collapsed.split("/").some((s) => s === "..")) {
+    throw new Error(`Resolved output path is invalid: "${collapsed}"`)
+  }
+  return collapsed
+}
+
+function applyOutputTemplate(template: string, input: ResolveOutputPathInput): string {
   const { dir, stem, ext: sourceExt } = splitRelPath(input.relPath)
   const ext = normalizeExt(input.exportExt, sourceExt)
   const safeStem = sanitizeSegment(stem)
@@ -167,11 +202,7 @@ export function resolveOutputPath(template: string, input: ResolveOutputPathInpu
     .replaceAll("{lang}", safeLang)
     .replaceAll("{name}", safeName)
 
-  const collapsed = normalizeRelPath(replaced)
-  if (!collapsed || collapsed.split("/").some((s) => s === "..")) {
-    throw new Error(`Resolved output path is invalid: "${collapsed}"`)
-  }
-  return collapsed
+  return normalizeRelPath(replaced)
 }
 
 /**

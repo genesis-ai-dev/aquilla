@@ -76,6 +76,8 @@ function statusBadgeMeta(status: string): {
   }
 }
 
+const PREVIEW_SOURCE_PATH = "books/genesis.usfm"
+
 export function LocalFolderSyncCard({
   embedded = false,
   ...hookOpts
@@ -104,9 +106,15 @@ export function LocalFolderSyncCard({
     }
   }, [link?.outputTemplate])
 
+  // The example path is checked too, so the preview never shows an output that
+  // is its own source (QA walk on PR #2283: `books/{stem}{ext}`).
+  const sourceRelPaths = useMemo(
+    () => [PREVIEW_SOURCE_PATH, ...Object.keys(link?.fileMappings ?? {})],
+    [link?.fileMappings],
+  )
   const templateValidation = useMemo(
-    () => validateOutputTemplate(templateDraft),
-    [templateDraft],
+    () => validateOutputTemplate(templateDraft, { sourceRelPaths }),
+    [templateDraft, sourceRelPaths],
   )
 
   const previewLang = hookOpts.targetLanguage || "fr"
@@ -114,7 +122,7 @@ export function LocalFolderSyncCard({
     if (!templateValidation.ok) return null
     try {
       return resolveOutputPath(templateDraft, {
-        relPath: "books/genesis.usfm",
+        relPath: PREVIEW_SOURCE_PATH,
         fileName: "Genesis",
         lang: previewLang,
         exportExt: ".usfm",
@@ -168,7 +176,7 @@ export function LocalFolderSyncCard({
 
   const commitTemplate = async (next: string) => {
     setTemplateDraft(next)
-    const check = validateOutputTemplate(next)
+    const check = validateOutputTemplate(next, { sourceRelPaths })
     if (check.ok && link && next.trim() !== link.outputTemplate) {
       await updateLink({ outputTemplate: next.trim() })
     }

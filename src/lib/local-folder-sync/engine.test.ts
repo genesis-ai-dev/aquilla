@@ -193,4 +193,45 @@ describe("runLocalFolderSyncPass", () => {
     expect(res.stats.translationsWritten).toBe(1)
     expect(files.has("translations/fr/ot/01GEN.usfm")).toBe(true)
   })
+  // QA walk on PR #2283: a template changed after linking to `books/{stem}{ext}`
+  // points write-back at the tracked source itself. The pass must refuse and
+  // leave the source bytes alone, whatever the UI let through.
+  it("never writes a translation over a tracked source file", async () => {
+    const source = "\\id GEN\n\\c 1\n\\v 1 In the beginning"
+    const { adapter, files, writeSpy } = createMemoryAdapter({
+      "books/genesis.usfm": { content: source, mtimeMs: 500 },
+    })
+    const link = makeLink({
+      outputTemplate: "books/{stem}{ext}",
+      fileMappings: {
+        "books/genesis.usfm": {
+          fileId: "f-gen",
+          fileName: "Genesis",
+          sourceExt: ".usfm",
+          lastSourceSha256: "",
+          lastSourceMtimeMs: 500,
+          lastSourceSize: source.length,
+          lastExportHashByLang: {},
+          writtenOutputPaths: [],
+          lastSyncedAt: "2026-12-01T00:00:00.000Z",
+        },
+      },
+    })
+
+    const res = await runLocalFolderSyncPass(
+      link,
+      adapter,
+      {
+        importOrReviseSource: async () => [{ fileId: "f-gen", fileName: "Genesis", revised: false }],
+        exportTranslation: async () => ({ bytes: new TextEncoder().encode("\\id GEN\n\\v 1 Au commencement"), ext: ".usfm" }),
+        saveLink: async () => {},
+      },
+      { projectTargetLanes: [{ lang: "fr", laneParam: "" }] },
+    )
+
+    expect(writeSpy).not.toHaveBeenCalled()
+    expect(res.stats.translationsWritten).toBe(0)
+    expect(res.stats.errors.join("\n")).toContain("books/genesis.usfm")
+    expect(new TextDecoder().decode(files.get("books/genesis.usfm")!.bytes)).toBe(source)
+  })
 })

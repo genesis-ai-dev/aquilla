@@ -24,7 +24,7 @@ import { useNav } from '../../app/routes'
 import { Icon } from '../../ui/Icon'
 import { BigButton, HeaderButton, Pressable, RoundButton } from '../../ui/parts'
 import { T } from '../../ui/T'
-import { Dock, SelectionBar, ToastView, useChapterStep } from '../common'
+import { copyLines, Dock, SelectionBar, ToastView, useChapterStep } from '../common'
 import { CardActionsContext, LineCard, type CardActions, type CardData } from './LineCard'
 
 type HeroData = { title: string; meter: LineState[]; validated: number; total: number; toCheck: number; ai: number; empty: number }
@@ -235,7 +235,11 @@ export function WorkScreen() {
     [step.next],
   )
 
-  const copy = () => uiStore.toast("Copying needs the phone's clipboard, which this build can't reach yet.")
+  // The selection bar's Copy: the ticked lines' translations, in chapter order
+  const copy = () => {
+    const ticked = ui.selection ?? new Set<string>()
+    copyLines(uiStore, store.chapterLines(ui.chapterId).filter((l) => ticked.has(l.id)), 'target')
+  }
   const selecting = ui.selection !== undefined
   const reveal = ui.reveal
 

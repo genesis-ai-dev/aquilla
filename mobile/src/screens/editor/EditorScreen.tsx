@@ -11,7 +11,7 @@
 // the system back gesture and dragging the header down all just close it.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Text, TextInput, useKeyboardInset, useSafeAreaInsets, View, type TextInputEdit, type TextInputRef } from 'nitro-ui-renderer'
+import { useKeyboardInset, useSafeAreaInsets, View, type TextInputEdit, type TextInputRef } from 'nitro-ui-renderer'
 import { usePalette } from '../../design/aquilla'
 import { lineState, shortRef } from '../../data/types'
 import { suggestNextWords } from '../../data/orrin'
@@ -20,6 +20,7 @@ import { useNav, useParams } from '../../app/routes'
 import { Icon, type IconName } from '../../ui/Icon'
 import { Pressable } from '../../ui/parts'
 import { T } from '../../ui/T'
+import { Input } from '../../ui/Input'
 import { usePan, useTap } from '../../ui/gestures'
 import { ToastView } from '../common'
 import { useUi } from '../../app/state'
@@ -217,9 +218,14 @@ export function EditorScreen() {
         </View>
         {editSource ? (
           <View style={{ background: p.inputFill, cornerRadius: 14 }} layout={{ marginRight: 12, paddingHorizontal: 10 }}>
-            <TextInput
+            <Input
               key={`src-${line.id}`}
               ref={sourceInput}
+              t="editorSource"
+              scale={store.settings.textScale}
+              color={p.ink}
+              placeholderColor={p.inputPlaceholder}
+              accentColor={p.blue}
               multiline
               defaultValue={line.source}
               onTextChanged={(c) => store.editSource(line.id, c.text)}
@@ -241,12 +247,16 @@ export function EditorScreen() {
           <HeadIcon icon="mic" size={20} onPress={() => ui.toast('Recording is designed with listening (area 5).')} />
           <HeadIcon icon="ellipsis" size={22} onPress={() => nav.navigate('LineMenu', { lineId: line.id, half: 'target' })} />
         </View>
-        {/* The translation field. NitroUI 0.3.0's TextInput has no font or colour, so it is the system font in
-            black; in dark mode it sits on a light field so it stays readable. */}
+        {/* The translation field, in the mock-up's Literata (q268; font and colours set natively, ui/Input.tsx) */}
         <View style={{ background: p.inputFill, cornerRadius: 14 }} layout={{ marginRight: 6, paddingHorizontal: 8, flexShrink: 1, minHeight: 64 }}>
-          <TextInput
+          <Input
             key={line.id}
             ref={input}
+            t="editorTarget"
+            scale={store.settings.textScale}
+            color={p.ink}
+            placeholderColor={p.inputPlaceholder}
+            accentColor={p.blue}
             multiline
             defaultValue={line.target}
             placeholder={canEdit ? 'Write the translation' : 'Viewers can read this line'}
@@ -256,9 +266,10 @@ export function EditorScreen() {
           />
         </View>
         {suggestion ? (
-          // Grey words ahead: swipe left or right over them to accept (q188); a tap also accepts
+          // Grey words ahead: swipe left or right over them to accept (q188); a tap also accepts. They sit on their
+          // own line under the field: NitroUI's Text has no inline spans, so they can't continue the typed line.
           <View gestureRecognizers={[swipeAccept, tapAccept]} layout={{ flexShrink: 0, paddingTop: 10, paddingBottom: 10, paddingHorizontal: 8, marginRight: 6 }}>
-            <Text fontSize={17} lineHeight={24} color={p.quiet} style={{ opacity: 0.8 }}>{suggestion}</Text>
+            <T t="editorTarget" scale={store.settings.textScale} color={p.quiet} style={{ opacity: 0.8 }}>{suggestion}</T>
           </View>
         ) : null}
       </View>

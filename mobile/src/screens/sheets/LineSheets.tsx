@@ -6,7 +6,7 @@
 // Edit history, Other Bibles and Label. The card the sheet came from stays outlined in blue above it.
 
 import { useEffect, useState } from 'react'
-import { TextInput, View } from 'nitro-ui-renderer'
+import { View } from 'nitro-ui-renderer'
 import { usePalette } from '../../design/aquilla'
 import { lineState, shortRef, type Line } from '../../data/types'
 import type { ProjectStore } from '../../data/store'
@@ -16,9 +16,10 @@ import { Icon } from '../../ui/Icon'
 import { Avatar, BigButton, Pressable } from '../../ui/parts'
 import { Group, GroupLabel, Hint, InfoCard, Row, SheetScreen } from '../../ui/sheet'
 import { T } from '../../ui/T'
+import { copyLines } from '../common'
+import { Input } from '../../ui/Input'
 import { ago, countWord, day, quoteStart, size } from '../../ui/format'
 
-const CLIPBOARD_GAP = "Copying needs the phone's clipboard, which this build can't reach yet."
 
 /** Clears the blue outline when the sheet closes. */
 function useFocusOutline(lineId: string, half: 'source' | 'target') {
@@ -121,7 +122,7 @@ function TargetMenu({ line }: { line: Line }) {
           }
         />
         <Row icon="pencil" label="Edit translation" disabledWhy={why('editTranslation')} onPress={() => close(() => nav.navigate('Editor', { lineId: line.id }))} />
-        <Row icon="copy" label="Copy translation" onPress={() => close(() => ui.toast(CLIPBOARD_GAP))} />
+        <Row icon="copy" label="Copy translation" onPress={() => close(() => copyLines(ui, [line], 'target'))} />
         <Row
           icon="sparkles"
           label={state === 'empty' ? 'Draft with AI' : 'Another AI version'}
@@ -202,7 +203,7 @@ function SourceMenu({ line }: { line: Line }) {
     <SheetScreen title={`Source of ${shortRef(chapter, line)}`} sub={`${file.sourceLanguage}: ${quoteStart(line.source)}`} onClose={() => nav.goBack()}>
       <GroupLabel>This verse</GroupLabel>
       <Group>
-        <Row icon="copy" label="Copy source text" onPress={() => close(() => ui.toast(CLIPBOARD_GAP))} />
+        <Row icon="copy" label="Copy source text" onPress={() => close(() => copyLines(ui, [line], 'source'))} />
         <Row icon="pencil" label="Edit source text" disabledWhy={why('editSource')} onPress={() => close(() => nav.navigate('Editor', { lineId: line.id, editSource: true }))} />
         <Row icon="book-open" label="Other Bibles for this verse" right={String(bibles)} onPress={() => close(() => nav.navigate('OtherBibles', { lineId: line.id }))} />
         <Row icon="book-text" label="Helps for this verse" onPress={() => elsewhere(nav, 'Helps for this verse', 'Verse resources (notes, pictures, word studies) open here as a half sheet. With Save mobile data on, pictures say their size and load only when asked. Not built in this step.')} />
@@ -268,7 +269,7 @@ export function CommentsSheet() {
         canComment ? (
           <View layout={{ flex: 1, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
             <View style={{ background: p.inputFill, borderColor: p.line, cornerRadius: 17 }} layout={{ flex: 1, height: 50, borderWidth: 1, paddingHorizontal: 14, justifyContent: 'center' }}>
-              <TextInput key={inputKey} placeholder="Add a comment…" onTextChanged={(c) => setDraft(c.text)} layout={{ height: 44 }} />
+              <Input t="row" color={p.inputInk} placeholderColor={p.inputPlaceholder} accentColor={p.blue} key={inputKey} placeholder="Add a comment…" onTextChanged={(c) => setDraft(c.text)} layout={{ height: 44 }} />
             </View>
             <Pressable onPress={send} isDisabled={draft.trim() === ''} style={{ background: p.blue, cornerRadius: 17, opacity: draft.trim() === '' ? 0.5 : 1 }} layout={{ width: 50, height: 50, alignItems: 'center', justifyContent: 'center' }}>
               <Icon name="arrow-up" size={20} color={p.onBlue} />
@@ -442,7 +443,7 @@ export function LabelSheet() {
       }
     >
       <View style={{ background: p.inputFill, cornerRadius: 17 }} layout={{ marginHorizontal: 14, height: 54, paddingHorizontal: 14, justifyContent: 'center' }}>
-        <TextInput defaultValue={line.label ?? ''} placeholder="e.g. Poetry, Speaker 2" onTextChanged={(c) => setText(c.text)} layout={{ height: 46 }} />
+        <Input t="row" color={p.inputInk} placeholderColor={p.inputPlaceholder} accentColor={p.blue} defaultValue={line.label ?? ''} placeholder="e.g. Poetry, Speaker 2" onTextChanged={(c) => setText(c.text)} layout={{ height: 46 }} />
       </View>
     </SheetScreen>
   )

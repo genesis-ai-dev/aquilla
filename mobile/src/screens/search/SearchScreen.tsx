@@ -7,7 +7,7 @@
 // green, a tick per match, and one button that says how many will change. Results come 50 at a time.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { createListDataSource, List, TextInput, useSafeAreaInsets, View, type ListItem, type TextInputRef } from 'nitro-ui-renderer'
+import { createListDataSource, List, useSafeAreaInsets, View, type ListItem, type TextInputRef } from 'nitro-ui-renderer'
 import { usePalette, useShadows } from '../../design/aquilla'
 import { previewReplace, search, type Replacement, type SearchOptions, type SearchResult } from '../../data/search'
 import { useApp, useProject, useUi } from '../../app/state'
@@ -16,6 +16,7 @@ import { Icon } from '../../ui/Icon'
 import { BigButton, CheckWord, Pressable, RunsText, Tick } from '../../ui/parts'
 import { Hint } from '../../ui/sheet'
 import { T } from '../../ui/T'
+import { Input } from '../../ui/Input'
 import { plural } from '../../ui/format'
 import { ToastView } from '../common'
 
@@ -134,7 +135,7 @@ export function SearchScreen() {
       <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 8, paddingBottom: 10, paddingLeft: 14, paddingRight: 12 }}>
         <View style={{ background: p.inputFill, cornerRadius: 17, boxShadow: shadows.card }} layout={{ flex: 1, height: 50, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14 }}>
           <Icon name="search" size={20} color={p.quiet} />
-          <TextInput key={queryKey} ref={field} placeholder={tab === 'replace' ? 'Find' : 'Search this file'} onTextChanged={(c) => setQuery(c.text)} layout={{ flex: 1, height: 46 }} />
+          <Input t="row" color={p.inputInk} placeholderColor={p.inputPlaceholder} accentColor={p.blue} key={queryKey} ref={field} placeholder={tab === 'replace' ? 'Find' : 'Search this file'} onTextChanged={(c) => setQuery(c.text)} layout={{ flex: 1, height: 46 }} />
           {query ? (
             <Pressable
               onPress={() => {
@@ -172,7 +173,7 @@ export function SearchScreen() {
         <View layout={{ paddingLeft: 14, paddingRight: 12, paddingBottom: 10 }}>
           <View style={{ background: p.inputFill, cornerRadius: 17, boxShadow: shadows.card }} layout={{ height: 50, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14 }}>
             <Icon name="replace" size={20} color={p.quiet} />
-            <TextInput placeholder="Replace with" onTextChanged={(c) => setReplaceWith(c.text)} layout={{ flex: 1, height: 46 }} />
+            <Input t="row" color={p.inputInk} placeholderColor={p.inputPlaceholder} accentColor={p.blue} placeholder="Replace with" onTextChanged={(c) => setReplaceWith(c.text)} layout={{ flex: 1, height: 46 }} />
           </View>
         </View>
       ) : null}

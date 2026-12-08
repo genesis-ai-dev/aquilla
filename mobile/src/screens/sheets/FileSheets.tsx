@@ -7,7 +7,7 @@
 // bar's More, and the reading view's Aa.
 
 import { useState } from 'react'
-import { TextInput, View } from 'nitro-ui-renderer'
+import { View } from 'nitro-ui-renderer'
 import { usePalette } from '../../design/aquilla'
 import { lineState, lineRef } from '../../data/types'
 import type { ProjectStore } from '../../data/store'
@@ -17,9 +17,12 @@ import { Icon } from '../../ui/Icon'
 import { Avatar, BigButton, Dot, Pressable, Segmented } from '../../ui/parts'
 import { Group, GroupLabel, Hint, InfoCard, Row, SheetScreen, SwitchRow } from '../../ui/sheet'
 import { T } from '../../ui/T'
+import { copyLines } from '../common'
+import { byteSize, exportFile, type ExportFormat } from '../../data/export'
+import { shareFile } from '../../native/phone'
+import { Input } from '../../ui/Input'
 import { ago, plural, size } from '../../ui/format'
 
-const CLIPBOARD_GAP = "Copying needs the phone's clipboard, which this build can't reach yet."
 
 function elsewhere(nav: Nav, title: string, text: string) {
   nav.goBack()
@@ -88,7 +91,7 @@ export function ChaptersSheet() {
       <View layout={{ paddingTop: 12, paddingHorizontal: 14, paddingBottom: 8 }}>
         <View style={{ background: p.inputFill, cornerRadius: 17 }} layout={{ height: 46, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14 }}>
           <Icon name="search" size={19} color={p.quiet} />
-          <TextInput placeholder="Find a chapter" onTextChanged={(c) => setFind(c.text)} layout={{ flex: 1, height: 44 }} />
+          <Input t="row" color={p.inputInk} placeholderColor={p.inputPlaceholder} accentColor={p.blue} placeholder="Find a chapter" onTextChanged={(c) => setFind(c.text)} layout={{ flex: 1, height: 44 }} />
         </View>
       </View>
       <View style={{ background: p.paper, cornerRadius: 20 }} layout={{ marginHorizontal: 14, overflow: 'hidden' }}>
@@ -318,7 +321,9 @@ export function ExportSheet() {
     { name: 'Web page', ext: '.html', lossy: true, about: 'A readable page of the book, for reviewers and printing.' },
     { name: 'Bilingual table', ext: '.tsv', lossy: false, about: 'Source and translation side by side, one line per row.' },
   ]
-  const bytes = 1_800_000
+  const formatIds: ExportFormat[] = ['usfm', 'text', 'html', 'tsv']
+  const exported = exportFile({ file, chapters: file.chapterIds.map((id) => ({ chapter: store.chapter(id), lines: store.chapterLines(id) })) }, formatIds[format]!)
+  const bytes = byteSize(exported.contents)
   return (
     <SheetScreen
       title="Export"
@@ -333,7 +338,7 @@ export function ExportSheet() {
             tone="primary"
             onPress={() => {
               nav.goBack()
-              uiStore.toast("Sharing needs the phone's share sheet, which this build can't open yet.")
+              if (!shareFile(exported.fileName, exported.contents, exported.mimeType, `${file.targetBook}, ${file.targetLanguage}`)) uiStore.toast("Couldn't open the phone's share sheet.")
             }}
           />
         </>
@@ -529,6 +534,7 @@ export function SelectionMoreSheet() {
   const range = verses.length === 0 ? chapter.title : verses.length === 1 ? `${chapter.title}:${verses[0]}` : `${chapter.title}:${verses[0]}–${verses[verses.length - 1]}`
   const mineCount = lines.filter((l) => l.validations.some((v) => v.by === store.me.id)).length
   const emptyCount = lines.filter((l) => lineState(l) === 'empty').length
+  const inOrder = [...lines].sort((a, b) => chapter.lineIds.indexOf(a.id) - chapter.lineIds.indexOf(b.id))
   const close = (then?: () => void) => {
     nav.goBack()
     then?.()
@@ -536,8 +542,8 @@ export function SelectionMoreSheet() {
   return (
     <SheetScreen title={plural(ids.length, 'line', 'lines')} sub={range} onClose={() => nav.goBack()}>
       <Group>
-        <Row icon="copy" label="Copy source" onPress={() => close(() => uiStore.toast(CLIPBOARD_GAP))} />
-        <Row icon="copy" label="Copy translation" onPress={() => close(() => uiStore.toast(CLIPBOARD_GAP))} />
+        <Row icon="copy" label="Copy source" onPress={() => close(() => copyLines(uiStore, inOrder, 'source'))} />
+        <Row icon="copy" label="Copy translation" onPress={() => close(() => copyLines(uiStore, inOrder, 'target'))} />
         <Row
           icon="sparkles"
           label="Translate with AI"

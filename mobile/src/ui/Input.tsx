@@ -5,7 +5,7 @@
 import { useCallback, useLayoutEffect, useRef, type Ref } from 'react'
 import { processColor, TextInput, type ColorValue, type TextInputProps, type TextInputRef } from 'nitro-ui-renderer'
 import { type as styles, type TypeName } from '../design/type'
-import { styleTextInput } from '../native/phone'
+import { setGhostText, styleTextInput } from '../native/phone'
 
 export type InputProps = TextInputProps & {
   t: TypeName
@@ -15,9 +15,28 @@ export type InputProps = TextInputProps & {
   accentColor?: ColorValue
   /** Scales scripture with the file's text size (A− A+). */
   scale?: number
+  /** Grey words drawn straight after the typed text (q188), never part of the value. Multiline fields only. */
+  ghost?: string
+  ghostColor?: ColorValue
+  /** A tap on the grey words, or Tab. */
+  onAcceptGhost?: () => void
+  /** The field can't draw grey words; the caller shows them some other way. */
+  onGhostUnavailable?: () => void
 }
 
-export function Input({ t, color, placeholderColor, accentColor, scale = 1, ref, ...props }: InputProps) {
+export function Input({
+  t,
+  color,
+  placeholderColor,
+  accentColor,
+  scale = 1,
+  ghost = '',
+  ghostColor,
+  onAcceptGhost,
+  onGhostUnavailable,
+  ref,
+  ...props
+}: InputProps) {
   const own = useRef<TextInputRef | null>(null)
   const s = styles[t]
   const look = {
@@ -37,6 +56,22 @@ export function Input({ t, color, placeholderColor, accentColor, scale = 1, ref,
     if (!input || (applied.current?.input === input && applied.current.key === key)) return
     styleTextInput(input, look)
     applied.current = { input, key }
+  })
+
+  // After the style, so the grey words are laid out in the field's font
+  const accept = useRef(onAcceptGhost)
+  accept.current = onAcceptGhost
+  const unavailable = useRef(onGhostUnavailable)
+  unavailable.current = onGhostUnavailable
+  const ghostKey = JSON.stringify([ghost, ghostColor === undefined ? null : processColor(ghostColor), key])
+  const ghostApplied = useRef<{ input: TextInputRef; key: string } | undefined>(undefined)
+  useLayoutEffect(() => {
+    const input = own.current
+    if (!input || (ghostApplied.current?.input === input && ghostApplied.current.key === ghostKey)) return
+    if (ghostApplied.current === undefined && ghost === '') return
+    ghostApplied.current = { input, key: ghostKey }
+    const ok = setGhostText(input, ghost, ghostColor === undefined ? 0 : (processColor(ghostColor) as number), () => accept.current?.())
+    if (!ok && ghost !== '') unavailable.current?.()
   })
 
   const attach = useCallback(

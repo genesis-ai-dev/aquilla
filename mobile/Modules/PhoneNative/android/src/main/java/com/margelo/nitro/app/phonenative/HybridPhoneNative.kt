@@ -10,6 +10,8 @@ import android.os.Build
 import android.util.TypedValue
 import android.widget.EditText
 import androidx.core.content.FileProvider
+import com.margelo.nitro.core.Callback
+import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.AssetFonts
 import com.margelo.nitro.renderer.HybridTextInputSpec
@@ -43,6 +45,17 @@ class HybridPhoneNative : HybridPhoneNativeSpec() {
       if (Build.VERSION.SDK_INT >= 29) view.textCursorDrawable?.setTintList(ColorStateList.valueOf(accent))
     }
     (input as NativeView).nativeState.layoutNode.markDirty()
+    return true
+  }
+
+  // q188: the grey suggested words continue the typed line inside the field (GhostText draws them in the field's
+  // overlay, so they are never part of the value).
+  override fun setGhostText(input: HybridTextInputSpec, ghost: String, color: Double, onAccept: Callback<() -> Unit>): Boolean {
+    val native = input as? NativeView ?: return false
+    val view = native.nativeState.view as? EditText ?: return false
+    val text = GhostText.of(view)
+    text.onHeightChange = { native.nativeState.layoutNode.markDirty() }
+    text.update(ghost, rgbaToArgb(color)) { onAccept.callAndForget() }
     return true
   }
 

@@ -26,6 +26,12 @@ export declare class PhoneNative extends HybridObject {
   public constructor()
   /** Applies a font and colours to a mounted TextInput. Returns false when the input could not be styled. */
   styleTextInput(input: TextInput, style: TextInputStyle): boolean
+  /**
+   * Draws grey words straight after a mounted TextInput's typed text, on the same line, wrapping like the text
+   * (q188). They are never part of the field's value and never move the cursor. An empty string removes them.
+   * onAccept runs when the grey words are tapped or Tab is pressed. Returns false when the input can't show them.
+   */
+  setGhostText(input: TextInput, ghost: string, color: number, onAccept: () => void): boolean
   /** Puts plain text on the system clipboard. */
   copyText(text: string): void
   /** Opens the system share sheet with plain text. */

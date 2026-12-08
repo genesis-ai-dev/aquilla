@@ -41,6 +41,15 @@ final class HybridPhoneNative: HybridPhoneNativeSpec {
     return true
   }
 
+  // q188: the grey suggested words continue the typed line inside the field (GhostText overlays them, so they are
+  // never part of the value). A one-line field (UITextField) keeps the app's separate line.
+  func setGhostText(input: (any HybridTextInputSpec), ghost: String, color: Double, onAccept: any Callback<(), Void>) throws -> Bool {
+    guard let textView = input.view as? UITextView else { return false }
+    let tint = UIColor(rgba: UInt32(truncatingIfNeeded: Int64(color)))
+    GhostText.of(textView).update(ghost: ghost, color: tint) { onAccept.callAndForget(()) }
+    return true
+  }
+
   func copyText(text: String) throws {
     UIPasteboard.general.string = text
   }

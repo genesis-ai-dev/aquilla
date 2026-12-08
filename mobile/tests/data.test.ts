@@ -7,7 +7,7 @@ import { MemoryStorage } from '../src/data/storage'
 import { SampleTransport } from '../src/data/transport'
 import { lineState } from '../src/data/types'
 import { matchCaseOf, previewReplace, search } from '../src/data/search'
-import { suggestNextWords, toOrrin } from '../src/data/orrin'
+import { continuation, suggestNextWords, toOrrin } from '../src/data/orrin'
 
 function setup(opts: { remoteEditLineId?: string } = {}) {
   const data = makeSampleProject(1_000_000)
@@ -35,6 +35,17 @@ describe('sample project', () => {
     const typed = full.split(' ').slice(0, 3).join(' ')
     expect(typed + ' ' + suggestNextWords(src, typed)).toBe(full)
     expect(suggestNextWords(src, 'something else')).toBe('')
+  })
+
+  test('the continuation joins the typed text exactly, mid-word too', () => {
+    const src = 'Yahweh is my shepherd: I shall lack nothing.'
+    const full = toOrrin(src)
+    for (const cut of [3, full.indexOf(' '), full.indexOf(' ') + 1, full.length - 2]) {
+      const typed = full.slice(0, cut)
+      expect(typed.replace(/\s+$/, '') + continuation(src, typed)).toBe(full)
+    }
+    expect(continuation(src, 'something else')).toBe('')
+    expect(continuation(src, '')).toBe('')
   })
 })
 

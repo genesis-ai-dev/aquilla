@@ -50,9 +50,17 @@ export function toOrrin(english: string): string {
  * typed so far matches its start. Returns '' when there is nothing to suggest.
  */
 export function suggestNextWords(source: string, typed: string): string {
+  return continuation(source, typed).replace(/^\s+/, '')
+}
+
+/**
+ * Exactly what continues the typed text (trailing spaces aside) to the rule's rendering, with its leading space or
+ * none when the typed text stops mid-word, so accepting it gives the whole rendering. '' when nothing matches.
+ */
+export function continuation(source: string, typed: string): string {
   const full = toOrrin(source)
   const t = typed.replace(/\s+$/, '')
   if (t === '' || t.length >= full.length) return ''
   if (!full.toLowerCase().startsWith(t.toLowerCase())) return ''
-  return full.slice(t.length).replace(/^\s+/, '')
+  return full.slice(t.length)
 }

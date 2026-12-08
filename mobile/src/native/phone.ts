@@ -20,14 +20,39 @@ function phone(): PhoneNative | null {
 
 export type { TextInputStyle }
 
+// A placeholder change asks NitroUI for a layout pass, which then measures the field again
+function relayout(input: TextInputRef) {
+  const placeholder = input.placeholder
+  input.placeholder = `${placeholder ?? ''} `
+  input.placeholder = placeholder
+}
+
 /** Gives a mounted text field a font and colours. False = it keeps NitroUI's plain field. */
 export function styleTextInput(input: TextInputRef, style: TextInputStyle): boolean {
   try {
-    // A placeholder change asks NitroUI for a layout pass, which then measures the field in its new font
-    const placeholder = input.placeholder
-    input.placeholder = `${placeholder ?? ''} `
-    input.placeholder = placeholder
+    relayout(input)
     return phone()?.styleTextInput(input, style) ?? false
+  } catch {
+    return false
+  }
+}
+
+/** Whether grey words can be drawn inside a field (q188). Without the module they keep their own line. */
+export function ghostTextAvailable(): boolean {
+  return phone() !== null
+}
+
+/**
+ * Draws grey words straight after a multiline field's typed text, never part of its value (q188). An empty string
+ * removes them; onAccept runs when they are tapped or Tab is pressed. False = it couldn't, so the caller shows them
+ * on their own line instead.
+ */
+export function setGhostText(input: TextInputRef, ghost: string, color: number, onAccept: () => void): boolean {
+  try {
+    const p = phone()
+    if (!p || !p.setGhostText(input, ghost, color, onAccept)) return false
+    relayout(input)
+    return true
   } catch {
     return false
   }

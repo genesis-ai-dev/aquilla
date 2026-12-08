@@ -14,13 +14,14 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useKeyboardInset, useSafeAreaInsets, View, type TextInputEdit, type TextInputRef } from 'nitro-ui-renderer'
 import { usePalette } from '../../design/aquilla'
 import { lineState, shortRef } from '../../data/types'
-import { suggestNextWords } from '../../data/orrin'
+import { continuation, suggestNextWords } from '../../data/orrin'
 import { useApp, useProject } from '../../app/state'
 import { useNav, useParams } from '../../app/routes'
 import { Icon, type IconName } from '../../ui/Icon'
 import { Pressable } from '../../ui/parts'
 import { T } from '../../ui/T'
 import { Input } from '../../ui/Input'
+import { ghostTextAvailable } from '../../native/phone'
 import { usePan, useTap } from '../../ui/gestures'
 import { ToastView } from '../common'
 import { useUi } from '../../app/state'
@@ -52,6 +53,9 @@ export function EditorScreen() {
   const allowNewline = useRef(false)
   const [showFormat, setShowFormat] = useState(false)
   const [showWords, setShowWords] = useState(false)
+  // The grey words continue the typed line inside the field (q188); without the native module they take a line of
+  // their own under it, as before
+  const [inlineGhost, setInlineGhost] = useState(ghostTextAvailable)
 
   const flush = () => {
     if (timer.current !== undefined) clearTimeout(timer.current)
@@ -111,9 +115,12 @@ export function EditorScreen() {
   }
 
   const suggestion = line && store.settings.suggestNextWords && canEdit ? suggestNextWords(line.source, text) : ''
+  // What continues the typed text exactly (a space first, or none mid-word); the inline grey words show just this
+  const rest = suggestion && line ? continuation(line.source, text) : ''
+  const ghost = /\s$/.test(text) ? rest.replace(/^\s+/, '') : rest
   const acceptSuggestion = () => {
-    if (!suggestion) return
-    replaceText(`${text.replace(/\s+$/, '')} ${suggestion}`)
+    if (!rest) return
+    replaceText(`${text.replace(/\s+$/, '')}${rest}`)
   }
   const swipeAccept = usePan('x', {
     onEnd(dx, _dy, vx, _vy, _v, cancelled) {
@@ -248,7 +255,8 @@ export function EditorScreen() {
           <HeadIcon icon="ellipsis" size={22} onPress={() => nav.navigate('LineMenu', { lineId: line.id, half: 'target' })} />
         </View>
         {/* The translation field, in the mock-up's Literata (q268; font and colours set natively, ui/Input.tsx) */}
-        <View style={{ background: p.inputFill, cornerRadius: 14 }} layout={{ marginRight: 6, paddingHorizontal: 8, flexShrink: 1, minHeight: 64 }}>
+        {/* Grey words ahead, inline: a tap on them or Tab accepts (native), and so does a sideways swipe on the field (q188) */}
+        <View gestureRecognizers={inlineGhost && suggestion ? [swipeAccept] : []} style={{ background: p.inputFill, cornerRadius: 14 }} layout={{ marginRight: 6, paddingHorizontal: 8, flexShrink: 1, minHeight: 64 }}>
           <Input
             key={line.id}
             ref={input}
@@ -262,12 +270,15 @@ export function EditorScreen() {
             placeholder={canEdit ? 'Write the translation' : 'Viewers can read this line'}
             onBeforeTextChange={onBeforeTextChange}
             onTextChanged={(c) => onTextChanged(c.text)}
+            ghost={inlineGhost ? ghost : ''}
+            ghostColor={p.quiet}
+            onAcceptGhost={acceptSuggestion}
+            onGhostUnavailable={() => setInlineGhost(false)}
             layout={{ flexShrink: 1, minHeight: 56, maxHeight: 260 }}
           />
         </View>
-        {suggestion ? (
-          // Grey words ahead: swipe left or right over them to accept (q188); a tap also accepts. They sit on their
-          // own line under the field: NitroUI's Text has no inline spans, so they can't continue the typed line.
+        {suggestion && !inlineGhost ? (
+          // Without the native module: the grey words on their own line under the field; swipe or tap to accept
           <View gestureRecognizers={[swipeAccept, tapAccept]} layout={{ flexShrink: 0, paddingTop: 10, paddingBottom: 10, paddingHorizontal: 8, marginRight: 6 }}>
             <T t="editorTarget" scale={store.settings.textScale} color={p.quiet} style={{ opacity: 0.8 }}>{suggestion}</T>
           </View>

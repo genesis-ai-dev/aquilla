@@ -4,7 +4,8 @@ import { useMilestoneWindowStart } from "@/hooks/useMilestoneWindowStart"
 import { useValidatedEvidenceVersion } from "@/hooks/useValidatedEvidenceVersion"
 import { authorNameFor, useLocalAuthorName } from "@/lib/store/local-author-name"
 import { fileDisplayName } from "@/lib/file-display-name"
-import { bothWaysLane, bothWaysRowPossible, fileReferences, useBothWays } from "@/lib/files/file-references"
+import { addableReferences, fileReferences, withoutReference, withReference } from "@/lib/files/file-references"
+import { useReferencedFileLines } from "@/hooks/useReferencedFileLines"
 import { useShowExtensionDataFiles } from "@/lib/tools/show-data-files"
 import { recordModelCall, type RecordModelCall } from "@/lib/ai-interventions/client"
 import { useCharacterSheetCells } from "@/hooks/useCharacterSheetCells"
@@ -183,6 +184,10 @@ import type { PullLinkedTextActions } from "@/context/EditorActionsContext"
 /** COMEANDSEE slice 2 (77.C): a Dub's own Delivers, one Undo step. */
 const FILE_DELIVERS_STEP = "file.delivers"
 interface FileDeliversStepData { fileId: string; before: LaneDelivers | null; after: LaneDelivers | null }
+/** References panel: adding or removing a reference, one Undo step. */
+const FILE_REFERENCES_STEP = "file.references"
+const NO_PAIRED_IDS: ReadonlySet<string> = new Set()
+interface FileReferencesStepData { fileId: string; before: string[]; after: string[] }
 /** COMEANDSEE slice 1: one whole pull, undone and redone as one batch. */
 const DUB_PULL_STEP = "dub.pull"
 /**
@@ -379,7 +384,7 @@ import {
   buildFileScopedTokenFetcher,
   buildProjectAwareMinter,
 } from "@/lib/sync/cqrs-bridge"
-import { canHarmonize, emitCastAssign, emitCellLabelSet, emitSourceCellCommit, emitCellHarmonize, emitSourceCellVisibilitySet, emitTargetCellCommit, emitTargetCellCommits, emitCellBacktranslationSet, emitCellGlossSet, emitFileRename, emitFileCorpusSet, emitFileReorder, emitFileDelete, emitFileRestore, emitCellValidate, emitCellAudioValidate, emitCellUnvalidate, emitCellAudioUnvalidate, emitCellAudioSelect, emitCellAudioDeselect, emitSourceCellRestore, emitCellRetime, emitCellLaneRetime, emitCellAudioTrim, emitCellAudioGain, emitCellAudioEven, emitCellAudioMeasure, emitCellAudioPlace, emitCellAudioCut, emitCellAudioUncut, emitCellAudioRemove, emitCellAudioRename, emitCellLinkSet, emitFileVideoSet, emitFileDeliversSet, emitFileTimingSet, emitFileTrackSet, emitFileMilestoneSet, emitFileMilestoneRemove, emitTermCreate, emitTermUpdate, enqueueEvents } from "@/lib/sync/events-emit"
+import { canHarmonize, emitCastAssign, emitCellLabelSet, emitSourceCellCommit, emitCellHarmonize, emitSourceCellVisibilitySet, emitTargetCellCommit, emitTargetCellCommits, emitCellBacktranslationSet, emitCellGlossSet, emitFileRename, emitFileCorpusSet, emitFileReorder, emitFileDelete, emitFileRestore, emitCellValidate, emitCellAudioValidate, emitCellUnvalidate, emitCellAudioUnvalidate, emitCellAudioSelect, emitCellAudioDeselect, emitSourceCellRestore, emitCellRetime, emitCellLaneRetime, emitCellAudioTrim, emitCellAudioGain, emitCellAudioEven, emitCellAudioMeasure, emitCellAudioPlace, emitCellAudioCut, emitCellAudioUncut, emitCellAudioRemove, emitCellAudioRename, emitCellLinkSet, emitFileVideoSet, emitFileDeliversSet, emitFileReferencesSet, emitFileTimingSet, emitFileTrackSet, emitFileMilestoneSet, emitFileMilestoneRemove, emitTermCreate, emitTermUpdate, enqueueEvents } from "@/lib/sync/events-emit"
 import { autoLinkable, pairedLineCounts, planCueLinks } from "@/lib/timeline/cue-links"
 import type { CharacterAssignmentPlan } from "@/lib/import/character-sheet"
 import { postSplitCastCopies, resolveCellEditingFloor, resolveTimingLocked } from "@/lib/sync/project-settings"
@@ -5656,8 +5661,7 @@ export function ProjectWorkspace() {
    * COMEANDSEE batch 1 (D3, board 18): References go one way. A Subtitles file
    * whose Dub is in the project no longer carries the Dub's work: no heard
    * lines or their takes on its timeline or under its rows, no recording and
-   * no voices from it. "Both ways" (the References panel, batch 3) shows the
-   * Dub's lines here as a read-only reference lane, never its editable rows.
+   * no voices from it.
    * Display and entry points only: nothing is written or moved. Not an
    * imported film, whose own lines hold its takes (AQU-2460).
    */
@@ -5707,7 +5711,6 @@ export function ProjectWorkspace() {
 
   const {
     audioCues,
-    error: audioCuesError,
     isLoading: audioCuesLoading,
     refresh: refreshAudioCues,
     patchTiming: patchAudioCueTiming,
@@ -15884,37 +15887,128 @@ export function ProjectWorkspace() {
   // ── COMEANDSEE batch 3 (M2, board 18): References ──
   // What this file shows (its anchor) and what shows it (files anchored to
   // it), from the files' links alone (file-references.ts, q247–249).
+  // A file's added references (`file.references.set`, files.meta), shown
+  // here before the project read brings them back — the Delivers pattern
+  // (`deliversWritten`). An entry drops once the read agrees.
+  const [referencesWritten, setReferencesWritten] = useState<ReadonlyMap<string, string[]>>(() => new Map())
+  const referenceFiles = useMemo(() => {
+    const files = hydratedProject?.files ?? []
+    if (referencesWritten.size === 0) return files
+    return files.map((f) => (referencesWritten.has(f.id) ? { ...f, references: referencesWritten.get(f.id) } : f))
+  }, [hydratedProject?.files, referencesWritten])
+  useEffect(() => {
+    if (referencesWritten.size === 0) return
+    const files = hydratedProject?.files ?? []
+    const stale = [...referencesWritten].filter(([id, v]) => {
+      const f = files.find((x) => x.id === id)
+      return !f || (f.references ?? []).join("|") === v.join("|")
+    })
+    if (stale.length === 0) return
+    setReferencesWritten((prev) => {
+      const next = new Map(prev)
+      for (const [id] of stale) next.delete(id)
+      return next
+    })
+  }, [hydratedProject?.files, referencesWritten])
+  const activeReferenceFile = useMemo(
+    () => (activeFileId ? referenceFiles.find((f) => f.id === activeFileId) ?? null : null),
+    [activeFileId, referenceFiles],
+  )
   const fileRefs = useMemo(
-    () => fileReferences(activeFile, hydratedProject?.files ?? []),
-    [activeFile, hydratedProject?.files],
+    () => fileReferences(activeReferenceFile, referenceFiles),
+    [activeReferenceFile, referenceFiles],
   )
-  const [refersBothWays, setRefersBothWays] = useBothWays(fileRefs.refersTo ? activeFileId : null)
-  // One rule for the checkbox, the cards and the row (bothWaysRowPossible):
-  // nothing offers "both ways" where the timeline would not draw it.
-  const refersBothWaysPossible = useMemo(
-    () => bothWaysRowPossible(activeFile, fileRefs.refersTo, hydratedProject?.files ?? []),
-    [activeFile, fileRefs.refersTo, hydratedProject?.files],
+  const referencesNowRef = useRef<(fileId: string) => string[] | undefined>(() => undefined)
+  referencesNowRef.current = (fileId) => referenceFiles.find((f) => f.id === fileId)?.references ?? (referenceFiles.some((f) => f.id === fileId) ? [] : undefined)
+  const canEditReferences = canPerform("file.references.set", project?.syncRole?.level ?? null)
+  const writeFileReferences = useCallback(
+    async (fileId: string, references: string[]): Promise<boolean> => {
+      if (!project?.id) return false
+      try {
+        await emitFileReferencesSet({ projectId: project.id, fileId, references, author: currentUsername })
+        let refused = false
+        await flushOutboxBatch({
+          getTokenForFile: getTokenForProjectFile,
+          onRejected: (entries) => { refused ||= entries.some((r) => r.kind === "file.references.set" && r.fileId === fileId) },
+        })
+        if (refused) throw new Error("refused")
+        setReferencesWritten((prev) => new Map(prev).set(fileId, references))
+        refresh()
+        return true
+      } catch {
+        toast.add({ type: "error", title: canPerform("file.references.set", project.syncRole?.level ?? null)
+          ? t("editor.references.writeFailed")
+          : denialMessageForEvent(t, "file.references.set", project.syncRole?.level ?? null, ROLE.PROJECT_LEAD) })
+        return false
+      }
+    },
+    [project?.id, project?.syncRole?.level, currentUsername, getTokenForProjectFile, refresh, t],
   )
-  // Only the newest file that refers here can be drawn (the timeline follows
-  // it: `audioCueSibling`).
-  const shownHerePossible = useMemo(
-    () => bothWaysRowPossible(audioCueSibling, activeFile, hydratedProject?.files ?? []),
-    [audioCueSibling, activeFile, hydratedProject?.files],
+  const changeReferences = useCallback(async (fileId: string, change: "add" | "remove", otherId: string) => {
+    const file = referenceFiles.find((f) => f.id === fileId)
+    if (!file) return
+    const before = file.references ?? []
+    const after = change === "add" ? withReference(file, otherId) : withoutReference(file, otherId)
+    if (before.join("|") === after.join("|")) return
+    if (!(await writeFileReferences(fileId, after))) return
+    recordStep<FileReferencesStepData>({
+      kind: FILE_REFERENCES_STEP,
+      data: { fileId, before: [...before], after },
+      labelKey: change === "add" ? "editor.references.addStep" : "editor.references.removeStep",
+      fileId,
+      fileName: file.name,
+    })
+  }, [referenceFiles, writeFileReferences])
+  useEffect(() => registerStepKinds({
+    [FILE_REFERENCES_STEP]: {
+      undo: async (d: FileReferencesStepData) => {
+        const now = referencesNowRef.current(d.fileId)
+        if (now === undefined) return { kind: "skipped", reason: "gone" }
+        if (now.join("|") !== d.after.join("|")) return { kind: "skipped", reason: "changed" }
+        return (await writeFileReferences(d.fileId, d.before)) ? { kind: "done" } : { kind: "failed", error: new Error("refused") }
+      },
+      redo: async (d: FileReferencesStepData) => {
+        const now = referencesNowRef.current(d.fileId)
+        if (now === undefined) return { kind: "skipped", reason: "gone" }
+        if (now.join("|") !== d.before.join("|")) return { kind: "skipped", reason: "changed" }
+        return (await writeFileReferences(d.fileId, d.after)) ? { kind: "done" } : { kind: "failed", error: new Error("refused") }
+      },
+    } as StepHandler<never>,
+  }), [writeFileReferences])
+  // The import-made reference (the anchor) is read by useDubLinkedText and
+  // drawn as `dubReferenceLane`; the added ones are read here, the same way,
+  // and drawn as their own rows after it.
+  const addedReferenceIds = useMemo(
+    () => fileRefs.refersTo.filter((r) => !r.anchor).map((r) => r.file.id),
+    [fileRefs.refersTo],
   )
-  const [shownHereBothWays] = useBothWays(shownHerePossible ? (audioCueSibling?.id ?? null) : null)
-  const bothWaysRow = useMemo<ReferenceLaneProps | null>(
-    () => bothWaysLane({
-      possible: shownHerePossible,
-      on: shownHereBothWays,
-      name: audioCueSibling ? fileDisplayName(audioCueSibling) : "",
-      sub: t("editor.references.bothWaysLaneSub"),
-      lines: audioCuesError ? null : audioCues,
-      links: cueLinks,
-    }),
-    [shownHerePossible, shownHereBothWays, audioCueSibling, audioCuesError, audioCues, cueLinks, t],
-  )
-  const shownHereLines: "loading" | "ready" | "failed" | "empty" =
-    audioCuesError ? "failed" : audioCues === null || audioCuesLoading ? "loading" : bothWaysRow ? "ready" : "empty"
+  const referencedLines = useReferencedFileLines({
+    projectId: project?.id ?? null,
+    fileIds: addedReferenceIds,
+    lane: activeLane,
+    enabled: editorFirstPaint,
+    getToken: getTokenForFile,
+  })
+  const referenceLanes = useMemo<ReferenceLaneProps[]>(() => {
+    const out: ReferenceLaneProps[] = []
+    if (dubReferenceLane) out.push(dubReferenceLane)
+    for (const { file, anchor } of fileRefs.refersTo) {
+      if (anchor) continue
+      const read = referencedLines.reads.get(file.id)
+      if (!read || read.status !== "ready") continue
+      const cells = referenceCells(read.lines, file.id)
+      if (cells.length === 0) continue
+      out.push({
+        name: fileDisplayName(file),
+        sub: t("editor.references.laneSub"),
+        cells,
+        pairedIds: () => NO_PAIRED_IDS,
+        heardFor: () => null,
+        readout: () => null,
+      })
+    }
+    return out
+  }, [dubReferenceLane, fileRefs.refersTo, referencedLines.reads, t])
 
   /** The subtitle rows a take on this cell counts towards. Without audio cues
    *  a take counts for its own cell, which is what it always did. */
@@ -17707,7 +17801,10 @@ export function ProjectWorkspace() {
     fileId: activeFileId,
     timelineStacked,
     filmPresent: filmShown,
-    referencesPresent: fileRefs.refersTo !== null || fileRefs.referredBy.length > 0,
+    // Every listed file can show others (Add a reference), so the tab is
+    // there whenever the project has another file to add or shows one.
+    referencesPresent: fileRefs.refersTo.length > 0 || fileRefs.referredBy.length > 0
+      || (canEditReferences && addableReferences(activeReferenceFile, referenceFiles).length > 0),
     start: mediaStart,
     left: dockLeft,
     // A hidden text panel stays mounted (frozen, or a tab behind the film), so
@@ -22837,7 +22934,7 @@ export function ProjectWorkspace() {
                     // COMEANDSEE batch 1 (D4, M1/D2): Line up in the Check menu,
                     // and on a Dub its Subtitles file's lines as the last row.
                     lineUp={timelineLineUp}
-                    referenceLane={dubReferenceLane ?? bothWaysRow}
+                    referenceLanes={referenceLanes}
                     cueLinks={cueLinks}
                     cueLinksFailed={Boolean(cueLinksError)}
                     cueLinksPending={cueLinksPending}
@@ -23288,31 +23385,42 @@ export function ProjectWorkspace() {
                 ? createPortal(
                     <Suspense fallback={null}>
                       <ReferencesPanel
-                        refersTo={fileRefs.refersTo ? {
-                          id: fileRefs.refersTo.id,
-                          name: fileDisplayName(fileRefs.refersTo),
-                          status: dubLinked.status,
-                          readAt: dubLinked.readAt,
-                          refreshing: dubLinked.refreshing,
-                          refreshFailed: dubLinked.refreshFailed,
-                          bothWaysPossible: refersBothWaysPossible,
-                          onReadAgain: () => {
-                            void dubLinked.reload()
-                            dubLinked.refreshLinks()
-                          },
-                          bothWays: refersBothWays,
-                          onBothWaysChange: setRefersBothWays,
-                        } : null}
-                        referredBy={fileRefs.referredBy.map((f) => {
-                          const followed = shownHerePossible && f.id === audioCueSibling?.id
+                        refersTo={fileRefs.refersTo.map(({ file, anchor }) => {
+                          if (anchor) {
+                            return {
+                              id: file.id,
+                              name: fileDisplayName(file),
+                              status: dubLinked.status,
+                              readAt: dubLinked.readAt,
+                              refreshing: dubLinked.refreshing,
+                              refreshFailed: dubLinked.refreshFailed,
+                              anchor: true,
+                              onReadAgain: () => {
+                                void dubLinked.reload()
+                                dubLinked.refreshLinks()
+                              },
+                            }
+                          }
+                          const read = referencedLines.reads.get(file.id)
                           return {
-                            id: f.id,
-                            name: fileDisplayName(f),
-                            possible: followed,
-                            bothWays: followed && shownHereBothWays,
-                            lines: followed ? shownHereLines : "loading",
+                            id: file.id,
+                            name: fileDisplayName(file),
+                            status: read?.status ?? "loading",
+                            readAt: read?.readAt ?? null,
+                            refreshing: read?.refreshing ?? false,
+                            refreshFailed: read?.refreshFailed ?? false,
+                            anchor: false,
+                            onReadAgain: () => referencedLines.reload(file.id),
+                            ...(canEditReferences && activeFileId
+                              ? { onRemove: () => void changeReferences(activeFileId, "remove", file.id) }
+                              : {}),
                           }
                         })}
+                        referredBy={fileRefs.referredBy.map((f) => ({ id: f.id, name: fileDisplayName(f) }))}
+                        add={canEditReferences && activeFileId ? {
+                          files: addableReferences(activeReferenceFile, referenceFiles).map((f) => ({ id: f.id, name: fileDisplayName(f) })),
+                          onAdd: (id) => void changeReferences(activeFileId, "add", id),
+                        } : null}
                         lineUp={activeDubSubtitles ? { toReview: dubReview?.actionable ?? null, onOpen: startLineUp } : null}
                       />
                     </Suspense>,

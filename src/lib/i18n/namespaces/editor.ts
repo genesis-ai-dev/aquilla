@@ -1104,7 +1104,7 @@ export const editor = defineNamespace({
     "editor.column.dubSourceNoun": "heard lines",
     "editor.column.dubTargetNoun": "script",
     // COMEANDSEE batch 3 (M2, board 18): the References panel in the media
-    // view's dock, and the lane a referring file draws "both ways".
+    // view's dock. One-way: a file shows the files it refers to.
     "editor.references.title": "References",
     "editor.references.outHint":
       "Shown read-only as its own row on the timeline (while it follows the source) and beside each line in the recorder, and as text you can pull in. Paired by time.",
@@ -1113,17 +1113,19 @@ export const editor = defineNamespace({
     "editor.references.statusError": "Couldn't read it",
     "editor.references.readAgain": "Read again",
     "editor.references.statusRefreshFailed": "Couldn't read again · read {time}",
-    "editor.references.inReadFailed": "Couldn't read {file}'s lines, so its row isn't shown. Try again when you're back online.",
-    "editor.references.inNoLines": "{file} has no timed lines to show here.",
-    "editor.references.emptyReferredByOnly": "No references. {file} refers to this file.",
-    "editor.references.referredByOnly": "{file} refers to this file.",
-    "editor.references.bothWays": "Show this file there too (both ways)",
-    "editor.references.inHint": "{file} shows itself here too (both ways), as a read-only row on the timeline while it follows the source.",
-    "editor.references.emptyReferredBy": "No references. {file} refers to this file; tick “both ways” there to see it here.",
-    "editor.references.referredBy": "{file} refers to this file; tick “both ways” there to see it here.",
     "editor.references.lineUp": "Line up",
     "editor.references.openPairings": "Open the Pairings",
-    "editor.references.bothWaysLaneSub": "both ways · reference",
+    "editor.references.empty": "No references.",
+    "editor.references.addedHint": "Shown read-only as its own row on the timeline, while it follows the source.",
+    "editor.references.add": "Add a reference",
+    "editor.references.addNone": "No other files to add",
+    "editor.references.remove": "Remove",
+    "editor.references.removeNamed": "Remove {file}",
+    "editor.references.referredByHeading": "Referred to by",
+    "editor.references.laneSub": "reference",
+    "editor.references.writeFailed": "Couldn't change this file's references. Try again when you're back online.",
+    "editor.references.addStep": "Add a reference",
+    "editor.references.removeStep": "Remove a reference",
     "editor.milestone.heardLinesRange": "Heard lines {range}",
     "editor.milestone.heardLineCount": plural({ one: "{count} heard line", other: "{count} heard lines" }),
     "editor.timeline.laneUntimed": "Untimed",
@@ -8792,55 +8794,9 @@ export const editor = defineNamespace({
         placeholders: { time: "A time of day, e.g. '14:02', or a date and time when not today." },
         maxLength: 40,
       },
-      "editor.references.inReadFailed": {
-        description:
-          "In the References panel of a file another file refers to with 'both ways' on: that file's lines could " +
-          "not be read (usually offline), so its read-only row is missing from the timeline for now.",
-        placeholders: { file: "The referring file's name, e.g. '207 · Dub'." },
-      },
-      "editor.references.inNoLines": {
-        description:
-          "Same place: that file has 'both ways' on, but none of its lines has a time, so there is nothing to draw " +
-          "on this file's timeline.",
-        placeholders: { file: "The referring file's name, e.g. '207 · Dub'." },
-      },
-      "editor.references.emptyReferredByOnly": {
-        description:
-          "The References panel of a file that shows no other file, when another file refers to it in a way that " +
-          "cannot be shown here (so there is no 'both ways' to switch on).",
-        placeholders: { file: "The referring file's name, e.g. '207 · Dub'." },
-      },
-      "editor.references.referredByOnly": {
-        description: "The same as the 'No references…' line, when this file already shows something else in the panel.",
-        placeholders: { file: "The referring file's name, e.g. '207 · Dub'." },
-      },
       "editor.references.readAgain": {
         description: "Tooltip and screen-reader name of the small refresh button that reads the other file's lines again.",
         maxLength: 24,
-      },
-      "editor.references.bothWays": {
-        description:
-          "Checkbox in the References panel. When ticked, this file also appears on the other file's timeline, " +
-          "as a read-only row, for the person who ticked it. 'There' is the other file named above.",
-        maxLength: 50,
-      },
-      "editor.references.inHint": {
-        description:
-          "In the References panel of a file that another file refers to, when that other file has 'both ways' on: " +
-          "it also appears on this file's timeline, read-only, while the timeline's timing is set to 'Follows source' " +
-          "(the timing menu's own words).",
-        placeholders: { file: "The referring file's name, e.g. '207 · Dub'." },
-      },
-      "editor.references.emptyReferredBy": {
-        description:
-          "The References panel of a file that shows no other file, when another file refers to it: how to make " +
-          "that file appear here too. 'There' is that file; the quoted words are the checkbox's label.",
-        placeholders: { file: "The referring file's name, e.g. '207 · Dub'." },
-      },
-      "editor.references.referredBy": {
-        description:
-          "The same as the 'No references…' line, when this file already shows something else in the panel.",
-        placeholders: { file: "The referring file's name, e.g. '207 · Dub'." },
       },
       "editor.references.lineUp": {
         description:
@@ -8848,15 +8804,58 @@ export const editor = defineNamespace({
           "the other file's lines. Followed by how many pairings are worth a look.",
         maxLength: 20,
       },
+      "editor.references.empty": {
+        description: "The References panel of a file that shows no other file's lines.",
+        maxLength: 40,
+      },
+      "editor.references.addedHint": {
+        description:
+          "Under the name of a file a person added as a reference, in the References panel: its lines appear " +
+          "read-only as their own row on this file's timeline, only while the timeline's timing is set to " +
+          "'Follows source' (the timing menu's own words).",
+      },
+      "editor.references.add": {
+        description:
+          "Button in the References panel. Opens a menu of the project's other files; choosing one shows its " +
+          "lines read-only as a row on this file's timeline, for everyone on the project.",
+        maxLength: 30,
+      },
+      "editor.references.addNone": {
+        description: "The only (greyed) entry of the 'Add a reference' menu when every other file is already shown, or there is none.",
+        maxLength: 40,
+      },
+      "editor.references.remove": {
+        description: "Tooltip of the small × on a reference's card in the References panel: stop showing that file here.",
+        maxLength: 20,
+      },
+      "editor.references.removeNamed": {
+        description: "Screen-reader name of the same × button.",
+        placeholders: { file: "The referenced file's name, e.g. '207 · Subtitles'." },
+      },
+      "editor.references.referredByHeading": {
+        description: "Small heading in the References panel above the names of the files that show this file as a reference.",
+        maxLength: 30,
+      },
+      "editor.references.laneSub": {
+        description:
+          "10px sub-label under a read-only timeline row showing a referenced file's lines. The row's own name is " +
+          "that file's name.",
+        maxLength: 24,
+      },
+      "editor.references.writeFailed": {
+        description: "Error toast: adding or removing a reference was not saved (usually offline, or no permission).",
+      },
+      "editor.references.addStep": {
+        description: "Undo history entry: a reference was added in the References panel.",
+        maxLength: 40,
+      },
+      "editor.references.removeStep": {
+        description: "Undo history entry: a reference was removed in the References panel.",
+        maxLength: 40,
+      },
       "editor.references.openPairings": {
         description: "Button beside 'Line up' in the References panel: opens the Pairings list, where each match is reviewed.",
         maxLength: 24,
-      },
-      "editor.references.bothWaysLaneSub": {
-        description:
-          "10px sub-label under a read-only timeline row showing another file's lines, which appears because " +
-          "that file has 'both ways' on. The row's own name is the other file's name.",
-        maxLength: 32,
       },
       "editor.milestone.heardLinesRange": {
         description:

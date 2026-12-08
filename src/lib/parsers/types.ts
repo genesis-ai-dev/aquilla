@@ -681,13 +681,6 @@ export interface ProjectRecord {
      * has chosen yet. Read it through `laneRowDelivers`.
      */
     delivers?: import("@/lib/lanes/lane-delivers").LaneDelivers | null
-  /**
-   * The other files of the project this file shows beside its own lines, as
-   * read-only reference rows, added in the References panel. Stored in
-   * files.meta JSON (`file.references.set`). Separate from `anchorFileId`,
-   * the import's dubbing link. See src/lib/files/file-references.ts.
-   */
-  references?: string[]
   }[]
   /** AQU-1271: overlaid from ProjectWideSettings.termMatching by useProject. */
   termMatching?: import("@/lib/terminology/types").TermMatchingSettings
@@ -1088,6 +1081,13 @@ export interface FileReference {
    * src/lib/dub/file-delivers.ts; absent ⇒ a Dub delivers Audio.
    */
   delivers?: import("@/lib/lanes/lane-delivers").LaneDelivers | null
+  /**
+   * The other files of the project this file shows beside its own lines, as
+   * read-only reference rows, added in the References panel. Stored in
+   * files.meta JSON (`file.references.set`). Separate from `anchorFileId`,
+   * the import's dubbing link. See src/lib/files/file-references.ts.
+   */
+  references?: string[]
   /**
    * What the audio-VTT import did about drift, for an audio-cue sibling:
    * `scale` 1.001 means the cues were stretched to match the reference, and the

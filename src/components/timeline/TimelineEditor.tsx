@@ -502,11 +502,12 @@ export interface TimelineEditorProps {
    */
   trackSubs?: Partial<Record<TrackKind, string>>
   /**
-   * COMEANDSEE batch 1 (M1/D2, board 9): another file's lines, read-only and
-   * silent, as the last row ("Subtitles · from 207 · Subtitles · reference").
-   * Not a track: nothing about it is stored, renamed or reordered.
+   * COMEANDSEE batch 1 (M1/D2, board 9): other files' lines, read-only and
+   * silent, one row each after the tracks ("Subtitles · from 207 · Subtitles
+   * · reference"), in the order given: the file's references. Not tracks:
+   * nothing about them is stored, renamed or reordered.
    */
-  referenceLane?: ReferenceLaneProps | null
+  referenceLanes?: readonly ReferenceLaneProps[]
   /**
    * May this person use the CHECK tools at all?
    *
@@ -1370,6 +1371,7 @@ const TRACK_RENDER: Record<
 
 const NO_SUMMARY_SPANS: SummarySpan[] = []
 const NO_RINGED: ReadonlySet<string> = new Set()
+const NO_REFERENCE_LANES: readonly ReferenceLaneProps[] = []
 /** The Check menu's Line up item: the Pairings drawer's own violet link
  *  (COMEANDSEE batch 1, board 9). */
 function LineUpIcon({ className }: { className?: string }) {
@@ -1443,7 +1445,7 @@ export function TimelineEditor({
   onReviewCharacterDisagreements,
   lineUp,
   trackSubs,
-  referenceLane,
+  referenceLanes = NO_REFERENCE_LANES,
   canCheck = true,
   targetCells,
   takeCellsFor,
@@ -4671,9 +4673,21 @@ export function TimelineEditor({
 
   // COMEANDSEE batch 1 (D2): the selected heard line's subtitles, ringed.
   const referenceRinged = useMemo(
-    () => referenceLane?.pairedIds(selectedId) ?? NO_RINGED,
-    [referenceLane, selectedId],
+    () => referenceLanes.map((lane) => lane.pairedIds(selectedId) ?? NO_RINGED),
+    [referenceLanes, selectedId],
   )
+  // The readout follows the first row that pairs with this file's lines.
+  const pairingReadout = useMemo(() => {
+    const lanes = referenceLanes
+    if (lanes.length === 0) return undefined
+    return (cellId: string) => {
+      for (const lane of lanes) {
+        const r = lane.readout(cellId)
+        if (r) return r
+      }
+      return null
+    }
+  }, [referenceLanes])
 
   const laneProps = {
     layout,
@@ -5931,7 +5945,7 @@ export function TimelineEditor({
         {coreMediaUrl && !filmFolder && filmLane(win)}
         {filmFolderLanes(win)}
         {renderTrackRows(startSec, endSec)}
-        {referenceLaneRow(win)}
+        {referenceLaneRows(win)}
       </>
     )
   }
@@ -5939,10 +5953,10 @@ export function TimelineEditor({
   /** COMEANDSEE batch 1 (M1/D2): the reference lane's cards, read-only. The
    *  selected heard line's paired subtitles wear the selection ring; a click
    *  selects the heard line that performs the subtitle. */
-  function referenceLaneRow(win: LaneWindow): ReactNode {
-    if (!referenceLane || audioFirst) return null
-    return (
-      <div data-testid="tl-reference-lane" className="bg-muted/40">
+  function referenceLaneRows(win: LaneWindow): ReactNode {
+    if (audioFirst) return null
+    return referenceLanes.map((referenceLane, i) => (
+      <div key={i} data-testid="tl-reference-lane" className="bg-muted/40">
         <TimelineLane
           cells={referenceLane.cells}
           variant="reference"
@@ -5950,7 +5964,7 @@ export function TimelineEditor({
           viewStartSec={win.startSec}
           viewEndSec={win.endSec}
           selectedId={null}
-          ringedIds={referenceRinged}
+          ringedIds={referenceRinged[i] ?? NO_RINGED}
           editable={false}
           retimable={false}
           onSelect={(subtitleId) => {
@@ -5964,7 +5978,7 @@ export function TimelineEditor({
           }}
         />
       </div>
-    )
+    ))
   }
 
   function renderTrackRows(startSec: number, endSec: number) {
@@ -6620,8 +6634,9 @@ export function TimelineEditor({
               })}
               {/* COMEANDSEE batch 1 (M1, board 9): the referenced file's
                   lines, last, muted, with nothing to mute, move or rename. */}
-              {referenceLane && !audioFirst && (
+              {!audioFirst && referenceLanes.map((referenceLane, i) => (
                 <LaneLabel
+                  key={i}
                   data-testid="tl-reference-label"
                   name={referenceLane.name}
                   sub={referenceLane.sub}
@@ -6630,7 +6645,7 @@ export function TimelineEditor({
                   dimmed
                   collapsed={gutterCollapsed}
                 />
-              )}
+              ))}
               {/* SUB-37: the untimed parking strip only exists when something is
                   actually untimed — an always-on empty row read as a mystery. */}
               {untimed.length > 0 && (
@@ -6771,7 +6786,7 @@ export function TimelineEditor({
         session={session ?? null}
         chipStripSlot={chipStripSlot}
         header={mediaTextHeaderProps}
-        pairingReadout={referenceLane?.readout}
+        pairingReadout={pairingReadout}
       />
       {/* Both lanes' clicks arrive at one `toggleLink`, so one dialog covers
           making and breaking alike. Rendered unconditionally and gated on its

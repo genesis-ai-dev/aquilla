@@ -392,7 +392,7 @@ export function deriveDefaultTracks(context?: TrackDerivationContext | null): Ti
     // What it holds here is always the cues, so it is the Source cues row.
     ...(context.hasAudioCues ? [trackRow("source-audio", SOURCE_CUES_TRACK_NAME)] : []),
     // A Subtitles file whose recordings are made on its Dub draws no takes
-    // row (board 18): its Dub's lanes show here only "both ways".
+    // row (board 18).
     ...(context.recordsElsewhere ? [] : [trackRow("target-audio")]),
   ]
 }

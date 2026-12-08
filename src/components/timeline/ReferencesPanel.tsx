@@ -9,22 +9,19 @@
 //
 // What it shows, top to bottom:
 //   - a card per file this one refers to: its name, how fresh the read is (with
-//     Read again), what the reference does, and "Show this file there too
-//     (both ways)";
-//   - a card per file that refers to this one with both ways on; for one
-//     without, a line saying it refers here and where to switch both ways on;
-//   - on a referring file, "Line up" with what is left to review, opening the
-//     Pairings (boards 79 C / batch 1 D4, which replaced the inline cards board
-//     18 drew).
+//     Read again), what the reference does, and Remove on one a person added;
+//   - "Add a reference": a plain menu of the project's other files;
+//   - the files that refer to this one, as a plain list;
+//   - "Line up" with what is left to review, opening the Pairings.
 //
-// No "Add a reference": a reference is made by the import that brings the
-// file in, and nothing yet links two existing files (see the batch 3 report).
+// One-way (Sam, Dec 8): to show this file on another, open that one and add
+// this file there.
 
 import { useState } from "react"
-import { Link2, RefreshCw } from "lucide-react"
+import { Link2, Plus, RefreshCw, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { useFormat } from "@/lib/i18n/format"
 import { useT } from "@/lib/i18n/I18nProvider"
@@ -35,7 +32,7 @@ export type ReferenceReadStatus = "idle" | "loading" | "ready" | "error"
 export interface OutgoingReference {
   id: string
   name: string
-  /** The first read of the other file's lines, as the timeline lane uses it. */
+  /** The first read of the other file's lines, as the timeline row uses it. */
   status: ReferenceReadStatus
   /** When the last good read landed (ms). */
   readAt: number | null
@@ -44,28 +41,23 @@ export interface OutgoingReference {
   /** Read again failed; the last good read is still in use. */
   refreshFailed: boolean
   onReadAgain(): void
-  /** Both ways can draw this file on the other one (`bothWaysRowPossible`).
-   *  False: no checkbox, since ticking it would show nothing. */
-  bothWaysPossible: boolean
-  bothWays: boolean
-  onBothWaysChange(on: boolean): void
+  /** Made by an import: shown beside each line in the recorder and pullable
+   *  as text too, which an added reference is not (yet). */
+  anchor: boolean
+  /** Remove it (an added reference, for someone who may). */
+  onRemove?: () => void
 }
 
-export interface IncomingReference {
+export interface ReferringFile {
   id: string
   name: string
-  /** Its both ways can draw it here at all (`bothWaysRowPossible`). */
-  possible: boolean
-  /** It has both ways on. */
-  bothWays: boolean
-  /** Its lines as read here, for the row: still reading, failed, or read
-   *  with no timed line. */
-  lines: "loading" | "ready" | "failed" | "empty"
 }
 
 export interface ReferencesPanelProps {
-  refersTo: OutgoingReference | null
-  referredBy: readonly IncomingReference[]
+  refersTo: readonly OutgoingReference[]
+  referredBy: readonly ReferringFile[]
+  /** "Add a reference": the files it offers. Null for someone who may not. */
+  add: { files: readonly ReferringFile[]; onAdd(fileId: string): void } | null
   /** On a referring file: what is left to review, and the way to the Pairings. */
   lineUp: { toReview: number | null; onOpen(): void } | null
 }
@@ -146,51 +138,74 @@ function ReadStatus({ reference: r }: { reference: OutgoingReference }) {
   )
 }
 
-export function ReferencesPanel({ refersTo, referredBy, lineUp }: ReferencesPanelProps) {
+export function ReferencesPanel({ refersTo, referredBy, add, lineUp }: ReferencesPanelProps) {
   const t = useT()
-  const shown = referredBy.filter((r) => r.possible && r.bothWays)
-  const quiet = referredBy.filter((r) => !(r.possible && r.bothWays))
-  const nothingShown = !refersTo && shown.length === 0
   return (
     <div data-testid="references-panel" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
-      {refersTo && (
-        <Card testId="references-card-out">
-          <CardHead name={refersTo.name} status={<ReadStatus reference={refersTo} />} />
-          <p className="text-muted-foreground">{t("editor.references.outHint")}</p>
-          {refersTo.bothWaysPossible && (
-            <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-foreground">
-              <Checkbox
-                data-testid="references-both-ways"
-                checked={refersTo.bothWays}
-                onCheckedChange={(checked) => refersTo.onBothWaysChange(checked === true)}
-              />
-              {t("editor.references.bothWays")}
-            </label>
-          )}
-        </Card>
+      {refersTo.length === 0 && (
+        <p data-testid="references-empty" className="text-xs text-muted-foreground">{t("editor.references.empty")}</p>
       )}
-      {shown.map((r) => (
-        <Card key={r.id} testId={`references-card-in-${r.id}`}>
-          <CardHead name={r.name} />
-          <p data-testid={`references-card-in-${r.id}-hint`} className={cn(r.lines === "failed" ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground")}>
-            {r.lines === "failed"
-              ? t("editor.references.inReadFailed", { file: r.name })
-              : r.lines === "empty"
-                ? t("editor.references.inNoLines", { file: r.name })
-                : t("editor.references.inHint", { file: r.name })}
-          </p>
+      {refersTo.map((r) => (
+        <Card key={r.id} testId={`references-card-${r.id}`}>
+          <CardHead
+            name={r.name}
+            status={
+              <>
+                <ReadStatus reference={r} />
+                {r.onRemove && (
+                  <AppTooltip content={t("editor.references.remove")}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      className="text-muted-foreground hover:text-foreground"
+                      aria-label={t("editor.references.removeNamed", { file: r.name })}
+                      data-testid={`references-remove-${r.id}`}
+                      onClick={r.onRemove}
+                    >
+                      <X />
+                    </Button>
+                  </AppTooltip>
+                )}
+              </>
+            }
+          />
+          <p className="text-muted-foreground">{t(r.anchor ? "editor.references.outHint" : "editor.references.addedHint")}</p>
         </Card>
       ))}
-      {quiet.map((r, i) => {
-        const first = nothingShown && i === 0
-        return (
-          <p key={r.id} data-testid={`references-referred-by-${r.id}`} className="text-xs text-muted-foreground">
-            {r.possible
-              ? t(first ? "editor.references.emptyReferredBy" : "editor.references.referredBy", { file: r.name })
-              : t(first ? "editor.references.emptyReferredByOnly" : "editor.references.referredByOnly", { file: r.name })}
-          </p>
-        )
-      })}
+      {add && (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button type="button" size="xs" variant="outline" className="self-start" data-testid="references-add">
+                <Plus />
+                {t("editor.references.add")}
+              </Button>
+            }
+          />
+          <DropdownMenuContent align="start" className="max-h-80 min-w-56 overflow-y-auto">
+            {add.files.length === 0 ? (
+              <DropdownMenuItem disabled>{t("editor.references.addNone")}</DropdownMenuItem>
+            ) : (
+              add.files.map((f) => (
+                <DropdownMenuItem key={f.id} data-testid={`references-add-${f.id}`} onClick={() => add.onAdd(f.id)}>
+                  {f.name}
+                </DropdownMenuItem>
+              ))
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {referredBy.length > 0 && (
+        <div data-testid="references-referred-by" className="flex flex-col gap-0.5 pt-1 text-xs">
+          <span className="font-semibold">{t("editor.references.referredByHeading")}</span>
+          {referredBy.map((r) => (
+            <span key={r.id} data-testid={`references-referred-by-${r.id}`} className="truncate text-muted-foreground" title={r.name}>
+              {r.name}
+            </span>
+          ))}
+        </div>
+      )}
       {lineUp && (
         <div data-testid="references-line-up" className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1">
           <span className="text-sm font-semibold">{t("editor.references.lineUp")}</span>

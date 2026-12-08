@@ -24,14 +24,14 @@ import {
   roleReset,
   type PersonChoice,
   type PlaceRow,
-  type RoleReset,
 } from "@/lib/access/give-access"
 import { placeParam } from "@/lib/access/place-lens"
 import { formatScopePath } from "@/lib/access/scope-path"
 import type { ScopePath, ScopeType } from "@/lib/access/types"
-import { useT, type TFunction } from "@/lib/i18n/I18nProvider"
+import { useT } from "@/lib/i18n/I18nProvider"
 
 import { fetchGrantPreview, submitGrant } from "./give-access-data"
+import { inviteCapText, roleResetText } from "./give-access-text"
 import { PersonBlank, PlaceBlank, RoleBlank } from "./GiveAccessPickers"
 import { GrantPreviewPanel, type PreviewState } from "./GrantPreviewPanel"
 import type { OrgAccessPayload } from "./org-access-data"
@@ -83,16 +83,6 @@ function resolvePerson(payload: OrgAccessPayload, ref: GiveAccessPersonRef | und
   return p ? { kind: "account", userId: p.userId, displayName: p.displayName, username: p.username ?? null, email: p.email ?? null, isGuest: p.isGuest } : null
 }
 
-function resetText(t: TFunction, reset: RoleReset): string {
-  const role = roleLabel(t, reset.roleLevel)
-  if (reset.reason === "not_offered") {
-    // "Organization" is onboarding.apiTokens.orgLabel, as in PlacesLens' PLACE_KIND.
-    const place = reset.place === "org" ? t("onboarding.apiTokens.orgLabel") : t(`org.access.scope.${reset.place}`)
-    return t("org.access.give.reset.not_offered", { role, place })
-  }
-  return t(`org.access.give.reset.${reset.reason}`, { role, cap: roleLabel(t, reset.cap) })
-}
-
 function GiveAccessBody({
   orgId,
   payload,
@@ -126,7 +116,7 @@ function GiveAccessBody({
     const reset = roleReset(role, nextPlace, nextPerson)
     if (reset) {
       setRole(null)
-      setNotice(resetText(t, reset))
+      setNotice(roleResetText(t, reset))
     }
   }
   const choosePerson = (next: PersonChoice) => {
@@ -164,6 +154,9 @@ function GiveAccessBody({
   // An answer for an earlier sentence is never shown against the current one.
   const preview: PreviewState = !sig ? { status: "idle" } : answer?.sig === sig ? answer.state : { status: "loading" }
   const ready = preview.status === "ready" && person != null && role != null && place != null
+  // The limit belongs to the kind of place; before one is picked there is nothing to state.
+  // The notice, when there is one, already opens with the cap: don't state it twice.
+  const inviteCap = person?.kind === "invite" && place && !notice ? inviteCapText(t, place.scope.type) : null
 
   const submit = async () => {
     if (!ready || !jwt || submitting) return
@@ -211,6 +204,8 @@ function GiveAccessBody({
           <PlaceBlank rows={rows} value={place} person={person} personPlaceKeys={personPlaceKeys} onChange={choosePlace} />
         </p>
         {notice && <p role="status" data-testid="give-role-notice" className="text-sm text-muted-foreground">{notice}</p>}
+        {/* AQU-2880: with an invite chosen, the cap is stated before it can surprise anyone. */}
+        {inviteCap && <p data-testid="give-invite-cap" className="text-sm text-muted-foreground">{inviteCap}</p>}
         <GrantPreviewPanel state={preview} email={person?.kind === "invite" ? person.email : null} />
         {submitError && <p role="alert" className="text-sm text-destructive">{t("org.access.give.submitError")}</p>}
       </DialogBody>

@@ -151,6 +151,8 @@ export const org = defineNamespace({
     "org.access.tree.roleBlurb.200": "Read and comment",
     "org.access.tree.roleBlurb.100": "Read only",
     "org.access.tree.addAs": "Add as {role}",
+    // AQU-2880: the confirm button with no role chosen — reachable whenever an invite clears the picked one.
+    "org.access.tree.addPickRole": "Pick a role",
     "org.access.tree.addFailed": "Couldn't add them. Nothing was changed.",
     "org.access.tree.newProject": "New project",
     "org.access.tree.newLanguage": "Add a language to {name}",
@@ -185,6 +187,11 @@ export const org = defineNamespace({
     "org.access.give.reset.not_offered": "{role} isn't a role on a {place}, so the role was cleared.",
     "org.access.give.reset.above_cap": "{role} is above your own role there ({cap}), so the role was cleared.",
     "org.access.give.reset.above_invite_cap": "An invitation carries at most {cap}, so the role was cleared.",
+    // -- AQU-2880: the invitation cap, said out loud instead of silently lowering the picked role --
+    "org.access.give.inviteCap": "An invitation carries at most {cap}.",
+    "org.access.give.inviteCapAfterAccept": "To give {role}, change their role once they've accepted.",
+    "org.access.give.roleNeedsAccount": "An invitation can't carry this role",
+    "org.access.give.maintainerElsewhere": "Maintainer is given on the organization or a team, not here.",
     "org.access.give.whatChanges": "What changes",
     "org.access.give.previewIdle": "Choose a person, a role and a place to see what changes.",
     "org.access.give.previewLoading": "Checking what changes…",
@@ -2191,6 +2198,9 @@ export const org = defineNamespace({
         description: "The add-person popover's confirm button. {role} is the localized role name picked above it, e.g. \"Add as Contributor\".",
         placeholders: { role: "Localized role name, e.g. Contributor." },
       },
+      "org.access.tree.addPickRole": {
+        description: "AQU-2880: the add-person popover's confirm button while no role is chosen, so it reads as an instruction rather than a bare noun. The button is disabled in this state. Short.",
+      },
       "org.access.tree.addFailed": {
         description: "Error under the add-person popover when the grant could not be saved.",
       },
@@ -2521,6 +2531,20 @@ export const org = defineNamespace({
       "org.access.give.reset.above_invite_cap": {
         description: "AQU-2320: notice when an invitation clears a role above what an invitation may carry.",
         placeholders: { cap: "Localized label of the highest role an invitation carries there." },
+      },
+      "org.access.give.inviteCap": {
+        description: "AQU-2880: first sentence of the line under the role list of the add-person popover and the Give access dialog when the chosen person is an email invitation. States the highest role an invitation carries at this kind of place. Followed in the same paragraph by org.access.give.inviteCapAfterAccept.",
+        placeholders: { cap: "Localized label of the highest role an invitation carries there, e.g. \"Contributor\"." },
+      },
+      "org.access.give.inviteCapAfterAccept": {
+        description: "AQU-2880: second sentence of that line — the way to give a role an invitation cannot carry, namely changing the person's role once they have accepted the invitation. Follows either org.access.give.inviteCap or org.access.give.reset.above_invite_cap in the same paragraph.",
+        placeholders: { role: "Localized label(s) of the role(s) an invitation cannot carry there, comma-separated, e.g. \"Project Lead\"." },
+      },
+      "org.access.give.roleNeedsAccount": {
+        description: "AQU-2880: reason shown in place of the one-line summary under a role in the add-person popover's role list when that role is disabled because the chosen person is an email invitation rather than an existing account. Short.",
+      },
+      "org.access.give.maintainerElsewhere": {
+        description: "AQU-2880: hint under the role list of the add-person popover on a project or a language, telling the user that the Maintainer role is granted on the organization row or a team row, since people look for it here and a project does not offer it.",
       },
       "org.access.give.redundant": {
         description: "AQU-2320: What changes line when the person already holds this role or more at the place.",

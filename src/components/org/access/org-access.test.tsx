@@ -246,6 +246,83 @@ describe("OrgAccessPage folder tree", () => {
     }
   })
 
+  // AQU-2880: choosing an email invite used to drop Project lead from the list and
+  // silently move the selection to Contributor, leaving the confirm button one click
+  // from adding a role nobody picked.
+  it("never lowers a picked role in silence when the person becomes an email invite", async () => {
+    payload.grantable = { "org:1": { ok: false, denial: "owner_only" }, "project:p1": { ok: true, cap: 500 } }
+    submitGrant.mockClear()
+    try {
+      renderPage()
+      await screen.findByTestId("access-folder-tree")
+      fireEvent.click(within(folderRow(project)).getByTestId("folder-add-person"))
+      const popover = await screen.findByTestId("add-person-popover")
+
+      // Project lead picked deliberately, before the person is chosen.
+      const lead = () => popover.querySelector('[data-role-level="500"]')!
+      fireEvent.click(within(lead() as HTMLElement).getByRole("radio"))
+      expect(within(popover).getByTestId("add-person-submit")).toHaveTextContent("Add as Project Lead")
+
+      fireEvent.change(within(popover).getByPlaceholderText(/type an email/i), { target: { value: "nobody-test@example.com" } })
+      fireEvent.click(await within(popover).findByRole("option", { name: /Invite nobody-test@example.com/i }))
+
+      // The rung stays on screen, disabled with its reason — it is not removed.
+      expect(lead()).toHaveAttribute("data-role-capped", "true")
+      expect(lead()).toHaveTextContent(/An invitation can't carry this role/i)
+      expect(within(lead() as HTMLElement).getByRole("radio")).toHaveAttribute("aria-disabled", "true")
+      // Clicking it anyway changes nothing: the cap is the server's, not a hint.
+      fireEvent.click(within(lead() as HTMLElement).getByRole("radio"))
+      expect(within(lead() as HTMLElement).getByRole("radio")).toHaveAttribute("aria-checked", "false")
+      // The selection is cleared and explained, so nothing can be added under a role the user never picked.
+      expect(within(popover).getByTestId("add-person-submit")).toBeDisabled()
+      expect(within(popover).getByTestId("add-person-submit")).not.toHaveTextContent(/Add as/i)
+      // One paragraph: why the role went, and the way past the cap. Never the cap twice over.
+      const capLine = within(popover).getByTestId("add-person-invite-cap")
+      expect(capLine).toHaveTextContent(/An invitation carries at most Contributor, so the role was cleared\. To give Project Lead, change their role once they've accepted\./i)
+      expect(capLine.textContent?.match(/carries at most/gi)).toHaveLength(1)
+      expect(within(popover).queryByTestId("add-person-role-notice")).toBeNull()
+      expect(within(popover).getByTestId("add-person-maintainer-hint")).toHaveTextContent(/Maintainer is given on the organization or a team/i)
+
+      // Picking an offered role clears the notice and arms the button on that role.
+      fireEvent.click(within(popover.querySelector('[data-role-level="400"]') as HTMLElement).getByRole("radio"))
+      // The cap is still stated, now without the "so the role was cleared" opener.
+      expect(within(popover).getByTestId("add-person-invite-cap")).toHaveTextContent(/^An invitation carries at most Contributor\. To give Project Lead/i)
+      expect(within(popover).getByTestId("add-person-submit")).toHaveTextContent("Add as Contributor")
+      fireEvent.click(within(popover).getByTestId("add-person-submit"))
+      await waitFor(() => expect(submitGrant).toHaveBeenCalledOnce())
+      const [, , grant] = submitGrant.mock.calls[0] as [string, number, { person: { kind: string; email: string }; roleLevel: number }]
+      expect(grant.person).toEqual({ kind: "invite", email: "nobody-test@example.com" })
+      expect(grant.roleLevel).toBe(400)
+    } finally {
+      delete payload.grantable
+    }
+  })
+
+  it("offers Project lead again once the invite is swapped back for an account", async () => {
+    payload.grantable = { "org:1": { ok: false, denial: "owner_only" }, "project:p1": { ok: true, cap: 500 } }
+    try {
+      renderPage()
+      await screen.findByTestId("access-folder-tree")
+      fireEvent.click(within(folderRow(project)).getByTestId("folder-add-person"))
+      const popover = await screen.findByTestId("add-person-popover")
+      fireEvent.change(within(popover).getByPlaceholderText(/type an email/i), { target: { value: "nobody-test@example.com" } })
+      fireEvent.click(await within(popover).findByRole("option", { name: /Invite nobody-test@example.com/i }))
+      expect(popover.querySelector('[data-role-level="500"]')).toHaveAttribute("data-role-capped", "true")
+
+      fireEvent.click(within(popover).getByRole("button", { name: "Change" }))
+      fireEvent.change(within(popover).getByPlaceholderText(/type an email/i), { target: { value: "Stale" } })
+      fireEvent.click(await within(popover).findByRole("option", { name: (n) => n.includes("Stale") }))
+      const lead = popover.querySelector('[data-role-level="500"]') as HTMLElement
+      expect(lead).not.toHaveAttribute("data-role-capped")
+      expect(within(lead).getByRole("radio")).not.toHaveAttribute("aria-disabled", "true")
+      expect(within(popover).queryByTestId("add-person-invite-cap")).toBeNull()
+      // The hint about where Maintainer is granted is not about invites, so it stays.
+      expect(within(popover).getByTestId("add-person-maintainer-hint")).toBeTruthy()
+    } finally {
+      delete payload.grantable
+    }
+  })
+
   it("offers a new folder or a new project on the organization, and a new project in a folder", async () => {
     renderPage()
     await screen.findByTestId("access-folder-tree")

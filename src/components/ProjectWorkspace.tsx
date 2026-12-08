@@ -249,14 +249,14 @@ import { CloneVoiceModalHost as CloneVoiceModalHostImpl } from "./voice/CloneVoi
 import { VoicePlaybackBar } from "./voice/VoicePlaybackBar"
 import { startQueue, getQueueState, seekQueueToTime, setQueueTimingMode,
   setQueueTargetSlots, setQueueLayerTrackSlots, setQueueLinesGone, setQueueProgrammeOrigin, startQueueAtTime, pauseQueue, pauseAllPlayback, resumeQueue, queueClockIsFileTime, startExternalDubs, stopExternalDubs, updateExternalDubCells, tickExternalDubs, setExternalDubsPlaying,
-  onQueueRanOut, queuePlaybackAsk, stopQueue, setProgrammeSourceVoicedByFilm, setProgrammeFilm, useQueueStateValue } from "@/lib/audio/play-queue"
+  onQueueRanOut, queuePlaybackAsk, setExternalDubsOnly, setQueueStopsAtDivisions, stopQueue, setProgrammeSourceVoicedByFilm, setProgrammeFilm, useQueueStateValue } from "@/lib/audio/play-queue"
 import { selectQueueStateForFile } from "@/lib/audio/queue-scope"
 import {
   chapterOfCell, heardLinesByMilestone, heardLinesOfMilestone, recorderLinesFor, resolveTimelineChapter, scopeCells, sequenceTimelineCells, showsPartOfFile,
   timelineCellsForMilestoneSplit, timelineChaptersOf, type TimelineChapter,
 } from "@/lib/timeline/sequence-timeline"
 import { useMilestoneSplit } from "@/lib/store/milestone-split-pref"
-import { getPlayThrough, type PlayThroughKind } from "@/lib/store/play-through-pref"
+import { getPlayThrough, usePlayThrough, type PlayThroughKind } from "@/lib/store/play-through-pref"
 import { filmAndSourcesShown } from "@/lib/media/film-and-sources"
 import { applyChapterPick, carryPlayAllOn, planChapterPick, rowEndsPlayback, type OpenBook } from "@/lib/timeline/chapter-pick"
 import { getSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
@@ -278,9 +278,10 @@ import {
   virtualClockController,
   virtualClockPause,
   virtualClockPlay,
+  virtualClockPlayRun,
   virtualClockSeekFromTimeline,
 } from "@/lib/timeline/virtual-clock"
-import { skipSilentLinesCanChange, useSkipSilentLinesOnVirtualClock } from "@/lib/timeline/silent-lines"
+import { chosenClockRun, skipSilentLinesCanChange, useSkipSilentLinesOnVirtualClock } from "@/lib/timeline/silent-lines"
 import { generateCombinedVoice, type CombinedVoiceResult } from "@/lib/audio/combined-voice"
 import { CombinedBoundaryEditor } from "./voice/CombinedBoundaryEditor"
 import { useProjectTts } from "@/hooks/useProjectTts"
@@ -17533,6 +17534,15 @@ export function ProjectWorkspace() {
     }
     return { kind: playThroughKind, divisionOf: (cellId: string) => keyByCell.get(cellId) ?? null }
   }, [playDivisions, playThroughKind, heardLinesPlay, audioCueCells, timelineLines, cueLinks])
+  // Review of the Dec 8 pass: with the switch off, the queue itself stops a
+  // run at the end of its chapter or milestone, never starting (or handing to
+  // the mixer) a take past it. The bar's check stays for the film and the
+  // virtual clock.
+  const playThroughOn = usePlayThrough()
+  useEffect(() => {
+    setQueueStopsAtDivisions(playThrough && !playThroughOn ? playThrough.divisionOf : null)
+    return () => setQueueStopsAtDivisions(null)
+  }, [playThrough, playThroughOn])
   // Review (Nov 27), finding 7: Play from the selected line — or, hidden since
   // it was selected, from the next line shown after it, never from the top.
   // The bottom strip reads its own audio and merges it in; it gets the same
@@ -19601,6 +19611,25 @@ export function ProjectWorkspace() {
   // Handed these tracks rather than the queue's copy, which the effect above
   // publishes only after this render.
   useSkipSilentLinesOnVirtualClock(dubDriverCells, targetSlots, virtualIsTransport)
+  // Review of the Dec 8 pass (q273: timed lines keep their times): Play
+  // selected on this clock is Play all's run over the chosen lines — their
+  // pauses and their lines with no take kept, stopping at the last one's end —
+  // with only the chosen lines' takes sounding.
+  const selectionClockRun = useMemo(() => {
+    if (!virtualIsTransport) return null
+    const lines = new Set(dubDriverCells.filter((c) => !isHiddenCell(c) &&
+      typeof c.startTime === "number" && typeof c.endTime === "number" && c.endTime > c.startTime).map((c) => c.id))
+    return {
+      lines,
+      play: (ids: readonly string[]) => {
+        const chosen = new Set(ids)
+        const run = chosenClockRun(dubDriverCells, chosen, targetSlots)
+        if (!run) return
+        setExternalDubsOnly(chosen)
+        if (!virtualClockPlayRun({ ...run, onEnd: () => setExternalDubsOnly(null) })) setExternalDubsOnly(null)
+      },
+    }
+  }, [virtualIsTransport, dubDriverCells, targetSlots])
 
   // AQU-2251 (Sam, Oct 29): the timeline's "Skip lines with nothing to play"
   // is offered only where it can change something. Over the programme Play
@@ -21609,6 +21638,7 @@ export function ProjectWorkspace() {
                   playbackLines={playbackCells}
                   freeTiming={timingMode === "audioFirst"}
                   programmeTracks={programmeTracks}
+                  clockRun={selectionClockRun}
                   audioOnlyLane={activeLaneDelivers === "audio"}
                   orderedBy={activeFile ? fileOrderedBy(activeFile) : undefined}
                   onVoiceTogether={async (sel) => {

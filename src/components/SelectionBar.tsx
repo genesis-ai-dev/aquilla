@@ -120,6 +120,13 @@ interface Props {
   freeTiming?: boolean
   programmeTracks?: ProgrammeTrackOptions
   /**
+   * Review of the Dec 8 pass (q273): a timed file played on the virtual clock
+   * (no film, no recording) plays Play selected on that clock, as Play all
+   * plays it: `lines` are the lines on it, `play` runs the chosen ones there.
+   * Absent where the clock does not drive.
+   */
+  clockRun?: { lines: ReadonlySet<string>; play: (ids: readonly string[]) => void } | null
+  /**
    * Media redesign slice 2 (P2.3): the language delivers Audio and no text, so
    * the text actions (AI translate, validate text, harmonize) and the voices
    * generated FROM text ("Voice together", "Generate voice") leave the bar,
@@ -185,7 +192,7 @@ function runRows(chosen: CellData[], lines: readonly CellData[]): CellData[] {
   return kept.length === chosen.length ? chosen : kept
 }
 
-export function SelectionBar({ project, cellStore, session, username, activeLane, myScopes, audioByCellId, linkedTakesByCell, completeBatch, audioMode, playbackLines, freeTiming = false, programmeTracks, audioOnlyLane = false, orderedBy, mediaLayer = false, onVoiceTogether, onHarmonize, canHarmonize = true, onValidationCommitted, prepareBulkRepetitions, reportBulkRepetitions }: Props) {
+export function SelectionBar({ project, cellStore, session, username, activeLane, myScopes, audioByCellId, linkedTakesByCell, completeBatch, audioMode, playbackLines, freeTiming = false, programmeTracks, clockRun = null, audioOnlyLane = false, orderedBy, mediaLayer = false, onVoiceTogether, onHarmonize, canHarmonize = true, onValidationCommitted, prepareBulkRepetitions, reportBulkRepetitions }: Props) {
   const analytics = useAccountAnalytics()
   const t = useT()
   // AQU-1503: skip clauses join the way a list is written in the reader's
@@ -465,7 +472,12 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
   // run of the chosen lines on their own, as on a file with no film: the
   // queue keeps the film out of such a run (N9).
   const selectionRun = useMemo(() => {
-    if (!anyChosen) return { cells: playbackRange, only: null, stopCount: 0 }
+    if (!anyChosen) return { cells: playbackRange, only: null, stopCount: 0, clock: false }
+    // On the virtual clock, every chosen line plays for its whole time, one
+    // with nothing to hear in silence (q151), so each one counts.
+    if (clockRun && playbackRange.every((c) => clockRun.lines.has(c.id))) {
+      return { cells: playbackRange, only: null, stopCount: playbackRange.length, clock: true }
+    }
     if (playbackLines && fileStops && (film || inWindow)) {
       // The second check (Nov 13), NOTE 3: asked only of the chosen rows on
       // the timeline (the film's word names every line it draws, in every
@@ -479,7 +491,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
       const onTimeline = playbackRange.filter((c) => (film ? film.cellIds.has(c.id) : true)).map((c) => c.id)
       if (onTimeline.length > 0 && onTimeline.every((id) => inList.has(id))) {
         const only = new Set(onTimeline)
-        return { cells: playbackLines, only, stopCount: onTimeline.filter((id) => fileStops.has(id)).length }
+        return { cells: playbackLines, only, stopCount: onTimeline.filter((id) => fileStops.has(id)).length, clock: false }
       }
     }
     // Question 151 review: following the recordings, a chosen row with nothing
@@ -488,8 +500,8 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
     // "Count headings" is off, nor a subtitle row of a file that plays its
     // heard lines. A row with audio of its own is handed on as before.
     const cells = freeTiming && playbackLines ? runRows(playbackRange, playbackLines) : playbackRange
-    return { cells, only: null, stopCount: linesPlaybackStopsAt(cells, { ...ask, film: null }).size }
-  }, [anyChosen, playbackRange, playbackLines, fileStops, film, inWindow, ask, freeTiming])
+    return { cells, only: null, stopCount: linesPlaybackStopsAt(cells, { ...ask, film: null }).size, clock: false }
+  }, [anyChosen, playbackRange, playbackLines, fileStops, film, inWindow, ask, freeTiming, clockRun])
   const playableSelectedCount = selectionRun.stopCount
   // Question 59: the run has something to play when the queue stops at any
   // of its lines, the Play button's own question (`linesPlaybackStopsAt`).
@@ -528,13 +540,17 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
   // the last one. Anywhere else, as before.
   const onPlaySelected = useCallback(() => {
     if (!session?.jwt) return
-    const { cells, only } = selectionRun
+    const { cells, only, clock } = selectionRun
+    if (clock && clockRun) {
+      clockRun.play(cells.map((c) => c.id))
+      return
+    }
     // Question 151: a chosen line with nothing to hear lasts as long as the
     // timeline draws it, its words at the file's reading pace (`paceLines`).
     startQueue(only
       ? { cells, projectId: project.id, session, only }
       : { cells, projectId: project.id, session, snapshot: true, ...(playbackLines ? { paceLines: playbackLines } : {}) }, 0, true)
-  }, [selectionRun, project.id, session, playbackLines])
+  }, [selectionRun, project.id, session, playbackLines, clockRun])
 
   // AQU-1722: a line's name the way the reader sees it — its reference, else
   // the table's # column, else nothing. The same rule the partial-validate

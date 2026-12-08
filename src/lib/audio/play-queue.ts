@@ -2069,6 +2069,66 @@ function progNextPlayable(from: number): number {
   return -1
 }
 
+/**
+ * Sam, Dec 7 ("Play through" off): a run going on by itself stops where the
+ * next chapter or milestone begins. The workspace hands over each line's
+ * division (`setQueueStopsAtDivisions`) while the switch is off; null while
+ * it is on, or where a file has fewer than two.
+ */
+let stopsAtDivisionOf: ((cellId: string) => string | null) | null = null
+
+/** Hand the queue the divisions a run stops at the end of (null: none). */
+export function setQueueStopsAtDivisions(divisionOf: ((cellId: string) => string | null) | null): void {
+  stopsAtDivisionOf = divisionOf
+}
+
+/**
+ * Whether going on from the line playing to slot `to` crosses into another
+ * division. The division playing is the last one named at or before it (a
+ * line in none, a silence, is in the one before); the next one named that
+ * differs is the crossing. The run stops in the player, at the scheduled end
+ * of its last line: what lies past it is never started or handed to the
+ * mixer (review of the Dec 8 pass: a pause after the fact let 115 ms of the
+ * next chapter sound in Chrome).
+ */
+function progRunOnCrosses(to: number): boolean {
+  const divisionOf = stopsAtDivisionOf
+  const slots = programme?.slots
+  if (!divisionOf || !slots || progIndex < 0) return false
+  let here: string | null = null
+  for (let i = Math.min(progIndex, slots.length - 1); i >= 0 && here == null; i--) here = divisionOf(slots[i].cellId)
+  if (here == null) return false
+  for (let k = progIndex + 1; k <= to && k < slots.length; k++) {
+    const d = divisionOf(slots[k].cellId)
+    if (d != null && d !== here) return true
+  }
+  return false
+}
+
+/** The next line the run goes on to by itself: `progNextPlayable`, short of a
+ *  division it would cross into ("Play through" off). Next and Previous are
+ *  jumps, and use `progNextPlayable`. */
+function progRunOnNext(from: number): number {
+  const next = progNextPlayable(from)
+  return next >= 0 && progRunOnCrosses(next) ? -1 : next
+}
+
+/** The run reached the end of its division with "Play through" off: it waits,
+ *  paused, at the start of the next one's first line, so Play goes on from
+ *  there. Counted as a move (`jumpSerial`): the bar's own check for a
+ *  crossing (the film's and the clock's) does not take Play there for one. */
+function progStopAtDivisionEnd(next: number): void {
+  jumpSerial++
+  progLayersPurge()
+  void progPlaySlot(next, null, false)
+}
+
+/** `progNextPlayable` would go on, but into another division. */
+function progStopsHere(from: number): number {
+  const next = progNextPlayable(from)
+  return next >= 0 && progRunOnCrosses(next) ? next : -1
+}
+
 function progPrevPlayable(from: number): number {
   const slots = programme?.slots ?? []
   for (let i = Math.min(from, slots.length - 1); i >= 0; i--) {
@@ -2121,7 +2181,12 @@ function progFinish(): void {
  * starts now.
  */
 function progAdvance(skip = false): void {
-  const next = progNextPlayable(progIndex + 1)
+  const stopAt = progStopsHere(progIndex + 1)
+  if (stopAt >= 0) {
+    progStopAtDivisionEnd(stopAt)
+    return
+  }
+  const next = progRunOnNext(progIndex + 1)
   if (next < 0) {
     // AQU-2252: a layer running on past the last line is played out first.
     const slot = progCurrentSlot()
@@ -2164,12 +2229,23 @@ function progLandAtClock(sec: number): void {
     return
   }
   const index = prog.slots.indexOf(slot)
+  // ("Play through" off): a late line change past the division's end lands
+  // nowhere in the next one: the run waits at its first line.
+  const crossed = progStopsHere(progIndex + 1)
+  if (crossed >= 0 && crossed <= index) {
+    progStopAtDivisionEnd(crossed)
+    return
+  }
   if (progIsStop(slot)) {
     void progPlaySlot(index, sec, true, false)
     return
   }
   // A line with nothing to play there: on to the next one that has, from its start.
   const next = progNextPlayable(index + 1)
+  if (next >= 0 && progRunOnCrosses(next)) {
+    progStopAtDivisionEnd(next)
+    return
+  }
   if (next < 0) {
     if (progEnterTail(sec, true, false)) return
     const ctx = activeContext
@@ -2503,7 +2579,7 @@ function progPrepareSpare(): void {
   const prog = programme
   const ctx = activeContext
   const slot = progCurrentSlot()
-  const j = prog ? progNextPlayable(progIndex + 1) : -1
+  const j = prog ? progRunOnNext(progIndex + 1) : -1
   const next = j >= 0 ? prog!.slots[j] : null
   const cell = next ? ctx?.cells.find((c) => c.id === next.cellId) : undefined
   const url = cell ? sourceClipAudioForCell(cell)?.url ?? null : null
@@ -3026,7 +3102,7 @@ function progLayerInThisLine(l: ProgLayerRef): boolean {
   // and the two start together. (Not across lines stepped over: there the
   // programme jumps, and it comes in as its line opens.)
   if (!progClock) return false
-  const next = progNextPlayable(progIndex + 1)
+  const next = progRunOnNext(progIndex + 1)
   const nextSlot = next >= 0 ? programme?.slots[next] : null
   // (Stage 3): every line ends on the clock; if that line holds as it opens,
   // the hold lets go of what was handed over for it, unheard, and it comes in
@@ -4584,7 +4660,7 @@ function progClockEndsLine(slot: ProgrammeSlot): boolean {
   if (progKeeper(slot) !== "clock" || progGate) return false
   // …except that the run's end follows its last take's sound, which plays out.
   const entry = progMainEntry(slot.cellId)
-  return progNextPlayable(progIndex + 1) >= 0 || !entry || progSoundingClipSec(entry) == null
+  return progRunOnNext(progIndex + 1) >= 0 || !entry || progSoundingClipSec(entry) == null
 }
 
 /** A line's own take whose line is over by the clock: it plays out its last
@@ -4775,7 +4851,7 @@ function progScheduleNextTake(): void {
   // 1), so neither drifts.
   const rate = progClock.rate
   let lineAt = progAudioAt(slot.startSec + slot.slotLenSec)
-  for (let j = progNextPlayable(progIndex + 1); j >= 0 && lineAt != null && lineAt <= now + DECODE_AHEAD_SEC; j = progNextPlayable(j + 1)) {
+  for (let j = progRunOnNext(progIndex + 1); j >= 0 && lineAt != null && lineAt <= now + DECODE_AHEAD_SEC; j = progRunOnNext(j + 1)) {
     const next = prog.slots[j]
     progTakeAhead(next, next.startSec + (next.targetLeadSec ?? 0), lineAt + (next.targetLeadSec ?? 0) / rate)
     lineAt += next.slotLenSec / rate
@@ -7882,7 +7958,7 @@ function replanUpcomingDubs(atSec: number | null, opts?: TargetOverlayOptions): 
     clearDueTimer()
     return
   }
-  stockUpcomingDubs(cells, atSec, opts)
+  stockUpcomingDubs(externalDubs ? externalCells(cells) : cells, atSec, opts)
   aimDueTimer()
 }
 
@@ -7973,6 +8049,7 @@ function fireDueAt(dueSec: number): void {
     const sounding = soundingKeys()
     let fired = false
     for (let i = 0; i < ctx.cells.length; i++) {
+      if (externalOnly && !externalOnly.has(ctx.cells[i].id)) continue
       for (const slot of targetSlots) {
         const plan = planTargetOverlay(ctx.cells, i, sounding, "advance", atSec, { masterIsExternal: true, slot })
         if (plan.kind === "fire") {
@@ -7981,7 +8058,7 @@ function fireDueAt(dueSec: number): void {
         }
       }
     }
-    if (fired) stockUpcomingDubs(ctx.cells, atSec, { masterIsExternal: true })
+    if (fired) stockUpcomingDubs(externalCells(ctx.cells), atSec, { masterIsExternal: true })
   } else {
     // The master's own tick, at this second: it fires the dub, or crosses
     // into the section it belongs to and fires it there — and re-aims.
@@ -8477,6 +8554,7 @@ function progNextTake(): { slot: ProgrammeSlot; cell: CellData; target: TargetAu
   if (timingMode !== "audioFirst" || !ctx || !prog) return null
   // AQU-2251: past any silent verses played through — what is next to HEAR.
   const next = progNextWithSound(progIndex + 1)
+  if (next >= 0 && progRunOnCrosses(next)) return null
   const slot = next >= 0 ? prog.slots[next] : null
   const cell = slot ? ctx.cells.find((c) => c.id === slot.cellId) : null
   const target = cell && slot?.targetWindow ? progTargetFor(cell) : null
@@ -10285,12 +10363,36 @@ export function startExternalDubs(ctx: PlayContext): void {
   if (!externalDubs) externalDubs = { playing: false, lastSec: 0, restock: true }
 }
 
+/**
+ * Play selected on the virtual clock (review of the Dec 8 pass): the lines
+ * whose takes sound while the clock plays the chosen lines; null, every line.
+ * A take of a line not chosen is neither started nor handed to the mixer.
+ */
+let externalOnly: ReadonlySet<string> | null = null
+
+/** The lines the clock's dubs are made from: the chosen ones, during a run. */
+function externalCells(cells: CellData[]): CellData[] {
+  const only = externalOnly
+  return only ? cells.filter((c) => only.has(c.id)) : cells
+}
+
+/** Set (or, null, clear) the lines a Play selected run on the clock sounds. */
+export function setExternalDubsOnly(only: ReadonlySet<string> | null): void {
+  externalOnly = only
+  if (!externalDubs) return
+  // What was made ready for the lines left out goes now.
+  if (only) disposeAllOverlays()
+  externalDubs.restock = true
+  replanUpcomingDubs(liveDubClock()?.sec ?? null, { masterIsExternal: true })
+}
+
 /** Hand playback back (file switch, the picture going away, unmount). */
 export function stopExternalDubs(): void {
   if (!externalDubs) return
   abortFetches() // AQU-2501 (stage 1 review, finding 8): the film going away
   dubLetGoHold()
   externalDubs = null
+  externalOnly = null
   pendingDubs = []
   disposeAllOverlays()
 }
@@ -10367,6 +10469,7 @@ export function tickExternalDubs(sec: number): void {
   const sounding = soundingKeys()
   let fired = false
   for (let i = 0; i < ctx.cells.length; i++) {
+    if (externalOnly && !externalOnly.has(ctx.cells[i].id)) continue
     for (const slot of targetSlots) {
       // `advance` even on a scrub: `seek` means "silence everything else",
       // which the dispose above has already done, and asking for it per cell
@@ -10385,7 +10488,7 @@ export function tickExternalDubs(sec: number): void {
   // only changes when something starts, the playhead jumps or the cells change.
   if (seeked || fired || externalDubs.restock) {
     externalDubs.restock = false
-    stockUpcomingDubs(ctx.cells, sec, { masterIsExternal: true })
+    stockUpcomingDubs(externalCells(ctx.cells), sec, { masterIsExternal: true })
   }
   if (seeked) dubRecheckHold()
   aimDueTimer()

@@ -218,3 +218,31 @@ export function useSkipSilentLinesOnVirtualClock(
     return () => setVirtualClockJumps(null)
   }, [active, skip, cells, slots])
 }
+
+/**
+ * Play selected on the virtual clock (review of the Dec 8 pass; q273): where
+ * a run of `chosen` lines plays on the file's clock, as Play all plays them.
+ * Each chosen line's whole time — its span joined with its takes', silent or
+ * not — and the stretches between chosen lines that are not chosen jumped.
+ * Null when none of the chosen lines is timed and shown.
+ */
+export function chosenClockRun(
+  cells: readonly CellData[],
+  chosen: ReadonlySet<string>,
+  slots: readonly string[],
+): { from: number; to: number; jumps: ClockJump[] } | null {
+  const map = clockSoundMap(cells.filter((c) => chosen.has(c.id)), soundingSlots(slots))
+  const spans = joined([...map.sounding, ...map.silent])
+  if (spans.length === 0) return null
+  // A pause between two chosen lines plays, as under Play all; a stretch
+  // holding a line not chosen is jumped (AQU-2579).
+  const rest = clockSoundMap(cells.filter((c) => !chosen.has(c.id)), soundingSlots(slots))
+  const others = [...rest.sounding, ...rest.silent]
+  const jumps: ClockJump[] = []
+  for (let k = 1; k < spans.length; k++) {
+    const start = spans[k - 1].end
+    const end = spans[k].start
+    if (others.some((o) => o.start < end && o.end > start)) jumps.push({ start, end, to: end })
+  }
+  return { from: spans[0].start, to: spans[spans.length - 1].end, jumps }
+}

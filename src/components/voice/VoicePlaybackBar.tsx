@@ -241,9 +241,11 @@ export function VoicePlaybackBar({
   const isLoading = transport.kind === "loading" || !audioLoaded
 
   // Sam, Dec 7: with "Play through" off, Play stops where the next chapter or
-  // milestone begins. A run of the whole book plays every chapter itself, so
-  // the stop is made here, by the same pause the button makes (whichever
-  // engine drives). A run that plays out at its own end is the workspace's
+  // milestone begins. Following the recordings, the queue stops a run itself,
+  // in the player, at its division's scheduled end (`setQueueStopsAtDivisions`,
+  // handed over by the workspace): nothing past it is started. A run on the
+  // film, the virtual clock or a recording played line by line is stopped
+  // here, by the same pause the button makes. A run that plays out at its own end is the workspace's
   // (`onQueueRanOut`), which then does not go on.
   //
   // Only Play RUNNING ON into another one is a crossing (reviews, Dec 7): a

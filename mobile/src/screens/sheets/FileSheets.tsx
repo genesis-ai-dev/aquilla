@@ -1,3 +1,7 @@
+'use no memo'
+// The React Compiler would cache what these screens read from the project store, whose object never changes
+// identity; they re-render on every store change instead (useProject subscribes), and lists bind rows lazily.
+
 // The file's sheets: the chapter sheet (tap the chapter name in the dock), More (the dock's ⋯) and what it opens
 // (View options, Editor settings, Export, Undo history, Delete), Connection and data (tap "Synced"), the selection
 // bar's More, and the reading view's Aa.

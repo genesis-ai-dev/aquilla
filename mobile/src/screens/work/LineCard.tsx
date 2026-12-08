@@ -202,7 +202,7 @@ export function LineCard({ d }: { d: CardData }) {
 
           {isHeading ? null : (
             // .ft — the state in coloured words (q184), comment count, someone else's change, then play, record, ⋯
-            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 14, height: 46 }}>
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, height: 46 }}>
               <Pressable onPress={() => (d.state === 'empty' ? a.draft(id) : a.toggleValidation(id))} layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 44 }}>
                 <Icon name={st.icon} size={d.state === 'translated' ? 16 : 18} color={stateColor} />
                 <T t="state" color={stateColor}>{st.words}</T>

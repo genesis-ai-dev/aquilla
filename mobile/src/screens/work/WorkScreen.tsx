@@ -1,3 +1,7 @@
+'use no memo'
+// The React Compiler would cache what these screens read from the project store, whose object never changes
+// identity; they re-render on every store change instead (useProject subscribes), and lists bind rows lazily.
+
 // The work screen (mock-up "work"): header, then a list whose first item is the big chapter title and its
 // line-by-line meter (q185: they scroll away with the text), then one card per line, then the end of the chapter.
 // The dock floats over the bottom. Only the cards on screen are drawn (NitroUI's recycling List), so a 176-line
@@ -75,6 +79,8 @@ export function WorkScreen() {
       open: (lineId) => nav.navigate('Editor', { lineId }),
       menu: (lineId, half) => {
         uiStore.set({ focus: { lineId, half }, swipedOpen: undefined })
+        // Keep the outlined card in view above the half sheet
+        uiStore.reveal(lineId)
         nav.navigate('LineMenu', { lineId, half })
       },
       toggleValidation: (lineId) => {

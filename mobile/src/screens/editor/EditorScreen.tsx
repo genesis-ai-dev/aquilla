@@ -1,3 +1,7 @@
+'use no memo'
+// The React Compiler would cache what these screens read from the project store, whose object never changes
+// identity; they re-render on every store change instead (useProject subscribes), and lists bind rows lazily.
+
 // The full-screen line editor (mock-up "editor-keyboard"): Done, ‹ the reference ›, and a solid blue Validate that
 // turns into a green "Validated"; the source in a rounded blue-washed panel; the translation large on white; the
 // suggested next words in grey, accepted by swiping over them (q188, no Accept button); and the bar above the
@@ -197,7 +201,7 @@ export function EditorScreen() {
             onPress={validate}
             isDisabled={!canValidate || text.trim() === ''}
             style={{ background: p.blue, cornerRadius: 15, opacity: !canValidate || text.trim() === '' ? 0.45 : 1 }}
-            layout={{ height: 44, paddingHorizontal: 15, flexDirection: 'row', alignItems: 'center', gap: 7 }}
+            layout={{ height: 44, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}
           >
             <Icon name="check-check" size={19} color={p.onBlue} />
             <T t="buttonSmall" color={p.onBlue}>Validate</T>
@@ -239,7 +243,7 @@ export function EditorScreen() {
         </View>
         {/* The translation field. NitroUI 0.3.0's TextInput has no font or colour, so it is the system font in
             black; in dark mode it sits on a light field so it stays readable. */}
-        <View style={{ background: p.inputFill, cornerRadius: 14 }} layout={{ marginRight: 6, paddingHorizontal: 8 }}>
+        <View style={{ background: p.inputFill, cornerRadius: 14 }} layout={{ marginRight: 6, paddingHorizontal: 8, flexShrink: 1, minHeight: 64 }}>
           <TextInput
             key={line.id}
             ref={input}
@@ -248,12 +252,12 @@ export function EditorScreen() {
             placeholder={canEdit ? 'Write the translation' : 'Viewers can read this line'}
             onBeforeTextChange={onBeforeTextChange}
             onTextChanged={(c) => onTextChanged(c.text)}
-            layout={{ minHeight: 120, maxHeight: 260 }}
+            layout={{ flexShrink: 1, minHeight: 56, maxHeight: 260 }}
           />
         </View>
         {suggestion ? (
           // Grey words ahead: swipe left or right over them to accept (q188); a tap also accepts
-          <View gestureRecognizers={[swipeAccept, tapAccept]} layout={{ paddingTop: 10, paddingBottom: 10, paddingHorizontal: 8, marginRight: 6 }}>
+          <View gestureRecognizers={[swipeAccept, tapAccept]} layout={{ flexShrink: 0, paddingTop: 10, paddingBottom: 10, paddingHorizontal: 8, marginRight: 6 }}>
             <Text fontSize={17} lineHeight={24} color={p.quiet} style={{ opacity: 0.8 }}>{suggestion}</Text>
           </View>
         ) : null}
@@ -270,7 +274,7 @@ export function EditorScreen() {
           ))}
         </View>
       ) : null}
-      <View style={{ background: p.keybar }} layout={{ height: 58, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 8 }}>
+      <View style={{ background: p.keybar }} layout={{ height: 58, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 6 }}>
         <Key icon="undo-2" onPress={undo} />
         <Key icon="a-large-small" on={showFormat} onPress={() => setShowFormat((s) => !s)} />
         <Key label="Words that fit" on={showWords} onPress={() => setShowWords((s) => !s)} />
@@ -293,7 +297,7 @@ export function EditorScreen() {
           ))}
         </View>
       ) : null}
-      <View style={{ background: p.keybar }} layout={{ height: keyboard > 0 ? keyboard : insets.bottom }} />
+      <View style={{ background: p.keybar }} layout={{ height: keyboard + insets.bottom }} />
       <ToastView ui={uiState} uiStore={ui} />
     </View>
   )
@@ -313,7 +317,7 @@ function Key({ icon, label, onPress, on, tone }: { icon?: IconName; label?: stri
   const p = usePalette()
   const ink = on ? p.onBlue : tone === 'ai' ? p.violet : p.ink
   return (
-    <Pressable onPress={onPress} pressedScale={0.94} style={{ background: on ? p.blue : p.key, cornerRadius: 13 }} layout={{ height: 42, minWidth: 44, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+    <Pressable onPress={onPress} pressedScale={0.94} style={{ background: on ? p.blue : p.key, cornerRadius: 13 }} layout={{ height: 42, minWidth: 42, paddingHorizontal: 9, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, flexShrink: 0 }}>
       {icon ? <Icon name={icon} size={label ? 17 : 20} color={ink} /> : null}
       {label ? <T t="key" color={ink}>{label}</T> : null}
     </Pressable>

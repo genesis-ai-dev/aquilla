@@ -1,3 +1,7 @@
+'use no memo'
+// The React Compiler would cache what these screens read from the project store, whose object never changes
+// identity; they re-render on every store change instead (useProject subscribes), and lists bind rows lazily.
+
 // Parts the work screen and the reading view share: the floating dock, the selection bar, the toast, and the
 // chapter switching they both use.
 
@@ -38,8 +42,8 @@ export function statusWords(store: ProjectStore, chapterId: string, p: ReturnTyp
   if (s.kind === 'synced') return { dot: p.leaf, words: `Synced, ${progress}` }
   if (s.kind === 'saving') return { dot: p.quiet, words: 'Saving…' }
   if (s.kind === 'offline') {
-    const w = s.waiting === 0 ? 'everything saved here' : `${s.waiting} ${s.waiting === 1 ? 'change' : 'changes'} waiting`
-    return { dot: p.amber, words: `Offline, ${w}` }
+    // Short enough for the dock's one line: the Connection sheet says the rest
+    return { dot: p.amber, words: s.waiting === 0 ? 'Offline, all saved' : `Offline, ${s.waiting} waiting` }
   }
   return { dot: p.red, words: "Couldn't send. Retry" }
 }

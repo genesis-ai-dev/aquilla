@@ -4,5 +4,10 @@
     <item name="android:windowLightNavigationBar">false</item>
     <!-- Bottom sheets paint this colour; it matches the sheet pages (design/colors.ts sheet) -->
     <item name="android:colorBackground">#121924</item>
+    <!-- Sheets open with the keyboard down; a field in a sheet raises it only when tapped -->
+    <item name="bottomSheetDialogTheme">@style/AquillaSheet</item>
+  </style>
+  <style name="AquillaSheet" parent="ThemeOverlay.Material3.BottomSheetDialog">
+    <item name="android:windowSoftInputMode">stateAlwaysHidden|adjustResize</item>
   </style>
 </resources>

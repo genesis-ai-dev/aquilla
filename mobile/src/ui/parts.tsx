@@ -93,10 +93,10 @@ export function BigButton({
       onPress={onPress}
       isDisabled={isDisabled}
       style={{ background: fill, cornerRadius: metrics.buttonRadius, opacity: isDisabled ? 0.45 : 1 }}
-      layout={{ height: small ? 50 : metrics.buttonHeight, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 14, flex: 1, ...layout }}
+      layout={{ height: small ? 50 : metrics.buttonHeight, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: small ? 6 : 8, paddingHorizontal: small ? 10 : 14, flex: 1, ...layout }}
     >
       {icon ? <Icon name={icon} size={small ? 18 : 19} color={ink} /> : null}
-      <T t={small ? 'buttonSmall' : 'button'} color={ink}>{label}</T>
+      <T t={small ? 'buttonSmall' : 'button'} color={ink} numberOfLines={1} layout={{ flexShrink: 1 }}>{label}</T>
     </Pressable>
   )
 }
@@ -177,13 +177,26 @@ export function CheckWord({ label, on, onPress }: { label: string; on: boolean; 
  */
 export function RunsText({ runs, t, color }: { runs: Run[]; t: TypeName; color: ColorValue }) {
   const p = usePalette()
-  const words: { text: string; kind: Run['kind']; key: string }[] = []
+  // One box per word so marks can wrap. The space after a word is part of the word (a plain word carries a real
+  // space; a marked word a margin), so "wicked," stays together and no wrapped line starts indented. Every word
+  // also ends in a hair space, because Android can measure a lone word a hair short and wrap its last letter away.
+  const words: { text: string; kind: Run['kind']; key: string; gap: boolean }[] = []
+  let spaceBefore = false
   runs.forEach((run, r) => {
-    const parts = run.text.split(/(\s+)/).filter((s) => s !== '' && !/^\s+$/.test(s))
-    parts.forEach((w, i) => words.push({ text: w, kind: run.kind, key: `${r}.${i}` }))
+    run.text.split(/(\s+)/).forEach((w, i) => {
+      if (w === '') return
+      if (/^\s+$/.test(w)) {
+        spaceBefore = true
+        return
+      }
+      const prev = words[words.length - 1]
+      if (prev && spaceBefore) prev.gap = true
+      words.push({ text: w, kind: run.kind, key: `${r}.${i}`, gap: false })
+      spaceBefore = false
+    })
   })
   return (
-    <View layout={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 4.5 }}>
+    <View layout={{ flexDirection: 'row', flexWrap: 'wrap' }}>
       {words.map((w) => (
         <View
           key={w.key}
@@ -191,9 +204,11 @@ export function RunsText({ runs, t, color }: { runs: Run[]; t: TypeName; color: 
             background: w.kind === 'match' ? p.mark : w.kind === 'added' ? p.leafWash : undefined,
             cornerRadius: 3,
           }}
-          layout={{ paddingHorizontal: w.kind === 'plain' ? 0 : 1 }}
+          layout={{ marginRight: w.gap && w.kind !== 'plain' ? 4.5 : 0, paddingHorizontal: w.kind === 'plain' ? 0 : 1, flexShrink: 0 }}
         >
-          <T t={t} color={w.kind === 'removed' ? p.red : w.kind === 'added' ? p.leaf : color}>{w.text}</T>
+          <T t={t} color={w.kind === 'removed' ? p.red : w.kind === 'added' ? p.leaf : color} layout={{ flexShrink: 0 }}>
+            {w.text + (w.gap && w.kind === 'plain' ? ' ' : '\u200A')}
+          </T>
           {w.kind === 'removed' ? (
             // Strike-through: a line drawn over the word (Text has no text decoration)
             <View style={{ background: p.red }} layout={{ position: 'absolute', left: 0, right: 0, top: '54%', height: 1.5 }} />

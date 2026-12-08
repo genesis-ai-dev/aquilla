@@ -1,9 +1,13 @@
+'use no memo'
+// The React Compiler would cache what these screens read from the project store, whose object never changes
+// identity; they re-render on every store change instead (useProject subscribes), and lists bind rows lazily.
+
 // Search, and find and replace (mock-up "search", "replace"): a full page. Matches are highlighted in yellow inside
 // small cards set in the scripture font. Replace shows each change struck through in red with the new words in
 // green, a tick per match, and one button that says how many will change. Results come 50 at a time.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { createListDataSource, List, TextInput, useSafeAreaInsets, View, type ListItem } from 'nitro-ui-renderer'
+import { createListDataSource, List, TextInput, useSafeAreaInsets, View, type ListItem, type TextInputRef } from 'nitro-ui-renderer'
 import { usePalette, useShadows } from '../../design/aquilla'
 import { previewReplace, search, type Replacement, type SearchOptions, type SearchResult } from '../../data/search'
 import { useApp, useProject, useUi } from '../../app/state'
@@ -43,6 +47,11 @@ export function SearchScreen() {
   const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set())
   const [recent, setRecent] = useState<string[]>([])
   const file = store.file(ui.fileId)
+  const field = useRef<TextInputRef>(null)
+  useEffect(() => {
+    const id = setTimeout(() => field.current?.focus(), 300)
+    return () => clearTimeout(id)
+  }, [queryKey])
 
   const lines = useMemo(
     () => file.chapterIds.flatMap((cid) => store.chapterLines(cid).map((line) => ({ line, chapter: store.chapter(cid) }))),
@@ -125,7 +134,7 @@ export function SearchScreen() {
       <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 8, paddingBottom: 10, paddingLeft: 14, paddingRight: 12 }}>
         <View style={{ background: p.inputFill, cornerRadius: 17, boxShadow: shadows.card }} layout={{ flex: 1, height: 50, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14 }}>
           <Icon name="search" size={20} color={p.quiet} />
-          <TextInput key={queryKey} placeholder={tab === 'replace' ? 'Find' : 'Search this file'} onTextChanged={(c) => setQuery(c.text)} layout={{ flex: 1, height: 46 }} />
+          <TextInput key={queryKey} ref={field} placeholder={tab === 'replace' ? 'Find' : 'Search this file'} onTextChanged={(c) => setQuery(c.text)} layout={{ flex: 1, height: 46 }} />
           {query ? (
             <Pressable
               onPress={() => {
@@ -144,7 +153,7 @@ export function SearchScreen() {
       </View>
 
       {/* .tabs2 */}
-      <View layout={{ flexDirection: 'row', gap: 4, paddingHorizontal: 14, paddingBottom: 8 }}>
+      <View layout={{ flexDirection: 'row', gap: 2, paddingHorizontal: 12, paddingBottom: 8 }}>
         {(
           [
             ['search', 'Search'],
@@ -153,7 +162,7 @@ export function SearchScreen() {
             ['bible', 'Bible data'],
           ] as [SearchTab, string][]
         ).map(([k, label]) => (
-          <Pressable key={k} onPress={() => setTab(k)} style={{ background: tab === k ? p.ink : undefined, cornerRadius: 13 }} layout={{ height: 40, paddingHorizontal: 11, justifyContent: 'center' }}>
+          <Pressable key={k} onPress={() => setTab(k)} style={{ background: tab === k ? p.ink : undefined, cornerRadius: 13 }} layout={{ height: 40, paddingHorizontal: 10, justifyContent: 'center', flexShrink: 0 }}>
             <T t="tab" color={tab === k ? p.paper : p.quiet}>{label}</T>
           </Pressable>
         ))}
@@ -171,7 +180,7 @@ export function SearchScreen() {
       {tab === 'search' || tab === 'replace' ? (
         <>
           {/* .opts */}
-          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 18, paddingTop: 2, paddingHorizontal: 20, paddingBottom: 6 }}>
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 2, paddingHorizontal: 16, paddingBottom: 6 }}>
             {tab === 'search' ? (
               <>
                 <CheckWord label="Match case" on={opts.matchCase} onPress={() => setOpts({ ...opts, matchCase: !opts.matchCase })} />

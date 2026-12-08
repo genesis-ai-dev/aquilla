@@ -1,3 +1,7 @@
+'use no memo'
+// The React Compiler would cache what these screens read from the project store, whose object never changes
+// identity; they re-render on every store change instead (useProject subscribes), and lists bind rows lazily.
+
 // A line's sheets: the translation's ⋯ and the source's ⋯ (status first, then every action in words), Comments,
 // Edit history, Other Bibles and Label. The card the sheet came from stays outlined in blue above it.
 
@@ -371,7 +375,7 @@ export function OtherBiblesSheet() {
   const chapter = store.chapter(line.chapterId)
   const walk = lineWalk(store, line, nav, ui, 'source')
   return (
-    <SheetScreen title="Other Bibles" sub={`${chapter.title}:${line.verse ?? ''}, from the source's ⋯`} onClose={() => nav.goBack()} nav={walk}>
+    <SheetScreen title="Other Bibles" sub={`${chapter.title}:${line.verse ?? ''}`} onClose={() => nav.goBack()} nav={walk}>
       {store.otherBibles().map((b) => {
         const text = b.verses?.[line.id]
         const loading = store.isBibleLoading(b.id)

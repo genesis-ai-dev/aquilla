@@ -1,3 +1,7 @@
+'use no memo'
+// The React Compiler would cache what these screens read from the project store, whose object never changes
+// identity; they re-render on every store change instead (useProject subscribes), and lists bind rows lazily.
+
 // The reading and review view (mock-up "read-translation", "read-source", "read-empty"): the chapter as a page on
 // white paper, the chapter number dropped in large, small blue verse numbers. One text at a time with a
 // Translation · Source switch (standing direction: never two columns, so the mock-up's "Both" is left out).
@@ -148,7 +152,7 @@ function Verse({ d }: { d: VerseData }) {
   if (d.isFirst) {
     const drop = styles.dropCap
     return (
-      <View gestureRecognizers={[tap, hold]} layout={{ flexDirection: 'row', gap: 12, marginBottom: 10 }}>
+      <View gestureRecognizers={[tap, hold]} layout={{ flexDirection: 'row', gap: 12, marginBottom: 2 }}>
         <Text font={drop.font} fontSize={drop.size * d.scale} lineHeight={drop.lineHeight * d.scale} color={p.blue} layout={{ marginTop: 4 }}>
           {d.number}
         </Text>
@@ -157,7 +161,7 @@ function Verse({ d }: { d: VerseData }) {
     )
   }
   return (
-    <View gestureRecognizers={[tap, hold]} layout={{ marginBottom: 10 }}>
+    <View gestureRecognizers={[tap, hold]} layout={{ marginBottom: 2 }}>
       <NumberedText number={d.number} text={d.text} t={t} numberT="superscript" color={color} numberColor={p.blue} scale={d.scale} gap={5} superscript />
     </View>
   )

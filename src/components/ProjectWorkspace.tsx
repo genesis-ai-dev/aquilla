@@ -3495,7 +3495,8 @@ export function ProjectWorkspace() {
   // footage linked of any kind, or an audio cue file — only STARTS on
   // "Follows source"; a lead can still switch it. Nothing ever locks.
   const fileHasAudioCues = (hydratedProject?.files ?? []).some(
-    (f) => isAudioCueFile(f) && f.anchorFileId === activeFileId,
+    // A listed one is a file of its own, never this file's cues.
+    (f) => isAudioCueFile(f) && !isListedFile(f) && f.anchorFileId === activeFileId,
   )
   // AQU-2204 (board 24): a file whose lines have no times and no source
   // recording has NOTHING TO FOLLOW, so it follows its recordings and the
@@ -5533,7 +5534,10 @@ export function ProjectWorkspace() {
   const audioCueSiblings = useMemo(
     () =>
       (hydratedProject?.files ?? []).filter(
-        (f) => isAudioCueFile(f) && f.anchorFileId === activeFileId,
+        // Only the unlisted companion ("Import Source cues", AQU-646): a file
+        // draws and counts its own lines and takes, and that companion's. A
+        // listed, anchored older Dub is a file of its own (review Dec 8).
+        (f) => isAudioCueFile(f) && !isListedFile(f) && f.anchorFileId === activeFileId,
       ),
     [hydratedProject?.files, activeFileId],
   )

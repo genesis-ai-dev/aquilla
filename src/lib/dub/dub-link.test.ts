@@ -19,8 +19,9 @@ const dub = file({ id: "0194-dub", name: "207 · Dub", role: "audio-cues", ancho
 const other = file({ id: "0190-206", name: "206 · Subtitles" })
 
 describe("isListedFile", () => {
-  it("lists the audio cue file (the Dub) while the other companions stay hidden", () => {
-    expect(isListedFile(dub)).toBe(true)
+  it("lists an audio cue file only once it has references (an older Dub, converted); the Import Source cues companion stays hidden", () => {
+    expect(isListedFile(dub)).toBe(false) // the unlisted companion: its file draws its lines and takes
+    expect(isListedFile({ ...dub, references: ["0193-sub"] })).toBe(true)
     expect(isHiddenTimelineFile(dub)).toBe(true) // org-level surfaces are unchanged
     expect(isListedFile(file({ role: "timeline-content" }))).toBe(false)
     expect(isListedFile(file({ role: "extension-data" }))).toBe(false)

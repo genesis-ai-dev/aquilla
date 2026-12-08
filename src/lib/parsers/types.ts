@@ -1187,21 +1187,22 @@ export function isHiddenTimelineFile(file: Pick<FileReference, "role"> | null | 
 }
 
 /**
- * Whether the workspace's file list shows this file. (COMEANDSEE slice 1)
+ * Whether the workspace's file list shows this file. (COMEANDSEE slice 1;
+ * review Dec 8)
  *
- * Everything `isHiddenTimelineFile` hides, EXCEPT the audio cue file: that one
- * is the episode's Dub file (the C system, Media Redesign boards 76–83). Its
- * rows are the heard lines, its takes and pairings are already there, so it is
- * listed and opened like any file. It stays the same file row — same role, same
- * anchor — so every reader that follows `anchorFileId` to it (the Subtitles
- * file's timeline, the linking review, progress on the server) is untouched.
+ * Everything `isHiddenTimelineFile` hides stays hidden — the "Import Source
+ * cues" companion (AQU-646) above all, whose lines and takes its file draws
+ * as its own. The one exception is in the data, not in a kind of file: an
+ * audio cue file that has been given references (an older dubbing episode's
+ * Dub, which the conversion gives its Subtitles file as a reference) is a
+ * file of its own, listed and opened like any file.
  *
  * Only the workspace's own list uses this. The org-level surfaces (overview,
- * zip export, search, trash, project card) keep `isHiddenTimelineFile` until
- * each file counts on its own (slice 2).
+ * zip export, search, trash, project card) keep `isHiddenTimelineFile`.
  */
-export function isListedFile(file: Pick<FileReference, "role"> | null | undefined): boolean {
-  return isAudioCueFile(file) || !isHiddenTimelineFile(file)
+export function isListedFile(file: Pick<FileReference, "role" | "references"> | null | undefined): boolean {
+  if (isAudioCueFile(file)) return (file?.references?.length ?? 0) > 0
+  return !isHiddenTimelineFile(file)
 }
 
 /** Smart Extensions apiRev 7: an extension's own data file — hidden like the

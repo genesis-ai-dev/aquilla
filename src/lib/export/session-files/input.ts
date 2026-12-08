@@ -38,7 +38,7 @@ export type SessionLine = ClipFileLine
 /** One audio file of the Clips export, as its writer recorded it: its path,
  *  its place, its stamp and every line whose sound is in it. AQU-2502
  *  (review finding 2, Nov 9): the sessions read the records and nothing
- *  else — never the manifest's rows, whose layout is the vendor's. */
+ *  else, never the manifest's rows. */
 export type SessionClip = ClipFileRecord
 
 export interface SessionInput {

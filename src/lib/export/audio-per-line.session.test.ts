@@ -57,7 +57,10 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe("with the session tick off, the zip is what it always was", () => {
-  // Taken at 04bfd7274 (before AQU-2502), with this fixture and this clock.
+  // Retaken Nov 9 from sam/exports-writers-fixes at 737d4debd, the base this
+  // branch merges, by its own code with none of the AQU-2502 commits (the
+  // worktree detached at 737d4debd, this fixture and clock run there, the
+  // hashes printed and copied here). First taken at 04bfd7274.
   //
   // AQU-2502 (review finding 2, Nov 9): RETAKE THESE FROM THE BASE, NEVER FROM
   // THIS BRANCH. When the base this branch sits on changes the By line zip
@@ -68,9 +71,26 @@ describe("with the session tick off, the zip is what it always was", () => {
   // in a scratch worktree, add only this test, run it, copy what it prints),
   // then replay the session commits on top. Pasting what this branch's code
   // produces would make the pin prove nothing.
+  //
+  // Retaken Nov 10 from the base at 02c432ec5 (the third review's fixes).
+  //
+  // Retaken again Nov 10 from the base at 3ee424d11 (the WAV box changes the
+  // file format only, so with it ticked names keep their script and their
+  // reference, every line is counted and each WAV is stamped where its take
+  // plays; the list has one clock; a one-voice file over full scale is turned
+  // down whole), by that base's own code with this test file alone: a
+  // scratch worktree detached at 3ee424d11, which has no session code, this
+  // file copied in, its first block run, the two hashes it printed copied
+  // here.
+  //
+  // Retaken again Nov 10 from the base at f844a526b (the fifth review's
+  // fixes: every take measured the same way with the box or without it, the
+  // line's source times back in the list, a long title cut by its own length),
+  // the same way: this file alone, run in the base's own worktree, which has
+  // no session code.
   const BEFORE = {
-    original: "ed645b0019369dd328b535fea37b28dc079fd50279aeaf1cd8331028118b9fe2",
-    wav: "0e77dd0877cd0de5ec1c3b99d987bc83243f90384e808c8339019a353edf7ebb",
+    original: "448ea2751df9178be891cdc7542034f0fb21e3965411990b40b78589d280634d",
+    wav: "9ebf82a6e6740b182f7bf1436e956fe43daa2b80d04040d50ab72f49e7d6d3e2",
   }
 
   it("the fixture reaches every branch of the writer", async () => {
@@ -85,6 +105,7 @@ describe("with the session tick off, the zip is what it always was", () => {
       "Target_audio/MAT_ar_L0004_PETER_ROCK.wav", // trimmed
       "Target_audio/MAT_ar_L0005_CROWD.webm", // two lines voiced together
       "manifest.csv",
+      "shared-lines.csv", // line 6, voiced with line 5 (the base's list, 737d4debd)
     ])
   })
 
@@ -215,6 +236,9 @@ describe("with the session tick on", () => {
     }
   })
 
+  // With session files the WAV box is ticked, which changes the file format
+  // only (AQU-2488, Sam, Nov 10): names keep their reference and their own
+  // script, as in every export.
   it("places each clip at its time on the export's clock", async () => {
     const on = await unzip((await exportAudioPerLine({ ...base, ...episode(), sessionFiles: true })).blob)
     const rpp = await on.text("session/MAT_ar_session.rpp")
@@ -353,6 +377,105 @@ describe("with the session tick on", () => {
     const zip = await unzip(on.blob)
     expect(wavInfo(await zip.bytes(on.clipFiles[0].path))).toMatchObject({ channels: 1, sampleRate: 48000 })
     expect(await zip.text("session/xml/MAT_ar_session_60fps.xml")).toContain("<channelcount>1</channelcount>")
+  })
+
+  // AQU-2502 (merge with sam/exports-writers-fixes, Nov 10): THE SESSION TICK
+  // TICKS THE WAV BOX, which changes the file format and nothing else
+  // (AQU-2488, Sam, Nov 10). So the files are named as every export names
+  // them: every line counted, hidden or not; the reference and the person's
+  // own script kept ("موسى" stays "موسى"). The unique-name rule for several
+  // tracks sits on top of those names. The sessions' labels name each take
+  // the same way: its line's number, its character as the list calls it, and
+  // its reference where it has one.
+  it("names the files as every export does, in the person's own script, and labels each take the same way", async () => {
+    const cells = [
+      withTake(timedLine("h", 0, 0.5, { hidden: true }), { ms: 500 }),
+      withTake(timedLine("c1", 1, 3, { context: "JHN 6:5" }), { ms: 2000 }),
+      withTake(withTake(timedLine("c2", 4, 6, { context: "JHN 6:8" }), { ms: 1000 }), { ms: 1000, slot: VOICE2.slot }),
+      withTake(timedLine("c3", 7, 8), { ms: 1000 }),
+    ]
+    const audio = fakeAudio({
+      [takeId("h", undefined)]: { sec: 0.5, level: 0.1 },
+      [takeId("c1", undefined)]: { sec: 2, level: 0.1 },
+      [takeId("c2", undefined)]: { sec: 1, level: 0.2 },
+      [takeId("c2", VOICE2.slot)]: { sec: 1, level: 0.3 },
+      [takeId("c3", undefined)]: { sec: 1, level: 0.4 },
+    })
+    const names: Record<string, string> = { c1: "موسى", c2: 'PETER & "ROCK"' }
+    const args = { ...base, cells, tracks: [MAIN, VOICE2], resolveName: (cell: CellData) => names[cell.id] ?? null, fetchBytes: audio.fetchBytes, decode: audio.decode }
+    const on = await exportAudioPerLine({ ...args, sessionFiles: true })
+    const wav = await exportAudioPerLine({ ...args, format: "wav" })
+    // The WAV box's names, which are every export's (the hidden line is line 1)…
+    expect(wav.clipFiles.map((f) => f.path)).toEqual([
+      "Target_audio/MAT_ar_L0002_JHN_6_5_موسى.wav",
+      "Target_audio/MAT_ar_L0003_JHN_6_8_PETER_ROCK.wav",
+      "Voices_2/MAT_ar_L0003_JHN_6_8_PETER_ROCK.wav",
+      "Target_audio/MAT_ar_L0004_NO_CHARACTER.wav",
+    ])
+    // …with the second track's take named for its track, so no name repeats.
+    expect(on.clipFiles.map((f) => f.path)).toEqual([
+      "Target_audio/MAT_ar_L0002_JHN_6_5_موسى.wav",
+      "Target_audio/MAT_ar_L0003_JHN_6_8_PETER_ROCK.wav",
+      "Voices_2/MAT_ar_L0003_JHN_6_8_PETER_ROCK_Voices_2.wav",
+      "Target_audio/MAT_ar_L0004_NO_CHARACTER.wav",
+    ])
+    expect(on.clipFiles.map((f) => f.lineNumber)).toEqual([2, 3, 3, 4])
+    const zip = await unzip(on.blob)
+    expect(await zip.text("session/MAT_ar_Target_audio_labels.txt")).toBe(
+      "1.000000\t3.000000\tL0002 · موسى · JHN 6:5\n" +
+        '4.000000\t5.000000\tL0003 · PETER & "ROCK" · JHN 6:8\n' +
+        "7.000000\t8.000000\tL0004 · NO_CHARACTER\n",
+    )
+    const rpp = await zip.text("session/MAT_ar_session.rpp")
+    expect(rpp).toContain(`      NAME 'L0003 · PETER & "ROCK" · JHN 6:8'\n`)
+    expect(rpp).toContain('        FILE "../Voices_2/MAT_ar_L0003_JHN_6_8_PETER_ROCK_Voices_2.wav"\n')
+    expect(await zip.text("session/xml/MAT_ar_session_25fps.xml")).toContain("<name>L0003 · PETER &amp; &quot;ROCK&quot; · JHN 6:8</name>")
+    // The list beside them is the WAV box's, column for column.
+    expect((await zip.text("manifest.csv")).split("\n")[0]).toBe((await unzip(wav.blob).then((z) => z.text("manifest.csv"))).split("\n")[0])
+  })
+
+  // AQU-2502 (fourth review, finding 1, Nov 10): an Arabic dubbing project's
+  // session zip used to say `unnamed` for every folder and file. Its names
+  // are in Arabic now, its folders and its session files alike.
+  it("names an Arabic project's folders, files and session files in Arabic", async () => {
+    const tracks = [{ ...MAIN, name: "عربي" }, { ...VOICE2, name: "صوت ٢" }]
+    const cells = [
+      withTake(withTake(timedLine("c1", 1, 3), { ms: 2000 }), { ms: 2000, slot: VOICE2.slot }),
+      withTake(timedLine("c2", 4, 6), { ms: 2000 }),
+    ]
+    const audio = fakeAudio({
+      [takeId("c1", undefined)]: { sec: 2, level: 0.1 }, [takeId("c1", VOICE2.slot)]: { sec: 2, level: 0.2 }, [takeId("c2", undefined)]: { sec: 2, level: 0.3 },
+    })
+    const names: Record<string, string> = { c1: "موسى", c2: "هارون" }
+    const result = await exportAudioPerLine({
+      ...base, fileBase: "متى ٥", cells, tracks, resolveName: (cell: CellData) => names[cell.id] ?? null,
+      fetchBytes: audio.fetchBytes, decode: audio.decode, sessionFiles: true,
+    })
+    const zip = await unzip(result.blob)
+    expect(zip.names.filter((n) => !n.endsWith(".xml") && n !== "session/README.txt")).toEqual([
+      "عربي/متى_٥_ar_L0001_موسى.wav",
+      "صوت_٢/متى_٥_ar_L0001_موسى_صوت_٢.wav",
+      "عربي/متى_٥_ar_L0002_هارون.wav",
+      "manifest.csv",
+      "session/متى_٥_ar_session.rpp",
+      "session/متى_٥_ar_عربي_labels.txt",
+      "session/متى_٥_ar_صوت_٢_labels.txt",
+    ])
+    expect(zip.names.some((n) => n.includes("unnamed"))).toBe(false)
+  })
+
+  // AQU-2502 (merge, Nov 9): an MP3 or an M4A can never be a session's: the
+  // session tick writes WAV whatever format is asked for.
+  it("writes WAV with session files on, even when an MP3 or M4A format is asked for", async () => {
+    for (const audioFormat of ["mp3-96-48k-mono", "m4a-48k-mono"]) {
+      const cells = [withTake(timedLine("c1", 1, 3), { ms: 2000 })]
+      const audio = fakeAudio({ [takeId("c1", undefined)]: { sec: 2, level: 0.1 } })
+      const result = await exportAudioPerLine({ ...base, cells, tracks: [MAIN], fetchBytes: audio.fetchBytes, decode: audio.decode, audioFormat, sessionFiles: true })
+      expect(result.clipFiles.map((f) => f.path)).toEqual(["MAT_ar_L0001_NO_CHARACTER.wav"])
+      const zip = await unzip(result.blob)
+      expect(wavInfo(await zip.bytes("MAT_ar_L0001_NO_CHARACTER.wav"))).toMatchObject({ channels: 1, sampleRate: 48000 })
+      expect(await zip.text("session/MAT_ar_session.rpp")).toContain("<SOURCE WAVE")
+    }
   })
 
   it("writes no session folder when the export has no clips", async () => {

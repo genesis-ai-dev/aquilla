@@ -23983,16 +23983,6 @@ export function ProjectWorkspace() {
           // choice that would silently re-export the subtitles: `audioCells`
           // falls back to this file's own rows when no sibling exists.
           audioSiblingName={audioCueSibling?.name ?? null}
-          // COMEANDSEE slice 2 (board 83): each file of a dubbing pair delivers
-          // on its own. A Dub exports its own takes and heard lines; its
-          // Subtitles file exports what it delivers, like any file (q247).
-          dubPair={
-            pairedReference
-              ? { role: "dub", otherName: pairedReference.name }
-              : audioCueSibling
-                ? { role: "subtitles", otherName: audioCueSibling.name }
-                : null
-          }
           // The dialog remembers its last selection per project and per user.
           currentUsername={currentUsername}
           // …and name each one the way every other surface does, so the zip

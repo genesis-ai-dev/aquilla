@@ -466,15 +466,6 @@ export interface ExportDialogProps {
    */
   audioSiblingName?: string | null
   /**
-   * COMEANDSEE slice 2 (board 83): which half of a dubbing pair the file is.
-   * "dub": an episode's Dub, so the Audio card exports its own takes and the
-   * VTT card is its heard lines. Otherwise, a Subtitles file included, the
-   * window is any file's: no special case (q247, Dec 7). Absent: today's
-   * window.
-   * `otherName` is the other file's name.
-   */
-  dubPair?: { role: "dub" | "subtitles"; otherName: string } | null
-  /**
    * COMEANDSEE batch 2 (D9, board 83): what the open file delivers. A file
    * that delivers Audio opens on its Audio card; a first-ever opening opens
    * on the card of what the file delivers. Absent: today's opening.
@@ -630,7 +621,6 @@ export function ExportDialog({
   characterResolutions,
   audioSiblingName,
   delivers = null,
-  dubPair = null,
   currentUsername = "local",
   sourceLanguage = "und",
   targetLanguage = "und",
@@ -824,8 +814,6 @@ export function ExportDialog({
    *  card of its own under the file's own one (SRT under VTT, VTT under SRT). */
   const siblingSubtitleFormat: "vtt" | "srt" | null =
     isDubbingFile && (nativeFormatId === "vtt" || nativeFormatId === "srt") ? (nativeFormatId === "vtt" ? "srt" : "vtt") : null
-  /** Board 83: which half of a dubbing pair this file is, if any. */
-  const dubRole = dubPair?.role ?? null
   /** Every dubbing file has its Audio card, a Subtitles file with a Dub
    *  included: it delivers what it is set up to deliver (q247). */
   const showsAudioCard = true
@@ -1195,10 +1183,8 @@ export function ExportDialog({
   /** What the subtitle section will actually export. Falls back to the
    *  subtitle rows whenever the audio choice is not available, so a remembered
    *  "audio" from a file that had a sibling cannot strand a file that has none. */
-  // Board 83: a Dub's VTT IS its heard lines.
   const effectiveSubtitleTarget: SubtitleTarget =
-    dubRole === "dub" ? "audio"
-      : subtitleTarget === "audio" && hasAudioSibling ? "audio" : "subtitle"
+    subtitleTarget === "audio" && hasAudioSibling ? "audio" : "subtitle"
 
   // AQU-2183: html does project scope too, through its own orchestrator (a zip
   // of book pages plus an index), not through buildProjectZip's one-entry-per-file shape.
@@ -2369,9 +2355,8 @@ export function ExportDialog({
         // hiding is a property of the cell, validation is the person's choice
         // about this download, and the comment above says why the mode skips
         // them.
-        // Board 83: on a Dub the heard lines are the file's own rows.
         const filteredCells = opts?.audioCues
-          ? dropHiddenCells((dubRole === "dub" ? cells : audioCells) ?? [])
+          ? dropHiddenCells(audioCells ?? [])
           : scopeCellsForExport(cells, contentMode, voiceFilter || chapter
             ? (c) => keepsVoice(c) && (!chapter || chapterLabelForCell(c) === chapter)
             : undefined)
@@ -2382,8 +2367,7 @@ export function ExportDialog({
         // suffixes, so all four of this file's audio deliverables sort together.
         const baseName = buildExportStem(false)
           + chapterFilenameSuffix(chapter)
-          // A Dub's own name already says what it is.
-          + (opts?.audioCues && dubRole !== "dub" ? "_audio" : "")
+          + (opts?.audioCues ? "_audio" : "")
         const ext = fmtOption.ext
         switch (fmt) {
           case "txt":
@@ -2875,13 +2859,7 @@ export function ExportDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>
-            {/* Board 83: the two files of a pair export separately, so the
-                window names the one it is exporting. */}
-            {dubPair && activeFileName
-              ? t("importExport.dialog.titleWithFile", { fileName: activeFileName })
-              : t("nav.workspaceActions.export")}
-          </DialogTitle>
+          <DialogTitle>{t("nav.workspaceActions.export")}</DialogTitle>
         </DialogHeader>
 
         {/* AQU-458: the whole body scrolls as one region (DialogBody =
@@ -3084,12 +3062,9 @@ export function ExportDialog({
                     ›
                   </span>
                   <span className="text-sm font-medium">
-                    {/* Board 83: a Dub's subtitles ARE its heard lines. */}
-                    {dubRole === "dub"
-                      ? t("importExport.dialog.heardLinesSectionTitle", { format: nativeOption.id.toUpperCase() })
-                      : nativeOption.id === "srt"
-                        ? t("importExport.dialog.srtExportSectionTitle")
-                        : t("importExport.dialog.vttExportSectionTitle")}
+                    {nativeOption.id === "srt"
+                      ? t("importExport.dialog.srtExportSectionTitle")
+                      : t("importExport.dialog.vttExportSectionTitle")}
                   </span>
                   <span className="ml-auto font-mono text-xs text-muted-foreground">
                     {nativeOption.ext}
@@ -3100,7 +3075,7 @@ export function ExportDialog({
                       one: `audioCells` falls back to this file's own rows when
                       no sibling was imported, so an ungated choice would
                       re-export the subtitles under an "_audio" name. */}
-                  {dubRole !== "dub" && hasAudioSibling && (
+                  {hasAudioSibling && (
                     <RadioGroup
                       value={effectiveSubtitleTarget}
                       onValueChange={(v) => setSubtitleTarget(v as SubtitleTarget)}
@@ -3168,7 +3143,7 @@ export function ExportDialog({
                     )}
                     <span className={WRAPPING_DOWNLOAD_LABEL}>
                       {t("importExport.dialog.downloadFile", {
-                        fileName: `${buildExportStem(false)}${effectiveSubtitleTarget === "audio" && dubRole !== "dub" ? "_audio" : ""}${nativeOption.ext}`,
+                        fileName: `${buildExportStem(false)}${effectiveSubtitleTarget === "audio" ? "_audio" : ""}${nativeOption.ext}`,
                       })}
                     </span>
                   </Button>

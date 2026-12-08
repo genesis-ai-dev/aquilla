@@ -989,8 +989,6 @@ export const importExport = defineNamespace({
     "importExport.dialog.srtExportSectionTitle": "SRT export",
     "importExport.dialog.vttExportSectionTitle": "VTT export",
     "importExport.dialog.subtitleTargetGroupAriaLabel": "Which subtitles to export",
-    "importExport.dialog.titleWithFile": "Export · {fileName}",
-    "importExport.dialog.heardLinesSectionTitle": "Heard lines {format}",
     "importExport.dialog.lossyWarningAriaLabel": "Lossy format warning",
     "importExport.dialog.lossyWarningText":
       "This format is lossy — inline markup, paragraph structure, and some metadata will not " +
@@ -2920,17 +2918,6 @@ export const importExport = defineNamespace({
       "importExport.dialog.subtitleTargetGroupAriaLabel": {
         description:
           "Accessible name for the radio group choosing which subtitles to export: the translated lines, or the lines heard in the recorded audio.",
-      },
-      "importExport.dialog.titleWithFile": {
-        description:
-          "Title of the Export dialog when the open file is one half of a dubbing episode (its Subtitles file or its Dub). " +
-          "The two files export separately, so the title names the one being exported.",
-        placeholders: { fileName: "The open file's name, e.g. \"207 · Dub\" — not translated." },
-      },
-      "importExport.dialog.heardLinesSectionTitle": {
-        description:
-          "Heading of the Export dialog's subtitle card on a Dub file: the subtitle file of the lines heard in the recorded audio, each with its character.",
-        placeholders: { format: "Subtitle format name, \"VTT\" or \"SRT\" — not translated." },
       },
       "importExport.dialog.lossyWarningAriaLabel": {
         description: "Accessible name for the lossy-format warning banner on the Export dialog.",

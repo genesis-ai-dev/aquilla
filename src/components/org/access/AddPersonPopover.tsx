@@ -4,6 +4,14 @@
  * someone), pick one of the roles this kind of place takes, up to the
  * viewer's own role there, and add them. The writes are the same ones the
  * Give access dialog makes (`submitGrant`), so the server rules are the same.
+ *
+ * AQU-2880: the role list never changes the chosen role in silence. An email
+ * invitation carries at most `INVITE_ROLE_CAP[type]` (Contributor on a project
+ * or a lane, Maintainer on the organization — the server refuses more with
+ * `above_invite_cap`), so picking "Invite <email>" can take the picked role
+ * away. When it does, the rungs above the cap stay in the list, disabled and
+ * with the reason; the selection is cleared, not quietly lowered, so the
+ * confirm button cannot add a different role than the one on screen.
  */
 import { useState } from "react"
 import { UserPlus } from "lucide-react"
@@ -16,12 +24,13 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { toast } from "@/components/ui/toast"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
-import { inviteEmail, type PersonChoice, type PlaceRow } from "@/lib/access/give-access"
+import { inviteEmail, roleReset, type PersonChoice, type PlaceRow, type RoleReset } from "@/lib/access/give-access"
 import { offeredRoles } from "@/lib/access/grant-rules"
 import { formatScopePath } from "@/lib/access/scope-path"
 import { useT } from "@/lib/i18n/I18nProvider"
 
 import { submitGrant } from "./give-access-data"
+import { inviteCapText, roleResetText } from "./give-access-text"
 import type { OrgAccessPerson } from "./org-access-data"
 
 const ROLE_BLURB = {
@@ -84,14 +93,37 @@ function AddPersonForm({
   const [query, setQuery] = useState("")
   const [person, setPerson] = useState<PersonChoice | null>(null)
   const [picked, setPicked] = useState<number | null>(null)
+  /** AQU-2880: set when choosing this person took the picked role away. Blocks the confirm button until a role is picked again. */
+  const [reset, setReset] = useState<RoleReset | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [failed, setFailed] = useState(false)
 
   const type = place.scope.type
   const cap = place.grantable.ok ? place.grantable.cap : 0
-  const roles = offeredRoles(type, cap, { invite: person?.kind === "invite" })
+  const invite = person?.kind === "invite"
+  /** Every rung the viewer may give here, so a role an invitation cannot carry is shown rather than removed. */
+  const grantable = offeredRoles(type, cap)
+  const roles = offeredRoles(type, cap, { invite })
   const fallback = roles.includes(DEFAULT_ROLE[type]) ? DEFAULT_ROLE[type] : roles[roles.length - 1] ?? null
-  const role = picked != null && roles.includes(picked) ? picked : fallback
+  const role = reset != null ? null : picked != null && roles.includes(picked) ? picked : fallback
+  const inviteCap = invite ? inviteCapText(t, type) : null
+  // Users look for Maintainer on a project; it is an organization/team role.
+  const maintainerHint = type === "project" || type === "lane"
+
+  const choosePerson = (next: PersonChoice) => {
+    setPerson(next)
+    setFailed(false)
+    // Never swap the picked role for a lower one without saying so.
+    const nextRoles = offeredRoles(type, cap, { invite: next.kind === "invite" })
+    if (picked != null && !nextRoles.includes(picked)) {
+      setReset(roleReset(picked, place, next))
+      setPicked(null)
+    }
+  }
+  const chooseRole = (next: number) => {
+    setPicked(next)
+    setReset(null)
+  }
 
   const q = query.trim().toLowerCase()
   const accounts = people.filter((p) => !p.pendingInvite)
@@ -141,7 +173,7 @@ function AddPersonForm({
           <CommandList className="max-h-48">
             {matches.length === 0 && !offerInvite && <CommandEmpty>{t("org.access.give.noPeople")}</CommandEmpty>}
             {offerInvite && (
-              <CommandItem value={`invite:${email}`} onSelect={() => setPerson({ kind: "invite", email })}>
+              <CommandItem value={`invite:${email}`} onSelect={() => choosePerson({ kind: "invite", email })}>
                 <UserPlus aria-hidden />
                 {t("org.access.give.inviteEmail", { email })}
               </CommandItem>
@@ -150,7 +182,7 @@ function AddPersonForm({
               <CommandItem
                 key={p.userId}
                 value={`person:${p.userId}`}
-                onSelect={() => setPerson({
+                onSelect={() => choosePerson({
                   kind: "account",
                   userId: p.userId,
                   displayName: p.displayName,
@@ -169,7 +201,7 @@ function AddPersonForm({
       ) : (
         <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-sm">
           <span className="min-w-0 truncate font-medium" data-testid="add-person-chosen">{chosen}</span>
-          <Button type="button" variant="ghost" size="sm" onClick={() => { setPerson(null); setFailed(false) }}>
+          <Button type="button" variant="ghost" size="sm" onClick={() => { setPerson(null); setFailed(false); setReset(null) }}>
             {t("org.access.tree.changePerson")}
           </Button>
         </div>
@@ -179,26 +211,40 @@ function AddPersonForm({
         {roles.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("org.access.give.noRoles")}</p>
         ) : (
-          <RadioGroup value={role == null ? "" : String(role)} onValueChange={(value) => setPicked(Number(value))} className="gap-0.5">
-            {roles.map((level) => (
-              <label
-                key={level}
-                data-role-level={level}
-                className="flex cursor-pointer items-start gap-2 rounded-md px-1.5 py-1.5 hover:bg-accent/50 has-data-checked:bg-accent"
-              >
-                <RadioGroupItem value={String(level)} className="mt-0.5" />
-                <span className="flex flex-col">
-                  <span className="text-sm font-medium">{roleLabel(t, level)}</span>
-                  <span className="text-xs text-muted-foreground">{level in ROLE_BLURB ? t(ROLE_BLURB[level as keyof typeof ROLE_BLURB]) : null}</span>
-                </span>
-              </label>
-            ))}
+          <RadioGroup value={role == null ? "" : String(role)} onValueChange={(value) => chooseRole(Number(value))} className="gap-0.5">
+            {grantable.map((level) => {
+              const capped = !roles.includes(level)
+              return (
+                <label
+                  key={level}
+                  data-role-level={level}
+                  data-role-capped={capped || undefined}
+                  className={
+                    capped
+                      ? "flex items-start gap-2 rounded-md px-1.5 py-1.5 opacity-60"
+                      : "flex cursor-pointer items-start gap-2 rounded-md px-1.5 py-1.5 hover:bg-accent/50 has-data-checked:bg-accent"
+                  }
+                >
+                  <RadioGroupItem value={String(level)} disabled={capped} className="mt-0.5" />
+                  <span className="flex flex-col">
+                    <span className="text-sm font-medium">{roleLabel(t, level)}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {capped ? t("org.access.give.roleNeedsAccount") : level in ROLE_BLURB ? t(ROLE_BLURB[level as keyof typeof ROLE_BLURB]) : null}
+                    </span>
+                  </span>
+                </label>
+              )
+            })}
           </RadioGroup>
         )}
+        {/* The cap and the way past it, stated where the roles are, not after a surprise. */}
+        {inviteCap && <p data-testid="add-person-invite-cap" className="mt-1 text-xs text-muted-foreground">{inviteCap}</p>}
+        {maintainerHint && <p data-testid="add-person-maintainer-hint" className="mt-1 text-xs text-muted-foreground">{t("org.access.give.maintainerElsewhere")}</p>}
       </fieldset>
+      {reset && <p role="status" data-testid="add-person-role-notice" className="text-sm text-muted-foreground">{roleResetText(t, reset)}</p>}
       {failed && <p role="alert" className="text-sm text-destructive">{t("org.access.tree.addFailed")}</p>}
       <Button type="button" disabled={!person || role == null || submitting} onClick={() => void submit()} data-testid="add-person-submit">
-        {role == null ? t("org.access.give.roleBlank") : t("org.access.tree.addAs", { role: roleLabel(t, role) })}
+        {role == null ? t("org.access.tree.addPickRole") : t("org.access.tree.addAs", { role: roleLabel(t, role) })}
       </Button>
     </div>
   )

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { fillWalks, isTrustedWalkAuthor, lookupPr, lookupWalk, normalizeVerdict, parseWalkComment, walkFromComments, walkOf, walkTrustedLogins } from "./release-plan-walk.mjs"
-import { walkStatus } from "./release-walk-status.mjs"
+import { pendingMigrations, walkStatus } from "./release-walk-status.mjs"
 
 const HEAD_SHA = "a".repeat(40)
 const OTHER_SHA = "b".repeat(40)
@@ -475,5 +475,45 @@ describe("the qa-walk status", () => {
   ])("%s", (_name, comments, walk, state) => {
     expect(walkAt(comments)).toBe(walk)
     expect(walkStatus(walkAt(comments)).state).toBe(state)
+  })
+
+  it("explains pending SQL migrations when unwalked, caps description at 140 chars, and yields to real verdicts", () => {
+    const files = [
+      { filename: "db/postgres/migrations/0220_second.sql", status: "modified" },
+      { filename: "db/postgres/migrations/0219_org_created_accounts.sql", status: "added" },
+      { filename: "db/postgres/migrations/0218_removed.sql", status: "removed" },
+      { filename: "db/postgres/migrations/README.md", status: "added" },
+      { filename: "src/pages/OrgAccessPage.tsx", status: "modified" },
+    ]
+    const migrations = pendingMigrations(files)
+    expect(migrations).toEqual(["0219_org_created_accounts.sql", "0220_second.sql"])
+
+    expect(walkStatus("unknown", { pendingMigrations: ["0219_org_created_accounts.sql"] })).toEqual({
+      state: "pending",
+      description: "Waits for dev walk after merge (pending migration: 0219_org_created_accounts.sql)",
+    })
+    expect(walkStatus("unknown", { pendingMigrations: migrations })).toEqual({
+      state: "pending",
+      description: "Waits for dev walk after merge (pending migrations: 0219_org_created_accounts.sql, 0220_second.sql)",
+    })
+
+    const many = [
+      "0219_org_created_accounts_and_rescue_links.sql",
+      "0220_second_very_long_migration_filename.sql",
+      "0221_third_very_long_migration_filename.sql",
+      "0222_fourth_very_long_migration_filename.sql",
+    ]
+    const capped = walkStatus("unknown", { pendingMigrations: many })
+    expect(capped.state).toBe("pending")
+    expect(capped.description.length).toBeLessThanOrEqual(140)
+    expect(capped.description).toContain("0219_org_created_accounts_and_rescue_links.sql")
+    expect(capped.description).toMatch(/\+\d+ more\)$/)
+
+    const hugeSingle = walkStatus("unknown", { pendingMigrations: [`0225_${"x".repeat(120)}.sql`] })
+    expect(hugeSingle.description.length).toBeLessThanOrEqual(140)
+    expect(hugeSingle.description.endsWith("…)")).toBe(true)
+
+    expect(walkStatus("PASS", { pendingMigrations: migrations }).state).toBe("success")
+    expect(walkStatus("fail", { pendingMigrations: migrations }).state).toBe("failure")
   })
 })

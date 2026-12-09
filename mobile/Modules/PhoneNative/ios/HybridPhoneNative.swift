@@ -101,6 +101,11 @@ final class HybridPhoneNative: HybridPhoneNativeSpec {
     throw RuntimeError("Picking files isn't on iPhone yet.")
   }
 
+  // No storage sealing on iPhone yet: the app stores in the clear there, as before
+  func canSeal() throws -> Bool { false }
+  func sealText(text: String) throws -> String { throw RuntimeError("Sealing isn't on iPhone yet.") }
+  func openText(sealed: String) throws -> String { throw RuntimeError("Sealing isn't on iPhone yet.") }
+
   private func present(items: [Any], subject: String?) {
     let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
     if let subject { sheet.setValue(subject, forKey: "subject") }

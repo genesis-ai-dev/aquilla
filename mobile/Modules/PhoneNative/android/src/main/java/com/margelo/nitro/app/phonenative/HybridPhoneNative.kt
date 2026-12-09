@@ -186,6 +186,13 @@ class HybridPhoneNative : HybridPhoneNativeSpec() {
     return out.toByteArray()
   }
 
+  // Finding 13: what the app keeps on the phone is sealed with a Keystore-wrapped key (Sealer.kt)
+  override fun canSeal(): Boolean = Sealer.key() != null
+
+  override fun sealText(text: String): String = Sealer.seal(text)
+
+  override fun openText(sealed: String): String = Sealer.open(sealed)
+
   private fun openChooser(send: Intent, title: String?) {
     val activity = AndroidHost.activity
     val chooser = Intent.createChooser(send, title)

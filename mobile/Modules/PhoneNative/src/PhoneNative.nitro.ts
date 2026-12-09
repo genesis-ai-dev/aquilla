@@ -65,4 +65,13 @@ export declare class PhoneNative extends HybridObject {
    * text files up to maxTextBytes come back with their text. Resolves with [] when the person cancels.
    */
   pickFiles(mimeTypes: string[], multiple: boolean, maxTextBytes: number): Promise<PickedFile[]>
+  /**
+   * Whether sealText/openText work on this phone: a storage key made once (random AES-256), kept wrapped by an
+   * Android Keystore key and unwrapped for this launch. False when there is no Keystore (the app then stores in the clear).
+   */
+  canSeal(): boolean
+  /** Encrypts text with the storage key (AES-GCM); the result is plain ASCII. Throws when canSeal() is false. */
+  sealText(text: string): string
+  /** Reverses sealText. Throws when the text wasn't sealed with this phone's key (or was changed). */
+  openText(sealed: string): string
 }

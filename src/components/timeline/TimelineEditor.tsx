@@ -5562,7 +5562,9 @@ export function TimelineEditor({
 
           Built from `items`, not three hardcoded rows: stage 8's untimed
           pocket bin is the same category and will want a fourth. */}
-      {sourceMenuItems.length > 0 && sourcesUsable && (
+      {/* One film button at a time (Sam, Dec 9): with no film and "Link film"
+          in the bar, the film's menu waits until there is a film. */}
+      {sourceMenuItems.length > 0 && sourcesUsable && !(showSources && onRequestLinkVideo && canLinkVideo && !coreMediaUrl) && (
         <OverflowMenu
           items={sourceMenuItems}
           triggerVariant="outline"

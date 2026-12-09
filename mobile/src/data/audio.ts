@@ -229,6 +229,8 @@ export class AudioStore {
   private failures = 0
   private failure: string | undefined
   private sendingId: string | undefined
+  /** Which track the recorder puts new takes on (the header's "main track ▾"); for this session only. */
+  private track = 'main'
   /** Files that can be deleted once nothing waits on them (a thrown-away take). */
   private readonly deleteFile: (path: string) => void
 
@@ -342,6 +344,15 @@ export class AudioStore {
   /** What a take sounds like: the file on the phone when it is here, else the server's URL (streamed). */
   source(take: Take): string | undefined {
     return take.file ?? take.url
+  }
+
+  get recordTrack() {
+    return this.track
+  }
+
+  setRecordTrack(track: string) {
+    this.track = track
+    this.bump()
   }
 
   // ---- Changing

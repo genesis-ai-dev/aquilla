@@ -26,6 +26,17 @@ export type Routes = {
   Label: { lineId: string }
   ReadingText: undefined
   ConfirmDelete: undefined
+  // Audio (areas 4–6): screens
+  Record: { lineId: string }
+  ReadThrough: { chapterId: string }
+  Listen: { lineId: string }
+  Station: { takeId: string }
+  // Audio: sheets
+  Takes: { lineId: string }
+  TakeMenu: { takeId: string }
+  RecordSettings: { locked?: boolean }
+  RecordTrack: { lineId: string }
+  ListenOptions: undefined
   /** A function that keeps its place here but whose screen another area designs. */
   Elsewhere: { title: string; text: string }
 }

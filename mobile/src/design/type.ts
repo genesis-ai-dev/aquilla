@@ -90,6 +90,14 @@ export const type = {
   toastAction: t(fonts.grotBold, 16, 1.3),
   small: t(fonts.grot, 14, 1.35),
   avatar: t(fonts.grotBold, 14, 1.2),
+
+  // Audio (areas 4–6)
+  readAloud: t(fonts.litText, 31, 1.38), // .rc-read .txt (27–31, smaller for long lines: scaled)
+  listenLine: t(fonts.litText, 26, 1.42), // .ls-now .txt
+  sideLabel: t(fonts.grotSemi, 14, 1.2), // .rc-side
+  bigCount: t(fonts.grotBold, 48, 1.1), // .rc-count b
+  meta: t(fonts.grot, 14.5, 1.3), // .rc-meta
+  metaStrong: t(fonts.grotSemi, 14.5, 1.3),
 } satisfies Record<string, TypeStyle>
 
 export type TypeName = keyof typeof type

@@ -5,7 +5,10 @@ import { createContext, useContext, useSyncExternalStore, type ReactNode } from 
 import { makeSampleProject, orrinOldVersion, SAMPLE_ME } from '../data/sample'
 import { openDeviceStorage } from '../data/deviceStorage'
 import { ProjectStore } from '../data/store'
-import { SampleTransport } from '../data/transport'
+import { SampleAudioTransport, SampleTransport } from '../data/transport'
+import { AudioStore } from '../data/audio'
+import { makeSampleAudio } from '../data/sampleAudio'
+import { deleteFile, recordingsDir } from '../native/audio'
 
 export type Toast = { id: number; text: string; action?: { label: string; run: () => void } }
 
@@ -92,6 +95,8 @@ export type App = {
   store: ProjectStore
   ui: UiStore
   transport: SampleTransport
+  /** Takes, approvals and uploads (data/audio.ts). */
+  audio: AudioStore
   /** False when the phone's storage couldn't open: work then lasts only until the app closes. */
   isOnDisk: boolean
 }
@@ -107,7 +112,8 @@ export function createSampleApp(): App {
   const store = new ProjectStore(data, SAMPLE_ME, transport, storage)
   const ui = new UiStore({ fileId: 'psalms', chapterId: 'ps1' })
   store.onNotice((text) => ui.toast(text))
-  return { store, ui, transport, isOnDisk }
+  const audio = new AudioStore(makeSampleAudio(recordingsDir()), SAMPLE_ME, () => store.me.role, new SampleAudioTransport(transport), storage, { deleteFile })
+  return { store, ui, transport, audio, isOnDisk }
 }
 
 const AppContext = createContext<App | undefined>(undefined)
@@ -127,6 +133,13 @@ export function useProject(): ProjectStore {
   const { store } = useApp()
   useSyncExternalStore(store.subscribe, store.getRevision)
   return store
+}
+
+/** The audio store; the component re-renders whenever takes, approvals or uploads change. */
+export function useAudio(): AudioStore {
+  const { audio } = useApp()
+  useSyncExternalStore(audio.subscribe, audio.getRevision)
+  return audio
 }
 
 export function useUi(): [UiState, UiStore] {

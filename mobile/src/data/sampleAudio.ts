@@ -47,9 +47,13 @@ export function makeSampleAudio(dir: string, now = Date.now()): AudioData {
   const t13 = take('ps1.3', 1, { dur: 6.9 })
   const t14a = take('ps1.4', 1, { dur: 4.0 })
   const t14b = take('ps1.4', 2, { dur: 3.7, by: 'alice', name: 'Take 2' })
+  // Psalms 2 (the timed file with the demo film) borrows the Psalms 1 sound files: one runs long, one is approved
+  const t21 = take('ps2.1', 1, { dur: 5.1, file: `${dir}/sample-ps1.1.m4a` })
+  const t22 = take('ps2.2', 1, { dur: 4.2, file: `${dir}/sample-ps1.2.m4a`, approvals: [{ by: 'carol', at: now - 3 * HOUR }] })
+  const t23 = take('ps2.3', 1, { dur: 3.7, file: `${dir}/sample-ps1.4-2.m4a`, by: 'alice' })
   return {
-    takes: { 'ps1.1': [t11], 'ps1.2': [t12], 'ps1.3': [t13], 'ps1.4': [t14b, t14a] },
-    plays: { 'ps1.1': t11.id, 'ps1.2': t12.id, 'ps1.3': t13.id, 'ps1.4': t14b.id },
+    takes: { 'ps1.1': [t11], 'ps1.2': [t12], 'ps1.3': [t13], 'ps1.4': [t14b, t14a], 'ps2.1': [t21], 'ps2.2': [t22], 'ps2.3': [t23] },
+    plays: { 'ps1.1': t11.id, 'ps1.2': t12.id, 'ps1.3': t13.id, 'ps1.4': t14b.id, 'ps2.1': t21.id, 'ps2.2': t22.id, 'ps2.3': t23.id },
     tracks: [
       { id: 'main', name: 'Main track' },
       { id: 'narrator', name: 'Narrator track' },
@@ -60,5 +64,20 @@ export function makeSampleAudio(dir: string, now = Date.now()): AudioData {
       const start = 2 + all.slice(0, i).reduce((s, x) => s + x + 0.6, 0)
       return [`ps2.${i + 1}`, [Math.round(start * 10) / 10, Math.round((start + len) * 10) / 10] as [number, number]]
     })),
+    // A made-up demo film for Psalms 2 (tools/film-sample in the hand-off folder): a still and a strip of small
+    // pictures sit beside it, so the media screen can show them without loading the film
+    films: {
+      ps2: {
+        name: 'The Two Paths (demo film)',
+        file: `${dir}/demo-film.mp4`,
+        url: 'sample://films/demo-film',
+        still: `${dir}/demo-film-still.jpg`,
+        thumbs: `${dir}/demo-film-thumbs.jpg`,
+        thumbEvery: 2,
+        thumbCount: 34,
+        durationSec: 68,
+        sizeBytes: 609_394,
+      },
+    },
   }
 }

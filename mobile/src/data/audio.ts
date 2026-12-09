@@ -47,6 +47,24 @@ export type Take = {
   fadeOut?: boolean
   /** Bumped by each saved edit ("version 2"). */
   version?: number
+  /** Where it starts in its line, in seconds from the line's start (moved on the timeline); 0 when absent. */
+  offset?: number
+}
+
+/** A file's film: playback only. A still and a strip of small pictures load without the film (q214). */
+export type FilmInfo = {
+  name: string
+  /** The film on this phone, or where it streams from. */
+  file?: string
+  url?: string
+  /** A still picture (a file on the phone), shown until the film is loaded. */
+  still?: string
+  /** A strip of small pictures, one every `thumbEvery` seconds, side by side in one image. */
+  thumbs?: string
+  thumbEvery: number
+  thumbCount: number
+  durationSec: number
+  sizeBytes: number
 }
 
 export type TakeEdits = Pick<Take, 'trim' | 'cut' | 'gainDb' | 'fadeIn' | 'fadeOut'>
@@ -142,6 +160,8 @@ export type AudioData = {
    * the recorder shows a bar that fills as it records and says how much too long a take is.
    */
   windows?: Record<string, [number, number]>
+  /** Films by chapter id (a sermon or a read-along film). */
+  films?: Record<string, FilmInfo>
 }
 
 export const AUDIO_KEY = 'aquilla.audio.v1'
@@ -616,6 +636,111 @@ export class AudioStore {
         if (wasPlaying) this.data.plays[take.lineId] = take.id
         this.queue(take, { needsUpload: !take.url, plays: wasPlaying ? take.id : undefined })
         this.commit()
+      },
+    }
+  }
+
+  /** The chapter's film, when it has one. */
+  film(chapterId: string): FilmInfo | undefined {
+    return this.data.films?.[chapterId]
+  }
+
+  /** The other parts of a cut take on the same line (they play in their own places). */
+  pieces(take: Take): Take[] {
+    if (!take.pieceOf) return []
+    return this.takes(take.lineId).filter((t) => t !== take && t.pieceOf === take.pieceOf && t.track === take.track && t.file === take.file)
+  }
+
+  /** Puts back a take's trim, place and approvals (the undo for timeline edits). */
+  private restorer(take: Take, label = 'Undo'): AudioUndo {
+    const trim: [number, number] = [take.trim[0], take.trim[1]]
+    const offset = take.offset
+    const approvals = take.approvals.slice()
+    return {
+      label,
+      run: () => {
+        take.trim = trim
+        take.offset = offset
+        take.approvals = approvals
+        take.history.unshift({ what: 'Change undone', by: this.meId, at: this.now() })
+        this.queue(take)
+        this.commit()
+      },
+    }
+  }
+
+  /**
+   * Moves where a take starts in its line (the timeline's drag and Move…). The sound is the same, so approvals stay.
+   * Returns an undo.
+   */
+  setPlacement(takeId: string, offset: number): AudioUndo | undefined {
+    const take = this.take(takeId)
+    if (!take || !this.canRecord) return undefined
+    const undo = this.restorer(take)
+    take.offset = Math.round(offset * 100) / 100 || undefined
+    take.history.unshift({ what: `Moved to ${(take.offset ?? 0).toFixed(1)} s into its line`, by: this.meId, at: this.now() })
+    this.queue(take)
+    this.commit()
+    return undo
+  }
+
+  /**
+   * A trim from the timeline's grips: the part that plays and where it starts change together, so the sound under
+   * the other edge stays where it was. A changed sound needs approving again. Returns an undo (approvals come back).
+   */
+  trimInPlace(takeId: string, trim: [number, number], offset: number): AudioUndo | undefined {
+    const take = this.take(takeId)
+    if (!take || !this.canRecord) return undefined
+    const undo = this.restorer(take)
+    take.offset = Math.round(offset * 100) / 100 || undefined
+    this.setTrim(takeId, trim)
+    return undo
+  }
+
+  /**
+   * Cuts a take in two at a moment in its file. Both parts stay on the line, share the one file (sent once), play in
+   * their own places, and both need approving (Sam, Oct 12). Returns the new part and an undo.
+   */
+  split(takeId: string, atFileSec: number): { piece: Take; undo: AudioUndo } | undefined {
+    const take = this.take(takeId)
+    if (!take || !this.canRecord) return undefined
+    const cut = Math.round(atFileSec * 100) / 100
+    if (cut <= take.trim[0] + 0.2 || cut >= take.trim[1] - 0.2) return undefined
+    const undoTake = this.restorer(take)
+    const pieceOfBefore = take.pieceOf
+    const at = this.now()
+    const group = take.pieceOf ?? take.id
+    const piece: Take = {
+      ...take,
+      id: `${take.id}-p${Math.round(at % 1e6)}`,
+      name: `${take.name}, second part`,
+      at,
+      trim: [cut, take.trim[1]],
+      offset: Math.round(((take.offset ?? 0) + (cut - take.trim[0])) * 100) / 100,
+      approvals: [],
+      pieceOf: group,
+      history: [{ what: `Cut from ${take.name}`, by: this.meId, at }],
+    }
+    take.pieceOf = group
+    take.trim = [take.trim[0], cut]
+    take.approvals = []
+    take.history.unshift({ what: `Cut in two at ${cut.toFixed(1)} s`, by: this.meId, at })
+    const list = this.takes(take.lineId)
+    list.splice(list.indexOf(take), 0, piece)
+    this.data.takes[take.lineId] = list
+    this.queue(take)
+    this.queue(piece)
+    this.commit()
+    return {
+      piece,
+      undo: {
+        label: 'Undo',
+        run: () => {
+          this.data.takes[take.lineId] = this.takes(take.lineId).filter((t) => t !== piece)
+          this.queue(piece, { deleted: true })
+          take.pieceOf = pieceOfBefore
+          undoTake.run()
+        },
       },
     }
   }

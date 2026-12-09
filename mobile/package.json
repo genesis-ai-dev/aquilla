@@ -8,7 +8,8 @@
     "nitro-mmkv": "0.4.0",
     "app-phonenative": "workspace:*",
     "react": "19.3.0",
-    "app-audionative": "workspace:*"
+    "app-audionative": "workspace:*",
+    "app-medianative": "workspace:*"
   },
   "workspaces": [
     "Modules/*"

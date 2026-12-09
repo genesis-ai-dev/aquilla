@@ -6,6 +6,7 @@
       "name": "aquillamobile",
       "dependencies": {
         "app-audionative": "workspace:*",
+        "app-medianative": "workspace:*",
         "app-phonenative": "workspace:*",
         "nitro-mmkv": "0.4.0",
         "nitro-ui-cli": "0.3.0",
@@ -22,6 +23,13 @@
     },
     "Modules/AudioNative": {
       "name": "app-audionative",
+      "version": "0.0.0",
+      "dependencies": {
+        "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
+      },
+    },
+    "Modules/MediaNative": {
+      "name": "app-medianative",
       "version": "0.0.0",
       "dependencies": {
         "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
@@ -194,6 +202,8 @@
     "ansi-styles": ["ansi-styles@6.2.3", "", {}, "sha512-4Dj6M28JB+oAH8kFkTLUo+a2jwOFkuqb3yucU0CANcRRUbxS0cP0nZYCGjcc3BNXwRIsUVmDGgzawme7zvJHvg=="],
 
     "app-audionative": ["app-audionative@workspace:Modules/AudioNative"],
+
+    "app-medianative": ["app-medianative@workspace:Modules/MediaNative"],
 
     "app-phonenative": ["app-phonenative@workspace:Modules/PhoneNative"],
 

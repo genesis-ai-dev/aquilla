@@ -37,11 +37,12 @@ tutorial("find-your-way-around", async (t) => {
   })
 
   await t.say("progress", async () => {
-    await t.closeUp(progress, async () => {
-      await show.point(progress)
-      await expect(progress).toContainText(/translated/)
-    }, 1.35)
+    await show.zoomTo(progress, { scale: 1.28 })
+    await show.point(progress)
+    await expect(progress).toContainText(/translated/)
   })
 
-  await t.say("outro")
+  await t.say("outro", async () => {
+    await show.zoomReset({ wait: false })
+  })
 })

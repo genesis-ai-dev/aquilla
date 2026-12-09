@@ -290,10 +290,10 @@ export class Showcase {
    * never exposes viewport edges. */
   async zoomTo(
     target: Target,
-    { scale = 1.35, ms = 580 }: { scale?: number; ms?: number } = {},
+    { scale = 1.3, ms = 950, wait = true }: { scale?: number; ms?: number; wait?: boolean } = {},
   ): Promise<void> {
     await this.ensureOverlay()
-    if (this.zoomed) await this.zoomReset({ ms: 260 })
+    if (this.zoomed) await this.zoomReset({ ms: 400 })
     const pt = await this.resolvePoint(target)
     await this.page.evaluate(
       ([x, y, scale, ms]) => {
@@ -302,27 +302,27 @@ export class Showcase {
         const rb = root.getBoundingClientRect()
         const ox = Math.max(0, Math.min(rb.width, x - rb.left))
         const oy = Math.max(0, Math.min(rb.height, y - rb.top))
-        root.style.transition = `transform ${ms}ms cubic-bezier(0.4,0,0.2,1)`
+        root.style.transition = `transform ${ms}ms cubic-bezier(0.25,0.1,0.25,1)`
         root.style.transformOrigin = `${ox}px ${oy}px`
         root.style.transform = `scale(${scale})`
       },
       [pt.x, pt.y, scale, ms] as const,
     )
     this.zoomed = true
-    await this.page.waitForTimeout(ms + 60)
+    if (wait) await this.page.waitForTimeout(ms + 80)
   }
 
   /** Ease the app smoothly back to 1×. */
-  async zoomReset({ ms = 480 }: { ms?: number } = {}): Promise<void> {
+  async zoomReset({ ms = 850, wait = true }: { ms?: number; wait?: boolean } = {}): Promise<void> {
     if (!this.zoomed) return
     await this.page.evaluate((ms) => {
       const root = document.getElementById("root")
       if (!root) return
-      root.style.transition = `transform ${ms}ms cubic-bezier(0.4,0,0.2,1)`
+      root.style.transition = `transform ${ms}ms cubic-bezier(0.25,0.1,0.25,1)`
       root.style.transform = "none"
     }, ms)
     this.zoomed = false
-    await this.page.waitForTimeout(ms + 50)
+    if (wait) await this.page.waitForTimeout(ms + 60)
   }
 
   /** Strip the overlay and persist the storyboard contract for assembly.

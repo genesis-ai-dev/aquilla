@@ -21,26 +21,23 @@ tutorial("validate-a-verse", async (t) => {
     await show.point(row.locator('[data-showcase="editor.target"]').first())
   })
 
+  // Zoom in once on the validation circle and stay zoomed in for `done`.
   await t.say("ring", async () => {
-    await t.closeUp(ring, async () => {
-      // Visual click ring, click SFX, and validation trigger simultaneously.
-      await show.click(ring, { real: false })
-      await ws.validateCell(VERSE)
-      await expect(ring).toHaveAttribute("aria-pressed", "true", { timeout: 10_000 })
-    }, 1.35)
+    await show.zoomTo(ring, { scale: 1.3 })
+    await show.click(ring, { real: false })
+    await ws.validateCell(VERSE)
+    await expect(ring).toHaveAttribute("aria-pressed", "true", { timeout: 10_000 })
   })
 
   await t.say("done", async () => {
-    await t.closeUp(ring, async () => {
-      await show.point(ring)
-    }, 1.35)
+    await show.point(ring)
   })
 
+  // Ease smoothly back out to show the full editor & status bar at the bottom.
   await t.say("count", async () => {
+    await show.zoomReset()
     await expect(unvalidated).toContainText(/4\W* unvalidated/, { timeout: 10_000 })
-    await t.closeUp(unvalidated, async () => {
-      await show.point(unvalidated)
-    }, 1.35)
+    await show.point(unvalidated)
   })
 
   // The take ends with the list open: the check's own list of who validated,

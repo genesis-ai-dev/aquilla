@@ -16,8 +16,8 @@ tutorial("built-in-checks", async (t) => {
 
   await t.say("intro")
 
+  // Zoom in once on the flagged line number and stay zoomed in through `open`.
   await t.say("flag", async () => {
-    // Take the period off the end, as a translator might by accident.
     await show.click(target, { real: false })
     await ws.activateTargetCell(VERSE)
     await page.keyboard.press("End")
@@ -25,20 +25,19 @@ tutorial("built-in-checks", async (t) => {
     await clickOutsideTarget(row)
     await expect(target).toContainText(WITHOUT_PERIOD)
     await expect(flag).toBeVisible({ timeout: 10_000 })
-    await t.closeUp(flag, async () => {
-      await show.point(flag)
-    }, 1.35)
+    await show.zoomTo(flag, { scale: 1.3 })
+    await show.point(flag)
   })
 
   await t.say("open", async () => {
-    await t.closeUp(flag, async () => {
-      await show.click(flag)
-      await expect(page.getByText(/End punctuation/).first()).toBeVisible({ timeout: 8_000 })
-    }, 1.35)
+    await show.click(flag)
+    await expect(page.getByText(/End punctuation/).first()).toBeVisible({ timeout: 8_000 })
   })
 
+  // Ease smoothly back out to show the top-right menu and File check drawer.
   await t.say("file", async () => {
     await page.keyboard.press("Escape")
+    await show.zoomReset()
     const fileOptions = page.getByRole("button", { name: /^File options$/ })
     await show.click(fileOptions)
     const checkFile = page.getByRole("menuitemcheckbox", { name: /^Check file/ })
@@ -50,7 +49,6 @@ tutorial("built-in-checks", async (t) => {
   })
 
   await t.say("outro", async () => {
-    // Put the period back visibly so the flag clears and the file check updates.
     await show.click(target, { real: false })
     await ws.activateTargetCell(VERSE)
     await page.keyboard.press("End")

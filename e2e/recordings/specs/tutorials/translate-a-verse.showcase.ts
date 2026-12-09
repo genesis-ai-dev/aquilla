@@ -18,14 +18,15 @@ tutorial("translate-a-verse", async (t) => {
   await t.say("intro")
 
   await t.say("find", async () => {
-    await t.closeUp(target, async () => {
-      await show.point(target)
-    }, 1.3)
+    await show.point(target)
   })
 
+  // Click to activate while unzoomed, then smoothly zoom in once on verse 6
+  // while typing and stay calmly framed through autosave and validation.
   await t.say("click", async () => {
     await show.click(target, { real: false })
     await ws.activateTargetCell(EMPTY_VERSE)
+    await show.zoomTo(row, { scale: 1.25, wait: false })
     await page.keyboard.type(TRANSLATION, { delay: 28 })
   })
 
@@ -45,9 +46,7 @@ tutorial("translate-a-verse", async (t) => {
 
   await t.say("outro", async () => {
     await ws.expectSelfValidated(EMPTY_VERSE)
-    const check = ws.validationToggle(EMPTY_VERSE)
-    await t.closeUp(check, async () => {
-      await show.point(check)
-    }, 1.35)
+    await show.point(ws.validationToggle(EMPTY_VERSE))
+    await show.zoomReset({ wait: false })
   })
 })

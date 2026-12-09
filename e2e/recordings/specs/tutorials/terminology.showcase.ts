@@ -53,14 +53,14 @@ tutorial("terminology", async (t) => {
   })
 
   const term = page.locator('[data-showcase="editor.source"]').getByRole("button", { name: "Word" }).first()
+  // Zoom in once on the marked term and stay calmly zoomed in through `missed`.
   await t.say("marked", async () => {
     await expect(term).toBeVisible({ timeout: 10_000 })
-    await t.closeUp(term, async () => {
-      const box = await term.boundingBox()
-      if (box) {
-        await show.point({ x: box.x + box.width / 2, y: box.y + box.height + 14 })
-      }
-    }, 1.35)
+    await show.zoomTo(term, { scale: 1.3 })
+    const box = await term.boundingBox()
+    if (box) {
+      await show.point({ x: box.x + box.width / 2, y: box.y + box.height + 14 })
+    }
   })
 
   await t.say("missed", async () => {
@@ -70,16 +70,16 @@ tutorial("terminology", async (t) => {
     await page.keyboard.type("Au commencement était le Verbe, et le Verbe était avec Dieu, et le Verbe était Dieu.", { delay: 8 })
     await clickOutsideTarget(ws.cellRow(0))
     await expect(page.locator('[data-cell-type="target"]').first()).toContainText("le Verbe")
-    await t.closeUp(term, async () => {
-      const box = await term.boundingBox()
-      if (box) {
-        // Keep cursor below the amber underline so the underline stays clear.
-        await show.point({ x: box.x + box.width / 2, y: box.y + box.height + 14 })
-      }
-    }, 1.35)
+    const box = await term.boundingBox()
+    if (box) {
+      // Keep cursor below the amber underline so the underline stays clear.
+      await show.point({ x: box.x + box.width / 2, y: box.y + box.height + 14 })
+    }
   })
 
+  // Ease smoothly back out as we open the Terminology page in the sidebar.
   await t.say("page", async () => {
+    await show.zoomReset()
     const terminologyLink = page.getByText("Terminology", { exact: true }).first()
     await show.click(terminologyLink)
     await expect(page.getByText("Parole").first()).toBeVisible()

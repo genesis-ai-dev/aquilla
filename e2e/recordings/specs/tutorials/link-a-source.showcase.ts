@@ -97,10 +97,9 @@ tutorial("link-a-source", async (t) => {
   })
 
   await t.say("stale", async () => {
-    await t.closeUp(marker, async () => {
-      await show.point(marker)
-      await expect(revised).toBeVisible({ timeout: 30_000 })
-    }, 1.4)
+    await show.zoomTo(marker, { scale: 1.32 })
+    await show.point(marker)
+    await expect(revised).toBeVisible({ timeout: 30_000 })
   })
 }, {
   setup: async (page) => {

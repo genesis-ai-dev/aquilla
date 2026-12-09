@@ -57,15 +57,14 @@ tutorial("invite-people", async (t) => {
   await t.say("lanes", async () => {
     await show.point(page.getByText("Only selected language lanes"))
     const sentence = page.getByText(/will join as a Contributor on John — Plainspeak Draft/).first()
-    await t.closeUp(sentence, async () => {
-      await show.point(sentence)
-    }, 1.3)
+    await show.zoomTo(sentence, { scale: 1.25 })
     const add = page.getByRole("button", { name: /^Add — / })
-    await show.click(add, { ms: 380 })
+    await show.click(add, { ms: 420 })
     await expect(page.getByRole("cell", { name: /tomas\.reyes/ }).or(page.getByText("tomas.reyes")).first()).toBeVisible({ timeout: 15_000 })
   })
 
   await t.say("link", async () => {
+    await show.zoomReset()
     await show.click(addMember)
     const linkTab = page.getByRole("tab", { name: "Invite link" })
     await show.click(linkTab)

@@ -14,10 +14,10 @@ tutorial("media-view", async (t) => {
     await expect(firstTake).toBeVisible({ timeout: 20_000 })
   })
 
+  // Zoom in once on the timeline and stay zoomed in for `source` right above it.
   await t.say("timeline", async () => {
-    await t.closeUp(firstTake, async () => {
-      await show.point(firstTake)
-    }, 1.3)
+    await show.zoomTo(firstTake, { scale: 1.28 })
+    await show.point(firstTake)
   })
 
   await t.say("source", async () => {
@@ -25,6 +25,7 @@ tutorial("media-view", async (t) => {
   })
 
   await t.say("below", async () => {
+    await show.zoomReset()
     await show.point(page.getByRole("tab", { name: "Text" }).filter({ visible: true }).last())
     await show.point(page.getByRole("tab", { name: "Station" }))
   })

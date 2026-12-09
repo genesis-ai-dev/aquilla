@@ -23,8 +23,8 @@ import { hashPasswordWerkzeugScrypt } from "../utils/password"
 import { ROLE } from "../types"
 import { ensureProjectLanes } from "../../../db/shared/lanes"
 
-const M_USERNAME = "demo"
-const M_EMAIL = "demo@aquilla.demo"
+const M_USERNAME = "maya.lin"
+const M_EMAIL = "maya.lin@example.org"
 const M_PASSWORD = "demo"
 const M_ORG_NAME = "Riverstone Bible Society"
 const M_PROJECT_ID = "demo-john"
@@ -366,17 +366,20 @@ async function seedMarketing(db: AquillaDb, withExtras = false): Promise<{
     // target rows pin the source event_id (AD-9 staleness basis). Column order
     // matches the sync-worker's cells read/write contract.
     for (const [ref, source, target] of file.verses) {
-      const cellId = crypto.randomUUID()
+      // Human-readable, URL-safe id that still changes on every re-seed (seq is
+      // strictly monotonic), so check/fix panels never expose raw UUIDs.
+      const cellId = `${ref.replace(/\s+/g, "-")}-s${seq + 1}`
 
       const srcEventId = crypto.randomUUID()
       await insertEvent({ fileId: file.id, id: srcEventId, cellId, kind: "source.cell.commit", payload: { value: source, ref } })
       await db
         .prepare(
-          `INSERT INTO cells (project_id, file_id, cell_id, side, value, value_html, type, canonical_ref, anchor_cell_id, event_id, source_event_id, last_editor, last_edit_at, validated, word_count, content_hash, lane_id)
+          `INSERT INTO cells (project_id, file_id, cell_id, side, value, value_html, type, canonical_ref, anchor_cell_id, event_id, source_event_id, last_editor, last_edit_at, validated, word_count, content_hash, metadata, lane_id)
            VALUES (?, ?, ?, 'source', ?, NULL, 'verse', ?, ?, ?, NULL, ?, ?, 0, ?, NULL,
+                   jsonb_build_object('cellLabel', ?::text),
                    (SELECT id FROM public.lanes WHERE project_id = ? AND role = 'source'))`,
         )
-        .bind(M_PROJECT_ID, file.id, cellId, source, ref, prevCellId, srcEventId, M_USERNAME, now, words(source), M_PROJECT_ID)
+        .bind(M_PROJECT_ID, file.id, cellId, source, ref, prevCellId, srcEventId, M_USERNAME, now, words(source), ref, M_PROJECT_ID)
         .run()
 
       const hasTarget = target.trim().length > 0

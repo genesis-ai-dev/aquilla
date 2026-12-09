@@ -13,42 +13,41 @@ tutorial("create-a-project", async (t) => {
   const { page, show } = t
   await t.say("intro")
 
-  const newProject = page.getByRole("button", { name: /New project/ }).first()
-  await show.point(newProject)
-  await t.say("open")
-  await show.click(newProject)
+  await t.say("open", async () => {
+    const newProject = page.getByRole("button", { name: /New project/ }).first()
+    await show.click(newProject)
+    const scratch = page.getByRole("button", { name: /^Start from scratch/ })
+    await expect(scratch).toBeVisible()
+    await show.click(scratch)
+  })
 
-  const scratch = page.getByRole("button", { name: /^Start from scratch/ })
-  await show.point(scratch)
-  await t.say("start")
-  await show.click(scratch)
+  await t.say("name", async () => {
+    const name = page.getByRole("textbox", { name: "Project name" })
+    await show.click(name)
+    await name.pressSequentially("Mark — Plainspeak Draft", { delay: 28 })
+  })
 
-  const name = page.getByRole("textbox", { name: "Project name" })
-  await show.click(name)
-  const typing = name.pressSequentially("Mark — Plainspeak Draft", { delay: 45 })
-  await t.say("name")
-  await typing
+  await t.say("languages", async () => {
+    const source = page.getByRole("combobox", { name: "Source language" })
+    await show.click(source)
+    await source.pressSequentially("English", { delay: 35 })
+    await pickSuggestion(page, "English")
+    const lane = page.getByRole("combobox", { name: "Language lanes" })
+    await show.click(lane)
+    await lane.pressSequentially("Spanish", { delay: 35 })
+    await pickSuggestion(page, "Spanish")
+  })
 
-  const source = page.getByRole("combobox", { name: "Source language" })
-  await show.click(source)
-  const sourceTyping = source.pressSequentially("English", { delay: 60 })
-  const saying = t.say("languages")
-  await sourceTyping
-  await pickSuggestion(page, "English")
-  const lane = page.getByRole("combobox", { name: "Language lanes" })
-  await show.click(lane)
-  await lane.pressSequentially("Spanish", { delay: 60 })
-  await pickSuggestion(page, "Spanish")
-  await saying
+  await t.say("delivers", async () => {
+    const delivers = page.getByRole("dialog").getByRole("combobox", { name: /^What .* delivers$/ }).last()
+    await show.click(delivers)
+    await show.click(page.getByRole("option", { name: "Text and audio" }))
+  })
 
-  const delivers = page.getByRole("dialog").getByRole("combobox", { name: /^What .* delivers$/ }).last()
-  await show.click(delivers)
-  await t.say("delivers")
-  await show.click(page.getByRole("option", { name: "Text and audio" }))
-
-  const create = page.getByRole("button", { name: "Create project" })
-  await expect(create).toBeEnabled()
-  await show.click(create)
-  await expect(page.getByText(/Mark — Plainspeak Draft/).first()).toBeVisible({ timeout: 20_000 })
-  await t.say("create")
+  await t.say("create", async () => {
+    const create = page.getByRole("button", { name: "Create project" })
+    await expect(create).toBeEnabled()
+    await show.click(create)
+    await expect(page.getByText(/Mark — Plainspeak Draft/).first()).toBeVisible({ timeout: 20_000 })
+  })
 }, { setup: startOn(`${DEMO_ORG}/projects`, (page) => page.getByRole("button", { name: /New project/ }).first().waitFor()) })

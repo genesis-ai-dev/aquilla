@@ -4,6 +4,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures")
+export const PSALM_1 = path.join(FIXTURES, "psalm-1.usfm")
 export const PSALM_23 = path.join(FIXTURES, "psalm-23.usfm")
 
 /**

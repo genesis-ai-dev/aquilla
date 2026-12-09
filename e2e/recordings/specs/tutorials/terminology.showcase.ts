@@ -29,49 +29,56 @@ tutorial("terminology", async (t) => {
 
   await t.say("intro")
 
-  // Select "Word" in verse 1's source, as a reader would: a drag across it.
-  const w = await wordBox(page, '[data-showcase="editor.source"]', "Word")
-  const y = w.y + w.height / 2
-  await show.point({ x: w.x + 1, y })
-  await page.mouse.move(w.x + 1, y)
-  await page.mouse.down()
-  await page.mouse.move(w.x + w.width - 1, y, { steps: 10 })
-  await page.mouse.up()
-  const addTo = page.getByRole("button", { name: "Add to terminology" }).first()
-  await expect(addTo).toBeVisible()
-  await show.point(addTo)
-  await t.say("select")
-  await show.click(addTo)
+  await t.say("select", async () => {
+    // Select "Word" in verse 1's source, as a reader would: a drag across it.
+    const w = await wordBox(page, '[data-showcase="editor.source"]', "Word")
+    const y = w.y + w.height / 2
+    await show.point({ x: w.x + 1, y })
+    await page.mouse.move(w.x + 1, y)
+    await page.mouse.down()
+    await page.mouse.move(w.x + w.width - 1, y, { steps: 10 })
+    await page.mouse.up()
+    const addTo = page.getByRole("button", { name: "Add to terminology" }).first()
+    await expect(addTo).toBeVisible()
+    await show.click(addTo)
+  })
 
-  const rendering = page.getByRole("textbox", { name: "Rendering for new concept" })
-  await expect(rendering).toBeVisible()
-  await show.click(rendering)
-  const typing = rendering.pressSequentially("Parole", { delay: 60 })
-  await t.say("render")
-  await typing
-  await show.click(page.getByRole("button", { name: "Add term" }).last())
+  await t.say("render", async () => {
+    const rendering = page.getByRole("textbox", { name: "Rendering for new concept" })
+    await expect(rendering).toBeVisible()
+    await show.click(rendering)
+    await rendering.pressSequentially("Parole", { delay: 35 })
+    await show.click(page.getByRole("button", { name: "Add term" }).last())
+  })
 
   const term = page.locator('[data-showcase="editor.source"]').getByRole("button", { name: "Word" }).first()
-  await expect(term).toBeVisible({ timeout: 10_000 })
-  await t.closeUp(term, async () => {
-    await show.point(term)
-    await t.say("marked")
-  }, 1.5)
+  await t.say("marked", async () => {
+    await expect(term).toBeVisible({ timeout: 10_000 })
+    const box = await term.boundingBox()
+    if (box) {
+      // Point slightly below the term so the cursor never obscures the highlight.
+      await show.point({ x: box.x + box.width / 2, y: box.y + box.height + 14 })
+    }
+  })
 
-  // A translation of verse 1 that uses another word for it.
-  await ws.activateTargetCell(0)
-  await page.keyboard.press("ControlOrMeta+a")
-  await page.keyboard.type("Au commencement était le Verbe, et le Verbe était avec Dieu, et le Verbe était Dieu.", { delay: 12 })
-  await ws.blurEditor()
-  await expect(page.locator('[data-cell-type="target"]').first()).toContainText("le Verbe")
-  await page.waitForTimeout(1500)
-  await t.closeUp(term, async () => {
-    await show.point(term)
-    await t.say("missed")
-  }, 1.5)
+  await t.say("missed", async () => {
+    // A translation of verse 1 that uses another word for it.
+    await ws.activateTargetCell(0)
+    await page.keyboard.press("ControlOrMeta+a")
+    await page.keyboard.type("Au commencement était le Verbe, et le Verbe était avec Dieu, et le Verbe était Dieu.", { delay: 8 })
+    const beside = ws.cellRow(0).getByTestId("source-context-line").first()
+    await beside.click({ position: { x: 1, y: 1 } })
+    await expect(page.locator('[data-cell-type="target"]').first()).toContainText("le Verbe")
+    const box = await term.boundingBox()
+    if (box) {
+      // Keep cursor just below the amber underline so the underline stays clear.
+      await show.point({ x: box.x + box.width / 2, y: box.y + box.height + 14 })
+    }
+  })
 
-  const page2 = page.getByText("Terminology", { exact: true }).first()
-  await show.click(page2)
-  await expect(page.getByText("Parole").first()).toBeVisible()
-  await t.say("page")
+  await t.say("page", async () => {
+    const terminologyLink = page.getByText("Terminology", { exact: true }).first()
+    await show.click(terminologyLink)
+    await expect(page.getByText("Parole").first()).toBeVisible()
+  })
 })

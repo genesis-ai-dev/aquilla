@@ -24,11 +24,7 @@ tutorial("translate-a-verse", async (t) => {
   await t.say("click", async () => {
     await show.click(target, { real: false })
     await ws.activateTargetCell(EMPTY_VERSE)
-  })
-
-  // Typed while the line is said, at a pace a person can follow.
-  await t.say("type", async () => {
-    await page.keyboard.type(TRANSLATION, { delay: 45 })
+    await page.keyboard.type(TRANSLATION, { delay: 28 })
   })
 
   await t.say("save", async () => {

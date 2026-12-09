@@ -152,8 +152,8 @@ describe("marketing seed", () => {
       .all<{ username: string; role_level: number }>()
     expect(members.results.map((m) => [m.username, Number(m.role_level)])).toEqual([
       ["amara.okafor", 400],
-      ["demo", 700],
       ["lena.hartmann", 300],
+      ["maya.lin", 700],
     ])
     const lanes = await db
       .prepare("SELECT language, name FROM lanes WHERE project_id = 'demo-john' AND role = 'target'")

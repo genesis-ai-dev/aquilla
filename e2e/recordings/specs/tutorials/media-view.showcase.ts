@@ -5,29 +5,30 @@ import { tutorial } from "../../tutorials/tutorial"
 tutorial("media-view", async (t) => {
   const { page, show } = t
   const mediaTab = page.getByRole("tab", { name: "Media" })
+  const firstTake = page.getByRole("button", { name: /^Take Play this clip/ }).first()
 
   await t.say("intro")
 
-  await show.point(mediaTab)
-  await t.say("open")
-  await show.click(mediaTab)
-  const firstTake = page.getByRole("button", { name: /^Take Play this clip/ }).first()
-  await expect(firstTake).toBeVisible({ timeout: 20_000 })
+  await t.say("open", async () => {
+    await show.click(mediaTab)
+    await expect(firstTake).toBeVisible({ timeout: 20_000 })
+  })
 
-  await t.closeUp(firstTake, async () => {
+  await t.say("timeline", async () => {
     await show.point(firstTake)
-    await t.say("timeline")
+  })
+
+  await t.say("source", async () => {
     await show.point(page.getByText("Source text", { exact: true }).first())
-    await t.say("source")
-  }, 1.4)
+  })
 
-  const station = page.getByRole("tab", { name: "Station" })
-  await show.point(page.getByRole("tab", { name: "Text" }).filter({ visible: true }).last())
-  await show.point(station)
-  await t.say("below")
+  await t.say("below", async () => {
+    await show.point(page.getByRole("tab", { name: "Text" }).filter({ visible: true }).last())
+    await show.point(page.getByRole("tab", { name: "Station" }))
+  })
 
-  const panels = page.getByRole("button", { name: /Panels/ }).first()
-  await show.click(panels)
-  await t.say("panels")
-  await page.keyboard.press("Escape")
+  await t.say("panels", async () => {
+    const panels = page.getByRole("button", { name: /Panels/ }).first()
+    await show.click(panels)
+  })
 }, { setup: uploadSampleRecordings })

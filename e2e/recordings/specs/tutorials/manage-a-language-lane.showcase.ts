@@ -10,41 +10,47 @@ async function withSpanish(page: Page): Promise<void> {
   if (await match.waitFor({ state: "visible", timeout: 3_000 }).then(() => true, () => false)) await match.click()
   await page.getByRole("button", { name: "Add language lane" }).last().click()
   await page.getByRole("button", { name: /^Rename Spanish/ }).waitFor()
+  // Scroll the Languages card into full view (heading unclipped below sticky header).
+  const heading = page.getByText("Language lanes", { exact: true }).first()
+  await heading.scrollIntoViewIfNeeded()
+  await page.evaluate(() => window.scrollBy(0, -80))
 }
 
 tutorial("manage-a-language-lane", async (t) => {
   const { page, show } = t
   await t.say("intro")
 
-  const rename = page.getByRole("button", { name: /^Rename Spanish/ })
-  await rename.scrollIntoViewIfNeeded()
-  await show.click(rename)
-  const field = page.getByRole("textbox").filter({ has: page.locator(":focus") }).or(page.locator("input:focus")).first()
-  await field.press("ControlOrMeta+a")
-  const typing = field.pressSequentially("Spanish (Latin America)", { delay: 60 })
-  await t.say("rename")
-  await typing
-  await field.press("Enter")
-  await expect(page.getByRole("button", { name: /^Rename Spanish \(Latin America\)/ })).toBeVisible()
+  await t.say("rename", async () => {
+    const rename = page.getByRole("button", { name: /^Rename Spanish/ })
+    await show.click(rename)
+    const field = page.getByRole("textbox").filter({ has: page.locator(":focus") }).or(page.locator("input:focus")).first()
+    await field.press("ControlOrMeta+a")
+    await field.pressSequentially("Spanish (Latin America)", { delay: 30 })
+    await field.press("Enter")
+    await expect(page.getByRole("button", { name: /^Rename Spanish \(Latin America\)/ })).toBeVisible()
+  })
 
-  const delivers = page.getByRole("combobox", { name: /^What Spanish.* delivers$/ })
-  await show.click(delivers)
-  await t.say("delivers")
-  await show.click(page.getByRole("option", { name: "Text and audio" }))
+  await t.say("delivers", async () => {
+    const delivers = page.getByRole("combobox", { name: /^What Spanish.* delivers$/ })
+    await show.click(delivers)
+    await show.click(page.getByRole("option", { name: "Text and audio" }))
+  })
 
-  const more = page.getByRole("button", { name: /^More for Spanish/ })
-  await show.click(more)
-  const archive = page.getByRole("menuitem", { name: /^Archive language lane/ })
-  await show.point(archive)
-  await t.say("archive")
-  await show.click(archive)
-  await show.click(page.getByRole("button", { name: "Confirm archive" }))
-  await expect(page.getByRole("button", { name: /^Rename Spanish/ })).toBeHidden({ timeout: 15_000 })
+  await t.say("archive", async () => {
+    const more = page.getByRole("button", { name: /^More for Spanish/ })
+    await show.click(more)
+    const archive = page.getByRole("menuitem", { name: /^Archive language lane/ })
+    await expect(archive).toBeVisible()
+    await show.click(archive)
+    await show.click(page.getByRole("button", { name: "Confirm archive" }))
+    await expect(page.getByRole("button", { name: /^Rename Spanish/ })).toBeHidden({ timeout: 15_000 })
+  })
 
-  const archived = page.getByText(/^Archived \(1\)/)
-  await show.click(archived)
-  const restore = page.getByRole("button", { name: /Restore/ }).first()
-  await expect(restore).toBeVisible({ timeout: 15_000 })
-  await show.point(restore)
-  await t.say("restore")
+  await t.say("restore", async () => {
+    const archived = page.getByText(/^Archived \(1\)/)
+    await show.click(archived)
+    const restore = page.getByRole("button", { name: /Restore/ }).first()
+    await expect(restore).toBeVisible({ timeout: 15_000 })
+    await show.point(restore)
+  })
 }, { setup: withSpanish })

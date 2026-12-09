@@ -15,42 +15,50 @@ tutorial("built-in-checks", async (t) => {
 
   await t.say("intro")
 
-  // Take the period off the end, as a translator might by accident.
-  await show.point(target)
-  await ws.activateTargetCell(VERSE)
-  await page.keyboard.press("End")
-  await page.keyboard.press("Backspace")
-  await ws.blurEditor()
-  await expect(target).toContainText(WITHOUT_PERIOD)
-  await expect(flag).toBeVisible({ timeout: 10_000 })
-
-  await t.closeUp(flag, async () => {
+  await t.say("flag", async () => {
+    // Take the period off the end, as a translator might by accident.
+    await show.click(target, { real: false })
+    await ws.activateTargetCell(VERSE)
+    await page.keyboard.press("End")
+    await page.keyboard.press("Backspace")
+    const beside = row.getByTestId("source-context-line").first()
+    await beside.click({ position: { x: 1, y: 1 } })
+    await expect(target).toContainText(WITHOUT_PERIOD)
+    await expect(flag).toBeVisible({ timeout: 10_000 })
     await show.point(flag)
-    await t.say("flag")
+  })
+
+  await t.say("open", async () => {
     await show.click(flag)
-    await t.say("open")
-    await t.say("example")
-  }, 1.6)
-  await page.keyboard.press("Escape")
+    await expect(page.getByText(/End punctuation/).first()).toBeVisible({ timeout: 8_000 })
+  })
 
-  const fileOptions = page.getByRole("button", { name: /^File options$/ })
-  await show.click(fileOptions)
-  const checkFile = page.getByRole("menuitemcheckbox", { name: /^Check file/ })
-  await expect(checkFile).toBeVisible()
-  await show.point(checkFile)
-  await t.say("file")
-  await show.click(checkFile)
-  await page.keyboard.press("Escape")
-  const report = page.getByText("File check", { exact: true })
-  await expect(report).toBeVisible()
-  await show.point(page.getByText("End punctuation", { exact: true }).last())
+  await t.say("file", async () => {
+    await page.keyboard.press("Escape")
+    const fileOptions = page.getByRole("button", { name: /^File options$/ })
+    await show.click(fileOptions)
+    const checkFile = page.getByRole("menuitemcheckbox", { name: /^Check file/ })
+    await expect(checkFile).toBeVisible()
+    await show.click(checkFile)
+    await page.keyboard.press("Escape")
+    await expect(page.getByText("File check", { exact: true })).toBeVisible()
+    await show.point(page.getByText("End punctuation", { exact: true }).last())
+  })
 
-  // Put the period back: the flag goes.
-  await ws.activateTargetCell(VERSE)
-  await page.keyboard.press("End")
-  await page.keyboard.type(".")
-  await ws.blurEditor()
-  await expect(flag).toBeHidden({ timeout: 10_000 })
-  await show.point(row.getByLabel(/^Line 2/))
-  await t.say("outro")
+  await t.say("outro", async () => {
+    // Put the period back visibly so the flag clears and the file check updates.
+    await show.click(target, { real: false })
+    await ws.activateTargetCell(VERSE)
+    await page.keyboard.press("End")
+    await page.keyboard.type(".")
+    const beside = row.getByTestId("source-context-line").first()
+    await beside.click({ position: { x: 1, y: 1 } })
+    await expect(flag).toBeHidden({ timeout: 10_000 })
+    // Close the File check drawer (never matching the file tab's "Close John 1").
+    const closeDrawer = page.getByRole("button", { name: /^(Close|Close file check|Close panel)$/i }).filter({ visible: true }).first()
+    if (await closeDrawer.isVisible().catch(() => false)) {
+      await closeDrawer.click()
+    }
+    await show.point(target)
+  })
 })

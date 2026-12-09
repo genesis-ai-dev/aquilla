@@ -23,7 +23,7 @@ tutorial("comment-on-a-verse", async (t) => {
   const composer = drawer.getByRole("textbox", { name: "New thread" })
   await t.say("write", async () => {
     await show.click(composer)
-    await composer.pressSequentially(COMMENT, { delay: 35 })
+    await composer.pressSequentially(COMMENT, { delay: 20 })
   })
 
   const post = drawer.getByRole("button", { name: "Post" })

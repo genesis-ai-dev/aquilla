@@ -19,6 +19,7 @@ import {
   type Person,
   type PhoneSettings,
   type ProjectData,
+  type ProjectPolicy,
   type Role,
   type SyncStatus,
   type UndoEntry,
@@ -278,7 +279,28 @@ export class ProjectStore {
   }
 
   can(action: Action) {
-    return can(this.me.role, action, this.data.policy)
+    return can(this.me.role, action, this.data.policy, this.meId)
+  }
+
+  /**
+   * Who last wrote a line's text, as the server counts it for "validate your own text": me while my edit waits to be
+   * sent, else the newest version's author (an AI draft's requester isn't known on the phone: undefined).
+   */
+  private lastEditor(line: Line): string | undefined {
+    const waiting = this.outbox.find((e) => e.lineId === line.id)
+    if (waiting && line.history[0]?.author === this.meId) return this.meId
+    const a = line.history[0]?.author
+    return a && a !== 'ai' && a !== 'someone' ? a : undefined
+  }
+
+  /** Why I can't validate this line, when the project's own rules say so (role, named validators, my own text). */
+  whyNotValidateLine(lineId: string): string | undefined {
+    if (!this.can('validate')) return this.whyNot('validate')
+    const line = this.data.lines[lineId]
+    if (line && this.data.policy?.allowSelfValidation === false && this.lastEditor(line) === this.meId) {
+      return 'This project asks someone else to validate your own text.'
+    }
+    return undefined
   }
 
   /** Resolving a thread: its author needs only the comment floor; anyone else needs the higher one. */
@@ -291,7 +313,24 @@ export class ProjectStore {
   /** The (i) text for something I can't do, naming people who can. */
   whyNot(action: Action) {
     const who = this.data.people.filter((p) => p.id !== this.meId && can(p.role, action, this.data.policy)).map((p) => p.name)
-    return whyNot(action, who, this.data.policy)
+    return whyNot(action, who, this.data.policy, this.meId)
+  }
+
+  /** The project's rules from the server (opened, and each sync): my role and the floors that grey actions. */
+  setRules(rules: { role?: Role; policy?: ProjectPolicy }) {
+    let changed = false
+    if (rules.role && rules.role !== this.me.role) {
+      const has = this.data.people.some((p) => p.id === this.meId)
+      this.data.people = has ? this.data.people.map((p) => (p.id === this.meId ? { ...p, role: rules.role! } : p)) : [...this.data.people, { id: this.meId, name: this.meId, role: rules.role }]
+      changed = true
+    }
+    if (rules.policy && JSON.stringify(rules.policy) !== JSON.stringify(this.data.policy ?? {})) {
+      this.data.policy = rules.policy
+      changed = true
+    }
+    if (!changed) return
+    this.scheduleSave()
+    this.emit()
   }
 
   file(fileId: string): FileInfo {
@@ -468,10 +507,13 @@ export class ProjectStore {
 
   validate(lineIds: string[]): Result & { validated?: boolean; count?: number } {
     if (!this.can('validate')) return { ok: false, reason: this.whyNot('validate') }
-    const ids = lineIds.filter((id) => {
+    const writable = lineIds.filter((id) => {
       const l = this.data.lines[id]
       return l && l.target.trim() !== '' && !l.validations.some((v) => v.by === this.meId)
     })
+    // The project's "validate your own text" rule, as the server checks it
+    const ids = writable.filter((id) => !this.whyNotValidateLine(id))
+    if (writable.length > 0 && ids.length === 0) return { ok: false, reason: this.whyNotValidateLine(writable[0]!)! }
     if (ids.length === 0) return { ok: false, reason: 'Nothing to validate: write the translation first.' }
     const first = this.mustLine(ids[0]!)
     this.record(ids.length === 1 ? `Validated ${this.refOf(first)}` : `Validated ${ids.length} lines`, ids)

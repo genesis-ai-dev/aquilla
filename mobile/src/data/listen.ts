@@ -52,9 +52,10 @@ export function approveButton(
   hasNext: boolean,
 ): { label: string; kind: 'approve' | 'remove' | 'record' | 'blocked'; why?: string } {
   if (!take) return audio.canRecord ? { label: 'Record this line', kind: 'record' } : { label: 'Nothing recorded yet', kind: 'blocked', why: 'Recording is for Contributors and up.' }
-  if (!audio.canApprove) return { label: 'Only Reviewers and up approve', kind: 'blocked', why: 'Approving recordings is for Reviewers, Maintainers and Project leads.' }
+  if (!audio.canApprove) return { label: audio.policy.namedApprovers?.length ? 'Named approvers only' : 'Only Reviewers and up approve', kind: 'blocked', why: audio.whyNotApprove(take) }
   if (audio.approvedByMe(take)) return { label: 'Remove my approval', kind: 'remove' }
-  if (take.by === audio.me && !audio.policy.selfApprove) return { label: 'Your own recording', kind: 'blocked', why: 'This project asks someone else to approve your recordings.' }
+  const why = audio.whyNotApprove(take)
+  if (why) return { label: 'Your own recording', kind: 'blocked', why }
   const others = take.approvals.length > 0
   if (audio.settings.approveThenNext && hasNext) return { label: others ? 'Add my approval, play next' : 'Approve, play next', kind: 'approve' }
   return { label: others ? 'Add my approval' : 'Approve recording', kind: 'approve' }

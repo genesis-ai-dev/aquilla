@@ -473,17 +473,6 @@ export class SessionStore {
     const initialAudio = this.server.kind === 'sample' && projectId === SAMPLE_PROJECT_ID ? makeSampleAudio(this.audioDeps.recordingsDir()) : emptyAudio()
     const audio = new AudioStore(initialAudio, meId, () => store.me.role, audioTransport, storage, { deleteFile: this.audioDeps.deleteFile })
     this.audio = audio
-    if (this.server.kind === 'http') {
-      // The project's own recording rules (who may approve their own takes, how many approvals a take needs)
-      void this.server.admin
-        .settings(projectId)
-        .then(({ settings: s }) => {
-          const self = s.allowSelfValidationAudio ?? s.allowSelfValidation
-          const needed = s.validationCountAudio
-          audio.setPolicy({ ...(typeof self === 'boolean' ? { selfApprove: self } : {}), ...(typeof needed === 'number' && needed > 0 ? { approvalsNeeded: needed } : {}) })
-        })
-        .catch(() => undefined)
-    }
     this.project = store
     this.open = { kind: 'open', projectId }
     this.projectUnsub = store.subscribe(() => this.emit())
@@ -492,11 +481,29 @@ export class SessionStore {
       if (transport.isOnline) {
         void store.syncNow()
         void audio.pull()
+        void this.refreshRules(projectId, store, audio)
       }
     }, 30_000)
     void store.syncNow().then(() => audio.pull())
+    void this.refreshRules(projectId, store, audio)
     this.emit()
     return store
+  }
+
+  /**
+   * My role and the project's rules as the server has them now (opened, and with each pull): a role or a floor changed
+   * on a computer greys or opens actions here without downloading the project again. Offline, the last ones stay.
+   */
+  async refreshRules(projectId: string, store: ProjectStore, audio: AudioStore) {
+    if (!this.server.projectRules || !this.canReach) return
+    try {
+      const rules = await this.server.projectRules(projectId)
+      if (this.project !== store) return
+      store.setRules({ role: rules.role, policy: rules.policy })
+      audio.setPolicy(rules.audio)
+    } catch {
+      // The last rules stay until the next round
+    }
   }
 
   closeProject() {

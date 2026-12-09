@@ -46,6 +46,8 @@ function ApproveButton({ take }: { take: Take }) {
   return (
     <Pressable
       onPress={() => {
+        const why = mine ? undefined : audio.whyNotApprove(take)
+        if (why) return ui.toast(why)
         audio.setApproved(take.id, !mine)
         ui.toast(mine ? 'Your approval is taken back.' : `${take.name} approved.`)
       }}
@@ -174,7 +176,7 @@ export function TakeMenuSheet() {
           <Row tint={p.plum} icon="check" label={plays ? 'This take plays' : 'Use this take'} sub={plays ? 'It is the one heard for the line' : 'Make it the one that plays'} onPress={plays ? undefined : () => { const u = audio.choose(take.id); nav.goBack(); if (u) ui.toast(`${take.name} plays for the line now.`, { label: 'Undo', run: u.run }) }} />
         ) : null}
         {audio.canApprove ? (
-          <Row tint={p.plum} icon="check-check" label={audio.approvedByMe(take) ? 'Take back my approval' : 'Approve'} onPress={() => { audio.setApproved(take.id, !audio.approvedByMe(take)); nav.goBack() }} />
+          <Row tint={p.plum} icon="check-check" label={audio.approvedByMe(take) ? 'Take back my approval' : 'Approve'} onPress={() => { const why = audio.approvedByMe(take) ? undefined : audio.whyNotApprove(take); if (why) ui.toast(why); else audio.setApproved(take.id, !audio.approvedByMe(take)); nav.goBack() }} />
         ) : null}
         <Row tint={p.plum} icon="scissors" label="Trim, cut and volume" sub={audio.canRecord ? 'Edit this take' : 'Listen only'} onPress={() => nav.navigate('Station', { takeId: take.id })} />
         {audio.canRecord ? <Row tint={p.plum} icon="pencil" label="Rename" onPress={() => setRenaming(!renaming)} /> : null}

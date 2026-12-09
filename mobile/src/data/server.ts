@@ -162,6 +162,12 @@ export interface AppServer {
    * project's audio uses the sample's pretend audio server over the same connection.
    */
   audioTransportFor?(projectId: string, sync: SyncTransport, storage: KeyValueStorage): import('./transport').AudioTransport
+  /**
+   * The project's rules as they are now: my role, the floors that grey actions (comments, source text, milestones,
+   * labels, validation) and the recording rules. Read when a project opens and with each pull, so a role changed on a
+   * computer reaches the phone without downloading the project again. Optional: the sample's rules don't change.
+   */
+  projectRules?(projectId: string): Promise<ProjectRules>
 }
 
 /** Role names as people read them (q221: each also says in one line what it lets someone do). */
@@ -209,3 +215,10 @@ export function aRole(role: Role) {
 export const DELIVERS_NAME: Record<Delivers, string> = { text: 'Text', audio: 'Audio', both: 'Text and audio' }
 
 export type NewSourceFile = { name: string; bookCode: string; format: 'usfm' | 'text'; verses: { chapter: number; verse: number; text: string }[] }
+
+/** What projectRules() reads. */
+export type ProjectRules = {
+  role: Role
+  policy: import('./types').ProjectPolicy
+  audio: Partial<import('./audio').AudioPolicy>
+}

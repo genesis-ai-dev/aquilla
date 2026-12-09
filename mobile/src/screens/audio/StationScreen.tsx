@@ -279,7 +279,7 @@ export function StationSheet() {
             label={approved ? `Approved by ${take.approvals.map((a) => (a.by === audio.me ? 'you' : personName(store.person(a.by)?.name ?? a.by))).join(' and ')}` : 'Not approved yet'}
             sub={dirty ? 'Saving a change clears approvals' : undefined}
             trailing={audio.canApprove ? <T t="rowRightStrong" color={p.plum}>{mine ? 'Remove mine' : 'Approve'}</T> : undefined}
-            onPress={audio.canApprove ? () => audio.setApproved(take.id, !mine) : undefined}
+            onPress={audio.canApprove ? () => { const why = mine ? undefined : audio.whyNotApprove(take); if (why) ui.toast(why); else audio.setApproved(take.id, !mine) } : undefined}
           />
         </Group>
 

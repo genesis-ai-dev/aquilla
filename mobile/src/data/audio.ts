@@ -6,7 +6,7 @@
 
 import type { KeyValueStorage } from './storage'
 import type { AudioPushResult, AudioTransport, RemoteTakes } from './transport'
-import { roleRank } from './permissions'
+import { onNamedList, roleRank } from './permissions'
 import type { Role } from './types'
 
 export type TakeFormat = 'm4a' | 'wav'
@@ -232,6 +232,12 @@ export type AudioPolicy = {
   selfApprove: boolean
   /** Approvals a recording needs. */
   approvalsNeeded: number
+  /** The server's audio validation rules (AQU-490; absent = unrestricted): may I approve my own takes, */
+  allowSelf?: boolean
+  /** the lowest role that approves, */
+  roleFloor?: 'reviewer' | 'project_lead' | 'maintainer'
+  /** and the named approvers (empty or absent = anyone with the role). */
+  namedApprovers?: string[]
 }
 
 export type AudioData = {
@@ -463,9 +469,20 @@ export class AudioStore {
     return roleRank(this.role()) >= roleRank('contributor')
   }
 
-  /** Who may approve a recording: Reviewers and above. */
+  /** Who may approve a recording: Reviewers and above, raised by the project's audio floor and its named approvers. */
   get canApprove() {
-    return roleRank(this.role()) >= roleRank('reviewer')
+    const floor = this.data.policy.roleFloor
+    if (roleRank(this.role()) < Math.max(roleRank('reviewer'), floor ? roleRank(floor) : 0)) return false
+    return onNamedList(this.data.policy.namedApprovers, this.meId)
+  }
+
+  /** Why I can't approve this take, when the project's rules say so (as the server checks them); else undefined. */
+  whyNotApprove(take: Take): string | undefined {
+    const { roleFloor, namedApprovers } = this.data.policy
+    if (!onNamedList(namedApprovers, this.meId)) return `On this project only its named approvers approve recordings: ${namedApprovers!.join(', ')}.`
+    if (!this.canApprove) return roleFloor && roleFloor !== 'reviewer' ? `Approving recordings here is for ${roleFloor === 'maintainer' ? 'Maintainers' : 'Project leads and up'}.` : 'Approving recordings is for Reviewers and up.'
+    if (take.by === this.meId && this.data.policy.allowSelf === false) return 'This project asks someone else to approve your recordings.'
+    return undefined
   }
 
   get policy(): AudioPolicy {
@@ -574,7 +591,7 @@ export class AudioStore {
     const list = this.takes(lineId)
     const at = this.now()
     // A chapter reading's verses are saved unapproved: the marks were placed by the phone, so a person checks each
-    const autoApprove = this.data.policy.selfApprove && this.canApprove && !opts.unapproved
+    const autoApprove = this.data.policy.selfApprove && this.data.policy.allowSelf !== false && this.canApprove && !opts.unapproved
     const take: Take = {
       id: newId('take'),
       lineId,
@@ -643,9 +660,11 @@ export class AudioStore {
   /** Approves (or takes back my approval of) a take. Changing a take's sound later clears approvals. */
   setApproved(takeId: string, approve: boolean): boolean {
     const take = this.take(takeId)
-    if (!take || !this.canApprove) return false
+    if (!take) return false
     const mine = this.approvedByMe(take)
     if (approve === mine) return true
+    // Taking my approval back is always allowed; giving one follows the project's rules
+    if (approve && this.whyNotApprove(take)) return false
     const at = this.now()
     take.approvals = approve ? [...take.approvals, { by: this.meId, at }] : take.approvals.filter((a) => a.by !== this.meId)
     take.history.unshift({ what: approve ? 'Approved' : 'Approval taken back', by: this.meId, at })

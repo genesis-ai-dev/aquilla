@@ -26,6 +26,7 @@ import {
   type NewSourceFile,
   type Notice,
   type OrgSummary,
+  type ProjectRules,
   type ProjectSummary,
   type Session,
 } from './server'
@@ -461,13 +462,18 @@ export class HttpServer implements AppServer {
       // Below the role that sees the member list: names come from who wrote and checked lines
     }
     data.people = [...people.values()]
-    const policy: ProjectPolicy = {}
-    if (typeof rec.data.commentCreateMinRole === 'number') policy.commentCreateMinRole = rec.data.commentCreateMinRole
-    if (typeof rec.data.commentResolveMinRole === 'number') policy.commentResolveMinRole = rec.data.commentResolveMinRole
-    data.policy = policy
+    data.policy = rulesFrom(rec.data, await this.admin.settings(projectId).then((r) => r.settings).catch(() => undefined)).policy
     storage?.set(SERVER_STATE_KEY, JSON.stringify(state))
     this.partial.delete(projectId)
     return { data, meId: this.username }
+  }
+
+  async projectRules(projectId: string): Promise<ProjectRules> {
+    const [rec, settings] = await Promise.all([
+      request<WireProject & { commentCreateMinRole?: number; commentResolveMinRole?: number }>(`${this.identityBase}/api/v2/projects/${encodeURIComponent(projectId)}`, { token: this.token }),
+      this.admin.settings(projectId).then((r) => r.settings).catch(() => undefined),
+    ])
+    return rulesFrom(rec.data, settings)
   }
 
   /** The website's agent for one project, signed in as this person. */
@@ -497,6 +503,39 @@ export function validationRefusal(reason: string | undefined): string {
   const floor = /requires (\w+) or above/i.exec(reason ?? '')?.[1]
   if (floor) return `this project needs ${floor.replace('_', ' ')}s or above to validate.`
   return reason ? `${reason}.` : 'it could not be applied.'
+}
+
+/**
+ * The project's rules from its record (my role, the comment floors) and its settings (source text, milestone and
+ * label tiers; the text and audio validation gates, which the server checks per event). Absent = unrestricted, as
+ * the server reads them; the audio keys never fall back to the text ones.
+ */
+export function rulesFrom(rec: { role?: { level: number; name: string }; commentCreateMinRole?: number; commentResolveMinRole?: number }, settings: Record<string, unknown> | undefined): ProjectRules {
+  const s = settings ?? {}
+  const policy: ProjectPolicy = {}
+  if (typeof rec.commentCreateMinRole === 'number') policy.commentCreateMinRole = rec.commentCreateMinRole
+  if (typeof rec.commentResolveMinRole === 'number') policy.commentResolveMinRole = rec.commentResolveMinRole
+  const tier = <T extends string>(v: unknown, allowed: readonly T[]) => (typeof v === 'string' && (allowed as readonly string[]).includes(v) ? (v as T) : undefined)
+  const label = tier(s.cellLabelFloor, ['project_lead', 'maintainer'] as const)
+  const milestone = tier(s.milestoneFloor, ['project_lead', 'maintainer'] as const)
+  const source = tier(s.sourceTextFloor, ['contributor', 'project_lead', 'maintainer'] as const)
+  const vFloor = tier(s.validationRoleFloor, ['reviewer', 'project_lead', 'maintainer'] as const)
+  if (label) policy.cellLabelFloor = label
+  if (milestone) policy.milestoneFloor = milestone
+  if (source) policy.sourceTextFloor = source
+  if (vFloor) policy.validationRoleFloor = vFloor
+  if (Array.isArray(s.validationNamedUsers)) policy.validationNamedUsers = s.validationNamedUsers.filter((x): x is string => typeof x === 'string')
+  if (typeof s.allowSelfValidation === 'boolean') policy.allowSelfValidation = s.allowSelfValidation
+  const aFloor = tier(s.validationRoleFloorAudio, ['reviewer', 'project_lead', 'maintainer'] as const)
+  const audio: ProjectRules['audio'] = {
+    // Absent = allowed (the server's rule); auto-approving on keep only when the project says so outright
+    allowSelf: s.allowSelfValidationAudio !== false,
+    selfApprove: s.allowSelfValidationAudio === true,
+    roleFloor: aFloor,
+    namedApprovers: Array.isArray(s.validationNamedUsersAudio) ? s.validationNamedUsersAudio.filter((x): x is string => typeof x === 'string') : undefined,
+    ...(typeof s.validationCountAudio === 'number' && s.validationCountAudio > 0 ? { approvalsNeeded: s.validationCountAudio } : {}),
+  }
+  return { role: roleFromWire(rec.role?.name, rec.role?.level), policy, audio }
 }
 
 function projectFromWire(p: WireProject): ProjectSummary {

@@ -148,8 +148,9 @@ function ClipCard({ line }: { line: TLine }) {
           <View layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, paddingVertical: 4 }}>
             <Pressable
               onPress={() => {
-                if (!audio.canApprove) return uiStore.toast('Approving is for Reviewers and up.')
                 const was = audio.approvedByMe(take)
+                const why = was ? undefined : audio.whyNotApprove(take)
+                if (why) return uiStore.toast(why)
                 audio.setApproved(take.id, !was)
               }}
               layout={{ flex: 1, height: 44, justifyContent: 'center', paddingHorizontal: 10 }}

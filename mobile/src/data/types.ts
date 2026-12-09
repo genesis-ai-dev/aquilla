@@ -11,6 +11,10 @@ export type ProjectPolicy = {
   sourceTextFloor?: 'contributor' | 'project_lead' | 'maintainer'
   commentCreateMinRole?: number
   commentResolveMinRole?: number
+  /** The project's validation rules (project settings; the server's FRO-189 gates). Absent = unrestricted. */
+  validationRoleFloor?: 'reviewer' | 'project_lead' | 'maintainer'
+  validationNamedUsers?: string[]
+  allowSelfValidation?: boolean
 }
 
 export type Person = { id: string; name: string; role: Role }

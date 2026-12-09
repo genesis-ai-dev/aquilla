@@ -50,7 +50,8 @@ function floor(action: Action, policy: ProjectPolicy | undefined): { kind: strin
     case 'replace':
       return atLeast('target.cell.commit', ROLE.CONTRIBUTOR)
     case 'validate':
-      return atLeast('cell.validate', ROLE.REVIEWER)
+      // The event's floor, raised by the project's validation floor (the server's FRO-189 check 1)
+      return atLeast('cell.validate', Math.max(ROLE.REVIEWER, VALIDATION_FLOOR[p.validationRoleFloor ?? ''] ?? 0))
     case 'comment':
       return atLeast('comment.create', comments.createMinRole)
     case 'resolveOthersComments':
@@ -73,6 +74,14 @@ function floor(action: Action, policy: ProjectPolicy | undefined): { kind: strin
   }
 }
 
+/** The project's validation floor names, as the server maps them (sync-worker events/route.ts). */
+export const VALIDATION_FLOOR: Record<string, number> = { reviewer: ROLE.REVIEWER, project_lead: ROLE.PROJECT_LEAD, maintainer: ROLE.MAINTAINER }
+
+/** Whether someone is on a project's named list (an empty or absent list names nobody: everyone may). */
+export function onNamedList(list: string[] | undefined, who: string | undefined): boolean {
+  return !list || list.length === 0 || (!!who && list.includes(who))
+}
+
 const ROLE_NAME: Record<number, string> = {
   [ROLE.VIEWER]: 'Viewers',
   [ROLE.COMMENTER]: 'Commenters',
@@ -83,15 +92,20 @@ const ROLE_NAME: Record<number, string> = {
   [ROLE.OWNER]: 'Owners',
 }
 
-export function can(role: Role, action: Action, policy?: ProjectPolicy): boolean {
+/** `who` is the person's username: the project's named validators (check 2) need it. */
+export function can(role: Role, action: Action, policy?: ProjectPolicy, who?: string): boolean {
   const level = RANK[role]
   const f = floor(action, policy)
   if (action === 'setMilestone') return canSetMilestones({ roleLevel: level, milestoneFloor: policy?.milestoneFloor })
+  if (action === 'validate' && !onNamedList(policy?.validationNamedUsers, who)) return false
   return canPerform(f.kind, level) && level >= f.level
 }
 
 /** The (i) text on a greyed item: why, and who can. */
-export function whyNot(action: Action, whoCan: string[], policy?: ProjectPolicy): string {
+export function whyNot(action: Action, whoCan: string[], policy?: ProjectPolicy, me?: string): string {
+  if (action === 'validate' && !onNamedList(policy?.validationNamedUsers, me)) {
+    return `On this project only its named validators validate: ${policy!.validationNamedUsers!.join(', ')}.`
+  }
   const level = floor(action, policy).level
   const names = whoCan.length > 0 ? ` Ask ${whoCan.join(' or ')}.` : ''
   const who = ROLE_NAME[level] ?? 'a higher role'

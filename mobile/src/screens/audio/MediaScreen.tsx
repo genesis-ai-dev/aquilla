@@ -695,6 +695,8 @@ function ClipTools({ take, clock, L, onDone, record, onDeleted }: { take: Take; 
           ? tool('check', 'Free clip', () => {}, { isDisabled: true })
           : audio.canApprove
           ? tool(mine ? 'x' : 'check', mine ? 'Unapprove' : 'Approve', () => {
+              const why = mine ? undefined : audio.whyNotApprove(take)
+              if (why) return uiStore.toast(why)
               audio.setApproved(take.id, !mine)
               uiStore.toast(mine ? 'Your approval was taken back.' : `${take.name} approved by you.`, { label: 'Undo', run: () => audio.setApproved(take.id, mine) })
             }, { fill: mine ? undefined : p.plum })

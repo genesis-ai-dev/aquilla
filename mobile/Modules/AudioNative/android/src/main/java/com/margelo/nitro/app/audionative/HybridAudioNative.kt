@@ -18,6 +18,8 @@ import java.util.concurrent.Executors
 // finishing a recording) runs on one background thread of this module's own.
 class HybridAudioNative : HybridAudioNativeSpec() {
   private val io = Executors.newSingleThreadExecutor { Thread(it, "aquilla-audio-io") }
+  /** Uploads get their own thread, so a slow network never holds up peaks or finishing a recording. */
+  private val upload = Executors.newSingleThreadExecutor { Thread(it, "aquilla-audio-upload") }
   private val main = Handler(Looper.getMainLooper())
   private var recorder: Recorder? = null
   private val player = Player()
@@ -161,6 +163,35 @@ class HybridAudioNative : HybridAudioNativeSpec() {
     }
     return promise
   }
+
+  // ---- Sending
+
+  override fun uploadFile(url: String, path: String, contentType: String, authorization: String): Promise<UploadResult> =
+    Promise.parallel(upload) {
+      val file = File(path)
+      if (!file.exists()) return@parallel UploadResult(0.0, "The recording's file is missing on this phone")
+      var conn: java.net.HttpURLConnection? = null
+      try {
+        conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+          requestMethod = "PUT"
+          doOutput = true
+          connectTimeout = 20_000
+          readTimeout = 120_000
+          setFixedLengthStreamingMode(file.length())
+          setRequestProperty("Content-Type", contentType)
+          if (authorization.isNotEmpty()) setRequestProperty("Authorization", authorization)
+        }
+        file.inputStream().use { input -> conn.outputStream.use { out -> input.copyTo(out, 64 * 1024) } }
+        val status = conn.responseCode
+        val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+        val body = stream?.bufferedReader()?.use { it.readText() }?.take(2000) ?: ""
+        UploadResult(status.toDouble(), body)
+      } catch (e: Throwable) {
+        UploadResult(0.0, e.message ?: "No connection")
+      } finally {
+        conn?.disconnect()
+      }
+    }
 
   companion object : HybridAudioNativeSpec.Companion {
     override fun constructor() = HybridAudioNative()

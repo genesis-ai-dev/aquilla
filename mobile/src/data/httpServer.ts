@@ -30,7 +30,8 @@ import {
   type Session,
 } from './server'
 import type { KeyValueStorage } from './storage'
-import type { PushResult, SyncTransport } from './transport'
+import type { AudioTransport, PushResult, SyncTransport } from './transport'
+import { HttpAudioTransport } from './httpAudio'
 import type { Line, OutboxEntry, Person, ProjectData, ProjectPolicy } from './types'
 
 const SERVER_STATE_KEY = 'aquilla.serverstate.v1'
@@ -359,6 +360,12 @@ export class HttpServer implements AppServer {
     this.syncTokens.delete(`${projectId}/${fileId}`)
   }
 
+  /** A sync token already in hand and still good (playing a take can't wait for a request). */
+  cachedSyncToken(projectId: string, fileId: string): string | undefined {
+    const cached = this.syncTokens.get(`${projectId}/${fileId}`)
+    return cached && cached.until > Date.now() ? cached.token : undefined
+  }
+
   async comments(projectId: string, fileId?: string): Promise<CommentRecord[]> {
     const token = await this.syncToken(projectId, '__offline_download__')
     const out: CommentRecord[] = []
@@ -467,6 +474,12 @@ export class HttpServer implements AppServer {
 
   transportFor(projectId: string, _data: ProjectData, storage: KeyValueStorage): SyncTransport {
     return new HttpSyncTransport(this, projectId, storage)
+  }
+
+  /** The project's takes go over its text sync's connection and events route (httpAudio.ts). */
+  audioTransportFor(projectId: string, sync: SyncTransport, storage: KeyValueStorage): AudioTransport {
+    if (!(sync instanceof HttpSyncTransport)) throw new Error('A real project needs the real sync')
+    return new HttpAudioTransport(this, sync, projectId, storage)
   }
 
   get me() {
@@ -583,6 +596,24 @@ export class HttpSyncTransport implements SyncTransport {
 
   private save() {
     this.storage.set(SERVER_STATE_KEY, JSON.stringify(this.state))
+  }
+
+  /** What the server has for a line (its lane, for audio events). */
+  cellOf(lineId: string): ServerCell | undefined {
+    return this.state.cells[lineId]
+  }
+
+  fileIds(): string[] {
+    return this.state.files
+  }
+
+  lineIdsOf(fileId: string): string[] {
+    return Object.keys(this.state.cells).filter((id) => this.state.cells[id]!.fileId === fileId)
+  }
+
+  /** Sends events for one file (the audio half's too), with the same token renewal as text edits. */
+  sendEvents(fileId: string, events: Record<string, unknown>[]) {
+    return this.sendBatch(fileId, events)
   }
 
   async push(entries: OutboxEntry[]): Promise<PushResult> {

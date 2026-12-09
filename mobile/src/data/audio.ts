@@ -5,7 +5,7 @@
 // phone the moment Stop is tapped, and its upload waits in the outbox until the phone is back online.
 
 import type { KeyValueStorage } from './storage'
-import type { AudioPushResult, AudioTransport } from './transport'
+import type { AudioPushResult, AudioTransport, RemoteTakes } from './transport'
 import { roleRank } from './permissions'
 import type { Role } from './types'
 
@@ -480,6 +480,19 @@ export class AudioStore {
     return this.takes(lineId).find((t) => t.id === id)
   }
 
+  /** Recording numbers for some lines: recorded (a take plays), approved, and recorded but not approved yet. */
+  stats(lineIds: string[]): { recorded: number; approved: number; toCheck: number } {
+    let recorded = 0
+    let approved = 0
+    for (const id of lineIds) {
+      const t = this.playing(id)
+      if (!t) continue
+      recorded += 1
+      if (this.isApproved(t)) approved += 1
+    }
+    return { recorded, approved, toCheck: recorded - approved }
+  }
+
   isApproved(take: Take): boolean {
     return take.approvals.length >= this.data.policy.approvalsNeeded
   }
@@ -500,7 +513,7 @@ export class AudioStore {
 
   /** What a take sounds like: the file on the phone when it is here, else the server's URL (streamed). */
   source(take: Take): string | undefined {
-    return take.file ?? take.url
+    return take.file ?? this.transport.playable?.(take) ?? take.url
   }
 
   get recordTrack() {
@@ -1177,6 +1190,72 @@ export class AudioStore {
     this.bump()
   }
 
+  /** The project's recording rules from the server (self-approval, approvals needed). */
+  setPolicy(policy: Partial<AudioPolicy>) {
+    this.data.policy = { ...this.data.policy, ...policy }
+    write(this.storage, AUDIO_KEY, this.data)
+    this.bump()
+  }
+
+  // ---- Others' takes
+
+  /** Reads what the server has (others' takes and approvals) when the transport can; never throws. */
+  async pull(): Promise<void> {
+    if (!this.transport.pullTakes || !this.transport.isOnline) return
+    try {
+      this.applyRemote(await this.transport.pullTakes())
+    } catch {
+      // Tried again on the next round; what the phone has stays
+    }
+  }
+
+  /**
+   * Brings the server's takes in. A take with a change still waiting on this phone keeps the phone's version, and a
+   * line with a waiting change keeps the phone's choice of what plays; everything else follows the server. A sent
+   * take the server no longer has was removed there. A take's file on this phone is kept (it plays without the
+   * network).
+   */
+  applyRemote(remote: RemoteTakes) {
+    const waitingTakes = new Set(this.outbox.map((e) => e.takeId))
+    const waitingLines = new Set(this.outbox.map((e) => e.lineId))
+    const byLine = new Map<string, Take[]>()
+    for (const t of remote.takes) byLine.set(t.lineId, [...(byLine.get(t.lineId) ?? []), t])
+    let changed = false
+    for (const lineId of remote.lineIds) {
+      const local = this.data.takes[lineId] ?? []
+      const server = byLine.get(lineId) ?? []
+      if (local.length === 0 && server.length === 0) continue
+      const localById = new Map(local.map((t) => [t.id, t]))
+      const serverIds = new Set(server.map((t) => t.id))
+      const next: Take[] = []
+      for (const t of server) {
+        const mine = localById.get(t.id)
+        if (mine && waitingTakes.has(t.id)) next.push(mine)
+        else if (mine) next.push({ ...mine, ...t, file: mine.file, peaks: t.peaks.length ? t.peaks : mine.peaks, history: mine.history.length ? mine.history : t.history, free: mine.free, cut: mine.cut, evenedDb: mine.evenedDb, libraryId: mine.libraryId })
+        else next.push(t)
+      }
+      // Waiting or never-sent takes (and free clips, which the server doesn't know) stay
+      for (const t of local) if (!serverIds.has(t.id) && (waitingTakes.has(t.id) || t.free)) next.push(t)
+      next.sort((a, b) => b.at - a.at)
+      const before = JSON.stringify(local)
+      if (JSON.stringify(next) !== before) changed = true
+      if (next.length) this.data.takes[lineId] = next
+      else delete this.data.takes[lineId]
+      if (!waitingLines.has(lineId)) {
+        const plays = remote.plays[lineId]
+        if (plays !== this.data.plays[lineId]) {
+          changed = true
+          if (plays) this.data.plays[lineId] = plays
+          else delete this.data.plays[lineId]
+        }
+      }
+    }
+    if (changed) {
+      write(this.storage, AUDIO_KEY, this.data)
+      this.bump()
+    }
+  }
+
   // ---- Sending
 
   private scheduleSync(delay: number) {
@@ -1208,7 +1287,9 @@ export class AudioStore {
           this.bump()
           // The verses of one chapter reading share one file: it is uploaded once and every piece points at it
           const file = entry.take.file
-          const already = Object.values(this.data.takes).flat().find((t) => t.file === file && t.url)?.url
+          // (on the real server a file's bytes live under one text file, so only takes in that file share them)
+          const fileOf = (lineId: string) => (lineId.includes('|') ? lineId.slice(0, lineId.indexOf('|')) : '')
+          const already = Object.values(this.data.takes).flat().find((t) => t.file === file && t.url && fileOf(t.lineId) === fileOf(entry.lineId))?.url
           const { url } = already ? { url: already } : await this.transport.uploadTake(entry.take, file)
           this.sendingId = undefined
           // The take may have changed while its file was on the way: the newest entry gets the URL

@@ -29,3 +29,9 @@ export interface PlaybackState {
   /** True while a remote file is still filling the buffer. */
   isBuffering: boolean
 }
+
+/** What the server answered to an upload. Status 0 = no answer (no connection, or it dropped); `body` then says why. */
+export interface UploadResult {
+  status: number
+  body: string
+}

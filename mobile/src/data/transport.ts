@@ -170,11 +170,23 @@ export type AudioPushResult = {
   refused?: { takeId: string; reason: string }[]
 }
 
+/** What the server has for a project's lines: every take (newest first per line) and which one plays. */
+export type RemoteTakes = {
+  /** Lines the answer covers (whole files): a sent take missing from here was removed on the server. */
+  lineIds: string[]
+  takes: Take[]
+  plays: Record<string, string>
+}
+
 export interface AudioTransport {
   readonly isOnline: boolean
   uploadTake(take: Take, file: string): Promise<{ url: string }>
   pushTakes(entries: AudioOutboxEntry[]): Promise<AudioPushResult>
   onConnectivityChange(listener: (isOnline: boolean) => void): () => void
+  /** Others' takes and approvals (the real server). Optional: the sample has nobody else. */
+  pullTakes?(): Promise<RemoteTakes>
+  /** A URL the phone's player can stream a sent take from (the real server adds a short-lived token). */
+  playable?(take: Take): string | undefined
 }
 
 /** The sample's pretend audio server: it answers after a delay, and nothing is sent while offline. */

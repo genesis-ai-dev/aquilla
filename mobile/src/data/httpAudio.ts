@@ -1,0 +1,406 @@
+// One project's takes on the real server, the website's way (src/lib/audio/attach-file.ts, upload.ts,
+// src/lib/sync/outbox-types.ts):
+//   - A take's file goes to the sync worker's audio store first: PUT /audio/<project>/<file>/<audioId>.<ext> with the
+//     file's own sync token, streamed from disk by the phone (native uploadFile). The take's url is then
+//     frontier-audio://<audioId>.<ext>, as the website stores it.
+//   - Then the take itself, as events on the line (cell): cell.audio.attach (which also makes it the one that plays),
+//     then rename / trim / gain / place / validate / unvalidate / select / remove for later changes. What the server
+//     has for each take is kept on the phone, so only real changes are sent, and event ids are client-made UUIDv7s,
+//     so a send retried after a dropped answer never applies twice.
+//   - Others' takes come back through GET /api/v1/projects/<project>/files/<file>/audio-attachments.
+//   - The phone's player streams a sent take from GET /audio/… with the file's token as ?t= (a media player can't
+//     send headers; the website's <audio> does the same).
+// Not sent (the server has nothing for them yet): free clips, the Station's "delete a part" (a skip inside a take),
+// and "even out" (stored in dB here; the server keeps a target loudness).
+
+import { splitLineId, type ServerCell } from './cells'
+import { request, uploadFileTo, uuidv7 } from './net'
+import { ServerError } from './server'
+import type { KeyValueStorage } from './storage'
+import type { AudioOutboxEntry, Take } from './audio'
+import { FADE_SEC } from './audio'
+import type { AudioPushResult, AudioTransport, RemoteTakes } from './transport'
+
+const STATE_KEY = 'aquilla.audioserver.v1'
+const RECORDING_SLOT = 'recording'
+
+/** What the server has for one take, as last sent or read. */
+type Sent = {
+  audioId: string
+  fileId: string
+  cellId: string
+  url: string
+  name: string
+  trim: [number | null, number | null]
+  gain: [number | null, number | null, number | null]
+  offset: number | null
+  approvers: string[]
+}
+
+type State = {
+  sent: Record<string, Sent>
+  /** Files uploaded but not attached yet, by take id: the stored audio id ("audio-….m4a"). */
+  uploaded: Record<string, string>
+  /** Which audio id plays on each line, as the server has it. */
+  selected: Record<string, string>
+}
+
+/** The server the transport talks to (HttpServer). */
+export interface AudioHost {
+  readonly syncBase: string
+  readonly me: string
+  syncToken(projectId: string, fileId: string): Promise<string>
+  cachedSyncToken(projectId: string, fileId: string): string | undefined
+  forgetSyncToken(projectId: string, fileId: string): void
+}
+
+/** The project's text sync (HttpSyncTransport): the connection, each line's lane, and the events route. */
+export interface AudioSync {
+  readonly isOnline: boolean
+  onConnectivityChange(listener: (isOnline: boolean) => void): () => void
+  cellOf(lineId: string): ServerCell | undefined
+  fileIds(): string[]
+  /** Every line of a downloaded file. */
+  lineIdsOf(fileId: string): string[]
+  sendEvents(fileId: string, events: Record<string, unknown>[]): Promise<{ rejected: { id: string; status: number; reason: string }[]; stale: { id: string }[] }>
+}
+
+type WireAttachment = {
+  audioId: string
+  url: string
+  slot: string
+  mimeType: string | null
+  durationMs: number | null
+  label?: string | null
+  trimStartMs: number | null
+  trimEndMs: number | null
+  targetOffsetMs?: number | null
+  gainDb?: number | null
+  fadeInMs?: number | null
+  fadeOutMs?: number | null
+  validators?: string[]
+  validatorDecidedTs?: Record<string, number>
+  role?: 'dub' | 'source'
+  recordedBy?: string | null
+  pieceOf?: string | null
+}
+type WireCell = { attachments: Record<string, WireAttachment>; selectedBySlot?: Record<string, string>; selectedAudioId: string | null }
+
+/** The website's audio id: audio-<cell>-<time>-<random> (db/shared/audio-id.ts). */
+export function buildAudioId(seed: string, now = Date.now()): string {
+  const clean = seed.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 64)
+  return `audio-${clean}-${now}-${Math.random().toString(36).slice(2, 11)}`
+}
+
+const ms = (sec: number) => Math.round(sec * 1000)
+const extOf = (take: Take, file?: string) => {
+  const m = /\.([a-z0-9]{2,5})$/i.exec(file ?? '')
+  return (m?.[1] ?? take.format).toLowerCase()
+}
+const mimeOf = (ext: string) => (ext === 'wav' ? 'audio/wav' : ext === 'mp3' ? 'audio/mpeg' : ext === 'ogg' ? 'audio/ogg' : ext === 'webm' ? 'audio/webm' : 'audio/mp4')
+
+function trimOf(t: Take): Sent['trim'] {
+  const start = t.trim[0] > 0.005 ? ms(t.trim[0]) : null
+  const end = t.trim[1] < t.durationSec - 0.005 ? ms(t.trim[1]) : null
+  return [start, end]
+}
+function gainOf(t: Take): Sent['gain'] {
+  return [t.gainDb ? t.gainDb : null, t.fadeIn ? ms(FADE_SEC) : null, t.fadeOut ? ms(FADE_SEC) : null]
+}
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+
+export class HttpAudioTransport implements AudioTransport {
+  private state: State
+
+  constructor(
+    private readonly host: AudioHost,
+    private readonly sync: AudioSync,
+    private readonly projectId: string,
+    private readonly storage: KeyValueStorage,
+  ) {
+    let parsed: State | undefined
+    try {
+      const raw = storage.get(STATE_KEY)
+      parsed = raw ? (JSON.parse(raw) as State) : undefined
+    } catch {
+      parsed = undefined
+    }
+    this.state = { sent: {}, uploaded: {}, selected: {}, ...parsed }
+  }
+
+  get isOnline() {
+    return this.sync.isOnline
+  }
+
+  onConnectivityChange(listener: (isOnline: boolean) => void) {
+    return this.sync.onConnectivityChange(listener)
+  }
+
+  private save() {
+    this.storage.set(STATE_KEY, JSON.stringify(this.state))
+  }
+
+  /** The server's audio id for a take (sent, uploaded, or read from the server). */
+  audioIdOf(takeId: string): string | undefined {
+    return this.state.sent[takeId]?.audioId ?? this.state.uploaded[takeId] ?? (takeId.startsWith('srv:') ? takeId.slice(4) : undefined)
+  }
+
+  // ---------------------------------------------------------------- the file
+
+  async uploadTake(take: Take, file: string): Promise<{ url: string }> {
+    if (!this.isOnline) throw new ServerError('No connection to the server.', 'offline')
+    const { fileId, cellId } = splitLineId(take.lineId)
+    const ext = extOf(take, file)
+    const audioId = `${buildAudioId(cellId)}.${ext}`
+    const url = `${this.host.syncBase}/audio/${encodeURIComponent(this.projectId)}/${encodeURIComponent(fileId)}/${encodeURIComponent(audioId)}`
+    const put = async (retried: boolean): Promise<void> => {
+      const token = await this.host.syncToken(this.projectId, fileId)
+      try {
+        await uploadFileTo(url, file, mimeOf(ext), token)
+      } catch (e) {
+        if (e instanceof ServerError && e.kind === 'auth' && !retried) {
+          this.host.forgetSyncToken(this.projectId, fileId)
+          return put(true)
+        }
+        throw e
+      }
+    }
+    await put(false)
+    this.state.uploaded[take.id] = audioId
+    this.save()
+    return { url: `frontier-audio://${audioId}` }
+  }
+
+  // ---------------------------------------------------------------- the take
+
+  async pushTakes(entries: AudioOutboxEntry[]): Promise<AudioPushResult> {
+    if (!this.isOnline) throw new ServerError('No connection to the server.', 'offline')
+    const me = this.host.me
+    const now = Date.now()
+    const accepted: string[] = []
+    const refused: NonNullable<AudioPushResult['refused']> = []
+    type Item = { entry: AudioOutboxEntry; events: Record<string, unknown>[]; after?: () => void }
+    const byFile = new Map<string, Item[]>()
+    const usedAudioIds = new Set(Object.values(this.state.sent).map((s) => s.audioId))
+
+    for (const entry of entries) {
+      const { fileId, cellId } = splitLineId(entry.lineId)
+      const cell = this.sync.cellOf(entry.lineId)
+      if (!cell) {
+        refused.push({ takeId: entry.takeId, reason: 'This line isn’t on the server yet.' })
+        continue
+      }
+      const lane = { targetLang: cell.targetLang, ...(cell.laneId ? { laneId: cell.laneId } : {}) }
+      const envelope = (kind: string, payload: Record<string, unknown>) => ({
+        id: uuidv7(now),
+        schemaVersion: 1,
+        kind,
+        projectId: this.projectId,
+        fileId,
+        cellId,
+        parentId: null,
+        author: me,
+        payload: { ...payload, ...lane },
+        clientTs: now,
+      })
+      const events: Record<string, unknown>[] = []
+      const before = this.state.sent[entry.takeId]
+      const take = entry.take
+      let after: (() => void) | undefined
+
+      if (!take) {
+        // Deleted: only a take the server has needs telling
+        if (before) {
+          events.push(envelope('cell.audio.remove', { audioId: before.audioId }))
+          after = () => {
+            delete this.state.sent[entry.takeId]
+            if (this.state.selected[entry.lineId] === before.audioId) delete this.state.selected[entry.lineId]
+          }
+        }
+      } else if (take.free) {
+        // A free clip has no place on the server yet: it stays on this phone
+      } else if (!before) {
+        if (!take.url) {
+          refused.push({ takeId: entry.takeId, reason: 'its file never reached the server.' })
+          continue
+        }
+        // New on the server. A piece of a shared file (a chapter reading) gets its own id over the same bytes.
+        const object = take.url.replace(/^frontier-audio:\/\//, '')
+        let audioId = this.state.uploaded[entry.takeId] ?? object
+        if (usedAudioIds.has(audioId)) audioId = `${buildAudioId(cellId)}.${object.split('.').pop()}`
+        usedAudioIds.add(audioId)
+        const trim = trimOf(take)
+        const gain = gainOf(take)
+        const offset = take.offset ? ms(take.offset) : null
+        const slot = take.track === 'main' ? RECORDING_SLOT : take.track
+        events.push(
+          envelope('cell.audio.attach', {
+            audioId,
+            url: take.url,
+            slot,
+            mimeType: mimeOf(object.split('.').pop() ?? take.format),
+            durationMs: ms(take.durationSec),
+            label: take.name,
+            ...(trim[0] !== null ? { trimStartMs: trim[0] } : {}),
+            ...(trim[1] !== null ? { trimEndMs: trim[1] } : {}),
+          }),
+        )
+        if (gain.some((g) => g !== null)) events.push(envelope('cell.audio.gain', { audioId, gainDb: gain[0], fadeInMs: gain[1], fadeOutMs: gain[2] }))
+        if (offset !== null) events.push(envelope('cell.audio.place', { audioId, targetOffsetMs: offset, recordingsOffsetMs: offset }))
+        const mine = take.approvals.some((a) => a.by === me)
+        if (mine) events.push(envelope('cell.audio.validate', { audioId }))
+        // Attaching makes it the one that plays; when the phone plays another take there, say so
+        const plays = entry.plays ?? this.state.selected[entry.lineId]
+        const playsAudio = plays ? this.audioIdOf(plays) : undefined
+        if (slot === RECORDING_SLOT && plays !== entry.takeId && playsAudio && playsAudio !== audioId) {
+          events.push(envelope('cell.audio.select', { audioId: playsAudio, slot }))
+        }
+        after = () => {
+          this.state.sent[entry.takeId] = { audioId, fileId, cellId, url: take.url!, name: take.name, trim, gain, offset, approvers: mine ? [me] : [] }
+          delete this.state.uploaded[entry.takeId]
+          if (slot === RECORDING_SLOT) this.state.selected[entry.lineId] = playsAudio && plays !== entry.takeId ? playsAudio : audioId
+        }
+      } else {
+        // Known to the server: only what changed
+        const audioId = before.audioId
+        const next: Sent = { ...before, name: take.name, trim: trimOf(take), gain: gainOf(take), offset: take.offset ? ms(take.offset) : null }
+        if (next.name !== before.name) events.push(envelope('cell.audio.rename', { audioId, label: take.name }))
+        if (!same(next.trim, before.trim)) events.push(envelope('cell.audio.trim', { audioId, trimStartMs: next.trim[0], trimEndMs: next.trim[1] }))
+        if (!same(next.gain, before.gain)) events.push(envelope('cell.audio.gain', { audioId, gainDb: next.gain[0], fadeInMs: next.gain[1], fadeOutMs: next.gain[2] }))
+        if (next.offset !== before.offset) events.push(envelope('cell.audio.place', { audioId, targetOffsetMs: next.offset, recordingsOffsetMs: next.offset }))
+        const mineNow = take.approvals.some((a) => a.by === me)
+        const mineBefore = before.approvers.includes(me)
+        if (mineNow !== mineBefore) events.push(envelope(mineNow ? 'cell.audio.validate' : 'cell.audio.unvalidate', { audioId }))
+        next.approvers = mineNow ? [...new Set([...before.approvers, me])] : before.approvers.filter((a) => a !== me)
+        if (entry.plays !== undefined) {
+          const playsAudio = entry.plays ? this.audioIdOf(entry.plays) : undefined
+          if (playsAudio && playsAudio !== this.state.selected[entry.lineId]) events.push(envelope('cell.audio.select', { audioId: playsAudio, slot: RECORDING_SLOT }))
+          if (!entry.plays && this.state.selected[entry.lineId]) events.push(envelope('cell.audio.select', { audioId: null, slot: RECORDING_SLOT }))
+        }
+        after = () => {
+          this.state.sent[entry.takeId] = next
+          if (entry.plays !== undefined) {
+            const playsAudio = entry.plays ? this.audioIdOf(entry.plays) : undefined
+            if (playsAudio) this.state.selected[entry.lineId] = playsAudio
+            else if (!entry.plays) delete this.state.selected[entry.lineId]
+          }
+        }
+      }
+      if (events.length === 0) {
+        accepted.push(entry.takeId)
+        continue
+      }
+      const list = byFile.get(fileId) ?? []
+      list.push({ entry, events, after })
+      byFile.set(fileId, list)
+    }
+
+    for (const [fileId, items] of byFile) {
+      const all = items.flatMap((i) => i.events)
+      const rejected = new Map<string, { status: number; reason: string }>()
+      const stale = new Set<string>()
+      // In order, 100 at a time; a take's attach always goes before its later changes
+      for (let start = 0; start < all.length; start += 100) {
+        const result = await this.sync.sendEvents(fileId, all.slice(start, start + 100))
+        for (const r of result.rejected) rejected.set(r.id, r)
+        for (const x of result.stale) stale.add(x.id)
+      }
+      for (const item of items) {
+        const bad = item.events.map((e) => rejected.get(e.id as string)).find(Boolean)
+        if (bad) {
+          refused.push({ takeId: item.entry.takeId, reason: bad.status === 403 ? 'your role here does not allow it.' : bad.reason || 'it could not be applied.' })
+          continue
+        }
+        if (item.events.some((e) => stale.has(e.id as string))) {
+          refused.push({ takeId: item.entry.takeId, reason: 'someone else changed this take at the same moment, and theirs was kept.' })
+          continue
+        }
+        item.after?.()
+        accepted.push(item.entry.takeId)
+      }
+    }
+    this.save()
+    return { accepted, refused }
+  }
+
+  // ---------------------------------------------------------------- others' takes
+
+  async pullTakes(): Promise<RemoteTakes> {
+    const reverse = new Map<string, string>()
+    for (const [takeId, s] of Object.entries(this.state.sent)) reverse.set(s.audioId, takeId)
+    const out: RemoteTakes = { lineIds: [], takes: [], plays: {} }
+    for (const fileId of this.sync.fileIds()) {
+      // The read is project-wide; playing a take needs the file's own token, fetched here so it's ready to play
+      const token = await this.host.syncToken(this.projectId, '__offline_download__')
+      void this.host.syncToken(this.projectId, fileId).catch(() => undefined)
+      const r = await request<{ cells: Record<string, WireCell> }>(
+        `${this.host.syncBase}/api/v1/projects/${encodeURIComponent(this.projectId)}/files/${encodeURIComponent(fileId)}/audio-attachments`,
+        { token, timeoutMs: 30_000 },
+      )
+      for (const [cellId, cell] of Object.entries(r.data?.cells ?? {})) {
+        const lineId = `${fileId}|${cellId}`
+        const selected = cell.selectedBySlot?.[RECORDING_SLOT] ?? cell.selectedAudioId ?? undefined
+        for (const a of Object.values(cell.attachments ?? {})) {
+          // The phone's takes are dubs on the recording slot; the programme's own audio and AI voices stay off it
+          if (a.role === 'source' || a.slot !== RECORDING_SLOT) continue
+          const takeId = reverse.get(a.audioId) ?? `srv:${a.audioId}`
+          const dur = (a.durationMs ?? 0) / 1000
+          const at = Number(/-(\d{12,14})-[a-z0-9]+(\.[a-z0-9]+)?$/i.exec(a.audioId)?.[1] ?? 0)
+          const validators = a.validators ?? []
+          out.takes.push({
+            id: takeId,
+            lineId,
+            name: a.label || 'Take',
+            by: a.recordedBy ?? 'someone',
+            at,
+            url: a.url,
+            format: /\.wav$/i.test(a.audioId) ? 'wav' : 'm4a',
+            durationSec: dur,
+            sizeBytes: 0,
+            trim: [(a.trimStartMs ?? 0) / 1000, a.trimEndMs != null ? a.trimEndMs / 1000 : dur],
+            peaks: [],
+            approvals: validators.map((by) => ({ by, at: a.validatorDecidedTs?.[by] ?? at })),
+            track: 'main',
+            history: [],
+            ...(a.gainDb ? { gainDb: a.gainDb } : {}),
+            ...(a.fadeInMs ? { fadeIn: true } : {}),
+            ...(a.fadeOutMs ? { fadeOut: true } : {}),
+            ...(a.targetOffsetMs ? { offset: a.targetOffsetMs / 1000 } : {}),
+          })
+          if (a.audioId === selected) out.plays[lineId] = takeId
+          // What the server has is what later changes are measured against
+          this.state.sent[takeId] = {
+            audioId: a.audioId,
+            fileId,
+            cellId,
+            url: a.url,
+            name: a.label || 'Take',
+            trim: [a.trimStartMs ?? null, a.trimEndMs ?? null],
+            gain: [a.gainDb ?? null, a.fadeInMs ?? null, a.fadeOutMs ?? null],
+            offset: a.targetOffsetMs ?? null,
+            approvers: validators,
+          }
+        }
+        if (selected) this.state.selected[lineId] = selected
+        else delete this.state.selected[lineId]
+      }
+      // Every line of the file is covered, with or without takes
+      for (const id of this.sync.lineIdsOf(fileId)) out.lineIds.push(id)
+    }
+    this.save()
+    return out
+  }
+
+  /** Where the player streams a sent take from: the file's audio route with its token (?t=, as <audio> does). */
+  playable(take: Take): string | undefined {
+    if (!take.url?.startsWith('frontier-audio://')) return take.url
+    const { fileId } = splitLineId(take.lineId)
+    const token = this.host.cachedSyncToken(this.projectId, fileId)
+    if (!token) {
+      void this.host.syncToken(this.projectId, fileId).catch(() => undefined)
+      return undefined
+    }
+    const object = take.url.slice('frontier-audio://'.length)
+    return `${this.host.syncBase}/audio/${encodeURIComponent(this.projectId)}/${encodeURIComponent(fileId)}/${encodeURIComponent(object)}?t=${encodeURIComponent(token)}`
+  }
+}

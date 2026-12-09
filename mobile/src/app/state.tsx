@@ -6,7 +6,8 @@ import { openDeviceStorage } from '../data/deviceStorage'
 import type { ProjectStore } from '../data/store'
 import type { AudioStore } from '../data/audio'
 import { ListenQueue, type ListenState } from '../data/listen'
-import { deleteFile, player, recordingsDir } from '../native/audio'
+import { deleteFile, player, recordingsDir, uploadFile } from '../native/audio'
+import { setFileUploader } from '../data/net'
 import { SessionStore } from './session'
 import { AdminState, useAdminState } from './admin'
 
@@ -111,6 +112,8 @@ const PRETEND_OFFLINE_KEY = 'aquilla.pretendOffline'
 /** The whole app: the signed-in session (real server or the sample) and the open project. */
 export function createApp(): App {
   const { storage, isOnDisk } = openDeviceStorage()
+  // Takes' files go up through the phone's own streamed upload (Modules/AudioNative)
+  setFileUploader(uploadFile)
   const session = new SessionStore(storage, { recordingsDir, deleteFile })
   const ui = new UiStore({ fileId: '', chapterId: '' })
   const admin = new AdminState(storage, () => session.server, () => session.canReach, () => session.me?.username ?? '')
@@ -203,6 +206,17 @@ export function useAudio(): AudioStore {
   useSyncExternalStore(audio.subscribe, audio.getRevision)
   return audio
 }
+
+/** The open project's audio store when one is open (pages that also show without a project); re-renders on changes. */
+export function useOpenAudio(): AudioStore | undefined {
+  const { session } = useApp()
+  useSyncExternalStore(session.subscribe, session.getRevision)
+  const audio = session.audio
+  useSyncExternalStore(audio?.subscribe ?? noSubscribe, audio?.getRevision ?? zero)
+  return audio
+}
+const noSubscribe = () => () => {}
+const zero = () => 0
 
 /** Listen's queue; re-renders when the line, mode or Repeat change. */
 export function useListen(): [ListenState, ListenQueue] {

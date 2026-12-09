@@ -200,3 +200,10 @@ export const player = new Player()
 export function usePlayback(): Playback {
   return useSyncExternalStore(player.subscribe, player.get)
 }
+
+/** Sends a file from this phone as one streamed PUT (data/net.ts `setFileUploader`). Status 0 = no answer. */
+export async function uploadFile(url: string, path: string, contentType: string, authorization: string): Promise<{ status: number; body: string }> {
+  const a = audio()
+  if (!a) return { status: 0, body: 'This phone can’t send recordings' }
+  return a.uploadFile(url, path, contentType, authorization)
+}

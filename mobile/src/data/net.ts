@@ -29,6 +29,31 @@ export function setFetcher(f: Fetcher) {
   fetcher = f
 }
 
+/** Sends a file on the phone as a request body (native/audio.ts on a phone; tests pass their own). Status 0 = no answer. */
+export type FileUploader = (url: string, path: string, contentType: string, authorization: string) => Promise<{ status: number; body: string }>
+let fileUploader: FileUploader = async () => ({ status: 0, body: 'Sending files isn’t set up here' })
+export function setFileUploader(f: FileUploader) {
+  fileUploader = f
+}
+
+/**
+ * PUTs a file from the phone, with the same rules as request(): no answer means offline (and the app hears it), a
+ * 401 is 'auth', a 5xx or 429 is 'failed' (worth trying again), anything else is 'refused'.
+ */
+export async function uploadFileTo(url: string, path: string, contentType: string, token: string): Promise<void> {
+  const r = await fileUploader(url, path, contentType, `Bearer ${token}`)
+  if (r.status === 0) {
+    reached(false)
+    throw new ServerError('No connection to the server.', 'offline')
+  }
+  reached(true)
+  if (r.status >= 200 && r.status < 300) return
+  const message = r.body.slice(0, 200) || `The server answered ${r.status}.`
+  if (r.status === 401) throw new ServerError(message, 'auth', 401)
+  if (r.status >= 500 || r.status === 429 || r.status === 408) throw new ServerError(message, 'failed', r.status)
+  throw new ServerError(message, 'refused', r.status)
+}
+
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 /** Listeners hear whether the last request reached a server (the app's online/offline signal). */

@@ -1,5 +1,5 @@
 import { Android, iOS, type HybridObject } from 'nitro-core'
-import type { MicAccess, PlaybackState, RecordFormat, RecordingResult } from './AudioTypes'
+import type { MicAccess, PlaybackState, RecordFormat, RecordingResult, UploadResult } from './AudioTypes'
 
 export * from '#nitro/AudioNative'
 
@@ -64,4 +64,11 @@ export declare class AudioNative extends HybridObject {
   freeSpace(): number
   /** Lets the person choose an audio file; it's copied into the recordings folder. Resolves '' when cancelled. */
   pickAudioFile(): Promise<string>
+
+  // ---- Sending
+  /**
+   * Sends a file as the body of one request (PUT), streamed from disk so a long take is never held in memory.
+   * `authorization` is the whole header value ("Bearer …"). Resolves with the answer; status 0 when there was none.
+   */
+  uploadFile(url: string, path: string, contentType: string, authorization: string): Promise<UploadResult>
 }

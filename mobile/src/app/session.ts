@@ -464,15 +464,30 @@ export class SessionStore {
     // Its audio: the sample has made-up takes; a real project starts empty and reads the server's (audioTransportFor)
     const audioTransport = this.server.audioTransportFor?.(projectId, transport, storage) ?? new SampleAudioTransport(transport)
     const initialAudio = this.server.kind === 'sample' && projectId === SAMPLE_PROJECT_ID ? makeSampleAudio(this.audioDeps.recordingsDir()) : emptyAudio()
-    this.audio = new AudioStore(initialAudio, meId, () => store.me.role, audioTransport, storage, { deleteFile: this.audioDeps.deleteFile })
+    const audio = new AudioStore(initialAudio, meId, () => store.me.role, audioTransport, storage, { deleteFile: this.audioDeps.deleteFile })
+    this.audio = audio
+    if (this.server.kind === 'http') {
+      // The project's own recording rules (who may approve their own takes, how many approvals a take needs)
+      void this.server.admin
+        .settings(projectId)
+        .then(({ settings: s }) => {
+          const self = s.allowSelfValidationAudio ?? s.allowSelfValidation
+          const needed = s.validationCountAudio
+          audio.setPolicy({ ...(typeof self === 'boolean' ? { selfApprove: self } : {}), ...(typeof needed === 'number' && needed > 0 ? { approvalsNeeded: needed } : {}) })
+        })
+        .catch(() => undefined)
+    }
     this.project = store
     this.open = { kind: 'open', projectId }
     this.projectUnsub = store.subscribe(() => this.emit())
     // Others' changes: ask every 30 s while it's open (cheap: an unchanged file answers with nothing)
     this.pollTimer = setInterval(() => {
-      if (transport.isOnline) void store.syncNow()
+      if (transport.isOnline) {
+        void store.syncNow()
+        void audio.pull()
+      }
     }, 30_000)
-    void store.syncNow()
+    void store.syncNow().then(() => audio.pull())
     this.emit()
     return store
   }

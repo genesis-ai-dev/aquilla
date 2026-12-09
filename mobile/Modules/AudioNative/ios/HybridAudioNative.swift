@@ -43,4 +43,5 @@ final class HybridAudioNative: HybridAudioNativeSpec {
     return (attributes?[.systemFreeSize] as? NSNumber)?.doubleValue ?? 0
   }
   func pickAudioFile() throws -> any Promise<String> { .rejected(with: Self.notYet) }
+  func uploadFile(url: String, path: String, contentType: String, authorization: String) throws -> any Promise<UploadResult> { .rejected(with: Self.notYet) }
 }

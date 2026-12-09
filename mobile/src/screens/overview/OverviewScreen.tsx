@@ -2,13 +2,13 @@
 // Area 8, a project's Overview: what needs you first, then four big numbers (each with an (i) that says how it is
 // counted), the manager, deadline, Autopilot and the agent's suggestions, the language with its bars, the plan
 // (every chapter, tap to open it), and the team. Everything is worked out on the phone from the project as it was
-// downloaded, so it shows with no signal. Recording numbers come from the audio part (a stub here, listed in the
-// hand-off); work handed to one person needs assignments on the server, which don't exist yet.
+// downloaded, so it shows with no signal. Recording numbers come from the project's takes on this phone (the audio
+// store, kept up to date from the server while the project is open); work handed to one person needs assignments.
 
 import { useEffect, useState } from 'react'
 import { ScrollView, ScrollViewContent, useSafeAreaInsets, View } from 'nitro-ui-renderer'
 import { usePalette, useShadows } from '../../design/aquilla'
-import { useAdmin, useSession, useUi } from '../../app/state'
+import { useAdmin, useOpenAudio, useSession, useUi } from '../../app/state'
 import { useNav, useParams } from '../../app/routes'
 import { ROLE_NAME } from '../../data/server'
 import type { ProjectStore } from '../../data/store'
@@ -60,6 +60,12 @@ function BigNumber({ value, label, info, audio }: { value: string; label: string
   )
 }
 
+function ChapterAudioBar({ ids }: { ids: string[] }) {
+  const audio = useOpenAudio()
+  const r = audio ? audio.stats(ids) : { approved: 0, toCheck: 0 }
+  return <ProgressBar audio done={r.approved} waiting={r.toCheck} total={ids.length} />
+}
+
 function NeedRow({ icon, tint, title, sub, onPress, first }: { icon: IconName; tint: 'amber' | 'blue' | 'plum' | 'violet'; title: string; sub: string; onPress: () => void; first?: boolean }) {
   const p = usePalette()
   const color = tint === 'amber' ? p.amber : tint === 'plum' ? p.plum : tint === 'violet' ? p.violet : p.blue
@@ -89,6 +95,7 @@ export function OverviewScreen() {
   const [ui, uiStore] = useUi()
   const nav = useNav()
   const summary = session.projectById(projectId)
+  const openAudio = useOpenAudio()
   const store = session.project && session.project.project.id === projectId ? session.project : undefined
   const x = admin.project(projectId)
   useEffect(() => {
@@ -112,7 +119,12 @@ export function OverviewScreen() {
   const mine = session.assignments.filter((a) => a.to.projectId === projectId)
   const now = Date.now()
   const proposed = agentFor(store).state.memory.filter((m) => !m.accepted).length
-  const hasAudio = summary?.delivers === 'audio' || summary?.delivers === 'both'
+  // Recording numbers: one per verse line, from the take that plays there (data/audio.ts)
+  const audio = openAudio
+  const verseIds = (chapterId: string) => store.chapterLines(chapterId).filter((l) => l.kind === 'verse').map((l) => l.id)
+  const allVerses = chapters.flatMap((c) => verseIds(c.id))
+  const rec = audio ? audio.stats(allVerses) : { recorded: 0, approved: 0, toCheck: 0 }
+  const hasAudio = summary?.delivers === 'audio' || summary?.delivers === 'both' || rec.recorded > 0
   const deadline = x.settings && 'deadline' in x.settings.settings ? (x.settings.settings.deadline as string | null) : (summary?.deadline ?? null)
   const team = x.members ?? store.project.people.map((m) => ({ userId: m.id, username: m.name, role: m.role, isMe: m.id === store.me.id }))
   const needs: { icon: IconName; tint: 'amber' | 'blue' | 'plum' | 'violet'; title: string; sub: string; onPress: () => void }[] = [
@@ -162,8 +174,8 @@ export function OverviewScreen() {
           </View>
           {hasAudio ? (
             <View layout={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
-              <BigNumber audio value="—" label="Recorded" info="Recording numbers come from the recording part of the app, which isn’t on this phone yet." />
-              <BigNumber audio value="—" label="Audio approved" info="Approval numbers come from the recording part of the app, which isn’t on this phone yet." />
+              <BigNumber audio value={`${pct(rec.recorded, allVerses.length)}%`} label="Recorded" info={`Lines with a take that plays: ${rec.recorded} of ${allVerses.length}. Headings don’t count.`} />
+              <BigNumber audio value={`${pct(rec.approved, allVerses.length)}%`} label="Audio approved" info={`Lines whose take has the approvals this project asks for (${audio?.policy.approvalsNeeded ?? 1}): ${rec.approved} of ${allVerses.length}. ${rec.toCheck} more ${rec.toCheck === 1 ? 'waits' : 'wait'} for a check.`} />
             </View>
           ) : null}
 
@@ -184,7 +196,7 @@ export function OverviewScreen() {
               </View>
             </View>
             <ProgressBar done={t.validated} waiting={t.translated} total={t.total} />
-            {hasAudio ? <ProgressBar audio done={0} waiting={0} total={t.total} /> : null}
+            {hasAudio ? <ProgressBar audio done={rec.approved} waiting={rec.toCheck} total={allVerses.length} /> : null}
           </View>
           <Hint icon="info">Dark: validated. Pale: translated, not validated yet. Grey: still to do.</Hint>
 
@@ -200,7 +212,7 @@ export function OverviewScreen() {
                   </View>
                   <View layout={{ flex: 1, gap: 6 }}>
                     <ProgressBar done={s.validated} waiting={s.translated} total={s.total} />
-                    {hasAudio ? <ProgressBar audio done={0} waiting={0} total={s.total} /> : null}
+                    {hasAudio ? <ChapterAudioBar ids={verseIds(c.id)} /> : null}
                   </View>
                   <Icon name="chevron-right" size={20} color={p.quiet} />
                 </Pressable>

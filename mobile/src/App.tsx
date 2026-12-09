@@ -33,6 +33,8 @@ import { ReadScreen } from './screens/read/ReadScreen'
 import { EditorScreen } from './screens/editor/EditorScreen'
 import { SearchScreen } from './screens/search/SearchScreen'
 import { ElsewhereSheet } from './screens/sheets/Elsewhere'
+import { CommentMenuSheet, CommentsMenuSheet, CommentsScreen } from './screens/comments/CommentsScreen'
+import { ChoiceSheet } from './ui/choice'
 import { CommentsSheet, HistorySheet, LabelSheet, LineMenuSheet, OtherBiblesSheet } from './screens/sheets/LineSheets'
 import {
   ChaptersSheet,
@@ -105,6 +107,10 @@ export function App() {
           <Stack.Screen name="ReadingText" component={ReadingTextSheet} options={sheet(sheetHeights.short)} />
           <Stack.Screen name="ConfirmDelete" component={ConfirmDeleteSheet} options={sheet(sheetHeights.short)} />
           <Stack.Screen name="Elsewhere" component={ElsewhereSheet} options={sheet(sheetHeights.short)} />
+          <Stack.Screen name="CommentsPage" component={CommentsScreen} />
+          <Stack.Screen name="CommentsMenu" component={CommentsMenuSheet} options={sheet(sheetHeights.short)} />
+          <Stack.Screen name="CommentMenu" component={CommentMenuSheet} options={sheet(sheetHeights.short)} />
+          <Stack.Screen name="Choice" component={ChoiceSheet} options={sheet(sheetHeights.half)} />
         </Stack.Navigator>
       </NavigationContainer>
     </AppProvider>

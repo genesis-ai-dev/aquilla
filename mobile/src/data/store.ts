@@ -4,6 +4,8 @@
 
 import { can, whyNot, type Action } from './permissions'
 import type { KeyValueStorage } from './storage'
+import { atLeast } from './server'
+import { uuidv7 } from './net'
 import type { SyncTransport } from './transport'
 import {
   defaultSettings,
@@ -21,6 +23,8 @@ import {
   type SyncStatus,
   type UndoEntry,
   type Version,
+  type Comment,
+  threadsOf,
 } from './types'
 
 // Three keys, so a keystroke never rewrites the whole project: the outbox and the settings are small and written at
@@ -257,8 +261,9 @@ export class ProjectStore {
 
   /** Resolving a thread: its author needs only the comment floor; anyone else needs the higher one. */
   canResolveComments(lineId: string) {
-    const opener = this.data.lines[lineId]?.comments[0]?.author
-    return this.can(opener === undefined || opener === this.meId ? 'comment' : 'resolveOthersComments')
+    const line = this.data.lines[lineId]
+    const open = line ? threadsOf(line).filter((t) => !t.head.resolved) : []
+    return open.length === 0 ? this.can('comment') : open.every((t) => this.canResolveThread(lineId, t.head.id))
   }
 
   /** The (i) text for something I can't do, naming people who can. */
@@ -496,31 +501,150 @@ export class ProjectStore {
     return { ok: true, count: ids.length }
   }
 
-  addComment(lineId: string, text: string): Result {
-    if (!this.can('comment')) return { ok: false, reason: 'Viewers cannot perform this action. You need at least Commenter access.' }
+  /**
+   * A new thread on the line, or (with `parentId`) a reply in one. Saved on the phone at once and marked waiting
+   * until the server has it. The id is the server's own shape, so a reply to it or an edit of it before it is sent
+   * still finds it there.
+   */
+  addComment(lineId: string, text: string, parentId?: string): Result {
+    if (!this.can('comment')) return { ok: false, reason: this.whyNot('comment') }
     const line = this.mustLine(lineId)
     const body = text.trim()
     if (body === '') return { ok: false, reason: 'Write a comment first.' }
-    this.record(`Commented on ${this.refOf(line)}`, [lineId])
-    this.data.lines[lineId] = {
-      ...line,
-      commentsResolved: false,
-      comments: [...line.comments, { id: newId('c'), author: this.meId, at: this.now(), text: body }],
-    }
+    const threads = threadsOf(line)
+    if (parentId && !threads.some((t) => t.head.id === parentId)) return { ok: false, reason: 'That thread is gone.' }
+    this.record(parentId ? `Replied on ${this.refOf(line)}` : `Commented on ${this.refOf(line)}`, [lineId])
+    // Old flat lists become threads now, so the new message has a clear place
+    const base = this.explicitThreads(line)
+    const comment: Comment = { id: uuidv7(this.now()), author: this.meId, at: this.now(), text: body, parentId: parentId ?? null, pending: true }
+    if (!parentId) comment.forTranslation = line.target
+    const comments = [...base, comment]
+    this.data.lines[lineId] = { ...line, comments, commentsResolved: this.allResolved(comments) }
     this.changed([lineId])
     return { ok: true }
   }
 
-  resolveComments(lineId: string): Result {
-    if (!this.canResolveComments(lineId)) {
-      const opener = this.data.lines[lineId]?.comments[0]?.author
-      return { ok: false, reason: this.whyNot(opener === undefined || opener === this.meId ? 'comment' : 'resolveOthersComments') }
+  /** Comments with their thread places written out (an old flat list: the first message is the thread). */
+  private explicitThreads(line: Line): Comment[] {
+    if (!line.comments.some((c) => c.parentId === undefined)) return line.comments
+    const [head, ...rest] = line.comments
+    if (!head) return []
+    return [{ ...head, parentId: null, resolved: head.resolved ?? line.commentsResolved }, ...rest.map((c) => ({ ...c, parentId: head.id }))]
+  }
+
+  private allResolved(comments: Comment[]) {
+    const heads = comments.filter((c) => !c.parentId)
+    return heads.length > 0 && heads.every((c) => c.resolved)
+  }
+
+  private findComment(lineId: string, commentId: string) {
+    const line = this.data.lines[lineId]
+    return line?.comments.find((c) => c.id === commentId)
+  }
+
+  /** Resolving a thread: its author needs only the comment floor; anyone else needs the higher one. */
+  canResolveThread(lineId: string, headId: string) {
+    const head = this.findComment(lineId, headId)
+    return this.can(!head || head.author === this.meId ? 'comment' : 'resolveOthersComments')
+  }
+
+  /** Editing: only your own words (the server lets Maintainers edit anyone's; the phone keeps to your own). */
+  canEditComment(lineId: string, commentId: string) {
+    const c = this.findComment(lineId, commentId)
+    return !!c && !c.deleted && c.author === this.meId && this.can('comment')
+  }
+
+  /** Deleting: your own messages, or anyone's for a Maintainer and above (the server's rule). */
+  canDeleteComment(lineId: string, commentId: string) {
+    const c = this.findComment(lineId, commentId)
+    return !!c && !c.deleted && (c.author === this.meId ? this.can('comment') : atLeast(this.me.role, 'maintainer'))
+  }
+
+  /** A whole resolved thread: Maintainers and above. */
+  canDeleteThread(lineId: string, headId: string) {
+    const c = this.findComment(lineId, headId)
+    return !!c && !!c.resolved && atLeast(this.me.role, 'maintainer')
+  }
+
+  setThreadResolved(lineId: string, headId: string, resolved: boolean): Result {
+    if (!this.canResolveThread(lineId, headId)) {
+      const head = this.findComment(lineId, headId)
+      return { ok: false, reason: this.whyNot(!head || head.author === this.meId ? 'comment' : 'resolveOthersComments') }
     }
     const line = this.mustLine(lineId)
-    this.record(`Resolved the thread on ${this.refOf(line)}`, [lineId])
-    this.data.lines[lineId] = { ...line, commentsResolved: true }
+    this.record(`${resolved ? 'Resolved' : 'Reopened'} a thread on ${this.refOf(line)}`, [lineId])
+    const comments = this.explicitThreads(line).map((c) => (c.id === headId ? { ...c, resolved, pending: true } : c))
+    this.data.lines[lineId] = { ...line, comments, commentsResolved: this.allResolved(comments) }
     this.changed([lineId])
     return { ok: true }
+  }
+
+  /** Resolves every open thread on the line (the line's ⋯ → Resolve). */
+  resolveComments(lineId: string): Result {
+    const line = this.mustLine(lineId)
+    const open = threadsOf(line).filter((t) => !t.head.resolved)
+    if (open.length === 0) return { ok: true }
+    for (const t of open) if (!this.canResolveThread(lineId, t.head.id)) return this.setThreadResolved(lineId, t.head.id, true)
+    this.record(`Resolved the thread on ${this.refOf(line)}`, [lineId])
+    const ids = new Set(open.map((t) => t.head.id))
+    const comments = this.explicitThreads(line).map((c) => (ids.has(c.id) ? { ...c, resolved: true, pending: true } : c))
+    this.data.lines[lineId] = { ...line, comments, commentsResolved: true }
+    this.changed([lineId])
+    return { ok: true }
+  }
+
+  editComment(lineId: string, commentId: string, text: string): Result {
+    if (!this.canEditComment(lineId, commentId)) return { ok: false, reason: 'You can edit only your own words.' }
+    const body = text.trim()
+    if (body === '') return { ok: false, reason: 'Write something, or delete the message instead.' }
+    const line = this.mustLine(lineId)
+    this.record(`Edited a comment on ${this.refOf(line)}`, [lineId])
+    const comments = this.explicitThreads(line).map((c) => (c.id === commentId ? { ...c, text: body, edited: true, pending: true, failed: undefined } : c))
+    this.data.lines[lineId] = { ...line, comments }
+    this.changed([lineId])
+    return { ok: true }
+  }
+
+  /** A comment the server refused, sent again as it is (after the person changed it, or as it was). */
+  retryComment(lineId: string, commentId: string): Result {
+    const line = this.mustLine(lineId)
+    if (!line.comments.some((c) => c.id === commentId)) return { ok: false, reason: 'That comment is gone.' }
+    this.data.lines[lineId] = { ...line, comments: line.comments.map((c) => (c.id === commentId ? { ...c, pending: true, failed: undefined } : c)) }
+    this.changed([lineId])
+    return { ok: true }
+  }
+
+  /** Leaves "[deleted]" in its place, so the thread still reads in order. Undo brings it back. */
+  deleteComment(lineId: string, commentId: string): Result {
+    if (!this.canDeleteComment(lineId, commentId)) return { ok: false, reason: 'Your own messages, or Maintainers for anyone’s.' }
+    const line = this.mustLine(lineId)
+    this.record(`Deleted a comment on ${this.refOf(line)}`, [lineId])
+    const comments = this.explicitThreads(line).map((c) => (c.id === commentId ? { ...c, text: '', deleted: true, pending: true } : c))
+    this.data.lines[lineId] = { ...line, comments }
+    this.changed([lineId])
+    return { ok: true }
+  }
+
+  deleteThread(lineId: string, headId: string): Result {
+    if (!this.canDeleteThread(lineId, headId)) return { ok: false, reason: 'Maintainers delete resolved threads.' }
+    const line = this.mustLine(lineId)
+    this.record(`Deleted a thread on ${this.refOf(line)}`, [lineId])
+    const comments = this.explicitThreads(line).map((c) => (c.id === headId || c.parentId === headId ? { ...c, text: '', deleted: true, pending: true } : c))
+    this.data.lines[lineId] = { ...line, comments, commentsResolved: this.allResolved(comments.filter((c) => !c.deleted)) }
+    this.changed([lineId])
+    return { ok: true }
+  }
+
+  /** Every thread in the project, newest activity first, with its line (the Comments page). */
+  allThreads() {
+    const out: { line: Line; thread: ReturnType<typeof threadsOf>[number]; last: number }[] = []
+    for (const line of Object.values(this.data.lines)) {
+      for (const thread of threadsOf(line)) {
+        if (thread.head.deleted && thread.replies.every((r) => r.deleted)) continue
+        out.push({ line, thread, last: Math.max(thread.head.at, ...thread.replies.map((r) => r.at)) })
+      }
+    }
+    return out.sort((a, b) => b.last - a.last)
   }
 
   /** Puts an earlier version back as the current translation. A person's restore always wins over the AI's. */
@@ -708,21 +832,29 @@ export class ProjectStore {
         const l = this.data.lines[lineId]
         const ref = l ? this.refOf(l) : 'a line'
         this.notice(`The server refused your change to ${ref}: ${reason} It stays on this phone only.`)
+        if (l && l.comments.some((c) => c.pending)) {
+          this.data.lines[lineId] = { ...l, comments: l.comments.map((c) => (c.pending ? { ...c, pending: false, failed: reason } : c)) }
+        }
       }
       for (const [id, rev] of Object.entries(result.accepted)) {
         const l = this.data.lines[id]
-        if (l) this.data.lines[id] = { ...l, rev }
+        const stillWaiting = this.outbox.some((e) => e.lineId === id)
+        if (l) this.data.lines[id] = { ...l, rev, comments: stillWaiting ? l.comments : l.comments.map((c) => (c.pending ? { ...c, pending: false, failed: undefined } : c)) }
       }
       for (const { line: remote, by } of result.remote) {
         const local = this.data.lines[remote.id]
         const isWaiting = this.outbox.some((e) => e.lineId === remote.id)
         if (!local) continue
         if (remote.comments && remote.target === undefined) {
-          // New comments only: add them (by id), keep mine that haven't reached the server, no "changed by" mark
+          // The server's comments (new ones, edits, resolves), except mine that are still waiting: those win until sent.
+          // No "changed by" mark.
+          const mine = new Map(local.comments.filter((c) => c.pending || c.failed).map((c) => [c.id, c]))
           const ids = new Set(remote.comments.map((c) => c.id))
           const texts = new Set(remote.comments.map((c) => `${c.author}|${c.text}`))
-          const keep = local.comments.filter((c) => !ids.has(c.id) && !texts.has(`${c.author}|${c.text}`))
-          this.data.lines[remote.id] = { ...local, comments: [...remote.comments, ...keep].sort((a, b) => a.at - b.at) }
+          const merged = remote.comments.map((c) => mine.get(c.id) ?? c)
+          const keep = local.comments.filter((c) => !ids.has(c.id) && (c.pending || c.failed || c.parentId === undefined) && !texts.has(`${c.author}|${c.text}`))
+          const comments = [...merged, ...keep].sort((a, b) => a.at - b.at)
+          this.data.lines[remote.id] = { ...local, comments, commentsResolved: this.allResolved(comments) }
           continue
         }
         if (by === '') {

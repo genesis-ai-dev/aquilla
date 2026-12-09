@@ -36,6 +36,29 @@ export type CommentRecord = {
   authorLabel: string | null
   createdAt: number
   deletedAt: number | null
+  /** The cell's translation when the thread started (AQU-692). */
+  createdForTranslated?: string | null
+  updatedAt?: number
+}
+
+/** A server comment as the phone keeps it. */
+export function commentFromRecord(c: CommentRecord): Comment {
+  return {
+    id: c.commentId,
+    author: c.authorLabel ?? c.authorId,
+    at: c.createdAt,
+    text: c.deletedAt ? '' : c.body,
+    parentId: c.parentCommentId ?? null,
+    resolved: c.parentCommentId ? undefined : !!c.resolved,
+    ...(c.deletedAt ? { deleted: true } : {}),
+    ...(c.updatedAt && c.updatedAt > c.createdAt + 1000 && !c.deletedAt ? { edited: true } : {}),
+    ...(c.createdForTranslated != null ? { forTranslation: plain(c.createdForTranslated) } : {}),
+  }
+}
+
+/** What the server has for one comment, to tell an edit, a resolve or a delete made on the phone. */
+export function commentSig(c: Pick<Comment, 'text' | 'resolved' | 'deleted'>) {
+  return `${c.deleted ? 1 : 0}|${c.resolved ? 1 : 0}|${c.deleted ? '' : c.text}`
 }
 
 /** What the server knows about a line, kept by the transport to turn local changes into events. */
@@ -52,6 +75,8 @@ export type ServerCell = {
   hidden: boolean
   /** Comment ids the server already has. */
   commentIds: string[]
+  /** What the server has for each of them (commentSig), to send only real edits, resolves and deletes. */
+  commentSigs?: Record<string, string>
 }
 
 export const lineIdOf = (fileId: string, cellId: string) => `${fileId}|${cellId}`
@@ -82,7 +107,7 @@ export function fileFromRows(meta: FileMeta, rows: CellRow[], comments: CommentR
   })
   const commentsByCell = new Map<string, CommentRecord[]>()
   for (const c of comments) {
-    if (c.deletedAt || c.scopeKind !== 'cell' || !c.cellId || c.fileId !== meta.fileId) continue
+    if (c.scopeKind !== 'cell' || !c.cellId || c.fileId !== meta.fileId) continue
     const list = commentsByCell.get(c.cellId) ?? []
     list.push(c)
     commentsByCell.set(c.cellId, list)
@@ -117,7 +142,7 @@ export function fileFromRows(meta: FileMeta, rows: CellRow[], comments: CommentR
     const isHeading = !!source?.type && /heading|section|title|paratext/i.test(source.type)
     const text = plain(target?.value)
     const cellComments = (commentsByCell.get(cellId) ?? []).sort((a, b) => a.createdAt - b.createdAt)
-    const lineComments: Comment[] = cellComments.map((c) => ({ id: c.commentId, author: c.authorLabel ?? c.authorId, at: c.createdAt, text: c.body }))
+    const lineComments: Comment[] = cellComments.map(commentFromRecord)
     const editor = target?.lastEditor ?? 'someone'
     lines[id] = {
       id,
@@ -129,7 +154,7 @@ export function fileFromRows(meta: FileMeta, rows: CellRow[], comments: CommentR
       isAiDraft: !!target?.aiDrafted && !target.validated,
       validations: target?.validated ? [{ by: editor, at: target.lastEditAt }] : [],
       comments: lineComments,
-      commentsResolved: cellComments.length > 0 && cellComments.every((c) => c.resolved || c.parentCommentId !== null) && cellComments.some((c) => c.resolved),
+      commentsResolved: lineComments.some((c) => !c.parentId && !c.deleted) && lineComments.filter((c) => !c.parentId && !c.deleted).every((c) => c.resolved),
       history: text ? [{ id: target!.eventId, text, author: target?.aiDrafted ? 'ai' : editor, at: target!.lastEditAt }] : [],
       isHidden: !!source?.hidden,
       rev: 1,
@@ -146,6 +171,7 @@ export function fileFromRows(meta: FileMeta, rows: CellRow[], comments: CommentR
       validated: !!target?.validated,
       hidden: !!source?.hidden,
       commentIds: cellComments.map((c) => c.commentId),
+      commentSigs: Object.fromEntries(lineComments.map((c) => [c.id, commentSig(c)])),
     }
   }
   const file: FileInfo = {
@@ -200,14 +226,37 @@ export function eventsFor(base: ServerCell, line: Line | null, me: string, proje
       }),
     )
   }
-  for (const c of line.comments) {
-    if (base.commentIds.includes(c.id)) continue
+  // Comments: new ones (threads first, so a reply's thread is there before it), then edits, resolves and deletes
+  const known = new Set(base.commentIds)
+  const ordered = [...line.comments].sort((a, b) => Number(!!a.parentId) - Number(!!b.parentId))
+  for (const c of ordered) {
+    if (known.has(c.id)) continue
+    if (c.deleted) continue
     events.push({
       // The server wants its own id shape; the phone's id is remembered as sent (see the transport)
       localCommentId: c.id,
-      ...envelope('comment.create', null, { commentId: /^[0-9a-f-]{36}$/.test(c.id) ? c.id : newId(), scope: { kind: 'cell', fileId: base.fileId, cellId: base.cellId }, body: c.text, parentCommentId: null }),
+      ...envelope('comment.create', null, {
+        commentId: /^[0-9a-f-]{36}$/.test(c.id) ? c.id : newId(),
+        scope: { kind: 'cell', fileId: base.fileId, cellId: base.cellId },
+        body: c.text,
+        parentCommentId: c.parentId ?? null,
+        ...(c.forTranslation !== undefined && !c.parentId ? { createdForTranslated: c.forTranslation } : {}),
+      }),
       cellId: base.cellId,
     })
+    if (!c.parentId && c.resolved) events.push(envelope('comment.resolve', null, { commentId: c.id, resolved: true }))
+  }
+  for (const c of line.comments) {
+    if (!known.has(c.id)) continue
+    const was = base.commentSigs?.[c.id]
+    if (was === undefined || was === commentSig(c)) continue
+    const [wasDeleted, wasResolved, wasText] = [was.slice(0, 1) === '1', was.slice(2, 3) === '1', was.slice(4)]
+    if (c.deleted) {
+      if (!wasDeleted) events.push(envelope('comment.delete', null, { commentId: c.id }))
+      continue
+    }
+    if (c.text !== wasText) events.push(envelope('comment.edit', null, { commentId: c.id, body: c.text }))
+    if (!c.parentId && !!c.resolved !== wasResolved) events.push(envelope('comment.resolve', null, { commentId: c.id, resolved: !!c.resolved }))
   }
   return events
 }

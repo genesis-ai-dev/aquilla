@@ -50,6 +50,12 @@ export type Routes = {
   Label: { lineId: string }
   ReadingText: undefined
   ConfirmDelete: undefined
+  // Area 7: comments and the agent
+  CommentsPage: { projectId: string }
+  CommentsMenu: { count: number; filters: string; q: string }
+  CommentMenu: { lineId: string; commentId: string; isHead: boolean }
+  /** Any "pick one" menu (ui/choice.tsx). */
+  Choice: import('../ui/choice').ChoiceParams
   /** A function that keeps its place here but whose screen another area designs. */
   Elsewhere: { title: string; text: string }
 }

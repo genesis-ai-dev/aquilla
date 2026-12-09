@@ -17,6 +17,8 @@ export type UiState = {
   focus?: { lineId: string; half: 'source' | 'target' }
   /** A line to bring into view (after Search, Next unfinished, or the editor's Done). */
   reveal?: { lineId: string; nonce: number }
+  /** A comment being edited in place (its ⋯ → Edit). */
+  editingComment?: string
   /** The card swiped open to show Comment and More. */
   swipedOpen?: string
   toast?: Toast

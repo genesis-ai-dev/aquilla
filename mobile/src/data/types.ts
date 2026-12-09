@@ -26,7 +26,47 @@ export type Version = {
   at: number
 }
 
-export type Comment = { id: string; author: string; at: number; text: string }
+export type Comment = {
+  id: string
+  author: string
+  at: number
+  text: string
+  /** The thread's first message this replies to. `null` = it starts a thread; undefined = an old flat list (legacy). */
+  parentId?: string | null
+  /** On a thread's first message: the thread is resolved. */
+  resolved?: boolean
+  edited?: boolean
+  /** Deleted messages stay in the thread as "[deleted]". */
+  deleted?: boolean
+  /** The line's translation when the thread started (the amber "The translation changed since this was written"). */
+  forTranslation?: string
+  /** Made or changed on this phone and not on the server yet ("Waiting to send"). */
+  pending?: boolean
+  /** The server refused it, with why; the words stay on the phone. */
+  failed?: string
+}
+
+export type Thread = { head: Comment; replies: Comment[] }
+
+/**
+ * A line's comments as threads. Older copies kept a flat list with one resolved flag for the line: the first
+ * message is then the thread and the rest its replies.
+ */
+export function threadsOf(line: Pick<Line, 'comments' | 'commentsResolved'>): Thread[] {
+  const list = line.comments
+  if (list.length === 0) return []
+  if (list.some((c) => c.parentId === undefined)) {
+    const [head, ...replies] = list
+    return [{ head: { ...head!, resolved: head!.resolved ?? line.commentsResolved }, replies }]
+  }
+  const heads = list.filter((c) => !c.parentId || !list.some((h) => h.id === c.parentId))
+  return heads.map((head) => ({ head, replies: list.filter((c) => c.parentId === head.id && c !== head) }))
+}
+
+/** Threads still open on a line. */
+export function openThreads(line: Pick<Line, 'comments' | 'commentsResolved'>) {
+  return threadsOf(line).filter((t) => !t.head.resolved).length
+}
 
 export type Line = {
   id: string

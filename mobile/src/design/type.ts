@@ -35,6 +35,9 @@ export const type = {
   heroTitle: t(fonts.litSemibold, 36, 1.1), // .hero h1
   target: t(fonts.litText, 19.5, 1.6), // .card .tt
   source: t(fonts.lit, 16.5, 1.58), // .card .st
+  lineSource: t(fonts.lit, 14.5, 1.45), // .cgroup .cline (area 7: a line's words above its comments)
+  lineTarget: t(fonts.litText, 16.5, 1.5),
+  bigNumber: t(fonts.grotBold, 30, 1.1), // area 8: the Overview's big numbers
   headingTarget: t(fonts.litSemibold, 21, 1.35), // .card.hdg .tt
   headingSource: t(fonts.litItalic, 16.5, 1.58), // .card.hdg .st
   backTranslation: t(fonts.litItalic, 15, 1.45), // .card .bt

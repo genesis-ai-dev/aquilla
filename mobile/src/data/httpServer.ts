@@ -9,7 +9,7 @@
 //     server says so. No websocket yet: the phone asks when it syncs (on every change, and every 30 s while a
 //     project is open), which suits weak networks better than holding a socket open.
 
-import { eventsFor, fileFromRows, lineIdOf, plain, splitLineId, type CellRow, type CommentRecord, type ServerCell } from './cells'
+import { commentFromRecord, commentSig, eventsFor, fileFromRows, lineIdOf, plain, splitLineId, type CellRow, type CommentRecord, type ServerCell } from './cells'
 import { jwtClaims, onReach, request, uuidv7 } from './net'
 import {
   ServerError,
@@ -547,12 +547,14 @@ export class HttpSyncTransport implements SyncTransport {
           if (line) {
             const commit = item.events.find((e) => e.kind === 'target.cell.commit' || e.kind === 'target.cell.create')
             const sentComments = item.events.filter((e) => e.kind === 'comment.create').map((e) => e.localCommentId as string)
+            const commentIds = [...new Set([...base.commentIds, ...sentComments])]
             this.state.cells[lineId] = {
               ...base,
               target: line.target,
               targetEventId: commit ? (commit.id as string) : base.targetEventId,
               validated: line.validations.length > 0,
-              commentIds: [...base.commentIds, ...sentComments],
+              commentIds,
+              commentSigs: Object.fromEntries(line.comments.filter((c) => commentIds.includes(c.id)).map((c) => [c.id, commentSig(c)])),
             }
           }
           accepted[lineId] = (item.entry.line?.rev ?? 0) + 1
@@ -658,9 +660,12 @@ export class HttpSyncTransport implements SyncTransport {
     return out
   }
 
-  /** Lines with comments this phone hasn't seen: the line's whole comment list, which the store merges by id. */
+  /**
+   * Lines whose comments changed on the server since the last look (new messages, edits, resolves, deletes): the
+   * line's whole comment list, which the store merges by id.
+   */
   private async pullComments(): Promise<PushResult['remote']> {
-    const all = (await this.server.comments(this.projectId)).filter((c) => c.scopeKind === 'cell' && c.fileId && c.cellId && !c.deletedAt)
+    const all = (await this.server.comments(this.projectId)).filter((c) => c.scopeKind === 'cell' && c.fileId && c.cellId)
     const seen = new Set(this.state.commentsSeen ?? [])
     const byLine = new Map<string, CommentRecord[]>()
     for (const c of all) {
@@ -669,12 +674,17 @@ export class HttpSyncTransport implements SyncTransport {
     }
     const out: PushResult['remote'] = []
     for (const [lineId, list] of byLine) {
-      const fresh = list.filter((c) => !seen.has(c.commentId))
-      if (fresh.length === 0 || !this.state.cells[lineId]) continue
-      const sorted = [...list].sort((a, b) => a.createdAt - b.createdAt)
-      const comments = sorted.map((c) => ({ id: c.commentId, author: c.authorLabel ?? c.authorId, at: c.createdAt, text: c.body }))
-      const newest = fresh[fresh.length - 1]!
-      out.push({ line: { id: lineId, comments } as unknown as Line, by: newest.authorLabel ?? newest.authorId })
+      const cell = this.state.cells[lineId]
+      if (!cell) continue
+      const comments = [...list].sort((a, b) => a.createdAt - b.createdAt).map(commentFromRecord)
+      const sigs = Object.fromEntries(comments.map((c) => [c.id, commentSig(c)]))
+      const fresh = list.filter((c) => !seen.has(c.commentId) && !c.deletedAt)
+      const changed = !cell.commentSigs || comments.some((c) => cell.commentSigs?.[c.id] !== undefined && cell.commentSigs[c.id] !== sigs[c.id])
+      if (fresh.length === 0 && !changed) continue
+      this.state.cells[lineId] = { ...cell, commentIds: [...new Set([...cell.commentIds, ...comments.map((c) => c.id)])], commentSigs: { ...cell.commentSigs, ...sigs } }
+      const newest = fresh[fresh.length - 1] ?? list[list.length - 1]!
+      const by = newest.authorLabel ?? newest.authorId
+      out.push({ line: { id: lineId, comments } as unknown as Line, by: by === this.server.me ? '' : by })
     }
     this.state.commentsSeen = all.map((c) => c.commentId)
     return out

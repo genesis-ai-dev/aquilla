@@ -9,6 +9,7 @@ import { usePalette, useShadows } from '../../design/aquilla'
 import { useApp, useSession } from '../../app/state'
 import { useNav, useParams } from '../../app/routes'
 import { DELIVERS_NAME, ROLE_NAME } from '../../data/server'
+import { openThreads } from '../../data/types'
 import { Icon, type IconName } from '../../ui/Icon'
 import { BigButton, Pressable, RoundButton } from '../../ui/parts'
 import { T } from '../../ui/T'
@@ -44,12 +45,12 @@ export function ProjectScreen() {
   const files = store ? Object.values(store.project.files) : []
   const groups = [...new Set(files.map((f) => groupOf(f.id)))]
   const role = x?.role ?? 'contributor'
-  const comments = store ? Object.values(store.project.lines).reduce((n, l) => n + (l.comments?.length ?? 0), 0) : 0
+  const comments = store ? Object.values(store.project.lines).reduce((n, l) => n + openThreads(l), 0) : 0
 
   const tiles: [string, IconName, string, () => void][] = [
     ['Overview', 'layout-grid', '', () => uiStore.toast('The project overview on the phone is area 8; it isn’t built yet.')],
     ['People', 'users', '', () => uiStore.toast('People and access on the phone is area 8; it isn’t built yet.')],
-    ['Comments', 'message-square', comments ? String(comments) : '', () => uiStore.toast('All comments, grouped by line, is area 7; open a line’s comments from its card for now.')],
+    ['Comments', 'message-square', comments ? String(comments) : '', () => (store ? nav.navigate('CommentsPage', { projectId }) : uiStore.toast('The project is still downloading; its comments come with it.'))],
     ['Agent', 'sparkles', '', () => uiStore.toast('The agent panel on the phone is area 7; it isn’t built yet.')],
   ]
 

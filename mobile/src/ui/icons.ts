@@ -8,6 +8,7 @@ import i_arrow_left_right from '../assets/icons/lucide/arrow-left-right.svg'
 import i_arrow_right from '../assets/icons/lucide/arrow-right.svg'
 import i_arrow_up from '../assets/icons/lucide/arrow-up.svg'
 import i_arrow_up_down from '../assets/icons/lucide/arrow-up-down.svg'
+import i_arrow_up_right from '../assets/icons/lucide/arrow-up-right.svg'
 import i_at_sign from '../assets/icons/lucide/at-sign.svg'
 import i_audio_lines from '../assets/icons/lucide/audio-lines.svg'
 import i_ban from '../assets/icons/lucide/ban.svg'
@@ -18,8 +19,12 @@ import i_book_a from '../assets/icons/lucide/book-a.svg'
 import i_book_marked from '../assets/icons/lucide/book-marked.svg'
 import i_book_open from '../assets/icons/lucide/book-open.svg'
 import i_book_text from '../assets/icons/lucide/book-text.svg'
+import i_bot from '../assets/icons/lucide/bot.svg'
 import i_brain from '../assets/icons/lucide/brain.svg'
 import i_building from '../assets/icons/lucide/building.svg'
+import i_calendar from '../assets/icons/lucide/calendar.svg'
+import i_calendar_clock from '../assets/icons/lucide/calendar-clock.svg'
+import i_chart_bar from '../assets/icons/lucide/chart-bar.svg'
 import i_check from '../assets/icons/lucide/check.svg'
 import i_check_check from '../assets/icons/lucide/check-check.svg'
 import i_chevron_down from '../assets/icons/lucide/chevron-down.svg'
@@ -29,32 +34,43 @@ import i_chevron_up from '../assets/icons/lucide/chevron-up.svg'
 import i_circle from '../assets/icons/lucide/circle.svg'
 import i_circle_alert from '../assets/icons/lucide/circle-alert.svg'
 import i_circle_check from '../assets/icons/lucide/circle-check.svg'
+import i_circle_dot from '../assets/icons/lucide/circle-dot.svg'
 import i_circle_user from '../assets/icons/lucide/circle-user.svg'
 import i_clipboard_list from '../assets/icons/lucide/clipboard-list.svg'
 import i_clock from '../assets/icons/lucide/clock.svg'
 import i_cloud from '../assets/icons/lucide/cloud.svg'
 import i_cloud_check from '../assets/icons/lucide/cloud-check.svg'
+import i_cloud_download from '../assets/icons/lucide/cloud-download.svg'
 import i_cloud_off from '../assets/icons/lucide/cloud-off.svg'
 import i_code from '../assets/icons/lucide/code.svg'
 import i_columns_2 from '../assets/icons/lucide/columns-2.svg'
 import i_compass from '../assets/icons/lucide/compass.svg'
 import i_copy from '../assets/icons/lucide/copy.svg'
 import i_corner_down_left from '../assets/icons/lucide/corner-down-left.svg'
+import i_crown from '../assets/icons/lucide/crown.svg'
 import i_delete from '../assets/icons/lucide/delete.svg'
 import i_download from '../assets/icons/lucide/download.svg'
 import i_ellipsis from '../assets/icons/lucide/ellipsis.svg'
 import i_ellipsis_vertical from '../assets/icons/lucide/ellipsis-vertical.svg'
+import i_external_link from '../assets/icons/lucide/external-link.svg'
 import i_eye from '../assets/icons/lucide/eye.svg'
 import i_eye_off from '../assets/icons/lucide/eye-off.svg'
 import i_file_check from '../assets/icons/lucide/file-check.svg'
 import i_file_down from '../assets/icons/lucide/file-down.svg'
 import i_file_output from '../assets/icons/lucide/file-output.svg'
+import i_file_plus from '../assets/icons/lucide/file-plus.svg'
+import i_file_spreadsheet from '../assets/icons/lucide/file-spreadsheet.svg'
 import i_file_text from '../assets/icons/lucide/file-text.svg'
+import i_file_type from '../assets/icons/lucide/file-type.svg'
 import i_file_up from '../assets/icons/lucide/file-up.svg'
 import i_film from '../assets/icons/lucide/film.svg'
 import i_flag from '../assets/icons/lucide/flag.svg'
+import i_flask_conical from '../assets/icons/lucide/flask-conical.svg'
+import i_folder from '../assets/icons/lucide/folder.svg'
 import i_folder_input from '../assets/icons/lucide/folder-input.svg'
+import i_folder_open from '../assets/icons/lucide/folder-open.svg'
 import i_gauge from '../assets/icons/lucide/gauge.svg'
+import i_git_branch from '../assets/icons/lucide/git-branch.svg'
 import i_globe from '../assets/icons/lucide/globe.svg'
 import i_grip_horizontal from '../assets/icons/lucide/grip-horizontal.svg'
 import i_hand from '../assets/icons/lucide/hand.svg'
@@ -63,12 +79,14 @@ import i_hard_drive_download from '../assets/icons/lucide/hard-drive-download.sv
 import i_hash from '../assets/icons/lucide/hash.svg'
 import i_history from '../assets/icons/lucide/history.svg'
 import i_house from '../assets/icons/lucide/house.svg'
+import i_image from '../assets/icons/lucide/image.svg'
 import i_inbox from '../assets/icons/lucide/inbox.svg'
 import i_info from '../assets/icons/lucide/info.svg'
 import i_italic from '../assets/icons/lucide/italic.svg'
 import i_key_round from '../assets/icons/lucide/key-round.svg'
 import i_keyboard from '../assets/icons/lucide/keyboard.svg'
 import i_languages from '../assets/icons/lucide/languages.svg'
+import i_laptop from '../assets/icons/lucide/laptop.svg'
 import i_layers from '../assets/icons/lucide/layers.svg'
 import i_layout_grid from '../assets/icons/lucide/layout-grid.svg'
 import i_layout_list from '../assets/icons/lucide/layout-list.svg'
@@ -79,6 +97,8 @@ import i_link_2_off from '../assets/icons/lucide/link-2-off.svg'
 import i_list from '../assets/icons/lucide/list.svg'
 import i_list_checks from '../assets/icons/lucide/list-checks.svg'
 import i_list_filter from '../assets/icons/lucide/list-filter.svg'
+import i_list_ordered from '../assets/icons/lucide/list-ordered.svg'
+import i_list_todo from '../assets/icons/lucide/list-todo.svg'
 import i_lock from '../assets/icons/lucide/lock.svg'
 import i_log_out from '../assets/icons/lucide/log-out.svg'
 import i_mail from '../assets/icons/lucide/mail.svg'
@@ -90,21 +110,29 @@ import i_message_square_text from '../assets/icons/lucide/message-square-text.sv
 import i_mic from '../assets/icons/lucide/mic.svg'
 import i_milestone from '../assets/icons/lucide/milestone.svg'
 import i_minus from '../assets/icons/lucide/minus.svg'
+import i_monitor from '../assets/icons/lucide/monitor.svg'
+import i_moon from '../assets/icons/lucide/moon.svg'
 import i_move_horizontal from '../assets/icons/lucide/move-horizontal.svg'
+import i_notebook_pen from '../assets/icons/lucide/notebook-pen.svg'
+import i_palette from '../assets/icons/lucide/palette.svg'
 import i_panel_bottom from '../assets/icons/lucide/panel-bottom.svg'
 import i_paperclip from '../assets/icons/lucide/paperclip.svg'
 import i_pause from '../assets/icons/lucide/pause.svg'
 import i_pencil from '../assets/icons/lucide/pencil.svg'
 import i_play from '../assets/icons/lucide/play.svg'
+import i_plug from '../assets/icons/lucide/plug.svg'
 import i_plus from '../assets/icons/lucide/plus.svg'
+import i_power from '../assets/icons/lucide/power.svg'
 import i_redo_2 from '../assets/icons/lucide/redo-2.svg'
 import i_refresh_cw from '../assets/icons/lucide/refresh-cw.svg'
 import i_replace from '../assets/icons/lucide/replace.svg'
 import i_rotate_ccw from '../assets/icons/lucide/rotate-ccw.svg'
+import i_rotate_cw from '../assets/icons/lucide/rotate-cw.svg'
 import i_rows_2 from '../assets/icons/lucide/rows-2.svg'
 import i_rows_3 from '../assets/icons/lucide/rows-3.svg'
 import i_scissors from '../assets/icons/lucide/scissors.svg'
 import i_search from '../assets/icons/lucide/search.svg'
+import i_send from '../assets/icons/lucide/send.svg'
 import i_settings from '../assets/icons/lucide/settings.svg'
 import i_share from '../assets/icons/lucide/share.svg'
 import i_shield_check from '../assets/icons/lucide/shield-check.svg'
@@ -119,10 +147,14 @@ import i_square from '../assets/icons/lucide/square.svg'
 import i_square_check from '../assets/icons/lucide/square-check.svg'
 import i_square_check_big from '../assets/icons/lucide/square-check-big.svg'
 import i_square_pen from '../assets/icons/lucide/square-pen.svg'
+import i_square_stop from '../assets/icons/lucide/square-stop.svg'
 import i_strikethrough from '../assets/icons/lucide/strikethrough.svg'
+import i_sun from '../assets/icons/lucide/sun.svg'
 import i_tag from '../assets/icons/lucide/tag.svg'
+import i_target from '../assets/icons/lucide/target.svg'
 import i_text_cursor_input from '../assets/icons/lucide/text-cursor-input.svg'
 import i_text_search from '../assets/icons/lucide/text-search.svg'
+import i_timer from '../assets/icons/lucide/timer.svg'
 import i_trash_2 from '../assets/icons/lucide/trash-2.svg'
 import i_triangle_alert from '../assets/icons/lucide/triangle-alert.svg'
 import i_underline from '../assets/icons/lucide/underline.svg'
@@ -130,13 +162,17 @@ import i_undo_2 from '../assets/icons/lucide/undo-2.svg'
 import i_unlink from '../assets/icons/lucide/unlink.svg'
 import i_upload from '../assets/icons/lucide/upload.svg'
 import i_user from '../assets/icons/lucide/user.svg'
+import i_user_check from '../assets/icons/lucide/user-check.svg'
+import i_user_minus from '../assets/icons/lucide/user-minus.svg'
 import i_user_plus from '../assets/icons/lucide/user-plus.svg'
+import i_user_x from '../assets/icons/lucide/user-x.svg'
 import i_users from '../assets/icons/lucide/users.svg'
 import i_volume_2 from '../assets/icons/lucide/volume-2.svg'
 import i_wand_sparkles from '../assets/icons/lucide/wand-sparkles.svg'
 import i_wifi from '../assets/icons/lucide/wifi.svg'
 import i_wifi_off from '../assets/icons/lucide/wifi-off.svg'
 import i_x from '../assets/icons/lucide/x.svg'
+import i_zap from '../assets/icons/lucide/zap.svg'
 
 export const icons = {
   'a-large-small': i_a_large_small,
@@ -148,6 +184,7 @@ export const icons = {
   'arrow-right': i_arrow_right,
   'arrow-up': i_arrow_up,
   'arrow-up-down': i_arrow_up_down,
+  'arrow-up-right': i_arrow_up_right,
   'at-sign': i_at_sign,
   'audio-lines': i_audio_lines,
   'ban': i_ban,
@@ -158,8 +195,12 @@ export const icons = {
   'book-marked': i_book_marked,
   'book-open': i_book_open,
   'book-text': i_book_text,
+  'bot': i_bot,
   'brain': i_brain,
   'building': i_building,
+  'calendar': i_calendar,
+  'calendar-clock': i_calendar_clock,
+  'chart-bar': i_chart_bar,
   'check': i_check,
   'check-check': i_check_check,
   'chevron-down': i_chevron_down,
@@ -169,32 +210,43 @@ export const icons = {
   'circle': i_circle,
   'circle-alert': i_circle_alert,
   'circle-check': i_circle_check,
+  'circle-dot': i_circle_dot,
   'circle-user': i_circle_user,
   'clipboard-list': i_clipboard_list,
   'clock': i_clock,
   'cloud': i_cloud,
   'cloud-check': i_cloud_check,
+  'cloud-download': i_cloud_download,
   'cloud-off': i_cloud_off,
   'code': i_code,
   'columns-2': i_columns_2,
   'compass': i_compass,
   'copy': i_copy,
   'corner-down-left': i_corner_down_left,
+  'crown': i_crown,
   'delete': i_delete,
   'download': i_download,
   'ellipsis': i_ellipsis,
   'ellipsis-vertical': i_ellipsis_vertical,
+  'external-link': i_external_link,
   'eye': i_eye,
   'eye-off': i_eye_off,
   'file-check': i_file_check,
   'file-down': i_file_down,
   'file-output': i_file_output,
+  'file-plus': i_file_plus,
+  'file-spreadsheet': i_file_spreadsheet,
   'file-text': i_file_text,
+  'file-type': i_file_type,
   'file-up': i_file_up,
   'film': i_film,
   'flag': i_flag,
+  'flask-conical': i_flask_conical,
+  'folder': i_folder,
   'folder-input': i_folder_input,
+  'folder-open': i_folder_open,
   'gauge': i_gauge,
+  'git-branch': i_git_branch,
   'globe': i_globe,
   'grip-horizontal': i_grip_horizontal,
   'hand': i_hand,
@@ -203,12 +255,14 @@ export const icons = {
   'hash': i_hash,
   'history': i_history,
   'house': i_house,
+  'image': i_image,
   'inbox': i_inbox,
   'info': i_info,
   'italic': i_italic,
   'key-round': i_key_round,
   'keyboard': i_keyboard,
   'languages': i_languages,
+  'laptop': i_laptop,
   'layers': i_layers,
   'layout-grid': i_layout_grid,
   'layout-list': i_layout_list,
@@ -219,6 +273,8 @@ export const icons = {
   'list': i_list,
   'list-checks': i_list_checks,
   'list-filter': i_list_filter,
+  'list-ordered': i_list_ordered,
+  'list-todo': i_list_todo,
   'lock': i_lock,
   'log-out': i_log_out,
   'mail': i_mail,
@@ -230,21 +286,29 @@ export const icons = {
   'mic': i_mic,
   'milestone': i_milestone,
   'minus': i_minus,
+  'monitor': i_monitor,
+  'moon': i_moon,
   'move-horizontal': i_move_horizontal,
+  'notebook-pen': i_notebook_pen,
+  'palette': i_palette,
   'panel-bottom': i_panel_bottom,
   'paperclip': i_paperclip,
   'pause': i_pause,
   'pencil': i_pencil,
   'play': i_play,
+  'plug': i_plug,
   'plus': i_plus,
+  'power': i_power,
   'redo-2': i_redo_2,
   'refresh-cw': i_refresh_cw,
   'replace': i_replace,
   'rotate-ccw': i_rotate_ccw,
+  'rotate-cw': i_rotate_cw,
   'rows-2': i_rows_2,
   'rows-3': i_rows_3,
   'scissors': i_scissors,
   'search': i_search,
+  'send': i_send,
   'settings': i_settings,
   'share': i_share,
   'shield-check': i_shield_check,
@@ -259,10 +323,14 @@ export const icons = {
   'square-check': i_square_check,
   'square-check-big': i_square_check_big,
   'square-pen': i_square_pen,
+  'square-stop': i_square_stop,
   'strikethrough': i_strikethrough,
+  'sun': i_sun,
   'tag': i_tag,
+  'target': i_target,
   'text-cursor-input': i_text_cursor_input,
   'text-search': i_text_search,
+  'timer': i_timer,
   'trash-2': i_trash_2,
   'triangle-alert': i_triangle_alert,
   'underline': i_underline,
@@ -270,13 +338,17 @@ export const icons = {
   'unlink': i_unlink,
   'upload': i_upload,
   'user': i_user,
+  'user-check': i_user_check,
+  'user-minus': i_user_minus,
   'user-plus': i_user_plus,
+  'user-x': i_user_x,
   'users': i_users,
   'volume-2': i_volume_2,
   'wand-sparkles': i_wand_sparkles,
   'wifi': i_wifi,
   'wifi-off': i_wifi_off,
   'x': i_x,
+  'zap': i_zap,
 }
 
 export type IconName = keyof typeof icons

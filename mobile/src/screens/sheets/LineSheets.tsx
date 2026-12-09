@@ -5,6 +5,7 @@
 // A line's sheets: the translation's ⋯ and the source's ⋯ (status first, then every action in words), Comments,
 // Edit history, Other Bibles and Label. The card the sheet came from stays outlined in blue above it.
 
+import { LineCommentsSheet } from '../comments/CommentsScreen'
 import { useEffect, useState } from 'react'
 import { View } from 'nitro-ui-renderer'
 import { usePalette } from '../../design/aquilla'
@@ -238,76 +239,14 @@ function SourceMenu({ line }: { line: Line }) {
 // ------------------------------------------------------------------ comments, history, other Bibles, label
 
 export function CommentsSheet() {
-  const p = usePalette()
   const { lineId } = useParams('Comments')
   const { ui } = useApp()
   const store = useProject()
   const nav = useNav()
-  const [draft, setDraft] = useState('')
-  const [inputKey, setInputKey] = useState(0)
   useFocusOutline(lineId, 'target')
   const line = store.line(lineId)
   if (!line) return null
-  const chapter = store.chapter(line.chapterId)
-  const walk = lineWalk(store, line, nav, ui, 'target')
-  const canComment = store.can('comment')
-  const send = () => {
-    const r = store.addComment(line.id, draft)
-    if (r.ok) {
-      setDraft('')
-      setInputKey((k) => k + 1)
-    } else ui.toast(r.reason)
-  }
-  const sub = line.comments.length === 0 ? 'No comments yet' : line.commentsResolved ? 'Resolved' : 'One open thread'
-  return (
-    <SheetScreen
-      title={`Comments on ${shortRef(chapter, line)}`}
-      sub={sub}
-      onClose={() => nav.goBack()}
-      nav={walk}
-      pinned={
-        canComment ? (
-          <View layout={{ flex: 1, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-            <View style={{ background: p.inputFill, borderColor: p.line, cornerRadius: 17 }} layout={{ flex: 1, height: 50, borderWidth: 1, paddingHorizontal: 14, justifyContent: 'center' }}>
-              <Input t="row" color={p.inputInk} placeholderColor={p.inputPlaceholder} accentColor={p.blue} key={inputKey} placeholder="Add a comment…" onTextChanged={(c) => setDraft(c.text)} layout={{ height: 44 }} />
-            </View>
-            <Pressable onPress={send} isDisabled={draft.trim() === ''} style={{ background: p.blue, cornerRadius: 17, opacity: draft.trim() === '' ? 0.5 : 1 }} layout={{ width: 50, height: 50, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name="arrow-up" size={20} color={p.onBlue} />
-            </Pressable>
-          </View>
-        ) : (
-          <T t="hint" color={p.quiet} layout={{ flex: 1 }}>Viewers cannot perform this action. You need at least Commenter access.</T>
-        )
-      }
-    >
-      {line.comments.map((c) => (
-        <View key={c.id} style={{ background: p.paper, cornerRadius: 20 }} layout={{ flexDirection: 'row', gap: 12, paddingTop: 12, paddingHorizontal: 16, paddingBottom: 14, marginHorizontal: 14, marginBottom: 10 }}>
-          <Avatar name={store.person(c.author)?.name ?? c.author} large />
-          <View layout={{ flex: 1, minWidth: 0 }}>
-            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <T t="bodyStrong" color={p.ink}>{store.person(c.author)?.name ?? c.author}</T>
-              <T t="hint" color={p.quiet}>{ago(c.at)}</T>
-            </View>
-            <T t="body" color={p.ink} layout={{ marginTop: 3 }}>{c.text}</T>
-          </View>
-        </View>
-      ))}
-      {line.comments.length > 0 && !line.commentsResolved && store.canResolveComments(line.id) ? (
-        <Group>
-          <Row
-            icon="circle-check"
-            label="Resolve thread"
-            tone="primary"
-            onPress={() => {
-              const r = store.resolveComments(line.id)
-              if (!r.ok) ui.toast(r.reason)
-            }}
-          />
-        </Group>
-      ) : null}
-      {line.comments.length === 0 ? <Hint icon="message-square">Start the thread below. Everyone on the project sees it.</Hint> : null}
-    </SheetScreen>
-  )
+  return <LineCommentsSheet lineId={lineId} walk={lineWalk(store, line, nav, ui, 'target')} onClose={() => nav.goBack()} />
 }
 
 export function HistorySheet() {

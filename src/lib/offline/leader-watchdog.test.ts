@@ -111,33 +111,67 @@ describe("leaderHasPersisted", () => {
 
 describe("watchLeaderPersisted", () => {
   type FeedStatus = { upstreamHead: string; localHead: string; isSynced: boolean }
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   function makeFeed(upstreamHead: string, localHead = "e3.9") {
     let current: FeedStatus = { upstreamHead, localHead, isSynced: false }
+    let broken = false
     const listeners = new Set<(status: FeedStatus) => void>()
+    const subscribeSyncStatus = vi.fn((cb: (status: FeedStatus) => void) => {
+      listeners.add(cb)
+      return () => listeners.delete(cb)
+    })
     const store = {
-      syncStatus: () => current,
-      subscribeSyncStatus: (cb: (status: FeedStatus) => void) => {
-        listeners.add(cb)
-        return () => listeners.delete(cb)
+      syncStatus: () => {
+        if (broken) throw new Error("shut down")
+        return current
       },
+      subscribeSyncStatus,
     } as unknown as Parameters<typeof watchLeaderPersisted>[0]
+    /** Changes the store's status, then lets one poll see it. */
     const emit = (next: Partial<FeedStatus>) => {
       current = { ...current, ...next }
-      for (const cb of [...listeners]) cb(current)
+      vi.advanceTimersByTime(100)
     }
-    return { store, listeners, emit, advance: (next: string) => emit({ upstreamHead: next }) }
+    /** Delivers a status through the subscription, as LiveStore's stream would. */
+    const deliver = (status: FeedStatus) => {
+      for (const cb of [...listeners]) cb(status)
+    }
+    /** Changes the store's status and says so through the subscription, with no poll. */
+    const push = (next: Partial<FeedStatus>) => {
+      current = { ...current, ...next }
+      deliver(current)
+    }
+    return {
+      store,
+      emit,
+      push,
+      deliver,
+      listeners,
+      advance: (next: string) => emit({ upstreamHead: next }),
+      shutDown: () => {
+        broken = true
+        vi.advanceTimersByTime(100)
+      },
+      subscribeSyncStatus,
+    }
   }
 
   it("calls back at once when the head is already persisted", () => {
-    const { store, listeners } = makeFeed("e3.2")
+    const { store } = makeFeed("e3.2")
     const onPersisted = vi.fn()
     watchLeaderPersisted(store, "e3.1", onPersisted)
     expect(onPersisted).toHaveBeenCalledOnce()
-    expect(listeners.size).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
-  it("calls back once the leader catches up, then unsubscribes", () => {
-    const { store, listeners, advance } = makeFeed("e3.0")
+  it("calls back once the leader catches up, then stops polling", () => {
+    const { store, advance } = makeFeed("e3.0")
     const onPersisted = vi.fn()
     watchLeaderPersisted(store, "e3.2", onPersisted)
     advance("e3.1")
@@ -145,12 +179,41 @@ describe("watchLeaderPersisted", () => {
     advance("e3.2")
     advance("e3.3")
     expect(onPersisted).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("ignores a stale status from LiveStore's stream and reads the store instead", () => {
+    // subscribeSyncStatus replays states queued since boot: an `isSynced`
+    // from before this commit would otherwise release its backup at once.
+    const { store, deliver } = makeFeed("e3.0")
+    const onPersisted = vi.fn()
+    watchLeaderPersisted(store, "e3.1", onPersisted)
+    deliver({ upstreamHead: "e3.0", localHead: "e3.0", isSynced: true })
+    vi.advanceTimersByTime(1_000)
+    expect(onPersisted).not.toHaveBeenCalled()
+  })
+
+  it("settles as soon as the subscription says something changed, without waiting for the poll", () => {
+    const { store, push, listeners } = makeFeed("e3.0")
+    const onPersisted = vi.fn()
+    watchLeaderPersisted(store, "e3.1", onPersisted)
+    push({ upstreamHead: "e3.1" })
+    expect(onPersisted).toHaveBeenCalledOnce()
     expect(listeners.size).toBe(0)
+  })
+
+  it("still settles when another subscriber took the update", () => {
+    const { store, advance } = makeFeed("e3.0")
+    const onPersisted = vi.fn()
+    watchLeaderPersisted(store, "e3.1", onPersisted)
+    advance("e3.1") // the status changes, the subscription never hears of it
+    expect(onPersisted).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it("settles the waiters after one whose callback throws", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {})
-    const { store, listeners, advance } = makeFeed("e3.0")
+    const { store, advance } = makeFeed("e3.0")
     const after = vi.fn()
     watchLeaderPersisted(store, "e3.1", () => {
       throw new Error("journal clear failed")
@@ -158,34 +221,34 @@ describe("watchLeaderPersisted", () => {
     watchLeaderPersisted(store, "e3.2", after)
     expect(() => advance("e3.2")).not.toThrow()
     expect(after).toHaveBeenCalledOnce()
-    expect(listeners.size).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it("stops waiting when told to", () => {
-    const { store, listeners, advance } = makeFeed("e3.0")
+    const { store, advance } = makeFeed("e3.0")
     const onPersisted = vi.fn()
     const stop = watchLeaderPersisted(store, "e3.2", onPersisted)
     stop()
     advance("e3.5")
     expect(onPersisted).not.toHaveBeenCalled()
-    expect(listeners.size).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
-  it("shares one subscription between waiters and settles them in order", () => {
-    const { store, listeners, advance } = makeFeed("e3.0")
+  it("shares one poll between waiters and settles them in order", () => {
+    const { store, advance } = makeFeed("e3.0")
     const calls: string[] = []
     watchLeaderPersisted(store, "e3.1", () => calls.push("a"))
     watchLeaderPersisted(store, "e3.2", () => calls.push("b"))
     const stopC = watchLeaderPersisted(store, "e3.3", () => calls.push("c"))
     watchLeaderPersisted(store, "e3.4", () => calls.push("d"))
-    expect(listeners.size).toBe(1)
+    expect(vi.getTimerCount()).toBe(1)
 
     stopC()
     advance("e3.2")
     expect(calls).toEqual(["a", "b"])
     advance("e3.4")
     expect(calls).toEqual(["a", "b", "d"])
-    expect(listeners.size).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it("settles everything once the session is fully synced", () => {
@@ -209,47 +272,20 @@ describe("watchLeaderPersisted", () => {
     expect(onPersisted).toHaveBeenCalledOnce()
   })
 
-  it("ignores a late status from a retired subscription", () => {
-    // LiveStore's unsubscribe interrupts its fiber asynchronously, so a
-    // status already in flight can still reach a listener after it.
-    let current: FeedStatus = { upstreamHead: "e3.0", localHead: "e3.9", isSynced: false }
-    const listeners = new Set<(status: FeedStatus) => void>()
-    const retired: Array<(status: FeedStatus) => void> = []
-    const store = {
-      syncStatus: () => current,
-      subscribeSyncStatus: (cb: (status: FeedStatus) => void) => {
-        listeners.add(cb)
-        return () => {
-          listeners.delete(cb)
-          retired.push(cb)
-        }
-      },
-    } as unknown as Parameters<typeof watchLeaderPersisted>[0]
-    const advance = (upstreamHead: string) => {
-      current = { ...current, upstreamHead }
-      for (const cb of [...listeners]) cb(current)
-    }
-
+  it("starts a fresh poll for a commit after an earlier one settled", () => {
+    const { store, advance } = makeFeed("e3.0")
     const first = vi.fn()
     watchLeaderPersisted(store, "e3.1", first)
     advance("e3.1")
     expect(first).toHaveBeenCalledOnce()
-    expect(retired).toHaveLength(1)
+    expect(vi.getTimerCount()).toBe(0)
 
-    // A new queue starts; then the retired feed delivers one last status.
     const second = vi.fn()
-    const stopSecond = watchLeaderPersisted(store, "e3.3", second)
-    retired[0](current)
-    // The new queue is still the one on record: a third waiter joins it
-    // instead of opening another subscription, and stopping works.
-    const third = vi.fn()
-    watchLeaderPersisted(store, "e3.4", third)
-    expect(listeners.size).toBe(1)
-    stopSecond()
-    advance("e3.4")
-    expect(second).not.toHaveBeenCalled()
-    expect(third).toHaveBeenCalledOnce()
-    expect(listeners.size).toBe(0)
+    watchLeaderPersisted(store, "e3.3", second)
+    expect(vi.getTimerCount()).toBe(1)
+    advance("e3.3")
+    expect(second).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it("keeps the caller's backup when the store can't report its status", () => {
@@ -258,12 +294,27 @@ describe("watchLeaderPersisted", () => {
       syncStatus: () => {
         throw new Error("shut down")
       },
-      subscribeSyncStatus: () => () => {},
     } as unknown as Parameters<typeof watchLeaderPersisted>[0]
     const onPersisted = vi.fn()
-    watchLeaderPersisted(broken, "e1", onPersisted)
+    const onCannotConfirm = vi.fn()
+    watchLeaderPersisted(broken, "e1", onPersisted, onCannotConfirm)
     expect(onPersisted).not.toHaveBeenCalled()
+    expect(onCannotConfirm).toHaveBeenCalledOnce()
     expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
+  })
+
+  it("hands every waiter to its fallback when the store shuts down mid-wait", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const { store, shutDown } = makeFeed("e3.0")
+    const onPersisted = vi.fn()
+    const fallbacks = [vi.fn(), vi.fn()]
+    watchLeaderPersisted(store, "e3.1", onPersisted, fallbacks[0])
+    watchLeaderPersisted(store, "e3.2", onPersisted, fallbacks[1])
+    shutDown()
+    expect(onPersisted).not.toHaveBeenCalled()
+    for (const fallback of fallbacks) expect(fallback).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
     warn.mockRestore()
   })
 })

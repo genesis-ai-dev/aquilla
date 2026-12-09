@@ -35,6 +35,13 @@ import type { CqrsRawEvent } from "./outbox-types"
 import type { OutboxRecord } from "./outbox"
 import { CQRS_SCHEMA_VERSION } from "./outbox-types"
 import { flushOutboxBatch } from "./outbox-flush"
+import { forgetStallRescueForTests } from "./offline-stall-rescue"
+
+// A commit routed to the offline queue keeps waiting on its store's leader
+// (a 100 ms poll); stop every wait so none lands in the next test's outbox.
+afterEach(() => {
+  forgetStallRescueForTests()
+})
 import { journalBatch, journalTargetCommit, readJournal, clearJournal, forgetInFlightJournalForTests } from "./outbox-recovery"
 
 // ── Tauri offline routing (Phase 4) test harness ───────────────────────────

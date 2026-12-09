@@ -128,6 +128,19 @@ export function changesOf(p: WireProposal, hasLine: (lineId: string) => boolean)
   return { changes, notOnPhone }
 }
 
+/**
+ * The card's title in plain words ("Drafts for 10 lines, GEN 1:1 to GEN 1:10"). The server's own summary names event
+ * kinds and file names ("Stage 10 events: 10× target.cell.commit …"), so it's used only when nothing here applies.
+ */
+export function proposalTitle(p: WireProposal, changes: ProposedChange[]): string {
+  if (changes.length === 0) return p.summary || 'Changes to check'
+  const what = p.alternatives ? 'Other wordings' : changes.every((c) => c.ai) ? 'Drafts' : 'Changes'
+  const n = `${changes.length} line${changes.length === 1 ? '' : 's'}`
+  const first = changes[0]!.ref
+  const last = changes[changes.length - 1]!.ref
+  return `${what} for ${changes.length === 1 ? first : `${n}, ${first} to ${last}`}`
+}
+
 export interface AgentBackend {
   readonly where: 'server'
   /** Asks one question in a chat; `onEvent` hears steps and cards as they arrive. Rejects only on a failed request. */
@@ -150,6 +163,11 @@ export class ServerAgent implements AgentBackend {
     private readonly identityBase: string,
     private readonly token: () => string,
     private readonly projectId: string,
+    /**
+     * The language lane the phone works in (its id, or the legacy tag), sent as the website's context.lane. Without
+     * it the server can't find the translations it drafts over: it reads every line as empty.
+     */
+    private readonly lane: () => string | undefined = () => undefined,
     private readonly fetchImpl: StreamFetch = (url, init) => (globalThis as unknown as { fetch: StreamFetch }).fetch(url, init),
   ) {}
 
@@ -161,11 +179,18 @@ export class ServerAgent implements AgentBackend {
       if (e.kind === 'proposal') result.proposals.push(e)
       o.onEvent?.(e)
     }
+    // Text from a later turn (after a step or a card) starts a new paragraph instead of running on ("patterns.I")
+    let afterOther = false
     const onFrame = (f: AgentFrame) => {
+      if (f.type !== 'assistant_delta') afterOther = afterOther || f.type === 'code_start' || f.type === 'proposal' || f.type === 'progress'
       switch (f.type) {
-        case 'assistant_delta':
-          emit({ kind: 'text', text: String((f as { text: string }).text ?? '') })
+        case 'assistant_delta': {
+          let text = String((f as { text: string }).text ?? '')
+          if (afterOther && result.text && !/\s$/.test(result.text) && text && !/^\s/.test(text)) text = `\n\n${text}`
+          afterOther = false
+          emit({ kind: 'text', text })
           break
+        }
         case 'code_start': {
           const c = f as { kind: string; summary: string }
           emit({ kind: 'step', text: stepText(c.kind, c.summary) })
@@ -182,7 +207,7 @@ export class ServerAgent implements AgentBackend {
         case 'proposal': {
           const p = (f as { proposal: WireProposal }).proposal
           const { changes, notOnPhone } = changesOf(p, o.hasLine)
-          emit({ kind: 'proposal', title: p.summary || `Change ${changes.length} line${changes.length === 1 ? '' : 's'}`, changes, alternatives: !!p.alternatives, notOnPhone })
+          emit({ kind: 'proposal', title: proposalTitle(p, changes), changes, alternatives: !!p.alternatives, notOnPhone })
           break
         }
         case 'memory.proposed':
@@ -206,7 +231,7 @@ export class ServerAgent implements AgentBackend {
       projectId: this.projectId,
       sessionId: o.sessionId,
       messages: [{ role: 'user', content: o.text }],
-      ...(o.fileId ? { context: { fileId: o.fileId, ...(o.cellId ? { cellId: o.cellId } : {}) } } : {}),
+      ...(o.fileId || this.lane() ? { context: { ...(o.fileId ? { fileId: o.fileId } : {}), ...(o.cellId ? { cellId: o.cellId } : {}), ...(this.lane() ? { lane: this.lane() } : {}) } } : {}),
     })
     let res: StreamResponse
     try {

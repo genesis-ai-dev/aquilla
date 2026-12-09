@@ -416,8 +416,8 @@ export class HttpServer implements AppServer {
   }
 
   /** The website's agent for one project, signed in as this person. */
-  agentFor(projectId: string) {
-    return new ServerAgent(this.identityBase, () => this.token, projectId)
+  agentFor(projectId: string, lane: () => string | undefined = () => undefined) {
+    return new ServerAgent(this.identityBase, () => this.token, projectId, lane)
   }
 
   transportFor(projectId: string, _data: ProjectData, storage: KeyValueStorage): SyncTransport {
@@ -505,7 +505,12 @@ export class HttpSyncTransport implements SyncTransport {
 
   private agentApi?: ServerAgent
   get agent() {
-    this.agentApi ??= this.server.agentFor(this.projectId)
+    this.agentApi ??= this.server.agentFor(this.projectId, () => {
+      // The lane the phone's lines are in: the row id when the server gave one, else the legacy language tag
+      for (const c of Object.values(this.state.cells)) if (c.laneId) return c.laneId
+      for (const c of Object.values(this.state.cells)) if (c.targetLang) return c.targetLang
+      return undefined
+    })
     return this.agentApi
   }
 

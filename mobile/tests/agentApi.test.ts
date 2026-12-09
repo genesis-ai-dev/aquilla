@@ -67,7 +67,7 @@ describe('agent over the server', () => {
       },
       { type: 'done', runId: 'r1', status: 'ok' },
     )
-    const agent = new ServerAgent('http://id', () => 'tok', 'proj', streamingFetch(body, 5, seen) as never)
+    const agent = new ServerAgent('http://id', () => 'tok', 'proj', undefined, streamingFetch(body, 5, seen) as never)
     const steps: string[] = []
     const r = await agent.run({ text: 'Draft', sessionId: 's1', fileId: 'f1', hasLine: (id) => id === 'f1|GEN 1:1', onEvent: (e) => e.kind === 'step' && steps.push(e.text) })
     expect(seen.url).toBe('http://id/api/v1/ai/agent/run')
@@ -81,16 +81,16 @@ describe('agent over the server', () => {
 
   test('no body stream: the whole answer is read and replayed', async () => {
     const text = frames({ type: 'assistant_delta', text: 'Hi' }, { type: 'error', message: 'Model busy' })
-    const agent = new ServerAgent('http://id', () => 't', 'p', (async () => ({ ok: true, status: 200, text: async () => text, body: null })) as never)
+    const agent = new ServerAgent('http://id', () => 't', 'p', undefined, (async () => ({ ok: true, status: 200, text: async () => text, body: null })) as never)
     const r = await agent.run({ text: 'x', sessionId: 's', hasLine: () => true })
     expect(r.text).toBe('Hi')
     expect(r.error).toBe('Model busy')
   })
 
   test('refusals and a dropped connection read plainly', async () => {
-    const refused = new ServerAgent('http://id', () => 't', 'p', (async () => ({ ok: false, status: 403, text: async () => '{"error":"forbidden","message":"No access to this project"}' })) as never)
+    const refused = new ServerAgent('http://id', () => 't', 'p', undefined, (async () => ({ ok: false, status: 403, text: async () => '{"error":"forbidden","message":"No access to this project"}' })) as never)
     await expect(refused.run({ text: 'x', sessionId: 's', hasLine: () => true })).rejects.toThrow('No access to this project')
-    const down = new ServerAgent('http://id', () => 't', 'p', (async () => {
+    const down = new ServerAgent('http://id', () => 't', 'p', undefined, (async () => {
       throw new TypeError('Network request failed')
     }) as never)
     const e = await down.run({ text: 'x', sessionId: 's', hasLine: () => true }).catch((x: unknown) => x)
@@ -218,4 +218,14 @@ describe('the agent panel with the server’s agent', () => {
     expect(agent.state.memory.at(-1)).toMatchObject({ text: 'Use Yahweh for LORD', accepted: true })
     expect(agent.canUndoMemory).toBe(false)
   })
+})
+
+import { proposalTitle } from '../src/data/agentApi'
+
+test('a card title says what and where in plain words, not the server’s event summary', () => {
+  const p = { proposalId: 'p', runId: 'r', events: [], summary: 'Stage 2 events: 2× target.cell.commit (GEN 1:1 – GEN 1:2) in x.md' }
+  const c = (ref: string, ai = true) => ({ lineId: ref, ref, before: '', text: 'x', ai })
+  expect(proposalTitle(p, [c('GEN 1:1'), c('GEN 1:2')])).toBe('Drafts for 2 lines, GEN 1:1 to GEN 1:2')
+  expect(proposalTitle(p, [c('GEN 1:1', false)])).toBe('Changes for GEN 1:1')
+  expect(proposalTitle(p, [])).toBe(p.summary)
 })

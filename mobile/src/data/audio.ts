@@ -513,7 +513,7 @@ export class AudioStore {
 
   /** What a take sounds like: the file on the phone when it is here, else the server's URL (streamed). */
   source(take: Take): string | undefined {
-    return take.file ?? this.transport.playable?.(take) ?? take.url
+    return take.file ?? (this.transport.playable ? this.transport.playable(take) : take.url)
   }
 
   get recordTrack() {

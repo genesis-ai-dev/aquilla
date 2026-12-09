@@ -332,7 +332,7 @@ export class HttpAudioTransport implements AudioTransport {
     for (const fileId of this.sync.fileIds()) {
       // The read is project-wide; playing a take needs the file's own token, fetched here so it's ready to play
       const token = await this.host.syncToken(this.projectId, '__offline_download__')
-      void this.host.syncToken(this.projectId, fileId).catch(() => undefined)
+      await this.host.syncToken(this.projectId, fileId).catch(() => undefined)
       const r = await request<{ cells: Record<string, WireCell> }>(
         `${this.host.syncBase}/api/v1/projects/${encodeURIComponent(this.projectId)}/files/${encodeURIComponent(fileId)}/audio-attachments`,
         { token, timeoutMs: 30_000 },

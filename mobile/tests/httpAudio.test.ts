@@ -2,7 +2,7 @@
 // then the take as cell.audio.* events in the website's shapes; later changes send only what changed; others' takes
 // come back from audio-attachments; a dropped connection leaves everything waiting.
 
-import { describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, test } from 'bun:test'
 import { HttpAudioTransport, type AudioHost, type AudioSync } from '../src/data/httpAudio'
 import { AudioStore, emptyAudio } from '../src/data/audio'
 import { MemoryStorage } from '../src/data/storage'
@@ -61,6 +61,9 @@ function setup() {
 const rec = { file: '/takes/a.m4a', format: 'm4a' as const, durationSec: 4, sizeBytes: 30_000, peaks: [0.2, 0.6] }
 
 describe('sending a take to the real server', () => {
+  // The fakes are process-wide: give the next test files the real network back
+  afterAll(() => setFetcher((url, init) => fetch(url, init) as never))
+
   test('the file goes up with the file’s token, then attach and my approval, in the website’s shapes', async () => {
     const { store, uploads, sent } = setup()
     const { take } = store.keep(LINE, rec, { trim: [0.5, 4] })

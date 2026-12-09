@@ -1,9 +1,32 @@
-// Aquilla on the phone, area 3: reading and editing text. The sample project (data/sample.ts) stands in for a
-// downloaded project until the app talks to the sync API. Screens are full pages; menus are native bottom sheets.
+// Aquilla on the phone. Signed out, the app starts at Sign in; signed in, at the tabs (Home, Inbox, You). A project
+// pushes over the tabs and a file over the project, so ‹ walks back up. Screens are full pages; menus are native
+// bottom sheets.
 
 import { useState } from 'react'
 import { NavigationContainer, createStackNavigator } from 'nitro-ui-navigation'
-import { AppProvider, createSampleApp } from './app/state'
+import { AppProvider, createApp } from './app/state'
+import { TabsScreen } from './screens/frame/TabsScreen'
+import { SignInScreen, PinLinkScreen } from './screens/getin/SignInScreen'
+import { ProjectScreen, ProjectMenu, FileRowMenu } from './screens/project/ProjectScreen'
+import {
+  AccountsSheet,
+  AppLanguageSheet,
+  AssignedSheet,
+  BetaSheet,
+  DataSheet,
+  FeedbackSheet,
+  HomeFilterSheet,
+  InboxMenu,
+  InvitationsSheet,
+  MessagesSheet,
+  NoticeMenu,
+  OrgSheet,
+  PrefsSheet,
+  ProjectRowMenu,
+  RecentSheet,
+  SignOutSheet,
+  TourSheet,
+} from './screens/frame/FrameSheets'
 import { sheetHeights, type Routes } from './app/routes'
 import { WorkScreen } from './screens/work/WorkScreen'
 import { ReadScreen } from './screens/read/ReadScreen'
@@ -34,11 +57,34 @@ const sheet = (heights: readonly number[]) => ({
 })
 
 export function App() {
-  const [app] = useState(createSampleApp)
+  const [app] = useState(createApp)
   return (
     <AppProvider app={app}>
       <NavigationContainer>
-        <Stack.Navigator screenOptions={{ headerShown: false }}>
+        <Stack.Navigator screenOptions={{ headerShown: false }} initialRouteName={app.session.isSignedIn ? 'Tabs' : 'SignIn'}>
+          <Stack.Screen name="Tabs" component={TabsScreen} />
+          <Stack.Screen name="SignIn" component={SignInScreen} />
+          <Stack.Screen name="PinLink" component={PinLinkScreen} />
+          <Stack.Screen name="Project" component={ProjectScreen} />
+          <Stack.Screen name="Data" component={DataSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="Prefs" component={PrefsSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="Feedback" component={FeedbackSheet} options={sheet(sheetHeights.short)} />
+          <Stack.Screen name="OrgSheet" component={OrgSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="RecentSheet" component={RecentSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="AssignedSheet" component={AssignedSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="HomeFilterSheet" component={HomeFilterSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="ProjectRowMenu" component={ProjectRowMenu} options={sheet(sheetHeights.half)} />
+          <Stack.Screen name="ProjectMenu" component={ProjectMenu} options={sheet(sheetHeights.half)} />
+          <Stack.Screen name="FileRowMenu" component={FileRowMenu} options={sheet(sheetHeights.half)} />
+          <Stack.Screen name="NoticeMenu" component={NoticeMenu} options={sheet(sheetHeights.short)} />
+          <Stack.Screen name="InboxMenu" component={InboxMenu} options={sheet(sheetHeights.half)} />
+          <Stack.Screen name="InvitationsSheet" component={InvitationsSheet} options={sheet(sheetHeights.half)} />
+          <Stack.Screen name="AccountsSheet" component={AccountsSheet} options={sheet(sheetHeights.half)} />
+          <Stack.Screen name="SignOut" component={SignOutSheet} options={sheet(sheetHeights.short)} />
+          <Stack.Screen name="AppLanguage" component={AppLanguageSheet} options={sheet(sheetHeights.half)} />
+          <Stack.Screen name="Beta" component={BetaSheet} options={sheet(sheetHeights.short)} />
+          <Stack.Screen name="Messages" component={MessagesSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="Tour" component={TourSheet} options={sheet(sheetHeights.half)} />
           <Stack.Screen name="Work" component={WorkScreen} />
           <Stack.Screen name="Read" component={ReadScreen} />
           <Stack.Screen name="Editor" component={EditorScreen} />

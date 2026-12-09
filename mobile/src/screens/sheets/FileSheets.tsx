@@ -57,7 +57,7 @@ export function ChaptersSheet() {
   return (
     <SheetScreen
       title={file.book}
-      sub={`${file.targetLanguage} Bible, ${lines.toLocaleString('en-US')} lines`}
+      sub={`${store.project.name}, ${lines.toLocaleString('en-US')} lines`}
       onClose={() => nav.goBack()}
       pinned={<BigButton icon="milestone" label="New milestone…" onPress={() => elsewhere(nav, 'New milestone', 'Milestones split a book into parts people can be assigned. Designed with project management (area 7).')} />}
     >
@@ -242,7 +242,7 @@ export function FileMenuSheet() {
       else uiStore.toast(r.reason)
     })
   return (
-    <SheetScreen title={file.book} sub={`${file.targetLanguage} Bible`} onClose={() => nav.goBack()}>
+    <SheetScreen title={file.book} sub={store.project.name} onClose={() => nav.goBack()}>
       <GroupLabel>View</GroupLabel>
       <Group>
         <Row icon="sliders-horizontal" label="View options" onPress={() => close(() => nav.navigate('ViewOptions'))} />
@@ -327,7 +327,7 @@ export function ExportSheet() {
   return (
     <SheetScreen
       title="Export"
-      sub={`${file.book}, ${file.targetLanguage} Bible`}
+      sub={`${file.book}, ${store.project.name}`}
       onClose={() => nav.goBack()}
       pinned={
         <>
@@ -427,7 +427,7 @@ function LowMemoryRow() {
 export function ConnectionSheet() {
   const p = usePalette()
   const store = useProject()
-  const { transport, isOnDisk } = useApp()
+  const { session, isOnDisk } = useApp()
   const [ui, uiStore] = useUi()
   const nav = useNav()
   const s = store.settings
@@ -453,7 +453,7 @@ export function ConnectionSheet() {
   }
   const roleName = (r: string) => r[0]!.toUpperCase() + r.slice(1).replace(/_/g, ' ')
   return (
-    <SheetScreen title="Connection and data" sub={`${file.book}, ${file.targetLanguage} Bible`} onClose={() => nav.goBack()}>
+    <SheetScreen title="Connection and data" sub={`${file.book}, ${store.project.name}`} onClose={() => nav.goBack()}>
       <InfoCard>
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Dot color={dot} size={10} />
@@ -478,10 +478,10 @@ export function ConnectionSheet() {
         <Row icon="smartphone" label="Space used by Aquilla" right={size(file.sizeBytes + 600_000)} />
       </Group>
       <Hint>An iPhone can’t tell Wi-Fi from mobile data, so Save mobile data stays on until you turn it off.</Hint>
-      <GroupLabel>Sample project only</GroupLabel>
+      <GroupLabel>{session.server.kind === 'sample' ? 'Sample project only' : 'Testing'}</GroupLabel>
       <Group>
-        <SwitchRow icon="wifi-off" label="Pretend there is no signal" sub="To try working offline" value={!transport.isOnline} onChange={(v) => transport.setOnline(!v)} />
-        <Row icon="user" label="Act as" sub="See what a Contributor or Viewer sees" right={`${store.me.name} (${roleName(people.find((x) => x.id === store.me.id)?.role ?? '')})`} onPress={nextPerson} />
+        <SwitchRow icon="wifi-off" label="Pretend there is no signal" sub="To try working offline" value={session.pretendOffline} onChange={(v) => session.setPretendOffline(v)} />
+        {session.server.kind === 'sample' ? <Row icon="user" label="Act as" sub="See what a Contributor or Viewer sees" right={`${store.me.name} (${roleName(people.find((x) => x.id === store.me.id)?.role ?? '')})`} onPress={nextPerson} /> : null}
       </Group>
     </SheetScreen>
   )

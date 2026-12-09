@@ -1,11 +1,10 @@
-// App-wide state: the project store (data/store.ts) and a small UI store for what several screens share — the
+// App-wide state: the session (session.ts: who is signed in, the lists, the open project's store) and a small UI store for what several screens share — the
 // open chapter, the ticked lines, the card half a sheet was opened from, and the message at the bottom (toast).
 
 import { createContext, useContext, useSyncExternalStore, type ReactNode } from 'react'
-import { makeSampleProject, orrinOldVersion, SAMPLE_ME } from '../data/sample'
 import { openDeviceStorage } from '../data/deviceStorage'
-import { ProjectStore } from '../data/store'
-import { SampleTransport } from '../data/transport'
+import type { ProjectStore } from '../data/store'
+import { SessionStore } from './session'
 
 export type Toast = { id: number; text: string; action?: { label: string; run: () => void } }
 
@@ -86,28 +85,47 @@ class UiStore {
   }
 }
 
-const PRETEND_OFFLINE_KEY = 'aquilla.sample.pretendOffline'
-
 export type App = {
-  store: ProjectStore
+  session: SessionStore
   ui: UiStore
-  transport: SampleTransport
   /** False when the phone's storage couldn't open: work then lasts only until the app closes. */
   isOnDisk: boolean
+  /** The open project's store (one project at a time, q199). Throws when none is open. */
+  readonly store: ProjectStore
 }
 
-/** The sample project with a pretend server. A real build swaps SampleTransport for the sync API's transport. */
-export function createSampleApp(): App {
-  const data = makeSampleProject()
+const PRETEND_OFFLINE_KEY = 'aquilla.pretendOffline'
+
+/** The whole app: the signed-in session (real server or the sample) and the open project. */
+export function createApp(): App {
   const { storage, isOnDisk } = openDeviceStorage()
-  const transport = new SampleTransport(data, { remoteEditLineId: 'ps1.3', bibles: { 'orrin-old': orrinOldVersion(data) } })
-  // "Pretend there is no signal" lasts across a restart too, so waiting edits stay waiting until it is switched off
-  if (storage.get(PRETEND_OFFLINE_KEY) === '1') transport.setOnline(false)
-  transport.onConnectivityChange((isOnline) => (isOnline ? storage.remove(PRETEND_OFFLINE_KEY) : storage.set(PRETEND_OFFLINE_KEY, '1')))
-  const store = new ProjectStore(data, SAMPLE_ME, transport, storage)
-  const ui = new UiStore({ fileId: 'psalms', chapterId: 'ps1' })
-  store.onNotice((text) => ui.toast(text))
-  return { store, ui, transport, isOnDisk }
+  const session = new SessionStore(storage)
+  const ui = new UiStore({ fileId: '', chapterId: '' })
+  // "Pretend there is no signal" lasts across a restart, so waiting edits stay waiting until it is switched off
+  if (storage.get(PRETEND_OFFLINE_KEY) === '1') session.setPretendOffline(true)
+  let pretend = session.pretendOffline
+  let wired: ProjectStore | undefined
+  session.subscribe(() => {
+    if (session.pretendOffline !== pretend) {
+      pretend = session.pretendOffline
+      if (pretend) storage.set(PRETEND_OFFLINE_KEY, '1')
+      else storage.remove(PRETEND_OFFLINE_KEY)
+    }
+    if (session.project && session.project !== wired) {
+      wired = session.project
+      wired.onNotice((text) => ui.toast(text))
+    }
+  })
+  if (session.isSignedIn) void session.refresh()
+  return {
+    session,
+    ui,
+    isOnDisk,
+    get store() {
+      if (!session.project) throw new Error('No project is open')
+      return session.project
+    },
+  }
 }
 
 const AppContext = createContext<App | undefined>(undefined)
@@ -122,11 +140,19 @@ export function useApp(): App {
   return app
 }
 
-/** The project store; the component re-renders whenever the project changes. */
+/** The session; the component re-renders whenever it (or the open project) changes. */
+export function useSession(): SessionStore {
+  const { session } = useApp()
+  useSyncExternalStore(session.subscribe, session.getRevision)
+  return session
+}
+
+/** The open project's store; the component re-renders whenever the project changes. */
 export function useProject(): ProjectStore {
-  const { store } = useApp()
-  useSyncExternalStore(store.subscribe, store.getRevision)
-  return store
+  const { session } = useApp()
+  useSyncExternalStore(session.subscribe, session.getRevision)
+  if (!session.project) throw new Error('No project is open')
+  return session.project
 }
 
 export function useUi(): [UiState, UiStore] {

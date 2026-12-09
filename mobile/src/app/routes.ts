@@ -5,7 +5,31 @@ import type { RouteProp } from '@react-navigation/core'
 import type { StackNavigationProp } from 'nitro-ui-navigation'
 
 export type Routes = {
-  // Screens
+  // The frame and getting in (areas 1 and 2)
+  Tabs: { tab?: 'home' | 'inbox' | 'you' } | undefined
+  SignIn: undefined
+  PinLink: { code: string }
+  Project: { projectId: string }
+  Data: undefined
+  Prefs: undefined
+  Feedback: undefined
+  OrgSheet: undefined
+  RecentSheet: undefined
+  AssignedSheet: undefined
+  HomeFilterSheet: undefined
+  ProjectRowMenu: { projectId: string }
+  ProjectMenu: { projectId: string }
+  FileRowMenu: { projectId: string; fileId: string }
+  NoticeMenu: { id: string }
+  InboxMenu: undefined
+  InvitationsSheet: undefined
+  AccountsSheet: undefined
+  SignOut: undefined
+  AppLanguage: undefined
+  Beta: undefined
+  Messages: undefined
+  Tour: undefined
+  // A file (area 3)
   Work: undefined
   Read: undefined
   Editor: { lineId: string; editSource?: boolean }

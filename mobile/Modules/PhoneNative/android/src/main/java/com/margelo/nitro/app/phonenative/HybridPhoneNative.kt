@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.os.Build
+import android.text.InputType
 import android.util.TypedValue
 import android.widget.EditText
 import androidx.core.content.FileProvider
@@ -64,6 +65,22 @@ class HybridPhoneNative : HybridPhoneNativeSpec() {
     val view = native.nativeState.view as? EditText ?: return false
     val length = view.text?.length ?: 0
     view.setSelection(start.toInt().coerceIn(0, length), end.toInt().coerceIn(0, length))
+    return true
+  }
+
+  override fun setInputKind(input: HybridTextInputSpec, kind: String): Boolean {
+    val native = input as? NativeView ?: return false
+    val view = native.nativeState.view as? EditText ?: return false
+    val typeface = view.typeface
+    view.inputType = when (kind) {
+      "password" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+      "email" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+      "number" -> InputType.TYPE_CLASS_NUMBER
+      else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+    }
+    // Changing the input type resets the face on some versions; keep the app's font
+    view.typeface = typeface
+    native.nativeState.layoutNode.markDirty()
     return true
   }
 

@@ -37,6 +37,11 @@ export declare class PhoneNative extends HybridObject {
    * keeps the old caret index, which leaves the caret behind text inserted before it. Returns false when it can't.
    */
   setSelection(input: TextInput, start: number, end: number): boolean
+  /**
+   * What a mounted TextInput is for: 'password' hides the letters, 'email' and 'number' bring up the matching
+   * keyboard, 'text' is the plain field. NitroUI 0.3.0's TextInput has no such props (sign-in, the PIN fallback).
+   */
+  setInputKind(input: TextInput, kind: string): boolean
   /** Puts plain text on the system clipboard. */
   copyText(text: string): void
   /** Opens the system share sheet with plain text. */

@@ -248,10 +248,10 @@ export function WorkScreen() {
       <View style={{ background: p.mist }} layout={{ flex: 1, paddingTop: insets.top }}>
         {/* .hd */}
         <View layout={{ height: metrics.headerHeight, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 12, paddingRight: 14 }}>
-          {selecting ? null : <RoundButton icon="chevron-left" onPress={() => uiStore.toast('The list of files is designed in area 1.')} />}
+          {selecting ? null : <RoundButton icon="chevron-left" onPress={() => (nav.canGoBack() ? nav.goBack() : nav.reset({ index: 0, routes: [{ name: 'Tabs' }] }))} />}
           <Pressable onPress={() => uiStore.reveal('__top')} layout={{ flex: 1, minWidth: 0, paddingLeft: selecting ? 6 : 0 }}>
             <T t="headerTitle" color={p.ink} numberOfLines={1}>{selecting ? `${ui.selection?.size ?? 0} selected` : file.book}</T>
-            <T t="headerSub" color={p.quiet} numberOfLines={1} layout={{ marginTop: 2 }}>{selecting ? chapter.title : `${file.targetLanguage} Bible`}</T>
+            <T t="headerSub" color={p.quiet} numberOfLines={1} layout={{ marginTop: 2 }}>{selecting ? chapter.title : store.project.name}</T>
           </Pressable>
           {selecting ? (
             <HeaderButton label="Done" onPress={() => uiStore.stopSelecting()} />

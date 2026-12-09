@@ -116,6 +116,8 @@ export class ProjectStore {
   private failure: string | undefined
   private bibleLoading = new Set<string>()
   settings: PhoneSettings
+  /** The transport this store sends through (the app reaches it for Pretend offline). */
+  transportRef?: unknown
 
   constructor(
     initial: ProjectData,

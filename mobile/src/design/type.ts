@@ -90,6 +90,22 @@ export const type = {
   toastAction: t(fonts.grotBold, 16, 1.3),
   small: t(fonts.grot, 14, 1.35),
   avatar: t(fonts.grotBold, 14, 1.2),
+
+  // The app frame and getting in (areas 1 and 2)
+  projectTitle: t(fonts.litSemibold, 32, 1.12), // project h1
+  pickTitle: t(fonts.litSemibold, 25, 1.25), // Home's "Pick up where you left off" chapter
+  emptyTitle: t(fonts.litSemibold, 21, 1.3), // .empty-note title
+  orgSwitch: t(fonts.grotBold, 16.5, 1.2), // Home's organization name
+  section: t(fonts.grotSemi, 14.5, 1.3), // .sec
+  listTitle: t(fonts.grotSemi, 17, 1.25), // .lrow .lb b
+  listSub: t(fonts.grot, 14.5, 1.3), // .lrow .lb small
+  tabDock: t(fonts.grotSemi, 12.5, 1.15), // .tabdock button
+  tile: t(fonts.grotSemi, 14, 1.15), // project tiles
+  tileSub: t(fonts.grotSemi, 12.5, 1.15),
+  pct: t(fonts.grotSemi, 14, 1.3), // "Text 26% validated"
+  strip: t(fonts.grotSemi, 14, 1.2), // the offline strip
+  pinDigit: t(fonts.grotSemi, 30, 1.1), // the PIN pad's keys
+  pinBox: t(fonts.litSemibold, 30, 1.1),
 } satisfies Record<string, TypeStyle>
 
 export type TypeName = keyof typeof type

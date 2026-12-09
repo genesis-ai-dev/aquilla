@@ -442,9 +442,9 @@ describe("TimelineEditor", () => {
     expect(videos.every((v) => v.getAttribute("data-testid") === "tl-film-grabber" && v.muted)).toBe(true)
   })
 
-  it("offers the film row in Sources, with its state, and disables it below contributor", () => {
+  it("keeps the film row out of the film menu for someone who may link, and shows it greyed, with its state, to someone who may not", () => {
     const onRequestLinkVideo = vi.fn()
-    const { rerender } = render(
+    const first = render(
       <TimelineEditor
         fileId="f2"
         coreMediaUrl={null}
@@ -452,21 +452,45 @@ describe("TimelineEditor", () => {
         cells={[]}
         onRetimeSubtitle={() => {}}
         onRequestLinkVideo={onRequestLinkVideo}
+        onRequestExtractSubtitles={() => {}}
+        canExtractSubtitles
       />,
     )
-    // REWRITTEN 2026-08-15: the standalone Link-video button folded into the
-    // Sources menu, along with the audio-VTT and character imports — all three
-    // attach material to the file already open, as distinct from Import, which
-    // mints a new one. The row carries the file's STATE, which is the gain: a
-    // button label had to choose between "Link" and "Change" and told you
-    // nothing about audio cues or characters at all.
-    fireEvent.click(screen.getByTestId("tl-sources-menu"))
-    const film = screen.getByRole("menuitem", { name: /Film/ })
-    expect(film).toHaveTextContent("not linked")
-    fireEvent.click(film)
+    // REWRITTEN 2026-12-09 (question 267): someone who may link has the bar's
+    // "Link film" button, so the menu holds no Film row for them.
+    fireEvent.click(screen.getByTestId("tl-link-film"))
     expect(onRequestLinkVideo).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByTestId("tl-sources-menu"))
+    expect(screen.queryByRole("menuitem", { name: /Film/ })).toBeNull()
+    expect(screen.getByRole("menuitem", { name: /Subtitles/ })).toBeInTheDocument()
+    first.unmount()
 
-    rerender(
+    // Someone who may not link has no button; the row says the film's state
+    // and is greyed.
+    const second = render(
+      <TimelineEditor
+        fileId="f2"
+        coreMediaUrl={null}
+        editable
+        cells={[]}
+        onRetimeSubtitle={() => {}}
+        onRequestLinkVideo={onRequestLinkVideo}
+        canLinkVideo={false}
+        // A second, usable row keeps the menu on screen — without one it
+        // hides entirely (see "the Sources menu disappears when nothing in it
+        // is yours" below). Permission is still per ROW, not per button.
+        onRequestExtractSubtitles={() => {}}
+        canExtractSubtitles
+      />,
+    )
+    expect(screen.queryByTestId("tl-link-film")).toBeNull()
+    fireEvent.click(screen.getByTestId("tl-sources-menu"))
+    const unlinked = screen.getByRole("menuitem", { name: /Film/ })
+    expect(unlinked).toHaveTextContent("not linked")
+    expect(unlinked).toHaveAttribute("data-disabled")
+    second.unmount()
+
+    render(
       <TimelineEditor
         fileId="f2"
         coreMediaUrl="https://cdn/v.mp4"
@@ -475,19 +499,18 @@ describe("TimelineEditor", () => {
         onRetimeSubtitle={() => {}}
         onRequestLinkVideo={onRequestLinkVideo}
         canLinkVideo={false}
-        // A second, usable row keeps the menu on screen — without one it now
-        // hides entirely (see "the Sources menu disappears when nothing in it
-        // is yours" below). Permission is still per ROW, not per button.
-        onRequestImportCharacters={() => {}}
-        canImportCharacters
+        onRequestExtractSubtitles={() => {}}
+        canExtractSubtitles
       />,
     )
     fireEvent.click(screen.getByTestId("tl-sources-menu"))
     const gated = screen.getByRole("menuitem", { name: /Film/ })
     expect(gated).toHaveTextContent("linked")
+    expect(gated).not.toHaveTextContent("not linked")
     expect(gated).toHaveAttribute("data-disabled")
     // …and the row they CAN use is not greyed out beside it.
-    expect(screen.getByRole("menuitem", { name: /Characters/ })).not.toHaveAttribute("data-disabled")
+    expect(screen.getByRole("menuitem", { name: /Subtitles/ })).not.toHaveAttribute("data-disabled")
+    expect(onRequestLinkVideo).toHaveBeenCalledTimes(1)
   })
 
   // 2026-12-03: people could not find the Film row behind the icon-only
@@ -3137,17 +3160,15 @@ describe("TimelineEditor — rows come from the track model", () => {
     render(<TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={rowCells}
       onRetimeSubtitle={() => {}}
       onRequestLinkVideo={vi.fn()} canLinkVideo={false}
-      onRequestImportAudioVtt={vi.fn()} canImportAudioVtt={false}
       onRequestExtractSubtitles={vi.fn()} canExtractSubtitles={false}
-      onRequestImportCharacters={vi.fn()} canImportCharacters={false}
       // Sources shows only while one of its rows can be used.
       onRequestImportCaptions={vi.fn()} canImportCaptions />)
     fireEvent.click(screen.getByTestId("tl-sources-menu"))
     const why = (name: RegExp) => screen.getByRole("menuitem", { name })
     expect(why(/^Film/)).toHaveAccessibleDescription("Only a Project Lead or above can link or change the film.")
-    expect(why(/^Source cues/)).toHaveAccessibleDescription("Only a Maintainer or above can import Source cues.")
     expect(why(/^Subtitle/)).toHaveAccessibleDescription("Only a Maintainer or above can extract subtitles.")
-    expect(why(/^Characters/)).toHaveAccessibleDescription("Only a Maintainer or above can import characters.")
+    // Question 267 (Dec 9): the Source cues and Characters rows are gone.
+    expect(screen.getAllByRole("menuitem")).toHaveLength(3)
   })
 
   it("says a file's subtitles are already in when that is why Subtitles is greyed", () => {
@@ -4489,12 +4510,23 @@ describe("who may use the Check tools", () => {
     editable: true,
   } satisfies Partial<React.ComponentProps<typeof TimelineEditor>>
 
-  it("offers both checks when the bar is cleared", () => {
-    render(<TimelineEditor {...checkProps} canCheck />)
+  // Question 267 (Dec 9): Line up and Check characters are on the reference's
+  // card; the bar keeps them only for a file with an older hidden cue file.
+  it("offers both checks when the bar is cleared, on a file with an older hidden cue file", () => {
+    render(<TimelineEditor {...checkProps} canCheck hasAudioCueTrack characterDisagreements={2} />)
+    expect(screen.getByTestId("tl-check-count")).toHaveTextContent("2")
     fireEvent.click(screen.getByTestId("tl-check-menu"))
     expect(screen.getByText("Check links")).toBeInTheDocument()
     expect(screen.getByText("Check characters")).toBeInTheDocument()
     expect(screen.getByText("Check characters").closest("[data-align]")).toHaveAttribute("data-align", "start")
+  })
+
+  it("offers Check links alone, with no count, on any other file", () => {
+    render(<TimelineEditor {...checkProps} canCheck characterDisagreements={2} />)
+    expect(screen.queryByTestId("tl-check-count")).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId("tl-check-menu"))
+    expect(screen.getByText("Check links")).toBeInTheDocument()
+    expect(screen.queryByText("Check characters")).not.toBeInTheDocument()
   })
 
   it("hides the whole menu below it", () => {
@@ -4507,8 +4539,8 @@ describe("who may use the Check tools", () => {
       <TimelineEditor
         {...checkProps}
         canCheck={false}
-        onRequestImportCharacters={() => {}}
-        canImportCharacters
+        onRequestExtractSubtitles={() => {}}
+        canExtractSubtitles
       />,
     )
     expect(screen.getByTestId("tl-sources-menu")).toBeInTheDocument()
@@ -4522,7 +4554,7 @@ describe("the Sources menu follows the project's film and sources setting", () =
   const props = {
     cells: [{ id: "s1", fileId: "f1", original: "One", translated: "", startTime: 0, endTime: 2 }] as unknown as CellData[],
     fileId: "f1", coreMediaUrl: null, editable: true, onRetimeSubtitle: () => {},
-    onRequestImportCharacters: () => {}, canImportCharacters: true,
+    onRequestExtractSubtitles: () => {}, canExtractSubtitles: true,
   }
 
   it("shows it when the setting is on", () => {
@@ -4553,8 +4585,10 @@ describe("the Sources menu disappears when nothing in it is yours", () => {
     onRetimeSubtitle: () => {},
     editable: true,
     onRequestLinkVideo: () => {},
-    onRequestImportAudioVtt: () => {},
-    onRequestImportCharacters: () => {},
+    // Question 267 (Dec 9): the menu's rows are the film, captions, script
+    // alignment and subtitles; Source cues and Characters left it.
+    onRequestImportCaptions: () => {},
+    onRequestExtractSubtitles: () => {},
   } satisfies Partial<React.ComponentProps<typeof TimelineEditor>>
 
   it("is gone entirely for someone who can attach none of it", () => {
@@ -4562,8 +4596,8 @@ describe("the Sources menu disappears when nothing in it is yours", () => {
       <TimelineEditor
         {...sourceProps}
         canLinkVideo={false}
-        canImportAudioVtt={false}
-        canImportCharacters={false}
+        canImportCaptions={false}
+        canExtractSubtitles={false}
       />,
     )
     expect(screen.queryByTestId("tl-sources-menu")).not.toBeInTheDocument()
@@ -4576,8 +4610,8 @@ describe("the Sources menu disappears when nothing in it is yours", () => {
       <TimelineEditor
         {...sourceProps}
         canLinkVideo={false}
-        canImportAudioVtt={false}
-        canImportCharacters
+        canImportCaptions={false}
+        canExtractSubtitles
       />,
     )
     expect(screen.getByTestId("tl-sources-menu")).toBeInTheDocument()
@@ -7581,7 +7615,8 @@ describe("TimelineEditor — captions becoming a linked video's rows (AQU-1566)"
 
   it("still asks for the switch for a timeline-only track (a file with rows)", () => {
     render(<TimelineEditor {...base} onRequestImportCaptions={vi.fn()} canImportCaptions={false}
-      onRequestImportCharacters={() => {}} canImportCharacters />)
+      // A usable row keeps the menu on screen.
+      onRequestExtractSubtitles={() => {}} canExtractSubtitles />)
     fireEvent.click(screen.getByTestId("tl-sources-menu"))
     const item = screen.getByRole("menuitem", { name: "Attach captions" })
     expect(item).toHaveAttribute("data-disabled")
@@ -8287,21 +8322,24 @@ describe("TimelineEditor — the media view's top bar (board 55, option E)", () 
     expect(inTimelineSettings(() => screen.getByTestId("tl-menu-undo"))).toBeInTheDocument()
   })
 
-  it("draws Sources as its icon alone, called 'Sources' on hover and to screen readers, the film first in its menu", async () => {
+  // Question 267 (Dec 9): the menu is the film's — a film icon called "Film",
+  // with no "Sources" heading and no Source cues row under it.
+  it("draws the film menu as its icon alone, called 'Film' on hover and to screen readers, the film first in its menu", async () => {
     const { film, onLink } = drawBar()
     const sources = await screen.findByTestId("tl-sources-menu")
     expect(sources.textContent).toBe("")
     expect(sources.querySelectorAll("svg")).toHaveLength(1)
-    // D#24: one name everywhere, the same as the menu's own heading.
-    expect(sources).toHaveAccessibleName("Sources")
-    await expectTooltip(sources, /^Sources$/)
+    expect(sources.querySelector("svg.lucide-film")).not.toBeNull()
+    expect(sources).toHaveAccessibleName("Film")
+    await expectTooltip(sources, /^Film$/)
     fireEvent.click(sources)
     const menu = await screen.findByRole("menu")
     const text = menu.textContent ?? ""
-    // The film (its name, Change, Hide), then the other sources.
-    const order = ["a.mp4", "Change", "Hide film", "Sources", "Source cues"].map((word) => text.indexOf(word))
+    // The film: its name, Change, Hide.
+    const order = ["a.mp4", "Change", "Hide film"].map((word) => text.indexOf(word))
     expect(order.every((i) => i >= 0)).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
+    expect(text).not.toMatch(/Sources|Source cues/)
     fireEvent.click(within(menu).getByTestId("top-film-hide"))
     expect(film.onHide).toHaveBeenCalled()
     fireEvent.click(sources)

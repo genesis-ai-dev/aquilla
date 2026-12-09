@@ -24,26 +24,33 @@ describe("timeline menus go through translation (AQU-2259)", () => {
         cells={[]}
         onRetimeSubtitle={() => {}}
         onRequestLinkVideo={() => {}}
-        canLinkVideo
-        onRequestImportAudioVtt={() => {}}
-        canImportAudioVtt
+        // Question 267 (Dec 9): the Film row is in the menu only for someone
+        // who may not link (the bar's "Link film" button is the way in
+        // otherwise), and the menu has no Source cues or Characters row.
+        canLinkVideo={false}
+        onRequestImportCaptions={() => {}}
+        canImportCaptions
+        onRequestAlignScript={() => {}}
+        canAlignScript
         onRequestExtractSubtitles={() => {}}
         canExtractSubtitles
-        onRequestImportCharacters={() => {}}
-        canImportCharacters
       />,
     )
-    fireEvent.click(screen.getByTestId("tl-sources-menu"))
+    const trigger = screen.getByTestId("tl-sources-menu")
+    // The menu is the film's: its name comes from the catalog too.
+    expect(trigger).toHaveAccessibleName("⟦Film⟧")
+    fireEvent.click(trigger)
     const rows = screen.getAllByRole("menuitem")
-    expect(rows.length).toBeGreaterThanOrEqual(4)
+    expect(rows).toHaveLength(4)
     for (const row of rows) {
       // The row's own label, before its badge.
       expect(row.textContent?.trimStart().startsWith("⟦")).toBe(true)
     }
     expect(screen.getByRole("menuitem", { name: /⟦Film⟧/ })).toBeInTheDocument()
-    // Sam, Oct 30: the cues row is "Source cues", as on the timeline.
-    expect(screen.getByRole("menuitem", { name: /⟦Source cues⟧/ })).toBeInTheDocument()
+    expect(screen.getByRole("menuitem", { name: /⟦Attach captions⟧/ })).toBeInTheDocument()
+    expect(screen.getByRole("menuitem", { name: /⟦Align script⟧/ })).toBeInTheDocument()
     expect(screen.getByRole("menuitem", { name: /⟦Subtitles⟧/ })).toBeInTheDocument()
-    expect(screen.getByRole("menuitem", { name: /⟦Characters⟧/ })).toBeInTheDocument()
+    expect(screen.queryByRole("menuitem", { name: /⟦Source cues⟧/ })).toBeNull()
+    expect(screen.queryByRole("menuitem", { name: /⟦Characters⟧/ })).toBeNull()
   })
 })

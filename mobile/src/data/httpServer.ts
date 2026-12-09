@@ -10,7 +10,7 @@
 //     project is open), which suits weak networks better than holding a socket open.
 
 import { commentFromRecord, commentSig, fromWireMentions, mentionsUser, eventsFor, fileFromRows, lineIdOf, plain, splitLineId, type CellRow, type CommentRecord, type ServerCell } from './cells'
-import { checkConnection, jwtClaims, onReach, request, stableId, uuidv7 } from './net'
+import { checkConnection, hash53, jwtClaims, onReach, request, stableId, uuidv7 } from './net'
 import { HttpAdmin } from './admin'
 import { HttpOrg } from './org'
 import { ServerAgent } from './agentApi'
@@ -36,6 +36,8 @@ import { HttpAudioTransport } from './httpAudio'
 import type { Line, OutboxEntry, Person, ProjectData, ProjectPolicy } from './types'
 
 const SERVER_STATE_KEY = 'aquilla.serverstate.v1'
+/** Unfinished source imports, so a retry carries on into the same file (importSource). */
+const IMPORT_KEY = 'aquilla.import.v1'
 const CELL_PAGE = 2000
 
 type ServerState = {
@@ -317,15 +319,28 @@ export class HttpServer implements AppServer {
     }
   }
 
-  async importSource(projectId: string, file: NewSourceFile): Promise<{ fileId: string; count: number }> {
-    const fileId = uuidv7()
-    const now = Date.now()
+  async importSource(projectId: string, file: NewSourceFile, storage?: KeyValueStorage): Promise<{ fileId: string; count: number }> {
     const me = this.username || 'unknown'
-    const ev = (kind: string, cellId: string | null, payload: Record<string, unknown>) => ({ id: uuidv7(), schemaVersion: 1, kind, projectId, fileId, cellId, parentId: null, author: me, payload, clientTs: now })
+    // One import attempt keeps its file id, cell ids and event ids until it has gone through: trying again after a
+    // dropped connection resends the same events (the server keeps each once) into the same file, never a second one
+    const key = `${IMPORT_KEY}:${projectId}:${hash53(`${me}|${file.name}|${file.bookCode}|${JSON.stringify(file.verses)}`, 3).toString(36)}`
+    let attempt: { fileId: string; at: number } | undefined
+    try {
+      attempt = JSON.parse(storage?.get(key) ?? 'null') ?? undefined
+    } catch {
+      attempt = undefined
+    }
+    if (!attempt) {
+      attempt = { fileId: uuidv7(), at: Date.now() }
+      storage?.set(key, JSON.stringify(attempt))
+    }
+    const { fileId, at: now } = attempt
+    let n = 0
+    const ev = (kind: string, cellId: string | null, payload: Record<string, unknown>) => ({ id: stableId(now, `${fileId}|event|${n++}`), schemaVersion: 1, kind, projectId, fileId, cellId, parentId: null, author: me, payload, clientTs: now })
     const events: ReturnType<typeof ev>[] = [ev('file.create', null, { name: file.name, fileType: file.format === 'usfm' ? 'usfm' : 'txt' })]
     let anchor: string | null = null
-    for (const v of file.verses) {
-      const cellId = uuidv7()
+    for (const [i, v] of file.verses.entries()) {
+      const cellId = stableId(now, `${fileId}|cell|${i}`)
       events.push(ev('source.cell.create', cellId, { cellId, anchorCellId: anchor, value: v.text, type: 'verse', canonicalRef: `${file.bookCode} ${v.chapter}:${v.verse}` }))
       anchor = cellId
     }
@@ -334,8 +349,10 @@ export class HttpServer implements AppServer {
     for (let i = 0; i < events.length; i += 400) {
       const r = await request<{ rejected?: { id: string; reason?: string }[] }>(`${this.syncBase}/events`, { method: 'POST', token, body: { events: events.slice(i, i + 400) }, retries: 2 })
       const bad = r.data.rejected?.[0]
+      if (bad) storage?.remove(key)
       if (bad) throw new ServerError(i === 0 ? `The server didn’t take the new file (${bad.reason ?? 'refused'}).` : `Only part of the file came in (${bad.reason ?? 'refused'}). Delete it on a computer and try again.`, 'refused', 409)
     }
+    storage?.remove(key)
     return { fileId, count: file.verses.length }
   }
 

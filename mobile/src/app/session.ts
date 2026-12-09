@@ -250,7 +250,7 @@ export class SessionStore {
   async importSource(projectId: string, file: NewSourceFile) {
     if (!this.canReach) throw new ServerError('Importing source text needs a connection.', 'offline')
     this.project?.flush()
-    const r = await this.server.importSource(projectId, file)
+    const r = await this.server.importSource(projectId, file, this.storage)
     await this.refresh()
     // The phone's copy doesn't know the new file: read the project again (only when nothing waits to send; else
     // the file shows after Keep on this phone is turned off and on, and the caller says so)

@@ -145,7 +145,8 @@ export interface AppServer {
   /** Accepts an invitation link (aquilla.app/join/<token>) for the signed-in person. */
   acceptInvite(token: string): Promise<void>
   /** Makes a new source file from verses read on the phone (q222). Lines arrive in order, chapter by chapter. */
-  importSource(projectId: string, file: NewSourceFile): Promise<{ fileId: string; count: number }>
+  /** `storage` keeps an unfinished import's ids, so trying again carries on into the same file instead of a second one. */
+  importSource(projectId: string, file: NewSourceFile, storage?: KeyValueStorage): Promise<{ fileId: string; count: number }>
 
   /** Each file's progress, for Home's bars and a project's file list, without downloading the lines. */
   projectFiles(projectId: string): Promise<FileSummary[]>

@@ -161,7 +161,7 @@ export class SampleServer implements AppServer {
     return [{ id: 'inv1', orgName: 'Valley Readers', projectName: 'Psalm 23 reading', role: 'reviewer', by: 'rosa', at: this.now() - 20 * HOUR }]
   }
 
-  async importSource(_projectId: string, _file: NewSourceFile): Promise<{ fileId: string; count: number }> {
+  async importSource(_projectId: string, _file: NewSourceFile, _storage?: unknown): Promise<{ fileId: string; count: number }> {
     throw new ServerError('The sample can’t make new files. Sign in to a server to import source text.', 'refused', 403)
   }
 

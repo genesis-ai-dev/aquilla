@@ -239,3 +239,30 @@ describe('a closed project (finding 3)', () => {
     reopened.dispose()
   })
 })
+
+describe('a source import cut off (finding 11)', () => {
+  test('trying again carries on into the same file with the same ids; a finished import forgets them', async () => {
+    let drop = true
+    const posted: { fileId: string; id: string }[][] = []
+    fakeNet((url, init) => {
+      if (url.includes('/sync-token')) return { status: 200, body: { token: 'tok', expiresIn: 900 } }
+      if (url.endsWith('/events')) {
+        posted.push(JSON.parse(init.body!).events)
+        return drop ? 'drop' : { status: 200, body: { accepted: [], rejected: [] } }
+      }
+      return { status: 404, body: 'no' }
+    })
+    const { server } = transport()
+    const storage = new MemoryStorage()
+    const file = { name: 'Mark', bookCode: 'MRK', format: 'usfm' as const, verses: [{ chapter: 1, verse: 1, text: 'a' }, { chapter: 1, verse: 2, text: 'b' }] }
+    await expect(server.importSource('p1', file, storage)).rejects.toThrow()
+    drop = false
+    const r = await server.importSource('p1', file, storage)
+    const first = posted[0]!
+    const last = posted[posted.length - 1]!
+    expect(r.fileId).toBe(first[0]!.fileId)
+    expect(last.map((e) => e.id)).toEqual(first.map((e) => e.id))
+    const again = await server.importSource('p1', file, storage)
+    expect(again.fileId).not.toBe(r.fileId)
+  }, 10_000)
+})

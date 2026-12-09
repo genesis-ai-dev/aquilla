@@ -165,3 +165,45 @@ describe('long takes (finding 7)', () => {
     expect(s2.transport.isOnline).toBe(true)
   })
 })
+
+describe('a long playback outliving its token (finding 10)', () => {
+  test('the stream comes back with a new token for the same file', async () => {
+    let n = 0
+    const forgot: string[] = []
+    const host: AudioHost = { syncBase: 'http://sync', me: 'dev', syncToken: async () => `tok${++n}`, cachedSyncToken: () => 'tok0', forgetSyncToken: (_p, f) => void forgot.push(f) }
+    const sync = { isOnline: true, onConnectivityChange: () => () => {}, cellOf: () => undefined, fileIds: () => [], lineIdsOf: () => [], sendEvents: async () => ({ rejected: [], stale: [] }) } as AudioSync
+    const t = new HttpAudioTransport(host, sync, 'proj', new MemoryStorage())
+    const url = t.playable({ id: 'x', lineId: 'f 1|GEN 1:1', url: 'frontier-audio://audio-a.m4a' } as never)!
+    expect(url).toBe('http://sync/audio/proj/f%201/audio-a.m4a?t=tok0')
+    expect(await t.refreshPlayable(url)).toBe('http://sync/audio/proj/f%201/audio-a.m4a?t=tok1')
+    expect(forgot).toEqual(['f 1'])
+    expect(await t.refreshPlayable('file:///takes/a.m4a')).toBeUndefined()
+  })
+})
+
+import { SessionStore } from '../src/app/session'
+
+describe('a recording the app didn’t live to finish (finding 8)', () => {
+  test('comes back unapproved on its line when its project opens, once', async () => {
+    const storage = new MemoryStorage()
+    const session = new SessionStore(storage)
+    await session.signIn({ id: 'sample', label: 'Sample' }, 'sam', 'x').catch(() => undefined)
+    const store = await session.openProject('sample')
+    if (!store) throw new Error('sample did not open')
+    const lineId = store.chapter(store.file(Object.keys(store.project.files)[0]!).chapterIds[0]!).lineIds[1]!
+    session.recordingStarted('/takes/rec-1.wav', lineId)
+    session.closeProject()
+    // The app is killed; at the next launch the native recorder reports the file
+    const left = [{ path: '/takes/rec-1.wav', format: 'wav' as const, startedAt: 1_700_000_000_000, sizeBytes: 44 + 96_000 * 3 }]
+    session.collectOrphans(() => left[0], () => left.shift())
+    await session.openProject('sample')
+    const take = session.audio!.takes(lineId).find((t) => t.file === '/takes/rec-1.wav')!
+    expect(take.name).toBe('Recovered take')
+    expect(take.approvals).toEqual([])
+    expect(take.durationSec).toBeCloseTo(3, 1)
+    expect(session.recovered).toBe(1)
+    session.closeProject()
+    await session.openProject('sample')
+    expect(session.audio!.takes(lineId).filter((t) => t.file === '/takes/rec-1.wav')).toHaveLength(1)
+  })
+})

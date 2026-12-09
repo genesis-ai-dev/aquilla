@@ -80,6 +80,7 @@ export function RecordScreen() {
       setKeepProblem(undefined)
     },
     (minutes) => ui.toast(`Stopped at ${minutes} minutes, the longest one take can be. It’s kept on this phone.`),
+    () => lineId,
   )
 
   // Leaving or changing line: a take not kept yet asks first (m-record-leave)

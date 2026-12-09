@@ -122,7 +122,7 @@ export function MediaScreen() {
     }
   }
   const keptId = useRef<string | undefined>(undefined)
-  const R = useRecorder(audio.settings, onRecorded, (minutes) => uiStore.toast(`A take stops by itself at ${minutes} minutes. This one was kept.`))
+  const R = useRecorder(audio.settings, onRecorded, (minutes) => uiStore.toast(`A take stops by itself at ${minutes} minutes. This one was kept.`), () => recLineRef.current?.id)
   const finishRec = () => {
     clock.pause()
     clock.silent = false

@@ -6,8 +6,8 @@ import { openDeviceStorage } from '../data/deviceStorage'
 import type { ProjectStore } from '../data/store'
 import type { AudioStore } from '../data/audio'
 import { ListenQueue, type ListenState } from '../data/listen'
-import { deleteFile, player, recordingsDir, uploadFile } from '../native/audio'
-import { setFileUploader } from '../data/net'
+import { audio as nativeAudio, clearOrphanRecording, deleteFile, orphanRecording, player, recordingsDir, uploadFile, uploadFilePart } from '../native/audio'
+import { setFilePartUploader, setFileSizer, setFileUploader } from '../data/net'
 import { SessionStore } from './session'
 import { linkAudioPrefs } from './audioPrefs'
 import { AdminState, useAdminState } from './admin'
@@ -115,7 +115,14 @@ export function createApp(): App {
   const { storage, isOnDisk } = openDeviceStorage()
   // Takes' files go up through the phone's own streamed upload (Modules/AudioNative)
   setFileUploader(uploadFile)
+  // Long takes go up in resumable parts; the real size of a file decides (a take's recorded size can be stale)
+  setFilePartUploader(nativeAudio() ? (o) => uploadFilePart(o.url, o.method, o.path, o.offset, o.length, o.contentType, o.authorization) : undefined)
+  setFileSizer((path) => nativeAudio()?.fileSize(path) ?? 0)
   const session = new SessionStore(storage, { recordingsDir, deleteFile })
+  // Recordings a killed app left behind come back in their project when it opens
+  session.collectOrphans(orphanRecording, clearOrphanRecording)
+  // A long stream whose 15-minute token ran out carries on from where it stopped, with a new token
+  player.setRefresher((source) => session.audio?.refreshSource(source) ?? Promise.resolve(undefined))
   const ui = new UiStore({ fileId: '', chapterId: '' })
   const admin = new AdminState(storage, () => session.server, () => session.canReach, () => session.me?.username ?? '')
   let wasOnline = session.canReach
@@ -155,6 +162,10 @@ export function createApp(): App {
       unlinkPrefs?.()
       unlinkPrefs = session.audio ? linkAudioPrefs(session.audio, admin) : undefined
       if (session.isSignedIn) void admin.loadPrefs()
+      if (session.recovered > 0) {
+        ui.toast(session.recovered === 1 ? 'A recording cut off when the app closed was saved as “Recovered take”.' : `${session.recovered} recordings cut off when the app closed were saved.`)
+        session.recovered = 0
+      }
     }
   })
   if (session.isSignedIn) void session.refresh()

@@ -479,6 +479,21 @@ export class HttpAudioTransport implements AudioTransport {
     return out
   }
 
+  /**
+   * A stream URL with a new token, for a playback that stopped because its token ran out (tokens last 15 minutes; a
+   * long take or chapter outlasts one). Undefined when the URL isn't one of this project's audio routes.
+   */
+  async refreshPlayable(url: string): Promise<string | undefined> {
+    const prefix = `${this.host.syncBase}/audio/${encodeURIComponent(this.projectId)}/`
+    if (!url.startsWith(prefix)) return undefined
+    const [fileEnc, rest] = url.slice(prefix.length).split('/', 2)
+    if (!fileEnc || !rest) return undefined
+    const fileId = decodeURIComponent(fileEnc)
+    this.host.forgetSyncToken(this.projectId, fileId)
+    const token = await this.host.syncToken(this.projectId, fileId)
+    return `${prefix}${fileEnc}/${rest.split('?')[0]}?t=${encodeURIComponent(token)}`
+  }
+
   /** Where the player streams a sent take from: the file's audio route with its token (?t=, as <audio> does). */
   playable(take: Take): string | undefined {
     if (!take.url?.startsWith('frontier-audio://')) return take.url

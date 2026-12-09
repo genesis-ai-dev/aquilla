@@ -2,6 +2,7 @@
 // Record the chapter. A take is a file on the phone from the first second (the native side streams to disk), so
 // a dropped connection never matters; uploading is the audio store's job after Keep.
 
+import { useApp } from '../../app/state'
 import { useEffect, useRef, useState } from 'react'
 import { countdownStep, lengthLimitSec, resample, type AudioSettings, type NewRecording } from '../../data/audio'
 import { audio, filePeaks, freeSpace, MicAccess, micAccess, RecordFormat, recordingsDir } from '../../native/audio'
@@ -21,7 +22,9 @@ const PEAKS = 120
 /** Below this much free space, recording is refused up front (a 30-minute compressed take is about 15 MB). */
 const MIN_FREE_BYTES = 40 * 1024 * 1024
 
-export function useRecorder(settings: AudioSettings, onDone: (r: Recorded) => void, onLimit: (minutes: number) => void) {
+/** `lineId` says which line a take is for (a killed app brings it back there); the Library's recorder has none. */
+export function useRecorder(settings: AudioSettings, onDone: (r: Recorded) => void, onLimit: (minutes: number) => void, lineId?: () => string | undefined) {
+  const { session } = useApp()
   const [phase, setPhase] = useState<RecPhase>('idle')
   const [count, setCount] = useState(0)
   const [problem, setProblem] = useState<RecProblem | undefined>()
@@ -31,8 +34,8 @@ export function useRecorder(settings: AudioSettings, onDone: (r: Recorded) => vo
   const timer = useRef<ReturnType<typeof setInterval> | undefined>(undefined)
   const countTimer = useRef<ReturnType<typeof setInterval> | undefined>(undefined)
   const path = useRef('')
-  const latest = useRef({ onDone, onLimit, settings })
-  latest.current = { onDone, onLimit, settings }
+  const latest = useRef({ onDone, onLimit, settings, lineId })
+  latest.current = { onDone, onLimit, settings, lineId }
   const limit = lengthLimitSec(settings.wav)
 
   const clear = () => {
@@ -49,6 +52,7 @@ export function useRecorder(settings: AudioSettings, onDone: (r: Recorded) => vo
     setPhase('saving')
     try {
       const r = await a.stopRecording()
+      session.recordingEnded(r.path)
       const measured = levels.current
       const rec: Recorded = {
         file: r.path,
@@ -81,6 +85,8 @@ export function useRecorder(settings: AudioSettings, onDone: (r: Recorded) => vo
     path.current = `${recordingsDir()}/rec-${Date.now().toString(36)}.${ext}`
     try {
       await a.startRecording(path.current, latest.current.settings.wav ? RecordFormat.Wav : RecordFormat.Compressed)
+      // Where it is for, in case the app is killed mid-take (it comes back as a recovered take there)
+      session.recordingStarted(path.current, latest.current.lineId?.())
     } catch {
       setProblem('failed')
       setPhase('idle')
@@ -164,6 +170,7 @@ export function useRecorder(settings: AudioSettings, onDone: (r: Recorded) => vo
   /** Throws a recording away without keeping it (Discard, or a hold that was too short). */
   const cancel = () => {
     clear()
+    if (path.current) session.recordingEnded(path.current)
     try {
       audio()?.cancelRecording()
     } catch {

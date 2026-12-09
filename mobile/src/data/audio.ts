@@ -553,6 +553,11 @@ export class AudioStore {
     return { waiting: this.outbox.length, sending: this.isSyncing, failure: this.failure, online: this.transport.isOnline }
   }
 
+  /** A stream that stopped because its token ran out, with a new token (undefined: not a server stream). */
+  refreshSource(url: string): Promise<string | undefined> {
+    return this.transport.refreshPlayable?.(url).catch(() => undefined) ?? Promise.resolve(undefined)
+  }
+
   /** What a take sounds like: the file on the phone when it is here, else the server's URL (streamed). */
   source(take: Take): string | undefined {
     return take.file ?? (this.transport.playable ? this.transport.playable(take) : take.url)
@@ -1224,6 +1229,25 @@ export class AudioStore {
     take.peaks = peaks
     this.persist()
     this.bump()
+  }
+
+  /**
+   * A recording the app didn't live to finish (killed, or the phone died mid-take; the native recorder keeps its file
+   * playable). It comes back unapproved as "Recovered take" on the line it was recorded for, or into the Library when
+   * that line isn't known here. Never approved by itself: a person listens first.
+   */
+  recover(o: { path: string; format: 'wav' | 'compressed'; startedAt: number; sizeBytes: number; lineId?: string }): Take | LibraryRecording | undefined {
+    const durationSec = o.format === 'wav' ? Math.max(0, o.sizeBytes - 44) / 96_000 : o.sizeBytes / 8_000
+    if (durationSec < 0.4) return undefined
+    const rec = { file: o.path, format: (o.format === 'wav' ? 'wav' : 'm4a') as TakeFormat, durationSec, sizeBytes: o.sizeBytes, peaks: Array.from({ length: 48 }, () => 0.3) }
+    const when = new Date(o.startedAt || this.now()).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+    if (o.lineId) {
+      const { take } = this.keep(o.lineId, rec, { name: 'Recovered take', unapproved: true })
+      take.history.unshift({ what: `Recovered after the app closed mid-recording (${when})`, by: this.meId, at: this.now() })
+      this.persist()
+      return take
+    }
+    return this.addToLibrary(rec, `Recovered recording, ${when}`)?.recording
   }
 
   /** Try a refused take again (the reason may be gone: a role raised, a rule changed, space freed on the server). */

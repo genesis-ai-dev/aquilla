@@ -95,6 +95,13 @@ class Player {
   private listeners = new Set<() => void>()
   private timer: ReturnType<typeof setInterval> | undefined
   private onEnd: (() => void) | undefined
+  private req: PlayRequest | undefined
+  private refresher: ((source: string) => Promise<string | undefined>) | undefined
+
+  /** How a server stream gets a new token when the old one runs out mid-play (the app's audio store). */
+  setRefresher(f: (source: string) => Promise<string | undefined>) {
+    this.refresher = f
+  }
 
   subscribe = (l: () => void) => {
     this.listeners.add(l)
@@ -130,9 +137,10 @@ class Player {
   }
 
   /** Plays a request; `onEnd` runs when it reaches its end by itself (Listen's "play next"). */
-  async play(req: PlayRequest, onEnd?: () => void): Promise<boolean> {
+  async play(req: PlayRequest, onEnd?: () => void, retried = false): Promise<boolean> {
     const a = audio()
     this.onEnd = onEnd
+    this.req = req
     this.set({ key: req.key, label: req.label, from: req.from, to: req.to, position: req.from, isPlaying: true, isBuffering: true, failed: undefined })
     if (!a) {
       this.set({ isPlaying: false, isBuffering: false, failed: 'This phone can’t play audio in the app yet.' })
@@ -142,6 +150,17 @@ class Player {
       a.setOnPlaybackEnded((failed) => {
         this.stopPolling()
         if (failed) {
+          // A server stream can stop because its 15-minute token ran out: once, ask for a new one and carry on from
+          // where it stopped
+          const was = this.req
+          if (!retried && was && this.refresher && /^https?:/.test(was.source)) {
+            const at = this.state.position
+            void this.refresher(was.source).then((fresh) => {
+              if (fresh && this.req === was) void this.play({ ...was, source: fresh, from: Math.max(was.from, at) }, this.onEnd, true)
+              else this.set({ isPlaying: false, isBuffering: false, failed: 'That recording couldn’t be played.' })
+            })
+            return
+          }
           this.set({ isPlaying: false, isBuffering: false, failed: 'That recording couldn’t be played.' })
           return
         }
@@ -185,6 +204,7 @@ class Player {
 
   stop() {
     this.onEnd = undefined
+    this.req = undefined
     this.stopPolling()
     try {
       audio()?.stop()

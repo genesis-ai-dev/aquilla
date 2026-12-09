@@ -191,6 +191,8 @@ export interface AudioTransport {
   pullTakes?(): Promise<RemoteTakes>
   /** A URL the phone's player can stream a sent take from (the real server adds a short-lived token). */
   playable?(take: Take): string | undefined
+  /** The same stream with a fresh token (a long playback outlived the last one). */
+  refreshPlayable?(url: string): Promise<string | undefined>
   /** The project was closed: nothing is written to its storage again. */
   dispose?(): void
   /** Asks the server now whether it answers (Retry while offline); resolves to whether it's online now. */

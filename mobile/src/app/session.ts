@@ -75,6 +75,10 @@ type Persisted = {
 }
 
 const KEY = 'aquilla.session.v1'
+/** Recordings in progress (path → where), and ones a killed app left behind, waiting for their project to open. */
+const RECORDING_KEY = 'aquilla.recordings.v1'
+export type Orphan = { path: string; format: 'wav' | 'compressed'; startedAt: number; sizeBytes: number }
+type RecordingNotes = { going: Record<string, { projectId?: string; lineId?: string }>; left: (Orphan & { projectId?: string; lineId?: string })[] }
 
 /** Each project gets its own corner of the phone's storage, so two projects never share an outbox. */
 export class ScopedStorage implements KeyValueStorage {
@@ -473,6 +477,7 @@ export class SessionStore {
     const initialAudio = this.server.kind === 'sample' && projectId === SAMPLE_PROJECT_ID ? makeSampleAudio(this.audioDeps.recordingsDir()) : emptyAudio()
     const audio = new AudioStore(initialAudio, meId, () => store.me.role, audioTransport, storage, { deleteFile: this.audioDeps.deleteFile })
     this.audio = audio
+    this.recovered = this.adoptOrphans(projectId, audio)
     this.project = store
     this.open = { kind: 'open', projectId }
     this.projectUnsub = store.subscribe(() => this.emit())
@@ -505,6 +510,56 @@ export class SessionStore {
       // The last rules stay until the next round
     }
   }
+
+  private notes(): RecordingNotes {
+    try {
+      return { going: {}, left: [], ...(JSON.parse(this.storage.get(RECORDING_KEY) ?? '{}') as Partial<RecordingNotes>) }
+    } catch {
+      return { going: {}, left: [] }
+    }
+  }
+
+  /** The recorder started a file: remember which project and line it is for, in case the app is killed. */
+  recordingStarted(path: string, lineId?: string) {
+    const n = this.notes()
+    n.going[path] = { projectId: this.open.kind === 'open' ? this.open.projectId : undefined, lineId }
+    this.storage.set(RECORDING_KEY, JSON.stringify(n))
+  }
+
+  /** The recording finished (kept or thrown away) the normal way. */
+  recordingEnded(path: string) {
+    const n = this.notes()
+    delete n.going[path]
+    this.storage.set(RECORDING_KEY, JSON.stringify(n))
+  }
+
+  /**
+   * At launch: takes the recordings a killed app left behind from the native recorder (each one once), with where
+   * they were for; each comes back in its project when that opens (adoptOrphans).
+   */
+  collectOrphans(next: () => Orphan | undefined, clear: () => void) {
+    const n = this.notes()
+    for (let i = 0, o = next(); o && i < 10; i++, o = next()) {
+      if (!n.left.some((x) => x.path === o!.path)) n.left.push({ ...o, ...n.going[o.path] })
+      delete n.going[o.path]
+      clear()
+    }
+    this.storage.set(RECORDING_KEY, JSON.stringify(n))
+  }
+
+  /** Recordings left behind for this project (or for no known project) come back in it. Resolves to how many. */
+  private adoptOrphans(projectId: string, audio: AudioStore): number {
+    const n = this.notes()
+    const mine = n.left.filter((o) => !o.projectId || o.projectId === projectId)
+    if (mine.length === 0) return 0
+    for (const o of mine) audio.recover({ ...o, lineId: o.projectId === projectId ? o.lineId : undefined })
+    n.left = n.left.filter((o) => !mine.includes(o))
+    this.storage.set(RECORDING_KEY, JSON.stringify(n))
+    return mine.length
+  }
+
+  /** How many recordings came back when the open project opened (the app says so once). */
+  recovered = 0
 
   closeProject() {
     // Its stores stop hearing the network and never write again: a closed copy can't sync stale changes or land over

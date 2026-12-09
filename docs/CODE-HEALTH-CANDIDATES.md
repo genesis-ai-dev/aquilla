@@ -5613,3 +5613,130 @@ the three `/opt/pw-browsers` symlinks (this image: chromium/headless-shell **124
 1254**, ffmpeg **1011 → wanted 1013**; read the wanted numbers from `playwright-core`'s
 `browsers.json`, which is at 1.65.0 here). `pkill -f wrangler; pkill -f workerd` between
 attempts was again needed after the failed boot.
+
+## 2026-12-09 — dead-code run: 8 zero-reference exports across the SPA, and a cheaper way to find them
+
+**Done this run** (theme 1, dead-code deletion; 8 files — 7 source + this ledger, no test
+file touched): eight exported symbols in `src/` whose name appears **exactly once in the whole
+tracked tree** — the declaration itself. Both the `src/lib` sweep (2026-11-06) and the worker
+sweeps (2026-11-13 / 2026-11-16) are closed, so this is a fresh sweep over the SPA, run with a
+new method (below) that cost minutes instead of hours.
+
+### The method — build one identifier frequency table, don't grep per name
+
+Previous dead-code runs ran one `git grep` per candidate, which is why they only ever
+cleared a dozen symbols. This run inverted it:
+
+```sh
+git ls-files | grep -E '\.(ts|tsx|js|jsx|mjs|cjs|md|json|html|css|toml|yml|yaml|sh|py|rs)$' > tracked.txt
+grep -oE '[A-Za-z_$][A-Za-z0-9_$]*' $(cat tracked.txt | tr '\n' ' ') \
+  | sed 's/^[^:]*://' | sort | uniq -c | sort -rn > idfreq.txt
+```
+
+`idfreq.txt` is every identifier in the repo with its repo-wide occurrence count (197,429
+distinct identifiers over 8,958 files, ~90s). Intersecting the `count == 1` rows with the
+14,077 `^export (const|function|class|interface|type|enum) NAME` declarations in
+non-test `src/**` gives the complete zero-reference set in one pass. **Validate the table
+before trusting it** — `useCells` 978, `useProject` 508, `outbox` 4247, `TranslatableString`
+399. A table built over a truncated file list would show those as small numbers.
+
+It found **33 candidates**, then each was re-proved independently two ways before deletion
+(`git grep -nIw '<name>'` and a non-word-boundary `grep -rI -l` over the whole tree, this
+ledger excluded) — **one hit each, the declaration**. `noUnusedLocals: true` in
+`tsconfig.app.json` is the second half of the proof: it makes `pnpm build` fail on any import
+a deletion orphans, so no import needed hand-checking.
+
+### Deleted (8 symbols, 7 files)
+
+- **`src/lib/export/exporters/docx-runs.ts` `stripToggleElement`** (AQU-1719) — **superseded in
+  place, and this is the one worth a reviewer's eye.** Its 8-line comment describes a real
+  requirement (a Google Docs base `rPr` carries `<w:b w:val="0"/>`; two contradictory flags for
+  one property is invalid OOXML). That requirement is still met — `rPrWithMarks:126` loops
+  `setRprChild(rPr, MARK_TO_ELEMENT[m], MARK_TO_TAG[m])`, and `setRprChild` drops any existing
+  direct child of that name before writing the new one at its ECMA-376 schema position. The
+  replacement is strictly better than the regex it replaced (schema-ordered, direct-children
+  only, so it cannot reach inside `w:rPrChange`), and `rPrWithMarks:124-125` already carries
+  the AQU-1719 citation, so the rationale survives the deletion.
+- **`src/lib/health/fastiso-mapping.ts` `formatFastIsoIssueLines`** — a 3-line pass-through to
+  `formatDualHealthIssueLines`, which stays and has 2 live callers
+  (`ProjectWorkspace.tsx:9485` and its own `fastiso-mapping.test.ts:95`). The dual-health
+  signature superseded the iso-only one; nothing kept calling the narrow door.
+- **`src/lib/health/fastiso-mapping.ts` `FastNatEngineVersion`** — a one-line
+  `"latest" | "1.0.0"` alias no type position refers to. Its sibling `FastIsoEngineVersion`
+  **stays** (3 users: `fastiso-worker-client.ts`, `fastiso.worker.ts`), as do the five
+  `FASTISO_*` / `FASTNAT_*` consts around it.
+- **`src/lib/health/fastiso-corpus.ts` `clearProjectCorpusCache`** — see the finding below.
+- **`src/lib/station/picks.ts` `LOOP_KEY`** — dead **because the behaviour it documents is
+  live as a literal**: `StationPanel.tsx:521` is `else if (letter === "l") ed.toggleLoop()`.
+  Q8's loop key still works; only the unreferenced const describing it goes. (Pointing the
+  call site at the const instead would also be behaviour-neutral, but that is an edit to a
+  live file for taste, which this routine does not do.)
+- **`src/lib/station/load.ts` `__resetStationPcmForTests`** — a test seam no test calls
+  (`decoded.clear()`); `putStationPcm` and `decoded` both stay. Precedent: the 2026-10-30
+  entry's "two test seams no test calls".
+- **`src/components/timeline/timeline-scroll-bus.ts` `emptyScrollLeft`** — never adopted. Its
+  sibling `emptyScrollSnap` **is** live (`TimelineHorizontalList.tsx:35,36` pass it as both
+  `useSyncExternalStore` getters), which is what makes the asymmetry legible: the bus exports
+  a null-object pair and only the snap half was ever wired.
+- **`src/lib/timeline/row-metrics.ts` `MIN_SPEAKER_FULL_H_PX`** — see the finding below.
+
+### Two findings a human should see — both are "the tuning was lost", not "the code was tidy"
+
+Deleting an unused constant cannot change behaviour. But in both these cases the constant was
+the only written trace of a behaviour that **is not in the code**, so the deletion removes the
+evidence along with the dead line. Recorded here deliberately rather than filed, because
+neither is verifiable from source alone — each needs a look at the running UI, which an
+unattended run cannot do.
+
+1. **`MIN_SPEAKER_FULL_H_PX = 34` was never wired, and the fix its comment describes is
+   absent.** The comment is specific and is Sam's: below 34px the speaker button should render
+   compact, because "at full size it is a 24px box … which in a 28px row leaves 2px of air and
+   in a 24px row leaves none at all — that is the button straddling its neighbours in Sam's
+   screenshot. It SHRINKS rather than disappearing." Nothing reads the const, and `LaneLabel`
+   (`TimelineEditor.tsx:1083-1300`) branches on `rowH` **only** for the sublabel
+   (`ownRowH >= MIN_LABEL_SUB_H_PX`, which *is* live) — the speaker/mute button is rendered at
+   fixed `h-4 w-4` with no height branch at all. Row heights do reach 24-28px (folder rows are
+   `folderRowHPx`, and `MIN_LABEL_SUB_H_PX = 40` only gates the sublabel), so the straddling
+   case the screenshot showed looks reachable today. **Either the shrink was dropped before it
+   landed, or it was deliberately superseded and the const outlived the decision** — worth 30
+   seconds with the row-height dial at its minimum to tell which.
+2. **`clearProjectCorpusCache` was the FastIso corpus cache's only invalidation path, and
+   nothing ever called it.** `src/lib/health/fastiso-corpus.ts:20` is a module-scope
+   `new Map<string, ProjectCorpusResult>()` written at `:118` and `:169` and read at `:86`.
+   After this deletion it has **no eviction, no TTL and no size cap** — which is exactly what
+   it had before, since the one function that could clear it had zero callers. So a project's
+   corpus is computed once per page load and then frozen for the life of the tab: editing cells
+   does not refresh the pairs that Consistency scores against. Not a regression this run
+   introduces, and not obviously a bug (a corpus is a slow-moving aggregate and the cache key
+   is `projectId|…`), but the fact that the author wrote an invalidator and no one wired it is
+   the kind of thing that is cheaper to decide now than after a stale-score report.
+
+### Deferred — 10 more non-partner zero-reference exports, and 14 partner-owned ones
+
+All 24 are proved zero-reference by the same two greps; they are out of this run only on the
+≤8-file budget. **Next dead-code run can take these straight from here** — but re-prove each
+first, since any of them may have gained a caller.
+
+| symbol | file:line | note |
+| --- | --- | --- |
+| `teamSettingsPath` | `src/lib/navigation/org-paths.ts:114` | **Not a removal leftover** — `App.tsx:560` still routes `teams/:groupId/settings` to a live `TeamSettingsIndex`. An unadopted path builder for a reachable route: a human may prefer to *adopt* it (the route is navigated by hand-built strings today) over deleting it. Its three siblings `orgSettingsPath`/`archivedPath`/`projectSettingsPath` are all live. |
+| `FLUSH_LOCK` | `src/lib/sync/offline-gate/harness.ts:29` | **Leave to a human.** `offline-gate/harness.ts` is test infrastructure, and this routine may not touch test files; the three consts beside it are live. |
+| `DOCX_MARKS` | `src/lib/parsers/docx-structure.ts:195` | Frozen-adjacent: a parser file. The const is a `readonly DocxMark[]` list, not an output shape, so it is *probably* fair game — but "parser output shapes" is a named frozen zone and a reviewer should say so, not this routine. `DocxMark` (the type) is live. |
+| `stripToggleElement` | — | **done this run** |
+| `CUE_TARGET_EXTENSIONS` | `src/lib/import-file-target.ts:1952` | `new Set(["srt","sbv"])`, AQU-1144. Check first whether the subtitle-target entry point gates on extension some other way. |
+| `chooseOriginalEditor` | `src/lib/tools/editor-choice.ts:71` | Returns `{ project: STANDARD_EDITOR, files: {} }`. "Use the original Aquilla editor" — check the editor-choice UI still offers that action by another route before deleting the documented one. |
+| `ELEVENLABS_PREVIEW_TEXT_MAX` | `src/lib/audio/elevenlabs/settings.ts:48` | `300`. Same shape as finding 1: a cap nothing enforces. Check the Preview path actually bounds the text it spends characters on. |
+| `useQueueProgressValue` | `src/lib/audio/play-queue.ts:371` | A generic `select`-ing `useSyncExternalStore` hook beside the live `useQueueProgress`. The selector exists to avoid re-rendering on every tick; deleting it is safe but removes a ready-made fix for a perf complaint. |
+| `useBacktranslationColumnLayout` | `src/components/backtranslation/BacktranslationColumn.tsx:97` | Reads `BacktranslationColumnContext`, which stays (its provider is in the same file). |
+| `resetBibleDocumentViewPrefForTests` | `src/lib/store/bible-document-view-pref.ts:94` | Test seam no test calls, same shape as `__resetStationPcmForTests` shipped above. |
+| `inspectLangQuestToken` | `src/lib/langquest/api.ts:61` | Calls LangQuest's `POST /inspect`. A *client* of an external API, not a surface we publish, so not frozen — but confirm the link flow does not need token inspection before dropping it. |
+
+**14 partner-owned symbols, deliberately untouched**: `BiblicaImportPhase`,
+`applyBibleSwapToStudyXml`, `chapterOneIfMissing`, `clearParagraphIndexCache`,
+`formatValidatorIssues`, `getLastVerseParagraphStyle`, `isUsableMappingPlan`,
+`nextVerseNumberAfter`, `paragraphHasProseText`, `verseClosedInParagraph` and the four
+`{FRENCH,HINDI,MARATHI,PORTUGUESE}_VOLUMES` consts, all under
+`src/partner-integrations/biblica/`. CLAUDE.md makes any `partner-integrations` folder
+partner-owned; several are in `bible-swap/scripts/`, which is harness code Martin's port is
+expected to touch. **A future run should not delete these on its own** — they need Biblica's
+owner to say the scripts are retired.

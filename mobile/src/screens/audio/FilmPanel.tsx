@@ -52,7 +52,7 @@ function LoadButton({ film, onPress }: { film: FilmInfo; onPress: () => void }) 
 }
 
 /** The media screen's film card: rounded, its corner label, fold and sound buttons, synced to the media clock. */
-export function FilmPanel({ clock, L, film, mode, height }: { clock: MediaClock; L: Layout; film: FilmInfo; mode: TimingMode; height?: number }) {
+export function FilmPanel({ clock, L, film, mode, height, recording }: { clock: MediaClock; L: Layout; film: FilmInfo; mode: TimingMode; height?: number; recording?: boolean }) {
   const audio = useAudio()
   const ref = useRef<FilmView | null>(null)
   const [loaded, load] = useFilmLoaded(film)
@@ -76,7 +76,8 @@ export function FilmPanel({ clock, L, film, mode, height }: { clock: MediaClock;
         source={film.file ?? film.url ?? ''}
         poster={film.still ?? ''}
         loaded={loaded}
-        muted={!sound}
+        // while recording on the timeline the film plays along without sound, so it isn't recorded too
+        muted={!sound || !!recording}
         onReady={(d) => {
           setFailed(d < 0)
           ref.current?.sync(filmAt(L, clock.t, mode, (id) => audio.window(id)), clock.playing, clock.rate)

@@ -15,6 +15,7 @@ import { ReadThroughScreen } from './screens/audio/ReadThroughScreen'
 import { StationSheet } from './screens/audio/StationScreen'
 import { MediaScreen } from './screens/audio/MediaScreen'
 import { MediaMenuSheet, MoveClipSheet } from './screens/audio/mediaSheets'
+import { EvenOutSheet, HiddenTracksSheet, TrackSheet } from './screens/audio/trackSheets'
 import { ListenOptionsSheet, ListenSpeedSheet } from './screens/audio/listenSheets'
 import { RecordSettingsSheet, RecordTrackSheet, TakeMenuSheet, TakesSheet } from './screens/audio/sheets'
 import { ElsewhereSheet } from './screens/sheets/Elsewhere'
@@ -58,6 +59,9 @@ export function App() {
           <Stack.Screen name="Media" component={MediaScreen} />
           <Stack.Screen name="MediaMenu" component={MediaMenuSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="MoveClip" component={MoveClipSheet} options={sheet(sheetHeights.short)} />
+          <Stack.Screen name="TrackSheet" component={TrackSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="HiddenTracks" component={HiddenTracksSheet} options={sheet(sheetHeights.short)} />
+          <Stack.Screen name="EvenOut" component={EvenOutSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="ListenOptions" component={ListenOptionsSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="ListenSpeed" component={ListenSpeedSheet} options={sheet(sheetHeights.half)} />
           <Stack.Screen name="Takes" component={TakesSheet} options={sheet(sheetHeights.tall)} />

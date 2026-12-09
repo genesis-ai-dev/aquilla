@@ -98,8 +98,8 @@ export function useRecorder(settings: AudioSettings, onDone: (r: Recorded) => vo
     }, TICK_MS)
   }
 
-  /** Tap the big button: asks for the microphone if needed, counts in, then records. */
-  const start = async () => {
+  /** Tap the big button: asks for the microphone if needed, counts in, then records. `now` skips the count-in (hold to talk). */
+  const start = async (now = false) => {
     if (phase !== 'idle') return
     setProblem(undefined)
     if (freeSpace() < MIN_FREE_BYTES) {
@@ -117,7 +117,7 @@ export function useRecorder(settings: AudioSettings, onDone: (r: Recorded) => vo
     if (access === MicAccess.Blocked) return setProblem('blocked')
     if (access === MicAccess.Denied) return setProblem('denied')
     if (access === MicAccess.Unavailable) return setProblem('unsupported')
-    const step = countdownStep(latest.current.settings.countdown)
+    const step = now ? 0 : countdownStep(latest.current.settings.countdown)
     if (step === 0) {
       void begin()
       return
@@ -160,5 +160,16 @@ export function useRecorder(settings: AudioSettings, onDone: (r: Recorded) => vo
     [],
   )
 
-  return { phase, count, problem, setProblem, live, elapsed, start, stop, cancelCount, limit, nearLimit: phase === 'rec' && elapsed > limit - 60 }
+  /** Throws a recording away without keeping it (Discard, or a hold that was too short). */
+  const cancel = () => {
+    clear()
+    try {
+      audio()?.cancelRecording()
+    } catch {
+      // nothing recording
+    }
+    setPhase('idle')
+  }
+
+  return { phase, count, problem, setProblem, live, levels, elapsed, start, stop, cancel, cancelCount, limit, nearLimit: phase === 'rec' && elapsed > limit - 60 }
 }

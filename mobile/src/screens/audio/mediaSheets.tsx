@@ -72,21 +72,23 @@ export function MoveClipSheet() {
       </SheetScreen>
     )
   }
-  const off = take.offset ?? 0
+  // a free clip has no line: it moves on the file's clock
+  const free = take.free
+  const off = free ? free.at : take.offset ?? 0
   const move = (to: number) => {
-    const v = Math.max(-5, Math.round(to * 10) / 10)
-    const undo = audio.setPlacement(take.id, v)
-    if (undo) uiStore.toast(`Moved to ${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(1)} s in its line.`, undo)
+    const v = Math.max(free ? 0 : -5, Math.round(to * 10) / 10)
+    const undo = free ? audio.setFreePlace(take.id, v) : audio.setPlacement(take.id, v)
+    if (undo) uiStore.toast(free ? `Free clip moved to ${fmtClock(v)}.` : `Moved to ${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(1)} s in its line.`, undo)
   }
   return (
-    <SheetScreen title={`Move ${take.name}`} sub={`Starts ${off >= 0 ? '+' : '−'}${Math.abs(off).toFixed(1)} s from its line’s start`} onClose={() => nav.goBack()}>
+    <SheetScreen title={`Move ${take.name}`} sub={free ? `A free clip at ${fmtClock(off)}` : `Starts ${off >= 0 ? '+' : '−'}${Math.abs(off).toFixed(1)} s from its line’s start`} onClose={() => nav.goBack()}>
       <View layout={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
         <AudioButton label="−0.5 s" onPress={() => move(off - 0.5)} layout={{ flex: 1 }} />
         <AudioButton label="−0.1 s" onPress={() => move(off - 0.1)} layout={{ flex: 1 }} />
         <AudioButton label="+0.1 s" onPress={() => move(off + 0.1)} layout={{ flex: 1 }} />
         <AudioButton label="+0.5 s" onPress={() => move(off + 0.5)} layout={{ flex: 1 }} />
       </View>
-      <AudioButton label="Back to the start of its line" icon="arrow-left" tone="plum" isDisabled={off === 0} onPress={() => move(0)} layout={{ marginTop: 12 }} />
+      {free ? null : <AudioButton label="Back to the start of its line" icon="arrow-left" tone="plum" isDisabled={off === 0} onPress={() => move(0)} layout={{ marginTop: 12 }} />}
       <Hint>Moving keeps the recording’s sound, so its approvals stay.</Hint>
     </SheetScreen>
   )

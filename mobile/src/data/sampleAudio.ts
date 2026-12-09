@@ -64,6 +64,12 @@ export function makeSampleAudio(dir: string, now = Date.now()): AudioData {
       const start = 2 + all.slice(0, i).reduce((s, x) => s + x + 0.6, 0)
       return [`ps2.${i + 1}`, [Math.round(start * 10) / 10, Math.round((start + len) * 10) / 10] as [number, number]]
     })),
+    // English recordings of the source for Psalms 2 (made with the Mac's own voice; tools/audio-samples/source-*.m4a),
+    // so its timeline has all four tracks: Lines, Orrin, English, Film pictures
+    sources: Object.fromEntries([3.24, 4.06, 3.76, 4.06, 3.73, 3.32, 4.65, 5.2, 3.69, 4.26, 3.45, 6.04].map((dur, i) => [
+      `ps2.${i + 1}`,
+      { file: `${dir}/source-ps2.${i + 1}.m4a`, url: `sample://sources/ps2.${i + 1}`, durationSec: dur, peaks: samplePeaks(700 + i * 13, Math.round(dur * 20)) },
+    ])),
     // A made-up demo film for Psalms 2 (tools/film-sample in the hand-off folder): a still and a strip of small
     // pictures sit beside it, so the media screen can show them without loading the film
     films: {

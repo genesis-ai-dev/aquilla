@@ -49,7 +49,26 @@ export type Take = {
   version?: number
   /** Where it starts in its line, in seconds from the line's start (moved on the timeline); 0 when absent. */
   offset?: number
+  /**
+   * A free clip (Unlink on the timeline): it stays at this place on the file's clock and counts for no line. It is
+   * kept in its old line's list only so it has a home; it never plays for that line and never needs approving.
+   */
+  free?: { at: number }
+  /** "Even out loudness" from a track's sheet, in dB, on top of the Station's own volume; Clear removes it. */
+  evenedDb?: number
 }
+
+/** A recording of the source (the original language), one per line: the timeline's second audio track. */
+export type SourceRecording = {
+  file?: string
+  url?: string
+  durationSec: number
+  peaks: number[]
+}
+
+/** One timeline track's mix, on this phone: mute, solo, volume (0–100 %) and hidden. */
+export type TrackMix = { mute: boolean; solo: boolean; volume: number; hidden: boolean }
+export const defaultMix: TrackMix = { mute: false, solo: false, volume: 100, hidden: false }
 
 /** A file's film: playback only. A still and a strip of small pictures load without the film (q214). */
 export type FilmInfo = {
@@ -79,8 +98,30 @@ export function playedLength(take: Pick<Take, 'trim' | 'cut'>): number {
 }
 
 /** What the native player applies while a take plays (native/audio.ts PlayRequest.edits). */
-export function playEdits(take: Partial<TakeEdits>) {
-  return { skip: take.cut, gainDb: take.gainDb ?? 0, fadeIn: take.fadeIn ? FADE_SEC : 0, fadeOut: take.fadeOut ? FADE_SEC : 0 }
+export function playEdits(take: Partial<TakeEdits> & { evenedDb?: number }, extraDb = 0) {
+  return { skip: take.cut, gainDb: (take.gainDb ?? 0) + (take.evenedDb ?? 0) + extraDb, fadeIn: take.fadeIn ? FADE_SEC : 0, fadeOut: take.fadeOut ? FADE_SEC : 0 }
+}
+
+/** A track volume in per cent as dB for the player (0 % is silence, handled by muting). */
+export function volumeDb(percent: number): number {
+  return percent >= 100 ? 0 : 20 * Math.log10(Math.max(1, percent) / 100)
+}
+
+/** Loudness from a take's levels (the mean of its louder half), to even takes out against each other. */
+export function loudness(t: Pick<Take, 'peaks'>): number {
+  if (t.peaks.length === 0) return 0
+  const v = [...t.peaks].sort((a, b) => b - a).slice(0, Math.max(1, Math.floor(t.peaks.length / 2)))
+  return v.reduce((s, x) => s + x, 0) / v.length
+}
+
+/**
+ * The change that brings a take to a target loudness (LUFS), estimated from its levels: −16 LUFS sits at a level
+ * of 0.5 and every 20 dB is a factor of ten. At most ±9 dB, in whole dB.
+ */
+export function evenOutDb(t: Pick<Take, 'peaks' | 'gainDb'>, lufs: number): number {
+  const target = 0.5 * Math.pow(10, (lufs + 16) / 20)
+  const now = loudness(t) * Math.pow(10, (t.gainDb ?? 0) / 20)
+  return Math.max(-9, Math.min(9, Math.round(20 * Math.log10(target / Math.max(0.01, now)))))
 }
 
 export type TakeSendState = 'phone' | 'sending' | 'sent'
@@ -125,6 +166,8 @@ export type AudioSettings = {
   fullQuality: boolean
   /** The timeline snaps a moved or trimmed clip to line edges, the playhead and other clips. */
   snap: boolean
+  /** Each timeline track's mute, solo, volume and hidden ('dub', 'src', 'lines', 'film'), on this phone. */
+  mix: Record<string, TrackMix>
 }
 
 export const defaultAudioSettings: AudioSettings = {
@@ -142,6 +185,7 @@ export const defaultAudioSettings: AudioSettings = {
   follow: true,
   fullQuality: false,
   snap: true,
+  mix: {},
 }
 
 export type AudioPolicy = {
@@ -165,6 +209,8 @@ export type AudioData = {
   windows?: Record<string, [number, number]>
   /** Films by chapter id (a sermon or a read-along film). */
   films?: Record<string, FilmInfo>
+  /** Recordings of the source, by line id (the timeline's original-language track). */
+  sources?: Record<string, SourceRecording>
 }
 
 export const AUDIO_KEY = 'aquilla.audio.v1'
@@ -498,6 +544,9 @@ export class AudioStore {
     const take = this.take(takeId)
     if (!take || !this.canRecord) return undefined
     const before = this.data.plays[take.lineId]
+    const wasFree = take.free
+    // "Use this" on a free clip ties it back to its line
+    delete take.free
     this.data.plays[take.lineId] = take.id
     this.queue(take, { plays: take.id })
     this.commit()
@@ -506,6 +555,7 @@ export class AudioStore {
       run: () => {
         if (before) this.data.plays[take.lineId] = before
         else delete this.data.plays[take.lineId]
+        if (wasFree) take.free = wasFree
         this.queue(take, { plays: before ?? '' })
         this.commit()
       },
@@ -622,7 +672,7 @@ export class AudioStore {
     this.data.takes[take.lineId] = list.filter((t) => t !== take)
     let next: string | undefined
     if (wasPlaying) {
-      next = this.data.takes[take.lineId]!.find((t) => t.track === 'main')?.id
+      next = this.data.takes[take.lineId]!.find((t) => t.track === 'main' && !t.free)?.id
       if (next) this.data.plays[take.lineId] = next
       else delete this.data.plays[take.lineId]
     }
@@ -651,19 +701,186 @@ export class AudioStore {
   /** The other parts of a cut take on the same line (they play in their own places). */
   pieces(take: Take): Take[] {
     if (!take.pieceOf) return []
-    return this.takes(take.lineId).filter((t) => t !== take && t.pieceOf === take.pieceOf && t.track === take.track && t.file === take.file)
+    return this.takes(take.lineId).filter((t) => t !== take && !t.free && t.pieceOf === take.pieceOf && t.track === take.track && t.file === take.file)
+  }
+
+  /** The free clips among these lines' takes (they count for no line; they sit at their own place on the clock). */
+  freeTakes(lineIds: string[]): Take[] {
+    return lineIds.flatMap((id) => this.takes(id).filter((t) => !!t.free))
+  }
+
+  /** The line's recording of the source, as a take-shaped thing the timeline and player can use. */
+  original(lineId: string): Take | undefined {
+    const s = this.data.sources?.[lineId]
+    if (!s) return undefined
+    let t = this.originals.get(lineId)
+    if (!t || t.durationSec !== s.durationSec || t.file !== s.file) {
+      t = { id: `src-${lineId}`, lineId, name: 'Original', by: 'source', at: 0, file: s.file, url: s.url, format: 'm4a', durationSec: s.durationSec, sizeBytes: 0, trim: [0, s.durationSec], peaks: s.peaks, approvals: [], track: 'source', history: [] }
+      this.originals.set(lineId, t)
+    }
+    return t
+  }
+
+  private originals = new Map<string, Take>()
+
+  /**
+   * Unlink (the timeline): the take becomes a free clip that stays where it is (`at`, on the file's clock) but no
+   * longer counts for its line. If it played for the line, the newest other linked take plays instead. Returns an undo.
+   */
+  unlink(takeId: string, at: number): AudioUndo | undefined {
+    const take = this.take(takeId)
+    if (!take || take.free || !this.canRecord) return undefined
+    const wasPlaying = this.data.plays[take.lineId] === take.id
+    const before = { offset: take.offset, pieceOf: take.pieceOf }
+    take.free = { at: Math.round(at * 100) / 100 }
+    take.history.unshift({ what: 'Unlinked: a free clip that counts for no line', by: this.meId, at: this.now() })
+    let next: string | undefined
+    if (wasPlaying) {
+      // a cut take's other part takes over, else the newest other take
+      const others = this.takes(take.lineId).filter((t) => t !== take && !t.free && t.track === 'main')
+      next = (others.find((t) => !!take.pieceOf && t.pieceOf === take.pieceOf) ?? others[0])?.id
+      if (next) this.data.plays[take.lineId] = next
+      else delete this.data.plays[take.lineId]
+    }
+    this.queue(take, { plays: wasPlaying ? next ?? '' : undefined })
+    this.commit()
+    return {
+      label: 'Undo',
+      run: () => {
+        delete take.free
+        take.offset = before.offset
+        take.pieceOf = before.pieceOf
+        if (wasPlaying) this.data.plays[take.lineId] = take.id
+        this.queue(take, { plays: wasPlaying ? take.id : undefined })
+        this.commit()
+      },
+    }
+  }
+
+  /**
+   * Link: a free clip is tied to the line under it, starting `offset` seconds into that line. It becomes the take
+   * that plays there and starts unapproved, like any recording placed on a line (q218); the line's other takes stay.
+   */
+  link(takeId: string, lineId: string, offset: number): AudioUndo | undefined {
+    const take = this.take(takeId)
+    if (!take || !take.free || !this.canRecord) return undefined
+    const from = take.lineId
+    const old = { free: take.free, offset: take.offset, approvals: take.approvals.slice(), pieceOf: take.pieceOf }
+    const playedBefore = this.data.plays[lineId]
+    this.data.takes[from] = this.takes(from).filter((t) => t !== take)
+    delete take.free
+    take.pieceOf = undefined
+    take.lineId = lineId
+    take.offset = Math.round(offset * 100) / 100 || undefined
+    take.approvals = []
+    take.history.unshift({ what: 'Linked to a line', by: this.meId, at: this.now() })
+    this.data.takes[lineId] = [take, ...this.takes(lineId)]
+    if (take.track === 'main') this.data.plays[lineId] = take.id
+    this.queue(take, { plays: take.track === 'main' ? take.id : undefined })
+    this.commit()
+    return {
+      label: 'Undo',
+      run: () => {
+        this.data.takes[lineId] = this.takes(lineId).filter((t) => t !== take)
+        if (playedBefore) this.data.plays[lineId] = playedBefore
+        else if (this.data.plays[lineId] === take.id) delete this.data.plays[lineId]
+        take.lineId = from
+        take.free = old.free
+        take.offset = old.offset
+        take.approvals = old.approvals
+        take.pieceOf = old.pieceOf
+        this.data.takes[from] = [take, ...this.takes(from)]
+        this.queue(take, { plays: playedBefore ?? '' })
+        this.commit()
+      },
+    }
+  }
+
+  /** Moves a free clip on the file's clock. The sound is the same. Returns an undo. */
+  setFreePlace(takeId: string, at: number): AudioUndo | undefined {
+    const take = this.take(takeId)
+    if (!take?.free || !this.canRecord) return undefined
+    const undo = this.restorer(take)
+    take.free = { at: Math.max(0, Math.round(at * 100) / 100) }
+    take.history.unshift({ what: `Moved to ${take.free.at.toFixed(1)} s`, by: this.meId, at: this.now() })
+    this.queue(take)
+    this.commit()
+    return undo
+  }
+
+  /**
+   * Even out loudness (a track's sheet): each take gets the change that brings it to the target, on top of its own
+   * volume. The words are the same, so approvals stay. Returns how many changed and an undo.
+   */
+  evenOut(takeIds: string[], lufs: number): { changed: number; undo: AudioUndo } | undefined {
+    if (!this.canRecord) return undefined
+    const before = new Map<string, number | undefined>()
+    for (const id of takeIds) {
+      const t = this.take(id)
+      if (!t) continue
+      before.set(id, t.evenedDb)
+      const db = evenOutDb(t, lufs)
+      t.evenedDb = db || undefined
+      t.history.unshift({ what: `Evened out to ${lufs} LUFS (${db > 0 ? '+' : ''}${db} dB)`, by: this.meId, at: this.now() })
+      this.queue(t)
+    }
+    this.commit()
+    return { changed: before.size, undo: this.evenUndo(before) }
+  }
+
+  /** Takes evening out off again. */
+  clearEvenOut(takeIds: string[]): AudioUndo | undefined {
+    if (!this.canRecord) return undefined
+    const before = new Map<string, number | undefined>()
+    for (const id of takeIds) {
+      const t = this.take(id)
+      if (!t || t.evenedDb === undefined) continue
+      before.set(id, t.evenedDb)
+      delete t.evenedDb
+      t.history.unshift({ what: 'Evening out cleared', by: this.meId, at: this.now() })
+      this.queue(t)
+    }
+    this.commit()
+    return this.evenUndo(before)
+  }
+
+  private evenUndo(before: Map<string, number | undefined>): AudioUndo {
+    return {
+      label: 'Undo',
+      run: () => {
+        for (const [id, db] of before) {
+          const t = this.take(id)
+          if (!t) continue
+          if (db === undefined) delete t.evenedDb
+          else t.evenedDb = db
+          this.queue(t)
+        }
+        this.commit()
+      },
+    }
+  }
+
+  /** A timeline track's mix on this phone. */
+  mix(track: string): TrackMix {
+    return { ...defaultMix, ...this.settings.mix?.[track] }
+  }
+
+  setMix(track: string, patch: Partial<TrackMix>) {
+    this.setSettings({ mix: { ...this.settings.mix, [track]: { ...this.mix(track), ...patch } } })
   }
 
   /** Puts back a take's trim, place and approvals (the undo for timeline edits). */
   private restorer(take: Take, label = 'Undo'): AudioUndo {
     const trim: [number, number] = [take.trim[0], take.trim[1]]
     const offset = take.offset
+    const free = take.free
     const approvals = take.approvals.slice()
     return {
       label,
       run: () => {
         take.trim = trim
         take.offset = offset
+        if (free) take.free = free
         take.approvals = approvals
         take.history.unshift({ what: 'Change undone', by: this.meId, at: this.now() })
         this.queue(take)
@@ -695,7 +912,9 @@ export class AudioStore {
     const take = this.take(takeId)
     if (!take || !this.canRecord) return undefined
     const undo = this.restorer(take)
-    take.offset = Math.round(offset * 100) / 100 || undefined
+    // a free clip has no line: its place on the clock moves instead
+    if (take.free) take.free = { at: Math.max(0, Math.round(offset * 100) / 100) }
+    else take.offset = Math.round(offset * 100) / 100 || undefined
     this.setTrim(takeId, trim)
     return undo
   }
@@ -720,6 +939,7 @@ export class AudioStore {
       at,
       trim: [cut, take.trim[1]],
       offset: Math.round(((take.offset ?? 0) + (cut - take.trim[0])) * 100) / 100,
+      free: take.free ? { at: Math.round((take.free.at + (cut - take.trim[0])) * 100) / 100 } : undefined,
       approvals: [],
       pieceOf: group,
       history: [{ what: `Cut from ${take.name}`, by: this.meId, at }],
@@ -746,6 +966,15 @@ export class AudioStore {
         },
       },
     }
+  }
+
+  /** A sharper waveform read from the file after the take was kept (the sound is the same). */
+  setPeaks(takeId: string, peaks: number[]) {
+    const take = this.take(takeId)
+    if (!take || peaks.length === 0) return
+    take.peaks = peaks
+    this.persist()
+    this.bump()
   }
 
   /** A take thrown away before it was kept (Retake): only its file goes. */

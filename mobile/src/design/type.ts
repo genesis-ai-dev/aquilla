@@ -107,6 +107,7 @@ export const type = {
   mediaTime: t(fonts.grotBold, 23, 1.2), // .tl-time b
   mediaTotal: t(fonts.grot, 23, 1.2), // .tl-time span
   mediaSub: t(fonts.grot, 17, 1.3), // .tl-time small
+  mediaLink: t(fonts.grotBold, 17, 1.3), // .tl-hid ("1 hidden track")
   filmWords: t(fonts.litText, 21, 1.38), // .film-cap (words under the film)
   bigLine: t(fonts.litText, 25, 1.4), // .tl-big (the verse under the playhead, no film)
   toolLabel: t(fonts.grotSemi, 14.5, 1.2), // .tl-dock b, .tl-tools b

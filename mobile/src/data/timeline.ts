@@ -4,7 +4,7 @@
 // Timing (the bottom bar's clock button): "original" = each line lasts what the film or the original says;
 // "recordings" = each line lasts at least as long as its recording. Switching moves and deletes nothing.
 
-import type { Take } from './audio'
+import { volumeDb, type Take, type TrackMix } from './audio'
 
 export type TimingMode = 'original' | 'recordings'
 
@@ -16,6 +16,10 @@ export type TAudio = {
   window(lineId: string): [number, number] | undefined
   playing(lineId: string): Take | undefined
   pieces(take: Take): Take[]
+  /** The line's recording of the source, if there is one. */
+  original?(lineId: string): Take | undefined
+  /** Free clips among these lines' takes. */
+  freeTakes?(lineIds: string[]): Take[]
 }
 
 export type Placed = { take: Take; at: number; len: number }
@@ -31,9 +35,12 @@ export type Stretch = {
   clips: Placed[]
   /** A recording runs past the line's end. */
   long: boolean
+  /** The source recording, from the line's start. */
+  src?: Placed
 }
 
-export type Layout = { st: Stretch[]; dur: number; timed: boolean }
+/** `free`: clips that count for no line, at their own place on the clock. */
+export type Layout = { st: Stretch[]; dur: number; timed: boolean; free: Placed[] }
 
 const GAP = 0.4
 export const kept = (t: Take) => t.trim[1] - t.trim[0]
@@ -64,24 +71,48 @@ export function layout(lines: TLine[], audio: TAudio, mode: TimingMode, filmDur 
     // an untimed line with a recording lasts as long as its recording; with none, as long as its words take to say
     const len = !w ? (partsEnd > 0 ? partsEnd : origLen) : mode === 'recordings' ? Math.max(origLen, partsEnd) : origLen
     const clips = takes.map((t) => ({ take: t, at: start + (t.offset ?? 0), len: kept(t) }))
-    st.push({ line, index, start, len, origLen, clips, long: partsEnd > len + 0.05 })
+    const o = audio.original?.(line.id)
+    const src = o ? { take: o, at: start, len: kept(o) } : undefined
+    st.push({ line, index, start, len, origLen, clips, long: partsEnd > len + 0.05, src })
     cur = start + len + GAP
   })
+  const free = (audio.freeTakes?.(lines.map((l) => l.id)) ?? []).map((t) => ({ take: t, at: t.free?.at ?? 0, len: kept(t) }))
   const last = st[st.length - 1]
   let end = last ? last.start + last.len : 0
-  for (const s of st) for (const c of s.clips) end = Math.max(end, c.at + c.len)
+  for (const s of st) for (const c of [...s.clips, ...(s.src ? [s.src] : [])]) end = Math.max(end, c.at + c.len)
+  for (const c of free) end = Math.max(end, c.at + c.len)
   if (filmDur && mode === 'original') end = Math.max(end, filmDur)
-  return { st, dur: end + 0.6, timed }
+  return { st, dur: end + 0.6, timed, free }
 }
 
 export function stretchAt(L: Layout, t: number): Stretch | undefined {
   return L.st.find((s) => t >= s.start && t < s.start + s.len)
 }
 
-/** The recording under the clock, if any. */
+/** The recording under the clock, if any (a free clip counts: it plays where it sits). */
 export function clipAt(L: Layout, t: number): Placed | undefined {
   for (const s of L.st) for (const c of s.clips) if (t >= c.at && t < c.at + c.len) return c
+  for (const c of L.free) if (t >= c.at && t < c.at + c.len) return c
   return undefined
+}
+
+/** The source recording under the clock, if any. */
+export function sourceAt(L: Layout, t: number): Placed | undefined {
+  for (const s of L.st) if (s.src && t >= s.src.at && t < s.src.at + s.src.len) return s.src
+  return undefined
+}
+
+/**
+ * Which recording is heard at time t, with one player (weak phones): the translation where it has a clip, else
+ * the original. A muted track is never heard; a soloed track is the only one heard. Returns its gain in dB.
+ */
+export function voiceAt(L: Layout, t: number, mix: { dub: TrackMix; src: TrackMix }): { clip: Placed; gainDb: number } | undefined {
+  const solo = mix.dub.solo || mix.src.solo
+  const can = (m: TrackMix) => !m.mute && !m.hidden && m.volume > 0 && (!solo || m.solo)
+  const d = can(mix.dub) ? clipAt(L, t) : undefined
+  if (d) return { clip: d, gainDb: volumeDb(mix.dub.volume) }
+  const o = can(mix.src) ? sourceAt(L, t) : undefined
+  return o ? { clip: o, gainDb: volumeDb(mix.src.volume) } : undefined
 }
 
 /**
@@ -112,10 +143,18 @@ export function fmtClock(s: number): string {
 export type ClipStyle = 'approved' | 'recorded' | 'ai' | 'free' | 'empty' | 'source'
 
 export type ModelClip = { id: string; row: string; at: number; len: number; from: number; fileDur: number; peaks: number[]; perSec: number; label: string; style: ClipStyle; long: boolean; lineId: string }
+/** The app's own fonts, by their bundled names (a FontAsset); the native view loads them and falls back to the system's. */
+export type ModelFonts = { plain: string; bold: string; serif: string }
+/** A recording being made on the timeline: it grows from `at` to the playhead, drawn from the levels so far. */
+export type ModelLive = { row: string; at: number; peaks: number[]; perSec: number; lineId?: string }
 export type TimelineModel = {
   dur: number
   snap: boolean
   colors: Record<string, string>
+  fonts?: ModelFonts
+  live?: ModelLive
+  /** Tracks whose name shows the muted speaker. */
+  muted?: string[]
   rows: { id: string; kind: 'lines' | 'audio' | 'film'; name: string; h: number; grow?: number }[]
   lines: { id: string; at: number; len: number; label: string; text: string }[]
   clips: ModelClip[]
@@ -132,17 +171,30 @@ export function buildModel(
     peaksFor: (t: Take) => { peaks: number[]; perSec: number }
     film?: { thumbs?: string; thumbEvery: number; thumbCount: number }
     hidden: string[]
+    muted?: string[]
     snap: boolean
     colors: Record<string, string>
+    fonts?: ModelFonts
+    live?: ModelLive
   },
 ): TimelineModel {
+  const hasSrc = L.st.some((s) => !!s.src)
   const rows: TimelineModel['rows'] = []
-  if (!opts.hidden.includes('lines')) rows.push({ id: 'lines', kind: 'lines', name: 'Lines', h: 48 })
-  if (!opts.hidden.includes('dub')) rows.push({ id: 'dub', kind: 'audio', name: opts.targetName, h: 84, grow: 2 })
-  if (opts.film && !opts.hidden.includes('film')) rows.push({ id: 'film', kind: 'film', name: 'Film pictures', h: 56 })
+  // heights from the mock-up (m-tl-sermon, in points); the audio tracks share what is left over, the recordings most
+  if (!opts.hidden.includes('lines')) rows.push({ id: 'lines', kind: 'lines', name: 'Lines', h: 34 })
+  if (!opts.hidden.includes('dub')) rows.push({ id: 'dub', kind: 'audio', name: opts.targetName, h: 58, grow: 2 })
+  if (hasSrc && !opts.hidden.includes('src')) rows.push({ id: 'src', kind: 'audio', name: opts.sourceName ?? 'Original', h: 42, grow: 1 })
+  if (opts.film && !opts.hidden.includes('film')) rows.push({ id: 'film', kind: 'film', name: 'Film pictures', h: 32 })
   const clips: ModelClip[] = []
+  const peaked = (t: Take) => opts.peaksFor(t)
+  for (const s of L.st) {
+    if (!s.src) continue
+    const { peaks, perSec } = peaked(s.src.take)
+    clips.push({ id: s.src.take.id, row: 'src', at: s.src.at, len: s.src.len, from: 0, fileDur: s.src.take.durationSec, peaks, perSec, label: '', style: 'source', long: false, lineId: s.line.id })
+  }
   for (const s of L.st) {
     if (s.clips.length === 0) {
+      if (opts.live?.lineId === s.line.id) continue // being recorded: the live clip takes its place
       clips.push({ id: `empty-${s.line.id}`, row: 'dub', at: s.start, len: s.len, from: 0, fileDur: s.len, peaks: [], perSec: 1, label: `Record ${s.line.label}`, style: 'empty', long: false, lineId: s.line.id })
       continue
     }
@@ -165,10 +217,18 @@ export function buildModel(
       })
     })
   }
+  // free clips last, so they are drawn over (and picked before) a line's dashed "Record N" under them
+  for (const f of L.free) {
+    const { peaks, perSec } = peaked(f.take)
+    clips.push({ id: f.take.id, row: 'dub', at: f.at, len: f.len, from: f.take.trim[0], fileDur: f.take.durationSec, peaks, perSec, label: 'Free clip · counts for no line', style: 'free', long: false, lineId: f.take.lineId })
+  }
   return {
     dur: L.dur,
     snap: opts.snap,
     colors: opts.colors,
+    fonts: opts.fonts,
+    live: opts.live,
+    muted: opts.muted,
     rows,
     lines: L.st.map((s) => ({ id: s.line.id, at: s.start, len: s.len, label: s.line.label, text: s.line.text || s.line.source })),
     clips,
@@ -180,7 +240,7 @@ export function buildModel(
 
 /** What the clock plays recordings through (the app's one player); injected so tests need no phone. */
 export type ClockVoice = {
-  play(take: Take, fromSec: number, toSec: number, rate: number): void
+  play(take: Take, fromSec: number, toSec: number, rate: number, gainDb: number): void
   stop(): void
 }
 
@@ -200,6 +260,9 @@ export class MediaClock {
   private startedAt = 0
   private startedT = 0
   private subs = new Set<Sub>()
+  /** The tracks' mute, solo and volume (the track sheet); `silent` while recording on the timeline. */
+  mix: { dub: TrackMix; src: TrackMix } = { dub: { mute: false, solo: false, volume: 100, hidden: false }, src: { mute: false, solo: false, volume: 100, hidden: false } }
+  silent = false
 
   constructor(
     public L: Layout,
@@ -220,17 +283,20 @@ export class MediaClock {
 
   /** Starts, moves or stops the recording that should be heard at the clock's time. */
   private voiceFor(force = false) {
-    const c = this.playing ? clipAt(this.L, this.t) : undefined
-    const key = c ? `${c.take.id}|${c.take.trim[0]}|${c.take.trim[1]}|${c.at}` : undefined
+    const v = this.playing && !this.silent ? voiceAt(this.L, this.t, this.mix) : undefined
+    const c = v?.clip
+    const key = c ? `${c.take.id}|${c.take.trim[0]}|${c.take.trim[1]}|${c.at}|${v.gainDb}` : undefined
     if (key === this.current && !force) return
     this.current = key
-    if (c) this.voice.play(c.take, c.take.trim[0] + (this.t - c.at), c.take.trim[1], this.rate)
+    if (c) this.voice.play(c.take, c.take.trim[0] + (this.t - c.at), c.take.trim[1], this.rate, v.gainDb)
     else this.voice.stop()
   }
 
   tick = () => {
-    this.t = Math.min(this.L.dur, this.startedT + ((this.now() - this.startedAt) / 1000) * this.rate)
-    if (this.t >= this.L.dur) {
+    // while recording on the timeline the clock runs on past the end (the new clip makes the file longer)
+    const end = this.silent ? Infinity : this.L.dur
+    this.t = Math.min(end, this.startedT + ((this.now() - this.startedAt) / 1000) * this.rate)
+    if (this.t >= end) {
       this.pause()
       return
     }
@@ -287,8 +353,14 @@ export class MediaClock {
 
   relayout(L: Layout) {
     this.L = L
-    if (this.t > L.dur) this.t = L.dur
+    if (!this.silent && this.t > L.dur) this.t = L.dur
     if (this.playing) this.voiceFor()
+  }
+
+  setMix(mix: { dub: TrackMix; src: TrackMix }) {
+    const same = JSON.stringify(mix) === JSON.stringify(this.mix)
+    this.mix = mix
+    if (!same && this.playing) this.voiceFor()
   }
 
   destroy() {

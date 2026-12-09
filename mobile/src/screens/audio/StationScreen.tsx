@@ -7,7 +7,7 @@
 import { useRef, useState } from 'react'
 import { useSafeAreaInsets, View } from 'nitro-ui-renderer'
 import { usePalette } from '../../design/aquilla'
-import { describeEdits, playEdits, playedLength, resample, type Take, type TakeEdits } from '../../data/audio'
+import { describeEdits, loudness, playEdits, playedLength, resample, type Take, type TakeEdits } from '../../data/audio'
 import { lineRef } from '../../data/types'
 import { useApp, useAudio, useProject } from '../../app/state'
 import { useNav, useParams } from '../../app/routes'
@@ -27,11 +27,6 @@ const same = (a: TakeEdits, b: TakeEdits) => JSON.stringify(norm(a)) === JSON.st
 const norm = (e: TakeEdits) => ({ trim: e.trim, cut: e.cut ?? null, gainDb: e.gainDb ?? 0, fadeIn: !!e.fadeIn, fadeOut: !!e.fadeOut })
 const r2 = (n: number) => Math.round(n * 100) / 100
 
-/** Loudness from a take's levels (the mean of its louder half), to even takes out against each other. */
-function loudness(t: Take) {
-  const v = [...t.peaks].sort((a, b) => b - a).slice(0, Math.max(1, Math.floor(t.peaks.length / 2)))
-  return v.reduce((s, x) => s + x, 0) / v.length
-}
 
 export function StationSheet() {
   const p = usePalette()
@@ -104,7 +99,7 @@ export function StationSheet() {
     }
     const from = head >= edits.trim[0] && head < edits.trim[1] - 0.1 ? head : edits.trim[0]
     const go = () =>
-      void player.play({ key, source: audio.source(take) ?? '', from, to: edits.trim[1], rate, label: take.name, edits: playEdits(edits) }, loop ? go : undefined)
+      void player.play({ key, source: audio.source(take) ?? '', from, to: edits.trim[1], rate, label: take.name, edits: playEdits({ ...edits, evenedDb: take.evenedDb }) }, loop ? go : undefined)
     go()
   }
   const pos = playback.key === key ? playback.position : head

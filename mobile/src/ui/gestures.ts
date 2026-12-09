@@ -92,3 +92,35 @@ export function usePan(axis: 'x' | 'y', handlers: PanHandlers) {
   useEffect(() => () => gesture.dispose(), [gesture])
   return gesture
 }
+
+/**
+ * Hold or tap on one button (Record on the timeline): `onHold` fires once the finger has stayed down `seconds`;
+ * `onUp(wasHold)` fires when it lifts (or the system cancels), so a tap and the end of a hold are told apart.
+ */
+export function usePressHold(handlers: { onHold: () => void; onUp: (wasHold: boolean) => void }, seconds = 0.42) {
+  const latest = useLatest(handlers)
+  const gesture = useMemo(() => {
+    const g = new LongPressGestureRecognizer()
+    g.minimumPressDuration = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let held = false
+    g.onLongPress = (r) => {
+      if (r.state === GestureRecognizerState.Began) {
+        held = false
+        timer = setTimeout(() => {
+          held = true
+          latest.current.onHold()
+        }, seconds * 1000)
+      } else if (r.state === GestureRecognizerState.Ended || r.state === GestureRecognizerState.Cancelled || r.state === GestureRecognizerState.Failed) {
+        if (timer !== undefined) clearTimeout(timer)
+        timer = undefined
+        claimTap()
+        latest.current.onUp(held)
+        held = false
+      }
+    }
+    return g
+  }, [latest, seconds])
+  useEffect(() => () => gesture.dispose(), [gesture])
+  return gesture
+}

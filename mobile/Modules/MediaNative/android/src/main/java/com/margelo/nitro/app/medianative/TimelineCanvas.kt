@@ -21,6 +21,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.widget.OverScroller
 import org.json.JSONObject
+import java.io.File
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
@@ -128,17 +129,26 @@ internal class TimelineCanvas(context: Context) : View(context) {
     pathEffect = DashPathEffect(floatArrayOf(6 * d, 5 * d), 0f)
   }
   private val text = Paint(Paint.ANTI_ALIAS_FLAG)
-  private val serif = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
-  private val bold = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-  private val plain = Typeface.DEFAULT
+  // the app's own fonts (Schibsted Grotesk, Literata), loaded from the names the model sends; the system's until then
+  private var serif: Typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+  private var bold: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+  private var plain: Typeface = Typeface.DEFAULT
+  private var fontNames = ""
+  private var muted = emptySet<String>()
+  // a recording being made on the timeline: it grows from liveAt to the playhead
+  private var liveRow = ""
+  private var liveAt = 0.0
+  private var livePeaks = FloatArray(0)
+  private var livePerSec = 10.0
+  private var cRed = Color.parseColor("#C8443A")
   private val r = RectF()
   private val r2 = RectF()
   private val src = Rect()
   private val dst = RectF()
   private val path = Path()
 
-  private val rulerH = 30 * d
-  private val stripH = 24 * d
+  private val rulerH = 26 * d
+  private val stripH = 18 * d
   private val gripW = 22 * d
 
   // ---------------------------------------------------------------- model
@@ -151,7 +161,26 @@ internal class TimelineCanvas(context: Context) : View(context) {
       fun col(k: String, old: Int) = runCatching { Color.parseColor(c.getString(k)) }.getOrDefault(old)
       cPlum = col("plum", cPlum); cPaper = col("paper", cPaper); cInk = col("ink", cInk); cQuiet = col("quiet", cQuiet)
       cSlate = col("slate", cSlate); cBlue = col("blue", cBlue); cBlueWash = col("blueWash", cBlueWash); cLine = col("line", cLine)
-      cAmber = col("amber", cAmber); cViolet = col("violet", cViolet); cMist = col("mist", cMist)
+      cAmber = col("amber", cAmber); cViolet = col("violet", cViolet); cMist = col("mist", cMist); cRed = col("red", cRed)
+    }
+    m.optJSONObject("fonts")?.let { f ->
+      val names = "${f.optString("plain")}|${f.optString("bold")}|${f.optString("serif")}"
+      if (names != fontNames) {
+        fontNames = names
+        plain = loadFont(f.optString("plain"), Typeface.DEFAULT)
+        bold = loadFont(f.optString("bold"), Typeface.create(Typeface.DEFAULT, Typeface.BOLD))
+        serif = loadFont(f.optString("serif"), Typeface.create(Typeface.SERIF, Typeface.NORMAL))
+      }
+    }
+    val mu = m.optJSONArray("muted")
+    muted = (0 until (mu?.length() ?: 0)).map { mu!!.optString(it) }.toSet()
+    val lv = m.optJSONObject("live")
+    if (lv == null) liveRow = "" else {
+      liveRow = lv.optString("row", "dub")
+      liveAt = lv.optDouble("at", 0.0)
+      livePerSec = lv.optDouble("perSec", 10.0)
+      val lp = lv.optJSONArray("peaks")
+      livePeaks = FloatArray(lp?.length() ?: 0) { k -> lp!!.optDouble(k, 0.0).toFloat() }
     }
     val rs = m.optJSONArray("rows")
     rows = (0 until (rs?.length() ?: 0)).map { i ->
@@ -185,6 +214,22 @@ internal class TimelineCanvas(context: Context) : View(context) {
     }
     if (drag == 0) layoutRows()
     invalidate()
+  }
+
+  /**
+   * A bundled font by its NitroUI name: the dev server registers fonts as files in cache/fonts, a release build
+   * packs them as font resources. Anything missing falls back to the system's face, so drawing never fails.
+   */
+  private fun loadFont(name: String, fallback: Typeface): Typeface {
+    if (name.isEmpty()) return fallback
+    return runCatching {
+      val f = File(File(context.cacheDir, "fonts"), name)
+      if (f.exists()) Typeface.createFromFile(f)
+      else {
+        val id = resources.getIdentifier(name, "font", context.packageName)
+        if (id != 0) resources.getFont(id) else fallback
+      }
+    }.getOrDefault(fallback)
   }
 
   fun select(id: String) {
@@ -227,14 +272,19 @@ internal class TimelineCanvas(context: Context) : View(context) {
 
   /** Fixed rows keep their height; rows that grow share what is left (the tracks fill the phone). */
   private fun layoutRows() {
-    val fixed = rows.sumOf { (stripH + it.fixed).toDouble() }.toFloat()
+    val strips = rows.size * (stripH + 2 * d)
+    val fixedSum = rows.sumOf { it.fixed.toDouble() }.toFloat()
     val grow = rows.sumOf { it.weight.toDouble() }.toFloat()
-    val spare = max(0f, height - rulerH - fixed - 6 * d)
+    val room = height - rulerH - strips - 6 * d
+    // a short phone (or four tracks): every track gives up the same share of its height, down to 55 %, so the
+    // last track is never drawn under the bottom bar
+    val squeeze = if (height > 0 && room < fixedSum) max(0.55f, room / fixedSum) else 1f
+    val spare = max(0f, room - fixedSum * squeeze)
     var y = rulerH
     for (row in rows) {
       row.top = y
       row.body = y + stripH
-      val h = row.fixed + if (grow > 0) spare * row.weight / grow else 0f
+      val h = row.fixed * squeeze + if (grow > 0) spare * row.weight / grow else 0f
       row.bottom = row.body + h
       y = row.bottom + 2 * d
     }
@@ -269,6 +319,7 @@ internal class TimelineCanvas(context: Context) : View(context) {
   }
 
   override fun onDraw(canvas: Canvas) {
+    canvas.clipRect(0, 0, width, height)
     val w = width.toFloat()
     val left = secOf(0f)
     val right = secOf(w)
@@ -283,7 +334,7 @@ internal class TimelineCanvas(context: Context) : View(context) {
     }
     // the still playhead
     val x = w / 2f
-    fill.color = cInk
+    fill.color = if (liveRow.isNotEmpty()) cRed else cInk
     val bottom = rows.lastOrNull()?.bottom ?: height.toFloat()
     canvas.drawRect(x - 1.25f * d, rulerH - 6 * d, x + 1.25f * d, bottom + 4 * d, fill)
     canvas.drawCircle(x, rulerH - 6 * d, 6 * d, fill)
@@ -302,7 +353,7 @@ internal class TimelineCanvas(context: Context) : View(context) {
     while (s <= min(dur, right + step)) {
       val x = xOf(s)
       canvas.drawText(clock(s, step < 1), x, 17 * d, text)
-      canvas.drawRect(x - 0.5f * d, 21 * d, x + 0.5f * d, 27 * d, fill)
+      canvas.drawRect(x - 0.5f * d, 20 * d, x + 0.5f * d, 24 * d, fill)
       s += step
     }
     text.textAlign = Paint.Align.LEFT
@@ -319,7 +370,7 @@ internal class TimelineCanvas(context: Context) : View(context) {
     text.textSize = 14 * d
     text.color = cQuiet
     var x = 14 * d
-    val base = row.body - 6 * d
+    val base = row.body - 4 * d
     if (row.kind == "audio") {
       // a small speaker
       stroke.color = cQuiet
@@ -329,7 +380,11 @@ internal class TimelineCanvas(context: Context) : View(context) {
       path.lineTo(x + 7 * d, base + 1 * d); path.lineTo(x + 3 * d, base - 2 * d); path.lineTo(x, base - 2 * d); path.close()
       canvas.drawPath(path, stroke)
       r.set(x + 6 * d, base - 9 * d, x + 12 * d, base)
-      canvas.drawArc(r, -60f, 120f, false, stroke)
+      if (row.id in muted) {
+        // muted: a cross instead of the sound waves
+        canvas.drawLine(x + 9 * d, base - 7 * d, x + 14 * d, base - 2 * d, stroke)
+        canvas.drawLine(x + 14 * d, base - 7 * d, x + 9 * d, base - 2 * d, stroke)
+      } else canvas.drawArc(r, -60f, 120f, false, stroke)
       x += 20 * d
     } else if (row.kind == "film") {
       stroke.color = cQuiet
@@ -361,9 +416,11 @@ internal class TimelineCanvas(context: Context) : View(context) {
       val tx = max(x0, 0f) + 12 * d
       val room = x1 - tx - 10 * d
       if (room < 12 * d) continue
-      val y = (r.top + r.bottom) / 2 + 6 * d
+      // the words fit the row: 18 pt at most, smaller in a short row
+      val size = min(18 * d, (r.bottom - r.top) * 0.56f)
+      val y = (r.top + r.bottom) / 2 + size * 0.34f
       text.typeface = bold
-      text.textSize = 17 * d
+      text.textSize = size * 0.95f
       text.color = cBlue
       var used = 0f
       if (l.label.isNotEmpty()) {
@@ -371,7 +428,7 @@ internal class TimelineCanvas(context: Context) : View(context) {
         used = text.measureText(l.label) + 6 * d
       }
       text.typeface = serif
-      text.textSize = 18 * d
+      text.textSize = size
       text.color = cInk
       drawFitted(canvas, l.text, tx + used, y, room - used)
     }
@@ -459,6 +516,47 @@ internal class TimelineCanvas(context: Context) : View(context) {
       }
       if (c.id == selected) drawPicked(canvas)
     }
+    if (liveRow == row.id) drawLive(canvas, row)
+  }
+
+  /** The recording being made: a plum wash from where it started to the playhead, its levels, and its length. */
+  private fun drawLive(canvas: Canvas, row: Row) {
+    val len = max(0.05, t - liveAt)
+    val x0 = xOf(liveAt)
+    val x1 = xOf(liveAt + len)
+    r.set(x0 + 1 * d, row.body + 2 * d, max(x0 + 8 * d, x1), row.bottom - 2 * d)
+    val rad = 14 * d
+    fill.color = cPaper
+    canvas.drawRoundRect(r, rad, rad, fill)
+    fill.color = (cPlum and 0x00FFFFFF) or 0x29000000
+    canvas.drawRoundRect(r, rad, rad, fill)
+    stroke.color = cPlum; stroke.strokeWidth = 2 * d
+    canvas.drawRoundRect(r, rad, rad, stroke)
+    val p = livePeaks
+    val top = r.top + 24 * d
+    val bottom = r.bottom - 8 * d
+    val mid = (top + bottom) / 2
+    val half = (bottom - top) / 2
+    fill.color = cPlum
+    val pitch = 5 * d
+    var x = max(r.left + 8 * d, 0f)
+    while (x < min(r.right - 6 * d, width.toFloat())) {
+      val s = secOf(x) - liveAt
+      val i = (s * livePerSec).toInt()
+      val m = if (i in p.indices) min(1f, p[i] * 1.4f) else 0f
+      if (m < 0.06f) canvas.drawCircle(x + 1.3f * d, mid, 1.3f * d, fill)
+      else {
+        val h = max(3 * d, m * half)
+        r2.set(x, mid - h, x + 2.6f * d, mid + h)
+        canvas.drawRoundRect(r2, 1.3f * d, 1.3f * d, fill)
+      }
+      x += pitch
+    }
+    fill.color = cRed
+    val lx = max(r.left, 0f) + 14 * d
+    canvas.drawCircle(lx, r.top + 14 * d, 4 * d, fill)
+    text.typeface = bold; text.textSize = 14 * d; text.color = cPlum
+    canvas.drawText(String.format(java.util.Locale.ROOT, "%.1f s", len), lx + 9 * d, r.top + 19 * d, text)
   }
 
   private fun drawBars(canvas: Canvas, c: Clip, v: DoubleArray, top: Float, bottom: Float, color: Int) {
@@ -815,7 +913,8 @@ internal class TimelineCanvas(context: Context) : View(context) {
         return
       }
       // the picked clip's grips are generous; any clip is picked by its body
-      val c = clips.firstOrNull { it.row == row.id && s >= it.at - 0.05 && s <= it.at + it.len + 0.05 }
+      // the topmost (last drawn) clip under the finger wins
+      val c = clips.lastOrNull { it.row == row.id && s >= it.at - 0.05 && s <= it.at + it.len + 0.05 }
       if (c == null) { ev.tap("none", row.id); return }
       when (c.style) {
         "empty" -> ev.tap("empty", c.lineId)

@@ -41,6 +41,9 @@ export type Routes = {
   ListenSpeed: undefined
   MediaMenu: { chapterId: string }
   MoveClip: { takeId: string }
+  TrackSheet: { chapterId: string; track: string }
+  HiddenTracks: { chapterId: string }
+  EvenOut: { chapterId: string }
   /** A function that keeps its place here but whose screen another area designs. */
   Elsewhere: { title: string; text: string }
 }

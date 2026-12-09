@@ -13,8 +13,9 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { useSafeAreaInsets, View } from 'nitro-ui-renderer'
 import { Timeline, type TimelineView } from 'app-medianative'
 import { usePalette, useShadows, type Palette } from '../../design/aquilla'
-import { type AudioUndo, type Take } from '../../data/audio'
-import { buildModel, fmtClock, layout, MediaClock, stretchAt, type Layout, type TimingMode, type TLine } from '../../data/timeline'
+import { playEdits, type AudioUndo, type Take } from '../../data/audio'
+import { buildModel, fmtClock, layout, MediaClock, stretchAt, type Layout, type ModelLive, type TimingMode, type TLine } from '../../data/timeline'
+import { fonts } from '../../design/type'
 import { useAudio, useProject, useUi } from '../../app/state'
 import { useNav, useParams } from '../../app/routes'
 import { Icon, type IconName } from '../../ui/Icon'
@@ -23,6 +24,9 @@ import { T } from '../../ui/T'
 import { filePeaks, player } from '../../native/audio'
 import { FilmPanel } from './FilmPanel'
 import { ClipsList } from './ClipsList'
+import { trackNames, type TrackId } from './trackSheets'
+import { useRecorder, type Recorded } from './useRecorder'
+import { usePressHold } from '../../ui/gestures'
 
 type Change = { label: string; undo: () => void; redo: () => void }
 
@@ -69,9 +73,9 @@ export function MediaScreen() {
   const clock = useMemo(
     () =>
       new MediaClock(L, {
-        play: (take, from, to, rate) => {
+        play: (take, from, to, rate, gainDb) => {
           const source = audio.source(take)
-          if (source) void player.play({ key: `media|${take.id}`, source, from, to, rate, label: take.name })
+          if (source) void player.play({ key: `media|${take.id}`, source, from, to, rate, label: take.name, edits: playEdits(take, gainDb) })
         },
         stop: () => {
           if (player.get().key?.startsWith('media|')) player.stop()
@@ -81,6 +85,110 @@ export function MediaScreen() {
     [],
   )
   clock.relayout(L)
+  const names = file ? trackNames(file) : undefined
+  const mixes = { lines: audio.mix('lines'), dub: audio.mix('dub'), src: audio.mix('src'), film: audio.mix('film') }
+  clock.setMix({ dub: mixes.dub, src: mixes.src })
+  const hiddenTracks = (Object.keys(mixes) as TrackId[]).filter((k) => mixes[k].hidden && (k !== 'src' || L.st.some((s) => !!s.src)) && (k !== 'film' || !!film))
+
+  // ---- recording straight onto the timeline (q228): hold Record to talk and let go to keep, or tap for the
+  // count-in and tap again to keep. The clock runs silently from the line's start, the film plays along muted,
+  // and the new clip grows under the playhead; then on to the next line.
+  const [recLine, setRecLine] = useState<{ id: string; label: string; start: number; held: boolean } | undefined>()
+  const recLineRef = useRef(recLine)
+  recLineRef.current = recLine
+  const onRecorded = (r: Recorded) => {
+    const line = recLineRef.current
+    if (!line) {
+      // the second call: a sharper waveform for the take just kept
+      if (keptId.current) audio.setPeaks(keptId.current, r.peaks)
+      return
+    }
+    finishRec()
+    if (r.durationSec < 0.4) {
+      audio.discard(r.file)
+      uiStore.toast(line.held ? 'Too short to keep. Hold Record for as long as you speak.' : 'Too short to keep.')
+      return
+    }
+    const text = store.line(line.id)?.target
+    const { take, approvedByMe, undo } = audio.keep(line.id, r, { text })
+    keptId.current = take.id
+    uiStore.toast(`Kept for line ${line.label}${approvedByMe ? ', approved by you' : ''}. It plays for the line now.`, undo)
+    if (audio.settings.nextAfterKeep) {
+      const L2 = layout(lines, audio, mode, film?.durationSec ?? 0)
+      const i = L2.st.findIndex((x) => x.line.id === line.id)
+      const next = L2.st[i + 1] ?? L2.st[i]
+      clock.relayout(L2)
+      if (next) clock.seek(next.start + 0.001)
+    }
+  }
+  const keptId = useRef<string | undefined>(undefined)
+  const R = useRecorder(audio.settings, onRecorded, (minutes) => uiStore.toast(`A take stops by itself at ${minutes} minutes. This one was kept.`))
+  const finishRec = () => {
+    clock.pause()
+    clock.silent = false
+    setRecLine(undefined)
+  }
+  const recArm = (held: boolean, lineId?: string) => {
+    if (recLineRef.current || R.phase !== 'idle') return
+    if (!audio.canRecord) {
+      uiStore.toast('Recording is for Contributors and up.')
+      return
+    }
+    const s = (lineId ? L.st.find((x) => x.line.id === lineId) : undefined) ?? stretchAt(L, clock.t + 0.01) ?? L.st.find((x) => x.start > clock.t)
+    if (!s) {
+      uiStore.toast('Move to a line first.')
+      return
+    }
+    clock.pause()
+    clock.seek(s.start + 0.001)
+    setSelected('')
+    keptId.current = undefined
+    const line = { id: s.line.id, label: s.line.label, start: s.start, held }
+    setRecLine(line)
+    recLineRef.current = line
+    void R.start(held)
+  }
+  // the microphone is on: run the clock silently from the line's start
+  useEffect(() => {
+    if (R.phase !== 'rec') return
+    const line = recLineRef.current
+    // let go (or Discard) before the microphone started: nothing to keep
+    if (!line) {
+      R.cancel()
+      return
+    }
+    clock.silent = true
+    clock.seek(line.start + 0.001)
+    clock.play()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [R.phase])
+  useEffect(() => {
+    if (!R.problem || !recLine) return
+    const line = recLine
+    finishRec()
+    uiStore.toast(R.problem === 'space' ? 'The phone is nearly full: free some space to record.' : R.problem === 'blocked' || R.problem === 'denied' ? 'Aquilla can’t use the microphone yet.' : 'The microphone didn’t start.', { label: 'Recorder', run: () => nav.navigate('Record', { lineId: line.id }) })
+    R.setProblem(undefined)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [R.problem])
+  const recStop = () => {
+    if (R.phase === 'count') {
+      R.cancelCount()
+      finishRec()
+    } else if (R.phase === 'rec') void R.stop()
+  }
+  const recDiscard = () => {
+    if (R.phase === 'count') R.cancelCount()
+    else if (R.phase === 'rec') R.cancel()
+    finishRec()
+  }
+  const recording = !!recLine
+  // the live clip's levels go to the native view twice a second (the view grows it to the playhead every frame)
+  const liveKey = recording && R.phase === 'rec' ? Math.floor(R.elapsed * 2) : -1
+  const live: ModelLive | undefined = useMemo(
+    () => (recLine && R.phase === 'rec' ? { row: 'dub', lineId: recLine.id, at: recLine.start, peaks: R.levels.current.map((v) => Math.round(v * 100) / 100), perSec: 10 } : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [liveKey, recLine],
+  )
 
   // the clock moves the native views; the time readout subscribes on its own
   useEffect(() => {
@@ -98,7 +206,7 @@ export function MediaScreen() {
   useEffect(() => {
     let alive = true
     for (const s of L.st)
-      for (const c of s.clips) {
+      for (const c of [...s.clips, ...(s.src ? [s.src] : []), ...(s.index === 0 ? L.free : [])]) {
         const f = c.take.file
         if (!f || sharp.has(f)) continue
         sharp.set(f, c.take.peaks)
@@ -125,14 +233,18 @@ export function MediaScreen() {
             const pk = (t.file && sharp.get(t.file)) || t.peaks
             return { peaks: pk, perSec: pk.length / Math.max(0.1, t.durationSec) }
           },
+          sourceName: names?.src,
           film: film ? { thumbs: film.thumbs, thumbEvery: film.thumbEvery, thumbCount: film.thumbCount } : undefined,
-          hidden: [],
+          hidden: hiddenTracks,
+          muted: (['dub', 'src'] as const).filter((k) => mixes[k].mute || mixes[k].volume === 0 || ((mixes.dub.solo || mixes.src.solo) && !mixes[k].solo)),
           snap: audio.settings.snap ?? true,
           colors: modelColors(p),
+          fonts: { plain: fonts.grot, bold: fonts.grotBold, serif: fonts.lit },
+          live,
         }),
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [L, peaksRev, p, film, audio.getRevision()],
+    [L, peaksRev, p, film, audio.getRevision(), live],
   )
   useEffect(() => {
     tl.current?.setModel(model)
@@ -154,7 +266,7 @@ export function MediaScreen() {
   }
 
   const pickedTake = selected ? audio.take(selected) : undefined
-  const pickedStretch = pickedTake ? L.st.find((s) => s.line.id === pickedTake.lineId) : undefined
+  const pickedStretch = pickedTake && !pickedTake.free ? L.st.find((s) => s.line.id === pickedTake.lineId) : undefined
 
   // ---- changes, each with Undo in a message and in the history beside the time
   const record = (label: string, undo: AudioUndo | undefined, redo: () => AudioUndo | undefined, message?: string) => {
@@ -192,7 +304,18 @@ export function MediaScreen() {
   const onEdit = (id: string, kind: string, value: number, done: boolean) => {
     const take = audio.take(id)
     const s = take ? L.st.find((x) => x.line.id === take.lineId) : undefined
-    if (!take || !s || !done) return
+    if (!take || !s || !done || recording) return
+    if (take.free) {
+      // a free clip has no line: its place on the clock moves
+      const at = take.free.at
+      if (kind === 'move') record('Moved', audio.setFreePlace(id, value), () => audio.setFreePlace(id, value), `Free clip moved to ${fmtClock(value)}.`)
+      else {
+        const trim: [number, number] = kind === 'start' ? [value, take.trim[1]] : [take.trim[0], value]
+        const to = kind === 'start' ? at + (value - take.trim[0]) : at
+        record('Trimmed', audio.trimInPlace(id, trim, to), () => audio.trimInPlace(id, trim, to), 'Free clip trimmed.')
+      }
+      return
+    }
     if (kind === 'move') {
       const off = Math.round((value - s.start) * 100) / 100
       record('Moved', audio.setPlacement(id, off), () => audio.setPlacement(id, off), `${take.name} moved to ${off >= 0 ? '+' : ''}${off.toFixed(1)} s in its line.`)
@@ -204,18 +327,20 @@ export function MediaScreen() {
   }
 
   const onTap = (kind: string, id: string) => {
+    if (recording) return
     if (kind === 'clip') {
       setSelected((cur) => (cur === id ? '' : id))
       return
     }
     if (kind === 'name') {
-      nav.navigate('Elsewhere', { title: id === 'dub' ? `${file.targetLanguage} track` : id === 'film' ? 'Film pictures' : 'Lines', text: 'The track’s sheet: Mute, Solo, Volume, “Sets the timing” with its (i), Even out loudness and Hide this track for me. Not built in this step.' })
+      nav.navigate('TrackSheet', { chapterId, track: id })
       return
     }
     if (kind === 'empty') {
+      // a dashed "Record N": go there; Record in the bar records it in place
       const s = L.st.find((x) => x.line.id === id)
       if (s) clock.seek(s.start + 0.001)
-      if (audio.canRecord) nav.navigate('Record', { lineId: id })
+      setSelected('')
       return
     }
     if (kind === 'line') {
@@ -274,11 +399,14 @@ export function MediaScreen() {
         <ClipsList chapterId={chapterId} lines={lines} />
       ) : (
         <>
-          <TopPanel clock={clock} L={L} chapterTitle={chapter.title} film={film} mode={mode} small={!!pickedTake} />
+          <TopPanel clock={clock} L={L} chapterTitle={chapter.title} film={film} mode={mode} small={!!pickedTake && !recording} recording={recording} />
           <TimeRow
             clock={clock}
             L={L}
-            picked={pickedTake && pickedStretch ? { take: pickedTake, lineLabel: pickedStretch.line.label, lineLen: pickedStretch.origLen, timed: !!audio.window(pickedStretch.line.id) } : undefined}
+            picked={pickedTake && pickedStretch ? { take: pickedTake, lineLabel: pickedStretch.line.label, lineLen: pickedStretch.origLen, timed: !!audio.window(pickedStretch.line.id) } : pickedTake?.free ? { take: pickedTake, lineLabel: '', lineLen: 0, timed: false } : undefined}
+            hidden={hiddenTracks.length}
+            onHidden={() => nav.navigate('HiddenTracks', { chapterId })}
+            recording={recording ? { phase: R.phase, elapsed: R.elapsed, label: recLine!.label } : undefined}
             canUndo={history.done.length > 0}
             canRedo={history.undone.length > 0}
             onUndo={undoLast}
@@ -288,14 +416,18 @@ export function MediaScreen() {
           <Timeline
             ref={tl}
             selectedId={selected}
-            onTouch={() => clock.pause()}
-            onScrub={(t) => clock.seek(t)}
+            onTouch={() => {
+              if (!recording) clock.pause()
+            }}
+            onScrub={(t) => {
+              if (!recording) clock.seek(t)
+            }}
             onTap={onTap}
             onEdit={onEdit}
             onZoom={(v) => setPps(v)}
             layout={{ flex: 1, marginBottom: 6 }}
           />
-          {pickedTake ? (
+          {pickedTake && !recording ? (
             <ClipTools
               take={pickedTake}
               clock={clock}
@@ -305,12 +437,28 @@ export function MediaScreen() {
               onDeleted={() => setSelected('')}
             />
           ) : (
-            <TimelineDock clock={clock} L={L} onJump={jump} mode={mode} onTiming={() => nav.navigate('MediaMenu', { chapterId })} />
+            <TimelineDock
+              clock={clock}
+              L={L}
+              onJump={jump}
+              mode={mode}
+              onTiming={() => nav.navigate('MediaMenu', { chapterId })}
+              rec={recording ? { phase: R.phase, count: R.count, elapsed: R.elapsed, held: recLine!.held } : undefined}
+              onRecHold={() => recArm(true)}
+              onRecUp={(wasHold) => {
+                if (wasHold) {
+                  if (R.phase === 'rec') void R.stop()
+                  else if (recLineRef.current) recDiscard()
+                } else if (recLineRef.current) recStop()
+                else recArm(false)
+              }}
+              onDiscard={recDiscard}
+            />
           )}
           <View layout={{ height: insets.bottom + 8 }} />
         </>
       )}
-      <MediaToast bottom={insets.bottom + (view === 'clips' ? 16 : pickedTake ? 150 : 96)} />
+      <MediaToast bottom={insets.bottom + (view === 'clips' ? 16 : pickedTake && !recording ? 150 : 96)} />
       <ModeBridge chapterId={chapterId} setMode={setMode} />
     </View>
   )
@@ -369,7 +517,7 @@ export const mediaModes = (() => {
 
 function modelColors(p: Palette): Record<string, string> {
   const c = (v: unknown) => (typeof v === 'string' ? v : '#000000')
-  return { plum: c(p.plum), paper: c(p.paper), ink: c(p.ink), quiet: c(p.quiet), slate: c(p.slate), blue: c(p.blue), blueWash: c(p.tint), line: c(p.line), amber: c(p.amber), violet: c(p.violet), mist: c(p.mist) }
+  return { plum: c(p.plum), paper: c(p.paper), ink: c(p.ink), quiet: c(p.quiet), slate: c(p.slate), blue: c(p.blue), blueWash: c(p.tint), line: c(p.line), amber: c(p.amber), violet: c(p.violet), mist: c(p.mist), red: c(p.red) }
 }
 
 /** Re-renders on every clock tick: only the small pieces that show the time. */
@@ -380,7 +528,7 @@ function useClock(clock: MediaClock): [number, boolean] {
 }
 
 /** The film (with the line's words under it) or, with no film, the verse under the playhead in big type. */
-function TopPanel({ clock, L, chapterTitle, film, mode, small }: { clock: MediaClock; L: Layout; chapterTitle: string; film: ReturnType<ReturnType<typeof useAudio>['film']>; mode: TimingMode; small: boolean }) {
+function TopPanel({ clock, L, chapterTitle, film, mode, small, recording }: { clock: MediaClock; L: Layout; chapterTitle: string; film: ReturnType<ReturnType<typeof useAudio>['film']>; mode: TimingMode; small: boolean; recording?: boolean }) {
   const p = usePalette()
   const shadows = useShadows()
   const [t] = useClock(clock)
@@ -389,7 +537,7 @@ function TopPanel({ clock, L, chapterTitle, film, mode, small }: { clock: MediaC
   if (film) {
     return (
       <View layout={{ marginHorizontal: 12, marginBottom: 8 }}>
-        <FilmPanel clock={clock} L={L} film={film} mode={mode} height={small ? 120 : undefined} />
+        <FilmPanel clock={clock} L={L} film={film} mode={mode} height={small ? 120 : undefined} recording={recording} />
         {!small ? (
           <T t="filmWords" color={p.ink} align="center" numberOfLines={2} layout={{ marginTop: 8, minHeight: 58, paddingHorizontal: 8 }}>
             {s ? s.line.text : ' '}
@@ -401,18 +549,20 @@ function TopPanel({ clock, L, chapterTitle, film, mode, small }: { clock: MediaC
   return (
     <View style={{ background: p.paper, cornerRadius: 22, boxShadow: shadows.card }} layout={{ marginHorizontal: 12, marginBottom: 8, paddingHorizontal: 18, paddingVertical: 14, minHeight: small ? 0 : 150 }}>
       <T t="meta" color={p.slate}>{shown ? `${chapterTitle}:${shown.line.label}` : chapterTitle}</T>
-      <T t="bigLine" color={p.ink} numberOfLines={small ? 1 : 3} layout={{ marginTop: 6 }}>{shown?.line.text ?? ''}</T>
+      <T t="bigLine" color={p.ink} numberOfLines={small ? 1 : 3} layout={{ marginTop: 6 }}>{shown ? shown.line.text || shown.line.source : ''}</T>
     </View>
   )
 }
 
 /** 0:10.0 / 0:35.9 · Line 3 of 8 (or, with a clip picked, its length against the line) · Undo Redo − + */
-function TimeRow({ clock, L, picked, canUndo, canRedo, onUndo, onRedo, onZoom }: { clock: MediaClock; L: Layout; picked?: { take: Take; lineLabel: string; lineLen: number; timed: boolean }; canUndo: boolean; canRedo: boolean; onUndo: () => void; onRedo: () => void; onZoom: (f: number) => void }) {
+function TimeRow({ clock, L, picked, canUndo, canRedo, onUndo, onRedo, onZoom, hidden, onHidden, recording }: { clock: MediaClock; L: Layout; picked?: { take: Take; lineLabel: string; lineLen: number; timed: boolean }; canUndo: boolean; canRedo: boolean; onUndo: () => void; onRedo: () => void; onZoom: (f: number) => void; hidden: number; onHidden: () => void; recording?: { phase: string; elapsed: number; label: string } }) {
   const p = usePalette()
   const [t] = useClock(clock)
   const s = stretchAt(L, t)
   let sub = s ? `Line ${s.index + 1} of ${L.st.length}` : `${L.st.length} lines`
-  if (picked) {
+  if (recording) sub = recording.phase === 'rec' ? `Recording line ${recording.label} · ${recording.elapsed.toFixed(1)} s` : recording.phase === 'count' ? `Line ${recording.label} in…` : `Line ${recording.label}: microphone…`
+  else if (picked?.take.free) sub = `Free clip · ${(picked.take.trim[1] - picked.take.trim[0]).toFixed(1)} s`
+  else if (picked) {
     const len = picked.take.trim[1] - picked.take.trim[0]
     const diff = len - picked.lineLen
     // against the original only where the line has a length of its own (a timed file)
@@ -425,7 +575,14 @@ function TimeRow({ clock, L, picked, canUndo, canRedo, onUndo, onRedo, onZoom }:
           <T t="mediaTime" color={p.ink}>{fmtClock(t)}</T>
           <T t="mediaTotal" color={p.quiet}>{` / ${fmtClock(L.dur)}`}</T>
         </View>
-        <T t="mediaSub" color={p.quiet} numberOfLines={1}>{sub}</T>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <T t="mediaSub" color={recording?.phase === 'rec' ? p.red : p.quiet} numberOfLines={2} layout={{ flexShrink: 1 }}>{sub}</T>
+          {hidden > 0 && !recording ? (
+            <Pressable onPress={onHidden} layout={{ height: 44, justifyContent: 'center', flexShrink: 0 }}>
+              <T t="mediaLink" color={p.blue} numberOfLines={1}>{hidden === 1 ? '1 hidden track' : `${hidden} hidden tracks`}</T>
+            </Pressable>
+          ) : null}
+        </View>
       </View>
       <View layout={{ flexDirection: 'row', gap: 6 }}>
         <SoftRound icon="undo-2" onPress={onUndo} isDisabled={!canUndo} />
@@ -446,29 +603,52 @@ function SoftRound({ icon, onPress, isDisabled }: { icon: IconName; onPress: () 
   )
 }
 
-/** Nothing picked: ‹ Previous · Record · Play · Timing · Next › in a floating bar. */
-function TimelineDock({ clock, L, onJump, onTiming }: { clock: MediaClock; L: Layout; onJump: (d: -1 | 1) => void; mode: TimingMode; onTiming: () => void }) {
+/**
+ * Nothing picked: ‹ Previous · Record · Play · Timing · Next › in a floating bar. Record records in place: hold it
+ * to talk and let go to keep, or tap it for the count-in and tap again to keep. While recording the same button is
+ * the red Stop (it stays the same view, so a hold that started it can end it), with Discard on its left.
+ */
+function TimelineDock({ clock, L, onJump, onTiming, rec, onRecHold, onRecUp, onDiscard }: { clock: MediaClock; L: Layout; onJump: (d: -1 | 1) => void; mode: TimingMode; onTiming: () => void; rec?: { phase: string; count: number; elapsed: number; held: boolean }; onRecHold: () => void; onRecUp: (wasHold: boolean) => void; onDiscard: () => void }) {
   const p = usePalette()
   const shadows = useShadows()
-  const nav = useNav()
   const audio = useAudio()
   const [t, playing] = useClock(clock)
   const lineAt = stretchAt(L, t + 0.01) ?? L.st.find((s) => s.start > t)
+  const hold = usePressHold({ onHold: onRecHold, onUp: onRecUp })
   const item = (icon: IconName, label: string, onPress: () => void, color = p.ink, isDisabled = false) => (
     <Pressable onPress={onPress} isDisabled={isDisabled} style={{ opacity: isDisabled ? 0.45 : 1 }} layout={{ flex: 1, alignItems: 'center', gap: 4 }}>
       <Icon name={icon} size={26} color={color} />
       <T t="toolLabel" color={color}>{label}</T>
     </Pressable>
   )
+  const canRec = audio.canRecord && !!lineAt
+  const recWords = !rec ? 'Record' : rec.phase === 'count' ? 'Cancel' : rec.phase === 'rec' ? (rec.held ? 'Let go to keep' : 'Tap to keep') : rec.phase === 'saving' ? 'Keeping…' : 'Microphone…'
   return (
     <View style={{ background: p.dock, cornerRadius: 30, boxShadow: shadows.float }} layout={{ marginHorizontal: 12, height: 76, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6 }}>
-      {item('chevron-left', 'Previous', () => onJump(-1))}
-      {item('mic', 'Record', () => lineAt && nav.navigate('Record', { lineId: lineAt.line.id }), p.plum, !audio.canRecord || !lineAt)}
-      <Pressable onPress={() => clock.toggle()} pressedScale={0.94} style={{ background: p.plum, cornerRadius: 34 }} layout={{ width: 68, height: 68, alignItems: 'center', justifyContent: 'center', marginHorizontal: 4 }}>
-        <Icon name={playing ? 'pause' : 'play'} size={32} color="#FFFFFF" />
-      </Pressable>
-      {item('clock', 'Timing', onTiming)}
-      {item('chevron-right', 'Next', () => onJump(1))}
+      {rec ? item('x', 'Discard', onDiscard, p.ink, rec.phase === 'saving') : item('chevron-left', 'Previous', () => onJump(-1))}
+      <View gestureRecognizers={canRec || rec ? [hold] : undefined} style={{ opacity: canRec || rec ? 1 : 0.45 }} layout={{ flex: rec ? 1.6 : 1, alignItems: 'center', gap: 4 }}>
+        {rec ? (
+          <View style={{ background: p.red, cornerRadius: 22 }} layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginTop: -6 }}>
+            {rec.phase === 'count' ? <T t="mediaTime" color="#FFFFFF">{String(rec.count)}</T> : <View style={{ background: '#FFFFFF', cornerRadius: 3 }} layout={{ width: 15, height: 15 }} />}
+          </View>
+        ) : (
+          <Icon name="mic" size={26} color={p.plum} />
+        )}
+        <T t="toolLabel" color={rec ? p.red : p.plum} numberOfLines={1}>{recWords}</T>
+      </View>
+      {rec ? (
+        <View layout={{ flex: 2.4, alignItems: 'center' }}>
+          <T t="mediaTime" color={rec.phase === 'rec' ? p.red : p.quiet}>{rec.phase === 'rec' ? `● ${rec.elapsed.toFixed(1)} s` : rec.phase === 'count' ? 'Starting…' : ' '}</T>
+        </View>
+      ) : (
+        <>
+          <Pressable onPress={() => clock.toggle()} pressedScale={0.94} style={{ background: p.plum, cornerRadius: 34 }} layout={{ width: 68, height: 68, alignItems: 'center', justifyContent: 'center', marginHorizontal: 4 }}>
+            <Icon name={playing ? 'pause' : 'play'} size={32} color="#FFFFFF" />
+          </Pressable>
+          {item('clock', 'Timing', onTiming)}
+          {item('chevron-right', 'Next', () => onJump(1))}
+        </>
+      )}
     </View>
   )
 }
@@ -480,7 +660,7 @@ function ClipTools({ take, clock, L, onDone, record, onDeleted }: { take: Take; 
   const audio = useAudio()
   const [, uiStore] = useUi()
   const [t, playing] = useClock(clock)
-  const placed = L.st.flatMap((s) => s.clips).find((c) => c.take.id === take.id)
+  const placed = [...L.st.flatMap((s) => s.clips), ...L.free].find((c) => c.take.id === take.id)
   const inside = !!placed && t > placed.at + 0.2 && t < placed.at + placed.len - 0.2
   const mine = audio.approvedByMe(take)
   const tool = (icon: IconName, label: string, onPress: () => void, opts: { color?: string; fill?: string; isDisabled?: boolean } = {}) => (
@@ -511,7 +691,9 @@ function ClipTools({ take, clock, L, onDone, record, onDeleted }: { take: Take; 
           const r = audio.split(take.id, at)
           if (r) record('Split', r.undo, () => audio.split(take.id, at)?.undo, 'Split in two at the playhead. Both parts need approving.')
         }, { isDisabled: !inside || !audio.canRecord })}
-        {audio.canApprove
+        {take.free
+          ? tool('check', 'Free clip', () => {}, { isDisabled: true })
+          : audio.canApprove
           ? tool(mine ? 'x' : 'check', mine ? 'Unapprove' : 'Approve', () => {
               audio.setApproved(take.id, !mine)
               uiStore.toast(mine ? 'Your approval was taken back.' : `${take.name} approved by you.`, { label: 'Undo', run: () => audio.setApproved(take.id, mine) })
@@ -523,7 +705,23 @@ function ClipTools({ take, clock, L, onDone, record, onDeleted }: { take: Take; 
       <View layout={{ flexDirection: 'row', gap: 2 }}>
         {tool('layers', 'Takes', () => nav.navigate('Takes', { lineId: take.lineId }))}
         {tool('mic', 'Re-record', () => nav.navigate('Record', { lineId: take.lineId }), { isDisabled: !audio.canRecord })}
-        {tool('unlink', 'Unlink', () => nav.navigate('Elsewhere', { title: 'Unlink', text: 'Unlink turns a recording into a free clip that stays where it is but no longer counts for its line; Link ties a free clip to the line under it. Free clips need the server’s free-clip records, so this waits for them. Not built in this step.' }))}
+        {take.free
+          ? tool('link', 'Link', () => {
+              // tie it to the line under its start (or, if it starts in a gap, the line under its middle)
+              const at = placed?.at ?? take.free!.at
+              const s = stretchAt(L, at + 0.01) ?? stretchAt(L, at + (placed?.len ?? 0) / 2)
+              if (!s) {
+                uiStore.toast('Move it over a line first: Link ties a free clip to the line under it.')
+                return
+              }
+              const off = Math.round((at - s.start) * 100) / 100
+              record('Linked', audio.link(take.id, s.line.id, off), () => audio.link(take.id, s.line.id, off), `Linked to line ${s.line.label}. It plays there now and needs approving.`)
+            }, { isDisabled: !audio.canRecord })
+          : tool('unlink', 'Unlink', () => {
+              if (!placed) return
+              const at = placed.at
+              record('Unlinked', audio.unlink(take.id, at), () => audio.unlink(take.id, at), 'Unlinked: a free clip that stays where it is and counts for no line.')
+            }, { isDisabled: !audio.canRecord })}
         {tool('trash-2', 'Delete', () => {
           const undo = audio.remove(take.id)
           onDeleted()

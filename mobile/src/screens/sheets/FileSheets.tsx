@@ -225,6 +225,8 @@ export function ReadingTextSheet() {
 
 export function FileMenuSheet() {
   const store = useProject()
+  const audioCanRecord = useApp().audio.canRecord
+  const pal = usePalette()
   const [ui, uiStore] = useUi()
   const nav = useNav()
   const file = store.file(ui.fileId)
@@ -245,7 +247,8 @@ export function FileMenuSheet() {
     <SheetScreen title={file.book} sub={`${file.targetLanguage} Bible`} onClose={() => nav.goBack()}>
       <GroupLabel>View</GroupLabel>
       <Group>
-        <Row icon="headphones" label="Listen" sub="Play the chapter's recordings and approve them" onPress={() => close(() => nav.navigate('Listen', { lineId: store.chapterLines(ui.chapterId)[0]?.id ?? '' }))} />
+        <Row tint={pal.plum} icon="headphones" label="Listen" sub="Play the chapter's recordings and approve them" onPress={() => close(() => nav.navigate('Listen', { lineId: store.chapterLines(ui.chapterId)[0]?.id ?? '' }))} />
+        <Row tint={pal.plum} icon="mic" label="Record the chapter" sub="Read it straight through in one take" disabledWhy={audioCanRecord ? undefined : 'Recording is for Contributors and up.'} onPress={() => close(() => nav.navigate('ReadThrough', { chapterId: ui.chapterId }))} />
         <Row icon="sliders-horizontal" label="View options" onPress={() => close(() => nav.navigate('ViewOptions'))} />
         <Row icon="history" label="Undo history" onPress={() => close(() => nav.navigate('UndoHistory'))} />
         <Row icon="square-check" label="Select lines" onPress={() => close(() => uiStore.startSelecting())} />

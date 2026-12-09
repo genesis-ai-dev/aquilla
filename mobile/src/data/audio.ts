@@ -390,10 +390,11 @@ export class AudioStore {
    * Keeps a new recording on a line: it becomes the take that plays (on the main track), counts as approved by its
    * maker when the project allows it, and waits to be uploaded. Returns an undo.
    */
-  keep(lineId: string, rec: NewRecording, opts: { trim?: [number, number]; track?: string; name?: string; text?: string; pieceOf?: string } = {}): { take: Take; approvedByMe: boolean; undo: AudioUndo } {
+  keep(lineId: string, rec: NewRecording, opts: { trim?: [number, number]; track?: string; name?: string; text?: string; pieceOf?: string; peaks?: number[]; unapproved?: boolean } = {}): { take: Take; approvedByMe: boolean; undo: AudioUndo } {
     const list = this.takes(lineId)
     const at = this.now()
-    const autoApprove = this.data.policy.selfApprove && this.canApprove
+    // A chapter reading's verses are saved unapproved: the marks were placed by the phone, so a person checks each
+    const autoApprove = this.data.policy.selfApprove && this.canApprove && !opts.unapproved
     const take: Take = {
       id: newId('take'),
       lineId,
@@ -405,7 +406,7 @@ export class AudioStore {
       durationSec: rec.durationSec,
       sizeBytes: rec.sizeBytes,
       trim: opts.trim ?? [0, rec.durationSec],
-      peaks: rec.peaks,
+      peaks: opts.peaks ?? rec.peaks,
       approvals: autoApprove ? [{ by: this.meId, at }] : [],
       track: opts.track ?? 'main',
       textWhenRecorded: opts.text,
@@ -563,7 +564,10 @@ export class AudioStore {
         if (entry.needsUpload && entry.take?.file) {
           this.sendingId = entry.takeId
           this.bump()
-          const { url } = await this.transport.uploadTake(entry.take, entry.take.file)
+          // The verses of one chapter reading share one file: it is uploaded once and every piece points at it
+          const file = entry.take.file
+          const already = Object.values(this.data.takes).flat().find((t) => t.file === file && t.url)?.url
+          const { url } = already ? { url: already } : await this.transport.uploadTake(entry.take, file)
           this.sendingId = undefined
           // The take may have changed while its file was on the way: the newest entry gets the URL
           const live = this.take(entry.takeId)

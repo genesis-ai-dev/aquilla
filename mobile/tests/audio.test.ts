@@ -147,3 +147,25 @@ test('formatting', () => {
   expect(resample([0.1, 0.9], 4)).toEqual([0.1, 0.1, 0.9, 0.9])
   expect(resample([0.1, 0.5, 0.9, 0.2], 2)).toEqual([0.5, 0.9])
 })
+
+describe('a chapter reading', () => {
+  test('its verses are kept unapproved, and their one shared file is uploaded once', async () => {
+    const { store, transport, connection } = setup({ online: false })
+    let uploads = 0
+    const upload = transport.uploadTake.bind(transport)
+    transport.uploadTake = (take, file) => {
+      uploads += 1
+      return upload(take, file)
+    }
+    const r = rec('/takes/reading.m4a', 12)
+    const a = store.keep('ps1.5', r, { trim: [0, 6.2], pieceOf: 'reading-1', unapproved: true })
+    const b = store.keep('ps1.6', r, { trim: [6.2, 12], pieceOf: 'reading-1', unapproved: true })
+    expect(a.take.approvals).toEqual([])
+    expect(b.approvedByMe).toBe(false)
+    connection.setOnline(true)
+    await tick(80)
+    expect(uploads).toBe(1)
+    expect(store.take(a.take.id)?.url).toBe(store.take(b.take.id)?.url)
+    expect(store.status.waiting).toBe(0)
+  })
+})

@@ -23,6 +23,7 @@ import {
   type DownloadedProject,
   type FileSummary,
   type Invitation,
+  type NewSourceFile,
   type Notice,
   type OrgSummary,
   type ProjectSummary,
@@ -309,6 +310,28 @@ export class HttpServer implements AppServer {
       if (e instanceof ServerError && e.status === 403) throw new ServerError('That invitation is for another email address.', 'refused', 403)
       throw e
     }
+  }
+
+  async importSource(projectId: string, file: NewSourceFile): Promise<{ fileId: string; count: number }> {
+    const fileId = uuidv7()
+    const now = Date.now()
+    const me = this.username || 'unknown'
+    const ev = (kind: string, cellId: string | null, payload: Record<string, unknown>) => ({ id: uuidv7(), schemaVersion: 1, kind, projectId, fileId, cellId, parentId: null, author: me, payload, clientTs: now })
+    const events: ReturnType<typeof ev>[] = [ev('file.create', null, { name: file.name, fileType: file.format === 'usfm' ? 'usfm' : 'txt' })]
+    let anchor: string | null = null
+    for (const v of file.verses) {
+      const cellId = uuidv7()
+      events.push(ev('source.cell.create', cellId, { cellId, anchorCellId: anchor, value: v.text, type: 'verse', canonicalRef: `${file.bookCode} ${v.chapter}:${v.verse}` }))
+      anchor = cellId
+    }
+    const token = await this.syncToken(projectId, fileId)
+    // In parts, so a long book never makes one huge request on a weak connection; the file goes first
+    for (let i = 0; i < events.length; i += 400) {
+      const r = await request<{ rejected?: { id: string; reason?: string }[] }>(`${this.syncBase}/events`, { method: 'POST', token, body: { events: events.slice(i, i + 400) }, retries: 2 })
+      const bad = r.data.rejected?.[0]
+      if (bad) throw new ServerError(i === 0 ? `The server didn’t take the new file (${bad.reason ?? 'refused'}).` : `Only part of the file came in (${bad.reason ?? 'refused'}). Delete it on a computer and try again.`, 'refused', 409)
+    }
+    return { fileId, count: file.verses.length }
   }
 
   // ---------------------------------------------------------------- sync tokens

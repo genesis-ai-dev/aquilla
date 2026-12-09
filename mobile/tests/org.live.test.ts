@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from 'bun:test'
 import { HttpServer } from '../src/data/httpServer'
-import { request } from '../src/data/net'
+import { request, uuidv7 } from '../src/data/net'
 
 const ID = process.env.AQUILLA_LIVE_IDENTITY
 const SYNC = process.env.AQUILLA_LIVE_SYNC
@@ -52,5 +52,19 @@ live('the organization on the real server', () => {
     expect((await s.listProjects()).find((p) => p.id === 'dev-project-numbers')?.archived).toBe(true)
     await s.org.restoreProject('dev-project-numbers')
     expect((await s.listProjects()).find((p) => p.id === 'dev-project-numbers')?.archived).toBe(false)
+  })
+
+  test('a new source text from the phone: verses in order, named by the book, then removed', async () => {
+    const s = new HttpServer(ID!, SYNC!, 'Local test server')
+    await s.signIn('dev', 'dev')
+    const name = `Ruth ${Date.now()}`
+    const r = await s.importSource('dev-project-numbers', { name, bookCode: 'RUT', format: 'usfm', verses: [{ chapter: 1, verse: 1, text: 'In the days when the judges ruled' }, { chapter: 1, verse: 2, text: 'The name of the man was Elimelech' }, { chapter: 2, verse: 1, text: 'Naomi had a relative' }] })
+    expect(r.count).toBe(3)
+    const files = await s.projectFiles('dev-project-numbers')
+    expect(files.find((f) => f.id === r.fileId)?.lines).toBe(3)
+    // Clean up: the file goes again
+    const token = await s.syncToken('dev-project-numbers', r.fileId)
+    const del = await request<{ rejected: unknown[] }>(`${SYNC}/events`, { method: 'POST', token, body: { events: [{ id: uuidv7(), schemaVersion: 1, kind: 'file.delete', projectId: 'dev-project-numbers', fileId: r.fileId, cellId: null, parentId: null, author: 'dev', payload: {}, clientTs: Date.now() }] } })
+    expect(del.data.rejected).toEqual([])
   })
 })

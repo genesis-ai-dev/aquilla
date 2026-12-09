@@ -4,7 +4,7 @@
 // Everything is made up: no partner material, no real people.
 
 import { makeSampleProject, orrinOldVersion, SAMPLE_ME } from './sample'
-import { ServerError, type AppServer, type Assignment, type FileSummary, type Invitation, type Notice, type OrgSummary, type ProjectSummary, type Session } from './server'
+import { ServerError, type AppServer, type Assignment, type FileSummary, type Invitation, type NewSourceFile, type Notice, type OrgSummary, type ProjectSummary, type Session } from './server'
 import type { KeyValueStorage } from './storage'
 import { SampleTransport } from './transport'
 import { SampleAdmin } from './admin'
@@ -159,6 +159,10 @@ export class SampleServer implements AppServer {
 
   async invitations(): Promise<Invitation[]> {
     return [{ id: 'inv1', orgName: 'Valley Readers', projectName: 'Psalm 23 reading', role: 'reviewer', by: 'rosa', at: this.now() - 20 * HOUR }]
+  }
+
+  async importSource(_projectId: string, _file: NewSourceFile): Promise<{ fileId: string; count: number }> {
+    throw new ServerError('The sample can’t make new files. Sign in to a server to import source text.', 'refused', 403)
   }
 
   async acceptInvite(_token: string): Promise<void> {

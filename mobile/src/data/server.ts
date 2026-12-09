@@ -144,6 +144,8 @@ export interface AppServer {
   invitations(): Promise<Invitation[]>
   /** Accepts an invitation link (aquilla.app/join/<token>) for the signed-in person. */
   acceptInvite(token: string): Promise<void>
+  /** Makes a new source file from verses read on the phone (q222). Lines arrive in order, chapter by chapter. */
+  importSource(projectId: string, file: NewSourceFile): Promise<{ fileId: string; count: number }>
 
   /** Each file's progress, for Home's bars and a project's file list, without downloading the lines. */
   projectFiles(projectId: string): Promise<FileSummary[]>
@@ -200,3 +202,5 @@ export function aRole(role: Role) {
 }
 
 export const DELIVERS_NAME: Record<Delivers, string> = { text: 'Text', audio: 'Audio', both: 'Text and audio' }
+
+export type NewSourceFile = { name: string; bookCode: string; format: 'usfm' | 'text'; verses: { chapter: number; verse: number; text: string }[] }

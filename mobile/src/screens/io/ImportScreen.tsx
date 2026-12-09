@@ -3,7 +3,7 @@
 // plain text) comes in as proposals (q226): every line arrives "not validated yet"; a line that differs shows
 // both versions; a validated line keeps its words unless the person ticks it. One Undo takes it all back.
 // The file comes from the phone's own picker (PhoneNative.pickFiles) or is pasted, for phones that can't pick.
-// New source files need the server's importers (on a computer for now); recordings belong to the audio part.
+// A new source text (USFM or plain text) goes through SourceImport.tsx; recordings belong to the audio part.
 
 import { useState } from 'react'
 import { ScrollView, ScrollViewContent, useSafeAreaInsets, View } from 'nitro-ui-renderer'
@@ -23,6 +23,7 @@ import { openTextEdit } from '../../ui/choice'
 import { size } from '../../ui/format'
 import { openPlace } from '../getin/open'
 import { ToastView } from '../common'
+import { SourceImport } from './SourceImport'
 
 const STEPS = ['What', 'File', 'Into', 'Review', 'Done'] as const
 
@@ -59,7 +60,9 @@ export function ImportScreen() {
   const [view, setView] = useState<'all' | 'check'>('all')
   const [done, setDone] = useState<{ count: number; label: string } | undefined>(undefined)
   const name = session.projectById(projectId)?.name ?? store?.project.name ?? ''
+  const [source, setSource] = useState(false)
 
+  if (source) return <SourceImport projectId={projectId} onBack={() => setSource(false)} />
   if (!store)
     return (
       <Page>
@@ -119,7 +122,7 @@ export function ImportScreen() {
             <>
               <T t="agentTitle" color={p.ink} layout={{ marginHorizontal: 10, marginTop: 6, marginBottom: 12 }}>What are you bringing in?</T>
               <Panel inset={56}>
-                <Row icon="file-text" label="New source text" sub="A Bible book, a document or subtitles to translate from" disabledWhy="New source files go through the server’s importers, which run on a computer for now." />
+                <Row icon="file-text" label="New source text" sub="A Bible book to translate from (USFM or text)" rightIcon="chevron-right" disabledWhy={session.server.kind === 'sample' ? 'The sample can’t make new files. Sign in to a server to import source text.' : store.can('changeLines') ? undefined : store.whyNot('changeLines')} onPress={() => setSource(true)} />
                 <Row icon="languages" label="A translation" sub="Words already translated, to fill a file" rightIcon="chevron-right" disabledWhy={canEdit ? undefined : store.whyNot('editTranslation')} onPress={() => setStep(1)} />
                 <Row icon="audio-lines" label="Recordings" sub="Audio files that find their lines by name" disabledWhy="Recordings come in through the recording part of the app, which isn’t on this phone yet." />
               </Panel>

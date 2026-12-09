@@ -6,7 +6,7 @@
 import { HttpServer } from '../data/httpServer'
 import { onReach } from '../data/net'
 import { SampleServer, SAMPLE_PROJECT_ID } from '../data/sampleServer'
-import { ServerError, type AppServer, type Assignment, type FileSummary, type Invitation, type Notice, type OrgSummary, type Place, type ProjectSummary, type Session } from '../data/server'
+import { ServerError, type AppServer, type Assignment, type FileSummary, type Invitation, type NewSourceFile, type Notice, type OrgSummary, type Place, type ProjectSummary, type Session } from '../data/server'
 import type { KeyValueStorage } from '../data/storage'
 import { OUTBOX_KEY, PROJECT_KEY, ProjectStore, SETTINGS_KEY } from '../data/store'
 import type { ProjectData } from '../data/types'
@@ -227,6 +227,19 @@ export class SessionStore {
     const server = makeServer({ identity: choice.identity, sync: choice.sync, label: choice.label, sample: choice.id === 'sample' })
     const session = await server.signIn(username, password)
     this.startSession(server, session)
+  }
+
+  /** Sends a new source file to the server, then reads the project again so it shows. */
+  async importSource(projectId: string, file: NewSourceFile) {
+    if (!this.canReach) throw new ServerError('Importing source text needs a connection.', 'offline')
+    this.project?.flush()
+    const r = await this.server.importSource(projectId, file)
+    await this.refresh()
+    // The phone's copy doesn't know the new file: read the project again (only when nothing waits to send; else
+    // the file shows after Keep on this phone is turned off and on, and the caller says so)
+    const again = this.removeKept(projectId).ok
+    if (again) await this.openProject(projectId)
+    return { ...r, shown: again }
   }
 
   /** Accepts an invitation link for the signed-in person; the project then shows on Home. */

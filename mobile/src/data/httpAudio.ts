@@ -333,8 +333,11 @@ export class HttpAudioTransport implements AudioTransport {
       // The read is project-wide; playing a take needs the file's own token, fetched here so it's ready to play
       const token = await this.host.syncToken(this.projectId, '__offline_download__')
       await this.host.syncToken(this.projectId, fileId).catch(() => undefined)
+      // Only this language's takes (and the shared programme audio), as the website reads them: the lane's tag
+      const first = this.sync.lineIdsOf(fileId).map((id) => this.sync.cellOf(id)).find(Boolean)
+      const lane = first ? `?lane=${encodeURIComponent(first.targetLang)}` : ''
       const r = await request<{ cells: Record<string, WireCell> }>(
-        `${this.host.syncBase}/api/v1/projects/${encodeURIComponent(this.projectId)}/files/${encodeURIComponent(fileId)}/audio-attachments`,
+        `${this.host.syncBase}/api/v1/projects/${encodeURIComponent(this.projectId)}/files/${encodeURIComponent(fileId)}/audio-attachments${lane}`,
         { token, timeoutMs: 30_000 },
       )
       for (const [cellId, cell] of Object.entries(r.data?.cells ?? {})) {

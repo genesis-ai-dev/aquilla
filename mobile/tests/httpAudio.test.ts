@@ -125,7 +125,7 @@ describe('sending a take to the real server', () => {
   test('others’ takes come in from audio-attachments, play through the audio route, and my approval goes out', async () => {
     const { store, sent } = setup()
     setFetcher(async (url) => {
-      expect(url).toBe('http://sync/api/v1/projects/proj/files/f1/audio-attachments')
+      expect(url).toBe('http://sync/api/v1/projects/proj/files/f1/audio-attachments?lane=es')
       const body = {
         cells: {
           'GEN 1:2': {

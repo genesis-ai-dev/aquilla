@@ -98,7 +98,11 @@ export class Tutorial {
     const spoken = this.voice[hashText(text)]
     const breathMs = opts.breathMs ?? BREATH_MS
     const ms = (spoken?.durationMs ?? guessSpokenMs(text)) + breathMs
-    const rawSnapshot = await this.page.locator("#root").ariaSnapshot()
+    // The app's screen is its #root; a page that is not the app (the help
+    // site) is read whole.
+    const app = this.page.locator("#root")
+    const screen = (await app.count()) > 0 ? app : this.page.locator("body")
+    const rawSnapshot = await screen.ariaSnapshot()
     this.rawScreens.push({ key, text: rawSnapshot })
     this.screens.push(steadyScreen(rawSnapshot))
     this.lines.push({ key, text, t: Date.now() - this.startedAt, ms, voiced: Boolean(spoken) })
@@ -168,7 +172,12 @@ export class Tutorial {
  * Unlike the older showcase takes, a tutorial that cannot finish fails: a
  * video that stops half way is not published, and the last good film stays up.
  */
-export function tutorial(id: TutorialId, body: (t: Tutorial) => Promise<void>): void {
+export interface TutorialOptions {
+  /** Gets the project ready before the take starts (recordings, say). Not filmed. */
+  setup?: (page: Page) => Promise<void>
+}
+
+export function tutorial(id: TutorialId, body: (t: Tutorial) => Promise<void>, options: TutorialOptions = {}): void {
   const def = tutorialById(id)
   // `video` cannot be set inside a describe group, so this is the file's own:
   // each tutorial is a spec file of its own, and the other takes keep the
@@ -177,6 +186,23 @@ export function tutorial(id: TutorialId, body: (t: Tutorial) => Promise<void>): 
   test(`Tutorial · ${def.title}`, async ({ page, baseURL }, testInfo) => {
     const pageOpenedAt = Date.now()
     test.setTimeout(180_000)
+
+    // Persist the test-stack hiding style across any full-page navigations
+    // (such as `startOn(...)` in admin tutorials or opening other routes).
+    await page.addInitScript((css: string) => {
+      const inject = () => {
+        if (document.getElementById("__tutorial_hide_test_stack")) return
+        const style = document.createElement("style")
+        style.id = "__tutorial_hide_test_stack"
+        style.textContent = css
+        ;(document.head ?? document.documentElement)?.appendChild(style)
+      }
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", inject, { once: true })
+      } else {
+        inject()
+      }
+    }, HIDE_TEST_STACK)
 
     // The curated demo project, seeded again at each sign-in
     // (auth-worker/src/routes/marketing-seed.ts), so every video starts from
@@ -193,6 +219,17 @@ export function tutorial(id: TutorialId, body: (t: Tutorial) => Promise<void>): 
       await page.locator('[data-showcase="sidebar.file"]').filter({ hasText: "John 1" }).first().click()
       await editor.waitFor({ state: "visible", timeout: 30_000 })
     }
+    await page.addStyleTag({ content: HIDE_TEST_STACK })
+
+    // The rename suggestion for the demo's Bible book is not what any video
+    // is about; it comes a moment after the editor does, if at all.
+    const rename = page.getByText(/apply friendly names\?/)
+    if (await rename.waitFor({ state: "visible", timeout: 4_000 }).then(() => true, () => false)) {
+      await page.getByRole("button", { name: "Dismiss" }).filter({ visible: true }).first().click()
+      await rename.waitFor({ state: "hidden" })
+    }
+
+    await options.setup?.(page)
     await page.addStyleTag({ content: HIDE_TEST_STACK })
 
     const t = new Tutorial(page, def)

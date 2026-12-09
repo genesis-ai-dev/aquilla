@@ -11,7 +11,7 @@ doc mode. What tutorials add to it: one fixed format, a voice timed to the
 screen, an Aquilla frame round the app, a way to tell when a video is out of
 date, and an address the help site can read.
 
-Each of the five videos is under a minute and shows one task from start to
+Each video is under a minute and shows one task from start to
 finish.
 
 | Video | For | Id |
@@ -21,6 +21,49 @@ finish.
 | Validate a verse | reviewers | `validate-a-verse` |
 | Comment on a verse | everyone | `comment-on-a-verse` |
 | Export your work | leads | `export-your-work` |
+| Find help when you're stuck | everyone | `find-help` |
+| Set up Living Memory | leads | `living-memory` |
+| Catch mistakes with built-in checks | everyone | `built-in-checks` |
+| Add a rule and fix what it flags | leads | `add-a-rule` |
+| Keep key terms consistent | everyone | `terminology` |
+| Import a file | leads | `import-a-file` |
+| Find your way around the Media view | translators | `media-view` |
+| Trim and cut a recording | translators | `trim-and-cut` |
+| Set a recording's volume and fades | translators | `volume-and-fades` |
+| Link a project to a source project | leads | `link-a-source` |
+| Create a project | leads | `create-a-project` |
+| Set your personal preferences | everyone | `preferences` |
+| Add people to a project | leads | `invite-people` |
+| Change someone's role | leads | `change-a-role` |
+| Remove someone from a project | leads | `remove-someone` |
+| Add a language lane | leads | `add-a-language-lane` |
+| Put someone on a language lane | leads | `staff-a-lane` |
+| Manage a language lane | leads | `manage-a-language-lane` |
+| See who can access what | leads | `who-has-access` |
+
+Every take starts from the same demo project. The demo sign-in
+(`auth-worker/src/routes/marketing-seed.ts`) drops whatever an earlier take
+added to it — files, recordings, comments, rules and terms — before seeding
+John 1 again. A video that needs more than that gets it in its `setup`
+(`e2e/recordings/tutorials/setup.ts`): the audio videos upload six sample
+recordings from `e2e/recordings/tutorials/fixtures/` there, off camera.
+No audio is played in any video: the audio videos show the Station's controls
+and what they change, with the voice explaining.
+
+The source-projects video links a second demo project, "Jean — Kreyòl Draft",
+which the sign-in seeds empty and unlinked, to the demo's French translation.
+The source project's revision is made in a second page, off camera, so the
+video shows the linked project following it live.
+
+The admin videos work on three made-up teammates the demo sign-in adds to the
+organization (amara.okafor, lena.hartmann, tomas.reyes; no password, so they
+cannot sign in). Each sign-in puts them back on their seeded roles, drops any
+project or language lane a take added, and restores the seeded lane. Teams are
+left out on purpose.
+
+Not filmed yet: making AI voices and dubbing. They need the voice keys
+(`INWORLD_API_KEY`, `VOICE_FORGE_URL`, `VOICE_FORGE_TOKEN`) on the stack that
+films.
 
 ## Making them
 
@@ -84,6 +127,12 @@ Needs ffmpeg on the PATH and Playwright's Chromium. The finished files land in
    `expect`. A tutorial that cannot finish fails; it is never published half
    done.
 3. `pnpm tutorials --only <id>` and watch the result.
+
+`find-help` also films the help site. With `TUTORIALS_HELP_SITE_DIR` set to
+a built `aquilla-help` (`pnpm build` there makes `dist/`), the browser is
+served those files at help.aquilla.app, so no network is needed and the video
+shows that checkout of the help site. Without it the live site is filmed
+(`e2e/recordings/tutorials/help-site.ts`).
 
 Every video starts from the same place: the demo project
 (`auth-worker/src/routes/marketing-seed.ts`) is seeded again at each sign-in.

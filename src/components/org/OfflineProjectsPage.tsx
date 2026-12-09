@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom"
-import { CloudOff, FolderOpen } from "lucide-react"
+import { AlertTriangle, CloudOff, FolderOpen } from "lucide-react"
 import { AppShell } from "@/components/AppShell"
 import { Page, PageHeader, EmptyState } from "@/components/ui/page"
 import { LoadingOverlay } from "@/components/ui/loading-overlay"
@@ -23,7 +23,7 @@ export function OfflineProjectsPage({ orgId }: { orgId: number | null }) {
   const format = useFormat()
   const { orgs, guestOrgs } = useActiveOrg()
   const { session } = useFrontierSession()
-  const { store, loading } = useOfflineStore()
+  const { store, loading, error: storeError } = useOfflineStore()
   const all = useOfflineProjectList(store, session?.username ?? null)
   const projects = orgId == null ? all : all.filter((project) => project.orgId === orgId)
   const orgName = (id: number | null) =>
@@ -52,6 +52,15 @@ export function OfflineProjectsPage({ orgId }: { orgId: number | null }) {
           </div>
           {loading ? (
             <LoadingOverlay label={t("org.projectsList.loadingLabel")} />
+          ) : storeError ? (
+            // Not "nothing downloaded": the projects may well be on disk.
+            <EmptyState
+              className="max-w-6xl"
+              icon={AlertTriangle}
+              title={t("org.offlineProjects.storeErrorTitle")}
+              description={t("org.offlineProjects.storeErrorDescription")}
+              data-testid="offline-projects-store-error"
+            />
           ) : projects.length === 0 ? (
             <EmptyState
               className="max-w-6xl"

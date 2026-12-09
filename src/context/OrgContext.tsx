@@ -10,7 +10,8 @@ import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
 import { rememberListedProjects } from "@/lib/sync/project-record-seed"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { desktopConnectivity, useDesktopConnectivity } from "@/lib/offline/connectivity"
-import { readOrgDirectory, rememberOrgDirectory } from "@/lib/offline/org-directory-cache"
+import { keepsCachedView, readOrgDirectory, rememberOrgDirectory } from "@/lib/offline/org-directory-cache"
+import { useConnectivityWaitOver } from "@/lib/offline/connectivity-wait"
 import {
   ALL_ORGS_PARAM,
   ORG_STORAGE_KEY,
@@ -113,12 +114,15 @@ export function OrgProvider({ children }: { children: ReactNode }) {
   useEffect(() => { orgsFromCacheRef.current = orgsFromCache }, [orgsFromCache])
   // Desktop, expired session: the cached lists stand in only while the probe
   // says offline. Online, sign-in follows (ExpiredSessionGate); before the
-  // first probe, wait rather than paint either answer.
+  // first probe, wait rather than paint either answer — but only for a bounded
+  // time, matching the gate: a probe that never reports falls through to
+  // sign-in instead of an endless loading overlay.
   const online = useDesktopConnectivity()
+  const connectivityWaitOver = useConnectivityWaitOver()
   const expiredCache: "use" | "wait" | "skip" =
     !isTauriRuntime() || !jwt || !isJwtExpired(jwt) ? "skip"
     : online === false ? "use"
-    : online == null ? "wait"
+    : online == null && !connectivityWaitOver ? "wait"
     : "skip"
   const orgRequestRef = useRef(0)
   const projectsRequestRef = useRef(0)
@@ -205,8 +209,10 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       if (orgRequestRef.current !== requestId) return []
       // A UserError is the server answering; anything else is a request that
-      // never got one (offline, timeout) — the case the cache is for.
-      if (cached && !(e instanceof UserError)) {
+      // never got one (offline, timeout) — the case the cache is for. Already
+      // on the cached view, only an auth answer leaves it: a 5xx from the edge
+      // while the origin is down is not the server answering for these lists.
+      if (cached && keepsCachedView(e, retryingFromCache)) {
         applyOrgs(cached.orgs)
         setOrgsFromCache(true)
         return cached.orgs
@@ -276,7 +282,8 @@ export function OrgProvider({ children }: { children: ReactNode }) {
 
     const requestId = ++projectsRequestRef.current
     // `cachedGuestOrgs` stays until the server answers (see `orgsFromCache`).
-    if (!orgsFromCacheRef.current) setAccessibleProjectsLoading(true)
+    const retryingFromCache = orgsFromCacheRef.current
+    if (!retryingFromCache) setAccessibleProjectsLoading(true)
     // AQU-883: clear the previous failure up front so a retry drops consumers
     // back through their loading state instead of leaving a stale error card
     // on screen next to a spinner.
@@ -303,11 +310,14 @@ export function OrgProvider({ children }: { children: ReactNode }) {
         // blocked/401/5xx directory fetch was indistinguishable from "you have
         // no shared projects" — guest orgs and shared projects just vanished.
         if (projectsRequestRef.current === requestId) {
-          setAccessibleProjects([])
           // Unreachable: the cached guest orgs stand in, but only if the org
           // list is cached too (`offline`). When `/orgs` answered, this is a
           // directory failure like any other and the error is what shows.
-          setCachedGuestOrgs(cached && !(e instanceof UserError) ? cached.guestOrgs : null)
+          // A retry from the cached view keeps them on a 5xx, as `refresh`
+          // does. The error is still recorded; it is masked while `offline`
+          // and shows if the org list leaves the cache.
+          setAccessibleProjects([])
+          setCachedGuestOrgs(cached && keepsCachedView(e, retryingFromCache) ? cached.guestOrgs : null)
           setAccessibleProjectsError(e instanceof Error ? e.message : String(e))
         }
         return []

@@ -31,10 +31,13 @@ function ensureProbeUrl(): Promise<void> {
   probeUrlSent ??= (async () => {
     const { invoke } = await import("@tauri-apps/api/core")
     await invoke("set_connectivity_probe_url", { url: AUTH_BASE })
-  })().catch(() => {
+  })().catch((error: unknown) => {
     // Let a later call retry rather than wedging connectivity as Unknown for
-    // the life of the process (e.g. IPC bridge not ready yet).
+    // the life of the process (e.g. IPC bridge not ready yet). Rethrown so a
+    // caller that would otherwise go on to listen for readings that can never
+    // come (watchConnectivity) knows to try again.
     probeUrlSent = null
+    throw error
   })
   return probeUrlSent
 }
@@ -164,5 +167,5 @@ export function useDesktopConnectivity(): boolean | null {
 /** Desktop-only: begin probing the backend this build talks to. No-op on web. */
 export function startConnectivityProbe(): void {
   if (!isTauriRuntime()) return
-  void ensureProbeUrl()
+  void ensureProbeUrl().catch(() => {})
 }

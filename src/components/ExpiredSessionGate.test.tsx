@@ -31,6 +31,11 @@ vi.mock("@/lib/offline/is-tauri", () => ({ isTauriRuntime: () => desktop }))
 vi.mock("@/lib/offline/connectivity", () => ({
   useDesktopConnectivity: () => connectivity,
 }))
+// Whether the app has given up waiting for a first probe reading.
+let connectivityWaitOver = false
+vi.mock("@/lib/offline/connectivity-wait", () => ({
+  useConnectivityWaitOver: () => connectivityWaitOver,
+}))
 
 /** Fake JWT with an `exp` claim `secondsFromNow` out. */
 function fakeJwt(secondsFromNow: number): string {
@@ -65,6 +70,7 @@ beforeEach(() => {
   offlineResume = null
   desktop = false
   connectivity = null
+  connectivityWaitOver = false
   localStorage.clear()
 })
 
@@ -168,6 +174,40 @@ describe("ExpiredSessionGate (AQU-885)", () => {
     renderAt("/orgs/all")
     await new Promise((r) => setTimeout(r, 20))
     expect(screen.getByText("app shell")).toBeInTheDocument()
+    expect(screen.queryByText(/^login page/)).not.toBeInTheDocument()
+  })
+
+  it("still sends pages with no offline view to sign-in while offline", async () => {
+    // Only the org pages can show downloaded projects; holding elsewhere left
+    // a server-only page that could not load and no way to sign in.
+    accountsValue = { active: session(fakeJwt(-60)), loading: false }
+    rememberOrgs()
+    desktop = true
+    connectivity = false
+    renderAt("/shared")
+    expect(await screen.findByText(/^login page/)).toBeInTheDocument()
+  })
+
+  it("stops holding sign-in once the first probe is overdue", async () => {
+    // A probe that never reports (e.g. its URL never reached Rust) must not
+    // strand the user with neither sign-in nor the offline pages.
+    accountsValue = { active: session(fakeJwt(-60)), loading: false }
+    rememberOrgs()
+    desktop = true
+    connectivity = null
+    connectivityWaitOver = true
+    renderAt("/orgs/all")
+    expect(await screen.findByText(/^login page/)).toBeInTheDocument()
+  })
+
+  it("keeps holding sign-in while measured offline, however long that lasts", async () => {
+    accountsValue = { active: session(fakeJwt(-60)), loading: false }
+    rememberOrgs()
+    desktop = true
+    connectivity = false
+    connectivityWaitOver = true
+    renderAt("/orgs/all")
+    await new Promise((r) => setTimeout(r, 20))
     expect(screen.queryByText(/^login page/)).not.toBeInTheDocument()
   })
 

@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom"
 import { OrgProvider, useActiveOrg } from "./OrgContext"
 import { UserError } from "@/lib/errors/user-error"
 import { readOrgDirectory, rememberOrgDirectory } from "@/lib/offline/org-directory-cache"
+import { CONNECTIVITY_UNKNOWN_WAIT_MS, resetConnectivityWaitForTests } from "@/lib/offline/connectivity-wait"
 
 // Desktop: the org lists fall back to the last online load when the server
 // can't be reached, so an offline launch can still reach downloaded projects.
@@ -98,6 +99,7 @@ beforeEach(() => {
   currentConnectivity = null
   sessionState.session.jwt = LIVE_JWT
   vi.useRealTimers()
+  resetConnectivityWaitForTests()
 })
 
 describe("OrgProvider offline fallback (desktop)", () => {
@@ -179,6 +181,41 @@ describe("OrgProvider offline fallback (desktop)", () => {
     expect(screen.getByTestId("settled").textContent).toBe("yes")
   })
 
+  it("keeps the offline view when a retry gets a 5xx from the edge", async () => {
+    // The probe calls any HTTP response "online", so a retry can land while
+    // the origin is still down behind the edge.
+    rememberOrgDirectory("anna", { orgs: [memberOrg], guestOrgs: [{ id: 9, name: "Guesthouse" }] })
+    listMyOrgs.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    fetchAccessibleProjects.mockResolvedValueOnce({ ok: false, reason: "unreachable" })
+    renderProvider()
+    await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("yes"))
+
+    listMyOrgs.mockRejectedValue(new UserError(503, "", "org"))
+    fetchAccessibleProjects.mockResolvedValue({ ok: false, reason: "error", status: 503 })
+    reportConnectivity(true)
+    await waitFor(() => expect(listMyOrgs).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(fetchAccessibleProjects).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByTestId("settled").textContent).toBe("yes"))
+    expect(screen.getByTestId("offline").textContent).toBe("yes")
+    expect(screen.getByTestId("orgs").textContent).toBe("Acme")
+    expect(screen.getByTestId("guests").textContent).toBe("Guesthouse")
+    expect(screen.getByTestId("error").textContent).toBe("none")
+  })
+
+  it("leaves the offline view when a retry gets an auth answer", async () => {
+    rememberOrgDirectory("anna", { orgs: [memberOrg], guestOrgs: [] })
+    listMyOrgs.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    fetchAccessibleProjects.mockResolvedValueOnce({ ok: false, reason: "unreachable" })
+    renderProvider()
+    await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("yes"))
+
+    listMyOrgs.mockRejectedValue(new UserError(403, "", "org"))
+    fetchAccessibleProjects.mockResolvedValue({ ok: false, reason: "forbidden" })
+    reportConnectivity(true)
+    await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("no"))
+    expect(screen.getByTestId("error").textContent).not.toBe("none")
+  })
+
   it("waits for the directory still in flight when a retry gets the org list back", async () => {
     rememberOrgDirectory("anna", { orgs: [memberOrg], guestOrgs: [] })
     listMyOrgs.mockRejectedValueOnce(new TypeError("Failed to fetch"))
@@ -242,6 +279,20 @@ describe("OrgProvider offline fallback (desktop)", () => {
       reportConnectivity(true)
       await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("no"))
       expect(screen.getByTestId("orgs").textContent).toBe("")
+    })
+
+    it("stops waiting once the first probe is overdue", async () => {
+      // A probe that never reports must not leave the loading overlay up for
+      // good; the session then gets sign-in (ExpiredSessionGate), as on the web.
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      renderProvider()
+      await act(async () => { await vi.advanceTimersByTimeAsync(CONNECTIVITY_UNKNOWN_WAIT_MS - 1_000) })
+      expect(screen.getByTestId("settled").textContent).toBe("no")
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+      await waitFor(() => expect(screen.getByTestId("settled").textContent).toBe("yes"))
+      expect(screen.getByTestId("offline").textContent).toBe("no")
+      expect(listMyOrgs).not.toHaveBeenCalled()
     })
   })
 

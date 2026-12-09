@@ -44,8 +44,18 @@ export function useOfflineProjectList(
 ): OfflineProjectListItem[] {
   // useSyncExternalStore wants the same array back until something changed.
   const last = useRef<{ key: string; items: OfflineProjectListItem[] }>({ key: "[]", items: NONE })
+  // Both tables feed the list: `offline_projects` for which are ready,
+  // `projects` for names, org and the owner's snapshot (written after the
+  // download when the owner wasn't known yet).
   const subscribe = useCallback(
-    (onChange: () => void) => (store ? store.subscribe(tables.offlineProjects.select(), onChange) : () => {}),
+    (onChange: () => void) => {
+      if (!store) return () => {}
+      const unsubscribes = [
+        store.subscribe(tables.offlineProjects.select(), onChange),
+        store.subscribe(tables.projects.select(), onChange),
+      ]
+      return () => { for (const unsubscribe of unsubscribes) unsubscribe() }
+    },
     [store],
   )
   const getSnapshot = useCallback(() => {

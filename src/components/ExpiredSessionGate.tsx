@@ -27,9 +27,13 @@
  *  - Desktop, offline, with org lists cached from an earlier online load: no
  *    redirect at all. The org pages list the downloaded projects from them
  *    (OrgContext `offline`); sign-in follows once the connection is back.
+ *    Only on those pages: `/shared`, `/admin` and `/projects/*` have no
+ *    offline view, so they still go to sign-in.
  *    Until the first probe has answered, connectivity is unknown and the
  *    redirect waits too: an offline launch would otherwise reach sign-in
- *    before the probe could say offline. With nothing cached there is no
+ *    before the probe could say offline. That wait is bounded
+ *    (CONNECTIVITY_UNKNOWN_WAIT_MS); a probe that never answers falls through
+ *    to sign-in. With nothing cached there is no
  *    offline view to hold for, so sign-in comes at once as on the web.
  */
 
@@ -42,6 +46,7 @@ import { loginPath } from "@/lib/navigation/login-path"
 import { isLaunchLandingPath } from "@/lib/offline/last-workspace"
 import { pendingOfflineLaunchResume } from "@/lib/offline/launch-resume"
 import { useDesktopConnectivity } from "@/lib/offline/connectivity"
+import { useConnectivityWaitOver } from "@/lib/offline/connectivity-wait"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { readOrgDirectory } from "@/lib/offline/org-directory-cache"
 
@@ -54,6 +59,14 @@ const OFFLINE_RESUME_WAIT_MS = 30_000
 /** Signed-in routes whose whole purpose is server-backed account/org/project data. */
 const GUARDED_EXACT = new Set(["/", "/app", "/shared", "/admin"])
 const GUARDED_PREFIXES = ["/orgs", "/projects"]
+
+/**
+ * Guarded routes that have an offline view (the org pages, and the landing
+ * routes that lead to them) — the only ones worth holding sign-in for.
+ */
+function hasOfflineOrgView(pathname: string): boolean {
+  return pathname === "/" || pathname === "/app" || pathname === "/orgs" || pathname.startsWith("/orgs/")
+}
 
 /** True for the routes {@link ExpiredSessionGate} redirects away from. */
 export function isSessionGuardedPath(pathname: string): boolean {
@@ -95,9 +108,16 @@ function ConfirmedExpiredRedirect({
   const [confirmed, setConfirmed] = useState(false)
   // Null outside the desktop app and before its first probe. On desktop with
   // cached org lists, only a measured "online" lets the redirect through.
+  // Unknown is held only for a bounded time: a probe that never reports must
+  // not strand the user without sign-in.
   const online = useDesktopConnectivity()
+  const waitOver = useConnectivityWaitOver()
   const holdForConnectivity =
-    isTauriRuntime() && online !== true && username != null && readOrgDirectory(username) != null
+    isTauriRuntime() &&
+    hasOfflineOrgView(pathname) &&
+    (online === false || (online == null && !waitOver)) &&
+    username != null &&
+    readOrgDirectory(username) != null
 
   useEffect(() => {
     let cancelled = false

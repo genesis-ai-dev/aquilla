@@ -554,6 +554,8 @@ export const org = defineNamespace({
     "org.offlineProjects.emptyTitle": "No downloaded projects here",
     "org.offlineProjects.emptyDescription": "Use “Make available offline” on a project while you're connected to work on it without a connection.",
     "org.offlineProjects.syncedAt": "Synced {when}",
+    "org.offlineProjects.storeErrorTitle": "Downloaded projects couldn't be opened",
+    "org.offlineProjects.storeErrorDescription": "The offline storage on this computer didn't start. Restart the app to try again — your downloaded projects and unsynced changes are kept.",
     "org.projectOverview.saveMediaOffline": "Save audio for offline",
     "org.projectOverview.offlineMediaSaving": "Saving audio {done}/{total}",
     "org.projectOverview.offlineMediaSaved": plural({
@@ -4141,6 +4143,14 @@ export const org = defineNamespace({
         placeholders: {
           when: "A relative time from the app's formatter, e.g. \"3 hours ago\" or \"yesterday\".",
         },
+      },
+      "org.offlineProjects.storeErrorTitle": {
+        description:
+          "Desktop app, offline: heading on the downloaded-projects page (OfflineProjectsPage) when the on-device offline storage failed to open, so the list can't be read. Distinct from the empty state — projects may still be on disk.",
+      },
+      "org.offlineProjects.storeErrorDescription": {
+        description:
+          "Desktop app, offline: body under org.offlineProjects.storeErrorTitle. Tells the user to restart the app and reassures them nothing downloaded or unsynced was lost.",
       },
       "org.projectOverview.offlineDownloadingProgress": {
         description:

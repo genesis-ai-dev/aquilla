@@ -6,6 +6,7 @@ import { AccountsProvider, SESSION_LOAD_TIMEOUT_MS, useAccounts } from "./useAcc
 import * as sessionStore from "@/lib/frontier/session-store"
 import * as dataBoundary from "@/lib/frontier/account-data-boundary"
 import * as projectIndex from "@/lib/store/project-index"
+import { readOrgDirectory, rememberOrgDirectory } from "@/lib/offline/org-directory-cache"
 import {
   _resetDbForTesting, addSession, sessionKey,
   publishDataOwner, saveSession,
@@ -31,6 +32,23 @@ describe("useAccounts", () => {
     const { result } = renderHook(() => useAccounts(), { wrapper })
     await waitFor(() => expect(result.current.loading).toBe(false))
     expect(scope).toHaveBeenCalledWith(sessionKey(session), {claimLegacy:false})
+  })
+
+  it("forgets the removed account's cached org lists, keeping the others'", async () => {
+    const alice = { jwt: "a", username: "alice", createdAt: "2026-01-01T00:00:00Z" }
+    await addSession(alice)
+    await addSession({ jwt: "b", username: "bob", createdAt: "2026-01-02T00:00:00Z" })
+    rememberOrgDirectory("alice", { orgs: [], guestOrgs: [] })
+    rememberOrgDirectory("bob", { orgs: [], guestOrgs: [] })
+    const { result } = renderHook(() => useAccounts(), { wrapper })
+    await waitFor(() => expect(result.current.sessions).toHaveLength(2))
+
+    await act(async () => { await result.current.remove(sessionKey(alice)) })
+    expect(readOrgDirectory("alice")).toBeNull()
+    expect(readOrgDirectory("bob")).not.toBeNull()
+
+    await act(async () => { await result.current.removeAll() })
+    expect(readOrgDirectory("bob")).toBeNull()
   })
 
   it("returns empty state initially", async () => {

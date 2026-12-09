@@ -21,6 +21,7 @@ import {
   clearPreviousAccountData,
 } from "@/lib/frontier/account-data-boundary"
 import type { FrontierSession } from "@/lib/frontier/types"
+import { forgetAllOrgDirectories, forgetOrgDirectory } from "@/lib/offline/org-directory-cache"
 
 export const SESSION_LOAD_TIMEOUT_MS = 5_000
 
@@ -226,12 +227,20 @@ function useAccountsState(enabled = true) {
   }, [refresh])
   // Removing the active account auto-promotes another session; clear the
   // query cache so the UI reflects whatever account is now active (or none).
+  // Signing out also drops that account's cached org lists (desktop offline
+  // view): org names must not outlive the account on a shared machine. Keyed
+  // by username, so only when no other session here is the same user.
   const remove = useCallback(async (key: string) => {
+    const removed = sessions.find((s) => s.key === key)
     await removeSession(key)
+    if (removed && !sessions.some((s) => s.key !== key && s.username === removed.username)) {
+      forgetOrgDirectory(removed.username)
+    }
     await refresh()
-  }, [refresh])
+  }, [refresh, sessions])
   const removeAll = useCallback(async () => {
     await clearSession()
+    forgetAllOrgDirectories()
     await refresh()
   }, [refresh])
 

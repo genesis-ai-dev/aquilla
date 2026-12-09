@@ -21807,8 +21807,8 @@ export function ProjectWorkspace() {
                     makeSpeech={makeSpeechForRail}
                     // COMEANDSEE batch 2 (M5, board 9): the character sheet
                     // is imported from Voices, under New voice.
-                    onImportCharacters={activeFile ? () => setImportCharactersOpen(true) : undefined}
-                    canImportCharacters={canManageSources}
+                    // A character sheet is per file (Sam, Dec 9): its import is in the
+                    // open file's options menu, not here.
                   />
                   </Suspense>
                 </div>

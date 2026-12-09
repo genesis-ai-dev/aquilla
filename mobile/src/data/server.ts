@@ -141,6 +141,8 @@ export interface AppServer {
   notices(): Promise<Notice[]>
   assignments(): Promise<Assignment[]>
   invitations(): Promise<Invitation[]>
+  /** Accepts an invitation link (aquilla.app/join/<token>) for the signed-in person. */
+  acceptInvite(token: string): Promise<void>
 
   /** Each file's progress, for Home's bars and a project's file list, without downloading the lines. */
   projectFiles(projectId: string): Promise<FileSummary[]>

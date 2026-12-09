@@ -227,6 +227,15 @@ export class SessionStore {
     this.startSession(server, session)
   }
 
+  /** Accepts an invitation link for the signed-in person; the project then shows on Home. */
+  async acceptInvite(token: string) {
+    if (!this.canReach) throw new ServerError('Opening an invitation needs a connection.', 'offline')
+    await this.server.acceptInvite(token)
+    this.p.invitations = this.p.invitations.filter((i) => i.id !== token)
+    this.save()
+    await this.refresh()
+  }
+
   async redeemPin(choice: ServerChoice, linkToken: string, pin: string) {
     const server = makeServer({ identity: choice.identity, sync: choice.sync, label: choice.label, sample: choice.id === 'sample' })
     const session = await server.redeemPin(linkToken, pin)

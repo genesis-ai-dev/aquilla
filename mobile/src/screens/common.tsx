@@ -162,7 +162,7 @@ function SelButton({ icon, label, fill, ink, onPress, isDisabled }: { icon?: Ico
 }
 
 /** .toast — a message above the dock, with Undo where a change can be undone. */
-export function ToastView({ ui, uiStore }: { ui: ReturnType<typeof useUi>[0]; uiStore: UiStore }) {
+export function ToastView({ ui, uiStore, bottom }: { ui: ReturnType<typeof useUi>[0]; uiStore: UiStore; bottom?: number }) {
   const p = usePalette()
   const shadows = useShadows()
   const insets = useSafeAreaInsets()
@@ -171,7 +171,7 @@ export function ToastView({ ui, uiStore }: { ui: ReturnType<typeof useUi>[0]; ui
   return (
     <View
       style={{ background: p.inverse, cornerRadius: 20, boxShadow: shadows.float }}
-      layout={{ position: 'absolute', left: 20, right: 20, bottom: insets.bottom + metrics.dockBottom + metrics.dockHeight + 14, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 18, paddingRight: 8, paddingVertical: 8 }}
+      layout={{ position: 'absolute', left: 20, right: 20, bottom: bottom ?? insets.bottom + metrics.dockBottom + metrics.dockHeight + 14, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 18, paddingRight: 8, paddingVertical: 8 }}
     >
       <T t="toast" color={p.onInverse} layout={{ flex: 1 }}>{t.text}</T>
       {t.action ? (

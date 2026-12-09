@@ -140,4 +140,20 @@ live('round 3 on the real servers', () => {
     const out = exportFile({ file, chapters: file.chapterIds.map((id) => ({ chapter: store.chapter(id), lines: store.chapterLines(id) })) }, 'usfm')
     expect(out.contents).toContain(`\\v 7 ${words}`)
   }, 30_000)
+
+  test('an invitation link made on the phone opens for someone new (bob), then they are removed again', async () => {
+    const dev = new HttpServer(ID!, SYNC!, 'Local test server')
+    await dev.signIn('dev', 'dev')
+    const invite = await dev.admin.createInvite(P, { role: 'reviewer', days: 7 })
+    const { inviteUrl } = await import('../src/data/admin')
+    expect(inviteUrl(invite.token)).toBe(`https://aquilla.app/join/${invite.token}`)
+    const bob = new HttpServer(ID!, SYNC!, 'Local test server')
+    await bob.signIn('bob', 'dev')
+    await bob.acceptInvite(invite.token)
+    expect((await bob.listProjects()).some((p) => p.id === P)).toBe(true)
+    const member = (await dev.admin.members(P)).find((m) => m.username === 'bob')!
+    expect(member.role).toBe('reviewer')
+    await dev.admin.removeMember(P, member.userId)
+    await expect(bob.acceptInvite('no-such-invite')).rejects.toThrow('isn’t known on this server')
+  }, 30_000)
 })

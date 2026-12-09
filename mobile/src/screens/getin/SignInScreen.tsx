@@ -29,6 +29,9 @@ function messageOf(e: unknown) {
   return e instanceof Error ? e.message : 'That didn’t work. Try again.'
 }
 
+/** An invitation link pasted before signing in, accepted right after. */
+let pendingInvite: string | undefined
+
 export function SignInScreen() {
   const p = usePalette()
   const shadows = useShadows()
@@ -50,6 +53,14 @@ export function SignInScreen() {
     try {
       await session.signIn(server, sample ? 'sample' : user.trim(), sample ? 'sample' : pw)
       nav.reset({ index: 0, routes: [{ name: 'Tabs' }] })
+      const invite = pendingInvite
+      pendingInvite = undefined
+      if (invite && !sample) {
+        session.acceptInvite(invite).then(
+          () => uiStore.toast('The invitation is open: its project is on Home.'),
+          (e: unknown) => uiStore.toast(messageOf(e)),
+        )
+      }
     } catch (e) {
       setError(messageOf(e))
     } finally {
@@ -57,6 +68,13 @@ export function SignInScreen() {
     }
   }
   const openLink = () => {
+    // An invitation (aquilla.app/join/…) needs an account: it is kept and accepted right after signing in
+    const invite = /\/join\/([^/?#\s]+)/.exec(link.trim())
+    if (invite) {
+      pendingInvite = invite[1]
+      setLink('')
+      return setError('That’s an invitation. Sign in (or make an account on aquilla.app first), and it opens right after.')
+    }
     const code = link.trim().replace(/^.*\/(l|link|access)\//, '').replace(/[/?#].*$/, '')
     if (!code) return setError('Paste the link you were sent.')
     nav.navigate('PinLink', { code: sample && !code ? SAMPLE_PIN_LINK : code })

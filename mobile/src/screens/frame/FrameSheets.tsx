@@ -322,7 +322,7 @@ export function InvitationsSheet() {
   const { ui } = useApp()
   const nav = useNav()
   return (
-    <SheetScreen title="Invitations" sub="Ones you haven’t opened yet" onClose={() => nav.goBack()}>
+    <SheetScreen title="Invitations" sub="Tap one to join its project" onClose={() => nav.goBack()}>
       <Group>
         {session.invitations.map((i) => (
           <Row
@@ -330,7 +330,15 @@ export function InvitationsSheet() {
             icon="mail"
             label={i.orgName ? `${i.orgName} · ${i.projectName}` : i.projectName}
             sub={`${i.by} invited you as ${ROLE_NAME[i.role]} · ${ago(i.at)}`}
-            onPress={() => ui.toast('Accept the invitation from its email link; the project then shows on Home.')}
+            onPress={() =>
+              void session.acceptInvite(i.id).then(
+                () => {
+                  nav.goBack()
+                  ui.toast(`You joined ${i.projectName}.`)
+                },
+                (e: unknown) => ui.toast(e instanceof Error ? e.message : 'The invitation didn’t open.'),
+              )
+            }
           />
         ))}
         {session.invitations.length === 0 ? <Row label="No invitations waiting." /> : null}

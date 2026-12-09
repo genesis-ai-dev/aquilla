@@ -42,7 +42,7 @@ export const roleLevel = (role: Role) => (ROLE_ORDER.indexOf(role) + 1) * 100
 
 /** Where a personal link opens on a phone (the PIN goes separately). */
 export const pinLinkUrl = (token: string) => `https://aquilla.app/link/${token}`
-export const inviteUrl = (token: string) => `https://aquilla.app/invite/${token}`
+export const inviteUrl = (token: string) => `https://aquilla.app/join/${token}`
 
 export class HttpAdmin implements AdminApi {
   constructor(
@@ -58,7 +58,7 @@ export class HttpAdmin implements AdminApi {
   async members(projectId: string): Promise<Member[]> {
     try {
       const r = await this.req<{ members: { userId: number | string; username: string; email?: string; role: { level: number; name: string; source?: string } }[] }>(`/api/v2/projects/${encodeURIComponent(projectId)}/members`)
-      return r.data.members.map((m) => ({ userId: String(m.userId), username: m.username, email: m.email, role: roleFromWire(m.role.name, m.role.level), source: m.role.source, isMe: m.username === this.me() }))
+      return r.data.members.map((m) => ({ userId: String(m.userId), username: m.username, email: m.email, role: roleFromWire(m.role.name, m.role.level), source: m.role.source === 'override' ? 'direct' : m.role.source, isMe: m.username === this.me() }))
     } catch (e) {
       if (e instanceof ServerError && e.status === 403) throw new ServerError('Your organization shows the member list only to some roles. A Project lead can see it.', 'refused', 403)
       throw e

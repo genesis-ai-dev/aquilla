@@ -106,7 +106,7 @@ export function PeopleScreen() {
                     <View layout={{ flexDirection: 'row', gap: 4, marginTop: 2 }}>
                       <T t="rowRightStrong" color={p.blue}>{ROLE_NAME[m.role]}</T>
                       {project?.managerName === m.username ? <T t="rowSub" color={p.quiet}>· Manager</T> : null}
-                      {m.source && m.source !== 'direct' ? <T t="rowSub" color={p.quiet} numberOfLines={1}>{`· through the ${m.source === 'org' ? 'organization' : m.source}`}</T> : null}
+                      {m.source && m.source !== 'direct' && m.source !== 'override' ? <T t="rowSub" color={p.quiet} numberOfLines={1}>{`· through the ${m.source === 'org' ? 'organization' : m.source}`}</T> : null}
                     </View>
                   </View>
                   <Icon name="chevron-right" size={20} color={p.quiet} />
@@ -189,7 +189,7 @@ export function MemberSheet() {
         ) : (
           <Row icon="shield-check" label={`Role: ${ROLE_NAME[m.role]}`} sub={ROLE_LINE[m.role]} disabledWhy={m.isMe ? 'Someone else changes your own role.' : lead ? 'Their role is as high as yours or higher.' : 'Project leads and above change roles.'} />
         )}
-        <Row icon="languages" label="Languages" sub={m.source && m.source !== 'direct' ? `Through the ${m.source === 'org' ? 'organization' : m.source}` : 'Every language in the project'} disabledWhy="Choosing languages per person is done on a computer for now." />
+        <Row icon="languages" label="Languages" sub={m.source && m.source !== 'direct' && m.source !== 'override' ? `Through the ${m.source === 'org' ? 'organization' : m.source}` : 'Every language in the project'} disabledWhy="Choosing languages per person is done on a computer for now." />
       </Group>
       <Group>
         {m.isMe ? (

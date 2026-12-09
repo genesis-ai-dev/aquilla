@@ -159,6 +159,10 @@ export class SampleServer implements AppServer {
     return [{ id: 'inv1', orgName: 'Valley Readers', projectName: 'Psalm 23 reading', role: 'reviewer', by: 'rosa', at: this.now() - 20 * HOUR }]
   }
 
+  async acceptInvite(_token: string): Promise<void> {
+    throw new ServerError('Invitations open on a real server, not in the sample.', 'refused', 400)
+  }
+
   async downloadProject(projectId: string) {
     if (projectId !== SAMPLE_PROJECT_ID) throw new ServerError('Only the sample Bible opens in the sample. Sign in to a server to open real projects.', 'refused', 404)
     if (!this.signedIn) throw new ServerError('Sign in first.', 'auth', 401)

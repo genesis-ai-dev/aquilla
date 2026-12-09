@@ -278,6 +278,17 @@ export class HttpServer implements AppServer {
     }))
   }
 
+  async acceptInvite(token: string): Promise<void> {
+    try {
+      await request(`${this.identityBase}/api/v2/invites/${encodeURIComponent(token)}/accept`, { method: 'POST', token: this.token, retries: 0 })
+    } catch (e) {
+      if (e instanceof ServerError && e.status === 404) throw new ServerError('That invitation link isn’t known on this server.', 'refused', 404)
+      if (e instanceof ServerError && e.status === 410) throw new ServerError(/used/i.test(e.message) ? 'That invitation was already used.' : /archived/i.test(e.message) ? 'That project has been archived.' : 'That invitation has ended. Ask for a new one.', 'refused', 410)
+      if (e instanceof ServerError && e.status === 403) throw new ServerError('That invitation is for another email address.', 'refused', 403)
+      throw e
+    }
+  }
+
   // ---------------------------------------------------------------- sync tokens
 
   async syncToken(projectId: string, fileId: string): Promise<string> {

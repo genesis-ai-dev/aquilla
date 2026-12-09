@@ -24,6 +24,7 @@ import { useNav } from '../../app/routes'
 import { Icon } from '../../ui/Icon'
 import { BigButton, HeaderButton, Pressable, RoundButton } from '../../ui/parts'
 import { T } from '../../ui/T'
+import { player } from '../../native/audio'
 import { copyLines, Dock, SelectionBar, ToastView, useChapterStep } from '../common'
 import { CardActionsContext, LineCard, type CardActions, type CardData } from './LineCard'
 
@@ -58,7 +59,7 @@ function meterOf(states: LineState[]): LineState[] {
 export function WorkScreen() {
   const p = usePalette()
   const insets = useSafeAreaInsets()
-  const { store } = useApp()
+  const { store, audio: audioStore } = useApp()
   useProject()
   const [ui, uiStore] = useUi()
   const nav = useNav()
@@ -105,10 +106,20 @@ export function WorkScreen() {
       },
       tick: (lineId) => uiStore.toggleTick(lineId),
       swipeOpen: (lineId) => uiStore.set({ swipedOpen: lineId }),
-      audio: (_lineId, what) =>
-        uiStore.toast(what === 'play' ? 'Playing a line is designed with listening (area 5).' : 'Recording is designed with listening (area 5).'),
+      audio: (lineId, what) => {
+        if (what === 'record') {
+          nav.navigate('Record', { lineId })
+          return
+        }
+        // A card's play: the take that plays for the line, straight away (Listen is the full player)
+        const take = audioStore.playing(lineId)
+        const source = take ? audioStore.source(take) : undefined
+        if (!take || !source) uiStore.toast('This line has no recording yet. Tap the mic to record it.')
+        else if (player.get().key === `card|${lineId}` && player.get().isPlaying) player.pause()
+        else void player.play({ key: `card|${lineId}`, source, from: take.trim[0], to: take.trim[1], label: take.name }).then((ok) => (ok ? undefined : uiStore.toast(player.get().failed ?? 'That recording couldn’t be played.')))
+      },
     }),
-    [nav, store, uiStore],
+    [nav, store, uiStore, audioStore],
   )
 
   const dataSource = useMemo(

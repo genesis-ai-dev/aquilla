@@ -171,38 +171,43 @@ export function AudioButton({ label, icon, tone = 'plain', onPress, isDisabled, 
 }
 
 /**
- * A waveform with two plum trim handles (.rc-trim). Each handle is its own 44-point grip that follows the finger
- * (NitroUI's gestures report movement, not where a finger landed, so the grips are separate targets). The parts
- * outside the handles are dimmed. Arrows beside Start and End do the same in 0.1 s steps.
+ * A waveform with two plum trim handles (.rc-trim). NitroUI's gestures report movement, not where a finger landed,
+ * and a handle that moves under the finger measures nothing, so the drags sit on two still halves of the wave:
+ * dragging on the left half moves Start, on the right half moves End. Arrows beside Start and End do the same.
  */
 export function TrimWave({ levels, duration, trim, onTrim, progress, height = 56, width }: { levels: number[]; duration: number; trim: [number, number]; onTrim: (t: [number, number]) => void; progress?: number; height?: number; width: number }) {
+  const p = usePalette()
   const a = duration > 0 ? trim[0] / duration : 0
   const b = duration > 0 ? trim[1] / duration : 1
-  return (
-    <View layout={{ height: height + 24, justifyContent: 'center' }}>
-      <Wave levels={levels} bars={Math.max(20, Math.floor(width / 6))} height={height} progress={progress} dim={[a, b]} />
-      <TrimGrip x={a * width} height={height} onDrag={(dx, from) => onTrim([Math.max(0, Math.min(from + (dx / width) * duration, trim[1] - 0.2)), trim[1]])} value={trim[0]} />
-      <TrimGrip x={b * width} height={height} onDrag={(dx, from) => onTrim([trim[0], Math.min(duration, Math.max(from + (dx / width) * duration, trim[0] + 0.2))])} value={trim[1]} />
-    </View>
-  )
-}
-
-function TrimGrip({ x, height, value, onDrag }: { x: number; height: number; value: number; onDrag: (dx: number, from: number) => void }) {
-  const p = usePalette()
+  const latest = useRef({ trim, onTrim, duration, width })
+  latest.current = { trim, onTrim, duration, width }
   const from = useRef<number | undefined>(undefined)
-  const pan = usePan('x', {
-    onMove: (dx) => {
-      if (from.current === undefined) from.current = value
-      onDrag(dx, from.current)
+  const drag = (which: 0 | 1) => ({
+    onMove: (dx: number) => {
+      const l = latest.current
+      if (from.current === undefined) from.current = l.trim[which]
+      const s = from.current + (dx / l.width) * l.duration
+      if (which === 0) l.onTrim([Math.max(0, Math.min(s, l.trim[1] - 0.2)), l.trim[1]])
+      else l.onTrim([l.trim[0], Math.min(l.duration, Math.max(s, l.trim[0] + 0.2))])
     },
     onEnd: () => {
       from.current = undefined
     },
   })
+  const left = usePan('x', drag(0))
+  const right = usePan('x', drag(1))
+  const hit = { background: 'rgba(255,255,255,0.01)' }
   return (
-    <View gestureRecognizers={[pan]} layout={{ position: 'absolute', left: x - 22, top: 0, bottom: 0, width: 44, alignItems: 'center' }}>
-      <View style={{ background: p.plum }} layout={{ width: 3, flex: 1 }} />
-      <View style={{ background: p.plum, cornerRadius: 10 }} layout={{ position: 'absolute', bottom: 0, left: 12, width: 20, height: 20 }} />
+    <View layout={{ height: height + 24, justifyContent: 'center' }}>
+      <Wave levels={levels} bars={Math.max(20, Math.floor(width / 6))} height={height} progress={progress} dim={[a, b]} />
+      {[a, b].map((x, i) => (
+        <View key={i} layout={{ position: 'absolute', left: x * width - 10, top: 0, bottom: 0, width: 20, alignItems: 'center' }}>
+          <View style={{ background: p.plum }} layout={{ width: 3, flex: 1 }} />
+          <View style={{ background: p.plum, cornerRadius: 10 }} layout={{ position: 'absolute', bottom: 0, left: 0, width: 20, height: 20 }} />
+        </View>
+      ))}
+      <View gestureRecognizers={[left]} style={hit} layout={{ position: 'absolute', left: -12, top: 0, bottom: 0, width: width / 2 + 12 }} />
+      <View gestureRecognizers={[right]} style={hit} layout={{ position: 'absolute', right: -12, top: 0, bottom: 0, width: width / 2 + 12 }} />
     </View>
   )
 }

@@ -9,6 +9,8 @@ import { WorkScreen } from './screens/work/WorkScreen'
 import { ReadScreen } from './screens/read/ReadScreen'
 import { EditorScreen } from './screens/editor/EditorScreen'
 import { SearchScreen } from './screens/search/SearchScreen'
+import { RecordScreen } from './screens/audio/RecordScreen'
+import { RecordSettingsSheet, RecordTrackSheet, TakeMenuSheet, TakesSheet } from './screens/audio/sheets'
 import { ElsewhereSheet } from './screens/sheets/Elsewhere'
 import { CommentsSheet, HistorySheet, LabelSheet, LineMenuSheet, OtherBiblesSheet } from './screens/sheets/LineSheets'
 import {
@@ -43,6 +45,11 @@ export function App() {
           <Stack.Screen name="Read" component={ReadScreen} />
           <Stack.Screen name="Editor" component={EditorScreen} />
           <Stack.Screen name="Search" component={SearchScreen} />
+          <Stack.Screen name="Record" component={RecordScreen} />
+          <Stack.Screen name="Takes" component={TakesSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="TakeMenu" component={TakeMenuSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="RecordSettings" component={RecordSettingsSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="RecordTrack" component={RecordTrackSheet} options={sheet(sheetHeights.short)} />
           <Stack.Screen name="LineMenu" component={LineMenuSheet} options={sheet(sheetHeights.half)} />
           <Stack.Screen name="Comments" component={CommentsSheet} options={sheet(sheetHeights.half)} />
           <Stack.Screen name="History" component={HistorySheet} options={sheet(sheetHeights.half)} />

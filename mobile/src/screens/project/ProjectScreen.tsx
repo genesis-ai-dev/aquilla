@@ -48,7 +48,7 @@ export function ProjectScreen() {
   const comments = store ? Object.values(store.project.lines).reduce((n, l) => n + openThreads(l), 0) : 0
 
   const tiles: [string, IconName, string, () => void][] = [
-    ['Overview', 'layout-grid', '', () => uiStore.toast('The project overview on the phone is area 8; it isn’t built yet.')],
+    ['Overview', 'layout-grid', '', () => nav.navigate('Overview', { projectId })],
     ['People', 'users', '', () => nav.navigate('People', { projectId })],
     ['Comments', 'message-square', comments ? String(comments) : '', () => (store ? nav.navigate('CommentsPage', { projectId }) : uiStore.toast('The project is still downloading; its comments come with it.'))],
     ['Agent', 'sparkles', '', () => (store ? nav.navigate('Agent') : uiStore.toast('The project is still downloading; the agent reads it once it’s here.'))],

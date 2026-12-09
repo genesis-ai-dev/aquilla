@@ -35,6 +35,7 @@ import { ElsewhereSheet } from './screens/sheets/Elsewhere'
 import { CommentMenuSheet, CommentsMenuSheet, CommentsScreen } from './screens/comments/CommentsScreen'
 import { ChoiceSheet, TextEditSheet } from './ui/choice'
 import { PreferencesScreen } from './screens/settings/PreferencesScreen'
+import { OverviewScreen } from './screens/overview/OverviewScreen'
 import { ProjectSettingsScreen } from './screens/settings/ProjectSettingsScreen'
 import { AddPeopleSheet, InviteLinkSheet, MemberSheet, NewInviteSheet, NewPinSheet, PeopleScreen, PinMadeSheet } from './screens/people/PeopleScreen'
 import { AgentMenuSheet, AgentScreen } from './screens/agent/AgentScreen'
@@ -123,6 +124,7 @@ export function App() {
           <Stack.Screen name="NewPin" component={NewPinSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="PinMade" component={PinMadeSheet} options={sheet(sheetHeights.half)} />
           <Stack.Screen name="ProjectSettings" component={ProjectSettingsScreen} />
+          <Stack.Screen name="Overview" component={OverviewScreen} />
           <Stack.Screen name="TextEdit" component={TextEditSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="Choice" component={ChoiceSheet} options={sheet(sheetHeights.half)} />
         </Stack.Navigator>

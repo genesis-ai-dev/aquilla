@@ -58,6 +58,11 @@ export type Take = {
   evenedDb?: number
   /** Placed from the Library: which Library recording it came from ("Where it is used"). */
   libraryId?: string
+  /**
+   * The server refused it (a role, a project rule, a file too big or missing): why. The take stays on this phone,
+   * visible with the reason, like refused text; it is never dropped by a later read of the server's takes.
+   */
+  refused?: string
 }
 
 /**
@@ -163,7 +168,7 @@ export function evenOutDb(t: Pick<Take, 'peaks' | 'gainDb'>, lufs: number): numb
   return Math.max(-9, Math.min(9, Math.round(20 * Math.log10(target / Math.max(0.01, now)))))
 }
 
-export type TakeSendState = 'phone' | 'sending' | 'sent'
+export type TakeSendState = 'phone' | 'sending' | 'sent' | 'refused'
 
 /** One change waiting to be sent. One per take: later changes to a waiting take replace the earlier one. */
 export type AudioOutboxEntry = {
@@ -540,7 +545,8 @@ export class AudioStore {
   /** 'phone' until the take (and its file) have reached the server. */
   sendState(takeId: string): TakeSendState {
     if (this.sendingId === takeId) return 'sending'
-    return this.outbox.some((e) => e.takeId === takeId) ? 'phone' : 'sent'
+    if (this.outbox.some((e) => e.takeId === takeId)) return 'phone'
+    return this.take(takeId)?.refused ? 'refused' : 'sent'
   }
 
   get status(): AudioStatus {
@@ -565,11 +571,14 @@ export class AudioStore {
 
   private queue(take: Take, opts: { needsUpload?: boolean; plays?: string; deleted?: boolean } = {}) {
     const existing = this.outbox.find((e) => e.takeId === take.id)
+    // A change to a refused take is a new try: its file goes again if it never got there
+    const retryUpload = !!take.refused && !take.url && !!take.file
+    delete take.refused
     const entry: AudioOutboxEntry = {
       takeId: take.id,
       lineId: take.lineId,
       take: opts.deleted ? null : clone(take),
-      needsUpload: (existing?.needsUpload ?? false) || !!opts.needsUpload,
+      needsUpload: (existing?.needsUpload ?? false) || !!opts.needsUpload || retryUpload,
       plays: opts.plays ?? existing?.plays,
       queuedAt: this.now(),
     }
@@ -1217,6 +1226,14 @@ export class AudioStore {
     this.bump()
   }
 
+  /** Try a refused take again (the reason may be gone: a role raised, a rule changed, space freed on the server). */
+  sendAgain(takeId: string) {
+    const take = this.take(takeId)
+    if (!take?.refused) return
+    this.queue(take)
+    this.commit()
+  }
+
   /** A take thrown away before it was kept (Retake): only its file goes. */
   discard(file: string) {
     this.deleteFile(file)
@@ -1270,11 +1287,12 @@ export class AudioStore {
       for (const t of server) {
         const mine = localById.get(t.id)
         if (mine && waitingTakes.has(t.id)) next.push(mine)
-        else if (mine) next.push({ ...mine, ...t, file: mine.file, peaks: t.peaks.length ? t.peaks : mine.peaks, history: mine.history.length ? mine.history : t.history, free: mine.free, cut: mine.cut, evenedDb: mine.evenedDb, libraryId: mine.libraryId })
+        else if (mine) next.push({ ...mine, ...t, file: mine.file, peaks: t.peaks.length ? t.peaks : mine.peaks, history: mine.history.length ? mine.history : t.history, free: mine.free, cut: mine.cut, evenedDb: mine.evenedDb, libraryId: mine.libraryId, refused: undefined })
         else next.push(t)
       }
-      // Waiting or never-sent takes (and free clips, which the server doesn't know) stay
-      for (const t of local) if (!serverIds.has(t.id) && (waitingTakes.has(t.id) || t.free)) next.push(t)
+      // Waiting or never-sent takes, refused ones (a person's recording is never dropped silently) and free clips
+      // (which the server doesn't know) stay
+      for (const t of local) if (!serverIds.has(t.id) && (waitingTakes.has(t.id) || t.free || t.refused)) next.push(t)
       next.sort((a, b) => b.at - a.at)
       const before = JSON.stringify(local)
       if (JSON.stringify(next) !== before) changed = true
@@ -1296,6 +1314,14 @@ export class AudioStore {
   }
 
   // ---- Sending
+
+  /** A take the server refused: kept on the phone, marked with why (the takes sheet shows it, with Send again). */
+  private markRefused(takeId: string, reason: string) {
+    const take = this.take(takeId)
+    if (!take) return
+    take.refused = reason
+    take.history.unshift({ what: `Not sent: ${reason}`, by: this.meId, at: this.now() })
+  }
 
   private scheduleSync(delay: number) {
     if (this.disposed) return
@@ -1331,7 +1357,20 @@ export class AudioStore {
           // (on the real server a file's bytes live under one text file, so only takes in that file share them)
           const fileOf = (lineId: string) => (lineId.includes('|') ? lineId.slice(0, lineId.indexOf('|')) : '')
           const already = Object.values(this.data.takes).flat().find((t) => t.file === file && t.url && fileOf(t.lineId) === fileOf(entry.lineId))?.url
-          const { url } = already ? { url: already } : await this.transport.uploadTake(entry.take, file)
+          let url: string
+          try {
+            url = already ?? (await this.transport.uploadTake(entry.take, file)).url
+          } catch (e) {
+            // Refused for good (too big, the file gone, a role): retrying can't help. The take stays, with why.
+            if ((e as { kind?: string }).kind !== 'refused') throw e
+            this.sendingId = undefined
+            const reason = uploadRefusal(e as { status?: number; message?: string })
+            this.markRefused(entry.takeId, reason)
+            this.outbox = this.outbox.filter((x) => x.takeId !== entry.takeId)
+            this.persist()
+            refused = reason
+            continue
+          }
           this.sendingId = undefined
           // The take may have changed while its file was on the way: the newest entry gets the URL
           const live = this.take(entry.takeId)
@@ -1348,12 +1387,13 @@ export class AudioStore {
         const result: AudioPushResult = await this.transport.pushTakes(batch)
         const done = new Set([...result.accepted, ...(result.refused ?? []).map((r) => r.takeId)])
         this.outbox = this.outbox.filter((e) => !(done.has(e.takeId) && batch.some((b) => b.takeId === e.takeId && b.queuedAt === e.queuedAt)))
+        for (const r of result.refused ?? []) if (!this.outbox.some((e) => e.takeId === r.takeId)) this.markRefused(r.takeId, r.reason)
         this.persist()
         if (result.refused?.length) refused = result.refused[0]!.reason
         if (done.size === 0) break
       }
       this.failures = 0
-      // A refused take (the person's role doesn't allow it) is dropped with a note; it never holds up the rest
+      // A refused take leaves the outbox with a note (it never holds up the rest) and stays on the phone with why
       this.failure = refused
     } catch (e) {
       this.sendingId = undefined
@@ -1378,4 +1418,12 @@ export function describeEdits(take: TakeEdits, edits: TakeEdits): string {
   if (!!edits.fadeOut !== !!take.fadeOut) out.push(edits.fadeOut ? 'fade out' : 'no fade out')
   const s = out.join(', ') || 'Saved unchanged'
   return s[0]!.toUpperCase() + s.slice(1)
+}
+
+/** Why an upload was refused, as the person reads it. */
+export function uploadRefusal(e: { status?: number; message?: string }): string {
+  if (e.status === 413) return 'the recording is too big for the server.'
+  if (e.status === 0 || /missing/i.test(e.message ?? '')) return 'its sound file is missing on this phone.'
+  if (e.status === 403) return 'your role here does not allow it.'
+  return e.message ? `${e.message.replace(/\.$/, '')}.` : 'the server refused it.'
 }

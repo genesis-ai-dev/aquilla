@@ -81,7 +81,7 @@ function TakeCard({ take, plays }: { take: Take; plays: boolean }) {
             {plays ? <T t="metaStrong" color={p.plum} numberOfLines={1} layout={{ flexShrink: 0 }}>{"· plays\u200A"}</T> : null}
           </View>
           <T t="rowSub" color={p.quiet} numberOfLines={1}>
-            {`${who} · ${shortDate(take.at)} · ${playedLength(take).toFixed(1)} s${send === 'sent' ? '' : send === 'sending' ? ' · sending…' : ' · saved on this phone'}`}
+            {`${who} · ${shortDate(take.at)} · ${playedLength(take).toFixed(1)} s${send === 'sent' ? '' : send === 'sending' ? ' · sending…' : send === 'refused' ? ' · not sent' : ' · saved on this phone'}`}
           </T>
         </View>
         <Pressable onPress={() => nav.navigate('TakeMenu', { takeId: take.id })} layout={{ width: 44, height: 40, alignItems: 'center', justifyContent: 'center' }}>
@@ -94,6 +94,15 @@ function TakeCard({ take, plays }: { take: Take; plays: boolean }) {
         </T>
         <ApproveButton take={take} />
       </View>
+      {take.refused ? (
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 58 }}>
+          <Icon name="circle-alert" size={15} color={p.red} />
+          <T t="small" color={p.red} layout={{ flex: 1 }}>{`The server refused it: ${take.refused} It stays on this phone.`}</T>
+          <Pressable onPress={() => audio.sendAgain(take.id)} layout={{ height: 36, justifyContent: 'center', paddingHorizontal: 6 }}>
+            <T t="metaStrong" color={p.blue}>Send again</T>
+          </Pressable>
+        </View>
+      ) : null}
       {textChanged ? (
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 58 }}>
           <Icon name="triangle-alert" size={15} color={p.amber} />

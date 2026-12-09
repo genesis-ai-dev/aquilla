@@ -36,6 +36,42 @@ export function setFileUploader(f: FileUploader) {
   fileUploader = f
 }
 
+/** Sends part of a file on the phone (bytes offset … offset + length) as a request body: a multipart upload's part. */
+export type FilePartUploader = (o: { url: string; method: 'PUT'; path: string; offset: number; length: number; contentType: string; authorization: string }) => Promise<{ status: number; body: string }>
+let filePartUploader: FilePartUploader | undefined
+/** A file's size on the phone (native); tests and the sample have none, and the take's recorded size is used. */
+let fileSizer: ((path: string) => number) | undefined
+export function setFileSizer(f: ((path: string) => number) | undefined) {
+  fileSizer = f
+}
+export function fileSizeOf(path: string): number | undefined {
+  try {
+    const n = fileSizer?.(path)
+    return typeof n === 'number' && n > 0 ? n : undefined
+  } catch {
+    return undefined
+  }
+}
+export function setFilePartUploader(f: FilePartUploader | undefined) {
+  filePartUploader = f
+}
+/** Whether this phone can send a file in parts (the native module has it). */
+export function canUploadParts() {
+  return !!filePartUploader
+}
+
+/** PUTs one part of a file; same rules as uploadFileTo. Resolves to the server's answer (its JSON, when it is). */
+export async function uploadFilePartTo(url: string, path: string, offset: number, length: number, contentType: string, token: string): Promise<unknown> {
+  if (!filePartUploader) throw new ServerError('Sending a file in parts isn’t set up here.', 'refused', 0)
+  const r = await filePartUploader({ url, method: 'PUT', path, offset, length, contentType, authorization: `Bearer ${token}` })
+  answerOf(r)
+  try {
+    return JSON.parse(r.body)
+  } catch {
+    return r.body
+  }
+}
+
 /**
  * PUTs a file from the phone, with the same rules as request(): no answer means offline (and the app hears it), a
  * 401 is 'auth', a 5xx or 429 is 'failed' (worth trying again), anything else is 'refused'.
@@ -239,8 +275,8 @@ export function uuidv7(now: number = Date.now()): string {
   return `${ms.slice(0, 8)}-${ms.slice(8, 12)}-7${rand(3)}-${(8 + Math.floor(Math.random() * 4)).toString(16)}${rand(3)}-${rand(12)}`
 }
 
-/** A 53-bit string hash (cyrb53), for stableId. */
-function hash53(str: string, seed: number): number {
+/** A 53-bit string hash (cyrb53), for stable ids. */
+export function hash53(str: string, seed: number): number {
   let h1 = 0xdeadbeef ^ seed
   let h2 = 0x41c6ce57 ^ seed
   for (let i = 0; i < str.length; i++) {

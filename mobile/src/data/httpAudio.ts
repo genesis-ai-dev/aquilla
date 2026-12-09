@@ -14,7 +14,7 @@
 // and "even out" (stored in dB here; the server keeps a target loudness).
 
 import { splitLineId, type ServerCell } from './cells'
-import { request, uploadFileTo, uuidv7 } from './net'
+import { canUploadParts, fileSizeOf, hash53, request, stableId, uploadFilePartTo, uploadFileTo } from './net'
 import { ServerError } from './server'
 import type { KeyValueStorage } from './storage'
 import type { AudioOutboxEntry, Take } from './audio'
@@ -37,7 +37,16 @@ type Sent = {
   approvers: string[]
 }
 
+/** A take's file going up in parts (resumable: parts the server acknowledged are never sent again). */
+type Multipart = { audioId: string; uploadId: string; partSize: number; size: number; parts: { partNumber: number; etag: string }[] }
+
+/** Above this a file goes up in parts (the website's multipart route; the single PUT stops at 95 MB). */
+export const SINGLE_PUT_MAX_BYTES = 16 * 1024 * 1024
+const PART_BYTES = 16 * 1024 * 1024
+
 type State = {
+  /** Uploads in parts still on the way, by take id. */
+  multipart?: Record<string, Multipart>
   sent: Record<string, Sent>
   /** Files uploaded but not attached yet, by take id: the stored audio id ("audio-….m4a"). */
   uploaded: Record<string, string>
@@ -93,12 +102,25 @@ export function buildAudioId(seed: string, now = Date.now()): string {
   return `audio-${clean}-${now}-${Math.random().toString(36).slice(2, 11)}`
 }
 
+/**
+ * The same shape, but always the same for one take: a retried upload goes to the same name (the server then says
+ * "already stored", which counts as done), so a dropped answer never leaves a second copy of the bytes.
+ */
+export function stableAudioId(cell: string, at: number, takeId: string): string {
+  const clean = cell.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 64)
+  const tail = (hash53(takeId, 7).toString(36) + hash53(takeId, 8).toString(36)).slice(0, 9).padStart(9, '0')
+  return `audio-${clean}-${Math.max(0, Math.floor(at))}-${tail}`
+}
+
+/** "audio already stored under this id": our own stable id is there already, from a try whose answer was lost. */
+const alreadyStored = (e: unknown) => e instanceof ServerError && e.status === 409 && /already stored/i.test(e.message)
+
 const ms = (sec: number) => Math.round(sec * 1000)
 const extOf = (take: Take, file?: string) => {
   const m = /\.([a-z0-9]{2,5})$/i.exec(file ?? '')
   return (m?.[1] ?? take.format).toLowerCase()
 }
-const mimeOf = (ext: string) => (ext === 'wav' ? 'audio/wav' : ext === 'mp3' ? 'audio/mpeg' : ext === 'ogg' ? 'audio/ogg' : ext === 'webm' ? 'audio/webm' : 'audio/mp4')
+const mimeOf = (ext: string) => (ext === 'wav' ? 'audio/wav' : ext === 'aac' ? 'audio/aac' : ext === 'mp3' ? 'audio/mpeg' : ext === 'ogg' ? 'audio/ogg' : ext === 'webm' ? 'audio/webm' : 'audio/mp4')
 
 function trimOf(t: Take): Sent['trim'] {
   const start = t.trim[0] > 0.005 ? ms(t.trim[0]) : null
@@ -164,24 +186,73 @@ export class HttpAudioTransport implements AudioTransport {
     if (!this.isOnline) throw new ServerError('No connection to the server.', 'offline')
     const { fileId, cellId } = splitLineId(take.lineId)
     const ext = extOf(take, file)
-    const audioId = `${buildAudioId(cellId)}.${ext}`
+    const audioId = this.state.uploaded[take.id] ?? `${stableAudioId(cellId, take.at, take.id)}.${ext}`
     const url = `${this.host.syncBase}/audio/${encodeURIComponent(this.projectId)}/${encodeURIComponent(fileId)}/${encodeURIComponent(audioId)}`
-    const put = async (retried: boolean): Promise<void> => {
+    const withToken = async <T>(send: (token: string) => Promise<T>, retried = false): Promise<T> => {
       const token = await this.host.syncToken(this.projectId, fileId)
       try {
-        await uploadFileTo(url, file, mimeOf(ext), token)
+        return await send(token)
       } catch (e) {
         if (e instanceof ServerError && e.kind === 'auth' && !retried) {
           this.host.forgetSyncToken(this.projectId, fileId)
-          return put(true)
+          return withToken(send, true)
         }
         throw e
       }
     }
-    await put(false)
+    const size = fileSizeOf(file) ?? take.sizeBytes
+    try {
+      if (size > SINGLE_PUT_MAX_BYTES && canUploadParts()) await this.uploadInParts(take.id, audioId, url, file, size, mimeOf(ext), withToken)
+      else await withToken((token) => uploadFileTo(url, file, mimeOf(ext), token))
+    } catch (e) {
+      if (!alreadyStored(e)) throw e
+    }
     this.state.uploaded[take.id] = audioId
+    if (this.state.multipart) delete this.state.multipart[take.id]
     this.save()
     return { url: `frontier-audio://${audioId}` }
+  }
+
+  /**
+   * A long take in parts (the website's multipart route, AQU-1853): create, one PUT per part, complete. Each part the
+   * server acknowledges is kept on the phone at once, so a dropped connection (or the app closed) carries on from
+   * the part that failed instead of the first byte.
+   */
+  private async uploadInParts(takeId: string, audioId: string, url: string, file: string, size: number, mime: string, withToken: <T>(send: (token: string) => Promise<T>) => Promise<T>) {
+    this.state.multipart ??= {}
+    let mp = this.state.multipart[takeId]
+    if (!mp || mp.audioId !== audioId || mp.size !== size) {
+      const created = await withToken((token) =>
+        request<{ uploadId: string; partSizeBytes?: number }>(`${url}?multipart=create`, { method: 'POST', token, headers: { 'X-Upload-Total-Bytes': String(size), 'X-Upload-Content-Type': mime }, retries: 1 }),
+      )
+      mp = { audioId, uploadId: created.data.uploadId, partSize: created.data.partSizeBytes ?? PART_BYTES, size, parts: [] }
+      this.state.multipart[takeId] = mp
+      this.save()
+    }
+    const upload = mp
+    const q = `uploadId=${encodeURIComponent(upload.uploadId)}`
+    const count = Math.ceil(size / upload.partSize)
+    for (let n = 1; n <= count; n++) {
+      if (upload.parts.some((p) => p.partNumber === n)) continue
+      const offset = (n - 1) * upload.partSize
+      let answer: unknown
+      try {
+        answer = await withToken((token) => uploadFilePartTo(`${url}?multipart=part&${q}&partNumber=${n}`, file, offset, Math.min(upload.partSize, size - offset), mime, token))
+      } catch (e) {
+        // The server no longer knows this upload (too old, or finished elsewhere): start it again next round
+        if (e instanceof ServerError && e.status === 409) {
+          delete this.state.multipart[takeId]
+          this.save()
+          throw new ServerError('The upload has to start again.', 'failed', 409)
+        }
+        throw e
+      }
+      const etag = (answer as { etag?: string } | undefined)?.etag
+      if (!etag) throw new ServerError('The server didn’t acknowledge a part.', 'failed', 500)
+      upload.parts.push({ partNumber: n, etag })
+      this.save()
+    }
+    await withToken((token) => request(`${url}?multipart=complete&${q}`, { method: 'POST', token, body: { parts: [...upload.parts].sort((a, b) => a.partNumber - b.partNumber), sizeBytes: size }, retries: 1 }))
   }
 
   // ---------------------------------------------------------------- the take
@@ -204,8 +275,9 @@ export class HttpAudioTransport implements AudioTransport {
         continue
       }
       const lane = { targetLang: cell.targetLang, ...(cell.laneId ? { laneId: cell.laneId } : {}) }
+      // Ids named by the waiting change and the event's content: the same on every retry of this change
       const envelope = (kind: string, payload: Record<string, unknown>) => ({
-        id: uuidv7(now),
+        id: stableId(entry.queuedAt, `${me}|${this.projectId}|${entry.takeId}|${entry.queuedAt}|${kind}|${JSON.stringify({ ...payload, ...lane })}`),
         schemaVersion: 1,
         kind,
         projectId: this.projectId,
@@ -240,7 +312,7 @@ export class HttpAudioTransport implements AudioTransport {
         // New on the server. A piece of a shared file (a chapter reading) gets its own id over the same bytes.
         const object = take.url.replace(/^frontier-audio:\/\//, '')
         let audioId = this.state.uploaded[entry.takeId] ?? object
-        if (usedAudioIds.has(audioId)) audioId = `${buildAudioId(cellId)}.${object.split('.').pop()}`
+        if (usedAudioIds.has(audioId)) audioId = `${stableAudioId(cellId, take.at, entry.takeId)}.${object.split('.').pop()}`
         usedAudioIds.add(audioId)
         const trim = trimOf(take)
         const gain = gainOf(take)

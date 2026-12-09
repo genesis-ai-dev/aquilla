@@ -117,6 +117,10 @@ export function createApp(): App {
     }
   })
   if (session.isSignedIn) void session.refresh()
+  // Lists, progress and the Inbox stay fresh while the app is open (a cheap call; skipped offline or signed out)
+  setInterval(() => {
+    if (session.isSignedIn && session.canReach) void session.refresh()
+  }, 120_000)
   return {
     session,
     ui,

@@ -99,6 +99,8 @@ export const type = {
   section: t(fonts.grotSemi, 14.5, 1.3), // .sec
   listTitle: t(fonts.grotSemi, 17, 1.25), // .lrow .lb b
   listSub: t(fonts.grot, 14.5, 1.3), // .lrow .lb small
+  fileTitle: t(fonts.litSemibold, 19, 1.25), // .lrow b.lit (a file on a project page)
+  tileBig: t(fonts.grotSemi, 15, 1.15), // project tiles
   tabDock: t(fonts.grotSemi, 12.5, 1.15), // .tabdock button
   tile: t(fonts.grotSemi, 14, 1.15), // project tiles
   tileSub: t(fonts.grotSemi, 12.5, 1.15),

@@ -17,7 +17,7 @@ import { T } from './T'
 export type Tab = 'home' | 'inbox' | 'you'
 
 /** .tabdock — Home, Inbox (blue dot when something is unread, q198), You. */
-export function TabDock({ tab, onTab }: { tab: Tab; onTab: (t: Tab) => void }) {
+export function TabDock({ tab, onTab }: { tab: Tab | undefined; onTab: (t: Tab) => void }) {
   const p = usePalette()
   const shadows = useShadows()
   const insets = useSafeAreaInsets()
@@ -121,7 +121,7 @@ export function BigTitle({ children, right }: { children: string; right?: ReactN
 }
 
 /** .sec — a section label, with an optional blue action on the right. */
-export function Section({ children, action, onAction, extra }: { children: string; action?: string; onAction?: () => void; extra?: ReactNode }) {
+export function Section({ children, action, onAction, extra, chevron, right }: { children: string; action?: string; onAction?: () => void; extra?: ReactNode; chevron?: boolean; right?: ReactNode }) {
   const p = usePalette()
   return (
     <View layout={{ paddingTop: 16, paddingBottom: 8, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 }}>
@@ -129,10 +129,12 @@ export function Section({ children, action, onAction, extra }: { children: strin
       {extra}
       <View layout={{ flex: 1 }} />
       {action ? (
-        <Pressable onPress={onAction} layout={{ height: 44, justifyContent: 'center' }}>
+        <Pressable onPress={onAction} layout={{ height: 44, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
           <T t="section" color={p.blue}>{action}</T>
+          {chevron ? <Icon name="chevron-down" size={16} color={p.blue} /> : null}
         </Pressable>
       ) : null}
+      {right}
     </View>
   )
 }
@@ -166,7 +168,10 @@ export function ListRow({
   onPress,
   right,
   children,
+  plain,
 }: {
+  /** A regular-weight title (menu-like rows such as Import files). */
+  plain?: boolean
   icon?: IconName
   iconTone?: ColorValue
   /** The icon sits in a tinted circle (.cb.sm), as in the Inbox and Assigned to you. */
@@ -191,7 +196,7 @@ export function ListRow({
         <Icon name={icon} size={20} color={tone} />
       ) : null}
       <View layout={{ flex: 1, minWidth: 0 }}>
-        <T t="listTitle" color={p.ink}>{title}</T>
+        <T t={plain ? 'row' : 'listTitle'} color={p.ink}>{title}</T>
         {sub ? <T t="listSub" color={subColor ?? p.quiet} layout={{ marginTop: 2 }}>{sub}</T> : null}
         {children}
       </View>
@@ -321,6 +326,19 @@ export function LabeledField(props: { label: string; value: string; onChange: (v
       <View style={{ background: p.paper, borderColor: p.line, cornerRadius: 16 }} layout={{ minHeight: 52, borderWidth: 1.5, paddingHorizontal: 14, justifyContent: 'center' }}>
         <Field value={props.value} onChange={props.onChange} placeholder={props.placeholder} secure={props.secure} keyboard={props.keyboard} onSubmit={props.onSubmit} autoFocus={props.autoFocus} layout={{ minHeight: 48 }} />
       </View>
+    </View>
+  )
+}
+
+/** The pick-up card's bar: one rounded segment per line (validated, translated, AI draft, empty), as the mock-up. */
+export function LineMarks({ marks }: { marks: string }) {
+  const p = usePalette()
+  const colour = (m: string) => (m === 'v' ? p.leaf : m === 't' ? p.leafSoft : m === 'a' ? p.violetSoft : p.track)
+  return (
+    <View layout={{ flexDirection: 'row', gap: marks.length > 30 ? 2 : 5, height: 8 }}>
+      {[...marks].map((m, i) => (
+        <View key={i} style={{ background: colour(m), cornerRadius: 4 }} layout={{ flex: 1, height: 8 }} />
+      ))}
     </View>
   )
 }

@@ -74,7 +74,7 @@ export function SignInScreen() {
           </Pressable>
           <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 20, marginBottom: 4 }}>
             <View style={{ background: p.line }} layout={{ flex: 1, height: 1 }} />
-            <T t="small" color={p.quiet}>or</T>
+            <T t="small" color={p.quiet} layout={{ flexShrink: 0, minWidth: 16 }}>or</T>
             <View style={{ background: p.line }} layout={{ flex: 1, height: 1 }} />
           </View>
           {sample ? (
@@ -105,9 +105,9 @@ export function SignInScreen() {
               <BigButton label="Open" tone="primary" onPress={() => (sample && !link.trim() ? nav.navigate('PinLink', { code: SAMPLE_PIN_LINK }) : openLink())} layout={{ flex: 0, marginTop: 12 }} />
             </View>
           ) : null}
-          <Pressable onPress={() => setServers(!servers)} layout={{ marginTop: 28, height: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+          <Pressable onPress={() => setServers(!servers)} layout={{ marginTop: 28, height: 44, alignSelf: 'center', paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Icon name="globe" size={16} color={p.quiet} />
-            <T t="small" color={p.quiet}>{`Server: ${server.label}`}</T>
+            <T t="small" color={p.quiet} layout={{ flexShrink: 0 }}>{`Server: ${server.label}`}</T>
             <Icon name={servers ? 'chevron-up' : 'chevron-down'} size={16} color={p.quiet} />
           </Pressable>
           {servers ? (

@@ -36,6 +36,8 @@ type ServerState = {
   cells: Record<string, ServerCell>
   cursors: Record<string, { seq: number; epoch: string | number } | undefined>
   files: string[]
+  /** Server comment ids this phone already has (others' new comments are the ones not in here). */
+  commentsSeen?: string[]
 }
 
 type SyncTokenCache = Map<string, { token: string; until: number }>
@@ -357,7 +359,7 @@ export class HttpServer implements AppServer {
     }
     onProgress?.({ done: files.length, total: files.length, what: '' })
     const data: ProjectData = { id: projectId, name: rec.data.name, people: [], files: {}, chapters: {}, lines: {}, otherBibles: [] }
-    const state: ServerState = { cells: {}, cursors: {}, files: [] }
+    const state: ServerState = { cells: {}, cursors: {}, files: [], commentsSeen: comments.map((c) => c.commentId) }
     const people = new Map<string, Person>()
     const myRole = roleFromWire(rec.data.role?.name, rec.data.role?.level)
     people.set(this.username, { id: this.username, name: this.username, role: myRole })
@@ -567,6 +569,12 @@ export class HttpSyncTransport implements SyncTransport {
         if (e instanceof ServerError && e.kind === 'offline') throw e
       }
     }
+    // 3. New comments (one call for the project; the cells feed doesn't carry them)
+    try {
+      remote.push(...(await this.pullComments()))
+    } catch (e) {
+      if (e instanceof ServerError && e.kind === 'offline') throw e
+    }
     this.save()
     return { accepted, remote, refused }
   }
@@ -647,6 +655,28 @@ export class HttpSyncTransport implements SyncTransport {
         out.push({ line: line as Line, by: '' })
       } else out.push({ line: line as Line, by })
     }
+    return out
+  }
+
+  /** Lines with comments this phone hasn't seen: the line's whole comment list, which the store merges by id. */
+  private async pullComments(): Promise<PushResult['remote']> {
+    const all = (await this.server.comments(this.projectId)).filter((c) => c.scopeKind === 'cell' && c.fileId && c.cellId && !c.deletedAt)
+    const seen = new Set(this.state.commentsSeen ?? [])
+    const byLine = new Map<string, CommentRecord[]>()
+    for (const c of all) {
+      const id = lineIdOf(c.fileId!, c.cellId!)
+      byLine.set(id, [...(byLine.get(id) ?? []), c])
+    }
+    const out: PushResult['remote'] = []
+    for (const [lineId, list] of byLine) {
+      const fresh = list.filter((c) => !seen.has(c.commentId))
+      if (fresh.length === 0 || !this.state.cells[lineId]) continue
+      const sorted = [...list].sort((a, b) => a.createdAt - b.createdAt)
+      const comments = sorted.map((c) => ({ id: c.commentId, author: c.authorLabel ?? c.authorId, at: c.createdAt, text: c.body }))
+      const newest = fresh[fresh.length - 1]!
+      out.push({ line: { id: lineId, comments } as unknown as Line, by: newest.authorLabel ?? newest.authorId })
+    }
+    this.state.commentsSeen = all.map((c) => c.commentId)
     return out
   }
 

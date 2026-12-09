@@ -5,15 +5,15 @@
 
 import { useLayoutEffect, useState } from 'react'
 import { View } from 'nitro-ui-renderer'
-import { usePalette } from '../../design/aquilla'
+import { usePalette, useShadows } from '../../design/aquilla'
 import { useApp, useSession } from '../../app/state'
 import { useNav, useParams } from '../../app/routes'
-import { atLeast, DELIVERS_NAME, ROLE_NAME } from '../../data/server'
+import { DELIVERS_NAME, ROLE_NAME } from '../../data/server'
 import { Icon, type IconName } from '../../ui/Icon'
 import { BigButton, Pressable, RoundButton } from '../../ui/parts'
 import { T } from '../../ui/T'
 import { Group, Hint, Row, SheetScreen } from '../../ui/sheet'
-import { Page, Panel, ProgressBar, Scroll, Section } from '../../ui/frame'
+import { ListRow, Page, Panel, ProgressBar, Scroll, Section, TabDock } from '../../ui/frame'
 import { ToastView } from '../common'
 import { useUi } from '../../app/state'
 import { firstOpenChapter, showChapter } from '../getin/open'
@@ -22,6 +22,7 @@ import { ProjectProgress } from '../frame/TabsScreen'
 export function ProjectScreen() {
   const { projectId } = useParams('Project')
   const p = usePalette()
+  const shadows = useShadows()
   const session = useSession()
   const [ui, uiStore] = useUi()
   const nav = useNav()
@@ -46,10 +47,10 @@ export function ProjectScreen() {
   const comments = store ? Object.values(store.project.lines).reduce((n, l) => n + (l.comments?.length ?? 0), 0) : 0
 
   const tiles: [string, IconName, string, () => void][] = [
-    ['Overview', 'layout-grid', 'Plan, team', () => uiStore.toast('The project overview on the phone is area 8; it isn’t built yet.')],
-    ['People', 'users', atLeast(role, 'project_lead') ? 'Add, PIN links' : 'Who’s here', () => uiStore.toast('People and access on the phone is area 8; it isn’t built yet.')],
-    ['Comments', 'message-square', comments ? `${comments} comments` : 'None yet', () => uiStore.toast('All comments, grouped by line, is area 7; open a line’s comments from its card for now.')],
-    ['Agent', 'sparkles', 'Ask, review', () => uiStore.toast('The agent panel on the phone is area 7; it isn’t built yet.')],
+    ['Overview', 'layout-grid', '', () => uiStore.toast('The project overview on the phone is area 8; it isn’t built yet.')],
+    ['People', 'users', '', () => uiStore.toast('People and access on the phone is area 8; it isn’t built yet.')],
+    ['Comments', 'message-square', comments ? String(comments) : '', () => uiStore.toast('All comments, grouped by line, is area 7; open a line’s comments from its card for now.')],
+    ['Agent', 'sparkles', '', () => uiStore.toast('The agent panel on the phone is area 7; it isn’t built yet.')],
   ]
 
   const openFile = (fileId: string, chapterId?: string) => {
@@ -67,18 +68,18 @@ export function ProjectScreen() {
         <View layout={{ flex: 1 }} />
         <RoundButton icon="ellipsis" onPress={() => nav.navigate('ProjectMenu', { projectId })} />
       </View>
-      <Scroll bottom={60}>
+      <Scroll>
         <View layout={{ paddingHorizontal: 8, paddingBottom: 6 }}>
           <T t="projectTitle" color={p.ink}>{name}</T>
-          <T t="listSub" color={p.quiet} layout={{ marginTop: 4 }}>{x ? `${x.targetLanguage || 'Language not set'} · ${DELIVERS_NAME[x.delivers]} · you are ${ROLE_NAME[x.role].toLowerCase()}` : ''}</T>
-          {x ? <ProjectProgress p={x} /> : null}
+          <T t="listSub" color={p.quiet} layout={{ marginTop: 4 }}>{x ? `${x.targetLanguage || 'Language not set'}${x.sourceLanguage ? ` from ${x.sourceLanguage}` : ''} · delivers ${DELIVERS_NAME[x.delivers].toLowerCase()} · you are ${ROLE_NAME[x.role].toLowerCase()}` : ''}</T>
+          {x ? <ProjectProgress p={x} bare /> : null}
         </View>
         <View layout={{ flexDirection: 'row', gap: 8, marginTop: 14, marginBottom: 4 }}>
-          {tiles.map(([label, icon, small, go]) => (
-            <Pressable key={label} onPress={go} style={{ background: p.paper, cornerRadius: 20 }} layout={{ flex: 1, minHeight: 78, alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: 10, paddingHorizontal: 4 }}>
-              <Icon name={icon} size={22} color={label === 'Agent' ? p.violet : p.blue} />
-              <T t="tile" color={p.ink} align="center">{label}</T>
-              <T t="tileSub" color={label === 'Comments' && comments ? p.blue : p.quiet} align="center" numberOfLines={1}>{small}</T>
+          {tiles.map(([label, icon, badge, go]) => (
+            <Pressable key={label} onPress={go} style={{ background: p.paper, cornerRadius: 22, boxShadow: shadows.card }} layout={{ flex: 1, minHeight: 82, alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 12, paddingHorizontal: 2 }}>
+              <Icon name={icon} size={24} color={label === 'Agent' ? p.violet : p.blue} />
+              <T t="tileBig" color={p.ink} align="center" numberOfLines={1}>{label}</T>
+              {badge ? <T t="tileSub" color={p.blue} layout={{ position: 'absolute', top: 10, right: 16 }}>{badge}</T> : null}
             </Pressable>
           ))}
         </View>
@@ -112,7 +113,7 @@ export function ProjectScreen() {
               return (
                 <View key={g}>
                   <Pressable onPress={() => setClosedGroups({ ...closedGroups, [g]: !closed })}>
-                    <Section extra={<Icon name={closed ? 'chevron-right' : 'chevron-down'} size={16} color={p.quiet} />} action={`${inGroup.length} file${inGroup.length === 1 ? '' : 's'}`}>
+                    <Section extra={<Icon name={closed ? 'chevron-right' : 'chevron-down'} size={16} color={p.quiet} />} right={<T t="listSub" color={p.quiet}>{`${inGroup.length} file${inGroup.length === 1 ? '' : 's'}`}</T>}>
                       {g}
                     </Section>
                   </Pressable>
@@ -133,12 +134,12 @@ export function ProjectScreen() {
                               <Pressable onPress={() => setOpenFiles({ ...openFiles, [f.id]: !expanded })} layout={{ width: 48, height: 66, alignItems: 'center', justifyContent: 'center' }}>
                                 <Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={20} color={p.quiet} />
                               </Pressable>
-                              <Pressable onPress={() => openFile(f.id)} layout={{ flex: 1, minWidth: 0, paddingVertical: 10 }}>
-                                <T t="listTitle" color={p.ink}>{f.targetBook || f.book}</T>
-                                <T t="listSub" color={p.quiet} layout={{ marginTop: 2 }}>{`${v}/${n} validated${f.chapterIds.length > 1 ? ` · ${f.chapterIds.length} chapters` : ''}`}</T>
-                                <View layout={{ marginTop: 6, marginRight: 8 }}>
-                                  <ProgressBar done={v} waiting={0} total={n} />
+                              <Pressable onPress={() => openFile(f.id)} layout={{ flex: 1, minWidth: 0, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                                <View layout={{ flex: 1, minWidth: 0 }}>
+                                  <T t="fileTitle" color={p.ink} numberOfLines={1}>{f.targetBook || f.book}</T>
+                                  <T t="listSub" color={p.quiet} layout={{ marginTop: 2 }}>{`${v} of ${n} validated${f.chapterIds.length > 1 ? ` · ${f.chapterIds.length} chapters` : ''}`}</T>
                                 </View>
+                                <ProgressBar done={v} waiting={0} total={n} width={80} />
                               </Pressable>
                               <Pressable onPress={() => nav.navigate('FileRowMenu', { projectId, fileId: f.id })} layout={{ width: 44, height: 44, marginRight: 4, alignItems: 'center', justifyContent: 'center' }}>
                                 <Icon name="ellipsis" size={20} color={p.quiet} />
@@ -165,8 +166,15 @@ export function ProjectScreen() {
               )
             })
           : null}
+        {store ? (
+          <Panel inset={56}>
+            <ListRow plain icon="file-up" title="Import files" onPress={() => uiStore.toast('Import on the phone is area 9; it isn’t built yet. Import on a computer for now.')} right={<Icon name="chevron-right" size={20} color={p.quiet} />} />
+            <ListRow plain icon="share" title="Export" onPress={() => uiStore.toast('Export a file from its ⋯ menu inside the file; exporting the whole project is area 9.')} right={<Icon name="chevron-right" size={20} color={p.quiet} />} />
+          </Panel>
+        ) : null}
         {store && files.length === 0 ? <Hint>This project has no files yet. Files are added on a computer.</Hint> : null}
       </Scroll>
+      <TabDock tab={undefined} onTab={(t) => nav.navigate('Tabs', { tab: t })} />
       <ToastView ui={ui} uiStore={uiStore} />
     </Page>
   )

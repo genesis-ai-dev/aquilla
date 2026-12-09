@@ -717,6 +717,14 @@ export class ProjectStore {
         const local = this.data.lines[remote.id]
         const isWaiting = this.outbox.some((e) => e.lineId === remote.id)
         if (!local) continue
+        if (remote.comments && remote.target === undefined) {
+          // New comments only: add them (by id), keep mine that haven't reached the server, no "changed by" mark
+          const ids = new Set(remote.comments.map((c) => c.id))
+          const texts = new Set(remote.comments.map((c) => `${c.author}|${c.text}`))
+          const keep = local.comments.filter((c) => !ids.has(c.id) && !texts.has(`${c.author}|${c.text}`))
+          this.data.lines[remote.id] = { ...local, comments: [...remote.comments, ...keep].sort((a, b) => a.at - b.at) }
+          continue
+        }
         if (by === '') {
           // My own change coming back from the server: keep its copy, nothing to tell
           if (!isWaiting) this.data.lines[remote.id] = { ...local, ...remote }

@@ -74,4 +74,28 @@ live('the real sync worker', () => {
     const server = new HttpServer(ID!, SYNC!, 'Local test server')
     await expect(server.redeemPin('not-a-real-link', '1234')).rejects.toThrow("That PIN didn't open this link")
   })
+
+  test('another person’s new comment reaches the phone, and the Inbox lists a mention', async () => {
+    const open = async (user: string) => {
+      const server = new HttpServer(ID!, SYNC!, 'Local test server')
+      await server.signIn(user, 'dev')
+      const storage = new MemoryStorage()
+      const copy = await server.downloadProject('dev-project', undefined, storage)
+      return { server, store: new ProjectStore(copy.data, copy.meId, server.transportFor('dev-project', copy.data, storage), storage) }
+    }
+    const mine = await open('dev')
+    const theirs = await open('alice')
+    const line = Object.keys(theirs.store.project.lines).find((id) => id.endsWith('GEN 1:5'))!
+    const text = `@dev a question about this line (${Date.now()})`
+    expect(theirs.store.addComment(line, text).ok).toBe(true)
+    await theirs.store.syncNow()
+    expect(theirs.store.waitingCount).toBe(0)
+    await mine.store.syncNow()
+    expect(mine.store.line(line)?.comments.some((c) => c.text === text)).toBe(true)
+    // Syncing again doesn't add it twice
+    await mine.store.syncNow()
+    expect(mine.store.line(line)?.comments.filter((c) => c.text === text).length).toBe(1)
+    const notices = await mine.server.notices()
+    expect(notices.some((n) => n.kind === 'mention' && n.sub?.includes('a question about this line'))).toBe(true)
+  })
 })

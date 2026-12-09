@@ -12,7 +12,7 @@ import { aRole, DELIVERS_NAME, type NoticeKind, type ProjectSummary } from '../.
 import { Icon, type IconName } from '../../ui/Icon'
 import { BigButton, Pressable, RoundButton } from '../../ui/parts'
 import { T } from '../../ui/T'
-import { BigTitle, EmptyNote, ListRow, Page, Panel, ProgressBar, Scroll, SearchField, Section, TabDock, type Tab } from '../../ui/frame'
+import { LineMarks, BigTitle, EmptyNote, ListRow, Page, Panel, ProgressBar, Scroll, SearchField, Section, TabDock, type Tab } from '../../ui/frame'
 import { Segmented } from '../../ui/parts'
 import { ToastView } from '../common'
 import { openPlace } from '../getin/open'
@@ -21,8 +21,17 @@ import { ago } from '../../ui/format'
 export function TabsScreen() {
   const params = useParams('Tabs')
   const [tab, setTab] = useState<Tab>(params?.tab ?? 'home')
+  const asked = params?.tab
+  useLayoutEffect(() => {
+    if (asked) setTab(asked)
+  }, [asked])
   const [ui, uiStore] = useUi()
   const nav = useNav()
+  const session = useSession()
+  useLayoutEffect(() => {
+    if (session.isSignedIn && session.canReach && Date.now() - (session.listsAt ?? 0) > 30_000) void session.refresh()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab])
   // System Back on Inbox or You goes to Home first, then leaves the app
   useLayoutEffect(() => {
     nav.setOptions({ onAndroidBackPress: tab !== 'home' ? () => setTab('home') : undefined })
@@ -53,7 +62,7 @@ export function projectNumbers(files: { lines: number; validated: number; transl
 }
 
 /** Bars and words for a project (q201): blue text, plum recordings; the number is the part validated / approved. */
-export function ProjectProgress({ p }: { p: ProjectSummary }) {
+export function ProjectProgress({ p, bare }: { p: ProjectSummary; bare?: boolean }) {
   const pal = usePalette()
   const session = useSession()
   const s = projectNumbers(session.filesOf(p.id))
@@ -64,10 +73,10 @@ export function ProjectProgress({ p }: { p: ProjectSummary }) {
         {p.delivers !== 'audio' ? <ProgressBar done={s.v} waiting={s.t - s.v} total={s.n} /> : null}
         {p.delivers !== 'text' ? <ProgressBar done={s.aok} waiting={s.rec - s.aok} total={s.n} audio /> : null}
       </View>
-      <View layout={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, marginTop: 6 }}>
+      {bare ? null : <View layout={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, marginTop: 6 }}>
         {p.delivers !== 'audio' ? <T t="pct" color={pal.blue}>{`Text ${pct(s.v)}% validated`}</T> : null}
         {p.delivers !== 'text' ? <T t="pct" color={pal.plum}>{`Recordings ${pct(s.aok)}% approved`}</T> : null}
-      </View>
+      </View>}
     </View>
   )
 }
@@ -149,7 +158,7 @@ function HomePage() {
               <T t="meterCaption" color={p.quiet}>{`${first.projectName}${first.total ? ` · ${first.validated ?? 0} of ${first.total} validated` : ''}`}</T>
               {first.total ? (
                 <View layout={{ marginTop: 12, marginBottom: 4 }}>
-                  <ProgressBar done={first.validated ?? 0} waiting={0} total={first.total} />
+                  {first.marks ? <LineMarks marks={first.marks} /> : <ProgressBar done={first.validated ?? 0} waiting={0} total={first.total} />}
                 </View>
               ) : null}
             </Pressable>
@@ -204,8 +213,15 @@ function HomePage() {
               <Icon name="info" size={17} color={legend ? p.blue : p.quiet} />
             </Pressable>
           }
-          action={`${show === 'org' ? 'All' : 'Filtered'} · ${sortWord}`}
+          action={`${show === 'org' ? 'All' : show === 'all' ? 'Everywhere' : 'Shared'} · ${sortWord}`}
           onAction={() => nav.navigate('HomeFilterSheet')}
+          chevron
+          right={
+            <Pressable onPress={() => ui.toast('New projects are made on a computer for now: they need a source text, languages and a team.')} layout={{ height: 44, marginLeft: 14, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <Icon name="plus" size={18} color={p.blue} />
+              <T t="section" color={p.blue}>New</T>
+            </Pressable>
+          }
         >
           Projects
         </Section>
@@ -271,9 +287,9 @@ function InboxPage() {
       <View layout={{ paddingBottom: 12 }}>
         <Segmented options={[{ key: 'a', label: 'Everything' }, { key: 'u', label: `Unread (${session.unreadCount})` }]} value={unreadOnly ? 'u' : 'a'} onChange={(k) => setUnreadOnly(k === 'u')} />
       </View>
-      <Panel>
+      {session.invitations.length ? <Panel>
         <ListRow round icon="mail" title="Invitations" sub={session.invitations.length ? `${session.invitations.length} waiting for you` : 'None waiting'} onPress={() => nav.navigate('InvitationsSheet')} right={<Icon name="chevron-right" size={20} color={p.quiet} />} />
-      </Panel>
+      </Panel> : null}
       {notices.length ? (
         <Panel inset={66}>
           {notices.map((n) => {

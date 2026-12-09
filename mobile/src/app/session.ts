@@ -26,7 +26,9 @@ export function makeServer(choice: { identity?: string; sync?: string; label?: s
 }
 
 /** A recent place: a chapter someone had open (Home's "Pick up where you left off", q199). */
-export type Recent = Place & { fileId: string; chapterId: string; title: string; projectName: string; at: number; validated?: number; total?: number }
+export type Recent = Place & { fileId: string; chapterId: string; title: string; projectName: string; at: number; validated?: number; total?: number
+  /** One letter per line for the pick-up bar: v validated, t translated, a AI draft, e empty (first 80 lines). */
+  marks?: string }
 
 export type HomeShow = 'org' | 'all' | 'shared'
 export type Prefs = {

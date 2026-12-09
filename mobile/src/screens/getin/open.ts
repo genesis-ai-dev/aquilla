@@ -21,7 +21,13 @@ export function showChapter(session: SessionStore, ui: UiStore, store: ProjectSt
   if (lineId) ui.reveal(lineId)
   const ch = store.chapter(chapterId)
   const st = store.chapterStats(chapterId)
-  session.visit({ projectId: store.project.id, fileId, chapterId, title: ch.title, projectName: store.project.name, validated: st.validated, total: st.total })
+  const marks = store
+    .chapterLines(chapterId)
+    .filter((l) => l.kind === 'verse')
+    .slice(0, 80)
+    .map((l) => ({ validated: 'v', translated: 't', ai: 'a', empty: 'e' })[lineState(l)])
+    .join('')
+  session.visit({ projectId: store.project.id, fileId, chapterId, title: ch.title, projectName: store.project.name, validated: st.validated, total: st.total, marks })
 }
 
 /**

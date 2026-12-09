@@ -95,7 +95,7 @@ export function SettingRow({
 }
 
 /** − n + */
-export function Stepper({ value, min, max, onChange, isDisabled, format }: { value: number; min: number; max: number; onChange: (v: number) => void; isDisabled?: boolean; format?: (v: number) => string }) {
+export function Stepper({ value, min, max, step = 1, onChange, isDisabled, format }: { value: number; min: number; max: number; step?: number; onChange: (v: number) => void; isDisabled?: boolean; format?: (v: number) => string }) {
   const p = usePalette()
   const button = (icon: IconName, next: number, can: boolean) => (
     <Pressable onPress={!isDisabled && can ? () => onChange(next) : undefined} style={{ background: p.track, cornerRadius: 22, opacity: can ? 1 : 0.4 }} layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
@@ -104,9 +104,9 @@ export function Stepper({ value, min, max, onChange, isDisabled, format }: { val
   )
   return (
     <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-      {button('minus', value - 1, value > min)}
+      {button('minus', Math.max(min, value - step), value > min)}
       <T t="rowStrong" color={p.ink} layout={{ minWidth: 48 }} align="center">{format ? format(value) : String(value)}</T>
-      {button('plus', value + 1, value < max)}
+      {button('plus', Math.min(max, value + step), value < max)}
     </View>
   )
 }

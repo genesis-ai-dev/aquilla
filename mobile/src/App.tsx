@@ -21,7 +21,6 @@ import {
   MessagesSheet,
   NoticeMenu,
   OrgSheet,
-  PrefsSheet,
   ProjectRowMenu,
   RecentSheet,
   SignOutSheet,
@@ -35,6 +34,7 @@ import { SearchScreen } from './screens/search/SearchScreen'
 import { ElsewhereSheet } from './screens/sheets/Elsewhere'
 import { CommentMenuSheet, CommentsMenuSheet, CommentsScreen } from './screens/comments/CommentsScreen'
 import { ChoiceSheet, TextEditSheet } from './ui/choice'
+import { PreferencesScreen } from './screens/settings/PreferencesScreen'
 import { ProjectSettingsScreen } from './screens/settings/ProjectSettingsScreen'
 import { AddPeopleSheet, InviteLinkSheet, MemberSheet, NewInviteSheet, NewPinSheet, PeopleScreen, PinMadeSheet } from './screens/people/PeopleScreen'
 import { AgentMenuSheet, AgentScreen } from './screens/agent/AgentScreen'
@@ -72,7 +72,7 @@ export function App() {
           <Stack.Screen name="PinLink" component={PinLinkScreen} />
           <Stack.Screen name="Project" component={ProjectScreen} />
           <Stack.Screen name="Data" component={DataSheet} options={sheet(sheetHeights.tall)} />
-          <Stack.Screen name="Prefs" component={PrefsSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="Prefs" component={PreferencesScreen} />
           <Stack.Screen name="Feedback" component={FeedbackSheet} options={sheet(sheetHeights.short)} />
           <Stack.Screen name="OrgSheet" component={OrgSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="RecentSheet" component={RecentSheet} options={sheet(sheetHeights.tall)} />

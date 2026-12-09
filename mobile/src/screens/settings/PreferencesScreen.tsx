@@ -1,0 +1,145 @@
+'use no memo'
+// Area 8, Preferences: yours, on every device. Look (theme, text size, app language), Working, Recording and
+// Timeline, Notifications and This phone. Recording and timeline choices are the same ones the website keeps
+// (GET/PATCH /api/v2/auth/me/preferences, the keys in src/lib/prefs/person-pref-list.ts), so a choice made here
+// follows you to the computer. They save on the phone first and go out when there is a connection.
+
+import { useEffect, useState, type ReactNode } from 'react'
+import { ScrollView, ScrollViewContent, useSafeAreaInsets, View } from 'nitro-ui-renderer'
+import { usePalette } from '../../design/aquilla'
+import { useAdmin, useSession, useUi } from '../../app/state'
+import { useNav } from '../../app/routes'
+import { Header, Page, SearchField } from '../../ui/frame'
+import { Segmented } from '../../ui/parts'
+import { Hint } from '../../ui/sheet'
+import { SettingGroup, SettingRow, Stepper } from '../../ui/settingRows'
+import { T } from '../../ui/T'
+import { ToastView } from '../common'
+
+/** The recorder's countdown, as the website stores it (off, fast, normal, slow). */
+const COUNTDOWN: { key: string; label: string }[] = [
+  { key: 'off', label: 'None' },
+  { key: 'fast', label: '1 s' },
+  { key: 'normal', label: '3 s' },
+  { key: 'slow', label: '5 s' },
+]
+
+export function PreferencesScreen() {
+  const p = usePalette()
+  const insets = useSafeAreaInsets()
+  const session = useSession()
+  const admin = useAdmin()
+  const [ui, uiStore] = useUi()
+  const nav = useNav()
+  const [q, setQ] = useState('')
+  const prefs = session.prefs
+  useEffect(() => {
+    void admin.loadPrefs()
+  }, [admin])
+  const pref = <T,>(key: string, fallback: T) => admin.pref<T>(key, fallback)
+  const setPref = (key: string, value: unknown) => admin.setPref(key, value)
+  const setSize = (pct: number) => {
+    const v = Math.round(pct) / 100
+    session.setPrefs({ textSize: v })
+    session.project?.updateSettings({ textScale: v })
+  }
+
+  const groups: { name: string; rows: { label: string; row: ReactNode }[] }[] = [
+    {
+      name: 'Look',
+      rows: [
+        {
+          label: 'Theme',
+          row: (
+            <SettingRow icon="palette" label="Theme">
+              <Segmented options={[{ key: 'system', label: 'Follow the phone', flex: 1.6 }, { key: 'light', label: 'Light' }, { key: 'dark', label: 'Dark' }]} value={prefs.theme} onChange={(k) => session.setPrefs({ theme: k })} />
+            </SettingRow>
+          ),
+        },
+        {
+          label: 'Text size',
+          row: (
+            <SettingRow icon="a-arrow-up" label="Text size" sub="Inside a file, Aa changes it too">
+              <Stepper value={Math.round(prefs.textSize * 100)} min={80} max={150} format={(v) => `${v}%`} step={10} onChange={setSize} />
+            </SettingRow>
+          ),
+        },
+        { label: 'App language', row: <SettingRow icon="globe" label="App language" sub="English" chevron onPress={() => nav.navigate('AppLanguage')} /> },
+      ],
+    },
+    {
+      name: 'Working',
+      rows: [
+        { label: 'Ask before AI rewrites', row: <SettingRow icon="shield-check" label="Ask before AI rewrites" info="The AI never replaces words a person wrote without asking you first." value={pref('phone.askBeforeAiRewrite', true)} onChange={(v) => setPref('phone.askBeforeAiRewrite', v)} /> },
+        { label: 'About me, for the AI', row: <SettingRow icon="user-cog" label="About me, for the AI" sub="Answer language, background" info="What the AI knows about you is written on a computer, in your profile." computer /> },
+      ],
+    },
+    {
+      name: 'Recording',
+      rows: [
+        {
+          label: 'Countdown before recording',
+          row: (
+            <SettingRow icon="mic" iconColor={p.plum} label="Countdown before recording">
+              <Segmented options={COUNTDOWN} value={pref('recorder.countdown', 'normal')} onChange={(k) => setPref('recorder.countdown', k)} />
+            </SettingRow>
+          ),
+        },
+        { label: 'Beep on each count', row: <SettingRow icon="bell" label="Beep on each count" sub="Silent when the phone is" value={pref('recorder.countdownBeep', true)} onChange={(v) => setPref('recorder.countdownBeep', v)} /> },
+        { label: 'Next line after keeping', row: <SettingRow icon="list-checks" label="Next line after keeping" value={pref('recorder.moveOnAfterSaving.v2', false)} onChange={(v) => setPref('recorder.moveOnAfterSaving.v2', v)} /> },
+        { label: 'Keep the takes list open', row: <SettingRow icon="audio-lines" iconColor={p.plum} label="Keep the takes list open" sub="Under the recorder" value={pref('recorder.keepTakesDrawerOpen', true)} onChange={(v) => setPref('recorder.keepTakesDrawerOpen', v)} /> },
+        {
+          label: 'Recording quality',
+          row: (
+            <SettingRow icon="audio-lines" iconColor={p.plum} label="Recording quality">
+              <Segmented options={[{ key: 'wav', label: 'Full (WAV)' }, { key: 'webm', label: 'Smaller files' }]} value={pref('recorder.format', 'wav')} onChange={(k) => setPref('recorder.format', k)} />
+            </SettingRow>
+          ),
+        },
+        { label: 'Film while recording', row: <SettingRow icon="film" label="Film while recording" sub="Timed lines only" value={!pref('recorder.filmCollapsed', false)} onChange={(v) => setPref('recorder.filmCollapsed', !v)} /> },
+        { label: 'Film sound while recording', row: <SettingRow icon="volume-2" label="Film sound while recording" sub="Headphones only" value={pref('recorder.filmAudible', false)} onChange={(v) => setPref('recorder.filmAudible', v)} /> },
+      ],
+    },
+    {
+      name: 'Timeline',
+      rows: [
+        { label: 'Follow the playhead', row: <SettingRow icon="crosshair" label="Follow the playhead" sub="The view moves with what plays" value={pref('timeline.followPlayhead', true)} onChange={(v) => setPref('timeline.followPlayhead', v)} /> },
+        { label: 'Snap to neighbours', row: <SettingRow icon="magnet" label="Snap to neighbours" sub="Edges stick to nearby edges" value={pref('timeline.snap', true)} onChange={(v) => setPref('timeline.snap', v)} /> },
+      ],
+    },
+    {
+      name: 'Notifications',
+      rows: [{ label: 'Email me about comments', row: <SettingRow icon="mail" label="Email me about comments" sub="Replies and @mentions" value={prefs.notifyEmail} onChange={(v) => session.setPrefs({ notifyEmail: v })} /> }],
+    },
+    {
+      name: 'This phone',
+      rows: [
+        { label: 'Use less memory', row: <SettingRow icon="brain" label="Use less memory" sub="For older phones: fewer chapters kept ready" value={prefs.lowMemory} onChange={(v) => session.setPrefs({ lowMemory: v })} /> },
+        { label: 'Save mobile data', row: <SettingRow icon="wifi" label="Save mobile data" sub="Recordings wait for Wi-Fi" value={prefs.saveMobileData} onChange={(v) => session.setPrefs({ saveMobileData: v })} /> },
+      ],
+    },
+  ]
+  const words = q.trim().toLowerCase()
+  const shown = groups.map((g) => ({ ...g, rows: g.rows.filter((r) => !words || r.label.toLowerCase().includes(words) || g.name.toLowerCase().includes(words)) })).filter((g) => g.rows.length)
+  return (
+    <Page>
+      <Header title="Preferences" sub="Yours, on every device" onBack={() => nav.goBack()} />
+      <ScrollView layout={{ flex: 1 }}>
+        <ScrollViewContent layout={{ paddingTop: 4, paddingBottom: insets.bottom + 40 }}>
+          <View layout={{ paddingHorizontal: 12 }}>
+            <SearchField value={q} onChange={setQ} placeholder="Find a preference" />
+          </View>
+          {shown.map((g) => (
+            <View key={g.name}>
+              <T t="section" color={p.quiet} layout={{ marginTop: 14, marginBottom: 8, marginHorizontal: 22 }}>{g.name}</T>
+              <SettingGroup>{g.rows.map((r) => <View key={r.label}>{r.row}</View>)}</SettingGroup>
+            </View>
+          ))}
+          {!shown.length ? <Hint icon="search">No preference matches.</Hint> : null}
+          <Hint icon="info">{session.isSignedIn ? 'Recording and timeline choices follow you to the computer. This phone’s section stays on this phone.' : 'Sign in and these follow you to every device.'}</Hint>
+        </ScrollViewContent>
+      </ScrollView>
+      <ToastView ui={ui} uiStore={uiStore} />
+    </Page>
+  )
+}

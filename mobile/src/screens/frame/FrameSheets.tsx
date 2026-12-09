@@ -540,33 +540,6 @@ export function DataSheet() {
   )
 }
 
-/** Preferences that apply to this phone (area 8, the phone's share of them). */
-export function PrefsSheet() {
-  const session = useSession()
-  const nav = useNav()
-  const prefs = session.prefs
-  return (
-    <SheetScreen title="Preferences" sub="On this phone" onClose={() => nav.goBack()}>
-      <GroupLabel>Look</GroupLabel>
-      <Group>
-        {(['system', 'light', 'dark'] as const).map((t) => (
-          <Row key={t} label={t === 'system' ? 'Match the phone' : t === 'light' ? 'Light' : 'Dark'} trailing={<Radio on={prefs.theme === t} />} onPress={() => session.setPrefs({ theme: t })} />
-        ))}
-      </Group>
-      <GroupLabel>Notifications</GroupLabel>
-      <Group>
-        <SwitchRow icon="mail" label="Email me about comments" value={prefs.notifyEmail} onChange={(v) => session.setPrefs({ notifyEmail: v })} />
-      </Group>
-      <GroupLabel>This phone</GroupLabel>
-      <Group>
-        <SwitchRow icon="brain" label="Use less memory" sub="For older phones: fewer chapters kept ready" value={prefs.lowMemory} onChange={(v) => session.setPrefs({ lowMemory: v })} />
-        <SwitchRow icon="wifi" label="Save mobile data" value={prefs.saveMobileData} onChange={(v) => session.setPrefs({ saveMobileData: v })} />
-      </Group>
-      <Hint>Text size is set inside a file (Aa). Your profile, password and the rest of your preferences are on the website.</Hint>
-    </SheetScreen>
-  )
-}
-
 /** Send feedback: opens the email app's address for now. */
 export function FeedbackSheet() {
   const { ui } = useApp()

@@ -1,0 +1,31 @@
+/** How a take is stored: AAC in an .m4a (small, the default) or 16-bit 48 kHz mono WAV (full quality). */
+export enum RecordFormat {
+  Compressed = 0,
+  Wav = 1,
+}
+
+/** Whether the app may use the microphone. Blocked = the person said no and the phone won't ask again. */
+export enum MicAccess {
+  Granted = 0,
+  NotAsked = 1,
+  Denied = 2,
+  Blocked = 3,
+  /** The phone has no microphone. */
+  Unavailable = 4,
+}
+
+/** A finished recording, already on disk in the app's own folder. */
+export interface RecordingResult {
+  path: string
+  durationSec: number
+  sizeBytes: number
+}
+
+/** Where the player is. */
+export interface PlaybackState {
+  positionSec: number
+  durationSec: number
+  isPlaying: boolean
+  /** True while a remote file is still filling the buffer. */
+  isBuffering: boolean
+}

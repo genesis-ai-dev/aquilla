@@ -10,6 +10,12 @@ import { ServerError, type AppServer, type Assignment, type FileSummary, type In
 import type { KeyValueStorage } from '../data/storage'
 import { OUTBOX_KEY, PROJECT_KEY, ProjectStore, SETTINGS_KEY } from '../data/store'
 import type { ProjectData } from '../data/types'
+import { AUDIO_KEY, AUDIO_OUTBOX_KEY, AUDIO_SETTINGS_KEY, AudioStore, emptyAudio } from '../data/audio'
+import { makeSampleAudio } from '../data/sampleAudio'
+import { SampleAudioTransport } from '../data/transport'
+
+/** What the audio store needs from the phone (native/audio.ts); tests pass nothing. */
+export type AudioDeps = { recordingsDir: () => string; deleteFile: (path: string) => void }
 
 export type ServerChoice = { id: 'aquilla' | 'local' | 'sample'; label: string; identity?: string; sync?: string }
 
@@ -102,10 +108,15 @@ export class SessionStore {
   progress: Record<string, FileSummary[]> = {}
   open: OpenState = { kind: 'none' }
   project: ProjectStore | undefined
+  /** The open project's takes and their uploads (data/audio.ts); made with the project, in its corner of storage. */
+  audio: AudioStore | undefined
   private projectUnsub: (() => void) | undefined
   private pollTimer: ReturnType<typeof setInterval> | undefined
 
-  constructor(private readonly storage: KeyValueStorage) {
+  constructor(
+    private readonly storage: KeyValueStorage,
+    private readonly audioDeps: AudioDeps = { recordingsDir: () => '', deleteFile: () => {} },
+  ) {
     let saved: Partial<Persisted> = {}
     try {
       const raw = storage.get(KEY)
@@ -394,7 +405,7 @@ export class SessionStore {
   /** The sample project was kept under unscoped keys before projects had their own corner: move it once. */
   private adoptLegacySample(scoped: KeyValueStorage) {
     if (scoped.get(PROJECT_KEY) !== undefined) return
-    for (const k of [PROJECT_KEY, OUTBOX_KEY, SETTINGS_KEY]) {
+    for (const k of [PROJECT_KEY, OUTBOX_KEY, SETTINGS_KEY, AUDIO_KEY, AUDIO_OUTBOX_KEY, AUDIO_SETTINGS_KEY]) {
       const v = this.storage.get(k)
       if (v !== undefined) {
         scoped.set(k, v)
@@ -450,6 +461,10 @@ export class SessionStore {
     // Opening a project keeps it: the website's offline copy works the same way (Keep on this phone can remove it)
     this.p.kept[projectId] = { meId, at: Date.now(), bytes: (storage.get(PROJECT_KEY)?.length ?? 0) * 2 }
     this.save()
+    // Its audio: the sample has made-up takes; a real project starts empty and reads the server's (audioTransportFor)
+    const audioTransport = this.server.audioTransportFor?.(projectId, transport, storage) ?? new SampleAudioTransport(transport)
+    const initialAudio = this.server.kind === 'sample' && projectId === SAMPLE_PROJECT_ID ? makeSampleAudio(this.audioDeps.recordingsDir()) : emptyAudio()
+    this.audio = new AudioStore(initialAudio, meId, () => store.me.role, audioTransport, storage, { deleteFile: this.audioDeps.deleteFile })
     this.project = store
     this.open = { kind: 'open', projectId }
     this.projectUnsub = store.subscribe(() => this.emit())
@@ -469,6 +484,7 @@ export class SessionStore {
     if (this.pollTimer !== undefined) clearInterval(this.pollTimer)
     this.pollTimer = undefined
     this.project = undefined
+    this.audio = undefined
     this.open = { kind: 'none' }
   }
 
@@ -476,9 +492,10 @@ export class SessionStore {
   removeKept(projectId: string): { ok: boolean; reason?: string } {
     const storage = this.projectStorage(projectId)
     const outbox = storage.get(OUTBOX_KEY)
-    if (outbox && outbox.includes('"lineId"')) return { ok: false, reason: 'Some changes here haven’t been sent yet. Remove it once they have.' }
+    const audioOutbox = storage.get(AUDIO_OUTBOX_KEY)
+    if ((outbox && outbox.includes('"lineId"')) || (audioOutbox && audioOutbox.includes('"takeId"'))) return { ok: false, reason: 'Some changes here haven’t been sent yet. Remove it once they have.' }
     if (this.open.kind === 'open' && this.open.projectId === projectId) this.closeProject()
-    for (const k of [PROJECT_KEY, OUTBOX_KEY, SETTINGS_KEY, 'aquilla.serverstate.v1']) storage.remove(k)
+    for (const k of [PROJECT_KEY, OUTBOX_KEY, SETTINGS_KEY, 'aquilla.serverstate.v1', AUDIO_KEY, AUDIO_OUTBOX_KEY]) storage.remove(k)
     delete this.p.kept[projectId]
     this.save()
     this.emit()

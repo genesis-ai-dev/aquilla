@@ -1,18 +1,4 @@
 {
-  "name": "aquilla-mobile",
-  "private": true,
-  "type": "module",
-  "workspaces": [
-    "Modules/*"
-  ],
-  "scripts": {
-    "postinstall": "nitro-ui prepare",
-    "start": "nitro-ui start",
-    "ios": "nitro-ui ios",
-    "android": "nitro-ui android",
-    "typecheck": "tsc --noEmit",
-    "test": "bun test tests"
-  },
   "dependencies": {
     "nitro-ui-core": "0.3.0",
     "nitro-ui-renderer": "0.3.0",
@@ -21,7 +7,23 @@
     "nitro-ui-cli": "0.3.0",
     "nitro-mmkv": "0.4.0",
     "app-phonenative": "workspace:*",
-    "react": "19.3.0"
+    "react": "19.3.0",
+    "app-audionative": "workspace:*",
+    "app-medianative": "workspace:*"
+  },
+  "workspaces": [
+    "Modules/*"
+  ],
+  "name": "aquilla-mobile",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "postinstall": "nitro-ui prepare",
+    "start": "nitro-ui start",
+    "ios": "nitro-ui ios",
+    "android": "nitro-ui android",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test tests"
   },
   "devDependencies": {
     "@types/react": "19.3.0",

@@ -33,6 +33,7 @@ const t = (font: FontAsset, size: number, lineHeightRatio: number): TypeStyle =>
 export const type = {
   // Scripture
   heroTitle: t(fonts.litSemibold, 36, 1.1), // .hero h1
+  pageHero: t(fonts.litSemibold, 36, 1.32), // .lib h1 (room for descenders: "Library")
   target: t(fonts.litText, 19.5, 1.6), // .card .tt
   source: t(fonts.lit, 16.5, 1.58), // .card .st
   lineSource: t(fonts.lit, 14.5, 1.45), // .cgroup .cline (area 7: a line's words above its comments)
@@ -112,6 +113,26 @@ export const type = {
   strip: t(fonts.grotSemi, 14, 1.2), // the offline strip
   pinDigit: t(fonts.grotSemi, 30, 1.1), // the PIN pad's keys
   pinBox: t(fonts.litSemibold, 30, 1.1),
+  // Audio (areas 4–6)
+  readAloud: t(fonts.litText, 31, 1.38), // .rc-read .txt (27–31, smaller for long lines: scaled)
+  listenLine: t(fonts.litText, 26, 1.42), // .ls-now .txt
+  sideLabel: t(fonts.grotSemi, 14, 1.2), // .rc-side
+  bigCount: t(fonts.grotBold, 48, 1.1), // .rc-count b
+  meta: t(fonts.grot, 14.5, 1.3), // .rc-meta
+  metaStrong: t(fonts.grotSemi, 14.5, 1.3),
+  playerState: t(fonts.grotSemi, 16.5, 1.25), // .ls-pl .st
+  listRow: t(fonts.litText, 17, 1.35), // .ls-list .tx
+  speedButton: t(fonts.grotBold, 16, 1.2), // .ls-ctl .sp
+  ctlLabel: t(fonts.grotSemi, 12, 1.3), // .ls-ctl .rep small
+  miniTitle: t(fonts.grotSemi, 15.5, 1.25), // .mini b
+  // Area 6 (media)
+  mediaTime: t(fonts.grotBold, 23, 1.2), // .tl-time b
+  mediaTotal: t(fonts.grot, 23, 1.2), // .tl-time span
+  mediaSub: t(fonts.grot, 17, 1.3), // .tl-time small
+  mediaLink: t(fonts.grotBold, 17, 1.3), // .tl-hid ("1 hidden track")
+  filmWords: t(fonts.litText, 21, 1.38), // .film-cap (words under the film)
+  bigLine: t(fonts.litText, 25, 1.4), // .tl-big (the verse under the playhead, no film)
+  toolLabel: t(fonts.grotSemi, 14.5, 1.2), // .tl-dock b, .tl-tools b
 } satisfies Record<string, TypeStyle>
 
 export type TypeName = keyof typeof type

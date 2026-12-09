@@ -1,0 +1,22 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "medianative"
+  ],
+  "apple": {
+    "moduleName": "MediaNative"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "medianative"
+    ],
+    "cxxLibName": "MediaNative"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}

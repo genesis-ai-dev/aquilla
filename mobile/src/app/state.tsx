@@ -4,6 +4,9 @@
 import { createContext, useContext, useSyncExternalStore, type ReactNode } from 'react'
 import { openDeviceStorage } from '../data/deviceStorage'
 import type { ProjectStore } from '../data/store'
+import type { AudioStore } from '../data/audio'
+import { ListenQueue, type ListenState } from '../data/listen'
+import { deleteFile, player, recordingsDir } from '../native/audio'
 import { SessionStore } from './session'
 import { AdminState, useAdminState } from './admin'
 
@@ -93,6 +96,10 @@ export type App = {
   ui: UiStore
   /** People, links, settings and preferences (area 8). */
   admin: AdminState
+  /** The open project's takes, approvals and uploads (data/audio.ts). Throws when no project is open. */
+  readonly audio: AudioStore
+  /** What Listen and the slim player play in the open project (data/listen.ts). Throws when none is open. */
+  readonly listen: ListenQueue
   /** False when the phone's storage couldn't open: work then lasts only until the app closes. */
   isOnDisk: boolean
   /** The open project's store (one project at a time, q199). Throws when none is open. */
@@ -104,7 +111,7 @@ const PRETEND_OFFLINE_KEY = 'aquilla.pretendOffline'
 /** The whole app: the signed-in session (real server or the sample) and the open project. */
 export function createApp(): App {
   const { storage, isOnDisk } = openDeviceStorage()
-  const session = new SessionStore(storage)
+  const session = new SessionStore(storage, { recordingsDir, deleteFile })
   const ui = new UiStore({ fileId: '', chapterId: '' })
   const admin = new AdminState(storage, () => session.server, () => session.canReach, () => session.me?.username ?? '')
   let wasOnline = session.canReach
@@ -112,6 +119,7 @@ export function createApp(): App {
   if (storage.get(PRETEND_OFFLINE_KEY) === '1') session.setPretendOffline(true)
   let pretend = session.pretendOffline
   let wired: ProjectStore | undefined
+  let listen: ListenQueue | undefined
   session.subscribe(() => {
     if (session.pretendOffline !== pretend) {
       pretend = session.pretendOffline
@@ -127,6 +135,9 @@ export function createApp(): App {
     if (session.project && session.project !== wired) {
       wired = session.project
       wired.onNotice((text) => ui.toast(text))
+      // Listen's queue belongs to the open project's lines and takes; a new project stops the last one's playing
+      listen?.close()
+      listen = session.audio ? new ListenQueue(wired, session.audio, player, (text) => ui.toast(text)) : undefined
     }
   })
   if (session.isSignedIn) void session.refresh()
@@ -142,6 +153,14 @@ export function createApp(): App {
     get store() {
       if (!session.project) throw new Error('No project is open')
       return session.project
+    },
+    get audio() {
+      if (!session.audio) throw new Error('No project is open')
+      return session.audio
+    },
+    get listen() {
+      if (!listen || !session.project) throw new Error('No project is open')
+      return listen
     },
   }
 }
@@ -176,6 +195,20 @@ export function useProject(): ProjectStore {
 /** Area 8's people, links, settings and preferences; re-renders when they change. */
 export function useAdmin(): AdminState {
   return useAdminState(useApp().admin)
+}
+
+/** The audio store; the component re-renders whenever takes, approvals or uploads change. */
+export function useAudio(): AudioStore {
+  const { audio } = useApp()
+  useSyncExternalStore(audio.subscribe, audio.getRevision)
+  return audio
+}
+
+/** Listen's queue; re-renders when the line, mode or Repeat change. */
+export function useListen(): [ListenState, ListenQueue] {
+  const { listen } = useApp()
+  const state = useSyncExternalStore(listen.subscribe, listen.get)
+  return [state, listen]
 }
 
 export function useUi(): [UiState, UiStore] {

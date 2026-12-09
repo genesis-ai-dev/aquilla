@@ -180,9 +180,9 @@ export function ToastView({ ui, uiStore, bottom }: { ui: ReturnType<typeof useUi
             t.action?.run()
             uiStore.hideToast()
           }}
-          layout={{ height: 42, minWidth: 76, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+          layout={{ height: 42, minWidth: 84, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
         >
-          <T t="toastAction" color={p.inverseLink} layout={{ flexShrink: 0 }}>{t.action.label}</T>
+          <T t="toastAction" color={p.inverseLink} numberOfLines={1} layout={{ flexShrink: 0 }}>{t.action.label}</T>
         </Pressable>
       ) : null}
     </View>

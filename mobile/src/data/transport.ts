@@ -8,6 +8,7 @@
 // optional so a transport that doesn't have them yet still type-checks and the screens grey the action with a
 // reason. Keep new members optional and keep push() the one place waiting changes are sent.
 
+import type { AudioOutboxEntry, Take } from './audio'
 import type { Line, OutboxEntry, ProjectData } from './types'
 import type { AgentBackend } from './agentApi'
 import { toOrrin } from './orrin'
@@ -151,5 +152,71 @@ export class SampleTransport implements SyncTransport {
     await this.wait()
     if (!this.online) throw new Error('No connection')
     return this.options.bibles?.[id] ?? {}
+  }
+}
+
+// ---- Audio (takes, approvals, uploads). The audio store (audio.ts) talks only to this, so the real sync API can
+// fill it in without touching the screens. Two calls, in order: the take's file first, then the take itself.
+//
+// - uploadTake: sends one take's file. The real one should upload in parts and resume after a dropped connection
+//   (takes can be 30 minutes long; a chapter reading longer), and reject on a failed request so the store retries.
+// - pushTakes: sends take records (name, trim, approvals, which take plays, deletions), like push() does for lines.
+//   A take refused for good (a 403) comes back in `refused` and is dropped with a note, never holding up the rest.
+
+
+export type AudioPushResult = {
+  /** Takes the server accepted. */
+  accepted: string[]
+  refused?: { takeId: string; reason: string }[]
+}
+
+export interface AudioTransport {
+  readonly isOnline: boolean
+  uploadTake(take: Take, file: string): Promise<{ url: string }>
+  pushTakes(entries: AudioOutboxEntry[]): Promise<AudioPushResult>
+  onConnectivityChange(listener: (isOnline: boolean) => void): () => void
+}
+
+/** The sample's pretend audio server: it answers after a delay, and nothing is sent while offline. */
+export class SampleAudioTransport implements AudioTransport {
+  readonly uploaded = new Map<string, Take>()
+  constructor(
+    private readonly connection: Pick<SampleTransport, 'isOnline' | 'onConnectivityChange'>,
+    private readonly options: { latencyMs?: number; refuse?: (e: AudioOutboxEntry) => string | undefined } = {},
+  ) {}
+
+  get isOnline() {
+    return this.connection.isOnline
+  }
+
+  onConnectivityChange(listener: (isOnline: boolean) => void) {
+    return this.connection.onConnectivityChange(listener)
+  }
+
+  private wait() {
+    return new Promise<void>((resolve) => setTimeout(resolve, this.options.latencyMs ?? 500))
+  }
+
+  async uploadTake(take: Take, _file: string) {
+    await this.wait()
+    if (!this.isOnline) throw new Error('No connection')
+    return { url: `sample://takes/${take.id}` }
+  }
+
+  async pushTakes(entries: AudioOutboxEntry[]): Promise<AudioPushResult> {
+    await this.wait()
+    if (!this.isOnline) throw new Error('No connection')
+    const accepted: string[] = []
+    const refused: { takeId: string; reason: string }[] = []
+    for (const e of entries) {
+      const reason = this.options.refuse?.(e)
+      if (reason) refused.push({ takeId: e.takeId, reason })
+      else {
+        accepted.push(e.takeId)
+        if (e.take) this.uploaded.set(e.takeId, e.take)
+        else this.uploaded.delete(e.takeId)
+      }
+    }
+    return { accepted, refused }
   }
 }

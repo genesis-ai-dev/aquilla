@@ -3,7 +3,7 @@
 // plain text) comes in as proposals (q226): every line arrives "not validated yet"; a line that differs shows
 // both versions; a validated line keeps its words unless the person ticks it. One Undo takes it all back.
 // The file comes from the phone's own picker (PhoneNative.pickFiles) or is pasted, for phones that can't pick.
-// A new source text (USFM or plain text) goes through SourceImport.tsx; recordings belong to the audio part.
+// A new source text (USFM or plain text) goes through SourceImport.tsx; recordings through RecordingsImport.tsx.
 
 import { useState } from 'react'
 import { ScrollView, ScrollViewContent, useSafeAreaInsets, View } from 'nitro-ui-renderer'
@@ -24,16 +24,18 @@ import { size } from '../../ui/format'
 import { openPlace } from '../getin/open'
 import { ToastView } from '../common'
 import { SourceImport } from './SourceImport'
+import { RecordingsImport } from './RecordingsImport'
 
 const STEPS = ['What', 'File', 'Into', 'Review', 'Done'] as const
 
-export function StepBar({ steps, at }: { steps: readonly string[]; at: number }) {
+export function StepBar({ steps, at, color }: { steps: readonly string[]; at: number; /** Plum for recordings. */ color?: string }) {
   const p = usePalette()
+  const c = color ?? p.blue
   return (
     <View layout={{ flexDirection: 'row', gap: 6, paddingHorizontal: 20, marginBottom: 8 }}>
       {steps.map((s, i) => (
         <View key={s} layout={{ flex: 1, gap: 6 }}>
-          <View style={{ background: i < at ? `${p.blue}80` : i === at ? p.blue : p.track, cornerRadius: 3 }} layout={{ height: 5 }} />
+          <View style={{ background: i < at ? `${c}80` : i === at ? c : p.track, cornerRadius: 3 }} layout={{ height: 5 }} />
           <T t={i === at ? 'rowRightStrong' : 'rowSub'} color={i === at ? p.ink : p.quiet}>{s}</T>
         </View>
       ))}
@@ -61,7 +63,9 @@ export function ImportScreen() {
   const [done, setDone] = useState<{ count: number; label: string } | undefined>(undefined)
   const name = session.projectById(projectId)?.name ?? store?.project.name ?? ''
   const [source, setSource] = useState(false)
+  const [recordings, setRecordings] = useState(false)
 
+  if (recordings) return <RecordingsImport projectId={projectId} fileId={startFile} onBack={() => setRecordings(false)} />
   if (source) return <SourceImport projectId={projectId} onBack={() => setSource(false)} />
   if (!store)
     return (
@@ -124,7 +128,7 @@ export function ImportScreen() {
               <Panel inset={56}>
                 <Row icon="file-text" label="New source text" sub="A Bible book to translate from (USFM or text)" rightIcon="chevron-right" disabledWhy={session.server.kind === 'sample' ? 'The sample can’t make new files. Sign in to a server to import source text.' : store.can('changeLines') ? undefined : store.whyNot('changeLines')} onPress={() => setSource(true)} />
                 <Row icon="languages" label="A translation" sub="Words already translated, to fill a file" rightIcon="chevron-right" disabledWhy={canEdit ? undefined : store.whyNot('editTranslation')} onPress={() => setStep(1)} />
-                <Row icon="audio-lines" label="Recordings" sub="Audio files that find their lines by name" disabledWhy="Recordings come in through the recording part of the app, which isn’t on this phone yet." />
+                <Row icon="audio-lines" tint={p.plum} label="Recordings" sub="Audio files that find their lines by name" rightIcon="chevron-right" disabledWhy={session.audio?.canRecord ? undefined : 'Adding recordings needs Contributor or above.'} onPress={() => setRecordings(true)} />
               </Panel>
               <T t="section" color={p.quiet} layout={{ marginTop: 16, marginBottom: 8, marginHorizontal: 10 }}>Already in this project</T>
               <Panel inset={56}>

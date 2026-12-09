@@ -234,12 +234,12 @@ export function RecordSettingsSheet() {
   const p = usePalette()
   const nav = useNav()
   const audio = useAudio()
-  const { ui } = useApp()
+  const { ui, session } = useApp()
   const { locked } = useParams('RecordSettings')
   const s = audio.settings
   const set = audio.setSettings.bind(audio)
   return (
-    <SheetScreen title="Recording settings" sub="Yours, on this phone" onClose={() => nav.goBack()}>
+    <SheetScreen title="Recording settings" sub={session.isSignedIn && session.server.kind === 'http' ? 'Yours, on every device' : 'Yours, on this phone'} onClose={() => nav.goBack()}>
       <Group>
         <View>
           <Row tint={p.plum} icon="timer" label="Countdown" sub="3, 2, 1 before it records" />

@@ -35,3 +35,9 @@ export interface UploadResult {
   status: number
   body: string
 }
+
+/** An audio file the person picked, copied into the recordings folder; `name` is its name as they saw it. */
+export interface PickedAudio {
+  name: string
+  path: string
+}

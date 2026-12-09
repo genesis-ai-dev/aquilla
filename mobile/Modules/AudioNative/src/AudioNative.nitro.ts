@@ -1,5 +1,5 @@
 import { Android, iOS, type HybridObject } from 'nitro-core'
-import type { MicAccess, PlaybackState, RecordFormat, RecordingResult, UploadResult } from './AudioTypes'
+import type { MicAccess, PlaybackState, RecordFormat, RecordingResult, UploadResult, PickedAudio } from './AudioTypes'
 
 export * from '#nitro/AudioNative'
 
@@ -64,6 +64,8 @@ export declare class AudioNative extends HybridObject {
   freeSpace(): number
   /** Lets the person choose an audio file; it's copied into the recordings folder. Resolves '' when cancelled. */
   pickAudioFile(): Promise<string>
+  /** Lets the person choose several audio files; each is copied into the recordings folder. [] when cancelled. */
+  pickAudioFiles(): Promise<PickedAudio[]>
 
   // ---- Sending
   /**

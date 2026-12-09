@@ -164,6 +164,34 @@ class HybridAudioNative : HybridAudioNativeSpec() {
     return promise
   }
 
+  override fun pickAudioFiles(): Promise<Array<PickedAudio>> {
+    val promise = Promise<Array<PickedAudio>>()
+    HostFragment.run(AndroidHost.activity) { fragment ->
+      fragment.job = HostFragment.Job.AudioFiles
+      fragment.onFiles = { uris ->
+        io.execute {
+          try {
+            val resolver = AndroidHost.context.contentResolver
+            val out = uris.mapIndexed { i, uri ->
+              val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "recording-${i + 1}"
+              val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+              val target = File(recordingsDir(), "import-${System.currentTimeMillis()}-$i-$safe")
+              resolver.openInputStream(uri).use { input ->
+                requireNotNull(input) { "That file couldn't be opened" }
+                target.outputStream().use { output -> input.copyTo(output, 64 * 1024) }
+              }
+              PickedAudio(name, target.absolutePath)
+            }
+            promise.resolve(out.toTypedArray())
+          } catch (e: Throwable) {
+            promise.reject(e)
+          }
+        }
+      }
+    }
+    return promise
+  }
+
   // ---- Sending
 
   override fun uploadFile(url: String, path: String, contentType: String, authorization: String): Promise<UploadResult> =

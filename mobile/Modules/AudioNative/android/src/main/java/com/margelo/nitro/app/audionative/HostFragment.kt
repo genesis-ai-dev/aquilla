@@ -12,11 +12,12 @@ import androidx.fragment.app.FragmentActivity
  * once it has the answer. The Activity is NitroUI's, so this is how a module gets a result without touching it.
  */
 internal class HostFragment : Fragment() {
-  enum class Job { Microphone, AudioFile }
+  enum class Job { Microphone, AudioFile, AudioFiles }
 
   var job: Job = Job.Microphone
   var onMicrophone: ((Boolean) -> Unit)? = null
   var onFile: ((Uri?) -> Unit)? = null
+  var onFiles: ((List<Uri>) -> Unit)? = null
   private var launched = false
 
   private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -25,6 +26,11 @@ internal class HostFragment : Fragment() {
   }
   private val pickFile = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
     onFile?.invoke(uri)
+    done()
+  }
+
+  private val pickFiles = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+    onFiles?.invoke(uris ?: emptyList())
     done()
   }
 
@@ -41,6 +47,7 @@ internal class HostFragment : Fragment() {
     when (job) {
       Job.Microphone -> askMic.launch(Manifest.permission.RECORD_AUDIO)
       Job.AudioFile -> pickFile.launch("audio/*")
+      Job.AudioFiles -> pickFiles.launch("audio/*")
     }
   }
 

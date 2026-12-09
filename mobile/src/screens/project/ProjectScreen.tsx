@@ -188,6 +188,7 @@ export function ProjectMenu() {
   const nav = useNav()
   const x = session.projectById(projectId)
   const kept = session.isKept(projectId)
+  const pal = usePalette()
   return (
     <SheetScreen title={x?.name ?? 'Project'} sub={x ? `${x.targetLanguage} · ${DELIVERS_NAME[x.delivers]}` : undefined} onClose={() => nav.goBack()}>
       <Group>
@@ -214,6 +215,12 @@ export function ProjectMenu() {
         <Row icon="settings" label="Project settings" rightIcon="chevron-right" onPress={() => {
           nav.goBack()
           nav.navigate('ProjectSettings', { projectId })
+        }} />
+      </Group>
+      <Group>
+        <Row tint={pal.plum} icon="book-marked" label="Library" sub="Voices and recordings to place on lines" rightIcon="chevron-right" disabledWhy={session.project?.project.id === projectId ? undefined : 'Opens once this project is on the phone.'} onPress={() => {
+          nav.goBack()
+          nav.navigate('Library')
         }} />
       </Group>
     </SheetScreen>

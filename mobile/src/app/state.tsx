@@ -9,6 +9,7 @@ import { ListenQueue, type ListenState } from '../data/listen'
 import { deleteFile, player, recordingsDir, uploadFile } from '../native/audio'
 import { setFileUploader } from '../data/net'
 import { SessionStore } from './session'
+import { linkAudioPrefs } from './audioPrefs'
 import { AdminState, useAdminState } from './admin'
 
 export type Toast = { id: number; text: string; action?: { label: string; run: () => void } }
@@ -123,6 +124,7 @@ export function createApp(): App {
   let pretend = session.pretendOffline
   let wired: ProjectStore | undefined
   let listen: ListenQueue | undefined
+  let unlinkPrefs: (() => void) | undefined
   session.subscribe(() => {
     if (session.pretendOffline !== pretend) {
       pretend = session.pretendOffline
@@ -141,6 +143,10 @@ export function createApp(): App {
       // Listen's queue belongs to the open project's lines and takes; a new project stops the last one's playing
       listen?.close()
       listen = session.audio ? new ListenQueue(wired, session.audio, player, (text) => ui.toast(text)) : undefined
+      // The recorder's choices are the person's preferences on every device
+      unlinkPrefs?.()
+      unlinkPrefs = session.audio ? linkAudioPrefs(session.audio, admin) : undefined
+      if (session.isSignedIn) void admin.loadPrefs()
     }
   })
   if (session.isSignedIn) void session.refresh()

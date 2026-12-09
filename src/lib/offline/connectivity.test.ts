@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { renderHook, waitFor, act } from "@testing-library/react"
-import { isOnline, useConnectivity } from "./connectivity"
+import { isOnline, useConnectivity, useDesktopConnectivity } from "./connectivity"
 
 let tauriRuntime = false
 vi.mock("./is-tauri", () => ({
@@ -84,5 +84,18 @@ describe("isOnline", () => {
     tauriRuntime = true
     invoke.mockRejectedValueOnce(new Error("not ready"))
     expect(await isOnline()).toBeNull()
+  })
+})
+
+describe("useDesktopConnectivity", () => {
+  it("retries on its own when the first attempt to watch fails", async () => {
+    // An idle screen makes no further current()/subscribe calls, so without a
+    // retry an early IPC failure left connectivity unknown until the
+    // unknown-wait ran out and an offline launch fell through to sign-in.
+    tauriRuntime = true
+    listen.mockRejectedValueOnce(new Error("IPC bridge not ready"))
+    const { result } = renderHook(() => useDesktopConnectivity())
+    await waitFor(() => expect(result.current).toBe(true))
+    expect(listen).toHaveBeenCalledTimes(2)
   })
 })

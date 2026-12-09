@@ -11,7 +11,8 @@ import { rememberListedProjects } from "@/lib/sync/project-record-seed"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { desktopConnectivity, useDesktopConnectivity } from "@/lib/offline/connectivity"
 import { keepsCachedView, readOrgDirectory, rememberOrgDirectory } from "@/lib/offline/org-directory-cache"
-import { useConnectivityWaitOver } from "@/lib/offline/connectivity-wait"
+import { isConnectivityWaitOver, useConnectivityWaitOver } from "@/lib/offline/connectivity-wait"
+import { useJwtExpired } from "@/hooks/useJwtExpired"
 import {
   ALL_ORGS_PARAM,
   ORG_STORAGE_KEY,
@@ -80,6 +81,23 @@ const OrgContext = createContext<OrgContextValue | null>(null)
 /** Desktop: how often the cached (offline) lists retry the server. */
 const OFFLINE_RETRY_MS = 30_000
 
+/**
+ * Desktop, expired session: the cached lists stand in only while the probe
+ * says offline. Online, sign-in follows (ExpiredSessionGate); before the first
+ * probe, wait rather than paint either answer — but only for a bounded time,
+ * matching the gate: a probe that never reports falls through to sign-in
+ * instead of an endless loading overlay.
+ */
+function currentExpiredCacheMode(): "use" | "wait" | "skip" {
+  return expiredCacheMode(true, desktopConnectivity.current(), isConnectivityWaitOver())
+}
+
+function expiredCacheMode(expired: boolean, online: boolean | null, waitOver: boolean): "use" | "wait" | "skip" {
+  if (!isTauriRuntime() || !expired) return "skip"
+  if (online === false) return "use"
+  return online == null && !waitOver ? "wait" : "skip"
+}
+
 export function OrgProvider({ children }: { children: ReactNode }) {
   const { session, loading: sessionLoading } = useFrontierSession()
   const location = useLocation()
@@ -112,18 +130,13 @@ export function OrgProvider({ children }: { children: ReactNode }) {
   // on screen instead of dropping consumers into their loading state.
   const orgsFromCacheRef = useRef(false)
   useEffect(() => { orgsFromCacheRef.current = orgsFromCache }, [orgsFromCache])
-  // Desktop, expired session: the cached lists stand in only while the probe
-  // says offline. Online, sign-in follows (ExpiredSessionGate); before the
-  // first probe, wait rather than paint either answer — but only for a bounded
-  // time, matching the gate: a probe that never reports falls through to
-  // sign-in instead of an endless loading overlay.
-  const online = useDesktopConnectivity()
-  const connectivityWaitOver = useConnectivityWaitOver()
-  const expiredCache: "use" | "wait" | "skip" =
-    !isTauriRuntime() || !jwt || !isJwtExpired(jwt) ? "skip"
-    : online === false ? "use"
-    : online == null && !connectivityWaitOver ? "wait"
-    : "skip"
+  // Re-renders when the token's `exp` passes, so the fetches below re-run and
+  // pick the cached view (or sign-in) then, not on some later unrelated render.
+  const jwtExpired = useJwtExpired(jwt)
+  // A dependency of the fetches only: each re-decides at call time (below), so
+  // a retry tick that lands after `exp` but before that re-render still sees
+  // the session as expired *and* knows whether the cache applies.
+  const expiredCache = expiredCacheMode(jwtExpired, useDesktopConnectivity(), useConnectivityWaitOver())
   const orgRequestRef = useRef(0)
   const projectsRequestRef = useRef(0)
   // Route changes update org scope in the dedicated effect below; they must
@@ -177,11 +190,15 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     if (isJwtExpired(jwt)) {
       // Desktop: a session that lapsed in the field still reaches its
       // downloaded projects — sign-in can't happen until it's back online.
-      if (cached && expiredCache === "wait") {
+      const mode = currentExpiredCacheMode()
+      // Not an org-load failure: an error left by an earlier load must not
+      // cover the cached view (or the sign-in that follows).
+      setError(null)
+      if (cached && mode === "wait") {
         setLoading(true)
         return []
       }
-      if (cached && expiredCache === "use") {
+      if (cached && mode === "use") {
         applyOrgs(cached.orgs)
         setOrgsFromCache(true)
       } else {
@@ -192,7 +209,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
       setResolvedOrgJwt(jwt)
       setLoading(false)
       void notifySessionExpiredIfCurrent(jwt)
-      return cached && expiredCache === "use" ? cached.orgs : []
+      return cached && mode === "use" ? cached.orgs : []
     }
     const retryingFromCache = orgsFromCacheRef.current
     if (!retryingFromCache) setLoading(true)
@@ -233,6 +250,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
         setLoading(false)
       }
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `expiredCache` re-runs it; the decision itself is read at call time
   }, [jwt, sessionLoading, username, expiredCache])
 
   useEffect(() => { void refresh() }, [refresh])
@@ -262,13 +280,14 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     if (isJwtExpired(jwt)) {
       projectsRequestRef.current += 1
       projectsInFlightRef.current = null
-      if (cached && expiredCache === "wait") {
+      const mode = currentExpiredCacheMode()
+      if (cached && mode === "wait") {
         setAccessibleProjectsLoading(true)
         return []
       }
       setAccessibleProjects([])
       setAccessibleProjectsError(null)
-      setCachedGuestOrgs(cached && expiredCache === "use" ? cached.guestOrgs : null)
+      setCachedGuestOrgs(cached && mode === "use" ? cached.guestOrgs : null)
       setResolvedProjectsJwt(jwt)
       setAccessibleProjectsLoading(false)
       return []
@@ -333,6 +352,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     })()
     projectsInFlightRef.current = { jwt, requestId, promise }
     return promise
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `expiredCache` re-runs it; the decision itself is read at call time
   }, [jwt, sessionLoading, username, expiredCache])
 
   useEffect(() => { void refreshAccessibleProjects() }, [refreshAccessibleProjects])
@@ -363,18 +383,18 @@ export function OrgProvider({ children }: { children: ReactNode }) {
   // Desktop: keep the last good lists for offline use, and leave the cached
   // ones as soon as the server answers again.
   useEffect(() => {
-    if (!isTauriRuntime() || !username || !jwt || isJwtExpired(jwt)) return
+    if (!isTauriRuntime() || !username || !jwt || jwtExpired) return
     if (offline || isLoading || accessibleProjectsLoading || error || accessibleProjectsError) return
     if (resolvedOrgJwt !== jwt || resolvedProjectsJwt !== jwt) return
     rememberOrgDirectory(username, { orgs, guestOrgs })
-  }, [username, jwt, offline, isLoading, accessibleProjectsLoading, error, accessibleProjectsError, resolvedOrgJwt, resolvedProjectsJwt, orgs, guestOrgs])
+  }, [username, jwt, jwtExpired, offline, isLoading, accessibleProjectsLoading, error, accessibleProjectsError, resolvedOrgJwt, resolvedProjectsJwt, orgs, guestOrgs])
 
   // Leave the cached lists once the server answers again. The change event
   // covers a reconnect; the timer covers a failure the probe never saw (a blip
   // between its polls, a timeout, a captive portal) — or a reconnect retry
   // that failed — after which no change event will come.
   useEffect(() => {
-    if (!offline || !jwt || isJwtExpired(jwt)) return
+    if (!offline || !jwt || jwtExpired) return
     const unsubscribe = desktopConnectivity.subscribe((online) => {
       if (online) void retryOrgLoad()
     })
@@ -385,7 +405,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
       unsubscribe()
       clearInterval(timer)
     }
-  }, [offline, jwt, retryOrgLoad])
+  }, [offline, jwt, jwtExpired, retryOrgLoad])
 
   // When the URL names an org that is not a membership (platform-admin
   // catalog), hydrate its summary so the switcher trigger can show the name

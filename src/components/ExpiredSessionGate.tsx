@@ -27,8 +27,10 @@
  *  - Desktop, offline, with org lists cached from an earlier online load: no
  *    redirect at all. The org pages list the downloaded projects from them
  *    (OrgContext `offline`); sign-in follows once the connection is back.
- *    Only on those pages: `/shared`, `/admin` and `/projects/*` have no
- *    offline view, so they still go to sign-in.
+ *    Only the home/overview/projects pages have that view; any other page
+ *    under `/orgs/:id/` (members, teams, settings, …) is server-only, so it
+ *    goes to its org's projects page instead. `/shared`, `/admin` and
+ *    `/projects/*` have no offline view at all and still go to sign-in.
  *    Until the first probe has answered, connectivity is unknown and the
  *    redirect waits too: an offline launch would otherwise reach sign-in
  *    before the probe could say offline. That wait is bounded
@@ -41,6 +43,7 @@ import { useEffect, useState } from "react"
 import { Navigate, useLocation } from "react-router-dom"
 import { useAccounts } from "@/hooks/useAccounts"
 import { isJwtExpired } from "@/lib/frontier/auth"
+import { useJwtExpired } from "@/hooks/useJwtExpired"
 import { loadActiveSession } from "@/lib/frontier/session-store"
 import { loginPath } from "@/lib/navigation/login-path"
 import { isLaunchLandingPath } from "@/lib/offline/last-workspace"
@@ -49,6 +52,7 @@ import { useDesktopConnectivity } from "@/lib/offline/connectivity"
 import { useConnectivityWaitOver } from "@/lib/offline/connectivity-wait"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { readOrgDirectory } from "@/lib/offline/org-directory-cache"
+import { offlineOrgViewPath } from "@/lib/offline/offline-org-view-path"
 
 /**
  * How long a desktop launch holds the redirect for OfflineLaunchResume. Past
@@ -60,14 +64,6 @@ const OFFLINE_RESUME_WAIT_MS = 30_000
 const GUARDED_EXACT = new Set(["/", "/app", "/shared", "/admin"])
 const GUARDED_PREFIXES = ["/orgs", "/projects"]
 
-/**
- * Guarded routes that have an offline view (the org pages, and the landing
- * routes that lead to them) — the only ones worth holding sign-in for.
- */
-function hasOfflineOrgView(pathname: string): boolean {
-  return pathname === "/" || pathname === "/app" || pathname === "/orgs" || pathname.startsWith("/orgs/")
-}
-
 /** True for the routes {@link ExpiredSessionGate} redirects away from. */
 export function isSessionGuardedPath(pathname: string): boolean {
   if (GUARDED_EXACT.has(pathname)) return true
@@ -77,9 +73,12 @@ export function isSessionGuardedPath(pathname: string): boolean {
 export function ExpiredSessionGate() {
   const { active, loading } = useAccounts()
   const location = useLocation()
+  // Re-renders at `exp`: a session that lapses mid-visit is caught then, not
+  // on whatever render happens next.
+  const expired = useJwtExpired(active?.jwt ?? null)
 
   const candidateJwt =
-    !loading && active && isJwtExpired(active.jwt) && isSessionGuardedPath(location.pathname)
+    !loading && active && expired && isSessionGuardedPath(location.pathname)
       ? active.jwt
       : null
 
@@ -112,9 +111,10 @@ function ConfirmedExpiredRedirect({
   // not strand the user without sign-in.
   const online = useDesktopConnectivity()
   const waitOver = useConnectivityWaitOver()
+  const offlineView = offlineOrgViewPath(pathname)
   const holdForConnectivity =
     isTauriRuntime() &&
-    hasOfflineOrgView(pathname) &&
+    offlineView != null &&
     (online === false || (online == null && !waitOver)) &&
     username != null &&
     readOrgDirectory(username) != null
@@ -135,7 +135,15 @@ function ConfirmedExpiredRedirect({
     return () => { cancelled = true }
   }, [jwt, pathname])
 
-  if (!confirmed || holdForConnectivity) return null
+  if (!confirmed) return null
+  if (holdForConnectivity) {
+    // A server-only org page can't load offline; its org's projects page can.
+    // Only once offline is measured: while unknown, a reconnect would rather
+    // sign in back to the page the user was on.
+    return online === false && offlineView != null && offlineView !== pathname
+      ? <Navigate to={offlineView} replace />
+      : null
+  }
   // A locally expired JWT does not need an explicit reauth override: Login
   // already shows the form for it. Omitting the flag lets a token refreshed by
   // another tab between confirmation and navigation recover automatically.

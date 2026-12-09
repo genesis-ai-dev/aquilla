@@ -115,6 +115,10 @@ export interface ConnectivitySource {
 
 let latestOnline: boolean | null = null
 let watching = false
+let listening = false
+let watchRetryMs = 0
+let watchRetryTimer: ReturnType<typeof setTimeout> | null = null
+const WATCH_RETRY_MAX_MS = 5_000
 const connectivityListeners = new Set<(online: boolean | null) => void>()
 
 function publishConnectivity(online: boolean | null): void {
@@ -127,17 +131,35 @@ function publishConnectivity(online: boolean | null): void {
 function watchConnectivity(): void {
   if (watching || !isTauriRuntime()) return
   watching = true
+  if (watchRetryTimer != null) {
+    clearTimeout(watchRetryTimer)
+    watchRetryTimer = null
+  }
   void (async () => {
     const [{ invoke }, { listen }] = await Promise.all([
       import("@tauri-apps/api/core"),
       import("@tauri-apps/api/event"),
     ])
     await ensureProbeUrl()
-    await listen<ConnectivityChangedPayload>("connectivity://changed", (event) => publishConnectivity(event.payload.online))
+    // Once only: a retry after a failed `get_connectivity` must not stack a
+    // second listener on the first.
+    if (!listening) {
+      await listen<ConnectivityChangedPayload>("connectivity://changed", (event) => publishConnectivity(event.payload.online))
+      listening = true
+    }
     publishConnectivity((await invoke<boolean | null>("get_connectivity")) ?? null)
+    watchRetryMs = 0
   })().catch(() => {
-    // Same degradation as useConnectivity: unknown, and a later call retries.
+    // Same degradation as useConnectivity: unknown until a retry succeeds.
+    // Retry on our own, not only on the next current()/subscribe call: an
+    // idle screen may make none before CONNECTIVITY_UNKNOWN_WAIT_MS runs out,
+    // and an offline launch would then fall through to sign-in.
     watching = false
+    watchRetryMs = Math.min(Math.max(watchRetryMs * 2, 250), WATCH_RETRY_MAX_MS)
+    watchRetryTimer ??= setTimeout(() => {
+      watchRetryTimer = null
+      watchConnectivity()
+    }, watchRetryMs)
   })
 }
 

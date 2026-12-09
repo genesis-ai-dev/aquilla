@@ -37,6 +37,11 @@ export function useConnectivityWaitOver(): boolean {
   return useSyncExternalStore(subscribe, () => over, () => false)
 }
 
+/** {@link useConnectivityWaitOver} for code reading it at call time rather than in render. */
+export function isConnectivityWaitOver(): boolean {
+  return over
+}
+
 /** Test-only: restart the clock. */
 export function resetConnectivityWaitForTests(): void {
   if (timer != null) clearTimeout(timer)

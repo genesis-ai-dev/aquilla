@@ -376,17 +376,26 @@ export async function resetPassword(
  * accepting a token that's about to lapse mid-request.
  */
 export function isJwtExpired(token: string | null | undefined, skewSeconds = 30): boolean {
-  if (!token) return false;
+  const expiresAt = jwtExpiresAtMs(token, skewSeconds);
+  return expiresAt != null && Date.now() >= expiresAt;
+}
+
+/**
+ * The moment (epoch ms) {@link isJwtExpired} starts returning true for this
+ * token, or null when its expiry can't be determined.
+ */
+export function jwtExpiresAtMs(token: string | null | undefined, skewSeconds = 30): number | null {
+  if (!token) return null;
   try {
     const parts = token.split(".");
-    if (parts.length !== 3) return false;
+    if (parts.length !== 3) return null;
     // atob requires standard base64; JWT uses base64url — swap - and _
     const padded = parts[1].replace(/-/g, "+").replace(/_/g, "/");
     const payload = JSON.parse(atob(padded)) as { exp?: unknown };
-    if (typeof payload.exp !== "number") return false;
-    return Date.now() >= (payload.exp - skewSeconds) * 1000;
+    if (typeof payload.exp !== "number") return null;
+    return (payload.exp - skewSeconds) * 1000;
   } catch {
-    return false;
+    return null;
   }
 }
 

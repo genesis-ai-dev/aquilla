@@ -296,6 +296,28 @@ describe("OrgProvider offline fallback (desktop)", () => {
     })
   })
 
+  it("keeps the downloaded projects when the session lapses offline, clearing an earlier error", async () => {
+    // The org list 401'd (server-side revocation, clock skew) just before the
+    // local `exp` passed; then the connection went. Nothing else re-renders the
+    // provider at `exp`, and the old error must not cover the cached view.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    // isJwtExpired allows 30 s of skew: this one lapses 2 s from now.
+    const exp = Math.floor(Date.now() / 1000) + 32
+    sessionState.session.jwt = `header.${btoa(JSON.stringify({ exp }))}.sig`
+    rememberOrgDirectory("anna", { orgs: [memberOrg], guestOrgs: [] })
+    listMyOrgs.mockRejectedValue(new UserError(401, "", "org"))
+    fetchAccessibleProjects.mockResolvedValue({ ok: false, reason: "unauthenticated" })
+    renderProvider()
+    await waitFor(() => expect(screen.getByTestId("error").textContent).not.toBe("none"))
+    expect(screen.getByTestId("offline").textContent).toBe("no")
+
+    reportConnectivity(false)
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
+    await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("yes"))
+    expect(screen.getByTestId("orgs").textContent).toBe("Acme")
+    expect(screen.getByTestId("error").textContent).toBe("none")
+  })
+
   it("retries on a timer when the probe never reports a change", async () => {
     // The probe already reads online, so no change event will ever come.
     vi.useFakeTimers({ shouldAdvanceTime: true })

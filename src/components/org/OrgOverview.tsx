@@ -14,7 +14,7 @@ import { listMyPendingInvites, type MyPendingInvite } from "@/lib/sync/invites"
 import { WorkloadRollup } from "./WorkloadRollup"
 import { UsageRollup } from "./UsageRollup"
 import { OrgAiMeter } from "@/components/billing/AiMeter"
-import { orgProjectsPath, orgSettingsPath } from "@/lib/navigation/org-paths"
+import { orgSettingsPath } from "@/lib/navigation/org-paths"
 import {
   SectionVisibilityBadge,
   SectionVisibilityGate,
@@ -81,10 +81,12 @@ function OverviewLoadingTemplate() {
  * credits. The full searchable directory also lives on `/orgs/:id/projects`.
  */
 export function OrgOverview() {
-  const { offline, activeOrgId } = useActiveOrg()
+  const { offline } = useActiveOrg()
   // Desktop, offline: stats and rollups are server-only; the projects page
-  // lists what's downloaded.
-  if (offline && activeOrgId != null) return <Navigate to={orgProjectsPath(activeOrgId)} replace />
+  // lists what's downloaded. Relative to this route, not `activeOrgId`: that
+  // comes from the path in an effect, so the first render can still carry the
+  // previous id (or none) and would mount the online page's server requests.
+  if (offline) return <Navigate to="../projects" replace />
   return <OrgOverviewOnline />
 }
 

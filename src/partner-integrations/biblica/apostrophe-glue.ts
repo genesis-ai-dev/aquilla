@@ -33,6 +33,7 @@
 
 import type { IdmlFormatMetadataV2 } from "@aquilla/idml-roundtrip"
 import { isStructuralApostropheContent, isStructuralApostropheSegment } from "./note-rules"
+import { parseInertHtml } from "@/lib/richtext/inert-html"
 
 /** Cell metadata bucket written by the Biblica study-notes importer. */
 interface BiblicaCellMetadata {
@@ -102,8 +103,7 @@ export function biblicaApostropheGlueSlots(
 ): ReadonlySet<number> {
   const glue = new Set<number>()
   if (typeof document === "undefined") return glue
-  const container = document.createElement("div")
-  container.innerHTML = sourceHtml
+  const container = parseInertHtml(sourceHtml)
   for (const index of metadata.editableSlotIndexes) {
     const slot = container.querySelector<HTMLElement>(`span[data-idml-slot="${index}"]`)
     if (!slot) continue
@@ -131,8 +131,7 @@ export function clearBiblicaApostropheGlue(
   const glue = biblicaApostropheGlueSlots(sourceHtml, metadata)
   if (glue.size === 0) return targetHtml
 
-  const container = document.createElement("div")
-  container.innerHTML = targetHtml
+  const container = parseInertHtml(targetHtml)
   const paragraph = container.firstElementChild
   if (!(paragraph instanceof HTMLParagraphElement) || container.children.length !== 1) {
     return targetHtml

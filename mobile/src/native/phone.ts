@@ -111,3 +111,16 @@ export function setInputKind(input: TextInputRef, kind: 'password' | 'email' | '
     return false
   }
 }
+
+export type PickedFile = { name: string; size: number; mimeType: string; text: string; uri: string }
+
+/** Opens the system file picker. [] when cancelled; undefined when this phone can't pick files (iPhone for now). */
+export async function pickFiles(mimeTypes: string[], multiple: boolean, maxTextBytes = 8 * 1024 * 1024): Promise<PickedFile[] | undefined> {
+  try {
+    const p = phone()
+    if (!p) return undefined
+    return await p.pickFiles(mimeTypes, multiple, maxTextBytes)
+  } catch {
+    return undefined
+  }
+}

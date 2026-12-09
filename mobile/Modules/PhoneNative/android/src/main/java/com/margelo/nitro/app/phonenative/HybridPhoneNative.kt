@@ -10,7 +10,12 @@ import android.os.Build
 import android.text.InputType
 import android.util.TypedValue
 import android.widget.EditText
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
+import com.margelo.nitro.core.Promise
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
@@ -115,6 +120,70 @@ class HybridPhoneNative : HybridPhoneNativeSpec() {
       addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     openChooser(send, title)
+  }
+
+  // Area 9: the system picker (Storage Access Framework), so no storage permission is needed. The launcher is
+  // registered on the activity's result registry for one pick and unregistered when the result comes back.
+  private var picks = 0
+
+  override fun pickFiles(mimeTypes: Array<String>, multiple: Boolean, maxTextBytes: Double): Promise<Array<PickedFile>> {
+    val promise = Promise<Array<PickedFile>>()
+    val activity = AndroidHost.activity
+    val types = if (mimeTypes.isEmpty()) arrayOf("*/*") else mimeTypes
+    picks += 1
+    var launcher: ActivityResultLauncher<Array<String>>? = null
+    val done = { uris: List<Uri> ->
+      launcher?.unregister()
+      try {
+        promise.resolve(uris.map { describe(it, maxTextBytes.toLong()) }.toTypedArray())
+      } catch (e: Throwable) {
+        promise.reject(e)
+      }
+    }
+    launcher = if (multiple) {
+      activity.activityResultRegistry.register("phonenative.pick.$picks", ActivityResultContracts.OpenMultipleDocuments()) { uris -> done(uris ?: emptyList()) }
+    } else {
+      activity.activityResultRegistry.register("phonenative.pick.$picks", ActivityResultContracts.OpenDocument()) { uri -> done(listOfNotNull(uri)) }
+    }
+    launcher.launch(types)
+    return promise
+  }
+
+  private fun describe(uri: Uri, maxTextBytes: Long): PickedFile {
+    val resolver = AndroidHost.activity.contentResolver
+    var name = uri.lastPathSegment ?: "file"
+    var size = -1L
+    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+      if (c.moveToFirst()) {
+        c.getString(0)?.let { name = it }
+        if (!c.isNull(1)) size = c.getLong(1)
+      }
+    }
+    val mime = resolver.getType(uri) ?: "application/octet-stream"
+    val looksText = mime.startsWith("text/") || mime == "application/json" || mime == "application/xml" ||
+      Regex("\\.(usfm|sfm|txt|vtt|srt|csv|tsv|json|md|xml|xliff|xlf|po|idml)$", RegexOption.IGNORE_CASE).containsMatchIn(name)
+    var text = ""
+    if (looksText && size in 0..maxTextBytes) {
+      text = resolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
+    } else if (looksText && size < 0) {
+      val bytes = resolver.openInputStream(uri)?.use { it.readNBytesCompat(maxTextBytes + 1) } ?: ByteArray(0)
+      if (bytes.size <= maxTextBytes) text = bytes.toString(Charsets.UTF_8)
+      size = bytes.size.toLong()
+    }
+    return PickedFile(name, size.toDouble(), mime, text, uri.toString())
+  }
+
+  private fun java.io.InputStream.readNBytesCompat(limit: Long): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    var total = 0L
+    while (total < limit) {
+      val n = read(buffer, 0, minOf(buffer.size.toLong(), limit - total).toInt())
+      if (n < 0) break
+      out.write(buffer, 0, n)
+      total += n
+    }
+    return out.toByteArray()
   }
 
   private fun openChooser(send: Intent, title: String?) {

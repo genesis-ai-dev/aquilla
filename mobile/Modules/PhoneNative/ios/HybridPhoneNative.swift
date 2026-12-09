@@ -95,6 +95,12 @@ final class HybridPhoneNative: HybridPhoneNativeSpec {
     present(items: [url], subject: title)
   }
 
+  /// Area 9's file picker. A stub on iOS for now (Android first): the JS side catches this and says import isn't
+  /// on this phone yet. The iOS version would present a UIDocumentPickerViewController.
+  func pickFiles(mimeTypes: [String], multiple: Bool, maxTextBytes: Double) throws -> any Promise<[PickedFile]> {
+    throw RuntimeError("Picking files isn't on iPhone yet.")
+  }
+
   private func present(items: [Any], subject: String?) {
     let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
     if let subject { sheet.setValue(subject, forKey: "subject") }

@@ -19,6 +19,18 @@ export interface TextInputStyle {
   accentColor?: number
 }
 
+/** A file the person picked (import, area 9). Text files under the size limit come with their text. */
+export interface PickedFile {
+  name: string
+  /** Bytes. */
+  size: number
+  mimeType: string
+  /** The file's text (UTF-8), for text files up to the limit; empty otherwise. */
+  text: string
+  /** Where the file is, for reading it later (audio). */
+  uri: string
+}
+
 /** The app's small native helpers: text field styling, the clipboard, and the system share sheet. */
 @iOS({ language: 'swift', implementation: { className: 'HybridPhoneNative' } })
 @Android({ language: 'kotlin', implementation: { className: 'HybridPhoneNative' } })
@@ -48,4 +60,9 @@ export declare class PhoneNative extends HybridObject {
   shareText(text: string, title?: string): void
   /** Writes the contents to a temporary file and opens the system share sheet with it. */
   shareFile(fileName: string, contents: string, mimeType: string, title?: string): void
+  /**
+   * Opens the system file picker (area 9's import). mimeTypes limits what can be picked ('*\/*' for anything);
+   * text files up to maxTextBytes come back with their text. Resolves with [] when the person cancels.
+   */
+  pickFiles(mimeTypes: string[], multiple: boolean, maxTextBytes: number): Promise<PickedFile[]>
 }

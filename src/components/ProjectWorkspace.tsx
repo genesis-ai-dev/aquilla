@@ -502,7 +502,7 @@ import { useComments } from "@/hooks/useComments"
 import { useFileAttachments } from "@/hooks/useFileAttachments"
 import { removeAttachmentFromCell } from "@/lib/attachments/attach-file"
 import type { CellAttachmentRecord } from "@/lib/sync/cell-attachments-read-types"
-import { Archive, CheckSquare, MessagesSquare, Settings as SettingsIcon, Lock, ClipboardList, Trash2, Undo2, Sparkles, BookOpen, Users, UserCheck, ArrowRight, PanelLeftClose, Mic, Plus, Pencil, FolderInput, Download, SplitSquareVertical, BarChart3, Blocks, Loader2, RefreshCw, Info, ArrowDownToLine, ArrowRightLeft } from "lucide-react"
+import { Archive, CheckSquare, MessagesSquare, Settings as SettingsIcon, Lock, ClipboardList, Trash2, Undo2, Sparkles, BookOpen, Users, UserCheck, ArrowRight, PanelLeftClose, Mic, Plus, Pencil, FolderInput, Download, SplitSquareVertical, BarChart3, Blocks, Loader2, RefreshCw, Info, ArrowDownToLine, ArrowRightLeft, UserRound } from "lucide-react"
 import { toast } from "@/components/ui/toast"
 import { SplitIntoLinesDialog, type SplitMode } from "@/components/timeline/SplitIntoLinesDialog"
 import { NotSplitNoticeClip } from "@/components/timeline/NotSplitNotice"
@@ -20908,6 +20908,17 @@ export function ProjectWorkspace() {
         icon: ArrowDownToLine,
         disabled: laneWriteFrozen || cellsLoading || !dubPullReady || !canPerform("target.cell.commit", project?.syncRole?.level ?? null),
         onClick: () => { void openDubPullWindow() },
+      })
+    }
+
+    // A character sheet belongs to one file (Sam, Dec 9), so its import is
+    // one of the open file's own actions.
+    if (activeFile && canManageSources) {
+      fileRuns.push({
+        id: "import-character-sheet",
+        label: t("audio.voices.importCharacterSheet"),
+        icon: UserRound,
+        onClick: () => setImportCharactersOpen(true),
       })
     }
 

@@ -126,3 +126,14 @@ describe('comment events for the real server', () => {
     expect(eventsFor(base, line([head]), 'dev', 'p', id, 5)).toEqual([])
   })
 })
+
+import { fromWireMentions, mentionsUser, toWireMentions } from '../src/data/cells'
+
+test('@mentions go out in the website’s @[username] form and read back plain', () => {
+  expect(toWireMentions('@alice can you look? cc @bob.k.')).toBe('@[alice] can you look? cc @[bob.k].')
+  expect(toWireMentions('write to ana@example.org')).toBe('write to ana@example.org')
+  expect(fromWireMentions('@[alice] can you look?')).toBe('@alice can you look?')
+  expect(mentionsUser('@[dev] hi', 'dev')).toBe(true)
+  expect(mentionsUser('@dev hi', 'dev')).toBe(true)
+  expect(mentionsUser('@developer hi', 'dev')).toBe(false)
+})

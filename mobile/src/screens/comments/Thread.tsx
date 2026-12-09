@@ -199,7 +199,7 @@ export function ThreadView({ lineId, headId, compact, replyButton, flat }: { lin
         <View style={{ background: p.wash, cornerRadius: 16 }} layout={{ marginTop: 10, marginLeft: 42, paddingVertical: 6, overflow: 'hidden' }}>
           <T t="small" color={p.quiet} layout={{ paddingHorizontal: 14, paddingTop: 4, paddingBottom: 2 }}>People in this project you can see</T>
           {people.slice(0, 6).map((x) => (
-            <Pressable key={x.id} onPress={() => setDraft(reply.replace(/@\w*$/, '@' + nameOf(store, x.id).split(' ')[0] + ' '))} layout={{ minHeight: 48, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <Pressable key={x.id} onPress={() => setDraft(reply.replace(/@\w*$/, '@' + x.id + ' '))} layout={{ minHeight: 48, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <Avatar name={x.name} />
               <T t="row" color={p.ink} layout={{ flex: 1 }} numberOfLines={1}>{nameOf(store, x.id)}</T>
               <T t="rowRight" color={p.quiet}>{ROLE_NAME[x.role]}</T>

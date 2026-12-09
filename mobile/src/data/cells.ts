@@ -41,13 +41,31 @@ export type CommentRecord = {
   updatedAt?: number
 }
 
+/**
+ * @mentions on the wire are `@[username]`, as the website writes them (src/lib/comments/comment-helpers.ts); the
+ * server notifies only those. The phone shows and edits them as plain `@username`, and turns each `@word` that starts
+ * a word back into the website's form when it sends (an email address is never one: its @ follows a letter).
+ */
+export function toWireMentions(text: string): string {
+  return text.replace(/(^|[\s(])@([\w-]+(?:\.[\w-]+)*)/g, '$1@[$2]')
+}
+export function fromWireMentions(text: string): string {
+  return text.replace(/@\[([^[\]\r\n]+)\]/g, '@$1')
+}
+/** Whether a comment body mentions this username, in either form. */
+export function mentionsUser(body: string, username: string): boolean {
+  const u = username.toLowerCase()
+  const shown = fromWireMentions(body).toLowerCase()
+  return new RegExp(`(^|[\\s(])@${u.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(shown)
+}
+
 /** A server comment as the phone keeps it. */
 export function commentFromRecord(c: CommentRecord): Comment {
   return {
     id: c.commentId,
     author: c.authorLabel ?? c.authorId,
     at: c.createdAt,
-    text: c.deletedAt ? '' : c.body,
+    text: c.deletedAt ? '' : fromWireMentions(c.body),
     parentId: c.parentCommentId ?? null,
     resolved: c.parentCommentId ? undefined : !!c.resolved,
     ...(c.deletedAt ? { deleted: true } : {}),
@@ -238,7 +256,7 @@ export function eventsFor(base: ServerCell, line: Line | null, me: string, proje
       ...envelope('comment.create', null, {
         commentId: /^[0-9a-f-]{36}$/.test(c.id) ? c.id : newId(),
         scope: { kind: 'cell', fileId: base.fileId, cellId: base.cellId },
-        body: c.text,
+        body: toWireMentions(c.text),
         parentCommentId: c.parentId ?? null,
         ...(c.forTranslation !== undefined && !c.parentId ? { createdForTranslated: c.forTranslation } : {}),
       }),
@@ -255,7 +273,7 @@ export function eventsFor(base: ServerCell, line: Line | null, me: string, proje
       if (!wasDeleted) events.push(envelope('comment.delete', null, { commentId: c.id }))
       continue
     }
-    if (c.text !== wasText) events.push(envelope('comment.edit', null, { commentId: c.id, body: c.text }))
+    if (c.text !== wasText) events.push(envelope('comment.edit', null, { commentId: c.id, body: toWireMentions(c.text) }))
     if (!c.parentId && !!c.resolved !== wasResolved) events.push(envelope('comment.resolve', null, { commentId: c.id, resolved: !!c.resolved }))
   }
   return events

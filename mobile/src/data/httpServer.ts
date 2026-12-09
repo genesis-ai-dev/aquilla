@@ -9,7 +9,7 @@
 //     server says so. No websocket yet: the phone asks when it syncs (on every change, and every 30 s while a
 //     project is open), which suits weak networks better than holding a socket open.
 
-import { commentFromRecord, commentSig, eventsFor, fileFromRows, lineIdOf, plain, splitLineId, type CellRow, type CommentRecord, type ServerCell } from './cells'
+import { commentFromRecord, commentSig, fromWireMentions, mentionsUser, eventsFor, fileFromRows, lineIdOf, plain, splitLineId, type CellRow, type CommentRecord, type ServerCell } from './cells'
 import { jwtClaims, onReach, request, uuidv7 } from './net'
 import { HttpAdmin } from './admin'
 import { ServerAgent } from './agentApi'
@@ -237,7 +237,7 @@ export class HttpServer implements AppServer {
         const mine = new Set(comments.filter((c) => c.authorId === me || (c.authorLabel ?? '').toLowerCase() === me).map((c) => c.commentId))
         for (const c of comments) {
           if (c.deletedAt || (c.authorLabel ?? c.authorId).toLowerCase() === me) continue
-          const mentions = c.body.toLowerCase().includes(`@${me}`)
+          const mentions = mentionsUser(c.body, me)
           const reply = c.parentCommentId !== null && mine.has(c.parentCommentId)
           if (!mentions && !reply) continue
           const who = c.authorLabel ?? c.authorId
@@ -248,7 +248,7 @@ export class HttpServer implements AppServer {
             at: c.createdAt,
             kind: mentions ? 'mention' : 'reply',
             text: mentions ? `${who} mentioned you on ${where}` : `${who} replied on ${where}`,
-            sub: `${p.name} · “${plain(c.body).slice(0, 80)}”`,
+            sub: `${p.name} · “${fromWireMentions(plain(c.body)).slice(0, 80)}”`,
             read: false,
             to: { projectId: p.id, fileId: c.fileId ?? undefined, lineId: c.fileId && c.cellId ? lineIdOf(c.fileId, c.cellId) : undefined },
           })
@@ -384,6 +384,15 @@ export class HttpServer implements AppServer {
           if (v !== 'ai' && v !== 'someone' && !people.has(v)) people.set(v, { id: v, name: v, role: 'contributor' })
         }
       }
+    }
+    // Everyone in the project with their real roles (for @mentions and names), when this person may see the list
+    try {
+      for (const m of await this.admin.members(projectId)) {
+        if (m.username === this.username) continue
+        people.set(m.username, { id: m.username, name: m.username, role: m.role })
+      }
+    } catch {
+      // Below the role that sees the member list: names come from who wrote and checked lines
     }
     data.people = [...people.values()]
     const policy: ProjectPolicy = {}

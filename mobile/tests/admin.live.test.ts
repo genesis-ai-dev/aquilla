@@ -38,7 +38,8 @@ live('round 3 on the real servers', () => {
     const fileId = line.split('|')[0]!
     let records = await server.comments(P, fileId)
     const h = records.find((r) => r.body.includes(`firmament" right here? (${stamp})`))!
-    const reply = records.find((r) => r.body.startsWith(`@alice what do you think? (${stamp})`))!
+    // The website's mention form, so the server notifies alice and the website shows a mention
+    const reply = records.find((r) => r.body.startsWith(`@[alice] what do you think? (${stamp})`))!
     expect(h).toBeDefined()
     expect(reply.parentCommentId).toBe(h.commentId)
 
@@ -108,7 +109,8 @@ live('round 3 on the real servers', () => {
     expect(saved.version).toBeGreaterThan(now.version)
     expect((await server.admin.settings(P)).settings.allowSelfValidation).toBe(want)
     await expect(server.admin.saveSettings(P, now.settings, now.version)).rejects.toThrow('Someone changed the settings')
-    await server.admin.saveSettings(P, { ...saved.settings, allowSelfValidation: !want }, saved.version)
+    // Put back exactly what was there (a missing key means the default, which isn't the same as false)
+    await server.admin.saveSettings(P, now.settings, saved.version)
   })
 
   test('preferences round-trip through the website’s per-person store', async () => {

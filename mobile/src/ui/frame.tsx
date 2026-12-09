@@ -5,12 +5,12 @@
 // mock-up's CSS class.
 
 import { Children, Fragment, useLayoutEffect, useRef, type ReactNode } from 'react'
-import { ScrollView, ScrollViewContent, type TextInputRef, type ViewProps, useSafeAreaInsets, View, type ColorValue } from 'nitro-ui-renderer'
+import { ScrollView, ScrollViewContent, type TextInputRef, type ViewProps, useKeyboardInset, useSafeAreaInsets, View, type ColorValue } from 'nitro-ui-renderer'
 import { metrics, usePalette, useShadows } from '../design/aquilla'
 import { useApp, useSession } from '../app/state'
 import { Icon, type IconName } from './Icon'
 import { Input } from './Input'
-import { setInputKind } from '../native/phone'
+import { setCaret, setInputKind } from '../native/phone'
 import { Pressable, RoundButton } from './parts'
 import { T } from './T'
 
@@ -73,13 +73,18 @@ export function OfflineStrip() {
   )
 }
 
-/** A full page: the mist canvas, the offline strip on top, then the page. */
+/**
+ * A full page: the mist canvas, the offline strip on top, then the page. While the keyboard is up the page ends
+ * above it, so a reply box or search field low on the page stays in sight (the scroll view scrolls to it).
+ */
 export function Page({ children, background }: { children: ReactNode; background?: ColorValue }) {
   const p = usePalette()
+  const keyboard = useKeyboardInset()
   return (
     <View style={{ background: background ?? p.mist }} layout={{ flex: 1 }}>
       <OfflineStrip />
       <View layout={{ flex: 1 }}>{children}</View>
+      {keyboard > 0 ? <View layout={{ height: keyboard }} /> : null}
     </View>
   )
 }
@@ -293,9 +298,15 @@ export function Field({
 }) {
   const p = usePalette()
   const ref = useRef<TextInputRef | null>(null)
+  // A value set from code (Clear, a picked @mention) puts the caret at its end. Mid-word on a composing keyboard,
+  // NitroUI holds setText back until the word is confirmed, so the value and caret wait for that (as the editor does).
+  const held = useRef<string | undefined>(undefined)
   useLayoutEffect(() => {
     const input = ref.current
-    if (input && input.text !== value) input.setText(value)
+    if (!input || input.text === value) return
+    input.setText(value)
+    if (input.markedTextRange) held.current = value
+    else setCaret(input, value.length)
   }, [value])
   useLayoutEffect(() => {
     if (ref.current && (secure || keyboard)) setInputKind(ref.current, secure ? 'password' : (keyboard ?? 'text'))
@@ -311,7 +322,19 @@ export function Field({
       accentColor={p.blue}
       defaultValue={value}
       placeholder={placeholder}
-      onTextChanged={(c) => onChange(c.text)}
+      onTextChanged={(c) => {
+        const waiting = held.current
+        if (waiting !== undefined && !c.markedTextRange) {
+          held.current = undefined
+          if (ref.current) {
+            if (ref.current.text !== waiting) ref.current.setText(waiting)
+            setCaret(ref.current, waiting.length)
+          }
+          onChange(waiting)
+          return
+        }
+        onChange(c.text)
+      }}
       layout={layout}
     />
   )

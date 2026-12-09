@@ -65,6 +65,8 @@ export type Routes = {
   NewPin: { projectId: string }
   PinMade: { projectId: string; token: string }
   ProjectSettings: { projectId: string }
+  Import: { projectId: string; fileId?: string }
+  ProjectExport: { projectId: string; fileId?: string }
   Overview: { projectId: string }
   Preferences: undefined
   TextEdit: import('../ui/choice').TextEditParams

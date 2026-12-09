@@ -825,6 +825,23 @@ export class ProjectStore {
     return { ok: true, count: items.length }
   }
 
+  /**
+   * Brings in a translation file's words (area 9, q226): each chosen line gets them as a person's words, not
+   * validated yet; one Undo puts every line back. Validated lines are only touched when the person chose them.
+   */
+  importTranslation(items: { lineId: string; text: string }[], fileName: string): Result & { count?: number } {
+    if (!this.can('editTranslation')) return { ok: false, reason: this.whyNot('editTranslation') }
+    if (items.length === 0) return { ok: false, reason: 'Tick at least one line.' }
+    this.record(`Imported ${items.length} lines from ${fileName}`, items.map((i) => i.lineId))
+    const at = this.now()
+    for (const { lineId, text } of items) {
+      const l = this.mustLine(lineId)
+      this.data.lines[lineId] = { ...l, target: text, isAiDraft: false, validations: [], history: [{ id: newId('v'), text, author: this.meId, at }, ...l.history] }
+    }
+    this.changed(items.map((i) => i.lineId))
+    return { ok: true, count: items.length }
+  }
+
   /** Clears "carol changed this" once I've looked at the line. Not an undoable change and not sent. */
   markSeen(lineId: string) {
     const l = this.data.lines[lineId]

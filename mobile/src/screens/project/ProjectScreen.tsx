@@ -169,7 +169,7 @@ export function ProjectScreen() {
           : null}
         {store ? (
           <Panel inset={56}>
-            <ListRow plain icon="file-up" title="Import files" onPress={() => uiStore.toast('Import on the phone is area 9; it isn’t built yet. Import on a computer for now.')} right={<Icon name="chevron-right" size={20} color={p.quiet} />} />
+            <ListRow plain icon="file-up" title="Import files" onPress={() => (store ? nav.navigate('Import', { projectId }) : uiStore.toast('The project is still downloading; import matches lines once it’s here.'))} right={<Icon name="chevron-right" size={20} color={p.quiet} />} />
             <ListRow plain icon="share" title="Export" onPress={() => uiStore.toast('Export a file from its ⋯ menu inside the file; exporting the whole project is area 9.')} right={<Icon name="chevron-right" size={20} color={p.quiet} />} />
           </Panel>
         ) : null}
@@ -203,7 +203,10 @@ export function ProjectMenu() {
         <Row icon="hard-drive" label="Kept on this phone" right={kept ? 'Yes' : 'No'} />
       </Group>
       <Group>
-        <Row icon="folder-input" label="Import" disabledWhy="Import on the phone is area 9; it isn’t built yet. Import on a computer for now." />
+        <Row icon="folder-input" label="Import" rightIcon="chevron-right" onPress={() => {
+          nav.goBack()
+          nav.navigate('Import', { projectId })
+        }} />
         <Row icon="share" label="Export" disabledWhy="Export a file from its ⋯ menu inside the file." />
         <Row icon="settings" label="Project settings" rightIcon="chevron-right" onPress={() => {
           nav.goBack()

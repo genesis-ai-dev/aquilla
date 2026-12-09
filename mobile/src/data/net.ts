@@ -29,7 +29,7 @@ export function setFetcher(f: Fetcher) {
   fetcher = f
 }
 
-/** Sends a file on the phone as a request body (native/audio.ts on a phone; tests pass their own). Status 0 = no answer. */
+/** Sends a file on the phone as a request body (native/audio.ts on a phone; tests pass their own). Status 0 = no answer, -1 = no such file on the phone. */
 export type FileUploader = (url: string, path: string, contentType: string, authorization: string) => Promise<{ status: number; body: string }>
 let fileUploader: FileUploader = async () => ({ status: 0, body: 'Sending files isn’t set up here' })
 export function setFileUploader(f: FileUploader) {
@@ -42,6 +42,12 @@ export function setFileUploader(f: FileUploader) {
  */
 export async function uploadFileTo(url: string, path: string, contentType: string, token: string): Promise<void> {
   const r = await fileUploader(url, path, contentType, `Bearer ${token}`)
+  return answerOf(r)
+}
+
+/** A native upload's answer as the app's rules: -1 = the file isn't on the phone (refused, not offline). */
+function answerOf(r: { status: number; body: string }): void {
+  if (r.status < 0) throw new ServerError(r.body || 'The recording’s file is missing on this phone.', 'refused', 0)
   if (r.status === 0) {
     reached(false)
     throw new ServerError('No connection to the server.', 'offline')
@@ -65,7 +71,71 @@ export function onReach(l: (reached: boolean) => void) {
   }
 }
 function reached(ok: boolean) {
-  for (const l of reachListeners) l(ok)
+  if (ok) stopProbing()
+  else startProbing()
+  for (const l of [...reachListeners]) l(ok)
+}
+
+// ---- Reachability: once a request finds no server, a small probe asks again on its own with a growing wait, so one
+// dropped request never leaves the app offline until a restart (nothing else asks while the app thinks it's offline).
+
+/** Waits between probes while offline: quick at first, then once a minute. */
+export const PROBE_DELAYS_MS = [2000, 4000, 8000, 15000, 30000, 60000]
+let probeUrl: string | undefined
+let probeTimer: ReturnType<typeof setTimeout> | undefined
+let probeAttempt = 0
+let probing: Promise<boolean> | undefined
+
+/** Where the probe asks (the sync worker's /health); unset = no probing (the sample has no server). */
+export function setProbeUrl(url: string | undefined) {
+  probeUrl = url
+  if (!url) stopProbing()
+}
+
+function stopProbing() {
+  if (probeTimer !== undefined) clearTimeout(probeTimer)
+  probeTimer = undefined
+  probeAttempt = 0
+}
+
+function startProbing() {
+  if (probeTimer !== undefined || !probeUrl) return
+  const delay = PROBE_DELAYS_MS[Math.min(probeAttempt, PROBE_DELAYS_MS.length - 1)]!
+  probeAttempt += 1
+  probeTimer = setTimeout(() => {
+    probeTimer = undefined
+    void checkConnection()
+  }, delay)
+  ;(probeTimer as { unref?: () => void }).unref?.()
+}
+
+/**
+ * Asks the server once, now (Retry, and the probe's own rounds). Any answer at all, even an error status, means the
+ * server is reachable; no answer keeps the probe going. Resolves to whether it answered.
+ */
+export function checkConnection(): Promise<boolean> {
+  if (!probeUrl) return Promise.resolve(false)
+  if (probing) return probing
+  const url = probeUrl
+  probing = (async () => {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined
+    const timer = setTimeout(() => controller?.abort(), 8000)
+    try {
+      await fetcher(url, { method: 'GET', headers: { Accept: 'application/json' }, signal: controller?.signal })
+      clearTimeout(timer)
+      reached(true)
+      return true
+    } catch {
+      clearTimeout(timer)
+      if (probeTimer !== undefined) clearTimeout(probeTimer)
+      probeTimer = undefined
+      reached(false)
+      return false
+    } finally {
+      probing = undefined
+    }
+  })()
+  return probing
 }
 
 export async function request<T>(url: string, o: RequestOptions = {}): Promise<{ status: number; data: T; etag?: string | null }> {
@@ -167,4 +237,31 @@ export function uuidv7(now: number = Date.now()): string {
   const rand = (len: number) => Array.from({ length: len }, () => Math.floor(Math.random() * 16).toString(16)).join('')
   const ms = hex(now, 12)
   return `${ms.slice(0, 8)}-${ms.slice(8, 12)}-7${rand(3)}-${(8 + Math.floor(Math.random() * 4)).toString(16)}${rand(3)}-${rand(12)}`
+}
+
+/** A 53-bit string hash (cyrb53), for stableId. */
+function hash53(str: string, seed: number): number {
+  let h1 = 0xdeadbeef ^ seed
+  let h2 = 0x41c6ce57 ^ seed
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i)
+    h1 = Math.imul(h1 ^ ch, 2654435761)
+    h2 = Math.imul(h2 ^ ch, 1597334677)
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  return 4294967296 * (2097151 & h2) + (h1 >>> 0)
+}
+
+/**
+ * A UUIDv7 that is the same every time for the same time and seed: a waiting change keeps its event ids across
+ * every retry round (the seed names the change and the event), so a send whose answer was lost is recognised by the
+ * server as the same events, never applied twice. A different change has a different seed, so different ids.
+ */
+export function stableId(ms: number, seed: string): string {
+  const a = hash53(seed, 1).toString(16).padStart(14, '0')
+  const b = hash53(seed, 2).toString(16).padStart(14, '0')
+  const t = Math.max(0, Math.floor(ms)).toString(16).padStart(12, '0').slice(-12)
+  const variant = (8 + (parseInt(a.slice(-1), 16) % 4)).toString(16)
+  return `${t.slice(0, 8)}-${t.slice(8, 12)}-7${a.slice(0, 3)}-${variant}${a.slice(3, 6)}-${b.slice(0, 12)}`
 }

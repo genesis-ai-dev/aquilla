@@ -205,11 +205,13 @@ export function fileFromRows(meta: FileMeta, rows: CellRow[], comments: CommentR
 }
 
 /** The events that turn the server's copy of a line into the phone's. Order matters: text first, then validation. */
-export function eventsFor(base: ServerCell, line: Line | null, me: string, projectId: string, newId: () => string, now: number) {
+export function eventsFor(base: ServerCell, line: Line | null, me: string, projectId: string, newId: (key: string) => string, now: number) {
   const events: Record<string, unknown>[] = []
   if (!line) return events
+  // Each event's id is asked for by what it is (kind, parent, payload), so a transport can keep one change's ids the
+  // same across retries, and an event that differs in any way gets a different id
   const envelope = (kind: string, parentId: string | null, payload: Record<string, unknown>) => ({
-    id: newId(),
+    id: newId(`${kind}|${parentId ?? ''}|${JSON.stringify(payload)}`),
     schemaVersion: 1,
     kind,
     projectId,
@@ -254,7 +256,7 @@ export function eventsFor(base: ServerCell, line: Line | null, me: string, proje
       // The server wants its own id shape; the phone's id is remembered as sent (see the transport)
       localCommentId: c.id,
       ...envelope('comment.create', null, {
-        commentId: /^[0-9a-f-]{36}$/.test(c.id) ? c.id : newId(),
+        commentId: /^[0-9a-f-]{36}$/.test(c.id) ? c.id : newId(`commentId|${c.id}`),
         scope: { kind: 'cell', fileId: base.fileId, cellId: base.cellId },
         body: toWireMentions(c.text),
         parentCommentId: c.parentId ?? null,

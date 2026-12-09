@@ -157,10 +157,29 @@ export class ProjectStore {
     // The first launch keeps the downloaded project on the phone straight away
     if (!saved) this.saveProject()
     this.lastSyncedAt = this.now()
-    transport.onConnectivityChange((isOnline) => {
+    this.unConnectivity = transport.onConnectivityChange((isOnline) => {
       this.emit()
       if (isOnline) this.scheduleSync(0)
     })
+  }
+
+  private unConnectivity: (() => void) | undefined
+  private disposed = false
+
+  /**
+   * The project was closed (or another opened): its last changes go to disk, and it never syncs or writes again, so
+   * a closed copy can't send stale changes or write over the open project's storage.
+   */
+  dispose() {
+    if (this.disposed) return
+    this.flush()
+    this.saveOutbox()
+    this.disposed = true
+    this.unConnectivity?.()
+    this.unConnectivity = undefined
+    if (this.syncTimer !== undefined) clearTimeout(this.syncTimer)
+    this.syncTimer = undefined
+    this.transport.dispose?.()
   }
 
   // ---------------------------------------------------------------- subscription
@@ -217,16 +236,19 @@ export class ProjectStore {
   }
 
   private saveOutbox() {
+    if (this.disposed) return
     writeStored(this.storage, OUTBOX_KEY, this.outbox)
   }
 
   private saveProject() {
+    if (this.disposed) return
     const p: PersistedProject = { data: this.data }
     writeStored(this.storage, PROJECT_KEY, p)
   }
 
   /** Debounced: the large project copy is written once changes pause, not while someone types. */
   private scheduleSave() {
+    if (this.disposed) return
     if (this.saveTimer !== undefined) clearTimeout(this.saveTimer)
     this.saveTimer = setTimeout(() => {
       this.saveTimer = undefined
@@ -916,6 +938,7 @@ export class ProjectStore {
   // ---------------------------------------------------------------- sync
 
   private scheduleSync(delay: number) {
+    if (this.disposed) return
     if (this.syncTimer !== undefined) clearTimeout(this.syncTimer)
     this.syncTimer = setTimeout(() => {
       this.syncTimer = undefined
@@ -925,10 +948,11 @@ export class ProjectStore {
 
   /** Sends what is waiting and brings in others' changes. Safe to call any time; never throws. */
   async syncNow(): Promise<void> {
-    if (this.isSyncing) return
+    if (this.isSyncing || this.disposed) return
     if (!this.transport.isOnline) {
       this.emit()
-      return
+      // Retry (and pull to refresh) really asks: the server may be back although nothing has said so yet
+      if (!this.transport.recheck || !(await this.transport.recheck()) || this.isSyncing || this.disposed) return
     }
     this.isSyncing = true
     this.emit()
@@ -937,9 +961,15 @@ export class ProjectStore {
       const result = await this.transport.push(sending)
       // Drop what was sent, unless it changed again while sending
       this.outbox = this.outbox.filter((e) => !sending.some((s) => s.lineId === e.lineId && s.queuedAt === e.queuedAt))
-      for (const { lineId, reason } of result.refused ?? []) {
+      for (const { lineId, reason, textSaved } of result.refused ?? []) {
         const l = this.data.lines[lineId]
         const ref = l ? this.refOf(l) : 'a line'
+        if (textSaved) {
+          // Only my validation was refused: the text is on the server; the line shows what the server has
+          this.notice(`Your validation of ${ref} wasn’t saved: ${reason} The text was saved.`)
+          if (l && !this.outbox.some((e) => e.lineId === lineId)) this.data.lines[lineId] = { ...l, validations: l.validations.filter((v) => v.by !== this.meId) }
+          continue
+        }
         this.notice(`The server refused your change to ${ref}: ${reason} It stays on this phone only.`)
         if (l && l.comments.some((c) => c.pending)) {
           this.data.lines[lineId] = { ...l, comments: l.comments.map((c) => (c.pending ? { ...c, pending: false, failed: reason } : c)) }
@@ -990,6 +1020,9 @@ export class ProjectStore {
       this.failure = this.transport.isOnline ? (error instanceof Error ? error.message : 'Sync failed') : undefined
     } finally {
       this.isSyncing = false
+      // Closed while this round was on the way: what came back is dropped (the next open reads it again) and nothing
+      // is written, so this old copy never lands over the storage of a project opened since
+      if (this.disposed) return
       // Project copy first, then the shorter outbox: a sent edit must be in one or the other at every moment
       this.flush()
       this.saveOutbox()

@@ -26,7 +26,7 @@ export type PushResult = {
    * outbox with a note, so one refused change never holds up the rest. A failed request (no answer, a 5xx) rejects
    * instead, and everything stays waiting.
    */
-  refused?: { lineId: string; reason: string }[]
+  refused?: { lineId: string; reason: string; textSaved?: boolean }[]
 }
 
 export interface SyncTransport {
@@ -48,6 +48,10 @@ export interface SyncTransport {
   readonly agent?: AgentBackend
   /** Lets the store react when the connection comes and goes. Returns an unsubscribe function. */
   onConnectivityChange(listener: (isOnline: boolean) => void): () => void
+  /** Asks the server now whether it answers (Retry while offline); resolves to whether it's online now. */
+  recheck?(): Promise<boolean>
+  /** The project was closed: stop listening to the network (a closed project must never sync again). */
+  dispose?(): void
 }
 
 /**
@@ -187,6 +191,10 @@ export interface AudioTransport {
   pullTakes?(): Promise<RemoteTakes>
   /** A URL the phone's player can stream a sent take from (the real server adds a short-lived token). */
   playable?(take: Take): string | undefined
+  /** The project was closed: nothing is written to its storage again. */
+  dispose?(): void
+  /** Asks the server now whether it answers (Retry while offline); resolves to whether it's online now. */
+  recheck?(): Promise<boolean>
 }
 
 /** The sample's pretend audio server: it answers after a delay, and nothing is sent while offline. */

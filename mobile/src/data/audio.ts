@@ -351,7 +351,11 @@ function read<T>(storage: KeyValueStorage, key: string): T | undefined {
   }
 }
 
+/** Storage of a closed project's audio store: nothing is written there again (a reopened project owns it now). */
+const closedStorage = new WeakSet<KeyValueStorage>()
+
 function write(storage: KeyValueStorage, key: string, data: unknown) {
+  if (closedStorage.has(storage)) return
   storage.set(key, JSON.stringify({ v: 1, data }))
 }
 
@@ -400,7 +404,7 @@ export class AudioStore {
     const outbox = read<AudioOutboxEntry[]>(storage, AUDIO_OUTBOX_KEY)
     this.outbox = Array.isArray(outbox) ? outbox : []
     this.settings = { ...defaultAudioSettings, ...read<Partial<AudioSettings>>(storage, AUDIO_SETTINGS_KEY) }
-    transport.onConnectivityChange((online) => {
+    this.unConnectivity = transport.onConnectivityChange((online) => {
       this.bump()
       if (online) {
         this.failures = 0
@@ -411,6 +415,21 @@ export class AudioStore {
   }
 
   private now: () => number = () => Date.now()
+  private unConnectivity: (() => void) | undefined
+  private disposed = false
+
+  /** The project was closed: its takes stay on disk as they are, and it never sends, reads or writes again. */
+  dispose() {
+    if (this.disposed) return
+    this.persist()
+    this.disposed = true
+    closedStorage.add(this.storage)
+    this.unConnectivity?.()
+    this.unConnectivity = undefined
+    if (this.syncTimer !== undefined) clearTimeout(this.syncTimer)
+    this.syncTimer = undefined
+    this.transport.dispose?.()
+  }
 
   // ---- Subscribing (useSyncExternalStore)
 
@@ -1201,9 +1220,10 @@ export class AudioStore {
 
   /** Reads what the server has (others' takes and approvals) when the transport can; never throws. */
   async pull(): Promise<void> {
-    if (!this.transport.pullTakes || !this.transport.isOnline) return
+    if (!this.transport.pullTakes || !this.transport.isOnline || this.disposed) return
     try {
-      this.applyRemote(await this.transport.pullTakes())
+      const remote = await this.transport.pullTakes()
+      if (!this.disposed) this.applyRemote(remote)
     } catch {
       // Tried again on the next round; what the phone has stays
     }
@@ -1259,6 +1279,7 @@ export class AudioStore {
   // ---- Sending
 
   private scheduleSync(delay: number) {
+    if (this.disposed) return
     if (this.syncTimer !== undefined) clearTimeout(this.syncTimer)
     this.syncTimer = setTimeout(() => {
       this.syncTimer = undefined
@@ -1271,10 +1292,11 @@ export class AudioStore {
    * itself. One failed upload stops the round and retries later with a growing wait; nothing is lost meanwhile.
    */
   async sync(): Promise<void> {
-    if (this.isSyncing || this.outbox.length === 0) return
+    if (this.isSyncing || this.outbox.length === 0 || this.disposed) return
     if (!this.transport.isOnline) {
       this.bump()
-      return
+      // Retry really asks: the server may be back although nothing has said so yet
+      if (!this.transport.recheck || !(await this.transport.recheck()) || this.isSyncing || this.disposed) return
     }
     this.isSyncing = true
     this.bump()

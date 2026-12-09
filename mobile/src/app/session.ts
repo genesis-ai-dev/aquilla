@@ -4,7 +4,7 @@
 // them when the server answers.
 
 import { HttpServer } from '../data/httpServer'
-import { onReach } from '../data/net'
+import { onReach, setProbeUrl } from '../data/net'
 import { SampleServer, SAMPLE_PROJECT_ID } from '../data/sampleServer'
 import { ServerError, type AppServer, type Assignment, type FileSummary, type Invitation, type NewSourceFile, type Notice, type OrgSummary, type Place, type ProjectSummary, type Session } from '../data/server'
 import type { KeyValueStorage } from '../data/storage'
@@ -25,6 +25,11 @@ export const SERVERS: ServerChoice[] = [
   { id: 'local', label: 'Local test server', identity: 'http://10.0.2.2:9301', sync: 'http://10.0.2.2:9302' },
   { id: 'sample', label: 'Sample, no server' },
 ]
+
+/** While offline, the app asks the signed-in server's sync worker (/health) on its own until it answers (net.ts). */
+function probeFor(server: AppServer) {
+  setProbeUrl(server instanceof HttpServer ? `${server.syncBase}/health` : undefined)
+}
 
 export function makeServer(choice: { identity?: string; sync?: string; label?: string; sample?: boolean }): AppServer {
   if (choice.sample || !choice.identity || !choice.sync) return new SampleServer()
@@ -140,6 +145,7 @@ export class SessionStore {
     const s = this.p.session
     this.server = s ? makeServer({ identity: s.server === 'sample' ? undefined : s.server, sync: s.syncBase, sample: s.server === 'sample' }) : new SampleServer()
     if (s) this.server.resume(s)
+    probeFor(this.server)
     onReach((ok) => {
       if (ok !== this.isOnline) {
         this.isOnline = ok
@@ -272,6 +278,7 @@ export class SessionStore {
   private startSession(server: AppServer, session: Session) {
     const sameAccount = this.p.session?.account.username === session.account.username && this.p.session?.server === session.server
     this.server = server
+    probeFor(server)
     this.p.session = session
     if (!sameAccount) {
       // Another person on this phone: their lists, not the last person's
@@ -493,7 +500,10 @@ export class SessionStore {
   }
 
   closeProject() {
-    this.project?.flush()
+    // Its stores stop hearing the network and never write again: a closed copy can't sync stale changes or land over
+    // the storage of the project opened next (or the same one opened again)
+    this.project?.dispose()
+    this.audio?.dispose()
     this.projectUnsub?.()
     this.projectUnsub = undefined
     if (this.pollTimer !== undefined) clearInterval(this.pollTimer)

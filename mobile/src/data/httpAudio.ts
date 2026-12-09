@@ -58,6 +58,7 @@ export interface AudioHost {
 export interface AudioSync {
   readonly isOnline: boolean
   onConnectivityChange(listener: (isOnline: boolean) => void): () => void
+  recheck?(): Promise<boolean>
   cellOf(lineId: string): ServerCell | undefined
   fileIds(): string[]
   /** Every line of a downloaded file. */
@@ -136,7 +137,19 @@ export class HttpAudioTransport implements AudioTransport {
     return this.sync.onConnectivityChange(listener)
   }
 
+  recheck(): Promise<boolean> {
+    return this.sync.recheck?.() ?? Promise.resolve(this.isOnline)
+  }
+
+  private disposed = false
+
+  /** The project was closed: a round still on the way writes nothing (a project opened since owns this storage). */
+  dispose() {
+    this.disposed = true
+  }
+
   private save() {
+    if (this.disposed) return
     this.storage.set(STATE_KEY, JSON.stringify(this.state))
   }
 

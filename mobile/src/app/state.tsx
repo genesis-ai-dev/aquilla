@@ -137,6 +137,14 @@ export function createApp(): App {
       if (wasOnline) void admin.flushAll()
     }
     if (!session.isSignedIn && admin.waitingCount === 0) admin.clear()
+    if (!session.project && wired) {
+      // The project was closed: its Listen queue stops with it
+      wired = undefined
+      listen?.close()
+      listen = undefined
+      unlinkPrefs?.()
+      unlinkPrefs = undefined
+    }
     if (session.project && session.project !== wired) {
       wired = session.project
       wired.onNotice((text) => ui.toast(text))

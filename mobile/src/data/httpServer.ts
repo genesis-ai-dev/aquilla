@@ -10,7 +10,7 @@
 //     project is open), which suits weak networks better than holding a socket open.
 
 import { commentFromRecord, commentSig, fromWireMentions, mentionsUser, eventsFor, fileFromRows, lineIdOf, plain, splitLineId, type CellRow, type CommentRecord, type ServerCell } from './cells'
-import { jwtClaims, onReach, request, uuidv7 } from './net'
+import { checkConnection, jwtClaims, onReach, request, stableId, uuidv7 } from './net'
 import { HttpAdmin } from './admin'
 import { HttpOrg } from './org'
 import { ServerAgent } from './agentApi'
@@ -44,6 +44,9 @@ type ServerState = {
   /** Server comment ids this phone already has (others' new comments are the ones not in here). */
   commentsSeen?: string[]
 }
+
+/** What one pull round read, applied to the server state only when the whole round succeeds. */
+type PullScratch = { cells: ServerState['cells']; cursors: ServerState['cursors']; commentsSeen: ServerState['commentsSeen']; commentsResync: boolean }
 
 type SyncTokenCache = Map<string, { token: string; until: number }>
 
@@ -487,6 +490,15 @@ export class HttpServer implements AppServer {
   }
 }
 
+/** The server's reason for refusing a validation, as the phone says it. */
+export function validationRefusal(reason: string | undefined): string {
+  if (/self-validation|before it is saved/i.test(reason ?? '')) return 'this project doesn’t let people validate their own text.'
+  if (/allowlist/i.test(reason ?? '')) return 'only the project’s named validators can validate here.'
+  const floor = /requires (\w+) or above/i.exec(reason ?? '')?.[1]
+  if (floor) return `this project needs ${floor.replace('_', ' ')}s or above to validate.`
+  return reason ? `${reason}.` : 'it could not be applied.'
+}
+
 function projectFromWire(p: WireProject): ProjectSummary {
   const files = p.files ?? []
   const lang = files.find((f) => f.declaredTargetLanguage)?.declaredTargetLanguage ?? ''
@@ -554,7 +566,24 @@ export class HttpSyncTransport implements SyncTransport {
       parsed = undefined
     }
     this.state = parsed ?? { cells: {}, cursors: {}, files: [] }
-    onReach((ok) => this.setReachable(ok))
+    this.unReach = onReach((ok) => this.setReachable(ok))
+  }
+
+  private unReach: (() => void) | undefined
+
+  /** The project was closed: it stops hearing the network and tells nobody anything again. */
+  dispose() {
+    this.unReach?.()
+    this.unReach = undefined
+    this.listeners.clear()
+  }
+
+  /** Retry while offline: asks the server now (never while pretending there is no signal). */
+  async recheck(): Promise<boolean> {
+    if (this.forcedOffline) return false
+    if (this.isOnline) return true
+    await checkConnection()
+    return this.isOnline
   }
 
   get isOnline() {
@@ -595,6 +624,8 @@ export class HttpSyncTransport implements SyncTransport {
   }
 
   private save() {
+    // A closed project's round still on the way writes nothing (a project opened since owns this storage now)
+    if (!this.unReach) return
     this.storage.set(SERVER_STATE_KEY, JSON.stringify(this.state))
   }
 
@@ -633,7 +664,8 @@ export class HttpSyncTransport implements SyncTransport {
         refused.push({ lineId: entry.lineId, reason: 'New lines are added from a computer for now.' })
         continue
       }
-      const events = eventsFor(base, entry.line, me, this.projectId, () => uuidv7(), now)
+      // Ids named by the waiting change (line, when it was queued, who) and the event: the same on every retry
+      const events = eventsFor(base, entry.line, me, this.projectId, (key) => stableId(entry.queuedAt, `${me}|${this.projectId}|${entry.lineId}|${entry.queuedAt}|${key}`), now)
       if (events.length === 0) {
         accepted[entry.lineId] = (entry.line?.rev ?? 0) + 1
         continue
@@ -654,14 +686,19 @@ export class HttpSyncTransport implements SyncTransport {
           if (ids.length === 0) continue
           const lineId = item.entry.lineId
           const bad = ids.map((id) => rejectedById.get(id)).find(Boolean)
-          if (bad) {
+          const badEvents = item.events.filter((e) => rejectedById.has(e.id as string))
+          // Only the validation was refused (the project's validation rules): the text and comments were saved, so
+          // the line isn't refused, only my validation of it
+          const onlyVote = !!bad && badEvents.every((e) => e.kind === 'cell.validate' || e.kind === 'cell.unvalidate') && !ids.some((id) => staleIds.has(id))
+          if (bad && !onlyVote) {
             refused.push({ lineId, reason: bad.status === 403 ? 'your role here does not allow it.' : bad.reason || 'it could not be applied.' })
             continue
           }
-          if (ids.some((id) => staleIds.has(id))) {
+          if (!bad && ids.some((id) => staleIds.has(id))) {
             refused.push({ lineId, reason: 'someone else changed this line at the same moment, and theirs was kept.' })
             continue
           }
+          if (onlyVote) refused.push({ lineId, reason: validationRefusal(bad!.reason), textSaved: true })
           // Accepted: the server's copy is now the phone's
           const base = this.state.cells[lineId]!
           const line = item.entry.line
@@ -673,7 +710,7 @@ export class HttpSyncTransport implements SyncTransport {
               ...base,
               target: line.target,
               targetEventId: commit ? (commit.id as string) : base.targetEventId,
-              validated: line.validations.length > 0,
+              validated: onlyVote ? base.validated : line.validations.length > 0,
               commentIds,
               commentSigs: Object.fromEntries(line.comments.filter((c) => commentIds.includes(c.id)).map((c) => [c.id, commentSig(c)])),
             }
@@ -684,20 +721,27 @@ export class HttpSyncTransport implements SyncTransport {
     }
     this.save()
 
-    // 2. Others' changes since the last sync, file by file
+    // 2. Others' changes since the last sync, file by file, then new comments (one call for the project; the cells
+    // feed doesn't carry them). Read into a scratch copy: the cursors move only together with handing back what was
+    // read, so a failure part way (a dropped connection) leaves the cursors where they were and the next round reads
+    // the same changes again instead of skipping them for good.
+    const next: PullScratch = { cells: { ...this.state.cells }, cursors: { ...this.state.cursors }, commentsSeen: this.state.commentsSeen, commentsResync: this.commentsResync }
     for (const fileId of this.state.files) {
       try {
-        remote.push(...(await this.pullFile(fileId, me)))
+        remote.push(...(await this.pullFile(fileId, me, next)))
       } catch (e) {
         if (e instanceof ServerError && e.kind === 'offline') throw e
       }
     }
-    // 3. New comments (one call for the project; the cells feed doesn't carry them)
     try {
-      remote.push(...(await this.pullComments()))
+      remote.push(...(await this.pullComments(next)))
     } catch (e) {
       if (e instanceof ServerError && e.kind === 'offline') throw e
     }
+    this.state.cells = next.cells
+    this.state.cursors = next.cursors
+    this.state.commentsSeen = next.commentsSeen
+    this.commentsResync = next.commentsResync
     this.save()
     return { accepted, remote, refused }
   }
@@ -729,8 +773,8 @@ export class HttpSyncTransport implements SyncTransport {
     }
   }
 
-  private async pullFile(fileId: string, me: string): Promise<PushResult['remote']> {
-    const cursor = this.state.cursors[fileId]
+  private async pullFile(fileId: string, me: string, next: PullScratch): Promise<PushResult['remote']> {
+    const cursor = next.cursors[fileId]
     const token = await this.server.syncToken(this.projectId, '__offline_download__')
     const base = `${this.server.syncBase}/api/v1/projects/${encodeURIComponent(this.projectId)}/files/${encodeURIComponent(fileId)}/cells?paired=1`
     let rows: CellRow[]
@@ -743,19 +787,19 @@ export class HttpSyncTransport implements SyncTransport {
       if (r.data.resync) {
         // The server's history was rebuilt (a restore or reset): its comments are re-read in full too, and the store
         // merges them by id, so nothing the phone missed stays missing.
-        this.commentsResync = true
+        next.commentsResync = true
         const full = await this.server.fileCells(this.projectId, fileId)
         rows = full.rows
-        this.state.cursors[fileId] = { seq: full.seq, epoch: full.epoch }
+        next.cursors[fileId] = { seq: full.seq, epoch: full.epoch }
       } else {
         rows = r.data.cells ?? []
         changed = r.data.changedCellIds ?? []
-        this.state.cursors[fileId] = { seq: r.data.maxServerSeq, epoch: r.data.projectEpoch }
+        next.cursors[fileId] = { seq: r.data.maxServerSeq, epoch: r.data.projectEpoch }
       }
     } else {
       const full = await this.server.fileCells(this.projectId, fileId)
       rows = full.rows
-      this.state.cursors[fileId] = { seq: full.seq, epoch: full.epoch }
+      next.cursors[fileId] = { seq: full.seq, epoch: full.epoch }
     }
     const out: PushResult['remote'] = []
     const targets = new Map<string, CellRow>()
@@ -763,12 +807,12 @@ export class HttpSyncTransport implements SyncTransport {
     const ids = changed ?? [...targets.keys()]
     for (const cellId of ids) {
       const lineId = lineIdOf(fileId, cellId)
-      const known = this.state.cells[lineId]
+      const known = next.cells[lineId]
       const t = targets.get(cellId)
       if (!known || !t) continue
       const text = plain(t.value)
       if (known.targetEventId === t.eventId && known.validated === t.validated) continue
-      this.state.cells[lineId] = { ...known, target: text, targetEventId: t.eventId, validated: t.validated, laneId: t.laneId ?? known.laneId }
+      next.cells[lineId] = { ...known, target: text, targetEventId: t.eventId, validated: t.validated, laneId: t.laneId ?? known.laneId }
       const by = t.lastEditor ?? 'someone'
       const line: Partial<Line> & { id: string } = {
         id: lineId,
@@ -788,9 +832,9 @@ export class HttpSyncTransport implements SyncTransport {
    * Lines whose comments changed on the server since the last look (new messages, edits, resolves, deletes): the
    * line's whole comment list, which the store merges by id.
    */
-  private async pullComments(): Promise<PushResult['remote']> {
+  private async pullComments(next: PullScratch): Promise<PushResult['remote']> {
     const all = (await this.server.comments(this.projectId)).filter((c) => c.scopeKind === 'cell' && c.fileId && c.cellId)
-    const seen = new Set(this.state.commentsSeen ?? [])
+    const seen = new Set(next.commentsSeen ?? [])
     const byLine = new Map<string, CommentRecord[]>()
     for (const c of all) {
       const id = lineIdOf(c.fileId!, c.cellId!)
@@ -798,20 +842,20 @@ export class HttpSyncTransport implements SyncTransport {
     }
     const out: PushResult['remote'] = []
     for (const [lineId, list] of byLine) {
-      const cell = this.state.cells[lineId]
+      const cell = next.cells[lineId]
       if (!cell) continue
       const comments = [...list].sort((a, b) => a.createdAt - b.createdAt).map(commentFromRecord)
       const sigs = Object.fromEntries(comments.map((c) => [c.id, commentSig(c)]))
       const fresh = list.filter((c) => !seen.has(c.commentId) && !c.deletedAt)
-      const changed = this.commentsResync || !cell.commentSigs || comments.some((c) => cell.commentSigs?.[c.id] !== undefined && cell.commentSigs[c.id] !== sigs[c.id])
+      const changed = next.commentsResync || !cell.commentSigs || comments.some((c) => cell.commentSigs?.[c.id] !== undefined && cell.commentSigs[c.id] !== sigs[c.id])
       if (fresh.length === 0 && !changed) continue
-      this.state.cells[lineId] = { ...cell, commentIds: [...new Set([...cell.commentIds, ...comments.map((c) => c.id)])], commentSigs: { ...cell.commentSigs, ...sigs } }
+      next.cells[lineId] = { ...cell, commentIds: [...new Set([...cell.commentIds, ...comments.map((c) => c.id)])], commentSigs: { ...cell.commentSigs, ...sigs } }
       const newest = fresh[fresh.length - 1] ?? list[list.length - 1]!
       const by = newest.authorLabel ?? newest.authorId
       out.push({ line: { id: lineId, comments } as unknown as Line, by: by === this.server.me ? '' : by })
     }
-    this.state.commentsSeen = all.map((c) => c.commentId)
-    this.commentsResync = false
+    next.commentsSeen = all.map((c) => c.commentId)
+    next.commentsResync = false
     return out
   }
 

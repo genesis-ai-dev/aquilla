@@ -6,7 +6,7 @@
 
 import { useSyncExternalStore } from 'react'
 import type { AppServer } from '../data/server'
-import { ServerError } from '../data/server'
+import { ROLE_NAME, ServerError } from '../data/server'
 import type { InviteLink, Member, PinLink, ProjectSettings } from '../data/admin'
 import type { KeyValueStorage } from '../data/storage'
 import type { Role } from '../data/types'
@@ -167,10 +167,16 @@ export class AdminState {
   async setRole(projectId: string, member: Member, role: Role): Promise<string | undefined> {
     if (!this.online()) return 'Changing someone’s role needs a connection.'
     try {
-      await this.server().admin.setRole(projectId, member.username, role)
+      const api = this.server().admin
+      await api.setRole(projectId, member.username, role)
       const x = this.project(projectId)
-      x.members = x.members?.map((m) => (m.userId === member.userId ? { ...m, role } : m))
+      // Read the list back: the server reports each person's highest role (an organization role above the project
+      // role still wins), so the phone shows what really applies, never just what was picked.
+      const fresh = await api.members(projectId).catch(() => undefined)
+      x.members = fresh ?? x.members?.map((m) => (m.userId === member.userId ? { ...m, role } : m))
       this.emit()
+      const now = fresh?.find((m) => m.userId === member.userId)
+      if (now && now.role !== role) return `Saved for this project, but ${member.username} keeps ${ROLE_NAME[now.role]} through the ${now.source === 'org' ? 'organization' : now.source ?? 'organization'}, which is higher.`
       return undefined
     } catch (e) {
       return this.say(e)

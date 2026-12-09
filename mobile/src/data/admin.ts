@@ -93,7 +93,16 @@ export class HttpAdmin implements AdminApi {
   async createPinLink(projectId: string, member: Member, pin: string, role: Role): Promise<PinLink> {
     const userId = Number(member.userId)
     if (!Number.isInteger(userId)) throw new ServerError('This person has no account number the server knows.', 'refused')
-    const r = await this.req<{ token: string; expiresAt: string; role: number }>(`/api/v2/access-links`, { method: 'POST', body: { projectId, userId, pin, roleLevel: roleLevel(role) } })
+    let r: { data: { token: string; expiresAt: string; role: number } }
+    try {
+      r = await this.req<{ token: string; expiresAt: string; role: number }>(`/api/v2/access-links`, { method: 'POST', body: { projectId, userId, pin, roleLevel: roleLevel(role) } })
+    } catch (e) {
+      // The server keeps PIN links behind a switch (ACCESS_LINKS_ENABLED, off on every deployed server for now), and
+      // only binds a link to an account with no access anywhere else (a fresh volunteer account).
+      if (e instanceof ServerError && e.status === 404 && /switched off/i.test(e.message)) throw new ServerError('Personal PIN links are switched off on this server for now. Use an invitation link instead.', 'refused', 404)
+      if (e instanceof ServerError && e.status === 403 && /elsewhere|outside|footprint|other/i.test(e.message)) throw new ServerError('A PIN link only works for a new account that has no access anywhere else. Use an invitation link for this person.', 'refused', 403)
+      throw e
+    }
     return { token: r.data.token, userId: member.userId, username: member.username, role: roleFromWire(undefined, r.data.role), expiresAt: r.data.expiresAt, pin }
   }
 

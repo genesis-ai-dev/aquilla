@@ -148,7 +148,7 @@ export function ImportScreen() {
               <T t="agentTitle" color={p.ink} layout={{ marginHorizontal: 10, marginTop: 6, marginBottom: 12 }}>Into which file?</T>
               <Panel inset={56}>
                 {files.map((f) => (
-                  <Row key={f.id} icon="file-text" label={f.book} sub={`${f.chapterIds.length} chapters`} trailing={<Radio on={into === f.id} />} onPress={() => { setInto(f.id); match(read, f.id) }} />
+                  <Row key={f.id} icon="file-text" label={f.book} sub={`${f.chapterIds.length} chapter${f.chapterIds.length === 1 ? "" : "s"}`} trailing={<Radio on={into === f.id} />} onPress={() => { setInto(f.id); match(read, f.id) }} />
                 ))}
               </Panel>
             </>
@@ -219,7 +219,7 @@ export function ImportScreen() {
           {step === 4 && done ? (
             <View layout={{ alignItems: 'center', paddingTop: 30, gap: 10, paddingHorizontal: 16 }}>
               <Icon name="circle-check" size={44} color={p.leaf} />
-              <T t="agentTitle" color={p.ink} align="center">{`${done.count} lines brought in`}</T>
+              <T t="agentTitle" color={p.ink} align="center">{`${done.count} line${done.count === 1 ? "" : "s"} brought in`}</T>
               <T t="body" color={p.quiet} align="center">Each is a person’s words, not validated yet. They are sent with your other changes.</T>
             </View>
           ) : null}

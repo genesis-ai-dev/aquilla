@@ -51,7 +51,7 @@ export function ProjectScreen() {
     ['Overview', 'layout-grid', '', () => uiStore.toast('The project overview on the phone is area 8; it isn’t built yet.')],
     ['People', 'users', '', () => uiStore.toast('People and access on the phone is area 8; it isn’t built yet.')],
     ['Comments', 'message-square', comments ? String(comments) : '', () => (store ? nav.navigate('CommentsPage', { projectId }) : uiStore.toast('The project is still downloading; its comments come with it.'))],
-    ['Agent', 'sparkles', '', () => uiStore.toast('The agent panel on the phone is area 7; it isn’t built yet.')],
+    ['Agent', 'sparkles', '', () => (store ? nav.navigate('Agent') : uiStore.toast('The project is still downloading; the agent reads it once it’s here.'))],
   ]
 
   const openFile = (fileId: string, chapterId?: string) => {

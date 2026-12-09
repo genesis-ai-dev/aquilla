@@ -37,7 +37,8 @@ export const type = {
   source: t(fonts.lit, 16.5, 1.58), // .card .st
   lineSource: t(fonts.lit, 14.5, 1.45), // .cgroup .cline (area 7: a line's words above its comments)
   lineTarget: t(fonts.litText, 16.5, 1.5),
-  bigNumber: t(fonts.grotBold, 30, 1.1), // area 8: the Overview's big numbers
+  bigNumber: t(fonts.grotBold, 30, 1.1),
+  agentTitle: t(fonts.litSemibold, 26, 1.2), // area 7: “Ask about …” // area 8: the Overview's big numbers
   headingTarget: t(fonts.litSemibold, 21, 1.35), // .card.hdg .tt
   headingSource: t(fonts.litItalic, 16.5, 1.58), // .card.hdg .st
   backTranslation: t(fonts.litItalic, 15, 1.45), // .card .bt

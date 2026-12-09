@@ -116,13 +116,13 @@ export function ThreadView({ lineId, headId, compact, replyButton, flat }: { lin
     }
   }
   const card = { background: p.paper, cornerRadius: flat ? 0 : 20 }
-  const cardLayout = flat ? { paddingTop: 12, paddingHorizontal: 16, paddingBottom: 14, borderTopWidth: 1 } : { paddingTop: 12, paddingHorizontal: 16, paddingBottom: 14, marginHorizontal: 14, marginBottom: 10 }
+  const cardLayout = flat ? { paddingTop: 12, paddingHorizontal: 16, paddingBottom: 14 } : { paddingTop: 12, paddingHorizontal: 16, paddingBottom: 14, marginHorizontal: 14, marginBottom: 10 }
 
   if (head.resolved && !open) {
     const who = [...new Set([head.author, ...replies.map((r) => r.author)])].map((id) => nameOf(store, id))
     const n = 1 + replies.length
     return (
-      <Pressable onPress={() => setOpen(true)} style={{ ...card, borderColor: p.line }} layout={{ ...cardLayout, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+      <Pressable onPress={() => setOpen(true)} style={card} layout={{ ...cardLayout, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
         <Icon name="check-check" size={18} color={p.leaf} />
         <T t="rowSub" color={p.quiet} layout={{ flex: 1 }}>{`Resolved: ${n} comment${n === 1 ? '' : 's'} from ${who.join(' and ')}`}</T>
         <T t="rowRightStrong" color={p.blue}>Show</T>
@@ -180,7 +180,8 @@ export function ThreadView({ lineId, headId, compact, replyButton, flat }: { lin
   const waiting = mine.some((m) => m.pending) && store.status.kind === 'offline'
   const failed = mine.find((m) => m.failed)
   return (
-    <View style={{ ...card, borderColor: p.line, opacity: head.resolved ? 0.86 : 1 }} layout={cardLayout}>
+    <View style={{ ...card, opacity: head.resolved ? 0.86 : 1 }} layout={cardLayout}>
+      {flat ? <View style={{ background: p.line }} layout={{ position: 'absolute', top: 0, left: 0, right: 0, height: 1 }} /> : null}
       {message(head, true)}
       {waiting ? <Note icon="clock" color={p.amber}>Waiting to send: saved on this phone</Note> : null}
       {failed ? (

@@ -54,6 +54,8 @@ export type Routes = {
   CommentsPage: { projectId: string }
   CommentsMenu: { count: number; filters: string; q: string }
   CommentMenu: { lineId: string; commentId: string; isHead: boolean }
+  Agent: undefined
+  AgentMenu: undefined
   /** Any "pick one" menu (ui/choice.tsx). */
   Choice: import('../ui/choice').ChoiceParams
   /** A function that keeps its place here but whose screen another area designs. */

@@ -605,6 +605,74 @@ export class ProjectStore {
     return { ok: true }
   }
 
+  /** A small extra record kept with this project on the phone (the agent's chat and memory). */
+  readExtra<T>(key: string): T | undefined {
+    return readStored<T>(this.storage, key, this.now())
+  }
+  writeExtra(key: string, value: unknown) {
+    writeStored(this.storage, key, value)
+  }
+
+  /** Why AI drafting can't run here now, or undefined when it can (the agent's cards say this before Apply). */
+  get draftBlocked(): string | undefined {
+    if (!this.can('draftAI')) return this.whyNot('draftAI')
+    if (!this.transport.isOnline) return 'AI drafting needs a connection. Your other work still saves on this phone.'
+    if (!this.transport.draft) return 'AI drafting for this project runs on a computer for now. Your other work still saves on this phone.'
+    return undefined
+  }
+
+  /**
+   * Keep an AI draft (Drafts to check → Keep): a person takes the words as theirs. Keeping isn't validating: the
+   * line becomes "Not validated yet" for someone to check.
+   */
+  keepDrafts(lineIds: string[]): Result & { count?: number } {
+    if (!this.can('editTranslation')) return { ok: false, reason: this.whyNot('editTranslation') }
+    const ids = lineIds.filter((id) => this.data.lines[id]?.isAiDraft)
+    if (ids.length === 0) return { ok: false, reason: 'Those drafts were already checked.' }
+    this.record(ids.length === 1 ? `Kept the AI draft of ${this.refOf(this.mustLine(ids[0]!))}` : `Kept ${ids.length} AI drafts`, ids)
+    const at = this.now()
+    for (const id of ids) {
+      const l = this.mustLine(id)
+      this.data.lines[id] = { ...l, isAiDraft: false, history: [{ id: newId('v'), text: l.target, author: this.meId, at }, ...l.history] }
+    }
+    this.changed(ids)
+    return { ok: true, count: ids.length }
+  }
+
+  /** Throw an AI draft away: the line goes back to what a person last wrote there, or empty. */
+  throwAwayDraft(lineId: string): Result {
+    if (!this.can('editTranslation')) return { ok: false, reason: this.whyNot('editTranslation') }
+    const l = this.mustLine(lineId)
+    if (!l.isAiDraft) return { ok: false, reason: 'That draft was already checked.' }
+    const before = l.history.find((h) => h.author !== 'ai')
+    this.record(`Threw away the AI draft of ${this.refOf(l)}`, [lineId])
+    this.data.lines[lineId] = { ...l, target: before?.text ?? '', isAiDraft: false, validations: [] }
+    this.changed([lineId])
+    return { ok: true }
+  }
+
+  /** Another wording for a line from the AI, without changing it (the agent offers it beside the person's words). */
+  wordingFor(lineId: string, current: string, another: boolean): string {
+    const l = this.mustLine(lineId)
+    return this.transport.draft ? this.transport.draft(l.source, current, another) : ''
+  }
+
+  /** A person picks the agent's wording for a line: it becomes an AI draft there, for someone to check. */
+  useWording(lineId: string, text: string): Result {
+    if (!this.can('editTranslation')) return { ok: false, reason: this.whyNot('editTranslation') }
+    const l = this.mustLine(lineId)
+    this.record(`Used the agent’s wording for ${this.refOf(l)}`, [lineId])
+    this.data.lines[lineId] = { ...l, target: text, isAiDraft: true, validations: [], history: [{ id: newId('v'), text, author: 'ai', at: this.now() }, ...l.history] }
+    this.changed([lineId])
+    return { ok: true }
+  }
+
+  /** Undoes the newest change only when it is this one (a card's own Undo never undoes someone's later work). */
+  undoIf(label: string): boolean {
+    if (this.undoList[0]?.label !== label) return false
+    return this.undo() !== undefined
+  }
+
   /** A comment the server refused, sent again as it is (after the person changed it, or as it was). */
   retryComment(lineId: string, commentId: string): Result {
     const line = this.mustLine(lineId)

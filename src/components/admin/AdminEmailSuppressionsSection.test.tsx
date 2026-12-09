@@ -41,7 +41,7 @@ describe("AdminEmailSuppressionsSection", () => {
   })
 
   it("warns about Cloudflare's own block before allowing, then reloads the list", async () => {
-    const confirm = vi.fn(() => true)
+    const confirm = vi.fn<(message?: string) => boolean>(() => true)
     vi.stubGlobal("confirm", confirm)
     render(<AdminEmailSuppressionsSection jwt="t" />)
     fireEvent.click(await screen.findByRole("button", { name: "Allow helpdesk@desk.co again" }))

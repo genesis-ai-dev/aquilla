@@ -170,7 +170,7 @@ export function ProjectScreen() {
         {store ? (
           <Panel inset={56}>
             <ListRow plain icon="file-up" title="Import files" onPress={() => (store ? nav.navigate('Import', { projectId }) : uiStore.toast('The project is still downloading; import matches lines once it’s here.'))} right={<Icon name="chevron-right" size={20} color={p.quiet} />} />
-            <ListRow plain icon="share" title="Export" onPress={() => uiStore.toast('Export a file from its ⋯ menu inside the file; exporting the whole project is area 9.')} right={<Icon name="chevron-right" size={20} color={p.quiet} />} />
+            <ListRow plain icon="share" title="Export" onPress={() => (store ? nav.navigate('ProjectExport', { projectId }) : uiStore.toast('The project is still downloading; the export is made from it once it’s here.'))} right={<Icon name="chevron-right" size={20} color={p.quiet} />} />
           </Panel>
         ) : null}
         {store && files.length === 0 ? <Hint>This project has no files yet. Files are added on a computer.</Hint> : null}
@@ -207,7 +207,10 @@ export function ProjectMenu() {
           nav.goBack()
           nav.navigate('Import', { projectId })
         }} />
-        <Row icon="share" label="Export" disabledWhy="Export a file from its ⋯ menu inside the file." />
+        <Row icon="share" label="Export" rightIcon="chevron-right" onPress={() => {
+          nav.goBack()
+          nav.navigate('ProjectExport', { projectId })
+        }} />
         <Row icon="settings" label="Project settings" rightIcon="chevron-right" onPress={() => {
           nav.goBack()
           nav.navigate('ProjectSettings', { projectId })

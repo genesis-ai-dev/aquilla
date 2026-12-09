@@ -180,6 +180,16 @@ export const paratextBridge = defineNamespace({
     "paratextBridge.open.needLogin": "Sign in to Aquilla first; the mirrored project is created in your organization.",
     "paratextBridge.open.reading": "Reading the project folder",
     "paratextBridge.open.creating": "Creating the Aquilla project",
+    "paratextBridge.open.partialTitle": "Some books could not be imported",
+    "paratextBridge.open.partialSummary": plural({
+      one: "{imported} imported, {count} book did not import. Retry the missing book or open the project with what landed.",
+      other: "{imported} imported, {count} books did not import. Retry the missing books or open the project with what landed.",
+    }),
+    "paratextBridge.open.retryFailed": plural({
+      one: "Retry {count} failed book",
+      other: "Retry {count} failed books",
+    }),
+    "paratextBridge.open.continueToEditor": "Open project anyway",
     "paratextBridge.mirror.badge": "Paratext · {book}",
     "paratextBridge.mirror.badgeAria": "Paratext bridge",
     "paratextBridge.mirror.title": "Paratext bridge",
@@ -229,6 +239,19 @@ export const paratextBridge = defineNamespace({
       "paratextBridge.notes.added": { description: "Toast after a note was written into the Paratext project.", placeholders: { file: "Notes file name like Notes_Jane.xml." } },
       "paratextBridge.notes.failed": { description: "Toast when a note could not be written; nothing changed on disk.", placeholders: { reason: "Technical reason, often English." } },
       "paratextBridge.book.conflict.stale": { description: "Explains a clobber: Paratext overwrote Aquilla's edits from a stale copy.", placeholders: { count: "Number of reverted edits." } },
+      "paratextBridge.open.partialTitle": { description: "Heading shown on Open in Aquilla when some Paratext books failed to import." },
+      "paratextBridge.open.partialSummary": {
+        description: "Summary below the heading on a partial Paratext import.",
+        placeholders: {
+          imported: "Number of books that imported successfully.",
+          count: "Number of books that failed or were skipped.",
+        },
+      },
+      "paratextBridge.open.retryFailed": {
+        description: "Primary button label to re-attempt importing only the failed books.",
+        placeholders: { count: "Number of failed books to retry." },
+      },
+      "paratextBridge.open.continueToEditor": { description: "Secondary button label to open the Aquilla editor with the books that did import." },
       "paratextBridge.mirror.badgeAria": { description: "Accessible name of the header badge button that opens the Paratext bridge panel." },
       "paratextBridge.mirror.badge": { description: "Editor header badge on a project mirroring a Paratext project.", placeholders: { book: "Three-letter book code like MAT." } },
       "paratextBridge.mirror.description": { description: "Which Paratext file the open Aquilla file mirrors.", placeholders: { file: "File name like 41MATTPP1.SFM." } },

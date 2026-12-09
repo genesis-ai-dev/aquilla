@@ -106,10 +106,78 @@ describe("postFileRevision", () => {
     expect(calls[1].body).toMatchObject({ artifactSha256: "a".repeat(64), stamp: "docx@1", origin: "import", virtual: true })
   })
 
-  it("surfaces the server's refusal", async () => {
+  it("surfaces the server's refusal without retrying non-retryable 4xx statuses", async () => {
     const fetchImpl = vi.fn(async () => new Response("stamp must look like <filterId>@<walk>", { status: 400 })) as unknown as typeof fetch
     await expect(
-      postFileRevision({ projectId: "p", fileId: "f", artifactSha256: "a".repeat(64), revision: { stamp: "bad", units: [] }, getToken: async () => "t", fetchImpl }),
+      postFileRevision({
+        projectId: "p",
+        fileId: "f",
+        artifactSha256: "a".repeat(64),
+        revision: { stamp: "bad", units: [] },
+        getToken: async () => "t",
+        fetchImpl,
+        retryDelaysMs: [0, 0],
+      }),
     ).rejects.toThrow(/HTTP 400.*stamp must look like/)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it("retries transient 5xx and 429 responses and succeeds when a later attempt returns 200 (AQU-2896)", async () => {
+    const responses = [
+      new Response("upstream timeout", { status: 503 }),
+      new Response("slow down", { status: 429 }),
+      Response.json({ noop: false, revisionN: 1, eventId: "rev-1", counts: { equal: 0, changed: 0, moved: 0, inserted: 1, deleted: 0 } }),
+    ]
+    const fetchImpl = vi.fn(async () => responses.shift()!) as unknown as typeof fetch
+    const result = await postFileRevision({
+      projectId: "p",
+      fileId: "f",
+      artifactSha256: "a".repeat(64),
+      revision: { stamp: "usfm@1", units: revisionUnitsFromCells([cell(0)]) },
+      getToken: async () => "t",
+      fetchImpl,
+      retryDelaysMs: [0, 0],
+    })
+    expect(result.eventId).toBe("rev-1")
+    expect(fetchImpl).toHaveBeenCalledTimes(3)
+  })
+
+  it("retries transient network failures and throws after exhausting attempts (AQU-2896)", async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new TypeError("Failed to fetch")
+    }) as unknown as typeof fetch
+    await expect(
+      postFileRevision({
+        projectId: "p",
+        fileId: "f",
+        artifactSha256: "a".repeat(64),
+        revision: { stamp: "usfm@1", units: [] },
+        getToken: async () => "t",
+        fetchImpl,
+        retryDelaysMs: [0, 0],
+      }),
+    ).rejects.toThrow(/Revision upload failed: Failed to fetch/)
+    expect(fetchImpl).toHaveBeenCalledTimes(3)
+  })
+
+  it("aborts immediately when the signal fires during retry backoff (AQU-2896)", async () => {
+    const controller = new AbortController()
+    const fetchImpl = vi.fn(async () => {
+      setTimeout(() => controller.abort(), 5)
+      return new Response("busy", { status: 503 })
+    }) as unknown as typeof fetch
+    await expect(
+      postFileRevision({
+        projectId: "p",
+        fileId: "f",
+        artifactSha256: "a".repeat(64),
+        revision: { stamp: "usfm@1", units: [] },
+        getToken: async () => "t",
+        fetchImpl,
+        signal: controller.signal,
+        retryDelaysMs: [5_000],
+      }),
+    ).rejects.toThrow(/Import cancelled/)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 })

@@ -1,5 +1,5 @@
 import { useAccountAnalytics } from "@/hooks/useAccountAnalytics"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -41,6 +41,12 @@ interface ParatextChoiceProps {
   /** Start on the source-Bible picker (the Paratext bridge's "Open in Aquilla"
    *  always imports as target). Default: the source-or-target choice. */
   initialMode?: "choose" | "pickSource"
+  /** AQU-2896: notify the caller which source Bible was chosen so a retry of
+   *  failed books can reuse it without making the user search again. */
+  onSourceSelected?: (sel: EBibleTranslation) => void
+  /** AQU-2896: when supplied, automatically begin target import against this
+   *  source Bible once client-side parsing finishes. */
+  autoStartSource?: EBibleTranslation
 }
 
 /** Preview + source-vs-target choice for a detected Paratext project (AQU-310:
@@ -50,12 +56,12 @@ interface ParatextChoiceProps {
  *  (aligned by verse ref). */
 export function ParatextChoice({
   entries, bookCount, projectId, username, sourceLanguage, targetLanguage, targetLang, getToken, onImported, onCancel,
-  existingFiles, onCollision, excludeFrontMatter, initialMode = "choose",
+  existingFiles, onCollision, excludeFrontMatter, initialMode = "choose", onSourceSelected, autoStartSource,
 }: ParatextChoiceProps) {
   const analytics = useAccountAnalytics()
   const { locale } = useI18n()
   const t = useT()
-  const [mode, setMode] = useState<"choose" | "pickSource" | "importing">(initialMode)
+  const [mode, setMode] = useState<"choose" | "pickSource" | "importing">(autoStartSource ? "importing" : initialMode)
   const [plan, setPlan] = useState<ParatextPlan | null>(null)
   const [phase, setPhase] = useState("")
   const [progress, setProgress] = useState<{ count: number; total: number; bookLabel: string } | null>(null)
@@ -65,6 +71,8 @@ export function ParatextChoice({
   // Books the user unchecked in the preview (uppercase bookIds → skipKeys).
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set())
   const [expandedBook, setExpandedBook] = useState<string | null>(null)
+  const autoStartedRef = useRef(false)
+  const runTargetRef = useRef<(sel: EBibleTranslation) => Promise<void>>(async () => {})
 
   const ctx = { projectId, author: username, sourceLanguage, targetLanguage, targetLang, getToken }
 
@@ -90,13 +98,25 @@ export function ParatextChoice({
   // Starting on the picker needs the translation list that `startTarget`
   // would otherwise fetch on the way in.
   useEffect(() => {
-    if (initialMode !== "pickSource") return
+    if (initialMode !== "pickSource" || autoStartSource) return
     let cancelled = false
     fetchTranslationsList()
       .then((list) => { if (!cancelled) setTranslations(list) })
       .catch((err: unknown) => { if (!cancelled) setError(err instanceof Error ? err.message : t("importExport.paratext.couldNotLoadSourceList")) })
     return () => { cancelled = true }
-  }, [initialMode, t])
+  }, [initialMode, autoStartSource, t])
+
+  // AQU-2896: when retrying failed books from ParatextOpenPage, start right
+  // away against the already-chosen source Bible once client-side parsing ends.
+  useEffect(() => {
+    runTargetRef.current = runTarget
+  })
+
+  useEffect(() => {
+    if (!autoStartSource || !plan || autoStartedRef.current) return
+    autoStartedRef.current = true
+    void runTargetRef.current(autoStartSource)
+  }, [autoStartSource, plan])
 
   function onProgress(p: ParatextImportProgress) {
     const bookLabel = p.book
@@ -204,6 +224,7 @@ export function ParatextChoice({
 
   async function runTarget(sel: EBibleTranslation) {
     if (!plan) return
+    onSourceSelected?.(sel)
     // AQU-287: collision check before fetching source corpus.
     if (onCollision) {
       const collisions = detectPlanCollisions(plan)

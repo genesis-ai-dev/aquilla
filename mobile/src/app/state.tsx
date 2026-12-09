@@ -5,6 +5,7 @@ import { createContext, useContext, useSyncExternalStore, type ReactNode } from 
 import { openDeviceStorage } from '../data/deviceStorage'
 import type { ProjectStore } from '../data/store'
 import { SessionStore } from './session'
+import { AdminState, useAdminState } from './admin'
 
 export type Toast = { id: number; text: string; action?: { label: string; run: () => void } }
 
@@ -90,6 +91,8 @@ class UiStore {
 export type App = {
   session: SessionStore
   ui: UiStore
+  /** People, links, settings and preferences (area 8). */
+  admin: AdminState
   /** False when the phone's storage couldn't open: work then lasts only until the app closes. */
   isOnDisk: boolean
   /** The open project's store (one project at a time, q199). Throws when none is open. */
@@ -103,6 +106,8 @@ export function createApp(): App {
   const { storage, isOnDisk } = openDeviceStorage()
   const session = new SessionStore(storage)
   const ui = new UiStore({ fileId: '', chapterId: '' })
+  const admin = new AdminState(storage, () => session.server, () => session.canReach, () => session.me?.username ?? '')
+  let wasOnline = session.canReach
   // "Pretend there is no signal" lasts across a restart, so waiting edits stay waiting until it is switched off
   if (storage.get(PRETEND_OFFLINE_KEY) === '1') session.setPretendOffline(true)
   let pretend = session.pretendOffline
@@ -113,6 +118,12 @@ export function createApp(): App {
       if (pretend) storage.set(PRETEND_OFFLINE_KEY, '1')
       else storage.remove(PRETEND_OFFLINE_KEY)
     }
+    // Settings and preferences changed offline go out when the connection is back; signing out forgets them
+    if (session.canReach !== wasOnline) {
+      wasOnline = session.canReach
+      if (wasOnline) void admin.flushAll()
+    }
+    if (!session.isSignedIn && admin.waitingCount === 0) admin.clear()
     if (session.project && session.project !== wired) {
       wired = session.project
       wired.onNotice((text) => ui.toast(text))
@@ -126,6 +137,7 @@ export function createApp(): App {
   return {
     session,
     ui,
+    admin,
     isOnDisk,
     get store() {
       if (!session.project) throw new Error('No project is open')
@@ -159,6 +171,11 @@ export function useProject(): ProjectStore {
   useSyncExternalStore(session.subscribe, session.getRevision)
   if (!session.project) throw new Error('No project is open')
   return session.project
+}
+
+/** Area 8's people, links, settings and preferences; re-renders when they change. */
+export function useAdmin(): AdminState {
+  return useAdminState(useApp().admin)
 }
 
 export function useUi(): [UiState, UiStore] {

@@ -7,6 +7,7 @@ import { makeSampleProject, orrinOldVersion, SAMPLE_ME } from './sample'
 import { ServerError, type AppServer, type Assignment, type FileSummary, type Invitation, type Notice, type OrgSummary, type ProjectSummary, type Session } from './server'
 import type { KeyValueStorage } from './storage'
 import { SampleTransport } from './transport'
+import { SampleAdmin } from './admin'
 import type { ProjectData } from './types'
 
 const HOUR = 3600_000
@@ -18,6 +19,7 @@ const SAMPLE_PIN = '2468'
 export class SampleServer implements AppServer {
   readonly kind = 'sample' as const
   readonly label = 'Sample, on this phone (no server)'
+  readonly admin = new SampleAdmin()
   private signedIn = false
 
   constructor(private readonly now: () => number = () => Date.now()) {}

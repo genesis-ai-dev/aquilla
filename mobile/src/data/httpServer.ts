@@ -11,6 +11,7 @@
 
 import { commentFromRecord, commentSig, eventsFor, fileFromRows, lineIdOf, plain, splitLineId, type CellRow, type CommentRecord, type ServerCell } from './cells'
 import { jwtClaims, onReach, request, uuidv7 } from './net'
+import { HttpAdmin } from './admin'
 import {
   ServerError,
   roleFromWire,
@@ -50,6 +51,7 @@ type WireProject = {
   archivedAt: string | null
   isActive?: boolean
   pm?: string | { username?: string } | null
+  deadline?: string | null
   role: { level: number; name: string }
   files?: { id: string; name: string; cellCount?: number; declaredSourceLanguage?: string | null; declaredTargetLanguage?: string | null }[]
 }
@@ -73,13 +75,17 @@ export class HttpServer implements AppServer {
   readonly kind = 'http' as const
   private token = ''
   private username = ''
+  /** People, links, settings and preferences (area 8). */
+  readonly admin: HttpAdmin
   private readonly syncTokens: SyncTokenCache = new Map()
 
   constructor(
     readonly identityBase: string,
     readonly syncBase: string,
     readonly label: string,
-  ) {}
+  ) {
+    this.admin = new HttpAdmin(identityBase, () => this.token, () => this.username)
+  }
 
   // ---------------------------------------------------------------- session
 
@@ -413,6 +419,7 @@ function projectFromWire(p: WireProject): ProjectSummary {
     archived: !!p.archivedAt,
     paused: p.isActive === false,
     managerName: typeof p.pm === 'string' ? p.pm : (p.pm?.username ?? undefined),
+    deadline: p.deadline ?? undefined,
     files: files.map((f) => ({ id: f.id, name: f.name, lines: f.cellCount ?? 0, validated: 0, translated: 0, group: groupOf(f.name), kind: 'document' as const })),
   }
 }

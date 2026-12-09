@@ -56,6 +56,14 @@ export type Routes = {
   CommentMenu: { lineId: string; commentId: string; isHead: boolean }
   Agent: undefined
   AgentMenu: undefined
+  // Area 8: people, settings, overview, preferences
+  People: { projectId: string }
+  Member: { projectId: string; userId: string }
+  AddPeople: { projectId: string }
+  NewInvite: { projectId: string }
+  InviteLink: { projectId: string; token: string }
+  NewPin: { projectId: string }
+  PinMade: { projectId: string; token: string }
   /** Any "pick one" menu (ui/choice.tsx). */
   Choice: import('../ui/choice').ChoiceParams
   /** A function that keeps its place here but whose screen another area designs. */

@@ -69,6 +69,8 @@ export type ProjectSummary = {
   /** Paused projects (isActive false on the server). */
   paused: boolean
   managerName?: string
+  /** The project's deadline (ISO date), when one is set. */
+  deadline?: string
   /** Shared with me lately from another organization. */
   isNewlyShared?: boolean
   updatedAt?: number
@@ -120,6 +122,8 @@ export class ServerError extends Error {
 
 export interface AppServer {
   readonly kind: 'sample' | 'http'
+  /** People, links, settings and preferences (area 8). */
+  readonly admin: import('./admin').AdminApi
   /** Plain words for You → Version and Connection and data ("Local test server", "Sample, on this phone"). */
   readonly label: string
 

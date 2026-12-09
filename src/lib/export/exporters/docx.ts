@@ -96,6 +96,7 @@ import {
   docxLine,
   flattenPieces,
   hiddenRunTest,
+  highlightOf,
   linePieceFlags,
   readDocxStyleSheet,
   scanDocxParagraphs,
@@ -805,6 +806,13 @@ function rebuildParagraphIn(
     return rPr ? xml.slice(at(rPr.start), at(rPr.end)) : ""
   }
   const base = baseRunLook(line.chunks, runRprXml)
+  // The colour the source highlights in, for the translation's own highlights.
+  let highlight: string | null = null
+  for (const chunk of line.chunks) {
+    if (chunk.piece.kind !== "text" || !chunk.marks.has("h")) continue
+    highlight = highlightOf(chunk.piece.run.children.find((c) => isElement(c) && c.tagName === "w:rPr") as XmlElement | undefined)
+    if (highlight) break
+  }
 
   const lead = leadingSpace ? /^\s*/.exec(line.text)![0] : ""
   const all = lead ? [{ text: lead, marks: new Set<Mark>() }, ...spans] : spans
@@ -897,6 +905,7 @@ function rebuildParagraphIn(
     ...(placed ? { lineOf, footnoteLines: placed.footnoteLines, lost: placed.lost, lostChar: placed.lostChar, inlineAt, textLines: placed.textLines } : {}),
     translatedLook: part.translatedLook,
     baseRpr: base ?? "",
+    highlight,
     io,
   })
   const before = part.renderRange(span.start, at(target.el.openEnd), span)

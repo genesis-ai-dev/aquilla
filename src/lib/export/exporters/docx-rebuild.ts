@@ -78,6 +78,9 @@ export interface RebuildInput {
   writtenText?: string
   /** The base run look, "" for none. */
   baseRpr: string
+  /** The colour the source paragraph highlights in (its first highlighted
+   *  run's), for the translation's own highlights; absent: yellow. */
+  highlight?: string | null
   /** Applied to every run look of TRANSLATED text (not to unchanged stretches). */
   translatedLook?: (rPr: string) => string
   /** Per character: the source look to write it in, for a line with no
@@ -411,7 +414,7 @@ export function rebuildParagraphInner(input: RebuildInput): RebuildResult {
 
 /** The mark kinds a translator can give words (bold, italic, underline,
  *  strike), as `Mark`s, that a run look turns on. */
-const KIND_OF: readonly [string, Mark][] = [["b", "b"], ["i", "i"], ["u", "u"], ["strike", "s"], ["dstrike", "s"]]
+const KIND_OF: readonly [string, Mark][] = [["b", "b"], ["i", "i"], ["u", "u"], ["strike", "s"], ["dstrike", "s"], ["highlight", "h"]]
 function kindsOf(rPr: string): Set<Mark> {
   const kinds = new Set<Mark>()
   for (const [name, kind] of KIND_OF) {
@@ -436,7 +439,7 @@ function lostLooksOf(
 ): string[] {
   const seen = lost.filter((l) => seenDifferently(l.look, input.baseRpr))
   const written = new Set<Mark>()
-  for (const set of input.marks) for (const mark of set) if (mark === "b" || mark === "i" || mark === "u" || mark === "s") written.add(mark)
+  for (const set of input.marks) for (const mark of set) if (mark === "b" || mark === "i" || mark === "u" || mark === "s" || mark === "h") written.add(mark)
   if (written.size === 0) return seen.map((l) => l.text)
   for (const kind of kindsOf(input.baseRpr)) written.add(kind)
   for (const match of matches.values()) for (const look of match.looks ?? []) for (const kind of kindsOf(look)) written.add(kind)
@@ -447,7 +450,7 @@ function lookFor(input: RebuildInput, marks: ReadonlySet<Mark>): string {
   const key = markKey(marks)
   const look = key === ""
     ? input.baseRpr
-    : rPrWithMarks(input.baseRpr || null, marks)
+    : rPrWithMarks(input.baseRpr || null, marks, input.highlight)
   return input.translatedLook ? input.translatedLook(look) : look
 }
 

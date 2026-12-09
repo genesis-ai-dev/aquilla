@@ -191,8 +191,8 @@ export function scanDocxParagraphs(xml: string): DocxParagraphSpan[] {
 // ── Paragraph walk ──────────────────────────────────────────────────────────
 
 /** Inline marks a line carries (the editor's own mark names). */
-export type DocxMark = "b" | "i" | "u" | "s"
-export const DOCX_MARKS: readonly DocxMark[] = ["b", "i", "u", "s"]
+export type DocxMark = "b" | "i" | "u" | "s" | "h"
+export const DOCX_MARKS: readonly DocxMark[] = ["b", "i", "u", "s", "h"]
 
 /** One piece of a paragraph's own content. */
 export type DocxPiece =
@@ -345,7 +345,19 @@ function marksOf(rPr: XmlElement | undefined): ReadonlySet<DocxMark> {
   if (isToggleOn(rPr, "w:i")) marks.add("i")
   if (isUnderlineOn(rPr)) marks.add("u")
   if (isToggleOn(rPr, "w:strike")) marks.add("s")
+  if (highlightOf(rPr) !== null) marks.add("h")
   return marks.size === 0 ? NO_MARKS : marks
+}
+
+/** A run's highlight colour (`w:highlight`, ST_HighlightColor), or null when it
+ *  has none (`none` is no highlight). Editors use it to flag words for a later
+ *  pass, so it travels with the words like bold does. */
+export function highlightOf(rPr: XmlElement | undefined): string | null {
+  if (rPr === undefined) return null
+  const el = firstElementByTagName(rPr, "w:highlight")
+  if (el === undefined) return null
+  const val = getAttribute(el, "w:val")?.trim() ?? ""
+  return val === "" || val.toLowerCase() === "none" ? null : val
 }
 
 // AQU-1719: an OOXML toggle property is ON when it is present with no `w:val`,

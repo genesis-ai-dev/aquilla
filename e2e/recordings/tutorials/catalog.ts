@@ -44,7 +44,7 @@ export const TUTORIALS = [
       click: "Click the empty space beside the source text.",
       type: "Type your translation.",
       save: "Click anywhere else. Aquilla saves it for you. There is no Save button.",
-      outro: "The verse is translated and marked as checked by you. Your team can see it right away.",
+      outro: "The verse is translated and validated by you. Your team can see it right away.",
     },
   },
   {
@@ -55,9 +55,9 @@ export const TUTORIALS = [
       intro: "Here's how to validate a verse.",
       read: "Read the source and the translation side by side.",
       ring: "When the translation is right, click the ring beside it.",
-      done: "The ring turns green. That is your validation, with your name on it.",
+      done: "A green check takes its place. That is your validation, with your name on it.",
       count: "The count at the bottom goes down as your team validates more verses.",
-      outro: "To take it back, click the ring again and remove your name.",
+      outro: "To take it back, click the check and choose Remove your validation.",
     },
   },
   {
@@ -69,7 +69,7 @@ export const TUTORIALS = [
       open: "Point at the verse, open its menu, and choose Add comment.",
       write: "Write what you want your team to know.",
       post: "Click Post. Your team sees it beside the verse.",
-      outro: "Anyone on the project can reply, and resolve the thread when it is settled.",
+      outro: "Your teammates can reply here. Resolve the thread when it is settled.",
     },
   },
   {

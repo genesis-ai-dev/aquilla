@@ -16,12 +16,15 @@ name: Tutorial videos
 # left out and the film that is up stays up; the run goes red and says which.
 #
 # Secrets (Settings → Secrets and variables → Actions):
-#   GEMINI_API_KEY                             the voice, from a Google project
-#                                              with billing on (a free key stops
-#                                              after about 20 lines a day).
-#   ELEVENLABS_API_KEY, ELEVENLABS_VOICE_ID   the other voice, used when there
-#                                              is no Gemini key. With neither,
-#                                              the videos are filmed and
+#   OPENROUTER_API_KEY                         unified voice key (default when set;
+#                                              uses microsoft/mai-voice-2.1 with
+#                                              en-US-Harper:MAI-Voice-2.1 in
+#                                              uncompressed PCM; override via
+#                                              TUTORIAL_OPENROUTER_MODEL/VOICE).
+#   GEMINI_API_KEY                             direct Google Gemini TTS fallback,
+#                                              from a project with billing on.
+#   ELEVENLABS_API_KEY, ELEVENLABS_VOICE_ID   direct ElevenLabs fallback. With no
+#                                              voice key, videos are filmed and
 #                                              published with captions only.
 #   TUTORIALS_R2_TOKEN                         a Cloudflare API token that can
 #                                              write objects in the aquilla-docs
@@ -83,6 +86,9 @@ jobs:
 
       - name: Say, film and put together the videos
         env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          TUTORIAL_OPENROUTER_MODEL: ${{ vars.TUTORIAL_OPENROUTER_MODEL }}
+          TUTORIAL_OPENROUTER_VOICE: ${{ vars.TUTORIAL_OPENROUTER_VOICE }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           ELEVENLABS_VOICE_ID: ${{ secrets.ELEVENLABS_VOICE_ID }}

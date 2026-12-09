@@ -42,7 +42,7 @@ function frameHtml(repoRoot: string, title: string): string {
     `<svg width="${CANVAS.width}" height="${CANVAS.height}" style="position:absolute;inset:0">
        <defs>
          <mask id="hole"><rect width="100%" height="100%" fill="#fff"/>
-           <rect x="${w.x}" y="${w.y}" width="${w.width}" height="${w.height}" rx="${w.radius}" fill="#000"/></mask>
+           <rect x="${w.x}" y="${w.y}" width="${w.width}" height="${w.height}" fill="#000"/></mask>
          <radialGradient id="g1" cx="12%" cy="-10%" r="75%"><stop offset="0" stop-color="${BRAND.azureDeep}" stop-opacity=".34"/><stop offset="1" stop-color="${BRAND.azureDeep}" stop-opacity="0"/></radialGradient>
          <radialGradient id="g2" cx="105%" cy="110%" r="60%"><stop offset="0" stop-color="${BRAND.azure}" stop-opacity=".14"/><stop offset="1" stop-color="${BRAND.azure}" stop-opacity="0"/></radialGradient>
        </defs>
@@ -51,20 +51,19 @@ function frameHtml(repoRoot: string, title: string): string {
          <rect width="100%" height="100%" fill="url(#g1)"/>
          <rect width="100%" height="100%" fill="url(#g2)"/>
        </g>
-       <rect x="${w.x - 1}" y="${w.y - 1}" width="${w.width + 2}" height="${w.height + 2}" rx="${w.radius + 1}"
-         fill="none" stroke="${BRAND.azure}" stroke-opacity=".4" stroke-width="2"/>
+       <rect x="0" y="${w.y - 1}" width="${w.width}" height="2" fill="${BRAND.azure}" fill-opacity=".4"/>
      </svg>
      <div class="bar">
        <div class="brand"><div class="mark"></div><span>${BRAND.name}</span></div>
        <h1>${escapeHtml(title)}</h1>
        <div class="site">${BRAND.helpSite}</div>
      </div>`,
-    `.bar{position:absolute;left:${w.x}px;top:0;width:${w.width}px;height:${w.y}px;display:flex;align-items:center;gap:36px}
-     .brand{display:flex;align-items:center;gap:14px;font-size:30px;font-weight:650;letter-spacing:-.01em}
-     .brand .mark{width:52px;height:52px}
-     h1{flex:1;font-size:46px;font-weight:600;letter-spacing:-.02em;line-height:1.1;
-        padding-left:36px;border-left:2px solid ${BRAND.azure}66;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-     .site{font-size:24px;color:${BRAND.dim}}`,
+    `.bar{position:absolute;left:0;top:0;width:${w.width}px;height:${w.y}px;padding:0 32px;display:flex;align-items:center;gap:28px}
+     .brand{display:flex;align-items:center;gap:12px;font-size:26px;font-weight:650;letter-spacing:-.01em}
+     .brand .mark{width:38px;height:38px}
+     h1{flex:1;font-size:32px;font-weight:600;letter-spacing:-.02em;line-height:1.1;
+        padding-left:28px;border-left:2px solid ${BRAND.azure}66;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+     .site{font-size:22px;color:${BRAND.dim}}`,
   )
 }
 

@@ -16,28 +16,35 @@ tutorial("validate-a-verse", async (t) => {
   await expect(unvalidated).toContainText(/5\W* unvalidated/)
   await t.say("intro")
 
-  await t.closeUp(row, async () => {
+  await t.say("read", async () => {
     await show.point(row.locator('[data-showcase="editor.source"]').first())
     await show.point(row.locator('[data-showcase="editor.target"]').first())
-    await t.say("read")
+  })
 
+  await t.say("ring", async () => {
     await show.point(ring)
-    await t.say("ring")
     // The cursor shows the click; the page object makes it, the way the
     // validation smoke does (a pointer click can lose a race with the ring's
     // own tooltip and be ignored).
     await show.click(ring, { real: false })
     await ws.validateCell(VERSE)
     await expect(ring).toHaveAttribute("aria-pressed", "true", { timeout: 10_000 })
-    await t.say("done")
-  }, 1.4)
-
-  await expect(unvalidated).toContainText(/4\W* unvalidated/, { timeout: 10_000 })
-  await t.closeUp(unvalidated, async () => {
-    await show.point(unvalidated)
-    await t.say("count")
   })
 
-  await show.point(ring)
-  await t.say("outro")
+  await t.say("done", async () => {
+    await show.point(ring)
+  })
+
+  await t.say("count", async () => {
+    await expect(unvalidated).toContainText(/4\W* unvalidated/, { timeout: 10_000 })
+    await show.point(unvalidated)
+  })
+
+  // The take ends with the list open: the check's own list of who validated,
+  // with the bin that removes yours. Nothing is removed.
+  await t.say("outro", async () => {
+    await show.click(ring)
+    await expect(page.getByText("Text validated by")).toBeVisible({ timeout: 8_000 })
+    await expect(page.getByRole("button", { name: "Remove your validation", exact: true })).toBeVisible()
+  })
 })

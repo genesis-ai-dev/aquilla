@@ -44,7 +44,7 @@ Needs ffmpeg on the PATH and Playwright's Chromium. The finished files land in
 | --- | --- |
 | `e2e/recordings/tutorials/catalog.ts` | every video's id, title, who it is for, and each line its voice says |
 | `e2e/recordings/specs/tutorials/<id>.showcase.ts` | the script: what is pointed at, clicked and typed, and when each line is said |
-| `e2e/recordings/tutorials/tutorial.ts` | `tutorial(id, body)`: signs in to the demo project, holds each line for as long as its voice lasts, reads each line's screen for the look, fails the take when the body does |
+| `e2e/recordings/tutorials/tutorial.ts` | `tutorial(id, body)`: signs in to the demo project, holds each line for as long as its voice lasts (and runs the line's action while it is said), hides the test stack's environment tag and build stamp, reads each line's screen for the look, fails the take when the body does |
 | `e2e/recordings/tutorials/look.ts` | a video's look: each line's screen as text, steadied and hashed |
 | `scripts/tutorials/voice.ts` | says each line once and keeps the recording, named by its words |
 | `scripts/tutorials/cards.ts`, `brand.ts` | the frame, the opening card and the closing card, drawn by the browser in Aquilla's colours and typeface |
@@ -72,6 +72,12 @@ Needs ffmpeg on the PATH and Playwright's Chromium. The finished files land in
    })
    ```
 
+   Say a line while its action happens, not before or after it:
+   `await t.say("click", async () => { await show.click(target) })` holds the
+   line and runs the action together, and returns when both are done. Time
+   that falls between two lines is dead air; a take should be spoken over at
+   least 80% of its length, with no gap over 1.5 s.
+
    Drive the app with the e2e page objects (`e2e/helpers/page-objects/`), so
    a tutorial clicks what a test clicks. Every line in the catalog must be
    said, and the video must end having shown what its title promises, with an
@@ -81,24 +87,27 @@ Needs ffmpeg on the PATH and Playwright's Chromium. The finished files land in
 
 Every video starts from the same place: the demo project
 (`auth-worker/src/routes/marketing-seed.ts`) is seeded again at each sign-in.
+`pnpm tutorials` sets `MARKETING_DEMO_EXTRAS=1` for the recorder, which adds a
+second file, Mark, with two chapters; every other recording sees John 1 alone.
 The demo's content is public domain and no real project is ever filmed.
 
 ## Voice
 
-Two voices can say the lines (`scripts/tutorials/voice.ts`):
+Three providers can say the lines (`scripts/tutorials/voice.ts`, overrideable with `TUTORIAL_TTS_PROVIDER`):
 
-- **Gemini**, when `GEMINI_API_KEY` is set: the model and voice LangQuest's
-  tutorial videos use (`gemini-3.8-flash-tts`, "Sulafat"). `TUTORIAL_TTS_MODEL`
-  and `TUTORIAL_TTS_VOICE` change them. The key's Google project needs billing
-  on: a free key allows a few requests a minute and stopped after 20 of the 29
-  lines in a day.
-- **ElevenLabs**, when there is no Gemini key: `ELEVENLABS_API_KEY` and
-  `ELEVENLABS_VOICE_ID`, the two variables the Showcase assembler reads.
+- **OpenRouter**, when `OPENROUTER_API_KEY` is set (default): calls OpenRouter's OpenAI-compatible `/api/v1/audio/speech` endpoint in uncompressed PCM (`response_format: "pcm"`, trimmed to clean WAV). Defaults to **`microsoft/mai-voice-2.1`** with voice **`en-US-Harper:MAI-Voice-2.1`** (~$0.25 for all 24 videos, ZDR-compliant) and sends plain natural spelling (no Gemini-style hyphenated `SAY_AS` respellings). Override with `TUTORIAL_OPENROUTER_MODEL`, `TUTORIAL_OPENROUTER_VOICE`, `TUTORIAL_OPENROUTER_FORMAT`, `TUTORIAL_TTS_STYLE`, and `TUTORIAL_OPENROUTER_SPEED`.
+- **Gemini**, when `GEMINI_API_KEY` is set: direct Gemini TTS (`gemini-3.8-flash-tts`, "Sulafat"). `TUTORIAL_TTS_MODEL` and `TUTORIAL_TTS_VOICE` change them. The key's Google project needs billing on: a free key allows a few requests a minute and stopped after 20 of the 29 lines in a day.
+- **ElevenLabs**, when `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` are set: passes adjacent lines via `previous_text` / `next_text` for continuous prosody.
 
 A line's recording is named by its words and kept in
 `.video-staging/tutorials/voice/`, so only a changed line is said again. The
 recordings are made before filming, so the take can hold each line for exactly
 its length. Changing the voice or the model says every line again.
+
+The voice can be told how to say a word: `SAY_AS` in
+`scripts/tutorials/voice.ts` maps a word to a respelling, such as "Aquilla" to
+"uh-KWIL-uh". Captions keep the word as written. Changing a respelling says
+only the lines that contain that word again.
 
 With no key, nothing is said. The videos are filmed at reading speed and
 carry captions only, and `videos.json` marks them `voiced: false`. When a key
@@ -107,8 +116,9 @@ itself.
 
 ## The look
 
-Each video is 1920×1080: an opening card with the title, the app in a window
-under the title, and a closing card. The colours are the marketing site's ink
+Each video is 1920×1080: an opening card with the title, the app edge to edge
+under a slim title strip, and a closing card. The take is filmed at 1280×676
+and shown at 1.5 times its size, so it fills the frame. The colours are the marketing site's ink
 and azure (`aquilla-marketing/src/styles/marketing-theme.css`), the typeface
 is the app's Geist, and the mark is `public/favicon-aquilla.svg`. All of it is
 in `scripts/tutorials/brand.ts`.

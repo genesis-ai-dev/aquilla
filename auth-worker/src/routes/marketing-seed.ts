@@ -31,6 +31,8 @@ const M_PROJECT_ID = "demo-john"
 const M_PROJECT_NAME = "John — Plainspeak Draft"
 const M_FILE_ID = "demo-john-1"
 const M_FILE_NAME = "John 1"
+const M_EXTRA_FILE_ID = "demo-mark-1"
+const M_EXTRA_FILE_NAME = "Mark"
 const SOURCE_LANG = "en"
 const TARGET_LANG = "fr"
 
@@ -46,6 +48,25 @@ const VERSES: Array<[ref: string, source: string, target: string]> = [
   ["JHN 1:6", "There was a man sent from God, whose name was John.", ""],
 ]
 
+// Mark 1:1-3 and 2:1-2 — public domain, same sources. A second file with two
+// chapters, seeded only when MARKETING_DEMO_EXTRAS=1 (the tutorial videos
+// set it: docs/TUTORIAL-VIDEOS.md), so every other recording and screenshot
+// keeps the one-file demo it was made against.
+const EXTRA_VERSES: Array<[ref: string, source: string, target: string]> = [
+  ["MRK 1:1", "The beginning of the gospel of Jesus Christ, the Son of God;", "Commencement de l’Évangile de Jésus-Christ, Fils de Dieu."],
+  ["MRK 1:2", "As it is written in the prophets, Behold, I send my messenger before thy face, which shall prepare thy way before thee.", "Selon ce qui est écrit dans Ésaïe, le prophète: Voici, j’envoie devant toi mon messager, Qui préparera ton chemin;"],
+  ["MRK 1:3", "The voice of one crying in the wilderness, Prepare ye the way of the Lord, make his paths straight.", "C’est la voix de celui qui crie dans le désert: Préparez le chemin du Seigneur, Aplanissez ses sentiers."],
+  ["MRK 2:1", "And again he entered into Capernaum after some days; and it was noised that he was in the house.", "Quelques jours après, Jésus revint à Capernaüm. On apprit qu’il était à la maison,"],
+  ["MRK 2:2", "And straightway many were gathered together, insomuch that there was no room to receive them, no, not so much as about the door: and he preached the word unto them.", ""],
+]
+
+interface DemoFile {
+  id: string
+  name: string
+  book: string
+  verses: Array<[ref: string, source: string, target: string]>
+}
+
 interface IdRow { id: number }
 
 function words(s: string): number {
@@ -53,7 +74,7 @@ function words(s: string): number {
   return t ? t.split(/\s+/).length : 0
 }
 
-async function seedMarketing(db: AquillaDb): Promise<{
+async function seedMarketing(db: AquillaDb, withExtras = false): Promise<{
   userId: number
   orgId: number
   projectId: string
@@ -149,79 +170,87 @@ async function seedMarketing(db: AquillaDb): Promise<{
   // Order matters: cells.event_id FKs events(id), so cells before events.
   // The file's comments go with it: they name cell ids that are about to be
   // replaced, and one left behind shows as a count in the next sign-in's sidebar.
-  await db.prepare("DELETE FROM comments WHERE project_id = ? AND file_id = ?").bind(M_PROJECT_ID, M_FILE_ID).run()
-  await db.prepare("DELETE FROM cells WHERE project_id = ? AND file_id = ?").bind(M_PROJECT_ID, M_FILE_ID).run()
-  await db.prepare("DELETE FROM events WHERE project_id = ? AND file_id = ?").bind(M_PROJECT_ID, M_FILE_ID).run()
-  await db.prepare("DELETE FROM files WHERE id = ? AND project_id = ?").bind(M_FILE_ID, M_PROJECT_ID).run()
+  // The extra file is cleaned up whether or not this seed brings it back, so a
+  // sign-in without the variable never meets the last tutorial run's file.
+  const demoFiles: DemoFile[] = [{ id: M_FILE_ID, name: M_FILE_NAME, book: "JHN", verses: VERSES }]
+  if (withExtras) demoFiles.push({ id: M_EXTRA_FILE_ID, name: M_EXTRA_FILE_NAME, book: "MRK", verses: EXTRA_VERSES })
+  for (const fileId of [M_FILE_ID, M_EXTRA_FILE_ID]) {
+    await db.prepare("DELETE FROM comments WHERE project_id = ? AND file_id = ?").bind(M_PROJECT_ID, fileId).run()
+    await db.prepare("DELETE FROM cells WHERE project_id = ? AND file_id = ?").bind(M_PROJECT_ID, fileId).run()
+    await db.prepare("DELETE FROM events WHERE project_id = ? AND file_id = ?").bind(M_PROJECT_ID, fileId).run()
+    await db.prepare("DELETE FROM files WHERE id = ? AND project_id = ?").bind(fileId, M_PROJECT_ID).run()
+  }
 
   const now = Date.now()
 
-  async function insertEvent(opts: { id: string; cellId: string | null; kind: string; payload: unknown }): Promise<void> {
+  async function insertEvent(opts: { fileId: string; id: string; cellId: string | null; kind: string; payload: unknown }): Promise<void> {
     seq += 1
     await db
       .prepare(
         `INSERT INTO events (id, schema_version, project_id, file_id, cell_id, kind, author, payload, client_ts, server_ts, parent_id, server_seq)
          VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
       )
-      .bind(opts.id, M_PROJECT_ID, M_FILE_ID, opts.cellId, opts.kind, M_USERNAME, JSON.stringify(opts.payload), now, now, seq)
+      .bind(opts.id, M_PROJECT_ID, opts.fileId, opts.cellId, opts.kind, M_USERNAME, JSON.stringify(opts.payload), now, now, seq)
       .run()
   }
 
-  // File-level genesis event — files.event_id is NOT NULL (AD-2 chain head).
-  const fileEventId = crypto.randomUUID()
-  await insertEvent({ id: fileEventId, cellId: null, kind: "file.create", payload: { name: M_FILE_NAME, book: "JHN" } })
+  for (const file of demoFiles) {
+    // File-level genesis event — files.event_id is NOT NULL (AD-2 chain head).
+    const fileEventId = crypto.randomUUID()
+    await insertEvent({ fileId: file.id, id: fileEventId, cellId: null, kind: "file.create", payload: { name: file.name, book: file.book } })
 
-  let totalWords = 0
-  let filled = 0
-  let approved = 0
-  let prevCellId: string | null = null
+    let totalWords = 0
+    let filled = 0
+    let approved = 0
+    let prevCellId: string | null = null
 
-  // Paired source/target rows. Each cell row gets a backing event (FK), and
-  // target rows pin the source event_id (AD-9 staleness basis). Column order
-  // matches the sync-worker's cells read/write contract.
-  for (const [ref, source, target] of VERSES) {
-    const cellId = crypto.randomUUID()
+    // Paired source/target rows. Each cell row gets a backing event (FK), and
+    // target rows pin the source event_id (AD-9 staleness basis). Column order
+    // matches the sync-worker's cells read/write contract.
+    for (const [ref, source, target] of file.verses) {
+      const cellId = crypto.randomUUID()
 
-    const srcEventId = crypto.randomUUID()
-    await insertEvent({ id: srcEventId, cellId, kind: "source.cell.commit", payload: { value: source, ref } })
+      const srcEventId = crypto.randomUUID()
+      await insertEvent({ fileId: file.id, id: srcEventId, cellId, kind: "source.cell.commit", payload: { value: source, ref } })
+      await db
+        .prepare(
+          `INSERT INTO cells (project_id, file_id, cell_id, side, value, value_html, type, canonical_ref, anchor_cell_id, event_id, source_event_id, last_editor, last_edit_at, validated, word_count, content_hash, lane_id)
+           VALUES (?, ?, ?, 'source', ?, NULL, 'verse', ?, ?, ?, NULL, ?, ?, 0, ?, NULL,
+                   (SELECT id FROM public.lanes WHERE project_id = ? AND role = 'source'))`,
+        )
+        .bind(M_PROJECT_ID, file.id, cellId, source, ref, prevCellId, srcEventId, M_USERNAME, now, words(source), M_PROJECT_ID)
+        .run()
+
+      const hasTarget = target.trim().length > 0
+      const tgtEventId = crypto.randomUUID()
+      await insertEvent({ fileId: file.id, id: tgtEventId, cellId, kind: "target.cell.commit", payload: { value: target, ref } })
+      await db
+        .prepare(
+          `INSERT INTO cells (project_id, file_id, cell_id, side, value, value_html, type, canonical_ref, anchor_cell_id, event_id, source_event_id, last_editor, last_edit_at, validated, word_count, content_hash, lane_id)
+           VALUES (?, ?, ?, 'target', ?, NULL, 'verse', ?, ?, ?, ?, ?, ?, ?, ?, NULL,
+                   (SELECT id FROM public.lanes WHERE project_id = ? AND role = 'target' AND legacy_tag = ?))`,
+        )
+        .bind(M_PROJECT_ID, file.id, cellId, target, ref, prevCellId, tgtEventId, srcEventId, M_USERNAME, now, hasTarget ? 1 : 0, words(target), M_PROJECT_ID, TARGET_LANG)
+        .run()
+
+      totalWords += words(source) + words(target)
+      if (hasTarget) { filled += 1; approved += 1 }
+      prevCellId = cellId
+    }
+
+    // files: 0012 shape — no file_type/source_language columns (those live in
+    // `meta`); event_id NOT NULL; meta NOT NULL. fileType is derived by the
+    // read route as kind ?? role ?? 'codex'.
+    const meta = JSON.stringify({ source_language: SOURCE_LANG, target_language: TARGET_LANG, import_format: "usfm" })
     await db
       .prepare(
-        `INSERT INTO cells (project_id, file_id, cell_id, side, value, value_html, type, canonical_ref, anchor_cell_id, event_id, source_event_id, last_editor, last_edit_at, validated, word_count, content_hash, lane_id)
-         VALUES (?, ?, ?, 'source', ?, NULL, 'verse', ?, ?, ?, NULL, ?, ?, 0, ?, NULL,
-                 (SELECT id FROM public.lanes WHERE project_id = ? AND role = 'source'))`,
+        `INSERT INTO files (id, project_id, name, role, kind, book_code, event_id,
+           cell_count, approved_count, word_count, last_edit_at, created_by, created_at, updated_at, meta, filled_count)
+         VALUES (?, ?, ?, 'target', 'scripture', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .bind(M_PROJECT_ID, M_FILE_ID, cellId, source, ref, prevCellId, srcEventId, M_USERNAME, now, words(source), M_PROJECT_ID)
+      .bind(file.id, M_PROJECT_ID, file.name, file.book, fileEventId, file.verses.length, approved, totalWords, now, M_USERNAME, now, now, meta, filled)
       .run()
-
-    const hasTarget = target.trim().length > 0
-    const tgtEventId = crypto.randomUUID()
-    await insertEvent({ id: tgtEventId, cellId, kind: "target.cell.commit", payload: { value: target, ref } })
-    await db
-      .prepare(
-        `INSERT INTO cells (project_id, file_id, cell_id, side, value, value_html, type, canonical_ref, anchor_cell_id, event_id, source_event_id, last_editor, last_edit_at, validated, word_count, content_hash, lane_id)
-         VALUES (?, ?, ?, 'target', ?, NULL, 'verse', ?, ?, ?, ?, ?, ?, ?, ?, NULL,
-                 (SELECT id FROM public.lanes WHERE project_id = ? AND role = 'target' AND legacy_tag = ?))`,
-      )
-      .bind(M_PROJECT_ID, M_FILE_ID, cellId, target, ref, prevCellId, tgtEventId, srcEventId, M_USERNAME, now, hasTarget ? 1 : 0, words(target), M_PROJECT_ID, TARGET_LANG)
-      .run()
-
-    totalWords += words(source) + words(target)
-    if (hasTarget) { filled += 1; approved += 1 }
-    prevCellId = cellId
   }
-
-  // files: 0012 shape — no file_type/source_language columns (those live in
-  // `meta`); event_id NOT NULL; meta NOT NULL. fileType is derived by the
-  // read route as kind ?? role ?? 'codex'.
-  const meta = JSON.stringify({ source_language: SOURCE_LANG, target_language: TARGET_LANG, import_format: "usfm" })
-  await db
-    .prepare(
-      `INSERT INTO files (id, project_id, name, role, kind, book_code, event_id,
-         cell_count, approved_count, word_count, last_edit_at, created_by, created_at, updated_at, meta, filled_count)
-       VALUES (?, ?, ?, 'target', 'scripture', 'JHN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .bind(M_FILE_ID, M_PROJECT_ID, M_FILE_NAME, fileEventId, VERSES.length, approved, totalWords, now, M_USERNAME, now, now, meta, filled)
-    .run()
 
   return { userId, orgId, projectId: M_PROJECT_ID }
 }
@@ -235,7 +264,7 @@ function gateOpen(c: { env: AuthHonoEnv["Bindings"] }): boolean {
 marketing.post("/seed", async (c) => {
   if (!gateOpen(c)) return c.json({ error: "Not found" }, 404)
   try {
-    const ids = await seedMarketing(c.env.AQUILLA_PG)
+    const ids = await seedMarketing(c.env.AQUILLA_PG, c.env.MARKETING_DEMO_EXTRAS === "1")
     return c.json({ ok: true, user: { id: ids.userId, username: M_USERNAME }, org: { id: ids.orgId, name: M_ORG_NAME }, project: { id: ids.projectId, name: M_PROJECT_NAME } })
   } catch (err) {
     console.error("[marketing-seed] failed:", err)
@@ -249,7 +278,7 @@ marketing.post("/login", async (c) => {
     return c.json({ error: "Authentication is not configured (SECRET_KEY/ALGORITHM)" }, 503)
   }
   try {
-    const ids = await seedMarketing(c.env.AQUILLA_PG)
+    const ids = await seedMarketing(c.env.AQUILLA_PG, c.env.MARKETING_DEMO_EXTRAS === "1")
     const jwt = new JWTService(c.env)
     const accessToken = await jwt.createAccessToken(M_USERNAME, undefined, ids.userId)
     return c.json({

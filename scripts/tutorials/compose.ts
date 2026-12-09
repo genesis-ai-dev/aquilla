@@ -1,8 +1,9 @@
 /**
  * Puts one tutorial video together: the opening card, the take inside the
- * Aquilla frame, the closing card, and each line's voice at the moment the
- * take held for it, evened to -16 LUFS. Pure functions build the plan and the
- * ffmpeg arguments (tested in tutorials.test.ts); `compose` runs them.
+ * Aquilla frame, the closing card, each line's voice at the moment the take
+ * held for it (evened to -16 LUFS), and a subtle tactile click SFX at each
+ * cursor click splash. Pure functions build the plan and the ffmpeg arguments
+ * (tested in tutorials.test.ts); `compose` runs them.
  */
 import { spawnSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
@@ -17,6 +18,12 @@ export interface TakeLine {
   voiced: boolean
 }
 
+export interface TakeClick {
+  /** ms since the take started, when the click ripple fired. */
+  t: number
+  kind?: "click" | "point"
+}
+
 export interface Take {
   id: string
   /** The recording, a .webm. */
@@ -26,10 +33,15 @@ export interface Take {
   /** The take's own length, after the prelude. */
   durationMs: number
   lines: TakeLine[]
+  /** Cursor clicks recorded during the take (point hovers are ignored for SFX). */
+  clicks?: readonly TakeClick[]
 }
 
 /** A line's voice file, by the line's key. A line without one is silent. */
 export type VoiceFiles = Record<string, string>
+
+/** Relative gain for tactile click SFX mixed over -16 LUFS normalized voice. */
+export const CLICK_SFX_VOLUME_DB = -6
 
 const seconds = (ms: number): string => (ms / 1000).toFixed(3)
 
@@ -58,10 +70,20 @@ export function buildVtt(take: Take): string {
 }
 
 /** The ffmpeg arguments for one video. */
-export function composeArgs(take: Take, cards: CardPaths, voice: VoiceFiles, out: string): string[] {
+export function composeArgs(
+  take: Take,
+  cards: CardPaths,
+  voice: VoiceFiles,
+  out: string,
+  clickSfx?: string | null,
+): string[] {
   const fade = seconds(FADE_MS)
   const main = seconds(take.durationMs)
   const voiced = take.lines.filter((line) => voice[line.key])
+  const activeClicks = clickSfx
+    ? (take.clicks ?? []).filter((click) => click.kind !== "point" && click.t >= 0 && click.t <= take.durationMs)
+    : []
+
   const inputs = [
     "-i", take.video,
     "-loop", "1", "-framerate", String(CANVAS.fps), "-i", cards.frame,
@@ -70,8 +92,10 @@ export function composeArgs(take: Take, cards: CardPaths, voice: VoiceFiles, out
     "-f", "lavfi", "-i", `color=c=${BRAND.ink}:s=${CANVAS.width}x${CANVAS.height}:r=${CANVAS.fps}`,
     "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
     ...voiced.flatMap((line) => ["-i", voice[line.key]]),
+    ...(activeClicks.length > 0 && clickSfx ? ["-i", clickSfx] : []),
   ]
   const FIRST_VOICE = 6
+  const CLICK_INPUT = FIRST_VOICE + voiced.length
 
   const video = [
     // The take, without the sign-in, at the window's size.
@@ -88,9 +112,10 @@ export function composeArgs(take: Take, cards: CardPaths, voice: VoiceFiles, out
   ]
 
   const total = seconds(totalMs(take))
-  const audio =
+  const baseLabel = activeClicks.length > 0 ? "base" : "a"
+  const voiceAudio =
     voiced.length === 0
-      ? [`[5:a]atrim=duration=${total}[a]`]
+      ? [`[5:a]atrim=duration=${total}[${baseLabel}]`]
       : [
           ...voiced.map((line, index) => {
             const at = INTRO_MS + line.t
@@ -98,13 +123,35 @@ export function composeArgs(take: Take, cards: CardPaths, voice: VoiceFiles, out
           }),
           `[5:a]atrim=duration=${total}[bed]`,
           `[bed]${voiced.map((_, index) => `[say${index}]`).join("")}amix=inputs=${voiced.length + 1}:duration=first:normalize=0,` +
-            `loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[a]`,
+            `loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[${baseLabel}]`,
         ]
+
+  // Mix calibrated click SFX *after* voice loudnorm so quiet beats never pump
+  // click volume up, and finish with a soft limiter so overlaps never clip.
+  const clickAudio =
+    activeClicks.length === 0
+      ? []
+      : activeClicks.length === 1
+        ? [
+            `[${CLICK_INPUT}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${CLICK_SFX_VOLUME_DB}dB,` +
+              `adelay=${INTRO_MS + activeClicks[0].t}|${INTRO_MS + activeClicks[0].t}[clk0]`,
+            `[base][clk0]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95,aresample=48000[a]`,
+          ]
+        : [
+            `[${CLICK_INPUT}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${CLICK_SFX_VOLUME_DB}dB,` +
+              `asplit=${activeClicks.length}${activeClicks.map((_, i) => `[clksrc${i}]`).join("")}`,
+            ...activeClicks.map((click, i) => {
+              const at = INTRO_MS + click.t
+              return `[clksrc${i}]adelay=${at}|${at}[clk${i}]`
+            }),
+            `[base]${activeClicks.map((_, i) => `[clk${i}]`).join("")}amix=inputs=${activeClicks.length + 1}:duration=first:normalize=0,` +
+              `alimiter=limit=0.95,aresample=48000[a]`,
+          ]
 
   return [
     "-y", "-hide_banner", "-loglevel", "error",
     ...inputs,
-    "-filter_complex", [...video, ...audio].join(";"),
+    "-filter_complex", [...video, ...voiceAudio, ...clickAudio].join(";"),
     "-map", "[v]", "-map", "[a]",
     "-r", String(CANVAS.fps),
     "-c:v", "libx264", "-preset", "medium", "-crf", "20",
@@ -131,9 +178,15 @@ export interface Composed {
 }
 
 /** Make `<base>.mp4`, `<base>.jpg` (the opening card) and `<base>.en.vtt`. */
-export function compose(take: Take, cards: CardPaths, voice: VoiceFiles, base: string): Composed {
+export function compose(
+  take: Take,
+  cards: CardPaths,
+  voice: VoiceFiles,
+  base: string,
+  clickSfx?: string | null,
+): Composed {
   const made: Composed = { mp4: `${base}.mp4`, poster: `${base}.jpg`, captions: `${base}.en.vtt` }
-  ffmpeg(composeArgs(take, cards, voice, made.mp4), `compose ${take.id}`)
+  ffmpeg(composeArgs(take, cards, voice, made.mp4, clickSfx), `compose ${take.id}`)
   ffmpeg(["-y", "-hide_banner", "-loglevel", "error", "-i", cards.intro, "-q:v", "3", made.poster], `poster ${take.id}`)
   writeFileSync(made.captions, buildVtt(take))
   return made

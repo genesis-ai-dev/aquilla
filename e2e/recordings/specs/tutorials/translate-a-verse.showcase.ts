@@ -13,33 +13,42 @@ tutorial("translate-a-verse", async (t) => {
   const row = ws.cellRow(EMPTY_VERSE)
   const target = row.locator('[data-cell-type="target"]').first()
 
+  await row.scrollIntoViewIfNeeded()
   await t.say("intro")
 
-  await row.scrollIntoViewIfNeeded()
-  await show.point(row.locator('[data-showcase="editor.source"]').first())
-  await t.say("find")
+  await t.say("find", async () => {
+    await show.point(row.locator('[data-showcase="editor.source"]').first())
+    await show.point(target)
+  })
 
-  await show.point(target)
-  await t.say("click")
-  await ws.activateTargetCell(EMPTY_VERSE)
+  await t.say("click", async () => {
+    await show.click(target, { real: false })
+    await ws.activateTargetCell(EMPTY_VERSE)
+  })
 
   // Typed while the line is said, at a pace a person can follow.
-  const typing = page.keyboard.type(TRANSLATION, { delay: 45 })
-  await t.say("type")
-  await typing
+  await t.say("type", async () => {
+    await page.keyboard.type(TRANSLATION, { delay: 45 })
+  })
 
-  // Leaving the cell saves it: wait for the server to take the write.
-  const saved = page.waitForResponse(
-    (response) => response.ok() && response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/events"),
-    { timeout: 20_000 },
-  )
-  await ws.blurEditor()
-  await saved
-  await expect(target).toContainText(TRANSLATION)
-  await t.say("save")
+  await t.say("save", async () => {
+    // Leaving the cell saves it: wait for the server to take the write.
+    const saved = page.waitForResponse(
+      (response) => response.ok() && response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/events"),
+      { timeout: 20_000 },
+    )
+    // Click beside this verse's own source text, not the page object's
+    // blurEditor(): that clicks the first row on the page, which scrolls the
+    // verse just typed out of view while the line about saving is said.
+    const beside = row.getByTestId("source-context-line").first()
+    await show.click(beside, { real: false })
+    await beside.click({ position: { x: 1, y: 1 } })
+    await saved
+    await expect(target).toContainText(TRANSLATION)
+  })
 
-  await ws.expectSelfValidated(EMPTY_VERSE)
-  await t.closeUp(target, async () => {
-    await t.say("outro")
+  await t.say("outro", async () => {
+    await ws.expectSelfValidated(EMPTY_VERSE)
+    await show.point(ws.validationToggle(EMPTY_VERSE))
   })
 })

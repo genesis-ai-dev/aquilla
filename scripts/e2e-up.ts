@@ -635,6 +635,8 @@ async function main(): Promise<void> {
     extraArgs: [
       "--persist-to", PERSIST_DIR,
       "--var", "WRANGLER_LOCAL:1",
+      // The tutorial videos' demo project gets its second file (marketing-seed.ts).
+      ...(process.env.MARKETING_DEMO_EXTRAS === "1" ? ["--var", "MARKETING_DEMO_EXTRAS:1"] : []),
       "--var", `BASE_URL:http://127.0.0.1:${VITE_PORT}`,
       "--var", "ADMIN_REQUIRE_ELEVATION:false",
       "--var", "ADMIN_TOTP_KEY:e2e-only-authenticator-encryption-key-not-for-hosted-use",

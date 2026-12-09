@@ -2,7 +2,9 @@ import { test, type Locator, type Page } from "@playwright/test"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { Showcase, type Target } from "../helpers/showcase"
+import { Showcase, type ClickMark, type Target } from "../helpers/showcase"
+import { TAKE } from "../../../scripts/tutorials/brand"
+import { auditScreenLeaks } from "../../../scripts/tutorials/quality"
 import { tutorialById, type TutorialDef, type TutorialId } from "./catalog"
 import { hashText, lookOf, steadyScreen } from "./look"
 
@@ -13,8 +15,20 @@ const VOICE_INDEX = path.resolve(__dirname, "../../../.video-staging/tutorials/v
 /** Mirrors M_PROJECT_ID in auth-worker/src/routes/marketing-seed.ts. */
 const DEMO_PROJECT = "demo-john"
 
-/** Quiet after a line, so two lines never run together. */
-const BREATH_MS = 350
+/** Natural breath after a line, so beats connect smoothly without feeling choppy. */
+const BREATH_MS = 260
+
+/** Tutorials are filmed at TAKE's size and the composer enlarges the take to
+ * fill the frame (scripts/tutorials/compose.ts). Asking for more pixels from
+ * the browser (a device scale factor of 1.5, a 1920-wide video) does not
+ * help: Playwright's recorder takes the screencast at CSS pixels and draws it
+ * in the corner of the bigger canvas, unscaled. */
+const VIEWPORT = { width: TAKE.width, height: TAKE.height }
+
+/** What a test stack shows that a viewer should not see: the environment tag
+ * ("LOCAL DEV" / "LOCAL BETA") and the build stamp in VersionBadge.tsx.
+ * Hidden, not removed, so nothing shifts in layout. */
+const HIDE_TEST_STACK = '[data-slot="version-tag"],[data-testid="environment-tag"]{visibility:hidden !important}'
 
 export interface LineMark {
   key: string
@@ -56,6 +70,7 @@ export class Tutorial {
   private readonly voice = loadVoice()
   private readonly lines: LineMark[] = []
   private readonly screens: string[] = []
+  private readonly rawScreens: { key: string; text: string }[] = []
   private readonly startedAt = Date.now()
 
   constructor(page: Page, def: TutorialDef) {
@@ -71,15 +86,28 @@ export class Tutorial {
     })
   }
 
-  /** Say one of the video's lines (catalog.ts) and hold while it is said. */
-  async say(key: string): Promise<void> {
+  /**
+   * Say one of the video's lines (catalog.ts) and hold while it is said.
+   * `during` is what happens on screen as it is said: it starts with the line,
+   * and `say` returns when both the voice and the action have finished. An
+   * action that runs between two lines is dead air; put it in a line.
+   */
+  async say(key: string, during?: () => Promise<void>, opts: { breathMs?: number } = {}): Promise<void> {
     const text = this.def.lines[key]
     if (!text) throw new Error(`tutorial ${this.def.id}: no line "${key}" in catalog.ts`)
     const spoken = this.voice[hashText(text)]
-    const ms = (spoken?.durationMs ?? guessSpokenMs(text)) + BREATH_MS
-    this.screens.push(steadyScreen(await this.page.locator("#root").ariaSnapshot()))
+    const breathMs = opts.breathMs ?? BREATH_MS
+    const ms = (spoken?.durationMs ?? guessSpokenMs(text)) + breathMs
+    const rawSnapshot = await this.page.locator("#root").ariaSnapshot()
+    this.rawScreens.push({ key, text: rawSnapshot })
+    this.screens.push(steadyScreen(rawSnapshot))
     this.lines.push({ key, text, t: Date.now() - this.startedAt, ms, voiced: Boolean(spoken) })
-    await this.show.caption(text, { holdMs: ms })
+    const held = this.show.caption(text, { holdMs: ms })
+    if (!during) return held
+    // Let both finish, so a failed action does not leave the caption half held.
+    const [hold, action] = await Promise.allSettled([held, during()])
+    if (action.status === "rejected") throw action.reason
+    if (hold.status === "rejected") throw hold.reason
   }
 
   /** Lead the eye to something without clicking it. */
@@ -101,6 +129,8 @@ export class Tutorial {
   async finish(verified: boolean, preludeMs: number, videoPath: string): Promise<void> {
     const said = new Set(this.lines.map((line) => line.key))
     const unsaid = Object.keys(this.def.lines).filter((key) => !said.has(key))
+    const leaks = auditScreenLeaks(this.rawScreens)
+    const clicks: readonly ClickMark[] = this.show.getClicks()
     await this.show.save(verified && unsaid.length === 0, {
       tutorial: {
         id: this.def.id,
@@ -111,6 +141,8 @@ export class Tutorial {
         // Where Playwright writes this take's recording, from the output folder.
         video: path.relative(path.resolve(__dirname, "../output"), videoPath),
         lines: this.lines,
+        clicks,
+        leaks,
         unsaid,
         look: lookOf(this.screens),
         voiced: this.lines.length > 0 && this.lines.every((line) => line.voiced),
@@ -138,17 +170,30 @@ export class Tutorial {
  */
 export function tutorial(id: TutorialId, body: (t: Tutorial) => Promise<void>): void {
   const def = tutorialById(id)
+  // `video` cannot be set inside a describe group, so this is the file's own:
+  // each tutorial is a spec file of its own, and the other takes keep the
+  // config's frame.
+  test.use({ viewport: VIEWPORT, video: { mode: "on", size: VIEWPORT } })
   test(`Tutorial · ${def.title}`, async ({ page, baseURL }, testInfo) => {
     const pageOpenedAt = Date.now()
     test.setTimeout(180_000)
 
     // The curated demo project, seeded again at each sign-in
     // (auth-worker/src/routes/marketing-seed.ts), so every video starts from
-    // the same six verses whatever ran before it.
+    // the same verses whatever ran before it.
     await page.context().addCookies([{ name: "aq_hint", value: "1", url: baseURL ?? "http://127.0.0.1:6173" }])
     await page.goto("/__marketing/login")
     await page.waitForURL(new RegExp(`/project/${DEMO_PROJECT}`), { timeout: 45_000 })
-    await page.locator('[data-showcase="editor.source"]').first().waitFor({ state: "visible", timeout: 30_000 })
+    const editor = page.locator('[data-showcase="editor.source"]').first()
+    // A project with one file opens it by itself. With two (the tutorial demo
+    // has John 1 and Mark) the editor waits for a pick: every video starts on
+    // John 1, as it would for a person who had opened it.
+    const opened = await editor.waitFor({ state: "visible", timeout: 8_000 }).then(() => true, () => false)
+    if (!opened) {
+      await page.locator('[data-showcase="sidebar.file"]').filter({ hasText: "John 1" }).first().click()
+      await editor.waitFor({ state: "visible", timeout: 30_000 })
+    }
+    await page.addStyleTag({ content: HIDE_TEST_STACK })
 
     const t = new Tutorial(page, def)
     const preludeMs = Date.now() - pageOpenedAt

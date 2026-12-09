@@ -31,15 +31,17 @@ export const BRAND = {
  * layout should film every video again; a change that only makes new films
  * look better leaves it, and each video picks it up when it is next filmed.
  */
-export const FRAME = 1
+export const FRAME = 2
 
 /** The finished video, 16:9. */
 export const CANVAS = { width: 1920, height: 1080, fps: 30 } as const
 
-/** The recording (e2e/config/playwright.config.recordings.ts films 1280x800)
- * sits in a window under the title, 1.1 times its size. */
-export const WINDOW = { x: 256, y: 152, width: 1408, height: 880, radius: 18 } as const
+/** What a tutorial take is filmed at (e2e/recordings/tutorials/tutorial.ts),
+ * and how it is placed: edge to edge, 1.5 times its size (enlarged by the
+ * composer), under a slim title strip. */
+export const TAKE = { width: 1280, height: 676, scale: 1.5 } as const
+export const WINDOW = { x: 0, y: 66, width: 1920, height: 1014 } as const
 
-export const INTRO_MS = 2000
-export const OUTRO_MS = 2600
+export const INTRO_MS = 1200
+export const OUTRO_MS = 2000
 export const FADE_MS = 300

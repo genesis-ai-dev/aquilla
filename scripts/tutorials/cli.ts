@@ -22,8 +22,10 @@ import { TUTORIALS, type TutorialDef } from "../../e2e/recordings/tutorials/cata
 import { hashText } from "../../e2e/recordings/tutorials/look"
 import { FRAME } from "./brand"
 import { drawCards } from "./cards"
-import { compose, totalMs, type Take, type TakeLine, type VoiceFiles } from "./compose"
+import { ensureClickSfx } from "./click"
+import { compose, totalMs, type Take, type TakeClick, type TakeLine, type VoiceFiles } from "./compose"
 import { plan, type Filmed, type VideoManifest } from "./manifest"
+import { auditPacing, type ScreenLeak } from "./quality"
 import { makeVoice, readVoiceIndex } from "./voice"
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -52,11 +54,14 @@ interface Storyboard {
   generatedAt: string
   verified: boolean
   durationMs: number
+  clicks?: TakeClick[]
   tutorial?: {
     id: string
     preludeMs: number
     video: string | null
     lines: TakeLine[]
+    clicks?: TakeClick[]
+    leaks?: ScreenLeak[]
     look: string
     voiced: boolean
   }
@@ -79,7 +84,11 @@ function scriptOf(tutorial: TutorialDef): string {
 
 function film(tutorials: TutorialDef[]): boolean {
   const titles = tutorials.map((tutorial) => tutorial.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")
-  const run = spawnSync("pnpm", ["run", "record", "-g", `Tutorial · (${titles})$`], { cwd: REPO_ROOT, stdio: "inherit" })
+  // The tutorials' own pacing: the app's actions are slowed less than a
+  // marketing take's, so the voice is not left waiting on the browser; and the
+  // demo project gets its second file (auth-worker/src/routes/marketing-seed.ts).
+  const env = { ...process.env, RECORD_SLOWMO: process.env.RECORD_SLOWMO ?? "120", MARKETING_DEMO_EXTRAS: "1" }
+  const run = spawnSync("pnpm", ["run", "record", "-g", `Tutorial · (${titles})$`], { cwd: REPO_ROOT, stdio: "inherit", env })
   return run.status === 0
 }
 
@@ -130,6 +139,8 @@ async function main(): Promise<void> {
   }
 
   const index = readVoiceIndex(VOICE_DIR)
+  const clickSfx = ensureClickSfx(WORK)
+  const strictQuality = flag("--strict-quality")
   const filmed: Filmed[] = []
   for (const tutorial of tutorials) {
     const board = readStoryboard(tutorial.id)
@@ -138,12 +149,15 @@ async function main(): Promise<void> {
       problems.push(`${tutorial.id}: no verified take, so the film that is up stays up`)
       continue
     }
+    const clicks = shot.clicks ?? board.clicks ?? []
+    const realClicks = clicks.filter((c) => c.kind !== "point")
     const take: Take = {
       id: tutorial.id,
       video: path.join(OUT, shot.video),
       preludeMs: shot.preludeMs,
       durationMs: board.durationMs,
       lines: shot.lines,
+      clicks,
     }
     const voiceFiles: VoiceFiles = {}
     for (const line of shot.lines) {
@@ -153,8 +167,23 @@ async function main(): Promise<void> {
     const dir = path.join(PUBLISH_DIR, tutorial.id)
     mkdirSync(dir, { recursive: true })
     const cards = await drawCards(REPO_ROOT, WORK, tutorial.id, tutorial.title)
-    const made = compose(take, cards, voiceFiles, path.join(dir, tutorial.id))
-    console.log(`[tutorials] ${tutorial.id}: ${path.relative(REPO_ROOT, made.mp4)} (${(totalMs(take) / 1000).toFixed(1)}s${shot.voiced ? "" : ", no voice"})`)
+    const made = compose(take, cards, voiceFiles, path.join(dir, tutorial.id), clickSfx)
+    const pacing = auditPacing(board.durationMs, shot.lines)
+    const leaks = shot.leaks ?? []
+    console.log(
+      `[tutorials] ${tutorial.id}: ${path.relative(REPO_ROOT, made.mp4)} ` +
+        `(${(totalMs(take) / 1000).toFixed(1)}s, spoken ${(pacing.spokenRatio * 100).toFixed(0)}%, ` +
+        `max gap ${(pacing.maxGapMs / 1000).toFixed(2)}s, ${realClicks.length} clicks${shot.voiced ? "" : ", no voice"})`,
+    )
+    for (const issue of pacing.issues) {
+      console.warn(`[tutorials] ⚠ ${tutorial.id} pacing: ${issue}`)
+      if (strictQuality) problems.push(`${tutorial.id}: ${issue}`)
+    }
+    for (const leak of leaks) {
+      const msg = `${leak.kind} "${leak.match}" visible on line "${leak.key}"`
+      console.warn(`[tutorials] ⚠ ${tutorial.id} leak: ${msg}`)
+      if (strictQuality) problems.push(`${tutorial.id}: ${msg}`)
+    }
     filmed.push({
       id: tutorial.id,
       title: tutorial.title,

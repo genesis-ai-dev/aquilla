@@ -16,6 +16,11 @@ export interface CaptionMark {
   t: number
   text: string
 }
+export interface ClickMark {
+  /** ms since the take started, captured when the visual ripple fires */
+  t: number
+  kind: "click" | "point"
+}
 
 export interface ShowcaseOpts {
   /** Persona slug from docs/distribution/PERSONAS.md, e.g. "p1-field-translator". */
@@ -78,6 +83,7 @@ export class Showcase {
   private readonly startedAt = Date.now()
   private readonly chapters: ChapterMark[] = []
   private readonly captions: CaptionMark[] = []
+  private readonly clicks: ClickMark[] = []
   private overlayReady = false
   private zoomed = false
 
@@ -233,8 +239,14 @@ export class Showcase {
     await this.page.waitForTimeout(ms + 120)
   }
 
-  /** Pulse a click ripple at a screen point. */
-  private async ripple(pt: { x: number; y: number }): Promise<void> {
+  /** Returns recorded click/point timestamps (ms since the take started). */
+  getClicks(): readonly ClickMark[] {
+    return this.clicks
+  }
+
+  /** Pulse a click ripple at a screen point and log its timestamp. */
+  private async ripple(pt: { x: number; y: number }, kind: ClickMark["kind"] = "click"): Promise<void> {
+    this.clicks.push({ t: this.now(), kind })
     await this.page.evaluate(
       ([x, y]) => {
         const r = document.getElementById("__showcase_ring")
@@ -253,14 +265,14 @@ export class Showcase {
   /** Lead the eye: glide the cursor to a target and pulse a ring, no click. */
   async point(target: Target, { ms = 700 }: { ms?: number } = {}): Promise<void> {
     await this.cursorTo(target, { ms })
-    await this.ripple(await this.resolvePoint(target))
+    await this.ripple(await this.resolvePoint(target), "point")
   }
 
   /** Glide to a target, punctuate with a ripple, then perform the real click. */
   async click(target: Target, { ms = 700, real = true }: { ms?: number; real?: boolean } = {}): Promise<void> {
     const pt = await this.resolvePoint(target)
     await this.cursorTo(pt, { ms })
-    await this.ripple(pt)
+    await this.ripple(pt, "click")
     if (!real) return
     if (isLocator(target)) await target.click()
     else if (typeof target === "string") await this.page.locator(this.toSelector(target)).first().click()
@@ -345,6 +357,7 @@ export class Showcase {
           durationMs: this.now(),
           chapters: this.chapters,
           captions: this.captions,
+          clicks: this.clicks,
           generatedAt: new Date().toISOString(),
           ...extra,
         },

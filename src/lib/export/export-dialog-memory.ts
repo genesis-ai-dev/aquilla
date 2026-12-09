@@ -54,6 +54,10 @@ export interface ExportDialogMemory {
   /** AQU-2502: Audio by line adds session files for studios (a REAPER
    *  project, the XML Premiere and Resolve open, Audacity labels). */
   lineSessionFiles: boolean
+  /** AQU-2489 (Sam, Nov 9): the file format of the joined audio exports (Full
+   *  episode, By character, By chapter), a format module id. Checked against
+   *  what this browser can write where it is shown (AudioFormatOption). */
+  audioFormat: string
 }
 
 export const DEFAULT_EXPORT_MEMORY: ExportDialogMemory = {
@@ -73,6 +77,7 @@ export const DEFAULT_EXPORT_MEMORY: ExportDialogMemory = {
   // 1:03.05 exported at 1:04.22). A voice-only dub opts into "no-overlap".
   episodeLayout: "timed",
   lineSessionFiles: false,
+  audioFormat: "wav-16-48k-mono",
 }
 
 interface Entry {
@@ -130,6 +135,9 @@ export function normalizeExportMemory(raw: unknown): ExportDialogMemory {
     monoLoudness: oneOf(v.monoLoudness, MONO_LOUDNESS, DEFAULT_EXPORT_MEMORY.monoLoudness),
     episodeLayout: oneOf(v.episodeLayout, EPISODE_LAYOUTS, DEFAULT_EXPORT_MEMORY.episodeLayout),
     lineSessionFiles: bool(v.lineSessionFiles, false),
+    audioFormat: typeof v.audioFormat === "string" && /^(wav|mp3|m4a)-[a-z0-9-]+$/.test(v.audioFormat)
+      ? v.audioFormat
+      : DEFAULT_EXPORT_MEMORY.audioFormat,
   }
 }
 

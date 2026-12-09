@@ -855,6 +855,11 @@ export const importExport = defineNamespace({
     // AQU-2502 (review finding 1, Nov 9): under the WAV box while session
     // files hold it ticked.
     "importExport.dialog.lineAudioWavForSession": "Studio programs need WAV.",
+    // AQU-2489 (Sam, Nov 9, q13 and q22): the joined audio exports' format.
+    "importExport.dialog.audioFormat": "Format",
+    "importExport.dialog.audioFormatInfoLabel": "About this format",
+    "importExport.dialog.audioFormatMp3Info":
+      "An MP3 comes out very slightly quieter than the WAV, so it can't clip in a player. In some players an MP3 starts a few hundredths of a second late, so export a mix that has to line up with picture as WAV.",
     "importExport.dialog.chapterStitchPreview":
       "{clips} verses recorded · {chapters} chapters",
     "importExport.status.stitchingChapterAudio": "Stitching chapter audio…",
@@ -3191,6 +3196,15 @@ export const importExport = defineNamespace({
           "Short reason shown under the convert-to-WAV checkbox while the session-files checkbox is ticked: " +
           "the WAV box is then held ticked, because the editing programs a studio opens the session in " +
           "need every recording as a WAV file.",
+      },
+      "importExport.dialog.audioFormat": {
+        description: "Label of the file-format menu in the Audio export (Full episode, By character, By chapter). Its choices are technical names such as 'WAV, 24-bit, 48 kHz, stereo', shown as they are.",
+      },
+      "importExport.dialog.audioFormatInfoLabel": {
+        description: "Screen-reader name of the (i) beside 'Format'; it opens a note about the chosen format.",
+      },
+      "importExport.dialog.audioFormatMp3Info": {
+        description: "Note that opens under the (i) when an MP3 format is chosen. 'MP3' and 'WAV' are file kinds: keep them.",
       },
       "importExport.dialog.lineSessionFilesInfo": {
         description:

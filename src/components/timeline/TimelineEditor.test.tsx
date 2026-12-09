@@ -460,9 +460,8 @@ describe("TimelineEditor", () => {
     // "Link film" button, so the menu holds no Film row for them.
     fireEvent.click(screen.getByTestId("tl-link-film"))
     expect(onRequestLinkVideo).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByTestId("tl-sources-menu"))
-    expect(screen.queryByRole("menuitem", { name: /Film/ })).toBeNull()
-    expect(screen.getByRole("menuitem", { name: /Subtitles/ })).toBeInTheDocument()
+    // One film button at a time: the film's menu waits until a film is linked.
+    expect(screen.queryByTestId("tl-sources-menu")).toBeNull()
     first.unmount()
 
     // Someone who may not link has no button; the row says the film's state
@@ -515,12 +514,13 @@ describe("TimelineEditor", () => {
 
   // 2026-12-03: people could not find the Film row behind the icon-only
   // Sources button, so a file with no film says "Link film" in the bar.
-  it("shows a labelled Link film button only while the file has no film and the user may link one", () => {
+  it("shows a named Link film button only while the file has no film and the user may link one", () => {
     const onRequestLinkVideo = vi.fn()
     const props = { fileId: "f2", editable: true, cells: [], onRetimeSubtitle: () => {}, onRequestLinkVideo }
     const { rerender } = render(<TimelineEditor {...props} coreMediaUrl={null} />)
     const button = screen.getByTestId("tl-link-film")
-    expect(button).toHaveTextContent("Link film")
+    // Its icon alone, named for screen readers and on hover.
+    expect(button).toHaveAttribute("aria-label", "Link film")
     fireEvent.click(button)
     expect(onRequestLinkVideo).toHaveBeenCalledTimes(1)
 

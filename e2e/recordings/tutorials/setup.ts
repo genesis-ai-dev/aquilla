@@ -1,7 +1,8 @@
-import { expect, type Page } from "@playwright/test"
+import { expect, type Locator, type Page } from "@playwright/test"
 import { readdirSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import type { Showcase } from "../helpers/showcase"
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures")
 export const PSALM_1 = path.join(FIXTURES, "psalm-1.usfm")
@@ -40,5 +41,22 @@ export function startOn(path: string, ready: (page: Page) => Promise<unknown>) {
   return async (page: Page): Promise<void> => {
     await page.goto(path)
     await ready(page)
+  }
+}
+
+/**
+ * Click a neutral, non-editable spot in the source text column (well below the
+ * top `source-context-line` / `Edit label` button) so the active target cell
+ * blurs and autosaves without accidentally opening label-edit mode.
+ */
+export async function clickOutsideTarget(row: Locator, show?: Showcase): Promise<void> {
+  const source = row.locator('[data-showcase="editor.source"]').first()
+  const box = await source.boundingBox()
+  if (!box) throw new Error("clickOutsideTarget: source cell has no bounding box")
+  const pt = { x: box.x + box.width * 0.5, y: box.y + Math.max(box.height - 10, 28) }
+  if (show) {
+    await show.click(pt)
+  } else {
+    await row.page().mouse.click(pt.x, pt.y)
   }
 }

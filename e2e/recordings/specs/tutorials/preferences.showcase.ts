@@ -19,10 +19,10 @@ tutorial("preferences", async (t) => {
   })
 
   await t.say("look", async () => {
-    await show.click(page.getByRole("combobox", { name: "Theme" }))
-    await page.getByRole("option", { name: "Dark", exact: true }).click()
-    await show.click(page.getByRole("combobox", { name: "App font size" }))
-    await page.getByRole("option", { name: "Large", exact: true }).click()
+    await show.click(page.getByRole("combobox", { name: "Theme" }), { ms: 380 })
+    await show.click(page.getByRole("option", { name: "Dark", exact: true }), { ms: 300 })
+    await show.click(page.getByRole("combobox", { name: "App font size" }), { ms: 380 })
+    await show.click(page.getByRole("option", { name: "Large", exact: true }), { ms: 300 })
   })
 
   await t.say("language", async () => {

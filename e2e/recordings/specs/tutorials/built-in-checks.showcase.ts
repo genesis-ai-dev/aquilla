@@ -1,5 +1,6 @@
 import { expect } from "@playwright/test"
 import { Workspace } from "../../../helpers/page-objects/Workspace"
+import { clickOutsideTarget } from "../../tutorials/setup"
 import { tutorial } from "../../tutorials/tutorial"
 
 /** John 1:2. Its source ends with a period, and so does its translation. */
@@ -21,16 +22,19 @@ tutorial("built-in-checks", async (t) => {
     await ws.activateTargetCell(VERSE)
     await page.keyboard.press("End")
     await page.keyboard.press("Backspace")
-    const beside = row.getByTestId("source-context-line").first()
-    await beside.click({ position: { x: 1, y: 1 } })
+    await clickOutsideTarget(row)
     await expect(target).toContainText(WITHOUT_PERIOD)
     await expect(flag).toBeVisible({ timeout: 10_000 })
-    await show.point(flag)
+    await t.closeUp(flag, async () => {
+      await show.point(flag)
+    }, 1.35)
   })
 
   await t.say("open", async () => {
-    await show.click(flag)
-    await expect(page.getByText(/End punctuation/).first()).toBeVisible({ timeout: 8_000 })
+    await t.closeUp(flag, async () => {
+      await show.click(flag)
+      await expect(page.getByText(/End punctuation/).first()).toBeVisible({ timeout: 8_000 })
+    }, 1.35)
   })
 
   await t.say("file", async () => {
@@ -39,7 +43,7 @@ tutorial("built-in-checks", async (t) => {
     await show.click(fileOptions)
     const checkFile = page.getByRole("menuitemcheckbox", { name: /^Check file/ })
     await expect(checkFile).toBeVisible()
-    await show.click(checkFile)
+    await show.click(checkFile, { ms: 380 })
     await page.keyboard.press("Escape")
     await expect(page.getByText("File check", { exact: true })).toBeVisible()
     await show.point(page.getByText("End punctuation", { exact: true }).last())
@@ -51,8 +55,7 @@ tutorial("built-in-checks", async (t) => {
     await ws.activateTargetCell(VERSE)
     await page.keyboard.press("End")
     await page.keyboard.type(".")
-    const beside = row.getByTestId("source-context-line").first()
-    await beside.click({ position: { x: 1, y: 1 } })
+    await clickOutsideTarget(row)
     await expect(flag).toBeHidden({ timeout: 10_000 })
     // Close the File check drawer (never matching the file tab's "Close John 1").
     const closeDrawer = page.getByRole("button", { name: /^(Close|Close file check|Close panel)$/i }).filter({ visible: true }).first()

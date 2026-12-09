@@ -29,7 +29,7 @@ tutorial("find-your-way-around", async (t) => {
     await show.click(chapterPicker)
     const chapterTwo = page.getByRole("option", { name: /Mark 2/ })
     await expect(chapterTwo).toBeVisible()
-    await show.click(chapterTwo)
+    await show.click(chapterTwo, { ms: 380 })
     // The picker moves the view to the chapter: its first verse comes on screen.
     await expect(
       page.locator('[data-showcase="editor.source"]').filter({ hasText: "And again he entered into Capernaum" }),
@@ -37,8 +37,10 @@ tutorial("find-your-way-around", async (t) => {
   })
 
   await t.say("progress", async () => {
-    await show.point(progress)
-    await expect(progress).toContainText(/translated/)
+    await t.closeUp(progress, async () => {
+      await show.point(progress)
+      await expect(progress).toContainText(/translated/)
+    }, 1.35)
   })
 
   await t.say("outro")

@@ -246,8 +246,9 @@ export class Showcase {
     return this.clicks
   }
 
-  /** Pulse a click ripple at a screen point and log its timestamp. */
-  private async ripple(pt: { x: number; y: number }, kind: ClickMark["kind"] = "click"): Promise<void> {
+  /** Pulse a click ripple at a screen point and log its timestamp (non-blocking
+   * so the visual cue, audible click SFX, and actual UI click land simultaneously). */
+  private async fireRipple(pt: { x: number; y: number }, kind: ClickMark["kind"] = "click"): Promise<void> {
     this.clicks.push({ t: this.now(), kind })
     await this.page.evaluate(
       ([x, y]) => {
@@ -261,62 +262,67 @@ export class Showcase {
       },
       [pt.x, pt.y] as const,
     )
-    await this.page.waitForTimeout(560)
   }
 
-  /** Lead the eye: glide the cursor to a target and pulse a ring, no click. */
-  async point(target: Target, { ms = 700 }: { ms?: number } = {}): Promise<void> {
+  /** Lead the eye: glide the cursor smoothly to a target without pulsing a click ring. */
+  async point(target: Target, { ms = 520 }: { ms?: number } = {}): Promise<void> {
     await this.cursorTo(target, { ms })
-    await this.ripple(await this.resolvePoint(target), "point")
   }
 
-  /** Glide to a target, punctuate with a ripple, then perform the real click. */
-  async click(target: Target, { ms = 700, real = true }: { ms?: number; real?: boolean } = {}): Promise<void> {
+  /** Glide to a target, then fire the visual click ring, audible click mark,
+   * and real click simultaneously. */
+  async click(
+    target: Target,
+    { ms = 520, real = true, button = "left" }: { ms?: number; real?: boolean; button?: "left" | "right" } = {},
+  ): Promise<void> {
     const pt = await this.resolvePoint(target)
     await this.cursorTo(pt, { ms })
-    await this.ripple(pt, "click")
+    await this.fireRipple(pt, "click")
     if (!real) return
-    if (isLocator(target)) await target.click()
-    else if (typeof target === "string") await this.page.locator(this.toSelector(target)).first().click()
-    else await this.page.mouse.click(pt.x, pt.y)
+    if (isLocator(target)) await target.click({ button })
+    else if (typeof target === "string") await this.page.locator(this.toSelector(target)).first().click({ button })
+    else await this.page.mouse.click(pt.x, pt.y, { button })
+    await this.page.waitForTimeout(180)
   }
 
-  /** Magnify the app around a target (visual emphasis on #root only — the
-   * overlay stays crisp). Always zooms from the unzoomed state for correct
-   * transform-origin math. */
+  /** Magnify the app smoothly around a target (visual emphasis on #root only —
+   * the overlay stays crisp). Clamps transform-origin inside #root so zooming
+   * never exposes viewport edges. */
   async zoomTo(
     target: Target,
-    { scale = 1.6, ms = 650 }: { scale?: number; ms?: number } = {},
+    { scale = 1.35, ms = 580 }: { scale?: number; ms?: number } = {},
   ): Promise<void> {
     await this.ensureOverlay()
-    if (this.zoomed) await this.zoomReset({ ms: 280 })
+    if (this.zoomed) await this.zoomReset({ ms: 260 })
     const pt = await this.resolvePoint(target)
     await this.page.evaluate(
       ([x, y, scale, ms]) => {
         const root = document.getElementById("root")
         if (!root) return
         const rb = root.getBoundingClientRect()
-        root.style.transition = `transform ${ms}ms cubic-bezier(.22,.61,.36,1)`
-        root.style.transformOrigin = `${x - rb.left}px ${y - rb.top}px`
+        const ox = Math.max(0, Math.min(rb.width, x - rb.left))
+        const oy = Math.max(0, Math.min(rb.height, y - rb.top))
+        root.style.transition = `transform ${ms}ms cubic-bezier(0.4,0,0.2,1)`
+        root.style.transformOrigin = `${ox}px ${oy}px`
         root.style.transform = `scale(${scale})`
       },
       [pt.x, pt.y, scale, ms] as const,
     )
     this.zoomed = true
-    await this.page.waitForTimeout(ms + 120)
+    await this.page.waitForTimeout(ms + 60)
   }
 
-  /** Ease the app back to 1×. */
-  async zoomReset({ ms = 520 }: { ms?: number } = {}): Promise<void> {
+  /** Ease the app smoothly back to 1×. */
+  async zoomReset({ ms = 480 }: { ms?: number } = {}): Promise<void> {
     if (!this.zoomed) return
     await this.page.evaluate((ms) => {
       const root = document.getElementById("root")
       if (!root) return
-      root.style.transition = `transform ${ms}ms cubic-bezier(.22,.61,.36,1)`
+      root.style.transition = `transform ${ms}ms cubic-bezier(0.4,0,0.2,1)`
       root.style.transform = "none"
     }, ms)
     this.zoomed = false
-    await this.page.waitForTimeout(ms + 80)
+    await this.page.waitForTimeout(ms + 50)
   }
 
   /** Strip the overlay and persist the storyboard contract for assembly.

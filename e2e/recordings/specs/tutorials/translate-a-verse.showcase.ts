@@ -1,5 +1,6 @@
 import { expect } from "@playwright/test"
 import { Workspace } from "../../../helpers/page-objects/Workspace"
+import { clickOutsideTarget } from "../../tutorials/setup"
 import { tutorial } from "../../tutorials/tutorial"
 
 // John 1:6, Louis Segond 1910 (public domain), as the demo's other verses are.
@@ -17,8 +18,9 @@ tutorial("translate-a-verse", async (t) => {
   await t.say("intro")
 
   await t.say("find", async () => {
-    await show.point(row.locator('[data-showcase="editor.source"]').first())
-    await show.point(target)
+    await t.closeUp(target, async () => {
+      await show.point(target)
+    }, 1.3)
   })
 
   await t.say("click", async () => {
@@ -33,18 +35,19 @@ tutorial("translate-a-verse", async (t) => {
       (response) => response.ok() && response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/events"),
       { timeout: 20_000 },
     )
-    // Click beside this verse's own source text, not the page object's
-    // blurEditor(): that clicks the first row on the page, which scrolls the
-    // verse just typed out of view while the line about saving is said.
-    const beside = row.getByTestId("source-context-line").first()
-    await show.click(beside, { real: false })
-    await beside.click({ position: { x: 1, y: 1 } })
+    // Click a neutral spot in the source text column (well below the editable
+    // verse label header) so autosave triggers cleanly without entering label edit.
+    await clickOutsideTarget(row, show)
     await saved
     await expect(target).toContainText(TRANSLATION)
+    await expect(row.locator("input")).toHaveCount(0)
   })
 
   await t.say("outro", async () => {
     await ws.expectSelfValidated(EMPTY_VERSE)
-    await show.point(ws.validationToggle(EMPTY_VERSE))
+    const check = ws.validationToggle(EMPTY_VERSE)
+    await t.closeUp(check, async () => {
+      await show.point(check)
+    }, 1.35)
   })
 })

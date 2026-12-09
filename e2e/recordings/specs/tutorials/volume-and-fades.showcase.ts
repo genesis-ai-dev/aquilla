@@ -9,12 +9,11 @@ tutorial("volume-and-fades", async (t) => {
   await t.say("intro")
 
   await t.say("open", async () => {
-    await show.point(take)
-    await take.click({ button: "right" })
+    await show.click(take, { button: "right" })
     const edit = page.getByRole("menuitem", { name: /Edit in the Station/ })
     await expect(edit).toBeVisible()
-    await show.click(edit)
-    await show.click(page.getByTestId("dock-full-lr"))
+    await show.click(edit, { ms: 380 })
+    await show.click(page.getByTestId("dock-full-lr"), { ms: 380 })
     await expect(page.getByTestId("station-lane")).toBeVisible()
   })
 

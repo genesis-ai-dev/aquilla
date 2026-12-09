@@ -321,17 +321,17 @@ describe("tutorial videos", () => {
     })
   })
 
-  it("selects OpenRouter MAI-Voice-2.1 Harper by default and keeps plain spelling for non-Gemini OpenRouter models", () => {
+  it("selects OpenRouter MAI-Voice-2.1 Harper by default and maps Aquilla to phonetic Akwilla", () => {
     const orDefault = speaker({ OPENROUTER_API_KEY: "sk-or-test" })
     expect(orDefault).toMatchObject({
       model: "microsoft/mai-voice-2.1",
       voice: "openrouter:en-US-Harper:MAI-Voice-2.1",
       style: "",
       extension: "wav",
-      sayAs: {},
+      sayAs: { Aquilla: "Akwilla" },
     })
     expect(spokenText("Export USFM or DOCX from Paratext into Aquilla.", orDefault!.sayAs)).toBe(
-      "Export USFM or DOCX from Paratext into Aquilla.",
+      "Export USFM or DOCX from Paratext into Akwilla.",
     )
 
     const orGemini = speaker({

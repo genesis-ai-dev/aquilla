@@ -14,13 +14,13 @@ tutorial("add-a-language-lane", async (t) => {
 
   await t.say("add", async () => {
     const add = page.getByRole("button", { name: "Add language lane" })
-    await show.click(add)
+    await show.click(add, { ms: 380 })
     const language = page.getByPlaceholder(/Traditional Han/).first()
     await language.scrollIntoViewIfNeeded()
     await language.fill("Spanish")
     const match = page.getByRole("option", { name: /^Spanish/ }).first()
     if (await match.waitFor({ state: "visible", timeout: 2_000 }).then(() => true, () => false)) {
-      await match.click()
+      await show.click(match, { ms: 300 })
     }
   })
 

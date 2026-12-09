@@ -15,7 +15,9 @@ tutorial("media-view", async (t) => {
   })
 
   await t.say("timeline", async () => {
-    await show.point(firstTake)
+    await t.closeUp(firstTake, async () => {
+      await show.point(firstTake)
+    }, 1.3)
   })
 
   await t.say("source", async () => {

@@ -1,5 +1,6 @@
 import { expect, type Page } from "@playwright/test"
 import { Workspace } from "../../../helpers/page-objects/Workspace"
+import { clickOutsideTarget } from "../../tutorials/setup"
 import { tutorial } from "../../tutorials/tutorial"
 
 /** Where a word sits on screen, inside the first element matching `selector`. */
@@ -48,17 +49,18 @@ tutorial("terminology", async (t) => {
     await expect(rendering).toBeVisible()
     await show.click(rendering)
     await rendering.pressSequentially("Parole", { delay: 35 })
-    await show.click(page.getByRole("button", { name: "Add term" }).last())
+    await show.click(page.getByRole("button", { name: "Add term" }).last(), { ms: 380 })
   })
 
   const term = page.locator('[data-showcase="editor.source"]').getByRole("button", { name: "Word" }).first()
   await t.say("marked", async () => {
     await expect(term).toBeVisible({ timeout: 10_000 })
-    const box = await term.boundingBox()
-    if (box) {
-      // Point slightly below the term so the cursor never obscures the highlight.
-      await show.point({ x: box.x + box.width / 2, y: box.y + box.height + 14 })
-    }
+    await t.closeUp(term, async () => {
+      const box = await term.boundingBox()
+      if (box) {
+        await show.point({ x: box.x + box.width / 2, y: box.y + box.height + 14 })
+      }
+    }, 1.35)
   })
 
   await t.say("missed", async () => {
@@ -66,14 +68,15 @@ tutorial("terminology", async (t) => {
     await ws.activateTargetCell(0)
     await page.keyboard.press("ControlOrMeta+a")
     await page.keyboard.type("Au commencement était le Verbe, et le Verbe était avec Dieu, et le Verbe était Dieu.", { delay: 8 })
-    const beside = ws.cellRow(0).getByTestId("source-context-line").first()
-    await beside.click({ position: { x: 1, y: 1 } })
+    await clickOutsideTarget(ws.cellRow(0))
     await expect(page.locator('[data-cell-type="target"]').first()).toContainText("le Verbe")
-    const box = await term.boundingBox()
-    if (box) {
-      // Keep cursor just below the amber underline so the underline stays clear.
-      await show.point({ x: box.x + box.width / 2, y: box.y + box.height + 14 })
-    }
+    await t.closeUp(term, async () => {
+      const box = await term.boundingBox()
+      if (box) {
+        // Keep cursor below the amber underline so the underline stays clear.
+        await show.point({ x: box.x + box.width / 2, y: box.y + box.height + 14 })
+      }
+    }, 1.35)
   })
 
   await t.say("page", async () => {

@@ -225,12 +225,15 @@ export const DEFAULT_OPENROUTER_MODEL = "microsoft/mai-voice-2.1"
 export const OPENROUTER_SPEECH_URL = "https://openrouter.ai/api/v1/audio/speech"
 
 /**
- * OpenRouter voices (MAI-Voice-2.1, Eleven v4, Voxtral TTS 3, etc.) pronounce
- * Aquilla, Paratext, USFM, and DOCX cleanly from plain spelling; Gemini-style
- * hyphenated respellings (`uh-KWIL-uh`, `PAIR-uh-text`) make them slow down
- * and stutter. Only apply `SAY_AS` when routing to `google/gemini-*`.
+ * Pronunciation overrides for non-Gemini OpenRouter TTS models (MAI-Voice-2.1,
+ * Eleven v4, Voxtral TTS 3, etc.). Hyphenated Gemini-style respellings
+ * (`uh-KWIL-uh`, `PAIR-uh-text`) make neural voices stutter, whereas plain
+ * phonetic `Akwilla` yields crisp biblical `/əˈkwɪl.ə/` (Acts 18) while
+ * captions keep `"Aquilla"`.
  */
-export const OPENROUTER_SAY_AS: Readonly<Record<string, string>> = {}
+export const OPENROUTER_SAY_AS: Readonly<Record<string, string>> = {
+  Aquilla: "Akwilla",
+}
 
 const OPENROUTER_DEFAULT_VOICES: ReadonlyArray<[RegExp, string]> = [
   [/^microsoft\/mai-voice-2\.1-flash/i, "en-US-Harper:MAI-Voice-2.1-Flash"],

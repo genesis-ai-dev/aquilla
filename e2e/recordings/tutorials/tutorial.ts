@@ -119,8 +119,8 @@ export class Tutorial {
     await this.show.point(target)
   }
 
-  /** Move in on something, hold while `during` runs, and move back out. */
-  async closeUp(target: Target | Locator, during: () => Promise<void>, scale = 1.5): Promise<void> {
+  /** Move in smoothly on something, hold while `during` runs, and ease back out. */
+  async closeUp(target: Target | Locator, during: () => Promise<void>, scale = 1.35): Promise<void> {
     await this.show.zoomTo(target, { scale })
     try {
       await during()

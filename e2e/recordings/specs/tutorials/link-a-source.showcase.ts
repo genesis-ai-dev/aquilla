@@ -1,5 +1,6 @@
 import { expect, type Page } from "@playwright/test"
 import { Workspace } from "../../../helpers/page-objects/Workspace"
+import { clickOutsideTarget } from "../../tutorials/setup"
 import { tutorial } from "../../tutorials/tutorial"
 
 /** The demo organization's second project: a Kreyòl team that translates the French draft. */
@@ -40,16 +41,16 @@ tutorial("link-a-source", async (t) => {
     await show.click(importButton)
     const fromProject = page.getByRole("button", { name: /^From another project/ })
     await expect(fromProject).toBeVisible()
-    await show.click(fromProject)
+    await show.click(fromProject, { ms: 380 })
   })
 
   await t.say("choose", async () => {
     const dialog = page.getByRole("dialog").first()
     const picker = dialog.getByRole("combobox", { name: "Source project" })
     await show.click(picker)
-    await show.click(page.getByRole("option", { name: /Plainspeak/ }).first())
+    await show.click(page.getByRole("option", { name: /Plainspeak/ }).first(), { ms: 350 })
     const targets = dialog.getByText("One of its targets").first()
-    await show.click(targets)
+    await show.click(targets, { ms: 380 })
     await show.point(dialog.getByText("Which of its translations?").first())
   })
 
@@ -57,19 +58,18 @@ tutorial("link-a-source", async (t) => {
     await show.click(page.getByRole("button", { name: /^Review what will be added/ }))
     const confirm = page.getByText(/^Link to John — Plainspeak Draft\?/)
     await expect(confirm).toBeVisible()
-    await show.click(page.getByRole("button", { name: "Link source project" }))
+    await show.click(page.getByRole("button", { name: "Link source project" }), { ms: 380 })
   })
 
   await t.say("linked", async () => {
     const firstSource = page.getByText(/^Au commencement était la Parole/).first()
     const john = page.locator('[data-showcase="sidebar.file"]').filter({ hasText: "John 1" }).first()
-    // Wait for whichever arrives first: auto-opened John 1 or John 1 in the sidebar.
     await Promise.race([
       firstSource.waitFor({ state: "visible", timeout: 25_000 }),
       john.waitFor({ state: "visible", timeout: 25_000 }),
     ])
     if (!(await firstSource.isVisible())) {
-      await john.click()
+      await show.click(john, { ms: 380 })
     }
     await expect(firstSource).toBeVisible({ timeout: 20_000 })
     const rename = page.getByText(/apply friendly names\?/)
@@ -78,8 +78,7 @@ tutorial("link-a-source", async (t) => {
     }
     await ws.activateTargetCell(1)
     await page.keyboard.type("Li te la nan kòmansman an avèk Bondye.", { delay: 10 })
-    const beside = ws.cellRow(1).getByTestId("source-context-line").first()
-    await beside.click({ position: { x: 1, y: 1 } })
+    await clickOutsideTarget(ws.cellRow(1))
   })
 
   const revised = page.getByText("Elle était au commencement auprès de Dieu.").first()
@@ -98,8 +97,10 @@ tutorial("link-a-source", async (t) => {
   })
 
   await t.say("stale", async () => {
-    await show.point(marker)
-    await expect(revised).toBeVisible({ timeout: 30_000 })
+    await t.closeUp(marker, async () => {
+      await show.point(marker)
+      await expect(revised).toBeVisible({ timeout: 30_000 })
+    }, 1.4)
   })
 }, {
   setup: async (page) => {

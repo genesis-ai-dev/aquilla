@@ -22,22 +22,25 @@ tutorial("validate-a-verse", async (t) => {
   })
 
   await t.say("ring", async () => {
-    await show.point(ring)
-    // The cursor shows the click; the page object makes it, the way the
-    // validation smoke does (a pointer click can lose a race with the ring's
-    // own tooltip and be ignored).
-    await show.click(ring, { real: false })
-    await ws.validateCell(VERSE)
-    await expect(ring).toHaveAttribute("aria-pressed", "true", { timeout: 10_000 })
+    await t.closeUp(ring, async () => {
+      // Visual click ring, click SFX, and validation trigger simultaneously.
+      await show.click(ring, { real: false })
+      await ws.validateCell(VERSE)
+      await expect(ring).toHaveAttribute("aria-pressed", "true", { timeout: 10_000 })
+    }, 1.35)
   })
 
   await t.say("done", async () => {
-    await show.point(ring)
+    await t.closeUp(ring, async () => {
+      await show.point(ring)
+    }, 1.35)
   })
 
   await t.say("count", async () => {
     await expect(unvalidated).toContainText(/4\W* unvalidated/, { timeout: 10_000 })
-    await show.point(unvalidated)
+    await t.closeUp(unvalidated, async () => {
+      await show.point(unvalidated)
+    }, 1.35)
   })
 
   // The take ends with the list open: the check's own list of who validated,

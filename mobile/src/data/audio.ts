@@ -56,7 +56,46 @@ export type Take = {
   free?: { at: number }
   /** "Even out loudness" from a track's sheet, in dB, on top of the Station's own volume; Clear removes it. */
   evenedDb?: number
+  /** Placed from the Library: which Library recording it came from ("Where it is used"). */
+  libraryId?: string
 }
+
+/**
+ * The Library (area 7): recordings and voices kept for the whole organization, not one file. A recording counts
+ * for nothing until a person places it on a line, where it becomes a take that needs approving there (q218).
+ */
+export type LibraryRecording = {
+  id: string
+  name: string
+  by: string
+  at: number
+  file?: string
+  url?: string
+  format: TakeFormat
+  durationSec: number
+  sizeBytes: number
+  peaks: number[]
+}
+
+/** A voice: always an AI voice, said so everywhere, with whose recordings made it. */
+export type LibraryVoice = {
+  id: string
+  name: string
+  /** "Narrator", "Shepherd" (a character), or none. */
+  role?: string
+  /** The person whose recordings it was made from, when it was. */
+  from?: string
+  /** A short sample of how it sounds (a file on the phone or a URL). */
+  sample?: string
+  speed: 'Slower' | 'Normal' | 'Faster'
+  delivery: 'Calm' | 'Balanced' | 'Lively'
+  quality: 'Standard' | 'High'
+  language: string
+  /** "Trained from 14 approved takes", or what it was described as. */
+  description: string
+}
+
+export type Library = { recordings: LibraryRecording[]; voices: LibraryVoice[] }
 
 /** A recording of the source (the original language), one per line: the timeline's second audio track. */
 export type SourceRecording = {
@@ -211,6 +250,8 @@ export type AudioData = {
   films?: Record<string, FilmInfo>
   /** Recordings of the source, by line id (the timeline's original-language track). */
   sources?: Record<string, SourceRecording>
+  /** The organization's Library (kept on this phone too, so it works offline). */
+  library?: Library
 }
 
 export const AUDIO_KEY = 'aquilla.audio.v1'
@@ -964,6 +1005,149 @@ export class AudioStore {
           take.pieceOf = pieceOfBefore
           undoTake.run()
         },
+      },
+    }
+  }
+
+  // ---- The Library (area 7)
+
+  get library(): Library {
+    return this.data.library ?? { recordings: [], voices: [] }
+  }
+
+  private lib(): Library {
+    if (!this.data.library) this.data.library = { recordings: [], voices: [] }
+    return this.data.library
+  }
+
+  libraryRecording(id: string): LibraryRecording | undefined {
+    return this.library.recordings.find((r) => r.id === id)
+  }
+
+  /** Where a Library recording is used: the takes placed from it, on any line. */
+  usesOf(libraryId: string): Take[] {
+    return Object.values(this.data.takes).flatMap((list) => list.filter((t) => t.libraryId === libraryId))
+  }
+
+  /** The lines a voice speaks (AI takes made with it). */
+  voiceLines(voiceId: string): Take[] {
+    return Object.values(this.data.takes).flatMap((list) => list.filter((t) => t.by === 'ai' && t.track === `voice:${voiceId}`))
+  }
+
+  /** Keeps a recording in the Library (Record now, or a file from this phone). Returns it and an undo. */
+  addToLibrary(rec: Omit<NewRecording, 'file'> & { file?: string; url?: string }, name: string): { recording: LibraryRecording; undo: AudioUndo } | undefined {
+    if (!this.canRecord) return undefined
+    const recording: LibraryRecording = { id: newId('lib'), name: name.trim() || 'Recording', by: this.meId, at: this.now(), file: rec.file, url: rec.url, format: rec.format, durationSec: rec.durationSec, sizeBytes: rec.sizeBytes, peaks: rec.peaks }
+    this.lib().recordings.unshift(recording)
+    this.persist()
+    this.bump()
+    return {
+      recording,
+      undo: {
+        label: 'Undo',
+        run: () => {
+          this.lib().recordings = this.lib().recordings.filter((r) => r !== recording)
+          this.persist()
+          this.bump()
+        },
+      },
+    }
+  }
+
+  renameLibrary(id: string, name: string) {
+    const r = this.libraryRecording(id)
+    if (!r || !name.trim() || !this.canRecord) return
+    r.name = name.trim()
+    this.persist()
+    this.bump()
+  }
+
+  /** Deletes a recording from the Library; lines it was placed on keep their takes. Returns an undo. */
+  deleteFromLibrary(id: string): AudioUndo | undefined {
+    const lib = this.lib()
+    const at = lib.recordings.findIndex((r) => r.id === id)
+    if (at < 0 || !this.canRecord) return undefined
+    const [gone] = lib.recordings.splice(at, 1)
+    this.persist()
+    this.bump()
+    return {
+      label: 'Undo',
+      run: () => {
+        lib.recordings.splice(Math.min(at, lib.recordings.length), 0, gone!)
+        this.persist()
+        this.bump()
+      },
+    }
+  }
+
+  /**
+   * Places a Library recording on a line: a new take there, unapproved, approved on the line and never in the
+   * Library. `plays`: it becomes the take that plays (always, when the line has no approved take playing; the
+   * screen asks first when it has one). The line's other takes stay. Returns the take and an undo.
+   */
+  placeFromLibrary(libraryId: string, lineId: string, plays: boolean): { take: Take; undo: AudioUndo } | undefined {
+    const r = this.libraryRecording(libraryId)
+    if (!r || !this.canRecord) return undefined
+    const playing = this.playing(lineId)
+    const makePlay = plays || !playing || !this.isApproved(playing)
+    const list = this.takes(lineId)
+    const at = this.now()
+    const take: Take = {
+      id: newId('take'),
+      lineId,
+      name: r.name,
+      by: r.by,
+      at,
+      file: r.file,
+      url: r.url,
+      format: r.format,
+      durationSec: r.durationSec,
+      sizeBytes: r.sizeBytes,
+      trim: [0, r.durationSec],
+      peaks: r.peaks.slice(),
+      approvals: [],
+      track: 'main',
+      libraryId,
+      history: [{ what: 'Placed from the Library', by: this.meId, at }],
+    }
+    const before = this.data.plays[lineId]
+    this.data.takes[lineId] = [take, ...list]
+    if (makePlay) this.data.plays[lineId] = take.id
+    this.queue(take, { needsUpload: !r.url, plays: makePlay ? take.id : undefined })
+    this.commit()
+    return {
+      take,
+      undo: {
+        label: 'Undo',
+        run: () => {
+          this.data.takes[lineId] = this.takes(lineId).filter((t) => t !== take)
+          if (makePlay) {
+            if (before) this.data.plays[lineId] = before
+            else delete this.data.plays[lineId]
+          }
+          const waiting = this.outbox.find((e) => e.takeId === take.id)
+          if (waiting && this.sendingId !== take.id) this.outbox = this.outbox.filter((e) => e !== waiting)
+          else this.queue(take, { deleted: true, plays: before })
+          this.commit()
+        },
+      },
+    }
+  }
+
+  /** Deletes a voice; lines keep the recordings it made. Returns an undo. */
+  deleteVoice(id: string): AudioUndo | undefined {
+    const lib = this.lib()
+    const at = lib.voices.findIndex((v) => v.id === id)
+    if (at < 0 || !this.canRecord) return undefined
+    const [gone] = lib.voices.splice(at, 1)
+    this.persist()
+    this.bump()
+    return {
+      label: 'Undo',
+      run: () => {
+        lib.voices.splice(Math.min(at, lib.voices.length), 0, gone!)
+        this.persist()
+        this.bump()
       },
     }
   }

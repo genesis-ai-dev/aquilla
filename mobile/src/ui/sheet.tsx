@@ -34,7 +34,7 @@ export function SheetScreen({
     <View style={{ background: p.sheet }} layout={{ flex: 1 }}>
       <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 14, paddingBottom: 10, paddingLeft: 22, paddingRight: 14 }}>
         <View layout={{ flex: 1, minWidth: 0 }}>
-          <T t="sheetTitle" color={p.ink} numberOfLines={1}>{title}</T>
+          <T t="sheetTitle" color={p.ink} numberOfLines={2}>{title}</T>
           {sub ? <T t="sheetSub" color={p.quiet} numberOfLines={1} layout={{ marginTop: 3 }}>{sub}</T> : null}
         </View>
         {nav ? <RoundButton icon="chevron-left" size={36} iconSize={20} onPress={nav.onPrev} /> : null}

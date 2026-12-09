@@ -16,6 +16,8 @@ import { StationSheet } from './screens/audio/StationScreen'
 import { MediaScreen } from './screens/audio/MediaScreen'
 import { MediaMenuSheet, MoveClipSheet } from './screens/audio/mediaSheets'
 import { EvenOutSheet, HiddenTracksSheet, TrackSheet } from './screens/audio/trackSheets'
+import { LibraryScreen } from './screens/library/LibraryScreen'
+import { LibAddSheet, LibAskSheet, LibClipSheet, LibFilterSheet, LibPickerSheet, LibPlaceSheet, LibRecordSheet, LibRenameSheet, LibVoiceSheet } from './screens/library/librarySheets'
 import { ListenOptionsSheet, ListenSpeedSheet } from './screens/audio/listenSheets'
 import { RecordSettingsSheet, RecordTrackSheet, TakeMenuSheet, TakesSheet } from './screens/audio/sheets'
 import { ElsewhereSheet } from './screens/sheets/Elsewhere'
@@ -62,6 +64,16 @@ export function App() {
           <Stack.Screen name="TrackSheet" component={TrackSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="HiddenTracks" component={HiddenTracksSheet} options={sheet(sheetHeights.short)} />
           <Stack.Screen name="EvenOut" component={EvenOutSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="Library" component={LibraryRoute} />
+          <Stack.Screen name="LibFilter" component={LibFilterSheet} options={sheet(sheetHeights.short)} />
+          <Stack.Screen name="LibClip" component={LibClipSheet} options={sheet(sheetHeights.half)} />
+          <Stack.Screen name="LibRename" component={LibRenameSheet} options={sheet(sheetHeights.short)} />
+          <Stack.Screen name="LibPlace" component={LibPlaceSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="LibAsk" component={LibAskSheet} options={sheet(sheetHeights.short)} />
+          <Stack.Screen name="LibVoice" component={LibVoiceSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="LibAdd" component={LibAddSheet} options={sheet(sheetHeights.half)} />
+          <Stack.Screen name="LibRecord" component={LibRecordSheet} options={sheet(sheetHeights.half)} />
+          <Stack.Screen name="LibPicker" component={LibPickerSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="ListenOptions" component={ListenOptionsSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="ListenSpeed" component={ListenSpeedSheet} options={sheet(sheetHeights.half)} />
           <Stack.Screen name="Takes" component={TakesSheet} options={sheet(sheetHeights.tall)} />
@@ -88,4 +100,9 @@ export function App() {
       </NavigationContainer>
     </AppProvider>
   )
+}
+
+/** The Library as a pushed screen (with a back button); the shell's dock tab renders <LibraryScreen inDock />. */
+function LibraryRoute() {
+  return <LibraryScreen />
 }

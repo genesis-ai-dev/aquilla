@@ -42,7 +42,7 @@ export function makeSampleAudio(dir: string, now = Date.now()): AudioData {
     history: [{ what: 'Recorded on a phone', by: 'bob', at: now - (10 - n) * HOUR }],
     ...opts,
   })
-  const t11 = take('ps1.1', 1, { dur: 5.1, approvals: [{ by: 'carol', at: now - 5 * HOUR }] })
+  const t11 = take('ps1.1', 1, { dur: 5.1, approvals: [{ by: 'carol', at: now - 5 * HOUR }], libraryId: 'lib-ps1.1' })
   const t12 = take('ps1.2', 1, { dur: 4.2, approvals: [{ by: 'carol', at: now - 4 * HOUR }] })
   const t13 = take('ps1.3', 1, { dur: 6.9 })
   const t14a = take('ps1.4', 1, { dur: 4.0 })
@@ -70,6 +70,19 @@ export function makeSampleAudio(dir: string, now = Date.now()): AudioData {
       `ps2.${i + 1}`,
       { file: `${dir}/source-ps2.${i + 1}.m4a`, url: `sample://sources/ps2.${i + 1}`, durationSec: dur, peaks: samplePeaks(700 + i * 13, Math.round(dur * 20)) },
     ])),
+    // The organization's Library: three recordings (one already placed on Psalms 1:1) and two AI voices. The sound
+    // files are the sample takes' own; the voices' samples too
+    library: {
+      recordings: [
+        { id: 'lib-ps1.1', name: 'Psalms 1:1, take 1', by: 'bob', at: now - 30 * HOUR, file: `${dir}/sample-ps1.1.m4a`, url: 'sample://library/ps1.1', format: 'm4a', durationSec: 5.1, sizeBytes: 41_800, peaks: samplePeaks(911) },
+        { id: 'lib-ps1.3b', name: 'Psalms 1:3, take 2', by: 'alice', at: now - 26 * HOUR, file: `${dir}/sample-ps1.3.m4a`, url: 'sample://library/ps1.3b', format: 'm4a', durationSec: 6.9, sizeBytes: 56_600, peaks: samplePeaks(913) },
+        { id: 'lib-ps2.6', name: 'Psalms 2:6, read by Carol', by: 'carol', at: now - 20 * HOUR, file: `${dir}/sample-ps1.4.m4a`, url: 'sample://library/ps2.6', format: 'm4a', durationSec: 4.0, sizeBytes: 32_800, peaks: samplePeaks(917) },
+      ],
+      voices: [
+        { id: 'voice-narrator', name: 'Narrator (Alice)', role: 'Narrator', from: 'alice', sample: `${dir}/sample-ps1.2.m4a`, speed: 'Normal', delivery: 'Balanced', quality: 'Standard', language: 'Orrin', description: 'Trained from 14 approved takes' },
+        { id: 'voice-shepherd', name: 'Shepherd', role: 'Character', sample: `${dir}/sample-ps1.4-2.m4a`, speed: 'Slower', delivery: 'Calm', quality: 'Standard', language: 'Orrin', description: 'An older man, warm and unhurried' },
+      ],
+    },
     // A made-up demo film for Psalms 2 (tools/film-sample in the hand-off folder): a still and a strip of small
     // pictures sit beside it, so the media screen can show them without loading the film
     films: {

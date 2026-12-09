@@ -44,6 +44,17 @@ export type Routes = {
   TrackSheet: { chapterId: string; track: string }
   HiddenTracks: { chapterId: string }
   EvenOut: { chapterId: string }
+  // Library (area 7): a screen and its sheets
+  Library: undefined
+  LibFilter: { which: 'kind' | 'placed' }
+  LibClip: { id: string }
+  LibRename: { id: string }
+  LibPlace: { id: string }
+  LibAsk: { id: string; lineId: string }
+  LibVoice: { id: string }
+  LibAdd: undefined
+  LibRecord: undefined
+  LibPicker: { lineId: string }
   /** A function that keeps its place here but whose screen another area designs. */
   Elsewhere: { title: string; text: string }
 }

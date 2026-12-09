@@ -33,6 +33,7 @@ const t = (font: FontAsset, size: number, lineHeightRatio: number): TypeStyle =>
 export const type = {
   // Scripture
   heroTitle: t(fonts.litSemibold, 36, 1.1), // .hero h1
+  pageHero: t(fonts.litSemibold, 36, 1.32), // .lib h1 (room for descenders: "Library")
   target: t(fonts.litText, 19.5, 1.6), // .card .tt
   source: t(fonts.lit, 16.5, 1.58), // .card .st
   headingTarget: t(fonts.litSemibold, 21, 1.35), // .card.hdg .tt

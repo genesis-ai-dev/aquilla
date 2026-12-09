@@ -138,7 +138,7 @@ export function TakesSheet() {
       ))}
       {takes.length === 0 ? <Hint icon="mic">Record the line, or upload a recording, and it shows here.</Hint> : null}
       <Group>
-        <Row tint={p.plum} icon="book-marked" label="From the Library" sub="Add a kept recording to this line" onPress={() => nav.navigate('Elsewhere', { title: 'From the Library', text: 'The Library (kept recordings you can use anywhere) is its own area. It opens here when that area is built.' })} />
+        <Row tint={p.plum} icon="book-marked" label="From the Library" sub="Add a kept recording to this line" onPress={() => nav.navigate('LibPicker', { lineId })} />
       </Group>
     </SheetScreen>
   )
@@ -191,7 +191,19 @@ export function TakeMenuSheet() {
             <Row tint={p.plum} icon="sparkles" label="Make the AI voice again" onPress={later('Making the AI voice again')} />
             <Row tint={p.plum} icon="wand-sparkles" label="Change into another voice" onPress={later('Changing the voice')} />
             <Row tint={p.plum} icon="audio-lines" label="Remove background noise" sub="Adds a cleaned copy; the original stays" onPress={later('Removing noise')} />
-            <Row tint={p.plum} icon="book-marked" label="Keep in the Library" onPress={later('Keeping in the Library')} />
+            <Row
+              tint={p.plum}
+              icon="book-marked"
+              label="Keep in the Library"
+              sub="A copy anyone can place on a line later"
+              onPress={() => {
+                const r = audio.addToLibrary({ file: take.file, url: take.url, format: take.format, durationSec: take.durationSec, sizeBytes: take.sizeBytes, peaks: take.peaks }, take.name)
+                if (r) {
+                  nav.goBack()
+                  ui.toast(`${take.name} kept in the Library.`, { label: 'Undo', run: r.undo.run })
+                }
+              }}
+            />
             {take.by !== 'ai' ? <Row tint={p.plum} icon="user-check" label="Train a voice from this" onPress={later('Training a voice')} /> : null}
             <Row tint={p.plum} icon="trash-2" tone="danger" label="Delete take" onPress={() => { const u = audio.remove(take.id); nav.goBack(); if (u) ui.toast(`${take.name} deleted.`, { label: 'Undo', run: u.run }) }} />
           </Group>

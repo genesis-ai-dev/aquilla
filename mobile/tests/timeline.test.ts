@@ -187,3 +187,43 @@ describe('round 4: the English track, free clips, the mix, even out', () => {
     expect(store.mix('dub')).toEqual({ mute: false, solo: false, volume: 40, hidden: false })
   })
 })
+
+describe('the Library (area 7)', () => {
+  test('a placed recording plays on a line with no approved take, unapproved; the line’s other takes stay', () => {
+    const { store } = setup()
+    expect(store.usesOf('lib-ps1.1').map((t) => t.lineId)).toEqual(['ps1.1'])
+    const before = store.takes('ps1.3').length // one take, not approved
+    const r = store.placeFromLibrary('lib-ps1.3b', 'ps1.3', false)!
+    expect(store.playing('ps1.3')?.id).toBe(r.take.id)
+    expect(r.take.approvals).toEqual([])
+    expect(r.take.libraryId).toBe('lib-ps1.3b')
+    expect(store.takes('ps1.3')).toHaveLength(before + 1)
+    expect(store.usesOf('lib-ps1.3b')).toHaveLength(1)
+    r.undo.run()
+    expect(store.takes('ps1.3')).toHaveLength(before)
+    expect(store.usesOf('lib-ps1.3b')).toHaveLength(0)
+  })
+
+  test('on a line with an approved take, "add it as another take" leaves the approved one playing', () => {
+    const { store } = setup()
+    const approved = store.playing('ps1.1')!
+    expect(store.isApproved(approved)).toBe(true)
+    store.placeFromLibrary('lib-ps2.6', 'ps1.1', false)
+    expect(store.playing('ps1.1')?.id).toBe(approved.id)
+    const r = store.placeFromLibrary('lib-ps2.6', 'ps1.1', true)!
+    expect(store.playing('ps1.1')?.id).toBe(r.take.id)
+  })
+
+  test('adding, renaming and deleting keep lines’ takes', () => {
+    const { store } = setup()
+    const added = store.addToLibrary({ file: '/takes/x.m4a', format: 'm4a', durationSec: 2, sizeBytes: 9000, peaks: [0.5] }, 'Recording, Dec 9')!
+    expect(store.library.recordings[0]!.id).toBe(added.recording.id)
+    store.renameLibrary(added.recording.id, 'Psalms 1:5, new')
+    expect(store.libraryRecording(added.recording.id)?.name).toBe('Psalms 1:5, new')
+    const undo = store.deleteFromLibrary('lib-ps1.1')!
+    expect(store.libraryRecording('lib-ps1.1')).toBeUndefined()
+    expect(store.usesOf('lib-ps1.1')).toHaveLength(1) // the line keeps its take
+    undo.run()
+    expect(store.libraryRecording('lib-ps1.1')).toBeDefined()
+  })
+})

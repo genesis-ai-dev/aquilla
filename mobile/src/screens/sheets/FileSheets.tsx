@@ -249,6 +249,7 @@ export function FileMenuSheet() {
       <Group>
         <Row tint={pal.plum} icon="headphones" label="Listen" sub="Play the chapter's recordings and approve them" onPress={() => close(() => nav.navigate('Listen', { lineId: store.chapterLines(ui.chapterId)[0]?.id ?? '' }))} />
         <Row tint={pal.plum} icon="film" label="Media" sub="The chapter's recordings on a timeline, with its film" onPress={() => close(() => nav.navigate('Media', { chapterId: ui.chapterId }))} />
+        <Row tint={pal.plum} icon="book-marked" label="Library" sub="Voices and recordings for every project" onPress={() => close(() => nav.navigate('Library'))} />
         <Row tint={pal.plum} icon="mic" label="Record the chapter" sub="Read it straight through in one take" disabledWhy={audioCanRecord ? undefined : 'Recording is for Contributors and up.'} onPress={() => close(() => nav.navigate('ReadThrough', { chapterId: ui.chapterId }))} />
         <Row icon="sliders-horizontal" label="View options" onPress={() => close(() => nav.navigate('ViewOptions'))} />
         <Row icon="history" label="Undo history" onPress={() => close(() => nav.navigate('UndoHistory'))} />

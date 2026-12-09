@@ -201,9 +201,70 @@ export function usePlayback(): Playback {
   return useSyncExternalStore(player.subscribe, player.get)
 }
 
-/** Sends a file from this phone as one streamed PUT (data/net.ts `setFileUploader`). Status 0 = no answer. */
+/** Sends a file from this phone as one streamed PUT (data/net.ts `setFileUploader`). Status 0 = no answer, -1 = the file is missing. */
 export async function uploadFile(url: string, path: string, contentType: string, authorization: string): Promise<{ status: number; body: string }> {
   const a = audio()
   if (!a) return { status: 0, body: 'This phone can’t send recordings' }
-  return a.uploadFile(url, path, contentType, authorization)
+  try {
+    return await a.uploadFile(url, path, contentType, authorization)
+  } catch (e) {
+    return { status: 0, body: e instanceof Error ? e.message : 'This phone can’t send recordings' }
+  }
+}
+
+/**
+ * Sends bytes [offset, offset + length) of a file as one request's body (one part of a multipart upload), streamed
+ * from disk. `headers` are extra headers. Never throws: status 0 = no answer, -1 = the file is missing or too short.
+ */
+export async function uploadFilePart(
+  url: string,
+  method: string,
+  path: string,
+  offset: number,
+  length: number,
+  contentType: string,
+  authorization: string,
+  headers: Record<string, string> = {},
+): Promise<{ status: number; body: string }> {
+  const a = audio()
+  if (!a) return { status: 0, body: 'This phone can’t send recordings' }
+  try {
+    return await a.uploadFilePart(url, method, path, offset, length, contentType, authorization, JSON.stringify(headers))
+  } catch (e) {
+    return { status: 0, body: e instanceof Error ? e.message : 'This phone can’t send recordings' }
+  }
+}
+
+/** A recording the app didn't live to finish (killed, or the phone died mid-take). Its file plays up to about its last second. */
+export type OrphanRecording = {
+  path: string
+  format: 'wav' | 'compressed'
+  /** When it started, ms since 1970. */
+  startedAt: number
+  sizeBytes: number
+}
+
+/**
+ * The next recording left behind by a killed app, or undefined. Call it again after clearOrphanRecording() until it
+ * gives undefined (there can be two: one cut off, and an older one a new recording set aside).
+ */
+export function orphanRecording(): OrphanRecording | undefined {
+  try {
+    const json = audio()?.orphanRecording() ?? ''
+    if (!json) return undefined
+    const o = JSON.parse(json) as Partial<OrphanRecording>
+    if (typeof o.path !== 'string' || !o.path) return undefined
+    return { path: o.path, format: o.format === 'wav' ? 'wav' : 'compressed', startedAt: Number(o.startedAt) || 0, sizeBytes: Number(o.sizeBytes) || 0 }
+  } catch {
+    return undefined
+  }
+}
+
+/** Forgets the orphan orphanRecording() gave (its file stays; deleteFile it when it isn't kept). */
+export function clearOrphanRecording() {
+  try {
+    audio()?.clearOrphanRecording()
+  } catch {
+    // nothing to forget
+  }
 }

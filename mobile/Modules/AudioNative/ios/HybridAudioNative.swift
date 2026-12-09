@@ -15,6 +15,8 @@ final class HybridAudioNative: HybridAudioNativeSpec {
   func recordingElapsed() throws -> Double { 0 }
   func stopRecording() throws -> any Promise<RecordingResult> { .rejected(with: Self.notYet) }
   func cancelRecording() throws {}
+  func orphanRecording() throws -> String { "" }
+  func clearOrphanRecording() throws {}
   func play(source: String, fromSec: Double, toSec: Double, rate: Double) throws -> any Promise<Void> { .rejected(with: Self.notYet) }
   func pause() throws {}
   func resume() throws {}
@@ -45,4 +47,5 @@ final class HybridAudioNative: HybridAudioNativeSpec {
   func pickAudioFile() throws -> any Promise<String> { .rejected(with: Self.notYet) }
   func pickAudioFiles() throws -> any Promise<[PickedAudio]> { .rejected(with: Self.notYet) }
   func uploadFile(url: String, path: String, contentType: String, authorization: String) throws -> any Promise<UploadResult> { .rejected(with: Self.notYet) }
+  func uploadFilePart(url: String, method: String, path: String, offset: Double, length: Double, contentType: String, authorization: String, headersJson: String) throws -> any Promise<UploadResult> { .rejected(with: Self.notYet) }
 }

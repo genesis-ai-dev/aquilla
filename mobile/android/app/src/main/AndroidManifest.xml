@@ -1,6 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.RECORD_AUDIO" />
+  <!-- Recording keeps going with the screen off: a microphone foreground service (AudioNative's RecordingService) -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-feature android:name="android.hardware.microphone" android:required="false" />
   <application android:label="@string/app_name" android:theme="@style/NitroUITheme" android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/data_extraction_rules">
     <activity android:name=".MainActivity" android:configChanges="uiMode" android:enableOnBackInvokedCallback="true" android:exported="true" android:launchMode="singleTask">
@@ -9,6 +13,7 @@
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
     </activity>
+    <service android:name="com.margelo.nitro.app.audionative.RecordingService" android:exported="false" android:foregroundServiceType="microphone" />
     <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.phonenative.files" android:exported="false" android:grantUriPermissions="true">
       <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/phonenative_files" />
     </provider>

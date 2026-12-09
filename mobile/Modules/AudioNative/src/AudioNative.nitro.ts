@@ -30,6 +30,15 @@ export declare class AudioNative extends HybridObject {
   stopRecording(): Promise<RecordingResult>
   /** Stops and deletes the file. */
   cancelRecording(): void
+  /**
+   * A recording that was still going when the app was killed (or the phone died), as JSON
+   * `{"path":string,"format":"wav"|"compressed","startedAt":number(ms since 1970),"sizeBytes":number}`, or '' when there is
+   * none. Its file holds everything up to about a second before the end (a WAV's header is repaired on this call).
+   * Never reports the recording running now.
+   */
+  orphanRecording(): string
+  /** Forgets the orphan (the file stays; delete it with deleteFile when it isn't kept). */
+  clearOrphanRecording(): void
 
   // ---- Playback (one player; a new play replaces the last)
   /**
@@ -70,7 +79,13 @@ export declare class AudioNative extends HybridObject {
   // ---- Sending
   /**
    * Sends a file as the body of one request (PUT), streamed from disk so a long take is never held in memory.
-   * `authorization` is the whole header value ("Bearer …"). Resolves with the answer; status 0 when there was none.
+   * `authorization` is the whole header value ("Bearer …"). Resolves with the answer; status 0 when there was none, -1 when the file is missing on the phone.
    */
   uploadFile(url: string, path: string, contentType: string, authorization: string): Promise<UploadResult>
+  /**
+   * Sends bytes [offset, offset + length) of a file as the body of one request (`method`, e.g. PUT for one part of a
+   * multipart upload), streamed from disk. `headersJson` is extra headers as a JSON object ('{}' for none).
+   * Status -1 = the file is missing or too short; 0 = no answer.
+   */
+  uploadFilePart(url: string, method: string, path: string, offset: number, length: number, contentType: string, authorization: string, headersJson: string): Promise<UploadResult>
 }

@@ -1,4 +1,4 @@
-/** How a take is stored: AAC in an .m4a (small, the default) or 16-bit 48 kHz mono WAV (full quality). */
+/** How a take is stored: AAC in ADTS frames, an .aac (small, the default; whole up to the last frame if the app is killed) or 16-bit 48 kHz mono WAV (full quality). */
 export enum RecordFormat {
   Compressed = 0,
   Wav = 1,
@@ -30,7 +30,10 @@ export interface PlaybackState {
   isBuffering: boolean
 }
 
-/** What the server answered to an upload. Status 0 = no answer (no connection, or it dropped); `body` then says why. */
+/**
+ * What the server answered to an upload. Status 0 = no answer (no connection, or it dropped); -1 = refused on the phone
+ * (the file is missing); `body` then says why.
+ */
 export interface UploadResult {
   status: number
   body: string

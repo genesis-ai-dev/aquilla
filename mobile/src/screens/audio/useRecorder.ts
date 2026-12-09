@@ -76,7 +76,8 @@ export function useRecorder(settings: AudioSettings, onDone: (r: Recorded) => vo
       setPhase('idle')
       return
     }
-    const ext = latest.current.settings.wav ? 'wav' : 'm4a'
+    // Compressed takes are AAC in ADTS frames (.aac): unlike an .m4a, the file stays playable if the app is killed mid-take
+    const ext = latest.current.settings.wav ? 'wav' : 'aac'
     path.current = `${recordingsDir()}/rec-${Date.now().toString(36)}.${ext}`
     try {
       await a.startRecording(path.current, latest.current.settings.wav ? RecordFormat.Wav : RecordFormat.Compressed)

@@ -13,9 +13,12 @@ import android.os.Looper
  * playing, q142), so a long recording is never loaded whole. A 20 ms check on the main Looper stops at `toSec`,
  * jumps over a deleted part and sets the volume for the Station's gain and fades (nothing is decoded or rewritten:
  * the edits are applied as it plays, and the server renders them for export).
+ *
+ * Finding 12: calls come from the JS thread while the check and MediaPlayer's listeners run on the main Looper, so
+ * every touch of the player holds this object's lock: a state poll can never reach a MediaPlayer mid-release.
  */
 internal class Player {
-  private var player: MediaPlayer? = null
+  @Volatile private var player: MediaPlayer? = null
   private val handler = Handler(Looper.getMainLooper())
   private var toMs = 0
   private var fromMs = 0
@@ -26,11 +29,13 @@ internal class Player {
   private var fadeOutMs = 0
   private var enhancer: LoudnessEnhancer? = null
   private var rate = 1.0
-  private var buffering = false
-  var onEnded: ((failed: Boolean) -> Unit)? = null
+  @Volatile private var buffering = false
+  @Volatile var onEnded: ((failed: Boolean) -> Unit)? = null
 
   private val watch = object : Runnable {
-    override fun run() {
+    override fun run() = synchronized(this@Player) { tick() }
+
+    private fun tick() {
       val p = player ?: return
       val at = runCatching { p.currentPosition }.getOrDefault(0)
       if (p.isPlaying && toMs > 0 && at >= toMs) {
@@ -46,6 +51,7 @@ internal class Player {
     }
   }
 
+  @Synchronized
   fun play(source: String, fromSec: Double, toSec: Double, rate: Double, started: (Throwable?) -> Unit) {
     release()
     this.rate = rate
@@ -60,34 +66,24 @@ internal class Player {
     player = p
     p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
     p.setOnErrorListener { _, _, _ ->
-      handler.removeCallbacks(watch)
-      if (player === p) onEnded?.invoke(true)
+      synchronized(this) {
+        handler.removeCallbacks(watch)
+        if (player === p) onEnded?.invoke(true)
+      }
       true
     }
     p.setOnCompletionListener {
-      handler.removeCallbacks(watch)
-      if (player === p) onEnded?.invoke(false)
+      synchronized(this) {
+        handler.removeCallbacks(watch)
+        if (player === p) onEnded?.invoke(false)
+      }
     }
     p.setOnInfoListener { _, what, _ ->
       if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) buffering = true
       if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) buffering = false
       false
     }
-    p.setOnPreparedListener {
-      if (player !== p) return@setOnPreparedListener
-      try {
-        val fromMs = (fromSec * 1000).toInt()
-        if (fromMs > 0) {
-          if (Build.VERSION.SDK_INT >= 26) p.seekTo(fromMs.toLong(), MediaPlayer.SEEK_CLOSEST) else p.seekTo(fromMs)
-        }
-        applyRate(p)
-        p.start()
-        handler.post(watch)
-        started(null)
-      } catch (e: Throwable) {
-        started(e)
-      }
-    }
+    p.setOnPreparedListener { synchronized(this) { prepared(p, fromSec, started) } }
     try {
       p.setDataSource(source)
       p.prepareAsync()
@@ -97,11 +93,28 @@ internal class Player {
     }
   }
 
+  private fun prepared(p: MediaPlayer, fromSec: Double, started: (Throwable?) -> Unit) {
+    if (player !== p) return
+    try {
+      val fromMs = (fromSec * 1000).toInt()
+      if (fromMs > 0) {
+        if (Build.VERSION.SDK_INT >= 26) p.seekTo(fromMs.toLong(), MediaPlayer.SEEK_CLOSEST) else p.seekTo(fromMs)
+      }
+      applyRate(p)
+      p.start()
+      handler.post(watch)
+      started(null)
+    } catch (e: Throwable) {
+      started(e)
+    }
+  }
+
   private fun applyRate(p: MediaPlayer) {
     if (rate == 1.0 && !p.isPlaying) return
     runCatching { p.playbackParams = (p.playbackParams ?: PlaybackParams()).setSpeed(rate.toFloat()).setPitch(1f) }
   }
 
+  @Synchronized
   fun setEdits(skipFromSec: Double, skipToSec: Double, gainDb: Double, fadeInSec: Double, fadeOutSec: Double) {
     skipFromMs = (skipFromSec * 1000).toInt()
     skipToMs = (skipToSec * 1000).toInt()
@@ -127,10 +140,12 @@ internal class Player {
     } else enhancer?.let { runCatching { it.enabled = false } }
   }
 
+  @Synchronized
   fun pause() {
     player?.takeIf { it.isPlaying }?.pause()
   }
 
+  @Synchronized
   fun resume() {
     val p = player ?: return
     if (toMs > 0 && p.currentPosition >= toMs - 30) return
@@ -140,18 +155,21 @@ internal class Player {
     handler.post(watch)
   }
 
+  @Synchronized
   fun seek(sec: Double) {
     val p = player ?: return
     val ms = (sec * 1000).toInt()
     if (Build.VERSION.SDK_INT >= 26) p.seekTo(ms.toLong(), MediaPlayer.SEEK_CLOSEST) else p.seekTo(ms)
   }
 
+  @Synchronized
   fun setRate(value: Double) {
     rate = value
     val p = player ?: return
     if (p.isPlaying) applyRate(p)
   }
 
+  @Synchronized
   fun state(): DoubleArray {
     val p = player ?: return doubleArrayOf(0.0, 0.0, 0.0, 0.0)
     return runCatching {
@@ -159,6 +177,7 @@ internal class Player {
     }.getOrDefault(doubleArrayOf(0.0, 0.0, 0.0, 1.0))
   }
 
+  @Synchronized
   fun release() {
     handler.removeCallbacks(watch)
     enhancer?.let { runCatching { it.release() } }

@@ -14,14 +14,18 @@ import com.margelo.nitro.renderer.AndroidHost
 import java.io.File
 import java.util.concurrent.Executors
 
-// The phone's audio (Modules/AudioNative). Calls arrive on the main Looper; file work (peaks, copying a picked file,
-// finishing a recording) runs on one background thread of this module's own.
+// The phone's audio (Modules/AudioNative). File work (peaks, copying a picked file) runs on one background thread of
+// this module's own; finishing a recording has its own thread, so Stop never waits behind a long file's peaks
+// (finding 9); uploads have a third.
 class HybridAudioNative : HybridAudioNativeSpec() {
   private val io = Executors.newSingleThreadExecutor { Thread(it, "aquilla-audio-io") }
+  private val finishing = Executors.newSingleThreadExecutor { Thread(it, "aquilla-audio-stop") }
   /** Uploads get their own thread, so a slow network never holds up peaks or finishing a recording. */
   private val upload = Executors.newSingleThreadExecutor { Thread(it, "aquilla-audio-upload") }
   private val main = Handler(Looper.getMainLooper())
-  private var recorder: Recorder? = null
+  @Volatile private var recorder: Recorder? = null
+  /** Stops still finishing their file: their take isn't an orphan yet, whatever the saved note says. */
+  private val pendingStops = java.util.concurrent.atomic.AtomicInteger(0)
   private val player = Player()
 
   // ---- Microphone
@@ -63,6 +67,9 @@ class HybridAudioNative : HybridAudioNativeSpec() {
         RecordFormat.WAV -> WavRecorder(file).apply { start() }
         RecordFormat.COMPRESSED -> CompressedRecorder(file).apply { start() }
       }
+      noteRecording(file, format)
+      // Finding 8: keeps the microphone on with the screen off. Started now, while the app is on screen
+      RecordingService.start(AndroidHost.context)
       Promise.resolved(Unit)
     } catch (e: Throwable) {
       recorder = null
@@ -76,19 +83,75 @@ class HybridAudioNative : HybridAudioNativeSpec() {
 
   override fun stopRecording(): Promise<RecordingResult> {
     val r = recorder ?: return Promise.rejected(IllegalStateException("Not recording"))
+    pendingStops.incrementAndGet()
     recorder = null
+    RecordingService.stop(AndroidHost.context)
     val elapsed = r.elapsedSec()
-    return Promise.parallel(io) {
-      r.stop()
-      val measured = runCatching { Peaks.durationMs(r.file.absolutePath) / 1000.0 }.getOrDefault(0.0)
-      RecordingResult(r.file.absolutePath, if (measured > 0) measured else elapsed, r.file.length().toDouble())
+    return Promise.parallel(finishing) {
+      try {
+        r.stop()
+        // A stop that failed leaves the note, so the file comes back as an orphan rather than being lost
+        forgetRecording(r.file)
+        val measured = runCatching { Peaks.durationMs(r.file.absolutePath) / 1000.0 }.getOrDefault(0.0)
+        RecordingResult(r.file.absolutePath, if (measured > 0) measured else elapsed, r.file.length().toDouble())
+      } finally {
+        pendingStops.decrementAndGet()
+      }
     }
   }
 
   override fun cancelRecording() {
     val r = recorder ?: return
     recorder = null
-    io.execute { r.cancel() }
+    RecordingService.stop(AndroidHost.context)
+    forgetRecording(r.file)
+    finishing.execute { r.cancel() }
+  }
+
+  // ---- A recording the app didn't live to finish (killed, or the phone died). The note is written before the
+  // recording is reported started (commit, not apply) and removed when it is stopped or thrown away.
+
+  private fun noteRecording(file: File, format: RecordFormat) {
+    val edit = prefs.edit()
+    // A note still here from a process that died is an orphan: keep it apart, so a new recording doesn't overwrite it
+    prefs.getString(NOTE, null)?.let { old -> if (prefs.getString(ORPHAN, null) == null) edit.putString(ORPHAN, old) }
+    val note = org.json.JSONObject()
+      .put("path", file.absolutePath)
+      .put("format", if (format == RecordFormat.WAV) "wav" else "compressed")
+      .put("startedAt", System.currentTimeMillis())
+    edit.putString(NOTE, note.toString()).commit()
+  }
+
+  private fun forgetRecording(file: File) {
+    val note = prefs.getString(NOTE, null) ?: return
+    val path = runCatching { org.json.JSONObject(note).getString("path") }.getOrNull()
+    if (path == null || path == file.absolutePath) prefs.edit().remove(NOTE).commit()
+  }
+
+  override fun orphanRecording(): String {
+    val saved = prefs.getString(ORPHAN, null)
+      ?: prefs.getString(NOTE, null)?.takeIf { recorder == null && pendingStops.get() == 0 }
+      ?: return ""
+    return try {
+      val note = org.json.JSONObject(saved)
+      val file = File(note.getString("path"))
+      if (!file.exists() || file.length() == 0L) {
+        clearOrphanRecording()
+        return ""
+      }
+      if (note.optString("format") == "wav") runCatching { WavRecorder.repairHeader(file) }
+      note.put("sizeBytes", file.length()).toString()
+    } catch (e: Throwable) {
+      clearOrphanRecording()
+      ""
+    }
+  }
+
+  override fun clearOrphanRecording() {
+    val edit = prefs.edit()
+    if (prefs.contains(ORPHAN)) edit.remove(ORPHAN)
+    else if (recorder == null && pendingStops.get() == 0) edit.remove(NOTE)
+    edit.commit()
   }
 
   // ---- Playback
@@ -197,7 +260,8 @@ class HybridAudioNative : HybridAudioNativeSpec() {
   override fun uploadFile(url: String, path: String, contentType: String, authorization: String): Promise<UploadResult> =
     Promise.parallel(upload) {
       val file = File(path)
-      if (!file.exists()) return@parallel UploadResult(0.0, "The recording's file is missing on this phone")
+      // -1, not 0: a missing file is a refusal on the phone, not "no connection" (finding 2)
+      if (!file.exists()) return@parallel UploadResult(-1.0, MISSING)
       var conn: java.net.HttpURLConnection? = null
       try {
         conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
@@ -221,7 +285,63 @@ class HybridAudioNative : HybridAudioNativeSpec() {
       }
     }
 
+  /**
+   * Bytes [offset, offset + length) of a file as one request's body (finding 7: one part of a multipart upload),
+   * streamed from disk in fixed-length mode, never read whole.
+   */
+  override fun uploadFilePart(url: String, method: String, path: String, offset: Double, length: Double, contentType: String, authorization: String, headersJson: String): Promise<UploadResult> =
+    Promise.parallel(upload) {
+      val file = File(path)
+      val from = offset.toLong()
+      val count = length.toLong()
+      if (!file.exists()) return@parallel UploadResult(-1.0, MISSING)
+      if (from < 0 || count < 0 || from + count > file.length()) return@parallel UploadResult(-1.0, "The recording's file on this phone is shorter than the part asked for")
+      var conn: java.net.HttpURLConnection? = null
+      try {
+        conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+          requestMethod = method.uppercase()
+          doOutput = true
+          connectTimeout = 20_000
+          readTimeout = 120_000
+          setFixedLengthStreamingMode(count)
+          if (contentType.isNotEmpty()) setRequestProperty("Content-Type", contentType)
+          if (authorization.isNotEmpty()) setRequestProperty("Authorization", authorization)
+          if (headersJson.isNotBlank()) {
+            val extra = org.json.JSONObject(headersJson)
+            for (name in extra.keys()) setRequestProperty(name, extra.get(name).toString())
+          }
+        }
+        java.io.RandomAccessFile(file, "r").use { input ->
+          input.seek(from)
+          conn.outputStream.use { out ->
+            val buffer = ByteArray(64 * 1024)
+            var left = count
+            while (left > 0) {
+              val n = input.read(buffer, 0, minOf(buffer.size.toLong(), left).toInt())
+              if (n < 0) throw java.io.EOFException("The recording's file ended early")
+              out.write(buffer, 0, n)
+              left -= n
+            }
+          }
+        }
+        val status = conn.responseCode
+        val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+        val body = stream?.bufferedReader()?.use { it.readText() }?.take(2000) ?: ""
+        UploadResult(status.toDouble(), body)
+      } catch (e: org.json.JSONException) {
+        UploadResult(-1.0, "The extra headers weren't a JSON object")
+      } catch (e: Throwable) {
+        UploadResult(0.0, e.message ?: "No connection")
+      } finally {
+        conn?.disconnect()
+      }
+    }
+
   companion object : HybridAudioNativeSpec.Companion {
+    private const val NOTE = "recording"
+    private const val ORPHAN = "orphan"
+    private const val MISSING = "The recording's file is missing on this phone"
+
     override fun constructor() = HybridAudioNative()
   }
 }

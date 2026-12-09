@@ -374,8 +374,12 @@ export function SignOutSheet() {
             label="Sign out"
             tone="primary"
             onPress={() => {
+              // Close the sheet first: NitroUI's native stack can't drop a sheet that is still showing in a reset
               nav.goBack()
-              void session.signOut()
+              setTimeout(() => {
+                void session.signOut()
+                nav.reset({ index: 0, routes: [{ name: 'SignIn' }] })
+              }, 400)
             }}
           />
         </>

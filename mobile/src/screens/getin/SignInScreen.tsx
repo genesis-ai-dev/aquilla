@@ -48,7 +48,7 @@ export function SignInScreen() {
     setBusy(true)
     setError('')
     try {
-      await session.signIn(server, sample ? 'sample' : user.trim(), pw)
+      await session.signIn(server, sample ? 'sample' : user.trim(), sample ? 'sample' : pw)
       nav.reset({ index: 0, routes: [{ name: 'Tabs' }] })
     } catch (e) {
       setError(messageOf(e))

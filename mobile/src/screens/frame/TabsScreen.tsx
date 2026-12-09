@@ -345,7 +345,7 @@ function YouPage() {
         <T t="row" color={opts.danger ? p.red : p.ink}>{label}</T>
         {sub ? <T t="rowSub" color={p.quiet} layout={{ marginTop: 2 }}>{sub}</T> : null}
       </View>
-      {opts.right ? <T t="rowRight" color={p.quiet} numberOfLines={1}>{opts.right}</T> : null}
+      {opts.right ? <T t="rowRight" color={p.quiet} numberOfLines={1} layout={{ flexShrink: 0 }}>{opts.right}</T> : null}
       {opts.chevron ? <Icon name="chevron-right" size={18} color={p.quiet} /> : null}
     </Pressable>
   )

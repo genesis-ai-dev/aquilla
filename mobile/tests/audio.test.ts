@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 import { makeSampleProject } from '../src/data/sample'
 import { makeSampleAudio } from '../src/data/sampleAudio'
-import { AudioStore, AUDIO_OUTBOX_KEY, clock, resample, snapToPause, verseBounds, type NewRecording } from '../src/data/audio'
+import { AudioStore, AUDIO_OUTBOX_KEY, clock, playedLength, resample, snapToPause, verseBounds, type NewRecording } from '../src/data/audio'
 import { MemoryStorage } from '../src/data/storage'
 import { SampleAudioTransport, SampleTransport } from '../src/data/transport'
 import type { Role } from '../src/data/types'
@@ -167,5 +167,34 @@ describe('a chapter reading', () => {
     expect(uploads).toBe(1)
     expect(store.take(a.take.id)?.url).toBe(store.take(b.take.id)?.url)
     expect(store.status.waiting).toBe(0)
+  })
+})
+
+describe('the Station', () => {
+  test('saving edits clears approvals, bumps the version and writes history; Undo puts it back', () => {
+    const { store } = setup()
+    const take = store.playing('ps1.1')!
+    expect(take.approvals.length).toBe(1)
+    const r = store.saveEdits(take.id, { trim: [0.2, 5], cut: [2, 2.5], gainDb: 3, fadeIn: true, fadeOut: false }, false)!
+    expect(r.take.approvals).toEqual([])
+    expect(r.take.version).toBe(2)
+    expect(r.take.history[0]!.what).toBe('Trimmed to 0.2–5.0 s, a part taken out (2.0–2.5 s), +3 dB, fade in')
+    expect(playedLength(r.take)).toBeCloseTo(4.3)
+    r.undo.run()
+    const back = store.take(take.id)!
+    expect(back.trim).toEqual([0, 5.1])
+    expect(back.cut).toBeUndefined()
+    expect(back.approvals.length).toBe(1)
+  })
+
+  test('Save as new leaves the take as it was and the edited copy plays', () => {
+    const { store } = setup()
+    const take = store.playing('ps1.2')!
+    const r = store.saveEdits(take.id, { trim: [0.5, 4], gainDb: -3 }, true)!
+    expect(store.take(take.id)!.trim).toEqual([0, 4.2])
+    expect(store.playing('ps1.2')!.id).toBe(r.take.id)
+    expect(r.take.name).toBe('Take 1, edited')
+    r.undo.run()
+    expect(store.playing('ps1.2')!.id).toBe(take.id)
   })
 })

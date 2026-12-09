@@ -20,6 +20,7 @@ final class HybridAudioNative: HybridAudioNativeSpec {
   func resume() throws {}
   func seek(positionSec: Double) throws {}
   func setRate(rate: Double) throws {}
+  func setEdits(skipFromSec: Double, skipToSec: Double, gainDb: Double, fadeInSec: Double, fadeOutSec: Double) throws {}
   func stop() throws {}
   func playbackState() throws -> PlaybackState {
     PlaybackState(positionSec: 0, durationSec: 0, isPlaying: false, isBuffering: false)

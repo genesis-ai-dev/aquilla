@@ -72,6 +72,8 @@ export type PlayRequest = {
   to: number
   rate?: number
   label?: string
+  /** The Station's edits, applied as it plays (data/audio.ts playEdits). */
+  edits?: { skip?: [number, number]; gainDb: number; fadeIn: number; fadeOut: number }
 }
 
 export type Playback = {
@@ -149,6 +151,8 @@ class Player {
         next?.()
       })
       await a.play(req.source, req.from, req.to, req.rate ?? 1)
+      const e = req.edits
+      if (e && (e.skip || e.gainDb !== 0 || e.fadeIn > 0 || e.fadeOut > 0)) a.setEdits(e.skip?.[0] ?? 0, e.skip?.[1] ?? 0, e.gainDb, e.fadeIn, e.fadeOut)
       this.set({ isBuffering: false })
       this.poll()
       return true

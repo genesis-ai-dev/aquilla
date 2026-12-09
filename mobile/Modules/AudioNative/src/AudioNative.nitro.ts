@@ -41,6 +41,11 @@ export declare class AudioNative extends HybridObject {
   resume(): void
   seek(positionSec: number): void
   setRate(rate: number): void
+  /**
+   * The Station's edits, applied while the current play runs (set after play): a part to jump over (`skipToSec`
+   * 0 = none), a volume change in dB (above 0 boosts), and fades at the start and end of the played range.
+   */
+  setEdits(skipFromSec: number, skipToSec: number, gainDb: number, fadeInSec: number, fadeOutSec: number): void
   stop(): void
   playbackState(): PlaybackState
   /** Called when playback reaches `toSec` or the end, or fails. Replaces the previous callback. */

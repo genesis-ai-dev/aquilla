@@ -12,6 +12,7 @@ import { SearchScreen } from './screens/search/SearchScreen'
 import { RecordScreen } from './screens/audio/RecordScreen'
 import { ListenScreen } from './screens/audio/ListenScreen'
 import { ReadThroughScreen } from './screens/audio/ReadThroughScreen'
+import { StationSheet } from './screens/audio/StationScreen'
 import { ListenOptionsSheet, ListenSpeedSheet } from './screens/audio/listenSheets'
 import { RecordSettingsSheet, RecordTrackSheet, TakeMenuSheet, TakesSheet } from './screens/audio/sheets'
 import { ElsewhereSheet } from './screens/sheets/Elsewhere'
@@ -51,6 +52,7 @@ export function App() {
           <Stack.Screen name="Record" component={RecordScreen} />
           <Stack.Screen name="Listen" component={ListenScreen} />
           <Stack.Screen name="ReadThrough" component={ReadThroughScreen} />
+          <Stack.Screen name="Station" component={StationSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="ListenOptions" component={ListenOptionsSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="ListenSpeed" component={ListenSpeedSheet} options={sheet(sheetHeights.half)} />
           <Stack.Screen name="Takes" component={TakesSheet} options={sheet(sheetHeights.tall)} />

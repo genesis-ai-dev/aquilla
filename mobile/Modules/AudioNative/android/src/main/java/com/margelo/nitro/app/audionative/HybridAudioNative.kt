@@ -105,6 +105,9 @@ class HybridAudioNative : HybridAudioNativeSpec() {
 
   override fun setRate(rate: Double) = player.setRate(rate)
 
+  override fun setEdits(skipFromSec: Double, skipToSec: Double, gainDb: Double, fadeInSec: Double, fadeOutSec: Double) =
+    player.setEdits(skipFromSec, skipToSec, gainDb, fadeInSec, fadeOutSec)
+
   override fun stop() = player.release()
 
   override fun playbackState(): PlaybackState {

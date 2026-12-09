@@ -3,12 +3,12 @@
 // player above the dock (m-work-mini) shows the same queue. One player for the whole app (q5), so this only says
 // what to play next; the player itself is native (native/audio.ts) and is passed in, so tests use a fake one.
 
-import type { AudioStore, Take } from './audio'
+import { playEdits, type AudioStore, type Take } from './audio'
 import type { ProjectStore } from './store'
 import type { Line } from './types'
 
 export type PlayerLike = {
-  play(req: { key: string; source: string; from: number; to: number; rate?: number; label?: string }, onEnd?: () => void): Promise<boolean>
+  play(req: { key: string; source: string; from: number; to: number; rate?: number; label?: string; edits?: ReturnType<typeof playEdits> }, onEnd?: () => void): Promise<boolean>
   pause(): void
   resume(): void
   seek(sec: number): void
@@ -154,7 +154,7 @@ export class ListenQueue {
     const line = this.project.line(lineId)
     const ref = line ? refOf(this.project, line) : ''
     const ok = await this.player.play(
-      { key: listenKey(lineId), source, from: opts.from ?? take.trim[0], to: take.trim[1], rate: this.audio.settings.speed, label: `${ref} · ${take.name}` },
+      { key: listenKey(lineId), source, from: opts.from ?? take.trim[0], to: take.trim[1], rate: this.audio.settings.speed, label: `${ref} · ${take.name}`, edits: playEdits(take) },
       () => this.ended(lineId),
     )
     if (!ok) this.say(this.player.get().failed ?? 'That recording couldn’t be played.')

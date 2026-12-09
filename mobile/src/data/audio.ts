@@ -40,6 +40,29 @@ export type Take = {
   /** A chapter reading cut into verses: every piece shares the same file and id. */
   pieceOf?: string
   history: TakeEvent[]
+  /** The Station's edits, applied as it plays (the file never changes): a part taken out, volume, fades. */
+  cut?: [number, number]
+  gainDb?: number
+  fadeIn?: boolean
+  fadeOut?: boolean
+  /** Bumped by each saved edit ("version 2"). */
+  version?: number
+}
+
+export type TakeEdits = Pick<Take, 'trim' | 'cut' | 'gainDb' | 'fadeIn' | 'fadeOut'>
+
+/** Seconds of a fade in or out. */
+export const FADE_SEC = 0.5
+
+/** How long a take plays: its trim, less a part taken out. */
+export function playedLength(take: Pick<Take, 'trim' | 'cut'>): number {
+  const cut = take.cut ? Math.max(0, Math.min(take.cut[1], take.trim[1]) - Math.max(take.cut[0], take.trim[0])) : 0
+  return Math.max(0, take.trim[1] - take.trim[0] - cut)
+}
+
+/** What the native player applies while a take plays (native/audio.ts PlayRequest.edits). */
+export function playEdits(take: Partial<TakeEdits>) {
+  return { skip: take.cut, gainDb: take.gainDb ?? 0, fadeIn: take.fadeIn ? FADE_SEC : 0, fadeOut: take.fadeOut ? FADE_SEC : 0 }
 }
 
 export type TakeSendState = 'phone' | 'sending' | 'sent'
@@ -493,6 +516,69 @@ export class AudioStore {
     this.commit()
   }
 
+  /**
+   * Saves the Station's edits. In place, the take's sound changed, so its approvals are cleared and its version
+   * goes up; "Save as new" leaves it as it was and adds an edited copy that plays. Returns an undo.
+   */
+  saveEdits(takeId: string, edits: TakeEdits, asNew: boolean): { take: Take; undo: AudioUndo } | undefined {
+    const take = this.take(takeId)
+    if (!take || !this.canRecord) return undefined
+    const at = this.now()
+    const what = describeEdits(take, edits)
+    if (asNew) {
+      const list = this.takes(take.lineId)
+      const copy: Take = {
+        ...clone(take),
+        ...clone(edits),
+        id: newId('take'),
+        name: `${take.name}, edited`,
+        by: this.meId,
+        at,
+        approvals: [],
+        version: 1,
+        history: [{ what: `Made from ${take.name}: ${what}`, by: this.meId, at }],
+      }
+      const before = this.data.plays[take.lineId]
+      this.data.takes[take.lineId] = [copy, ...list]
+      if (copy.track === 'main') this.data.plays[take.lineId] = copy.id
+      this.queue(copy, { plays: copy.track === 'main' ? copy.id : undefined })
+      this.commit()
+      return {
+        take: copy,
+        undo: {
+          label: 'Undo',
+          run: () => {
+            this.data.takes[take.lineId] = this.takes(take.lineId).filter((t) => t.id !== copy.id)
+            if (before) this.data.plays[take.lineId] = before
+            this.queue(copy, { deleted: true, plays: before })
+            this.commit()
+          },
+        },
+      }
+    }
+    const old = clone(take)
+    Object.assign(take, clone(edits))
+    take.approvals = []
+    take.version = (take.version ?? 1) + 1
+    take.history.unshift({ what, by: this.meId, at })
+    this.queue(take)
+    this.commit()
+    return {
+      take,
+      undo: {
+        label: 'Undo',
+        run: () => {
+          const live = this.take(takeId)
+          if (!live) return
+          Object.assign(live, old)
+          if (old.cut === undefined) delete live.cut
+          this.queue(live)
+          this.commit()
+        },
+      },
+    }
+  }
+
   /** Deletes a take. If it played, the newest other take on the main track plays instead. Returns an undo. */
   remove(takeId: string): AudioUndo | undefined {
     const take = this.take(takeId)
@@ -601,4 +687,17 @@ export class AudioStore {
       this.bump()
     }
   }
+}
+
+/** "Trimmed to 0.4–5.1 s, a part taken out (2.0–2.6 s), +3 dB, fade in" for a take's history. */
+export function describeEdits(take: TakeEdits, edits: TakeEdits): string {
+  const out: string[] = []
+  if (edits.trim[0] !== take.trim[0] || edits.trim[1] !== take.trim[1]) out.push(`Trimmed to ${edits.trim[0].toFixed(1)}–${edits.trim[1].toFixed(1)} s`)
+  if (edits.cut && (edits.cut[0] !== take.cut?.[0] || edits.cut[1] !== take.cut?.[1])) out.push(`a part taken out (${edits.cut[0].toFixed(1)}–${edits.cut[1].toFixed(1)} s)`)
+  if (!edits.cut && take.cut) out.push('the taken-out part put back')
+  if ((edits.gainDb ?? 0) !== (take.gainDb ?? 0)) out.push(`${(edits.gainDb ?? 0) > 0 ? '+' : ''}${edits.gainDb ?? 0} dB`)
+  if (!!edits.fadeIn !== !!take.fadeIn) out.push(edits.fadeIn ? 'fade in' : 'no fade in')
+  if (!!edits.fadeOut !== !!take.fadeOut) out.push(edits.fadeOut ? 'fade out' : 'no fade out')
+  const s = out.join(', ') || 'Saved unchanged'
+  return s[0]!.toUpperCase() + s.slice(1)
 }

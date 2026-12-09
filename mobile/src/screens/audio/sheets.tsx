@@ -6,7 +6,7 @@
 import { useState } from 'react'
 import { View } from 'nitro-ui-renderer'
 import { usePalette } from '../../design/aquilla'
-import { type Countdown, type Take } from '../../data/audio'
+import { playEdits, playedLength, type Countdown, type Take } from '../../data/audio'
 import { lineRef } from '../../data/types'
 import { useApp, useAudio, useProject } from '../../app/state'
 import { useNav, useParams } from '../../app/routes'
@@ -30,7 +30,7 @@ function usePlayTake() {
     const toggle = () => {
       const source = audio.source(take)
       if (isPlaying) player.pause()
-      else if (source) void player.play({ key, source, from: take.trim[0], to: take.trim[1], label: take.name })
+      else if (source) void player.play({ key, source, from: take.trim[0], to: take.trim[1], label: take.name, edits: playEdits(take) })
     }
     return { isPlaying, toggle, progress: playback.key === key ? (playback.position - take.trim[0]) / Math.max(0.01, take.trim[1] - take.trim[0]) : -1 }
   }
@@ -79,7 +79,7 @@ function TakeCard({ take, plays }: { take: Take; plays: boolean }) {
             {plays ? <T t="metaStrong" color={p.plum} numberOfLines={1} layout={{ flexShrink: 0 }}>{"· plays\u200A"}</T> : null}
           </View>
           <T t="rowSub" color={p.quiet} numberOfLines={1}>
-            {`${who} · ${shortDate(take.at)} · ${(take.trim[1] - take.trim[0]).toFixed(1)} s${send === 'sent' ? '' : send === 'sending' ? ' · sending…' : ' · saved on this phone'}`}
+            {`${who} · ${shortDate(take.at)} · ${playedLength(take).toFixed(1)} s${send === 'sent' ? '' : send === 'sending' ? ' · sending…' : ' · saved on this phone'}`}
           </T>
         </View>
         <Pressable onPress={() => nav.navigate('TakeMenu', { takeId: take.id })} layout={{ width: 44, height: 40, alignItems: 'center', justifyContent: 'center' }}>
@@ -160,13 +160,13 @@ export function TakeMenuSheet() {
   const plays = audio.playing(take.lineId)?.id === take.id
   const later = (title: string) => () => nav.navigate('Elsewhere', { title, text: `${title} runs on the server and comes with the AI and Voices work. It is listed here so its place doesn’t move.` })
   return (
-    <SheetScreen title={take.name} sub={`${who} · ${shortDate(take.at)} · ${(take.trim[1] - take.trim[0]).toFixed(1)} s`} onClose={() => nav.goBack()}>
+    <SheetScreen title={take.name} sub={`${who} · ${shortDate(take.at)} · ${playedLength(take).toFixed(1)} s`} onClose={() => nav.goBack()}>
       <View style={{ background: p.paper, cornerRadius: 20 }} layout={{ marginHorizontal: 14, marginBottom: 4, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <PlayCircle soft size={46} isPlaying={play.isPlaying} onPress={play.toggle} />
         <Wave levels={take.peaks} bars={44} height={38} progress={play.progress} layout={{ flex: 1 }} />
       </View>
       <Group>
-        <Row tint={p.plum} icon="mic" label={`Recorded by ${who}`} sub={`${shortDate(take.at)} · version ${take.history.filter((h) => h.what.startsWith('Trimmed')).length + 1}`} />
+        <Row tint={p.plum} icon="mic" label={`Recorded by ${who}`} sub={`${shortDate(take.at)} · version ${take.version ?? 1}`} />
       </Group>
       <GroupLabel>This take</GroupLabel>
       <Group>
@@ -176,7 +176,7 @@ export function TakeMenuSheet() {
         {audio.canApprove ? (
           <Row tint={p.plum} icon="check-check" label={audio.approvedByMe(take) ? 'Take back my approval' : 'Approve'} onPress={() => { audio.setApproved(take.id, !audio.approvedByMe(take)); nav.goBack() }} />
         ) : null}
-        <Row tint={p.plum} icon="scissors" label="Trim, cut and volume" sub={audio.canRecord ? 'Edit this take' : 'Listen only'} onPress={() => nav.navigate('Elsewhere', { title: 'Trim, cut and volume', text: 'The phone Station (trim, cut, volume, fades, even out) is designed in area 5 and not built in the app yet. Trim a new take with its handles before Keep.' })} />
+        <Row tint={p.plum} icon="scissors" label="Trim, cut and volume" sub={audio.canRecord ? 'Edit this take' : 'Listen only'} onPress={() => nav.navigate('Station', { takeId: take.id })} />
         {audio.canRecord ? <Row tint={p.plum} icon="pencil" label="Rename" onPress={() => setRenaming(!renaming)} /> : null}
       </Group>
       {renaming ? <RenameBox take={take} onDone={() => setRenaming(false)} /> : null}

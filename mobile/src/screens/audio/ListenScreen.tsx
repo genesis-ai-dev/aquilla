@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { createListDataSource, List, useSafeAreaInsets, View, type ListItem } from 'nitro-ui-renderer'
 import { usePalette, useShadows } from '../../design/aquilla'
-import { clock } from '../../data/audio'
+import { clock, playedLength } from '../../data/audio'
 import { approveButton, listenKey, recordingWords, type ListenMode } from '../../data/listen'
 import { lineRef, type Line } from '../../data/types'
 import { useApp, useAudio, useListen, useProject, useUi } from '../../app/state'
@@ -320,7 +320,7 @@ function LineRow({ lineId, first, last }: { lineId: string; index: number; first
         <T t="listRow" color={p.ink} numberOfLines={1}>{line.target.trim() ? line.target : line.source}</T>
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
           {words.tone === 'approved' ? <Icon name="check-check" size={15} color={tone} /> : null}
-          <T t="metaStrong" color={tone} numberOfLines={1}>{take ? `${short} · ${(take.trim[1] - take.trim[0]).toFixed(1)} s` : short}</T>
+          <T t="metaStrong" color={tone} numberOfLines={1}>{take ? `${short} · ${playedLength(take).toFixed(1)} s` : short}</T>
         </View>
       </View>
     </Pressable>
@@ -344,7 +344,7 @@ function PlayerPanel({ line, lines, onAskUnheard }: { line: Line; lines: Line[];
   const key = listenKey(line.id)
   const mine = playback.key === key
   const isPlaying = mine && playback.isPlaying
-  const length = take ? take.trim[1] - take.trim[0] : 0
+  const length = take ? playedLength(take) : 0
   const elapsed = take && mine ? Math.max(0, Math.min(length, playback.position - take.trim[0])) : 0
   const words = recordingWords(audio, take, (id) => personName(store.person(id)?.name ?? id))
   const at = lines.findIndex((l) => l.id === line.id)

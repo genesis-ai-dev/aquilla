@@ -805,6 +805,18 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
         for (const listener of appliedListeners) listener(frames, sent)
       }
     }
+    // A copy rescued from the desktop offline queue goes back to it when
+    // refused, where the user retries or discards it; the offline adapter
+    // also needs to know it was stale (offline-stall-rescue.ts). Noted
+    // before the removal, which is what wakes the adapter, and before
+    // rejections are reported: one handed back isn't dropped, so it isn't
+    // reported as dropped (the offline queue shows it as refused).
+    const handedBack = noteRescuedOutcomes({
+      stale: (body.stale ?? []).map((s) => s.id),
+      refused: (body.rejected ?? [])
+        .filter((r) => r.status >= 400 && r.status < 500 && r.status !== 401 && !acceptedIds.has(r.id))
+        .map((r) => ({ id: r.id, status: r.status })),
+    })
     const permanentlyRejectedIds = new Set(
       (body.rejected ?? [])
         .filter((r) => r.status >= 400 && r.status < 500 && r.status !== 401 && r.status !== 403)
@@ -819,7 +831,7 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
       const recordById = new Map(batch.map((r) => [r.id, r]))
       const rejectedEntries: RejectedEntry[] = []
       for (const r of body.rejected ?? []) {
-        if (!permanentlyRejectedIds.has(r.id)) continue
+        if (!permanentlyRejectedIds.has(r.id) || handedBack.has(r.id)) continue
         const record = recordById.get(r.id)
         rejectedEntries.push({
           id: r.id,
@@ -830,7 +842,7 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
           cellId: record?.event.cellId ?? null,
         })
       }
-      if (shouldSurface()) {
+      if (shouldSurface() && rejectedEntries.length > 0) {
         const claimed = new Set(deps.onRejected?.(rejectedEntries) ?? [])
         const unclaimed = rejectedEntries.filter((entry) => !claimed.has(entry.id))
         if (unclaimed.length > 0) {
@@ -839,16 +851,6 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
       }
     }
 
-    // A copy rescued from the desktop offline queue goes back to it when
-    // refused, where the user retries or discards it; the offline adapter
-    // also needs to know it was stale (offline-stall-rescue.ts). Noted
-    // before the removal, which is what wakes the adapter.
-    const handedBack = noteRescuedOutcomes({
-      stale: (body.stale ?? []).map((s) => s.id),
-      refused: (body.rejected ?? [])
-        .filter((r) => r.status >= 400 && r.status < 500 && r.status !== 401 && !acceptedIds.has(r.id))
-        .map((r) => r.id),
-    })
     const removableIds = [...new Set([...acceptedIds, ...permanentlyRejectedIds, ...handedBack])]
     if (removableIds.length > 0) {
       await removeOutboxEvents(removableIds, outboxScope)

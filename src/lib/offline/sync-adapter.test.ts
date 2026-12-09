@@ -6,10 +6,12 @@ import { createOfflineSyncAdapter, MAX_FLUSH_BATCH, type MintToken } from "./syn
 import { __resetConflictsForTests, getConflicts } from "./conflicts"
 import { catchUpProject } from "./catch-up"
 import { isProjectUnavailable, resetProjectAccessForTests } from "./project-access"
+import { subscribeToDiscardedOfflineCommits } from "./refused-writes"
 import {
   forgetStallRescueForTests,
   isRescuedFromOfflineQueue,
   holdJournalUntilPersisted,
+  noteDiscardedFromOutbox,
   noteRescuedOutcomes,
   rescueUnpersistedOfflineWrites,
 } from "@/lib/sync/offline-stall-rescue"
@@ -650,7 +652,7 @@ describe("flush triggering", () => {
 
   it.each([
     ["stale", { stale: ["q1"], refused: [] }],
-    ["refused", { stale: [], refused: ["q1"] }],
+    ["refused", { stale: [], refused: [{ id: "q1", status: 422 }] }],
   ] as const)("settles a rescued row whose IndexedDB copy came back %s as its own POST would have", async (outcome, outcomes) => {
     vi.spyOn(console, "warn").mockImplementation(() => {})
     store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
@@ -698,6 +700,57 @@ describe("flush triggering", () => {
       }
       expect(fetchImpl).not.toHaveBeenCalled()
     } finally {
+      adapter.close()
+      forgetStallRescueForTests()
+    }
+  })
+
+  it("treats a rescued copy discarded from the outbox as discarded, not uploaded", async () => {
+    // The IndexedDB copy was quarantined (whole-request 403 / retry budget
+    // spent) and the user discarded it there. It leaves the outbox with no
+    // server outcome; the editor must drop the discarded text it still shows,
+    // as it does for a refused offline-queue row the user discards.
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
+    queueCommit("q1")
+    holdJournalUntilPersisted([{ id: "q1", event: { projectId: "proj1" } } as OutboxRecord], () => () => {}, () => {}, () => {})
+    expect(await rescueUnpersistedOfflineWrites(async () => {})).toBe(true)
+
+    const onDiscarded = vi.fn()
+    const stopDiscards = subscribeToDiscardedOfflineCommits(store, "proj1", "file1", onDiscarded)
+    const inOutbox = new Set(["q1"])
+    const listeners = new Set<() => void>()
+    const outbox = {
+      has: vi.fn(async (ids: readonly string[]) => new Set(ids.filter((id) => inOutbox.has(id)))),
+      subscribe: (cb: () => void) => {
+        listeners.add(cb)
+        return () => listeners.delete(cb)
+      },
+    }
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ accepted: [] }), { status: 200 }))
+    const adapter = createOfflineSyncAdapter({
+      projectId: "proj1",
+      store,
+      mintToken: okMint,
+      baseUrl: "https://sync.example.com",
+      webSocketCtor: FakeWsCtor,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      flushDebounceMs: 1,
+      outbox,
+    })
+    try {
+      await waitFor(() => outbox.has.mock.calls.length > 0)
+      // Discarded in the outbox inspector, which notes it before removing.
+      noteDiscardedFromOutbox(["q1"])
+      inOutbox.delete("q1")
+      for (const cb of listeners) cb()
+      await waitFor(() => !isRescuedFromOfflineQueue("q1"))
+
+      expect(onDiscarded).toHaveBeenCalledWith("GEN 1:1", "hola")
+      expect(store.query(tables.eventQueue.select("id"))).toEqual([])
+      expect(fetchImpl).not.toHaveBeenCalled()
+    } finally {
+      stopDiscards()
       adapter.close()
       forgetStallRescueForTests()
     }

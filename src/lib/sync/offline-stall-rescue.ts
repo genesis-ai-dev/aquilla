@@ -53,9 +53,12 @@ const rescuedIds = new Map<string, string>()
  * What the server said to a rescued row's IndexedDB copy, when it was more
  * than "accepted": the adapter needs it once the copy has left the outbox,
  * to mark a conflict (stale) or keep the row as refused, as it would have for
- * its own POST.
+ * its own POST. "discarded": the copy left without being uploaded (the user
+ * discarded it in the outbox, or the server refused it while the leader was
+ * stalled and IndexedDB dropped it), so the row goes the way a discarded
+ * refused write does.
  */
-export type RescuedOutcome = "stale" | "refused"
+export type RescuedOutcome = "stale" | "refused" | "discarded"
 const rescuedOutcomes = new Map<string, RescuedOutcome>()
 
 /**
@@ -132,19 +135,40 @@ export function rescuedFromOfflineQueue(projectId: string): readonly string[] {
  * before it removes them. Returns the refused ids that are rescued: the
  * flusher removes those rather than quarantining them, and the offline
  * adapter keeps the row as refused, where Retry and Discard live.
+ *
+ * Not while the leader is stalled: the row it would hand back to exists only
+ * in this page's memory, and a restart would lose the edit with its refusal.
+ * IndexedDB keeps its usual handling then: a 403 is quarantined (the row
+ * stays rescued until that copy is retried or discarded), any other refusal
+ * is dropped, and the row goes with it.
  */
 export function noteRescuedOutcomes(outcomes: {
   stale: Iterable<string>
-  refused: Iterable<string>
+  refused: Iterable<{ id: string; status: number }>
 }): ReadonlySet<string> {
   for (const id of outcomes.stale) if (rescuedIds.has(id)) rescuedOutcomes.set(id, "stale")
+  const stalled = isLeaderStalled()
   const refused = new Set<string>()
-  for (const id of outcomes.refused) {
+  for (const { id, status } of outcomes.refused) {
     if (!rescuedIds.has(id)) continue
+    if (stalled) {
+      if (status !== 403) rescuedOutcomes.set(id, "discarded")
+      continue
+    }
     rescuedOutcomes.set(id, "refused")
     refused.add(id)
   }
   return refused
+}
+
+/**
+ * The user is discarding these outbox records (OutboxInspectorPopover). Call
+ * before removing them: a rescued copy leaving the outbox otherwise reads as
+ * uploaded, and its offline-queue row would be dequeued with its text still
+ * shown as saved.
+ */
+export function noteDiscardedFromOutbox(ids: Iterable<string>): void {
+  for (const id of ids) if (rescuedIds.has(id)) rescuedOutcomes.set(id, "discarded")
 }
 
 /** What the server said to a rescued copy that left the outbox, if more than "accepted". */
@@ -182,32 +206,35 @@ export function holdJournalUntilPersisted(
   )
 }
 
-// Backstop for a store that shut down: its commits never confirm, and their
-// journal entries stay for the next launch either way.
-const MAX_JOURNAL_WAIT_MS = 30_000
+// How long a split batch's next run waits for the leader to confirm the
+// run before it. A healthy leader confirms in milliseconds; the runs not yet
+// written sit only in the caller's memory meanwhile, unjournaled.
+const RUN_CONFIRM_WAIT_MS = 1_000
 
 /**
- * Resolves once `cleared` does (a held journal entry has gone), the leader is
- * reported stalled (later writes go to IndexedDB, whose entries clear at
- * once), or `maxWaitMs` has passed. A batch split into runs waits on each
- * before journaling the next, so held entries can't pile up in localStorage.
+ * Resolves true once `cleared` does (a held journal entry has gone), or false
+ * once the leader is reported stalled or `maxWaitMs` has passed. A batch
+ * split into runs waits on each before writing the next, so held entries
+ * can't pile up in localStorage; on false it sends the rest to IndexedDB,
+ * whose entries clear as soon as it is written, rather than wait out a
+ * possibly dead leader with the rest of the batch unjournaled.
  */
 export function untilJournalClearedOrStalled(
   cleared: Promise<void>,
-  maxWaitMs = MAX_JOURNAL_WAIT_MS,
-): Promise<void> {
-  if (isLeaderStalled()) return Promise.resolve()
-  return new Promise<void>((resolve) => {
-    const done = () => {
+  maxWaitMs = RUN_CONFIRM_WAIT_MS,
+): Promise<boolean> {
+  if (isLeaderStalled()) return Promise.resolve(false)
+  return new Promise<boolean>((resolve) => {
+    const done = (wasCleared: boolean) => {
       unsubscribe()
       clearTimeout(timer)
-      resolve()
+      resolve(wasCleared)
     }
     const unsubscribe = subscribeLeaderStalled(() => {
-      if (isLeaderStalled()) done()
+      if (isLeaderStalled()) done(false)
     })
-    const timer = setTimeout(done, maxWaitMs)
-    void cleared.then(done)
+    const timer = setTimeout(() => done(false), maxWaitMs)
+    void cleared.then(() => done(true))
   })
 }
 

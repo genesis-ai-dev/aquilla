@@ -6,7 +6,8 @@
  * gate and catch-up keep treating the edit as unsynced. Once that copy has left
  * the outbox the row is settled as the adapter's own POST would have been:
  * dequeued when accepted, dequeued with a conflict when stale, kept as
- * `failed` when refused (Retry and Discard are here). Otherwise a leader that
+ * `failed` when refused (Retry and Discard are here), discarded when the copy
+ * was discarded or dropped rather than uploaded. Otherwise a leader that
  * recovers after a rescue would persist rows nothing ever dequeues: "unsynced"
  * forever, and sent again on next launch.
  */
@@ -119,6 +120,13 @@ export function createRescuedRows(
       staleRows.push(...store.query(
         tables.eventQueue.select("fileId", "cellId", "payload").where({ projectId, id: { op: "IN", value: chunk } }),
       ))
+    }
+    const discarded = settled.filter((id) => rescuedOutcome(id) === "discarded")
+    // Discarded, not uploaded: refused first, then dequeued in a separate
+    // commit, exactly as Discard does a refused write, so the editor drops the
+    // text it was still showing (subscribeToDiscardedOfflineCommits).
+    if (discarded.length > 0) {
+      store.commit(...discarded.map((id) => events.eventQueueStatusSet({ id, status: "failed" })))
     }
     store.commit(
       ...(dequeued.length > 0 ? [events.eventsDequeued({ ids: dequeued })] : []),

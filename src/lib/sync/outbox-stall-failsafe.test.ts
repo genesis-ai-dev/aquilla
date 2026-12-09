@@ -271,6 +271,25 @@ describe("offline queue fail-safe when the leader stalls", () => {
     expect(journalLeft()).toEqual(["aquilla:outbox-recovery:v1:tc1"])
   })
 
+  it("sends the rest of a split batch to IndexedDB when the leader doesn't confirm a run in time", async () => {
+    leaderDead = true
+    // Each too big to share a journal entry, so each is its own run.
+    const big = (id: string, parentId: string): CqrsRawEvent =>
+      ({ ...base, id, kind: "target.cell.commit", parentId, payload: { value: id + "x".repeat(150_000) } }) as CqrsRawEvent
+    const started = Date.now()
+    await enqueueOutboxEvents([big("tc1", "p0"), big("tc2", "tc1"), big("tc3", "tc2")], { splitToJournal: true })
+
+    // Waited once, briefly — not until a stall is reported, with tc2 and tc3
+    // journaled nowhere meanwhile.
+    expect(Date.now() - started).toBeLessThan(3_000)
+    expect(queuedOffline()).toEqual(["tc1"])
+    expect(await inIndexedDb()).toEqual(["tc2", "tc3"])
+    // Only the unconfirmed run's entry is held; IndexedDB's cleared on write.
+    expect(journalLeft()).toHaveLength(1)
+    // And the flusher holds tc2 behind tc1 in the offline queue.
+    expect(await offlineQueueWaitingIds()).toEqual(new Set(["tc1"]))
+  })
+
   it("doesn't hold the next split run on one that has no journal entry", async () => {
     leaderDead = true
     // Too big to journal, and not a lone target commit: nothing in localStorage to pile up.

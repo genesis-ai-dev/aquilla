@@ -75,10 +75,29 @@ describe("noteRescuedOutcomes", () => {
   it("records outcomes for rescued ids only, and returns the refused ones to hand back", async () => {
     holdJournalUntilPersisted([{ id: "e1", event: { projectId: "p1" } } as OutboxRecord], neverPersisted, () => {}, () => {})
     await rescueUnpersistedOfflineWrites(async () => {})
-    const handedBack = noteRescuedOutcomes({ stale: ["other"], refused: ["e1", "other2"] })
+    const handedBack = noteRescuedOutcomes({ stale: ["other"], refused: [{ id: "e1", status: 422 }, { id: "other2", status: 422 }] })
     expect([...handedBack]).toEqual(["e1"])
     expect(rescuedOutcome("e1")).toBe("refused")
     expect(rescuedOutcome("other")).toBeUndefined()
+  })
+
+  it("hands nothing back while the leader is stalled: a 403 stays quarantined, any other refusal is dropped", async () => {
+    holdJournalUntilPersisted(
+      [{ id: "e1", event: { projectId: "p1" } }, { id: "e2", event: { projectId: "p1" } }] as OutboxRecord[],
+      neverPersisted,
+      () => {},
+      () => {},
+    )
+    await rescueUnpersistedOfflineWrites(async () => {})
+    setLeaderStalled(true)
+    try {
+      const handedBack = noteRescuedOutcomes({ stale: [], refused: [{ id: "e1", status: 403 }, { id: "e2", status: 422 }] })
+      expect([...handedBack]).toEqual([])
+      expect(rescuedOutcome("e1")).toBeUndefined()
+      expect(rescuedOutcome("e2")).toBe("discarded")
+    } finally {
+      __resetLeaderStalledForTests()
+    }
   })
 })
 
@@ -104,25 +123,28 @@ describe("untilJournalClearedOrStalled", () => {
       clear = resolve
     })
     let done = false
-    void untilJournalClearedOrStalled(cleared).then(() => {
+    let result: boolean | undefined
+    void untilJournalClearedOrStalled(cleared).then((wasCleared) => {
       done = true
+      result = wasCleared
     })
     await Promise.resolve()
     expect(done).toBe(false)
     clear()
     await vi.waitFor(() => expect(done).toBe(true))
+    expect(result).toBe(true)
   })
 
   it("stops waiting once the leader is reported stalled", async () => {
     const wait = untilJournalClearedOrStalled(new Promise<void>(() => {}))
     setLeaderStalled(true)
-    await expect(wait).resolves.toBeUndefined()
+    await expect(wait).resolves.toBe(false)
   })
 
-  it("gives up after the backstop", async () => {
+  it("gives up after the wait", async () => {
     vi.useFakeTimers()
     const wait = untilJournalClearedOrStalled(new Promise<void>(() => {}), 1_000)
     vi.advanceTimersByTime(1_000)
-    await expect(wait).resolves.toBeUndefined()
+    await expect(wait).resolves.toBe(false)
   })
 })

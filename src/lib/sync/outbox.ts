@@ -525,12 +525,18 @@ export async function enqueueOutboxEvents(
   // In order, each run its own transaction, offline commit and journal
   // entry, so at most one run's worth sits in localStorage at a time: an
   // offline run's entry is held until the leader persists it, so the next
-  // run waits for that.
+  // run waits for that — briefly. A leader that doesn't confirm in time may
+  // be dead, and the runs not yet written are journaled nowhere: the rest
+  // go to IndexedDB, which holds them as soon as it's written (the flusher
+  // keeps them behind their parents still in the offline queue).
   // The last run has nothing after it to hold back.
   const runs = splitForJournal(records)
+  let routeOffline = isTauriRuntime()
   for (const [i, run] of runs.entries()) {
-    const { journalCleared } = await writeJournaledBatch(run, ownerKey)
-    if (i < runs.length - 1) await untilJournalClearedOrStalled(journalCleared)
+    const { journalCleared } = await writeJournaledBatch(run, ownerKey, routeOffline)
+    if (routeOffline && i < runs.length - 1 && !(await untilJournalClearedOrStalled(journalCleared))) {
+      routeOffline = false
+    }
   }
 }
 
@@ -553,6 +559,7 @@ const noJournalEntry = (): void => {}
 async function writeJournaledBatch(
   records: OutboxRecord[],
   ownerKey: OutboxRecord["ownerKey"] | undefined,
+  routeOffline = isTauriRuntime(),
 ): Promise<{ journalCleared: Promise<void> }> {
   let markCleared = () => {}
   const cleared = new Promise<void>((resolve) => {
@@ -573,7 +580,7 @@ async function writeJournaledBatch(
   // needn't wait on this one's leader.
   if (clearEntry === noJournalEntry) markCleared()
   await writeOutboxRecords(records, {
-    routeOffline: isTauriRuntime(),
+    routeOffline,
     clearJournal: () => {
       clearEntry()
       markCleared()

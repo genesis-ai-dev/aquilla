@@ -30,11 +30,17 @@ export function MediaMenuSheet() {
   return (
     <SheetScreen title="Media" sub={chapter?.title} onClose={() => nav.goBack()}>
       <GroupLabel>Timing</GroupLabel>
-      <Group>
-        <Row tint={p.plum} icon="film" label="Follow the original" sub={timed ? 'Each line lasts what the film says; a long recording runs over' : 'Each line lasts what its words take to say'} right={total('original')} rightIcon={mode === 'original' ? 'check' : undefined} onPress={() => mediaModes.set(chapterId, 'original')} />
-        <Row tint={p.plum} icon="audio-lines" label="Follow the recordings" sub={timed ? 'Lines stretch to fit their recordings; the film waits on its last picture' : 'Lines stretch to fit their recordings'} right={total('recordings')} rightIcon={mode === 'recordings' ? 'check' : undefined} onPress={() => mediaModes.set(chapterId, 'recordings')} />
-      </Group>
-      <Hint>Switching moves and deletes nothing.</Hint>
+      {timed ? (
+        <>
+          <Group>
+            <Row tint={p.plum} icon="film" label="Follow the original" sub="Each line lasts what the film says; a long recording runs over" right={total('original')} rightIcon={mode === 'original' ? 'check' : undefined} onPress={() => mediaModes.set(chapterId, 'original')} />
+            <Row tint={p.plum} icon="audio-lines" label="Follow the recordings" sub="Lines stretch to fit their recordings; the film waits on its last picture" right={total('recordings')} rightIcon={mode === 'recordings' ? 'check' : undefined} onPress={() => mediaModes.set(chapterId, 'recordings')} />
+          </Group>
+          <Hint>Switching moves and deletes nothing.</Hint>
+        </>
+      ) : (
+        <Hint>{`This chapter has no film or timed original, so each line lasts as long as its recording (${total('recordings')} in all).`}</Hint>
+      )}
       <GroupLabel>Film and sources</GroupLabel>
       <Group>
         {film ? <Row icon="film" label={film.name} sub={`Playback only · ${sizeWords(film.sizeBytes)} · ${fmtClock(film.durationSec)}`} /> : <Row icon="film" label="No film" sub="This chapter has no film" />}

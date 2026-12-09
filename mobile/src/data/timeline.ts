@@ -61,7 +61,8 @@ export function layout(lines: TLine[], audio: TAudio, mode: TimingMode, filmDur 
         start = prev ? prev.start + prev.len + Math.max(0, pw ? w[0] - pw[1] : GAP) : w[0]
       }
     } else start = cur
-    const len = mode === 'recordings' || !w ? Math.max(origLen, partsEnd) : origLen
+    // an untimed line with a recording lasts as long as its recording; with none, as long as its words take to say
+    const len = !w ? (partsEnd > 0 ? partsEnd : origLen) : mode === 'recordings' ? Math.max(origLen, partsEnd) : origLen
     const clips = takes.map((t) => ({ take: t, at: start + (t.offset ?? 0), len: kept(t) }))
     st.push({ line, index, start, len, origLen, clips, long: partsEnd > len + 0.05 })
     cur = start + len + GAP

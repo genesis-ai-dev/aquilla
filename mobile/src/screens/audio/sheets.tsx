@@ -138,7 +138,7 @@ export function TakesSheet() {
       ))}
       {takes.length === 0 ? <Hint icon="mic">Record the line, or upload a recording, and it shows here.</Hint> : null}
       <Group>
-        <Row icon="book-marked" label="From the Library" sub="Add a kept recording to this line" onPress={() => nav.navigate('Elsewhere', { title: 'From the Library', text: 'The Library (kept recordings you can use anywhere) is its own area. It opens here when that area is built.' })} />
+        <Row tint={p.plum} icon="book-marked" label="From the Library" sub="Add a kept recording to this line" onPress={() => nav.navigate('Elsewhere', { title: 'From the Library', text: 'The Library (kept recordings you can use anywhere) is its own area. It opens here when that area is built.' })} />
       </Group>
     </SheetScreen>
   )
@@ -166,34 +166,34 @@ export function TakeMenuSheet() {
         <Wave levels={take.peaks} bars={44} height={38} progress={play.progress} layout={{ flex: 1 }} />
       </View>
       <Group>
-        <Row icon="mic" label={`Recorded by ${who}`} sub={`${shortDate(take.at)} · version ${take.history.filter((h) => h.what.startsWith('Trimmed')).length + 1}`} />
+        <Row tint={p.plum} icon="mic" label={`Recorded by ${who}`} sub={`${shortDate(take.at)} · version ${take.history.filter((h) => h.what.startsWith('Trimmed')).length + 1}`} />
       </Group>
       <GroupLabel>This take</GroupLabel>
       <Group>
         {audio.canRecord ? (
-          <Row icon="check" label={plays ? 'This take plays' : 'Use this take'} sub={plays ? 'It is the one heard for the line' : 'Make it the one that plays'} onPress={plays ? undefined : () => { const u = audio.choose(take.id); nav.goBack(); if (u) ui.toast(`${take.name} plays for the line now.`, { label: 'Undo', run: u.run }) }} />
+          <Row tint={p.plum} icon="check" label={plays ? 'This take plays' : 'Use this take'} sub={plays ? 'It is the one heard for the line' : 'Make it the one that plays'} onPress={plays ? undefined : () => { const u = audio.choose(take.id); nav.goBack(); if (u) ui.toast(`${take.name} plays for the line now.`, { label: 'Undo', run: u.run }) }} />
         ) : null}
         {audio.canApprove ? (
-          <Row icon="check-check" label={audio.approvedByMe(take) ? 'Take back my approval' : 'Approve'} onPress={() => { audio.setApproved(take.id, !audio.approvedByMe(take)); nav.goBack() }} />
+          <Row tint={p.plum} icon="check-check" label={audio.approvedByMe(take) ? 'Take back my approval' : 'Approve'} onPress={() => { audio.setApproved(take.id, !audio.approvedByMe(take)); nav.goBack() }} />
         ) : null}
-        <Row icon="scissors" label="Trim, cut and volume" sub={audio.canRecord ? 'Edit this take' : 'Listen only'} onPress={() => nav.navigate('Elsewhere', { title: 'Trim, cut and volume', text: 'The phone Station (trim, cut, volume, fades, even out) is designed in area 5 and not built in the app yet. Trim a new take with its handles before Keep.' })} />
-        {audio.canRecord ? <Row icon="pencil" label="Rename" onPress={() => setRenaming(!renaming)} /> : null}
+        <Row tint={p.plum} icon="scissors" label="Trim, cut and volume" sub={audio.canRecord ? 'Edit this take' : 'Listen only'} onPress={() => nav.navigate('Elsewhere', { title: 'Trim, cut and volume', text: 'The phone Station (trim, cut, volume, fades, even out) is designed in area 5 and not built in the app yet. Trim a new take with its handles before Keep.' })} />
+        {audio.canRecord ? <Row tint={p.plum} icon="pencil" label="Rename" onPress={() => setRenaming(!renaming)} /> : null}
       </Group>
       {renaming ? <RenameBox take={take} onDone={() => setRenaming(false)} /> : null}
       <GroupLabel>Does it say the text?</GroupLabel>
       <Group>
-        <Row icon="text-quote" label="Not checked yet" sub="Each kept take is checked against the text once it reaches the server" />
+        <Row tint={p.plum} icon="text-quote" label="Not checked yet" sub="Each kept take is checked against the text once it reaches the server" />
       </Group>
       {audio.canRecord ? (
         <>
           <GroupLabel>More</GroupLabel>
           <Group>
-            <Row icon="sparkles" label="Make the AI voice again" onPress={later('Making the AI voice again')} />
-            <Row icon="wand-sparkles" label="Change into another voice" onPress={later('Changing the voice')} />
-            <Row icon="audio-lines" label="Remove background noise" sub="Adds a cleaned copy; the original stays" onPress={later('Removing noise')} />
-            <Row icon="book-marked" label="Keep in the Library" onPress={later('Keeping in the Library')} />
-            {take.by !== 'ai' ? <Row icon="user-check" label="Train a voice from this" onPress={later('Training a voice')} /> : null}
-            <Row icon="trash-2" tone="danger" label="Delete take" onPress={() => { const u = audio.remove(take.id); nav.goBack(); if (u) ui.toast(`${take.name} deleted.`, { label: 'Undo', run: u.run }) }} />
+            <Row tint={p.plum} icon="sparkles" label="Make the AI voice again" onPress={later('Making the AI voice again')} />
+            <Row tint={p.plum} icon="wand-sparkles" label="Change into another voice" onPress={later('Changing the voice')} />
+            <Row tint={p.plum} icon="audio-lines" label="Remove background noise" sub="Adds a cleaned copy; the original stays" onPress={later('Removing noise')} />
+            <Row tint={p.plum} icon="book-marked" label="Keep in the Library" onPress={later('Keeping in the Library')} />
+            {take.by !== 'ai' ? <Row tint={p.plum} icon="user-check" label="Train a voice from this" onPress={later('Training a voice')} /> : null}
+            <Row tint={p.plum} icon="trash-2" tone="danger" label="Delete take" onPress={() => { const u = audio.remove(take.id); nav.goBack(); if (u) ui.toast(`${take.name} deleted.`, { label: 'Undo', run: u.run }) }} />
           </Group>
         </>
       ) : null}
@@ -219,6 +219,7 @@ function RenameBox({ take, onDone }: { take: Take; onDone: () => void }) {
 
 /** Recording settings (m-record-settings). */
 export function RecordSettingsSheet() {
+  const p = usePalette()
   const nav = useNav()
   const audio = useAudio()
   const { ui } = useApp()
@@ -229,7 +230,7 @@ export function RecordSettingsSheet() {
     <SheetScreen title="Recording settings" sub="Yours, on this phone" onClose={() => nav.goBack()}>
       <Group>
         <View>
-          <Row icon="timer" label="Countdown" sub="3, 2, 1 before it records" />
+          <Row tint={p.plum} icon="timer" label="Countdown" sub="3, 2, 1 before it records" />
           <Segmented<Countdown>
             options={[{ key: 'off', label: 'Off' }, { key: 'fast', label: 'Fast' }, { key: 'normal', label: 'Normal' }, { key: 'slow', label: 'Slow' }]}
             value={s.countdown}
@@ -237,8 +238,8 @@ export function RecordSettingsSheet() {
             layout={{ marginLeft: 52, marginRight: 16, marginBottom: 12 }}
           />
         </View>
-        <SwitchRow icon="bell" label="Beep on each number" sub={s.countdown === 'off' ? 'Countdown is off' : 'A soft tick'} value={s.countBeep} onChange={(v) => set({ countBeep: v })} />
-        <SwitchRow icon="arrow-right-to-line" label="Next line after Keep" sub="Line by line through a chapter" value={s.nextAfterKeep} onChange={(v) => set({ nextAfterKeep: v })} />
+        <SwitchRow tint={p.plum} icon="bell" label="Beep on each number" sub={s.countdown === 'off' ? 'Countdown is off' : 'A soft tick'} value={s.countBeep} onChange={(v) => set({ countBeep: v })} />
+        <SwitchRow tint={p.plum} icon="arrow-right-to-line" label="Next line after Keep" sub="Line by line through a chapter" value={s.nextAfterKeep} onChange={(v) => set({ nextAfterKeep: v })} />
         <SwitchRow
           icon="headphones"
           label="Full quality (WAV)"
@@ -250,7 +251,7 @@ export function RecordSettingsSheet() {
       </Group>
       <GroupLabel>Set by the project</GroupLabel>
       <Group>
-        <Row icon="check-check" label="My own takes count as approved" sub={audio.policy.selfApprove ? 'Yes, if I can approve' : 'No, someone else approves'} right="Set by a project lead" />
+        <Row tint={p.plum} icon="check-check" label="My own takes count as approved" sub={audio.policy.selfApprove ? 'Yes, if I can approve' : 'No, someone else approves'} right="Set by a project lead" />
       </Group>
     </SheetScreen>
   )
@@ -271,6 +272,7 @@ export function RecordTrackSheet() {
         {audio.tracks.map((t) => (
           <Row
             key={t.id}
+            tint={p.plum}
             icon="audio-lines"
             label={t.id === 'main' ? `Main track (${file?.targetLanguage ?? ''})` : t.name}
             sub={t.id === 'main' ? 'The take that plays for the line' : 'An added track; it doesn’t replace the main take'}

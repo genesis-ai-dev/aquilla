@@ -5,7 +5,7 @@
 //   swipe right → validate / remove my validation (the state words in the footer)
 //   swipe left → Comment and More (the comment count and the ⋯)
 
-import { createContext, useContext, useEffect, useRef } from 'react'
+import { createContext, useContext, useEffect, useRef, useSyncExternalStore } from 'react'
 import { AnimationCurve, View, type ViewRef } from 'nitro-ui-renderer'
 import { metrics, usePalette, useShadows } from '../../design/aquilla'
 import type { Line, LineState } from '../../data/types'
@@ -14,6 +14,8 @@ import { NumberedText } from '../../ui/inlineNumber'
 import { Pressable, Tick } from '../../ui/parts'
 import { T } from '../../ui/T'
 import { useLongPress, usePan, useTap } from '../../ui/gestures'
+import { player } from '../../native/audio'
+import { listenKey } from '../../data/listen'
 
 export type CardData = {
   line: Line
@@ -220,7 +222,7 @@ export function LineCard({ d }: { d: CardData }) {
                 </Pressable>
               ) : null}
               <View layout={{ flex: 1 }} />
-              <FooterIcon icon="play" onPress={() => a.audio(id, 'play')} />
+              <CardPlay lineId={id} onPress={() => a.audio(id, 'play')} />
               <FooterIcon icon="mic" onPress={() => a.audio(id, 'record')} />
               <MoreButton onPress={() => a.menu(id, 'target')} />
             </View>
@@ -237,6 +239,17 @@ function MoreButton({ onPress }: { onPress: () => void }) {
   return (
     <Pressable onPress={onPress} pressedScale={0.9} layout={{ width: 44, height: 40, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
       <Icon name="ellipsis" size={22} color={p.quiet} />
+    </Pressable>
+  )
+}
+
+/** The card's play: plum with Pause while this line plays (through Listen's queue, so the slim player shows it). */
+function CardPlay({ lineId, onPress }: { lineId: string; onPress: () => void }) {
+  const p = usePalette()
+  const isPlaying = useSyncExternalStore(player.subscribe, () => player.get().key === listenKey(lineId) && player.get().isPlaying)
+  return (
+    <Pressable onPress={onPress} pressedScale={0.9} style={{ background: isPlaying ? p.plumSoft : undefined, cornerRadius: 20, opacity: isPlaying ? 1 : 0.75 }} layout={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+      <Icon name={isPlaying ? 'pause' : 'play'} size={20} color={isPlaying ? p.plum : p.quiet} />
     </Pressable>
   )
 }

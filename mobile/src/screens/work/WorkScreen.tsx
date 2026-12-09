@@ -19,7 +19,7 @@ import {
 } from 'nitro-ui-renderer'
 import { metrics, usePalette, useShadows } from '../../design/aquilla'
 import { lineState, type LineState } from '../../data/types'
-import { useApp, useProject, useUi } from '../../app/state'
+import { useApp, useAudio, useProject, useUi } from '../../app/state'
 import { useNav } from '../../app/routes'
 import { Icon } from '../../ui/Icon'
 import { BigButton, HeaderButton, Pressable, RoundButton } from '../../ui/parts'
@@ -315,6 +315,7 @@ function Hero({ d }: { d: HeroData }) {
           <View key={i} style={{ background: color[s], cornerRadius: 4 }} layout={{ flex: 1 }} />
         ))}
       </View>
+      <RecordingBars />
       {isUntouched ? (
         <T t="meterCaption" color={p.quiet}>{`0 of ${d.total} translated`}</T>
       ) : (
@@ -323,6 +324,53 @@ function Hero({ d }: { d: HeroData }) {
           {rest.length > 0 ? <T t="meterCaption" color={p.quiet}>{`, ${rest.join(', ')}`}</T> : null}
         </View>
       )}
+      <RecordingCaption />
+    </View>
+  )
+}
+
+/** The hero's second meter (m-work-mini): one plum segment per line (approved, to check, not recorded), then the
+ * counts in plum words under the text's caption. Nothing shows while a chapter has no recordings at all. */
+function useRecordingStats() {
+  const store = useProject()
+  const audio = useAudio()
+  const [ui] = useUi()
+  const lines = store.chapterLines(ui.chapterId).filter((l) => l.kind === 'verse')
+  const takes = lines.map((l) => audio.playing(l.id))
+  const seg = (t: (typeof takes)[number]) => (!t ? 'none' : audio.isApproved(t) ? 'approved' : 'check')
+  return {
+    any: takes.some((t) => t),
+    total: takes.length,
+    segments: (takes.length > METER_MAX ? takes.filter((_, i) => i % Math.ceil(takes.length / METER_MAX) === 0) : takes).map(seg),
+    approved: takes.filter((t) => seg(t) === 'approved').length,
+    toCheck: takes.filter((t) => seg(t) === 'check').length,
+    toRecord: takes.filter((t) => !t).length,
+  }
+}
+
+function RecordingBars() {
+  const p = usePalette()
+  const r = useRecordingStats()
+  if (!r.any) return null
+  const colour = { approved: p.plum, check: p.plumSoft, none: p.track }
+  return (
+    <View layout={{ flexDirection: 'row', gap: 3, height: 8, marginTop: -3, marginBottom: 9 }}>
+      {r.segments.map((s, i) => (
+        <View key={i} style={{ background: colour[s], cornerRadius: 4 }} layout={{ flex: 1 }} />
+      ))}
+    </View>
+  )
+}
+
+function RecordingCaption() {
+  const p = usePalette()
+  const r = useRecordingStats()
+  if (!r.any) return null
+  const rest = [r.toCheck ? `${r.toCheck} to check` : '', r.toRecord ? `${r.toRecord} to record` : ''].filter(Boolean)
+  return (
+    <View layout={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 2 }}>
+      <T t="meterCaptionBold" color={p.plum}>{`${r.approved} of ${r.total} recordings approved`}</T>
+      {rest.length ? <T t="meterCaption" color={p.quiet}>{`, ${rest.join(', ')}`}</T> : null}
     </View>
   )
 }

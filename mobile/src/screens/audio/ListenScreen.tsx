@@ -273,8 +273,8 @@ function ChapterMeter({ chapterId }: { chapterId: string }) {
           </Pressable>
         ))}
       </View>
-      <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 14, marginTop: 4 }}>
-        <T t="meterCaptionBold" color={p.plum}>{`${approved} of ${lines.length} approved`}</T>
+      <T t="meterCaptionBold" color={p.plum} layout={{ marginTop: 2 }}>{`${approved} of ${lines.length} recordings approved`}</T>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 14, marginTop: 6 }}>
         <Legend color={p.plum} label="approved" />
         <Legend color={p.plumSoft} label="to check" />
         <Legend color={p.track} label="not recorded" />
@@ -310,9 +310,11 @@ function LineRow({ lineId, first, last }: { lineId: string; index: number; first
     <Pressable
       onPress={() => (listen.isPlaying() ? void listen.play(lineId) : listen.open(lineId))}
       pressedScale={0.99}
-      style={{ background: current ? p.plumSoft : p.paper, cornerRadius: first || last ? 24 : 0 }}
-      layout={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, minHeight: 60, paddingVertical: 9 }}
+      style={{ background: p.paper, cornerRadius: first || last ? 24 : 0, maskedCorners: first && last ? undefined : first ? ['topLeft', 'topRight'] : ['bottomLeft', 'bottomRight'] }}
+      layout={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, minHeight: 60, paddingVertical: 9, overflow: 'hidden' }}
     >
+      {current ? <View style={{ background: p.plumSoft, opacity: 0.45 }} layout={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }} /> : null}
+      {first ? null : <View style={{ background: p.line }} layout={{ position: 'absolute', left: 16, right: 0, top: 0, height: 1 }} />}
       <T t="verseNumber" color={p.blue} layout={{ width: 34 }}>{line.kind === 'heading' ? 'H' : String(line.verse ?? '')}</T>
       <View layout={{ flex: 1, minWidth: 0 }}>
         <T t="listRow" color={p.ink} numberOfLines={1}>{line.target.trim() ? line.target : line.source}</T>
@@ -376,12 +378,12 @@ function PlayerPanel({ line, lines, onAskUnheard }: { line: Line; lines: Line[];
             <T t="playerState" color={stateColor} numberOfLines={1} layout={{ flexShrink: 1 }}>{take ? words.words : 'No recording on this line'}</T>
           </View>
           <T t="meta" color={textChanged ? p.amber : p.quiet} numberOfLines={1} layout={{ marginTop: 2 }}>
-            {take ? `${take.name} · ${who} · ${length.toFixed(1)} s · ${textChanged ? 'text changed since' : 'not checked against the text yet'}` : 'Record it with the button below, or skip to the next'}
+            {take ? `${take.name} · ${who} · ${length.toFixed(1)} s · ${textChanged ? 'text changed since' : 'not checked yet'}` : 'Record it with the button below, or skip to the next'}
           </T>
         </View>
         {take ? (
           <Pressable onPress={() => nav.navigate('Takes', { lineId: line.id })} layout={{ flexDirection: 'row', alignItems: 'center', gap: 2, height: 44, flexShrink: 0 }}>
-            <T t="rowRightStrong" color={p.blue}>{`Takes (${takes.length})`}</T>
+            <T t="rowRightStrong" color={p.blue} numberOfLines={1} layout={{ flexShrink: 0 }}>{`Takes (${takes.length})`}</T>
             <Icon name="chevron-right" size={18} color={p.blue} />
           </Pressable>
         ) : null}

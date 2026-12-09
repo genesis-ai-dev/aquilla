@@ -50,7 +50,7 @@ export function App() {
           <Stack.Screen name="Record" component={RecordScreen} />
           <Stack.Screen name="Listen" component={ListenScreen} />
           <Stack.Screen name="ListenOptions" component={ListenOptionsSheet} options={sheet(sheetHeights.tall)} />
-          <Stack.Screen name="ListenSpeed" component={ListenSpeedSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="ListenSpeed" component={ListenSpeedSheet} options={sheet(sheetHeights.half)} />
           <Stack.Screen name="Takes" component={TakesSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="TakeMenu" component={TakeMenuSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="RecordSettings" component={RecordSettingsSheet} options={sheet(sheetHeights.tall)} />

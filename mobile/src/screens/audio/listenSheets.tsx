@@ -17,6 +17,7 @@ import { personName } from './ListenScreen'
 
 /** Listening (m-listen-opts): "Yours, on every device", then what runs on this chapter. */
 export function ListenOptionsSheet() {
+  const p = usePalette()
   const nav = useNav()
   const audio = useAudio()
   const store = useProject()
@@ -32,9 +33,9 @@ export function ListenOptionsSheet() {
     <SheetScreen title="Listening" sub={`${chapter.title} · ${file.book} · ${file.targetLanguage} Bible`} onClose={() => nav.goBack()}>
       <GroupLabel>Yours, on this phone</GroupLabel>
       <Group>
-        <SwitchRow icon="list-ordered" label="Skip lines with nothing to play" sub={s.skipEmpty ? 'Goes straight to the next recorded line' : 'Off: playing stops there so you can record it'} value={s.skipEmpty} onChange={(v) => set({ skipEmpty: v })} />
-        <SwitchRow icon="check-check" label="Approve, then play the next" sub="Checks a chapter in one go" value={s.approveThenNext} onChange={(v) => set({ approveThenNext: v })} />
-        <SwitchRow icon="map-pin" label="Follow the line that plays" sub="Keeps it at the top" value={s.follow} onChange={(v) => set({ follow: v })} />
+        <SwitchRow tint={p.plum} icon="list-ordered" label="Skip lines with nothing to play" sub={s.skipEmpty ? 'Goes straight to the next recorded line' : 'Off: playing stops there so you can record it'} value={s.skipEmpty} onChange={(v) => set({ skipEmpty: v })} />
+        <SwitchRow tint={p.plum} icon="check-check" label="Approve, then play the next" sub="Checks a chapter in one go" value={s.approveThenNext} onChange={(v) => set({ approveThenNext: v })} />
+        <SwitchRow tint={p.plum} icon="map-pin" label="Follow the line that plays" sub="Keeps it at the top" value={s.follow} onChange={(v) => set({ follow: v })} />
         <SwitchRow
           icon="gauge"
           label="Full-quality voices"
@@ -46,9 +47,9 @@ export function ListenOptionsSheet() {
       </Group>
       <GroupLabel>This chapter</GroupLabel>
       <Group>
-        <Row icon="list-checks" label="Check every take against the text" sub="Takes a few minutes; keeps going" onPress={() => nav.navigate('Elsewhere', { title: 'Checking takes against the text', text: 'The check runs on the server (it hears each take and compares it with the line), with a banner here that shows progress and the hourly limit. It comes with the transcription work on the server; nothing is checked on the phone.' })} />
-        <Row icon="sparkles" label="AI voice for lines with no recording" sub={unrecorded === 1 ? '1 line' : `${unrecorded} lines`} onPress={() => nav.navigate('Elsewhere', { title: 'AI voice for lines with no recording', text: 'Making AI voice takes (voice, cost and allowance, progress with Stop) belongs to the Voices and Library area. It opens here when that area is built.' })} />
-        <Row icon="play" label="Play only some lines" sub="Tick them on the work screen, then More" />
+        <Row tint={p.plum} icon="list-checks" label="Check every take against the text" sub="Takes a few minutes; keeps going" onPress={() => nav.navigate('Elsewhere', { title: 'Checking takes against the text', text: 'The check runs on the server (it hears each take and compares it with the line), with a banner here that shows progress and the hourly limit. It comes with the transcription work on the server; nothing is checked on the phone.' })} />
+        <Row tint={p.plum} icon="sparkles" label="AI voice for lines with no recording" sub={unrecorded === 1 ? '1 line' : `${unrecorded} lines`} onPress={() => nav.navigate('Elsewhere', { title: 'AI voice for lines with no recording', text: 'Making AI voice takes (voice, cost and allowance, progress with Stop) belongs to the Voices and Library area. It opens here when that area is built.' })} />
+        <Row tint={p.plum} icon="play" label="Play only some lines" sub="Tick them on the work screen, then More" />
       </Group>
     </SheetScreen>
   )
@@ -116,7 +117,7 @@ export function MiniPlayer() {
   return (
     <View
       style={{ background: p.dock, cornerRadius: 20, boxShadow: shadows.float }}
-      layout={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + metrics.dockBottom + metrics.dockHeight - 8, height: 58, overflow: 'hidden' }}
+      layout={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + metrics.dockBottom + metrics.dockHeight + 8, height: 58, overflow: 'hidden' }}
     >
       <View layout={{ flex: 1, flexDirection: 'row', alignItems: 'center', paddingLeft: 14, paddingRight: 4 }}>
         <Pressable onPress={() => nav.navigate('Listen', { lineId: line.id })} layout={{ flex: 1, minWidth: 0, justifyContent: 'center', height: 56 }}>

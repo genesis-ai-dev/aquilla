@@ -88,7 +88,10 @@ export function Row({
   disabledWhy,
   onPress,
   trailing,
+  tint,
 }: {
+  /** The icon's colour when it isn't the usual blue (audio rows are plum). */
+  tint?: string
   icon?: IconName
   label: string
   sub?: string
@@ -105,7 +108,7 @@ export function Row({
   const [isWhyOpen, setWhyOpen] = useState(false)
   const disabled = disabledWhy !== undefined
   const color = disabled ? p.quiet : tone === 'danger' ? p.red : tone === 'primary' ? p.blue : p.ink
-  const iconColor = disabled ? p.quiet : tone === 'danger' ? p.red : p.blue
+  const iconColor = disabled ? p.quiet : tone === 'danger' ? p.red : (tint ?? p.blue)
   const press = disabled ? () => setWhyOpen((o) => !o) : onPress
   return (
     <Pressable onPress={press} pressedScale={0.99} layout={{ minHeight: metrics.rowHeight, paddingVertical: 8, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
@@ -155,12 +158,12 @@ export function SheetSwitch({ value, onChange, isDisabled }: { value: boolean; o
   )
 }
 
-export function SwitchRow({ icon, label, sub, value, onChange, info }: { icon?: IconName; label: string; sub?: string; value: boolean; onChange: (v: boolean) => void; info?: string }) {
+export function SwitchRow({ icon, label, sub, value, onChange, info, tint }: { icon?: IconName; label: string; sub?: string; value: boolean; onChange: (v: boolean) => void; info?: string; tint?: string }) {
   const p = usePalette()
   const [isInfoOpen, setInfoOpen] = useState(false)
   return (
     <View layout={{ minHeight: metrics.rowHeight, paddingVertical: 8, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-      {icon ? <Icon name={icon} size={22} color={p.blue} /> : null}
+      {icon ? <Icon name={icon} size={22} color={tint ?? p.blue} /> : null}
       <View layout={{ flex: 1, minWidth: 0 }}>
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <T t="row" color={p.ink} layout={{ flexShrink: 1 }}>{label}</T>

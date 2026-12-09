@@ -36,7 +36,6 @@ import {
   EyeOff,
   FastForward,
   Film,
-  FolderInput,
   FolderPlus,
   Link2,
   LocateFixed,
@@ -1421,7 +1420,6 @@ export function TimelineEditor({
   canAddLine,
   onRemoveLine,
   canLinkVideo = true,
-  onRequestImportAudioVtt,
   onRequestImportCaptions,
   canImportCaptions = true,
   linkedVideoEmpty = null,
@@ -1430,11 +1428,6 @@ export function TimelineEditor({
   onRequestExtractSubtitles,
   canExtractSubtitles = true,
   subtitleCueCount = 0,
-  onRequestImportCharacters,
-  canImportCharacters = false,
-  characterCount = 0,
-  audioCharacterCount = 0,
-  charactersWriting = false,
   characterDisagreements = 0,
   onReviewCharacterDisagreements,
   lineUp,
@@ -1449,7 +1442,6 @@ export function TimelineEditor({
   cueLinksFailed = false,
   cueLinksPending = false,
   onToggleCueLink,
-  canImportAudioVtt = true,
   hasAudioCueTrack = false,
   audioCues,
   onSeekToTime,
@@ -2619,7 +2611,7 @@ export function TimelineEditor({
     const items: OverflowMenuItem[] = []
     // COMEANDSEE batch 1 (D4, board 9): Line up with the other file of the
     // pair, first, with what is left to review.
-    if (lineUp && canCheck) {
+    if (lineUp && canCheck && hasAudioCueTrack) {
       items.push({
         id: "check-line-up",
         label: lineUp.label,
@@ -2645,7 +2637,8 @@ export function TimelineEditor({
           }),
       })
     }
-    if (onReviewCharacterDisagreements && canCheck) {
+    // Question 267: on any other file the checks are on its reference's card.
+    if (onReviewCharacterDisagreements && canCheck && hasAudioCueTrack) {
       items.push({
         id: "check-characters",
         label: t("editor.timeline.menuCheckCharacters"),
@@ -2662,7 +2655,7 @@ export function TimelineEditor({
     return items
   }, [
     linkingAvailable, linkingMode, cueLinksPending, onLinkingModeChange,
-    onReviewCharacterDisagreements, characterDisagreements, canCheck, lineUp,
+    onReviewCharacterDisagreements, characterDisagreements, canCheck, lineUp, hasAudioCueTrack,
   ])
 
   const sourceMenuItems = useMemo<OverflowMenuItem[]>(() => {
@@ -2694,14 +2687,13 @@ export function TimelineEditor({
       items.push(film.showing
         ? { id: "film-hide", label: t("editor.dock.filmHide"), icon: EyeOff, testId: "top-film-hide", onClick: film.onHide }
         : { id: "film-show", label: t("editor.dock.filmShow"), icon: Film, testId: "top-film-show", onClick: film.onShow })
-      items.push({ id: "sources-heading", type: "label", label: t("editor.timeline.sourcesMenu") })
     }
     // AQU-1758 (Sam's decision 7): everything else in Sources is behind the
     // project's "film and sources" setting.
     if (!showSources) return items.filter((item) => item.id !== "sources-heading")
     if (film && coreMediaUrl) {
       // The film's rows are above.
-    } else if (onRequestLinkVideo) {
+    } else if (onRequestLinkVideo && !canLinkVideo) {
       items.push({
         id: "film",
         label: t("editor.timeline.menuFilm"),
@@ -2716,23 +2708,9 @@ export function TimelineEditor({
         onClick: onRequestLinkVideo,
       })
     }
-    if (onRequestImportAudioVtt) {
-      items.push({
-        id: "audio-cues",
-        label: t("editor.timeline.menuAudioCues"),
-        icon: AudioLines,
-        disabled: !canImportAudioVtt,
-        disabledReason: t("editor.timeline.sourcesCuesMaintainerOnly"),
-        badge: (
-          <span className="text-[11px] text-muted-foreground">
-            {hasAudioCueTrack
-              ? t("editor.timeline.badgeImportedCount", { count: audioCues?.length ?? 0 })
-              : t("editor.timeline.badgeNotImported")}
-          </span>
-        ),
-        onClick: onRequestImportAudioVtt,
-      })
-    }
+    // Question 267 (Sam, Dec 9): no Source cues import here (a cue file is an
+    // ordinary import with a reference), and the character sheet is imported
+    // from Voices.
     if (onRequestImportCaptions) {
       items.push({
         id: "caption-track", label: t("importExport.captionTrack.attach"),
@@ -2772,45 +2750,14 @@ export function TimelineEditor({
         onClick: onRequestExtractSubtitles,
       })
     }
-    if (onRequestImportCharacters) {
-      items.push({
-        id: "characters",
-        label: t("editor.timeline.charactersTitle"),
-        icon: Users,
-        disabled: !canImportCharacters,
-        disabledReason: t("editor.timeline.sourcesCharactersMaintainerOnly"),
-        badge: charactersWriting ? (
-          <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
-            <Spinner className="h-3 w-3" /> {t("common.saving")}
-          </span>
-        ) : (
-          <span className="text-[11px] text-muted-foreground">
-            {characterCount === 0 && audioCharacterCount === 0
-              ? t("editor.timeline.badgeNotImported")
-              : characterCount > 0 && audioCharacterCount > 0
-                ? t("editor.timeline.badgeCharactersBoth", {
-                    subtitle: t("editor.timeline.badgeCharactersSubtitle", { count: characterCount }),
-                    heard: t("editor.timeline.badgeCharactersHeard", { count: audioCharacterCount }),
-                  })
-                : characterCount > 0
-                  ? t("editor.timeline.badgeCharactersSubtitle", { count: characterCount })
-                  : t("editor.timeline.badgeCharactersHeard", { count: audioCharacterCount })}
-          </span>
-        ),
-        onClick: onRequestImportCharacters,
-      })
-    }
     // A heading with nothing under it says nothing.
     if (items.at(-1)?.id === "sources-heading") items.pop()
     return items
   }, [
     film, showSources, onRequestLinkVideo, canLinkVideo, coreMediaUrl,
-    onRequestImportAudioVtt, canImportAudioVtt, hasAudioCueTrack, audioCues?.length,
     onRequestImportCaptions, canImportCaptions, t,
     onRequestAlignScript, canAlignScript,
     onRequestExtractSubtitles, canExtractSubtitles, subtitleCueCount,
-    onRequestImportCharacters, canImportCharacters, characterCount, audioCharacterCount,
-    charactersWriting,
   ])
 
   /**
@@ -5625,10 +5572,10 @@ export function TimelineEditor({
           // D#24: one name, "Sources", on hover, for screen readers and as
           // the menu's own heading (it was "Film and sources", "Attach
           // material to this file" and "Sources").
-          triggerTooltip={t("editor.timeline.sourcesMenu")}
-          triggerIcon={FolderInput}
+          triggerTooltip={t("editor.timeline.menuFilm")}
+          triggerIcon={Film}
           testId="tl-sources-menu"
-          ariaLabel={t("editor.timeline.sourcesMenu")}
+          ariaLabel={t("editor.timeline.menuFilm")}
         />
       )}
       {/* AQU-2204: the file's one Timing control ("Follows source" /
@@ -5675,7 +5622,7 @@ export function TimelineEditor({
           // THE COUNT RIDES ON THE TRIGGER, not on an item — a badge you
           // have to open a menu to see is not doing a badge's job.
           triggerBadge={
-            characterDisagreements > 0 ? (
+            characterDisagreements > 0 && hasAudioCueTrack ? (
               <span
                 data-testid="tl-check-count"
                 // On the square's corner, as the mock-up draws it.

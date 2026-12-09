@@ -395,7 +395,7 @@ import type { CueReconcilePlan } from "@/lib/import/cue-reconcile"
 import { diffCueLinks } from "@/lib/timeline/cue-link-diff"
 import { useFileCellLinks } from "@/hooks/useFileCellLinks"
 import { reviewCueLinks } from "@/lib/timeline/cue-link-review"
-import { compareCharacterSources, resolutionKey } from "@/lib/timeline/character-agreement"
+import { compareCharacterSources, resolutionKey, type ComparableCell } from "@/lib/timeline/character-agreement"
 import type { CharacterAgreement } from "@/lib/timeline/character-agreement"
 import type { CameraState } from "@/lib/sync/cells-read-types"
 import type { AudioCharacterPlan } from "@/lib/import/audio-character-sheet"
@@ -6001,7 +6001,7 @@ export function ProjectWorkspace() {
     timeline: timelineStacked,
     importDialog: importCharactersOpen,
     review: characterCheckOpen,
-    linkedAudio: audioCueSibling !== null,
+    linkedAudio: audioCueSibling !== null || pairedReference !== null,
   })
   const castByCellId = useMemo(
     () =>
@@ -6101,6 +6101,37 @@ export function ProjectWorkspace() {
     group: false,
   })
   const frozenAgreement = useRef<CharacterAgreement | null>(null)
+  /**
+   * The two files Check characters compares, and the pairings between them.
+   * Question 267 (Sam, Dec 9): the same check, across a reference. The open
+   * file's lines against the lines of the reference it is lined up with,
+   * through Line up's pairings. A file with an older hidden cue file keeps
+   * comparing with that one, as before.
+   */
+  const characterCheckPair = useMemo(() => {
+    if (!activeFileId) return null
+    if (audioCueSibling) {
+      return { cues: (audioCues ?? []) as readonly ComparableCell[], texts: allCellViews as readonly ComparableCell[], links: cueLinks,
+        cueFileId: audioCueSibling.id, textFileId: activeFileId, acrossReference: false }
+    }
+    if (pairedReference && dubLinked.status === "ready") {
+      const texts: ComparableCell[] = [...dubLinked.subtitles.values()].map((l) => ({
+        id: l.id,
+        original: l.original,
+        metadata: l.castName ? { cast_name: l.castName } : null,
+        ...(l.cameraState !== undefined ? { cameraState: l.cameraState } : {}),
+      }))
+      return { cues: allCellViews as readonly ComparableCell[], texts, links: dubLinked.links,
+        cueFileId: activeFileId, textFileId: pairedReference.id, acrossReference: true }
+    }
+    return null
+  }, [activeFileId, audioCueSibling, audioCues, allCellViews, cueLinks, pairedReference, dubLinked.status, dubLinked.subtitles, dubLinked.links])
+  const reloadReferenceLines = dubLinked.reload
+  const characterCheckSides = useMemo(() => {
+    const named = (cells: readonly ComparableCell[]) =>
+      cells.filter((c) => typeof c.metadata?.cast_name === "string" && c.metadata.cast_name !== "").length
+    return characterCheckPair ? { cues: named(characterCheckPair.cues), texts: named(characterCheckPair.texts) } : { cues: 0, texts: 0 }
+  }, [characterCheckPair])
   const characterAgreement = useMemo(
     () =>
       // FROZEN WHILE WRITING. Worth more than dimming: the cells update as the
@@ -6110,27 +6141,24 @@ export function ProjectWorkspace() {
       // the end, in one jump.
       characterWrite
         ? frozenAgreement.current
-        : audioCharacterCount === 0 || characterCount === 0
+        : !characterCheckPair || characterCheckSides.cues === 0 || characterCheckSides.texts === 0
         ? null
         : compareCharacterSources({
-            cues: audioCues ?? [],
-            textCells: allCellViews,
-            links: cueLinks,
+            cues: characterCheckPair.cues,
+            textCells: characterCheckPair.texts,
+            links: characterCheckPair.links,
             resolutions: tts.settings?.characterResolutions,
             strictCamera,
           }),
     [
-      audioCues,
-      audioCharacterCount,
-      characterCount,
-      allCellViews,
-      cueLinks,
+      characterCheckPair,
+      characterCheckSides,
       tts.settings?.characterResolutions,
       characterWrite,
       strictCamera,
     ],
   )
-  const bothCharacterSheets = audioCharacterCount > 0 && characterCount > 0
+  const bothCharacterSheets = characterCheckSides.cues > 0 && characterCheckSides.texts > 0
 
   // Decision 11: every character action below is ONE Undo step — the lines it
   // wrote and the voice-settings entries it changed (media-steps.ts).
@@ -6303,8 +6331,8 @@ export function ProjectWorkspace() {
    */
   const handleResolveCharacter = useCallback(
     async (choices: readonly ResolveChoice[]) => {
-      const cueFileId = audioCueSibling?.id
-      if (!project?.id || !activeFileId || !cueFileId || choices.length === 0) return
+      const pair = characterCheckPair
+      if (!project?.id || !activeFileId || !pair || choices.length === 0) return
       if (characterWriteBusy.current) return
       if (!navigator.onLine) {
         toast.add({ type: "error", title: "Characters can't be changed while offline." })
@@ -6340,12 +6368,19 @@ export function ProjectWorkspace() {
       try {
         let done = 0
         for (const choice of choices) {
-          const text = textById.get(choice.textCellId)
-          const cue = (audioCues ?? []).find((c) => c.id === choice.cueCellId)
+          // Across a reference (question 267) the open file is the cue side
+          // and the reference's lines are the other; with an older hidden cue
+          // file it is the other way round, as it always was.
+          const text: ComparableCell | undefined = pair.acrossReference
+            ? pair.texts.find((c) => c.id === choice.textCellId)
+            : textById.get(choice.textCellId)
+          const cue: ComparableCell | undefined = pair.acrossReference
+            ? textById.get(choice.cueCellId)
+            : (audioCues ?? []).find((c) => c.id === choice.cueCellId)
           if (!text || !cue) continue
           for (const [fileId, cell] of [
-            [activeFileId, text],
-            [cueFileId, cue],
+            [pair.textFileId, text],
+            [pair.cueFileId, cue],
           ] as const) {
             const cameraState =
               choice.axis === "camera" ? (choice.value as CameraState) : cell.cameraState !== undefined ? cell.cameraState : undefined
@@ -6388,11 +6423,14 @@ export function ProjectWorkspace() {
       }
       refreshAudioCues()
       revalidateCells()
+      // The reference's lines were written too: read them again.
+      if (pair.acrossReference) void reloadReferenceLines()
     },
     [
       project?.id,
       activeFileId,
-      audioCueSibling?.id,
+      characterCheckPair,
+      reloadReferenceLines,
       audioCues,
       cellStore,
       currentUsername,
@@ -23151,6 +23189,10 @@ export function ProjectWorkspace() {
                             ...(canLineUp && !audioCueSibling
                               ? { lineUp: { toReview: paired ? dubReview?.actionable ?? null : null, onOpen: () => void startLineUp(file.id) } }
                               : {}),
+                            // Question 267: Check characters, across the reference lined up with.
+                            ...(paired && !audioCueSibling && (project?.syncRole?.level ?? 0) >= ROLE.PROJECT_LEAD
+                              ? { checkCharacters: { open: characterAgreement ? characterAgreement.open.length : null, onOpen: openCharacterCheck } }
+                              : {}),
                           }
                         })}
                         referredBy={fileRefs.referredBy.map((f) => ({ id: f.id, name: fileDisplayName(f) }))}
@@ -23393,7 +23435,9 @@ export function ProjectWorkspace() {
                 onClose={() => setCharacterCheckOpen(false)}
                 onNavigate={(cueCellId, textCellIds) => {
                   setTimelineActivateRequest({ cellId: cueCellId, nonce: Date.now() })
-                  handleCueActivated(cueCellId, textCellIds)
+                  // Across a reference the line is this file's own.
+                  if (characterCheckPair?.acrossReference) jumpToCellId(cueCellId)
+                  else handleCueActivated(cueCellId, textCellIds)
                 }}
                 onResolve={(choices) => void handleResolveCharacter(choices)}
                 onResetAll={() => void handleResetResolutions()}

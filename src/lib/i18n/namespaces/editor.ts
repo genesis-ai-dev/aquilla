@@ -1107,6 +1107,7 @@ export const editor = defineNamespace({
     "editor.references.readAgain": "Read again",
     "editor.references.statusRefreshFailed": "Couldn't read again · read {time}",
     "editor.references.lineUp": "Line up",
+    "editor.references.check": "Check",
     "editor.references.empty": "No references.",
     "editor.references.addedHint": "Shown read-only as its own row on the timeline, while it follows the source.",
     "editor.references.add": "Add a reference",
@@ -8744,6 +8745,7 @@ export const editor = defineNamespace({
         description: "Tooltip and screen-reader name of the small refresh button that reads the other file's lines again.",
         maxLength: 24,
       },
+      "editor.references.check": { description: "Small button on a reference's card in the References panel. It opens a menu of checks between the open file and that referenced file: Line up (how their lines are paired) and Check characters." },
       "editor.references.lineUp": {
         description:
           "Button on each reference card in the References panel: pairs this file's lines with that file's " +

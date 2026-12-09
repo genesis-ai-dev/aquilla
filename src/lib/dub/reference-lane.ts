@@ -16,7 +16,7 @@ import { isStructuralCell } from "@/lib/cells/structural"
 import type { PullSubtitleLine } from "@/lib/dub/pull-linked-text"
 import { importDisplayLabel } from "@/lib/scripture-reference"
 import type { CueLinkIndex } from "@/lib/sync/cell-links-read"
-import type { CellRow } from "@/lib/sync/cells-read-types"
+import type { CameraState, CellRow } from "@/lib/sync/cells-read-types"
 
 /** One subtitle line as the Dub reads it: what the Pull needs, plus what the
  *  reference lane and the Pairings list draw. */
@@ -27,6 +27,10 @@ export interface DubSubtitleLine extends PullSubtitleLine {
   /** Its number in its own file, as that file's table shows it ("85",
    *  or an import's own label such as "697-2"). Empty for a heading. */
   number: string
+  /** Its character and camera, when it carries them (question 267: Check
+   *  characters compares them with the open file's across the pairings). */
+  castName?: string
+  cameraState?: CameraState
 }
 
 /**
@@ -50,6 +54,9 @@ export function subtitleLinesFromRows(rows: readonly CellRow[], lane: string): M
       line.original = row.value
       if (typeof row.startMs === "number") line.startTime = row.startMs / 1000
       if (typeof row.endMs === "number") line.endTime = row.endMs / 1000
+      const cast = (row.metadata as Record<string, unknown> | null | undefined)?.cast_name
+      if (typeof cast === "string" && cast !== "") line.castName = cast
+      if (row.cameraState != null) line.cameraState = row.cameraState as CameraState
       numbering.push({ id: row.cellId, type: row.type, label: importDisplayLabel(row.metadata) })
     } else if ((row.targetLang ?? "") === lane) {
       line.translated = row.value

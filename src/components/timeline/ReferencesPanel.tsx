@@ -18,7 +18,7 @@
 // this file there.
 
 import { useState } from "react"
-import { Link2, Plus, RefreshCw, X } from "lucide-react"
+import { ClipboardCheck, Link2, Plus, RefreshCw, Users, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -46,6 +46,10 @@ export interface OutgoingReference {
   /** Line up with it and open the Pairings. `toReview` on the one lined up
    *  (its pairings read), else null. Absent for someone who may not. */
   lineUp?: { toReview: number | null; onOpen(): void }
+  /** Check characters across this reference (question 267): how many
+   *  pairings disagree (null while one of the two files has no characters).
+   *  Only on the reference lined up with, for someone who may. */
+  checkCharacters?: { open: number | null; onOpen(): void }
 }
 
 export interface ReferringFile {
@@ -181,16 +185,45 @@ export function ReferencesPanel({ refersTo, referredBy, add }: ReferencesPanelPr
                     : t("editor.timeline.cueLinkNothingToReview")}
                 </span>
               )}
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                className="ms-auto"
-                data-testid={`references-open-pairings-${r.id}`}
-                onClick={r.lineUp.onOpen}
-              >
-                {t("editor.references.lineUp")}
-              </Button>
+              {/* Question 267 (Sam, Dec 9): the checks live on the reference,
+                  in one small menu: how the lines are lined up, and the
+                  characters across the pairings. */}
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button type="button" size="xs" variant="outline" className="relative ms-auto" data-testid={`references-check-${r.id}`}>
+                      <ClipboardCheck />
+                      {t("editor.references.check")}
+                      {(r.checkCharacters?.open ?? 0) > 0 && (
+                        <span
+                          data-testid="references-check-count"
+                          className="absolute -end-1.5 -top-1.5 rounded-full bg-amber-500 px-1 text-[10px] leading-4 font-semibold text-white"
+                        >
+                          {r.checkCharacters?.open}
+                        </span>
+                      )}
+                    </Button>
+                  }
+                />
+                <DropdownMenuContent align="end" className="min-w-56">
+                  <DropdownMenuItem data-testid={`references-open-pairings-${r.id}`} onClick={r.lineUp.onOpen}>
+                    <Link2 />
+                    <span className="flex-1">{t("editor.references.lineUp")}</span>
+                    {r.lineUp.toReview !== null && r.lineUp.toReview > 0 && (
+                      <span className="text-[11px] text-orange-700 dark:text-orange-400">{r.lineUp.toReview}</span>
+                    )}
+                  </DropdownMenuItem>
+                  {r.checkCharacters && (
+                    <DropdownMenuItem data-testid={`references-check-characters-${r.id}`} onClick={r.checkCharacters.onOpen}>
+                      <Users />
+                      <span className="flex-1">{t("editor.timeline.menuCheckCharacters")}</span>
+                      {(r.checkCharacters.open ?? 0) > 0 && (
+                        <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">{r.checkCharacters.open}</span>
+                      )}
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           )}
         </Card>

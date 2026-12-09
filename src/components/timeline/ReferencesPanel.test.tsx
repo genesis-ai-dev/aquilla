@@ -19,9 +19,10 @@ const out = (over: Partial<OutgoingReference> = {}): OutgoingReference => ({
 })
 
 describe("ReferencesPanel", () => {
-  it("a reference card: the other file, Read again, and Line up on it; no both-ways checkbox", () => {
+  it("a reference card: the other file, Read again, and its Check menu (Line up, Check characters); no both-ways checkbox", async () => {
     const onOpen = vi.fn()
-    const ref = out({ lineUp: { toReview: 4, onOpen } })
+    const onCharacters = vi.fn()
+    const ref = out({ lineUp: { toReview: 4, onOpen }, checkCharacters: { open: 2, onOpen: onCharacters } })
     render(<ReferencesPanel refersTo={[ref, out({ id: "x", name: "Script", lineUp: { toReview: null, onOpen: vi.fn() } })]} referredBy={[]} add={null} />)
     expect(screen.getByTestId("references-card-s").textContent).toContain("207 · Subtitles")
     const card = within(screen.getByTestId("references-card-s"))
@@ -30,11 +31,22 @@ describe("ReferencesPanel", () => {
     expect(screen.queryByTestId("references-remove-s")).toBeNull()
     fireEvent.click(card.getByTestId("references-read-again"))
     expect(ref.onReadAgain).toHaveBeenCalled()
-    // Only the one lined up has a count; every card has Line up.
+    // Only the one lined up has a count; every card has the Check menu
+    // (question 267: the checks live on the reference).
     expect(screen.getAllByTestId("references-line-up-count").map((e) => e.textContent)).toEqual(["4 to review"])
-    expect(screen.getByTestId("references-open-pairings-x")).toBeTruthy()
-    fireEvent.click(screen.getByTestId("references-open-pairings-s"))
+    expect(screen.getByTestId("references-check-x")).toBeTruthy()
+    expect(screen.getByTestId("references-check-count").textContent).toBe("2")
+    const user = userEvent.setup()
+    await user.click(screen.getByTestId("references-check-s"))
+    await user.click(await screen.findByTestId("references-open-pairings-s"))
     expect(onOpen).toHaveBeenCalled()
+    await user.click(screen.getByTestId("references-check-s"))
+    await user.click(await screen.findByTestId("references-check-characters-s"))
+    expect(onCharacters).toHaveBeenCalled()
+    // Check characters is only on the reference lined up with.
+    await user.click(screen.getByTestId("references-check-x"))
+    expect(await screen.findByTestId("references-open-pairings-x")).toBeTruthy()
+    expect(screen.queryByTestId("references-check-characters-x")).toBeNull()
   })
 
   it("says when the other file could not be read", () => {

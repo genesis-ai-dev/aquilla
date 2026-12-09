@@ -5541,16 +5541,18 @@ export function TimelineEditor({
           bar, not only an icon-only Sources menu's row. The row stays, for
           its linked / not-linked state. */}
       {showSources && onRequestLinkVideo && canLinkVideo && !coreMediaUrl && (
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-7 shrink-0 gap-1.5 px-2"
-          data-testid="tl-link-film"
-          onClick={onRequestLinkVideo}
-        >
-          <Film className="h-3.5 w-3.5" aria-hidden />
-          {t("importExport.youtube.linkVideo")}
-        </Button>
+        <AppTooltip content={t("importExport.youtube.linkVideo")}>
+          <Button
+            variant="outline"
+            size="icon-sm"
+            className="shrink-0"
+            data-testid="tl-link-film"
+            aria-label={t("importExport.youtube.linkVideo")}
+            onClick={onRequestLinkVideo}
+          >
+            <Film aria-hidden />
+          </Button>
+        </AppTooltip>
       )}
       {/* AQU-646 stage 6: ONE menu for everything that attaches material to
           the file already open — the film, the heard lines, the cast — as

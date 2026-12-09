@@ -93,13 +93,13 @@ import { looksLikeEmail, maskEmail } from "../../../db/shared/mask-email"
 import { auditMembershipChange, isAdminActor, priorMembershipRole } from "../services/admin-audit"
 import { sendProjectInviteEmail } from "../services/email"
 import {
-  applyInviteLaneScopes,
   MAX_INVITE_SCOPE_LANES,
   MAX_LANE_VALUE_LENGTH,
   parseScopeLanes,
   serializeScopeLanes,
 } from "../services/invite-scopes"
 import { emailBoundInviteUnverified } from "../services/verified-email-invite"
+import { grantInviteMembership } from "../services/invite-membership"
 import {
   notifySyncWorkerOfMemberRemoval,
   notifySyncWorkerOfMemberRoleChange,
@@ -2629,14 +2629,7 @@ projects.post(
       return c.json({ error: "Invite already used", code: "used" }, 410)
     }
 
-    // [Pen test 2026-10-06] A same-user re-click must not restore a role the
-    // owner has since lowered: only a first redemption may raise the role.
-    const finalRole = existing
-      ? invite.used_at
-        ? existing.role_level
-        : Math.max(existing.role_level, invite.role_level)
-      : invite.role_level
-
+    let finalRole: number
     try {
       // [Pen test 2026-09-29] Claim the single-use invite (compare-and-swap)
       // BEFORE granting membership, so two concurrent redeemers can't both be
@@ -2653,34 +2646,18 @@ projects.post(
           return c.json({ error: "Invite already used", code: "used" }, 410)
         }
       }
-      if (existing) {
-        await c.env.AQUILLA_PG.prepare(
-          `UPDATE project_members
-           SET role_level = ?, granted_by = ?, granted_at = CURRENT_TIMESTAMP
-           WHERE project_id = ? AND user_id = ?`,
-        )
-          .bind(finalRole, invite.created_by, invite.project_id, user.id)
-          .run()
-      } else {
-        await c.env.AQUILLA_PG.prepare(
-          `INSERT INTO project_members
-             (project_id, user_id, role_level, granted_by)
-           VALUES (?, ?, ?, ?)`,
-        )
-          .bind(invite.project_id, user.id, finalRole, invite.created_by)
-          .run()
-        // AQU-528: a lane-scoped invite auto-grants its lane(s) to the NEW
-        // member on join. Only for a fresh membership — applying to an existing
-        // (possibly unscoped, broader) member would silently narrow their access.
-        await applyInviteLaneScopes(
-          c.env,
-          invite.project_id,
-          user.id,
-          parseScopeLanes(invite.scope_lanes),
-          invite.created_by,
-          finalRole,
-        )
-      }
+      // AQU-2844: a first redemption by someone who is already a member adds
+      // the invite's lanes too. [Pen test 2026-10-06] A same-user re-click
+      // must not restore a role the owner has since lowered: only a first
+      // redemption may raise the role.
+      finalRole = await grantInviteMembership(c.env, {
+        projectId: invite.project_id,
+        userId: user.id,
+        inviteRole: invite.role_level,
+        createdBy: invite.created_by,
+        scopeLanes: parseScopeLanes(invite.scope_lanes),
+        firstRedemption: !invite.used_at,
+      })
     } catch (err) {
       console.error("[invites] accept failed:", err)
       return c.json({ error: "Failed to accept invite" }, 500)

@@ -261,7 +261,11 @@ export function StationTransport({
 
   const range = isRange(ed.sel)
   const playTip = ed.playing ? t("editor.station.pause") : range ? t("editor.station.playSelection") : t("editor.station.play")
-  const at = ed.playT != null ? Math.max(0, Math.min(ed.trimB, ed.playT) - ed.trimA) : 0
+  // AQU-2670 (Dec 8 pass): the readout says where Play is, or, stopped, where
+  // a click put the cursor (where Play starts from): zoomed down to samples, a
+  // click on one reads its time and number. The zoom's own focus rule.
+  const cursor = ed.playing && ed.playT != null ? ed.playT : ed.sel ? ed.sel.a : ed.playT
+  const at = cursor != null ? Math.max(0, Math.min(ed.trimB, cursor) - ed.trimA) : 0
   // The sample is the take's own, as the ruler counts them.
   const atSample = ed.trimA + at
   const field = (which: "start" | "end") => {

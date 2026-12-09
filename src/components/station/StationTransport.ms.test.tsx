@@ -10,11 +10,13 @@ import { formatSampleNumber } from "@/lib/station/zoom"
 const R = 48_000
 const LANE = 534
 
-function fakeEditor(w: number, commitTrim = vi.fn()): StationEditor {
+function fakeEditor(w: number, commitTrim = vi.fn(), extra: Record<string, unknown> = {}): StationEditor {
   const base: Record<string, unknown> = {
+    ...extra,
     status: "ready", playing: false, playT: null, length: 4, trimA: 1.5, trimB: 2.25, sel: null, loop: false,
     view: { va: 1.4, vb: 1.4 + w, w, zoom: 4 / w, whole: false, minW: 48 / R, maxW: 4, rate: R, laneWidth: LANE },
     commitTrim,
+    ...extra,
   }
   return new Proxy(base, {
     get: (t, k: string) => (k in t ? t[k] : vi.fn()),
@@ -67,5 +69,18 @@ describe("the Station's readouts when zoomed in (q193)", () => {
     fireEvent.change(input, { target: { value: "0:01.611" } })
     fireEvent.keyDown(input, { key: "Enter" })
     expect(commitTrim).toHaveBeenCalledWith(1.61, 2.25)
+  })
+})
+
+// AQU-2670 (Dec 8 pass): stopped, a click in the zoomed waveform reads where it
+// put the cursor (where Play starts from), its time and its sample number.
+describe("the Station's time after a click, stopped", () => {
+  it("reads the cursor's time and sample", () => {
+    render(<StationTransport ed={fakeEditor(0.4, vi.fn(), { sel: { a: 1.8, b: 1.8 } })} editable calm hint="h" onMessage={() => {}} />)
+    expect(screen.getByTestId("station-time").textContent).toBe(`0:00.300 · sample ${formatSampleNumber(86_400)} / 0:00.750`)
+  })
+  it("reads where Play is while it plays", () => {
+    render(<StationTransport ed={fakeEditor(0.4, vi.fn(), { sel: { a: 1.8, b: 1.8 }, playing: true, playT: 2 })} editable calm hint="h" onMessage={() => {}} />)
+    expect(screen.getByTestId("station-time").textContent).toBe(`0:00.500 · sample ${formatSampleNumber(96_000)} / 0:00.750`)
   })
 })

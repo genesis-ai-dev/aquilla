@@ -7,7 +7,7 @@
 
 import { RecorderFilm } from './FilmPanel'
 import { useEffect, useRef, useState } from 'react'
-import { useSafeAreaInsets, View } from 'nitro-ui-renderer'
+import { ScrollView, ScrollViewContent, useSafeAreaInsets, View } from 'nitro-ui-renderer'
 import { usePalette } from '../../design/aquilla'
 import { clock, sizeWords } from '../../data/audio'
 import { lineRef } from '../../data/types'
@@ -124,6 +124,7 @@ export function RecordScreen() {
   const trackName = track === 'main' ? 'main track' : (audioStore.tracks.find((t) => t.id === track)?.name ?? track).toLowerCase()
   const reviewKey = got ? `review|${got.file}` : ''
   // The film plays along from the moment recording starts (m-record-film)
+  const filmShown = !!audioStore.film(line.chapterId) && !!audioStore.window(line.id) && settings.showFilm
   const recSince = useRef<number | undefined>(undefined)
   if (R.phase === 'rec' && recSince.current === undefined) recSince.current = Date.now()
   if (R.phase !== 'rec') recSince.current = undefined
@@ -364,7 +365,7 @@ export function RecordScreen() {
       </View>
 
       {/* .rc-read — "Read aloud in Orrin" · Edit text, then the words, large */}
-      <View layout={{ flex: 1, paddingTop: 12, paddingHorizontal: 24, minHeight: 0 }}>
+      <View layout={{ flex: 1, paddingTop: 12, paddingHorizontal: 24, minHeight: 0, overflow: 'hidden' }}>
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 40 }}>
           <Icon name="mic" size={16} color={p.plum} />
           <T t="label" color={p.quiet} layout={{ flex: 1 }} numberOfLines={1}>
@@ -377,7 +378,16 @@ export function RecordScreen() {
             </Pressable>
           ) : null}
         </View>
-        <T t="readAloud" scale={readScale(text) * (store.settings.textScale ?? 1)} color={p.ink} layout={{ marginTop: 6 }}>{text}</T>
+        {filmShown ? (
+          // with the film above, a long line scrolls rather than being cut off
+          <ScrollView layout={{ flex: 1 }}>
+            <ScrollViewContent>
+              <T t="readAloud" scale={readScale(text) * (store.settings.textScale ?? 1) * 0.8} color={p.ink} layout={{ marginTop: 6 }}>{text}</T>
+            </ScrollViewContent>
+          </ScrollView>
+        ) : (
+          <T t="readAloud" scale={readScale(text) * (store.settings.textScale ?? 1)} color={p.ink} layout={{ marginTop: 6 }}>{text}</T>
+        )}
       </View>
 
       <View layout={{ paddingHorizontal: 16, paddingBottom: insets.bottom + 18, paddingTop: 8 }}>{bottom}</View>

@@ -389,9 +389,8 @@ export function VoiceLibraryPanel({
           >
             <Button
               type="button"
-              variant="ghost"
               size="sm"
-              className="mt-1 w-full text-primary hover:text-primary"
+              className="mt-1.5 w-full"
               disabled={!canImportCharacters}
               onClick={onImportCharacters}
               data-testid="voices-import-characters"

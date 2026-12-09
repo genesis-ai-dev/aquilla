@@ -32,6 +32,7 @@ export interface AdminApi {
   settings(projectId: string): Promise<ProjectSettings>
   saveSettings(projectId: string, settings: Record<string, unknown>, version: number): Promise<ProjectSettings>
   setDeadline(projectId: string, deadline: string | null): Promise<void>
+  rename(projectId: string, name: string): Promise<void>
   preferences(): Promise<Record<string, unknown>>
   savePreferences(set: Record<string, unknown>): Promise<void>
   orgMembers(orgId: string): Promise<Member[]>
@@ -119,6 +120,10 @@ export class HttpAdmin implements AdminApi {
     await this.req(`/api/v2/projects/${encodeURIComponent(projectId)}/deadline`, { method: 'PATCH', body: { deadline } })
   }
 
+  async rename(projectId: string, name: string) {
+    await this.req(`/api/v2/projects/${encodeURIComponent(projectId)}`, { method: 'PATCH', body: { name } })
+  }
+
   async preferences(): Promise<Record<string, unknown>> {
     const r = await this.req<{ preferences?: Record<string, unknown> }>(`/api/v2/auth/me/preferences`)
     return r.data.preferences ?? {}
@@ -201,6 +206,9 @@ export class SampleAdmin implements AdminApi {
   async setDeadline(_p: string, deadline: string | null) {
     await this.wait()
     this.store.settings = { ...this.store.settings, deadline }
+  }
+  async rename() {
+    await this.wait()
   }
   async preferences() {
     await this.wait()

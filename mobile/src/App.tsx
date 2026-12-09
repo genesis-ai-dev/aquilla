@@ -34,7 +34,8 @@ import { EditorScreen } from './screens/editor/EditorScreen'
 import { SearchScreen } from './screens/search/SearchScreen'
 import { ElsewhereSheet } from './screens/sheets/Elsewhere'
 import { CommentMenuSheet, CommentsMenuSheet, CommentsScreen } from './screens/comments/CommentsScreen'
-import { ChoiceSheet } from './ui/choice'
+import { ChoiceSheet, TextEditSheet } from './ui/choice'
+import { ProjectSettingsScreen } from './screens/settings/ProjectSettingsScreen'
 import { AddPeopleSheet, InviteLinkSheet, MemberSheet, NewInviteSheet, NewPinSheet, PeopleScreen, PinMadeSheet } from './screens/people/PeopleScreen'
 import { AgentMenuSheet, AgentScreen } from './screens/agent/AgentScreen'
 import { CommentsSheet, HistorySheet, LabelSheet, LineMenuSheet, OtherBiblesSheet } from './screens/sheets/LineSheets'
@@ -121,6 +122,8 @@ export function App() {
           <Stack.Screen name="InviteLink" component={InviteLinkSheet} options={sheet(sheetHeights.half)} />
           <Stack.Screen name="NewPin" component={NewPinSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="PinMade" component={PinMadeSheet} options={sheet(sheetHeights.half)} />
+          <Stack.Screen name="ProjectSettings" component={ProjectSettingsScreen} />
+          <Stack.Screen name="TextEdit" component={TextEditSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="Choice" component={ChoiceSheet} options={sheet(sheetHeights.half)} />
         </Stack.Navigator>
       </NavigationContainer>

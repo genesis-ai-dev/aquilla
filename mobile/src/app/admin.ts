@@ -24,6 +24,8 @@ export type ProjectAdmin = {
   /** Who changed each setting last, and when (shown under its (i)). */
   changedBy: Record<string, { by: string; at: number }>
   at?: number
+  /** A new name given on this phone (the project list catches up on its next refresh). */
+  name?: string
 }
 
 type Persisted = { projects: Record<string, ProjectAdmin>; prefs?: Record<string, unknown>; pendingPrefs: Record<string, unknown> }
@@ -258,6 +260,18 @@ export class AdminState {
       await this.server().admin.setDeadline(projectId, deadline)
       const x = this.project(projectId)
       if (x.settings) x.settings = { ...x.settings, settings: { ...x.settings.settings, deadline } }
+      this.emit()
+      return undefined
+    } catch (e) {
+      return this.say(e)
+    }
+  }
+
+  async rename(projectId: string, name: string): Promise<string | undefined> {
+    if (!this.online()) return 'Renaming needs a connection.'
+    try {
+      await this.server().admin.rename(projectId, name)
+      this.project(projectId).name = name
       this.emit()
       return undefined
     } catch (e) {

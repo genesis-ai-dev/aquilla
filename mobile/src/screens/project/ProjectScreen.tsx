@@ -205,7 +205,10 @@ export function ProjectMenu() {
       <Group>
         <Row icon="folder-input" label="Import" disabledWhy="Import on the phone is area 9; it isn’t built yet. Import on a computer for now." />
         <Row icon="share" label="Export" disabledWhy="Export a file from its ⋯ menu inside the file." />
-        <Row icon="settings" label="Project settings" disabledWhy="Project settings on the phone are area 8; they aren’t built yet." />
+        <Row icon="settings" label="Project settings" rightIcon="chevron-right" onPress={() => {
+          nav.goBack()
+          nav.navigate('ProjectSettings', { projectId })
+        }} />
       </Group>
     </SheetScreen>
   )

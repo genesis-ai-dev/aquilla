@@ -64,6 +64,10 @@ export type Routes = {
   InviteLink: { projectId: string; token: string }
   NewPin: { projectId: string }
   PinMade: { projectId: string; token: string }
+  ProjectSettings: { projectId: string }
+  Overview: { projectId: string }
+  Preferences: undefined
+  TextEdit: import('../ui/choice').TextEditParams
   /** Any "pick one" menu (ui/choice.tsx). */
   Choice: import('../ui/choice').ChoiceParams
   /** A function that keeps its place here but whose screen another area designs. */

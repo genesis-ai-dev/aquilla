@@ -12,6 +12,7 @@
 // Every list is cached on the phone by the caller (session.ts), so the screens show the last copy with no signal.
 
 import { request } from './net'
+import { isoTime } from './org'
 import { ROLE_ORDER, ServerError, roleFromWire } from './server'
 import type { Role } from './types'
 
@@ -75,7 +76,7 @@ export class HttpAdmin implements AdminApi {
 
   async invites(projectId: string): Promise<InviteLink[]> {
     const r = await this.req<{ invites: { token: string; role: { level: number; name: string }; createdAt: string; expiresAt: string | null; email: string | null }[] }>(`/api/v2/projects/${encodeURIComponent(projectId)}/invites`)
-    return r.data.invites.map((i) => ({ token: i.token, role: roleFromWire(i.role.name, i.role.level), createdAt: i.createdAt, expiresAt: i.expiresAt, email: i.email }))
+    return r.data.invites.map((i) => ({ token: i.token, role: roleFromWire(i.role.name, i.role.level), createdAt: isoTime(i.createdAt) ?? undefined, expiresAt: isoTime(i.expiresAt), email: i.email }))
   }
 
   async createInvite(projectId: string, o: { role: Role; email?: string; days?: number | null }): Promise<InviteLink> {
@@ -83,7 +84,7 @@ export class HttpAdmin implements AdminApi {
       method: 'POST',
       body: { role: roleLevel(o.role), ...(o.email ? { email: o.email } : {}), ...(o.days !== undefined ? { expires_in_days: o.days } : {}), allCurrentLanes: true },
     })
-    return { token: r.data.token, role: roleFromWire(undefined, r.data.role), expiresAt: r.data.expiresAt, email: r.data.email ?? null }
+    return { token: r.data.token, role: roleFromWire(undefined, r.data.role), expiresAt: isoTime(r.data.expiresAt), email: r.data.email ?? null }
   }
 
   async revokeInvite(projectId: string, token: string) {

@@ -69,6 +69,13 @@ export type Routes = {
   ProjectExport: { projectId: string; fileId?: string }
   Overview: { projectId: string }
   Preferences: undefined
+  // Area 8: the organization
+  Org: { orgId?: string } | undefined
+  OrgPeople: { orgId: string }
+  OrgPerson: { orgId: string; userId: string }
+  OrgInvite: { orgId: string }
+  OrgTeams: { orgId: string }
+  OrgSettings: { orgId: string }
   TextEdit: import('../ui/choice').TextEditParams
   /** Any "pick one" menu (ui/choice.tsx). */
   Choice: import('../ui/choice').ChoiceParams

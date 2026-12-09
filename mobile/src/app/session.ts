@@ -40,6 +40,8 @@ export type Prefs = {
   notifyEmail: boolean
   audioLoad: 'tap' | 'around' | 'all'
   saveMobileData: boolean
+  /** Organizations whose Getting started card was closed with its ×. */
+  hiddenGettingStarted?: string[]
 }
 
 const defaultPrefs: Prefs = { homeShow: 'org', homeSort: 'recent', theme: 'system', textSize: 1, lowMemory: false, notifyEmail: true, audioLoad: 'around', saveMobileData: true }

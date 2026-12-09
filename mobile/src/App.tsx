@@ -39,6 +39,7 @@ import { OverviewScreen } from './screens/overview/OverviewScreen'
 import { ImportScreen } from './screens/io/ImportScreen'
 import { ExportScreen } from './screens/io/ExportScreen'
 import { ProjectSettingsScreen } from './screens/settings/ProjectSettingsScreen'
+import { OrgInviteSheet, OrgPeopleScreen, OrgPersonSheet, OrgScreen, OrgSettingsScreen, OrgTeamsSheet } from './screens/org/OrgScreens'
 import { AddPeopleSheet, InviteLinkSheet, MemberSheet, NewInviteSheet, NewPinSheet, PeopleScreen, PinMadeSheet } from './screens/people/PeopleScreen'
 import { AgentMenuSheet, AgentScreen } from './screens/agent/AgentScreen'
 import { CommentsSheet, HistorySheet, LabelSheet, LineMenuSheet, OtherBiblesSheet } from './screens/sheets/LineSheets'
@@ -131,6 +132,12 @@ export function App() {
           <Stack.Screen name="ProjectExport" component={ExportScreen} />
           <Stack.Screen name="TextEdit" component={TextEditSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="Choice" component={ChoiceSheet} options={sheet(sheetHeights.half)} />
+          <Stack.Screen name="Org" component={OrgScreen} />
+          <Stack.Screen name="OrgPeople" component={OrgPeopleScreen} />
+          <Stack.Screen name="OrgPerson" component={OrgPersonSheet} options={sheet(sheetHeights.half)} />
+          <Stack.Screen name="OrgInvite" component={OrgInviteSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="OrgTeams" component={OrgTeamsSheet} options={sheet(sheetHeights.half)} />
+          <Stack.Screen name="OrgSettings" component={OrgSettingsScreen} />
         </Stack.Navigator>
       </NavigationContainer>
     </AppProvider>

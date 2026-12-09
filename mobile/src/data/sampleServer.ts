@@ -8,6 +8,7 @@ import { ServerError, type AppServer, type Assignment, type FileSummary, type In
 import type { KeyValueStorage } from './storage'
 import { SampleTransport } from './transport'
 import { SampleAdmin } from './admin'
+import { SampleOrg } from './org'
 import type { ProjectData } from './types'
 
 const HOUR = 3600_000
@@ -20,6 +21,7 @@ export class SampleServer implements AppServer {
   readonly kind = 'sample' as const
   readonly label = 'Sample, on this phone (no server)'
   readonly admin = new SampleAdmin()
+  readonly org = new SampleOrg()
   private signedIn = false
 
   constructor(private readonly now: () => number = () => Date.now()) {}

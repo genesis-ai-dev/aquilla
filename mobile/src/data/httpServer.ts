@@ -12,6 +12,7 @@
 import { commentFromRecord, commentSig, fromWireMentions, mentionsUser, eventsFor, fileFromRows, lineIdOf, plain, splitLineId, type CellRow, type CommentRecord, type ServerCell } from './cells'
 import { jwtClaims, onReach, request, uuidv7 } from './net'
 import { HttpAdmin } from './admin'
+import { HttpOrg } from './org'
 import { ServerAgent } from './agentApi'
 import {
   ServerError,
@@ -78,6 +79,7 @@ export class HttpServer implements AppServer {
   private username = ''
   /** People, links, settings and preferences (area 8). */
   readonly admin: HttpAdmin
+  readonly org: HttpOrg
   private readonly syncTokens: SyncTokenCache = new Map()
 
   constructor(
@@ -86,6 +88,7 @@ export class HttpServer implements AppServer {
     readonly label: string,
   ) {
     this.admin = new HttpAdmin(identityBase, () => this.token, () => this.username)
+    this.org = new HttpOrg(identityBase, () => this.token, () => this.username)
   }
 
   // ---------------------------------------------------------------- session
@@ -258,9 +261,28 @@ export class HttpServer implements AppServer {
     return out.sort((a, b) => b.at - a.at).slice(0, 200)
   }
 
+  /** The work handed to me in every organization I'm in (the website's org-wide "Assigned to me"). */
   async assignments(): Promise<Assignment[]> {
-    // The server has no per-person assignment list yet (work is handed out per lane in team settings)
-    return []
+    const orgs = await this.listOrgs()
+    const out: Assignment[] = []
+    await Promise.all(
+      orgs.map(async (o) => {
+        const mine = await this.org.mine(o.id).catch(() => [])
+        for (const a of mine) {
+          const left = a.total - a.done
+          out.push({
+            id: a.id,
+            orgId: o.id,
+            what: a.kind,
+            title: `${a.kind === 'validate' ? 'Validate' : a.kind === 'record' ? 'Record' : 'Translate'} ${a.label}`,
+            sub: `${a.projectName}${a.deadline ? ` · due ${new Date(a.deadline).toLocaleDateString('en', { month: 'short', day: 'numeric' })}` : ''} · ${a.done} of ${a.total}${left === 0 ? ' · done' : ''}`,
+            due: a.deadline ?? undefined,
+            to: { projectId: a.projectId, fileId: a.fileId ?? undefined },
+          })
+        }
+      }),
+    )
+    return out
   }
 
   async invitations(): Promise<Invitation[]> {

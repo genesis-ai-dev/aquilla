@@ -65,8 +65,9 @@ export function OrgSheet() {
         <>
           <GroupLabel>{org.name}</GroupLabel>
           <Group>
-            <Row icon="layout-grid" label="Overview" sub="Totals, team workload, usage" onPress={() => ui.toast('The organization overview is part of area 8 on the phone.')} />
-            <Row icon="users" label="People and access" onPress={() => ui.toast('People and access is part of area 8 on the phone.')} />
+            <Row icon="layout-grid" label="Overview" sub="Totals, team workload, comments" onPress={() => { nav.goBack(); nav.navigate('Org', { orgId: org.id }) }} />
+            <Row icon="users" label="People and access" onPress={() => { nav.goBack(); nav.navigate('OrgPeople', { orgId: org.id }) }} />
+            <Row icon="settings" label="Organization settings" sub="Who can do what, what new projects start with" onPress={() => { nav.goBack(); nav.navigate('OrgSettings', { orgId: org.id }) }} />
             <Row icon="clipboard-list" label="Assigned to me" onPress={() => nav.navigate('AssignedSheet')} />
             <Row icon="archive" label="Archived projects" right={String(session.projects.filter((x) => x.orgId === org.id && x.archived).length)} onPress={() => nav.navigate('HomeFilterSheet')} />
             {lead ? <Row icon="shield-check" label="Access audit" sub="Who can reach what, for Maintainers" disabledWhy="The access audit is a long table; it opens on a computer." /> : null}

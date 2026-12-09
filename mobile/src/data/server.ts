@@ -124,6 +124,7 @@ export interface AppServer {
   readonly kind: 'sample' | 'http'
   /** People, links, settings and preferences (area 8). */
   readonly admin: import('./admin').AdminApi
+  readonly org: import('./org').OrgApi
   /** Plain words for You → Version and Connection and data ("Local test server", "Sample, on this phone"). */
   readonly label: string
 

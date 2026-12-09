@@ -6,7 +6,8 @@
 // apply an invite's lanes only when it CREATED the membership: the second
 // invite was stamped used, answered 200, and granted nothing. An invite is the
 // inviter's decision to give that access, so a first redemption by someone who
-// is already a member now ADDS what the invite names. It never takes anything
+// is already a member now ADDS what the invite names, provided the invite's
+// role is at least the role they already hold. It never takes anything
 // away: a member who reaches every lane stays that way and a lane row is
 // never lowered.
 //
@@ -83,7 +84,11 @@ async function writeInviteMembership(env: Env, input: InviteRedemption): Promise
   )
     .bind(finalRole, createdBy, projectId, userId)
     .run()
-  if (firstRedemption) {
+  // A member's role on a lane is the higher of their project role and the lane
+  // row, so a lane added here is held at the member's role. An invite below
+  // that role would therefore hand out more than it offered (a viewer invite
+  // giving a contributor write access to new lanes): it adds no lanes.
+  if (firstRedemption && inviteRole >= held) {
     await addInviteLanesToMember(env, projectId, userId, scopeLanes, createdBy, finalRole, inviteRole)
   }
   return finalRole

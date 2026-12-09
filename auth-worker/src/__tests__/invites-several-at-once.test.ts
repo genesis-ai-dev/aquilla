@@ -131,6 +131,22 @@ describe.each<AcceptRoute>(["multi", "single"])(
       expect(await grants()).toEqual(["lane-de", "lane-es", "lane-fr"])
     })
 
+    it("adds no languages from an invite below the role the person already holds", async () => {
+      // Role on a lane = max(project role, lane row). A contributor who gained
+      // lanes from a viewer invite would write in them, which nobody offered.
+      const [es, viewerAll, viewerFr] = await Promise.all([
+        mint({ role: 400, scopeLanes: ["lane-es"] }),
+        mint({ role: 100, allCurrentLanes: true }),
+        mint({ role: 100, scopeLanes: ["lane-fr"] }),
+      ])
+      expect((await accept(route, es)).status).toBe(200)
+      expect((await accept(route, viewerAll)).status).toBe(200)
+      expect((await accept(route, viewerFr)).status).toBe(200)
+      expect(await role()).toBe(400)
+      expect(await scopes()).toEqual(["lane-es"])
+      expect(await grants()).toEqual(["lane-es"])
+    })
+
     it("keeps the higher role when two invites at different roles are accepted at the same moment", async () => {
       const [viewer, contributor] = await Promise.all([
         mint({ role: 100, scopeLanes: ["lane-es"] }),

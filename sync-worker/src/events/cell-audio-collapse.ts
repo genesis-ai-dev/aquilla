@@ -33,6 +33,12 @@ interface AudioRowRaw {
   gain_db?: number | null
   fade_in_ms?: number | null
   fade_out_ms?: number | null
+  /** AQU-2664 (0211): loudness, true peak, evened-out target. Optional, absent = none. */
+  loudness_lufs?: number | null
+  true_peak_db?: number | null
+  loudness_from_ms?: number | string | null
+  loudness_to_ms?: number | string | null
+  even_target_lufs?: number | null
   timings_json: string | null
   selected: number
   created_ts: number
@@ -47,12 +53,17 @@ interface AudioRowRaw {
   /** AQU-2296: username → the server clock of that person's vote, as the
    *  route's `jsonb_object_agg(...)::text`. Absent on a hand-built row. */
   validator_decided_ts?: string | Record<string, unknown> | null
+  /** AQU-2733: which of `validators` is the recorder's automatic vote from
+   *  when the take was made. Absent on a hand-built row. */
+  auto_validators?: string[] | string | null
   /** AQU-1767: the take this row was cut from (its group's root), or null. */
   piece_of?: string | null
   /** 0186: what ASR heard, and the AI-cleanup provenance (JSON text). */
   asr_text?: string | null
   asr_model?: string | null
   transcript_ai?: string | null
+  /** AQU-2733: whose words the transcript is; NULL before 0217. */
+  transcript_by_person?: boolean | string | null
 }
 
 export interface AttachmentOut {
@@ -88,6 +99,13 @@ export interface AttachmentOut {
   gainDb?: number
   fadeInMs?: number
   fadeOutMs?: number
+  /** AQU-2664: present only when set — LUFS, dBTP, LUFS. */
+  loudnessLufs?: number
+  truePeakDb?: number
+  /** The window the reading measured, ms (to absent = the end). */
+  loudnessFromMs?: number
+  loudnessToMs?: number
+  evenTargetLufs?: number
   /**
    * AQU-490: how many people have validated this take, and who.
    *
@@ -106,6 +124,12 @@ export interface AttachmentOut {
    * the name with no date line rather than an "Invalid Date".
    */
   validatorDecidedTs: Record<string, number>
+  /**
+   * AQU-2733: which of `validators` is the recorder's vote the app cast for
+   * them when the take was made, not one a person gave. Sent only when there
+   * is one. The transcript check leaves those out.
+   */
+  autoValidators?: string[]
   /**
    * 'dub' — somebody's translation of this line. 'source' — the shared
    * programme audio an import attached, which sits SELECTED on every cell of a
@@ -135,6 +159,10 @@ export interface AttachmentOut {
   asrModel: string | null
   /** Provenance of an AI cleanup while the transcript is still the AI's. */
   transcriptAi: { model: string; at: number; changes: number } | null
+  /** AQU-2733: true when a person saved the transcript's words, false when a
+   *  transcription or an AI cleanup wrote them. Absent when unknown (written
+   *  before 0217). */
+  transcriptByPerson?: boolean
 }
 
 function parseTranscriptAi(raw: string | null | undefined): AttachmentOut["transcriptAi"] {
@@ -166,6 +194,12 @@ function normalizeValidators(raw: unknown): string[] {
   // Usernames cannot contain a comma or a quote, so a plain split is enough;
   // the quotes Postgres adds around awkward values are stripped anyway.
   return inner.split(",").map((v) => v.trim().replace(/^"|"$/g, "")).filter(Boolean)
+}
+
+/** AQU-2733: present only when somebody's vote is the automatic one. */
+function autoValidatorsOf(raw: unknown): { autoValidators?: string[] } {
+  const names = normalizeValidators(raw)
+  return names.length > 0 ? { autoValidators: names } : {}
 }
 
 /**
@@ -256,6 +290,11 @@ export function collapseCellAudioRows(rows: readonly AudioRowRaw[]): Record<stri
       ...(r.gain_db != null ? { gainDb: Number(r.gain_db) } : {}),
       ...(r.fade_in_ms != null ? { fadeInMs: Number(r.fade_in_ms) } : {}),
       ...(r.fade_out_ms != null ? { fadeOutMs: Number(r.fade_out_ms) } : {}),
+      ...(r.loudness_lufs != null ? { loudnessLufs: Number(r.loudness_lufs) } : {}),
+      ...(r.true_peak_db != null ? { truePeakDb: Number(r.true_peak_db) } : {}),
+      ...(r.loudness_from_ms != null ? { loudnessFromMs: Number(r.loudness_from_ms) } : {}),
+      ...(r.loudness_to_ms != null ? { loudnessToMs: Number(r.loudness_to_ms) } : {}),
+      ...(r.even_target_lufs != null ? { evenTargetLufs: Number(r.even_target_lufs) } : {}),
       // AQU-490. The defaults are the pre-0096 reading of a row: no votes, a
       // dub, no known recorder. `role` is narrowed rather than cast, so a
       // value the schema's CHECK could not produce still lands on 'dub' — the
@@ -263,12 +302,14 @@ export function collapseCellAudioRows(rows: readonly AudioRowRaw[]): Record<stri
       validatorCount: Number(r.validator_count ?? 0) || 0,
       validators: normalizeValidators(r.validators),
       validatorDecidedTs: normalizeValidatorStamps(r.validator_decided_ts),
+      ...autoValidatorsOf(r.auto_validators),
       role: r.role === "source" ? "source" : "dub",
       recordedBy: r.created_by ?? null,
       pieceOf: r.piece_of ?? null,
       asrText: r.asr_text ?? null,
       asrModel: r.asr_model ?? null,
       transcriptAi: parseTranscriptAi(r.transcript_ai),
+      ...(r.transcript_by_person == null ? {} : { transcriptByPerson: r.transcript_by_person === true || r.transcript_by_person === 't' || r.transcript_by_person === 'true' }),
     }
     if (r.timings_json) {
       try {

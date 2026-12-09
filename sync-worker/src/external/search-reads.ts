@@ -40,6 +40,12 @@ import {
  *  request cannot turn into an unbounded scan of a large org. */
 export const MAX_SEARCH_PROJECTS = 10
 
+/** Longest `q` accepted, the in-app search route's own bound
+ *  (events/search-route.ts). The parse is safe at any length; an unbounded `q`
+ *  only buys a caller Postgres work nobody searches for, once per project on
+ *  the cross-project form. */
+export const MAX_EXTERNAL_QUERY_LENGTH = 500
+
 interface ParsedSearchQuery {
   q: string
   side?: "source" | "target"
@@ -50,6 +56,13 @@ function parseSearchQuery(url: URL): ParsedSearchQuery | Response {
   const q = url.searchParams.get("q")
   if (q === null || q.trim() === "") {
     return externalError("validation_failed", "missing q", 400)
+  }
+  if (q.length > MAX_EXTERNAL_QUERY_LENGTH) {
+    return externalError(
+      "validation_failed",
+      `q is too long: at most ${MAX_EXTERNAL_QUERY_LENGTH} characters`,
+      400,
+    )
   }
 
   const qSide = url.searchParams.get("side")
@@ -104,7 +117,7 @@ async function runOneProjectSearch(
   })
 }
 
-/** Map an FTS failure to the external error envelope. */
+/** Map a search failure to the external error envelope. */
 function searchFailure(err: unknown): Response {
   const message = err instanceof Error ? err.message : String(err)
   console.error("external search failed:", err)

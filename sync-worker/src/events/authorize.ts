@@ -8,15 +8,23 @@ import { requiredRoleFor, ROLE, roleLabel } from './role-policy'
 import { verifyTokenForDoc, verifyTokenForProject, type SyncTokenClaims } from '../auth'
 import { resolveAssignmentAuthority } from './assignment-authority'
 import { isLockedTimingEvent, isUserInsertedCell, resolveTimingLocked } from './timing-authority'
+import { effectiveCellEditingFloorLevel } from './cell-removal-authority'
+import {
+  effectiveSourceTextFloorLevel,
+  isSourceTextEditKind,
+  sourceTextAuthorityForClaims,
+  sourceTextEditRefusal,
+} from './source-text-authority'
 import { isOwnUntouchedRecordingLine } from './recording-line-authority'
 import { lineRoomRefusal } from './line-room-authority'
 import { isBindingTermWrite, resolveTermbaseFloor } from './termbase-authority'
 import { resolveImportFloor } from './import-authority'
-import { isGatedTrackPatch, resolveAllowTrackEditing } from './track-editing-authority'
+import { isGatedTrackPatch, resolveAllowTrackEditing, trackPatchRoleFloor } from './track-editing-authority'
 import { laneOfEvent } from './event-projection'
 import { makeRequestCache, type RequestCache } from './request-cache'
 import { loadTargetLanes } from './lane-read-wall'
 import { decideLaneWrite, laneReadWallEnabled } from '../../../src/lib/lanes/write-wall'
+import { audioEventRefusal } from './audio-event-rules'
 import { visibleLaneTags, type LaneIdentity } from '../../../src/lib/lanes/read-wall'
 import { laneScopeAdmitsTag } from '../../../src/lib/lanes/scope-ids'
 import {
@@ -84,6 +92,12 @@ async function extensionWriteGate(
     return { ok: false, reason: 'extension data files can only be written by an extension' }
   }
   return { ok: true, dataFile: true }
+}
+
+/** The static role floor for one event: its kind's, except a `file.track.set`
+ *  that sets only a track's volume (AQU-2664, trackPatchRoleFloor). */
+function roleFloorFor(raw: { kind: EventKind; payload?: unknown }): number {
+  return raw.kind === 'file.track.set' ? trackPatchRoleFloor(raw.payload) : requiredRoleFor(raw.kind)
 }
 
 /** Sentinel fileId used by project-scoped comment.* events in the outbox. */
@@ -287,6 +301,20 @@ export function isAuthorizedEvent<K extends EventKind = EventKind>(
 const targetLanesByCache = new WeakMap<RequestCache, Map<string, Promise<LaneIdentity[]>>>()
 
 /**
+ * AQU-2632: does the project's effective cell-editing tier admit this role to
+ * remove an imported cell? False for "No one", unset, or an unreadable setting.
+ */
+async function tierAdmitsRemoval(
+  db: AquillaDb,
+  projectId: string,
+  role: number,
+  cache: RequestCache | undefined,
+): Promise<boolean> {
+  const floor = await effectiveCellEditingFloorLevel(db, projectId, cache)
+  return floor != null && role >= floor
+}
+
+/**
  * The project's target lanes, memoized on the request cache. A flush batch
  * asks for them once per project instead of once per event — the write wall,
  * the scope check and the lane-delegate carve-out all want the same rows.
@@ -430,7 +458,7 @@ export async function authorize<K extends EventKind>(
     const platformViewRefusal = refusePlatformView(tokenClaims)
     if (platformViewRefusal) return platformViewRefusal
 
-    if (tokenClaims.role < requiredRoleFor(raw.kind)) {
+    if (tokenClaims.role < roleFloorFor(raw)) {
       return { ok: false, status: 403, reason: `role too low for ${raw.kind}` }
     }
 
@@ -599,7 +627,7 @@ export async function authorize<K extends EventKind>(
   if (extensionGate && !extensionGate.ok) {
     return { ok: false, status: 403, reason: extensionGate.reason }
   }
-  const baseRequiredRole = assignmentAuthority?.minRole ?? requiredRoleFor(raw.kind)
+  const baseRequiredRole = assignmentAuthority?.minRole ?? roleFloorFor(raw)
   const requiredRole = extensionGate?.ok && extensionGate.dataFile && DATA_FILE_CELL_KINDS.has(raw.kind)
     ? ROLE.CONTRIBUTOR
     : baseRequiredRole
@@ -632,6 +660,16 @@ export async function authorize<K extends EventKind>(
       return { ok: false, status: 403, reason: decision.reason }
     }
     if (decision.action === 'allow') roleForGate = decision.effectiveRole
+  }
+
+  // AQU-2647: a Project Lead or Contributor on any language lane meets that
+  // rung even when their project role is lower. The static floor below is
+  // Contributor, the lowest the setting can admit; comparing it to the project
+  // role alone would refuse a lane lead whose project role is Viewer.
+  let sourceAuthority: number | null = null
+  if (isSourceTextEditKind(raw.kind)) {
+    sourceAuthority = await sourceTextAuthorityForClaims(db ?? null, raw.projectId, tokenClaims)
+    if (sourceAuthority > roleForGate) roleForGate = sourceAuthority
   }
 
   // Role gate: check that the token's role is sufficient for this event kind.
@@ -722,6 +760,19 @@ export async function authorize<K extends EventKind>(
     }
   }
 
+  // AQU-2647: the project's source-text floor, on top of the static
+  // Contributor floor. Default Maintainer. An extension's own data file is
+  // exempt — that commit is the extension's alignment, not the source text
+  // translators work from (see extensionWriteGate).
+  if (
+    sourceAuthority != null &&
+    !(extensionGate?.ok && extensionGate.dataFile && raw.kind === 'source.cell.commit')
+  ) {
+    const floor = await effectiveSourceTextFloorLevel(db ?? null, raw.projectId, settings)
+    const reason = sourceTextEditRefusal(sourceAuthority, floor, raw.kind)
+    if (reason) return { ok: false, status: 403, reason }
+  }
+
   // AQU-2304: the org's configurable import floor raises `file.create` from
   // its static PROJECT_LEAD floor. Like the timing lock below it this is a
   // conditional RAISE evaluated AFTER the static gate, so a below-lead caller
@@ -785,26 +836,27 @@ export async function authorize<K extends EventKind>(
     if (roomRefusal) return { ok: false, status: 422, reason: roomRefusal }
   }
 
-  // AQU-1565 follow-up: marking a clip as the file's SOURCE audio needs
-  // PROJECT_LEAD. `cell.audio.attach` sits at CONTRIBUTOR for takes, but a
-  // `role: 'source'` clip is the shared programme recording every media row
-  // plays: it is never counted as recorded and never waits on validation. A
-  // contributor able to stamp that on their own take would take it out of
-  // review. Project Lead is the floor the import route already holds for the
-  // same audio. Unconditional on `db`: it reads nothing but the payload.
-  if (
-    raw.kind === 'cell.audio.attach' &&
-    (raw.payload as { role?: unknown } | null)?.role === 'source' &&
-    tokenClaims.role < ROLE.PROJECT_LEAD
-  ) {
-    return { ok: false, status: 403, reason: 'marking a clip as source audio requires project lead' }
-  }
+  // AQU-1565 / AQU-2682 / AQU-2685: the audio rules (source audio needs
+  // Project Lead and, below Maintainer, may not be changed; no take named as a
+  // sidecar; the caller's file and language limits). One module, also applied
+  // by POST /import's finish to every media attachment (audio-event-rules.ts).
+  const audioRefused = await audioEventRefusal({
+    db,
+    claims: tokenClaims,
+    raw: raw as RawEvent<EventKind>,
+    wallOn,
+    laneReadWall,
+    requiredRole,
+    loadLanes: () => (db != null ? targetLanesFor(db, raw.projectId, settings) : Promise.resolve([])),
+  })
+  if (audioRefused) return { ok: false, ...audioRefused }
 
-  // AQU-1068: removing an IMPORTED cell needs MAINTAINER. This is the one rule
-  // about cell structure that this perimeter still enforces.
+  // AQU-1068: removing an IMPORTED cell needs MAINTAINER, unless the project's
+  // own cell-editing tier admits the caller (AQU-2632, below). This is the one
+  // rule about cell structure that this perimeter still enforces.
   //
-  // THE PROJECT'S `cellEditingFloor` TIER IS DELIBERATELY NOT CHECKED HERE, and
-  // its absence is a decision rather than an oversight (Sam, 2026-09-09). The
+  // THE TIER DOES NOT GATE INSERTS OR USER-ADDED DELETES HERE, and its absence
+  // is a decision rather than an oversight (Sam, 2026-09-09). The
   // tier is a PRODUCT rule, enforced where the buttons are drawn — the row's
   // menu, the timeline's add and remove, the gap inserts, and the agent's
   // proposal staging in auth-worker all read it from the same shared module. It
@@ -821,9 +873,13 @@ export async function authorize<K extends EventKind>(
   //
   // What actually protects the client's work is the rule below. An IMPORTED
   // cell is content from their own file, so taking one back needs MAINTAINER
-  // whatever the tier says; below that rank a person only ever removes a line
-  // somebody added by hand here. `isUserInsertedCell` fails closed, so a cell
-  // row that cannot be read keeps the requirement rather than waiving it.
+  // unless the project has deliberately opened removal to a lower rank through
+  // its "who can add and remove cells" setting (AQU-2632: Biblica ETT set it to
+  // Project lead and their leads were still refused, because this clause
+  // ignored the setting). Below the tier a person only ever removes a line
+  // somebody added by hand here. `isUserInsertedCell` fails closed, and so does
+  // the tier read, so a row or setting that cannot be read keeps the
+  // maintainer requirement rather than waiving it.
   //
   // Contrast the timing lock (timing-authority.ts) and `allowTrackEditing`
   // just below, which stay server-enforced and should. Those answer "may this
@@ -863,11 +919,15 @@ export async function authorize<K extends EventKind>(
         createEventId: undoOf,
         author: tokenUsername,
       }))
-    if (!userInserted && !ownRecordingLine) {
+    const admittedByTier =
+      !userInserted &&
+      !ownRecordingLine &&
+      (await tierAdmitsRemoval(db, raw.projectId, tokenClaims.role, settings))
+    if (!userInserted && !ownRecordingLine && !admittedByTier) {
       return {
         ok: false,
         status: 403,
-        reason: 'removing an imported cell requires maintainer',
+        reason: 'removing an imported cell requires maintainer, or a project setting that allows your role to remove cells',
       }
     }
   }

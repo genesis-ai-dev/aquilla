@@ -35,10 +35,17 @@ export interface PruneGateInput {
   localUrl: string | undefined
   /** The package script the operator should have run, for the refusal text. */
   applyCommand: string
+  /** What an apply does to the database, for the refusal text. The other
+   *  maintenance scripts that share this gate say their own (AQU-2658). */
+  action?: string
+  /** What the operator is told once production is named. */
+  productionNote?: string
 }
 
 export function decidePruneGate(input: PruneGateInput): PruneGateDecision {
   const { apply, target, production, localUrl, applyCommand } = input
+  const action = input.action ?? "rewrite TTS settings"
+  const productionNote = input.productionNote ?? "A settings backup is written per project before each write."
 
   if (!apply) {
     if (production) {
@@ -57,12 +64,12 @@ export function decidePruneGate(input: PruneGateInput): PruneGateDecision {
       return {
         kind: "refuse",
         message:
-          `✗ Refusing to rewrite TTS settings on Neon production without ${PRODUCTION_FLAG}.\n` +
+          `✗ Refusing to ${action} on Neon production without ${PRODUCTION_FLAG}.\n` +
           `  Read the dry-run report first, then name production out loud:\n\n` +
           `      ${applyCommand} -- --apply ${PRODUCTION_FLAG} --only <projectId>\n`,
       }
     }
-    return { kind: "proceed", note: `⚠ applying to Neon PRODUCTION. A settings backup is written per project before each write.` }
+    return { kind: "proceed", note: `⚠ applying to Neon PRODUCTION. ${productionNote}` }
   }
 
   if (production) {
@@ -80,7 +87,7 @@ export function decidePruneGate(input: PruneGateInput): PruneGateDecision {
   return {
     kind: "refuse",
     message:
-      `✗ Refusing to rewrite TTS settings on an unidentified database.\n` +
+      `✗ Refusing to ${action} on an unidentified database.\n` +
       `  This entry point cannot tell which Neon branch NEON_PG_HOST points at. Use the\n` +
       `  target-aware commands, which name the branch for it:\n\n` +
       `      ${applyCommand}:dev -- --apply --only <projectId>\n` +
@@ -107,11 +114,16 @@ export function settingsBackupPath(dir: string, projectId: string, version: numb
  * `prunePhantomVoices` makes the authoritative decision on what it hands back,
  * so this erring wide costs a read and erring narrow would miss a project.
  *
+ * Two alternatives, matching the two shapes `isVerseNamedVoice` reads: a full
+ * reference ("MAT 5:3"), and a bare verse number, part-verse or bridge ("7",
+ * "12a", "1-2"). Optional parts are spelled `{0,1}` for the reason below.
+ *
  * Bound as a parameter rather than inlined because the Postgres shim rewrites
  * every literal `?` into a placeholder (`db/shim/postgres.ts#toPg`) — a `?` in
  * the pattern would silently become `$2`.
  */
-export const CANDIDATE_NAME_PATTERN = '^[[:space:]]*[1-3]{0,1}[A-Za-z]{2,3} +[0-9]+:[0-9]+'
+export const CANDIDATE_NAME_PATTERN =
+  '^[[:space:]]*([1-3]{0,1}[A-Za-z]{2,3} +[0-9]+:[0-9]+|[0-9]{1,3}[A-Za-z]{0,1}[[:space:]]*([-–][[:space:]]*[0-9]{1,3}[A-Za-z]{0,1}){0,1}[[:space:]]*$)'
 
 export const CANDIDATE_SQL = `SELECT ps.project_id, p.name AS project_name
     FROM project_settings ps

@@ -6,7 +6,7 @@
 // offered as the language "a3f09c1e".
 
 import { describe, it, expect, vi } from "vitest"
-import { render } from "@testing-library/react"
+import { fireEvent, render } from "@testing-library/react"
 import type { ProjectRecord } from "@/lib/parsers/types"
 import type { ProjectTtsApi } from "@/hooks/useProjectTts"
 
@@ -87,5 +87,79 @@ describe("VoiceSidebar (AQU-2038)", () => {
     expect(panelSettings.voices.map((v) => v.id)).toEqual([narrator.id, sam.id, ara.id])
     expect(panelSettings.defaultVoiceId).toBe(ara.id)
     expect(props.laneId).toBe("lane-ar")
+  })
+})
+
+// AQU-2811: clicking off a clip on the timeline drops it from the rail. The
+// rail must not stay on that clip's inspector (or go blank): it lands on Make
+// speech. The inspector's own back arrow still goes to the roster.
+vi.mock("./inspector/ClipInspector", () => ({
+  ClipInspector: ({ onBack }: { onBack: () => void }) => (
+    <button type="button" data-testid="clip-inspector" onClick={onBack}>inspector</button>
+  ),
+}))
+vi.mock("./inspector/MakeSpeechPanel", () => ({
+  MakeSpeechPanel: () => <div data-testid="make-speech-panel" />,
+}))
+vi.mock("@/hooks/useCustomVoiceStatus", () => ({ useCustomVoiceStates: () => new Map() }))
+
+describe("VoiceSidebar click-off (AQU-2811)", () => {
+  const project = { id: "p1", targetLanguage: "", lanes: [] } as unknown as ProjectRecord
+  const railTts = { settings: {}, laneSettings: {}, voices: [], allVoices: [], saveTts: vi.fn(), castStats: new Map() } as unknown as ProjectTtsApi
+  const makeSpeech = {
+    lines: [],
+    selectedCellIds: [],
+    actions: {} as never,
+    picked: [],
+    onClearPicked: vi.fn(),
+    onLineState: vi.fn(),
+  }
+  const clipFor = (onClose = vi.fn()) => ({
+    cell: { id: "c1" } as never,
+    audioId: "a1",
+    fileId: "f1",
+    busy: false,
+    loadTake: vi.fn(),
+    onRegenerate: vi.fn(),
+    onPickVoice: vi.fn(),
+    onClose,
+  })
+  const rail = (clip: ReturnType<typeof clipFor> | null, withSpeech = true) => (
+    <VoiceSidebar
+      cells={[]}
+      project={project}
+      projectId="p1"
+      tts={railTts}
+      session={null}
+      username="sam"
+      fileId="f1"
+      clip={clip}
+      makeSpeech={withSpeech ? makeSpeech : undefined}
+    />
+  )
+
+  it("falls back to Make speech when the clip is deselected", () => {
+    const { rerender, queryByTestId } = render(rail(clipFor()))
+    expect(queryByTestId("clip-inspector")).not.toBeNull()
+    rerender(rail(null))
+    expect(queryByTestId("clip-inspector")).toBeNull()
+    expect(queryByTestId("make-speech-panel")).not.toBeNull()
+  })
+
+  it("goes back to the roster from the inspector's back arrow", () => {
+    const onClose = vi.fn()
+    const { rerender, getByTestId, queryByTestId } = render(rail(clipFor(onClose)))
+    fireEvent.click(getByTestId("clip-inspector"))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    rerender(rail(null))
+    expect(queryByTestId("make-speech-panel")).toBeNull()
+    expect(queryByTestId("make-speech-open")).not.toBeNull()
+  })
+
+  it("shows the roster when Make speech is not offered", () => {
+    const { rerender, queryByTestId } = render(rail(clipFor(), false))
+    rerender(rail(null, false))
+    expect(queryByTestId("clip-inspector")).toBeNull()
+    expect(queryByTestId("make-speech-panel")).toBeNull()
   })
 })

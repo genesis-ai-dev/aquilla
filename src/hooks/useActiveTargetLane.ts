@@ -48,6 +48,26 @@ export function activeTargetLaneFor(input: ActiveTargetLaneInput): TargetLaneRef
   return null
 }
 
+/**
+ * AQU-2889: true while the cell area must stay on `lanes-loading` rather than
+ * mounting rows.
+ *
+ * When a first-time reader's lane rows arrive after cells have already loaded
+ * under the `''` fallback, `activeLane` switches to the project's real first
+ * lane before `useActiveCellStore`'s layout effect has re-partitioned the
+ * store. Holding `lanes-loading` while `storeViewLane` is itself unresolved
+ * stops `<EditorTable>` from mounting and painting a 1-frame empty cell view,
+ * while a normal switch between two real lanes (where both resolve) leaves
+ * `<EditorTable>` mounted.
+ */
+export function isCellStoreLanePending(
+  input: ActiveTargetLaneInput & { storeViewLane: string },
+): boolean {
+  if (activeTargetLaneFor(input) === null) return true
+  if (input.storeViewLane === input.activeLane) return false
+  return activeTargetLaneFor({ ...input, activeLane: input.storeViewLane }) === null
+}
+
 export function useActiveTargetLane(
   projectId: string | undefined,
   laneRows: readonly TargetLaneRow[] | null,

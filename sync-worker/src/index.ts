@@ -34,6 +34,7 @@ import { handleContextualActivityRequest } from "./contextual-activity-notify"
 import { handleCellsAuditReadRequest } from "./events/cells-audit-read-route"
 import { handleCellHistoryReadRequest } from "./events/cell-history-read-route"
 import { handleRemovedCellsReadRequest } from "./events/removed-cells-read-route"
+import { handleSourceAudioAccessRequest } from "./events/source-audio-access-route"
 import { handleMemberActivityReadRequest } from "./events/member-activity-read-route"
 import { handleCellsReadRequest } from "./events/cells-read-route"
 import { handleCellConfidenceRequest } from "./events/cell-confidence-route"
@@ -48,6 +49,7 @@ import { handleEventsWriteRequest } from "./events/route"
 import { handleExternalChangesetsRequest } from "./external/changesets-route"
 import { handleSessionChangesetsRequest } from "./external/session-routes"
 import { handleExternalArtifactsRequest } from "./external/artifacts-route"
+import { handleUploadTicketRequest } from "./external/upload-tickets"
 import { handleExternalKnowledgeRequest } from "./external/knowledge-route"
 import { handleExternalTranscriptionRequest } from "./external/transcription-route"
 import { handleFilesReadRequest } from "./events/files-read-route"
@@ -73,7 +75,6 @@ import { handleMigrateWebhookRequest } from "./events/migrate-webhook-route"
 import { handleSourceUploadRequest } from "./events/source-upload-route"
 import { handleRevisionsRequest } from "./events/revisions-route"
 import { handleExportSourceRequest } from "./events/export-route"
-import { handleExportBundleRequest } from "./events/export-bundle-route"
 import { handleOriginalDownloadRequest } from "./events/original-download-route"
 import { handleOriginalsBundleRequest } from "./events/originals-bundle-route"
 import { handleRebuildProjectionRequest } from "./events/rebuild"
@@ -97,6 +98,7 @@ import { handleBranchingSearchPassagesRequest } from "./events/branching-search-
 import { handleCommentsReadRequest } from "./events/comments-read-route"
 import { handleCellAttachmentsReadRequest } from "./events/cell-attachments-read-route"
 import { handleConceptsReadRequest } from "./events/concepts-read-route"
+import { handleTermPronunciationRequest } from "./term-pronunciation"
 import { handleConceptOccurrencesRequest } from "./events/concept-occurrences-route"
 import { handleTerminologyScanRequest } from "./events/terminology-scan-route"
 import { handleCellBacktranslationsReadRequest } from "./events/cell-backtranslations-read-route"
@@ -525,11 +527,14 @@ const worker = {
     if (cellHistoryResponse) return withCors(cellHistoryResponse, request)
     const removedCellsResponse = await handleRemovedCellsReadRequest(request, env)
     if (removedCellsResponse) return withCors(removedCellsResponse, request)
+    // AQU-2682: may this caller declare source audio (every language)?
+    const sourceAudioAccessResponse = await handleSourceAudioAccessRequest(request, env)
+    if (sourceAudioAccessResponse) return withCors(sourceAudioAccessResponse, request)
     const memberActivityResponse = await handleMemberActivityReadRequest(request, env)
     if (memberActivityResponse) return withCors(memberActivityResponse, request)
     const staleSourceResponse = await handleStaleSourceRequest(request, env)
     if (staleSourceResponse) return withCors(staleSourceResponse, request)
-    const linkSyncResponse = await handleLinkSyncRequest(request, env)
+    const linkSyncResponse = await handleLinkSyncRequest(request, env, routeCtx)
     if (linkSyncResponse) return withCors(linkSyncResponse, request)
     const mergeSiblingResponse = await handleMergeSiblingRequest(request, env)
     if (mergeSiblingResponse) return withCors(mergeSiblingResponse, request)
@@ -547,6 +552,8 @@ const worker = {
     if (terminologyScanResponse) return withCors(terminologyScanResponse, request)
     const conceptsReadResponse = await handleConceptsReadRequest(request, env)
     if (conceptsReadResponse) return withCors(conceptsReadResponse, request)
+    const termPronunciationResponse = await handleTermPronunciationRequest(request, env)
+    if (termPronunciationResponse) return withCors(termPronunciationResponse, request)
     const btReadResponse = await handleCellBacktranslationsReadRequest(request, env)
     if (btReadResponse) return withCors(btReadResponse, request)
     const glossReadResponse = await handleCellGlossesReadRequest(request, env)
@@ -644,8 +651,6 @@ const worker = {
     if (revisionsResponse) return revisionsResponse
     const exportSourceResponse = await handleExportSourceRequest(request, env)
     if (exportSourceResponse) return exportSourceResponse
-    const exportBundleResponse = await handleExportBundleRequest(request, env)
-    if (exportBundleResponse) return exportBundleResponse
     const originalDownloadResponse = await handleOriginalDownloadRequest(request, env)
     if (originalDownloadResponse) return originalDownloadResponse
     const originalsBundleResponse = await handleOriginalsBundleRequest(request, env)
@@ -674,6 +679,9 @@ const worker = {
     // AQU-533 (W2-B): Agent API source-artifact upload / inspect.
     const externalArtifactsResponse = await handleExternalArtifactsRequest(request, env)
     if (externalArtifactsResponse) return withCors(externalArtifactsResponse, request)
+    // Signed upload URLs minted by the MCP create_upload_url tool.
+    const uploadTicketResponse = await handleUploadTicketRequest(request, env)
+    if (uploadTicketResponse) return withCors(uploadTicketResponse, request)
 
     // AQU-1762: Agent API knowledge-base (reference document) upload / list.
     // Bridged to auth-worker, which owns extraction + indexing.

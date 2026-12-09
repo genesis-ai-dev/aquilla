@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 
 import { KnowledgeBaseSurface } from "./KnowledgeBaseSurface"
+import { MAX_KB_ORIGINAL_BYTES } from "../../../db/shared/knowledge"
+import { MAX_DOCX_BYTES } from "../../../shared/docx-limit"
 import {
   KB_INDEX_STALE_MS,
   KnowledgeBaseApiError,
@@ -73,12 +75,15 @@ beforeEach(() => {
   api.original.mockResolvedValue(new Blob(["original"]))
   // A just-created row comes back with updated_at = now(), which is what keeps it
   // on the "Indexing…" side of the staleness window (AQU-1376).
-  api.upload.mockResolvedValue(doc({
-    id: "uploaded",
-    name: "new.md",
-    indexStatus: "pending",
-    updatedAt: new Date().toISOString(),
-  }))
+  api.upload.mockResolvedValue({
+    doc: doc({
+      id: "uploaded",
+      name: "new.md",
+      indexStatus: "pending",
+      updatedAt: new Date().toISOString(),
+    }),
+    textTruncated: false,
+  })
   api.remove.mockResolvedValue(undefined)
   api.reindex.mockResolvedValue(undefined)
 })
@@ -111,6 +116,18 @@ describe("KnowledgeBaseSurface", () => {
     expect(screen.queryByRole("switch")).not.toBeInTheDocument()
   })
 
+  // AQU-2551 (browser pass, finding 7g): the line said "DOCX and PDF up to
+  // 2 MB", but a PDF is limited only by the upload cap (its text is read in
+  // the browser); only a DOCX has the server's lower extraction cap. The
+  // numbers come from the constants the server enforces.
+  it("states the limits the server enforces: the upload cap for every format, the lower one for DOCX only", async () => {
+    render(<KnowledgeBaseSurface scope={{ kind: "org", id: 7 }} jwt="jwt" canManage showTitle={false} />)
+    await screen.findByText("No knowledge documents yet")
+    expect(MAX_KB_ORIGINAL_BYTES).toBe(25 * 1024 * 1024)
+    expect(MAX_DOCX_BYTES).toBe(2 * 1024 * 1024)
+    expect(screen.getByText("Markdown, TXT, DOCX, or PDF · up to 25 MB (DOCX up to 2 MB)")).toBeInTheDocument()
+  })
+
   it("uploads a supported original and renders the returned pending document", async () => {
     const { container } = render(
       <KnowledgeBaseSurface scope={{ kind: "org", id: 7 }} jwt="jwt" canManage showTitle={false} />,
@@ -124,6 +141,24 @@ describe("KnowledgeBaseSurface", () => {
     await waitFor(() => expect(api.upload).toHaveBeenCalledWith({ kind: "org", id: 7 }, "jwt", file))
     expect(await screen.findByText("new.md")).toBeInTheDocument()
     expect(screen.getByText("Indexing…")).toBeInTheDocument()
+  })
+
+  it("tells the uploader when only the first part of the text was read (AQU-2594)", async () => {
+    api.upload.mockResolvedValue({ doc: doc({ id: "long", name: "long.pdf" }), textTruncated: true })
+    const { container } = render(
+      <KnowledgeBaseSurface scope={{ kind: "org", id: 7 }} jwt="jwt" canManage showTitle={false} />,
+    )
+    await screen.findByText("No knowledge documents yet")
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File(["%PDF"], "long.pdf")] } })
+
+    await waitFor(() =>
+      expect(toastMock.add).toHaveBeenCalledWith({
+        type: "warning",
+        title: "Uploaded long.pdf, but it is very long: only its first 2 million characters were read.",
+      }),
+    )
+    expect(toastMock.add).not.toHaveBeenCalledWith(expect.objectContaining({ type: "success" }))
   })
 
   // AQU-1499: a partner's .docx can be refused for a reason that names its own

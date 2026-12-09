@@ -21,6 +21,13 @@ export interface WorkspaceActionContext {
    */
   audioOnlyLane?: boolean
   fileProgress: Map<string, FileProgressEntry>
+  /**
+   * AQU-1397: what the Draft window would offer for the open file — its empty
+   * cells plus its untouched AI drafts to refresh (`draftableCount`, over the
+   * same cells). The two draft entries show only when this is above zero.
+   * Absent means not counted yet, and they stay hidden.
+   */
+  draftable?: number
   /** Org export-policy floor (AQU-253). When false, Export is hidden from the
    *  action menu — openExportFlow no-ops anyway, but don't show a dead item. */
   canExportByOrgPolicy?: boolean
@@ -58,6 +65,9 @@ export interface WorkspaceActionContext {
    *  become. A thunk for the reason `batchValidateSummary` is one: it walks the
    *  whole file, and only the confirmation needs it. */
   quoteSplitSummary?: () => { rows: number; lines: number }
+  /** AQU-2664: how many takes the file holds that Even out can act on. A
+   *  thunk: the workspace works it out further down than this context. */
+  evenOutTakes?: () => number
 }
 
 export interface WorkspaceActionRunArgs {
@@ -74,6 +84,8 @@ export interface WorkspaceActionRunArgs {
   runChangeVoiceAll: () => void
   /** AQU-1759: split every line of the file that holds more than one speaker. */
   runSplitAtQuotes: () => void
+  /** AQU-2664 (board 71A): open the Even out window on the whole file. */
+  openEvenOut: () => void
   navigate: NavigateFunction
 }
 

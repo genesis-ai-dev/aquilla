@@ -101,8 +101,8 @@ describe("BacktranslationPanel", () => {
         backtranslationPolished: true,
       }),
     })
-    expect(screen.getByText(/direct word-for-word translation/i)).toBeTruthy()
-    expect(screen.getByText(/smoothed, re-worded reading/i)).toBeTruthy()
+    expect(screen.getByText(/word-for-word gloss built from this project's existing translations/i)).toBeTruthy()
+    expect(screen.getByText(/natural-sounding back-translation written by ai/i)).toBeTruthy()
   })
 
   it("labels an AI back-translation and reassures when it still matches", () => {
@@ -118,7 +118,8 @@ describe("BacktranslationPanel", () => {
     expect(screen.getByText("the house of him")).toBeTruthy()
   })
 
-  it("still marks a hand-corrected reading as corrected", () => {
+  // AQU-2736 (Sam, 2026-11-23): once a person rewrote it, it is headed as theirs.
+  it("heads a hand-corrected reading as a translator's, not the AI's", () => {
     renderPanel({
       cell: cell({
         backtranslation: "house of him",
@@ -126,7 +127,81 @@ describe("BacktranslationPanel", () => {
         backtranslationPolished: false,
       }),
     })
-    expect(screen.getByText("Hand-corrected")).toBeTruthy()
+    expect(screen.getByText("Back-translation (by a translator)")).toBeTruthy()
+    expect(screen.queryByText("AI back-translation")).toBeNull()
+    expect(screen.queryByText(/written by AI/i)).toBeNull()
+  })
+
+  it("asks before Refresh replaces a hand-corrected reading, and keeps it on Cancel", () => {
+    const onBt = vi.fn()
+    const confirm = vi.fn(() => false)
+    window.confirm = confirm
+    renderPanel({
+      cell: cell({
+        backtranslation: "house of him",
+        backtranslationForText: "maison de lui",
+        backtranslationPolished: false,
+      }),
+      visibleTranslated: "maison grande",
+      onBacktranslate: onBt,
+    })
+    fireEvent.click(screen.getByRole("button", { name: /^refresh$/i }))
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/translator wrote/i))
+    expect(onBt).not.toHaveBeenCalled()
+    confirm.mockReturnValue(true)
+    fireEvent.click(screen.getByRole("button", { name: /^refresh$/i }))
+    expect(onBt).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), "refresh")
+  })
+
+  it("refreshes an AI reading without asking", () => {
+    const onBt = vi.fn()
+    const confirm = vi.fn(() => false)
+    window.confirm = confirm
+    renderPanel({
+      cell: cell({
+        backtranslation: "the house of him",
+        backtranslationForText: "maison de lui",
+        backtranslationPolished: true,
+      }),
+      visibleTranslated: "maison grande",
+      onBacktranslate: onBt,
+    })
+    fireEvent.click(screen.getByRole("button", { name: /^refresh$/i }))
+    expect(confirm).not.toHaveBeenCalled()
+    expect(onBt).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), "refresh")
+  })
+
+  it("does not call a reading out of date over spacing alone", () => {
+    renderPanel({
+      cell: cell({
+        backtranslation: "the house of him",
+        backtranslationForText: "maison de lui",
+        backtranslationPolished: true,
+      }),
+      visibleTranslated: "maison  de lui ",
+    })
+    expect(screen.queryByText(/translation changed after this back-translation/i)).toBeNull()
+    expect(screen.getByText("Matches this translation")).toBeTruthy()
+  })
+
+  it("keeps a gloss correction written for an earlier version, with a note", () => {
+    renderPanel({ statisticalGloss: "house of-him", glossCorrected: true, glossStale: true })
+    expect(screen.getByText("house of-him")).toBeTruthy()
+    expect(screen.getByText(/corrected for an earlier version/i)).toBeTruthy()
+  })
+
+  it("says nothing about the statistical gloss differing when the gloss is a person's correction", () => {
+    renderPanel({
+      cell: cell({
+        backtranslation: "the house of him",
+        backtranslationForText: "maison de lui",
+        backtranslationPolished: true,
+      }),
+      statisticalGloss: "his house",
+      glossCorrected: true,
+    })
+    expect(screen.queryByText(/statistical gloss differs/i)).toBeNull()
+    expect(screen.queryByRole("button", { name: /use this gloss/i })).toBeNull()
   })
 
   it("warns when the back-translation describes an earlier version", () => {
@@ -138,7 +213,7 @@ describe("BacktranslationPanel", () => {
       }),
       visibleTranslated: "maison grande",
     })
-    expect(screen.getByText(/earlier version/i)).toBeTruthy()
+    expect(screen.getByText(/translation changed after this back-translation/i)).toBeTruthy()
     expect(screen.queryByText("Matches this translation")).toBeNull()
   })
 
@@ -223,7 +298,7 @@ describe("BacktranslationPanel — correcting the statistical gloss (AQU-1408 §
   // gloss existing would lock them out at the moment they need it.
   it("offers the correction even when the corpus produced no gloss", () => {
     renderPanel({ statisticalGloss: "", onSaveGloss: vi.fn() })
-    expect(screen.getByText(/not enough translated pairs/i)).toBeTruthy()
+    expect(screen.getByText(/translate a few more lines/i)).toBeTruthy()
     expect(screen.getByRole("button", { name: "Correct the statistical gloss" })).toBeTruthy()
   })
 
@@ -259,13 +334,13 @@ describe("BacktranslationPanel — correcting the statistical gloss (AQU-1408 §
   it("marks a corrected gloss, and drops the computed-gloss small print", () => {
     renderPanel({ statisticalGloss: "dwelling of-him", glossCorrected: true })
     expect(screen.getByText(/corrected by a translator/i)).toBeTruthy()
-    expect(screen.queryByText(/built statistically/i)).toBeNull()
+    expect(screen.queryByText(/built from your project's existing translations without ai/i)).toBeNull()
   })
 
   it("keeps the small print on an uncorrected gloss", () => {
     renderPanel({ statisticalGloss: "house of him" })
     expect(screen.queryByText(/corrected by a translator/i)).toBeNull()
-    expect(screen.getByText(/built statistically/i)).toBeTruthy()
+    expect(screen.getByText(/built from your project's existing translations without ai/i)).toBeTruthy()
   })
 
   it("shows a reviewer why they cannot correct it instead of hiding the control", () => {
@@ -284,7 +359,7 @@ describe("BacktranslationPanel — explanations open on click", () => {
     })
     await expectClickNote(
       screen.getByRole("button", { name: "About AI back-translation" }),
-      "A literal back-translation into your source language",
+      "A literal translation back into your source language",
     )
   })
 

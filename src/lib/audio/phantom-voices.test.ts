@@ -42,6 +42,18 @@ describe("isVerseNamedVoice", () => {
     }
   })
 
+  it("reads a bare verse number, part-verse or bridge", () => {
+    for (const name of ["1", "7", "176", " 23 ", "12a", "1-2", "3b-4a", "5 – 6"]) {
+      expect(isVerseNamedVoice(name), name).toBe(true)
+    }
+  })
+
+  it("does not read a longer number or a numbered name as a verse", () => {
+    for (const name of ["1234", "2026", "00:01:23", "1.5", "Speaker 1", "7 of 9", "A1", "12ab"]) {
+      expect(isVerseNamedVoice(name), name).toBe(false)
+    }
+  })
+
   it("is not a verse reference", () => {
     for (const name of [
       undefined,
@@ -94,6 +106,28 @@ describe("isPhantomVoice keep rules", () => {
   it("ignores a field that is merely present as undefined", () => {
     const voice: Voice = { ...phantom("MAT", 5, 3), provider: undefined, accent: undefined }
     expect(isPhantomVoice(voice, "preset-narrator")).toBe(true)
+  })
+})
+
+describe("verse-number voices (eBible/USFM-made Codex projects)", () => {
+  const numbered = (n: number): Voice => ({ id: `num-${n}`, name: String(n), color: "#475569" })
+
+  it("strips the numbered cast and its assignments, leaving the narrator", () => {
+    const voices = [narrator, ...Array.from({ length: 67 }, (_, i) => numbered(i + 1))]
+    const castAssignments: Record<string, string> = {}
+    for (let cell = 0; cell < 600; cell++) castAssignments[`cell-${cell}`] = `num-${(cell % 67) + 1}`
+    const result = prunePhantomVoices({ provider: "inworld", defaultVoiceId: narrator.id, voices, castAssignments })
+    expect(result.droppedVoices).toBe(67)
+    expect(result.droppedAssignments).toBe(600)
+    expect(result.next.voices).toEqual([narrator])
+    expect(result.next.castAssignments).toEqual({})
+  })
+
+  it("keeps a numbered voice that someone configured, and one that is the default", () => {
+    const configured: Voice = { ...numbered(3), provider: "inworld", voiceName: "Dennis" }
+    expect(isPhantomVoice(configured, narrator.id)).toBe(false)
+    expect(isPhantomVoice(numbered(4), "num-4")).toBe(false)
+    expect(isPhantomVoice(numbered(5), narrator.id)).toBe(true)
   })
 })
 

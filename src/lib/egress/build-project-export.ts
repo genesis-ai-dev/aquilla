@@ -9,6 +9,7 @@
  * no Web Audio.
  */
 
+import { withTrackVolumes } from "@/lib/audio/track-volume"
 import type { CellData } from "@/hooks/useCells"
 import { loadProjectCellFiles } from "@/hooks/useProjectCells"
 import { mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
@@ -231,6 +232,18 @@ async function mapWithConcurrency<T, R>(
   return results
 }
 
+/**
+ * AQU-2552 (review r6): this zip gives none of its exporters the hiding. Its
+ * text, subtitle, InDesign and audio files carry a hidden line like any other
+ * line (only the server-built USFM leaves one out). The Word and PowerPoint
+ * exporters read the flag off the cells themselves, so it is taken off here:
+ * they too write a hidden line like any other, rather than half honour it.
+ */
+function withoutHiding(cells: CellData[]): CellData[] {
+  if (!cells.some((cell) => cell.hidden === true)) return cells
+  return cells.map((cell) => (cell.hidden === true ? { ...cell, hidden: undefined } : cell))
+}
+
 export async function buildProjectExport(
   selection: EgressProjectSelection,
   options: EgressOptions,
@@ -411,7 +424,7 @@ export async function buildProjectExport(
           const cells = await getCells()
           const inject =
             plan.format === "docx" ? exportDocxFn : plan.format === "pptx" ? exportPptxFn : exportIdmlFn
-          const result = await inject(raw, cells)
+          const result = await inject(raw, withoutHiding(cells))
           outcome.textEntries.push({ path, data: result.blob })
         } else if (plan.kind === "vtt") {
           outcome.textEntries.push({ path, data: exportVttStructured(await getCells()) })
@@ -439,7 +452,10 @@ export async function buildProjectExport(
     if (audioMode !== null) {
       try {
         const [bareCells, listing] = await Promise.all([getCells(), getAudioListing(file, lane)])
-        const cells = mergeCellsWithAudio(bareCells, new Map(Object.entries(listing.cells)))
+        // AQU-2664 re-check S5: each take carries its track's volume, which the
+        // one gain helper (export/clip-level.ts exportGainDb) applies: a track
+        // at −∞ is silent here as in every editor export.
+        const cells = withTrackVolumes(mergeCellsWithAudio(bareCells, new Map(Object.entries(listing.cells))), file.trackOverrides)
         const result = await assembleAudio({
           cells,
           settings: deps.ttsSettings,

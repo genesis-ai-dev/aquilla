@@ -8,6 +8,7 @@
 import { PGlite } from "@electric-sql/pglite"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { loadProjectSettings, patchProjectSettingsShared } from "../db/shared/projects"
+import { TEST_PG_SESSION_SQL, testPgTemplate } from "../db/shared/test-pg-harness"
 import { PostgresDb, type AquillaDb, type PgExecutor } from "../db/shim/postgres"
 import type { ProjectTtsSettings, Voice } from "../src/lib/parsers/types"
 import {
@@ -65,6 +66,21 @@ describe("decidePruneGate", () => {
     expect(decision.kind).toBe("refuse")
     expect(decision.kind === "refuse" && decision.message).toContain("unidentified database")
   })
+
+  // AQU-2658: the gate is shared (the cast fold, the cell-metadata repair), and
+  // an operator refused a write must be told about THEIR write, not this one's.
+  it("names the caller's own write in what it refuses and what it allows", () => {
+    const repair = { ...base, action: "restore cell metadata", productionNote: "Nothing else is written." }
+    const refused = decidePruneGate({ ...repair, apply: true, target: "production" })
+    expect(refused.kind === "refuse" && refused.message).toContain("Refusing to restore cell metadata on Neon production")
+    const unidentified = decidePruneGate({ ...repair, apply: true })
+    expect(unidentified.kind === "refuse" && unidentified.message).toContain("Refusing to restore cell metadata on an unidentified database")
+    const allowed = decidePruneGate({ ...repair, apply: true, production: true, target: "production" })
+    expect(allowed.kind === "proceed" && allowed.note).toBe("⚠ applying to Neon PRODUCTION. Nothing else is written.")
+    // Unnamed, it still speaks for the prune.
+    const prune = decidePruneGate({ ...base, apply: true, target: "production" })
+    expect(prune.kind === "refuse" && prune.message).toContain("Refusing to rewrite TTS settings on Neon production")
+  })
 })
 
 describe("settingsBackupPath", () => {
@@ -85,41 +101,13 @@ describe("settingsBackupPath", () => {
 
 // --- the SQL, against real Postgres -----------------------------------------
 
-/** Only the tables the prune's own reads and `patchProjectSettingsShared` touch. */
-const SCHEMA = `
-  CREATE TABLE project_settings (
-    project_id TEXT PRIMARY KEY,
-    settings   TEXT NOT NULL DEFAULT '{}',
-    version    INTEGER NOT NULL DEFAULT 0,
-    updated_at TIMESTAMPTZ DEFAULT now(),
-    updated_by BIGINT,
-    validation_count TEXT GENERATED ALWAYS AS ((settings::jsonb)->>'validationCount') STORED,
-    validation_count_audio TEXT GENERATED ALWAYS AS ((settings::jsonb)->>'validationCountAudio') STORED
-  );
-  CREATE TABLE projects (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    org_id BIGINT,
-    source_project_id TEXT,
-    source_link_mode TEXT,
-    source_link_consumes TEXT,
-    source_link_lane_id TEXT
-  );
-  CREATE TABLE lanes (
-    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, role TEXT NOT NULL, language TEXT,
-    name TEXT, lang_code TEXT, legacy_tag TEXT, position INTEGER, archived_at TIMESTAMPTZ,
-    records_audio BOOLEAN NOT NULL DEFAULT false,
-    -- 0187: what the language delivers (media redesign slice 1).
-    delivers TEXT CHECK (delivers IS NULL OR delivers IN ('text', 'audio', 'text_and_audio'))
-  );
-  -- AQU-1771: a settings write resolves the org's validation defaults (0174).
-  CREATE TABLE org_settings (
-    org_id   BIGINT PRIMARY KEY,
-    settings TEXT NOT NULL DEFAULT '{}',
-    validation_count TEXT GENERATED ALWAYS AS ((settings::jsonb)->>'validationCount') STORED,
-    validation_count_audio TEXT GENERATED ALWAYS AS ((settings::jsonb)->>'validationCountAudio') STORED
-  );
-`
+// The schema is db/postgres/schema.sql itself, loaded from the template every
+// PGlite harness shares (db/shared/test-pg-harness.ts). This file used to carry
+// its own copy of the four tables a settings write touches. A copy goes stale
+// the moment a merged migration gives that write a new column or table to read:
+// in October that happened three times, and the first left `dev` red for a day
+// and failed 17 unit jobs on pull requests that had not touched this script.
+const template = () => testPgTemplate(() => new PGlite())
 
 function pgliteExecutor(pg: PGlite): PgExecutor {
   const wrap = (q: Pick<PGlite, "query" | "exec">): PgExecutor => ({
@@ -154,7 +142,7 @@ let pg: PGlite
 let db: AquillaDb
 
 async function seedProject(id: string, name: string, tts: ProjectTtsSettings | undefined): Promise<void> {
-  await pg.query(`INSERT INTO projects (id, name) VALUES ($1, $2)`, [id, name])
+  await pg.query(`INSERT INTO projects (id, name, created_by) VALUES ($1, $2, 1)`, [id, name])
   await pg.query(`INSERT INTO project_settings (project_id, settings, version, updated_by) VALUES ($1, $2, 3, 1)`, [
     id,
     JSON.stringify(tts === undefined ? { validationCount: 2 } : { validationCount: 2, ttsSettings: tts }),
@@ -162,8 +150,11 @@ async function seedProject(id: string, name: string, tts: ProjectTtsSettings | u
 }
 
 beforeEach(async () => {
-  pg = new PGlite({ parsers: { 20: (v: string) => Number(v), 1700: (v: string) => Number(v) } })
-  await pg.exec(SCHEMA)
+  pg = new PGlite({
+    loadDataDir: await template(),
+    parsers: { 20: (v: string) => Number(v), 1700: (v: string) => Number(v) },
+  })
+  await pg.exec(TEST_PG_SESSION_SQL)
   db = new PostgresDb(pgliteExecutor(pg)) as unknown as AquillaDb
 
   const voicePhantoms = phantoms(200)
@@ -193,6 +184,25 @@ beforeEach(async () => {
   await seedProject("no-tts", "Never opened the Studio", undefined)
 })
 
+/** An eBible-made Codex project: the migration minted one voice per distinct
+ *  verse NUMBER, not per reference. */
+async function seedNumbered(): Promise<void> {
+  const numbered: Voice[] = Array.from({ length: 40 }, (_, i) => ({ id: `num-${i + 1}`, name: String(i + 1), color: "#475569" }))
+  const castAssignments: Record<string, string> = {}
+  for (let cell = 0; cell < 120; cell++) castAssignments[`cell-${cell}`] = `num-${(cell % 40) + 1}`
+  await seedProject("numbered", "Hindi — Judges", {
+    defaultVoiceId: narrator.id,
+    voices: [narrator, ...numbered],
+    castAssignments,
+  })
+  // Numbers a person would type as an id, not a verse — the prefilter must not
+  // pull this project in.
+  await seedProject("long-numbers", "Episode ids", {
+    defaultVoiceId: narrator.id,
+    voices: [narrator, { id: "ep", name: "2026", color: "#475569" }, { id: "sp", name: "Speaker 1", color: "#475569" }],
+  })
+}
+
 afterEach(async () => {
   await pg.close()
 })
@@ -208,6 +218,12 @@ describe("listPruneCandidates", () => {
   it("finds the projects with verse-named voices and no others", async () => {
     const ids = (await listPruneCandidates(db)).map((r) => r.project_id)
     expect(ids).toEqual(["all-kept", "bloated"])
+  })
+
+  it("finds a project whose voices are bare verse numbers", async () => {
+    await seedNumbered()
+    const ids = (await listPruneCandidates(db)).map((r) => r.project_id)
+    expect(ids).toEqual(["all-kept", "bloated", "numbered"])
   })
 
   it("carries the project name for the report", async () => {
@@ -240,6 +256,15 @@ describe("planProjectPrune", () => {
     expect(r.versionAfter).toBeNull()
     expect(r.applied).toBe(false)
     expect(await version("bloated")).toBe(3)
+  })
+
+  it("plans the prune of a verse-numbered project down to its narrator", async () => {
+    await seedNumbered()
+    const plan = await planProjectPrune(db, { project_id: "numbered", project_name: "Hindi — Judges" })
+    expect(plan?.report.totalVoices).toBe(41)
+    expect(plan?.report.versePhantomVoices).toBe(40)
+    expect(plan?.report.keptVoices).toBe(1)
+    expect(plan?.report.assignmentsToDrop).toBe(120)
   })
 
   it("declines a project whose verse-named voices are all kept", async () => {

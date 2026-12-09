@@ -114,6 +114,13 @@ const EXEMPTIONS: Record<string, number> = {
   "sync-worker/src/events/merge-sibling-route.ts": 1,
   "sync-worker/src/events/plan-route.ts": 1,
   "sync-worker/src/events/lane-read-wall.ts": 1,
+  // AQU-2682: the audio routes apply the lane wall's own rule (Maintainer+ and
+  // platform pass) and the events route's skip of the membership re-check for
+  // a platform token. Copies of the two rules above, no new reach: a platform
+  // view token is still a Viewer, refused writes by the role floors.
+  "sync-worker/src/audio-write-guard.ts": 1,
+  "sync-worker/src/events/source-audio-access.ts": 1,
+  "sync-worker/src/events/source-audio-access-route.ts": 1,
 }
 
 describe("platform-source sync tokens are minted only behind elevation", () => {
@@ -341,9 +348,33 @@ const DECISION_SYMBOLS = [
   "projectElevationDenial",
   "hasActiveElevation",
   "requireAdminElevation",
+  "resolveProjectWriteRole",
 ] as const
 
 type LedgerState = "decides" | "delegates" | "undecided"
+
+/**
+ * OPS-60: modules recorded as `delegates` that nonetheless resolve a role
+ * directly, because the resolve asks about a THIRD PARTY rather than about the
+ * caller. Each entry pins the function the resolve must stay inside and how
+ * many call sites there may be, so a second one — which could be a caller gate
+ * sidestepping the shared helper — fails the assertion instead of inheriting
+ * this exemption.
+ */
+const TARGET_LOOKUPS: Record<string, { fn: string; resolver: string; calls: number }> = {
+  // `resolveAssignee` answers "can this username be ASKED a question on this
+  // project", not "may the caller write" — any level will do, deliberately,
+  // because a VIEWER who knows the language is exactly the expert a handoff
+  // wants. The caller's own authority is `requireWriteRole` in the helper.
+  //
+  // Recorded as an OPS-60 residual: because `resolveProjectRole` contributes
+  // 700 for every platform operator, this lookup answers truthy for an
+  // operator on EVERY project, so any operator can always be named as the
+  // expert on any tenant's handoff. That is an un-elevated platform
+  // contribution reaching a product decision, but it grants the operator
+  // nothing they could not already read, so it is reported, not patched.
+  "team-handoffs.ts": { fn: "resolveAssignee", resolver: "resolveProjectRole", calls: 1 },
+}
 
 /**
  * One recorded state per route module. Paths are relative to
@@ -351,22 +382,32 @@ type LedgerState = "decides" | "delegates" | "undecided"
  * next pass reads them before re-deciding anything.
  */
 const LEDGER: Record<string, LedgerState> = {
-  // ── decides (17) ───────────────────────────────────────────────────────
+  // ── decides (20) ───────────────────────────────────────────────────────
   "_integration-helpers.ts": "decides", // OPS-49, for all three routers below
+  "_contextual-helpers.ts": "decides", // OPS-60, for all five contextual/team routers below
   "access-links.ts": "decides",
+  "agent-artifacts.ts": "decides", // AQU-2885 (the R2 upload, via resolveProjectWriteRole)
+  "agent-memory.ts": "decides", // AQU-2885 (memory writes + decision approval, which reaches translationInstructions)
   "agent-connect.ts": "decides",
   "changeset-approvals.ts": "decides", // OPS-47
   "email-change.ts": "decides", // AQU-957: moving an admin email grant requires active elevation; bootstrap grants require operator coordination.
   "credentials.ts": "decides", // OPS-44 (a PAT outlives the session)
   "invites.ts": "decides",
+  "knowledge.ts": "decides", // OPS-58 (retrieved content that copies itself across the live downstream chain, and a delete that destroys the R2 original)
   "mcp-oauth.ts": "decides", // AQU-2504 (connector support access, a cross-tenant READ grant on a long-lived token)
   "member-scopes.ts": "decides", // OPS-56 (the lane grant rows the read wall enforces, written by one PUT)
   "merge-sibling.ts": "decides", // OPS-44 (irreversible fold)
+  "org-access-person.ts": "decides", // The inspector supplies the roster’s live elevation check.
+  "org-access-lanes.ts": "decides", // AQU-2322 (one lane grant row at a time; projectElevationDenial after the visibility gate)
+  "org-access.ts": "decides", // AQU-2318 follow-up (pending invites on the access tree, gated like the invite lists)
   "org-settings.ts": "decides", // D7 (the org's live vendor keys)
   "orgs.ts": "decides",
   "project-members.ts": "decides", // AQU-1322's original eleven
+  "project-settings.ts": "decides", // OPS-62 (SEVEN writes, not OPS-48's "1": the settings blob, five lane-row writes, and the split-cast copy)
   "projects.ts": "decides", // AQU-1322
+  "scene-briefs.ts": "decides", // AQU-2885 (brief writes via resolveProjectWriteRole)
   "source-linking.ts": "decides", // OPS-51 (the hard delete, and the link)
+  "style-rules.ts": "decides", // AQU-2885 (style-rule writes via resolveProjectWriteRole)
   "sync-token.ts": "decides", // OPS-44 (the mint)
   "termbase-subscriptions.ts": "decides", // OPS-53 (the org's consent flag, and the standing Q19 grant)
 
@@ -375,23 +416,53 @@ const LEDGER: Record<string, LedgerState> = {
   "langquest.ts": "delegates",
   "monday.ts": "delegates",
 
-  // ── undecided (32) — the open queue, not a clean bill ──────────────────
+  // ── delegates to _contextual-helpers' requireWriteRole (5) — OPS-60 ────
+  // The four below were absent from this ledger until OPS-60: they resolve no
+  // role of their own, so the census could not see that their floors were
+  // satisfied by platform power through the shared helper. team-handoffs.ts
+  // WAS listed (undecided) only because it also resolves a role directly —
+  // for the assignee, not the caller; see TARGET_LOOKUPS.
+  "contextual.ts": "delegates", // 7 writes: runs, run actions, steering, react-check, draft review, segmentation PUT + generate
+  "contextual-bible-check.ts": "delegates", // 1 write, metered into agent_cost_meter
+  "contextual-decisions.ts": "delegates", // 2 writes: decision actions + the profile-slot answer floor
+  "team.ts": "delegates", // 1 write: POST /team/messages
+  "team-handoffs.ts": "delegates", // 2 writes: raise + assign/answer/resume
+
+  // ── undecided (30) — the open queue, not a clean bill ──────────────────
   // OPS-48's ranked remainder, with its write counts. source-linking.ts was
   // the head of this list and is now decided (OPS-51), then
-  // termbase-subscriptions.ts (OPS-53), then member-scopes.ts (OPS-56);
-  // these six are what OPS-48 left, in its order. knowledge.ts is the head.
-  "knowledge.ts": "undecided", // OPS-48: 2 writes
-  "team-handoffs.ts": "undecided", // OPS-48: 1 write
-  "project-settings.ts": "undecided", // OPS-48: 1 write
-  "ai-smart-edits.ts": "undecided", // OPS-48: 1 write
-  "ai-interventions.ts": "undecided", // OPS-48: 1 write
-  "agent-artifacts.ts": "undecided", // OPS-48: 1 write
+  // termbase-subscriptions.ts (OPS-53), then member-scopes.ts (OPS-56), then
+  // knowledge.ts (OPS-58 — which turned out to be SIX writes across two
+  // routers, not OPS-48's "2": the project router and the org router each
+  // carry upload/delete/reindex), then team-handoffs.ts — which OPS-60
+  // resolved not on its own but by gating the shared helper behind it,
+  // taking its 1 ranked write and twelve more the ledger could not see.
+  //
+  // `ai-smart-edits.ts` is the new head. Read every OPS-48 count in this block
+  // with suspicion: each one was wrong when a pass finally opened the file —
+  // OPS-58 found 6 writes where "2" was recorded, OPS-60 found 13 where four
+  // invisible routers were recorded as nothing at all, and OPS-62 found 7
+  // where "1" was recorded. OPS-62 re-counted the three rows below by grep at
+  // its own commit (route registrations + their floors, NOT by opening them),
+  // which is a better starting point than OPS-48's ranking and still not
+  // evidence of how much:
+  //
+  //   * ai-smart-edits.ts — THREE POSTs, and two of them (`/suggest`, `/llm`)
+  //     are paid model calls. `/suggest` and `/feedback` sit at ROLE.VIEWER
+  //     (100), so platform power is not even needed to be *admitted* — but an
+  //     operator holds no genuine grant at all on a tenant project, which is
+  //     the OPS-60 "spends the tenant's money" harm reached from a lower
+  //     floor. Open this one next.
+  //   * ai-interventions.ts — 1 write (POST, CONTRIBUTOR) + 2 reads. OPS-48's
+  //     count looks right here.
+  //   * agent-artifacts.ts — 1 write (POST, CONTRIBUTOR) that puts R2 bytes.
+  //     AQU-2885 gated it (resolveProjectWriteRole); it now records "decides".
+  "ai-smart-edits.ts": "undecided", // 3 writes (2 paid AI calls, floors VIEWER/VIEWER/CONTRIBUTOR)
+  "ai-interventions.ts": "undecided", // 1 write (CONTRIBUTOR)
   // The rest: reads, AI proxies and helpers OPS-48 did not rank as writes.
   // Unread by this series as elevation surfaces — which is the state this
   // ledger exists to keep visible, not a judgment that they are fine.
-  "_contextual-helpers.ts": "undecided",
   "access-audit.ts": "undecided",
-  "agent-memory.ts": "undecided",
   "agent-sessions.ts": "undecided",
   "agent.ts": "undecided",
   "ai-harmonize.ts": "undecided",
@@ -407,8 +478,7 @@ const LEDGER: Record<string, LedgerState> = {
   "import-classify.ts": "undecided",
   "import-recording-names.ts": "undecided", // #1763 (AQU-2302): resolves project + org roles, decides nothing
   "import-sandbox.ts": "undecided",
-  "scene-briefs.ts": "undecided",
-  "style-rules.ts": "undecided",
+  "org-comments.ts": "undecided", // Read-only. Org and project roles can include platform power.
   "tools-build.ts": "undecided",
   "tools-web.ts": "undecided",
   "tools.ts": "undecided",
@@ -432,16 +502,55 @@ describe("the platform-elevation census is an assertion, not a document (OPS-52)
    * mint core does) and would otherwise fall out of the ledger entirely while
    * being the very path OPS-44 closed.
    */
-  const reaches = (src: string): boolean =>
+  const reachesDirectly = (src: string): boolean =>
     PLATFORM_WINNABLE_RESOLVERS.some((r) => new RegExp(`\\b${r}\\s*\\(`).test(src)) ||
     /\b(orgGuard|projectGuard)\s*\(/.test(src) ||
     DECISION_SYMBOLS.some((d) => new RegExp(`\\b${d}\\s*\\(`).test(src))
 
+  /**
+   * OPS-60: the `_`-prefixed helper modules a module pulls its gates from.
+   *
+   * WHY THIS ARM EXISTS. OPS-50 found that this census could not see a
+   * DECISION once AQU-804 moved it into a shared guard. The mirror of that
+   * blind spot was still open: it could not see REACH either. Four route
+   * modules — contextual.ts, contextual-bible-check.ts,
+   * contextual-decisions.ts and team.ts — resolve no role of their own and
+   * named no decision symbol, so `reachesDirectly` was false for all four and
+   * they were absent from the ledger entirely. Their thirteen writes were
+   * nonetheless satisfied by platform power alone, through
+   * `_contextual-helpers.ts`'s `requireRole`, and the ledger counted that
+   * helper as ONE undecided row while four of its five callers were invisible.
+   * The denominator this series has been quoting was 55; it was 59.
+   *
+   * Only `_`-prefixed modules are followed, which is this repo's own
+   * convention for "an internal helper module, not a router of its own"
+   * (`_contextual-helpers.ts`, `_integration-helpers.ts` both say so in their
+   * headers). Following every local import instead would pull in
+   * knowledge-internal.ts, which imports `handleUpload` from knowledge.ts for
+   * the bytes and re-resolves its own role through
+   * `resolveProjectRoleShared` WITHOUT passing `adminEmails` — so it reaches
+   * no platform-winnable role, and listing it would be a false positive.
+   */
+  const helperImportsOf = (name: string): string[] => {
+    const src = sources.get(name) ?? ""
+    const dir = path.posix.dirname(name)
+    const out: string[] = []
+    for (const m of src.matchAll(/from\s+"(\.\/[^"]+)"/g)) {
+      const target = `${path.posix.normalize(path.posix.join(dir, m[1]))}.ts`
+      if (sources.has(target) && path.posix.basename(target).startsWith("_")) out.push(target)
+    }
+    return out
+  }
+
+  const reaches = (name: string, seen: Set<string> = new Set()): boolean => {
+    if (seen.has(name)) return false
+    seen.add(name)
+    if (reachesDirectly(sources.get(name) ?? "")) return true
+    return helperImportsOf(name).some((dep) => reaches(dep, seen))
+  }
+
   it("every route module that reaches platform-winnable power has a recorded state", () => {
-    const found = [...sources]
-      .filter(([, src]) => reaches(src))
-      .map(([name]) => name)
-      .sort()
+    const found = [...sources.keys()].filter((name) => reaches(name)).sort()
     // Fails in BOTH directions on purpose: a new module that reaches a
     // platform-winnable role must be added with a state, and a module that
     // stops reaching one must be removed rather than left as a stale row.
@@ -472,6 +581,19 @@ describe("the platform-elevation census is an assertion, not a document (OPS-52)
       const own = PLATFORM_WINNABLE_RESOLVERS.filter((r) =>
         new RegExp(`\\b${r}\\s*\\(`).test(src),
       )
+      // OPS-60: a documented third-party lookup is not a caller gate. The
+      // exemption is narrow on purpose — the resolver must be the recorded
+      // one, its helper must still exist, and the call count must match.
+      const allowed = TARGET_LOOKUPS[name]
+      if (allowed && own.length === 1 && own[0] === allowed.resolver) {
+        expect(src, `${name}: ${allowed.fn} is gone`).toContain(`function ${allowed.fn}(`)
+        const calls = (src.match(new RegExp(`\\b${allowed.resolver}\\s*\\(`, "g")) ?? []).length
+        expect(
+          `${name}: ${calls} ${allowed.resolver} call(s)`,
+          `a new ${allowed.resolver} call appeared in ${name} — if it gates the CALLER it belongs behind requireWriteRole, not under the ${allowed.fn} exemption`,
+        ).toBe(`${name}: ${allowed.calls} ${allowed.resolver} call(s)`)
+        continue
+      }
       expect(`${name}: ${own.length ? `UNGATED ${own.join(",")}` : "delegates"}`).toBe(
         `${name}: delegates`,
       )
@@ -494,6 +616,104 @@ describe("the platform-elevation census is an assertion, not a document (OPS-52)
     }
   })
 
+  /**
+   * OPS-60: the read/write split inside the five routers that delegate to
+   * `_contextual-helpers.ts`.
+   *
+   * The ledger states above record that these modules delegate; they cannot
+   * record WHICH helper each call site reached, and the helper exports two —
+   * `requireRole` (reads: platform power still passes, AQU-2003) and
+   * `requireWriteRole` (writes: platform power is stripped unless elevated).
+   * Three of the thirteen writes OPS-60 gated are not reachable in the
+   * behavioural suite without a model round-trip (`POST /contextual/runs`,
+   * `/react-check`, `/segmentation/generate`), so this is what keeps those
+   * three closed, and what fails when a NEW write is added on the read gate.
+   *
+   * A changed count is not necessarily a bug — a new read legitimately moves
+   * `reads`. It is a prompt to say which gate the new call site wanted, in a
+   * file whose whole finding was thirteen writes behind a read gate.
+   */
+  const CONTEXTUAL_GATES: Record<string, { reads: number; writes: number }> = {
+    "contextual.ts": { reads: 6, writes: 7 },
+    "contextual-bible-check.ts": { reads: 0, writes: 1 },
+    "contextual-decisions.ts": { reads: 1, writes: 2 },
+    "team.ts": { reads: 2, writes: 1 },
+    "team-handoffs.ts": { reads: 1, writes: 2 },
+  }
+
+  it("the contextual/team routers keep OPS-60's read/write gate split", () => {
+    const count = (src: string, symbol: string) =>
+      (src.match(new RegExp(`\\b${symbol}\\s*\\(`, "g")) ?? []).length
+    const actual: Record<string, { reads: number; writes: number }> = {}
+    for (const name of Object.keys(CONTEXTUAL_GATES)) {
+      const src = sources.get(name)
+      expect(src, `${name} is pinned but not on disk`).toBeDefined()
+      actual[name] = {
+        reads: count(src as string, "requireRole"),
+        writes: count(src as string, "requireWriteRole"),
+      }
+    }
+    expect(actual).toEqual(CONTEXTUAL_GATES)
+
+    // The helper is the only place either gate may be defined, so a router
+    // cannot quietly grow a local copy of `requireRole` the way knowledge.ts
+    // had one before OPS-58 folded it in.
+    for (const name of Object.keys(CONTEXTUAL_GATES)) {
+      const src = sources.get(name) as string
+      expect(`${name}: ${/function\s+require(Write)?Role\s*\(/.test(src) ? "LOCAL COPY" : "imports the gate"}`)
+        .toBe(`${name}: imports the gate`)
+    }
+
+    // And the write gate must actually strip platform power.
+    const helper = sources.get("_contextual-helpers.ts") as string
+    expect(helper).toContain("roleWithoutUnelevatedAdmin(")
+    expect(helper).toContain("elevation required to ")
+  })
+
+  /**
+   * OPS-62: the read/write split inside project-settings.ts.
+   *
+   * Same reason as CONTEXTUAL_GATES above, one router down. The language floor
+   * is reached through two local helpers — `denyLanguageWrite` (the two READS
+   * AQU-2003 leaves open to an un-elevated operator: `/lanes/grant-candidates`
+   * and `/lanes/:laneId/last-change`) and `denyLanguageWriteOrElevation` (the
+   * five lane-row WRITES, where platform power is stripped unless elevated).
+   * The ledger's `decides` row cannot record which call site reached which, so
+   * the counts are pinned here: a new lane write added on the read helper
+   * fails this assertion instead of shipping open.
+   *
+   * A changed count is not necessarily a bug. It is a prompt to say which gate
+   * the new call site wanted, in a file whose whole finding was five lane
+   * writes and a settings blob resting on platform power.
+   */
+  const PROJECT_SETTINGS_GATES = { reads: 2, writes: 5 } as const
+
+  it("project-settings.ts keeps OPS-62's read/write gate split", () => {
+    const src = sources.get("project-settings.ts") as string
+    expect(src, "project-settings.ts is pinned but not on disk").toBeDefined()
+    const count = (symbol: string) =>
+      (src.match(new RegExp(`\\b${symbol}\\s*\\(`, "g")) ?? []).length
+    // The two names do not overlap: the regex requires `(` straight after the
+    // name, and `denyLanguageWriteOrElevation(` has `OrElevation` in between.
+    // Each count is one definition plus its call sites, so drop the
+    // definition.
+    const writes = count("denyLanguageWriteOrElevation") - 1
+    const reads = count("denyLanguageWrite") - 1
+    expect({ reads, writes }).toEqual(PROJECT_SETTINGS_GATES)
+
+    // And the three gates must actually strip platform power: the write
+    // helper, the settings blob write, and the split-cast copy.
+    expect(src).toContain("roleWithoutUnelevatedAdmin(")
+    expect((src.match(/roleWithoutUnelevatedAdmin\(/g) ?? []).length).toBe(3)
+    for (const wording of [
+      "elevation required to change this project's languages with platform-admin access",
+      "elevation required to change this project's settings with platform-admin access",
+      "elevation required to copy voice casts onto split pieces with platform-admin access",
+    ]) {
+      expect(src).toContain(wording)
+    }
+  })
+
   it("the count is what the review series last reported", () => {
     const tally = (s: LedgerState) => Object.values(LEDGER).filter((v) => v === s).length
     // 10-26 re-measured 13 of 48 covered (deciding, or delegating to a guard
@@ -509,8 +729,35 @@ describe("the platform-elevation census is an assertion, not a document (OPS-52)
     // 11-16: OPS-56 promotes member-scopes.ts — the lane grant rows the read
     // wall enforces are written here, and the PUT's two downstream level
     // guards now read the de-escalated role; 20 of 52.
+    // 11-23: OPS-58 promotes knowledge.ts — six writes, not the two OPS-48
+    // counted, because the org router carries its own upload/delete/reindex
+    // behind a MAINTAINER floor that platform power clears just as the
+    // project router's PROJECT_LEAD floor did; 21 of 52.
+    // 11-24: AQU-2318 follow-up adds org-access.ts as a new deciding module —
+    // pending invites on the access tree need the invite-list gates, and
+    // platform power counts there only while elevated; 22 of 53.
+    // 11-26: AQU-2322 adds org-access-lanes.ts, deciding on arrival
+    // (projectElevationDenial after the visibility gate); 23 of 54.
+    // AQU-2323: the person inspector checks roster elevation as well; 24 of 55.
+    // 11-30: OPS-60 promotes _contextual-helpers.ts to deciding and records
+    // its five callers as delegating. FOUR of those five were never in this
+    // ledger at all — they resolve no role of their own, so the census was
+    // blind to them while their thirteen writes rested on platform power (see
+    // `helperImportsOf`). So the denominator moves 55 → 59 and the covered
+    // count 24 → 30: +1 deciding, +5 delegating, −2 undecided.
+    // AQU-2741 adds a read-only org comments route with no separate elevation decision.
+    // 12-07: OPS-62 promotes project-settings.ts — the head of the undecided
+    // queue, recorded by OPS-48 as "1 write" and in fact SEVEN: the settings
+    // blob (maintainer floor, and the project's own visibility/import floors
+    // live in it), five lane-row writes behind the org's languageEditMinRole
+    // (create — which also writes lane grants — rename, records-audio,
+    // delivers, archive), and the split-cast copy at PROJECT_LEAD; 31 of 60.
+    // 12-08: AQU-2885 promotes agent-artifacts.ts, agent-memory.ts,
+    // scene-briefs.ts and style-rules.ts — their writes now resolve through
+    // resolveProjectWriteRole, so an unelevated operator can no longer approve
+    // a decision memory into a tenant's translationInstructions; 35 of 60.
     expect({ decides: tally("decides"), delegates: tally("delegates"), undecided: tally("undecided") })
-      .toEqual({ decides: 17, delegates: 3, undecided: 32 })
+      .toEqual({ decides: 27, delegates: 8, undecided: 25 })
     expect(tally("decides") + tally("delegates") + tally("undecided")).toBe(
       Object.keys(LEDGER).length,
     )

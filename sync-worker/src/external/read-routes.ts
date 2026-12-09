@@ -63,7 +63,7 @@
 
 import { errorResponse, externalError } from "./errors"
 import { resolveExternalLaneParam } from "./external-lane"
-import { listProjectsForCredential } from "./projects-list"
+import { listProjectsForCredential, PROJECT_LIST_DEFAULT_LIMIT, PROJECT_LIST_MAX_LIMIT } from "./projects-list"
 import { assertOrgInCredentialScope, handleExternalOrgReadRequest } from "./org-read-routes"
 import { handleExternalCrossProjectSearch, handleExternalSearch } from "./search-reads"
 import { handleFilesReadRequest } from "../events/files-read-route"
@@ -72,7 +72,7 @@ import { loadProjectSettings } from "../../../db/shared/projects"
 import { loadTranslationInstructions } from "../../../db/shared/load-translation-instructions"
 import { filterSettingsBlobForMember, visibleTagsForMember } from "../../../db/shared/lane-visibility"
 import { eventRowsForVisibleLanes } from "../events/lane-read-wall"
-import { paginate, parsePageParams } from "./pagination"
+import { encodeCursor, paginate, parsePageParams } from "./pagination"
 import { recordAgentRead, resolveAuthorshipPolicy, scrubAuthorField } from "./pii"
 import { handleExternalSimilarRequest } from "./similar-route"
 import { handleExternalActivityRequest } from "./activity-route"
@@ -187,18 +187,25 @@ async function handleExternalProjects(request: Request, env: ExternalReadsEnv): 
     if (denied) return denied
   }
 
-  const projects = await listProjectsForCredential(
+  const { limit, offset } = parsePageParams(new URL(request.url), {
+    defaultLimit: PROJECT_LIST_DEFAULT_LIMIT,
+    maxLimit: PROJECT_LIST_MAX_LIMIT,
+  })
+  const { projects, total } = await listProjectsForCredential(
     env.AQUILLA_PG,
     cred,
     {
       ...(orgId !== null ? { orgId } : {}),
       ...(sort ? { sort } : {}),
+      limit,
+      offset,
       // AQU-2504: name this route, not the MCP tool, in any support-access
       // audit row — the trail should say which adapter the operator used.
       tool: "GET /api/v1/external/projects",
     },
   )
-  return Response.json({ data: projects, nextCursor: null })
+  const seen = offset + projects.length
+  return Response.json({ data: projects, total, nextCursor: seen < total ? encodeCursor(seen) : null })
 }
 
 // ---------------------------------------------------------------------------
@@ -500,14 +507,14 @@ async function handleExternalCellHistory(
   // AQU-730 read wall: a PAT acts as its owner, so a member walled to some
   // target lanes reads only those lanes' events here too — the same rule the
   // in-app history route applies.
-  const { visible } = await visibleTagsForMember(
+  const { visible, lanes } = await visibleTagsForMember(
     env.AQUILLA_PG as AquillaDb,
     env.LANE_READ_WALL,
     projectId,
     Number(authed.ctx.credential.userId),
     authed.ctx.role,
   )
-  const page = paginate(eventRowsForVisibleLanes(result.results, visible).map(mapHistoryRow), offset, limit)
+  const page = paginate(eventRowsForVisibleLanes(result.results, visible, lanes).map(mapHistoryRow), offset, limit)
 
   // AQU-1180: history is the densest identity surface on the API — one author
   // per event, ordered in time. Scrub the page the caller actually receives

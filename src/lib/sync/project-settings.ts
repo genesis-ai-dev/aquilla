@@ -1,4 +1,5 @@
 import { FRONTIER_API_URL } from "./sync-token"
+import { noteProjectSettingsWrite } from "./project-settings-write-signal"
 import type { ProjectOrgPolicy, ProjectVisibilityFloors, VisibilityFloorView } from "./project-org-policy"
 import { RETIRED_LANE_SETTINGS_KEYS } from "../../../db/shared/retired-lane-settings"
 import { t } from "@/lib/i18n/standalone"
@@ -20,6 +21,10 @@ import type { DirectionMode } from "@/lib/text-direction"
 import type { MediaDefaults } from "../../../db/shared/media-setting-defaults"
 import type { LaneDelivers } from "@/lib/lanes/lane-delivers"
 import type { DraftingSettings } from "../../../db/shared/drafting-settings"
+import { milestoneFloorLevel } from "../../../db/shared/milestone-floor"
+import type { SourceTextTier } from "../../../db/shared/source-text-floor"
+
+export type { SourceTextTier }
 
 /** Initial server version for projects with no settings row. */
 export const PROJECT_SETTINGS_VERSION_INITIAL = 0
@@ -53,6 +58,14 @@ export type CellEditingTier =
  * copy is `db/shared/cell-label-floor.ts`.
  */
 export type CellLabelTier = "maintainer" | "project_lead"
+
+/**
+ * AQU-2309: the stored `milestoneFloor` vocabulary — who may set, rename,
+ * resize and remove a hand-set milestone. Two rungs; an absent key reads as
+ * maintainer. The mapping lives in `db/shared/milestone-floor.ts`, which the
+ * events route and `canSetMilestones` both call.
+ */
+export type MilestoneFloor = "maintainer" | "project_lead"
 
 /**
  * The synced subset of project-wide fields. Mirrors the server's settings
@@ -208,6 +221,21 @@ export interface ProjectWideSettings {
    */
   cellLabelFloor?: CellLabelTier
   /**
+   * AQU-2309: who may set, rename, resize and remove a hand-set milestone.
+   * Absent, and any value this build does not recognise, reads as maintainer.
+   * The events route enforces the same floor, so a page that has not picked
+   * up a raised setting cannot write past it. Switching it does not rewrite
+   * milestones or mark a translation stale.
+   */
+  milestoneFloor?: MilestoneFloor
+  /**
+   * AQU-2647: who may edit source text, hide a cell, and split a line at
+   * quotes. Absent = the organization's tier, and if that is absent too,
+   * maintainer. A project may set a looser or a stricter tier than its org.
+   * The events route enforces the same floor.
+   */
+  sourceTextFloor?: SourceTextTier
+  /**
    * AQU-646 stage 2: may this project's timelines be RESTRUCTURED — tracks
    * added and deleted, grouped into folders, recoloured?
    *
@@ -289,6 +317,14 @@ export interface ProjectWideSettings {
    * in Import. Maintainer (600)+, the ordinary settings floor.
    */
   smartExtensionsEnabled?: boolean
+  /**
+   * Smart edits for the whole project: underlines on wordings the team has
+   * corrected elsewhere, with the correction offered. Absent / true = on;
+   * false = no member's editor asks for them. Maintainer (600)+, the ordinary
+   * settings floor. The suggestions are computed in auth-worker
+   * (routes/ai-smart-edits.ts) from the project's own commit history.
+   */
+  smartEditsEnabled?: boolean
   /**
    * AQU-186: minimum role level required to trigger a harmonization sweep on
    * this project. Default (absent) = project_lead (500). Configurable up to
@@ -522,6 +558,19 @@ export function resolveCellLabelFloor(
 }
 
 /**
+ * The role level `milestoneFloor` admits. Never looser than maintainer: an
+ * absent key, and any value this build does not recognise, stay there.
+ * `db/shared/milestone-floor.ts` is the copy the events route uses.
+ */
+export function resolveMilestoneFloor(
+  settings: Pick<ProjectWideSettings, "milestoneFloor"> | null | undefined,
+): RoleLevel {
+  return milestoneFloorLevel(settings?.milestoneFloor) === ROLE.PROJECT_LEAD
+    ? ROLE.PROJECT_LEAD
+    : ROLE.MAINTAINER
+}
+
+/**
  * The role level `cellEditingFloor` admits, or `null` for "nobody".
  *
  * `null` is the answer for "none", for an absent key, and for any value this
@@ -607,6 +656,12 @@ export interface ProjectSettingsResponse {
    * the org's; the server gates resolve the same way.
    */
   orgMediaDefaults?: MediaDefaults
+  /**
+   * AQU-2647: the organization's source-text floor, used when `settings`
+   * carries no `sourceTextFloor` of its own. Null when the org set none (or
+   * the project has no org); then the floor is Maintainer.
+   */
+  orgSourceTextFloor?: SourceTextTier | null
   /**
    * AQU-1771: the rest of the org's policy this project's surfaces apply —
    * both visibility floors, assignment authority, the repetition default, the
@@ -764,6 +819,10 @@ export async function createProjectLane(
     allowDuplicateName?: boolean
     /** Media redesign slice 1: what the language delivers. Omitted, Text. */
     delivers?: LaneDelivers
+    /** AQU-2355: who else gets the new lane, from {@link fetchNewLaneGrantCandidates}.
+     *  Omitted, nobody below Maintainer does (a lane-less project's first lane
+     *  still reaches its members). */
+    grants?: NewLaneGrantPicks
   },
   apiUrl: string = FRONTIER_API_URL,
 ): Promise<CreateLaneResult> {
@@ -785,6 +844,58 @@ export async function createProjectLane(
   if (!res.ok) return { kind: "error", message: `create failed (${res.status})` }
   const body = (await res.json()) as { lane: ProjectLaneView }
   return { kind: "ok", lane: body.lane }
+}
+
+/** AQU-2355: one person the create-lane step offers. */
+export interface NewLanePersonCandidate {
+  userId: number
+  username: string
+  displayName: string | null
+  /** The highest role they hold on the other lanes listed. */
+  roleLevel: number
+  laneNames: string[]
+}
+
+/** AQU-2355: one team the create-lane step offers. */
+export interface NewLaneTeamCandidate {
+  groupId: number
+  name: string
+  roleLevel: number
+  memberCount: number
+  laneNames: string[]
+}
+
+export interface NewLaneGrantCandidates {
+  people: NewLanePersonCandidate[]
+  teams: NewLaneTeamCandidate[]
+}
+
+export interface NewLaneGrantPicks {
+  userIds?: number[]
+  teamIds?: number[]
+}
+
+/**
+ * AQU-2355: the people and teams on this project's other lanes, which the
+ * create-lane step lists (unticked). Null when it could not be read — the step
+ * then offers nobody, and the lane is still created.
+ */
+export async function fetchNewLaneGrantCandidates(
+  jwt: string,
+  projectId: string,
+  apiUrl: string = FRONTIER_API_URL,
+): Promise<NewLaneGrantCandidates | null> {
+  try {
+    const res = await fetch(
+      `${apiUrl}/api/v2/projects/${encodeURIComponent(projectId)}/lanes/grant-candidates`,
+      { headers: authHeaders(jwt) },
+    )
+    if (!res.ok) return null
+    const body = (await res.json()) as Partial<NewLaneGrantCandidates>
+    return { people: body.people ?? [], teams: body.teams ?? [] }
+  } catch {
+    return null
+  }
 }
 
 export type SetLaneDeliversResult =
@@ -983,6 +1094,23 @@ export async function patchProjectSettings(
   settings: ProjectWideSettings,
   ifMatchVersion: number,
   apiUrl: string = FRONTIER_API_URL,
+): Promise<PatchResult> {
+  // Before the request and after it: a read in flight across this write may
+  // hold the row from before it (project-settings-shared-read.ts).
+  noteProjectSettingsWrite(projectId)
+  try {
+    return await sendProjectSettingsPatch(jwt, projectId, settings, ifMatchVersion, apiUrl)
+  } finally {
+    noteProjectSettingsWrite(projectId)
+  }
+}
+
+async function sendProjectSettingsPatch(
+  jwt: string,
+  projectId: string,
+  settings: ProjectWideSettings,
+  ifMatchVersion: number,
+  apiUrl: string,
 ): Promise<PatchResult> {
   let res: Response
   try {

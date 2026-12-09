@@ -1,8 +1,13 @@
 // Shows what the recording sounds like for this cell — the transcript is the
 // hero, not the controls. Three calm states: a quiet "matches" reassurance, a
-// neutral "sounds a little different" with a one-tap way to adopt what was
-// heard, and an amber "you edited after recording" nudge. No tool names, no
-// word-count chips, no jargon: just the spoken words and one obvious next step.
+// neutral "doesn't match" that says plainly this is the app's automatic
+// transcript, and an amber "you edited after recording" nudge. No tool names,
+// no word-count chips, no jargon: just the spoken words and one obvious next
+// step.
+//
+// AQU-2733 (Sam, 2026-11-23): the machine never replaces a person's text in
+// one click. The transcript is offered as the text only on a line that has
+// none yet.
 
 import { forwardRef, useMemo, useState } from "react"
 import { AudioLines, AlertTriangle, RefreshCw, CornerDownLeft, Check, Pencil } from "lucide-react"
@@ -26,10 +31,18 @@ interface Props {
   editable: boolean
   onRetranscribe?: () => void
   /** Commit the transcript as the cell's target text. Receives the plain
-   *  transcript string. Surfaced when the transcript differs from the cell. */
+   *  transcript string. Offered only while the cell has no text (AQU-2733). */
   onUseAsCellText?: (transcript: string) => void
   /** Persist a corrected transcript (Whisper mistakes) without re-running ASR. */
   onCorrectTranscript?: (transcript: string) => void
+  /** A person approved the take (AQU-2733): their verdict beats the
+   *  machine's, so a difference is not called out — the card just shows the
+   *  automatic transcript. */
+  approved?: boolean
+  /** A person corrected this transcript by hand (AQU-2733, Sam Nov 27): it is
+   *  theirs now, so the card heads it "Corrected transcript" instead of the
+   *  app's mismatch or "Automatic transcript". */
+  corrected?: boolean
 }
 
 function transcriptOf(timings: WordTiming[]): string {
@@ -59,7 +72,7 @@ export function classifyTranscriptPreview(
 }
 
 export const CellTranscriptPreview = forwardRef<HTMLDivElement, Props>(function CellTranscriptPreview({
-  timings, cellText, cellId: _cellId, alignedToCellText, editable, onRetranscribe, onUseAsCellText, onCorrectTranscript,
+  timings, cellText, cellId: _cellId, alignedToCellText, editable, onRetranscribe, onUseAsCellText, onCorrectTranscript, approved = false, corrected = false,
 }: Props, ref) {
   const t = useT()
   const transcript = useMemo(() => (timings ? transcriptOf(timings) : ""), [timings])
@@ -82,7 +95,8 @@ export const CellTranscriptPreview = forwardRef<HTMLDivElement, Props>(function 
   const accent = {
     stale: "bg-amber-500/70",
     match: "bg-emerald-500/55",
-    differs: "bg-primary/45",
+    // A person's correction: the gloss box's corrected bar.
+    differs: corrected ? "bg-emerald-500/55" : "bg-primary/45",
   }[state]
 
   const Icon = state === "stale" ? AlertTriangle : state === "match" ? Check : AudioLines
@@ -93,12 +107,14 @@ export const CellTranscriptPreview = forwardRef<HTMLDivElement, Props>(function 
   }[state]
 
   const headline = state === "stale"
-    ? "You changed the text after recording"
+    ? t("workspace.transcriptPreview.headingStale")
     : state === "match"
-      ? "Your recording matches your text"
-      : cellHasText
-        ? "Your recording sounds a little different"
-        : "Here's what your recording says"
+      ? t("workspace.transcriptPreview.headingMatch")
+      : corrected
+        ? t("workspace.transcriptPreview.headingCorrected")
+        : cellHasText && !approved
+          ? t("workspace.transcriptPreview.headingDiffers")
+          : t("workspace.transcriptPreview.headingNoText")
 
   return (
     <div
@@ -158,7 +174,8 @@ export const CellTranscriptPreview = forwardRef<HTMLDivElement, Props>(function 
             onKeyDown={(e) => {
               if (e.key === "Escape") setEditing(false)
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && editValue.trim()) {
-                onCorrectTranscript?.(editValue.trim())
+                // AQU-2733: unchanged words are no correction; nothing is saved.
+                if (editValue.trim() !== transcript) onCorrectTranscript?.(editValue.trim())
                 setEditing(false)
               }
             }}
@@ -175,7 +192,7 @@ export const CellTranscriptPreview = forwardRef<HTMLDivElement, Props>(function 
               disabled={!editValue.trim()}
               onClick={() => {
                 if (!editValue.trim()) return
-                onCorrectTranscript?.(editValue.trim())
+                if (editValue.trim() !== transcript) onCorrectTranscript?.(editValue.trim())
                 setEditing(false)
               }}
             >
@@ -210,15 +227,13 @@ export const CellTranscriptPreview = forwardRef<HTMLDivElement, Props>(function 
               <RefreshCw /> {t("workspace.transcriptPreview.transcribeAgain")}
             </Button>
           )}
-          {state === "differs" && onUseAsCellText && (
+          {state === "differs" && !cellHasText && onUseAsCellText && (
             <Button
               size="xs"
               variant="outline"
               onClick={() => onUseAsCellText(transcript)}
             >
-              <CornerDownLeft /> {cellHasText
-                ? t("workspace.transcriptPreview.useWhatWasHeard")
-                : t("workspace.transcriptPreview.useAsText")}
+              <CornerDownLeft /> {t("workspace.transcriptPreview.useAsText")}
             </Button>
           )}
           {state === "differs" && onRetranscribe && (

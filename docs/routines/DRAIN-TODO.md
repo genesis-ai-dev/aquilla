@@ -40,5 +40,12 @@ picks it up. Edit the prompt only to change the repositories, connectors, or sch
 - A stalled run used to leave its ticket in `Dispatched` ("so the next run resumes"), but no run ever
   looked at `Dispatched`, so the ticket sat there for weeks. The routine now sweeps `Dispatched` first
   and a stuck run hands off to `Todo`, `Blocked` or `Triage` itself.
+- From early November, runs finished fixes they could not push: the pre-push browser gate could not
+  pass in the cloud container, a run may not bypass it, and the commit went when the container did
+  (AQU-2546). The decision was to make the gate pass there and to keep the bypass closed. The YouTube
+  caption journeys now play a fixture player (`e2e/helpers/youtube-player.ts`) instead of live
+  YouTube, whose media host the container's network refuses. A run also attaches its patch to the
+  Linear issue before it pushes, pushes the spec only after the app branch, and may not report
+  `Fixed` until the branch is on `origin`.
 - Humans can run the same pieces by hand: `/drain-todo` (one routine run), `/issue-audit` (the drift
   report, which also lists stale `Dispatched` issues).

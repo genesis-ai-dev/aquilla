@@ -20,6 +20,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: dev-deploy
@@ -42,6 +43,10 @@ jobs:
       NEON_DEV_PG_DB: ${{ secrets.NEON_DEV_PG_DB }}
       NEON_DEV_PG_ROLE: ${{ secrets.NEON_DEV_PG_ROLE }}
       NEON_DEV_PG_PASSWORD: ${{ secrets.NEON_DEV_PG_PASSWORD }}
+      # Public build-time values for the Google Drive import (Picker). Vite
+      # inlines them into the SPA; without them the panel shows "not configured".
+      VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
+      VITE_GOOGLE_API_KEY: ${{ vars.VITE_GOOGLE_API_KEY }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -65,3 +70,103 @@ jobs:
         run: pnpm neon:apply:dev
       - name: Deploy dev
         run: pnpm run deploy:aquilla:dev
+      - name: Resolve deployed PRs
+        id: deployed_prs
+        if: vars.AQUILLA_DISPATCH_CLIENT_ID != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BEFORE_SHA: ${{ github.event.before }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          range=""
+          if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            range="${BEFORE_SHA}..HEAD"
+          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            range="HEAD~1..HEAD"
+          else
+            exit 0
+          fi
+
+          migration_prs=()
+          lifecycle_prs=()
+
+          while IFS= read -r sha; do
+            [ -n "$sha" ] || continue
+            has_mig="false"
+            if [ -n "$(git diff-tree --no-commit-id --name-only -r "$sha" -- 'db/postgres/migrations/*.sql')" ]; then
+              has_mig="true"
+            fi
+
+            prs="$(gh api "repos/${REPO}/commits/${sha}/pulls" \
+              --jq '[.[] | select(.merged_at != null) | .number] | unique | .[]' 2>/dev/null || true)"
+            if [ -z "$prs" ]; then
+              subject="$(git log -1 --format=%s "$sha")"
+              prs="$(node -e '
+                const s = process.argv[1] || "";
+                const m = s.match(/\(#(\d+)\)/) || s.match(/Merge pull request #(\d+)/);
+                if (m) console.log(m[1]);
+              ' "$subject")"
+            fi
+
+            while IFS= read -r pr; do
+              [[ "$pr" =~ ^[0-9]+$ ]] || continue
+              if [ "$has_mig" = "true" ]; then
+                migration_prs+=("$pr")
+              else
+                lifecycle_prs+=("$pr")
+              fi
+            done <<< "$prs"
+          done < <(git rev-list --first-parent "$range")
+
+          mig_csv=""
+          if [ "${#migration_prs[@]}" -gt 0 ]; then
+            mig_csv="$(printf '%s\n' "${migration_prs[@]}" | sort -nu | paste -sd, -)"
+          fi
+          life_csv=""
+          if [ "${#lifecycle_prs[@]}" -gt 0 ]; then
+            life_csv="$(printf '%s\n' "${lifecycle_prs[@]}" | sort -nu | paste -sd, -)"
+          fi
+
+          echo "migration_prs=${mig_csv}" >> "$GITHUB_OUTPUT"
+          echo "lifecycle_prs=${life_csv}" >> "$GITHUB_OUTPUT"
+      - name: Mint aquilla-dispatch token
+        id: dispatch_app
+        if: >-
+          vars.AQUILLA_DISPATCH_CLIENT_ID != '' &&
+          (steps.deployed_prs.outputs.migration_prs != '' || steps.deployed_prs.outputs.lifecycle_prs != '')
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.AQUILLA_DISPATCH_CLIENT_ID }}
+          private-key: ${{ secrets.AQUILLA_DISPATCH_PRIVATE_KEY }}
+          owner: genesis-ai-dev
+          repositories: aquilla-bots
+          permission-contents: write
+      - name: Dispatch dev QA walks and Linear lifecycle
+        if: steps.dispatch_app.outputs.token != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.dispatch_app.outputs.token }}
+          MIGRATION_PRS: ${{ steps.deployed_prs.outputs.migration_prs }}
+          LIFECYCLE_PRS: ${{ steps.deployed_prs.outputs.lifecycle_prs }}
+        run: |
+          set -euo pipefail
+          if [ -n "$MIGRATION_PRS" ]; then
+            IFS=',' read -r -a mig_arr <<< "$MIGRATION_PRS"
+            for pr in "${mig_arr[@]}"; do
+              [[ "$pr" =~ ^[0-9]+$ ]] || continue
+              gh api repos/genesis-ai-dev/aquilla-bots/dispatches \
+                -f event_type=dev_deployed \
+                -F "client_payload[pr_number]=${pr}"
+              echo "Dispatched dev_deployed for migration PR #${pr}"
+            done
+          fi
+
+          if [ -n "$LIFECYCLE_PRS" ]; then
+            gh api repos/genesis-ai-dev/aquilla-bots/dispatches \
+              -f event_type=qa_dev_deployed \
+              -f "client_payload[pr_numbers]=${LIFECYCLE_PRS}"
+            echo "Dispatched qa_dev_deployed for PR(s): ${LIFECYCLE_PRS}"
+          fi

@@ -3,7 +3,6 @@ import { fetchWithTimeout } from "./orgs"
 import { UserError } from "@/lib/errors/user-error"
 import { throwIfElevationRequired } from "./elevation"
 import type { MemberGrantResult } from "./members"
-import { rememberTeamDetail, rememberTeamSummaries } from "./team-seed"
 
 export interface TeamSummary { id: number; name: string; memberCount: number; projectCount: number; viewerIsMember: boolean; isInternal: boolean }
 export interface TeamDetail {
@@ -40,7 +39,6 @@ export async function listTeams(jwt: string, orgId: number): Promise<TeamSummary
   const res = await fetchWithTimeout(`${FRONTIER_BASE}/api/v2/orgs/${orgId}/groups`, { headers: authHeaders(jwt) })
   if (!res.ok) throw new UserError(res.status, "", "team")
   const groups = ((await res.json()) as { groups: TeamSummary[] }).groups
-  rememberTeamSummaries(jwt, orgId, groups ?? [])
   return groups
 }
 
@@ -67,14 +65,12 @@ export async function listTeamsPage(
   )
   if (!res.ok) throw new UserError(res.status, "", "team")
   const body = (await res.json()) as { groups: TeamSummary[]; nextCursor?: string | null }
-  rememberTeamSummaries(jwt, orgId, body.groups ?? [])
   return { groups: body.groups ?? [], nextCursor: body.nextCursor ?? null }
 }
 export async function getTeam(jwt: string, orgId: number, groupId: number): Promise<TeamDetail> {
   const res = await fetchWithTimeout(`${FRONTIER_BASE}/api/v2/orgs/${orgId}/groups/${groupId}`, { headers: authHeaders(jwt) })
   if (!res.ok) throw new UserError(res.status, "", "team")
   const team = (await res.json()) as TeamDetail
-  rememberTeamDetail(jwt, orgId, team)
   return team
 }
 
@@ -149,22 +145,6 @@ export async function attachProject(
   await throwIfElevationRequired(res, "project")
   if (!res.ok) throw new UserError(res.status, "", "project")
   return (await res.json()) as { projectId: string; roleLevel: number }
-}
-
-/** Replace the lanes checked on a team attachment. Does not change its role. */
-export async function setTeamProjectLanes(
-  jwt: string,
-  orgId: number,
-  groupId: number,
-  projectId: string,
-  laneIds: string[],
-): Promise<void> {
-  const res = await fetchWithTimeout(
-    `${FRONTIER_BASE}/api/v2/orgs/${orgId}/groups/${groupId}/projects/${encodeURIComponent(projectId)}`,
-    { method: "PATCH", headers: authHeaders(jwt), body: JSON.stringify({ laneIds }) },
-  )
-  await throwIfElevationRequired(res, "project")
-  if (!res.ok) throw new UserError(res.status, "", "project")
 }
 
 export async function changeProjectRole(jwt: string, orgId: number, groupId: number, projectId: string, roleLevel: number): Promise<{ projectId: string; roleLevel: number }> {

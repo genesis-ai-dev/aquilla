@@ -7,8 +7,10 @@ import type { LeaderLogEntry } from "@/lib/offline/leader-log-bridge"
 import { setLeaderStalled, watchLeaderLiveness } from "@/lib/offline/leader-watchdog"
 import { getOfflineBootProgress } from "@/lib/offline/boot-progress"
 import { rescueUnpersistedOfflineWrites } from "@/lib/sync/outbox"
+import { NewerOfflineDataError } from "@/lib/offline/generation-guard"
 
 const LEADER_STALLED_TOAST_ID = "offline-leader-stalled"
+const BOOT_FAILED_TOAST_ID = "offline-boot-failed"
 const SLOW_BOOT_TOAST_ID = "offline-slow-boot"
 const PREPARING_TOAST_ID = "offline-preparing"
 // A rescue that couldn't write to IndexedDB (a full disk) tries again this
@@ -91,8 +93,37 @@ export function OfflineLeaderWatchdog({
   rescue = rescueUnpersistedOfflineWrites,
   rescueRetryMs = DEFAULT_RESCUE_RETRY_MS,
 }: Props): null {
-  const { store, loading } = useOfflineStore()
+  const { store, loading, error } = useOfflineStore()
   const t = useT()
+  // Any boot that failed: a leader that stopped before the store opened
+  // (OfflineLeaderBootError), a corrupted database, a crash in LiveStore's own
+  // boot. All end it (loading goes false, so the slow-boot check below stands
+  // down) and only a restart gets a fresh leader. A newer build's data is
+  // NewerOfflineDataNotice's to explain.
+  const bootFailed = error !== null && !(error instanceof NewerOfflineDataError)
+
+  // Read through an effect event so a new `t` (a locale change) doesn't
+  // re-add a toast the user already dismissed, or log the failure again.
+  const showBootFailed = useEffectEvent(() => {
+    const leaderLogs = (window as Window & { __leaderLogs?: LeaderLogEntry[] }).__leaderLogs
+    console.error("[offline] LiveStore store failed to open", { error, leaderLogs: leaderLogs?.slice(-LOG_TAIL) })
+    toast.add({
+      id: BOOT_FAILED_TOAST_ID,
+      type: "error",
+      timeout: 0,
+      title: t("workspace.offline.bootFailedToast"),
+      actionProps: {
+        children: t("workspace.offline.leaderStalledRestart"),
+        onClick: restart,
+      },
+    })
+  })
+
+  useEffect(() => {
+    if (!bootFailed) return
+    showBootFailed()
+    return () => toast.close(BOOT_FAILED_TOAST_ID)
+  }, [bootFailed])
 
   useEffect(() => {
     if (!loading) return

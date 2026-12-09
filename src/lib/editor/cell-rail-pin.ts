@@ -57,6 +57,12 @@ export interface RailPinInputs {
    * — without this the rail would idle-collapse out from under an open menu.
    */
   overflowOpen: boolean
+  /**
+   * AQU-2874: the rail's formatting menu is open. Its popup portals OUT of the
+   * rail too, and a translator reaching for Bold is mid-interaction — the rail
+   * must not idle-collapse out from under it.
+   */
+  formattingOpen: boolean
   /** Focus is somewhere within the row (e.g. the target editor is focused). */
   hasFocusWithin: boolean
   /** A remote change arrived while editing — the conflict banner is showing. */
@@ -73,12 +79,20 @@ export function computeRailPinned({
   showMicDeniedHelp,
   showGenerateConfirm,
   overflowOpen,
+  formattingOpen,
   hasFocusWithin,
   remoteChangedWhileFocused,
 }: RailPinInputs): boolean {
   // In-flight interactions always pin (unchanged AQU-354 behavior): an open
   // panel/popover or a focused rail control must never be yanked away.
-  if (expanded || railHasFocus || showMicDeniedHelp || showGenerateConfirm || overflowOpen) {
+  if (
+    expanded
+    || railHasFocus
+    || showMicDeniedHelp
+    || showGenerateConfirm
+    || overflowOpen
+    || formattingOpen
+  ) {
     return true
   }
   // AQU-621: a focused target cell pins the rail so it never idle-collapses to a

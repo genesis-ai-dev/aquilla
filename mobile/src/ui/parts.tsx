@@ -102,7 +102,7 @@ export function BigButton({
 }
 
 /** .seg — a segmented switch (Translation · Source; Text · Media · Transcribe · Agent). */
-export function Segmented<K extends string>({ options, value, onChange, layout }: { options: { key: K; label: string }[]; value: K; onChange: (k: K) => void; layout?: Layout }) {
+export function Segmented<K extends string>({ options, value, onChange, layout }: { options: { key: K; label: string; flex?: number }[]; value: K; onChange: (k: K) => void; layout?: Layout }) {
   const p = usePalette()
   const shadows = useShadows()
   return (
@@ -115,7 +115,7 @@ export function Segmented<K extends string>({ options, value, onChange, layout }
             onPress={() => onChange(o.key)}
             pressedScale={0.97}
             style={{ background: on ? p.paper : undefined, cornerRadius: 11, boxShadow: on ? shadows.card?.slice(0, 1) : undefined } as ViewProps['style']}
-            layout={{ flex: 1, height: 38, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 }}
+            layout={{ flex: o.flex ?? 1, height: 38, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 }}
           >
             <T t="segment" color={on ? p.ink : p.quiet} numberOfLines={1}>{o.label}</T>
           </Pressable>

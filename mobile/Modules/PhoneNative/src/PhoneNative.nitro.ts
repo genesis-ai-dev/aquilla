@@ -19,6 +19,18 @@ export interface TextInputStyle {
   accentColor?: number
 }
 
+/** A file the person picked (import, area 9). Text files under the size limit come with their text. */
+export interface PickedFile {
+  name: string
+  /** Bytes. */
+  size: number
+  mimeType: string
+  /** The file's text (UTF-8), for text files up to the limit; empty otherwise. */
+  text: string
+  /** Where the file is, for reading it later (audio). */
+  uri: string
+}
+
 /** The app's small native helpers: text field styling, the clipboard, and the system share sheet. */
 @iOS({ language: 'swift', implementation: { className: 'HybridPhoneNative' } })
 @Android({ language: 'kotlin', implementation: { className: 'HybridPhoneNative' } })
@@ -37,10 +49,20 @@ export declare class PhoneNative extends HybridObject {
    * keeps the old caret index, which leaves the caret behind text inserted before it. Returns false when it can't.
    */
   setSelection(input: TextInput, start: number, end: number): boolean
+  /**
+   * What a mounted TextInput is for: 'password' hides the letters, 'email' and 'number' bring up the matching
+   * keyboard, 'text' is the plain field. NitroUI 0.3.0's TextInput has no such props (sign-in, the PIN fallback).
+   */
+  setInputKind(input: TextInput, kind: string): boolean
   /** Puts plain text on the system clipboard. */
   copyText(text: string): void
   /** Opens the system share sheet with plain text. */
   shareText(text: string, title?: string): void
   /** Writes the contents to a temporary file and opens the system share sheet with it. */
   shareFile(fileName: string, contents: string, mimeType: string, title?: string): void
+  /**
+   * Opens the system file picker (area 9's import). mimeTypes limits what can be picked ('*\/*' for anything);
+   * text files up to maxTextBytes come back with their text. Resolves with [] when the person cancels.
+   */
+  pickFiles(mimeTypes: string[], multiple: boolean, maxTextBytes: number): Promise<PickedFile[]>
 }

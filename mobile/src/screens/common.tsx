@@ -162,7 +162,7 @@ function SelButton({ icon, label, fill, ink, onPress, isDisabled }: { icon?: Ico
 }
 
 /** .toast — a message above the dock, with Undo where a change can be undone. */
-export function ToastView({ ui, uiStore }: { ui: ReturnType<typeof useUi>[0]; uiStore: UiStore }) {
+export function ToastView({ ui, uiStore, bottom }: { ui: ReturnType<typeof useUi>[0]; uiStore: UiStore; bottom?: number }) {
   const p = usePalette()
   const shadows = useShadows()
   const insets = useSafeAreaInsets()
@@ -171,7 +171,7 @@ export function ToastView({ ui, uiStore }: { ui: ReturnType<typeof useUi>[0]; ui
   return (
     <View
       style={{ background: p.inverse, cornerRadius: 20, boxShadow: shadows.float }}
-      layout={{ position: 'absolute', left: 20, right: 20, bottom: insets.bottom + metrics.dockBottom + metrics.dockHeight + 14, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 18, paddingRight: 8, paddingVertical: 8 }}
+      layout={{ position: 'absolute', left: 20, right: 20, bottom: bottom ?? insets.bottom + metrics.dockBottom + metrics.dockHeight + 14, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 18, paddingRight: 8, paddingVertical: 8 }}
     >
       <T t="toast" color={p.onInverse} layout={{ flex: 1 }}>{t.text}</T>
       {t.action ? (
@@ -180,9 +180,9 @@ export function ToastView({ ui, uiStore }: { ui: ReturnType<typeof useUi>[0]; ui
             t.action?.run()
             uiStore.hideToast()
           }}
-          layout={{ height: 42, paddingHorizontal: 16, justifyContent: 'center' }}
+          layout={{ height: 42, minWidth: 76, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
         >
-          <T t="toastAction" color={p.inverseLink}>{t.action.label}</T>
+          <T t="toastAction" color={p.inverseLink} layout={{ flexShrink: 0 }}>{t.action.label}</T>
         </Pressable>
       ) : null}
     </View>

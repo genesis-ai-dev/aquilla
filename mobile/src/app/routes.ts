@@ -5,7 +5,31 @@ import type { RouteProp } from '@react-navigation/core'
 import type { StackNavigationProp } from 'nitro-ui-navigation'
 
 export type Routes = {
-  // Screens
+  // The frame and getting in (areas 1 and 2)
+  Tabs: { tab?: 'home' | 'inbox' | 'you' } | undefined
+  SignIn: undefined
+  PinLink: { code: string }
+  Project: { projectId: string }
+  Data: undefined
+  Prefs: undefined
+  Feedback: undefined
+  OrgSheet: undefined
+  RecentSheet: undefined
+  AssignedSheet: undefined
+  HomeFilterSheet: undefined
+  ProjectRowMenu: { projectId: string }
+  ProjectMenu: { projectId: string }
+  FileRowMenu: { projectId: string; fileId: string }
+  NoticeMenu: { id: string }
+  InboxMenu: undefined
+  InvitationsSheet: undefined
+  AccountsSheet: undefined
+  SignOut: undefined
+  AppLanguage: undefined
+  Beta: undefined
+  Messages: undefined
+  Tour: undefined
+  // A file (area 3)
   Work: undefined
   Read: undefined
   Editor: { lineId: string; editSource?: boolean }
@@ -26,6 +50,35 @@ export type Routes = {
   Label: { lineId: string }
   ReadingText: undefined
   ConfirmDelete: undefined
+  // Area 7: comments and the agent
+  CommentsPage: { projectId: string }
+  CommentsMenu: { count: number; filters: string; q: string }
+  CommentMenu: { lineId: string; commentId: string; isHead: boolean }
+  Agent: undefined
+  AgentMenu: undefined
+  // Area 8: people, settings, overview, preferences
+  People: { projectId: string }
+  Member: { projectId: string; userId: string }
+  AddPeople: { projectId: string }
+  NewInvite: { projectId: string }
+  InviteLink: { projectId: string; token: string }
+  NewPin: { projectId: string }
+  PinMade: { projectId: string; token: string }
+  ProjectSettings: { projectId: string }
+  Import: { projectId: string; fileId?: string }
+  ProjectExport: { projectId: string; fileId?: string }
+  Overview: { projectId: string }
+  Preferences: undefined
+  // Area 8: the organization
+  Org: { orgId?: string } | undefined
+  OrgPeople: { orgId: string }
+  OrgPerson: { orgId: string; userId: string }
+  OrgInvite: { orgId: string }
+  OrgTeams: { orgId: string }
+  OrgSettings: { orgId: string }
+  TextEdit: import('../ui/choice').TextEditParams
+  /** Any "pick one" menu (ui/choice.tsx). */
+  Choice: import('../ui/choice').ChoiceParams
   /** A function that keeps its place here but whose screen another area designs. */
   Elsewhere: { title: string; text: string }
 }

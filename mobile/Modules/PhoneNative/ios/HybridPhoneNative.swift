@@ -11,6 +11,18 @@ final class HybridPhoneNative: HybridPhoneNativeSpec {
   // through the renderer's View contract (a UITextView when multiline, a UITextField otherwise). The bundled font is
   // read from the asset catalog as NitroUI's release builds store it; when it isn't there (a dev-server build), the
   // field keeps the system font at the right size and still gets the colours.
+  // Sign-in fields and the PIN fallback: NitroUI 0.3.0's TextInput has no secure or keyboard props
+  func setInputKind(input: (any HybridTextInputSpec), kind: String) throws -> Bool {
+    guard let field = input.view as? UITextField else { return false }
+    field.isSecureTextEntry = kind == "password"
+    switch kind {
+    case "email": field.keyboardType = .emailAddress; field.autocapitalizationType = .none
+    case "number": field.keyboardType = .numberPad
+    default: field.keyboardType = .default
+    }
+    return true
+  }
+
   func styleTextInput(input: (any HybridTextInputSpec), style: TextInputStyle) throws -> Bool {
     let view: UIView = input.view
     let size = CGFloat(style.fontSize)
@@ -81,6 +93,12 @@ final class HybridPhoneNative: HybridPhoneNativeSpec {
     let url = directory.appendingPathComponent((fileName as NSString).lastPathComponent)
     try contents.write(to: url, atomically: true, encoding: .utf8)
     present(items: [url], subject: title)
+  }
+
+  /// Area 9's file picker. A stub on iOS for now (Android first): the JS side catches this and says import isn't
+  /// on this phone yet. The iOS version would present a UIDocumentPickerViewController.
+  func pickFiles(mimeTypes: [String], multiple: Bool, maxTextBytes: Double) throws -> any Promise<[PickedFile]> {
+    throw RuntimeError("Picking files isn't on iPhone yet.")
   }
 
   private func present(items: [Any], subject: String?) {

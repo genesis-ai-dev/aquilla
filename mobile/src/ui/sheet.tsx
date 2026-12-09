@@ -10,6 +10,8 @@ import { Icon, type IconName } from './Icon'
 import { Pressable, RoundButton } from './parts'
 import { T } from './T'
 import { usePress } from './usePress'
+import { useUi } from '../app/state'
+import { ToastView } from '../screens/common'
 
 export function SheetScreen({
   title,
@@ -30,6 +32,7 @@ export function SheetScreen({
 }) {
   const p = usePalette()
   const insets = useSafeAreaInsets()
+  const [ui, uiStore] = useUi()
   return (
     <View style={{ background: p.sheet }} layout={{ flex: 1 }}>
       <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 14, paddingBottom: 10, paddingLeft: 22, paddingRight: 14 }}>
@@ -45,6 +48,8 @@ export function SheetScreen({
         <ScrollViewContent layout={{ paddingBottom: pinned ? 16 : insets.bottom + 40 }}>{children}</ScrollViewContent>
       </ScrollView>
       {pinned ? <View layout={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: insets.bottom + 16, flexDirection: 'row', gap: 10 }}>{pinned}</View> : null}
+      {/* A sheet covers the page's own message, so the message (and its Undo) shows on the sheet too */}
+      <ToastView ui={ui} uiStore={uiStore} bottom={insets.bottom + (pinned ? 84 : 16)} />
     </View>
   )
 }

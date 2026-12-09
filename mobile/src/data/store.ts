@@ -22,7 +22,6 @@ import {
   type UndoEntry,
   type Version,
 } from './types'
-import { toOrrin } from './orrin'
 
 // Three keys, so a keystroke never rewrites the whole project: the outbox and the settings are small and written at
 // once (an edit is on disk before the next frame, even if the app is closed right after); the project copy can be
@@ -477,6 +476,8 @@ export class ProjectStore {
   draftWithAI(lineIds: string[], mode: 'empty-only' | 'replace'): Result & { count?: number } {
     if (!this.can('draftAI')) return { ok: false, reason: this.whyNot('draftAI') }
     if (!this.transport.isOnline) return { ok: false, reason: 'AI drafting needs a connection. Your other work still saves on this phone.' }
+    const draft = this.transport.draft?.bind(this.transport)
+    if (!draft) return { ok: false, reason: 'AI drafting for this project runs on a computer for now. Your other work still saves on this phone.' }
     const ids = lineIds.filter((id) => {
       const l = this.data.lines[id]
       return l && (mode === 'replace' || l.target.trim() === '')
@@ -486,9 +487,7 @@ export class ProjectStore {
     const at = this.now()
     for (const id of ids) {
       const l = this.mustLine(id)
-      // The sample's "AI": the Orrin rule, with a word moved when asked for another version
-      let text = toOrrin(l.source)
-      if (mode === 'replace' && text === l.target) text = text.split(' ').reverse().join(' ')
+      const text = draft(l.source, l.target, mode === 'replace')
       this.data.lines[id] = { ...l, target: text, isAiDraft: true, validations: [], history: [{ id: newId('v'), text, author: 'ai', at }, ...l.history] }
     }
     this.changed(ids)
@@ -716,13 +715,22 @@ export class ProjectStore {
         const local = this.data.lines[remote.id]
         const isWaiting = this.outbox.some((e) => e.lineId === remote.id)
         if (!local) continue
+        if (by === '') {
+          // My own change coming back from the server: keep its copy, nothing to tell
+          if (!isWaiting) this.data.lines[remote.id] = { ...local, ...remote }
+          continue
+        }
         // Undoing an earlier change to this line would now overwrite theirs
         for (const u of this.undoList) if (remote.id in u.before) u.stale = true
         if (isWaiting) {
           // My unsent change wins; mark the line so I know someone else touched it too
           this.data.lines[remote.id] = { ...local, remoteChange: { by, at: this.now() } }
         } else {
-          this.data.lines[remote.id] = { ...remote, remoteChange: { by, at: this.now() } }
+          // A transport may send only the fields that changed; the rest of the line stays as the phone has it
+          const history = remote.target !== undefined && remote.target !== local.target && !remote.history
+            ? [{ id: newId('v'), text: remote.target, author: by, at: this.now() }, ...local.history]
+            : (remote.history ?? local.history)
+          this.data.lines[remote.id] = { ...local, ...remote, history, remoteChange: { by, at: this.now() } }
         }
       }
       this.failure = undefined

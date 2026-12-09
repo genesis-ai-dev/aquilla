@@ -1,12 +1,23 @@
-// How the phone talks to the server. The store only ever calls a SyncTransport, so the sample's fake can later be
-// swapped for one that speaks the real sync API (events, revisions) without touching the screens.
+// How the phone talks to the server about one downloaded project. The store only ever calls a SyncTransport:
+//   - SampleTransport (below): a pretend server for the sample project and the tests.
+//   - HttpSyncTransport (httpServer.ts): the real sync worker. It keeps what the server has for each line and turns
+//     each waiting change into events (target.cell.commit / create, cell.validate / unvalidate, comment.create),
+//     then reads others' changes through the cells delta (?since=…). See httpServer.ts for the wire rules.
+//
+// Room for audio: the audio half extends this interface with optional members (takes, approvals, uploads), each
+// optional so a transport that doesn't have them yet still type-checks and the screens grey the action with a
+// reason. Keep new members optional and keep push() the one place waiting changes are sent.
 
 import type { Line, OutboxEntry, ProjectData } from './types'
+import { toOrrin } from './orrin'
 
 export type PushResult = {
   /** New server revision per line that was accepted. */
   accepted: Record<string, number>
-  /** Lines someone else changed since our last sync, with who changed them. */
+  /**
+   * Lines someone else changed since our last sync, with who changed them. A transport may send only the changed
+   * fields (with the id); the store keeps the rest of the line. `by: ''` = my own change coming back (no note).
+   */
   remote: { line: Line; by: string }[]
   /**
    * Changes the server refused for good (a 403: the person's role doesn't allow it). They are dropped from the
@@ -23,6 +34,11 @@ export interface SyncTransport {
   push(entries: OutboxEntry[]): Promise<PushResult>
   /** Downloads an extra Bible's verses (Other Bibles → Load). */
   downloadBible(id: string): Promise<Record<string, string>>
+  /**
+   * An AI draft of a line's translation (`another` = a different version from `current`). Optional: a transport
+   * without it means drafting isn't available from the phone, and the store says so.
+   */
+  draft?(source: string, current: string, another: boolean): string
   /** Lets the store react when the connection comes and goes. Returns an unsubscribe function. */
   onConnectivityChange(listener: (isOnline: boolean) => void): () => void
 }
@@ -44,6 +60,8 @@ export class SampleTransport implements SyncTransport {
       latencyMs?: number
       remoteEditLineId?: string
       bibles?: Record<string, Record<string, string>>
+      /** The sample's drafting rule (the made-up language's); defaults to Orrin's. */
+      draft?: (source: string) => string
       /** Tests: the server's 403 for an entry, as its reason. */
       refuse?: (entry: OutboxEntry) => string | undefined
     } = {},
@@ -107,6 +125,20 @@ export class SampleTransport implements SyncTransport {
       remote.push({ line: changed, by: 'carol' })
     }
     return { accepted, remote, refused }
+  }
+
+  /**
+   * The sample's "AI": the made-up language's own rule, so a draft reads like the rest of the sample. Another version
+   * swaps two neighbouring words, the way a second draft differs a little (never the whole line reversed).
+   */
+  draft(source: string, current: string, another: boolean): string {
+    const text = (this.options.draft ?? toOrrin)(source)
+    if (!another || text !== current) return text
+    const words = text.split(' ')
+    if (words.length < 3) return text
+    const i = Math.floor(words.length / 2) - 1
+    ;[words[i], words[i + 1]] = [words[i + 1]!, words[i]!]
+    return words.join(' ')
   }
 
   async downloadBible(id: string): Promise<Record<string, string>> {

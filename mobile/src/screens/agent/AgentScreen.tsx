@@ -221,6 +221,9 @@ function AgentReply({ m, isTraceOpen, onTrace, onAsk }: { m: AgentMsg; isTraceOp
     nav.navigate('Work')
   }
   const say = (r: string | undefined, ok: string) => ui.toast(r ?? ok)
+  const ids = card?.kind === 'drafts' ? card.lineIds : card?.kind === 'changes' ? card.changes.map((c) => c.lineId) : []
+  const blocked = card?.kind === 'drafts' ? store.draftBlocked : undefined
+  const title = !card || card.kind === 'wording' ? '' : card.state === 'applied' ? (card.kind === 'drafts' ? card.title.replace(/^Add/, 'Added') : `Applied: ${card.title}`) : card.state === 'discarded' ? `${card.title}: discarded` : card.title
   return (
     <View>
       <View style={{ background: p.paper, cornerRadius: 22, boxShadow: shadows.card }} layout={{ alignSelf: 'flex-start', maxWidth: '86%', paddingVertical: 11, paddingHorizontal: 15 }}>
@@ -244,27 +247,28 @@ function AgentReply({ m, isTraceOpen, onTrace, onAsk }: { m: AgentMsg; isTraceOp
       ) : null}
       {card ? (
         <View style={{ background: p.paper, cornerRadius: 20, boxShadow: shadows.card }} layout={{ marginTop: 8, overflow: 'hidden' }}>
-          {card.kind === 'drafts' ? (
+          {card.kind === 'drafts' || card.kind === 'changes' ? (
             <>
               <View layout={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start', paddingTop: 12, paddingHorizontal: 14, paddingBottom: 6 }}>
                 <Icon name="file-text" size={22} color={p.violet} />
                 <View layout={{ flex: 1, minWidth: 0 }}>
-                  <T t="listTitle" color={p.ink}>{card.state === 'applied' ? `${card.title.replace(/^Add/, 'Added')}` : card.state === 'discarded' ? `${card.title}: discarded` : card.title}</T>
+                  <T t="listTitle" color={p.ink}>{title}</T>
                   <T t="rowSub" color={p.quiet} layout={{ marginTop: 3 }}>{card.refs}</T>
+                  {card.kind === 'changes' && card.notOnPhone > 0 ? <T t="rowSub" color={p.amber} layout={{ marginTop: 6 }}>{`${card.notOnPhone} more change${card.notOnPhone === 1 ? '' : 's'} can only be applied on a computer.`}</T> : null}
                   {card.state === 'open' ? <T t="rowSub" color={p.blue} layout={{ marginTop: 6 }}>{`Suggested ${new Date(card.at).toDateString() === new Date().toDateString() ? 'today' : 'earlier'} · open 7 days`}</T> : null}
-                  {card.state === 'open' && store.draftBlocked ? <T t="rowSub" color={p.amber} layout={{ marginTop: 6 }}>{store.draftBlocked}</T> : null}
+                  {card.state === 'open' && blocked ? <T t="rowSub" color={p.amber} layout={{ marginTop: 6 }}>{blocked}</T> : null}
                 </View>
               </View>
               {card.state === 'open' ? (
                 <View layout={{ flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 12 }}>
-                  <BigButton label="Read them" small onPress={() => card.lineIds[0] && open(card.lineIds[0])} />
+                  <BigButton label="Read them" small isDisabled={!ids.length} onPress={() => ids[0] && open(ids[0])} />
                   <BigButton label="Discard" small onPress={() => agent.discard(m.id)} />
-                  <BigButton label="Apply" icon="check" tone="primary" small isDisabled={!!store.draftBlocked} onPress={() => say(agent.apply(m.id), 'Applied. Each draft needs a person to check it.')} />
+                  <BigButton label="Apply" icon="check" tone="primary" small isDisabled={!!blocked || (card.kind === 'changes' && !card.changes.length)} onPress={() => say(agent.apply(m.id), card.kind === 'changes' && !card.changes.some((c) => c.ai) ? 'Applied. A person still validates each line.' : 'Applied. Each draft needs a person to check it.')} />
                 </View>
               ) : card.state === 'applied' ? (
                 <View layout={{ flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 12 }}>
                   <BigButton label="Undo" icon="rotate-ccw" small onPress={() => say(agent.undo(m.id), 'Undone.')} />
-                  <BigButton label="See them" small onPress={() => card.lineIds[0] && open(card.lineIds[0])} />
+                  <BigButton label="See them" small onPress={() => ids[0] && open(ids[0])} />
                 </View>
               ) : null}
             </>
@@ -457,10 +461,16 @@ function MemoryTab() {
   const proposed = agent.state.memory.filter((m) => !m.accepted)
   const kept = agent.state.memory.filter((m) => m.accepted)
   const why = 'Project leads decide what the agent remembers.'
+  // Real servers: the project's agent memory, read when the tab opens (the last copy shows offline)
+  useEffect(() => {
+    void agent.loadMemory()
+  }, [agent])
+  const tell = (p: Promise<string | undefined>, ok?: string) => void p.then((err) => (err ? ui.toast(err) : ok ? ui.toast(ok) : undefined))
   return (
     <ScrollView layout={{ flex: 1 }}>
       <ScrollViewContent layout={{ paddingTop: 4, paddingBottom: 120 }}>
         <Hint icon="brain">What the agent has learned about this project. It reads these before every answer.</Hint>
+        {agent.memoryError ? <Hint icon="cloud-off">{agent.memoryError}</Hint> : null}
         {proposed.length ? <GroupLabel>Proposed by the agent</GroupLabel> : null}
         {proposed.map((m) => (
           <View key={m.id} style={{ background: p.paper, cornerRadius: 20 }} layout={{ marginHorizontal: 14, marginBottom: 8, padding: 14, gap: 8 }}>
@@ -469,10 +479,12 @@ function MemoryTab() {
               <View layout={{ flexDirection: 'row', gap: 8 }}>
                 <BigButton label="Turn down" small onPress={() => {
                   const before = agent.state.memory.map((x) => ({ ...x }))
-                  agent.remember(m.id, false)
-                  ui.toast('Proposal turned down.', { label: 'Undo', run: () => agent.restoreMemory(before) })
+                  void agent.remember(m.id, false).then((err) => {
+                    if (err) return ui.toast(err)
+                    ui.toast('Proposal turned down.', agent.canUndoMemory ? { label: 'Undo', run: () => agent.restoreMemory(before) } : undefined)
+                  })
                 }} />
-                <BigButton label="Remember it" tone="primary" small onPress={() => agent.remember(m.id, true)} />
+                <BigButton label="Remember it" tone="primary" small onPress={() => tell(agent.remember(m.id, true), 'Remembered. The agent reads it before every answer.')} />
               </View>
             ) : (
               <T t="rowSub" color={p.quiet}>{why}</T>
@@ -491,7 +503,7 @@ function MemoryTab() {
             <View style={{ background: p.paper, borderColor: p.line, cornerRadius: 16 }} layout={{ flex: 1, minWidth: 0, minHeight: 50, borderWidth: 1, paddingHorizontal: 14, justifyContent: 'center' }}>
               <Field value={note} onChange={setNote} placeholder="Add a note for the agent" layout={{ minHeight: 46 }} />
             </View>
-            <BigButton label="Add" tone="primary" small isDisabled={!note.trim()} onPress={() => { agent.addNote(note.trim(), store.me.id); setNote('') }} layout={{ flex: 0, paddingHorizontal: 18 }} />
+            <BigButton label="Add" tone="primary" small isDisabled={!note.trim()} onPress={() => { tell(agent.addNote(note.trim(), store.me.id)); setNote('') }} layout={{ flex: 0, paddingHorizontal: 18 }} />
           </View>
         ) : (
           <Hint>{why}</Hint>

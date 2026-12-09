@@ -657,6 +657,30 @@ export class ProjectStore {
     return this.transport.draft ? this.transport.draft(l.source, current, another) : ''
   }
 
+  /** The server's agent for this project, when there is one (the sample has none: the phone answers itself). */
+  get agentBackend() {
+    return this.transport.agent
+  }
+
+  /**
+   * Applies what the server's agent proposed (its card's Apply): each line gets the words, as an AI draft when the
+   * agent drafted them, for a person to check. One Undo puts every line back. Lines whose words changed since the
+   * agent read them are left alone and counted.
+   */
+  applyAgentChanges(items: { lineId: string; before: string; text: string; ai: boolean }[], label: string): Result & { count?: number; skipped?: number } {
+    if (!this.can('editTranslation')) return { ok: false, reason: this.whyNot('editTranslation') }
+    const fresh = items.filter((i) => this.data.lines[i.lineId] && this.data.lines[i.lineId]!.target.trim() === i.before.trim())
+    if (fresh.length === 0) return { ok: false, reason: items.length ? 'These lines changed since the agent read them. Ask again.' : 'There’s nothing here the phone can apply.' }
+    this.record(label, fresh.map((i) => i.lineId))
+    const at = this.now()
+    for (const { lineId, text, ai } of fresh) {
+      const l = this.mustLine(lineId)
+      this.data.lines[lineId] = { ...l, target: text, isAiDraft: ai, validations: [], history: [{ id: newId('v'), text, author: ai ? 'ai' : this.meId, at }, ...l.history] }
+    }
+    this.changed(fresh.map((i) => i.lineId))
+    return { ok: true, count: fresh.length, skipped: items.length - fresh.length }
+  }
+
   /** A person picks the agent's wording for a line: it becomes an AI draft there, for someone to check. */
   useWording(lineId: string, text: string): Result {
     if (!this.can('editTranslation')) return { ok: false, reason: this.whyNot('editTranslation') }

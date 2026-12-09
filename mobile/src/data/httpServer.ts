@@ -12,6 +12,7 @@
 import { commentFromRecord, commentSig, eventsFor, fileFromRows, lineIdOf, plain, splitLineId, type CellRow, type CommentRecord, type ServerCell } from './cells'
 import { jwtClaims, onReach, request, uuidv7 } from './net'
 import { HttpAdmin } from './admin'
+import { ServerAgent } from './agentApi'
 import {
   ServerError,
   roleFromWire,
@@ -394,6 +395,11 @@ export class HttpServer implements AppServer {
     return { data, meId: this.username }
   }
 
+  /** The website's agent for one project, signed in as this person. */
+  agentFor(projectId: string) {
+    return new ServerAgent(this.identityBase, () => this.token, projectId)
+  }
+
   transportFor(projectId: string, _data: ProjectData, storage: KeyValueStorage): SyncTransport {
     return new HttpSyncTransport(this, projectId, storage)
   }
@@ -455,6 +461,7 @@ export class HttpSyncTransport implements SyncTransport {
   private forcedOffline = false
   private readonly listeners = new Set<(isOnline: boolean) => void>()
   private state: ServerState
+  private commentsResync = false
 
   constructor(
     private readonly server: HttpServer,
@@ -474,6 +481,12 @@ export class HttpSyncTransport implements SyncTransport {
 
   get isOnline() {
     return this.online && !this.forcedOffline
+  }
+
+  private agentApi?: ServerAgent
+  get agent() {
+    this.agentApi ??= this.server.agentFor(this.projectId)
+    return this.agentApi
   }
 
   private setReachable(ok: boolean) {
@@ -627,6 +640,9 @@ export class HttpSyncTransport implements SyncTransport {
         { token },
       )
       if (r.data.resync) {
+        // The server's history was rebuilt (a restore or reset): its comments are re-read in full too, and the store
+        // merges them by id, so nothing the phone missed stays missing.
+        this.commentsResync = true
         const full = await this.server.fileCells(this.projectId, fileId)
         rows = full.rows
         this.state.cursors[fileId] = { seq: full.seq, epoch: full.epoch }
@@ -686,7 +702,7 @@ export class HttpSyncTransport implements SyncTransport {
       const comments = [...list].sort((a, b) => a.createdAt - b.createdAt).map(commentFromRecord)
       const sigs = Object.fromEntries(comments.map((c) => [c.id, commentSig(c)]))
       const fresh = list.filter((c) => !seen.has(c.commentId) && !c.deletedAt)
-      const changed = !cell.commentSigs || comments.some((c) => cell.commentSigs?.[c.id] !== undefined && cell.commentSigs[c.id] !== sigs[c.id])
+      const changed = this.commentsResync || !cell.commentSigs || comments.some((c) => cell.commentSigs?.[c.id] !== undefined && cell.commentSigs[c.id] !== sigs[c.id])
       if (fresh.length === 0 && !changed) continue
       this.state.cells[lineId] = { ...cell, commentIds: [...new Set([...cell.commentIds, ...comments.map((c) => c.id)])], commentSigs: { ...cell.commentSigs, ...sigs } }
       const newest = fresh[fresh.length - 1] ?? list[list.length - 1]!
@@ -694,6 +710,7 @@ export class HttpSyncTransport implements SyncTransport {
       out.push({ line: { id: lineId, comments } as unknown as Line, by: by === this.server.me ? '' : by })
     }
     this.state.commentsSeen = all.map((c) => c.commentId)
+    this.commentsResync = false
     return out
   }
 

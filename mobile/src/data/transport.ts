@@ -9,6 +9,7 @@
 // reason. Keep new members optional and keep push() the one place waiting changes are sent.
 
 import type { Line, OutboxEntry, ProjectData } from './types'
+import type { AgentBackend } from './agentApi'
 import { toOrrin } from './orrin'
 
 export type PushResult = {
@@ -39,6 +40,11 @@ export interface SyncTransport {
    * without it means drafting isn't available from the phone, and the store says so.
    */
   draft?(source: string, current: string, another: boolean): string
+  /**
+   * The server's agent for this project (agentApi.ts). Optional: without it (the sample) the phone answers from its
+   * own copy (think() in agent.ts).
+   */
+  readonly agent?: AgentBackend
   /** Lets the store react when the connection comes and goes. Returns an unsubscribe function. */
   onConnectivityChange(listener: (isOnline: boolean) => void): () => void
 }

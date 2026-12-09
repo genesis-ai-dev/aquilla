@@ -6,15 +6,18 @@
 // What runs here: the counting, the finding of empty lines and passages, and the checks a phone can make on its own
 // (length against the source, a line left as the source). The words of a draft come from the transport's drafting
 // (the sample has it; on a real server drafting from the phone isn't available yet, and the cards say so plainly).
-// The desktop agent's server runs (team threads, model calls, summaries of meaning) are not wired to the phone yet:
-// AgentBackend is the seam for them.
+// On a real server the questions go to the website's agent instead (agentApi.ts, through agentState.ts); think() is
+// what answers for the sample ("Sample, no server") and the tests.
 
 import type { ProjectStore } from './store'
 import { lineState, shortRef, type Line } from './types'
+import type { ProposedChange } from './agentApi'
 
 export type DraftsCard = { kind: 'drafts'; title: string; lineIds: string[]; refs: string; state: 'open' | 'applied' | 'discarded'; undoLabel?: string; at: number }
 export type WordingCard = { kind: 'wording'; lineId: string; current: string; options: string[]; state: 'open' | 'applied' | 'discarded'; chosen?: number; undoLabel?: string; at: number }
-export type Card = DraftsCard | WordingCard
+/** What the server's agent proposed for lines on the phone (its staged proposal). */
+export type ChangesCard = { kind: 'changes'; title: string; changes: ProposedChange[]; refs: string; notOnPhone: number; state: 'open' | 'applied' | 'discarded'; undoLabel?: string; at: number }
+export type Card = DraftsCard | WordingCard | ChangesCard
 
 export type AgentMsg = {
   id: string
@@ -32,7 +35,9 @@ export type AgentMsg = {
 
 export type Memory = { id: string; text: string; by: string; accepted: boolean; at: number }
 export type AgentMode = 'draft' | 'react' | 'checks' | 'manual'
-export type AgentState = { chats: { id: string; title: string; at: number; msgs: AgentMsg[] }[]; current: string; memory: Memory[]; mode: AgentMode }
+/** `sessionId`: the server's conversation for this chat (real servers keep it, so a follow-up has context). */
+export type AgentChat = { id: string; title: string; at: number; msgs: AgentMsg[]; sessionId?: string }
+export type AgentState = { chats: AgentChat[]; current: string; memory: Memory[]; mode: AgentMode }
 
 export const AGENT_KEY = 'aquilla.agent.v1'
 

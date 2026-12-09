@@ -10,6 +10,8 @@ import { ReadScreen } from './screens/read/ReadScreen'
 import { EditorScreen } from './screens/editor/EditorScreen'
 import { SearchScreen } from './screens/search/SearchScreen'
 import { RecordScreen } from './screens/audio/RecordScreen'
+import { ListenScreen } from './screens/audio/ListenScreen'
+import { ListenOptionsSheet, ListenSpeedSheet } from './screens/audio/listenSheets'
 import { RecordSettingsSheet, RecordTrackSheet, TakeMenuSheet, TakesSheet } from './screens/audio/sheets'
 import { ElsewhereSheet } from './screens/sheets/Elsewhere'
 import { CommentsSheet, HistorySheet, LabelSheet, LineMenuSheet, OtherBiblesSheet } from './screens/sheets/LineSheets'
@@ -46,6 +48,9 @@ export function App() {
           <Stack.Screen name="Editor" component={EditorScreen} />
           <Stack.Screen name="Search" component={SearchScreen} />
           <Stack.Screen name="Record" component={RecordScreen} />
+          <Stack.Screen name="Listen" component={ListenScreen} />
+          <Stack.Screen name="ListenOptions" component={ListenOptionsSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="ListenSpeed" component={ListenSpeedSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="Takes" component={TakesSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="TakeMenu" component={TakeMenuSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="RecordSettings" component={RecordSettingsSheet} options={sheet(sheetHeights.tall)} />

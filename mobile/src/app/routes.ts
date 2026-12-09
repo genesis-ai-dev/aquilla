@@ -37,6 +37,7 @@ export type Routes = {
   RecordSettings: { locked?: boolean }
   RecordTrack: { lineId: string }
   ListenOptions: undefined
+  ListenSpeed: undefined
   /** A function that keeps its place here but whose screen another area designs. */
   Elsewhere: { title: string; text: string }
 }

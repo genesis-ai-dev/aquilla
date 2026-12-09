@@ -76,6 +76,12 @@ export type AudioSettings = {
   speed: number
   /** Listen skips lines that are approved already. */
   skipApproved: boolean
+  /** Listen goes straight to the next recorded line; off, playing stops at a line with nothing so it can be recorded. */
+  skipEmpty: boolean
+  /** Listen keeps the line that plays at the top of its list. */
+  follow: boolean
+  /** Original-quality voices; off plays the smaller compressed copy (faster on a weak connection). */
+  fullQuality: boolean
 }
 
 export const defaultAudioSettings: AudioSettings = {
@@ -89,6 +95,9 @@ export const defaultAudioSettings: AudioSettings = {
   playOn: true,
   speed: 1,
   skipApproved: false,
+  skipEmpty: true,
+  follow: true,
+  fullQuality: false,
 }
 
 export type AudioPolicy = {

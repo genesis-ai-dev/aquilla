@@ -98,6 +98,11 @@ export const type = {
   bigCount: t(fonts.grotBold, 48, 1.1), // .rc-count b
   meta: t(fonts.grot, 14.5, 1.3), // .rc-meta
   metaStrong: t(fonts.grotSemi, 14.5, 1.3),
+  playerState: t(fonts.grotSemi, 16.5, 1.25), // .ls-pl .st
+  listRow: t(fonts.litText, 17, 1.35), // .ls-list .tx
+  speedButton: t(fonts.grotBold, 16, 1.2), // .ls-ctl .sp
+  ctlLabel: t(fonts.grotSemi, 12, 1.3), // .ls-ctl .rep small
+  miniTitle: t(fonts.grotSemi, 15.5, 1.25), // .mini b
 } satisfies Record<string, TypeStyle>
 
 export type TypeName = keyof typeof type

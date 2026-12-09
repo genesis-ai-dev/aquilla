@@ -42,11 +42,11 @@ export function makeSampleAudio(dir: string, now = Date.now()): AudioData {
     history: [{ what: 'Recorded on a phone', by: 'bob', at: now - (10 - n) * HOUR }],
     ...opts,
   })
-  const t11 = take('ps1.1', 1, { dur: 7.4, approvals: [{ by: 'carol', at: now - 5 * HOUR }] })
-  const t12 = take('ps1.2', 1, { dur: 5.1, approvals: [{ by: 'carol', at: now - 4 * HOUR }] })
-  const t13 = take('ps1.3', 1, { dur: 9.2 })
-  const t14a = take('ps1.4', 1, { dur: 4.6 })
-  const t14b = take('ps1.4', 2, { dur: 4.3, by: 'alice', name: 'Take 2' })
+  const t11 = take('ps1.1', 1, { dur: 5.1, approvals: [{ by: 'carol', at: now - 5 * HOUR }] })
+  const t12 = take('ps1.2', 1, { dur: 4.2, approvals: [{ by: 'carol', at: now - 4 * HOUR }] })
+  const t13 = take('ps1.3', 1, { dur: 6.9 })
+  const t14a = take('ps1.4', 1, { dur: 4.0 })
+  const t14b = take('ps1.4', 2, { dur: 3.7, by: 'alice', name: 'Take 2' })
   return {
     takes: { 'ps1.1': [t11], 'ps1.2': [t12], 'ps1.3': [t13], 'ps1.4': [t14b, t14a] },
     plays: { 'ps1.1': t11.id, 'ps1.2': t12.id, 'ps1.3': t13.id, 'ps1.4': t14b.id },

@@ -8,7 +8,8 @@ import { ProjectStore } from '../data/store'
 import { SampleAudioTransport, SampleTransport } from '../data/transport'
 import { AudioStore } from '../data/audio'
 import { makeSampleAudio } from '../data/sampleAudio'
-import { deleteFile, recordingsDir } from '../native/audio'
+import { deleteFile, player, recordingsDir } from '../native/audio'
+import { ListenQueue, type ListenState } from '../data/listen'
 
 export type Toast = { id: number; text: string; action?: { label: string; run: () => void } }
 
@@ -97,6 +98,8 @@ export type App = {
   transport: SampleTransport
   /** Takes, approvals and uploads (data/audio.ts). */
   audio: AudioStore
+  /** What Listen and the slim player play (data/listen.ts). */
+  listen: ListenQueue
   /** False when the phone's storage couldn't open: work then lasts only until the app closes. */
   isOnDisk: boolean
 }
@@ -113,7 +116,8 @@ export function createSampleApp(): App {
   const ui = new UiStore({ fileId: 'psalms', chapterId: 'ps1' })
   store.onNotice((text) => ui.toast(text))
   const audio = new AudioStore(makeSampleAudio(recordingsDir()), SAMPLE_ME, () => store.me.role, new SampleAudioTransport(transport), storage, { deleteFile })
-  return { store, ui, transport, audio, isOnDisk }
+  const listen = new ListenQueue(store, audio, player, (text) => ui.toast(text))
+  return { store, ui, transport, audio, listen, isOnDisk }
 }
 
 const AppContext = createContext<App | undefined>(undefined)
@@ -140,6 +144,13 @@ export function useAudio(): AudioStore {
   const { audio } = useApp()
   useSyncExternalStore(audio.subscribe, audio.getRevision)
   return audio
+}
+
+/** Listen's queue; re-renders when the line, mode or Repeat change. */
+export function useListen(): [ListenState, ListenQueue] {
+  const { listen } = useApp()
+  const state = useSyncExternalStore(listen.subscribe, listen.get)
+  return [state, listen]
 }
 
 export function useUi(): [UiState, UiStore] {

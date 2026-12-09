@@ -245,6 +245,7 @@ export function FileMenuSheet() {
     <SheetScreen title={file.book} sub={`${file.targetLanguage} Bible`} onClose={() => nav.goBack()}>
       <GroupLabel>View</GroupLabel>
       <Group>
+        <Row icon="headphones" label="Listen" sub="Play the chapter's recordings and approve them" onPress={() => close(() => nav.navigate('Listen', { lineId: store.chapterLines(ui.chapterId)[0]?.id ?? '' }))} />
         <Row icon="sliders-horizontal" label="View options" onPress={() => close(() => nav.navigate('ViewOptions'))} />
         <Row icon="history" label="Undo history" onPress={() => close(() => nav.navigate('UndoHistory'))} />
         <Row icon="square-check" label="Select lines" onPress={() => close(() => uiStore.startSelecting())} />

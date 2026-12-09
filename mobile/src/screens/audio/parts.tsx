@@ -18,7 +18,7 @@ import { usePan } from '../../ui/gestures'
 type Layout = ViewProps['layout']
 
 /** .wave — bars from levels; bars before `progress` (0–1) are full plum, the rest pale. */
-export function Wave({ levels, bars = 56, height = 44, progress = -1, color, dim, layout }: { levels: number[]; bars?: number; height?: number; progress?: number; color?: string; dim?: [number, number]; layout?: Layout }) {
+export function Wave({ levels, bars = 56, height = 44, progress = -1, color, rest, dim, layout }: { levels: number[]; bars?: number; height?: number; progress?: number; color?: string; /** Not-yet-played bars in their own colour (Listen's pale bars) instead of faded plum. */ rest?: string; dim?: [number, number]; layout?: Layout }) {
   const p = usePalette()
   const ink = color ?? p.plum
   const values = resample(levels, bars)
@@ -31,7 +31,7 @@ export function Wave({ levels, bars = 56, height = 44, progress = -1, color, dim
         return (
           <View
             key={i}
-            style={{ background: ink, cornerRadius: 1.5, opacity: outside ? 0.22 : progress < 0 || played ? 1 : 0.42 }}
+            style={{ background: rest && !played ? rest : ink, cornerRadius: 1.5, opacity: outside ? 0.22 : rest || progress < 0 || played ? 1 : 0.42 }}
             layout={{ width: 3, height: Math.max(3, Math.min(1, v * 1.15) * height) }}
           />
         )

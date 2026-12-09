@@ -24,7 +24,7 @@ import { useNav } from '../../app/routes'
 import { Icon } from '../../ui/Icon'
 import { BigButton, HeaderButton, Pressable, RoundButton } from '../../ui/parts'
 import { T } from '../../ui/T'
-import { player } from '../../native/audio'
+import { MiniPlayer } from '../audio/listenSheets'
 import { copyLines, Dock, SelectionBar, ToastView, useChapterStep } from '../common'
 import { CardActionsContext, LineCard, type CardActions, type CardData } from './LineCard'
 
@@ -59,7 +59,7 @@ function meterOf(states: LineState[]): LineState[] {
 export function WorkScreen() {
   const p = usePalette()
   const insets = useSafeAreaInsets()
-  const { store, audio: audioStore } = useApp()
+  const { store, audio: audioStore, listen } = useApp()
   useProject()
   const [ui, uiStore] = useUi()
   const nav = useNav()
@@ -111,15 +111,14 @@ export function WorkScreen() {
           nav.navigate('Record', { lineId })
           return
         }
-        // A card's play: the take that plays for the line, straight away (Listen is the full player)
-        const take = audioStore.playing(lineId)
-        const source = take ? audioStore.source(take) : undefined
-        if (!take || !source) uiStore.toast('This line has no recording yet. Tap the mic to record it.')
-        else if (player.get().key === `card|${lineId}` && player.get().isPlaying) player.pause()
-        else void player.play({ key: `card|${lineId}`, source, from: take.trim[0], to: take.trim[1], label: take.name }).then((ok) => (ok ? undefined : uiStore.toast(player.get().failed ?? 'That recording couldn’t be played.')))
+        // A card's play: this line's take, straight away, through Listen's queue (one line only), so the slim
+        // player above the dock shows it and Open Listen goes on from there
+        if (!audioStore.playing(lineId)) uiStore.toast('This line has no recording yet. Tap the mic to record it.')
+        else if (listen.isPlaying(lineId)) listen.toggle()
+        else void listen.play(lineId, { playOn: false })
       },
     }),
-    [nav, store, uiStore, audioStore],
+    [nav, store, uiStore, audioStore, listen],
   )
 
   const dataSource = useMemo(
@@ -291,6 +290,7 @@ export function WorkScreen() {
           }}
           layout={{ flex: 1 }}
         />
+        {selecting ? null : <MiniPlayer />}
         {selecting ? <SelectionBar onCopy={copy} /> : <Dock />}
         <ToastView ui={ui} uiStore={uiStore} />
       </View>

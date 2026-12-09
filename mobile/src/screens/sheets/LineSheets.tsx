@@ -169,8 +169,10 @@ function TargetMenu({ line }: { line: Line }) {
 
       <GroupLabel>Audio</GroupLabel>
       <Group>
-        <Row icon="mic" label="Record audio" onPress={() => elsewhere(nav, 'Record audio', 'Recording is designed with listening (area 5). Its place is kept here and in every card.')} />
-        <Row icon="upload" label="Upload audio file" onPress={() => elsewhere(nav, 'Upload audio file', 'Uploading audio is designed with listening (area 5).')} />
+        <Row icon="headphones" label="Listen" sub="Play its recording, approve it, go on through the chapter" onPress={() => close(() => nav.navigate('Listen', { lineId: line.id }))} />
+        <Row icon="mic" label="Record audio" onPress={() => close(() => nav.navigate('Record', { lineId: line.id }))} />
+        <Row icon="layers" label="Takes" sub="Every recording of this line" onPress={() => close(() => nav.navigate('Takes', { lineId: line.id }))} />
+        <Row icon="upload" label="Upload audio file" sub="In the recorder, beside the big button" onPress={() => close(() => nav.navigate('Record', { lineId: line.id }))} />
         <Row icon="volume-2" label="Generate and play voice" onPress={() => elsewhere(nav, 'Generate and play voice', 'AI voice is designed with listening (area 5).')} />
       </Group>
 

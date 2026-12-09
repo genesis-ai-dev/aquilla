@@ -26,7 +26,7 @@ export interface FileLink {
   otherName: string
 }
 
-type LinkableFile = Pick<FileReference, "id" | "name" | "role" | "anchorFileId">
+type LinkableFile = Pick<FileReference, "id" | "name" | "role" | "anchorFileId"> & Pick<Partial<FileReference>, "references">
 
 /**
  * The newest Dub per Subtitles file. Normally there is one; a replace whose
@@ -55,6 +55,16 @@ export function buildFileLinks(files: readonly LinkableFile[]): Map<string, File
     if (!subtitles) continue
     out.set(subtitles.id, { direction: "to", otherName: dub.name })
     out.set(dub.id, { direction: "from", otherName: subtitles.name })
+  }
+  // A file a person gave a reference (References panel, Line up) is marked the
+  // same way: ← on the file that refers, → on the file it refers to (Sam,
+  // Dec 9). The first reference in the list names the pair.
+  for (const f of files) {
+    if (!isListedFile(f)) continue
+    const other = (f.references ?? []).map((id) => byId.get(id)).find((o) => o && o.id !== f.id && isListedFile(o))
+    if (!other) continue
+    if (!out.has(f.id)) out.set(f.id, { direction: "from", otherName: other.name })
+    if (!out.has(other.id)) out.set(other.id, { direction: "to", otherName: f.name })
   }
   return out
 }

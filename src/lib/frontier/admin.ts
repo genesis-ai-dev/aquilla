@@ -892,6 +892,8 @@ export interface AdminFeedbackRoute {
   createdAt: string | null
   /** Of `emails`, the ones we no longer mail: they bounced for good, or use a test domain. */
   undeliverable?: string[]
+  /** When each of `emails` last received mail (ISO). No entry = no delivery on record. */
+  lastDelivered?: Record<string, string>
 }
 
 export interface FeedbackRouteInput {

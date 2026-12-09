@@ -11,10 +11,12 @@ import type { Env } from "../types"
 import { seedUser, jwtFor, authHeader } from "./helpers/db"
 import {
   clearEmailSuppression,
+  findLastDeliveries,
   findSuppressedEmails,
   isPermanentFailure,
   isReservedEmailDomain,
   listEmailSuppressions,
+  recordEmailDeliveries,
   recordEmailFailures,
   withEmailSuppressions,
   type SendLogEvent,
@@ -126,6 +128,17 @@ describe("recording and clearing", () => {
   })
 })
 
+describe("recordEmailDeliveries", () => {
+  it("keeps the newest delivery, whatever order events arrive in", async () => {
+    const at = (datetime: string) => failure({ envelopeTo: "Inbox@ok.co", status: "delivered", datetime })
+    await recordEmailDeliveries(db(), [at("2026-12-04T00:00:00Z"), at("2026-12-02T00:00:00Z")])
+    await recordEmailDeliveries(db(), [at("2026-12-01T00:00:00Z"), failure({ envelopeTo: "no@ok.co" })])
+    expect(await findLastDeliveries(db(), ["inbox@ok.co", "no@ok.co"])).toEqual(
+      new Map([["inbox@ok.co", "2026-12-04T00:00:00.000Z"]]),
+    )
+  })
+})
+
 describe("withEmailSuppressions", () => {
   const binding = () => {
     const send = vi.fn(async (_m: { to: string[]; from: string; subject: string }) => ({ messageId: "m1" }))
@@ -179,7 +192,55 @@ describe("importEmailSuppressions", () => {
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
+  const logOf = (events: SendLogEvent[]) =>
+    Response.json({ data: { viewer: { accounts: [{ emailSendingAdaptive: events }] } } })
+  const delivery = (over: Partial<SendLogEvent>) =>
+    failure({ status: "delivered", errorCause: null, errorDetail: null, ...over })
+
+  it("backfills 30 days on the first run, then reads short windows, and does not block a recovered inbox", async () => {
+    await env.AQUILLA_PG.prepare("DELETE FROM email_deliveries").run()
+    const froms: string[] = []
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+      froms.push((JSON.parse(String(init.body)) as { variables: { from: string } }).variables.from)
+      return logOf([
+        // Bounced, then received mail: it works today.
+        failure({ envelopeTo: "back@desk.co", datetime: "2026-11-15T00:00:00Z" }),
+        delivery({ envelopeTo: "Back@desk.co", datetime: "2026-12-01T00:00:00Z" }),
+        // Received mail, then bounced: it is dead today.
+        delivery({ envelopeTo: "died@desk.co", datetime: "2026-11-15T00:00:00Z" }),
+        failure({ envelopeTo: "died@desk.co", datetime: "2026-12-01T00:00:00Z" }),
+      ])
+    }) as unknown as typeof fetch
+    const now = new Date("2026-12-09T05:00:00Z")
+    expect(await importEmailSuppressions(cfEnv(), now, fetchImpl)).toEqual({
+      status: "ok",
+      events: 4,
+      recorded: 1,
+      delivered: 2,
+    })
+    await importEmailSuppressions(cfEnv(), now, fetchImpl)
+    expect(froms).toEqual(["2026-11-09T05:00:00.000Z", "2026-12-09T04:30:00.000Z"])
+    expect(await findSuppressedEmails(db(), ["back@desk.co", "died@desk.co"])).toEqual(new Set(["died@desk.co"]))
+  })
+
+  it("never marks an account verified because mail reached its address", async () => {
+    // Anyone can sign up with someone else's address; our welcome mail then
+    // reaches the real owner. Verified would let the impostor take their invites.
+    await seedUser(903, "sup-impostor")
+    await env.AQUILLA_PG.prepare(
+      "UPDATE users SET email = 'victim@desk.co', email_verified_at = NULL WHERE id = 903",
+    ).run()
+    const fetchImpl = vi.fn(async () => logOf([delivery({ envelopeTo: "victim@desk.co" })])) as unknown as typeof fetch
+    await importEmailSuppressions(cfEnv(), new Date("2026-12-09T05:00:00Z"), fetchImpl)
+    expect((await findLastDeliveries(db(), ["victim@desk.co"])).size).toBe(1)
+    const row = await env.AQUILLA_PG.prepare("SELECT email_verified_at FROM users WHERE id = 903").first<{
+      email_verified_at: string | null
+    }>()
+    expect(row?.email_verified_at).toBeNull()
+  })
+
   it("reads the last 30 minutes for the account and records the permanent failures", async () => {
+    await recordEmailDeliveries(db(), [delivery({ envelopeTo: "seen@desk.co" })])
     const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body)) as { variables: Record<string, string> }
       expect(body.variables).toEqual({
@@ -203,7 +264,7 @@ describe("importEmailSuppressions", () => {
       })
     })
     const out = await importEmailSuppressions(cfEnv(), new Date("2026-12-09T05:00:00Z"), fetchImpl as unknown as typeof fetch)
-    expect(out).toEqual({ status: "ok", events: 2, recorded: 1 })
+    expect(out).toEqual({ status: "ok", events: 2, recorded: 1, delivered: 0 })
     expect(await findSuppressedEmails(db(), ["cron@desk.co", "soft@desk.co"])).toEqual(new Set(["cron@desk.co"]))
   })
 
@@ -243,9 +304,15 @@ describe("admin routes", () => {
     )
       .bind(JSON.stringify(["listed@desk.co", "staff@biblica.co", "x@example.com"]))
       .run()
+    await recordEmailDeliveries(db(), [
+      failure({ envelopeTo: "staff@biblica.co", status: "delivered", datetime: "2026-12-05T00:00:00Z" }),
+    ])
     const routes = (await (await req(jwt, "GET", "/feedback-routes")).json()) as {
-      routes: { orgId: number; undeliverable: string[] }[]
+      routes: { orgId: number; undeliverable: string[]; lastDelivered: Record<string, string> }[]
     }
+    expect(routes.routes.find((r) => r.orgId === 8201)?.lastDelivered).toEqual({
+      "staff@biblica.co": "2026-12-05T00:00:00.000Z",
+    })
     expect(routes.routes.find((r) => r.orgId === 8201)?.undeliverable).toEqual(["listed@desk.co", "x@example.com"])
 
     expect((await req(jwt, "DELETE", `/email-suppressions/${encodeURIComponent("Listed@Desk.co")}`)).status).toBe(200)

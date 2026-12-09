@@ -178,6 +178,73 @@ export async function recordEmailFailures(db: AquillaDb, events: readonly SendLo
   return failures.length
 }
 
+/** Newest `delivered` event per address. */
+function latestDeliveries(events: readonly SendLogEvent[]): Map<string, string> {
+  const latest = new Map<string, string>()
+  for (const e of events) {
+    if (e.status !== "delivered" || !e.envelopeTo) continue
+    const email = normalizeEmail(e.envelopeTo)
+    const seen = latest.get(email)
+    if (!seen || Date.parse(e.datetime) > Date.parse(seen)) latest.set(email, e.datetime)
+  }
+  return latest
+}
+
+/**
+ * Drop failures that a later delivery to the same address disproves. Matters
+ * for the 30-day backfill: an inbox that bounced weeks ago and has received
+ * mail since works, and must not be blocked.
+ */
+export function withoutRecoveredFailures(events: readonly SendLogEvent[]): SendLogEvent[] {
+  const delivered = latestDeliveries(events)
+  return events.filter((e) => {
+    const at = e.status !== "delivered" && e.envelopeTo ? delivered.get(normalizeEmail(e.envelopeTo)) : undefined
+    return !at || Date.parse(at) <= Date.parse(e.datetime)
+  })
+}
+
+/**
+ * Record when each address last received mail. Idempotent, like
+ * recordEmailFailures. Returns how many addresses were delivered to.
+ *
+ * NOT verification: delivery proves the inbox exists, not that the account
+ * holder controls it. Never set users.email_verified_at from this; that column
+ * decides who may accept an emailed invite.
+ */
+export async function recordEmailDeliveries(db: AquillaDb, events: readonly SendLogEvent[]): Promise<number> {
+  const latest = [...latestDeliveries(events)]
+  if (latest.length === 0) return 0
+  await db
+    .prepare(
+      `INSERT INTO email_deliveries (email, last_delivered_at)
+       VALUES ${latest.map(() => "(?, ?)").join(", ")}
+       ON CONFLICT (email) DO UPDATE SET
+         last_delivered_at = GREATEST(email_deliveries.last_delivered_at, EXCLUDED.last_delivered_at)`,
+    )
+    .bind(...latest.flat())
+    .run()
+  return latest.length
+}
+
+/** True once any delivery is recorded, i.e. the first import has run. */
+export async function hasEmailDeliveries(db: AquillaDb): Promise<boolean> {
+  return (await db.prepare("SELECT 1 AS found FROM email_deliveries LIMIT 1").first()) !== null
+}
+
+/** When each of `emails` last received mail, keyed by lower-cased address. Throws on a database error. */
+export async function findLastDeliveries(db: AquillaDb, emails: readonly string[]): Promise<Map<string, string>> {
+  const wanted = [...new Set(emails.map(normalizeEmail).filter(Boolean))]
+  if (wanted.length === 0) return new Map()
+  const { results } = await db
+    .prepare(
+      `SELECT email, last_delivered_at FROM email_deliveries
+        WHERE email IN (${wanted.map(() => "?").join(", ")})`,
+    )
+    .bind(...wanted)
+    .all<{ email: string; last_delivered_at: string | Date }>()
+  return new Map((results ?? []).map((r) => [r.email, new Date(r.last_delivered_at).toISOString()]))
+}
+
 export interface EmailSuppression {
   email: string
   reason: string

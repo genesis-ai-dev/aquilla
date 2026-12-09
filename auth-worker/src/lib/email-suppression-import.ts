@@ -1,10 +1,12 @@
 // Copy permanent send failures from Cloudflare's send log into
-// email_suppressions, so neither worker mails those addresses again. Why this
+// email_suppressions, so neither worker mails those addresses again, and the
+// time of each address's last delivery into email_deliveries. Why this
 // exists, and what counts as permanent: db/shared/email-suppressions.ts.
 //
 // Runs on the 5-minute cron. Each run reads the last 30 minutes of the log:
 // the windows overlap, the log lands a few minutes late, and recording the same
-// failure twice changes nothing. The log is account-wide, so failures from
+// event twice changes nothing. The first run (email_deliveries still empty)
+// reads 30 days instead, about as far back as one query may look. The log is account-wide, so failures from
 // every product sending on the account (LangQuest's invites@ too) are copied:
 // an address that bounced for one product bounces for all of them.
 //
@@ -13,17 +15,24 @@
 // skipped and the send filter still applies whatever rows exist.
 
 import type { Env } from "../types"
-import { recordEmailFailures, type SendLogEvent } from "../../../db/shared/email-suppressions"
+import {
+  hasEmailDeliveries,
+  recordEmailDeliveries,
+  recordEmailFailures,
+  withoutRecoveredFailures,
+  type SendLogEvent,
+} from "../../../db/shared/email-suppressions"
 
 const GRAPHQL_URL = "https://api.cloudflare.com/client/v4/graphql"
 export const EMAIL_LOG_WINDOW_MS = 30 * 60 * 1000
+export const EMAIL_LOG_BACKFILL_MS = 30 * 24 * 60 * 60 * 1000
 
-const QUERY = `query SendFailures($account: string!, $from: Time!, $to: Time!) {
+const QUERY = `query SendLog($account: string!, $from: Time!, $to: Time!) {
   viewer {
     accounts(filter: { accountTag: $account }) {
       emailSendingAdaptive(
-        limit: 1000
-        filter: { datetime_geq: $from, datetime_leq: $to, status_in: ["rejected", "deliveryFailed"] }
+        limit: 10000
+        filter: { datetime_geq: $from, datetime_leq: $to, status_in: ["rejected", "deliveryFailed", "delivered"] }
         orderBy: [datetime_ASC]
       ) { datetime status envelopeTo errorCause errorDetail from subject }
     }
@@ -37,10 +46,10 @@ interface GraphqlResponse {
 
 export type EmailSuppressionImport =
   | { status: "skipped" }
-  | { status: "ok"; events: number; recorded: number }
+  | { status: "ok"; events: number; recorded: number; delivered: number }
 
-/** Read failed sends between `from` and `to` from Cloudflare. Throws on any API error. */
-export async function fetchSendFailures(
+/** Read finished sends between `from` and `to` from Cloudflare. Throws on any API error. */
+export async function fetchSendLog(
   token: string,
   accountId: string,
   from: Date,
@@ -69,7 +78,11 @@ export async function importEmailSuppressions(
   const token = env.CF_EMAIL_LOG_API_TOKEN
   const accountId = env.EMAIL_SENDING_ACCOUNT_ID
   if (!token || !accountId) return { status: "skipped" }
-  const events = await fetchSendFailures(token, accountId, new Date(now.getTime() - EMAIL_LOG_WINDOW_MS), now, fetchImpl)
-  const recorded = await recordEmailFailures(env.AQUILLA_PG, events)
-  return { status: "ok", events: events.length, recorded }
+  const windowMs = (await hasEmailDeliveries(env.AQUILLA_PG)) ? EMAIL_LOG_WINDOW_MS : EMAIL_LOG_BACKFILL_MS
+  const events = await fetchSendLog(token, accountId, new Date(now.getTime() - windowMs), now, fetchImpl)
+  const recorded = await recordEmailFailures(env.AQUILLA_PG, withoutRecoveredFailures(events))
+  // Last: a recorded delivery is what ends the backfill, so a run that fails
+  // part-way is repeated in full.
+  const delivered = await recordEmailDeliveries(env.AQUILLA_PG, events)
+  return { status: "ok", events: events.length, recorded, delivered }
 }

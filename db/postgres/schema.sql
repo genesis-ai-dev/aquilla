@@ -799,6 +799,14 @@ CREATE TABLE IF NOT EXISTS email_suppressions (
     cleared_by      BIGINT REFERENCES users(id) ON DELETE SET NULL
 );
 
+-- When each address last received our mail (migration 0221), from the same send
+-- log. Proves the inbox exists, NOT that the account holder controls it: never
+-- set users.email_verified_at from it.
+CREATE TABLE IF NOT EXISTS email_deliveries (
+    email             TEXT PRIMARY KEY,
+    last_delivered_at TIMESTAMPTZ NOT NULL
+);
+
 CREATE TABLE files (
     id             TEXT PRIMARY KEY,
     project_id     TEXT NOT NULL,

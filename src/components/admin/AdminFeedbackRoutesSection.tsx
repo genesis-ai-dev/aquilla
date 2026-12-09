@@ -142,7 +142,11 @@ export function AdminFeedbackRoutesSection({ jwt }: { jwt: string }) {
                       ? "Whole org"
                       : `${r.projectIds.length} project${r.projectIds.length === 1 ? "" : "s"}`}
                   </div>
-                  <RouteEmails emails={r.emails} undeliverable={r.undeliverable ?? []} />
+                  <RouteEmails
+                    emails={r.emails}
+                    undeliverable={r.undeliverable ?? []}
+                    lastDelivered={r.lastDelivered ?? {}}
+                  />
                 </div>
                 <div className="flex items-center gap-3">
                   <Switch
@@ -225,8 +229,20 @@ export function AdminFeedbackRoutesSection({ jwt }: { jwt: string }) {
   )
 }
 
-/** The route's inboxes, with the ones we no longer mail marked so nobody expects them to hear. */
-function RouteEmails({ emails, undeliverable }: { emails: string[]; undeliverable: string[] }) {
+/**
+ * The route's inboxes. The ones we no longer mail are marked so nobody expects
+ * them to hear, and the ones that work say when mail last arrived. An address
+ * with neither mark has had no mail that we know of.
+ */
+function RouteEmails({
+  emails,
+  undeliverable,
+  lastDelivered,
+}: {
+  emails: string[]
+  undeliverable: string[]
+  lastDelivered: Record<string, string>
+}) {
   const blocked = new Set(undeliverable.map((e) => e.trim().toLowerCase()))
   return (
     <div className="break-all text-xs text-muted-foreground">
@@ -234,13 +250,19 @@ function RouteEmails({ emails, undeliverable }: { emails: string[]; undeliverabl
         <span key={email}>
           {i > 0 && ", "}
           {email}
-          {blocked.has(email.trim().toLowerCase()) && (
+          {blocked.has(email.trim().toLowerCase()) ? (
             <span
               className="ml-1 rounded bg-destructive/10 px-1 text-destructive"
               title="We no longer send to this address because mail to it bounced. See Platform → Undeliverable email."
             >
               undeliverable
             </span>
+          ) : (
+            lastDelivered[email] && (
+              <span className="ml-1 rounded bg-muted px-1">
+                delivering, last {new Date(lastDelivered[email]).toLocaleDateString()}
+              </span>
+            )
           )}
         </span>
       ))}

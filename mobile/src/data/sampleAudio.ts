@@ -55,5 +55,10 @@ export function makeSampleAudio(dir: string, now = Date.now()): AudioData {
       { id: 'narrator', name: 'Narrator track' },
     ],
     policy: { selfApprove: true, approvalsNeeded: 1 },
+    // Psalms 2 stands in for a timed file (a read-along film): each verse has its place and length in the film
+    windows: Object.fromEntries([3.5, 4.2, 5.0, 6.1, 4.4, 5.2, 4.8, 5.5, 3.9, 4.6, 4.1, 6.0].map((len, i, all) => {
+      const start = 2 + all.slice(0, i).reduce((s, x) => s + x + 0.6, 0)
+      return [`ps2.${i + 1}`, [Math.round(start * 10) / 10, Math.round((start + len) * 10) / 10] as [number, number]]
+    })),
   }
 }

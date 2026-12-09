@@ -124,6 +124,9 @@ export function RecordScreen() {
   const reviewKey = got ? `review|${got.file}` : ''
   const reviewing = playback.key === reviewKey && playback.isPlaying
   const advance = settings.nextAfterKeep && at < lines.length - 1
+  // A timed line (m-record-film-idle, -film, -film-amber, -film-over): the take should fit its window in the film
+  const win = audioStore.window(line.id)
+  const winLen = win ? Math.round((win[1] - win[0]) * 10) / 10 : 0
 
   const keep = () => {
     if (!got) return
@@ -190,8 +193,19 @@ export function RecordScreen() {
     )
   } else if (got) {
     const changed = trim[0] > 0.01 || trim[1] < got.durationSec - 0.01
+    const keptLen = trim[1] - trim[0]
+    const over = win ? keptLen - winLen : 0
     bottom = (
       <View>
+        {win ? (
+          <View>
+            <View layout={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+              <T t="meta" color={p.quiet}>{`${keptLen.toFixed(1)} s of ${winLen.toFixed(1)} s`}</T>
+              {over > 0.05 ? <T t="metaStrong" color={p.amber}>{`${over.toFixed(1)} s too long`}</T> : <T t="metaStrong" color={p.plum}>Fits the film</T>}
+            </View>
+            <TimeBar used={keptLen} window={winLen} />
+          </View>
+        ) : null}
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
           <PlayCircle isPlaying={reviewing} onPress={listenBack} />
           <View ref={waveBox} layout={{ flex: 1, marginHorizontal: 10 }}>
@@ -259,9 +273,10 @@ export function RecordScreen() {
                 <T t="metaStrong" color={p.red}>Recording</T>
               </View>
               <T t="meta" color={R.nearLimit ? p.amber : p.quiet}>
-                {`${R.nearLimit ? `Stops at ${Math.floor(R.limit / 60)}:00 · ` : ''}${clock(R.elapsed)}`}
+                {`${R.nearLimit ? `Stops at ${Math.floor(R.limit / 60)}:00 · ` : ''}${clock(R.elapsed)}${win ? ` of ${clock(winLen)}` : ''}`}
               </T>
             </View>
+            {win ? <TimeBar used={R.elapsed} window={winLen} /> : null}
           </View>
         ) : (
           <View layout={{ alignItems: 'center', gap: 6, marginBottom: 14, minHeight: 70, justifyContent: 'flex-end' }}>
@@ -280,7 +295,7 @@ export function RecordScreen() {
                 <T t="metaStrong" color={p.blue}>Undo</T>
               </Pressable>
             ) : (
-              <T t="meta" color={p.quiet} align="center">{idleWords}</T>
+              <T t="meta" color={p.quiet} align="center">{win ? `This line lasts ${winLen.toFixed(1)} s in the film.\n${idleWords}` : idleWords}</T>
             )}
             {R.phase === 'idle' && hasTarget ? (
               <Pressable onPress={() => nav.navigate('Elsewhere', { title: 'AI voice take', text: 'Making an AI voice take (voice, delivery, tags) is part of the Voices and Library area. It opens here when that area is built.' })} layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 34 }}>

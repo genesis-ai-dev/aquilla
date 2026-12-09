@@ -137,6 +137,11 @@ export type AudioData = {
   plays: Record<string, string>
   tracks: { id: string; name: string }[]
   policy: AudioPolicy
+  /**
+   * Timed lines (a sermon, a film): where each line sits in the film, in seconds. A take should fit its window;
+   * the recorder shows a bar that fills as it records and says how much too long a take is.
+   */
+  windows?: Record<string, [number, number]>
 }
 
 export const AUDIO_KEY = 'aquilla.audio.v1'
@@ -335,6 +340,11 @@ export class AudioStore {
 
   get tracks() {
     return this.data.tracks
+  }
+
+  /** The line's window in the film, for timed files; undefined for untimed lines. */
+  window(lineId: string): [number, number] | undefined {
+    return this.data.windows?.[lineId]
   }
 
   takes(lineId: string): Take[] {

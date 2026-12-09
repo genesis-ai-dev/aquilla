@@ -100,6 +100,12 @@ export interface Env {
    *  `support@aquilla.app`; that address must be routed to a human in
    *  Cloudflare Email Routing for "a real person reads it" to be true. */
   EMAIL_REPLY_TO?: string
+  /** Account whose Cloudflare Email Sending log the cron reads for bounces
+   *  (lib/email-suppression-import.ts). A plain var. */
+  EMAIL_SENDING_ACCOUNT_ID?: string
+  /** SECRET: Cloudflare API token with Account Analytics: Read on
+   *  EMAIL_SENDING_ACCOUNT_ID. Unset = the bounce import is skipped. */
+  CF_EMAIL_LOG_API_TOKEN?: string
   /** Team inbox for public contact-form submissions (marketing "book a call"
    *  form). Must be a routed/verified destination in Cloudflare Email Routing.
    *  Defaults to joel@frontierrnd.com (routes/contact.ts). */

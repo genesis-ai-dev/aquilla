@@ -783,6 +783,22 @@ CREATE TABLE IF NOT EXISTS feedback_routes (
 );
 CREATE INDEX IF NOT EXISTS idx_feedback_routes_org ON feedback_routes(org_id);
 
+-- Addresses we no longer send mail to (migration 0220). auth-worker's cron
+-- copies permanent failures from Cloudflare's send log here; both workers drop
+-- these recipients before sending (db/shared/email-suppressions.ts). Active
+-- while cleared_at is NULL or older than last_failed_at.
+CREATE TABLE IF NOT EXISTS email_suppressions (
+    email           TEXT PRIMARY KEY,
+    reason          TEXT NOT NULL,
+    detail          TEXT,
+    last_sender     TEXT,
+    last_subject    TEXT,
+    first_failed_at TIMESTAMPTZ NOT NULL,
+    last_failed_at  TIMESTAMPTZ NOT NULL,
+    cleared_at      TIMESTAMPTZ,
+    cleared_by      BIGINT REFERENCES users(id) ON DELETE SET NULL
+);
+
 CREATE TABLE files (
     id             TEXT PRIMARY KEY,
     project_id     TEXT NOT NULL,

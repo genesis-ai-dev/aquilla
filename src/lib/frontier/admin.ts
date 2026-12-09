@@ -890,6 +890,8 @@ export interface AdminFeedbackRoute {
   label: string | null
   enabled: boolean
   createdAt: string | null
+  /** Of `emails`, the ones we no longer mail: they bounced for good, or use a test domain. */
+  undeliverable?: string[]
 }
 
 export interface FeedbackRouteInput {
@@ -935,6 +937,35 @@ export async function deleteAdminFeedbackRoute(jwt: string, id: number): Promise
     method: "DELETE",
     headers: authHeaders(jwt),
   })
+  if (!res.ok) throw new UserError(res.status, await readError(res))
+}
+
+// --- Undeliverable email: addresses we stopped mailing after a permanent bounce ---
+
+export interface AdminEmailSuppression {
+  email: string
+  /** Cloudflare's failure cause, e.g. `suppressed`, `mailbox_gmail_unknown`. */
+  reason: string
+  detail: string | null
+  /** The sender and subject of the last failed message: which product and which mail. */
+  lastSender: string | null
+  lastSubject: string | null
+  firstFailedAt: string
+  lastFailedAt: string
+}
+
+export async function getAdminEmailSuppressions(jwt: string): Promise<AdminEmailSuppression[]> {
+  const res = await fetchWithTimeout(`${FRONTIER_BASE}/api/v2/admin/email-suppressions`, { headers: authHeaders(jwt) })
+  if (!res.ok) throw new UserError(res.status, await readError(res))
+  return ((await res.json()) as { suppressions: AdminEmailSuppression[] }).suppressions
+}
+
+/** Let an address receive mail again. It is blocked again if its next message fails too. */
+export async function clearAdminEmailSuppression(jwt: string, email: string): Promise<void> {
+  const res = await fetchWithTimeout(
+    `${FRONTIER_BASE}/api/v2/admin/email-suppressions/${encodeURIComponent(email)}`,
+    { method: "DELETE", headers: authHeaders(jwt) },
+  )
   if (!res.ok) throw new UserError(res.status, await readError(res))
 }
 

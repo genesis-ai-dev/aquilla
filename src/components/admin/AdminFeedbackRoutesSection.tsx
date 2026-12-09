@@ -142,7 +142,7 @@ export function AdminFeedbackRoutesSection({ jwt }: { jwt: string }) {
                       ? "Whole org"
                       : `${r.projectIds.length} project${r.projectIds.length === 1 ? "" : "s"}`}
                   </div>
-                  <div className="break-all text-xs text-muted-foreground">{r.emails.join(", ")}</div>
+                  <RouteEmails emails={r.emails} undeliverable={r.undeliverable ?? []} />
                 </div>
                 <div className="flex items-center gap-3">
                   <Switch
@@ -221,6 +221,29 @@ export function AdminFeedbackRoutesSection({ jwt }: { jwt: string }) {
         />
       )}
       {error && <p className="text-sm text-destructive">{error}</p>}
+    </div>
+  )
+}
+
+/** The route's inboxes, with the ones we no longer mail marked so nobody expects them to hear. */
+function RouteEmails({ emails, undeliverable }: { emails: string[]; undeliverable: string[] }) {
+  const blocked = new Set(undeliverable.map((e) => e.trim().toLowerCase()))
+  return (
+    <div className="break-all text-xs text-muted-foreground">
+      {emails.map((email, i) => (
+        <span key={email}>
+          {i > 0 && ", "}
+          {email}
+          {blocked.has(email.trim().toLowerCase()) && (
+            <span
+              className="ml-1 rounded bg-destructive/10 px-1 text-destructive"
+              title="We no longer send to this address because mail to it bounced. See Platform → Undeliverable email."
+            >
+              undeliverable
+            </span>
+          )}
+        </span>
+      ))}
     </div>
   )
 }

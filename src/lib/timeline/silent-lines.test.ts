@@ -12,7 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook } from "@testing-library/react"
 import type { CellData } from "@/hooks/useCells"
-import { clockJumps, clockSoundMap, skipSilentLinesCanChange, useSkipSilentLinesOnVirtualClock, type ClockSoundMap } from "./silent-lines"
+import { chosenClockRun, clockJumps, clockSoundMap, skipSilentLinesCanChange, useSkipSilentLinesOnVirtualClock, type ClockSoundMap } from "./silent-lines"
 import {
   getVirtualClockSec,
   useVirtualClockSec,
@@ -438,5 +438,19 @@ describe("skipSilentLinesCanChange", () => {
       expect(onClock([cue("c1", 0, 2, 2_000), cue("c2", 3, 5)])).toBe(true)
       expect(onClock([cue("c1", 0, 2, 2_000), cue("c2", 3, 5, undefined, { hidden: true })])).toBe(false)
     })
+  })
+})
+
+// Review of the Dec 8 pass (q273): Play selected on the virtual clock.
+describe("chosenClockRun", () => {
+  const lines = [cue("a", 1, 4, 2000), cue("b", 5, 8, 2000), cue("c", 9, 12), cue("d", 13, 16, 2000), cue("e", 17, 20, 2000)]
+  it("runs from the first chosen line's start to the last one's end, its pauses and silent lines kept", () => {
+    expect(chosenClockRun(lines, new Set(["b", "c", "d"]), SLOTS)).toEqual({ from: 5, to: 16, jumps: [] })
+  })
+  it("jumps a stretch holding a line not chosen", () => {
+    expect(chosenClockRun(lines, new Set(["b", "d"]), SLOTS)).toEqual({ from: 5, to: 16, jumps: [{ start: 8, end: 13, to: 13 }] })
+  })
+  it("leaves out a hidden line", () => {
+    expect(chosenClockRun([cue("x", 1, 2, undefined, { hidden: true } as Partial<CellData>)], new Set(["x"]), SLOTS)).toBeNull()
   })
 })

@@ -9,6 +9,7 @@ import {
   onQueueRanOut,
   pauseQueue,
   resumeQueue,
+  setQueueStopsAtDivisions,
   setQueueTimingMode,
   startQueue,
   stopQueue,
@@ -187,6 +188,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  setQueueStopsAtDivisions(null)
   unsubscribe()
   stopQueue()
   setQueueTimingMode("dubbing")
@@ -246,5 +248,35 @@ describe("a run opened paused on its first line (Play all carrying a pause on)",
     await resumeQueue()
     await settle()
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "a" })
+  })
+})
+
+// Review of the Dec 8 pass: with "Play through" off, the queue itself stops a
+// run at its chapter's scheduled end, never starting the next chapter's line,
+// and waits paused on it; Play goes on from there.
+describe("Play through off: the run stops at its chapter's end, in the player", () => {
+  const chapterOf = (id: string) => (id === "v1" ? "ch1" : "ch2")
+  it("waits paused at the next chapter's first line, nothing of it started", async () => {
+    setQueueTimingMode("audioFirst")
+    setQueueStopsAtDivisions(chapterOf)
+    startQueue(ctxFor([verse("v1", 0, 4), verse("v2", 4, 8)]), 0)
+    await settle()
+    sourceEl()!.tick(4)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "paused", cellId: "v2" })
+    expect(FakeAudio.instances.filter((el) => !el.paused)).toHaveLength(0)
+    expect(ranOut).toEqual([])
+    await resumeQueue()
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
+  })
+
+  it("plays on into the next chapter with the switch on (no divisions handed over)", async () => {
+    setQueueTimingMode("audioFirst")
+    startQueue(ctxFor([verse("v1", 0, 4), verse("v2", 4, 8)]), 0)
+    await settle()
+    sourceEl()!.tick(4)
+    await settle()
+    expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "v2" })
   })
 })

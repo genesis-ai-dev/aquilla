@@ -30,7 +30,8 @@ tutorial("built-in-checks", async (t) => {
   })
 
   await t.say("open", async () => {
-    await show.click(flag, { menu: true })
+    await show.click(flag, { menu: true, real: false })
+    await flag.evaluate((el: HTMLElement) => el.click())
     await expect(page.getByText(/End punctuation/).first()).toBeVisible({ timeout: 8_000 })
   })
 

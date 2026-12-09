@@ -64,7 +64,8 @@ tutorial("link-a-source", async (t) => {
     await show.click(page.getByRole("button", { name: /^Review what will be added/ }))
     const confirm = page.getByText(/^Link to John — Plainspeak Draft\?/)
     await expect(confirm).toBeVisible()
-    await beat.at(0.58)
+    // Smoothly scroll down inside the dialog to Link source project before clicking.
+    await beat.at(0.45)
     await show.click(page.getByRole("button", { name: "Link source project" }))
   })
 

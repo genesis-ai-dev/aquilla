@@ -213,6 +213,47 @@ export class Showcase {
     return target.startsWith("@") ? `[data-showcase="${target.slice(1)}"]` : target
   }
 
+  /** Smoothly scroll any scrollable ancestor (dropdown menu, dialog body, or
+   * page) when `locator` is clipped outside that container or outside the
+   * viewport, so no cursor glide or click ever happens off-screen. */
+  private async ensureInView(locator: Locator): Promise<void> {
+    if (this.zoomed) return
+    const scrolled = await locator
+      .evaluate((el) => {
+        const margin = 36
+        let didScroll = false
+        // 1. Scroll any scrollable ancestor (Radix dropdown menu, dialog body, etc.).
+        let parent = el.parentElement
+        while (parent && parent !== document.body && parent !== document.documentElement) {
+          const style = getComputedStyle(parent)
+          const scrollableY =
+            (style.overflowY === "auto" || style.overflowY === "scroll" || style.overflowY === "overlay") &&
+            parent.scrollHeight > parent.clientHeight + 2
+          if (scrollableY) {
+            const er = el.getBoundingClientRect()
+            const pr = parent.getBoundingClientRect()
+            if (er.top < pr.top + 20 || er.bottom > pr.bottom - 20) {
+              const delta = er.top + er.height / 2 - (pr.top + pr.height / 2)
+              parent.scrollTo({ top: parent.scrollTop + delta, behavior: "smooth" })
+              didScroll = true
+            }
+          }
+          parent = parent.parentElement
+        }
+        // 2. Also scroll the window/nearest scroll container if outside viewport.
+        const er = el.getBoundingClientRect()
+        if (!didScroll && (er.top < margin || er.bottom > window.innerHeight - margin)) {
+          el.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" })
+          didScroll = true
+        }
+        return didScroll
+      })
+      .catch(() => false)
+    if (scrolled) {
+      await this.page.waitForTimeout(480)
+    }
+  }
+
   /** Centre of a selector (Playwright box, so it reflects any active zoom). */
   private async resolvePoint(target: Target): Promise<{ x: number; y: number }> {
     if (typeof target !== "string" && !isLocator(target)) return target
@@ -220,6 +261,7 @@ export class Showcase {
     // Bounded: boundingBox() alone waits for the whole test timeout on a
     // target that never appears, and the take then fails without saying where.
     await locator.waitFor({ state: "visible", timeout: 10_000 })
+    await this.ensureInView(locator)
     const box = await locator.boundingBox()
     if (!box) throw new Error(`showcase: cursor target not visible: ${String(target)}`)
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
@@ -317,8 +359,8 @@ export class Showcase {
   }
 
   /** Magnify the app smoothly around a target (visual emphasis on #root only —
-   * the overlay stays crisp). Clamps transform-origin inside #root so zooming
-   * never exposes viewport edges. */
+   * the overlay stays crisp). Locks viewport overflow while zoomed so CSS
+   * scaling never creates scrollbars or causes left/right scroll jumps. */
   async zoomTo(
     target: Target,
     { scale = 1.3, ms = 950, wait = true }: { scale?: number; ms?: number; wait?: boolean } = {},
@@ -330,6 +372,8 @@ export class Showcase {
       ([x, y, scale, ms]) => {
         const root = document.getElementById("root")
         if (!root) return
+        document.documentElement.style.overflow = "hidden"
+        document.body.style.overflow = "hidden"
         const rb = root.getBoundingClientRect()
         const ox = Math.max(0, Math.min(rb.width, x - rb.left))
         const oy = Math.max(0, Math.min(rb.height, y - rb.top))
@@ -353,7 +397,13 @@ export class Showcase {
       root.style.transform = "none"
     }, ms)
     this.zoomed = false
-    if (wait) await this.page.waitForTimeout(ms + 60)
+    if (wait) {
+      await this.page.waitForTimeout(ms + 60)
+      await this.page.evaluate(() => {
+        document.documentElement.style.overflow = ""
+        document.body.style.overflow = ""
+      })
+    }
   }
 
   /** Strip the overlay and persist the storyboard contract for assembly.
@@ -364,9 +414,14 @@ export class Showcase {
    * @param extra fields a wrapper adds to the storyboard (a tutorial's lines
    *   and look). */
   async save(verified = true, extra: Record<string, unknown> = {}): Promise<string> {
+    // Capture the take's end timestamp *before* tearing down zoom/overlay so
+    // the composed video never shows an abrupt snap-back frame on exit.
+    const durationMs = this.now()
     // Clear any zoom transform so the DOM is pristine for post-take assertions.
     await this.page
       .evaluate(() => {
+        document.documentElement.style.overflow = ""
+        document.body.style.overflow = ""
         const root = document.getElementById("root")
         if (root) {
           root.style.transform = ""
@@ -393,7 +448,7 @@ export class Showcase {
           cta: this.opts.cta,
           mode: this.opts.mode ?? "promo",
           verified,
-          durationMs: this.now(),
+          durationMs,
           chapters: this.chapters,
           captions: this.captions,
           clicks: this.clicks,

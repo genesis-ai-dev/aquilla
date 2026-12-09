@@ -15,14 +15,13 @@ tutorial("add-a-language-lane", async (t) => {
 
   await t.say("add", async () => {
     const add = page.getByRole("button", { name: "Add language lane" })
-    await show.click(add, { ms: 500, hoverMs: 140, settleMs: 140 })
+    await show.click(add, { ms: 440, hoverMs: 120, settleMs: 60 })
     const language = page.getByPlaceholder(/Traditional Han/).first()
-    await language.scrollIntoViewIfNeeded()
-    await show.click(language, { ms: 400, hoverMs: 100, settleMs: 80 })
-    await language.pressSequentially("Spanish", { delay: 18 })
+    await show.click(language, { ms: 340, hoverMs: 80, settleMs: 40 })
+    await language.pressSequentially("Spanish", { delay: 12 })
     const match = page.getByRole("option", { name: /^Spanish/ }).first()
     if (await match.waitFor({ state: "visible", timeout: 2_000 }).then(() => true, () => false)) {
-      await show.click(match, { menu: true, ms: 400, hoverMs: 180, settleMs: 120 })
+      await show.click(match, { menu: true, ms: 360, hoverMs: 160, settleMs: 80 })
     }
   })
 

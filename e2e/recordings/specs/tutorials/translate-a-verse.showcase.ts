@@ -23,12 +23,11 @@ tutorial("translate-a-verse", async (t) => {
     await show.point(target)
   })
 
-  // Click to activate while unzoomed, then smoothly zoom in once on verse 6
-  // while typing and stay calmly framed through autosave and validation.
+  // Stay cleanly at 1× during typing and click-away autosave so verse 6 never
+  // clips at the bottom edge or shifts scroll on blur.
   await t.say("click", async (beat) => {
     await show.click(target, { real: false })
     await ws.activateTargetCell(EMPTY_VERSE)
-    await show.zoomTo(row, { scale: 1.25, wait: false })
     await beat.at(0.45)
     await page.keyboard.type(TRANSLATION, { delay: 24 })
   })
@@ -44,9 +43,8 @@ tutorial("translate-a-verse", async (t) => {
 
   await t.say("outro", async (beat) => {
     await ws.expectSelfValidated(EMPTY_VERSE)
+    const check = ws.validationToggle(EMPTY_VERSE)
     await beat.at(0.2)
-    await show.point(ws.validationToggle(EMPTY_VERSE))
-    await beat.at(0.72)
-    await show.zoomReset({ wait: false })
+    await show.point(check)
   })
 })

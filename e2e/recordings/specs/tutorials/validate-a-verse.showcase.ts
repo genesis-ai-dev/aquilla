@@ -22,12 +22,14 @@ tutorial("validate-a-verse", async (t) => {
     await show.point(row.locator('[data-showcase="editor.target"]').first())
   })
 
-  // Zoom in once on the validation circle and stay zoomed in for `done`.
+  // Zoom in once on the validation circle and stay rock-steady through `done`.
+  // Dispatch the click directly on the button DOM node (instead of row.hover +
+  // focus + Space) so Chromium never snaps horizontal scroll while zoomed.
   await t.say("ring", async (beat) => {
     await show.zoomTo(ring, { scale: 1.3 })
     await beat.at(0.45)
     await show.click(ring, { real: false })
-    await ws.validateCell(VERSE)
+    await ring.evaluate((el: HTMLElement) => el.click())
     await expect(ring).toHaveAttribute("aria-pressed", "true", { timeout: 10_000 })
   })
 

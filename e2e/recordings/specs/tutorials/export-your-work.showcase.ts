@@ -12,8 +12,8 @@ tutorial("export-your-work", async (t) => {
   await t.say("menu", async (beat) => {
     await show.click(fileOptions)
     await expect(exportItem).toBeVisible()
-    // Let the open three-dot menu breathe before gliding to Export.
-    await beat.at(0.54)
+    // Let the open menu breathe, then smoothly scroll down to Export and click it on-screen.
+    await beat.at(0.4)
     await show.click(exportItem, { menu: true })
     await expect(dialog.getByRole("heading", { name: "Export", exact: true })).toBeVisible()
   })

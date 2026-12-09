@@ -9,16 +9,19 @@ tutorial("export-your-work", async (t) => {
 
   await t.say("intro")
 
-  await t.say("menu", async () => {
+  await t.say("menu", async (beat) => {
     await show.click(fileOptions)
     await expect(exportItem).toBeVisible()
-    await show.click(exportItem)
+    // Let the open three-dot menu breathe before gliding to Export.
+    await beat.at(0.54)
+    await show.click(exportItem, { menu: true })
     await expect(dialog.getByRole("heading", { name: "Export", exact: true })).toBeVisible()
   })
 
   // The radio's name is its label followed by its description: match the start.
   const csv = dialog.getByRole("radio", { name: /^Bilingual CSV \(\.csv\)/ }).first()
-  await t.say("format", async () => {
+  await t.say("format", async (beat) => {
+    await beat.at(0.22)
     await show.click(csv)
     await expect(csv).toBeChecked()
   })

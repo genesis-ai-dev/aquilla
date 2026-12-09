@@ -13,26 +13,42 @@ tutorial("comment-on-a-verse", async (t) => {
 
   await t.say("intro")
 
-  await t.say("open", async () => {
-    await show.point(row.locator('[data-showcase="editor.target"]').first())
-    const addComment = await ws.openRowAction(row, "Add comment")
-    await show.click(addComment)
+  await t.say("open", async (beat) => {
+    // Hover over the verse row so its action rail reveals visibly on camera.
+    await show.point(row.locator('[data-showcase="editor.target"]').first(), { hover: true })
+    const rail = row.locator('[data-slot="cell-action-rail"]')
+    await expect(rail).toHaveAttribute("data-revealed", "true", { timeout: 5_000 })
+    const overflow = rail.locator('[data-slot="cell-action-rail-overflow"]')
+    await expect(overflow).toBeVisible({ timeout: 5_000 })
+
+    // Glide to More actions (•••) right as narration says "click More actions".
+    await beat.at(0.28)
+    await show.click(overflow, { menu: true, real: false })
+    await overflow.click({ force: true })
+
+    // Let the nested icon menu show (rendered in a Radix portal on body), then
+    // glide to Add comment as narration says it.
+    const addComment = page.locator('button[aria-label="Add comment"]').first()
+    await expect(addComment).toBeVisible({ timeout: 5_000 })
+    await beat.at(0.62)
+    await show.click(addComment, { menu: true })
     await expect(drawer).toBeVisible()
   })
 
   const composer = drawer.getByRole("textbox", { name: "New thread" })
   await t.say("write", async () => {
-    await show.click(composer)
-    await composer.pressSequentially(COMMENT, { delay: 20 })
+    await show.click(composer, { ms: 560, hoverMs: 140, settleMs: 120 })
+    await composer.pressSequentially(COMMENT, { delay: 16 })
   })
 
   const post = drawer.getByRole("button", { name: "Post" })
-  await t.say("post", async () => {
-    await show.click(post)
-    await expect(drawer.getByRole("listitem")).toContainText(COMMENT, { timeout: 10_000 })
+  await t.say("post", async (beat) => {
+    await show.click(post, { menu: true })
+    const item = drawer.getByRole("listitem").first()
+    await expect(item).toContainText(COMMENT, { timeout: 10_000 })
+    await beat.at(0.55)
+    await show.point(item)
   })
 
-  await t.say("outro", async () => {
-    await show.point(drawer.getByRole("listitem").first())
-  })
+  await t.say("outro")
 })

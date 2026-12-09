@@ -264,25 +264,56 @@ export class Showcase {
     )
   }
 
-  /** Lead the eye: glide the cursor smoothly to a target without pulsing a click ring. */
-  async point(target: Target, { ms = 520 }: { ms?: number } = {}): Promise<void> {
-    await this.cursorTo(target, { ms })
-  }
-
-  /** Glide to a target, then fire the visual click ring, audible click mark,
-   * and real click simultaneously. */
-  async click(
+  /** Lead the eye: glide the cursor smoothly to a target without pulsing a click ring.
+   * When `hover` is true, also moves the real pointer onto the target so
+   * hover-revealed controls (like row `•••` menus) appear as the cursor arrives. */
+  async point(
     target: Target,
-    { ms = 520, real = true, button = "left" }: { ms?: number; real?: boolean; button?: "left" | "right" } = {},
+    { ms = 720, hover = false }: { ms?: number; hover?: boolean } = {},
   ): Promise<void> {
     const pt = await this.resolvePoint(target)
     await this.cursorTo(pt, { ms })
+    if (hover) {
+      await this.page.mouse.move(pt.x, pt.y)
+      await this.page.waitForTimeout(180)
+    }
+  }
+
+  /** Glide smoothly to a target, hover briefly so the viewer sees the control
+   * highlighted (longer inside popup menus / dropdowns), then fire the visual
+   * click ring, audible click mark, and real click simultaneously. */
+  async click(
+    target: Target,
+    {
+      ms = 720,
+      real = true,
+      button = "left",
+      menu = false,
+      hoverMs,
+      settleMs = 280,
+    }: {
+      ms?: number
+      real?: boolean
+      button?: "left" | "right"
+      /** Set true for popup menu items, dropdown options, or nested icons so the
+       * menu stays readable and the highlighted item holds briefly before clicking. */
+      menu?: boolean
+      hoverMs?: number
+      settleMs?: number
+    } = {},
+  ): Promise<void> {
+    const pt = await this.resolvePoint(target)
+    await this.cursorTo(pt, { ms })
+    // Move the real mouse onto the target so CSS hover highlight & tooltips show.
+    await this.page.mouse.move(pt.x, pt.y)
+    const dwell = hoverMs ?? (menu ? 360 : 200)
+    if (dwell > 0) await this.page.waitForTimeout(dwell)
     await this.fireRipple(pt, "click")
     if (!real) return
     if (isLocator(target)) await target.click({ button })
     else if (typeof target === "string") await this.page.locator(this.toSelector(target)).first().click({ button })
     else await this.page.mouse.click(pt.x, pt.y, { button })
-    await this.page.waitForTimeout(180)
+    if (settleMs > 0) await this.page.waitForTimeout(settleMs)
   }
 
   /** Magnify the app smoothly around a target (visual emphasis on #root only —

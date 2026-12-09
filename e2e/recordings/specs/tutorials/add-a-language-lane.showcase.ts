@@ -6,21 +6,23 @@ tutorial("add-a-language-lane", async (t) => {
   const { page, show } = t
   await t.say("intro")
 
-  await t.say("open", async () => {
+  await t.say("open", async (beat) => {
     const card = page.getByText("Language lanes", { exact: true }).first()
     await card.scrollIntoViewIfNeeded()
+    await beat.at(0.5)
     await show.point(card)
   })
 
   await t.say("add", async () => {
     const add = page.getByRole("button", { name: "Add language lane" })
-    await show.click(add, { ms: 380 })
+    await show.click(add, { ms: 500, hoverMs: 140, settleMs: 140 })
     const language = page.getByPlaceholder(/Traditional Han/).first()
     await language.scrollIntoViewIfNeeded()
-    await language.fill("Spanish")
+    await show.click(language, { ms: 400, hoverMs: 100, settleMs: 80 })
+    await language.pressSequentially("Spanish", { delay: 18 })
     const match = page.getByRole("option", { name: /^Spanish/ }).first()
     if (await match.waitFor({ state: "visible", timeout: 2_000 }).then(() => true, () => false)) {
-      await show.click(match, { ms: 300 })
+      await show.click(match, { menu: true, ms: 400, hoverMs: 180, settleMs: 120 })
     }
   })
 
@@ -32,16 +34,18 @@ tutorial("add-a-language-lane", async (t) => {
     await show.point(name)
   })
 
-  await t.say("delivers", async () => {
+  await t.say("delivers", async (beat) => {
     await submit.scrollIntoViewIfNeeded()
     const delivers = page.getByRole("combobox", { name: /^What .* delivers$/ }).last()
     await show.click(delivers)
     const textAndAudio = page.getByRole("option", { name: "Text and audio" })
     if (await textAndAudio.waitFor({ state: "visible", timeout: 3_000 }).then(() => true, () => false)) {
-      await show.click(textAndAudio)
+      await beat.at(0.42)
+      await show.click(textAndAudio, { menu: true })
     } else {
       await page.keyboard.press("Escape")
     }
+    await beat.at(0.74)
     await show.click(submit)
   })
 

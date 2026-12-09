@@ -17,36 +17,36 @@ tutorial("translate-a-verse", async (t) => {
   await row.scrollIntoViewIfNeeded()
   await t.say("intro")
 
-  await t.say("find", async () => {
+  await t.say("find", async (beat) => {
+    await show.point(row.locator('[data-showcase="editor.source"]').first())
+    await beat.at(0.5)
     await show.point(target)
   })
 
   // Click to activate while unzoomed, then smoothly zoom in once on verse 6
   // while typing and stay calmly framed through autosave and validation.
-  await t.say("click", async () => {
+  await t.say("click", async (beat) => {
     await show.click(target, { real: false })
     await ws.activateTargetCell(EMPTY_VERSE)
     await show.zoomTo(row, { scale: 1.25, wait: false })
-    await page.keyboard.type(TRANSLATION, { delay: 28 })
+    await beat.at(0.45)
+    await page.keyboard.type(TRANSLATION, { delay: 24 })
   })
 
-  await t.say("save", async () => {
-    // Leaving the cell saves it: wait for the server to take the write.
-    const saved = page.waitForResponse(
-      (response) => response.ok() && response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/events"),
-      { timeout: 20_000 },
-    )
+  await t.say("save", async (beat) => {
+    await beat.at(0.15)
     // Click a neutral spot in the source text column (well below the editable
     // verse label header) so autosave triggers cleanly without entering label edit.
     await clickOutsideTarget(row, show)
-    await saved
-    await expect(target).toContainText(TRANSLATION)
+    await expect(target).toContainText(TRANSLATION, { timeout: 20_000 })
     await expect(row.locator("input")).toHaveCount(0)
   })
 
-  await t.say("outro", async () => {
+  await t.say("outro", async (beat) => {
     await ws.expectSelfValidated(EMPTY_VERSE)
+    await beat.at(0.2)
     await show.point(ws.validationToggle(EMPTY_VERSE))
+    await beat.at(0.72)
     await show.zoomReset({ wait: false })
   })
 })

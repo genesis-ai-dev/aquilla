@@ -13,17 +13,18 @@ tutorial("find-help", async (t) => {
 
   await t.say("intro")
 
-  await t.say("menu", async () => {
+  await t.say("menu", async (beat) => {
     await show.click(helpMenu)
     await expect(helpItem).toBeVisible()
-    await show.point(helpItem)
+    await beat.at(0.62)
+    await show.point(helpItem, { hover: true })
   })
 
   await t.say("opens", async () => {
     // The Help link opens a new tab. A take films one tab, so this tab goes to
     // the address the new one opened, which looks the same on screen.
     const newTab = page.context().waitForEvent("page")
-    await show.click(helpItem)
+    await show.click(helpItem, { menu: true, ms: 420, hoverMs: 140 })
     const tab = await newTab
     await tab.waitForURL((url) => url.href.startsWith(HELP_SITE))
     const opened = tab.url()
@@ -35,14 +36,15 @@ tutorial("find-help", async (t) => {
   await t.say("ask", async () => {
     const ask = page.getByRole("textbox", { name: "Ask about Aquilla" })
     await show.click(ask)
-    await ask.pressSequentially(QUESTION, { delay: 30 })
+    await ask.pressSequentially(QUESTION, { delay: 26 })
     await expect(ask).toHaveValue(QUESTION)
   })
 
-  await t.say("browse", async () => {
+  await t.say("browse", async (beat) => {
     await show.click(page.getByRole("link", { name: "Browse the guides" }))
     const guide = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Your first project" })
     await expect(guide).toBeVisible()
+    await beat.at(0.55)
     await show.point(guide)
   })
 
@@ -50,15 +52,16 @@ tutorial("find-help", async (t) => {
     const search = page.getByRole("button", { name: "Search" })
     await show.click(search)
     const results = page.getByRole("dialog")
-    await page.keyboard.type("export", { delay: 50 })
+    await page.keyboard.type("export", { delay: 45 })
     await expect(results.getByText(/results for export/)).toBeVisible({ timeout: 10_000 })
     await expect(results.getByText("Exporting your work").first()).toBeVisible()
   })
 
-  await t.say("outro", async () => {
+  await t.say("outro", async (beat) => {
     await page.keyboard.press("Escape")
     await page.goto(appUrl)
     await page.locator('[data-showcase="editor.source"]').first().waitFor({ state: "visible", timeout: 30_000 })
-    await show.point(helpMenu)
+    await beat.at(0.5)
+    await show.point(helpMenu, { hover: true })
   })
 })

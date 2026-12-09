@@ -30,7 +30,7 @@ tutorial("terminology", async (t) => {
 
   await t.say("intro")
 
-  await t.say("select", async () => {
+  await t.say("select", async (beat) => {
     // Select "Word" in verse 1's source, as a reader would: a drag across it.
     const w = await wordBox(page, '[data-showcase="editor.source"]', "Word")
     const y = w.y + w.height / 2
@@ -41,15 +41,17 @@ tutorial("terminology", async (t) => {
     await page.mouse.up()
     const addTo = page.getByRole("button", { name: "Add to terminology" }).first()
     await expect(addTo).toBeVisible()
-    await show.click(addTo)
+    await beat.at(0.55)
+    await show.click(addTo, { menu: true })
   })
 
-  await t.say("render", async () => {
+  await t.say("render", async (beat) => {
     const rendering = page.getByRole("textbox", { name: "Rendering for new concept" })
     await expect(rendering).toBeVisible()
-    await show.click(rendering)
-    await rendering.pressSequentially("Parole", { delay: 35 })
-    await show.click(page.getByRole("button", { name: "Add term" }).last(), { ms: 380 })
+    await show.click(rendering, { ms: 560, hoverMs: 140, settleMs: 120 })
+    await rendering.pressSequentially("Parole", { delay: 30 })
+    await beat.at(0.62)
+    await show.click(page.getByRole("button", { name: "Add term" }).last())
   })
 
   const term = page.locator('[data-showcase="editor.source"]').getByRole("button", { name: "Word" }).first()
@@ -65,11 +67,14 @@ tutorial("terminology", async (t) => {
 
   await t.say("missed", async () => {
     // A translation of verse 1 that uses another word for it.
+    const row = ws.cellRow(0)
+    const targetCell = row.locator('[data-cell-type="target"]').first()
+    await show.click(targetCell, { real: false, ms: 560, hoverMs: 140 })
     await ws.activateTargetCell(0)
     await page.keyboard.press("ControlOrMeta+a")
     await page.keyboard.type("Au commencement était le Verbe, et le Verbe était avec Dieu, et le Verbe était Dieu.", { delay: 8 })
-    await clickOutsideTarget(ws.cellRow(0))
-    await expect(page.locator('[data-cell-type="target"]').first()).toContainText("le Verbe")
+    await clickOutsideTarget(row)
+    await expect(targetCell).toContainText("le Verbe")
     const box = await term.boundingBox()
     if (box) {
       // Keep cursor below the amber underline so the underline stays clear.
@@ -78,8 +83,9 @@ tutorial("terminology", async (t) => {
   })
 
   // Ease smoothly back out as we open the Terminology page in the sidebar.
-  await t.say("page", async () => {
+  await t.say("page", async (beat) => {
     await show.zoomReset()
+    await beat.at(0.45)
     const terminologyLink = page.getByText("Terminology", { exact: true }).first()
     await show.click(terminologyLink)
     await expect(page.getByText("Parole").first()).toBeVisible()

@@ -16,22 +16,25 @@ tutorial("living-memory", async (t) => {
   })
 
   const parts = page.getByText("Instructions", { exact: true }).first()
-  await t.say("parts", async () => {
+  await t.say("parts", async (beat) => {
+    await beat.at(0.25)
     await show.point(parts)
   })
 
   const box = page.getByPlaceholder(/^For example: Plain/)
-  await t.say("instructions", async () => {
+  await t.say("instructions", async (beat) => {
     await show.click(parts)
     await expect(box).toBeVisible()
-    await show.click(box)
-    await box.pressSequentially(INSTRUCTIONS, { delay: 18 })
+    await beat.at(0.28)
+    await show.click(box, { ms: 560, hoverMs: 140, settleMs: 120 })
+    await box.pressSequentially(INSTRUCTIONS, { delay: 16 })
     await expect(box).toHaveValue(INSTRUCTIONS)
   })
 
   await t.say("saves")
 
-  await t.say("outro", async () => {
+  await t.say("outro", async (beat) => {
+    await beat.at(0.35)
     // Return to the Living Memory overview so viewers see Instructions populated.
     await show.click(sidebarLink)
     await expect(page.getByRole("heading", { name: "Living Memory" })).toBeVisible()

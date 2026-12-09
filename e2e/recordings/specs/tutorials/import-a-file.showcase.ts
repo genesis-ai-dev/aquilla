@@ -14,10 +14,11 @@ tutorial("import-a-file", async (t) => {
     await expect(dialog.getByText("What are you importing?")).toBeVisible()
   })
 
-  await t.say("choose", async () => {
+  await t.say("choose", async (beat) => {
     const newSource = dialog.getByRole("radio", { name: "New source text" })
     const upload = dialog.getByRole("button", { name: /^Upload files/ })
-    await show.point(newSource)
+    await show.point(newSource, { hover: true })
+    await beat.at(0.48)
     await show.click(upload)
   })
 

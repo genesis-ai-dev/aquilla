@@ -63,6 +63,16 @@ export function guessSpokenMs(text: string): number {
  * are the Showcase's (`show`); the app is driven with the e2e page objects, so
  * a tutorial clicks what a test clicks.
  */
+export interface SayBeat {
+  /** Exact spoken audio duration (ms) of the current line (excluding trailing breath). */
+  readonly speechMs: number
+  /** Wait until `fraction` (0..1) of the current line's speech has elapsed, so
+   * multi-step cursor glides and menu clicks land in sync with the narrator. */
+  at(fraction: number): Promise<void>
+  /** Calm fixed dwell (ms) so a newly opened popup menu or state is readable. */
+  pause(ms: number): Promise<void>
+}
+
 export class Tutorial {
   readonly page: Page
   readonly show: Showcase
@@ -88,16 +98,21 @@ export class Tutorial {
 
   /**
    * Say one of the video's lines (catalog.ts) and hold while it is said.
-   * `during` is what happens on screen as it is said: it starts with the line,
-   * and `say` returns when both the voice and the action have finished. An
-   * action that runs between two lines is dead air; put it in a line.
+   * `during` receives a `SayBeat` synced to this line's exact voice duration:
+   * use `beat.at(0.5)` to pace a second click or menu choice right when the
+   * narrator reaches that clause.
    */
-  async say(key: string, during?: () => Promise<void>, opts: { breathMs?: number } = {}): Promise<void> {
+  async say(
+    key: string,
+    during?: (beat: SayBeat) => Promise<void>,
+    opts: { breathMs?: number } = {},
+  ): Promise<void> {
     const text = this.def.lines[key]
     if (!text) throw new Error(`tutorial ${this.def.id}: no line "${key}" in catalog.ts`)
     const spoken = this.voice[hashText(text)]
     const breathMs = opts.breathMs ?? BREATH_MS
-    const ms = (spoken?.durationMs ?? guessSpokenMs(text)) + breathMs
+    const speechMs = spoken?.durationMs ?? guessSpokenMs(text)
+    const ms = speechMs + breathMs
     // The app's screen is its #root; a page that is not the app (the help
     // site) is read whole.
     const app = this.page.locator("#root")
@@ -105,11 +120,23 @@ export class Tutorial {
     const rawSnapshot = await screen.ariaSnapshot()
     this.rawScreens.push({ key, text: rawSnapshot })
     this.screens.push(steadyScreen(rawSnapshot))
-    this.lines.push({ key, text, t: Date.now() - this.startedAt, ms, voiced: Boolean(spoken) })
+    const lineStartedAt = Date.now()
+    this.lines.push({ key, text, t: lineStartedAt - this.startedAt, ms, voiced: Boolean(spoken) })
     const held = this.show.caption(text, { holdMs: ms })
     if (!during) return held
+    const beat: SayBeat = {
+      speechMs,
+      at: async (fraction: number) => {
+        const clamped = Math.max(0, Math.min(1, fraction))
+        const remaining = Math.round(speechMs * clamped) - (Date.now() - lineStartedAt)
+        if (remaining > 0) await this.page.waitForTimeout(remaining)
+      },
+      pause: async (dwellMs: number) => {
+        if (dwellMs > 0) await this.page.waitForTimeout(dwellMs)
+      },
+    }
     // Let both finish, so a failed action does not leave the caption half held.
-    const [hold, action] = await Promise.allSettled([held, during()])
+    const [hold, action] = await Promise.allSettled([held, during(beat)])
     if (action.status === "rejected") throw action.reason
     if (hold.status === "rejected") throw hold.reason
   }

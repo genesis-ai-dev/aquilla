@@ -36,29 +36,36 @@ tutorial("link-a-source", async (t) => {
     await show.point(page.getByText("Jean — Kreyòl Draft").first())
   })
 
-  await t.say("open", async () => {
+  await t.say("open", async (beat) => {
     const importButton = page.getByRole("button", { name: /^Import$/ }).first()
     await show.click(importButton)
     const fromProject = page.getByRole("button", { name: /^From another project/ })
     await expect(fromProject).toBeVisible()
-    await show.click(fromProject, { ms: 380 })
+    await beat.at(0.5)
+    await show.click(fromProject, { menu: true })
   })
 
-  await t.say("choose", async () => {
-    const dialog = page.getByRole("dialog").first()
+  const dialog = page.getByRole("dialog").first()
+  await t.say("choose", async (beat) => {
     const picker = dialog.getByRole("combobox", { name: "Source project" })
-    await show.click(picker)
-    await show.click(page.getByRole("option", { name: /Plainspeak/ }).first(), { ms: 350 })
+    await show.click(picker, { ms: 560 })
+    const option = page.getByRole("option", { name: /Plainspeak/ }).first()
+    await expect(option).toBeVisible()
+    await beat.at(0.24)
+    await show.click(option, { menu: true, ms: 500, hoverMs: 260, settleMs: 180 })
     const targets = dialog.getByText("One of its targets").first()
-    await show.click(targets, { ms: 380 })
-    await show.point(dialog.getByText("Which of its translations?").first())
+    await beat.at(0.5)
+    await show.click(targets, { ms: 540, hoverMs: 200, settleMs: 180 })
+    await beat.at(0.76)
+    await show.point(dialog.getByText("Which of its translations?").first(), { ms: 540 })
   })
 
-  await t.say("review", async () => {
+  await t.say("review", async (beat) => {
     await show.click(page.getByRole("button", { name: /^Review what will be added/ }))
     const confirm = page.getByText(/^Link to John — Plainspeak Draft\?/)
     await expect(confirm).toBeVisible()
-    await show.click(page.getByRole("button", { name: "Link source project" }), { ms: 380 })
+    await beat.at(0.58)
+    await show.click(page.getByRole("button", { name: "Link source project" }))
   })
 
   await t.say("linked", async () => {
@@ -69,16 +76,19 @@ tutorial("link-a-source", async (t) => {
       john.waitFor({ state: "visible", timeout: 25_000 }),
     ])
     if (!(await firstSource.isVisible())) {
-      await show.click(john, { ms: 380 })
+      await show.click(john)
     }
     await expect(firstSource).toBeVisible({ timeout: 20_000 })
     const rename = page.getByText(/apply friendly names\?/)
     if (await rename.isVisible().catch(() => false)) {
       await page.getByRole("button", { name: "Dismiss" }).filter({ visible: true }).first().click()
     }
+    const row = ws.cellRow(1)
+    const targetCell = row.locator('[data-cell-type="target"]').first()
+    await show.click(targetCell, { real: false, ms: 560, hoverMs: 140 })
     await ws.activateTargetCell(1)
-    await page.keyboard.type("Li te la nan kòmansman an avèk Bondye.", { delay: 10 })
-    await clickOutsideTarget(ws.cellRow(1))
+    await page.keyboard.type("Li te la nan kòmansman an avèk Bondye.", { delay: 12 })
+    await clickOutsideTarget(row)
   })
 
   const revised = page.getByText("Elle était au commencement auprès de Dieu.").first()

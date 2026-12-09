@@ -24,9 +24,11 @@ tutorial("media-view", async (t) => {
     await show.point(page.getByText("Source text", { exact: true }).first())
   })
 
-  await t.say("below", async () => {
+  await t.say("below", async (beat) => {
     await show.zoomReset()
+    await beat.at(0.32)
     await show.point(page.getByRole("tab", { name: "Text" }).filter({ visible: true }).last())
+    await beat.at(0.68)
     await show.point(page.getByRole("tab", { name: "Station" }))
   })
 

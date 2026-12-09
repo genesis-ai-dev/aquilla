@@ -103,6 +103,13 @@ export const type = {
   speedButton: t(fonts.grotBold, 16, 1.2), // .ls-ctl .sp
   ctlLabel: t(fonts.grotSemi, 12, 1.3), // .ls-ctl .rep small
   miniTitle: t(fonts.grotSemi, 15.5, 1.25), // .mini b
+  // Area 6 (media)
+  mediaTime: t(fonts.grotBold, 23, 1.2), // .tl-time b
+  mediaTotal: t(fonts.grot, 23, 1.2), // .tl-time span
+  mediaSub: t(fonts.grot, 17, 1.3), // .tl-time small
+  filmWords: t(fonts.litText, 21, 1.38), // .film-cap (words under the film)
+  bigLine: t(fonts.litText, 25, 1.4), // .tl-big (the verse under the playhead, no film)
+  toolLabel: t(fonts.grotSemi, 14.5, 1.2), // .tl-dock b, .tl-tools b
 } satisfies Record<string, TypeStyle>
 
 export type TypeName = keyof typeof type

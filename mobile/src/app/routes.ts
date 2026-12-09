@@ -31,6 +31,7 @@ export type Routes = {
   ReadThrough: { chapterId: string }
   Listen: { lineId: string }
   Station: { takeId: string }
+  Media: { chapterId: string }
   // Audio: sheets
   Takes: { lineId: string }
   TakeMenu: { takeId: string }
@@ -38,6 +39,8 @@ export type Routes = {
   RecordTrack: { lineId: string }
   ListenOptions: undefined
   ListenSpeed: undefined
+  MediaMenu: { chapterId: string }
+  MoveClip: { takeId: string }
   /** A function that keeps its place here but whose screen another area designs. */
   Elsewhere: { title: string; text: string }
 }

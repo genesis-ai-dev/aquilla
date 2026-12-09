@@ -5,6 +5,7 @@
 // (after a 3-2-1, q207), tap to stop, listen back, trim with two handles, then Keep (and go to the next line, q208)
 // or Retake. Every take is a file on the phone first and uploads later, so recording works offline.
 
+import { RecorderFilm } from './FilmPanel'
 import { useEffect, useRef, useState } from 'react'
 import { useSafeAreaInsets, View } from 'nitro-ui-renderer'
 import { usePalette } from '../../design/aquilla'
@@ -122,6 +123,10 @@ export function RecordScreen() {
   const track = audioStore.recordTrack
   const trackName = track === 'main' ? 'main track' : (audioStore.tracks.find((t) => t.id === track)?.name ?? track).toLowerCase()
   const reviewKey = got ? `review|${got.file}` : ''
+  // The film plays along from the moment recording starts (m-record-film)
+  const recSince = useRef<number | undefined>(undefined)
+  if (R.phase === 'rec' && recSince.current === undefined) recSince.current = Date.now()
+  if (R.phase !== 'rec') recSince.current = undefined
   const reviewing = playback.key === reviewKey && playback.isPlaying
   const advance = settings.nextAfterKeep && at < lines.length - 1
   // A timed line (m-record-film-idle, -film, -film-amber, -film-over): the take should fit its window in the film
@@ -342,6 +347,9 @@ export function RecordScreen() {
         {canRecord ? <RoundButton icon="settings-2" onPress={() => nav.navigate('RecordSettings', { locked: !!got })} /> : <View layout={{ width: 42 }} />}
       </View>
 
+      {/* .rc-film — the line's scene in the film, playback only (q214: a still until it is loaded) */}
+      <RecorderFilm lineId={line.id} recordingSince={recSince.current} reviewTake={got ? { key: reviewKey, trimStart: trim[0] } : undefined} />
+      <View layout={{ height: 12 }} />
       {/* .rc-src — the source on its pale blue panel, with its play and the fold */}
       <View style={{ background: p.wash, cornerRadius: 22 }} layout={{ marginHorizontal: 12, paddingTop: 4, paddingBottom: sourceOpen ? 14 : 4, paddingLeft: 18, paddingRight: 8 }}>
         <View layout={{ flexDirection: 'row', alignItems: 'center', height: 40, gap: 8 }}>

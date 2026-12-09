@@ -100,7 +100,7 @@ internal class TimelineCanvas(context: Context) : View(context) {
   private var rate = 1.0
   private var syncedAt = 0L
   private var syncedT = 0.0
-  private var pps = 60.0 // points per second
+  private var pps = 90.0 // points per second
 
   // picking and editing
   private var selected = ""
@@ -223,7 +223,6 @@ internal class TimelineCanvas(context: Context) : View(context) {
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
     layoutRows()
-    if (pps < minPps()) pps = minPps()
   }
 
   /** Fixed rows keep their height; rows that grow share what is left (the tracks fill the phone). */
@@ -238,6 +237,15 @@ internal class TimelineCanvas(context: Context) : View(context) {
       val h = row.fixed + if (grow > 0) spare * row.weight / grow else 0f
       row.bottom = row.body + h
       y = row.bottom + 2 * d
+    }
+    // the system's back swipe would steal a grip dragged at the screen's edge: keep the recordings row's edges
+    // for the timeline (Android allows 200 dp a side)
+    val dub = rows.firstOrNull { it.kind == "audio" }
+    if (dub != null && width > 0 && android.os.Build.VERSION.SDK_INT >= 29) {
+      val top = dub.body.toInt()
+      val bottom = min(dub.bottom, dub.body + 200 * d).toInt()
+      val edge = (48 * d).toInt()
+      systemGestureExclusionRects = listOf(Rect(0, top, edge, bottom), Rect(width - edge, top, width, bottom))
     }
   }
 
@@ -284,7 +292,7 @@ internal class TimelineCanvas(context: Context) : View(context) {
 
   private fun drawRuler(canvas: Canvas, left: Double, right: Double) {
     val steps = doubleArrayOf(0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0)
-    val step = steps.firstOrNull { it * pps >= 70 } ?: 600.0
+    val step = steps.firstOrNull { it * pps >= 150 } ?: 600.0
     text.typeface = plain
     text.textSize = 13 * d
     text.color = cQuiet
@@ -691,7 +699,7 @@ internal class TimelineCanvas(context: Context) : View(context) {
           }
           2, 3, 4 -> {
             val c = clips.firstOrNull { it.id == selected }
-            if (c != null) {
+            if (c != null && e.actionMasked == MotionEvent.ACTION_UP) {
               val kind = when (was) { 2 -> "start"; 3 -> "end"; else -> "move" }
               // keep the new place drawn until the screen sends the changed model
               when (was) {

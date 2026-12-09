@@ -123,6 +123,8 @@ export type AudioSettings = {
   follow: boolean
   /** Original-quality voices; off plays the smaller compressed copy (faster on a weak connection). */
   fullQuality: boolean
+  /** The timeline snaps a moved or trimmed clip to line edges, the playhead and other clips. */
+  snap: boolean
 }
 
 export const defaultAudioSettings: AudioSettings = {
@@ -139,6 +141,7 @@ export const defaultAudioSettings: AudioSettings = {
   skipEmpty: true,
   follow: true,
   fullQuality: false,
+  snap: true,
 }
 
 export type AudioPolicy = {

@@ -183,13 +183,21 @@ export function projectsResultError(result: Exclude<ProjectsResult, { ok: true }
  * GET /api/v2/projects — returns a discriminated result so callers can
  * distinguish a successful-but-empty list from a backend failure.
  * Pass `orgId` to scope the list to a specific org (appends `?orgId=N`).
+ *
+ * `timeoutMs` aborts a request that gets no answer in time and reports it as
+ * `unreachable`, the same as a refused connection. Without it a stalled
+ * network (captive portal, Wi-Fi with no route) holds the request until the
+ * browser's own timeout, about a minute in WebKit.
  */
 export async function fetchAccessibleProjectsResult(
   jwt: string,
   orgId?: number,
   apiUrl: string = FRONTIER_API_URL,
   minRole?: number,
+  { timeoutMs }: { timeoutMs?: number } = {},
 ): Promise<ProjectsResult> {
+  const controller = timeoutMs == null ? null : new AbortController()
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null
   try {
     const params = new URLSearchParams()
     if (orgId != null) params.set("orgId", String(orgId))
@@ -199,6 +207,7 @@ export async function fetchAccessibleProjectsResult(
     const res = await fetch(url, {
       method: "GET",
       headers: { Authorization: `Bearer ${jwt}` },
+      signal: controller?.signal,
     })
     if (!res.ok) {
       const reason = res.status === 401 ? "unauthenticated" : res.status === 403 ? "forbidden" : "error"
@@ -207,8 +216,10 @@ export async function fetchAccessibleProjectsResult(
     const body = (await res.json()) as { projects?: CloudProjectSummary[] }
     return { ok: true, projects: body.projects ?? [] }
   } catch {
-    // Network error — server unreachable.
+    // Network error or timeout — server unreachable.
     return { ok: false, reason: "unreachable" }
+  } finally {
+    if (timer != null) clearTimeout(timer)
   }
 }
 

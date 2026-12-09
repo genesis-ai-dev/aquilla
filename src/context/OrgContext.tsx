@@ -82,6 +82,13 @@ const OrgContext = createContext<OrgContextValue | null>(null)
 const OFFLINE_RETRY_MS = 30_000
 
 /**
+ * Desktop: how long the project directory may take before it counts as
+ * unreachable. The offline view waits for it, and a stalled network would
+ * otherwise hold it for WebKit's ~60 s default. Matches `listMyOrgs`.
+ */
+const DESKTOP_DIRECTORY_TIMEOUT_MS = 15_000
+
+/**
  * Desktop, expired session: the cached lists stand in only while the probe
  * says offline. Online, sign-in follows (ExpiredSessionGate); before the first
  * probe, wait rather than paint either answer — but only for a bounded time,
@@ -309,7 +316,9 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     setAccessibleProjectsError(null)
     const promise = (async () => {
       try {
-        const result = await fetchAccessibleProjectsResult(jwt)
+        const result = await fetchAccessibleProjectsResult(jwt, undefined, undefined, undefined, {
+          timeoutMs: isTauriRuntime() ? DESKTOP_DIRECTORY_TIMEOUT_MS : undefined,
+        })
         if (!result.ok) {
           if (result.reason === "unauthenticated") {
             void notifySessionExpiredIfCurrent(jwt)

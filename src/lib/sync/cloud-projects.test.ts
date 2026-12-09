@@ -3,6 +3,7 @@ import { describe, it, expect, vi, afterEach } from "vitest"
 import {
   createCloudProject,
   fetchAccessibleProjects,
+  fetchAccessibleProjectsResult,
   fetchOrgDeletedFiles,
   listProjectsPage,
   minimalProjectRecord,
@@ -70,6 +71,34 @@ describe("fetchAccessibleProjects", () => {
 
     global.fetch = vi.fn(async () => { throw new Error("offline") }) as unknown as typeof fetch
     expect(await fetchAccessibleProjects("jwt", undefined, API)).toEqual([])
+  })
+
+  it("reports a request that outlasts timeoutMs as unreachable", async () => {
+    vi.useFakeTimers()
+    try {
+      // A stalled network: no answer until the request is aborted.
+      global.fetch = vi.fn((_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
+        }),
+      ) as unknown as typeof fetch
+      let settled = false
+      const pending = fetchAccessibleProjectsResult("jwt", undefined, API, undefined, { timeoutMs: 15_000 })
+      void pending.then(() => { settled = true })
+      await vi.advanceTimersByTimeAsync(14_999)
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await pending).toEqual({ ok: false, reason: "unreachable" })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("sends no abort signal without timeoutMs", async () => {
+    const fetchMock = mockFetch(200, { projects: [] })
+    global.fetch = fetchMock as unknown as typeof fetch
+    await fetchAccessibleProjectsResult("jwt", undefined, API)
+    expect(fetchMock.mock.calls[0][1]!.signal).toBeUndefined()
   })
 })
 

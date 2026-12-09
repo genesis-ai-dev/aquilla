@@ -126,6 +126,16 @@ describe("OrgProvider offline fallback (desktop)", () => {
     expect(screen.getByTestId("projects-error").textContent).toBe("none")
   })
 
+  it("bounds the directory request, which the offline view waits for", async () => {
+    // A stalled network would otherwise hold the directory — and so the
+    // offline view — until WebKit's own ~60 s timeout.
+    listMyOrgs.mockResolvedValue([memberOrg])
+    fetchAccessibleProjects.mockResolvedValue({ ok: true, projects: [] })
+    renderProvider()
+    await waitFor(() => expect(fetchAccessibleProjects).toHaveBeenCalled())
+    expect(fetchAccessibleProjects.mock.calls[0][4]).toEqual({ timeoutMs: 15_000 })
+  })
+
   it("still reports a server error, which the cache can't answer for", async () => {
     rememberOrgDirectory("anna", { orgs: [memberOrg], guestOrgs: [] })
     listMyOrgs.mockRejectedValue(new UserError(500, "", "org"))

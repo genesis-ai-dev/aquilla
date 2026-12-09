@@ -1,6 +1,6 @@
 import type { MouseEventHandler, ReactNode } from "react"
 import { useEditorState, type Editor as TiptapEditor } from "@tiptap/react"
-import { Bold, Code, Italic, Strikethrough, Underline as UnderlineIcon } from "lucide-react"
+import { Bold, Code, Highlighter, Italic, Strikethrough, Underline as UnderlineIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { WordsThatFitMenu } from "@/components/WordsThatFitMenu"
@@ -8,7 +8,7 @@ import type { ForecastClient } from "@/lib/forecast/forecast-client"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { cn } from "@/lib/utils"
 
-const MARKS = ["bold", "italic", "underline", "strike", "code"] as const
+const MARKS = ["bold", "italic", "underline", "strike", "highlight", "code"] as const
 type Mark = (typeof MARKS)[number]
 
 /** Bit 0 = "there is a selection"; bits 1.. = which of MARKS are active on it. */
@@ -107,6 +107,13 @@ export function FormattingMarkButtons({ editor }: { editor: TiptapEditor }) {
         t("editor.format.strikethrough"),
         <Strikethrough className="h-3 w-3" />,
         () => editor.chain().focus().toggleStrike().run(),
+      )}
+      {markButton(
+        "highlight",
+        t("editor.format.highlight"),
+        t("editor.format.highlightTooltip"),
+        <Highlighter className="h-3 w-3" />,
+        () => editor.chain().focus().toggleMark("highlight").run(),
       )}
       {markButton(
         "code",

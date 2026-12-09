@@ -121,7 +121,7 @@ export function markedPromptSource(cell: MarkedCompletionCell, fallbackSource: s
 
 /** The mark tags (with or without attributes) and line breaks an answer may
  *  carry: the only tags the fallback removes. */
-const MARK_TAG_RE = /<\/?(?:b|i|u|s|strong|em|strike)\b[^<>]*>|<br\s*\/?>/gi
+const MARK_TAG_RE = /<\/?(?:b|i|u|s|strong|em|strike|mark)\b[^<>]*>|<br\s*\/?>/gi
 
 /** An answer's words with its mark tags removed (a `<br>` is a line break);
  *  any other `<…>` is text and stays. */

@@ -104,18 +104,24 @@ export function spansToRunXml(spans: Span[], baseRprXml: string | null): string 
  * The `<w:rPr>` for a stretch of translation: the base run look with the
  * stretch's marks switched on. Returns "" when there is nothing to write.
  */
-export function rPrWithMarks(baseRprXml: string | null, marks: ReadonlySet<Mark>, highlight?: string | null): string {
+export function rPrWithMarks(baseRprXml: string | null, marks: ReadonlySet<Mark>, highlightXml?: string): string {
   const applied = RUN_MARKS.filter((m) => marks.has(m))
-  // A highlight is written in the source paragraph's own colour when it had one.
-  const tagOf = (m: Mark) =>
-    m === "h" && highlight ? `<w:highlight w:val="${escapeXml(highlight).replace(/"/g, "&quot;")}"/>` : (MARK_TO_TAG[m] as string)
+  // A highlight is written as the source's own highlighting element when there
+  // is one (`w:highlight` with its colour, or a coloured `w:shd`); else yellow.
+  const elementOf = (m: Mark) =>
+    m === "h" && highlightXml ? (/^<w:shd\b/.test(highlightXml) ? "shd" : "highlight") : (MARK_TO_ELEMENT[m] as string)
+  const tagOf = (m: Mark) => (m === "h" && highlightXml ? highlightXml : (MARK_TO_TAG[m] as string))
   if (!baseRprXml) {
-    return applied.length > 0 ? `<w:rPr>${applied.map(tagOf).join("")}</w:rPr>` : ""
+    if (applied.length === 0) return ""
+    // Built through setRprChild so the properties land in schema order.
+    let rPr = "<w:rPr></w:rPr>"
+    for (const m of applied) rPr = setRprChild(rPr, elementOf(m), tagOf(m))
+    return rPr
   }
   // Replace any same-property flag the base already carries (AQU-1719); a
   // self-closed base (<w:rPr/>) is expanded.
   let rPr = baseRprXml
-  for (const m of applied) rPr = setRprChild(rPr, MARK_TO_ELEMENT[m] as string, tagOf(m))
+  for (const m of applied) rPr = setRprChild(rPr, elementOf(m), tagOf(m))
   return /<w:rPr\b[^>]*\/>$/.test(rPr.trim()) ? "<w:rPr></w:rPr>" : rPr
 }
 

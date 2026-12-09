@@ -7,7 +7,7 @@ import { describe, it, expect } from "vitest"
 import JSZip from "jszip"
 import { exportDocx } from "./docx"
 import { extractDocxStrings } from "@/lib/parsers/docx"
-import { parseMarkedHtml } from "@/lib/completion/docx-marks"
+import { normalizeMarkedReply, parseMarkedHtml } from "@/lib/completion/docx-marks"
 import { sanitizeEditorHtml } from "@/lib/richtext/editor-content"
 
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
@@ -83,5 +83,59 @@ describe("Word highlighting", () => {
       { group: "g0", translated: "Réécrivez tout ce paragraphe.", translatedHtml: "<mark>Réécrivez tout ce paragraphe.</mark>" },
     ])
     expect(runs(xml)).toEqual([["Réécrivez tout ce paragraphe.", "yellow"]])
+  })
+
+  // Review of cc62fea70.
+  it("is not read from a tracked change's old look (a highlight removed with Track Changes on)", async () => {
+    const raw = await docx(
+      `<w:p>${run("Plain ")}${run("word", '<w:rPr><w:rPrChange w:id="1" w:author="E"><w:rPr><w:highlight w:val="yellow"/><w:b/></w:rPr></w:rPrChange></w:rPr>')}${run(" end.")}</w:p>`,
+    )
+    expect((await extractDocxStrings(raw))[0].originalHtml).toBeUndefined()
+  })
+
+  it("is read from a Google Docs run shading, and written back as that shading", async () => {
+    const shd = '<w:rPr><w:shd w:fill="ffff00" w:val="clear"/></w:rPr>'
+    const raw = await docx(`<w:p>${run("Adapt ")}${run("this example", shd)}${run(" for your region.")}</w:p>`)
+    expect((await extractDocxStrings(raw))[0].originalHtml).toBe("Adapt <mark>this example</mark> for your region.")
+    const xml = await exported(raw, [
+      { group: "g0", translated: "Adaptez cet exemple à votre région.", translatedHtml: "Adaptez <mark>cet exemple</mark> à votre région." },
+    ])
+    expect(xml).toMatch(/<w:shd w:fill="ffff00" w:val="clear"\/><\/w:rPr><w:t[^>]*>cet exemple</)
+  })
+
+  it("keeps each highlight's own colour, in order", async () => {
+    const raw = await docx(`<w:p>${run("Check ")}${run("this", HL("green"))}${run(" and ")}${run("that", HL("red"))}${run(".")}</w:p>`)
+    const xml = await exported(raw, [
+      { group: "g0", translated: "Vérifiez ceci et cela.", translatedHtml: "Vérifiez <mark>ceci</mark> et <mark>cela</mark>." },
+    ])
+    expect(runs(xml).filter(([, c]) => c !== null)).toEqual([["ceci", "green"], ["cela", "red"]])
+  })
+
+  it("lets the translator clear part of a wholly highlighted paragraph", async () => {
+    const raw = await docx(`<w:p>${run("Rewrite this whole paragraph.", HL("yellow"))}</w:p>`)
+    const xml = await exported(raw, [
+      { group: "g0", translated: "Réécrivez tout.", translatedHtml: "<mark>Réécrivez</mark> tout." },
+    ])
+    expect(runs(xml)).toEqual([["Réécrivez", "yellow"], [" tout.", null]])
+  })
+
+  it("writes run properties in schema order (highlight before underline)", async () => {
+    const raw = await docx(`<w:p>${run("Plain text here.")}</w:p>`)
+    const xml = await exported(raw, [
+      { group: "g0", translated: "Texte simple ici.", translatedHtml: "<u><mark>Texte</mark></u> simple ici." },
+    ])
+    expect(xml).toContain('<w:highlight w:val="yellow"/><w:u w:val="single"/>')
+  })
+
+  it("a draft the checks refuse keeps its words, with no <mark> left as text", () => {
+    const cell = {
+      id: "c1",
+      original: "Adapt this example.",
+      originalHtml: "Adapt <mark>this example</mark>.",
+      metadata: { aquillaImport: { sourceLocator: { kind: "package-block", memberPath: "word/document.xml", blockPath: "w:p[1]", segment: 1 } } },
+    }
+    const out = normalizeMarkedReply(cell, "Adaptez <mark>cet exemple</b>.")
+    expect(JSON.stringify(out)).not.toContain("mark&gt;")
+    expect(JSON.stringify(out)).not.toContain("<mark>cet")
   })
 })

@@ -345,19 +345,32 @@ function marksOf(rPr: XmlElement | undefined): ReadonlySet<DocxMark> {
   if (isToggleOn(rPr, "w:i")) marks.add("i")
   if (isUnderlineOn(rPr)) marks.add("u")
   if (isToggleOn(rPr, "w:strike")) marks.add("s")
-  if (highlightOf(rPr) !== null) marks.add("h")
+  if (highlightElementOf(rPr) !== undefined) marks.add("h")
   return marks.size === 0 ? NO_MARKS : marks
 }
 
-/** A run's highlight colour (`w:highlight`, ST_HighlightColor), or null when it
- *  has none (`none` is no highlight). Editors use it to flag words for a later
- *  pass, so it travels with the words like bold does. */
-export function highlightOf(rPr: XmlElement | undefined): string | null {
-  if (rPr === undefined) return null
-  const el = firstElementByTagName(rPr, "w:highlight")
-  if (el === undefined) return null
-  const val = getAttribute(el, "w:val")?.trim() ?? ""
-  return val === "" || val.toLowerCase() === "none" ? null : val
+/**
+ * The element that highlights a run, or undefined. Editors highlight words to
+ * flag them for a later pass, so a highlight travels with the words like bold
+ * does. Word writes `w:highlight` (`none` is no highlight); Google Docs and
+ * LibreOffice write a coloured run shading, `w:shd` with a fill that is not
+ * `auto` or white. Only the run's own properties count: a `w:rPrChange` holds
+ * the look from BEFORE a tracked change, so a highlight removed with Track
+ * Changes on is not read back.
+ */
+export function highlightElementOf(rPr: XmlElement | undefined): XmlElement | undefined {
+  if (rPr === undefined) return undefined
+  const hl = directChild(rPr, "w:highlight")
+  if (hl !== undefined) {
+    const val = getAttribute(hl, "w:val")?.trim().toLowerCase() ?? ""
+    return val === "" || val === "none" ? undefined : hl
+  }
+  const shd = directChild(rPr, "w:shd")
+  if (shd === undefined) return undefined
+  const fill = getAttribute(shd, "w:fill")?.trim().toLowerCase() ?? ""
+  const val = getAttribute(shd, "w:val")?.trim().toLowerCase() ?? "clear"
+  if (fill === "" || fill === "auto" || fill === "ffffff" || val === "nil") return undefined
+  return shd
 }
 
 // AQU-1719: an OOXML toggle property is ON when it is present with no `w:val`,
@@ -368,7 +381,9 @@ export function highlightOf(rPr: XmlElement | undefined): string | null {
 // `<s><u><i><b>…`.
 export function isToggleOn(rPr: XmlElement | undefined, tagName: string): boolean {
   if (rPr === undefined) return false
-  const el = firstElementByTagName(rPr, tagName)
+  // The run's own property: a `w:rPrChange` child holds the look from before a
+  // tracked change and must not be read as the current one.
+  const el = directChild(rPr, tagName)
   if (el === undefined) return false
   return isOnOffValueTrue(getAttribute(el, "w:val"))
 }
@@ -383,7 +398,7 @@ export function isOnOffValueTrue(val: string | null): boolean {
 /** `w:u` carries ST_Underline, whose off value is `none` (not an ST_OnOff flag). */
 function isUnderlineOn(rPr: XmlElement | undefined): boolean {
   if (rPr === undefined) return false
-  const el = firstElementByTagName(rPr, "w:u")
+  const el = directChild(rPr, "w:u")
   if (el === undefined) return false
   const val = getAttribute(el, "w:val")
   if (val !== null && val.trim().toLowerCase() === "none") return false

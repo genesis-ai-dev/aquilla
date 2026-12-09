@@ -73,6 +73,7 @@ import {
   htmlToSpans,
   rPrWithLanguage,
   rPrWithMarks,
+  setRprChild,
   textRunXml,
   type Mark,
   type Span,
@@ -96,7 +97,7 @@ import {
   docxLine,
   flattenPieces,
   hiddenRunTest,
-  highlightOf,
+  highlightElementOf,
   linePieceFlags,
   readDocxStyleSheet,
   scanDocxParagraphs,
@@ -805,13 +806,22 @@ function rebuildParagraphIn(
     const rPr = run.children.find((c) => isElement(c) && c.tagName === "w:rPr") as XmlElement | undefined
     return rPr ? xml.slice(at(rPr.start), at(rPr.end)) : ""
   }
-  const base = baseRunLook(line.chunks, runRprXml)
-  // The colour the source highlights in, for the translation's own highlights.
-  let highlight: string | null = null
+  // A highlight is carried by the translation's own marks only: the base look
+  // never holds one, or a wholly highlighted paragraph could not be cleared.
+  const highlightEl = (run: XmlElement) =>
+    highlightElementOf(run.children.find((c) => isElement(c) && c.tagName === "w:rPr") as XmlElement | undefined)
+  const baseFound = baseRunLook(line.chunks, runRprXml)
+  const base = baseFound === null ? null : withoutHighlight(baseFound)
+  // The source's highlighted stretches in order, each with its element.
+  const sourceHighlights: string[] = []
+  let inHighlight = false
   for (const chunk of line.chunks) {
-    if (chunk.piece.kind !== "text" || !chunk.marks.has("h")) continue
-    highlight = highlightOf(chunk.piece.run.children.find((c) => isElement(c) && c.tagName === "w:rPr") as XmlElement | undefined)
-    if (highlight) break
+    const on = chunk.piece.kind === "text" && chunk.marks.has("h")
+    if (on && !inHighlight && chunk.piece.kind === "text") {
+      const el = highlightEl(chunk.piece.run)
+      if (el) sourceHighlights.push(xml.slice(at(el.start), at(el.end)))
+    }
+    inHighlight = on
   }
 
   const lead = leadingSpace ? /^\s*/.exec(line.text)![0] : ""
@@ -825,6 +835,15 @@ function rebuildParagraphIn(
       lineOf.push(s.line)
     }
   }
+  // The translation's n-th highlighted stretch is written with the source's
+  // n-th highlight (the last one when the translation has more).
+  const highlightAt: (string | undefined)[] = []
+  let stretch = -1
+  marks.forEach((set, i) => {
+    const on = set.has("h")
+    if (on && !(i > 0 && marks[i - 1].has("h"))) stretch++
+    highlightAt.push(on ? sourceHighlights[Math.min(stretch, sourceHighlights.length - 1)] : undefined)
+  })
   // A line with no translation is written as its source (AQU-2539): each of
   // its characters in its own look and as the source has it, with neither the
   // translation's language nor its language's spacing rules.
@@ -905,7 +924,7 @@ function rebuildParagraphIn(
     ...(placed ? { lineOf, footnoteLines: placed.footnoteLines, lost: placed.lost, lostChar: placed.lostChar, inlineAt, textLines: placed.textLines } : {}),
     translatedLook: part.translatedLook,
     baseRpr: base ?? "",
-    highlight,
+    highlightAt,
     io,
   })
   const before = part.renderRange(span.start, at(target.el.openEnd), span)
@@ -1581,6 +1600,19 @@ function baseRunLook(
   // Letters decide; characters only when the line has no letters at all.
   const look = tally(true, letters) ?? tally(false, letters) ?? tally(true, characters) ?? tally(false, characters)
   return look ? look : null
+}
+
+/** A run look with its highlighting removed: `w:highlight`, and a `w:shd`
+ *  that colours the run (see `highlightElementOf`). */
+function withoutHighlight(rPrXml: string): string {
+  let rPr = setRprChild(rPrXml, "highlight", null)
+  const shd = directRprChild(rPr, "shd")
+  if (shd !== null) {
+    const fill = (/\sw:fill="([^"]*)"/.exec(shd)?.[1] ?? "").toLowerCase()
+    const val = (/\sw:val="([^"]*)"/.exec(shd)?.[1] ?? "clear").toLowerCase()
+    if (fill !== "" && fill !== "auto" && fill !== "ffffff" && val !== "nil") rPr = setRprChild(rPr, "shd", null)
+  }
+  return rPr
 }
 
 /** Is this run look superscript or subscript? */

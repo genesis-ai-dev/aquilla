@@ -78,9 +78,10 @@ export interface RebuildInput {
   writtenText?: string
   /** The base run look, "" for none. */
   baseRpr: string
-  /** The colour the source paragraph highlights in (its first highlighted
-   *  run's), for the translation's own highlights; absent: yellow. */
-  highlight?: string | null
+  /** Per character of `text`: the source highlighting element its highlight
+   *  is written with (the translation's n-th highlighted stretch takes the
+   *  source's n-th, so each keeps its colour); absent: yellow. */
+  highlightAt?: readonly (string | undefined)[]
   /** Applied to every run look of TRANSLATED text (not to unchanged stretches). */
   translatedLook?: (rPr: string) => string
   /** Per character: the source look to write it in, for a line with no
@@ -371,7 +372,7 @@ export function rebuildParagraphInner(input: RebuildInput): RebuildResult {
         continue
       }
       const next = Math.min(to, markers.find((m) => m.start > k)?.start ?? to, lineEnds[nextEnd]?.at ?? to, inline[nextInline]?.at ?? to)
-      stream += runsByLook(written, k, next, (i) => input.sourceLooks?.[i] ?? lookFor(input, input.marks[i] ?? new Set()))
+      stream += runsByLook(written, k, next, (i) => input.sourceLooks?.[i] ?? lookFor(input, input.marks[i] ?? new Set(), input.highlightAt?.[i]))
       k = next
     }
   }
@@ -446,11 +447,11 @@ function lostLooksOf(
   return seen.filter((l) => [...kindsOf(l.look)].some((kind) => !written.has(kind))).map((l) => l.text)
 }
 
-function lookFor(input: RebuildInput, marks: ReadonlySet<Mark>): string {
+function lookFor(input: RebuildInput, marks: ReadonlySet<Mark>, highlightXml?: string): string {
   const key = markKey(marks)
   const look = key === ""
     ? input.baseRpr
-    : rPrWithMarks(input.baseRpr || null, marks, input.highlight)
+    : rPrWithMarks(input.baseRpr || null, marks, highlightXml)
   return input.translatedLook ? input.translatedLook(look) : look
 }
 

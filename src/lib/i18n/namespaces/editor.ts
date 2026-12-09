@@ -2519,6 +2519,8 @@ export const editor = defineNamespace({
     "editor.format.underline": "Underline",
     "editor.format.underlineTooltip": "Underline (Cmd+U)",
     "editor.format.strikethrough": "Strikethrough",
+    "editor.format.highlight": "Highlight",
+    "editor.format.highlightTooltip": "Highlight, a note to come back to these words",
     "editor.format.code": "Inline code",
     "editor.format.menu": "Formatting",
     "editor.format.styleSegmentsOnly":
@@ -9630,6 +9632,18 @@ export const editor = defineNamespace({
           "Tooltip and screen-reader name of the S button in the formatting bubble — " +
           "a line drawn through the text, conventionally marking it as removed.",
         maxLength: 18,
+      },
+      "editor.format.highlight": {
+        description:
+          "Screen-reader name of the highlighter button in the formatting bubble: " +
+          "marks the selected words with a coloured background, as with a " +
+          "highlighter pen, usually as a note to come back to them.",
+        maxLength: 16,
+      },
+      "editor.format.highlightTooltip": {
+        description:
+          "Tooltip of that same highlighter button: its name, then what a " +
+          "highlight is for (flagging words to revisit, as editors do on paper).",
       },
       "editor.format.code": {
         description:

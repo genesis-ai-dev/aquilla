@@ -298,6 +298,26 @@ afterEach(async () => {
 })
 
 describe("against Postgres", () => {
+  it("leaves every unrelated file alone: other projects, other episodes, other audio files", async () => {
+    // Same project: another episode with no cue file, and an ordinary audio file (no cue role).
+    await seedFile(file("0190a000-0000-7000-8000-0000000000aa", "The Chosen 206"))
+    await seedFile(file("0190a000-0000-7000-8000-0000000000bb", "Sermon audio", { role: "audio" }))
+    await pg.query(`INSERT INTO cells VALUES ('p207', '0190a000-0000-7000-8000-0000000000bb', 'x0', 'source', 'src', '{"cast_name":""}', NULL)`)
+    const snapshot = async () => ({
+      files: (await pg.query(`SELECT * FROM files WHERE id NOT IN ($1, $2) ORDER BY id`, [SUB, CUE])).rows,
+      cells: (await pg.query(`SELECT * FROM cells WHERE file_id NOT IN ($1, $2) ORDER BY file_id, cell_id`, [SUB, CUE])).rows,
+    })
+    const before = await snapshot()
+    const files = await loadProjectFiles(db, "p207")
+    const plan = planProjectConversion({ projectId: "p207", projectName: null }, files)
+    await writeRenames(db, "p207", plan.renames, "maintenance")
+    const pairs = episodePairs(files)
+    await writeInheritedCharacters(db, "p207", pairs, "maintenance")
+    expect(await snapshot()).toEqual(before)
+    const touched = await pg.query<{ file_id: string }>(`SELECT DISTINCT file_id FROM events ORDER BY file_id`)
+    expect(touched.rows.every((r) => r.file_id === SUB || r.file_id === CUE)).toBe(true)
+  })
+
   it("lists only projects with a live cue file", async () => {
     expect(await listConversionCandidates(db)).toEqual([{ project_id: "p207", project_name: "The Chosen · Arabic", cue_files: 1 }])
     expect(await listConversionCandidates(db, { onlyProject: "plain" })).toEqual([])

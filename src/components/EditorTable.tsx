@@ -851,7 +851,7 @@ export interface EditorTableHandle {
    *  flashing it. Returns false when the id is not currently displayable. */
   scrollToCellId: (
     cellId: string,
-    opts?: { flash?: boolean; follow?: "engage" | "release"; align?: "center" | "top" },
+    opts?: { flash?: boolean | "target"; follow?: "engage" | "release"; align?: "center" | "top" },
   ) => boolean
   /** AQU-2153: the cell of the row at the top of the viewport — what a lens
    *  switch remembers so the view can resume there. Null when the list has
@@ -2207,9 +2207,9 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
   // deep-link effect has asked for the pulse, so every link that opened the
   // editor lost its pulse in dev.
   const rowFlashCancelRef = useRef<(() => void) | null>(null)
-  const flashCellDom = useCallback((cellId: string) => {
+  const flashCellDom = useCallback((cellId: string, targetOnly = false) => {
     rowFlashCancelRef.current?.()
-    rowFlashCancelRef.current = startRowFlash(getListQueryRoot, cellId)
+    rowFlashCancelRef.current = startRowFlash(getListQueryRoot, cellId, undefined, targetOnly)
   }, [getListQueryRoot])
 
   // AQU-646 round 8: two short beats on a set of rows, with NO selection — the
@@ -2243,14 +2243,18 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
   // reintroducing the bug.
   const scrollToDisplayCell = useCallback((
     cellId: string,
-    opts?: { flash?: boolean; follow?: "engage" | "release"; align?: "center" | "top" },
+    opts?: { flash?: boolean | "target"; follow?: "engage" | "release"; align?: "center" | "top" },
   ): boolean => {
     // AQU-646 round 3: id-based scroll in DISPLAY space. The older
     // index-based path resolved indexes via cellStore.findIndexByCellId —
     // STORE order — but the list renders displayCellIds, which time-ordered
     // files re-sort by timing, so those jumps could land on the wrong row.
     const index = displayCellIdsRef.current.indexOf(cellId)
-    if (index < 0) return revealCellPage(cellId)
+    if (index < 0) {
+      const revealing = revealCellPage(cellId)
+      if (revealing && opts?.flash) flashCellDom(cellId, opts.flash === "target")
+      return revealing
+    }
     clearChapterNavigationSelection()
     // Default "release": a jump the user is INSPECTING (search, presence,
     // findings) must not have playback yank the table back a beat later.
@@ -2263,7 +2267,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
       animated: false,
       follow: opts?.follow ?? "release",
     })
-    if (opts?.flash) flashCellDom(cellId)
+    if (opts?.flash) flashCellDom(cellId, opts.flash === "target")
     return true
   }, [clearChapterNavigationSelection, flashCellDom, programmaticListScroll, revealCellPage])
 

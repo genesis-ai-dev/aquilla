@@ -14,7 +14,7 @@ async function start(scope = "ask", project_id?: string) {
   const response = await post("device_authorization", { client_id, agent_name: "Test agent", scope, project_id })
   expect(response.status).toBe(200)
   expect(response.headers.get("cache-control")).toBe("no-store")
-  return await response.json() as { device_code: string; user_code: string; verification_uri_complete: string }
+  return await response.json() as { device_code: string; user_code: string; verification_uri_complete: string; expires_in: number }
 }
 const poll = (device_code: string) => post("token", { client_id, grant_type, device_code })
 async function seed() {
@@ -52,6 +52,14 @@ describe("browser authorization → existing credential consumer", () => {
     expect(revoked.status).toBe(200)
     expect(await validateApiCredential(env.AQUILLA_PG, token.access_token)).toBeNull()
   })
+  it("keeps a request approvable for a day, because the human is often away when the agent asks", async () => {
+    const jwt = await seed(); const request = await start()
+    expect(request.expires_in).toBe(86_400)
+    // Age the row 23 hours instead of waiting.
+    await env.AQUILLA_PG.prepare("UPDATE agent_authorizations SET expires_at = expires_at - interval '23 hours'").run()
+    expect(await (await approve(request.user_code, jwt)).json()).toEqual({ status: "approved" })
+    expect((await poll(request.device_code)).status).toBe(200)
+  })
   it("enforces pending and polling slowdown", async () => {
     const request = await start()
     expect(await (await poll(request.device_code)).json()).toEqual({ error: "authorization_pending" })
@@ -77,7 +85,7 @@ describe("browser authorization → existing credential consumer", () => {
     await env.AQUILLA_PG.prepare("UPDATE agent_authorizations SET expires_at = now() + interval '5 seconds'").run()
     await approve(request.user_code, jwt)
     const row = await env.AQUILLA_PG.prepare(
-      "SELECT expires_at > now() + interval '9 minutes' AS fresh FROM agent_authorizations").first()
+      "SELECT expires_at > now() + interval '23 hours' AS fresh FROM agent_authorizations").first()
     expect(row).toEqual({ fresh: true })
   })
   it("denial is terminal", async () => {

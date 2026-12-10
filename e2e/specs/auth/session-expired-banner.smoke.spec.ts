@@ -1,4 +1,6 @@
 import { test, expect, type Page } from "@playwright/test"
+import { getMyOrg } from "../../helpers/frontier-api"
+import { jwtFor } from "../../helpers/seed-project"
 import { resetBackend, seedUser } from "../../helpers/seed"
 
 /**
@@ -139,12 +141,9 @@ test("naturally expired JWT redirects once and recovers without a forced reauth 
   await loginViaUi(page)
   await expectSignedInAsAlice(page)
 
-  // Single-membership alice is bounced off `/orgs/all` to her org's home
-  // (AQU-864), so `/orgs/all` cannot prove the ?next= round trip — the
-  // post-login URL there is indistinguishable from the default landing.
-  // Pin the round trip to a concrete org route that renders in place.
-  await expect(page).toHaveURL(/\/orgs\/\d+\//, { timeout: 30_000 })
-  const orgId = new URL(page.url()).pathname.match(/\/orgs\/(\d+)/)![1]
+  // The platform admin lands on the searchable all-organizations dashboard.
+  // Choose her own org explicitly so recovery must preserve the concrete URL.
+  const { id: orgId } = await getMyOrg(await jwtFor("alice"))
 
   await expireStoredJwt(page)
   await page.goto(`/orgs/${orgId}/projects`)

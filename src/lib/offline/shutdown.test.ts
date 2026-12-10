@@ -37,36 +37,50 @@ describe("waitForOfflineStoreSynced", () => {
     await expect(waitForOfflineStoreSynced(store, 1000)).resolves.toBeUndefined()
   })
 
-  it("resolves once subscribeSyncStatus reports isSynced, and unsubscribes", async () => {
-    let handler: ((status: FakeSyncStatus) => void) | undefined
-    const unsub = vi.fn()
-    const store = makeFakeStore({
-      syncStatus: () => ({ isSynced: false, pendingCount: 1, localHead: "e0", upstreamHead: "e0" }),
-      subscribeSyncStatus: (cb) => {
-        handler = cb
-        return unsub
-      },
-    })
+  it("resolves once the store reports synced, polling rather than trusting the status stream", async () => {
+    vi.useFakeTimers()
+    try {
+      let synced = false
+      // LiveStore's stream replays stale states queued since boot: a first
+      // subscriber at quit could be handed an old isSynced and shut down early.
+      const subscribeSyncStatus = vi.fn((cb: (status: FakeSyncStatus) => void) => {
+        cb({ isSynced: true, pendingCount: 0, localHead: "e0", upstreamHead: "e0" })
+        return () => {}
+      })
+      const store = makeFakeStore({
+        syncStatus: () => ({ isSynced: synced, pendingCount: synced ? 0 : 1, localHead: "e1", upstreamHead: synced ? "e1" : "e0" }),
+        subscribeSyncStatus,
+      })
 
-    const promise = waitForOfflineStoreSynced(store, 5000)
-    handler?.({ isSynced: true, pendingCount: 0, localHead: "e1", upstreamHead: "e1" })
-    await expect(promise).resolves.toBeUndefined()
-    expect(unsub).toHaveBeenCalledTimes(1)
+      let done = false
+      void waitForOfflineStoreSynced(store, 5000).then(() => {
+        done = true
+      })
+      await vi.advanceTimersByTimeAsync(500)
+      expect(done).toBe(false)
+      expect(subscribeSyncStatus).not.toHaveBeenCalled()
+
+      synced = true
+      await vi.advanceTimersByTimeAsync(100)
+      expect(done).toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("gives up and resolves anyway once the timeout elapses", async () => {
     vi.useFakeTimers()
     try {
-      const unsub = vi.fn()
       const store = makeFakeStore({
         syncStatus: () => ({ isSynced: false, pendingCount: 1, localHead: "e0", upstreamHead: "e0" }),
-        subscribeSyncStatus: () => unsub,
+        subscribeSyncStatus: () => () => {},
       })
 
       const promise = waitForOfflineStoreSynced(store, 1000)
       await vi.advanceTimersByTimeAsync(1000)
       await expect(promise).resolves.toBeUndefined()
-      expect(unsub).toHaveBeenCalledTimes(1)
+      expect(vi.getTimerCount()).toBe(0)
     } finally {
       vi.useRealTimers()
     }

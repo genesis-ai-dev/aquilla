@@ -35,6 +35,13 @@ import type { CqrsRawEvent } from "./outbox-types"
 import type { OutboxRecord } from "./outbox"
 import { CQRS_SCHEMA_VERSION } from "./outbox-types"
 import { flushOutboxBatch } from "./outbox-flush"
+import { forgetStallRescueForTests } from "./offline-stall-rescue"
+
+// A commit routed to the offline queue keeps waiting on its store's leader
+// (a 100 ms poll); stop every wait so none lands in the next test's outbox.
+afterEach(() => {
+  forgetStallRescueForTests()
+})
 import { journalBatch, journalTargetCommit, readJournal, clearJournal, forgetInFlightJournalForTests } from "./outbox-recovery"
 
 // ── Tauri offline routing (Phase 4) test harness ───────────────────────────
@@ -811,7 +818,7 @@ describe("Tauri offline routing", () => {
     }
   })
 
-  it("journals a target commit before waiting on the offline store, and clears it once routed", async () => {
+  it("journals a target commit before waiting on the offline store, and clears it once persisted", async () => {
     setActiveOutboxOwner("alice")
     setTauriRuntime(true)
     markProjectOfflineReady("proj1")
@@ -821,7 +828,8 @@ describe("Tauri offline routing", () => {
     expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ ownerKey: "alice", event: { id: "tc1" } })
     await pending
 
-    expect(localStorage.getItem(key)).toBeNull()
+    // Kept until the leader has written the commit to disk, then cleared.
+    await vi.waitFor(() => expect(localStorage.getItem(key)).toBeNull())
     expect(currentOfflineStore!.query(offlineTables.eventQueue.select()).map((r) => r.id)).toEqual(["tc1"])
     expect(await outboxPendingCount()).toBe(0)
   })

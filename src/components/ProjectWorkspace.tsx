@@ -20523,6 +20523,7 @@ export function ProjectWorkspace() {
       <AppShell
         dockOpenRequest={extensionPanelRequestSeq}
         railCollapsed={dockTab === null}
+        onDockSnap={(closed) => setDockTab(closed ? null : lastDockTab ?? "files")}
         dockStorageKey={dockTab === "voices" ? `${projectId}:voices` : projectId}
         dockDefaultWidth={dockTab === "voices" ? VOICES_DOCK_DEFAULT_WIDTH : undefined}
         leftDock={
@@ -20980,6 +20981,7 @@ export function ProjectWorkspace() {
       <AppShell
         dockOpenRequest={extensionPanelRequestSeq}
         railCollapsed={dockTab === null}
+        onDockSnap={(closed) => setDockTab(closed ? null : lastDockTab ?? "files")}
         dockStorageKey={dockTab === "voices" ? `${projectId}:voices` : projectId}
         dockDefaultWidth={dockTab === "voices" ? VOICES_DOCK_DEFAULT_WIDTH : undefined}
         logoAccessory={

@@ -7,7 +7,6 @@
 // convenience, not data: losing it just means the offline org pages are
 // unavailable, as before. Only read when the server can't be reached.
 import type { OrgSummary } from "@/lib/frontier/orgs"
-import { UserError } from "@/lib/errors/user-error"
 
 export interface CachedGuestOrg {
   id: number
@@ -69,21 +68,4 @@ export function readOrgDirectory(username: string): OrgDirectoryCache | null {
   } catch {
     return null
   }
-}
-
-/**
- * Whether a failed org/directory load should show (or keep showing) the cached
- * lists rather than an error.
- *
- * A request that never got an answer (offline, timeout) always falls back. A
- * {@link UserError} is the server answering, so a first load shows it. But once
- * on the cached view, a 5xx from the edge while the origin is down is not an
- * answer about these lists — the Rust probe calls any HTTP response "online",
- * so a retry would otherwise swap the downloaded projects for an error card.
- * Only an auth answer (401/403) leaves the cached view then.
- */
-export function keepsCachedView(error: unknown, retryingFromCache: boolean): boolean {
-  if (!(error instanceof UserError)) return true
-  if (!retryingFromCache) return false
-  return error.category !== "session-expired" && error.category !== "forbidden"
 }

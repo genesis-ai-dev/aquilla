@@ -73,8 +73,8 @@ test("admin authenticator enrollment keeps email until activation and supports r
   await expect
     .poll(async () => {
       for (const text of await capturedEmailTexts(oldMail)) {
-        const match = text.match(/\b\d{6}\b/)
-        if (match) emailCode = match[0]
+        const match = text.match(/Your Aquilla admin console access code is (\d{6})\./)
+        if (match) emailCode = match[1]
       }
       return emailCode
     }, { message: "admin verification email with a 6-digit code" })

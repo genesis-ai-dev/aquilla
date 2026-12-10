@@ -24,6 +24,7 @@ export interface PresenceUserSnapshot {
   focusedCell?: string
   /** Non-lock-bearing: the row the user is on (selected/reading), lease or not. */
   viewingCell?: string
+  currentLane?: string
   currentFileId?: string
   selection?: TargetPresenceSelection
   ts: number
@@ -39,6 +40,7 @@ export interface PresenceUserSnapshot {
 export interface PresenceTier1Row {
   connId: string
   userId: string
+  currentLane?: string
   currentFileId?: string
   focusedCell?: string
   ts: number
@@ -54,6 +56,7 @@ export interface ProjectPresencePeer {
   peerId: string
   username: string
   color: string
+  currentLane?: string
   currentFileId?: string
   focusedCell?: string
   viewingCell?: string
@@ -108,6 +111,7 @@ function sameUser(a: PresenceUserSnapshot | undefined, b: PresenceUserSnapshot |
     a.userId === b.userId &&
     a.focusedCell === b.focusedCell &&
     a.viewingCell === b.viewingCell &&
+    a.currentLane === b.currentLane &&
     a.currentFileId === b.currentFileId &&
     a.ts === b.ts &&
     sameSelection(a.selection, b.selection)
@@ -124,6 +128,7 @@ function sameRosterUser(
     a.userId === b.userId &&
     a.focusedCell === b.focusedCell &&
     a.viewingCell === b.viewingCell &&
+    a.currentLane === b.currentLane &&
     a.currentFileId === b.currentFileId
   )
 }
@@ -165,6 +170,11 @@ export function mergeRosterPeers(
 /** The row a user is on: the lease-held cell wins, else the selected row. */
 export function presentCellOf(user: Pick<PresenceUserSnapshot, "focusedCell" | "viewingCell">): string | undefined {
   return user.focusedCell ?? user.viewingCell
+}
+
+/** Editor navigation uses row ids, while an editing lease is lane-qualified. */
+export function peerRowId(peer: ProjectPresencePeer): string | undefined {
+  return peer.focusedCell?.split("@lane:")[0] ?? peer.viewingCell
 }
 
 function affectedCellIds(
@@ -337,6 +347,7 @@ export class ProjectPresenceStore {
       const coarse: PresenceUserSnapshot = {
         connId: row.connId,
         userId: row.userId,
+        ...(row.currentLane !== undefined ? { currentLane: row.currentLane } : {}),
         ...(row.currentFileId !== undefined ? { currentFileId: row.currentFileId } : {}),
         ...(row.focusedCell !== undefined ? { focusedCell: row.focusedCell } : {}),
         ts: row.ts,
@@ -347,7 +358,7 @@ export class ProjectPresenceStore {
         for (const cellId of affectedCellIds(undefined, coarse)) affected.add(cellId)
         continue
       }
-      const movedFile = old.currentFileId !== coarse.currentFileId
+      const movedFile = old.currentFileId !== coarse.currentFileId || old.currentLane !== coarse.currentLane
       // Same file and same lease: nothing tier 1 reports has changed, so the
       // row stands as it is (keeping the newer tier-2 detail untouched).
       if (!movedFile && old.focusedCell === coarse.focusedCell) continue
@@ -550,6 +561,7 @@ export class ProjectPresenceStore {
       peerId: keyOf(user),
       username: user.userId,
       color: peerColor(user.userId),
+      currentLane: user.currentLane,
       currentFileId: user.currentFileId,
       focusedCell: user.focusedCell,
       viewingCell: user.viewingCell,

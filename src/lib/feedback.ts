@@ -44,6 +44,21 @@ export const MAX_FEEDBACK_SCREENSHOT_BYTES = 8 * 1024 * 1024
 /** Mirrors MAX_FEEDBACK_DESCRIPTION_CHARS on the server. */
 export const MAX_FEEDBACK_DESCRIPTION_CHARS = 5000
 
+/** Mirrors MAX_FEEDBACK_EMAIL_CHARS on the server (RFC 5321 ceiling). */
+export const MAX_FEEDBACK_EMAIL_CHARS = 254
+
+const FEEDBACK_EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]{2,}$/
+
+/** Syntax check for the optional reply email on the feedback form. */
+export function isValidFeedbackEmail(value: string): boolean {
+  const email = value.trim()
+  // eslint-disable-next-line no-control-regex
+  if (!email || email.length > MAX_FEEDBACK_EMAIL_CHARS || /[\u0000-\u001f\u007f]/.test(email)) {
+    return false
+  }
+  return FEEDBACK_EMAIL_RE.test(email)
+}
+
 /** Upload can carry a multi-hundred-KB image; the 15s API default is tight. */
 const SUBMIT_TIMEOUT_MS = 45_000
 
@@ -250,6 +265,8 @@ export interface FeedbackSubmission {
   tryingTo?: string
   /** "What did you expect to happen?" */
   expected?: string
+  /** Optional reply email for accounts with a burner or unmonitored address. */
+  contactEmail?: string
   route: string
   projectId?: string
   fileId?: string
@@ -277,6 +294,7 @@ export async function submitFeedback(
   const whatHappened = submission.whatHappened.trim()
   const tryingTo = submission.tryingTo?.trim() ?? ""
   const expected = submission.expected?.trim() ?? ""
+  const contactEmail = submission.contactEmail?.trim() ?? ""
   if (!whatHappened) {
     throw new FeedbackSubmitError("what happened is required", 400)
   }
@@ -284,6 +302,9 @@ export async function submitFeedback(
     [whatHappened, tryingTo, expected].some((text) => text.length > MAX_FEEDBACK_DESCRIPTION_CHARS)
   ) {
     throw new FeedbackSubmitError("an answer is too long to send", 400)
+  }
+  if (contactEmail && !isValidFeedbackEmail(contactEmail)) {
+    throw new FeedbackSubmitError("contact email is not a valid email address", 400)
   }
   if (submission.screenshot && submission.screenshot.size > MAX_FEEDBACK_SCREENSHOT_BYTES) {
     throw new FeedbackSubmitError("screenshot is too large to send", 413)
@@ -293,6 +314,7 @@ export async function submitFeedback(
   form.set("whatHappened", whatHappened)
   if (tryingTo) form.set("tryingTo", tryingTo)
   if (expected) form.set("expected", expected)
+  if (contactEmail) form.set("contactEmail", contactEmail)
   form.set("route", submission.route)
   if (submission.projectId) form.set("projectId", submission.projectId)
   if (submission.fileId) form.set("fileId", submission.fileId)

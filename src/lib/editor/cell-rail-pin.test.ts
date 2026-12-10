@@ -16,6 +16,7 @@ const base: RailPinInputs = {
   showMicDeniedHelp: false,
   showGenerateConfirm: false,
   overflowOpen: false,
+  formattingOpen: false,
   hasFocusWithin: false,
   remoteChangedWhileFocused: false,
 }
@@ -47,6 +48,13 @@ describe("computeRailPinned", () => {
     expect(computeRailPinned({ ...base, overflowOpen: true })).toBe(true)
   })
 
+  // AQU-2874: the rail's formatting menu portals out of the rail the same way.
+  // A translator reaching for Bold is mid-interaction; collapsing the rail
+  // would take the menu's own trigger with it.
+  it("AQU-2874: pins while the rail's formatting menu is open, with no other signal", () => {
+    expect(computeRailPinned({ ...base, formattingOpen: true })).toBe(true)
+  })
+
   it("still pins in-flight interactions even during the conflict banner", () => {
     for (const key of [
       "expanded",
@@ -54,6 +62,7 @@ describe("computeRailPinned", () => {
       "showMicDeniedHelp",
       "showGenerateConfirm",
       "overflowOpen",
+      "formattingOpen",
     ] as const) {
       expect(
         computeRailPinned({

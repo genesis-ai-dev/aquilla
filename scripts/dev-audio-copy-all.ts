@@ -89,6 +89,11 @@ export async function loadAudioProjects(db: AquillaDb): Promise<AudioProject[]> 
            FROM file_source_blobs
           WHERE r2_key IS NOT NULL
          UNION
+         SELECT project_id, MAX(created_at) AS last_audio_ms
+           FROM file_revisions
+          WHERE manifest_r2_key IS NOT NULL
+          GROUP BY project_id
+         UNION
          SELECT project_id, NULL::bigint
            FROM diarization_jobs
           WHERE status IN ('queued', 'running')
@@ -200,6 +205,12 @@ export interface CopyAllReport {
   originalsReferenced: number
   originalsAlreadyInDev: number
   originalsCopied: number
+  /** The AQU-2459 revision-manifests subset of the three counts above, summed.
+   *  Says whether virtual-source files and linked-source downstreams can read
+   *  their source cells on dev. */
+  revisionsReferenced: number
+  revisionsAlreadyInDev: number
+  revisionsCopied: number
   /** Referenced rows whose object is absent from prod too, summed. Reported,
    *  never an error: the row outlived its bytes. */
   missingInProd: number
@@ -248,6 +259,9 @@ export async function copyAllProjectAudio(
     originalsReferenced: 0,
     originalsAlreadyInDev: 0,
     originalsCopied: 0,
+    revisionsReferenced: 0,
+    revisionsAlreadyInDev: 0,
+    revisionsCopied: 0,
     missingInProd: 0,
     failedObjects: 0,
     durationMs: 0,
@@ -277,6 +291,9 @@ export async function copyAllProjectAudio(
         report.originalsReferenced += one.originals.referenced
         report.originalsAlreadyInDev += one.originals.alreadyInDev
         report.originalsCopied += one.originals.copied
+        report.revisionsReferenced += one.revisions.referenced
+        report.revisionsAlreadyInDev += one.revisions.alreadyInDev
+        report.revisionsCopied += one.revisions.copied
         report.missingInProd += one.missingInProd.length
         report.failedObjects += one.failed.length
         // A dry run reports what it WOULD copy, so sample on the gap rather
@@ -345,6 +362,13 @@ export function formatCopyAllReport(report: CopyAllReport): string {
     report.dryRun
       ? `| source originals would copy | ${report.originalsReferenced - report.originalsAlreadyInDev} |`
       : `| source originals copied | ${report.originalsCopied} |`,
+    // Of which revision manifests — decide whether virtual-source files and
+    // downstream linked projects can read source cells on dev.
+    `| revision manifests referenced | ${report.revisionsReferenced} |`,
+    `| revision manifests already in dev | ${report.revisionsAlreadyInDev} |`,
+    report.dryRun
+      ? `| revision manifests would copy | ${report.revisionsReferenced - report.revisionsAlreadyInDev} |`
+      : `| revision manifests copied | ${report.revisionsCopied} |`,
     `| missing in prod | ${report.missingInProd} |`,
     `| failed objects | ${report.failedObjects} |`,
     `| failed projects | ${report.projectsFailed.length} |`,

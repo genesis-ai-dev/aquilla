@@ -53,6 +53,12 @@ export interface Granter {
   orgRole: number | null
   /** Effective role per project, for project and lane places. */
   projectRoles: ReadonlyMap<string, number | null>
+  /**
+   * May name themself as the target: a platform admin (elevation-gate.ts
+   * selfGrantRule). The dry run passes it for any platform admin, the way
+   * `orgRole` reads them as Owner; a write passes it only while elevated.
+   */
+  mayGrantSelf?: boolean
 }
 
 export type GrantTarget =
@@ -361,7 +367,9 @@ export function checkGrant(
     return { ok: true, cap }
   }
 
-  if (place.type !== "team" && target.userId === granter.userId) return fail(409, "self_grant", "you cannot change your own access", cap)
+  if (place.type !== "team" && target.userId === granter.userId && !granter.mayGrantSelf) {
+    return fail(409, "self_grant", "you cannot change your own access", cap)
+  }
   if (place.type === "project") {
     const existing = target.grants.find((g) => g.scopeType === "project" && g.scopeId === located.projectId && g.source === "direct")
     if (existing && cap < 700 && existing.roleLevel >= cap) {

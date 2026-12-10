@@ -207,6 +207,12 @@ export function anyRescuedFromOfflineQueue(): boolean {
   return rescuedIds.size > 0
 }
 
+/** True while an edit its store couldn't confirm (it shut down) still has no copy in IndexedDB. */
+export function anyUnconfirmableAwaitingPersist(): boolean {
+  for (const entry of awaitingPersist) if (entry.unconfirmable) return true
+  return false
+}
+
 /**
  * Keeps `records`' journal entry until the leader has persisted their commit
  * (or a rescue has copied them to IndexedDB). Call it straight after the

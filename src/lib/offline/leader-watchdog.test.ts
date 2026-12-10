@@ -79,6 +79,25 @@ describe("watchLeaderLiveness", () => {
     stop()
   })
 
+  it("stops watching, without throwing, once the store's status can't be read", async () => {
+    const onStall = vi.fn()
+    const syncStatus = vi.fn(() => {
+      throw new Error("store shut down")
+    })
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const stop = watchLeaderLiveness({ syncStatus } as unknown as Parameters<typeof watchLeaderLiveness>[0], {
+      onStall,
+      stallMs: 3000,
+      checkEveryMs: 1000,
+    })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(syncStatus).toHaveBeenCalledTimes(1)
+    expect(onStall).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledTimes(1)
+    stop()
+    warn.mockRestore()
+  })
+
   it("stops polling once stopped", async () => {
     const onStall = vi.fn()
     const { store } = makeStore(stuck)

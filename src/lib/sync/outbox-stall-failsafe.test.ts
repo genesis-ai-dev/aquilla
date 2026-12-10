@@ -75,6 +75,7 @@ const {
   rescueUnpersistedOfflineWrites,
   resetOutboxConnectionForTests,
   setActiveOutboxOwner,
+  setShutDownRescueRetryMsForTests,
 } = await import("./outbox")
 const { offlineQueueWaitingIds } = await import("./offline-routing")
 const { forgetStallRescueForTests, isRescuedFromOfflineQueue } = await import("./offline-stall-rescue")
@@ -196,6 +197,23 @@ describe("offline queue fail-safe when the leader stalls", () => {
     await enqueueOutboxEvent(commit("tc1", "p0"))
 
     // No stall is ever reported for a store that shut down: nothing else would save it.
+    await vi.waitFor(async () => expect(await inIndexedDb()).toEqual(["tc1"]))
+    await vi.waitFor(() => expect(journalLeft()).toEqual([]))
+  })
+
+  it("keeps retrying the copy for a store that can't confirm until it lands", async () => {
+    // No stall is reported for a store that shut down, so the watchdog's
+    // retry loop never runs: a failed copy must be retried from here.
+    setShutDownRescueRetryMsForTests(20)
+    storeCannotConfirm = true
+    failIndexedDbWrites = true
+    await enqueueOutboxEvent(commit("tc1", "p0"))
+    expect(journalLeft()).toEqual(["aquilla:outbox-recovery:v1:tc1"])
+
+    // A few retries fail, then the disk has room again.
+    await new Promise((resolve) => setTimeout(resolve, 70))
+    expect(journalLeft()).toEqual(["aquilla:outbox-recovery:v1:tc1"])
+    failIndexedDbWrites = false
     await vi.waitFor(async () => expect(await inIndexedDb()).toEqual(["tc1"]))
     await vi.waitFor(() => expect(journalLeft()).toEqual([]))
   })

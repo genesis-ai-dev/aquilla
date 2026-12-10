@@ -257,7 +257,16 @@ export function watchLeaderLiveness(store: SyncStatusSource, options: LeaderWatc
   let reported = options.alreadyStalled ?? false
 
   const check = () => {
-    const status = store.syncStatus()
+    let status: ReturnType<SyncStatusSource["syncStatus"]>
+    try {
+      status = store.syncStatus()
+    } catch (error) {
+      // Shut down: every read throws from here on, and there's no leader
+      // left to watch (its unconfirmed edits are rescued via onCannotConfirm).
+      console.warn("[offline] Stopped watching the offline store's leader: its status can't be read", error)
+      clearInterval(timer)
+      return
+    }
     const upstreamHead = String(status.upstreamHead)
 
     if (status.isSynced) {

@@ -32,6 +32,7 @@ import {
 } from "./outbox-recovery"
 import { planOfflineRouting } from "./offline-routing"
 import {
+  anyUnconfirmableAwaitingPersist,
   holdJournalUntilPersisted,
   rescueUnpersistedOfflineWrites as rescueStalledOfflineWrites,
   untilJournalClearedOrStalled,
@@ -222,6 +223,9 @@ function notifyOutboxChanged(): void {
 /** Closes the singleton connection (tests only). */
 export async function resetOutboxConnectionForTests(): Promise<void> {
   heldIds.clear()
+  clearTimeout(shutDownRescueRetry)
+  shutDownRescueRetry = undefined
+  shutDownRescueRetryMs = SHUT_DOWN_RESCUE_RETRY_MS
   forgetInFlightJournalForTests()
   if (!dbPromise) return
   try {
@@ -423,9 +427,37 @@ export async function rescueUnpersistedOfflineWrites(): Promise<boolean> {
   return safe
 }
 
-/** For a commit its store can't confirm; failures are logged and left to the journal. */
+// A store that shut down reports no stall, so OfflineLeaderWatchdog's retry
+// loop never runs for its edits: a copy that fails (a full disk) is retried
+// here until it lands. Their journal entries keep them safe meanwhile.
+const SHUT_DOWN_RESCUE_RETRY_MS = 10_000
+let shutDownRescueRetryMs = SHUT_DOWN_RESCUE_RETRY_MS
+let shutDownRescueRetry: ReturnType<typeof setTimeout> | undefined
+
+function retryShutDownRescue(): void {
+  if (shutDownRescueRetry !== undefined || !anyUnconfirmableAwaitingPersist()) return
+  shutDownRescueRetry = setTimeout(() => {
+    shutDownRescueRetry = undefined
+    rescueNow()
+  }, shutDownRescueRetryMs)
+}
+
+/** For a commit its store can't confirm: copied to IndexedDB now, and retried until that works. */
 const rescueNow = (): void => {
-  void rescueUnpersistedOfflineWrites()
+  rescueUnpersistedOfflineWrites().then(
+    (safe) => {
+      if (!safe) retryShutDownRescue()
+    },
+    (error: unknown) => {
+      console.warn("[outbox] Couldn't rescue edits from an offline store that shut down; trying again", error)
+      retryShutDownRescue()
+    },
+  )
+}
+
+/** Test-only: how long a failed rescue for a shut-down store waits before trying again. */
+export function setShutDownRescueRetryMsForTests(ms: number): void {
+  shutDownRescueRetryMs = ms
 }
 
 /**

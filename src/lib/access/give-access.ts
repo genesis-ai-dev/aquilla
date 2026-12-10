@@ -44,6 +44,12 @@ export type PersonChoice =
       username: string | null
       email: string | null
       isGuest: boolean
+      /**
+       * Found by username, not on this viewer's People list (usually someone
+       * outside the organization). The server is asked about them by username:
+       * a userId is only answered for people on that list.
+       */
+      offRoster?: true
     }
   | { kind: "invite"; email: string }
 
@@ -122,6 +128,10 @@ export function previewRequest(person: PersonChoice, roleLevel: number, place: P
   return {
     place: { type: place.scope.type, id: place.scope.id },
     roleLevel,
-    person: person.kind === "account" ? { userId: person.userId } : { email: person.email },
+    person: person.kind === "invite"
+      ? { email: person.email }
+      : person.offRoster && person.username
+        ? { username: person.username }
+        : { userId: person.userId },
   }
 }

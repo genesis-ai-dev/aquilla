@@ -1,7 +1,7 @@
 /**
  * The "add person" button at the end of a folder row in People & access. It
- * opens a popover on that place: pick a person (or type an email to invite
- * someone), pick one of the roles this kind of place takes, up to the
+ * opens a popover on that place: find a person by name or username (or type
+ * an email to invite someone), pick one of the roles this kind of place takes, up to the
  * viewer's own role there, and add them. The writes are the same ones the
  * Give access dialog makes (`submitGrant`), so the server rules are the same.
  *
@@ -17,14 +17,12 @@ import { useState } from "react"
 import { UserPlus } from "lucide-react"
 
 import { roleLabel } from "@/components/access/labels"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { toast } from "@/components/ui/toast"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
-import { inviteEmail, roleReset, type PersonChoice, type PlaceRow, type RoleReset } from "@/lib/access/give-access"
+import { roleReset, type PersonChoice, type PlaceRow, type RoleReset } from "@/lib/access/give-access"
 import { offeredRoles } from "@/lib/access/grant-rules"
 import { formatScopePath } from "@/lib/access/scope-path"
 import { useT } from "@/lib/i18n/I18nProvider"
@@ -32,6 +30,7 @@ import { useT } from "@/lib/i18n/I18nProvider"
 import { submitGrant } from "./give-access-data"
 import { inviteCapText, roleResetText } from "./give-access-text"
 import type { OrgAccessPerson } from "./org-access-data"
+import { PersonSearch } from "./PersonSearch"
 
 const ROLE_BLURB = {
   700: "org.access.tree.roleBlurb.700",
@@ -90,7 +89,6 @@ function AddPersonForm({
 }) {
   const t = useT()
   const { session } = useFrontierSession()
-  const [query, setQuery] = useState("")
   const [person, setPerson] = useState<PersonChoice | null>(null)
   const [picked, setPicked] = useState<number | null>(null)
   /** AQU-2880: set when choosing this person took the picked role away. Blocks the confirm button until a role is picked again. */
@@ -126,15 +124,6 @@ function AddPersonForm({
     setReset(null)
   }
 
-  const q = query.trim().toLowerCase()
-  const accounts = people.filter((p) => !p.pendingInvite)
-  const matches = (q
-    ? accounts.filter((p) => p.displayName.toLowerCase().includes(q) || p.email?.toLowerCase().includes(q))
-    : accounts
-  ).slice(0, 50)
-  const email = inviteEmail(query)
-  const offerInvite = email != null && !accounts.some((p) => p.email?.toLowerCase() === email)
-
   const submit = async () => {
     if (!session?.jwt || !person || role == null || submitting) return
     setSubmitting(true)
@@ -163,42 +152,7 @@ function AddPersonForm({
         <p className="text-xs text-muted-foreground">{t(`org.access.tree.addHint.${type}`)}</p>
       </div>
       {chosen == null ? (
-        <Command shouldFilter={false} className="rounded-md border">
-          <CommandInput
-            value={query}
-            onValueChange={setQuery}
-            placeholder={t("org.access.give.personSearch")}
-            aria-label={t("org.access.give.personSearch")}
-            autoFocus
-          />
-          <CommandList className="max-h-48">
-            {matches.length === 0 && !offerInvite && <CommandEmpty>{t("org.access.give.noPeople")}</CommandEmpty>}
-            {offerInvite && (
-              <CommandItem value={`invite:${email}`} onSelect={() => choosePerson({ kind: "invite", email })}>
-                <UserPlus aria-hidden />
-                {t("org.access.give.inviteEmail", { email })}
-              </CommandItem>
-            )}
-            {matches.map((p) => (
-              <CommandItem
-                key={p.userId}
-                value={`person:${p.userId}`}
-                onSelect={() => choosePerson({
-                  kind: "account",
-                  userId: p.userId,
-                  displayName: p.displayName,
-                  username: p.username ?? null,
-                  email: p.email ?? null,
-                  isGuest: p.isGuest,
-                })}
-              >
-                <span className="min-w-0 flex-1 truncate">{p.displayName}</span>
-                {p.email && p.email !== p.displayName && <span className="truncate text-xs text-muted-foreground">{p.email}</span>}
-                {p.isGuest && <Badge variant="outline">{t("org.access.inspector.guest")}</Badge>}
-              </CommandItem>
-            ))}
-          </CommandList>
-        </Command>
+        <PersonSearch people={people} onSelect={choosePerson} limit={50} autoFocus className="rounded-md border" listClassName="max-h-48" />
       ) : (
         <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-sm">
           <span className="min-w-0 truncate font-medium" data-testid="add-person-chosen">{chosen}</span>

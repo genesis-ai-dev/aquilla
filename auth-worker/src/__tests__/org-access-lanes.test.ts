@@ -201,6 +201,18 @@ describe("AQU-2322 PUT/DELETE /orgs/:id/access/lane-grant", () => {
     expect(await member("6")).toEqual({ role_level: 300 })
   })
 
+  it("gives one lane to someone outside the org named by username, who then joins the project at that role", async () => {
+    await seedUser(14, "outsider")
+    const res = await call("owner", "PUT", "lane-grant", { laneId: SPANISH, username: "outsider", roleLevel: 300 })
+    expect(res).toMatchObject({ status: 200, body: { granted: { userId: "14", newMembership: true } } })
+    expect(await laneRows("14")).toEqual([[SPANISH, 300]])
+    expect(await member("14")).toEqual({ role_level: 300 })
+    // By userId the route still answers only for people on the viewer's lens.
+    await seedUser(15, "stranger")
+    expect((await grantLane("owner", SPANISH, "15", 300)).status).toBe(403)
+    expect(await laneRows("15")).toEqual([])
+  })
+
   it("refuses a role a lane does not carry, and a viewer below Project lead, and writes nothing", async () => {
     const lead = await grantLane("owner", SPANISH, LUCIA, 500)
     expect(lead).toMatchObject({ status: 400, body: { code: "role_not_offered" } })

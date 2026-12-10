@@ -7,12 +7,15 @@ import type { OrgSummary } from "@/lib/frontier/orgs"
 import type { CloudProjectSummary } from "@/lib/sync/cloud-projects"
 import type { ApiCredential } from "@/lib/sync/credentials"
 
+/** The part of a credential that says what it reaches. */
+export type CredentialScope = Pick<ApiCredential, "orgId" | "orgIds" | "projectId">
+
 /** Resolve a credential's org/project scope into a friendly label. Falls back
  * to the raw id when the org/project isn't in the caller's current lists
  * (e.g. access was later revoked). */
 export function scopeLabel(
   t: ReturnType<typeof useT>,
-  cred: ApiCredential,
+  cred: CredentialScope,
   orgs: OrgSummary[],
   projects: CloudProjectSummary[],
 ): string {

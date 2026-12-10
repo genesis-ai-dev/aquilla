@@ -94,6 +94,57 @@ describe("fetchAccessibleProjects", () => {
     }
   })
 
+  it("keeps waiting past timeoutMs while keepWaiting says the server is reachable", async () => {
+    // The server only sends headers once the directory is built; a slow build
+    // on a reachable server must not read as offline.
+    vi.useFakeTimers()
+    try {
+      global.fetch = vi.fn((_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
+          setTimeout(() => resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({ projects: [{ id: 7 }] }),
+          } as unknown as Response), 40_000)
+        }),
+      ) as unknown as typeof fetch
+      const pending = fetchAccessibleProjectsResult("jwt", undefined, API, undefined, {
+        timeoutMs: 15_000,
+        keepWaiting: () => true,
+      })
+      await vi.advanceTimersByTimeAsync(40_000)
+      expect(await pending).toEqual({ ok: true, projects: [{ id: 7 }] })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("aborts at the next timeout once keepWaiting turns false", async () => {
+    vi.useFakeTimers()
+    try {
+      global.fetch = vi.fn((_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
+        }),
+      ) as unknown as typeof fetch
+      let reachable = true
+      let settled = false
+      const pending = fetchAccessibleProjectsResult("jwt", undefined, API, undefined, {
+        timeoutMs: 15_000,
+        keepWaiting: () => reachable,
+      })
+      void pending.then(() => { settled = true })
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(settled).toBe(false)
+      reachable = false
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await pending).toEqual({ ok: false, reason: "unreachable" })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("does not time out a slow body once the server has answered", async () => {
     // A large directory on a slow link: headers arrive quickly, the body takes
     // longer than timeoutMs. The network is up, so this must not read as offline.

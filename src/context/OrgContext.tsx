@@ -9,6 +9,7 @@ import { UserError } from "@/lib/errors/user-error"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
 import { rememberListedProjects } from "@/lib/sync/project-record-seed"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
+import { desktopConnectivity } from "@/lib/offline/connectivity"
 import {
   currentExpiredCacheMode,
   decideExpiredSession,
@@ -86,7 +87,9 @@ const OrgContext = createContext<OrgContextValue | null>(null)
 /**
  * Desktop: how long the project directory may take before it counts as
  * unreachable. The offline view waits for it, and a stalled network would
- * otherwise hold it for WebKit's ~60 s default. Matches `listMyOrgs`.
+ * otherwise hold it for WebKit's ~60 s default. Matches `listMyOrgs`. Only
+ * while the probe doesn't read the server as reachable: a directory that is
+ * slow to build keeps waiting (see `keepWaiting` below).
  */
 const DESKTOP_DIRECTORY_TIMEOUT_MS = 15_000
 
@@ -290,6 +293,8 @@ export function OrgProvider({ children }: { children: ReactNode }) {
       try {
         const result = await fetchAccessibleProjectsResult(jwt, undefined, undefined, undefined, {
           timeoutMs: isTauriRuntime() ? DESKTOP_DIRECTORY_TIMEOUT_MS : undefined,
+          // The probe reached the server: it is slow, not gone.
+          keepWaiting: () => desktopConnectivity.current() === true,
         })
         if (!result.ok) {
           if (result.reason === "unauthenticated") {

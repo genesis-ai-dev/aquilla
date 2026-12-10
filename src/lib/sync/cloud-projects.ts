@@ -189,18 +189,30 @@ export function projectsResultError(result: Exclude<ProjectsResult, { ok: true }
  * network (captive portal, Wi-Fi with no route) holds the request until the
  * browser's own timeout, about a minute in WebKit. It covers only the wait for
  * the response headers: once the server has answered, the network is up, and
- * a large directory that is slow to build or download must not be reported
- * as offline.
+ * a large directory that is slow to download must not be reported as
+ * offline.
+ *
+ * The server can't send headers until it has built the directory, so a slow
+ * build also runs into `timeoutMs`. `keepWaiting` tells the two apart: when
+ * the timeout fires and it returns true (the server is known reachable), the
+ * request gets another `timeoutMs` instead of being aborted.
  */
 export async function fetchAccessibleProjectsResult(
   jwt: string,
   orgId?: number,
   apiUrl: string = FRONTIER_API_URL,
   minRole?: number,
-  { timeoutMs }: { timeoutMs?: number } = {},
+  { timeoutMs, keepWaiting }: { timeoutMs?: number; keepWaiting?: () => boolean } = {},
 ): Promise<ProjectsResult> {
   const controller = timeoutMs == null ? null : new AbortController()
-  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const arm = () => {
+    timer = setTimeout(() => {
+      if (keepWaiting?.()) arm()
+      else controller?.abort()
+    }, timeoutMs)
+  }
+  if (controller) arm()
   try {
     const params = new URLSearchParams()
     if (orgId != null) params.set("orgId", String(orgId))

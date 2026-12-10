@@ -6,6 +6,7 @@ import { OrgProvider, useActiveOrg } from "./OrgContext"
 import { UserError } from "@/lib/errors/user-error"
 import { readOrgDirectory, rememberOrgDirectory } from "@/lib/offline/org-directory-cache"
 import { CONNECTIVITY_UNKNOWN_WAIT_MS, resetConnectivityWaitForTests } from "@/lib/offline/connectivity-wait"
+import { OFFLINE_CONFIRM_MS } from "@/hooks/useOfflineOrgSync"
 
 // Desktop: the org lists fall back to the last online load when the server
 // can't be reached, so an offline launch can still reach downloaded projects.
@@ -41,6 +42,20 @@ vi.mock("@/lib/offline/connectivity", () => ({
   desktopConnectivity: { current: currentFake, subscribe: subscribeFake },
   useDesktopConnectivity: () => useSyncExternalStore(subscribeFake, currentFake),
 }))
+
+// Under the React Compiler `useJwtExpired` is memoized on its tick, so it can
+// lag the token's `exp` (up to its 15 s wall-clock check after a wake). Vitest
+// runs without the compiler; this pins the hook's answer to stand in for that.
+const jwtExpiredOverride = vi.hoisted(() => ({ value: null as boolean | null }))
+vi.mock("@/hooks/useJwtExpired", async (importActual) => {
+  const actual = await importActual<typeof import("@/hooks/useJwtExpired")>()
+  return {
+    useJwtExpired: (jwt: string | null) => {
+      const real = actual.useJwtExpired(jwt)
+      return jwtExpiredOverride.value ?? real
+    },
+  }
+})
 
 function reportConnectivity(online: boolean | null) {
   currentConnectivity = online
@@ -100,6 +115,7 @@ beforeEach(() => {
   connectivityListeners.clear()
   currentConnectivity = null
   sessionState.session = { jwt: LIVE_JWT, username: "anna", createdAt: "x" }
+  jwtExpiredOverride.value = null
   vi.useRealTimers()
   resetConnectivityWaitForTests()
 })
@@ -135,7 +151,15 @@ describe("OrgProvider offline fallback (desktop)", () => {
     fetchAccessibleProjects.mockResolvedValue({ ok: true, projects: [] })
     renderProvider()
     await waitFor(() => expect(fetchAccessibleProjects).toHaveBeenCalled())
-    expect(fetchAccessibleProjects.mock.calls[0][4]).toEqual({ timeoutMs: 15_000 })
+    const opts = fetchAccessibleProjects.mock.calls[0][4] as { timeoutMs: number; keepWaiting: () => boolean }
+    expect(opts.timeoutMs).toBe(15_000)
+    // …but only while the server isn't known reachable: then it's just slow.
+    currentConnectivity = true
+    expect(opts.keepWaiting()).toBe(true)
+    currentConnectivity = false
+    expect(opts.keepWaiting()).toBe(false)
+    currentConnectivity = null
+    expect(opts.keepWaiting()).toBe(false)
   })
 
   it("still reports a server error, which the cache can't answer for", async () => {
@@ -175,6 +199,7 @@ describe("OrgProvider offline fallback (desktop)", () => {
   // reload, so without this the org pages stayed on the server's view and
   // every page past them showed "Load failed".
   it("switches to the offline view when the connection drops mid-session", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     listMyOrgs.mockResolvedValue([memberOrg])
     fetchAccessibleProjects.mockResolvedValue({ ok: true, projects: [guestProject] })
     reportConnectivity(true)
@@ -183,6 +208,10 @@ describe("OrgProvider offline fallback (desktop)", () => {
     expect(screen.getByTestId("offline").textContent).toBe("no")
 
     reportConnectivity(false)
+    // Not on the first reading: it has to last.
+    await act(async () => { await vi.advanceTimersByTimeAsync(OFFLINE_CONFIRM_MS - 1_000) })
+    expect(screen.getByTestId("offline").textContent).toBe("no")
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
     await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("yes"))
     expect(screen.getByTestId("orgs").textContent).toBe("Acme")
     expect(screen.getByTestId("guests").textContent).toBe("Guesthouse")
@@ -194,6 +223,42 @@ describe("OrgProvider offline fallback (desktop)", () => {
     reportConnectivity(true)
     await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("no"))
     expect(screen.getByTestId("guests").textContent).toBe("Guesthouse")
+  })
+
+  it("ignores a probe blip that recovers before the switch is confirmed", async () => {
+    // One missed poll on flaky Wi-Fi must not swap the view (and, through
+    // OrgRouteGate, the page) out from under the user.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    listMyOrgs.mockResolvedValue([memberOrg])
+    fetchAccessibleProjects.mockResolvedValue({ ok: true, projects: [] })
+    reportConnectivity(true)
+    renderProvider()
+    await waitFor(() => expect(readOrgDirectory("anna")).not.toBeNull())
+
+    reportConnectivity(false)
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+    expect(screen.getByTestId("offline").textContent).toBe("no")
+    reportConnectivity(true)
+    await act(async () => { await vi.advanceTimersByTimeAsync(OFFLINE_CONFIRM_MS * 2) })
+    expect(screen.getByTestId("offline").textContent).toBe("no")
+  })
+
+  it("doesn't overwrite the remembered lists while the expiry flag lags the token", async () => {
+    // Waking from sleep online: the token has lapsed but `useJwtExpired` has
+    // not re-rendered yet. A refresh in that gap settles the expired session's
+    // empty lists "online" — those must not replace the offline copy.
+    rememberOrgDirectory("anna", { orgs: [memberOrg], guestOrgs: [{ id: 9, name: "Guesthouse" }] })
+    jwtExpiredOverride.value = false
+    currentConnectivity = true
+    sessionState.session = { jwt: EXPIRED_JWT, username: "anna", createdAt: "x" }
+    renderProvider()
+    await waitFor(() => expect(screen.getByTestId("settled").textContent).toBe("yes"))
+    await act(async () => {})
+    expect(screen.getByTestId("orgs").textContent).toBe("")
+    expect(readOrgDirectory("anna")).toEqual({
+      orgs: [memberOrg],
+      guestOrgs: [{ id: 9, name: "Guesthouse" }],
+    })
   })
 
   it("stays on the server's view when the probe already read offline but the server answered", async () => {

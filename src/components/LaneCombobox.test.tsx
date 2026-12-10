@@ -81,7 +81,7 @@ describe("LaneCombobox", () => {
     renderPicker({ value: "sw" })
     await user.click(screen.getByRole("combobox", { name: "Lane" }))
     expect(await screen.findByTestId("lane-option-sw")).toHaveAttribute("data-active", "true")
-    await user.click(screen.getByRole("option", { name: "Hide archived lanes" }))
+    await user.click(screen.getByRole("option", { name: "Hide archived (1)" }))
     expect(screen.queryByTestId("lane-option-sw")).not.toBeInTheDocument()
   })
 

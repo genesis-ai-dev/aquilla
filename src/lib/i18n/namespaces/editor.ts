@@ -2712,7 +2712,7 @@ export const editor = defineNamespace({
     "editor.lane.searchPlaceholder": "Search language lanes…",
     "editor.lane.searchAriaLabel": "Search language lanes",
     "editor.lane.searchEmpty": "No language lanes found.",
-    "editor.lane.hideArchived": "Hide archived lanes",
+    "editor.lane.hideArchived": "Hide archived ({count})",
     "editor.lane.showArchived": "Show archived ({count})",
     "editor.empty.noMediaSegments": "No media segments yet",
     "editor.empty.mediaLayerHint":
@@ -10495,7 +10495,8 @@ export const editor = defineNamespace({
           "Accessible label for the search field inside every lane-picker combobox (editor lane switcher, rule scope picker, rules lane filter). Filters the lane list as the user types.",
       },
       "editor.lane.hideArchived": {
-        description: "Collapse the archived language options in the open lane picker.",
+        description: "Collapse the archived language options in the open picker.",
+        placeholders: { count: "Number of archived language lanes." },
       },
       "editor.lane.showArchived": {
         description:

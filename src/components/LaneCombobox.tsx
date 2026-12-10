@@ -85,7 +85,7 @@ export function LaneCombobox({
   const selected = options.find((o) => o.value === value) ?? null
   const searching = query.trim() !== ""
   const disclosureLabel = revealed
-    ? t("editor.lane.hideArchived")
+    ? t("editor.lane.hideArchived", { count: archivedCount })
     : t("editor.lane.showArchived", { count: archivedCount })
 
   const rows = useMemo<Row[]>(() => {

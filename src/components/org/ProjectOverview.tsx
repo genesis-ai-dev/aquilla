@@ -1522,10 +1522,11 @@ export function ProjectOverview() {
       const byTag = new Map(targetLaneRows.map((row) => [row.legacyTag ?? row.id, row]))
       return (audioLanes ?? []).filter((lane) => lane.role !== "source").map((lane) => {
         const row = (lane.laneId && byId.get(lane.laneId)) || byTag.get(lane.lane)
-        return row && row.archivedAt !== undefined ? { ...lane, archived: !!row.archivedAt } : lane
+        if (row && row.archivedAt !== undefined) return { ...lane, archived: !!row.archivedAt }
+        return isLaneArchived(lane.lane, project?.archivedLanes) ? { ...lane, archived: true } : lane
       })
     },
-    [audioLanes, targetLaneRows],
+    [audioLanes, targetLaneRows, project?.archivedLanes],
   )
   // AQU-1458: an archived lane is not another active language. The progress
   // tabs stay hidden for a single active lane.

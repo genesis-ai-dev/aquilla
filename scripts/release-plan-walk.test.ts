@@ -1,6 +1,10 @@
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
+import { parse as parseYaml } from "yaml"
 import { fillWalks, isTrustedWalkAuthor, lookupPr, lookupWalk, normalizeVerdict, parseWalkComment, walkFromComments, walkOf, walkTrustedLogins } from "./release-plan-walk.mjs"
-import { walkStatus } from "./release-walk-status.mjs"
+import { pendingMigrations, walkStatus } from "./release-walk-status.mjs"
 
 const HEAD_SHA = "a".repeat(40)
 const OTHER_SHA = "b".repeat(40)
@@ -475,5 +479,98 @@ describe("the qa-walk status", () => {
   ])("%s", (_name, comments, walk, state) => {
     expect(walkAt(comments)).toBe(walk)
     expect(walkStatus(walkAt(comments)).state).toBe(state)
+  })
+
+  it("explains pending SQL migrations when unwalked, caps description at 140 chars, and yields to real verdicts", () => {
+    const files = [
+      { filename: "db/postgres/migrations/0220_second.sql", status: "modified" },
+      { filename: "db/postgres/migrations/0219_org_created_accounts.sql", status: "added" },
+      { filename: "db/postgres/migrations/0218_removed.sql", status: "removed" },
+      { filename: "db/postgres/migrations/README.md", status: "added" },
+      { filename: "src/pages/OrgAccessPage.tsx", status: "modified" },
+    ]
+    const migrations = pendingMigrations(files)
+    expect(migrations).toEqual(["0219_org_created_accounts.sql", "0220_second.sql"])
+
+    expect(walkStatus("unknown", { pendingMigrations: ["0219_org_created_accounts.sql"] })).toEqual({
+      state: "pending",
+      description: "Waits for dev walk after merge (pending migration: 0219_org_created_accounts.sql)",
+    })
+    expect(walkStatus("unknown", { pendingMigrations: migrations })).toEqual({
+      state: "pending",
+      description: "Waits for dev walk after merge (pending migrations: 0219_org_created_accounts.sql, 0220_second.sql)",
+    })
+
+    const many = [
+      "0219_org_created_accounts_and_rescue_links.sql",
+      "0220_second_very_long_migration_filename.sql",
+      "0221_third_very_long_migration_filename.sql",
+      "0222_fourth_very_long_migration_filename.sql",
+    ]
+    const capped = walkStatus("unknown", { pendingMigrations: many })
+    expect(capped.state).toBe("pending")
+    expect(capped.description.length).toBeLessThanOrEqual(140)
+    expect(capped.description).toContain("0219_org_created_accounts_and_rescue_links.sql")
+    expect(capped.description).toMatch(/\+\d+ more\)$/)
+
+    const hugeSingle = walkStatus("unknown", { pendingMigrations: [`0225_${"x".repeat(120)}.sql`] })
+    expect(hugeSingle.description.length).toBeLessThanOrEqual(140)
+    expect(hugeSingle.description.endsWith("…)")).toBe(true)
+
+    expect(walkStatus("PASS", { pendingMigrations: migrations }).state).toBe("success")
+    expect(walkStatus("fail", { pendingMigrations: migrations }).state).toBe("failure")
+  })
+
+  it("gates walk-status.yml issue_comment runs on walk markers/headings with job-level concurrency", () => {
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
+    const workflow = parseYaml(
+      readFileSync(path.join(repoRoot, ".github/workflows/walk-status.yml"), "utf8"),
+    ) as {
+      concurrency?: unknown
+      jobs: {
+        status: {
+          if: string
+          concurrency?: { group?: string; "cancel-in-progress"?: boolean }
+        }
+      }
+    }
+
+    // Concurrency must live on the job, not the workflow, so skipped
+    // non-walk issue_comment runs (e.g. Cloudflare preview comments) do not
+    // cancel an in-progress pull_request run.
+    expect(workflow.concurrency).toBeUndefined()
+    expect(workflow.jobs.status.concurrency).toEqual({
+      group: "walk-status-${{ github.event.pull_request.number || github.event.issue.number }}",
+      "cancel-in-progress": true,
+    })
+
+    const condition = workflow.jobs.status.if
+    const bodyNeedles = [...condition.matchAll(/contains\(github\.event\.comment\.body,\s*'([^']+)'\)/g)].map((m) => m[1])
+    const editedFromNeedles = [...condition.matchAll(/contains\(github\.event\.changes\.body\.from,\s*'([^']+)'\)/g)].map((m) => m[1])
+    expect(bodyNeedles.length).toBeGreaterThan(0)
+    expect(editedFromNeedles).toEqual(bodyNeedles)
+
+    // Every comment shape parseWalkComment accepts must pass the workflow filter.
+    const validWalkComments = [
+      `<!-- aquilla-qa-walk ${HEAD} -->\n**PASS** · claim walks 2/2`,
+      `<!-- aquilla-qa-walk sha=${HEAD} -->\n**FAIL** · claim walks 1/2`,
+      `<!-- aquilla-qa-walk -->\n## QA walk — #2070 @ ${HEAD.slice(0, 8)}\n\n**PASS**`,
+      `## Bot walk — PR 2070 @ ${HEAD}\n\n**PASS**`,
+      `## QA walk — #2070 @ ${HEAD.slice(0, 8)}\n\n**NOT CHECKED**`,
+    ]
+    for (const body of validWalkComments) {
+      expect(parseWalkComment(body)).not.toBeNull()
+      expect(bodyNeedles.some((needle) => body.toLowerCase().includes(needle.toLowerCase()))).toBe(true)
+    }
+
+    // Non-walk PR comments (such as Cloudflare's preview deployment comment) must be filtered out.
+    const nonWalkComments = [
+      "## Deploying with Cloudflare Workers\n| Status | Name |\n| ✅ Deployment successful! | aquilla-web-preview |",
+      "Looks good to me!",
+    ]
+    for (const body of nonWalkComments) {
+      expect(parseWalkComment(body)).toBeNull()
+      expect(bodyNeedles.some((needle) => body.toLowerCase().includes(needle.toLowerCase()))).toBe(false)
+    }
   })
 })

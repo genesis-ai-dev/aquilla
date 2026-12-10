@@ -28,6 +28,7 @@ import { fetchRawOriginalSource } from "@/lib/sync/source-export"
 import { fetchFileCells } from "@/lib/sync/cells-read"
 import { partnerIntegrations } from "@/lib/partners/registry"
 import { alignReimportedIdmlFile } from "./align-reimported-targets"
+import { spyOnLiveInnerHtml } from "@/lib/richtext/inert-html-spy"
 
 describe("IDML repair copy", () => {
   beforeEach(() => {
@@ -84,6 +85,30 @@ describe("IDML repair copy", () => {
     expect(checked.valid).toBe(true)
     expect(checked.slots[0]).toBe("Olá ")
     expect(checked.slots[1]).toBe("MUNDO")
+  })
+
+  it("reads legacy segment HTML from an imported file without parsing it into the live page", async () => {
+    const unit = await styledUnit([
+      ["CharacterStyle/Plain", "Hello "],
+      ["CharacterStyle/Bold", "WORLD"],
+    ])
+    // The legacy HTML comes from the file being repaired, so an attacker
+    // controls it. Parsing it into a live <div> would run this handler.
+    const hostile = legacySegments([
+      ["CharacterStyle/Plain", "Olá "],
+      ["CharacterStyle/Bold", "MUNDO"],
+    ]) + '<img src="x" onerror="globalThis.__repairHit = 1">'
+    const spy = spyOnLiveInnerHtml()
+    try {
+      const plan = applyIdmlRepairTranslations(
+        [parsedString(unit)],
+        [source("a", unit.sourceText, "Olá MUNDO", null, hostile)],
+      )
+      expect(plan.strings[0]?.translatedHtml).toBeTruthy()
+      expect(spy.calls.filter((html) => html.includes("onerror"))).toEqual([])
+    } finally {
+      spy.restore()
+    }
   })
 
   it("keeps a dot and space that match the English source when later text is translated", async () => {

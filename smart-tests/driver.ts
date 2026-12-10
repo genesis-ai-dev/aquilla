@@ -27,6 +27,7 @@ export async function runJev(
   goal: string,
   options: {
     timeoutMs?: number
+    readinessTimeoutMs?: number
     maxDecisions?: number
     onAction?: (action: AgentAction) => Promise<boolean>
     onEvidence?: (run: AgentRun) => void
@@ -36,6 +37,7 @@ export async function runJev(
     throw new Error("Set TYPESAFE_API_KEY and TEXT_MODEL_API_KEY before running live Jev journeys")
   }
   const timeoutMs = options.timeoutMs ?? 90_000
+  const readinessTimeoutMs = options.readinessTimeoutMs ?? 15_000
   const session = await page.context().newCDPSession(page)
   const child = spawn(path.join(directory, ".venv/bin/python"), [
     "-u", path.join(directory, "jev_bridge.py"),
@@ -75,14 +77,14 @@ export async function runJev(
       } else if (message.type === "ready") {
         const waitStarted = Date.now()
         try {
-          await page.waitForLoadState("domcontentloaded", { timeout: 15_000 })
+          await page.waitForLoadState("domcontentloaded", { timeout: readinessTimeoutMs })
           await page.waitForFunction(() => !Array.from(document.querySelectorAll('[aria-busy="true"]'))
             .some((element) => {
               const bounds = element.getBoundingClientRect()
               return bounds.width > 0 && bounds.height > 0
                 && bounds.bottom > 0 && bounds.top < innerHeight
                 && element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
-            }), undefined, { timeout: 15_000 })
+            }), undefined, { timeout: readinessTimeoutMs })
           reply({})
         } catch {
           child.stdin.write(JSON.stringify({ error: "Loading state did not settle" }) + "\n")

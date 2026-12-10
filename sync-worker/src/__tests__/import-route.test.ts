@@ -19,6 +19,7 @@
 import { describe, it, expect } from 'vitest'
 
 import { handleBulkImportRequest } from '../events/import-route'
+import { __resetLinkNotifyStateForTests } from '../events/link-notify'
 import { makeTestDb, DRIVER_MAX_BIND_PARAMS } from './helpers/pg-test-db'
 import { makeTestToken } from './helpers/auth'
 import { MAX_IMPORT_REQUEST_BODY_BYTES } from '../../../shared/import-contract'
@@ -1215,6 +1216,51 @@ describe('POST /import — ProjectSync inventory notifications (AQU-744)', () =>
 
     await settled()
     expect(frames.map((frame) => frame.fileCreated)).toEqual([true, false])
+  })
+
+  it('notifies live downstreams with link.upstream-changed on finalize, never on staged chunk 0', async () => {
+    __resetLinkNotifyStateForTests()
+    const token = await leadToken()
+    const { db } = await makeTestDb()
+    // Seed a live downstream linked to PROJECT_ID.
+    await db
+      .prepare(
+        `INSERT INTO projects (id, name, created_by, source_project_id, source_link_mode, source_link_consumes, source_link_cursor)
+         VALUES ('proj-down', 'Downstream', 1, ?, 'live', 'source', 0)`,
+      )
+      .bind(PROJECT_ID)
+      .run()
+    const { env, ctx, frames, settled } = makeNotifyEnv(db)
+
+    // Staged chunk 0 must NOT notify live downstreams yet (file is still hidden).
+    expect((await send({
+      projectId: PROJECT_ID,
+      fileId: FILE_ID,
+      file: { id: 'file-evt-link-1', name: 'mod2.idml', fileType: 'idml' },
+      stageEventId: 'stage-evt-link-1',
+      cells: [{ id: 'evt-link-a', cellId: 'cell-a', value: 'alpha' }],
+    }, token, env, ctx))?.status).toBe(200)
+    await settled()
+    expect(frames.filter((f) => f.t === 'link.upstream-changed')).toHaveLength(0)
+
+    // Finalize reveal notifies the live downstream with filesChanged: true.
+    expect((await send({
+      projectId: PROJECT_ID,
+      fileId: FILE_ID,
+      cells: [],
+      complete: true,
+      publishEventId: 'publish-evt-link-1',
+    }, token, env, ctx))?.status).toBe(200)
+    await settled()
+    const linkFrames = frames.filter((f) => f.t === 'link.upstream-changed')
+    expect(linkFrames).toHaveLength(1)
+    expect(linkFrames[0]).toMatchObject({
+      t: 'link.upstream-changed',
+      project: 'proj-down',
+      upstream: PROJECT_ID,
+      fileIds: [FILE_ID],
+      filesChanged: true,
+    })
   })
 })
 

@@ -18,6 +18,7 @@ const orgContext = vi.hoisted(() => ({
   isLoading: false,
   accessibleProjectsLoading: false,
   error: null as string | null,
+  offline: false,
 }))
 
 type FakeSession = { jwt: string; username: string; createdAt: string } | null
@@ -77,6 +78,7 @@ beforeEach(() => {
   orgContext.isLoading = false
   orgContext.accessibleProjectsLoading = false
   orgContext.error = null
+  orgContext.offline = false
   sessionState.session = { jwt: "jwt", username: "alice", createdAt: "x" }
   sessionState.loading = false
   platformAdmin.isAdmin = false
@@ -124,6 +126,27 @@ describe("OrgRouteGate (AQU-790 guest orgs)", () => {
     orgContext.orgs = [{ id: 7 }]
     renderGate("/orgs/7/settings")
     expect(screen.getByText("ORG SETTINGS")).toBeInTheDocument()
+  })
+
+  // Desktop, offline: only home/overview/projects have an offline view. The
+  // other org pages are server-only, and the offline sidebar still links them.
+  it("sends a member's server-only sub-route to the org's projects page when offline", () => {
+    orgContext.orgs = [{ id: 7 }]
+    orgContext.offline = true
+    renderGate("/orgs/7/settings")
+    expect(screen.queryByText("ORG SETTINGS")).not.toBeInTheDocument()
+    expect(screen.getByTestId("location")).toHaveTextContent("/orgs/7/projects")
+    expect(screen.getByText("ORG PROJECTS")).toBeInTheDocument()
+  })
+
+  it("keeps the org index and projects routes when offline", () => {
+    orgContext.orgs = [{ id: 7 }]
+    orgContext.offline = true
+    const { unmount } = renderGate("/orgs/7")
+    expect(screen.getByText("ORG INDEX")).toBeInTheDocument()
+    unmount()
+    renderGate("/orgs/7/projects")
+    expect(screen.getByText("ORG PROJECTS")).toBeInTheDocument()
   })
 
   it("waits (no not-found) while the project directory is still loading", () => {

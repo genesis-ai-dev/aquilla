@@ -98,4 +98,21 @@ describe("useDesktopConnectivity", () => {
     await waitFor(() => expect(result.current).toBe(true))
     expect(listen).toHaveBeenCalledTimes(2)
   })
+
+  it("does not cut a pending retry short from current() on every render", async () => {
+    // current() is the hook's getSnapshot, so it runs on every render. While a
+    // retry is waiting, those calls must not start fresh IPC attempts.
+    vi.resetModules()
+    tauriRuntime = true
+    listen.mockRejectedValueOnce(new Error("IPC bridge not ready"))
+    const { desktopConnectivity } = await import("./connectivity")
+    desktopConnectivity.current()
+    await waitFor(() => expect(listen).toHaveBeenCalledTimes(1))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    for (let i = 0; i < 10; i++) desktopConnectivity.current()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(listen).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(desktopConnectivity.current()).toBe(true))
+    expect(listen).toHaveBeenCalledTimes(2)
+  })
 })

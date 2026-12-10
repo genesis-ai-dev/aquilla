@@ -129,12 +129,11 @@ function publishConnectivity(online: boolean | null): void {
 
 /** Starts (once) mirroring the Rust loop into `latestOnline`. */
 function watchConnectivity(): void {
-  if (watching || !isTauriRuntime()) return
+  // A pending retry owns the next attempt. current() is useDesktopConnectivity's
+  // getSnapshot and runs on every render; starting an attempt from there would
+  // cancel the backoff and fire the IPC calls again on each render.
+  if (watching || watchRetryTimer != null || !isTauriRuntime()) return
   watching = true
-  if (watchRetryTimer != null) {
-    clearTimeout(watchRetryTimer)
-    watchRetryTimer = null
-  }
   void (async () => {
     const [{ invoke }, { listen }] = await Promise.all([
       import("@tauri-apps/api/core"),

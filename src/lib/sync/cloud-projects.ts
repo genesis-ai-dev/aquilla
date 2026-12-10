@@ -187,7 +187,10 @@ export function projectsResultError(result: Exclude<ProjectsResult, { ok: true }
  * `timeoutMs` aborts a request that gets no answer in time and reports it as
  * `unreachable`, the same as a refused connection. Without it a stalled
  * network (captive portal, Wi-Fi with no route) holds the request until the
- * browser's own timeout, about a minute in WebKit.
+ * browser's own timeout, about a minute in WebKit. It covers only the wait for
+ * the response headers: once the server has answered, the network is up, and
+ * a large directory that is slow to build or download must not be reported
+ * as offline.
  */
 export async function fetchAccessibleProjectsResult(
   jwt: string,
@@ -209,6 +212,7 @@ export async function fetchAccessibleProjectsResult(
       headers: { Authorization: `Bearer ${jwt}` },
       signal: controller?.signal,
     })
+    if (timer != null) clearTimeout(timer)
     if (!res.ok) {
       const reason = res.status === 401 ? "unauthenticated" : res.status === 403 ? "forbidden" : "error"
       return { ok: false, reason, status: res.status }

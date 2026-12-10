@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ATTENTION_PROJECT_SORT } from "@/lib/org/project-list-sort"
-import { Link, useNavigate } from "react-router-dom"
+import { Link, useNavigate, useParams } from "react-router-dom"
 import { AppShell } from "@/components/AppShell"
 import { OrgSidebar } from "./OrgSidebar"
 import { OrgBreadcrumb } from "./OrgBreadcrumb"
@@ -50,6 +50,7 @@ import { Page, PageHeader } from "@/components/ui/page"
 import { Archive } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { orgKeyFromParam } from "@/lib/navigation/org-paths"
 
 /**
  * Teams-style projects list for a single org: search, status filter, New project,
@@ -60,8 +61,13 @@ import { useI18n } from "@/lib/i18n/I18nProvider"
  * directory instead.
  */
 export function OrgProjectsPage() {
-  const { offline, activeOrgId } = useActiveOrg()
-  return offline ? <OfflineProjectsPage orgId={activeOrgId} /> : <OrgProjectsOnline />
+  const { offline } = useActiveOrg()
+  // The org comes from the route, not `activeOrgId`: that is set from the path
+  // in an effect, so the first render after moving between orgs still carries
+  // the previous id (or none) and would list another org's projects.
+  const orgKey = orgKeyFromParam(useParams<{ orgId: string }>().orgId)
+  const orgId = typeof orgKey === "number" ? orgKey : null
+  return offline ? <OfflineProjectsPage orgId={orgId} /> : <OrgProjectsOnline />
 }
 
 function OrgProjectsOnline() {

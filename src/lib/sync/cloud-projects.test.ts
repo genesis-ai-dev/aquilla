@@ -94,6 +94,28 @@ describe("fetchAccessibleProjects", () => {
     }
   })
 
+  it("does not time out a slow body once the server has answered", async () => {
+    // A large directory on a slow link: headers arrive quickly, the body takes
+    // longer than timeoutMs. The network is up, so this must not read as offline.
+    vi.useFakeTimers()
+    try {
+      global.fetch = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => ({
+        ok: true,
+        status: 200,
+        json: () =>
+          new Promise((resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
+            setTimeout(() => resolve({ projects: [{ id: 7 }] }), 20_000)
+          }),
+      })) as unknown as typeof fetch
+      const pending = fetchAccessibleProjectsResult("jwt", undefined, API, undefined, { timeoutMs: 15_000 })
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(await pending).toEqual({ ok: true, projects: [{ id: 7 }] })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("sends no abort signal without timeoutMs", async () => {
     const fetchMock = mockFetch(200, { projects: [] })
     global.fetch = fetchMock as unknown as typeof fetch

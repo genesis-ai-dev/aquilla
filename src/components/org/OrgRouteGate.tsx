@@ -25,6 +25,7 @@ import { useActiveOrg } from "@/context/OrgContext"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { usePlatformAdmin } from "@/hooks/usePlatformAdmin"
 import { orgKeyFromParam, ALL_ORGS_PARAM, orgHomePath, orgProjectsPath, parseOrgPath } from "@/lib/navigation/org-paths"
+import { offlineOrgViewPath } from "@/lib/offline/offline-org-view-path"
 import { AccountSwitcher } from "@/components/AccountSwitcher"
 import { Button } from "@/components/ui/button"
 import { NotFoundIcon } from "@/components/ui/empty"
@@ -37,7 +38,7 @@ export function OrgRouteGate() {
   const t = useT()
   const { orgId: orgIdParam } = useParams<{ orgId: string }>()
   const orgKey = orgKeyFromParam(orgIdParam)
-  const { orgs, guestOrgs, isLoading, accessibleProjectsLoading, error } = useActiveOrg()
+  const { orgs, guestOrgs, isLoading, accessibleProjectsLoading, error, offline } = useActiveOrg()
   const { session, loading: sessionLoading } = useFrontierSession()
   const { isAdmin: isPlatformAdmin, loading: platformAdminLoading } = usePlatformAdmin()
   const jwt = session?.jwt ?? null
@@ -61,6 +62,18 @@ export function OrgRouteGate() {
 
   if (error) {
     return <OrgAccessProblem reason="error" detail={error} />
+  }
+
+  // Desktop, offline (cached org lists): only home, overview and projects have
+  // an offline view. Every other org page (teams, members, comments, settings,
+  // …) is server-only and would mount into failing requests, so it goes to the
+  // org's downloaded projects — the same mapping ExpiredSessionGate applies to
+  // an expired session.
+  if (offline) {
+    const target = offlineOrgViewPath(location.pathname)
+    if (target != null && target !== location.pathname) {
+      return <Navigate to={target} replace />
+    }
   }
 
   const isMember = orgs.some((o) => o.id === orgKey)

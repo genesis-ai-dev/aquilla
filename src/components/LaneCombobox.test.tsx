@@ -81,8 +81,8 @@ describe("LaneCombobox", () => {
     renderPicker({ value: "sw" })
     await user.click(screen.getByRole("combobox", { name: "Lane" }))
     expect(await screen.findByTestId("lane-option-sw")).toHaveAttribute("data-active", "true")
-    // Auto-reveal replaces the reveal row entirely.
-    expect(screen.queryByTestId("lane-show-archived")).not.toBeInTheDocument()
+    await user.click(screen.getByRole("option", { name: "Hide archived lanes" }))
+    expect(screen.queryByTestId("lane-option-sw")).not.toBeInTheDocument()
   })
 
   // AQU-1530: the popup insets the search box with its own 4px margin and

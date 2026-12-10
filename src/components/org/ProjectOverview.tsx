@@ -1517,8 +1517,15 @@ export function ProjectOverview() {
   // across the overview's other renders instead of being rebuilt on every one.
   const audioLanes = audio?.lanes
   const projectLanes = useMemo<PortfolioLane[]>(
-    () => (audioLanes ?? []).filter((lane) => lane.role !== "source"),
-    [audioLanes],
+    () => {
+      const byId = new Map(targetLaneRows.map((row) => [row.id, row]))
+      const byTag = new Map(targetLaneRows.map((row) => [row.legacyTag ?? row.id, row]))
+      return (audioLanes ?? []).filter((lane) => lane.role !== "source").map((lane) => {
+        const row = (lane.laneId && byId.get(lane.laneId)) || byTag.get(lane.lane)
+        return row && row.archivedAt !== undefined ? { ...lane, archived: !!row.archivedAt } : lane
+      })
+    },
+    [audioLanes, targetLaneRows],
   )
   // AQU-1458: an archived lane is not another active language. The progress
   // tabs stay hidden for a single active lane.
@@ -2318,7 +2325,7 @@ export function ProjectOverview() {
               {audio && audio.totalCells > 0 && (
                 <div className="rounded-lg border bg-card p-5" data-testid="progress-card">
                   <div className="mb-3 flex items-center justify-between gap-2">
-                    <h2 className="text-xs font-semibold text-muted-foreground">{t("fileDetails.progress")}</h2>
+                    <h2 className="text-xs font-semibold text-muted-foreground">{t("org.projectOverview.translationProgress")}</h2>
                     <div className="flex items-center gap-1.5">
                       {/* AQU-593: hide stat widgets you don't find helpful. */}
                       {availableStatKeys.length > 0 && (

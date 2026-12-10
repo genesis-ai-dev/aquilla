@@ -208,9 +208,11 @@ export const org = defineNamespace({
     "org.access.give.personLabel": "Person",
     "org.access.give.roleLabel": "Role",
     "org.access.give.placeLabel": "Place",
-    "org.access.give.personSearch": "Search people or type an email",
+    "org.access.give.personSearch": "Type a name, username or email",
     "org.access.give.placeSearch": "Search places",
-    "org.access.give.noPeople": "No one matches. Type a full email address to invite them.",
+    "org.access.give.noPeople": "No one matches. Type their exact username, or an email address to invite them.",
+    "org.access.give.outsidePeople": "Other people on Aquilla",
+    "org.access.give.outsideError": "Couldn't look up that username. Try again in a moment.",
     "org.access.give.noPlaces": "No places match",
     "org.access.give.noRoles": "No role you can give fits this place",
     "org.access.give.inviteEmail": "Invite {email}",
@@ -2592,6 +2594,12 @@ export const org = defineNamespace({
       "org.access.remove.partial": {
         description: "AQU-2321: a removal of several grants stopped partway; removals are separate requests and are not undone.",
         placeholders: { done: "How many grants were removed.", total: "How many the dialog tried to remove." },
+      },
+      "org.access.give.outsidePeople": {
+        description: "Give access person list: heading of the last group, accounts matching the typed username that are not on this organization's list of people.",
+      },
+      "org.access.give.outsideError": {
+        description: "Give access person list: the search for accounts outside the organization failed, so no claim is made that nobody matches.",
       },
       "org.access.give.inviteEmail": {
         description: "AQU-2320: Give access person list item that turns a typed email address into an invitation.",

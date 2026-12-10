@@ -16,8 +16,9 @@ import type { Env } from "../types"
 import { formatAnswersMarkdown, formatAnswersText, type FeedbackAnswers } from "./feedback-answers"
 import { feedbackPageLink } from "./feedback-link"
 
-/** An in-app feedback submission. The sender is an authenticated user, so
- *  identity comes from the session, not the form — only the answers are typed. */
+/** An in-app feedback submission. Account identity comes from the session;
+ *  `contactEmail` is an optional reply address typed on the form (for accounts
+ *  that use a burner or unmonitored email). */
 export interface FeedbackSubmission {
   /** The three answers the user typed (AQU-2467). */
   answers: FeedbackAnswers
@@ -25,6 +26,8 @@ export interface FeedbackSubmission {
   userId: number
   username: string
   email: string
+  /** Optional reply email supplied on the form when the account email isn't usable. */
+  contactEmail?: string | null
   /** SPA route the user was on when they opened the dialog. */
   route: string
   /** Org that owns the project, when the report came from inside one. */
@@ -99,8 +102,12 @@ export function buildFeedbackDiscordPayload(
   const username = s.username.trim()
   const fields: { name: string; value: string; inline?: boolean }[] = [
     { name: "User", value: clip(`${username} (id ${s.userId})\n${s.email.trim()}`, FIELD_VALUE_MAX), inline: true },
-    { name: "Org", value: clip(orgLine(s), FIELD_VALUE_MAX), inline: true },
   ]
+  const contactEmail = s.contactEmail?.trim()
+  if (contactEmail) {
+    fields.push({ name: "Reply email", value: clip(contactEmail, FIELD_VALUE_MAX), inline: true })
+  }
+  fields.push({ name: "Org", value: clip(orgLine(s), FIELD_VALUE_MAX), inline: true })
   const project = projectLine(s)
   if (project) fields.push({ name: "Project", value: clip(project, FIELD_VALUE_MAX), inline: true })
   fields.push({ name: "Page", value: clip(pageLine(s), FIELD_VALUE_MAX) })

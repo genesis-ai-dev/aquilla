@@ -77,6 +77,18 @@ describe("submitGrant", () => {
     expect(JSON.parse(String(init.body))).toEqual({ laneId: "fr01", userId: "9", roleLevel: 300 })
   })
 
+  it("a lane grant to someone off the roster names them by username: the route refuses their userId", async () => {
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }))
+    vi.stubGlobal("fetch", fetchMock)
+    try {
+      await submitGrant("jwt", 1, { person: { ...guest, offRoster: true }, roleLevel: 300, place: row(lane, [org, project, lane]) })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(JSON.parse(String(init.body))).toEqual({ laneId: "fr01", username: "naladda", roleLevel: 300 })
+  })
+
   it("writes the account the dry run named: by its username, never by a display name two people can share", async () => {
     // Two people can both be shown as "Sam". The dry run named userId 21; the
     // routes look an account up by username, so the write must carry sam-two's.

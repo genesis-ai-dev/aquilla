@@ -379,6 +379,114 @@ describe('AQU-2459 Phase B: pure virtual source cells', () => {
     expect(fileAfterRebuild.filled_count).toBe(2)
   })
 
+  it('cast.assign on a virtual source file writes cast_name onto the line (AQU-2876)', async () => {
+    const { db, rows } = await makeTestDb({
+      projects: [{ id: PROJECT, name: 'Cast Virtual', created_by: 1 }],
+      files: [
+        {
+          id: FILE_GEN,
+          project_id: PROJECT,
+          name: 'Episode',
+          event_id: 'ev-file-gen',
+          meta: JSON.stringify({ parserVersion: 'builtin:vtt@1', fileType: 'vtt' }),
+        },
+      ],
+    })
+    await db
+      .prepare(`INSERT INTO project_members (project_id, user_id, role_level) VALUES (?, 1, 600)`)
+      .bind(PROJECT)
+      .run()
+    const bucket = makeStubBucket()
+    const token = await makeTestToken(SECRET, { projectId: PROJECT, fileId: FILE_GEN, userId: 1, role: 600, username: 'ryder' })
+    const env = { SNAPSHOTS: bucket, AQUILLA_PG: db, SYNC_SECRET_KEY: SECRET, ADMIN_SECRET: ADMIN }
+
+    const revRes = await handleRevisionsRequest(
+      new Request(`https://x/api/v1/projects/${PROJECT}/files/${FILE_GEN}/revisions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          artifactSha256: SHA_1,
+          stamp: 'vtt@1',
+          virtual: true,
+          finalizeFollows: true,
+          units: [
+            verseUnit(0, 'c1', 'Hello there.'),
+            verseUnit(1, 'c2', 'I cannot sleep.'),
+          ],
+        }),
+      }),
+      env,
+    )
+    expect(revRes?.status).toBe(200)
+    const finRes = await handleBulkImportRequest(
+      new Request('https://x/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ projectId: PROJECT, fileId: FILE_GEN, cells: [], complete: true }),
+      }),
+      env,
+    )
+    expect(finRes?.status).toBe(200)
+    expect((await rows<{ side: string }>('cells')).filter((c) => c.side === 'source')).toHaveLength(0)
+
+    const cellsRes = await handleCellsReadRequest(
+      new Request(`https://x/api/v1/projects/${PROJECT}/files/${FILE_GEN}/cells?side=source`, {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      env,
+    )
+    const cellsBody = (await cellsRes!.json()) as { cells: Array<{ cellId: string }> }
+    const first = cellsBody.cells[0]
+    const second = cellsBody.cells[1]
+
+    const assignRes = await handleEventsWriteRequest(
+      new Request('https://x/events', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          events: [
+            {
+              id: '018f6b2e-0000-7000-8000-000000000c01',
+              schemaVersion: 1,
+              projectId: PROJECT,
+              fileId: FILE_GEN,
+              cellId: first.cellId,
+              parentId: null,
+              kind: 'cast.assign',
+              payload: { castName: 'MARY', cameraState: 'on' },
+              clientTs: Date.now(),
+            },
+          ],
+        }),
+      }),
+      env,
+    )
+    expect(assignRes?.status).toBe(200)
+    const assignBody = (await assignRes!.json()) as { accepted: Array<{ id: string }>; rejected: unknown[] }
+    expect(assignBody.rejected).toEqual([])
+    expect(assignBody.accepted.map((a) => a.id)).toEqual(['018f6b2e-0000-7000-8000-000000000c01'])
+
+    const sourceRows = await rows<{ cell_id: string; side: string; camera_state: string | null; metadata: { cast_name?: string } | null }>('cells')
+    const materialized = sourceRows.filter((c) => c.side === 'source')
+    expect(materialized.map((c) => c.cell_id)).toEqual([first.cellId])
+    expect(materialized[0].camera_state).toBe('on')
+    expect(materialized[0].metadata?.cast_name).toBe('MARY')
+
+    const after = (await (
+      await handleCellsReadRequest(
+        new Request(`https://x/api/v1/projects/${PROJECT}/files/${FILE_GEN}/cells?side=source`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        env,
+      )
+    )!.json()) as { cells: Array<{ cellId: string; cameraState: string | null; metadata: { cast_name?: string } | null }> }
+    expect(after.cells.find((c) => c.cellId === first.cellId)).toMatchObject({
+      cameraState: 'on',
+      metadata: { cast_name: 'MARY' },
+    })
+    expect(after.cells.find((c) => c.cellId === second.cellId)?.metadata?.cast_name).toBeUndefined()
+  })
+
   it('batch artifact binding and batch publish handle multi-book Paratext projects in one request each', async () => {
     const { db, rows } = await makeTestDb({
       projects: [{ id: PROJECT, name: 'Paratext Batch', created_by: 1 }],

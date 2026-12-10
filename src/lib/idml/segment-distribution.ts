@@ -10,6 +10,8 @@
  * empty: that split is typesetting, not a second sentence.
  */
 
+import { parseInertHtml } from "@/lib/richtext/inert-html"
+
 export interface SourceDistributionSlot {
   readonly index: number
   readonly style: string
@@ -33,8 +35,7 @@ export function readSourceDistributionSlots(
   editableSlotIndexes: readonly number[],
 ): SourceDistributionSlot[] {
   if (typeof document === "undefined") return []
-  const root = document.createElement("div")
-  root.innerHTML = sourceHtml
+  const root = parseInertHtml(sourceHtml)
   const slots: SourceDistributionSlot[] = []
   for (const index of editableSlotIndexes) {
     const span = root.querySelector(`span[data-idml-slot="${index}"]`)

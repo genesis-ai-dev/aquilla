@@ -1,7 +1,7 @@
 /**
  * AQU-2322: lane grants written from the access page.
  *
- *   PUT    /api/v2/orgs/:orgId/access/lane-grant  { laneId, userId, roleLevel }
+ *   PUT    /api/v2/orgs/:orgId/access/lane-grant  { laneId, userId | username, roleLevel }
  *          Give, or change the role of, one lane grant. 200
  *          `{ granted: { userId, projectId, laneId, roleLevel, newMembership } }`.
  *   DELETE /api/v2/orgs/:orgId/access/lane-grant  { laneId, userId }
@@ -24,8 +24,12 @@
  * previewRemoval, with the caps in src/lib/access/grant-rules.ts), behind the
  * same visibility gate as the dry runs: the lane must be a node of this
  * viewer's Places lens and the person a row of their People lens, and every
- * miss is the one identical 403. Platform-admin power needs elevation, as on
- * every membership write (AQU-1322).
+ * miss is the one identical 403. PUT alone also takes an exact `username` for
+ * someone who is not on that lens (a person from outside the organization),
+ * the way the project and team routes do. Platform-admin power needs elevation, as on
+ * every membership write (AQU-1322). A lane grant to yourself is refused, as
+ * the dry run refuses it, unless you are an elevated platform admin
+ * (services/elevation-gate.ts selfGrantRule).
  */
 import { Hono, type Context } from "hono"
 import { zValidator } from "@hono/zod-validator"
@@ -34,9 +38,9 @@ import { authMiddleware, type AuthHonoEnv } from "../middleware/auth"
 import { hasActiveElevation } from "../middleware/platform-admin"
 import { ViewerScope } from "../services/access-payload"
 import { auditMembershipChange } from "../services/admin-audit"
-import { projectElevationDenial } from "../services/elevation-gate"
+import { projectElevationDenial, selfGrantRule, SELF_GRANT_ELEVATION_ERROR } from "../services/elevation-gate"
 import { previewGrant, resolveAt, type GrantTarget, type Granter, type OrgWorld } from "../services/grant-preview"
-import { loadGrantTarget, loadGrantWorld, withLaneView } from "../services/grant-preview-load"
+import { loadGrantTarget, loadGrantWorld, loadNamedTarget, withLaneView } from "../services/grant-preview-load"
 import { reconcileMemberProjectLanes, replaceMemberLaneScopes } from "../services/lane-grants"
 import { forgetProjectRole, resolveProjectRole } from "../services/project-permissions"
 import { previewRemoval } from "../services/removal-preview"
@@ -48,18 +52,23 @@ const laneGrantRoutes = new Hono<AuthHonoEnv>()
 
 const laneId = z.string().min(1).max(256)
 const userId = z.string().regex(/^\d{1,18}$/)
-const putBody = z.object({ laneId, userId, roleLevel: z.number().int() })
+const putBody = z.union([
+  z.object({ laneId, userId, roleLevel: z.number().int() }),
+  z.object({ laneId, username: z.string().trim().min(1).max(200), roleLevel: z.number().int() }),
+])
 const deleteBody = z.object({ laneId, userId })
 
 type Gated = {
   world: OrgWorld
   granter: Granter
   target: Extract<GrantTarget, { kind: "account" }>
+  /** Set when `target` was named and is off this viewer's lens: the facts a refusal may show. */
+  shown?: Extract<GrantTarget, { kind: "account" }>
   projectId: string
 }
 
 /** The dry runs' visibility gate, then the elevation rule. A Response is the answer to send. */
-async function gate(c: Context<AuthHonoEnv>, laneIdValue: string, userIdValue: string): Promise<Gated | Response> {
+async function gate(c: Context<AuthHonoEnv>, laneIdValue: string, person: { userId: string } | { username: string }): Promise<Gated | Response> {
   const orgId = Number(c.req.param("orgId"))
   if (!Number.isSafeInteger(orgId) || orgId <= 0) return c.json({ error: "bad org id" }, 400)
   const user = c.get("user")
@@ -69,19 +78,29 @@ async function gate(c: Context<AuthHonoEnv>, laneIdValue: string, userIdValue: s
   if (!access.ok) return hidden()
   const { grantable, people } = access.payload
   if (!(`lane:${laneIdValue}` in grantable)) return hidden()
-  if (!people.some((p) => p.userId === userIdValue && !p.pendingInvite)) return hidden()
+  const roster = new Set(people.filter((p) => !p.pendingInvite).map((p) => p.userId))
+  if ("userId" in person ? !roster.has(person.userId) : !grantable[`lane:${laneIdValue}`].ok) return hidden()
   const loaded = await loadGrantWorld(c.env, vs, orgId)
   if (!loaded) return hidden()
   const world = withLaneView(loaded.world, grantable, c.env.LANE_READ_WALL)
   const lane = world.lanes.find((l) => l.id === laneIdValue)
   if (!lane) return hidden()
-  const target = await loadGrantTarget(c.env, orgId, Number(userIdValue))
+  let target: Gated["target"] | null
+  let shown: Gated["shown"]
+  if ("userId" in person) {
+    target = await loadGrantTarget(c.env, orgId, Number(person.userId))
+  } else {
+    const named = await loadNamedTarget(c.env, orgId, user.id, person.username, roster)
+    if (!named.ok && named.reason === "rate_limited") return c.json({ error: "Too many lookups. Try again shortly." }, 429)
+    target = named.ok ? named.actual : null
+    if (named.ok && named.offRoster) shown = named.shown
+  }
   if (!target) return hidden()
   const callerRole = await resolveProjectRole(c.env, user, lane.projectId)
   if (!callerRole) return hidden()
   const unelevated = await projectElevationDenial(c, callerRole)
   if (unelevated) return unelevated
-  return { world, granter: loaded.granter, target, projectId: lane.projectId }
+  return { world, granter: loaded.granter, target, shown, projectId: lane.projectId }
 }
 
 /** waitUntil exists only with a real ExecutionContext; the test harness has none. */
@@ -95,10 +114,17 @@ function settle(c: Context<AuthHonoEnv>, promise: Promise<unknown>): void {
 
 laneGrantRoutes.put("/:orgId/access/lane-grant", authMiddleware, zValidator("json", putBody), async (c) => {
   const body = c.req.valid("json")
-  const gated = await gate(c, body.laneId, body.userId)
+  const gated = await gate(c, body.laneId, "userId" in body ? { userId: body.userId } : { username: body.username })
   if (gated instanceof Response) return gated
-  const { world, granter, target, projectId } = gated
-  const result = previewGrant(world, granter, target, { place: { type: "lane", id: body.laneId }, roleLevel: body.roleLevel })
+  const { world, target, shown, projectId } = gated
+  // Your own account: only an elevated platform admin, whatever real role they hold here.
+  const own = target.userId === gated.granter.userId ? await selfGrantRule(c) : "refused"
+  if (own === "elevate") return c.json({ error: SELF_GRANT_ELEVATION_ERROR }, 403)
+  const granter = { ...gated.granter, mayGrantSelf: own === "allowed" }
+  const proposal = { place: { type: "lane" as const, id: body.laneId }, roleLevel: body.roleLevel }
+  const result = previewGrant(world, granter, target, proposal)
+  // Refused only for what this viewer cannot see them hold: the refusal would name it.
+  if (!result.ok && shown && previewGrant(world, granter, shown, proposal).ok) return c.json({ error: "no access to this roster" }, 403)
   if (!result.ok) {
     if ("notFound" in result) return c.json({ error: "no access to this roster" }, 403)
     const { status, message, ...rest } = result.refusal
@@ -107,7 +133,7 @@ laneGrantRoutes.put("/:orgId/access/lane-grant", authMiddleware, zValidator("jso
 
   const user = c.get("user")
   const db = c.env.AQUILLA_PG
-  const uid = Number(body.userId)
+  const uid = Number(target.userId)
   const newMembership = resolveAt(world, target.grants, projectId) == null
   if (newMembership) {
     await db
@@ -144,12 +170,12 @@ laneGrantRoutes.put("/:orgId/access/lane-grant", authMiddleware, zValidator("jso
     })
     settle(c, notifySyncWorkerOfMemberRoleChange(c.env, projectId, { userId: uid, username: target.displayName, role: body.roleLevel }))
   }
-  return c.json({ granted: { userId: body.userId, projectId, laneId: body.laneId, roleLevel: body.roleLevel, newMembership } })
+  return c.json({ granted: { userId: target.userId, projectId, laneId: body.laneId, roleLevel: body.roleLevel, newMembership } })
 })
 
 laneGrantRoutes.delete("/:orgId/access/lane-grant", authMiddleware, zValidator("json", deleteBody), async (c) => {
   const body = c.req.valid("json")
-  const gated = await gate(c, body.laneId, body.userId)
+  const gated = await gate(c, body.laneId, { userId: body.userId })
   if (gated instanceof Response) return gated
   const { world, granter, target, projectId } = gated
   const result = previewRemoval(world, granter, target, [{ type: "lane", id: body.laneId }])

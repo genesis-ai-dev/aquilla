@@ -28,7 +28,7 @@ interface Preview {
   invite: boolean
 }
 
-type Person = { userId: string } | { email: string }
+type Person = { userId: string } | { email: string } | { username: string }
 const person = (who: FixtureUser): Person => ({ userId: String(FIXTURE_USERS[who]) })
 
 async function preview(viewer: FixtureUser, body: { place: { type: string; id: string }; roleLevel: number; person: Person }) {
@@ -179,6 +179,45 @@ describe("AQU-2320 Give access dry run", () => {
     // The same lead, asking about a visible place and a visible person, is answered.
     const ok = await asLead(FIXTURE_ORG_ID, { ...visible, person: person("team_only") })
     expect(ok.status).toBe(200)
+  })
+
+  it("previews someone outside the org when they are named by exact username, and the org grant makes them a member", async () => {
+    const onProject = await preview("owner", { place: { type: "project", id: "p1" }, roleLevel: 500, person: { username: "Personal" } })
+    expect(onProject.status).toBe(200)
+    expect(levels(onProject.body.preview!)).toEqual({ p1: [null, 500] })
+    expect(onProject.body.preview?.guest).toEqual({ before: true, after: true })
+    const onOrg = await preview("owner", { place: { type: "org", id: "1" }, roleLevel: 600, person: { username: "personal" } })
+    expect(onOrg.body.preview?.guest).toEqual({ before: true, after: false })
+  })
+
+  it("a username already on the viewer's lens is previewed with what they really hold", async () => {
+    const byName = await preview("owner", { place: { type: "project", id: "p1" }, roleLevel: 300, person: { username: "team_only" } })
+    const byId = await preview("owner", { place: { type: "project", id: "p1" }, roleLevel: 300, person: person("team_only") })
+    expect(byName).toEqual(byId)
+  })
+
+  it("naming someone by username never tells a project lead that they hold access out of sight", async () => {
+    // direct_above leads p1 and cannot see the org roster. "external" holds p2 and
+    // "org_contrib" is an org member, both hidden; "personal" holds nothing here.
+    const ask = (username: string) => preview("direct_above", { place: { type: "project", id: "p1" }, roleLevel: 100, person: { username } })
+    const stranger = await ask("personal")
+    expect(stranger.status).toBe(200)
+    expect(await ask("external")).toEqual(stranger)
+    expect(await ask("org_contrib")).toEqual(stranger)
+    // Membership is unknown to this viewer, so the preview claims neither way.
+    expect(stranger.body.preview?.guest).toEqual({ before: false, after: false })
+  })
+
+  it("a username is looked up only where the viewer may grant, and only so many times per window", async () => {
+    const hidden = { status: 403, body: { error: "no access to this roster" } }
+    const ask = (viewer: FixtureUser, place: { type: string; id: string }, username: string) =>
+      preview(viewer, { place, roleLevel: 100, person: { username } })
+    // A team direct_above is on but may not grant at: a real name and a made-up one answer alike.
+    expect(await ask("direct_above", { type: "team", id: "1" }, "personal")).toEqual(hidden)
+    expect(await ask("direct_above", { type: "team", id: "1" }, "nobody-here")).toEqual(hidden)
+    expect(await ask("direct_above", { type: "project", id: "p1" }, "nobody-here")).toEqual(hidden)
+    await env.AQUILLA_PG.prepare("UPDATE rate_limit_counters SET hits = 60 WHERE kind = 'access_named_person'").run()
+    expect((await ask("direct_above", { type: "project", id: "p1" }, "personal")).status).toBe(429)
   })
 
   it("never names the org to a viewer without the org roster", async () => {

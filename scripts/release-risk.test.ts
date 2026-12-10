@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { APPROVED_LABEL, AREAS, AREA_GATES, GATE_SWITCHES, HOLDING_AREAS, classifyFiles, gateEnabled, holdingAreas, riskLabelsFor } from "./release-risk.mjs"
+import { APPROVED_LABEL, AREAS, AREA_GATES, GATE_SWITCHES, HOLDING_AREAS, classifyFiles, gateEnabled, holdingAreas, riskLabelsFor, ungatedHoldingAreas } from "./release-risk.mjs"
 
 // A misclassified file in one of these areas would put a change that can
 // corrupt the event log, drop an offline edit, or leak another org's data
@@ -17,7 +17,6 @@ describe("classifyFiles: holding areas", () => {
     ["scripts/tag-release.sh", ["infra"]],
     ["scripts/verify-live-environment.mjs", ["infra"]],
     ["scripts/cloudflare-version-deploy.mjs", ["infra"]],
-    [".github/workflows/release-deploy.yml", ["infra"]],
     [".github/workflows/risk-label.yml", ["infra"]],
     [".github/workflows/ci.yml", ["infra"]],
     // A workflow nobody has placed yet holds until someone does.
@@ -84,12 +83,15 @@ describe("classifyFiles: noted but not holding", () => {
     ["src/lib/sync/cells-read.ts", ["sync"]],
     ["auth-worker/src/routes/chat.ts", []],
     ["auth-worker/src/routes/feedback.ts", []],
-    // Off the web release line and not a gate: GitHub runs these from dev
-    // the moment they merge, so a hold on the slice protected nothing.
+    // Run from dev the moment they merge: holding them out of a release slice
+    // protects nothing (`ci.yml` keeps its hold above).
     [".github/workflows/tauri-release.yml", ["ci"]],
     [".github/workflows/desktop-release-cut.yml", ["ci"]],
     [".github/workflows/dependency-audit.yml", ["ci"]],
     [".github/workflows/adversarial-jev.yml", ["ci"]],
+    [".github/workflows/dev-deploy.yml", ["ci"]],
+    [".github/workflows/i18n-fill.yml", ["ci"]],
+    [".github/workflows/release-deploy.yml", ["ci"]],
   ])("%s → %j", (file, areas) => {
     expect(classifyFiles([file])).toEqual({ areas, pathHolds: areas.some((a) => HOLDING_AREAS.has(a)) })
   })
@@ -151,6 +153,11 @@ describe("holdingAreas", () => {
       expect(HOLDING_AREAS.has(area)).toBe(true)
       expect(check).toMatch(/^[a-z-]+$/)
     }
+  })
+
+  it("identifies ungated holding areas that always need a person", () => {
+    expect(ungatedHoldingAreas(["infra", "events", "ci"])).toEqual(["infra"])
+    expect(ungatedHoldingAreas(["events", "auth", "migration"])).toEqual([])
   })
 })
 

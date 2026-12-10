@@ -61,10 +61,10 @@ export function walkPolicy(env?: Record<string, string | undefined>): WalkPolicy
 export function walkHolds(walk: string, policy?: WalkPolicy): boolean
 
 /**
- * Off the automatic line: an ungated holding area or a walk that holds under
- * `policy`, unless a person approved it. A direct commit holds unless every
- * file it touches is a generated locale catalog; no walk, gate or label is
- * read for it.
+ * Off the automatic line: an ungated holding area (cleared by `release:approved`)
+ * or a walk that holds under `policy` (never waived by `release:approved`).
+ * A direct commit holds unless every file it touches is a generated locale
+ * catalog; no walk, gate or label is read for it.
  */
 export function prHolds(pr: Pick<UnreleasedPr, "areas" | "walk" | "approved" | "gates" | "direct" | "files">, policy?: WalkPolicy): boolean
 
@@ -75,7 +75,7 @@ export const NOT_A_PR: string
  * Why a held PR is held, for the notes: "touches <areas>" or "walk <verdict>".
  * A direct commit: "not a PR", with "; touches <areas>" when it has holding areas.
  */
-export function holdReason(pr: Pick<UnreleasedPr, "walk" | "areas" | "gates" | "direct">): string
+export function holdReason(pr: Pick<UnreleasedPr, "walk" | "areas" | "gates" | "direct" | "approved">): string
 
 // A PR whose diff touches only docs, only test/journey files, or only
 // allowlisted tooling scripts (release-plan*, qa/, smart-test*, e2e-*) has no

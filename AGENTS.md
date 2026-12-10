@@ -302,7 +302,10 @@ structure (extra sections go *after* the template's). ⚠️ All three templates
 `to-issues` AFK slice (an explicit `state` overrides the template's — verified 2026-08-28)
 — and **check the create response shows the status you intended**; if an issue meant for
 `Triage` came back `Todo`, immediately re-save it. **Agent-created issues are also left
-unassigned** — never pass `assignee`. The team's Triage Responsibility is set to **No
+unassigned** — never pass `assignee` *(exception: automated QA walk failure tickets created by
+`aquilla-bots` with the `[qa-walk-failure:pr-N]` marker and `HITL` label are assigned to the
+developer associated with the PR — the PR author, or the PR's Linear ticket assignee for
+automation-opened PRs, falling back to Matthew — per QA Walk Plan v4 Step 6)*. The team's Triage Responsibility is set to **No
 action** in Linear (since 2026-10-22), so nothing auto-assigns at create time and there is
 no rotation assignee to clear. If a create response does show an assignee, the Linear
 setting has drifted: re-save with `assignee: null` (the response omitting the assignee

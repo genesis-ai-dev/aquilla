@@ -33,7 +33,7 @@ import {
 import { assembleOrgPeople, type OrgAccessPerson } from "../services/org-access-people"
 import { buildLaneShape } from "../services/lane-shape"
 import { grantableMap, previewGrant, type GrantTarget } from "../services/grant-preview"
-import { loadGrantTarget, loadGrantWorld, withLaneView } from "../services/grant-preview-load"
+import { loadGrantTarget, loadGrantWorld, loadNamedTarget, withLaneView } from "../services/grant-preview-load"
 import { removalCheck, type PlaceGrantability } from "../../../src/lib/access/grant-rules"
 import { hasActiveElevation, isPlatformAdminEmail } from "../middleware/platform-admin"
 import { getOrgMemberRole } from "../services/org-permissions"
@@ -47,6 +47,14 @@ export interface OrgAccessPayload {
   people: OrgAccessPerson[]
   /** AQU-2320: per place (`type:id`), may this viewer give access there, and up to which role. */
   grantable: Record<string, PlaceGrantability>
+  /**
+   * The viewer's own account, sent only to a viewer who may name themself in a
+   * grant: a platform admin (services/elevation-gate.ts selfGrantRule; the
+   * write still asks for the admin code). The pickers offer it even when they
+   * hold nothing in this org. Absent: a grant to yourself is refused
+   * everywhere but a team, and the pickers leave your own account out.
+   */
+  self?: { userId: string; username: string; email: string | null }
 }
 
 type Row = NamedGrantRow & { user_id: number | string; user_name: string; user_email: string | null }
@@ -205,7 +213,10 @@ export async function buildOrgAccess(
     { userId: String(vs.viewer.id), orgRole: await vs.orgRole(orgId), projectRoles: viewerProjectRole },
     extras.attachments,
   )
-  return { ok: true, payload: { tree, people: list, grantable } }
+  const self = (await isPlatformAdminEmail(env, vs.viewer.email))
+    ? { userId: String(vs.viewer.id), username: vs.viewer.username, email: vs.viewer.email }
+    : undefined
+  return { ok: true, payload: { tree, people: list, grantable, ...(self ? { self } : {}) } }
 }
 
 const orgAccess = new Hono<AuthHonoEnv>()
@@ -215,7 +226,11 @@ const orgAccess = new Hono<AuthHonoEnv>()
  * run. Writes nothing. 200 `{ preview }`; a grant this viewer could not make
  * is refused with `{ error, code, place, roleLevel, cap }` (the message names
  * the place, the role and the cap); a place or person outside what the
- * Places / People lenses show this viewer is 404.
+ * Places / People lenses show this viewer is 403.
+ *
+ * `person.username` names an account that need not be on the People lens:
+ * someone from outside the organization. It is an exact match, answered only at
+ * a place this viewer may grant at, and a miss is the same 403.
  */
 const previewBody = z.object({
   place: z.object({ type: z.enum(["org", "team", "project", "lane"]), id: z.string().min(1).max(256) }),
@@ -223,6 +238,7 @@ const previewBody = z.object({
   person: z.union([
     z.object({ userId: z.string().regex(/^\d{1,18}$/) }),
     z.object({ email: z.string().trim().toLowerCase().email().max(320) }),
+    z.object({ username: z.string().trim().min(1).max(200) }),
   ]),
 })
 
@@ -245,8 +261,16 @@ orgAccess.post("/:orgId/access/preview", authMiddleware, zValidator("json", prev
   const loaded = await loadGrantWorld(c.env, vs, orgId)
   if (!loaded) return hidden()
   let target: GrantTarget
+  let offRoster = false
   if ("email" in body.person) {
     target = { kind: "invite", email: body.person.email }
+  } else if ("username" in body.person) {
+    if (!access.payload.grantable[`${body.place.type}:${body.place.id}`].ok) return hidden()
+    const roster = new Set(access.payload.people.filter((p) => !p.pendingInvite).map((p) => p.userId))
+    const named = await loadNamedTarget(c.env, orgId, c.get("user").id, body.person.username, roster)
+    if (!named.ok) return named.reason === "rate_limited" ? c.json({ error: "Too many lookups. Try again shortly." }, 429) : hidden()
+    target = named.shown
+    offRoster = named.offRoster
   } else {
     const userId = body.person.userId
     if (!access.payload.people.some((p) => p.userId === userId && !p.pendingInvite)) return hidden()
@@ -255,8 +279,16 @@ orgAccess.post("/:orgId/access/preview", authMiddleware, zValidator("json", prev
     target = account
   }
   const world = withLaneView(loaded.world, access.payload.grantable, c.env.LANE_READ_WALL)
-  const result = previewGrant(world, loaded.granter, target, { place: body.place, roleLevel: body.roleLevel })
-  if (result.ok) return c.json({ preview: result.preview })
+  // The dry run reads a platform admin the way `grantable` does: as someone
+  // who may do this once elevated. The write is what asks for the code.
+  const granter = { ...loaded.granter, mayGrantSelf: access.payload.self != null }
+  const result = previewGrant(world, granter, target, { place: body.place, roleLevel: body.roleLevel })
+  if (result.ok) {
+    // Without the org roster this viewer cannot be told whether someone off
+    // their lens is already a member, so the preview does not claim either way.
+    const unknownMembership = offRoster && world.org.hidden === true
+    return c.json({ preview: unknownMembership ? { ...result.preview, guest: { before: false, after: false } } : result.preview })
+  }
   if ("notFound" in result) return hidden()
   const { status, message, ...rest } = result.refusal
   return c.json({ error: message, ...rest }, status)

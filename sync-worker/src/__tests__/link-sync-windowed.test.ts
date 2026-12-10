@@ -618,4 +618,59 @@ describe("one sync request, many bounded invocations (AQU-1563)", () => {
       await t.close()
     }
   }, 120_000)
+
+  it("POST /link/sync broadcasts one coalesced file.progress.updated frame on completion, and none on no-op", async () => {
+    const t = await makeTestDb()
+    try {
+      await seedThirtyCells(t)
+      const broadcasts: unknown[] = []
+      const stub = {
+        fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+          if (url.includes("/__broadcast")) {
+            broadcasts.push(JSON.parse(String(init?.body ?? "{}")))
+            return Response.json({ ok: true, recipients: 1 })
+          }
+          const result: MirrorSyncResult = await mirrorSync(t.db, DOWNSTREAM, invocation)
+          return Response.json(result)
+        },
+      }
+      const ns = { idFromName: (name: string) => name, get: () => stub } as unknown as DurableObjectNamespace
+      const pending: Promise<unknown>[] = []
+      const ctx = { waitUntil: (p: Promise<unknown>) => { pending.push(p) } }
+      const token = await makeTestToken(SECRET, { projectId: DOWNSTREAM, fileId: "__project__", role: 100 })
+      const post = () =>
+        handleLinkSyncRequest(
+          new Request(`https://sync.test/api/v1/projects/${DOWNSTREAM}/link/sync`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}` },
+          }),
+          { AQUILLA_PG: t.db, SYNC_SECRET_KEY: SECRET, ProjectSync: ns },
+          ctx,
+        )
+
+      const first = (await post())!
+      await Promise.all(pending.splice(0))
+      expect(first.status).toBe(200)
+      const body = (await first.json()) as { touchedFileIds?: string[] }
+      expect(body.touchedFileIds).toHaveLength(1)
+      expect(broadcasts).toEqual([
+        {
+          t: "file.progress.updated",
+          project: DOWNSTREAM,
+          file: body.touchedFileIds![0],
+          fileCreated: true,
+          files: body.touchedFileIds,
+        },
+      ])
+
+      // A follow-up no-op sync emits no broadcast.
+      const second = (await post())!
+      await Promise.all(pending.splice(0))
+      expect(second.status).toBe(200)
+      expect(broadcasts).toHaveLength(1)
+    } finally {
+      await t.close()
+    }
+  }, 120_000)
 })

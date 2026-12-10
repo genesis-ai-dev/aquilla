@@ -16,6 +16,7 @@ import {
   DEFAULT_IDLE_DAYS,
   liveBranchAliases,
   previewLastActivity,
+  RELEASE_IDLE_DAYS,
   selectStalePreviews,
   type CloudflarePreview,
 } from "./cloudflare-preview-cleanup.mjs"
@@ -46,9 +47,9 @@ describe("selectStalePreviews", () => {
   const current = alias("feature/current")
   const live = new Set([alias("dev"), alias("main"), current, alias("feature/open")])
 
-  it("removes ci previews whose branch is gone, oldest first, and keeps live, current and foreign ones", () => {
+  it("removes ci previews whose branch is gone, oldest first, and keeps fresh live, current and foreign ones", () => {
     const previews = [
-      preview(alias("dev"), 20),
+      preview(alias("dev"), 5),
       preview(alias("feature/open"), 0.5),
       preview(current, 0.1),
       preview("manual-preview-by-a-person", 40),
@@ -61,6 +62,34 @@ describe("selectStalePreviews", () => {
     expect(stale.every((entry) => entry.reason === "branch deleted")).toBe(true)
     expect(deferred).toBe(0)
     expect(kept).toEqual({ current: 1, foreign: 1, live: 2, fresh: 0 })
+  })
+
+  it("sweeps idle live-branch previews past the ceiling and expires release/* previews after RELEASE_IDLE_DAYS", () => {
+    const oldRelease = alias("release/2026/09/20")
+    const freshRelease = alias("release/2026/09/24")
+    const abandonedBranch = alias("feature/abandoned")
+    const unknownAgeBranch = alias("feature/unknown-age")
+    const liveWithReleases = new Set([current, oldRelease, freshRelease, abandonedBranch, unknownAgeBranch])
+    const releaseAliases = new Set([oldRelease, freshRelease])
+    const previews = [
+      preview(current, DEFAULT_IDLE_DAYS + 30),
+      preview(abandonedBranch, DEFAULT_IDLE_DAYS + 2),
+      preview(oldRelease, RELEASE_IDLE_DAYS + 2),
+      preview(freshRelease, RELEASE_IDLE_DAYS - 0.5),
+      preview(unknownAgeBranch, null),
+    ]
+    const { stale, kept } = selectStalePreviews({
+      previews,
+      currentAlias: current,
+      liveAliases: liveWithReleases,
+      releaseAliases,
+      now: NOW,
+    })
+    expect(stale.map((entry) => ({ name: entry.name, reason: entry.reason }))).toEqual([
+      { name: abandonedBranch, reason: `idle ${DEFAULT_IDLE_DAYS + 2}d` },
+      { name: oldRelease, reason: `release idle ${RELEASE_IDLE_DAYS + 2}d` },
+    ])
+    expect(kept).toEqual({ current: 1, foreign: 0, live: 2, fresh: 0 })
   })
 
   it("caps removals per run and reports the remainder", () => {
@@ -92,12 +121,13 @@ describe("selectStalePreviews", () => {
 })
 
 describe("liveBranchAliases", () => {
-  it("maps the clone's remote heads to preview aliases", async () => {
-    const exec = vi.fn(async () => ({ stdout: "abc\trefs/heads/dev\ndef\trefs/heads/feature/x\nzzz\trefs/pull/1/head\n" }))
+  it("maps the clone's remote heads to preview aliases and tags release/* branches separately", async () => {
+    const exec = vi.fn(async () => ({ stdout: "abc\trefs/heads/dev\ndef\trefs/heads/feature/x\nghi\trefs/heads/release/2026/09/24\nzzz\trefs/pull/1/head\n" }))
     const fetchImpl = vi.fn()
     const result = await liveBranchAliases({ cwd: "/repo", env: {}, exec, fetchImpl: asFetch(fetchImpl) })
     expect(result.source).toBe("git")
-    expect([...(result.aliases ?? [])]).toEqual([alias("dev"), alias("feature/x")])
+    expect([...(result.aliases ?? [])]).toEqual([alias("dev"), alias("feature/x"), alias("release/2026/09/24")])
+    expect([...(result.releaseAliases ?? [])]).toEqual([alias("release/2026/09/24")])
     expect(exec).toHaveBeenCalledWith("git", ["ls-remote", "--heads", "--quiet", "origin"],
       expect.objectContaining({ cwd: "/repo", env: expect.objectContaining({ GIT_TERMINAL_PROMPT: "0" }) }))
     expect(fetchImpl).not.toHaveBeenCalled()
@@ -123,12 +153,13 @@ describe("liveBranchAliases", () => {
     const result = await liveBranchAliases({ env, exec, fetchImpl: asFetch(fetchImpl) })
     expect(result.source).toBe("github")
     expect(result.aliases).toEqual(new Set([alias("dev"), alias("release/2026/09/24")]))
+    expect(result.releaseAliases).toEqual(new Set([alias("release/2026/09/24")]))
   })
 
   it("reports unknown liveness when git returns nothing and no App credentials exist", async () => {
     const exec = vi.fn(async () => ({ stdout: "" }))
     const fetchImpl = vi.fn()
-    await expect(liveBranchAliases({ env: {}, exec, fetchImpl: asFetch(fetchImpl) })).resolves.toEqual({ source: null, aliases: null })
+    await expect(liveBranchAliases({ env: {}, exec, fetchImpl: asFetch(fetchImpl) })).resolves.toEqual({ source: null, aliases: null, releaseAliases: null })
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 })
@@ -192,7 +223,44 @@ describe("cleanupStalePreviews", () => {
     const lines = [...log.mock.calls, ...warn.mock.calls].map(([line]) => String(line))
     expect(lines.join("\n")).not.toContain(TOKEN)
     expect(lines.some((line) => line.includes(`aquilla-web-preview/${alias("feature/older")}: delete failed (HTTP 500)`))).toBe(true)
-    expect(lines.some((line) => line.startsWith("[preview-cleanup] aquilla-sync-preview: 5 previews, 2 stale (branch gone per git); deleted 2, failed 0"))).toBe(true)
+    expect(lines.some((line) => line.startsWith(`[preview-cleanup] aquilla-sync-preview: 5 previews, 2 stale (branch gone per git or idle >${DEFAULT_IDLE_DAYS}d (release >${RELEASE_IDLE_DAYS}d)); deleted 2, failed 0`))).toBe(true)
+  })
+
+  it("sweeps stale release/* previews even while the release branch remains on origin", async () => {
+    const releaseExec = vi.fn(async () => ({
+      stdout: "a\trefs/heads/dev\nb\trefs/heads/release/2026/09/20\nc\trefs/heads/release/2026/09/24\n",
+    }))
+    const deletes: string[] = []
+    const fetchImpl = vi.fn<FetchLike>(async (url, init) => {
+      const { worker, name, page } = parseUrl(url)
+      if (init.method === "DELETE") {
+        deletes.push(`${worker}/${name}`)
+        return jsonResponse({ success: true })
+      }
+      return jsonResponse({
+        success: true,
+        result: worker === "aquilla-sync-preview" && page === 1
+          ? [
+              preview(alias("release/2026/09/20"), RELEASE_IDLE_DAYS + 3),
+              preview(alias("release/2026/09/24"), 0.25),
+              preview(alias("dev"), DEFAULT_IDLE_DAYS + 5),
+            ]
+          : [],
+      })
+    })
+    const result = await cleanupStalePreviews({
+      env: { CLOUDFLARE_API_TOKEN: TOKEN },
+      fetchImpl: asFetch(fetchImpl),
+      exec: releaseExec,
+      now: NOW,
+      log: vi.fn(),
+      warn: vi.fn(),
+    })
+    expect(deletes).toEqual([
+      `aquilla-sync-preview/${alias("dev")}`,
+      `aquilla-sync-preview/${alias("release/2026/09/20")}`,
+    ])
+    expect(result.workers[0]).toMatchObject({ total: 3, stale: 2, deleted: 2, kept: { live: 1 } })
   })
 
   it("in dry-run mode names what it would remove and issues no DELETE", async () => {

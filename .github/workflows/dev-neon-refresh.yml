@@ -8,7 +8,7 @@ on:
         type: boolean
         default: false
       media_copy_only:
-        description: "Skip the restore and only copy prod media (audio + uploaded source originals) into the dev R2 bucket (AQU-2115 backfill)"
+        description: "Skip the restore and only copy prod media (audio, uploaded source originals, and file revision manifests) into the dev R2 bucket (AQU-2115 backfill)"
         type: boolean
         default: false
   schedule:

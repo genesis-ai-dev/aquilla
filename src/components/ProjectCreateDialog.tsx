@@ -790,7 +790,7 @@ export function ProjectCreateDialog({ onCreated, orgId, linkableProjects: suppli
         </DialogHeader>
         {step.kind === "source" && (
           <DialogBody>
-            <ProjectSourceStep onPick={pickSource} disabled={locked} />
+            <ProjectSourceStep onPick={pickSource} onLeave={() => setOpen(false)} disabled={locked} />
           </DialogBody>
         )}
         {onLangQuest && (

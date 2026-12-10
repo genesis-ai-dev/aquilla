@@ -108,6 +108,13 @@ export function offeredRoles(type: GrantScopeType, cap: number, opts: { invite?:
  *                         applies the project rule as well.
  * Invites are cancelled by whoever may send them there (org: Owner, project
  * and lane: Project lead+).
+ *
+ * "Never yourself" has one exception, and only for adding: an elevated
+ * platform admin may grant themself a role at an organization, a project or a
+ * lane (auth-worker services/elevation-gate.ts selfGrantRule). A place's add
+ * list offers the viewer's own account to them alone (give-access.ts
+ * ownUsernameLeftOut). The role dropdown and the remove button on your own row
+ * are not part of that exception; the two checks below still refuse them.
  */
 export type EditDenial =
   | GrantDenial

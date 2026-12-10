@@ -35,7 +35,7 @@ Codex) use the separate authorization-code + PKCE grant described in
    `project_id`, and `scope=ask` (default) or `act` to
    `/api/v2/agent-connect/device_authorization` on the identity worker.
 3. The response contains a private `device_code`, a displayed `user_code`, a
-   verification URL, `expires_in=600`, and `interval=5`.
+   verification URL, `expires_in=86400`, and `interval=5`.
 4. The human opens the URL, signs in if necessary, reviews the request, chooses
    a project, compares the displayed code with their agent, and approves or denies.
 5. The agent POSTs the device code, client ID, and
@@ -61,7 +61,7 @@ There is no refresh token. Reconnect after expiry or a lost redemption response.
   at redemption. Existing API authorization checks live roles on every call.
 - Both codes persist only as SHA-256 hashes. The verification link carries only
   the user code in its fragment, avoiding server access-log and referrer exposure.
-- Requests expire in ten minutes. Approval and denial use conditional updates;
+- Requests expire in 24 hours. Approval and denial use conditional updates;
   redemption consumes the grant and inserts its credential in one SQL statement.
 - Polling is atomically claimed while the grant is pending; early polls raise the
   interval (+5s, capped at 60s) with one second of jitter slack. **An approved grant
@@ -69,12 +69,16 @@ There is no refresh token. Reconnect after expiry or a lost redemption response.
   that ignored `slow_down` ratcheted its interval past the grant's lifetime and
   never collected an approved credential. Initiation and browser-code attempts use
   existing indexed rate-limit infrastructure.
-- Approval restarts the ten-minute window. The consent page then shows a
+- Approval restarts the 24-hour window. The consent page then shows a
   secret-free message for the human to paste to an agent whose polling stopped
   (for example on a tool timeout). The agent redeems once with its kept
   `device_code`. A callback URL was considered and rejected as the default: most
   hosted and sandboxed agents cannot receive inbound requests.
 - Credentials appear in the existing token list and use its revoke endpoint.
+- An approved grant has no credential until the agent collects it. The API tokens
+  page lists these separately (`GET /grants`), and the approver can revoke one
+  (`DELETE /grants/:id`). The agent then receives `access_denied`. Revoking a grant
+  that was already collected returns 404; revoke its credential instead.
 - Migration `0090_agent_authorizations.sql` is required before deployment.
   `BASE_URL` must point to the matching SPA, including for local/dev deployments.
 

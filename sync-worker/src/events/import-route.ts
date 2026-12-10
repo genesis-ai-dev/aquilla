@@ -57,6 +57,7 @@ import { buildVirtualFileProgressStmts } from './virtual-progress'
 import { loadVirtualSourceFile, virtualSourcePinHash } from '../../../db/shared/virtual-source-store'
 import { withLongOperationTimeout } from '../../../db/shim/postgres'
 import { notifyProjectDoFileProgressChanged } from '../project-progress-broadcast'
+import { notifyLiveDownstreamsOfUpstreamChanges, type LaneTouch } from './link-notify'
 import {
   MAX_BUFFERED_SOURCE_ARTIFACT_BYTES,
   MAX_CELL_TEXT_BYTES,
@@ -450,6 +451,16 @@ async function handleBatchPublishRequest(
       )
       if (ctx) ctx.waitUntil(notify)
       else await notify
+    }
+    if (ctx && env.ProjectSync && env.SYNC_SECRET_KEY && fileIds.length > 0) {
+      const touches = new Map<string, LaneTouch[]>([
+        [projectId, fileIds.map((file) => ({ kind: 'file.create', file }))],
+      ])
+      ctx.waitUntil(
+        notifyLiveDownstreamsOfUpstreamChanges(db, env.ProjectSync, env.SYNC_SECRET_KEY, touches).catch((err) => {
+          console.warn('[import] batch publish link-notify failed:', err)
+        }),
+      )
     }
     return withCors(Response.json({ ok: true, published: entries.length }), request)
   } catch (err) {
@@ -946,6 +957,16 @@ export async function handleBulkImportRequest(
       if (ctx) ctx.waitUntil(notify)
       else void notify
     }
+    if (ctx && env.ProjectSync && env.SYNC_SECRET_KEY) {
+      const touches = new Map<string, LaneTouch[]>([
+        [body.projectId, [{ kind: 'file.create', file: body.fileId }]],
+      ])
+      ctx.waitUntil(
+        notifyLiveDownstreamsOfUpstreamChanges(db, env.ProjectSync, env.SYNC_SECRET_KEY, touches).catch((err) => {
+          console.warn(`[import] completion link-notify failed for ${body.projectId}/${body.fileId}:`, err)
+        }),
+      )
+    }
     return withCors(Response.json({ accepted: 0, fileId: body.fileId }), request)
   }
 
@@ -1301,6 +1322,25 @@ export async function handleBulkImportRequest(
     })
     if (ctx) ctx.waitUntil(notify)
     else void notify
+  }
+  // Notify live downstreams only when the import is not staged (staged files
+  // notify on finalize / publish-batch once deleted_at is cleared) and either
+  // finalized or a single-shot chunk with cells.
+  if (
+    ctx &&
+    env.ProjectSync &&
+    env.SYNC_SECRET_KEY &&
+    !body.stageEventId &&
+    (body.complete || (Boolean(body.file) && body.cells.length > 0))
+  ) {
+    const touches = new Map<string, LaneTouch[]>([
+      [body.projectId, [{ kind: 'file.create', file: body.fileId }]],
+    ])
+    ctx.waitUntil(
+      notifyLiveDownstreamsOfUpstreamChanges(db, env.ProjectSync, env.SYNC_SECRET_KEY, touches).catch((err) => {
+        console.warn(`[import] link-notify failed for ${body.projectId}/${body.fileId}:`, err)
+      }),
+    )
   }
 
   return withCors(Response.json({ accepted: body.cells.length, fileId: body.fileId }), request)

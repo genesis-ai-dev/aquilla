@@ -85,20 +85,6 @@ const MARK_TO_ELEMENT: Partial<Record<Mark, string>> = {
 const RUN_MARKS: Mark[] = ["b", "i", "u", "s", "sup", "sub"]
 
 /**
- * Remove a toggle element from a verbatim `<w:rPr>` string (AQU-1719).
- *
- * A base rPr often already declares the toggle we are about to splice in — a
- * Google Docs export writes an explicit `<w:b w:val="0"/>` on every run — and
- * two contradictory flags for one property is not valid OOXML. Drop the stale
- * one so the toggle we emit is the only one. Toggles the translator did not
- * set are left alone, so the source run's own formatting still carries over.
- */
-export function stripToggleElement(rPrXml: string, name: string): string {
-  const re = new RegExp(`<w:${name}(?:\\s[^>]*)?/>|<w:${name}(?:\\s[^>]*)?>[\\s\\S]*?</w:${name}>`, "g")
-  return rPrXml.replace(re, "")
-}
-
-/**
  * String-based run builder: returns clean OOXML run markup with NO xmlns pollution.
  *
  * We build strings rather than DOM nodes precisely to avoid XMLSerializer emitting

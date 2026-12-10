@@ -28,7 +28,10 @@ export interface DraftHealthSpan {
 export const HEALTH_SPAN_CLASS = {
   supported: "bg-emerald-500/20",
   guessed: "bg-amber-500/25",
+  anomaly: "bg-rose-500/25 underline decoration-rose-500/70 decoration-dotted underline-offset-2",
 } as const
+
+export type HealthSpanKind = keyof typeof HEALTH_SPAN_CLASS
 
 const MARKS_RE = /\p{M}/gu
 

@@ -384,6 +384,14 @@ describe("isLaneIdCollision", () => {
 })
 
 describe("createTargetLane", () => {
+  it("rolls the new lane back when its grants fail", async () => {
+    await expect(createTargetLane(t.db, PROJECT, {
+      name: "", language: "Test", targetLanguage: null, existing: [],
+    }, async () => { throw new Error("failed grant") })).rejects.toThrow("failed grant")
+    const saved = await listProjectLanes(t.db, PROJECT)
+    expect(saved.some((lane) => lane.language === "Test")).toBe(false)
+  })
+
   it("retries a colliding id and uses the new id as the legacy tag", async () => {
     await ensureProjectLanes(t.db, PROJECT, {
       languages: { target: "Spanish", extraTargets: ["Yoruba"] },

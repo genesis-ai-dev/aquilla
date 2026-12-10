@@ -161,6 +161,7 @@ export default defineConfig(({ mode }) => ({
     ],
   },
   optimizeDeps: {
+    exclude: ["@frontierrnd/translation-consistency", "@frontierrnd/translation-naturalness"],
     // Shims are injected by vite-plugin-node-polyfills at transform time, so
     // Vite's static scanner misses them. Pre-including them avoids a second
     // optimization pass that re-hashes every shared chunk mid-page-load.

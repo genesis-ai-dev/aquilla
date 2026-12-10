@@ -30,6 +30,13 @@ describe("PeerPresence", () => {
     expect(onJumpToPeer).toHaveBeenCalledWith(alice)
   })
 
+  it("names a peer's other lane and disables the jump when that lane is unavailable", () => {
+    render(<PeerPresence peers={[{ ...alice, currentLane: "de" }]} activeLane="en"
+      laneName={() => "German"} jumpLanes={["en"]} />)
+    fireEvent.click(screen.getByRole("button", { name: /alice/i }))
+    expect(within(screen.getByLabelText("1 online")).getByRole("button", { name: /German/ })).toBeDisabled()
+  })
+
   it("portals the collaborator list outside clipped workspace chrome", () => {
     render(
       <div data-testid="clipped-shell" style={{ overflow: "hidden" }}>

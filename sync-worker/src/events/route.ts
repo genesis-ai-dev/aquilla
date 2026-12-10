@@ -383,6 +383,19 @@ function cellKeyOf(projectId: string, fileId: string, cellId: string): string {
 }
 
 /**
+ * Kinds whose projection writes `UPDATE cells ... WHERE side = 'source'`.
+ * On a virtual source file that row is not in Postgres until this request
+ * seeds it from the manifest. `cast.assign` and `cell.label.set` do not
+ * start with `source.cell.`, so they used to match zero rows: the event
+ * was logged, the cast was saved, and the line stayed unassigned (AQU-2876).
+ */
+function eventSeedsVirtualSourceRow(kind: string): boolean {
+  if (kind === 'source.cell.create') return false
+  if (kind.startsWith('source.cell.')) return true
+  return kind === 'cell.audio.attach' || kind === 'cast.assign' || kind === 'cell.label.set'
+}
+
+/**
  * A (project, comment) pair for the batched author prefetch. AQU-1296: comment
  * ids are unique per project only, so the project is part of the identity.
  */
@@ -1187,13 +1200,10 @@ export async function handleEventsWriteRequest(
       chainCells.set(key, { projectId: e.projectId, fileId: e.fileId, cellId: e.cellId })
     }
     // AQU-2459 Phase B: non-chained source mutations (e.g. source.cell.visibility.set,
-    // source.cell.metadata.patch, source.cell.reanchor, cell.audio.attach) still
-    // UPDATE cells WHERE side = 'source' and must materialize a sparse overlay
-    // row when the file is virtual.
-    if (
-      (typeof e.kind === 'string' && e.kind.startsWith('source.cell.') && e.kind !== 'source.cell.create') ||
-      e.kind === 'cell.audio.attach'
-    ) {
+    // source.cell.metadata.patch, source.cell.reanchor, cell.audio.attach,
+    // cast.assign, cell.label.set) still UPDATE cells WHERE side = 'source'
+    // and must materialize a sparse overlay row when the file is virtual.
+    if (typeof e.kind === 'string' && eventSeedsVirtualSourceRow(e.kind)) {
       virtualSeedCells.set(key, { projectId: e.projectId, fileId: e.fileId, cellId: e.cellId })
     }
     // FRO-476: local source.cell.commit is the kind the live-mode lock
@@ -2201,8 +2211,7 @@ export async function handleEventsWriteRequest(
       updateProjection &&
       rawEvent.fileId &&
       rawEvent.cellId &&
-      (rawEvent.kind.startsWith('source.cell.') || rawEvent.kind === 'cell.audio.attach') &&
-      rawEvent.kind !== 'source.cell.create'
+      eventSeedsVirtualSourceRow(rawEvent.kind)
     ) {
       const ck = cellKeyOf(rawEvent.projectId, rawEvent.fileId, rawEvent.cellId)
       if (unmaterializedVirtualSources.has(ck)) {

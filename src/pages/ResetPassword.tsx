@@ -226,6 +226,9 @@ export function ResetPassword() {
   const token = searchParams.get("token") ?? ""
   const username = searchParams.get("username") ?? ""
   const returnTo = passwordResetReturnTo(searchParams.get("returnTo"))
+  // The first link of an account an organization created for this person
+  // (auth-worker routes/org-accounts.ts): there is no password to reset yet.
+  const firstPassword = searchParams.get("setup") === "1"
 
   const [factorCode,setFactorCode]=useState("")
   const [recovery,setRecovery]=useState(false)
@@ -282,7 +285,7 @@ export function ResetPassword() {
     <AuthPage>
       <AuthPanel>
         <CardHeader>
-          <CardTitle role="heading" aria-level={1}>{t("auth.resetPassword.title")}</CardTitle>
+          <CardTitle role="heading" aria-level={1}>{t(firstPassword ? "auth.resetPassword.setupTitle" : "auth.resetPassword.title")}</CardTitle>
           {username && (
             <p className="text-sm text-muted-foreground">
               {t("auth.resetPassword.accountPrefix")}{" "}

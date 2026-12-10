@@ -277,23 +277,58 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh workflow run release-cut.yml --ref dev
-      # The same rule silences notify-help-bot.yml's tag trigger, so the
-      # aquilla-help bot is woken by hand too. The check job deploys only an
-      # untagged branch, so the tag on HEAD is the one tag-release.sh just
-      # pushed. Run on dev so a fix to the ping lands without a release.
-      - name: Wake the help bot
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          tag="$(git tag --points-at HEAD --list '20*' | sort -V | tail -1)"
-          test -n "$tag" || { echo "::error::no calver tag on HEAD after the deploy"; exit 1; }
-          gh workflow run notify-help-bot.yml --ref dev -f tag="$tag" -f sha="$(git rev-parse HEAD)"
       - name: Post the release to Discord
         env:
           DISCORD_RELEASE_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
         run: |
           tag="$(git tag --points-at HEAD --list '20*' | sort -V | tail -1)"
           bash "$RUNNER_TEMP/release-discord-notify.sh" "🚀 Production is on ${tag} (${DEPLOY_REF_NAME} @ $(git rev-parse --short HEAD)). https://github.com/${GITHUB_REPOSITORY}/releases/tag/${tag}"
+      - name: Mint aquilla-dispatch token
+        id: dispatch_app
+        if: vars.AQUILLA_DISPATCH_CLIENT_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.AQUILLA_DISPATCH_CLIENT_ID }}
+          private-key: ${{ secrets.AQUILLA_DISPATCH_PRIVATE_KEY }}
+          owner: genesis-ai-dev
+          repositories: aquilla-bots
+          permission-contents: write
+      - name: Dispatch Linear Deployed lifecycle
+        if: steps.dispatch_app.outputs.token != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.dispatch_app.outputs.token }}
+        run: |
+          set -euo pipefail
+          git fetch origin --tags --quiet || true
+          tag="$(git tag --points-at HEAD --list '20*' | sort -V | tail -1)"
+          [ -n "$tag" ] || { echo "::warning::no calver tag on HEAD; skipping qa_release_deployed"; exit 0; }
+          prev_tag="$(git describe --tags --abbrev=0 --match '20*' HEAD^ 2>/dev/null || true)"
+          if [ -n "$prev_tag" ]; then
+            subjects="$(git log "${prev_tag}..HEAD" --format=%s)"
+          else
+            subjects="$(git log -n 50 --format=%s HEAD)"
+          fi
+          pr_csv="$(node -e '
+            const lines = (process.argv[1] || "").split("\n");
+            const nums = new Set();
+            for (const line of lines) {
+              for (const m of line.matchAll(/\(#(\d+)\)|Merge pull request #(\d+)/g)) {
+                nums.add(Number(m[1] || m[2]));
+              }
+            }
+            console.log([...nums].sort((a, b) => a - b).join(","));
+          ' "$subjects")"
+          if [ -z "$pr_csv" ]; then
+            echo "No PR numbers found between ${prev_tag:-<start>} and ${tag}; skipping qa_release_deployed."
+            exit 0
+          fi
+          gh api repos/genesis-ai-dev/aquilla-bots/dispatches \
+            -f event_type=qa_release_deployed \
+            -f "client_payload[pr_numbers]=${pr_csv}" \
+            -f "client_payload[release_tag]=${tag}"
+          echo "Dispatched qa_release_deployed for ${tag} (PRs: ${pr_csv})"
       - name: Post the failed deploy to Discord
         if: failure()
         env:

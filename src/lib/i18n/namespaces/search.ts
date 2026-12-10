@@ -168,6 +168,7 @@ export const search = defineNamespace({
     "search.expanded.close": "Close search results",
 
     // Translation-memory examples popover
+    "search.examples.usedForDraft": plural({ one: "{count} example used for this draft", other: "{count} examples used for this draft" }),
     "search.examples.count": plural({
       one: "{count} example",
       other: "{count} examples",
@@ -797,6 +798,10 @@ export const search = defineNamespace({
         description:
           "Accessible name (aria-label) of the close (X) button on the expanded results " +
           "view.",
+      },
+      "search.examples.usedForDraft": {
+        description: "Button opening the source and translation examples sent to the model for this draft.",
+        placeholders: { count: "Number of saved example pairs." },
       },
       "search.examples.count": {
         description:

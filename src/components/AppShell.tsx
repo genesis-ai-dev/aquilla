@@ -145,6 +145,7 @@ interface Props {
   /** When the left dock is collapsed to its icon rail, stack the top chrome
    * (logo, nav history, beta badge) vertically so the rail can stay narrow
    * instead of being stretched by the horizontal logo row. */
+  onDockSnap?: (collapsed: boolean) => void
   railCollapsed?: boolean
   /** Bump to open the dock from code (e.g. "open this extension in the side
    *  panel"): below lg the dock lives in a sheet, so a tab change alone shows
@@ -167,6 +168,7 @@ export function AppShell({
   main,
   aside,
   asideEdge,
+  onDockSnap,
   railCollapsed,
   dockOpenRequest = 0,
 }: Props) {
@@ -198,6 +200,7 @@ export function AppShell({
   const dockPanelRef = usePanelRef()
   const [dockWidth] = useState(() => readStoredDockWidth(dockStorageKey, dockDefaultWidth))
   /** The dock's last reported width, to tell a reopening clamp from a drag. */
+  const snappedState = useRef<boolean | null>(null)
   const dockSizeRef = useRef<number | null>(null)
   const [videoHeight] = useState(() => readStoredVideoHeight())
   const lgUp = useIsLgUp()
@@ -242,6 +245,10 @@ export function AppShell({
     if (!useDockResize || mobileNav) return
     const panel = dockPanelRef.current
     if (!panel) return
+    if (snappedState.current === Boolean(railCollapsed)) {
+      snappedState.current = null
+      return
+    }
     if (railCollapsed) {
       panel.resize(DOCK_COLLAPSED_WIDTH)
       return
@@ -491,14 +498,21 @@ export function AppShell({
             id="shell-dock"
             panelRef={dockPanelRef}
             defaultSize={railCollapsed ? DOCK_COLLAPSED_WIDTH : dockWidth}
-            minSize={railCollapsed ? DOCK_COLLAPSED_WIDTH : DOCK_MIN_WIDTH}
-            maxSize={railCollapsed ? DOCK_COLLAPSED_WIDTH : DOCK_MAX_WIDTH}
+            collapsible
+            collapsedSize={DOCK_COLLAPSED_WIDTH}
+            minSize={DOCK_MIN_WIDTH}
+            maxSize={DOCK_MAX_WIDTH}
             groupResizeBehavior="preserve-pixel-size"
             onResize={(size) => {
               // Reopening from the rail, the panel is first clamped up to its
               // minimum before the effect above restores the stored width.
               // That clamp is not a choice: storing it would reopen the panel
               // at 200 px every time.
+              const closed = size.inPixels <= DOCK_COLLAPSED_WIDTH
+              if (dockSizeRef.current !== null && closed !== Boolean(railCollapsed) && snappedState.current !== closed) {
+                snappedState.current = closed
+                onDockSnap?.(closed)
+              }
               const fromRail = (dockSizeRef.current ?? 0) <= DOCK_COLLAPSED_WIDTH
               dockSizeRef.current = size.inPixels
               if (!railCollapsed && !fromRail && size.inPixels >= DOCK_MIN_WIDTH) {
@@ -508,7 +522,7 @@ export function AppShell({
           >
             {asideEl}
           </ResizablePanel>
-          <ResizableHandle disabled={Boolean(railCollapsed)} />
+          <ResizableHandle />
           <ResizablePanel id="shell-workspace" minSize="40%">
             {workspaceColumn}
           </ResizablePanel>

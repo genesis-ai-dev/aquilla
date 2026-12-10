@@ -105,6 +105,8 @@ export interface AgentContextPaneProps {
   currentUsername?: string
   validationRequirement?: number
   canValidate?: boolean
+  /** Named in the Validate note when a minimum role is what blocks the vote. */
+  validationRoleFloor?: "reviewer" | "project_lead" | "maintainer" | null
   onValidationChange?: (cellId: string, validated: boolean) => unknown
   /** AQU-1497: a settled human validation in this pane — the workspace fills
    *  the file's repeated source segments from it (AQU-1391). The explicit
@@ -190,6 +192,7 @@ export function AgentContextRows({
   currentUsername = "",
   validationRequirement = 1,
   canValidate = false,
+  validationRoleFloor = null,
   onValidationChange,
   onCellValidated,
   cellLockHolders,
@@ -321,6 +324,7 @@ export function AgentContextRows({
                 canValidate={canValidate}
                 canValidateThisCell={Boolean(cell.canValidate)}
                 blockedReason={cell.validationBlock ?? null}
+                validationRoleFloor={validationRoleFloor}
                 onValidationChange={(validated) => handleValidationChange(cell.cellId, validated)}
               />
             ) : null

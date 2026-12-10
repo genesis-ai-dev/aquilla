@@ -5,6 +5,8 @@
 //       whatHappened     (required, ≤ 5000 chars) — "What happened?"
 //       tryingTo         (optional, ≤ 5000 chars) — "What were you trying to do?"
 //       expected         (optional, ≤ 5000 chars) — "What did you expect to happen?"
+//       contactEmail     (optional, ≤ 254 chars) — reply address when the account
+//                        email is a burner/unmonitored address
 //       description      (legacy) — older clients' single box; read as whatHappened
 //                        when whatHappened is absent (AQU-2467)
 //       route            (optional) — SPA pathname they were on
@@ -69,6 +71,17 @@ export const MAX_FEEDBACK_SCREENSHOT_BYTES = 8 * 1024 * 1024
 
 /** Max description length, mirroring the marketing contact form's message cap. */
 export const MAX_FEEDBACK_DESCRIPTION_CHARS = 5000
+
+/** RFC 5321 maximum email address length. */
+export const MAX_FEEDBACK_EMAIL_CHARS = 254
+
+const CONTACT_EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]{2,}$/
+
+function isValidContactEmail(value: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(value)) return false
+  return value.length <= MAX_FEEDBACK_EMAIL_CHARS && CONTACT_EMAIL_RE.test(value)
+}
 
 /** Image types we accept and the extension each is stored under. Anything else
  *  is rejected rather than stored with a guessed extension — the key is the only
@@ -197,6 +210,11 @@ feedback.post("/", authMiddleware, async (c) => {
     }
   }
 
+  const contactEmail = field(body, "contactEmail")
+  if (contactEmail && !isValidContactEmail(contactEmail)) {
+    return c.json({ error: "Enter a valid email address." }, 400)
+  }
+
   const feedbackId = crypto.randomUUID()
 
   // Validate the screenshot BEFORE recording the rate-limit event or sending,
@@ -270,6 +288,7 @@ feedback.post("/", authMiddleware, async (c) => {
       answers,
       username: user.username,
       userEmail: user.email,
+      contactEmail,
       orgName: context.orgName,
       projectName: context.projectName,
       route,
@@ -292,6 +311,7 @@ feedback.post("/", authMiddleware, async (c) => {
         userId: user.id,
         username: user.username,
         email: user.email,
+        contactEmail,
         route,
         ...context,
         projectId,

@@ -16,7 +16,9 @@ import {
   expectedMediaKeys,
   formatCopyReport,
   isOwnOriginal,
+  isOwnRevision,
   loadOriginalRefs,
+  loadRevisionRefs,
   missingInDev,
   selectReferencedObjects,
   DEV_MEDIA_BUCKET,
@@ -39,6 +41,7 @@ function refs(overrides: Partial<ProjectMediaRefs> = {}): ProjectMediaRefs {
     audio: new Set(["f1/take-a.webm", "f1/take-b.webm"]),
     voice: new Set(["clip-1.webm"]),
     original: new Set(),
+    revision: new Set(),
     ...overrides,
   }
 }
@@ -110,6 +113,20 @@ describe("expectedMediaKeys", () => {
     expect(keys).toContain("projects/p1/files/f2/source/original.usfm")
     expect(keys).not.toContain("artifacts/p2/art-9/original.docx")
   })
+
+  it("expects a referenced revision manifest under revisions/{projectId}/, and not one under another project", () => {
+    const keys = expectedMediaKeys(
+      PROJECT,
+      refs({
+        revision: new Set([
+          "revisions/p1/f1/1.json",
+          "revisions/p2/f1/1.json",
+        ]),
+      }),
+    )
+    expect(keys).toContain("revisions/p1/f1/1.json")
+    expect(keys).not.toContain("revisions/p2/f1/1.json")
+  })
 })
 
 describe("isOwnOriginal", () => {
@@ -117,11 +134,25 @@ describe("isOwnOriginal", () => {
     ["artifacts/p1/art-1/original.idml", true],
     ["artifacts/p1/art-1", true],
     ["projects/p1/files/f1/source/original.usfm", true],
+    ["revisions/p1/f1/1.json", false],
     ["artifacts/p2/art-1/original.idml", false],
     ["projects/p10/files/f1/source/original.usfm", false],
     ["artifacts/p1x/art-1/original.idml", false],
   ])("%s → %s", (key, own) => {
     expect(isOwnOriginal(PROJECT, key)).toBe(own)
+  })
+})
+
+describe("isOwnRevision", () => {
+  it.each([
+    ["revisions/p1/f1/1.json", true],
+    ["revisions/p1/f1/2.json", true],
+    ["revisions/p2/f1/1.json", false],
+    ["revisions/p10/f1/1.json", false],
+    ["artifacts/p1/art-1/original.idml", false],
+    ["projects/p1/files/f1/source/original.usfm", false],
+  ])("%s → %s", (key, own) => {
+    expect(isOwnRevision(PROJECT, key)).toBe(own)
   })
 })
 
@@ -234,6 +265,20 @@ describe("selectReferencedObjects", () => {
     )
     expect(selected.referenced).toEqual([])
     expect(selected.skippedUnrecognized).toBe(1)
+  })
+
+  it("copies a referenced revision manifest, skips unreferenced ones, and rejects foreign projects", () => {
+    const live = "revisions/p1/f1/1.json"
+    const unreferenced = "revisions/p1/f1/99.json"
+    const foreign = "revisions/p2/f1/1.json"
+    const selected = selectReferencedObjects(
+      PROJECT,
+      [obj(live, 2048), obj(unreferenced, 512), obj(foreign, 512)],
+      refs({ revision: new Set([live, foreign]) }),
+    )
+    expect(selected.referenced).toEqual([{ key: live, size: 2048, kind: "revision" }])
+    expect(selected.skippedUnrecognized).toBe(2)
+    expect(selected.skippedUnreferenced).toBe(0)
   })
 })
 
@@ -421,7 +466,23 @@ describe("copyProjectAudio", () => {
     )
   })
 
-  it("scopes every read and write to the one project's two prefixes", async () => {
+  it("copies referenced revision manifests alongside takes and counts them apart", async () => {
+    const rev1 = "revisions/p1/f-mod2/1.json"
+    const revPresent = "revisions/p1/f-mod1/1.json"
+    const revForeign = "revisions/p2/f-other/1.json"
+    const { deps, copies } = harness(
+      [obj(take, 100), obj(rev1, 4096), obj(revPresent, 1024)],
+      [obj(revPresent, 1024)],
+      { refs: refs({ revision: new Set([rev1, revPresent, revForeign]) }) },
+    )
+    const report = await copyProjectAudio(deps, { projectId: PROJECT, target: "dev" })
+    expect(copies.map((c) => c.key)).toEqual([take, rev1])
+    expect(report.revisions).toEqual({ referenced: 2, alreadyInDev: 1, copied: 1, outsidePrefix: 1 })
+    expect(report.missingInProd).not.toContain(rev1)
+    expect(report.missingInProd).not.toContain(revForeign)
+  })
+
+  it("scopes every read and write to the one project's three prefixes", async () => {
     const listed: string[] = []
     const { deps } = harness([obj(take)], [])
     const watched: DevAudioCopyDeps = {
@@ -436,8 +497,10 @@ describe("copyProjectAudio", () => {
       [
         `${PROD_MEDIA_BUCKET} projects/p1/`,
         `${PROD_MEDIA_BUCKET} artifacts/p1/`,
+        `${PROD_MEDIA_BUCKET} revisions/p1/`,
         `${DEV_MEDIA_BUCKET} projects/p1/`,
         `${DEV_MEDIA_BUCKET} artifacts/p1/`,
+        `${DEV_MEDIA_BUCKET} revisions/p1/`,
       ].sort(),
     )
   })
@@ -502,6 +565,26 @@ describe("loadOriginalRefs", () => {
   })
 })
 
+describe("loadRevisionRefs", () => {
+  it("reads file_revisions manifest keys for the one project, skipping blanks", async () => {
+    const { db, queries, binds } = fakeDb([
+      { manifest_r2_key: "revisions/p1/f1/1.json" },
+      { manifest_r2_key: " revisions/p1/f2/2.json " },
+      { manifest_r2_key: null },
+      { manifest_r2_key: "  " },
+    ])
+    const result = await loadRevisionRefs(db, PROJECT)
+    expect(queries).toHaveLength(1)
+    expect(queries[0]).toMatch(/FROM file_revisions/)
+    expect(queries[0]).toMatch(/WHERE project_id = \? AND manifest_r2_key IS NOT NULL/)
+    expect(binds).toEqual([[PROJECT]])
+    expect([...result].sort()).toEqual([
+      "revisions/p1/f1/1.json",
+      "revisions/p1/f2/2.json",
+    ])
+  })
+})
+
 describe("formatCopyReport", () => {
   it("reports a dry run as what it would copy, not as copied", async () => {
     const { deps } = harness([obj("projects/p1/files/f1/audio/take-a.webm", 1_000_000)], [])
@@ -511,6 +594,7 @@ describe("formatCopyReport", () => {
     expect(text).not.toMatch(/^ {2}copied:/m)
     expect(text).toContain("1.0 MB")
     expect(text).toContain("source originals: 0 referenced, 0 already in dev, would copy 0")
+    expect(text).toContain("revision manifests: 0 referenced, 0 already in dev, would copy 0")
   })
 
   it("says how many originals were copied, were already there, and belong to another project", async () => {

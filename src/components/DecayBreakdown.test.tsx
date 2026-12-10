@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import { DecayBreakdown } from "./DecayBreakdown"
-import { createHealthCardNamer, healthCardRows } from "@/lib/health/health-card-rows"
+import { createHealthCardNamer, effectiveProjectHealth, healthCardRows } from "@/lib/health/health-card-rows"
 import { lineStore, type TestLine, LINE_WORDS } from "@/test-utils/line-store"
 import type { CellStore } from "@/hooks/useActiveCellStore"
 import type { OrderedBy } from "@/lib/parsers/types"
@@ -125,5 +125,35 @@ describe("DecayBreakdown biggest drags", () => {
     fireEvent.click(trigger(container))
     await screen.findByRole("button", { name: /00:00:09/ })
     expect(lens.mock.calls.filter(([orderedBy]) => orderedBy === "time")).toHaveLength(1)
+  })
+})
+
+describe("effectiveProjectHealth", () => {
+  it("averages graded cell scores, skips excluded lines, and caps partial files at 99", () => {
+    const store = lineStore([
+      { id: "title", type: "heading", ref: "RUT 1:h:1", text: "Naomi" },
+      { id: "v1", ref: "RUT 1:1" },
+      { id: "v2", ref: "RUT 1:2" },
+      { id: "v3", ref: "RUT 1:3" },
+      { id: "parked", ref: "RUT 1:4", hidden: true },
+    ])
+    const summaries = store.getAllSummaries()
+    expect(
+      effectiveProjectHealth(
+        summaries,
+        new Map([
+          ["title", 0],
+          ["v1", 60],
+          ["v2", 80],
+          ["v3", 100],
+          ["parked", 0],
+        ]),
+        false,
+      ),
+    ).toBe(80)
+
+    const nearFull = lineStore(Array.from({ length: 10 }, (_, i) => ({ id: `c${i}`, ref: `RUT 1:${i + 1}` })))
+    const nearFullMap = new Map(Array.from({ length: 10 }, (_, i) => [`c${i}`, i === 0 ? 96 : 100]))
+    expect(effectiveProjectHealth(nearFull.getAllSummaries(), nearFullMap, true)).toBe(99)
   })
 })

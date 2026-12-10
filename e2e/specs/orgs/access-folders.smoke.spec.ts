@@ -66,7 +66,7 @@ test("a person is added to a folder, has their role changed, and is removed", as
   // Add bob at the folder.
   await row.getByTestId("folder-add-person").click()
   const adding = alice.getByRole("dialog").filter({ hasText: "Add people to" })
-  await adding.getByRole("combobox", { name: "Search people or type an email" }).fill("bob")
+  await adding.getByRole("combobox", { name: "Type a name, username or email" }).fill("bob")
   await adding.getByRole("option", { name: /bob/i }).first().click()
   await expect(adding.getByTestId("add-person-chosen")).toContainText(/bob/i)
   // A folder takes Maintainer, Project Lead or Viewer.

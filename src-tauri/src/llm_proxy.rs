@@ -176,6 +176,7 @@ async fn guard_origin(req: Request, next: Next) -> Response {
 }
 
 pub fn build_router(config: LlmConfig) -> Router {
+    crate::install_default_tls_provider();
     let client = reqwest::Client::new();
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::predicate(|origin: &HeaderValue, _| {

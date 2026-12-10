@@ -107,7 +107,8 @@ export async function submitGrant(
   }
   if (type === "lane") {
     // AQU-2322: by userId, through the additive lane route; the server checks the person is on this viewer's lenses.
-    await putLaneGrant(jwt, orgId, { laneId: id, userId: person.userId, roleLevel })
+    // Someone who is not on them is named by username, as the project and team routes do.
+    await putLaneGrant(jwt, orgId, { laneId: id, ...(person.offRoster ? { username } : { userId: person.userId }), roleLevel })
     return
   }
   const projectId = place.projectId ?? id
@@ -131,7 +132,7 @@ async function laneGrantCall(jwt: string, orgId: number, method: "PUT" | "DELETE
 }
 
 /** AQU-2322: give, or change the role of, one lane grant. Their other lanes are left as they are. */
-export function putLaneGrant(jwt: string, orgId: number, grant: { laneId: string; userId: string; roleLevel: number }): Promise<void> {
+export function putLaneGrant(jwt: string, orgId: number, grant: { laneId: string; roleLevel: number } & ({ userId: string } | { username: string })): Promise<void> {
   return laneGrantCall(jwt, orgId, "PUT", grant)
 }
 

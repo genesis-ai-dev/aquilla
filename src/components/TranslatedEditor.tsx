@@ -51,6 +51,7 @@ import { useForecast } from "@/context/ForecastContext"
 import { FormattingBubbleToolbar } from "@/components/FormattingBubbleToolbar"
 import { UsfmFootnote } from "@/lib/richtext/footnote-node"
 import { resolveEditorClickTarget } from "@/lib/richtext/editor-click-target"
+import { bubbleAnchorElement } from "@/lib/richtext/bubble-anchor"
 import {
   IDML_PARAGRAPH_NODE_NAME,
   IDML_SLOT_NODE_NAME,
@@ -488,6 +489,14 @@ function deleteIdmlSelection(
 }
 
 export interface TranslatedEditorHandle {
+  /**
+   * AQU-2874: the live TipTap instance, for the row's rail formatting menu —
+   * the visible entry point to Bold/Italic for a translator who never selects
+   * text. Null before the editor has mounted (and after it is destroyed), so
+   * every caller must handle that; read on demand, never held in row state,
+   * so the rail adds no render as the translator types.
+   */
+  getEditor: () => TiptapEditor | null
   getFootnoteInsertionAnchor: () => FootnoteInsertionAnchor | null
   insertFootnoteMarker: (marker: string, anchor?: FootnoteInsertionAnchor | null, anchorText?: string) => boolean
   /**
@@ -1823,6 +1832,9 @@ export const TranslatedEditor = forwardRef<TranslatedEditorHandle, TranslatedEdi
   }, [editor])
 
   useImperativeHandle(ref, () => ({
+    getEditor() {
+      return editor && !editor.isDestroyed ? editor : null
+    },
     getFootnoteInsertionAnchor() {
       if (!editor || isReadOnly) return null
       const { state } = editor
@@ -2214,6 +2226,15 @@ export const TranslatedEditor = forwardRef<TranslatedEditorHandle, TranslatedEdi
       {!idmlConfiguration && <BubbleMenu
         editor={editor}
         shouldShow={({ editor, from, to }) => editor.isFocused && from !== to}
+        // AQU-2874: anchor the bubble to the whole editable box, not to the
+        // selection's own rect. Anchored to the selection, `placement: "top"`
+        // put the bubble on the line ABOVE the selected words — inside the
+        // same cell — so selecting a word on line 2 hid line 1 of the very
+        // text being edited. Measured against the cell, "top" is above the
+        // cell's text, and Floating UI's default `flip` drops it below the
+        // cell when there is no room above (the file's first row, under the
+        // sticky header).
+        getReferencedVirtualElement={() => bubbleAnchorElement(editor)}
         options={{ placement: "top" }}
       >
         <FormattingBubbleToolbar

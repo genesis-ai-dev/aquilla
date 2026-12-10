@@ -112,9 +112,14 @@ test("formatting bubble menu and loss warning surface session", async ({ alice }
     await expect(warningIcon).toBeVisible({ timeout: 8_000 })
     // AQU-2260: the warning explains itself on a click, never on hover.
     await warningIcon.click()
+    // `editor.source.formattingLossTooltip` was reworded on 2026-12-04 (93fd934c4)
+    // and this assertion kept the old sentence, so the spec has failed on `dev`
+    // ever since — i.e. for every branch whose changed files select it. Match
+    // the clause that carries the meaning rather than the whole sentence, so a
+    // later copy edit does not rot it again.
     await expect(
       alice.locator('[data-slot="popover-content"]').filter({
-        hasText: /Source has inline formatting that the target does not preserve/i,
+        hasText: /styling[^.]*missing from this translation/i,
       }),
     ).toBeVisible({ timeout: 3_000 })
   })

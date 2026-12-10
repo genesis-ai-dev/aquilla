@@ -6,6 +6,11 @@ import {
   decryptIntegrationToken,
 } from "./integrations/token-crypto"
 import { sha256Hex } from "../../../db/shared/api-credentials"
+import {
+  recordWrongSecondFactorCode,
+  secondFactorGuessesSpent,
+  secondFactorIdentifier,
+} from "../utils/rate-limit"
 // Previews share the dev identity database: protection must follow the account,
 // not the Worker hostname, or another preview could bypass an enrolled factor.
 export const deployment = (c: Context<AuthHonoEnv>) =>
@@ -130,6 +135,30 @@ export async function requireSettingsProof(
   if (factor?.enabled && !(await hasGrant(c, db, "factor", factor.generation)))
     throw new Error("settings_verification_required")
 }
+/**
+ * An authenticator code that matched no time step. Its message is the
+ * `invalid_code` callers already answer with; the class is what lets
+ * {@link noteWrongFactorCode} tell a wrong guess from a correct code that was
+ * already used, which is not a guess and is not counted.
+ */
+export class WrongFactorCodeError extends Error {
+  constructor(readonly bucket: string) {
+    super("invalid_code")
+  }
+}
+/**
+ * Count a wrong authenticator code toward the day's cap (utils/rate-limit.ts).
+ * Called from the caller's error path rather than from consumeFactor, which
+ * runs inside the account transaction: that transaction rolls back on the
+ * throw and would take the count with it.
+ */
+export async function noteWrongFactorCode(
+  c: Context<AuthHonoEnv>,
+  error: unknown,
+): Promise<void> {
+  if (error instanceof WrongFactorCodeError)
+    await recordWrongSecondFactorCode(c.env.AQUILLA_PG, error.bucket)
+}
 export async function consumeFactor(
   c: Context<AuthHonoEnv>,
   db: AquillaDb,
@@ -139,10 +168,15 @@ export async function consumeFactor(
 ) {
   const row = await securityFactor(db, c.get("user").id, deployment(c))
   if (!row?.enabled) throw new Error("not_enrolled")
+  // Six digits get a day-long cap on wrong guesses; a recovery code is 128
+  // bits, so it is neither counted nor refused and stays the owner's way in.
+  const bucket = secondFactorIdentifier("account", deployment(c), c.get("user").id)
+  if (!recovery && (await secondFactorGuessesSpent(db, bucket)))
+    throw new Error("rate_limited")
   const value = recovery
     ? await sha256Hex(code.trim().toUpperCase().replace(/[ -]/g, ""))
     : await matchingStep(await decryptAccountSeed(c, row.secret_enc), code)
-  if (value === null) throw new Error("invalid_code")
+  if (value === null) throw new WrongFactorCodeError(bucket)
   const used = await db
     .prepare(
       `UPDATE account_security SET ${recovery ? "recovery_hashes=recovery_hashes - ?" : "last_step=?"}

@@ -6,20 +6,22 @@ import { AdminCreditsSection } from "./AdminCreditsSection"
 import { AdminBillingSection } from "./AdminBillingSection"
 import { AdminFeedbackRoutesSection } from "./AdminFeedbackRoutesSection"
 import { AdminDevAccessSection } from "./AdminDevAccessSection"
+import { AdminEmailSuppressionsSection } from "./AdminEmailSuppressionsSection"
 
 /**
  * Platform — editable admin surfaces grouped together (away from the
  * read-only oversight tabs): AI settings, AI-credit caps, Field
- * Plan billing, feedback email routing, and who may use dev.aquilla.app. A light sub-nav switches between them so the console's
+ * Plan billing, feedback email routing, addresses we stopped mailing, and who may use dev.aquilla.app. A light sub-nav switches between them so the console's
  * top-level tab bar stays about "what's happening" vs. "what I configure".
  */
 type Sub =
-  "settings" | "credits" | "billing" | "feedback" | "dev-access" | "security"
+  "settings" | "credits" | "billing" | "feedback" | "undeliverable" | "dev-access" | "security"
 const SUBS: readonly Sub[] = [
   "settings",
   "credits",
   "billing",
   "feedback",
+  "undeliverable",
   "dev-access",
   "security",
 ]
@@ -49,6 +51,7 @@ export function AdminPlatformSection({ jwt }: { jwt: string }) {
           <TabsTrigger value="credits">AI credits</TabsTrigger>
           <TabsTrigger value="billing">Billing</TabsTrigger>
           <TabsTrigger value="feedback">Feedback routing</TabsTrigger>
+          <TabsTrigger value="undeliverable">Undeliverable email</TabsTrigger>
           <TabsTrigger value="security">My admin security</TabsTrigger>
           <TabsTrigger value="dev-access">Dev access</TabsTrigger>
         </TabsList>
@@ -66,6 +69,9 @@ export function AdminPlatformSection({ jwt }: { jwt: string }) {
         </TabsContent>
         <TabsContent value="feedback" className="mt-4">
           <AdminFeedbackRoutesSection jwt={jwt} />
+        </TabsContent>
+        <TabsContent value="undeliverable" className="mt-4">
+          <AdminEmailSuppressionsSection jwt={jwt} />
         </TabsContent>
         <TabsContent value="dev-access" className="mt-4">
           <AdminDevAccessSection jwt={jwt} />

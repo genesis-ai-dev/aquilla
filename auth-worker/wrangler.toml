@@ -352,6 +352,9 @@ CONTACT_EMAIL = "joel@frontierrnd.com"
 # This address MUST be wired to a human in Cloudflare Email Routing, or a
 # reply lands nowhere (see services/email.ts DEFAULT_REPLY_TO).
 EMAIL_REPLY_TO = "support@aquilla.app"
+# Account whose Email Sending log the cron reads for bounces (lib/email-suppression-import.ts).
+# The token is the CF_EMAIL_LOG_API_TOKEN secret; without it the import is skipped.
+EMAIL_SENDING_ACCOUNT_ID = "6a80496d1e59948a9cbaa3c643ba81d7"
 # Public community invite. When set, welcome emails render the Discord CTA and
 # point support at it (a real person answers there). Leave unset on stealth
 # deploys to omit it.
@@ -529,6 +532,9 @@ CONTACT_EMAIL = "joel@frontierrnd.com"
 # This address MUST be wired to a human in Cloudflare Email Routing, or a
 # reply lands nowhere (see services/email.ts DEFAULT_REPLY_TO).
 EMAIL_REPLY_TO = "support@aquilla.app"
+# Account whose Email Sending log the cron reads for bounces (lib/email-suppression-import.ts).
+# The token is the CF_EMAIL_LOG_API_TOKEN secret; without it the import is skipped.
+EMAIL_SENDING_ACCOUNT_ID = "6a80496d1e59948a9cbaa3c643ba81d7"
 # Public community invite. When set, welcome emails render the Discord CTA and
 # point support at it (a real person answers there). Leave unset on stealth
 # deploys to omit it.
@@ -636,7 +642,7 @@ ENVIRONMENT = "development"
 LEGACY_USER_MIGRATION_ENABLED = "false"
 # AQU-2686: PIN access links off — see the top-level [vars] note.
 ACCESS_LINKS_ENABLED = "false"
-ADMIN_EMAILS = "alice@example.test"
+ADMIN_EMAILS = "alice@mail.aquilla-e2e.internal"
 STRIPE_PUBLISHABLE_KEY = "pk_test_51U47kG7SR91OrWMSCDdwkoCVTexlfzvqLy7ftUUbeM0CDTlH61PsnxEkocohJZNt1cRFGrzOKtP3CUfesJSabn5H00D9YwLoPi"
 STRIPE_PRICE_FIELD = "price_1U487L7SR91OrWMSAwgtPRxU"
 STRIPE_PRICE_ADDON = "price_1U487M7SR91OrWMStnLewx15"

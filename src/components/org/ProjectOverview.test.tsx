@@ -2809,11 +2809,16 @@ describe("ProjectOverview lane table + tabs (AQU-538 §3.3)", () => {
   })
 
   it("AQU-1458: tucks archived lanes into a collapsed group and keeps a one-active-lane project visible", async () => {
-    useLaneProject()
+    useProject.mockReturnValue({
+      project: projectRecord({ level: 700, lanes: [
+        { id: "sw-id", role: "target", legacyTag: "sw", name: "Swahili", langCode: "sw", position: 1, archivedAt: "2026-12-10" },
+      ] }),
+      status: "ready", refresh,
+    })
     getPortfolio.mockResolvedValue([laneProject({
       lanes: [
         { lane: "", totalCells: 100, filledCells: 80, validatedCells: 50, lastEditAt: NOW },
-        { lane: "sw", name: "Swahili", totalCells: 100, filledCells: 20, validatedCells: 8, lastEditAt: NOW, archived: true, position: 1 },
+        { lane: "sw", name: "Swahili", totalCells: 100, filledCells: 20, validatedCells: 8, lastEditAt: NOW, position: 1 },
         { lane: "fr", name: "French", totalCells: 100, filledCells: 10, validatedCells: 4, lastEditAt: NOW, archived: true, position: 2 },
       ],
     })])
@@ -2862,7 +2867,7 @@ describe("ProjectOverview lane table + tabs (AQU-538 §3.3)", () => {
 
     const table = await screen.findByTestId("overview-lane-table")
     const languages = within(table).getByRole("heading", { level: 2, name: "Languages" })
-    const progress = screen.getByRole("heading", { level: 2, name: "Progress" })
+    const progress = screen.getByRole("heading", { level: 2, name: "Translation progress by language" })
 
     // happy-dom resolves no stylesheet, so the utility classes that decide
     // size, weight and colour are what there is to compare.

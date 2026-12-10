@@ -112,6 +112,8 @@ export interface AgentWorkbenchProps {
     currentUsername?: string
     validationRequirement?: number
     canValidate?: boolean
+    /** Named in the Validate note when a minimum role is what blocks the vote. */
+    validationRoleFloor?: "reviewer" | "project_lead" | "maintainer" | null
     onValidationChange?: (cellId: string, validated: boolean) => unknown
     /** AQU-1497: a settled human validation on the Target pane — the workspace
      *  fills the file's repeated source segments from it (AQU-1391). */

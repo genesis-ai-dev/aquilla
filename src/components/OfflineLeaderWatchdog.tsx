@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent } from "react"
+import { useEffect, useEffectEvent, useRef } from "react"
 import { toast } from "@/components/ui/toast"
 import { useOfflineStore } from "@/context/OfflineStoreContext"
 import { useT } from "@/lib/i18n/I18nProvider"
@@ -6,12 +6,16 @@ import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import type { LeaderLogEntry } from "@/lib/offline/leader-log-bridge"
 import { setLeaderStalled, watchLeaderLiveness } from "@/lib/offline/leader-watchdog"
 import { getOfflineBootProgress } from "@/lib/offline/boot-progress"
+import { rescueUnpersistedOfflineWrites } from "@/lib/sync/outbox"
 import { NewerOfflineDataError } from "@/lib/offline/generation-guard"
 
 const LEADER_STALLED_TOAST_ID = "offline-leader-stalled"
 const BOOT_FAILED_TOAST_ID = "offline-boot-failed"
 const SLOW_BOOT_TOAST_ID = "offline-slow-boot"
 const PREPARING_TOAST_ID = "offline-preparing"
+// A rescue that couldn't write to IndexedDB (a full disk) tries again this
+// often while the leader stays stalled.
+const DEFAULT_RESCUE_RETRY_MS = 10_000
 // The store only exists once the leader has booted (store.ts disables the
 // fast path), which includes rebuilding the state db after a schema change —
 // minutes on a big store. The rebuild reports progress (boot-progress.ts), so
@@ -60,6 +64,8 @@ type Props = {
   stallMs?: number
   checkEveryMs?: number
   restart?: () => void
+  rescue?: () => Promise<boolean>
+  rescueRetryMs?: number
 }
 
 /**
@@ -84,6 +90,8 @@ export function OfflineLeaderWatchdog({
   stallMs,
   checkEveryMs,
   restart = restartApp,
+  rescue = rescueUnpersistedOfflineWrites,
+  rescueRetryMs = DEFAULT_RESCUE_RETRY_MS,
 }: Props): null {
   const { store, loading, error } = useOfflineStore()
   const t = useT()
@@ -207,35 +215,116 @@ export function OfflineLeaderWatchdog({
     }
   }, [loading, bootStallMs, showRebuildAfterMs, slowRebuildMs, hungRebuildMs, bootCheckEveryMs, restart, t])
 
+  // Effect events, so a language switch doesn't restart the liveness watch
+  // (a fresh watcher would forget a stall it hadn't seen begin).
+  const showStalledToast = useEffectEvent((safe: boolean) => {
+    // Add, not update: an update to a toast the user closed is a no-op, and
+    // "your edits are safe" is news worth showing again.
+    toast.add({
+      id: LEADER_STALLED_TOAST_ID,
+      type: safe ? "warning" : "error",
+      timeout: 0,
+      title: t(safe ? "workspace.offline.leaderStalledBackedUpToast" : "workspace.offline.leaderStalledToast"),
+      actionProps: {
+        children: t("workspace.offline.leaderStalledRestart"),
+        onClick: restart,
+      },
+    })
+  })
+
+  // The store whose stall this mount has reported, and whether its edits
+  // were saved since. Outlives a re-run of the watch effect: a stall on the
+  // same store carries over to the next watcher rather than being cleared
+  // for the ~stallMs it takes to see it again, with edits routed back into
+  // the dead queue meanwhile.
+  const stallRef = useRef<{ store: NonNullable<typeof store>; safe: boolean } | null>(null)
+
+  useEffect(
+    () => () => {
+      // Unmounted: nothing will report this stall's recovery.
+      if (stallRef.current) {
+        stallRef.current = null
+        setLeaderStalled(false)
+        toast.close(LEADER_STALLED_TOAST_ID)
+      }
+    },
+    [],
+  )
+
   useEffect(() => {
+    // A stall reported on another store doesn't apply to this one.
+    if (stallRef.current && stallRef.current.store !== store) {
+      stallRef.current = null
+      setLeaderStalled(false)
+      toast.close(LEADER_STALLED_TOAST_ID)
+    }
     if (!store) return
-    return watchLeaderLiveness(store, {
+    const carried = stallRef.current
+    let stalled = carried !== null
+    // Bumped on every stall and recovery: a rescue started for an earlier
+    // stall can resolve after the leader recovered and stalled again, and must
+    // not start a second retry loop (or overwrite this one's timer).
+    let stallEpoch = 0
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+    // Copy what the leader never saved to IndexedDB; once that's done the
+    // edits are safe, so the toast stops saying they may be lost. Retried
+    // until it succeeds or the leader recovers. Later edits skip the offline
+    // queue until the leader recovers, so nothing new needs saving after this.
+    const rescueUntilSafe = () => {
+      const epoch = stallEpoch
+      const settle = (safe: boolean) => {
+        if (!stalled || epoch !== stallEpoch) return
+        if (safe) {
+          if (stallRef.current) stallRef.current.safe = true
+          showStalledToast(true)
+        } else {
+          retryTimer = setTimeout(rescueUntilSafe, rescueRetryMs)
+        }
+      }
+      rescue().then(settle, (error: unknown) => {
+        console.error("[offline] Couldn't rescue unsaved offline edits", error)
+        settle(false)
+      })
+    }
+    const stopWatching = watchLeaderLiveness(store, {
       stallMs,
       checkEveryMs,
+      alreadyStalled: stalled,
       onStall: (stall) => {
+        stalled = true
+        stallRef.current = { store, safe: false }
+        stallEpoch += 1
+        clearTimeout(retryTimer)
+        // First, so edits made from here on go to IndexedDB, not the dead queue.
         setLeaderStalled(true)
         const leaderLogs = (window as Window & { __leaderLogs?: LeaderLogEntry[] }).__leaderLogs
         console.error("[offline] LiveStore leader stopped persisting writes", {
           ...stall,
           leaderLogs: leaderLogs?.slice(-LOG_TAIL),
         })
-        toast.add({
-          id: LEADER_STALLED_TOAST_ID,
-          type: "error",
-          timeout: 0,
-          title: t("workspace.offline.leaderStalledToast"),
-          actionProps: {
-            children: t("workspace.offline.leaderStalledRestart"),
-            onClick: restart,
-          },
-        })
+        showStalledToast(false)
+        rescueUntilSafe()
       },
       onRecover: () => {
+        stalled = false
+        stallRef.current = null
+        stallEpoch += 1
+        clearTimeout(retryTimer)
         setLeaderStalled(false)
         toast.close(LEADER_STALLED_TOAST_ID)
       },
     })
-  }, [store, stallMs, checkEveryMs, restart, t])
+    // Carried over from the previous watcher: finish saving its edits if
+    // that hadn't succeeded yet (its retry loop stopped with it).
+    if (carried && !carried.safe) rescueUntilSafe()
+    return () => {
+      // The stall flag stays: the next run either carries it on (same store,
+      // reporting its recovery) or clears it (another store, or unmount).
+      stallEpoch += 1
+      clearTimeout(retryTimer)
+      stopWatching()
+    }
+  }, [store, stallMs, checkEveryMs, rescue, rescueRetryMs])
 
   return null
 }

@@ -12,6 +12,11 @@ import {
   matchingStep,
 } from "../lib/admin-totp"
 import { sha256Hex } from "../../../db/shared/api-credentials"
+import {
+  recordWrongSecondFactorCode,
+  secondFactorGuessesSpent,
+  secondFactorIdentifier,
+} from "../utils/rate-limit"
 
 const routes = new Hono<AuthHonoEnv>()
 const proof = z.object({ code: z.string().min(6).max(64) })
@@ -171,6 +176,12 @@ routes.post(
     if (!row?.enabled) return c.json({ error: "not_enrolled" }, 400)
     let step: number | null = null
     if (!input.recovery) {
+      // Day-long cap on wrong six-digit codes (utils/rate-limit.ts). Recovery
+      // codes are 128-bit: not counted, not refused, so the admin is never
+      // shut out of their own factor by someone else's guessing.
+      const bucket = secondFactorIdentifier("admin-totp", deployment(c), user.id)
+      if (await secondFactorGuessesSpent(c.env.AQUILLA_PG, bucket))
+        return c.json({ error: "rate_limited" }, 429)
       try {
         step = await matchingStep(
           await decryptSeed(c, row.secret_enc),
@@ -179,7 +190,10 @@ routes.post(
       } catch {
         return c.json({ error: "authenticator_unavailable" }, 503)
       }
-      if (step === null) return c.json({ error: "invalid_code" }, 400)
+      if (step === null) {
+        await recordWrongSecondFactorCode(c.env.AQUILLA_PG, bucket)
+        return c.json({ error: "invalid_code" }, 400)
+      }
     }
     const hash = await sha256Hex(
       input.code.trim().toUpperCase().replace(/[ -]/g, ""),

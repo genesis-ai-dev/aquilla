@@ -141,12 +141,26 @@ describe("planRelease", () => {
     expect(plan.held.map((p) => [p.number, p.why])).toEqual([[1, "touches migration"]])
   })
 
-  it("a person's release:approved label puts a held PR back on the line", () => {
-    const prs = [{ ...migration(1, recent), approved: true }, { ...pr(2, recent, { walk: "fail" }), approved: true }]
-    const plan = planRelease({ openReleases: [], prs, now: NOW })
-    expect(plan.prs.map((p) => p.number)).toEqual([1, 2])
-    expect(plan.held).toEqual([])
-    expect(plan.areas).toEqual(["migration"])
+  it("a person's release:approved label clears risk holds only, never a walk hold under strict", () => {
+    const prs = [
+      { ...migration(1, recent), approved: true },
+      { ...pr(2, recent, { walk: "fail" }), approved: true },
+      { ...migration(3, recent), walk: "unknown", approved: true },
+    ]
+    // Under advisory (default), walks never hold, so all three ship.
+    const advisory = planRelease({ openReleases: [], prs, now: NOW })
+    expect(advisory.prs.map((p) => p.number)).toEqual([1, 2, 3])
+    expect(advisory.held).toEqual([])
+    expect(advisory.areas).toEqual(["migration"])
+
+    // Under strict, release:approved clears migration on #1 (which has PASS),
+    // but #2 (walk fail) and #3 (migration approved, walk unknown) still hold.
+    const strict = planRelease({ openReleases: [], prs, now: NOW, policy: "strict" })
+    expect(strict.prs.map((p) => p.number)).toEqual([1])
+    expect(strict.held.map((p) => [p.number, p.why])).toEqual([
+      [2, "walk fail"],
+      [3, "walk unknown"],
+    ])
   })
 
   it("does not hold on export or sync alone, but still notes the areas", () => {
@@ -203,8 +217,14 @@ describe("prHolds", () => {
     expect(prHolds({ areas: [], walk: "none" })).toBe(false)
   })
 
-  it("never holds an approved PR: the label is the manual path's sign-off", () => {
-    expect(prHolds({ areas: ["auth"], walk: "fail", approved: true })).toBe(false)
+  it("release:approved clears risk holds only and never waives a walk hold", () => {
+    expect(prHolds({ areas: ["auth"], walk: "PASS", approved: true }, "strict")).toBe(false)
+    expect(prHolds({ areas: ["auth"], walk: "none", approved: true }, "strict")).toBe(false)
+    expect(prHolds({ areas: ["auth"], walk: "unknown", approved: true }, "strict")).toBe(true)
+    expect(prHolds({ areas: ["auth"], walk: "fail", approved: true }, "strict")).toBe(true)
+    expect(prHolds({ areas: ["auth"], walk: "fail", approved: true }, "fail-only")).toBe(true)
+    expect(prHolds({ areas: ["auth"], walk: "fail", approved: true }, "advisory")).toBe(false)
+    expect(holdReason({ areas: ["auth"], walk: "unknown", approved: true })).toBe("walk unknown")
   })
 
   // The point of a gate: an events PR whose replay-gate check passed is

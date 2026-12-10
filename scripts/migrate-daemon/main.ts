@@ -268,7 +268,8 @@ function dirUsage(dir: string): { count: number; bytes: number } {
 
 async function cmdReconcile(config: DaemonConfig): Promise<void> {
   const { db, sync, gitlab, creds } = await build(config)
-  const placement = await buildPlacementIndex(creds, sync, log)
+  const placement = await buildPlacementIndex(creds, sync, log,
+      config.dryRun ? undefined : (namespace) => sync.provisionSubgroup(creds, namespace))
   log(`reconcile: ${await reconcile({ db, sync, gitlab, creds, placement, log })} enqueued`)
   db.close()
 }

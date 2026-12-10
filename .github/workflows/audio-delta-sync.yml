@@ -186,6 +186,7 @@ jobs:
         id: report
         env:
           GROUPS_OUTCOME: ${{ steps.groups.outcome }}
+          AUDIO_OUTCOME: ${{ steps.audio.outcome }}
           USERS_OUTCOME: ${{ steps.users.outcome }}
         run: |
           g=groups.log; u=users.log; a=audio.log
@@ -212,7 +213,7 @@ jobs:
           if [ -n "$u_json" ] && printf '%s' "$u_json" | jq -e . >/dev/null 2>&1; then
             u_counts=$(printf '%s' "$u_json" | jq -r '
               "imported \(.imported // 0) · already present \(.alreadyPresent // 0)" +
-              " · conflicts \(.conflicted // 0) · unsupported hash \(.unsupportedHash // 0)" +
+              " · need identity proof \(.needsIdentityProof // 0) · conflicts \(.conflicted // 0) · unsupported hash \(.unsupportedHash // 0)" +
               " · unresolved access \(.unresolved // 0) · failed \(.failed // 0)"')
           else
             u_counts="no counts — the user pass produced no summary line (see the step log)"
@@ -230,7 +231,7 @@ jobs:
           a_applied=$(grep -oE "Applied [0-9]+/[0-9]+ projects" "$a" | tail -1); [ -z "$a_applied" ] && a_applied="Applied ?/? (failed early)"
           a_changed=$(grep -cE "copied [0-9]+/[0-9]+.*\([0-9.]+s\)" "$a" || true)
           a_copied=$(grep -oE "copied [0-9]+/[0-9]+.*\([0-9.]+s\)" "$a" | grep -oE "copied [0-9]+" | awk '{s+=$2} END{print s+0}')
-          a_lfsmiss=$(grep -oE "lfs-miss [0-9]+" "$a" | awk '{s+=$2} END{print s+0}')
+          a_lfsmiss=$(grep -oE "/ lfs-miss [0-9]+" "$a" | awk '{s+=$3} END{print s+0}')
           a_errors=$(grep -cE "✗ " "$a" || true)
 
           # A failing groups or users step MUST reach the headline. It did not
@@ -240,7 +241,12 @@ jobs:
           problems=""
           [ "$g_outcome" != "success" ] && problems="groups failed"
           [ "$u_outcome" != "success" ] && problems="${problems:+${problems}, }users failed"
+          [ "${AUDIO_OUTCOME:-unknown}" != "success" ] && problems="${problems:+${problems}, }audio step failed"
           [ "$errors" -gt 0 ] && problems="${problems:+${problems}, }${errors} audio errors"
+          if [ -n "$u_json" ] && printf '%s' "$u_json" | jq -e '((.needsIdentityProof // 0) + (.conflicted // 0) + (.unresolved // 0) + (.unsupportedHash // 0)) > 0' >/dev/null 2>&1; then
+            problems="${problems:+${problems}, }user import incomplete"
+          fi
+          [ "$a_lfsmiss" -gt 0 ] && problems="${problems:+${problems}, }missing source audio"
           status="✅ ok"; [ -n "$problems" ] && status="⚠️ ${problems}"
           {
             echo "## Delta sync — ${status}"

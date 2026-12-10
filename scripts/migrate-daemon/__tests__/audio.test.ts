@@ -135,6 +135,20 @@ describe("migrateProjectAudio", () => {
     expect(finalizes[0].fileIds[0]).toBeTruthy()
   })
 
+  it("keeps recordings in their own files when two notebooks use the same cell ID", async () => {
+    const dir = repoWithAudio()
+    addBook(dir, "second", "GEN 1:1", "clip.webm")
+    const attached: string[] = []
+    await migrateProjectAudio(deps({ sync: {
+      ingest: async (_projectId: string, events: Array<{ kind: string; fileId: string }>) => {
+        attached.push(...events.filter(event => event.kind === "cell.audio.attach").map(event => event.fileId))
+      },
+      finalize: async () => {},
+    } as never }), { project: PROJECT, dir })
+    expect(attached).toHaveLength(2)
+    expect(new Set(attached).size).toBe(2)
+  })
+
   // An ordinary attach selects its own row, and the select that pins Codex's
   // choice only lands once: a re-run's copy is an id replay. So every take but
   // the chosen one has to arrive unable to select, or a recording whose bytes

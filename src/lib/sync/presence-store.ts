@@ -173,7 +173,7 @@ export function presentCellOf(user: Pick<PresenceUserSnapshot, "focusedCell" | "
 }
 
 /** Editor navigation uses row ids, while an editing lease is lane-qualified. */
-export function peerRowId(peer: ProjectPresencePeer): string | undefined {
+export function peerRowId(peer: Pick<ProjectPresencePeer, "focusedCell" | "viewingCell">): string | undefined {
   return peer.focusedCell?.split("@lane:")[0] ?? peer.viewingCell
 }
 
@@ -505,7 +505,7 @@ export class ProjectPresenceStore {
 
     for (const user of this.users.values()) {
       if (this.isSelfRow(user)) continue
-      if (presentCellOf(user) !== cellId) continue
+      if (presentCellOf(user) !== cellId && peerRowId(user) !== cellId) continue
       seen.add(user.userId)
       peers.push({ ...this.toPeer(user), cellId })
     }
@@ -529,6 +529,8 @@ export class ProjectPresenceStore {
   }
 
   private updateCellSnapshot(cellId: string): void {
+    const rowId = cellId.split("@lane:")[0]
+    if (rowId !== cellId) this.updateCellSnapshot(rowId)
     const next = this.computeCellPresence(cellId)
     if (next.length === 0) {
       this.cellSnapshots.delete(cellId)

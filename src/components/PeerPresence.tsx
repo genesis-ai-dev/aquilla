@@ -42,8 +42,10 @@ export function PeerPresence({ peers: peersProp, store, activeLane, laneName, ju
   const firstPeer = peers[0]
   const firstPeerCell = firstPeer ? peerRowId(firstPeer) : undefined
   const firstPeerAt = firstPeerCell ? resolveCellLabel?.(firstPeerCell) : undefined
+  const firstLane = firstPeer?.currentLane
+  const firstLaneLabel = firstLane !== undefined && firstLane !== activeLane ? laneName?.(firstLane) ?? firstLane : undefined
   const label = peers.length === 1 && firstPeer
-    ? firstPeerAt ? `${firstPeer.username} · ${firstPeerAt}` : firstPeer.username
+    ? [firstPeer.username, firstLaneLabel, firstPeerAt].filter(Boolean).join(" · ")
     : t("workspace.peerPresence.onlineCount", { count: peers.length })
 
   return (

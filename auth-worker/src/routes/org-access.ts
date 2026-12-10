@@ -47,6 +47,14 @@ export interface OrgAccessPayload {
   people: OrgAccessPerson[]
   /** AQU-2320: per place (`type:id`), may this viewer give access there, and up to which role. */
   grantable: Record<string, PlaceGrantability>
+  /**
+   * The viewer's own account, sent only to a viewer who may name themself in a
+   * grant: a platform admin (services/elevation-gate.ts selfGrantRule; the
+   * write still asks for the admin code). The pickers offer it even when they
+   * hold nothing in this org. Absent: a grant to yourself is refused
+   * everywhere but a team, and the pickers leave your own account out.
+   */
+  self?: { userId: string; username: string; email: string | null }
 }
 
 type Row = NamedGrantRow & { user_id: number | string; user_name: string; user_email: string | null }
@@ -205,7 +213,10 @@ export async function buildOrgAccess(
     { userId: String(vs.viewer.id), orgRole: await vs.orgRole(orgId), projectRoles: viewerProjectRole },
     extras.attachments,
   )
-  return { ok: true, payload: { tree, people: list, grantable } }
+  const self = (await isPlatformAdminEmail(env, vs.viewer.email))
+    ? { userId: String(vs.viewer.id), username: vs.viewer.username, email: vs.viewer.email }
+    : undefined
+  return { ok: true, payload: { tree, people: list, grantable, ...(self ? { self } : {}) } }
 }
 
 const orgAccess = new Hono<AuthHonoEnv>()
@@ -268,7 +279,10 @@ orgAccess.post("/:orgId/access/preview", authMiddleware, zValidator("json", prev
     target = account
   }
   const world = withLaneView(loaded.world, access.payload.grantable, c.env.LANE_READ_WALL)
-  const result = previewGrant(world, loaded.granter, target, { place: body.place, roleLevel: body.roleLevel })
+  // The dry run reads a platform admin the way `grantable` does: as someone
+  // who may do this once elevated. The write is what asks for the code.
+  const granter = { ...loaded.granter, mayGrantSelf: access.payload.self != null }
+  const result = previewGrant(world, granter, target, { place: body.place, roleLevel: body.roleLevel })
   if (result.ok) {
     // Without the org roster this viewer cannot be told whether someone off
     // their lens is already a member, so the preview does not claim either way.

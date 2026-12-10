@@ -481,6 +481,37 @@ describe("platform admin who is only a genuine project Maintainer", () => {
   })
 })
 
+// An admin's power already reaches every org and project, so their own account
+// is the one self-grant that is not refused. Like the rest of that power it
+// needs the code, even where a genuine Owner role got them past the route gate.
+describe("a platform admin adding themself", () => {
+  it("needs elevation, then is written on a project and an org; nobody else may name themself", async () => {
+    const self = (as: string, path: string, body: object, jwt?: string) => call(as, "POST", path, { username: as, ...body }, jwt)
+    expect((await self("dana", "/api/v2/projects/proj-a/members", { role: 400 })).status).toBe(400)
+    expect((await self("owner", "/api/v2/orgs/1/members", { role: 600 })).status).toBe(400)
+
+    // root genuinely owns proj-c and (here) org 2, so neither route gate asks for the code.
+    await sql("UPDATE org_members SET role_level = 700 WHERE org_id = 2 AND user_id = ?", ROOT_ID)
+    const jwt = await jwtFor("root")
+    for (const [path, body] of [
+      ["/api/v2/projects/proj-c/members", { role: 700 }],
+      ["/api/v2/orgs/2/members", { role: 600 }],
+    ] as const) {
+      const res = await self("root", path, body, jwt)
+      expect(res.status).toBe(403)
+      expect(((await res.json()) as { error: string }).error).toMatch(/^elevation required to change your own access/)
+    }
+
+    await elevate(jwt)
+    expect((await self("root", "/api/v2/projects/proj-a/members", { role: 400, allCurrentLanes: true }, jwt)).status).toBe(200)
+    expect((await self("root", "/api/v2/orgs/1/members", { role: 600 }, jwt)).status).toBe(200)
+    const project = await env.AQUILLA_PG.prepare("SELECT role_level FROM project_members WHERE project_id = 'proj-a' AND user_id = ?").bind(ROOT_ID).first<{ role_level: number }>()
+    const org = await env.AQUILLA_PG.prepare("SELECT role_level FROM org_members WHERE org_id = 1 AND user_id = ?").bind(ROOT_ID).first<{ role_level: number }>()
+    expect([Number(project?.role_level), Number(org?.role_level)]).toEqual([400, 600])
+    expect((await auditRows()).map((r) => r.action)).toEqual(["project.member.grant", "org.member.add"])
+  })
+})
+
 describe("GET /:orgId/project-invites", () => {
   it("un-elevated admin gets 403; elevated admin reads with no audit row", async () => {
     const denied = await call("root", "GET", "/api/v2/orgs/1/project-invites")

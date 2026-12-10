@@ -5,6 +5,11 @@
  * viewer's own role there, and add them. The writes are the same ones the
  * Give access dialog makes (`submitGrant`), so the server rules are the same.
  *
+ * The list leaves the viewer's own account out wherever the server refuses a
+ * grant to yourself (an organization, a project, a language), and offers a
+ * platform admin theirs everywhere (lib/access/give-access.ts
+ * ownUsernameLeftOut, knownAccounts).
+ *
  * AQU-2880: the role list never changes the chosen role in silence. An email
  * invitation carries at most `INVITE_ROLE_CAP[type]` (Contributor on a project
  * or a lane, Maintainer on the organization — the server refuses more with
@@ -22,7 +27,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { toast } from "@/components/ui/toast"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
-import { roleReset, type PersonChoice, type PlaceRow, type RoleReset } from "@/lib/access/give-access"
+import { ownUsernameLeftOut, roleReset, type PersonChoice, type PickerViewer, type PlaceRow, type RoleReset } from "@/lib/access/give-access"
 import { offeredRoles } from "@/lib/access/grant-rules"
 import { formatScopePath } from "@/lib/access/scope-path"
 import { useT } from "@/lib/i18n/I18nProvider"
@@ -49,12 +54,15 @@ export function AddPersonPopover({
   orgId,
   place,
   people,
+  viewer,
   onGranted,
 }: {
   orgId: number
   /** The place, with the viewer's grantability there. Only rendered where it is ok. */
   place: PlaceRow
   people: readonly OrgAccessPerson[]
+  /** Who is adding: decides whether their own account is in the list. */
+  viewer: PickerViewer
   onGranted: () => void
 }) {
   const t = useT()
@@ -70,7 +78,7 @@ export function AddPersonPopover({
         <UserPlus aria-hidden />
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80 p-3" data-testid="add-person-popover">
-        {open && <AddPersonForm orgId={orgId} place={place} people={people} onDone={() => { setOpen(false); onGranted() }} />}
+        {open && <AddPersonForm orgId={orgId} place={place} people={people} viewer={viewer} onDone={() => { setOpen(false); onGranted() }} />}
       </PopoverContent>
     </Popover>
   )
@@ -80,11 +88,13 @@ function AddPersonForm({
   orgId,
   place,
   people,
+  viewer,
   onDone,
 }: {
   orgId: number
   place: PlaceRow
   people: readonly OrgAccessPerson[]
+  viewer: PickerViewer
   onDone: () => void
 }) {
   const t = useT()
@@ -152,7 +162,16 @@ function AddPersonForm({
         <p className="text-xs text-muted-foreground">{t(`org.access.tree.addHint.${type}`)}</p>
       </div>
       {chosen == null ? (
-        <PersonSearch people={people} onSelect={choosePerson} limit={50} autoFocus className="rounded-md border" listClassName="max-h-48" />
+        <PersonSearch
+          people={people}
+          self={viewer.self}
+          leaveOut={ownUsernameLeftOut(type, viewer)}
+          onSelect={choosePerson}
+          limit={50}
+          autoFocus
+          className="rounded-md border"
+          listClassName="max-h-48"
+        />
       ) : (
         <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-sm">
           <span className="min-w-0 truncate font-medium" data-testid="add-person-chosen">{chosen}</span>

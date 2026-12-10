@@ -3745,7 +3745,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
         // controls wrap under it, instead of running off the right edge and
         // squeezing the picker down to a bare chevron. While a box is being
         // typed in on a phone (AppShell's data-phone-typing) it steps aside.
-        className={cn(EDITOR_SURFACE_TOOLBAR_CLASS, "max-md:flex-wrap in-data-phone-typing:hidden")}
+        className={cn(EDITOR_SURFACE_TOOLBAR_CLASS, "phone:flex-wrap in-data-phone-typing:hidden")}
       >
         {showMilestoneNav ? (
           <div className="hidden min-w-0 flex-1 lg:block" aria-hidden="true" />
@@ -3753,7 +3753,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
         {showMilestoneNav ? (
           <div
             data-chapter-nav-slot=""
-            className="me-auto flex min-w-24 max-w-full flex-1 items-center max-md:basis-full lg:me-0 lg:flex-none lg:shrink"
+            className="me-auto flex min-w-24 max-w-full flex-1 items-center phone:basis-full lg:me-0 lg:flex-none lg:shrink"
           >
             <div className="min-w-0 max-w-full flex-1 lg:flex-none">
               <MilestoneNavigator

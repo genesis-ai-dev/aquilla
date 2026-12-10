@@ -927,7 +927,7 @@ export function TakesStrip({
                   // one line, so they ran over the buttons after them. They
                   // wrap instead: name, Rename and length, then the date on a
                   // line of its own (below).
-                  !isSplit && "max-md:flex-wrap max-md:gap-y-0",
+                  !isSplit && "phone:flex-wrap phone:gap-y-0",
                 )}
               >
                 {isCleaned && <Bird className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />}
@@ -972,14 +972,15 @@ export function TakesStrip({
                       // The length that plays: a trimmed take's kept part
                       // (AQU-1217), as the chip and the take on top say it.
                       // Phones: after Rename, so Rename stays beside the name.
-                      <span data-testid={`take-length-${rowKey}`} className="shrink-0 text-muted-foreground/70 max-md:order-1">
+                      <span data-testid={`take-length-${rowKey}`} className="shrink-0 text-muted-foreground/70 phone:order-1">
                         {formatTakeSeconds(takePlayedMs([att]) ?? att.durationMs)}s
                       </span>
                     ) : (
                       // SUB-48: no measured length. Say so — a blank space read
                       // as "fine" while the chip was quietly section-width.
-                      // Why, on a click of the mark (AQU-2260).
-                      <NoteOnClick note={t("audio.takesStrip.unknownLengthTooltip")} className="shrink-0">
+                      // Why, on a click of the mark (AQU-2260). Phones: after
+                      // Rename, like a measured length.
+                      <NoteOnClick note={t("audio.takesStrip.unknownLengthTooltip")} className="shrink-0 phone:order-1">
                         <span
                           data-testid={`take-unknown-length-${rowKey}`}
                           className="shrink-0 text-muted-foreground/50"
@@ -1036,7 +1037,7 @@ export function TakesStrip({
                           data-testid={`take-recorded-${att.audioId}`}
                           className={cn(
                             "inline-flex items-center text-[10px] text-muted-foreground/60",
-                            isSplit ? "shrink-0" : "min-w-0 max-w-full shrink max-md:order-last max-md:basis-full",
+                            isSplit ? "shrink-0" : "min-w-0 max-w-full shrink phone:order-last phone:basis-full",
                           )}
                         >
                           <DateTooltip

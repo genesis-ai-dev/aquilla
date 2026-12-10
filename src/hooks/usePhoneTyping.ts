@@ -1,31 +1,49 @@
 import { useEffect, useState, type RefObject } from "react"
-
-/** A phone held upright: narrow AND a finger for a pointer, so a narrow
- *  desktop window and every tablet (768px and up) are left as they are. */
-const PHONE_QUERY = "(max-width: 767.98px) and (pointer: coarse)"
+import { PHONE_QUERY } from "./useIsPhone"
 
 /** A line's translation box: the text editor inside an editor row. */
 function isTranslationBox(el: Element | null): el is HTMLElement {
   return el instanceof HTMLElement && el.isContentEditable && el.closest("[data-grid-row]") !== null
 }
 
-/** Scrolls the box's own list just enough to show it whole. Not
+/** Where the caret is drawn, or null when the browser gives no rect for it
+ *  (an empty box gives an all-zero rect). */
+function caretRect(box: HTMLElement): DOMRect | null {
+  const sel = window.getSelection()
+  if (!sel || sel.rangeCount === 0 || !sel.focusNode || !box.contains(sel.focusNode)) return null
+  const range = document.createRange()
+  range.setStart(sel.focusNode, sel.focusOffset)
+  range.collapse(true)
+  const rect = range.getClientRects()[0] ?? range.getBoundingClientRect()
+  return rect && (rect.top !== 0 || rect.bottom !== 0) ? rect : null
+}
+
+/** Scrolls the box's own list just enough to show it whole, or, when the box
+ *  is taller than the space, just enough to show the caret's line. Not
  *  `scrollIntoView`: that also scrolls the document, which the app frame
  *  never does (index.css, `html[data-app-frame]`), and would strand it. */
-function revealInList(box: HTMLElement): void {
+export function revealInList(box: HTMLElement): void {
   let list = box.parentElement
   while (list && !/(auto|scroll)/.test(getComputedStyle(list).overflowY)) list = list.parentElement
   if (!list) return
-  const b = box.getBoundingClientRect()
-  const l = list.getBoundingClientRect()
   const gap = 8
-  if (b.bottom > l.bottom - gap) list.scrollTop += Math.min(b.bottom - l.bottom + gap, b.top - l.top - gap)
-  else if (b.top < l.top + gap) list.scrollTop -= l.top + gap - b.top
+  const l = list.getBoundingClientRect()
+  const b = box.getBoundingClientRect()
+  const fits = b.height <= l.height - 2 * gap
+  const t = fits ? b : caretRect(box) ?? b
+  if (t.bottom > l.bottom - gap) list.scrollTop += Math.min(t.bottom - l.bottom + gap, t.top - l.top - gap)
+  else if (t.top < l.top + gap) list.scrollTop -= l.top + gap - t.top
 }
 
-/** How much the visible height must drop, from when the box took focus,
- *  to count as the on-screen keyboard being up. */
+/** How much the visible height must drop below the full screen to count as
+ *  the on-screen keyboard being up. */
 const KEYBOARD_MIN_PX = 120
+
+/** The visible height as it would be at no zoom: a pinch-zoom shrinks
+ *  `visualViewport.height` by the zoom, a keyboard does not change `scale`. */
+function unzoomedHeight(vv: VisualViewport): number {
+  return vv.height * (vv.scale || 1)
+}
 
 /**
  * Phones: true while a translation box has focus AND the on-screen keyboard
@@ -65,42 +83,65 @@ export function usePhoneTyping(frameRef: RefObject<HTMLElement | null>): boolean
     }
   }, [])
 
-  // While a box has focus: is the keyboard up? Measured against the visible
-  // height when the box took focus (the keyboard is still opening then).
+  // Is the keyboard up? The full-screen height is the taller of the layout
+  // viewport (iOS and current Android keep it when the keyboard opens) and
+  // the tallest visible height seen since the last rotation (older Android
+  // shrinks the layout viewport too). Not the height when the box took
+  // focus: the keyboard may already be up then (from search, or a rotation).
   useEffect(() => {
     const vv = window.visualViewport
-    if (!focused || !vv) {
-      setKeyboardUp(false)
-      return
+    if (!vv) return
+    const portrait = window.matchMedia("(orientation: portrait)")
+    let tallest = unzoomedHeight(vv)
+    const measure = () => {
+      const h = unzoomedHeight(vv)
+      tallest = Math.max(tallest, h)
+      const full = Math.max(tallest, document.documentElement.clientHeight)
+      setKeyboardUp(h < full - KEYBOARD_MIN_PX)
     }
-    const before = vv.height
-    const measure = () => setKeyboardUp(vv.height < before - KEYBOARD_MIN_PX)
+    const rotated = () => {
+      tallest = unzoomedHeight(vv)
+      measure()
+    }
     measure()
     vv.addEventListener("resize", measure)
-    return () => vv.removeEventListener("resize", measure)
-  }, [focused])
+    portrait.addEventListener("change", rotated)
+    return () => {
+      vv.removeEventListener("resize", measure)
+      portrait.removeEventListener("change", rotated)
+    }
+  }, [])
 
   useEffect(() => {
     const el = frameRef.current
     const vv = window.visualViewport
     if (!typing || !el || !vv) return
+    // Follows any pan Safari makes to show the caret (`pageTop`: the visible
+    // area's top in page coordinates). `top` on a relative box, not a
+    // transform: a transform would make the frame the containing block of
+    // its position:fixed children (the selection bar) and move them with it.
+    const follow = () => {
+      el.style.position = vv.pageTop ? "relative" : ""
+      el.style.top = vv.pageTop ? `${vv.pageTop}px` : ""
+    }
+    // The keyboard opened or changed size: the frame covers exactly what is
+    // visible above it, and the caret is brought into view. Not on scroll:
+    // revealing there fights iOS's own pan to the caret on every keystroke.
     const fit = () => {
-      // The frame covers exactly what is visible above the keyboard, following
-      // any pan Safari makes to show the caret (`pageTop`: the visible area's
-      // top in page coordinates, whether Safari scrolled the page or panned).
       el.style.height = `${vv.height}px`
-      el.style.transform = vv.pageTop ? `translateY(${vv.pageTop}px)` : ""
+      follow()
       const box = document.activeElement
       if (isTranslationBox(box)) revealInList(box)
     }
     fit()
     vv.addEventListener("resize", fit)
-    vv.addEventListener("scroll", fit)
+    vv.addEventListener("scroll", follow)
     return () => {
       vv.removeEventListener("resize", fit)
-      vv.removeEventListener("scroll", fit)
+      vv.removeEventListener("scroll", follow)
       el.style.height = ""
-      el.style.transform = ""
+      el.style.position = ""
+      el.style.top = ""
     }
   }, [typing, frameRef])
 

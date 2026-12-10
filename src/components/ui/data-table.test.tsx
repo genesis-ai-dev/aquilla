@@ -243,9 +243,19 @@ describe("DataTable", () => {
 
   it("lets a phone-width table scroll rather than squeeze the name to nothing", () => {
     const hints = [null, null, 104, 104, 104, 120, 144, 152, 120, 40]
-    const phone = allocateColumnWidths(hints, 282)
+    const phone = allocateColumnWidths(hints, 282, true)
     expect(phone[0]).toBe(256)
     expect(phone.reduce((sum, w) => sum + w, 0)).toBeGreaterThan(282)
+  })
+
+  it("still shrinks to fit at the same or a medium width off a phone (tablet, narrow or zoomed desktop)", () => {
+    const hints = [null, null, 104, 104, 104, 120, 144, 152, 120, 40]
+    for (const px of [282, 720]) {
+      const notPhone = allocateColumnWidths(hints, px)
+      expect(notPhone.reduce((sum, w) => sum + w, 0)).toBeLessThanOrEqual(px)
+      const total = 256 + 160 + 888
+      expect(notPhone).toEqual([256, 160, 104, 104, 104, 120, 144, 152, 120, 40].map((w) => Math.floor((w * px) / total)))
+    }
   })
 
   // AQU-2708: admin lists have no page cap, so a plain table painted every

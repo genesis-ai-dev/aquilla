@@ -362,10 +362,10 @@ export function OrgProjectsDataTable({
           id: "name",
           accessorFn: (p) => p.name.toLowerCase(),
           header: ({ column }) => <DataTableColumnHeader column={column} title={t("common.project")} />,
-          // Below lg (phones, tablets) the name keeps 16rem and the table
-          // scrolls sideways in its card; left to take what the fixed columns
-          // leave of the 48rem table, it was cut to ~10 letters on a phone.
-          meta: { className: embedded ? "min-w-[12rem]" : "min-w-0 max-lg:w-[16rem]" },
+          // Phones: the name keeps 16rem and the table scrolls sideways in
+          // its card; left to take what the fixed columns leave of the 48rem
+          // table, it was cut to ~10 letters. Tablets and desktop unchanged.
+          meta: { className: embedded ? "min-w-[12rem]" : "min-w-0 phone:w-[16rem]" },
           cell: ({ row }) => {
             const p = row.original
             return (

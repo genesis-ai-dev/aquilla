@@ -4,6 +4,10 @@
 @import "@fontsource-variable/geist";
 
 @custom-variant dark (&:is(.dark *));
+/* Phones only: narrow (under md) AND a finger for a pointer. Tablets (768px
+   and up, touch or not) and desktop windows of any width or zoom never match.
+   The JS twin is PHONE_QUERY in hooks/useIsPhone.ts. */
+@custom-variant phone (@media (width < 48rem) and (pointer: coarse));
 
 @theme inline {
     --font-heading: var(--font-sans);

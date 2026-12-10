@@ -6,9 +6,9 @@
  *  (`icon-sm`), so a 16px control reads as one of those buttons. */
 const CORNER_BUTTON_RADIUS = "rounded-[min(var(--radius-md),12px)]"
 
-/** Touch screens: the 16px corner button takes taps over a 32px square
- *  around it, drawn the same (mouse unchanged). */
-const CORNER_BUTTON_TOUCH_AREA = "pointer-coarse:after:absolute pointer-coarse:after:-inset-2 pointer-coarse:after:content-['']"
+/** Phones: the 16px corner button takes taps over a 32px square around it,
+ *  drawn the same (tablets, mouse unchanged). */
+const CORNER_BUTTON_TOUCH_AREA = "phone:after:absolute phone:after:-inset-2 phone:after:content-['']"
 
 /** A corner button's classes. `reveal: "hover"` is the timeline's — invisible
  *  until the pointer is over the chip. `"always"` is for surfaces that are not

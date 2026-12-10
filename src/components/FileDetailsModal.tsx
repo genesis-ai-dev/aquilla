@@ -14,7 +14,7 @@ import { DateTooltip } from "@/components/ui/date-tooltip"
 import { progressPercent } from "@/lib/progress/progress-percent"
 
 import type { FileStats } from "@/lib/progress/file-summary-progress"
-import type { LaneDelivers } from "@/lib/lanes/lane-delivers"
+import { laneCounting, type LaneDelivers } from "@/lib/lanes/lane-delivers"
 import { LaneDeliversSelect, laneDeliversLabel } from "@/components/LaneDeliversSelect"
 import { OrgDefaultSource } from "@/components/ProjectSettings/OrgDefaultSource"
 import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
@@ -26,8 +26,8 @@ import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
 export interface FileDeliversDetail {
   /** The file's own value; null = it follows its language. */
   own: LaneDelivers | null
-  /** Its language's value. */
-  language: LaneDelivers
+  /** Its language's value; null while nobody has chosen one (counts as Text). */
+  language: LaneDelivers | null
   /** Only for whoever may change it (a Project lead); null = follow the language. */
   onChange?: (next: LaneDelivers | null) => void
 }
@@ -63,7 +63,11 @@ export function FileDetailsModal({
   const [deliversInfoOpen, toggleDeliversInfo] = useInfoOpen()
   if (!file) return null
   // The control always shows the value in force (OrgDefaultSource's pattern).
-  const deliversInForce = delivers ? delivers.own ?? delivers.language : null
+  // A language nobody has chosen for counts as Text (`laneCounting`).
+  const deliversInForce = delivers ? laneCounting(delivers.own ?? delivers.language) : null
+  const languageDefaultLabel = delivers?.language
+    ? t("fileDetails.deliversLanguageDefault", { value: laneDeliversLabel(delivers.language, t) })
+    : t("fileDetails.deliversLanguageNotSet")
 
   // AQU-1493: never 100 while a cell is outstanding.
   const translatedPct = progress && progress.total > 0
@@ -120,7 +124,7 @@ export function FileDetailsModal({
                           id="file-details-delivers-source"
                           settingLabel={t("fileDetails.delivers")}
                           inherited={delivers.own == null}
-                          orgOptionLabel={t("fileDetails.deliversLanguageDefault", { value: laneDeliversLabel(delivers.language, t) })}
+                          orgOptionLabel={languageDefaultLabel}
                           customOptionLabel={t("fileDetails.deliversSetForFile")}
                           ariaLabel={t("fileDetails.deliversSourceAria", { file: file.name })}
                           triggerClassName="w-auto min-w-40 bg-background"
@@ -139,9 +143,7 @@ export function FileDetailsModal({
                       </div>
                     ) : (
                       <span data-testid="file-details-delivers-value">
-                        {delivers.own == null
-                          ? t("fileDetails.deliversLanguageDefault", { value: laneDeliversLabel(delivers.language, t) })
-                          : laneDeliversLabel(delivers.own, t)}
+                        {delivers.own == null ? languageDefaultLabel : laneDeliversLabel(delivers.own, t)}
                       </span>
                     )}
                   </dd>

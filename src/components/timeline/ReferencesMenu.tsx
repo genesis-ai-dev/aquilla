@@ -24,6 +24,24 @@ export interface ReferencesMenuState {
 
 export const CLOSED_REFERENCES_MENU: ReferencesMenuState = { open: false, anchor: null }
 
+/** The dropdown, for the file it was opened on. */
+export type FileReferencesMenuState = ReferencesMenuState & { fileId: string | null }
+
+export const CLOSED_FILE_REFERENCES_MENU: FileReferencesMenuState = { ...CLOSED_REFERENCES_MENU, fileId: null }
+
+/**
+ * The dropdown once the open file or its references have moved: closed when
+ * another file is open than the one it was opened on, or when the open file
+ * is no longer joined (its button is gone). Otherwise unchanged (same object).
+ */
+export function referencesMenuFor(
+  menu: FileReferencesMenuState,
+  activeFileId: string | null,
+  joined: boolean,
+): FileReferencesMenuState {
+  return menu.open && (menu.fileId !== activeFileId || !joined) ? CLOSED_FILE_REFERENCES_MENU : menu
+}
+
 /** The files list opens the dropdown through this: for `fileId` (opening that
  *  file first when it is not the open one), anchored at the mark clicked. */
 export const ReferencesMenuContext = createContext<((fileId: string, anchor: Element) => void) | null>(null)

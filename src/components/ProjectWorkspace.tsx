@@ -758,7 +758,7 @@ import { useStableCallback, useChangeSignal } from "@/hooks/useStableCallback"
 import { memoWhileClosed } from "@/components/memoWhileClosed"
 import { useStableValue, mapsEqual, shallowEqualObjects } from "@/hooks/useStableValue"
 import { ChapterNavTrailingContext, CHAPTER_NAV_TRAILING_OUTLET, ChapterNavLeadingContext, CHAPTER_NAV_LEADING_OUTLET } from "@/components/ChapterNavTrailingSlot"
-import { ReferencesButton, ReferencesMenuContext, CLOSED_REFERENCES_MENU, type ReferencesMenuState } from "@/components/timeline/ReferencesMenu"
+import { ReferencesButton, ReferencesMenuContext, CLOSED_FILE_REFERENCES_MENU, referencesMenuFor, type FileReferencesMenuState } from "@/components/timeline/ReferencesMenu"
 import type { ReferencesPanelProps } from "@/components/timeline/ReferencesPanel"
 import { showBulkValidateToast, useRepetitionValidation, type BulkRepetitionOutcome, type UseRepetitionValidation } from "@/hooks/useRepetitionValidation"
 import {
@@ -5719,8 +5719,14 @@ export function ProjectWorkspace() {
     [activeReferenceFile, referenceFiles],
   )
   // Question 279: the References dropdown beside History (closed, at its
-  // button, or at a link mark in the files list).
-  const [referencesMenu, setReferencesMenu] = useState<ReferencesMenuState>(CLOSED_REFERENCES_MENU)
+  // button, or at a link mark in the files list), for the file it was opened
+  // on. It closes when another file opens, and when the file stops being
+  // joined (its button goes), so it never comes back open on its own.
+  const [referencesMenu, setReferencesMenu] = useState<FileReferencesMenuState>(CLOSED_FILE_REFERENCES_MENU)
+  const referencesJoined = fileRefs.refersTo.length > 0 || fileRefs.referredBy.length > 0
+  useEffect(() => {
+    setReferencesMenu((menu) => referencesMenuFor(menu, activeFileId ?? null, referencesJoined))
+  }, [activeFileId, referencesJoined])
   // ── Line up (COMEANDSEE; Sam Dec 8: any file, any reference, q248) ──
   // The open file lines up with ONE of its references at a time: the one a
   // person last picked (Line up on its card, or the chooser), else the first.
@@ -21852,7 +21858,6 @@ export function ProjectWorkspace() {
   // Question 279 (Sam, Dec 10): the open file's reference cards, in the
   // dropdown beside History (every view) instead of a Media-view panel. The
   // link mark in the files list opens the same dropdown, at the mark.
-  const referencesJoined = fileRefs.refersTo.length > 0 || fileRefs.referredBy.length > 0
   const referencesPanelProps: ReferencesPanelProps = {
     refersTo: fileRefs.refersTo.map((file) => {
       // The one lined up is read with its pairings (useDubLinkedText);
@@ -21878,11 +21883,11 @@ export function ProjectWorkspace() {
           ? { onRemove: () => void changeReferences(activeFileId, "remove", file.id) }
           : {}),
         ...(canLineUp && !audioCueSibling
-          ? { lineUp: { toReview: paired ? dubReview?.actionable ?? null : null, onOpen: () => { setReferencesMenu(CLOSED_REFERENCES_MENU); void startLineUp(file.id) } } }
+          ? { lineUp: { toReview: paired ? dubReview?.actionable ?? null : null, onOpen: () => { setReferencesMenu(CLOSED_FILE_REFERENCES_MENU); void startLineUp(file.id) } } }
           : {}),
         // Question 267: Check characters, across the reference lined up with.
         ...(paired && !audioCueSibling && (project?.syncRole?.level ?? 0) >= ROLE.PROJECT_LEAD
-          ? { checkCharacters: { open: characterAgreement ? characterAgreement.open.length : null, onOpen: () => { setReferencesMenu(CLOSED_REFERENCES_MENU); openCharacterCheck() } } }
+          ? { checkCharacters: { open: characterAgreement ? characterAgreement.open.length : null, onOpen: () => { setReferencesMenu(CLOSED_FILE_REFERENCES_MENU); openCharacterCheck() } } }
           : {}),
       }
     }),
@@ -21894,7 +21899,7 @@ export function ProjectWorkspace() {
   }
   const openReferencesFor = (fileId: string, anchor: Element) => {
     if (fileId !== activeFileId) workspaceTabs.openFile(fileId)
-    setReferencesMenu({ open: true, anchor })
+    setReferencesMenu({ open: true, anchor, fileId })
   }
   // History first on the left of the bar in every view (Sam, Dec 10), with
   // References beside it while the open file is joined to another.
@@ -21902,7 +21907,11 @@ export function ProjectWorkspace() {
     <span data-testid="file-header-leading" className="flex shrink-0 items-center gap-1.5">
       <HistoryPanel onResult={reportHistory} laneName={historyLaneName} align="start" />
       {referencesJoined && (
-        <ReferencesButton panel={referencesPanelProps} state={referencesMenu} onStateChange={setReferencesMenu} />
+        <ReferencesButton
+          panel={referencesPanelProps}
+          state={referencesMenu}
+          onStateChange={(next) => setReferencesMenu({ ...next, fileId: activeFileId ?? null })}
+        />
       )}
     </span>
   ) : null
@@ -24525,7 +24534,7 @@ export function ProjectWorkspace() {
         // language's; a Project lead sets it.
         delivers={(() => {
           const f = detailsFileId ? deliversFiles.find((x) => x.id === detailsFileId) : undefined
-          if (!f || !languageDelivers) return undefined
+          if (!f) return undefined
           const own = ownDelivers(f)
           return canPerform("file.delivers.set", project.syncRole?.level ?? null)
             ? { own, language: languageDelivers, onChange: (next: LaneDelivers | null) => { void setFileDelivers(f.id, next) } }

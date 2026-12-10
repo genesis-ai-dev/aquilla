@@ -45,8 +45,20 @@ describe("FileDetailsModal · Delivers", () => {
     expect(document.getElementById("file-details-delivers-info")?.getAttribute("data-open")).toBe("true")
   })
 
-  it("has no Delivers row when the language has none", () => {
+  it("has no Delivers row without the detail", () => {
     show(undefined)
     expect(screen.queryByTestId("file-details-delivers")).toBeNull()
+  })
+
+  it("still lets a lead set it while the language has none, saying so plainly", () => {
+    const onChange = vi.fn()
+    show({ own: null, language: null, onChange })
+    expect(screen.getByTestId("file-details-delivers-source").textContent).toContain("Language default (not chosen yet, counts as Text)")
+    expect(screen.getByTestId("file-details-delivers-select").textContent).toContain("Text")
+  })
+
+  it("shows everyone else the same words while the language has none", () => {
+    show({ own: null, language: null })
+    expect(screen.getByTestId("file-details-delivers-value").textContent).toBe("Language default (not chosen yet, counts as Text)")
   })
 })

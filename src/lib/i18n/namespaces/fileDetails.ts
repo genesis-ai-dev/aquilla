@@ -26,6 +26,7 @@ export const fileDetails = defineNamespace({
     "fileDetails.deliversInfo": "A file delivers what its language does. A project lead can set it for this file only; its progress then counts by that.",
     "fileDetails.deliversLanguageDefault": "Language default ({value})",
     "fileDetails.deliversSetForFile": "Set for this file",
+    "fileDetails.deliversLanguageNotSet": "Language default (not chosen yet, counts as Text)",
     "fileDetails.deliversSourceAria": "Where {file} takes what it delivers from",
     "fileDetails.rename": "Rename",
     "fileDetails.reimport": "Re-import",
@@ -84,6 +85,11 @@ export const fileDetails = defineNamespace({
           "Choice in a small menu beside 'Delivers' (and the read-only value): the file follows its " +
           "language's choice. Same pattern as 'Organization default (…)' on Project settings.",
         placeholders: { value: "The language's choice, already translated: Text, Audio, or Text and audio." },
+      },
+      "fileDetails.deliversLanguageNotSet": {
+        description:
+          "Same choice and read-only value as 'Language default (…)', when the file's language has no " +
+          "Delivers choice yet; such a language counts its lines by their text.",
       },
       "fileDetails.deliversSetForFile": {
         description:

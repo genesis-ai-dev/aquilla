@@ -62,10 +62,10 @@ import {
 import { LaneArchivedDialog } from "./LaneArchivedDialog"
 // AQU-1613: a `?lane=` deep link is resolved by lane id (the stored choice and
 // the first-position fallback live in useActiveLane).
-import { laneIdForTag, laneTagForId, resolveDeepLinkLaneId } from "@/lib/lanes/active-lane-choice"
+import { laneIdForTag, laneTagForId, readPersistedLaneChoice, resolveDeepLinkLaneId } from "@/lib/lanes/active-lane-choice"
 import { readAtVersion, useActiveCellStore, useCellStoreVersion, type CellSummary } from "@/hooks/useActiveCellStore"
 import { useActiveLane } from "@/hooks/useActiveLane"
-import { useActiveTargetLane } from "@/hooks/useActiveTargetLane"
+import { isCellStoreLanePending, useActiveTargetLane } from "@/hooks/useActiveTargetLane"
 import { useImportCellRefs } from "@/hooks/useImportCellRefs"
 import { useStaleSourceCells } from "@/hooks/useStaleSourceCells"
 import { useAdoptedIdmlAlignment } from "@/hooks/useAdoptedIdmlAlignment"
@@ -102,12 +102,20 @@ import { needsAttentionFromConfidence, resolveDecayConfig } from "@/lib/health/d
 import { buildHealthRibbon, type HealthRibbonPoint } from "@/lib/health/health-ribbon"
 import { ribbonInputFor, type RibbonEvidenceReaders } from "@/lib/health/ribbon-inputs"
 import { chapterHealthBuilderFor } from "@/lib/health/chapter-health"
-import { createHealthCardNamer, healthCardRows } from "@/lib/health/health-card-rows"
+import { createHealthCardNamer, effectiveProjectHealth, healthCardRows } from "@/lib/health/health-card-rows"
 import { useHealthCalculationsEnabled, setHealthCalculationsEnabled } from "@/lib/health/kill-switch"
 import { resolveWorkbenchWindow } from "@/lib/agent/workbench-window"
-import { formatCellIssueLine, summarizeCellIssues } from "@/lib/rules/cell-issue-summary"
+import { formatCellIssueLine, summarizeCellIssues, type CellIssueLine } from "@/lib/rules/cell-issue-summary"
 import { partitionInfractions } from "@/lib/rules/waivers"
-import { useCellConfidence } from "@/hooks/useCellConfidence"
+import { useFastIsoHealth } from "@/hooks/useFastIsoHealth"
+import {
+  buildCellHealthBreakdown,
+  formatDualHealthIssueLines,
+  type CellHealthBreakdown,
+} from "@/lib/health/fastiso-mapping"
+
+const EMPTY_FASTISO_ISSUES = new Map<string, CellIssueLine[]>()
+const EMPTY_FASTISO_BREAKDOWNS = new Map<string, CellHealthBreakdown>()
 import { useRules } from "@/hooks/useRules"
 import { useStyleRules } from "@/hooks/useStyleRules"
 import { buildApplicabilityIndex, cellCoordinates, resolveEffectiveRules } from "@/lib/rules/applicability"
@@ -433,7 +441,7 @@ import { lockHolderForCell, useFocusLock } from "@/hooks/useFocusLock"
 import type { ProjectWsServerMessage, WsReconciler } from "@/lib/sync/ws-reconciler"
 import {
   createProjectPresenceStore,
-  presentCellOf,
+  peerRowId,
   type ProjectPresencePeer,
   type TargetPresenceSelection,
 } from "@/lib/sync/presence-store"
@@ -2430,6 +2438,7 @@ export function ProjectWorkspace() {
   // byte-identical (only default-lane rows exist).
   const {
     store: cellStore,
+    viewLane: cellStoreViewLane,
     revalidate: revalidateCells,
     retry: retryCells,
     revalidateCell,
@@ -2951,6 +2960,12 @@ export function ProjectWorkspace() {
   // editor table can decorate stale rows with the AlertTriangle badge.
   // One fetch per (projectId, fileId) — flattened to a boolean per row
   // inside EditorTable.
+  // Dedupe ref shared between the DO `file.progress.updated` broadcast and the
+  // lazy-pull `onMirrorSynced` HTTP callback so the tab that triggered
+  // `/link/sync` refreshes once instead of twice.
+  const lastMirrorBroadcastAtRef = useRef<number>(0)
+  const onMirrorSyncedRef = useRef<(change: { filesMirrored: number; cellsMirrored: number; touchedFileIds?: string[] }) => void>(() => {})
+
   // FRO-477 (§6) — upstreamStaleCellIds surfaces inherited (ancestor-chain)
   // staleness alongside the existing direct staleCellIds; both flatten to
   // per-row booleans inside EditorTable the same way.
@@ -2969,6 +2984,7 @@ export function ProjectWorkspace() {
     // the open file was read before it finished. `revalidateCells` is declared
     // below, hence the ref.
     onEnvelopesRepaired: () => revalidateCellsRef.current(),
+    onMirrorSynced: (change) => onMirrorSyncedRef.current(change),
   })
   // The outbox warning is an immediate, provisional signal from the write
   // response. Clear it once the authoritative content-aware read for this
@@ -3291,7 +3307,22 @@ export function ProjectWorkspace() {
     settingsFetched,
     activeLane,
   )
-  const lanesPending = activeTargetLane === null
+  // AQU-2889: also hold `lanes-loading` on the render where `activeLane` moves
+  // off the `''` fallback before `useActiveCellStore`'s layout effect has
+  // re-partitioned the loaded rows for that lane.
+  const lanesPending = useMemo(
+    () =>
+      activeTargetLane === null ||
+      (cellStoreViewLane !== activeLane &&
+        isCellStoreLanePending({
+          laneRows: project?.lanes != null ? laneRows : null,
+          settingsFetched,
+          activeLane,
+          storeViewLane: cellStoreViewLane,
+          stored: projectId ? readPersistedLaneChoice(projectId) : null,
+        })),
+    [activeLane, activeTargetLane, cellStoreViewLane, laneRows, project?.lanes, projectId, settingsFetched],
+  )
   // A member the org limited to certain lanes opens in one of them, never on
   // the default lane when that lies outside their limit, and may switch among
   // them (`scopedLanesFor`). Null keeps the AQU-608 rule for everyone else.
@@ -9423,13 +9454,9 @@ export function ProjectWorkspace() {
   // fetchProjectFiles source). Then open one file and confirm its bars stay
   // live-accurate (move on validation) rather than freezing at the snapshot value.
 
-  // AD-14 health-as-confidence (AQU-641): derive per-cell health on read from
-  // FTS similarity to validated cells, and supply it to the editor's automatic
-  // health stage. Without the overlay the
-  // endorsement path is binary (0% until Validate, then 100%) because the
-  // neighborhood-endorsement loop was never built — the graded score IS this
-  // overlay, so it is ON by default. Kill switch (revert to binary baseline):
-  // `localStorage.setItem("health-confidence-overlay","0")` then reload.
+  // AD-14 project-based health: client-side dual-axis WASM (Consistency +
+  // Naturalness) derived from this project's validated lines. Kill switch
+  // (revert to binary baseline): `localStorage.setItem("health-confidence-overlay","0")`.
   const confidenceOverlayEnabled = useMemo(() => {
     try {
       return localStorage.getItem("health-confidence-overlay") !== "0"
@@ -9437,29 +9464,65 @@ export function ProjectWorkspace() {
       return true
     }
   }, [])
-  const confidenceOverlayActive = healthCalculationsEnabled
-    && confidenceOverlayEnabled
-    && Boolean(project?.id && activeFileId && frontierSession?.jwt)
   // Reactive version of focusedCellIdRef (declared further down) for the agent
-  // panel's context wiring and for confidence scoring, which skips the cell
-  // being edited until focus leaves it.
+  // panel's context wiring and on-demand span localization.
   const [focusedCellId, setFocusedCellId] = useState<string | null>(null)
-  const confidence = useCellConfidence({
+  const fastIsoActive = healthCalculationsEnabled && confidenceOverlayEnabled && Boolean(activeFileId)
+  const fastIso = useFastIsoHealth({
     projectId: project?.id,
     fileId: activeFileId ?? undefined,
-    getToken: activeFileId ? () => getTokenForFile(activeFileId) : undefined,
+    lane: activeLane || undefined,
+    getToken: activeFileId && frontierSession?.jwt ? () => getTokenForFile(activeFileId) : undefined,
     cells: cellSummaries,
-    enabled: confidenceOverlayActive,
-    perHopDecay: project?.decaySettings?.perHopDecay,
+    enabled: fastIsoActive,
     focusedCellId,
   })
+  const { fastIsoIssuesByCellId, fastIsoBreakdownByCellId } = useMemo(() => {
+    if (!fastIsoActive || (fastIso.breakdowns.size === 0 && fastIso.natBreakdowns.size === 0)) {
+      return {
+        fastIsoIssuesByCellId: EMPTY_FASTISO_ISSUES,
+        fastIsoBreakdownByCellId: EMPTY_FASTISO_BREAKDOWNS,
+      }
+    }
+    const issuesMap = new Map<string, CellIssueLine[]>()
+    const breakdownMap = new Map<string, CellHealthBreakdown>()
+    const ids = new Set([...fastIso.breakdowns.keys(), ...fastIso.natBreakdowns.keys()])
+    for (const cellId of ids) {
+      const isoBreakdown = fastIso.breakdowns.get(cellId)
+      const isoSpanReport = fastIso.spanReports.get(cellId)
+      const natBreakdown = fastIso.natBreakdowns.get(cellId)
+      const natSpanReport = fastIso.natSpanReports.get(cellId)
+      issuesMap.set(
+        cellId,
+        formatDualHealthIssueLines({ isoBreakdown, isoSpanReport, natBreakdown, natSpanReport }),
+      )
+      breakdownMap.set(
+        cellId,
+        buildCellHealthBreakdown({
+          overall: fastIso.healthMap.get(cellId),
+          isoBreakdown,
+          isoSpanReport,
+          natBreakdown,
+          natSpanReport,
+          baseline: "validated",
+          corpusCount: fastIso.corpusCount,
+        }),
+      )
+    }
+    return { fastIsoIssuesByCellId: issuesMap, fastIsoBreakdownByCellId: breakdownMap }
+  }, [
+    fastIsoActive,
+    fastIso.breakdowns,
+    fastIso.natBreakdowns,
+    fastIso.spanReports,
+    fastIso.natSpanReports,
+    fastIso.healthMap,
+    fastIso.corpusCount,
+  ])
   const effectiveHealthMap = useMemo(() => {
-    if (!confidenceOverlayActive) return healthMap
-    // For synced projects, absence of automatic evidence is unknown — not the
-    // endorsement fallback's false zero. Validated cells and fetched estimates
-    // are seeded by useCellConfidence; the ribbon handles validation as 100 too.
-    return confidence.healthMap
-  }, [confidenceOverlayActive, healthMap, confidence.healthMap])
+    if (fastIsoActive) return fastIso.healthMap
+    return healthMap
+  }, [fastIsoActive, fastIso.healthMap, healthMap])
 
   // AQU-1104: built incrementally. Every commit bumps the store version, and
   // rebuilding this map from all summaries (a fresh Map plus an object per
@@ -9670,26 +9733,27 @@ export function ProjectWorkspace() {
     setTranscribeTopCellId(null)
   }, [activeFileId])
 
-  const pendingPresenceJumpRef = useRef<{ fileId: string; cellId?: string } | null>(null)
+  const pendingPresenceJumpRef = useRef<{ fileId: string; lane?: string; cellId?: string } | null>(null)
   const handleJumpToPresencePeer = useCallback((peer: ProjectPresencePeer) => {
     const targetFileId = peer.currentFileId ?? activeFileId
     if (!targetFileId) return
-    if (targetFileId !== activeFileId) {
-      const peerCellId = presentCellOf(peer)
-      pendingPresenceJumpRef.current = {
-        fileId: targetFileId,
-        ...(peerCellId ? { cellId: peerCellId } : {}),
-      }
-      workspaceTabs.openFile(targetFileId)
-      return
+    const lane = peer.currentLane
+    const switchLane = lane !== undefined && lane !== activeLane
+    if (switchLane && !(canSwitchLanes(project?.syncRole?.level) ? availableLanes : scopedLanes)?.includes(lane)) return
+    const cellId = peerRowId(peer)
+    pendingPresenceJumpRef.current = null
+    if (switchLane || targetFileId !== activeFileId) {
+      pendingPresenceJumpRef.current = { fileId: targetFileId, lane, cellId }
+      if (switchLane) setActiveLane(lane)
+      if (targetFileId !== activeFileId) workspaceTabs.openFile(targetFileId)
+    } else if (cellId) {
+      editorRef.current?.scrollToCellId(cellId, { flash: "target" })
     }
-    const peerCellId = presentCellOf(peer)
-    if (peerCellId) jumpToCellId(peerCellId)
-  }, [activeFileId, jumpToCellId, workspaceTabs])
+  }, [activeFileId, activeLane, availableLanes, project?.syncRole?.level, scopedLanes, setActiveLane, workspaceTabs])
 
   useEffect(() => {
     const pending = pendingPresenceJumpRef.current
-    if (!pending || pending.fileId !== activeFileId) return
+    if (!pending || pending.fileId !== activeFileId || lanesPending || (pending.lane !== undefined && activeLane !== pending.lane)) return
     if (!pending.cellId) {
       pendingPresenceJumpRef.current = null
       return
@@ -9697,9 +9761,9 @@ export function ProjectWorkspace() {
     // Touch the version so this effect re-runs as rows land (readAtVersion
     // keeps the subscription); the scroll itself resolves display-space by id.
     readAtVersion(cellStoreVersion, () => cellStore.getCellCount())
-    const ok = editorRef.current?.scrollToCellId(pending.cellId, { flash: true }) ?? false
+    const ok = editorRef.current?.scrollToCellId(pending.cellId, { flash: "target" }) ?? false
     if (ok) pendingPresenceJumpRef.current = null
-  }, [activeFileId, cellStore, cellStoreVersion])
+  }, [activeLane, lanesPending, activeFileId, cellStore, cellStoreVersion])
 
   // Phase 0.5: run the deterministic check over the open file's cells.
   // Scope = the open file (the editor's working unit; chapters only exist as
@@ -10219,6 +10283,25 @@ export function ProjectWorkspace() {
   // callback through this ref instead.
   const refreshAllFilesProgressRef = useRef(refreshAllFilesProgress)
   refreshAllFilesProgressRef.current = refreshAllFilesProgress
+  onMirrorSyncedRef.current = (change) => {
+    // If the DO `file.progress.updated` broadcast just landed for this sync,
+    // skip the duplicate HTTP-triggered refresh.
+    if (Date.now() - lastMirrorBroadcastAtRef.current < 1500) return
+    const pid = project?.id
+    if (!pid) return
+    if (change.filesMirrored > 0) {
+      invalidateProjectFileProgress(pid)
+      void refreshAllFilesProgressRef.current().catch(() => {})
+      refresh()
+    }
+    if (change.cellsMirrored > 0) {
+      const currentFile = activeFileIdRef.current
+      const touchesOpenFile =
+        currentFile !== null &&
+        (!change.touchedFileIds || change.touchedFileIds.includes(currentFile))
+      if (touchesOpenFile) revalidateCellsRef.current()
+    }
+  }
   const presenceStaleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const clearPresenceStaleTimer = useCallback(() => {
@@ -10239,7 +10322,7 @@ export function ProjectWorkspace() {
     viewingCell?: string | null
     selection?: TargetPresenceSelection | null
   }) => {
-    reconcilerRef.current?.send({ t: "presence.update", ...patch })
+    reconcilerRef.current?.send({ t: "presence.update", currentLane: activeLaneRef.current, ...patch })
   }, [])
   // AQU-1154: lets the WS onOpen handler (declared before the focus-lock hook
   // below) re-claim the cell the user is still editing after a reconnect.
@@ -10292,6 +10375,7 @@ export function ProjectWorkspace() {
       // so a frame that lands mid-sync is owed another one.
       handleLinkUpstreamChanged = createLinkUpstreamChangedHandler({
         currentProjectId: () => pid,
+        jitterMs: 2000,
         revalidateStaleSource: () => staleSourceRefetchRef.current(),
         triggerLinkSync: async ({ filesChanged }) => {
           const synced = await syncStaleSourceNowRef.current()
@@ -10584,9 +10668,15 @@ export function ProjectWorkspace() {
               ))
             } else if (msg.t === "file.progress.updated") {
               if (msg.project !== pid) return
+              lastMirrorBroadcastAtRef.current = Date.now()
               // The frame names no lane; the record on screen is the open
-              // lane's (AQU-2118).
-              invalidateFileProgress(pid, msg.file, activeLaneRef.current)
+              // lane's (AQU-2118). A coalesced multi-file mirror sync carries
+              // `msg.files`, so drop the whole project's progress cache once.
+              if (msg.files && msg.files.length > 1) {
+                invalidateProjectFileProgress(pid)
+              } else {
+                invalidateFileProgress(pid, msg.file, activeLaneRef.current)
+              }
               void refreshAllFilesProgressRef.current().catch(() => {
                 // The next normal sidebar refresh retries a transient token or
                 // network failure. Do not turn a realtime hint into an
@@ -10602,10 +10692,15 @@ export function ProjectWorkspace() {
               // reload storm.
               if (fileInventoryChanged(msg, projectFileIdsRef.current)) {
                 refresh()
-              } else if (activeFileIdRef.current === msg.file) {
-                // The bulk uploader emits this final frame only after every
-                // concurrent chunk committed, so one full read is enough for
-                // a collaborator who already has that file open.
+              }
+              const currentFile = activeFileIdRef.current
+              const touchedOpenFile =
+                currentFile !== null &&
+                (currentFile === msg.file || (msg.files?.includes(currentFile) ?? false))
+              if (touchedOpenFile) {
+                // The bulk uploader or mirror sync emits this frame only after
+                // its cells committed, so one read is enough for a collaborator
+                // who already has a touched file open.
                 revalidateCellsRef.current()
               }
             } else if (msg.t === "project.settings.updated") {
@@ -10914,7 +11009,7 @@ export function ProjectWorkspace() {
       viewingCell: null,
       selection: null,
     })
-  }, [activeFileId, sendPresenceUpdate])
+  }, [activeFileId, activeLane, sendPresenceUpdate])
   const handleAckRemoteChange = useCallback((cellId: string) => {
     setCellsWithRemoteChange((cur) => {
       if (!cur.has(cellId)) return cur
@@ -12150,8 +12245,14 @@ export function ProjectWorkspace() {
   // AQU-2278: the card ranks the lines the footer counts, and names only the
   // drags it shows, by the app's one rule for a line (lib/cells/line-name.ts).
   const getStatusBarHealth = useCallback(
-    () => healthCardRows(cellSummaries, healthMap, countStructuralCells),
-    [cellSummaries, healthMap, countStructuralCells],
+    () => healthCardRows(cellSummaries, effectiveHealthMap, countStructuralCells),
+    [cellSummaries, effectiveHealthMap, countStructuralCells],
+  )
+  const statusBarProjectHealth = useMemo(
+    () => fastIsoActive
+      ? effectiveProjectHealth(cellSummaries, effectiveHealthMap, countStructuralCells)
+      : projectHealth,
+    [fastIsoActive, cellSummaries, effectiveHealthMap, countStructuralCells, projectHealth],
   )
   const healthCardNamer = useMemo(() => createHealthCardNamer(cellStore), [cellStore])
   const activeFileOrderedBy = activeFile ? fileOrderedBy(activeFile) : undefined
@@ -20476,6 +20577,7 @@ export function ProjectWorkspace() {
       <AppShell
         dockOpenRequest={extensionPanelRequestSeq}
         railCollapsed={dockTab === null}
+        onDockSnap={(closed) => setDockTab(closed ? null : lastDockTab ?? "files")}
         dockStorageKey={dockTab === "voices" ? `${projectId}:voices` : projectId}
         dockDefaultWidth={dockTab === "voices" ? VOICES_DOCK_DEFAULT_WIDTH : undefined}
         leftDock={
@@ -20761,6 +20863,9 @@ export function ProjectWorkspace() {
       <PeerPresence
         store={presenceStore}
         onJumpToPeer={handleJumpToPresencePeer}
+        activeLane={activeLane}
+        laneName={historyLaneName}
+        jumpLanes={canSwitchLanes(project?.syncRole?.level) ? availableLanes : scopedLanes ?? []}
         resolveCellLabel={resolvePresenceCellLabel}
       />
       <SyncStatusIndicator status={fileSyncStatus} />
@@ -20784,7 +20889,7 @@ export function ProjectWorkspace() {
       progress={editorStatusBarProgress}
       getHealthByCell={getStatusBarHealth}
       nameCells={nameStatusBarCells}
-      projectHealth={projectHealth}
+      projectHealth={statusBarProjectHealth}
       staleSourceCount={staleCellIds.size}
       onJumpToCell={jumpToCellId}
     />
@@ -20933,6 +21038,7 @@ export function ProjectWorkspace() {
       <AppShell
         dockOpenRequest={extensionPanelRequestSeq}
         railCollapsed={dockTab === null}
+        onDockSnap={(closed) => setDockTab(closed ? null : lastDockTab ?? "files")}
         dockStorageKey={dockTab === "voices" ? `${projectId}:voices` : projectId}
         dockDefaultWidth={dockTab === "voices" ? VOICES_DOCK_DEFAULT_WIDTH : undefined}
         logoAccessory={
@@ -21589,6 +21695,7 @@ export function ProjectWorkspace() {
               validationRequirement: readValidationCount(project),
               // AQU-1463: an archived lane takes no validations from anyone.
               canValidate: !laneWriteFrozen && canPerform("cell.validate", project.syncRole?.level ?? null),
+              validationRoleFloor: project.validationRoleFloor,
               onValidationChange: handleAgentValidationChange,
               onCellValidated: handleCellValidated,
               cellLockHolders,
@@ -22215,7 +22322,11 @@ export function ProjectWorkspace() {
             onCompleteSingle={handleCompleteSingle} onPrefetchCompletion={prefetchSingleEvidence} onCompleteBatch={completeBatch}
             onCompleteParagraph={handleCompleteParagraph}
             onAlignStyles={handleAlignStyles}
-            healthMap={tableHealthMap} infractions={tableInfractions} rules={rules}
+            healthMap={tableHealthMap}
+            fastIsoSpansByCellId={fastIsoActive ? fastIso.spansByCellId : undefined}
+            fastIsoIssuesByCellId={fastIsoActive ? fastIsoIssuesByCellId : undefined}
+            fastIsoBreakdownByCellId={fastIsoActive ? fastIsoBreakdownByCellId : undefined}
+            infractions={tableInfractions} rules={rules}
             isBacktranslationConfigured={isBacktranslationConfigured}
             onBacktranslate={runBacktranslation}
             onSaveBacktranslation={saveBacktranslation}
@@ -22687,7 +22798,7 @@ export function ProjectWorkspace() {
                 progress={editorStatusBarProgress}
                 getHealthByCell={getStatusBarHealth}
                 nameCells={nameStatusBarCells}
-                projectHealth={projectHealth}
+                projectHealth={statusBarProjectHealth}
                 staleSourceCount={staleCellIds.size}
                 onJumpToCell={jumpToCellId}
                 checksPending={health.infractionsPending}

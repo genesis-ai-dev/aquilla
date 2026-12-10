@@ -38,6 +38,7 @@ import {
   copyProjectAudio,
   formatCopyReport,
   loadOriginalRefs,
+  loadRevisionRefs,
   DEV_MEDIA_BUCKET,
   PROD_MEDIA_BUCKET,
   type ListedObject,
@@ -134,6 +135,8 @@ async function main() {
                 voice: await loadVoiceRefs(db, id),
                 // Plus the uploaded originals an export reads.
                 original: await loadOriginalRefs(db, id),
+                // Plus the AQU-2459 revision manifests virtual files and link sync read.
+                revision: await loadRevisionRefs(db, id),
               }),
             },
             {

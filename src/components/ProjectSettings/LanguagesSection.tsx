@@ -122,7 +122,7 @@ export interface LanguagesSectionProps {
   onRenameLane?: (
     laneId: string,
     edit: { name?: string | null; language?: string; code?: string | null },
-  ) => Promise<"ok" | "duplicate" | "invalid" | "malformed_code">
+  ) => Promise<LaneEditResult>
   onCreateLane?: (input: {
     name: string
     language: string
@@ -137,7 +137,7 @@ export interface LanguagesSectionProps {
     delivers?: LaneDelivers
     /** AQU-2355: the people and teams ticked in "Who else gets this language lane". */
     grants?: NewLaneGrantPicks
-  }) => Promise<"ok" | "duplicate" | "invalid" | "malformed_code">
+  }) => Promise<LaneEditResult>
   /**
    * AQU-2355: the people and teams on the project's other lanes, which the add
    * form lists unticked. Omitted (a local project), the form lists nobody.
@@ -163,7 +163,7 @@ export interface LanguagesSectionProps {
 export type LaneDeliversOutcome = "ok" | "forbidden" | "offline" | "error"
 
 type LaneIdentityEdit = { name?: string | null; language?: string; code?: string | null }
-type LaneEditResult = "ok" | "duplicate" | "invalid" | "malformed_code"
+type LaneEditResult = "ok" | "duplicate" | "invalid" | "malformed_code" | "too_long" | "forbidden"
 
 function normalizeLane(lane: string): string {
   return lane.trim()
@@ -205,7 +205,9 @@ function outcomeMessage(outcome: PatchOutcome, t: TFunction): string | null {
 function editResultMessage(result: Exclude<LaneEditResult, "ok">, t: TFunction): string {
   if (result === "duplicate") return t("projectSettings.languages.duplicateNameError")
   if (result === "malformed_code") return t("projectSettings.languages.laneCodeMalformedError")
-  return t("projectSettings.languages.nameTooLongError")
+  if (result === "too_long") return t("projectSettings.languages.nameTooLongError")
+  if (result === "forbidden") return t("projectSettings.languages.permissionError")
+  return t("projectSettings.languages.savingFailedGeneric")
 }
 
 /** Registry order: the order the lane switcher numbers a collision in. */

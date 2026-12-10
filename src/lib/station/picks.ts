@@ -69,6 +69,3 @@ export const MIXER_READY = true
 
 /** The Station shows its volume and fade controls (items 21–22). */
 export const levelsShown = (): boolean => STATION_PICKS.levelsRelease === "stationFirst" || MIXER_READY
-
-/** Q8: Loop is a button after the speed menu; L toggles it. */
-export const LOOP_KEY = "l"

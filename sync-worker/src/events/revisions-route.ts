@@ -30,6 +30,7 @@ import { readTextBodyWithLimit } from '../../../shared/http-body-limit'
 import { MAX_IMPORT_REQUEST_BODY_BYTES } from '../../../shared/import-contract'
 import { withLongOperationTimeout } from '../../../db/shim/postgres'
 import { notifyProjectDoFileProgressChanged } from '../project-progress-broadcast'
+import { notifyLiveDownstreamsOfUpstreamChanges, type LaneTouch } from './link-notify'
 import {
   alignRevision,
   optionsHash as hashOptions,
@@ -447,6 +448,19 @@ export async function handleRevisionsRequest(
     })
     if (ctx) ctx.waitUntil(notify)
     else void notify
+  }
+  // Notify live downstreams for standalone revisions (re-imports/updates);
+  // fresh imports pass `finalizeFollows: true` and notify once finalized or
+  // batch-published so downstreams never sync a still-staged file.
+  if (ctx && env.ProjectSync && env.SYNC_SECRET_KEY && body.finalizeFollows !== true) {
+    const touches = new Map<string, LaneTouch[]>([
+      [projectId, [{ kind: 'file.revision', file: fileId }]],
+    ])
+    ctx.waitUntil(
+      notifyLiveDownstreamsOfUpstreamChanges(db, env.ProjectSync, env.SYNC_SECRET_KEY, touches).catch((err) => {
+        console.warn(`[revisions] link-notify failed for ${projectId}/${fileId}:`, err)
+      }),
+    )
   }
 
   return withCors(

@@ -1,7 +1,8 @@
 import { scanXmlTags, startTagName } from "@/lib/parsers/xml-lite"
 
 const W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-export type Mark = "b" | "i" | "u" | "s" | "sup" | "sub" | "code"
+/** `h` is a highlight (`<mark>` in a line, `w:highlight` in Word). */
+export type Mark = "b" | "i" | "u" | "s" | "sup" | "sub" | "code" | "h"
 export interface Span {
   text: string
   marks: Set<Mark>
@@ -16,7 +17,7 @@ export interface Span {
 
 const TAG_TO_MARK: Record<string, Mark> = {
   b: "b", strong: "b", i: "i", em: "i", u: "u",
-  s: "s", strike: "s", del: "s", sup: "sup", sub: "sub", code: "code",
+  s: "s", strike: "s", del: "s", sup: "sup", sub: "sub", code: "code", mark: "h",
 }
 
 export function htmlToSpans(html: string): Span[] {
@@ -74,15 +75,16 @@ export function escapeXml(s: string): string {
 const MARK_TO_TAG: Partial<Record<Mark, string>> = {
   b: "<w:b/>", i: "<w:i/>", u: '<w:u w:val="single"/>', s: "<w:strike/>",
   sup: '<w:vertAlign w:val="superscript"/>', sub: '<w:vertAlign w:val="subscript"/>', // code → none
+  h: '<w:highlight w:val="yellow"/>',
 }
 
 /** OOXML element name behind each inline mark (`code` has no run property). */
 const MARK_TO_ELEMENT: Partial<Record<Mark, string>> = {
-  b: "b", i: "i", u: "u", s: "strike", sup: "vertAlign", sub: "vertAlign",
+  b: "b", i: "i", u: "u", s: "strike", sup: "vertAlign", sub: "vertAlign", h: "highlight",
 }
 
 /** The marks a run can carry, in the order their toggles are written. */
-const RUN_MARKS: Mark[] = ["b", "i", "u", "s", "sup", "sub"]
+const RUN_MARKS: Mark[] = ["b", "i", "u", "s", "sup", "sub", "h"]
 
 /**
  * String-based run builder: returns clean OOXML run markup with NO xmlns pollution.
@@ -102,15 +104,24 @@ export function spansToRunXml(spans: Span[], baseRprXml: string | null): string 
  * The `<w:rPr>` for a stretch of translation: the base run look with the
  * stretch's marks switched on. Returns "" when there is nothing to write.
  */
-export function rPrWithMarks(baseRprXml: string | null, marks: ReadonlySet<Mark>): string {
+export function rPrWithMarks(baseRprXml: string | null, marks: ReadonlySet<Mark>, highlightXml?: string): string {
   const applied = RUN_MARKS.filter((m) => marks.has(m))
+  // A highlight is written as the source's own highlighting element when there
+  // is one (`w:highlight` with its colour, or a coloured `w:shd`); else yellow.
+  const elementOf = (m: Mark) =>
+    m === "h" && highlightXml ? (/^<w:shd\b/.test(highlightXml) ? "shd" : "highlight") : (MARK_TO_ELEMENT[m] as string)
+  const tagOf = (m: Mark) => (m === "h" && highlightXml ? highlightXml : (MARK_TO_TAG[m] as string))
   if (!baseRprXml) {
-    return applied.length > 0 ? `<w:rPr>${applied.map((m) => MARK_TO_TAG[m]).join("")}</w:rPr>` : ""
+    if (applied.length === 0) return ""
+    // Built through setRprChild so the properties land in schema order.
+    let rPr = "<w:rPr></w:rPr>"
+    for (const m of applied) rPr = setRprChild(rPr, elementOf(m), tagOf(m))
+    return rPr
   }
   // Replace any same-property flag the base already carries (AQU-1719); a
   // self-closed base (<w:rPr/>) is expanded.
   let rPr = baseRprXml
-  for (const m of applied) rPr = setRprChild(rPr, MARK_TO_ELEMENT[m] as string, MARK_TO_TAG[m] as string)
+  for (const m of applied) rPr = setRprChild(rPr, elementOf(m), tagOf(m))
   return /<w:rPr\b[^>]*\/>$/.test(rPr.trim()) ? "<w:rPr></w:rPr>" : rPr
 }
 

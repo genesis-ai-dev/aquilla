@@ -1182,3 +1182,28 @@ describe("planDoneCheck — what Mark done pauses on", () => {
     expect(planDoneCheck(u, hasAudio, hasText)).toEqual({ short, validatedPct: pct })
   })
 })
+
+describe("a file's own Delivers over its language's (question 276)", () => {
+  // Two files in a Text language: f1 follows it, f2 is set to Audio.
+  const rows = [
+    unit({ fileId: "f1", filledCount: 50, validatedCount: 50, totalCount: 50 }),
+    // Some stray text on f2: the evidence alone would charge it text work.
+    unit({ fileId: "f2", fileName: "Episode", totalCount: 20, filledCount: 5, audioCount: 20, audioValidatedCount: 20, delivers: "audio" }),
+  ]
+
+  it("owes no text on the Audio file and audio only on it", () => {
+    expect([...textFileIds(rows, "text")]).toEqual(["f1"])
+    expect([...audioFileIds(rows, false)]).toEqual(["f2"])
+    expect(planHasAudio(rows, false)).toBe(true)
+  })
+
+  it("the strip judges the Audio file by its recordings alone: both nearly complete", () => {
+    expect(planSummary(rows, NOW, false, "text")).toMatchObject({ total: 2, nearlyComplete: 2 })
+  })
+
+  it("a file set to Text in an Audio language owes text and no takes", () => {
+    const flipped = [unit({ fileId: "f1", delivers: "text" }), unit({ fileId: "f2" })]
+    expect([...textFileIds(flipped, "audio")]).toEqual(["f1"])
+    expect([...audioFileIds(flipped, true)]).toEqual(["f2"])
+  })
+})

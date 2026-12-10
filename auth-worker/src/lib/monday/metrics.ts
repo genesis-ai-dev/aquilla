@@ -40,6 +40,7 @@ import { laneDisplayName } from "../../../../src/lib/lanes/lane-display"
 import { loadEffectiveThreshold } from "../../../../db/shared/validation-threshold"
 import {
   bothApprovedFromHistogram,
+  fileDeliversSql,
   laneCountsAudio,
   laneMeasure,
   parseLaneDelivers,
@@ -402,7 +403,7 @@ export async function computeProjectMetrics(
       // Question 276 (Sam, Dec 10): a file's own Delivers (files.meta, set by
       // file.delivers.set) wins over its language's for that file.
       `SELECT fsp.file_id AS file_id, l.id AS lane_id,
-              COALESCE((COALESCE(NULLIF(df.meta, ''), '{}')::jsonb ->> 'delivers'), l.delivers) AS delivers,
+              ${fileDeliversSql("df.meta", "l.delivers")} AS delivers,
               fsp.total_count AS total_count,
               fsp.filled_count AS filled_count,
               fsp.validator_histogram AS validator_histogram,

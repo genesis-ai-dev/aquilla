@@ -750,6 +750,24 @@ describe("the unit carries its file's folder", () => {
     expect(by.get("bad")).toMatchObject({ corpusMarker: null })
   })
 
+  it("carries the file's own Delivers, which the board counts it by (question 276)", async () => {
+    const { db } = await makeTestDb({
+      files: [
+        file("ep1", { name: "Episode 1", meta: JSON.stringify({ delivers: "audio" }) }),
+        file("gen", { name: "Genesis", meta: "{}" }),
+        file("bad", { name: "Broken", meta: "not json" }),
+      ],
+      file_section_progress: [
+        progress("ep1", "file", ""), progress("gen", "file", ""), progress("bad", "file", ""),
+      ],
+    })
+    const body = (await (await get(db)).json()) as PlanResponse
+    const by = new Map(body.units.map((u) => [u.fileId, u]))
+    expect(by.get("ep1")).toMatchObject({ delivers: "audio" })
+    expect(by.get("gen")).toMatchObject({ delivers: null })
+    expect(by.get("bad")).toMatchObject({ delivers: null })
+  })
+
   it("changes the ETag when a file is moved to another folder", async () => {
     // A rename touches files.updated_at and nothing the other clocks watch.
     const { db } = await makeTestDb({

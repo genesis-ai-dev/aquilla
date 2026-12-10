@@ -7,13 +7,14 @@
 // Each anchored episode's two rows (COMEANDSEE slice 2, board 77 B) also show
 // only their own lines' figures (`pairFileProgress`).
 //
-// Org-level totals (dashboard, plan board, Monday) count on the server; this
-// only shapes the workspace's rows.
+// The rule itself is `effectiveDelivers` (src/lib/lanes/lane-delivers.ts),
+// shared with the dashboard, the plan board, Monday and assignments; this only
+// shapes the workspace's rows.
 //
 // Pure; the worker never reads it.
 
 import { newestDubBySubtitles } from "@/lib/dub/dub-link"
-import { isLaneDelivers, type LaneDelivers } from "@/lib/lanes/lane-delivers"
+import { effectiveDelivers, isLaneDelivers, type LaneDelivers } from "@/lib/lanes/lane-delivers"
 import type { FileStats } from "@/lib/progress/file-summary-progress"
 import type { FileReference } from "@/lib/parsers/types"
 
@@ -24,12 +25,12 @@ export function ownDelivers(file: Pick<FileReference, "delivers"> | null | undef
   return isLaneDelivers(file?.delivers) ? file.delivers : null
 }
 
-/** THE rule: what this file delivers. `language` is its language's choice. */
+/** THE rule (`effectiveDelivers`): what this file delivers. `language` is its language's choice. */
 export function fileDelivers(
   file: Pick<FileReference, "delivers"> | null | undefined,
   language: LaneDelivers | null,
 ): LaneDelivers | null {
-  return ownDelivers(file) ?? language
+  return effectiveDelivers(file?.delivers, language)
 }
 
 /** A Text row from a file's own figures: its text figures only. */

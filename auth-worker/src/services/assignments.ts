@@ -48,7 +48,7 @@ import { AUDIO_CTE_SQL, cellAudioVotesSql } from "../../../db/shared/audio-progr
 import { laneDisplayNameSql } from "../../../db/shared/lanes"
 import { wireLegacyTagSql } from "../../../db/shared/lane-sql"
 import { effectiveThresholdSql, loadEffectiveThreshold } from "../../../db/shared/validation-threshold"
-import { parseLaneDelivers, type LaneDelivers } from "../../../src/lib/lanes/lane-delivers"
+import { fileDeliversSql, fileOwnDeliversSql, parseLaneDelivers, type LaneDelivers } from "../../../src/lib/lanes/lane-delivers"
 import {
   assignmentKind,
   compareValidationBehind,
@@ -198,7 +198,7 @@ const assignedCellsWhereSql = (predicate: string) => byStructuralPolicy(
  * per line, from the line's file, falling back to the language's.
  */
 const LINE_DELIVERS_SQL = `COALESCE(
-     (SELECT COALESCE(NULLIF(df.meta, ''), '{}')::jsonb ->> 'delivers' FROM files df
+     (SELECT ${fileOwnDeliversSql("df.meta")} FROM files df
        WHERE df.project_id = ac.project_id AND df.id = ac.file_id),
      (SELECT dl.delivers FROM lanes dl
        WHERE dl.project_id = a.project_id AND dl.id = a.lane_id))`
@@ -1122,9 +1122,10 @@ export async function getAssignmentsGivenBy(
 export interface MyOrgAssignment extends MyAssignment {
   projectName: string
   /**
-   * Media redesign slice 2: what the assignment's language delivers, so the
-   * inbox's link lands on the first line still lacking what that language
-   * owes. Null when nobody has chosen (counts as Text).
+   * Media redesign slice 2: what the assignment's file delivers (its own over
+   * its language's, question 276), so the inbox's link lands on the first line
+   * still lacking what that file owes. Null when nobody has chosen (counts as
+   * Text).
    */
   laneDelivers: LaneDelivers | null
 }
@@ -1152,7 +1153,12 @@ export async function getMyAssignmentsAcrossOrg(
             ${CELLS_TOTAL_SUBQUERY} AS cells_total, a.created_at AS created_at,
             ${CELLS_DONE_SUBQUERY} AS cells_done,
             a.kind AS kind,
-            ln.delivers AS lane_delivers,
+            -- Question 276: what the landing FILE delivers (its own over the
+            -- language's), so the link lands on the line that file still owes.
+            ${fileDeliversSql(`(SELECT lf.meta FROM files lf
+               WHERE lf.project_id = a.project_id
+                 AND lf.id = (SELECT ac.file_id FROM ${ASSIGNMENT_MEMBER_CELLS_SQL} ac
+                               WHERE ac.assignment_id = a.assignment_id LIMIT 1))`, "ln.delivers")} AS lane_delivers,
             (SELECT ac.file_id FROM ${ASSIGNMENT_MEMBER_CELLS_SQL} ac
               WHERE ac.assignment_id = a.assignment_id LIMIT 1) AS file_id,
             (SELECT f.name FROM ${ASSIGNMENT_MEMBER_CELLS_SQL} ac

@@ -157,4 +157,11 @@ describe("assignment progress by what the language delivers", () => {
     const rows = await getMyAssignmentsAcrossOrg(testEnv, 1, 2)
     expect(rows.find((r) => r.assignmentId === "as-ana")).toMatchObject({ laneDelivers: "audio", cellsDone: 1 })
   })
+
+  it("tells the org inbox what the landing FILE delivers, its own over the language's (question 276)", async () => {
+    await seed("text", [{ text: null, audio: 2 }, { text: null, audio: null }])
+    await env.AQUILLA_PG.prepare(`UPDATE files SET meta = '{"delivers":"audio"}' WHERE id = 'f1'`).run()
+    const rows = await getMyAssignmentsAcrossOrg(testEnv, 1, 2)
+    expect(rows.find((r) => r.assignmentId === "as-ana")).toMatchObject({ laneDelivers: "audio", cellsDone: 1 })
+  })
 })

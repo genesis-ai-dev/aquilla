@@ -2579,6 +2579,8 @@ export const editor = defineNamespace({
     "editor.validation.notValidatedTooltip": "Text not validated — click to validate",
     "editor.validation.outOfScopeTooltip": "Outside your assigned files or language lanes",
     "editor.validation.unavailableTooltip": "Text validation unavailable",
+    "editor.validation.roleFloorTooltip": "Validation on this project is limited to {role} and above.",
+    "editor.validation.namedValidatorsOnlyTooltip": "Only named validators can validate on this project.",
     "editor.validation.ownEditTooltip":
       "You made the latest change to this text, so someone else must validate it",
     "editor.validation.noContentTooltip": "No text to validate",
@@ -9860,8 +9862,24 @@ export const editor = defineNamespace({
       },
       "editor.validation.unavailableTooltip": {
         description:
-          "Tooltip when validation is unavailable for any other reason, typically " +
-          "the user's project role. Deliberately vague — do not guess a cause.",
+          "The note that opens from the disabled Validate button when the reader " +
+          "cannot validate text and the app cannot name which project rule is the " +
+          "reason. Deliberately vague — do not guess a cause.",
+      },
+      "editor.validation.roleFloorTooltip": {
+        description:
+          "The note that opens from the disabled Validate button when the project's " +
+          "minimum role is why the reader cannot validate. Names that role. One short " +
+          "sentence. {role} is already a plural role noun.",
+        placeholders: {
+          role: "Plural name of the lowest role that may validate text in this project, " +
+            "e.g. \"Project Leads\" or \"Maintainers\", as common.role.* is translated.",
+        },
+      },
+      "editor.validation.namedValidatorsOnlyTooltip": {
+        description:
+          "The note that opens from the disabled Validate button when the project's " +
+          "named-validator list is why the reader cannot validate.",
       },
       "editor.validation.ownEditTooltip": {
         description:

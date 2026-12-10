@@ -1,6 +1,4 @@
 import { test, expect, type Page } from "@playwright/test"
-import { getMyOrg } from "../../helpers/frontier-api"
-import { jwtFor } from "../../helpers/seed-project"
 import { resetBackend, seedUser } from "../../helpers/seed"
 
 /**
@@ -143,7 +141,9 @@ test("naturally expired JWT redirects once and recovers without a forced reauth 
 
   // The platform admin lands on the searchable all-organizations dashboard.
   // Choose her own org explicitly so recovery must preserve the concrete URL.
-  const { id: orgId } = await getMyOrg(await jwtFor("alice"))
+  await page.getByTestId("organizations-panel").getByRole("cell", { name: "Acme" }).click()
+  await expect(page).toHaveURL(/\/orgs\/\d+\/(overview|projects)$/)
+  const orgId = new URL(page.url()).pathname.split("/")[2]
 
   await expireStoredJwt(page)
   await page.goto(`/orgs/${orgId}/projects`)

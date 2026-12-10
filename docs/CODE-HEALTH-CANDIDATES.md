@@ -5613,3 +5613,239 @@ the three `/opt/pw-browsers` symlinks (this image: chromium/headless-shell **124
 1254**, ffmpeg **1011 → wanted 1013**; read the wanted numbers from `playwright-core`'s
 `browsers.json`, which is at 1.65.0 here). `pkill -f wrangler; pkill -f workerd` between
 attempts was again needed after the failed boot.
+
+## 2026-12-09 — dead-code run: 8 zero-reference exports across the SPA, and a cheaper way to find them
+
+**Done this run** (theme 1, dead-code deletion; 8 files — 7 source + this ledger, no test
+file touched): eight exported symbols in `src/` whose name appears **exactly once in the whole
+tracked tree** — the declaration itself. Both the `src/lib` sweep (2026-11-06) and the worker
+sweeps (2026-11-13 / 2026-11-16) are closed, so this is a fresh sweep over the SPA, run with a
+new method (below) that cost minutes instead of hours.
+
+### The method — build one identifier frequency table, don't grep per name
+
+Previous dead-code runs ran one `git grep` per candidate, which is why they only ever
+cleared a dozen symbols. This run inverted it:
+
+```sh
+git ls-files | grep -E '\.(ts|tsx|js|jsx|mjs|cjs|md|json|html|css|toml|yml|yaml|sh|py|rs)$' > tracked.txt
+grep -oE '[A-Za-z_$][A-Za-z0-9_$]*' $(cat tracked.txt | tr '\n' ' ') \
+  | sed 's/^[^:]*://' | sort | uniq -c | sort -rn > idfreq.txt
+```
+
+`idfreq.txt` is every identifier in the repo with its repo-wide occurrence count (197,429
+distinct identifiers over 8,958 files, ~90s). Intersecting the `count == 1` rows with the
+14,077 `^export (const|function|class|interface|type|enum) NAME` declarations in
+non-test `src/**` gives the complete zero-reference set in one pass. **Validate the table
+before trusting it** — `useCells` 978, `useProject` 508, `outbox` 4247, `TranslatableString`
+399. A table built over a truncated file list would show those as small numbers.
+
+It found **33 candidates**, then each was re-proved independently two ways before deletion
+(`git grep -nIw '<name>'` and a non-word-boundary `grep -rI -l` over the whole tree, this
+ledger excluded) — **one hit each, the declaration**. `noUnusedLocals: true` in
+`tsconfig.app.json` is the second half of the proof: it makes `pnpm build` fail on any import
+a deletion orphans, so no import needed hand-checking.
+
+### Deleted (8 symbols, 7 files)
+
+- **`src/lib/export/exporters/docx-runs.ts` `stripToggleElement`** (AQU-1719) — **superseded in
+  place, and this is the one worth a reviewer's eye.** Its 8-line comment describes a real
+  requirement (a Google Docs base `rPr` carries `<w:b w:val="0"/>`; two contradictory flags for
+  one property is invalid OOXML). That requirement is still met — `rPrWithMarks:126` loops
+  `setRprChild(rPr, MARK_TO_ELEMENT[m], MARK_TO_TAG[m])`, and `setRprChild` drops any existing
+  direct child of that name before writing the new one at its ECMA-376 schema position. The
+  replacement is strictly better than the regex it replaced (schema-ordered, direct-children
+  only, so it cannot reach inside `w:rPrChange`), and `rPrWithMarks:124-125` already carries
+  the AQU-1719 citation, so the rationale survives the deletion.
+- **`src/lib/health/fastiso-mapping.ts` `formatFastIsoIssueLines`** — a 3-line pass-through to
+  `formatDualHealthIssueLines`, which stays and has 2 live callers
+  (`ProjectWorkspace.tsx:9485` and its own `fastiso-mapping.test.ts:95`). The dual-health
+  signature superseded the iso-only one; nothing kept calling the narrow door.
+- **`src/lib/health/fastiso-mapping.ts` `FastNatEngineVersion`** — a one-line
+  `"latest" | "1.0.0"` alias no type position refers to. Its sibling `FastIsoEngineVersion`
+  **stays** (3 users: `fastiso-worker-client.ts`, `fastiso.worker.ts`), as do the five
+  `FASTISO_*` / `FASTNAT_*` consts around it.
+- **`src/lib/health/fastiso-corpus.ts` `clearProjectCorpusCache`** — see the finding below.
+- **`src/lib/station/picks.ts` `LOOP_KEY`** — dead **because the behaviour it documents is
+  live as a literal**: `StationPanel.tsx:521` is `else if (letter === "l") ed.toggleLoop()`.
+  Q8's loop key still works; only the unreferenced const describing it goes. (Pointing the
+  call site at the const instead would also be behaviour-neutral, but that is an edit to a
+  live file for taste, which this routine does not do.)
+- **`src/lib/station/load.ts` `__resetStationPcmForTests`** — a test seam no test calls
+  (`decoded.clear()`); `putStationPcm` and `decoded` both stay. Precedent: the 2026-10-30
+  entry's "two test seams no test calls".
+- **`src/components/timeline/timeline-scroll-bus.ts` `emptyScrollLeft`** — never adopted. Its
+  sibling `emptyScrollSnap` **is** live (`TimelineHorizontalList.tsx:35,36` pass it as both
+  `useSyncExternalStore` getters), which is what makes the asymmetry legible: the bus exports
+  a null-object pair and only the snap half was ever wired.
+- **`src/lib/timeline/row-metrics.ts` `MIN_SPEAKER_FULL_H_PX`** — see the finding below.
+
+### Two findings a human should see — both are "the tuning was lost", not "the code was tidy"
+
+Deleting an unused constant cannot change behaviour. But in both these cases the constant was
+the only written trace of a behaviour that **is not in the code**, so the deletion removes the
+evidence along with the dead line. Recorded here deliberately rather than filed, because
+neither is verifiable from source alone — each needs a look at the running UI, which an
+unattended run cannot do.
+
+1. **`MIN_SPEAKER_FULL_H_PX = 34` was never wired, and the fix its comment describes is
+   absent.** The comment is specific and is Sam's: below 34px the speaker button should render
+   compact, because "at full size it is a 24px box … which in a 28px row leaves 2px of air and
+   in a 24px row leaves none at all — that is the button straddling its neighbours in Sam's
+   screenshot. It SHRINKS rather than disappearing." Nothing reads the const, and `LaneLabel`
+   (`TimelineEditor.tsx:1083-1300`) branches on `rowH` **only** for the sublabel
+   (`ownRowH >= MIN_LABEL_SUB_H_PX`, which *is* live) — the speaker/mute button is rendered at
+   fixed `h-4 w-4` with no height branch at all. Row heights do reach 24-28px (folder rows are
+   `folderRowHPx`, and `MIN_LABEL_SUB_H_PX = 40` only gates the sublabel), so the straddling
+   case the screenshot showed looks reachable today. **Either the shrink was dropped before it
+   landed, or it was deliberately superseded and the const outlived the decision** — worth 30
+   seconds with the row-height dial at its minimum to tell which.
+2. **`clearProjectCorpusCache` was the FastIso corpus cache's only invalidation path, and
+   nothing ever called it.** `src/lib/health/fastiso-corpus.ts:20` is a module-scope
+   `new Map<string, ProjectCorpusResult>()` written at `:118` and `:169` and read at `:86`.
+   After this deletion it has **no eviction, no TTL and no size cap** — which is exactly what
+   it had before, since the one function that could clear it had zero callers. So a project's
+   corpus is computed once per page load and then frozen for the life of the tab: editing cells
+   does not refresh the pairs that Consistency scores against. Not a regression this run
+   introduces, and not obviously a bug (a corpus is a slow-moving aggregate and the cache key
+   is `projectId|…`), but the fact that the author wrote an invalidator and no one wired it is
+   the kind of thing that is cheaper to decide now than after a stale-score report.
+
+### Deferred — 10 more non-partner zero-reference exports, and 14 partner-owned ones
+
+All 24 are proved zero-reference by the same two greps; they are out of this run only on the
+≤8-file budget. **Next dead-code run can take these straight from here** — but re-prove each
+first, since any of them may have gained a caller.
+
+| symbol | file:line | note |
+| --- | --- | --- |
+| `teamSettingsPath` | `src/lib/navigation/org-paths.ts:114` | **Not a removal leftover** — `App.tsx:560` still routes `teams/:groupId/settings` to a live `TeamSettingsIndex`. An unadopted path builder for a reachable route: a human may prefer to *adopt* it (the route is navigated by hand-built strings today) over deleting it. Its three siblings `orgSettingsPath`/`archivedPath`/`projectSettingsPath` are all live. |
+| `FLUSH_LOCK` | `src/lib/sync/offline-gate/harness.ts:29` | **Leave to a human.** `offline-gate/harness.ts` is test infrastructure, and this routine may not touch test files; the three consts beside it are live. |
+| `DOCX_MARKS` | `src/lib/parsers/docx-structure.ts:195` | Frozen-adjacent: a parser file. The const is a `readonly DocxMark[]` list, not an output shape, so it is *probably* fair game — but "parser output shapes" is a named frozen zone and a reviewer should say so, not this routine. `DocxMark` (the type) is live. |
+| `stripToggleElement` | — | **done this run** |
+| `CUE_TARGET_EXTENSIONS` | `src/lib/import-file-target.ts:1952` | `new Set(["srt","sbv"])`, AQU-1144. Check first whether the subtitle-target entry point gates on extension some other way. |
+| `chooseOriginalEditor` | `src/lib/tools/editor-choice.ts:71` | Returns `{ project: STANDARD_EDITOR, files: {} }`. "Use the original Aquilla editor" — check the editor-choice UI still offers that action by another route before deleting the documented one. |
+| `ELEVENLABS_PREVIEW_TEXT_MAX` | `src/lib/audio/elevenlabs/settings.ts:48` | `300`. Same shape as finding 1: a cap nothing enforces. Check the Preview path actually bounds the text it spends characters on. |
+| `useQueueProgressValue` | `src/lib/audio/play-queue.ts:371` | A generic `select`-ing `useSyncExternalStore` hook beside the live `useQueueProgress`. The selector exists to avoid re-rendering on every tick; deleting it is safe but removes a ready-made fix for a perf complaint. |
+| `useBacktranslationColumnLayout` | `src/components/backtranslation/BacktranslationColumn.tsx:97` | Reads `BacktranslationColumnContext`, which stays (its provider is in the same file). |
+| `resetBibleDocumentViewPrefForTests` | `src/lib/store/bible-document-view-pref.ts:94` | Test seam no test calls, same shape as `__resetStationPcmForTests` shipped above. |
+| `inspectLangQuestToken` | `src/lib/langquest/api.ts:61` | Calls LangQuest's `POST /inspect`. A *client* of an external API, not a surface we publish, so not frozen — but confirm the link flow does not need token inspection before dropping it. |
+
+**14 partner-owned symbols, deliberately untouched**: `BiblicaImportPhase`,
+`applyBibleSwapToStudyXml`, `chapterOneIfMissing`, `clearParagraphIndexCache`,
+`formatValidatorIssues`, `getLastVerseParagraphStyle`, `isUsableMappingPlan`,
+`nextVerseNumberAfter`, `paragraphHasProseText`, `verseClosedInParagraph` and the four
+`{FRENCH,HINDI,MARATHI,PORTUGUESE}_VOLUMES` consts, all under
+`src/partner-integrations/biblica/`. CLAUDE.md makes any `partner-integrations` folder
+partner-owned; several are in `bible-swap/scripts/`, which is harness code Martin's port is
+expected to touch. **A future run should not delete these on its own** — they need Biblica's
+owner to say the scripts are retired.
+
+### Gates — 2026-12-09
+
+Baseline taken on a clean tree at `origin/dev` `9ba71fa3`.
+
+| Gate | Baseline | After change |
+| --- | --- | --- |
+| `pnpm build` | exit 0 (`idml:gate` + `typecheck` + `vite build` + `check-app-build` + `check-brand-build`) | exit 0 |
+| `pnpm lint` | exit 0 — **1115 problems (0 errors, 1115 warnings)** | exit 0 — **1115 problems; the two runs' output is BYTE-IDENTICAL (`diff` returns 0 lines)** |
+| `pnpm test` | exit 1 — 1 failed / 2737 passed / 2 skipped (2740 files); 1 failed / 32815 passed / 1 expected fail / 23 skipped (32840 tests), 1442.95s | **exit 1 — identical counts**, same single failure, 1229.32s |
+| `pnpm test:e2e:smoke` | not taken (see note) | **exit 1 — 107 passed / 2 failed** across 3 shards (s1 44+1F, s2 30, s3 33+1F); both failures are flakes, cleared **11/11 in isolation on this branch**. See below. |
+
+Worker suites were **not** run: the diff touches only `src/`, no worker package.
+
+**A byte-identical lint output is new for this ledger, and the 2026-12-07 entry is why.**
+That entry's closing lesson — "take the lint baseline *after* a build, or expect this ±2" —
+was followed literally: this run ordered both gate passes as **build first, then lint**, so
+`packages/*/dist` was materialised identically for both. The result is a `diff` of zero lines,
+which is stronger than the 2026-11-13 run's best (two shifted line numbers) and removes the
+±2 nested-`dist` caveat entirely. **Future runs should keep this order.** No `rm -rf
+packages/*/dist` was needed or used.
+
+**The one pre-existing red, unchanged from 2026-11-30 / 2026-12-02 / 2026-12-07**:
+`scripts/release-cut.test.ts > buildReleaseBranch against a scratch repo > fails loud when the
+pick cannot commit, and leaves nothing in progress`. Still environmental (the spec arranges a
+failure via `commit.gpgsign=true` + a missing `gpg.program`; git in this image commits anyway).
+`scripts/` is not in this diff, and the fix has to touch the test file, so it stays owed to
+Ryder rather than filed. **This is now the fourth consecutive run to report it** — it is
+probably worth either an `it.skipIf` guarded on a real `gpg.program` or a container that has
+one.
+
+**The MediaVideoPane flake did NOT recur.** The 2026-12-02 and 2026-12-07 entries both hit
+`MediaVideoPane.test.tsx > never shows an imported film's signed address when it will not
+load` in the full run and had to clear it in isolation. Both of this run's full-suite passes
+were clean of it, which supports "full-suite-only flake" over "slow regression".
+
+### Sandbox note — 2026-12-09: `pnpm lint` and `pnpm test` cannot run concurrently
+
+This run's first baseline attempt started `pnpm lint` and `pnpm test` as two parallel
+background commands. **Lint died with exit 137 (SIGKILL / OOM)** after several minutes, with
+no eslint output at all beyond its banner. The container has **15 GiB total RAM and 4 cores**
+(`free -g`, `nproc`), and `pnpm lint` alone sets `NODE_OPTIONS=--max-old-space-size=12288` —
+a 12 GiB heap cap — while vitest runs a pool of workers against 2740 files. The two do not
+fit. **Run the gates serially**; the whole chain (build 1m37s + lint + test ~21-24min) is
+about 30 minutes and is the cheapest reliable ordering. An exit 137 with an empty eslint
+report is this, not a lint failure.
+
+The 2026-12-07 note's other items all held and are still the recipe:
+`eval "$(bash scripts/e2e-pg-native.sh)"` (**not** a bare run — bare provisions the cluster but
+exports nothing, and `e2e-up.ts` then falls back to a `psql` connecting as `root`, a role the
+cluster has no reason to have, which fails `[boot 2/8]` on every shard);
+`pnpm install --frozen-lockfile --ignore-workspace` in each of `auth-worker/`, `sync-worker/`
+and `agent-worker/` (~1-2s each, leaves both lockfiles untouched); and the three
+`/opt/pw-browsers` symlinks. **This image's revisions have not moved since 2026-12-07**:
+present `chromium-1243` / `chromium_headless_shell-1243` / `ffmpeg-1011`, wanted **1254 / 1254
+/ 1013** read from `playwright-core@1.65.0`'s `browsers.json`. `pkill -f wrangler; pkill -f
+workerd` before the run.
+
+### The ledger itself is now 5.7k lines — worth splitting, but not by this routine
+
+This file has crossed **5,742 lines / ~420 KB**, and 51 of its 52 `##` sections are *run
+records* rather than open candidates. It is still useful — this run read the 2026-12-07 and
+2026-11-13 entries and both paid for themselves (the lint ordering above, the worker-install
+recipe) — but finding that took reading a 400 KB file. **The split a future run should make**:
+`docs/CODE-HEALTH-CANDIDATES.md` keeps only open candidates and the standing sandbox recipe;
+run records move to `docs/code-health/runs/YYYY-MM-DD.md`. Not done here because this run's
+theme was dead code and the routine allows one theme; also, moving text a `check:doc-pins`
+run might pin needs its own gate pass. **Nothing is lost by deferring it** — only time.
+
+### The two smoke failures — both flakes, and one is a diagnosable spec race worth fixing
+
+The sharded smoke run was **exit 1 with 2 of 109 failed**. Both were then re-run **together
+in isolation on this same branch and passed 11/11, exit 0** (`npx tsx scripts/e2e-up.ts --
+<both specs>`, 2.1m). Neither is an assertion about app behaviour — both are harness errors:
+
+1. **`collab/commit-chain-linear.smoke.spec.ts:373` — `clock.pauseAt: Cannot fast-forward to
+   the past`. This is a real TOCTOU race in the spec, not mysterious flake**, and it is
+   cheap to fix. At `:457-458` the spec does, under an **installed fake clock**
+   (`alice.clock.install()` at `:378`):
+   ```ts
+   const now = await alice.evaluate(() => Date.now())
+   await alice.clock.pauseAt(now + 100)
+   ```
+   `now` is read from the *fake* clock in one CDP round-trip, then `pauseAt(now + 100)` is
+   sent in a second. The installed clock keeps ticking between the two calls, so whenever that
+   round-trip costs more than 100ms — routine with 3 Playwright shards on a **4-core** box —
+   the clock is already past the target and `pauseAt` is being asked to move backwards.
+   The 100ms budget is the whole margin. **Fix would be to pause first and then read, or to
+   use a comfortably larger offset** — but `e2e/` is a frozen zone for this routine, so this
+   is a hand-off, not a change. **Issue-worthy if a human agrees**: it gates the pre-push hook,
+   and it will keep firing on any loaded machine.
+2. **`terminology/wildcard-term-chip.smoke.spec.ts:32` — `locator.scrollIntoViewIfNeeded:
+   Element is not attached to the DOM`.** The ordinary detachment race: the chip is re-rendered
+   between the locator resolving and the scroll landing. No diagnosis beyond that; it passed in
+   isolation.
+
+**Why neither can be this diff**, stated mechanically rather than by appeal to plausibility:
+every one of the 8 deleted symbols had **zero references anywhere in the tracked tree** before
+deletion (two independent greps, above), so no spec, module or bundle entry could name one.
+`pnpm lint` is **byte-identical**, `pnpm test`'s counts are **identical to the character**, and
+`pnpm build` is green with `noUnusedLocals` on. A deletion that had removed live code would
+have to show up in at least one of those.
+
+**A smoke baseline was not taken on clean `dev`,** which is this run's one gate weakness and is
+stated plainly rather than rounded off. The 2026-11-13 entry's lesson (take one) was not
+followed here because the smoke stack takes ~12 minutes a pass and the isolation re-run was
+judged the stronger evidence for two *harness* errors. For comparison the 2026-12-07 entry
+recorded 109/109 green, so these two specs did fail where that run's did not — on a `dev` that
+has moved by ~10 merges since. **A future run should still take the baseline.**

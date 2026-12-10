@@ -61,10 +61,10 @@ import {
 import { LaneArchivedDialog } from "./LaneArchivedDialog"
 // AQU-1613: a `?lane=` deep link is resolved by lane id (the stored choice and
 // the first-position fallback live in useActiveLane).
-import { laneIdForTag, laneTagForId, resolveDeepLinkLaneId } from "@/lib/lanes/active-lane-choice"
+import { laneIdForTag, laneTagForId, readPersistedLaneChoice, resolveDeepLinkLaneId } from "@/lib/lanes/active-lane-choice"
 import { readAtVersion, useActiveCellStore, useCellStoreVersion, type CellSummary } from "@/hooks/useActiveCellStore"
 import { useActiveLane } from "@/hooks/useActiveLane"
-import { useActiveTargetLane } from "@/hooks/useActiveTargetLane"
+import { isCellStoreLanePending, useActiveTargetLane } from "@/hooks/useActiveTargetLane"
 import { useImportCellRefs } from "@/hooks/useImportCellRefs"
 import { useStaleSourceCells } from "@/hooks/useStaleSourceCells"
 import { useAdoptedIdmlAlignment } from "@/hooks/useAdoptedIdmlAlignment"
@@ -2472,6 +2472,7 @@ export function ProjectWorkspace() {
   // byte-identical (only default-lane rows exist).
   const {
     store: cellStore,
+    viewLane: cellStoreViewLane,
     revalidate: revalidateCells,
     retry: retryCells,
     revalidateCell,
@@ -3340,7 +3341,22 @@ export function ProjectWorkspace() {
     settingsFetched,
     activeLane,
   )
-  const lanesPending = activeTargetLane === null
+  // AQU-2889: also hold `lanes-loading` on the render where `activeLane` moves
+  // off the `''` fallback before `useActiveCellStore`'s layout effect has
+  // re-partitioned the loaded rows for that lane.
+  const lanesPending = useMemo(
+    () =>
+      activeTargetLane === null ||
+      (cellStoreViewLane !== activeLane &&
+        isCellStoreLanePending({
+          laneRows: project?.lanes != null ? laneRows : null,
+          settingsFetched,
+          activeLane,
+          storeViewLane: cellStoreViewLane,
+          stored: projectId ? readPersistedLaneChoice(projectId) : null,
+        })),
+    [activeLane, activeTargetLane, cellStoreViewLane, laneRows, project?.lanes, projectId, settingsFetched],
+  )
   // A member the org limited to certain lanes opens in one of them, never on
   // the default lane when that lies outside their limit, and may switch among
   // them (`scopedLanesFor`). Null keeps the AQU-608 rule for everyone else.

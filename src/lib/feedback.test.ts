@@ -16,11 +16,13 @@
 import { describe, it, expect, vi, afterEach } from "vitest"
 import {
   FeedbackSubmitError,
+  MAX_FEEDBACK_EMAIL_CHARS,
   MAX_FEEDBACK_SCREENSHOT_BYTES,
   SCREENSHOT_MAX_EDGE_PX,
   ScreenshotCancelled,
   captureScreenFrame,
   isScreenshotCaptureSupported,
+  isValidFeedbackEmail,
   scaleToFit,
   submitFeedback,
   validateAttachedImage,
@@ -128,6 +130,7 @@ describe("submitFeedback", () => {
       whatHappened: "  editor drops keystrokes  ",
       tryingTo: "  type a verse ",
       expected: "",
+      contactEmail: "  alice@church.org  ",
       route: "/project/p1/file/f1",
       projectId: "p1",
       fileId: "f1",
@@ -146,6 +149,7 @@ describe("submitFeedback", () => {
     expect(form.get("tryingTo")).toBe("type a verse")
     // An unanswered optional field is left out, and the legacy field is not sent.
     expect(form.get("expected")).toBeNull()
+    expect(form.get("contactEmail")).toBe("alice@church.org")
     expect(form.get("description")).toBeNull()
     expect(form.get("route")).toBe("/project/p1/file/f1")
     expect(form.get("projectId")).toBe("p1")
@@ -176,6 +180,21 @@ describe("submitFeedback", () => {
     await expect(submitFeedback("jwt", { whatHappened: "   ", route: "/" })).rejects.toBeInstanceOf(
       FeedbackSubmitError,
     )
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it("omits contactEmail when blank and refuses an invalid address without a round trip", async () => {
+    const fetchMock = vi.fn(async () => okResponse({ feedbackId: "f5", delivered: true, screenshotKey: null }))
+    vi.stubGlobal("fetch", fetchMock)
+
+    await submitFeedback("jwt", { whatHappened: "ok", contactEmail: "   ", route: "/" })
+    const form = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as FormData
+    expect(form.get("contactEmail")).toBeNull()
+
+    fetchMock.mockClear()
+    await expect(
+      submitFeedback("jwt", { whatHappened: "ok", contactEmail: "not-an-email", route: "/" }),
+    ).rejects.toMatchObject({ status: 400 })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -232,5 +251,17 @@ describe("validateAttachedImage (AQU-2467)", () => {
     expect(
       validateAttachedImage({ type: "image/png", size: MAX_FEEDBACK_SCREENSHOT_BYTES + 1 } as Blob),
     ).toBe("tooLarge")
+  })
+})
+
+describe("isValidFeedbackEmail", () => {
+  it("accepts standard addresses and rejects malformed or over-long ones", () => {
+    expect(isValidFeedbackEmail("user@church.org")).toBe(true)
+    expect(isValidFeedbackEmail("  name+tag@sub.example.co.uk  ")).toBe(true)
+    expect(isValidFeedbackEmail("")).toBe(false)
+    expect(isValidFeedbackEmail("not-an-email")).toBe(false)
+    expect(isValidFeedbackEmail("a@b")).toBe(false)
+    expect(isValidFeedbackEmail("a@b.c\r\nBcc: x@y.com")).toBe(false)
+    expect(isValidFeedbackEmail(`${"a".repeat(MAX_FEEDBACK_EMAIL_CHARS)}@example.com`)).toBe(false)
   })
 })

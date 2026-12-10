@@ -438,7 +438,7 @@ import { lockHolderForCell, useFocusLock } from "@/hooks/useFocusLock"
 import type { ProjectWsServerMessage, WsReconciler } from "@/lib/sync/ws-reconciler"
 import {
   createProjectPresenceStore,
-  presentCellOf,
+  peerRowId,
   type ProjectPresencePeer,
   type TargetPresenceSelection,
 } from "@/lib/sync/presence-store"
@@ -9728,7 +9728,7 @@ export function ProjectWorkspace() {
     const lane = peer.currentLane
     const switchLane = lane !== undefined && lane !== activeLane
     if (switchLane && !(canSwitchLanes(project?.syncRole?.level) ? availableLanes : scopedLanes)?.includes(lane)) return
-    const cellId = presentCellOf(peer)
+    const cellId = peerRowId(peer)
     pendingPresenceJumpRef.current = null
     if (switchLane || targetFileId !== activeFileId) {
       pendingPresenceJumpRef.current = { fileId: targetFileId, lane, cellId }

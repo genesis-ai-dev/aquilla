@@ -4,7 +4,7 @@ import { AvatarGroup, AvatarGroupCount } from "@/components/ui/avatar"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { AppTooltip } from "@/components/ui/tooltip"
 import {
-  presentCellOf,
+  peerRowId,
   usePresencePeers,
   type ProjectPresencePeer,
   type ProjectPresenceStore,
@@ -40,7 +40,7 @@ export function PeerPresence({ peers: peersProp, store, activeLane, laneName, ju
   const visible = peers.slice(0, 5)
   const overflow = peers.length - 5
   const firstPeer = peers[0]
-  const firstPeerCell = firstPeer ? presentCellOf(firstPeer) : undefined
+  const firstPeerCell = firstPeer ? peerRowId(firstPeer) : undefined
   const firstPeerAt = firstPeerCell ? resolveCellLabel?.(firstPeerCell) : undefined
   const label = peers.length === 1 && firstPeer
     ? firstPeerAt ? `${firstPeer.username} · ${firstPeerAt}` : firstPeer.username
@@ -86,7 +86,7 @@ export function PeerPresence({ peers: peersProp, store, activeLane, laneName, ju
       >
         <ul className="flex flex-col gap-1">
           {peers.map((peer) => {
-            const cellId = presentCellOf(peer)
+            const cellId = peerRowId(peer)
             const otherLane = peer.currentLane !== undefined && peer.currentLane !== activeLane ? peer.currentLane : undefined
             const canJump = Boolean(peer.currentFileId || cellId) && (otherLane === undefined || !jumpLanes || jumpLanes.includes(otherLane))
             const at = cellId ? resolveCellLabel?.(cellId) : undefined

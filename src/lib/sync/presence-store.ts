@@ -172,6 +172,11 @@ export function presentCellOf(user: Pick<PresenceUserSnapshot, "focusedCell" | "
   return user.focusedCell ?? user.viewingCell
 }
 
+/** Editor navigation uses row ids, while an editing lease is lane-qualified. */
+export function peerRowId(peer: ProjectPresencePeer): string | undefined {
+  return peer.focusedCell?.split("@lane:")[0] ?? peer.viewingCell
+}
+
 function affectedCellIds(
   before: PresenceUserSnapshot | undefined,
   after: PresenceUserSnapshot | undefined,

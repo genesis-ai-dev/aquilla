@@ -520,6 +520,17 @@ export const onboarding = defineNamespace({
     "onboarding.apiTokens.revokeFailed": "Failed to revoke token.",
     // "Revoking…" busy label reuses `common.revoking` (identical text)
     "onboarding.apiTokens.revokeTokenButton": "Revoke token",
+    "onboarding.apiTokens.uncollected.label": "Approved, not collected yet",
+    "onboarding.apiTokens.uncollected.body":
+      "You approved these connections, but the agent has not collected its token. Revoke any you no longer want.",
+    "onboarding.apiTokens.uncollected.loadFailed": "Could not load approved connections. Reload the page to try again.",
+    "onboarding.apiTokens.uncollected.dialogTitle": "Revoke connection?",
+    "onboarding.apiTokens.uncollected.dialogBody":
+      "{agent} will not be able to collect its token. To connect it later, the agent must send a new request.",
+    "onboarding.apiTokens.uncollected.revokeButton": "Revoke connection",
+    "onboarding.apiTokens.uncollected.revokeFailed": "Could not revoke the connection. Try again.",
+    "onboarding.apiTokens.uncollected.alreadyCollected":
+      "This connection is no longer waiting. If the agent collected its token, revoke it under Your tokens.",
     "onboarding.apiTokens.newTokenDialogTitle": "Your new API token",
     "onboarding.apiTokens.showOnceWarning":
       "Copy this now — you will not see it again. If you lose it, revoke this token and mint a new one.",
@@ -776,6 +787,18 @@ export const onboarding = defineNamespace({
         placeholders: {
           code: "The connection code the human typed into the 'Connection code' field, in XXXX-XXXX form (uppercase letters and digits, with the ambiguous 0/1/I/O omitted). Not translated — echoed back verbatim so it can be compared character by character with the code the agent shows.",
         },
+      },
+      "onboarding.apiTokens.uncollected.label": {
+        description:
+          "Heading on the API tokens page for agent connections the user approved whose access token the agent has not picked up yet.",
+      },
+      "onboarding.apiTokens.uncollected.dialogBody": {
+        description: "Confirmation-dialog text when taking back an approved agent connection before the agent picks up its token.",
+        placeholders: { agent: "The agent's self-reported name. Not translated." },
+      },
+      "onboarding.apiTokens.uncollected.alreadyCollected": {
+        description:
+          "Error when the user revokes a waiting agent connection that was already picked up or has expired. 'Your tokens' is the heading of the token list on the same page.",
       },
       "onboarding.apiTokens.revokeWarning": {
         description:

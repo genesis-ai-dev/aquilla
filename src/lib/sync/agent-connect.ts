@@ -18,6 +18,33 @@ export async function connectionRequest<T>(jwt: string, path: string, body: obje
   return response.json() as Promise<T>
 }
 
+/** A connection the user approved that its agent has not collected yet. */
+export interface UncollectedGrant {
+  id: string
+  agentName: string
+  mode: "ask" | "act"
+  orgId: string | null
+  projectId: string | null
+  expiresAt: string
+}
+export async function listUncollectedGrants(jwt: string): Promise<UncollectedGrant[]> {
+  const response = await fetchWithTimeout(`${AUTH_BASE}/api/v2/agent-connect/grants`, {
+    headers: { Authorization: `Bearer ${jwt}` },
+  })
+  if (!response.ok) throw new Error(String(response.status))
+  return ((await response.json()) as { grants: UncollectedGrant[] }).grants
+}
+/** "gone" means there was nothing left to revoke: the agent collected its
+ * credential first, or the approval expired. */
+export async function revokeUncollectedGrant(jwt: string, id: string): Promise<"revoked" | "gone"> {
+  const response = await fetchWithTimeout(`${AUTH_BASE}/api/v2/agent-connect/grants/${encodeURIComponent(id)}`, {
+    method: "DELETE", headers: { Authorization: `Bearer ${jwt}` },
+  })
+  if (response.status === 404) return "gone"
+  if (!response.ok) throw new Error(String(response.status))
+  return "revoked"
+}
+
 /** An MCP host's authorization request as the consent page described it. */
 export interface McpOAuthClient {
   /** Self-declared; never shown without clientHost. */

@@ -88,6 +88,33 @@ describe("browser authorization → existing credential consumer", () => {
       "SELECT expires_at > now() + interval '23 hours' AS fresh FROM agent_authorizations").first()
     expect(row).toEqual({ fresh: true })
   })
+  it("lets the approver, and only the approver, take back an approval before the agent collects it", async () => {
+    const jwt = await seed(); const bob = await jwtFor("bob"); const request = await start()
+    const grants = async (as: string) => (await (await app.request("/api/v2/agent-connect/grants",
+      { headers: authHeader(as) }, env)).json() as { grants: { id: string }[] }).grants
+    const revoke = async (as: string, id: string) => (await app.request(`/api/v2/agent-connect/grants/${id}`,
+      { method: "DELETE", headers: authHeader(as) }, env)).status
+    expect(await grants(jwt)).toEqual([])
+    await approve(request.user_code, jwt)
+    const [grant] = await grants(jwt)
+    expect(grant).toMatchObject({ agentName: "Test agent", mode: "ask", projectId: "p", orgId: null })
+    // The listed id must not work as the device code.
+    expect((await poll(grant.id)).status).toBe(400)
+    expect(await grants(bob)).toEqual([])
+    expect(await revoke(bob, grant.id)).toBe(404)
+    expect(await revoke(jwt, grant.id)).toBe(200)
+    expect(await grants(jwt)).toEqual([])
+    expect(await (await poll(request.device_code)).json()).toEqual({ error: "access_denied" })
+    expect(await env.AQUILLA_PG.prepare("SELECT id FROM api_credentials").first()).toBeNull()
+  })
+  it("does not claim to have revoked a grant the agent already collected", async () => {
+    const jwt = await seed(); const request = await start()
+    await approve(request.user_code, jwt)
+    const id = await sha256Hex(request.device_code)
+    expect((await poll(request.device_code)).status).toBe(200)
+    const response = await app.request(`/api/v2/agent-connect/grants/${id}`, { method: "DELETE", headers: authHeader(jwt) }, env)
+    expect(response.status).toBe(404)
+  })
   it("denial is terminal", async () => {
     const jwt = await seed(); const request = await start()
     expect((await post("decision", { user_code: request.user_code, approve: false }, jwt)).status).toBe(200)

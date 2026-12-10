@@ -75,6 +75,10 @@ There is no refresh token. Reconnect after expiry or a lost redemption response.
   `device_code`. A callback URL was considered and rejected as the default: most
   hosted and sandboxed agents cannot receive inbound requests.
 - Credentials appear in the existing token list and use its revoke endpoint.
+- An approved grant has no credential until the agent collects it. The API tokens
+  page lists these separately (`GET /grants`), and the approver can revoke one
+  (`DELETE /grants/:id`). The agent then receives `access_denied`. Revoking a grant
+  that was already collected returns 404; revoke its credential instead.
 - Migration `0090_agent_authorizations.sql` is required before deployment.
   `BASE_URL` must point to the matching SPA, including for local/dev deployments.
 

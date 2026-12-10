@@ -198,6 +198,33 @@ routes.post("/decision", authMiddleware, async (c) => {
   return c.json({ status: input.approve ? "approved" : "denied" })
 })
 
+// Approved but not collected: no credential exists yet, so the API tokens page
+// lists these separately. The id is the device code's hash. It cannot redeem
+// the grant, because /token hashes whatever it is sent.
+routes.get("/grants", authMiddleware, async (c) => {
+  const rows = await c.env.AQUILLA_PG.prepare(
+    `SELECT device_hash, agent_name, mode, org_id, project_id, expires_at
+     FROM agent_authorizations
+     WHERE user_id = ? AND status = 'approved' AND expires_at > now()
+     ORDER BY created_at DESC`,
+  ).bind(String(c.get("user").id)).all<Grant>()
+  return c.json({ grants: (rows.results ?? []).map((row) => ({
+    id: row.device_hash, agentName: row.agent_name, mode: row.mode,
+    orgId: row.org_id, projectId: row.project_id, expiresAt: row.expires_at })) })
+})
+
+// One conditional UPDATE, so a revoke and a redemption cannot both win. 404
+// when the agent collected first: the caller must then revoke the credential.
+routes.delete("/grants/:id", authMiddleware, async (c) => {
+  const revoked = await c.env.AQUILLA_PG.prepare(
+    `UPDATE agent_authorizations SET status = 'denied'
+     WHERE device_hash = ? AND user_id = ? AND status = 'approved' AND expires_at > now()
+     RETURNING status`,
+  ).bind(c.req.param("id"), String(c.get("user").id)).first()
+  if (!revoked) return c.json({ error: "not_found" }, 404)
+  return c.json({ ok: true })
+})
+
 routes.post("/token", async (c) => {
   const parsed = z.object({ client_id: z.literal(CLIENT_ID),
     grant_type: z.literal(GRANT_TYPE), device_code: z.string().min(40).max(100),

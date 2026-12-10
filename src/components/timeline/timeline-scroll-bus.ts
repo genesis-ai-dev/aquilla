@@ -48,7 +48,3 @@ export function subscribeNoScroll(listener: () => void): () => void {
 export function emptyScrollSnap(): TimelineScrollSnap {
   return EMPTY_SNAP
 }
-
-export function emptyScrollLeft(): number {
-  return 0
-}

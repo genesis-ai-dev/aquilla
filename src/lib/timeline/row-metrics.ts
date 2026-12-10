@@ -154,14 +154,6 @@ export function slotIconPx(buttonPx: number): number {
  *  line in the row: it names what the track already says it is. */
 export const MIN_LABEL_SUB_H_PX = 40
 
-/** Below this the speaker button renders compact. At full size it is a 24px box
- *  (4px padding, a 14px glyph, 1px border each side), which in a 28px row
- *  leaves 2px of air and in a 24px row leaves none at all — that is the button
- *  straddling its neighbours in Sam's screenshot. It SHRINKS rather than
- *  disappearing: muting a track is the one thing you reach for while zoomed
- *  out to see many of them at once. */
-export const MIN_SPEAKER_FULL_H_PX = 34
-
 /**
  * AQU-646 stage 4b: a FOLDER row's height. Folders are not tracks (Sam,
  * 2026-08-24), and stage 4b makes that visible: a folder is a slim fixed

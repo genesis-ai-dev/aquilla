@@ -57,6 +57,7 @@ import { buildVirtualFileProgressStmts } from './virtual-progress'
 import { loadVirtualSourceFile, virtualSourcePinHash } from '../../../db/shared/virtual-source-store'
 import { withLongOperationTimeout } from '../../../db/shim/postgres'
 import { notifyProjectDoFileProgressChanged } from '../project-progress-broadcast'
+import { notifyLiveDownstreamsOfUpstreamChanges, type LaneTouch } from './link-notify'
 import {
   MAX_BUFFERED_SOURCE_ARTIFACT_BYTES,
   MAX_CELL_TEXT_BYTES,
@@ -450,6 +451,16 @@ async function handleBatchPublishRequest(
       )
       if (ctx) ctx.waitUntil(notify)
       else await notify
+    }
+    if (ctx && env.ProjectSync && env.SYNC_SECRET_KEY && fileIds.length > 0) {
+      const touches = new Map<string, LaneTouch[]>([
+        [projectId, fileIds.map((file) => ({ kind: 'file.create', file }))],
+      ])
+      ctx.waitUntil(
+        notifyLiveDownstreamsOfUpstreamChanges(db, env.ProjectSync, env.SYNC_SECRET_KEY, touches).catch((err) => {
+          console.warn('[import] batch publish link-notify failed:', err)
+        }),
+      )
     }
     return withCors(Response.json({ ok: true, published: entries.length }), request)
   } catch (err) {
@@ -946,6 +957,16 @@ export async function handleBulkImportRequest(
       if (ctx) ctx.waitUntil(notify)
       else void notify
     }
+    if (ctx && env.ProjectSync && env.SYNC_SECRET_KEY) {
+      const touches = new Map<string, LaneTouch[]>([
+        [body.projectId, [{ kind: 'file.create', file: body.fileId }]],
+      ])
+      ctx.waitUntil(
+        notifyLiveDownstreamsOfUpstreamChanges(db, env.ProjectSync, env.SYNC_SECRET_KEY, touches).catch((err) => {
+          console.warn(`[import] completion link-notify failed for ${body.projectId}/${body.fileId}:`, err)
+        }),
+      )
+    }
     return withCors(Response.json({ accepted: 0, fileId: body.fileId }), request)
   }
 
@@ -1132,18 +1153,25 @@ export async function handleBulkImportRequest(
   // lanes keeps them, because asking again from the file's languages would
   // add a tagged lane beside a '' bridge, or a '' lane beside a tagged one
   // (AQU-1594). The default-target bridge below covers projects that have lanes.
+  const needsTargetLane = targetEvents.some((event) => laneOfEvent(event.kind, event.payload) === '')
+  const readLaneRoles = async () => (await db.prepare(
+    'SELECT role, legacy_tag, archived_at FROM lanes WHERE project_id = ?',
+  ).bind(body.projectId).all<{ role: string; legacy_tag: string | null; archived_at: string | null }>()).results
+  let laneRoles: Awaited<ReturnType<typeof readLaneRoles>> = []
   try {
-    const anyLane = await db
-      .prepare(`SELECT 1 AS present FROM lanes WHERE project_id = ? LIMIT 1`)
+    if (needsTargetLane) laneRoles = await readLaneRoles()
+    const hasLanes = needsTargetLane ? laneRoles.length > 0 : await db
+      .prepare('SELECT 1 AS present FROM lanes WHERE project_id = ? LIMIT 1')
       .bind(body.projectId)
       .first<{ present: number }>()
-    if (!anyLane) {
+    if (!hasLanes) {
       await ensureProjectLanes(db, body.projectId, {
         languages: body.file
           ? { source: body.file.sourceLanguage, target: body.file.targetLanguage }
           : undefined,
         dataTargetTags: dataTargetTagsFromEvents(targetEvents),
       })
+      if (needsTargetLane) laneRoles = await readLaneRoles()
     }
   } catch (err) {
     console.error('[import] ensure lanes failed:', err)
@@ -1171,22 +1199,8 @@ export async function handleBulkImportRequest(
   // and a replay resolves the same lane. With more than one, the import must
   // not choose for the user: that is a 422 the dialog can report, not a 500 it
   // retries (AQU-1900's answer on /events).
-  if (targetEvents.some((event) => laneOfEvent(event.kind, event.payload) === '')) {
-    let laneRows: { id: string; legacy_tag: string | null; archived_at: string | null }[]
-    try {
-      laneRows = (
-        await db
-          .prepare(
-            `SELECT id, legacy_tag, archived_at FROM lanes
-              WHERE project_id = ? AND role = 'target'`,
-          )
-          .bind(body.projectId)
-          .all<{ id: string; legacy_tag: string | null; archived_at: string | null }>()
-      ).results
-    } catch (err) {
-      console.error('[import] target lane lookup failed:', err)
-      return withCors(Response.json({ error: 'DB batch failed' }, { status: 500 }), request)
-    }
+  if (needsTargetLane) {
+    const laneRows = laneRoles.filter(lane => lane.role === 'target')
     // A project that has the '' lane (legacy) resolves as it always did, and one
     // with no target lane at all gets the bridge below. Neither is touched here.
     const hasDefaultLane = laneRows.some((lane) => (lane.legacy_tag ?? null) === '')
@@ -1308,6 +1322,25 @@ export async function handleBulkImportRequest(
     })
     if (ctx) ctx.waitUntil(notify)
     else void notify
+  }
+  // Notify live downstreams only when the import is not staged (staged files
+  // notify on finalize / publish-batch once deleted_at is cleared) and either
+  // finalized or a single-shot chunk with cells.
+  if (
+    ctx &&
+    env.ProjectSync &&
+    env.SYNC_SECRET_KEY &&
+    !body.stageEventId &&
+    (body.complete || (Boolean(body.file) && body.cells.length > 0))
+  ) {
+    const touches = new Map<string, LaneTouch[]>([
+      [body.projectId, [{ kind: 'file.create', file: body.fileId }]],
+    ])
+    ctx.waitUntil(
+      notifyLiveDownstreamsOfUpstreamChanges(db, env.ProjectSync, env.SYNC_SECRET_KEY, touches).catch((err) => {
+        console.warn(`[import] link-notify failed for ${body.projectId}/${body.fileId}:`, err)
+      }),
+    )
   }
 
   return withCors(Response.json({ accepted: body.cells.length, fileId: body.fileId }), request)

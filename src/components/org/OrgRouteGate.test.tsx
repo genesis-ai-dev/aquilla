@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { act, render, screen } from "@testing-library/react"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { OrgRouteGate } from "./OrgRouteGate"
 
@@ -34,6 +34,9 @@ vi.mock("@/hooks/useFrontierSession", () => ({
   useFrontierSession: () => sessionState,
 }))
 
+const tauri = vi.hoisted(() => ({ on: false }))
+vi.mock("@/lib/offline/is-tauri", () => ({ isTauriRuntime: () => tauri.on }))
+
 const platformAdmin = vi.hoisted(() => ({ isAdmin: false, loading: false }))
 vi.mock("@/hooks/usePlatformAdmin", () => ({
   usePlatformAdmin: () => platformAdmin,
@@ -65,6 +68,7 @@ function renderGate(initialEntry: string) {
           <Route path="settings" element={<div>ORG SETTINGS</div>} />
           <Route path="assigned" element={<div>ORG ASSIGNED</div>} />
         </Route>
+        <Route path="/this-computer" element={<div>THIS COMPUTER</div>} />
       </Routes>
       <LocationProbe />
     </MemoryRouter>,
@@ -81,6 +85,7 @@ beforeEach(() => {
   sessionState.loading = false
   platformAdmin.isAdmin = false
   platformAdmin.loading = false
+  tauri.on = false
 })
 
 describe("OrgRouteGate (AQU-790 guest orgs)", () => {
@@ -227,5 +232,36 @@ describe("OrgRouteGate (platform-admin catalog orgs)", () => {
     renderGate("/orgs/999")
     expect(screen.getByText("ORG INDEX")).toBeInTheDocument()
     expect(screen.queryByText(/not found/i)).not.toBeInTheDocument()
+  })
+})
+
+// The desktop app starts on an org route. Its local workspace reads files on
+// this machine, so a slow or absent connection must not hold it behind the
+// organization list: the loader has to offer a way straight to it.
+describe("OrgRouteGate (desktop: This computer while orgs load)", () => {
+  it("offers This computer from the org loader and goes there without waiting for orgs", async () => {
+    tauri.on = true
+    orgContext.isLoading = true
+    renderGate("/orgs/7")
+    expect(screen.getByRole("status", { name: "Loading organization" })).toBeInTheDocument()
+
+    await act(async () => { screen.getByRole("button", { name: "This computer" }).click() })
+
+    expect(screen.getByTestId("location")).toHaveTextContent("/this-computer")
+    expect(screen.getByText("THIS COMPUTER")).toBeInTheDocument()
+    expect(orgContext.isLoading).toBe(true)
+  })
+
+  it("offers it while a possible guest org waits on the project directory", () => {
+    tauri.on = true
+    orgContext.accessibleProjectsLoading = true
+    renderGate("/orgs/2")
+    expect(screen.getByRole("button", { name: "This computer" })).toBeInTheDocument()
+  })
+
+  it("is absent in the web app, which has no local workspace", () => {
+    orgContext.isLoading = true
+    renderGate("/orgs/7")
+    expect(screen.queryByRole("button", { name: "This computer" })).not.toBeInTheDocument()
   })
 })

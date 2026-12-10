@@ -18,7 +18,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { ParatextChoice } from "@/components/import/ParatextChoice"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
-import { useActiveOrgOptional } from "@/context/OrgContext"
+import { ProjectDestinationPicker, type Destination } from "@/components/ProjectDestinationPicker"
+import { ProjectTeamsPicker, teamsRequired } from "@/components/ProjectTeamsPicker"
 import { useParatextDiscovery } from "@/lib/paratext-bridge/use-paratext-discovery"
 import { bridgeStore } from "@/lib/paratext-bridge/store"
 import { otherCopies } from "@/lib/paratext-bridge/copies"
@@ -39,6 +40,7 @@ function editorPathForLink(projectId: string, fileId: string | undefined): strin
 
 type Phase =
   | { kind: "reading" }
+  | { kind: "destination"; entries: ProjectEntry[] }
   | { kind: "creating" }
   | { kind: "import"; projectId: string; targetLang: string; entries: ProjectEntry[]; jwt: string }
   | { kind: "error"; message: string }
@@ -52,7 +54,10 @@ export function ParatextOpenPage() {
   const project = useMemo(() => d.projects.find((p) => p.path === projectPath) ?? null, [d.projects, projectPath])
   const raw = useMemo(() => d.discovery?.projects.find((p) => p.path === projectPath) ?? null, [d.discovery, projectPath])
   const { session } = useFrontierSession()
-  const org = useActiveOrgOptional()
+  const [destination, setDestination] = useState<Destination | null>(null)
+  const [teamIds, setTeamIds] = useState<number[]>([])
+  const needTeams = teamsRequired(destination?.role, destination?.orgId)
+  const creating = useRef(false)
   const [phase, setPhase] = useState<Phase>({ kind: "reading" })
   const started = useRef(false)
   // Unmount only. The setup below runs once and must survive re-renders: a
@@ -67,11 +72,9 @@ export function ParatextOpenPage() {
   const importedBytes = useRef(new Map<string, Uint8Array>())
 
   useEffect(() => {
-    // Wait for the org: a project created before it is known lands outside it.
-    if (!project || !raw || !session || org?.isLoading || started.current) return
+    if (!project || !raw || !session || started.current) return
     started.current = true
-    const { jwt, username } = session
-    const orgId = org?.activeOrgId ?? null
+    const { jwt } = session
     const run = async () => {
       // Already mirrored, from this folder or from another copy of the same
       // project (Paratext 9 and 10 each keep one): straight to its editor.
@@ -104,11 +107,22 @@ export function ParatextOpenPage() {
         if (alive.current) setPhase({ kind: "import", projectId: pending.projectId, targetLang: pending.targetLang, entries, jwt })
         return
       }
+      if (alive.current) setPhase({ kind: "destination", entries })
+    }
+    run().catch((e: unknown) => { if (alive.current) setPhase({ kind: "error", message: e instanceof Error ? e.message : String(e) }) })
+  }, [project, raw, session, navigate, d.projects])
+
+  const confirmDestination = async () => {
+    if (!session || !project || !destination || phase.kind !== "destination" || creating.current || (needTeams && !teamIds.length)) return
+    creating.current = true
+    const { jwt, username } = session
+    const { entries } = phase
+    try {
       setPhase({ kind: "creating" })
       const projectId = uuidv7()
       const name = project.settings.fullName || project.settings.name
       const language = project.settings.language || project.settings.languageIsoCode || ""
-      await createCloudProject(jwt, { id: projectId, name, ...(orgId != null ? { orgId } : {}) })
+      await createCloudProject(jwt, { id: projectId, name, orgId: destination.orgId, teamIds: destination.orgId != null ? teamIds : undefined })
       // Languages are lane rows: the source lane is named once the import has
       // picked a source Bible; the Paratext project's language is the target.
       let targetLang = ""
@@ -121,9 +135,10 @@ export function ParatextOpenPage() {
       })
       if (!alive.current) return
       setPhase({ kind: "import", projectId, targetLang, entries, jwt })
+    } catch (e) {
+      if (alive.current) setPhase({ kind: "error", message: e instanceof Error ? e.message : String(e) })
     }
-    run().catch((e: unknown) => { if (alive.current) setPhase({ kind: "error", message: e instanceof Error ? e.message : String(e) }) })
-  }, [project, raw, session, org?.isLoading, org?.activeOrgId, navigate, d.projects])
+  }
 
   const getToken = useMemo(
     () => (phase.kind === "import" ? buildFileScopedTokenFetcher(() => phase.jwt, phase.projectId) : async () => null),
@@ -175,6 +190,19 @@ export function ParatextOpenPage() {
             <p className="text-sm text-destructive">{d.error}</p>
           ) : !project || !raw ? (
             <div className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner />{t("paratextBridge.scanning")}</div>
+          ) : phase.kind === "destination" ? (
+            <div className="grid max-w-md gap-4">
+              <ProjectDestinationPicker jwt={session.jwt} onChange={(next) => {
+                setDestination(next)
+                setTeamIds([])
+              }} />
+              {destination?.orgId != null && (
+                <ProjectTeamsPicker teams={destination.teams ?? []} required={needTeams} value={teamIds} onValueChange={setTeamIds} />
+              )}
+              <Button disabled={!destination || (needTeams && !teamIds.length)} onClick={confirmDestination}>
+                {t("importExport.translation.continue")}
+              </Button>
+            </div>
           ) : phase.kind === "error" ? (
             <p className="text-sm text-destructive">{phase.message}</p>
           ) : phase.kind === "reading" || phase.kind === "creating" ? (

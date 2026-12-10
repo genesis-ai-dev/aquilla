@@ -5,18 +5,36 @@ import path from "node:path"
 import { runJev, JEV_REVISION, type AgentRun } from "../driver"
 import {
   prepareEdit, authenticatedPage, editorUrl, targetSurface, verifyInFreshSession,
+  PRACTICE_FIRST_REF, PRACTICE_FIRST_SOURCE,
 } from "../fixture"
 import type { Outcome } from "../outcome"
+
+async function waitForCellText(
+  surface: ReturnType<typeof targetSurface>,
+  expected: string,
+  timeoutMs = 2_000,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const editor = surface.locator(".ProseMirror")
+    if (await editor.count() === 1) {
+      const text = (await editor.innerText()).trim()
+      if (text === expected) return true
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  return false
+}
 
 for (const condition of ["normal", "immediate-departure", "delayed-network"] as const) {
   test(`Jev edit durability: ${condition}`, async ({ browser }, testInfo) => {
     const fixture = await prepareEdit()
     const { seeded, contract, session } = fixture
     const { page, context } = await authenticatedPage(browser, session, seeded)
-    const goal = `Open project "${seeded.projectName}" and file "${seeded.fileName}". `
-      + `In the first translation cell, beside "Welcome to the translation project.", `
-      + `replace the translation with exactly "${contract.expected}". `
-      + "Save your work by leaving the cell. Do not modify other cells."
+    const goal = `In project "${seeded.projectName}", file "${seeded.fileName}", `
+      + `click the translation cell for ${PRACTICE_FIRST_REF} beside "${PRACTICE_FIRST_SOURCE}" `
+      + `to open the editor for that verse, and replace the translation with exactly "${contract.expected}". `
+      + "Save your work by leaving the cell. Do not modify other verses or filter files."
     let inputObserved = false
     let departureApplied = false
     let agent: AgentRun | null = null
@@ -45,8 +63,12 @@ for (const condition of ["normal", "immediate-departure", "delayed-network"] as 
       goal, contract, inputObserved, departureApplied, agent, outcome, diagnostics,
     }, null, 2))
     try {
-      await page.goto("/app")
-      await expect(page.getByText(seeded.projectName, { exact: true }).first()).toBeVisible({ timeout: 30_000 })
+      // AQU-2797: start on the editor surface like file-rename, cell-comment,
+      // and validation-sign-off so the agent exercises editing durability
+      // rather than looping on the sidebar "Filter files" searchbox, and so
+      // delayed-network stresses edit persistence instead of initial hydration.
+      await page.goto(editorUrl(seeded))
+      await expect(targetSurface(page, contract.cellId)).toBeVisible({ timeout: 30_000 })
       if (condition === "delayed-network") {
         const network = await context.newCDPSession(page)
         await network.send("Network.enable")
@@ -57,13 +79,13 @@ for (const condition of ["normal", "immediate-departure", "delayed-network"] as 
         })
       }
       agent = await runJev(page, goal, {
+        readinessTimeoutMs: condition === "delayed-network" ? 35_000 : 15_000,
         onEvidence: (value) => { agent = value; save() },
         onAction: async (action) => {
           if (action.kind !== "fill") return false
-          // Check the exact intended cell, not whichever field received input.
-          const surface = targetSurface(page, contract.cellId).locator(".ProseMirror")
-          if (await surface.count() !== 1) return false
-          inputObserved = (await surface.innerText()).trim() === contract.expected
+          // Check the exact intended cell with a bounded wait so slower hosts
+          // never miss the text before immediate-departure tears down the page.
+          inputObserved = await waitForCellText(targetSurface(page, contract.cellId), contract.expected)
           if (inputObserved && condition === "immediate-departure") {
             await page.goto("about:blank")
             departureApplied = true

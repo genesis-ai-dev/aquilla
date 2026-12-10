@@ -3,6 +3,7 @@ import {
   type IdmlDiagnostic,
   type IdmlFormatMetadataV2,
 } from "@aquilla/idml-roundtrip"
+import { parseInertHtml } from "@/lib/richtext/inert-html"
 
 export interface ProtectedIdmlCell {
   readonly id: string
@@ -59,8 +60,7 @@ export function replaceProtectedIdmlText(
     )
   }
 
-  const container = document.createElement("div")
-  container.innerHTML = cell.translatedHtml
+  const container = parseInertHtml(cell.translatedHtml)
   const paragraph = container.firstElementChild
   if (!(paragraph instanceof HTMLParagraphElement) || container.children.length !== 1) {
     throw new ProtectedIdmlHtmlError(`Cell ${cell.id} does not contain one canonical IDML paragraph.`)
@@ -98,8 +98,7 @@ export function plainTextFromProtectedHtml(
   fallbackSlots: readonly string[],
 ): string {
   if (typeof document === "undefined") return fallbackSlots.join("")
-  const container = document.createElement("div")
-  container.innerHTML = html
+  const container = parseInertHtml(html)
   for (const lineBreak of container.querySelectorAll("br")) {
     lineBreak.replaceWith(document.createTextNode("\n"))
   }

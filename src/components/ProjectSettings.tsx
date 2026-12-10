@@ -594,7 +594,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       return "ok" as const
     }
     if (result.kind === "duplicate") return "duplicate" as const
-    if (result.kind === "malformed_code") return "malformed_code" as const
+    if (result.kind !== "error") return result.kind
     return "invalid" as const
   }, [session?.jwt, id, refreshSharedSettingsAfterWrite])
 
@@ -619,7 +619,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       return "ok" as const
     }
     if (result.kind === "duplicate") return "duplicate" as const
-    if (result.kind === "malformed_code") return "malformed_code" as const
+    if (result.kind !== "error") return result.kind
     return "invalid" as const
   }, [session?.jwt, id, refreshSharedSettingsAfterWrite])
 
@@ -1069,6 +1069,9 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
     { id: "section-terminology", label: t("projectSettings.section.terminology"), keywords: ["terminology", "termbase", "glossary", "concepts", "matching", "prefix", "prefixes", "suffix", "suffixes", "affix", "affixes", "marks", "vowel points", "forms"] },
     { id: "section-termbase-sharing", label: t("projectSettings.section.termbaseSharing"), keywords: ["term base", "termbase", "publish", "subscribe", "org", "shared", "glossary"], visible: SHOW_TERMBASE_SHARING_IN_SETTINGS },
     { id: "section-ai-metrics", label: t("projectSettings.section.aiMetrics"), keywords: ["post-edit", "edit distance", "ai metrics", "magnitude", "levenshtein", "ned", "biblica"] },
+    // AQU-2811: the user's own ElevenLabs key (per user + device), also under
+    // Voice — Integrations is where people look to connect an outside account.
+    { id: "section-elevenlabs", label: t("projectSettings.section.elevenLabs"), keywords: ["elevenlabs", "eleven labs", "integration", "api key", "connect", "disconnect", "tts", "voices"] },
     // Monday.com board sync — cloud (synced) projects only: the link lives on
     // the server against the project's org connection.
     { id: "section-monday", label: t("projectSettings.section.monday"), keywords: ["monday", "integration", "board", "push", "progress sync", "project management"], visible: isCloudProject },
@@ -1224,7 +1227,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       description: t("projectSettings.group.integrationsDescription"),
       icon: Plug,
       hub: "integrations",
-      sectionIds: ["section-monday", "section-airtable"],
+      sectionIds: ["section-elevenlabs", "section-monday", "section-airtable"],
     },
     {
       id: "experimental",
@@ -1337,6 +1340,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       "section-git-sync",
       "section-terminology",
       "section-termbase-sharing",
+      "section-elevenlabs",
       "section-monday",
       "section-airtable",
       "section-ai-metrics",
@@ -1445,7 +1449,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
               <DialogTitle>{pageTitle}</DialogTitle>
               <DialogDescription>{pageDescription}</DialogDescription>
             </DialogHeader>
-            <DialogBody className="m-0 p-0">{loadingContent}</DialogBody>
+            <DialogBody className="isolate m-0 p-0">{loadingContent}</DialogBody>
           </DialogContent>
         </Dialog>
       )
@@ -2912,6 +2916,19 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
           />
         )}
 
+        {searchGroupLabel("section-elevenlabs")}
+        {sectionsToRender.some((s) => s.id === "section-elevenlabs") && (
+          <div id="section-elevenlabs">
+            {/* AQU-2811: the same connect card as Voice, so connecting or
+                disconnecting here is the same key (src/lib/audio/elevenlabs/key.ts). */}
+            <SettingsGroup label={t("projectSettings.section.elevenLabs")}>
+              <SettingsRow label={t("projectSettings.elevenLabs.keyLabel")} description={t("projectSettings.voice.elevenLabsHelp")} block>
+                <ElevenLabsConnectCard projectId={id} session={session} />
+              </SettingsRow>
+            </SettingsGroup>
+          </div>
+        )}
+
         {searchGroupLabel("section-monday")}
         {id && sectionsToRender.some((s) => s.id === "section-monday") && (
           <MondayIntegrationSection
@@ -2979,7 +2996,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
           <DialogTitle>{pageTitle}</DialogTitle>
           <DialogDescription>{pageDescription}</DialogDescription>
         </DialogHeader>
-        <DialogBody className="m-0 p-0">{settingsContent}</DialogBody>
+        <DialogBody className="isolate m-0 p-0">{settingsContent}</DialogBody>
       </DialogContent>
     </Dialog>
   ) : (

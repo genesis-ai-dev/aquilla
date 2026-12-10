@@ -8,7 +8,7 @@
 // kept around for chat/LLM/payments routes that haven't been ported.
 
 import { isElevationRequiredBody } from "@/lib/errors/user-error"
-import { notifyElevationRequiredIfCurrent } from "@/lib/frontier/elevation"
+import { rememberProjectIfSessionCurrent } from "@/lib/frontier/elevation"
 import {
   SYNC_TOKEN_REFRESH_SAFETY_MS,
   hasSharedMint,
@@ -123,11 +123,7 @@ async function fetchSyncTokenRequest(
   if (!res.ok) {
     const errBody = await res.text().catch(() => "")
     const err = new SyncTokenError(res.status, errBody)
-    // OPS-44: raise the step-up prompt here, at the one fetch every sync-token
-    // caller shares, rather than in each of them. Before this, an un-elevated
-    // admin opening a project they reach only through platform power saw
-    // nothing but console warnings.
-    if (err.elevationRequired) await notifyElevationRequiredIfCurrent(jwt, { kind: "sync-token", projectId })
+    if (err.elevationRequired) await rememberProjectIfSessionCurrent(jwt, projectId)
     throw err
   }
   return (await res.json()) as SyncTokenResponse

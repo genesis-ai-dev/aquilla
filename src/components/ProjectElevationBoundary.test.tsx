@@ -114,7 +114,7 @@ describe("ProjectElevationBoundary", () => {
 
     renderAt("/project/p1/editor", <CellsReader />)
     expect(await screen.findByText("cells unavailable")).toBeInTheDocument()
-    expect(isElevationRequired()).toBe(true)
+    expect(isElevationRequired()).toBe(false)
 
     elevated = true
     act(() => notifyElevationGranted())

@@ -1,3 +1,6 @@
+import { Button } from "@/components/ui/button"
+import { notifyElevationRequired } from "@/lib/errors/elevation-required-signal"
+import { ELEVATION_HOLD_REASON } from "@/lib/sync/outbox-types"
 import { forwardRef } from "react"
 import { cn } from "@/lib/utils"
 import { OutboxInspectorPopover } from "./OutboxInspectorPopover"
@@ -126,13 +129,32 @@ export function OutboxSyncIndicator({
 
   if (!records) return trigger
 
+  const heldProjects = new Set(records
+    .filter((record) => record.status === "pending" && record.lastError?.status === 403
+      && record.lastError.reason === ELEVATION_HOLD_REASON)
+    .map((record) => record.event.projectId))
+
   return (
-    <OutboxInspectorPopover
-      trigger={trigger}
-      records={records}
-      pendingCount={pendingCount}
-      onRetryNow={onRetryNow}
-    />
+    <>
+      <OutboxInspectorPopover
+        trigger={trigger}
+        records={records}
+        pendingCount={pendingCount}
+        onRetryNow={onRetryNow}
+      />
+      {heldProjects.size > 0 && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 px-2 text-xs"
+          onClick={() => {
+            for (const id of heldProjects) notifyElevationRequired({ kind: "sync-token", projectId: id })
+          }}
+        >
+          {t("nav.outbox.verifyToSync")}
+        </Button>
+      )}
+    </>
   )
 }
 

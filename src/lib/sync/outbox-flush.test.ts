@@ -1,3 +1,4 @@
+import { ELEVATION_HOLD_REASON } from "./outbox-types"
 /**
  * Unit tests for outbox-flush.ts
  *
@@ -17,7 +18,6 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import {
-  ELEVATION_HOLD_REASON,
   flushOutboxBatch,
   flushOutboxUntilSettled,
   releaseElevationHolds,

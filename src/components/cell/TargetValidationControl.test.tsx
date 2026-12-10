@@ -160,8 +160,37 @@ describe("TargetValidationControl", () => {
       expect(onValidationChange).not.toHaveBeenCalled()
     })
 
-    // The named-validator list is deliberately not named, as audio does not.
-    it("reads as unavailable when the minimum role or validator list excludes the reader", async () => {
+    it("names the minimum role that blocks validation", async () => {
+      render(
+        <TargetValidationControl
+          cellRef="Mark 1:1" hasContent validationStatus="none" activeValidators={[]}
+          validationHistory={[]} currentUsername="alice" validationRequirement={1}
+          canValidate={false} canValidateThisCell={false} blockedReason="role"
+          validationRoleFloor="project_lead" onValidationChange={vi.fn()}
+        />,
+      )
+      await expectDisabledNote(
+        screen.getByRole("button"),
+        "Validation on this project is limited to Project Leads and above.",
+      )
+    })
+
+    it("says only named validators can validate when the reader is off the list", async () => {
+      render(
+        <TargetValidationControl
+          cellRef="Mark 1:1" hasContent validationStatus="none" activeValidators={[]}
+          validationHistory={[]} currentUsername="alice" validationRequirement={1}
+          canValidate canValidateThisCell={false} blockedReason="allowlist"
+          onValidationChange={vi.fn()}
+        />,
+      )
+      await expectDisabledNote(
+        screen.getByRole("button"),
+        "Only named validators can validate on this project.",
+      )
+    })
+
+    it("keeps the general unavailable note when the rule cannot be named", async () => {
       render(
         <TargetValidationControl
           cellRef="Mark 1:1" hasContent validationStatus="none" activeValidators={[]}

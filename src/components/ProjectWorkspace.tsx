@@ -20258,7 +20258,7 @@ export function ProjectWorkspace() {
     })
     items.push({
       id: "file-export",
-      label: "Export",
+      label: t("nav.workspaceActions.export"),
       icon: Download,
       onClick: openExportFlow,
     })
@@ -21642,6 +21642,7 @@ export function ProjectWorkspace() {
               validationRequirement: readValidationCount(project),
               // AQU-1463: an archived lane takes no validations from anyone.
               canValidate: !laneWriteFrozen && canPerform("cell.validate", project.syncRole?.level ?? null),
+              validationRoleFloor: project.validationRoleFloor,
               onValidationChange: handleAgentValidationChange,
               onCellValidated: handleCellValidated,
               cellLockHolders,

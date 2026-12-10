@@ -505,6 +505,12 @@ const PREFERENCE_SECTIONS: PreferenceSection[] = [
 /** Nested nav groups after the inline General card. */
 const PREFERENCE_GROUPS = ["AI & personalization", "Account"] as const
 
+/** The heading each group shows. The names above are ids the sections match on, not copy. */
+const PREFERENCE_GROUP_LABEL_KEYS: Record<(typeof PREFERENCE_GROUPS)[number], MessageKey> = {
+  "AI & personalization": "onboarding.preferences.group.aiPersonalization",
+  Account: "onboarding.preferences.group.account",
+}
+
 const preferenceIndexScroll = new Map<string, number>()
 
 /** The index: inline General card + grouped navigation rows for nested sections. */
@@ -544,7 +550,7 @@ function PreferencesIndex({ modal = false, backgroundLocation }: { modal?: boole
       <div className="flex flex-col gap-12">
         <GeneralSection workspaceHint={hints.workspace} backgroundLocation={backgroundLocation} />
         {PREFERENCE_GROUPS.map((group) => (
-          <NavList key={group} label={group}>
+          <NavList key={group} label={t(PREFERENCE_GROUP_LABEL_KEYS[group])}>
             {PREFERENCE_SECTIONS.filter((s) => s.group === group && (!s.tauriOnly || isTauriRuntime())).map((s) => (
               <NavRow
                 key={s.slug}

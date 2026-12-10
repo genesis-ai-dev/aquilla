@@ -6587,10 +6587,11 @@ function EditorRow({
   // cell greys the toggle instead of offering a guaranteed-403 validate. Unscoped
   // members (empty scopes) → always in scope, so this is a no-op for them.
   // AQU-1571: and the project's own text rules, which the server enforces on
-  // every vote — its minimum role and named-validator list ("policy"), and
-  // "Allow self-validation" off on a line whose latest change in this lane is
-  // the viewer's ("self"). Mirrored here so the check is greyed with the
-  // reason instead of sending a vote that comes back as a red "1 failed".
+  // every vote — its minimum role ("role"), its named-validator list
+  // ("allowlist"), and "Allow self-validation" off on a line whose latest
+  // change in this lane is the viewer's ("self"). Mirrored here so the check
+  // is greyed with the reason instead of sending a vote that comes back as a
+  // red "1 failed".
   const textBlock = textValidationBlock(cell, project, { roleLevel: project.syncRole?.level ?? null, username })
   const canValidateThisCell = canValidate && isInMemberScope(myScopes, cell.fileId, activeLane) && textBlock === null
   // AQU-777: this cell's own attachments, read out of the file-wide map the
@@ -6617,7 +6618,11 @@ function EditorRow({
   // and AQU-1154 already took presence out of the write path, so nothing about
   // who may commit changes with the mode.
   const lowMemoryActive = useLowMemoryActive()
-  const remoteCellPresence = useCellPresence(lowMemoryActive ? null : presenceStore, cell.id)
+  const cellPeers = useCellPresence(lowMemoryActive ? null : presenceStore, cell.id)
+  const remoteCellPresence = useMemo(
+    () => cellPeers.filter((peer) => peer.currentLane === undefined || peer.currentLane === activeLane),
+    [cellPeers, activeLane],
+  )
   // A focus lock admits one active writer. Prefer its newest ephemeral draft
   // so the read surface and remote caret advance together between commits.
   const remoteDraftText = useMemo(() => {
@@ -6638,6 +6643,7 @@ function EditorRow({
   const liveRemoteDraft = remoteDraftText || undefined
   const [heldRemoteDraft, setHeldRemoteDraft] = useState<{
     text: string
+    lane: string
     targetEventIdAtStart: string | null
     translatedAtStart: string | null
   } | null>(null)
@@ -6646,24 +6652,25 @@ function EditorRow({
     const translated = cell.translated ?? null
     setHeldRemoteDraft((cur) => {
       const rowChanged = cur !== null
-        && (cur.targetEventIdAtStart !== targetEventId || cur.translatedAtStart !== translated)
+        && (cur.lane !== activeLane || cur.targetEventIdAtStart !== targetEventId || cur.translatedAtStart !== translated)
       const base = rowChanged ? null : cur
       if (liveRemoteDraft === undefined) return base
       if (base && base.text === liveRemoteDraft) return base
       return {
         text: liveRemoteDraft,
+        lane: activeLane,
         targetEventIdAtStart: base?.targetEventIdAtStart ?? targetEventId,
         translatedAtStart: base?.translatedAtStart ?? translated,
       }
     })
-  }, [liveRemoteDraft, cell.targetEventId, cell.translated])
+  }, [activeLane, liveRemoteDraft, cell.targetEventId, cell.translated])
   const holdingRemoteDraft = liveRemoteDraft === undefined && heldRemoteDraft !== null
   useEffect(() => {
     if (!holdingRemoteDraft) return
     const timer = setTimeout(() => setHeldRemoteDraft(null), REMOTE_DRAFT_HOLD_MS)
     return () => clearTimeout(timer)
   }, [holdingRemoteDraft])
-  const overlayDraftText = liveRemoteDraft ?? heldRemoteDraft?.text
+  const overlayDraftText = liveRemoteDraft ?? (heldRemoteDraft?.lane === activeLane ? heldRemoteDraft.text : undefined)
   // AQU-1634: the rule card is one app-wide surface, so its open state lives in
   // a shared store rather than per-row state — opening another row's underline
   // replaces the open card instead of stacking a second one.
@@ -9072,6 +9079,7 @@ function EditorRow({
       canValidate={canValidate}
       canValidateThisCell={canValidateThisCell}
       blockedReason={textBlock}
+      validationRoleFloor={project.validationRoleFloor}
       onValidationChange={emitValidationChange}
     />
   )

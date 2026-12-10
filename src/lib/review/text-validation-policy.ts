@@ -86,9 +86,10 @@ export function isOwnTextEdit(
   return editor != null && editor !== "" && editor === username
 }
 
-/** Why the viewer may not add a text vote on a line: a project rule about who
- *  validates ("policy"), or the line is their own latest change ("self"). */
-export type TextValidationBlock = "policy" | "self"
+/** Why the viewer may not add a text vote on a line.
+ *  "role" / "allowlist" name the project rule. "policy" is a project rule this
+ *  client cannot name. "self" is the viewer's own latest change. */
+export type TextValidationBlock = "role" | "allowlist" | "policy" | "self"
 
 /**
  * The line-level answer: the project rules first, then self-validation —
@@ -99,7 +100,8 @@ export function textValidationBlock(
   project: Pick<ProjectRecord, "validationRoleFloor" | "validationNamedUsers" | "allowSelfValidation">,
   policy: TextValidationPolicy,
 ): TextValidationBlock | null {
-  if (!textValidationScope(project, policy).canValidate) return "policy"
+  const scope = textValidationScope(project, policy)
+  if (!scope.canValidate) return scope.reason ?? "policy"
   if (isOwnTextEdit(cell, policy.username, project.allowSelfValidation)) return "self"
   return null
 }
@@ -109,7 +111,8 @@ export interface TextVoteGate {
   /** May the viewer add a text vote on this line right now? */
   canValidate: boolean
   /** When a project rule is the reason they may not, which one (the control's
-   *  tooltip). Null when the reason is their role or scope, or there is none. */
+   *  note). Null when their role cannot validate, the line is outside their
+   *  scope, or there is no project rule in the way. */
   block: TextValidationBlock | null
 }
 

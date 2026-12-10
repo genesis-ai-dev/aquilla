@@ -12,7 +12,6 @@ import type { HealthDisplaySpan } from "@/lib/richtext/rule-ranges"
 import type { CellIssueLine } from "@/lib/rules/cell-issue-summary"
 
 export type FastIsoEngineVersion = "latest" | "2.1.0" | "1.2.0"
-export type FastNatEngineVersion = "latest" | "1.0.0"
 
 export const FASTISO_INDEX_CAP = 1000
 export const FASTISO_MAX_LEXICAL_PAIRS = 12000
@@ -502,16 +501,6 @@ export function extractPlainHealthSignals(args: {
   }
 
   return lines
-}
-
-/**
- * Format FastIso breakdown + optional span report into `CellIssueLine`s.
- */
-export function formatFastIsoIssueLines(
-  breakdown: ScoreBreakdown,
-  spanReport?: SpanAnomalyReport,
-): CellIssueLine[] {
-  return formatDualHealthIssueLines({ isoBreakdown: breakdown, isoSpanReport: spanReport })
 }
 
 /**

@@ -57,16 +57,6 @@ export function selectSpreadFiles(
   return out
 }
 
-export function clearProjectCorpusCache(projectId?: string): void {
-  if (!projectId) {
-    corpusCache.clear()
-    return
-  }
-  for (const key of corpusCache.keys()) {
-    if (key.startsWith(`${projectId}|`)) corpusCache.delete(key)
-  }
-}
-
 /**
  * Fetch a representative cross-file validated corpus for `projectId` using the
  * existing deployed sync-worker read API (`GET /files` + `GET /files/:id/cells`).

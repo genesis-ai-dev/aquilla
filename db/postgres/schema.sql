@@ -785,6 +785,30 @@ CREATE TABLE IF NOT EXISTS feedback_routes (
 );
 CREATE INDEX IF NOT EXISTS idx_feedback_routes_org ON feedback_routes(org_id);
 
+-- Addresses we no longer send mail to (migration 0220). auth-worker's cron
+-- copies permanent failures from Cloudflare's send log here; both workers drop
+-- these recipients before sending (db/shared/email-suppressions.ts). Active
+-- while cleared_at is NULL or older than last_failed_at.
+CREATE TABLE IF NOT EXISTS email_suppressions (
+    email           TEXT PRIMARY KEY,
+    reason          TEXT NOT NULL,
+    detail          TEXT,
+    last_sender     TEXT,
+    last_subject    TEXT,
+    first_failed_at TIMESTAMPTZ NOT NULL,
+    last_failed_at  TIMESTAMPTZ NOT NULL,
+    cleared_at      TIMESTAMPTZ,
+    cleared_by      BIGINT REFERENCES users(id) ON DELETE SET NULL
+);
+
+-- When each address last received our mail (migration 0221), from the same send
+-- log. Proves the inbox exists, NOT that the account holder controls it: never
+-- set users.email_verified_at from it.
+CREATE TABLE IF NOT EXISTS email_deliveries (
+    email             TEXT PRIMARY KEY,
+    last_delivered_at TIMESTAMPTZ NOT NULL
+);
+
 CREATE TABLE files (
     id             TEXT PRIMARY KEY,
     project_id     TEXT NOT NULL,
@@ -3399,3 +3423,10 @@ CREATE TABLE IF NOT EXISTS account_security_attempts (
  attempts INTEGER NOT NULL,
  PRIMARY KEY(user_id,deployment)
 );
+
+-- 0219_org_created_accounts.sql: who made an account for someone else, and for
+-- which organization; and how a set-password link reached its holder. See the
+-- migration for the rules (auth-worker routes/org-accounts.ts enforces them).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS created_by_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS created_in_org_id BIGINT;
+ALTER TABLE password_reset_tokens ADD COLUMN IF NOT EXISTS origin TEXT;

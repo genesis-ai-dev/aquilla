@@ -133,6 +133,8 @@ export type RateLimitKind =
   | "email_verification_resend"
   | "email_change_confirm"
   | "email_change_destination"
+  | "org_account_create"
+  | "org_account_rescue"
   | "second_factor_code"
 
 // [Pen test] Auth & session (2026-11-30). The email-change code is six digits

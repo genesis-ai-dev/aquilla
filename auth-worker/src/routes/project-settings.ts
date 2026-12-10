@@ -1166,6 +1166,10 @@ projectSettings.post(
           language: lane.language,
           legacyTag: lane.legacyTag,
         })),
+      }, async (tx, laneId) => {
+        await grantFirstTargetLane(tx, projectId, { laneId }, user.id)
+        await grantCreatedLaneToActor(tx, projectId, laneId, user.id)
+        if (offered) await applyNewLaneGrants(tx, projectId, laneId, offered, picks, user.id)
       })
     } catch (e) {
       // [Pen test] never echo driver text (can name tables/columns) to the client.
@@ -1176,22 +1180,6 @@ projectSettings.post(
       const status = created.problem === "duplicate" ? 409 : 400
       const error = created.problem === "duplicate" ? "duplicate_name" : created.problem
       return c.json({ error }, status)
-    }
-    // AQU-2355: a lane grant grants only the lanes it lists. Under the read
-    // wall the new lane reaches Maintainers and Owners by role, its creator,
-    // and the people and teams picked in this step — nobody else. A project's
-    // FIRST target lane still goes to the members it already has, who could
-    // not have held a grant for a lane that did not exist.
-    try {
-      await grantFirstTargetLane(c.env.AQUILLA_PG, projectId, { laneId: created.laneId }, user.id)
-      await grantCreatedLaneToActor(c.env.AQUILLA_PG, projectId, created.laneId, user.id)
-      if (offered) {
-        await applyNewLaneGrants(c.env.AQUILLA_PG, projectId, created.laneId, offered, picks, user.id)
-      }
-    } catch (e) {
-      // [Pen test] never echo driver text (can name tables/columns) to the client.
-      console.error("[project-settings] write failed:", e)
-      return c.json({ error: "write failed" }, 500)
     }
     // AQU-1594: the lane row is the registry. Do not mirror the tag into
     // settings.targetLanes.

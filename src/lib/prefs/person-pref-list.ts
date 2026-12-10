@@ -44,6 +44,10 @@ function offByDefault(serverKey: string, deviceKey: string): PersonPrefSpec<bool
   }
 }
 
+export const showCellExamplesPref = definePersonPref(
+  onByDefault("editor.showCellExamples", "aq.show-cell-examples.v1", "off"),
+)
+
 const COUNTDOWN_SPEEDS = new Set<string>(["off", "fast", "normal", "slow"])
 
 // ── The recorder ─────────────────────────────────────────────────────────

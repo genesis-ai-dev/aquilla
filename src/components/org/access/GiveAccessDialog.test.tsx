@@ -58,6 +58,13 @@ const preview = (over: Partial<GrantPreview> = {}): GrantPreview => ({
   ...over,
 })
 
+vi.mock("@/lib/frontier/members", () => ({
+  lookupUser: (_jwt: string, name: string) => Promise.resolve(name === "outsider" ? { id: 501, username: "outsider" } : null),
+}))
+vi.mock("@/hooks/useUserSearch", () => ({
+  useUserSearch: (query: string) => ({ query, results: [], isLoading: false, needsMorePrefix: false, lastFetchOk: true }),
+}))
+
 function renderDialog(props: Partial<GiveAccessDialogProps> = {}) {
   const onOpenChange = vi.fn()
   const onGranted = vi.fn()
@@ -163,13 +170,23 @@ describe("GiveAccessDialog", () => {
     submitGrant.mockResolvedValue()
     const { user } = renderDialog({ initialPlace: { type: "project", id: "p1" }, initialRoleLevel: 300 })
     await user.click(screen.getByTestId("give-person"))
-    await user.type(await screen.findByPlaceholderText("Search people or type an email"), "New@Example.com")
+    await user.type(await screen.findByPlaceholderText("Type a name, username or email"), "New@Example.com")
     await user.click(await screen.findByRole("option", { name: "Invite new@example.com" }))
     await waitFor(() => expect(fetchGrantPreview).toHaveBeenCalledWith("jwt", 1, expect.objectContaining({ person: { email: "new@example.com" } })))
     await waitFor(() => expect(screen.getByTestId("give-access-submit")).toHaveTextContent("Send invite"))
     await waitFor(() => expect(screen.getByTestId("give-access-submit")).toBeEnabled())
     await user.click(screen.getByTestId("give-access-submit"))
     await waitFor(() => expect(submitGrant).toHaveBeenCalledWith("jwt", 1, expect.objectContaining({ person: { kind: "invite", email: "new@example.com" } })))
+  })
+
+  it("asks the dry run about someone outside the organization by username: their userId is refused there", async () => {
+    fetchGrantPreview.mockResolvedValue({ ok: true, preview: preview() })
+    const { user } = renderDialog({ initialPlace: { type: "project", id: "p1" }, initialRoleLevel: 300 })
+    await user.click(screen.getByTestId("give-person"))
+    await user.type(await screen.findByPlaceholderText("Type a name, username or email"), "outsider")
+    await user.click(await screen.findByRole("option", { name: "outsider" }))
+    await waitFor(() => expect(fetchGrantPreview).toHaveBeenCalledWith("jwt", 1, expect.objectContaining({ person: { username: "outsider" } })))
+    await waitFor(() => expect(screen.getByTestId("give-access-submit")).toBeEnabled())
   })
 
   it("an invite cannot go to a team: the team is greyed with the reason", async () => {

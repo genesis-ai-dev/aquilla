@@ -18,6 +18,33 @@ export async function connectionRequest<T>(jwt: string, path: string, body: obje
   return response.json() as Promise<T>
 }
 
+/** A connection the user approved that its agent has not collected yet. */
+export interface UncollectedGrant {
+  id: string
+  agentName: string
+  mode: "ask" | "act"
+  orgId: string | null
+  projectId: string | null
+  expiresAt: string
+}
+export async function listUncollectedGrants(jwt: string): Promise<UncollectedGrant[]> {
+  const response = await fetchWithTimeout(`${AUTH_BASE}/api/v2/agent-connect/grants`, {
+    headers: { Authorization: `Bearer ${jwt}` },
+  })
+  if (!response.ok) throw new Error(String(response.status))
+  return ((await response.json()) as { grants: UncollectedGrant[] }).grants
+}
+/** "gone" means there was nothing left to revoke: the agent collected its
+ * credential first, or the approval expired. */
+export async function revokeUncollectedGrant(jwt: string, id: string): Promise<"revoked" | "gone"> {
+  const response = await fetchWithTimeout(`${AUTH_BASE}/api/v2/agent-connect/grants/${encodeURIComponent(id)}`, {
+    method: "DELETE", headers: { Authorization: `Bearer ${jwt}` },
+  })
+  if (response.status === 404) return "gone"
+  if (!response.ok) throw new Error(String(response.status))
+  return "revoked"
+}
+
 /** An MCP host's authorization request as the consent page described it. */
 export interface McpOAuthClient {
   /** Self-declared; never shown without clientHost. */
@@ -88,7 +115,7 @@ If you know the project ID, include project_id. Otherwise I will choose the proj
 
 Keep device_code private in your runtime. Show me verification_uri_complete and user_code so I can open Aquilla, compare the code, and approve access. Open that link in my browser if possible. Never approve the connection or confirm the code on my behalf.
 
-Poll ${connect}/token with client_id "aquilla-agent", grant_type "urn:ietf:params:oauth:grant-type:device_code", and device_code. Wait the returned interval between polls. On authorization_pending continue; on slow_down increase the interval by 5 seconds; stop on access_denied or expired_token. The request expires after 10 minutes. Run the polling loop in the background if your tool calls time out. If polling stops before I approve, keep device_code and wait: after approving I will paste you a message saying so, and one token request will then return the credential.
+Poll ${connect}/token with client_id "aquilla-agent", grant_type "urn:ietf:params:oauth:grant-type:device_code", and device_code. Wait the returned interval between polls. On authorization_pending continue; on slow_down increase the interval by 5 seconds; stop on access_denied or expired_token. The request expires after 24 hours. Run the polling loop in the background if your tool calls time out. If polling stops before I approve, keep device_code and wait: after approving I will paste you a message saying so, and one token request will then return the credential.
 
 Store access_token directly in your secure credential store or a local file readable only by its owner. Do not print it, paste it into chat, put it in command arguments, or ask me to configure an environment variable. If you cannot securely store and use credentials, explain that limitation before requesting access. The credential does not expire; it keeps working until I revoke it in Aquilla.
 

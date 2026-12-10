@@ -1965,6 +1965,8 @@ export const hi: Catalog = {
   "editor.validation.notValidatedTooltip": "पाठ नहीं जाँचा — जाँचने के लिए क्लिक करें",
   "editor.validation.outOfScopeTooltip": "आपकी सौंपी फ़ाइलों या भाषा लेन के बाहर",
   "editor.validation.unavailableTooltip": "पाठ जाँच उपलब्ध नहीं",
+  "editor.validation.roleFloorTooltip": "इस प्रोजेक्ट में केवल {role} और उनसे ऊपर की भूमिकाएँ पाठ जाँच सकती हैं।",
+  "editor.validation.namedValidatorsOnlyTooltip": "केवल वे लोग पाठ जाँच सकते हैं जिनके नाम इस प्रोजेक्ट की सेटिंग्स में दिए गए हैं।",
   "editor.validation.ownEditTooltip": "आपने इस पाठ का नवीनतम बदलाव किया, इसलिए किसी और को उसे जाँचना होगा",
   "editor.validation.noContentTooltip": "जाँचने को कोई पाठ नहीं",
   "editor.validation.ariaNoContent": "जाँचने को कोई पाठ नहीं — {ref}।",

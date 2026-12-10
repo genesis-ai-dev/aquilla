@@ -1943,6 +1943,8 @@ export const id: Catalog = {
   "editor.validation.notValidatedTooltip": "Teks belum divalidasi — klik untuk memvalidasi",
   "editor.validation.outOfScopeTooltip": "Di luar file atau jalur bahasa yang ditugaskan kepada Anda",
   "editor.validation.unavailableTooltip": "Validasi teks tidak tersedia",
+  "editor.validation.roleFloorTooltip": "Di proyek ini, hanya {role} dan peran di atasnya yang dapat memvalidasi teks.",
+  "editor.validation.namedValidatorsOnlyTooltip": "Hanya orang yang disebutkan di pengaturan proyek ini yang dapat memvalidasi teks.",
   "editor.validation.ownEditTooltip": "Anda yang terakhir mengubah teks ini, jadi orang lain harus memvalidasinya",
   "editor.validation.noContentTooltip": "Tidak ada teks untuk divalidasi",
   "editor.validation.ariaNoContent": "Tidak ada teks untuk divalidasi — {ref}.",

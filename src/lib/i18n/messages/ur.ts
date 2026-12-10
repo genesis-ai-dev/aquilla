@@ -1966,6 +1966,8 @@ export const ur: Catalog = {
   "editor.validation.notValidatedTooltip": "متن کی تصدیق نہیں — تصدیق کے لیے کلک کریں",
   "editor.validation.outOfScopeTooltip": "آپ کی تفویض شدہ فائلوں یا زبان کی لینوں سے باہر",
   "editor.validation.unavailableTooltip": "متن کی تصدیق دستیاب نہیں",
+  "editor.validation.roleFloorTooltip": "اس پراجیکٹ میں صرف {role} اور ان سے اوپر والے متن کی تصدیق کر سکتے ہیں۔",
+  "editor.validation.namedValidatorsOnlyTooltip": "صرف وہ لوگ متن کی تصدیق کر سکتے ہیں جن کے نام اس پراجیکٹ کی سیٹنگز میں درج ہیں۔",
   "editor.validation.ownEditTooltip": "اس متن کی تازہ ترین تبدیلی آپ نے کی ہے، اس لیے تصدیق کسی اور کو کرنی ہو گی",
   "editor.validation.noContentTooltip": "تصدیق کے لیے کوئی متن نہیں",
   "editor.validation.ariaNoContent": "تصدیق کے لیے کوئی متن نہیں — {ref}۔",

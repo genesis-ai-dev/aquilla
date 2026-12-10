@@ -1963,6 +1963,8 @@ export const ha: Catalog = {
   "editor.validation.notValidatedTooltip": "Ba a tabbatar da rubutu ba — ku danna don tabbatarwa",
   "editor.validation.outOfScopeTooltip": "Wajen fayiloli ko hanyoyin harshe da aka sanya muku",
   "editor.validation.unavailableTooltip": "Tabbatar da rubutu ba ya samuwa",
+  "editor.validation.roleFloorTooltip": "A wannan aikin, {role} da waɗanda ke sama da su ne kaɗai za su iya tabbatar da rubutu.",
+  "editor.validation.namedValidatorsOnlyTooltip": "Mutanen da aka ambata a saitunan wannan aikin ne kaɗai za su iya tabbatar da rubutu.",
   "editor.validation.ownEditTooltip": "Ku ne kuka yi canjin ƙarshe a wannan rubutu, don haka wani ne zai tabbatar da shi",
   "editor.validation.noContentTooltip": "Babu rubutu da za a tabbatar",
   "editor.validation.ariaNoContent": "Babu rubutu da za a tabbatar — {ref}.",

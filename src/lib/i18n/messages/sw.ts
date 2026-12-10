@@ -1966,6 +1966,8 @@ export const sw: Catalog = {
   "editor.validation.notValidatedTooltip": "Maandishi hayajathibitishwa — bofya kuthibitisha",
   "editor.validation.outOfScopeTooltip": "Nje ya faili au njia za lugha ulizokabidhiwa",
   "editor.validation.unavailableTooltip": "Uthibitishaji wa maandishi haupatikani",
+  "editor.validation.roleFloorTooltip": "Katika mradi huu, ni {role} na walio juu yao pekee wanaoweza kuthibitisha maandishi.",
+  "editor.validation.namedValidatorsOnlyTooltip": "Ni watu waliotajwa katika mipangilio ya mradi huu pekee wanaoweza kuthibitisha maandishi.",
   "editor.validation.ownEditTooltip": "Ulifanya mabadiliko ya mwisho kwenye maandishi haya, hivyo mtu mwingine lazima ayathibitishe",
   "editor.validation.noContentTooltip": "Hakuna maandishi ya kuthibitisha",
   "editor.validation.ariaNoContent": "Hakuna maandishi ya kuthibitisha — {ref}.",

@@ -1956,6 +1956,8 @@ export const ms: Catalog = {
   "editor.validation.notValidatedTooltip": "Belum disahkan — klik untuk sahkan",
   "editor.validation.outOfScopeTooltip": "Di luar fail atau laluan tugasan anda",
   "editor.validation.unavailableTooltip": "Pengesahan tidak tersedia",
+  "editor.validation.roleFloorTooltip": "Dalam projek ini, hanya {role} dan peranan di atasnya boleh mengesahkan teks.",
+  "editor.validation.namedValidatorsOnlyTooltip": "Hanya orang yang dinamakan dalam tetapan projek ini boleh mengesahkan teks.",
   "editor.validation.ownEditTooltip": "Anda membuat perubahan terkini pada teks ini, jadi orang lain mesti mengesahkannya",
   "editor.validation.noContentTooltip": "Tiada teks untuk disahkan",
   "editor.validation.ariaNoContent": "Tiada teks untuk disahkan — {ref}.",

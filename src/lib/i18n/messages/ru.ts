@@ -1966,6 +1966,8 @@ export const ru: Catalog = {
   "editor.validation.notValidatedTooltip": "Текст не подтверждён — нажмите, чтобы подтвердить",
   "editor.validation.outOfScopeTooltip": "Вне назначенных вам файлов или языковых дорожек",
   "editor.validation.unavailableTooltip": "Подтверждение текста недоступно",
+  "editor.validation.roleFloorTooltip": "В этом проекте подтверждать текст могут только {role} и роли выше.",
+  "editor.validation.namedValidatorsOnlyTooltip": "Подтверждать текст могут только люди, указанные в настройках этого проекта.",
   "editor.validation.ownEditTooltip": "Последнее изменение этого текста внесли вы, поэтому подтвердить его должен кто-то другой",
   "editor.validation.noContentTooltip": "Нет текста для подтверждения",
   "editor.validation.ariaNoContent": "Нет текста для подтверждения — {ref}.",

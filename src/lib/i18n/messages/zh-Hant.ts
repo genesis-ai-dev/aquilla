@@ -1967,6 +1967,8 @@ export const zh_Hant: Catalog = {
   "editor.validation.notValidatedTooltip": "文字尚未驗證 — 按一下即可驗證",
   "editor.validation.outOfScopeTooltip": "不在您被指派的檔案或語言軌範圍內",
   "editor.validation.unavailableTooltip": "無法使用文字驗證",
+  "editor.validation.roleFloorTooltip": "在此專案中，只有{role}及以上角色可以驗證文字。",
+  "editor.validation.namedValidatorsOnlyTooltip": "只有此專案設定中指定的人員可以驗證文字。",
   "editor.validation.ownEditTooltip": "這段文字的最新變更是您做的，因此必須由其他人驗證",
   "editor.validation.noContentTooltip": "沒有可驗證的文字",
   "editor.validation.ariaNoContent": "沒有可驗證的文字 — {ref}。",

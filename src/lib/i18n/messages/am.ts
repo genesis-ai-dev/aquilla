@@ -1966,6 +1966,8 @@ export const am: Catalog = {
   "editor.validation.notValidatedTooltip": "ጽሑፍ አልተረጋገጠም — ለማረጋገጥ ጠቅ ያድርጉ",
   "editor.validation.outOfScopeTooltip": "ከተመደቡልዎ ፋይሎች ወይም የቋንቋ መስመሮች ውጪ",
   "editor.validation.unavailableTooltip": "የጽሑፍ ማረጋገጫ አይገኝም",
+  "editor.validation.roleFloorTooltip": "በዚህ ፕሮጀክት ውስጥ ጽሑፍን ማረጋገጥ የሚችሉት {role} እና ከዚያ በላይ ያሉት ብቻ ናቸው።",
+  "editor.validation.namedValidatorsOnlyTooltip": "ጽሑፍን ማረጋገጥ የሚችሉት በዚህ ፕሮጀክት ቅንብሮች ውስጥ የተሰየሙ ሰዎች ብቻ ናቸው።",
   "editor.validation.ownEditTooltip": "የዚህ ጽሑፍ የቅርብ ለውጥ እርስዎ አድርገውታል፣ ስለዚህ ሌላ ሰው ማረጋገጥ አለበት",
   "editor.validation.noContentTooltip": "የሚረጋገጥ ጽሑፍ የለም",
   "editor.validation.ariaNoContent": "የሚረጋገጥ ጽሑፍ የለም — {ref}።",

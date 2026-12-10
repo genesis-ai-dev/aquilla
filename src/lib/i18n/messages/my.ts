@@ -1960,6 +1960,8 @@ export const my: Catalog = {
   "editor.validation.notValidatedTooltip": "မစိစစ်ရသေး — စိစစ်ရန် နှိပ်ပါ",
   "editor.validation.outOfScopeTooltip": "သင့်အား တာဝန်ပေးထားသည့် ဖိုင် သို့မဟုတ် လိုင်းများ၏ ပြင်ပ",
   "editor.validation.unavailableTooltip": "စိစစ်ခြင်း မရနိုင်ပါ",
+  "editor.validation.roleFloorTooltip": "ဤပရောဂျက်တွင် {role} နှင့် ၎င်းအထက်ရှိသူများသာ စာသားကို အတည်ပြုနိုင်သည်။",
+  "editor.validation.namedValidatorsOnlyTooltip": "ဤပရောဂျက်၏ ဆက်တင်များတွင် အမည်ဖော်ပြထားသူများသာ စာသားကို အတည်ပြုနိုင်သည်။",
   "editor.validation.ownEditTooltip": "ဤစာသားကို နောက်ဆုံးပြောင်းလဲသူမှာ သင်ဖြစ်သဖြင့် အခြားသူတစ်ဦးက စိစစ်ရမည်",
   "editor.validation.noContentTooltip": "အတည်ပြုရန် စာသား မရှိပါ",
   "editor.validation.ariaNoContent": "အတည်ပြုရန် စာသား မရှိပါ — {ref}။",

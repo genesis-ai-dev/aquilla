@@ -1964,6 +1964,8 @@ export const pa: Catalog = {
   "editor.validation.notValidatedTooltip": "ਲਿਖਤ ਤਸਦੀਕ ਨਹੀਂ ਹੋਈ — ਤਸਦੀਕ ਲਈ ਕਲਿੱਕ ਕਰੋ",
   "editor.validation.outOfScopeTooltip": "ਤੁਹਾਡੀਆਂ ਨਿਰਧਾਰਤ ਫ਼ਾਈਲਾਂ ਜਾਂ ਭਾਸ਼ਾ ਲੇਨਾਂ ਤੋਂ ਬਾਹਰ",
   "editor.validation.unavailableTooltip": "ਲਿਖਤ ਤਸਦੀਕ ਉਪਲਬਧ ਨਹੀਂ",
+  "editor.validation.roleFloorTooltip": "ਇਸ ਪ੍ਰੋਜੈਕਟ ਵਿੱਚ ਸਿਰਫ਼ {role} ਅਤੇ ਉਨ੍ਹਾਂ ਤੋਂ ਉੱਪਰ ਵਾਲੇ ਹੀ ਲਿਖਤ ਦੀ ਤਸਦੀਕ ਕਰ ਸਕਦੇ ਹਨ.",
+  "editor.validation.namedValidatorsOnlyTooltip": "ਸਿਰਫ਼ ਉਹ ਲੋਕ ਲਿਖਤ ਦੀ ਤਸਦੀਕ ਕਰ ਸਕਦੇ ਹਨ ਜਿਨ੍ਹਾਂ ਦੇ ਨਾਂ ਇਸ ਪ੍ਰੋਜੈਕਟ ਦੀਆਂ ਸੈਟਿੰਗਾਂ ਵਿੱਚ ਹਨ.",
   "editor.validation.ownEditTooltip": "ਇਸ ਲਿਖਤ ਵਿੱਚ ਆਖ਼ਰੀ ਬਦਲਾਅ ਤੁਸੀਂ ਕੀਤਾ, ਇਸ ਲਈ ਕਿਸੇ ਹੋਰ ਨੂੰ ਤਸਦੀਕ ਕਰਨੀ ਪਵੇਗੀ",
   "editor.validation.noContentTooltip": "ਤਸਦੀਕ ਲਈ ਕੋਈ ਲਿਖਤ ਨਹੀਂ",
   "editor.validation.ariaNoContent": "ਤਸਦੀਕ ਲਈ ਕੋਈ ਲਿਖਤ ਨਹੀਂ — {ref}.",

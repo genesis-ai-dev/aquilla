@@ -1967,6 +1967,8 @@ export const ar: Catalog = {
   "editor.validation.notValidatedTooltip": "غير متحقَّق منه — انقر للتحقّق",
   "editor.validation.outOfScopeTooltip": "خارج الملفات أو المسارات المسندة إليك",
   "editor.validation.unavailableTooltip": "التحقّق غير متاح",
+  "editor.validation.roleFloorTooltip": "في هذا المشروع، لا يمكن التحقق من النص إلا لـ{role} ومن هم أعلى.",
+  "editor.validation.namedValidatorsOnlyTooltip": "لا يمكن التحقق من النص إلا للأشخاص المذكورين في إعدادات هذا المشروع.",
   "editor.validation.ownEditTooltip": "أنت من أجرى آخر تغيير على هذا النص، لذا يجب أن يتحقّق منه شخص آخر",
   "editor.validation.noContentTooltip": "لا يوجد نص للتحقق منه",
   "editor.validation.ariaNoContent": "لا يوجد نص للتحقق منه — {ref}.",

@@ -1953,6 +1953,8 @@ export const es: Catalog = {
   "editor.validation.notValidatedTooltip": "Texto no validado — haz clic para validar",
   "editor.validation.outOfScopeTooltip": "Fuera de tus archivos o carriles de idioma asignados",
   "editor.validation.unavailableTooltip": "Validación de texto no disponible",
+  "editor.validation.roleFloorTooltip": "En este proyecto, solo {role} y roles superiores pueden validar el texto.",
+  "editor.validation.namedValidatorsOnlyTooltip": "Solo las personas indicadas en la configuración de este proyecto pueden validar el texto.",
   "editor.validation.ownEditTooltip": "Hiciste el último cambio en este texto, así que otra persona debe validarlo",
   "editor.validation.noContentTooltip": "No hay texto para validar",
   "editor.validation.ariaNoContent": "No hay texto para validar — {ref}.",

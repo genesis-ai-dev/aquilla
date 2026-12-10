@@ -1965,6 +1965,8 @@ export const th: Catalog = {
   "editor.validation.notValidatedTooltip": "ยังไม่ได้ตรวจสอบ — คลิกเพื่อตรวจสอบ",
   "editor.validation.outOfScopeTooltip": "อยู่นอกไฟล์หรือช่องภาษาที่มอบหมายให้คุณ",
   "editor.validation.unavailableTooltip": "ไม่สามารถตรวจสอบได้",
+  "editor.validation.roleFloorTooltip": "ในโปรเจกต์นี้ มีเพียง{role}และบทบาทที่สูงกว่าเท่านั้นที่ตรวจสอบยืนยันข้อความได้",
+  "editor.validation.namedValidatorsOnlyTooltip": "มีเพียงผู้ที่ระบุชื่อไว้ในการตั้งค่าของโปรเจกต์นี้เท่านั้นที่ตรวจสอบยืนยันข้อความได้",
   "editor.validation.ownEditTooltip": "คุณเป็นผู้แก้ไขข้อความนี้ล่าสุด จึงต้องให้ผู้อื่นตรวจสอบยืนยัน",
   "editor.validation.noContentTooltip": "ไม่มีข้อความให้ตรวจสอบยืนยัน",
   "editor.validation.ariaNoContent": "ไม่มีข้อความให้ตรวจสอบยืนยัน — {ref}",

@@ -1965,6 +1965,8 @@ export const bn: Catalog = {
   "editor.validation.notValidatedTooltip": "টেক্সট যাচাই হয়নি — যাচাই করতে ক্লিক করুন",
   "editor.validation.outOfScopeTooltip": "আপনার বরাদ্দ করা ফাইল বা ভাষার লেনের বাইরে",
   "editor.validation.unavailableTooltip": "টেক্সট যাচাই পাওয়া যায় না",
+  "editor.validation.roleFloorTooltip": "এই প্রকল্পে কেবল {role} ও তার উপরের ভূমিকার লোকেরা টেক্সট যাচাই করতে পারেন।",
+  "editor.validation.namedValidatorsOnlyTooltip": "কেবল এই প্রকল্পের সেটিংসে যাঁদের নাম আছে, তাঁরাই টেক্সট যাচাই করতে পারেন।",
   "editor.validation.ownEditTooltip": "এই লেখার শেষ পরিবর্তন আপনার, তাই অন্য কাউকে যাচাই করতে হবে",
   "editor.validation.noContentTooltip": "যাচাই করার মতো কোনো লেখা নেই",
   "editor.validation.ariaNoContent": "যাচাই করার মতো কোনো লেখা নেই — {ref}।",

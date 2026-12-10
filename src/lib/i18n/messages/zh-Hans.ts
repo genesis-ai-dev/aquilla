@@ -1967,6 +1967,8 @@ export const zh_Hans: Catalog = {
   "editor.validation.notValidatedTooltip": "文本未验证——点击验证",
   "editor.validation.outOfScopeTooltip": "不在您被指派的文件或语言轨范围内",
   "editor.validation.unavailableTooltip": "文本验证不可用",
+  "editor.validation.roleFloorTooltip": "在此项目中，只有{role}及以上角色可以验证文本。",
+  "editor.validation.namedValidatorsOnlyTooltip": "只有此项目设置中指定的人员可以验证文本。",
   "editor.validation.ownEditTooltip": "此文本的最新更改是您做的，因此必须由其他人验证",
   "editor.validation.noContentTooltip": "没有可验证的文本",
   "editor.validation.ariaNoContent": "没有可验证的文本——{ref}。",

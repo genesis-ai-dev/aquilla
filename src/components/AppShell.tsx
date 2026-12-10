@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/resizable"
 import { useIsLgUp } from "@/hooks/useIsLgUp"
 import { useAppFrame } from "@/hooks/useAppFrame"
+import { usePhoneTyping } from "@/hooks/usePhoneTyping"
 import { useAppShellTitlebar } from "@/hooks/useAppShellTitlebar"
 
 export { useIsLgUp } from "@/hooks/useIsLgUp"
@@ -236,6 +237,13 @@ export function AppShell({
   // `html[data-app-frame]` while on screen: no document scroll, no title-bar band.
   useAppFrame()
 
+  // Phones, while a translation box has focus (keyboard up): the header, the
+  // file tabs and the status bar step aside and the frame fits the space
+  // above the keyboard (see the hook). Back as soon as the box loses focus
+  // or the keyboard closes.
+  const frameRef = useRef<HTMLDivElement | null>(null)
+  const phoneTyping = usePhoneTyping(frameRef)
+
   useEffect(() => {
     if (lgUp) setNavOpen(false)
   }, [lgUp])
@@ -270,7 +278,7 @@ export function AppShell({
           {main}
         </ErrorBoundary>
       </div>
-      {statusBar ? <div className="shrink-0">{statusBar}</div> : null}
+      {statusBar ? <div className={cn("shrink-0", phoneTyping && "hidden")}>{statusBar}</div> : null}
     </div>
   )
 
@@ -436,7 +444,7 @@ export function AppShell({
       <div
         data-slot="app-shell-header"
         {...headerProps}
-        className="flex h-[52px] min-h-[52px] shrink-0 items-center"
+        className={cn("flex h-[52px] min-h-[52px] shrink-0 items-center", phoneTyping && "hidden")}
       >
         {mobileNav ? (
           <div className="flex shrink-0 items-center pl-2" data-slot="app-shell-sidebar-trigger">
@@ -470,7 +478,7 @@ export function AppShell({
       </div>
       {aboveCard ? (
         <div className="mx-2 mb-2 flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="min-w-0 shrink-0 pb-1">{aboveCard}</div>
+          <div className={cn("min-w-0 shrink-0 pb-1", phoneTyping && "hidden")}>{aboveCard}</div>
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-background">
             {cardBody}
           </div>
@@ -491,7 +499,11 @@ export function AppShell({
   // card's main column (alongside any right aside) so they stay aligned with
   // the editor shell on both edges.
   return (
-    <div className="flex h-screen min-w-0 overflow-hidden bg-sidebar">
+    <div
+      ref={frameRef}
+      data-phone-typing={phoneTyping ? "" : undefined}
+      className={cn("flex h-screen min-w-0 overflow-hidden bg-sidebar", phoneTyping && "pt-2")}
+    >
       {useDockResize && !mobileNav ? (
         <ResizablePanelGroup orientation="horizontal" className="h-full w-full">
           <ResizablePanel

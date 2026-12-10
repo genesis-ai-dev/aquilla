@@ -3743,8 +3743,9 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
         data-testid="editor-chapter-row"
         // Phones: the chapter picker takes the first line and the view
         // controls wrap under it, instead of running off the right edge and
-        // squeezing the picker down to a bare chevron.
-        className={cn(EDITOR_SURFACE_TOOLBAR_CLASS, "max-md:flex-wrap")}
+        // squeezing the picker down to a bare chevron. While a box is being
+        // typed in on a phone (AppShell's data-phone-typing) it steps aside.
+        className={cn(EDITOR_SURFACE_TOOLBAR_CLASS, "max-md:flex-wrap in-data-phone-typing:hidden")}
       >
         {showMilestoneNav ? (
           <div className="hidden min-w-0 flex-1 lg:block" aria-hidden="true" />
@@ -3892,6 +3893,8 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
         <div ref={columnHeadersRef} data-testid="table-column-headers" className={cn(
             // relative: the AQU-2678 header grip is positioned on the Target track.
             "relative grid grid-cols-2 gap-2 overflow-hidden border-b border-border ps-2.5 pe-4 py-2 text-xs font-medium text-muted-foreground [scrollbar-gutter:stable]",
+            // Phones, while a box is being typed in (AppShell): out of the way.
+            "in-data-phone-typing:hidden",
             castGutter
               ? editorHeaderGridCols(true, extraTrackCount)
               : editorHeaderGridCols(false, extraTrackCount),

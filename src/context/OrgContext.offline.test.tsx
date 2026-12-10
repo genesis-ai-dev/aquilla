@@ -50,6 +50,8 @@ function reportConnectivity(online: boolean | null) {
 const LIVE_JWT = "header.eyJleHAiOjk5OTk5OTk5OTl9.sig"
 // exp: 1 (1970)
 const EXPIRED_JWT = "header.eyJleHAiOjF9.sig"
+// Same far-future exp, different token: a second account.
+const OTHER_LIVE_JWT = "header.eyJleHAiOjk5OTk5OTk5OTl9.other"
 
 const sessionState = {
   session: { jwt: LIVE_JWT, username: "anna", createdAt: "x" },
@@ -97,7 +99,7 @@ beforeEach(() => {
   fetchAccessibleProjects.mockReset()
   connectivityListeners.clear()
   currentConnectivity = null
-  sessionState.session.jwt = LIVE_JWT
+  sessionState.session = { jwt: LIVE_JWT, username: "anna", createdAt: "x" }
   vi.useRealTimers()
   resetConnectivityWaitForTests()
 })
@@ -243,6 +245,42 @@ describe("OrgProvider offline fallback (desktop)", () => {
     await act(async () => { answerDirectory({ ok: true, projects: [guestProject] }) })
     await waitFor(() => expect(screen.getByTestId("settled").textContent).toBe("yes"))
     expect(screen.getByTestId("guests").textContent).toBe("Guesthouse")
+  })
+
+  it("keeps the cached guest orgs when the org list is unreachable but the directory gets a 5xx", async () => {
+    // The two requests race; a 5xx from the edge on the directory says no
+    // more about these lists than it would on `/orgs`.
+    rememberOrgDirectory("anna", { orgs: [memberOrg], guestOrgs: [{ id: 9, name: "Guesthouse" }] })
+    listMyOrgs.mockRejectedValue(new TypeError("Failed to fetch"))
+    fetchAccessibleProjects.mockResolvedValue({ ok: false, reason: "error", status: 503 })
+    renderProvider()
+    await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("yes"))
+    expect(screen.getByTestId("guests").textContent).toBe("Guesthouse")
+    expect(screen.getByTestId("projects-error").textContent).toBe("none")
+  })
+
+  it("doesn't carry one account's cached view into the next account's first load", async () => {
+    rememberOrgDirectory("anna", { orgs: [memberOrg], guestOrgs: [] })
+    rememberOrgDirectory("ben", { orgs: [{ ...memberOrg, id: 2, name: "Bencorp" }], guestOrgs: [] })
+    listMyOrgs.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    fetchAccessibleProjects.mockResolvedValueOnce({ ok: false, reason: "unreachable" })
+    const tree = () => (
+      <MemoryRouter initialEntries={["/orgs/all"]}>
+        <OrgProvider><Probe /></OrgProvider>
+      </MemoryRouter>
+    )
+    const view = render(tree())
+    await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("yes"))
+
+    // Ben's first load gets a real server answer: that is an error for Ben,
+    // not a retry from Anna's cached view that a 5xx would keep.
+    listMyOrgs.mockRejectedValue(new UserError(500, "", "org"))
+    fetchAccessibleProjects.mockResolvedValue({ ok: true, projects: [] })
+    sessionState.session = { jwt: OTHER_LIVE_JWT, username: "ben", createdAt: "x" }
+    view.rerender(tree())
+    await waitFor(() => expect(screen.getByTestId("error").textContent).not.toBe("none"))
+    expect(screen.getByTestId("offline").textContent).toBe("no")
+    expect(screen.getByTestId("orgs").textContent).toBe("")
   })
 
   it("reports a directory failure as an error, not offline, when the org list loaded", async () => {

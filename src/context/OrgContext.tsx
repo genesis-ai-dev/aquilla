@@ -131,12 +131,16 @@ export function OrgProvider({ children }: { children: ReactNode }) {
   const [hydratedOrg, setHydratedOrg] = useState<OrgSummary | null>(null)
   // Desktop offline fallbacks: the org list and the guest orgs come from the
   // last online load instead of the server (see `offline` above).
-  const [orgsFromCache, setOrgsFromCache] = useState(false)
+  // Held as the account whose cached lists are showing, not a boolean: after an
+  // account switch the previous account's cached view must not count as the
+  // new account's, or its first load would be treated as a retry from it.
+  const [cacheOwner, setCacheOwner] = useState<string | null>(null)
+  const orgsFromCache = cacheOwner != null && cacheOwner === username
   const [cachedGuestOrgs, setCachedGuestOrgs] = useState<GuestOrg[] | null>(null)
   // Read by the fetches at call time: a retry from the cached lists keeps them
   // on screen instead of dropping consumers into their loading state.
-  const orgsFromCacheRef = useRef(false)
-  useEffect(() => { orgsFromCacheRef.current = orgsFromCache }, [orgsFromCache])
+  const cacheOwnerRef = useRef<string | null>(null)
+  useEffect(() => { cacheOwnerRef.current = cacheOwner }, [cacheOwner])
   // Re-renders when the token's `exp` passes, so the fetches below re-run and
   // pick the cached view (or sign-in) then, not on some later unrelated render.
   const jwtExpired = useJwtExpired(jwt)
@@ -184,7 +188,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     if (!jwt) {
       setOrgs([])
       setActiveOrgId(null)
-      setOrgsFromCache(false)
+      setCacheOwner(null)
       setResolvedOrgJwt(null)
       setLoading(false)
       return []
@@ -207,25 +211,25 @@ export function OrgProvider({ children }: { children: ReactNode }) {
       }
       if (cached && mode === "use") {
         applyOrgs(cached.orgs)
-        setOrgsFromCache(true)
+        setCacheOwner(username)
       } else {
         setOrgs([])
         setActiveOrgId(null)
-        setOrgsFromCache(false)
+        setCacheOwner(null)
       }
       setResolvedOrgJwt(jwt)
       setLoading(false)
       void notifySessionExpiredIfCurrent(jwt)
       return cached && mode === "use" ? cached.orgs : []
     }
-    const retryingFromCache = orgsFromCacheRef.current
+    const retryingFromCache = cacheOwnerRef.current != null && cacheOwnerRef.current === username
     if (!retryingFromCache) setLoading(true)
     setError(null)
     try {
       const list = await listMyOrgs(jwt)
       if (orgRequestRef.current !== requestId) return []
       applyOrgs(list)
-      setOrgsFromCache(false)
+      setCacheOwner(null)
       // Leaving the cached view: the online pages must wait for a directory
       // request that is still out rather than paint it as empty.
       if (retryingFromCache && projectsInFlightRef.current) setAccessibleProjectsLoading(true)
@@ -238,12 +242,12 @@ export function OrgProvider({ children }: { children: ReactNode }) {
       // while the origin is down is not the server answering for these lists.
       if (cached && keepsCachedView(e, retryingFromCache)) {
         applyOrgs(cached.orgs)
-        setOrgsFromCache(true)
+        setCacheOwner(username)
         return cached.orgs
       }
       setOrgs([])
       setActiveOrgId(null)
-      setOrgsFromCache(false)
+      setCacheOwner(null)
       if (e instanceof UserError && e.category === "session-expired") {
         // Guarded: a 401 from a JWT that re-login has since replaced must not
         // re-raise the banner (see lib/frontier/session-expiry.ts).
@@ -308,7 +312,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
 
     const requestId = ++projectsRequestRef.current
     // `cachedGuestOrgs` stays until the server answers (see `orgsFromCache`).
-    const retryingFromCache = orgsFromCacheRef.current
+    const retryingFromCache = cacheOwnerRef.current != null && cacheOwnerRef.current === username
     if (!retryingFromCache) setAccessibleProjectsLoading(true)
     // AQU-883: clear the previous failure up front so a retry drops consumers
     // back through their loading state instead of leaving a stale error card
@@ -338,14 +342,17 @@ export function OrgProvider({ children }: { children: ReactNode }) {
         // blocked/401/5xx directory fetch was indistinguishable from "you have
         // no shared projects" — guest orgs and shared projects just vanished.
         if (projectsRequestRef.current === requestId) {
-          // Unreachable: the cached guest orgs stand in, but only if the org
-          // list is cached too (`offline`). When `/orgs` answered, this is a
-          // directory failure like any other and the error is what shows.
-          // A retry from the cached view keeps them on a 5xx, as `refresh`
-          // does. The error is still recorded; it is masked while `offline`
-          // and shows if the org list leaves the cache.
+          // The cached guest orgs stand in on any failure but an auth answer.
+          // They are only shown while the org list is cached too (`offline`),
+          // so this needn't wait to learn how `/orgs` went (the two race):
+          // when `/orgs` answered, this is a directory failure like any other
+          // and the error is what shows. When it didn't, a 5xx here is no
+          // more an answer about these lists than in `refresh`, and dropping
+          // them would hide the downloaded guest-org projects' orgs. The
+          // error is still recorded; it is masked while `offline` and shows
+          // if the org list leaves the cache.
           setAccessibleProjects([])
-          setCachedGuestOrgs(cached && keepsCachedView(e, retryingFromCache) ? cached.guestOrgs : null)
+          setCachedGuestOrgs(cached && keepsCachedView(e, true) ? cached.guestOrgs : null)
           setAccessibleProjectsError(e instanceof Error ? e.message : String(e))
         }
         return []

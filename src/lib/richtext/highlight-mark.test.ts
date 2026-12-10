@@ -14,3 +14,11 @@ describe("HighlightMark", () => {
     lost.destroy()
   })
 })
+
+describe("a line whose only formatting is a highlight", () => {
+  it("counts as formatted, so it is shown with its highlight when not being edited", async () => {
+    const { hasMeaningfulRichText, prepareReadOnlyRichTextHtml } = await import("./editor-content")
+    expect(hasMeaningfulRichText("Le <mark>cycle</mark> de l’eau.")).toBe(true)
+    expect(prepareReadOnlyRichTextHtml("Le <mark>cycle</mark> de l’eau.")).toContain("<mark>cycle</mark>")
+  })
+})

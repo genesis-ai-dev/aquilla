@@ -193,7 +193,7 @@ export function sanitizeIdmlEditorHtml(html: string): string {
 
 export function hasMeaningfulRichText(html: string | undefined): boolean {
   if (!html) return false
-  return /<(b|strong|i|em|u|s|strike|del|code)\b/i.test(html)
+  return /<(b|strong|i|em|u|s|strike|del|code|mark)\b/i.test(html)
 }
 
 export function prepareReadOnlyRichTextHtml(

@@ -8276,9 +8276,9 @@ function EditorRow({
   }, [cell.id, onAckRemoteChange, onCellCommitted])
 
   // Detect formatting loss: source has inline style marks that the target doesn't.
-  const sourceHasFormatting = Boolean(cell.originalHtml && /<(b|strong|i|em|u|s|strike|del|code)\b/i.test(cell.originalHtml))
+  const sourceHasFormatting = hasMeaningfulRichText(cell.originalHtml)
   const targetHtml = visibleTranslatedHtml ?? ""
-  const targetHasFormatting = /<(b|strong|i|em|u|s|strike|del|code)\b/i.test(targetHtml)
+  const targetHasFormatting = hasMeaningfulRichText(targetHtml)
   const showFormattingLossWarning =
     sourceHasFormatting && !targetHasFormatting && visibleTranslated.trim().length > 0
 

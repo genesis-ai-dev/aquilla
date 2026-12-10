@@ -642,7 +642,7 @@ ENVIRONMENT = "development"
 LEGACY_USER_MIGRATION_ENABLED = "false"
 # AQU-2686: PIN access links off — see the top-level [vars] note.
 ACCESS_LINKS_ENABLED = "false"
-ADMIN_EMAILS = "alice@example.test"
+ADMIN_EMAILS = "alice@mail.aquilla-e2e.internal"
 STRIPE_PUBLISHABLE_KEY = "pk_test_51U47kG7SR91OrWMSCDdwkoCVTexlfzvqLy7ftUUbeM0CDTlH61PsnxEkocohJZNt1cRFGrzOKtP3CUfesJSabn5H00D9YwLoPi"
 STRIPE_PRICE_FIELD = "price_1U487L7SR91OrWMSAwgtPRxU"
 STRIPE_PRICE_ADDON = "price_1U487M7SR91OrWMStnLewx15"

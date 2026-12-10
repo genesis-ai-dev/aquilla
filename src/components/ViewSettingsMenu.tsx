@@ -1,3 +1,5 @@
+import { showCellExamplesPref } from "@/lib/prefs/person-pref-list"
+import { usePersonPref } from "@/lib/prefs/person-prefs"
 import {
   useState,
   useEffect,
@@ -169,6 +171,7 @@ export const ViewSettingsMenu = forwardRef<ViewSettingsMenuHandle, ViewSettingsM
   // ProjectWorkspace would be two more parameters carrying no extra meaning.
   const highlightUnresolvedComments = useUnresolvedCommentHighlight()
   const ghostTextEnabled = useGhostTextEnabled()
+  const showCellExamples = usePersonPref(showCellExamplesPref)
   const healthScoreColorCoding = useHealthScoreColorCoding()
   const visibleStyleSegments = useVisibleStyleSegments()
   const lowMemoryMode = useLowMemoryMode()
@@ -392,6 +395,12 @@ export const ViewSettingsMenu = forwardRef<ViewSettingsMenuHandle, ViewSettingsM
               label={t("editor.view.ghostText")}
               checked={ghostTextEnabled}
               onCheckedChange={setGhostTextEnabled}
+            />
+            <SwitchRow
+              id="view-cell-examples"
+              label={t("editor.view.showCellExamples")}
+              checked={showCellExamples}
+              onCheckedChange={showCellExamplesPref.set}
             />
             <SwitchRow
               id="view-health-score-color-coding"

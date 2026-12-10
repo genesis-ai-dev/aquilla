@@ -1,3 +1,4 @@
+import { usePlatformAdmin } from "@/hooks/usePlatformAdmin"
 import { useEffect, useMemo, useState } from "react"
 import { ATTENTION_PROJECT_SORT } from "@/lib/org/project-list-sort"
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom"
@@ -184,6 +185,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
   sessionState: ReturnType<typeof useFrontierSession>
 }) {
   const { t } = useI18n()
+  const { isAdmin, loading: adminLoading } = usePlatformAdmin()
   const orgSummaryColumns = useOrgSummaryColumns()
   const {
     orgs,
@@ -217,11 +219,11 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
     () => [...new Set([...orgs, ...guestOrgs].map((org) => org.id))].sort((a, b) => a - b),
     [orgs, guestOrgs],
   )
-  const landing = isAllOrgsRoute
+  const landing = isAllOrgsRoute && !isAdmin
     ? resolveAllOrgsLanding({ orgs, accessibleProjects, orgsError, accessibleProjectsError })
     : null
   // A one-membership redirect is only known once foreign project grants settle.
-  const showsPortfolio = !isAllOrgsRoute || landing?.kind === "portfolio"
+  const showsPortfolio = isAdmin || !isAllOrgsRoute || landing?.kind === "portfolio"
   const portfolioScopeKey = !jwt || orgLoading || accessibleProjectsLoading || !showsPortfolio
     ? null
     : `all:${portfolioOrgIds.join(",")}`
@@ -252,8 +254,9 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
   const directory = useProjectDirectory({
     requireFreshPage: true,
     refreshKey: directoryAttempt,
+    adminSearch: isAdmin && originFilter === "all",
     jwt,
-    enabled: Boolean(jwt) && !orgLoading && directoryOrgIds.length > 0 &&
+    enabled: Boolean(jwt) && !orgLoading && (directoryOrgIds.length > 0 || isAdmin) &&
       (!isAllOrgsRoute || orgs.length > 1 || (!accessibleProjectsLoading && showsPortfolio)),
     query: projectQuery,
     orgIds: directoryOrgIds,
@@ -326,7 +329,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
   // Keep cold-start data atomic while preserving the destination's geometry.
   // The template is intentionally disconnected from partial org/project state:
   // unknown values remain skeletons and startup has one visual transition.
-  if (orgShellLoading) {
+  if (orgShellLoading || (jwt && adminLoading && landing?.kind === "org")) {
     return <OrgHomeLoadingShell label={t("org.orgHome.loadingDashboard")} />
   }
 
@@ -423,7 +426,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
   const projectsWithPm: PortfolioProjectRow[] = directory.projects.map((project) => ({
     ...project,
     orgId: project.orgId,
-    orgName: (project.orgId != null ? orgById.get(project.orgId)?.name : null) ?? "Workspace",
+    orgName: project.orgName ?? (project.orgId != null ? orgById.get(project.orgId)?.name : null) ?? "Workspace",
     origin: "member" as const,
     pm: pmByProjectId.has(project.id) ? pmByProjectId.get(project.id) ?? null : project.pm,
   }))

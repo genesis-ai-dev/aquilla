@@ -27,7 +27,9 @@
  * miss is the one identical 403. PUT alone also takes an exact `username` for
  * someone who is not on that lens (a person from outside the organization),
  * the way the project and team routes do. Platform-admin power needs elevation, as on
- * every membership write (AQU-1322).
+ * every membership write (AQU-1322). A lane grant to yourself is refused, as
+ * the dry run refuses it, unless you are an elevated platform admin
+ * (services/elevation-gate.ts selfGrantRule).
  */
 import { Hono, type Context } from "hono"
 import { zValidator } from "@hono/zod-validator"
@@ -36,7 +38,7 @@ import { authMiddleware, type AuthHonoEnv } from "../middleware/auth"
 import { hasActiveElevation } from "../middleware/platform-admin"
 import { ViewerScope } from "../services/access-payload"
 import { auditMembershipChange } from "../services/admin-audit"
-import { projectElevationDenial } from "../services/elevation-gate"
+import { projectElevationDenial, selfGrantRule, SELF_GRANT_ELEVATION_ERROR } from "../services/elevation-gate"
 import { previewGrant, resolveAt, type GrantTarget, type Granter, type OrgWorld } from "../services/grant-preview"
 import { loadGrantTarget, loadGrantWorld, loadNamedTarget, withLaneView } from "../services/grant-preview-load"
 import { reconcileMemberProjectLanes, replaceMemberLaneScopes } from "../services/lane-grants"
@@ -114,7 +116,11 @@ laneGrantRoutes.put("/:orgId/access/lane-grant", authMiddleware, zValidator("jso
   const body = c.req.valid("json")
   const gated = await gate(c, body.laneId, "userId" in body ? { userId: body.userId } : { username: body.username })
   if (gated instanceof Response) return gated
-  const { world, granter, target, shown, projectId } = gated
+  const { world, target, shown, projectId } = gated
+  // Your own account: only an elevated platform admin, whatever real role they hold here.
+  const own = target.userId === gated.granter.userId ? await selfGrantRule(c) : "refused"
+  if (own === "elevate") return c.json({ error: SELF_GRANT_ELEVATION_ERROR }, 403)
+  const granter = { ...gated.granter, mayGrantSelf: own === "allowed" }
   const proposal = { place: { type: "lane" as const, id: body.laneId }, roleLevel: body.roleLevel }
   const result = previewGrant(world, granter, target, proposal)
   // Refused only for what this viewer cannot see them hold: the refusal would name it.

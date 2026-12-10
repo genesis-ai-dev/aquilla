@@ -7,6 +7,7 @@ import { zValidator } from "@hono/zod-validator"
 import { z } from "zod"
 import { authMiddleware, optionalCaller, type AuthHonoEnv } from "../middleware/auth"
 import { isPlatformAdminEmail, hasActiveElevation } from "../middleware/platform-admin"
+import { selfGrantDenial, type SelfGrantDenial } from "../services/elevation-gate"
 import { ROLE, type AuthUser, type Env } from "../types"
 import { notifySyncWorkerOfMemberRemoval } from "../services/sync-worker-notify"
 import {
@@ -1119,9 +1120,10 @@ const orgMemberBatch = z.object({
 })
 const orgMemberBody = z.union([orgMemberBatch, orgMemberSingle])
 
-const ORG_GRANT_ERROR_STATUS: Record<string, 400 | 404> = {
+const ORG_GRANT_ERROR_STATUS: Record<string, 400 | 403 | 404> = {
   user_not_found: 404,
   self_grant: 400,
+  self_grant_elevation: 403,
 }
 
 type OrgGrantOutcome =
@@ -1204,6 +1206,10 @@ const resolveTeamWriteRole = (c: Context<AuthHonoEnv>, orgId: number) =>
  * the caller as a whole-request gate (matching the pre-batch behavior); there is
  * no role-cap or target-outranks check on this endpoint, so single-user callers
  * see exactly the same outcomes as before.
+ *
+ * A grant to the caller's own account is refused unless `selfDenial` answers
+ * null: an elevated platform admin (services/elevation-gate.ts selfGrantRule).
+ * It is only asked when the target is the caller.
  */
 async function grantOrgMemberOne(
   env: Env,
@@ -1211,6 +1217,7 @@ async function grantOrgMemberOne(
   callerUserId: number,
   entry: { username: string; role: number },
   actor: AuthUser,
+  selfDenial: () => Promise<SelfGrantDenial | null>,
 ): Promise<OrgGrantOutcome> {
   const { username, role } = entry
   const target = await lookupUserByUsername(env, username)
@@ -1218,7 +1225,8 @@ async function grantOrgMemberOne(
     return { ok: false, username, code: "user_not_found", message: "user not found" }
   }
   if (target.id === callerUserId) {
-    return { ok: false, username, code: "self_grant", message: "cannot grant role to self" }
+    const denial = await selfDenial()
+    if (denial) return { ok: false, username, ...denial }
   }
 
   const roleBefore = await priorMembershipRole(env, actor, { scope: "org", orgId }, target.id)
@@ -1269,7 +1277,7 @@ orgs.post(
         { username: string; ok: true } | { username: string; ok: false; error: { code: string; message: string } }
       > = []
       for (const entry of entries) {
-        const outcome = await grantOrgMemberOne(c.env, orgId, user.id, entry, user)
+        const outcome = await grantOrgMemberOne(c.env, orgId, user.id, entry, user, () => selfGrantDenial(c))
         results.push(
           outcome.ok
             ? { username: entry.username, ok: true }
@@ -1279,7 +1287,7 @@ orgs.post(
       return c.json({ results })
     }
 
-    const outcome = await grantOrgMemberOne(c.env, orgId, user.id, body, user)
+    const outcome = await grantOrgMemberOne(c.env, orgId, user.id, body, user, () => selfGrantDenial(c))
     if (!outcome.ok) {
       return c.json({ error: outcome.message }, ORG_GRANT_ERROR_STATUS[outcome.code] ?? 400)
     }

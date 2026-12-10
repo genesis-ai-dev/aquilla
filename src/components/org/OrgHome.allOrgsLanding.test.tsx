@@ -15,6 +15,8 @@ import { OrgHome } from "./OrgHome"
 // the bug escaped at — the resolver's own cases live in
 // src/lib/navigation/all-orgs-landing.test.ts.
 
+vi.mock("@/hooks/usePlatformAdmin", () => ({ usePlatformAdmin: () => ({ isAdmin: false, loading: false }) }))
+
 const orgContext = vi.hoisted(() => ({
   activeOrg: null as { id: number; name: string } | null,
   activeOrgId: null as number | null,

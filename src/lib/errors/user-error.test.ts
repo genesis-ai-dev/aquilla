@@ -281,15 +281,21 @@ describe("AQU-1821: localized context noun", () => {
   })
 
   it("drops the whole clause when this locale has no word for the noun", () => {
-    setLocale("my")
-    // `error.network.context.invite` is new, so no catalogue translates it yet.
-    expect(CATALOGS.my["error.network.context.invite"]).toBeUndefined()
-
-    const withContext = toUserFacingError(new Error("HTTP 404"), "invite").message
-    const withNone = toUserFacingError(new Error("HTTP 404")).message
-    expect(withContext).toBe(withNone)
-    expect(withContext).not.toMatch(/[A-Za-z]/)
-    expect(withContext).not.toContain("invite")
+    // Every locale has every noun since the backlog was filled (AQU-2748), so
+    // the gap is made here. The rule is for the next noun English adds, which
+    // no catalogue carries until the fill translates it.
+    const { ["error.network.context.invite"]: _noun, ...myWithoutNoun } = CATALOGS.my
+    answerFromCatalogsForTests({ ...CATALOGS, my: myWithoutNoun })
+    try {
+      setLocale("my")
+      const withContext = toUserFacingError(new Error("HTTP 404"), "invite").message
+      const withNone = toUserFacingError(new Error("HTTP 404")).message
+      expect(withContext).toBe(withNone)
+      expect(withContext).not.toMatch(/[A-Za-z]/)
+      expect(withContext).not.toContain("invite")
+    } finally {
+      answerFromCatalogsForTests(CATALOGS)
+    }
   })
 
   it("drops the clause when the locale has the noun but not the frame around it", () => {

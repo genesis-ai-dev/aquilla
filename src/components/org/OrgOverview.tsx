@@ -3,8 +3,6 @@ import { Link, useNavigate } from "react-router-dom"
 import { type ColumnDef } from "@tanstack/react-table"
 import { FolderKanban } from "lucide-react"
 import { AppShell } from "@/components/AppShell"
-import { LoadingOverlay } from "@/components/ui/loading-overlay"
-import { ThisComputerShortcut } from "@/components/this-computer/ThisComputerShortcut"
 import { OrgSidebar } from "./OrgSidebar"
 import { OrgShellLoadingTemplate } from "./OrgShellLoadingTemplate"
 import { OrgBreadcrumb } from "./OrgBreadcrumb"
@@ -250,12 +248,7 @@ export function OrgOverview() {
 
   if (isPageLoading) {
     return (
-      <>
-        <LoadingOverlay label={t("org.overview.loadingLabel")} data-testid="org-overview-loading">
-          <OrgShellLoadingTemplate />
-        </LoadingOverlay>
-        <ThisComputerShortcut />
-      </>
+      <OrgShellLoadingTemplate label={t("org.overview.loadingLabel")} testId="org-overview-loading" />
     )
   }
 

@@ -1,3 +1,4 @@
+import { usePlatformAdmin } from "@/hooks/usePlatformAdmin"
 import { useEffect, useMemo, useState } from "react"
 import { ATTENTION_PROJECT_SORT } from "@/lib/org/project-list-sort"
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom"
@@ -184,6 +185,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
   sessionState: ReturnType<typeof useFrontierSession>
 }) {
   const { t } = useI18n()
+  const { isAdmin, loading: adminLoading } = usePlatformAdmin()
   const orgSummaryColumns = useOrgSummaryColumns()
   const {
     orgs,
@@ -217,11 +219,11 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
     () => [...new Set([...orgs, ...guestOrgs].map((org) => org.id))].sort((a, b) => a - b),
     [orgs, guestOrgs],
   )
-  const landing = isAllOrgsRoute
+  const landing = isAllOrgsRoute && !isAdmin
     ? resolveAllOrgsLanding({ orgs, accessibleProjects, orgsError, accessibleProjectsError })
     : null
   // A one-membership redirect is only known once foreign project grants settle.
-  const showsPortfolio = !isAllOrgsRoute || landing?.kind === "portfolio"
+  const showsPortfolio = isAdmin || !isAllOrgsRoute || landing?.kind === "portfolio"
   const portfolioScopeKey = !jwt || orgLoading || accessibleProjectsLoading || !showsPortfolio
     ? null
     : `all:${portfolioOrgIds.join(",")}`
@@ -252,8 +254,9 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
   const directory = useProjectDirectory({
     requireFreshPage: true,
     refreshKey: directoryAttempt,
+    adminSearch: isAdmin && originFilter === "all",
     jwt,
-    enabled: Boolean(jwt) && !orgLoading && directoryOrgIds.length > 0 &&
+    enabled: Boolean(jwt) && !orgLoading && (directoryOrgIds.length > 0 || isAdmin) &&
       (!isAllOrgsRoute || orgs.length > 1 || (!accessibleProjectsLoading && showsPortfolio)),
     query: projectQuery,
     orgIds: directoryOrgIds,
@@ -326,7 +329,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
   // Keep cold-start data atomic while preserving the destination's geometry.
   // The template is intentionally disconnected from partial org/project state:
   // unknown values remain skeletons and startup has one visual transition.
-  if (orgShellLoading) {
+  if (orgShellLoading || (jwt && adminLoading && landing?.kind === "org")) {
     return <OrgHomeLoadingShell label={t("org.orgHome.loadingDashboard")} />
   }
 
@@ -423,8 +426,8 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
   const projectsWithPm: PortfolioProjectRow[] = directory.projects.map((project) => ({
     ...project,
     orgId: project.orgId,
-    orgName: (project.orgId != null ? orgById.get(project.orgId)?.name : null) ?? "Workspace",
-    origin: "member" as const,
+    orgName: project.orgName ?? (project.orgId != null ? orgById.get(project.orgId)?.name : null) ?? "Workspace",
+    origin: project.orgId != null && orgById.has(project.orgId) ? "member" : undefined,
     pm: pmByProjectId.has(project.id) ? pmByProjectId.get(project.id) ?? null : project.pm,
   }))
   const username = session?.username ?? null
@@ -434,7 +437,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
     null,
     "all-orgs",
   ).sharedWithMe
-  const memberIds = new Set(projectsWithPm.map((p) => p.id))
+  const memberIds = new Set(projectsWithPm.filter((p) => p.origin === "member").map((p) => p.id))
   const queryNorm = projectQuery.trim().toLowerCase()
   const sharedRows: PortfolioProjectRow[] = sharedWithMe
     .filter((p) => !memberIds.has(p.id))
@@ -449,7 +452,8 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
         ? true
         : `${row.name} ${row.orgName ?? ""} ${row.pm?.username ?? ""}`.toLowerCase().includes(queryNorm),
     )
-  const tableProjects: PortfolioProjectRow[] = [...projectsWithPm, ...sharedRows]
+  const sharedIds = new Set(sharedRows.map((p) => p.id))
+  const tableProjects: PortfolioProjectRow[] = [...projectsWithPm.filter((p) => !sharedIds.has(p.id)), ...sharedRows]
   const hasNewSharedProjects = sharedRows.some((p) => p.isNew)
   // Hide org-rollup chrome when there is nothing to roll up — a project-only
   // invitee still gets the same projects table, just without fake 0/0/0 stats.
@@ -480,7 +484,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
   // in the DataTable.
   const filteredProjects = tableProjects.filter((p) => {
     if (originFilter === "shared" && p.origin !== "shared") return false
-    if (originFilter === "member" && p.origin === "shared") return false
+    if (originFilter === "member" && p.origin !== "member") return false
     switch (statusFilter) {
       case "stalled":
         return activityStatus(p, now) === "stalled"

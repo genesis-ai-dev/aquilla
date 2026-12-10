@@ -20311,7 +20311,7 @@ export function ProjectWorkspace() {
     })
     items.push({
       id: "file-export",
-      label: "Export",
+      label: t("nav.workspaceActions.export"),
       icon: Download,
       onClick: openExportFlow,
     })

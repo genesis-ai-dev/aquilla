@@ -377,6 +377,7 @@ orgs.get("/:orgId", async (c) => {
 const portfolioOrgIdsField = z.array(z.number().int().positive()).optional()
 
 const portfolioBatchBody = z.object({
+  adminSearch: z.boolean().optional(),
   orgIds: portfolioOrgIdsField,
   q: z.string().max(200).optional(),
   limit: z.number().int().positive().max(100).optional(),
@@ -442,10 +443,21 @@ orgs.post("/portfolio/summary", zValidator("json", portfolioSummaryBody), async 
 /** POST /api/v2/orgs/portfolio — batched per-project rollups for all-org views. */
 orgs.post("/portfolio", zValidator("json", portfolioBatchBody), async (c) => {
   const user = c.get("user")
-  const { orgIds, q: qRaw, limit: limitNum, cursor: cursorRaw } = c.req.valid("json")
+  const { orgIds, adminSearch, q: qRaw, limit: limitNum, cursor: cursorRaw } = c.req.valid("json")
   const scope = await resolvePortfolioOrgIds(c.env, user, orgIds)
   if ("error" in scope) return c.json({ error: scope.error }, 403)
-  const { orgIds: uniqueOrgIds, isAdmin } = scope
+  const isAdmin = scope.isAdmin
+  const names = new Map<number, string>()
+  if (adminSearch) {
+    if (!isAdmin) return c.json({ error: "platform admin required" }, 403)
+    if (!qRaw?.trim() || !limitNum) return c.json({ error: "search and limit required" }, 400)
+    const matches = await c.env.AQUILLA_PG.prepare(
+      `SELECT DISTINCT o.id, o.name FROM organizations o JOIN projects p ON p.org_id = o.id
+       WHERE p.archived_at IS NULL AND strpos(lower(p.name), ?) > 0`,
+    ).bind(qRaw.trim().toLowerCase()).all<{ id: number; name: string }>()
+    for (const org of matches.results ?? []) names.set(Number(org.id), org.name)
+  }
+  const uniqueOrgIds = adminSearch ? [...names.keys()] : scope.orgIds
   if (uniqueOrgIds.length === 0) return c.json({ portfolios: [], nextCursor: null })
 
   const q = (qRaw ?? "").trim().toLowerCase()
@@ -473,7 +485,8 @@ orgs.post("/portfolio", zValidator("json", portfolioBatchBody), async (c) => {
   }
 
   return c.json({
-    portfolios: uniqueOrgIds.map((orgId) => ({
+    portfolios: (adminSearch ? [...byOrg.keys()] : uniqueOrgIds).map((orgId) => ({
+      ...(adminSearch ? { orgName: names.get(Number(orgId)) } : {}),
       orgId,
       projects: (byOrg.get(orgId) ?? []).map(({ orgId: _orgId, ...project }) => project),
     })),

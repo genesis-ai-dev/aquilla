@@ -101,7 +101,15 @@ export function isInOutboxInstead(id: string): boolean {
 const rescuedListeners = new Set<() => void>()
 
 function notifyRescuedChanged(): void {
-  for (const cb of rescuedListeners) cb()
+  // Each on its own: a listener that throws (one reading a store that has
+  // shut down) mustn't fail the rescue that notified it, or the others.
+  for (const cb of rescuedListeners) {
+    try {
+      cb()
+    } catch (error) {
+      console.warn("[offline] A rescued-rows listener failed", error)
+    }
+  }
 }
 
 /** Called whenever the rescued set changes; returns an unsubscribe. */
@@ -300,12 +308,15 @@ async function rescueOnce(copy: CopyToOutbox): Promise<boolean> {
   // Copying first: marking notifies, and a listener must see the row as
   // still on its way, not already in the outbox.
   for (const id of copying) copyingIds.add(id)
-  markRescuedFromOfflineQueue(
-    records
-      .filter((record) => markedSet.has(record.id))
-      .map((record) => ({ id: record.id, projectId: record.event.projectId })),
-  )
   try {
+    // Inside the try: whatever fails from here undoes the marks above, or a
+    // later rescue would find the ids already marked and copying, and leave
+    // them stuck "copying" for good.
+    markRescuedFromOfflineQueue(
+      records
+        .filter((record) => markedSet.has(record.id))
+        .map((record) => ({ id: record.id, projectId: record.event.projectId })),
+    )
     await copy(records)
   } catch (error) {
     forgetRescuedFromOfflineQueue(marked)

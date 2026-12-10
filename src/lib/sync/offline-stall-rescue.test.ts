@@ -4,11 +4,13 @@ import {
   forgetStallRescueForTests,
   holdJournalUntilPersisted,
   isInOutboxInstead,
+  isRescueCopyInFlight,
   isRescuedFromOfflineQueue,
   noteDiscardedFromOutbox,
   noteRescuedOutcomes,
   rescuedOutcome,
   rescueUnpersistedOfflineWrites,
+  subscribeRescuedFromOfflineQueue,
   untilJournalClearedOrStalled,
 } from "./offline-stall-rescue"
 import { __resetLeaderStalledForTests, setLeaderStalled } from "@/lib/offline/leader-watchdog"
@@ -44,6 +46,25 @@ describe("rescueUnpersistedOfflineWrites", () => {
     expect(safe).toBe(false)
     expect(isRescuedFromOfflineQueue("e1")).toBe(false)
     expect(clearJournal).not.toHaveBeenCalled()
+  })
+
+  it("still copies the rows when a listener throws (one reading a store that shut down)", async () => {
+    // Seen in the real app: DesktopUpdatePrompt re-reads the offline queue on
+    // every change, and on a shut-down store that read throws. With one edit
+    // there is one rescue call, so a throw here left the edit uncopied.
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    subscribeRescuedFromOfflineQueue(() => {
+      throw new Error("Store has been shut down")
+    })
+    const clearJournal = vi.fn()
+    holdJournalUntilPersisted([{ id: "e1", event: { projectId: "p1" } } as OutboxRecord], cannotConfirmPersist, clearJournal, () => {})
+    const copy = vi.fn(async () => {})
+    expect(await rescueUnpersistedOfflineWrites(copy)).toBe(true)
+    expect(copy).toHaveBeenCalledOnce()
+    expect(clearJournal).toHaveBeenCalledOnce()
+    // Not left "copying": it counts as IndexedDB's.
+    expect(isRescueCopyInFlight("e1")).toBe(false)
+    expect(isInOutboxInstead("e1")).toBe(true)
   })
 })
 

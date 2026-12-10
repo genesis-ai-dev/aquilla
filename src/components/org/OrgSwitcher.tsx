@@ -690,7 +690,7 @@ export function OrgSwitcher() {
       // A guest org overview (`/orgs/<guestId>`) is itself an org-scoped route, so
       // swapOrgInPath swaps to the picked member org's overview — symmetric with
       // picking a guest org (AQU-790), and no special-casing needed.
-      if (isOrgScopedRoute(location.pathname) || location.pathname === "/") {
+      if (isThisComputerRoute(location.pathname) || isOrgScopedRoute(location.pathname) || location.pathname === "/") {
         navigate(swapOrgInPath(location.pathname, item.id))
       }
       return

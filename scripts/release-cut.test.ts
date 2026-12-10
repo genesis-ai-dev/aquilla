@@ -412,11 +412,20 @@ describe("buildReleaseBranch against a scratch repo", () => {
   // has no unmerged paths. The identity cannot be taken away from here
   // (vitest's process.env never reaches git), so a repo-local signing
   // setup that cannot run stands in: the pick applies, then the commit fails.
+  // AQU-2374: `gpg.program` applies only when `gpg.format` is openpgp. Pin the
+  // format, both signer programs, and the signing key in this scratch repo so
+  // a host gitconfig of `gpg.format=ssh` cannot make the commit succeed.
+  // The other scratch-repo tests pass `-c commit.gpgsign=false`, which already
+  // overrides ambient signing.
   it("fails loud when the pick cannot commit, and leaves nothing in progress", () => {
     const base = git("rev-parse", "2026.09.28.01")
     const m1 = mergePr(1, "docs/one.md")
+    const missing = path.join(root, "no-such-gpg")
     git("config", "commit.gpgsign", "true")
-    git("config", "gpg.program", path.join(root, "no-such-gpg"))
+    git("config", "gpg.format", "openpgp")
+    git("config", "gpg.program", missing)
+    git("config", "gpg.ssh.program", missing)
+    git("config", "user.signingkey", "")
     expect(() => buildReleaseBranch({ branch: "release/2026/09/29-01", base, prs: [{ number: 1, sha: m1 }], cwd: root })).toThrow(/gpg/)
     nothingInProgress()
     expect(git("rev-parse", "release/2026/09/29-01")).toBe(base)

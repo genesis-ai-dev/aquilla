@@ -288,10 +288,6 @@ vi.mock("@/lib/audio/audio-coordinator", () => ({
 const cell = (o: Partial<CellData>): CellData =>
   ({ fileId: "f1", original: "", translated: "", ...o }) as unknown as CellData
 
-/** Arm linking mode. The bar's Check menu is gone (question 281, Dec 10); the
- *  workspace arms the mode through this prop. */
-const LINKING_ON = { linkingModeRequest: { on: true, nonce: 1 } }
-
 describe("TimelineEditor", () => {
   // The timeline is the innermost shortcut claimant unless a test says otherwise.
   beforeEach(() => { topOwner.value = 1 })
@@ -4146,79 +4142,6 @@ describe("TimelineEditor — withholding the timing-mode control", () => {
   })
 })
 
-// ── Stage 4: what linking mode says when it KNOWS nothing ──
-//
-// 2026-08-14: a dead cell_links table (read failing) plus a matcher that had
-// never run rendered as every one of 548 cues confidently amber — "unlinked" —
-// which reads as a fact nobody has. The amber mark exists to surface a handful
-// of genuine orphans among hundreds of pairings; in both know-nothing states it
-// is suppressed and a sentence says the true thing instead.
-describe("TimelineEditor — linking mode's know-nothing states", () => {
-  beforeEach(() => { topOwner.value = 1; resetVideoDurationsForTests() })
-
-  const VIDEO = "https://cdn/episode.m3u8"
-
-  const subs = [
-    cell({ id: "s1", original: "One", medium: "text", startTime: 10, endTime: 20 }),
-    cell({ id: "s2", original: "Two", medium: "text", startTime: 30, endTime: 40 }),
-  ]
-  const cues = [
-    cell({ id: "c1", original: "One", startTime: 10, endTime: 20 }),
-    cell({ id: "c2", original: "Whoa!", startTime: 25, endTime: 26 }),
-  ]
-  const tracks = deriveTracksForFile(null, { isSubtitleImport: true, hasMediaCells: false, hasAudioCues: true })
-
-  const renderLinking = (over: Record<string, unknown> = {}) => {
-    setVideoDurationSec(VIDEO, 120)
-    render(
-      <TimelineEditor
-        fileId="f1" coreMediaUrl={VIDEO} editable cells={subs}
-        tracks={tracks} audioCues={cues} onRetimeSubtitle={() => {}}
-        onToggleCueLink={() => {}}
-        {...LINKING_ON}
-        {...over}
-      />,
-    )
-  }
-
-  const amberCount = () =>
-    screen.getAllByTestId("tl-link-target").filter((el) => el.dataset.linkState === "unlinked").length
-
-  it("suppresses every amber mark and explains, when nothing has ever been paired", () => {
-    renderLinking({ cueLinks: buildCueLinkIndex([]) })
-    expect(amberCount()).toBe(0)
-    expect(screen.getByTestId("tl-linking-notice")).toHaveTextContent(/never been paired/)
-  })
-
-  it("suppresses amber and says so in red when the links READ failed", () => {
-    // Failed ≠ empty: we could not ask, so we do not know. Even links we DO
-    // hold locally may be stale, hence the notice rather than silence.
-    renderLinking({
-      cueLinks: buildCueLinkIndex([{
-        kind: "text-audio", fromFileId: "f1", fromCellId: "s1",
-        toFileId: "f-cues", toCellId: "c1", origin: "auto", confidence: 1,
-      }]),
-      cueLinksFailed: true,
-    })
-    expect(amberCount()).toBe(0)
-    expect(screen.getByTestId("tl-linking-notice")).toHaveTextContent(/couldn't be loaded/)
-  })
-
-  it("marks ONLY the genuine orphans once real pairings exist", () => {
-    // c1 is paired; c2 ("Whoa!") is a real orphan and keeps its mark. s2 is an
-    // unpaired subtitle and keeps its mark on the text row.
-    renderLinking({
-      cueLinks: buildCueLinkIndex([{
-        kind: "text-audio", fromFileId: "f1", fromCellId: "s1",
-        toFileId: "f-cues", toCellId: "c1", origin: "auto", confidence: 1,
-      }]),
-    })
-    const amber = screen.getAllByTestId("tl-link-target").filter((el) => el.dataset.linkState === "unlinked")
-    expect(amber.map((el) => el.dataset.cellId).sort()).toEqual(["c2", "s2"])
-    expect(screen.queryByTestId("tl-linking-notice")).not.toBeInTheDocument()
-  })
-})
-
 // ── The Target audio row is about the file's UNITS, not about a video ──
 //
 // Sam, 2026-08-14: "the target audio recording buttons aligned with existing
@@ -4286,41 +4209,6 @@ describe("TimelineEditor — the Target audio row's units", () => {
   })
 })
 
-// While the matcher is writing pairings (Sam, 2026-08-14: "a little loading
-// circle... just to indicate the links are working themselves out and it's not
-// just broken"). It is several hundred events and a few round trips, and until
-// it lands the row is indistinguishable from a matcher that found nothing.
-describe("TimelineEditor — pairing in progress", () => {
-  beforeEach(() => { topOwner.value = 1; resetVideoDurationsForTests() })
-
-  const subs = [cell({ id: "s1", original: "One", medium: "text", startTime: 10, endTime: 20 })]
-  const cues = [cell({ id: "c1", original: "One", startTime: 10, endTime: 20 })]
-  const tracks = deriveTracksForFile(null, {
-    isSubtitleImport: true, hasMediaCells: false, hasAudioCues: true,
-  })
-
-  const renderPairing = (over: Record<string, unknown> = {}) =>
-    render(
-      <TimelineEditor
-        fileId="f1" coreMediaUrl={null} editable cells={subs}
-        tracks={tracks} audioCues={cues} onRetimeSubtitle={() => {}}
-        onToggleCueLink={() => {}} {...over}
-      />,
-    )
-
-  it("does not claim 'never been paired' while pairing is still running", () => {
-    // The notice is for a standing state. Mid-write it is a state actively
-    // being left, and saying so would send you off to fix what is fixing itself.
-    renderPairing({ cueLinksPending: true, ...LINKING_ON })
-    expect(screen.queryByTestId("tl-linking-notice")).not.toBeInTheDocument()
-  })
-
-  it("still says it once pairing has finished and found nothing", () => {
-    renderPairing({ cueLinksPending: false, ...LINKING_ON })
-    expect(screen.getByTestId("tl-linking-notice")).toHaveTextContent(/never been paired/)
-  })
-})
-
 // ── An audio cue is a real selection (Sam, 2026-08-14) ──
 //
 // Stage 2 made cue chips seek-only, because selection drove three text-cell
@@ -4385,49 +4273,6 @@ describe("TimelineEditor — selecting an audio cue", () => {
     fireEvent.click(cueCard("c1"))
     expect(onChipActivated).not.toHaveBeenCalled()
   })
-})
-
-// ── The checks are setup work, not contributor work ──────────────────────
-//
-// Reviewing pairings and settling character disagreements happens BEFORE a file
-// reaches translators and dubbers — and they are exactly the contributors who
-// should not be re-deciding it afterwards. The client's producer sets projects
-// up, so she clears the bar; a contributor does not. (Sam, 2026-08-18.)
-//
-// The IMPORT was already gated; these two surfaces were not — ProjectWorkspace
-// always passed the handler, so anyone could open the drawer and write
-// resolutions.
-
-describe("who may use the Check tools", () => {
-  // Question 281 (Dec 10): the bar's Check menu is gone; canCheck still gates
-  // linking mode, and never the film menu.
-  const checkProps = {
-    cells: [
-      { id: "s1", fileId: "f1", original: "One", translated: "", startTime: 0, endTime: 2 },
-      { id: "s2", fileId: "f1", original: "Two", translated: "", startTime: 3, endTime: 5 },
-    ] as unknown as React.ComponentProps<typeof TimelineEditor>["cells"],
-    coreMediaUrl: null,
-    fileId: "f1",
-    onRetimeSubtitle: () => {},
-    audioCues: [
-      { id: "q1", fileId: "f2", original: "One", startTime: 0, endTime: 2 },
-    ] as unknown as React.ComponentProps<typeof TimelineEditor>["audioCues"],
-    onToggleCueLink: () => {},
-    editable: true,
-  } satisfies Partial<React.ComponentProps<typeof TimelineEditor>>
-
-  it("leaves Sources alone — importing has its own floor", () => {
-    render(
-      <TimelineEditor
-        {...checkProps}
-        canCheck={false}
-        coreMediaUrl="https://cdn/v.mp4"
-        film={{ name: "v.mp4", showing: true, onHide: () => {}, onShow: () => {} }}
-      />,
-    )
-    expect(screen.getByTestId("tl-sources-menu")).toBeInTheDocument()
-  })
-
 })
 
 // ── Sources is project setup (Sam, 2026-08-18) ───────────────────────────
@@ -4619,90 +4464,6 @@ describe("the project timing lock", () => {
       />,
     )
     expect(screen.queryByTestId("tl-timing-unlocked")).not.toBeInTheDocument()
-  })
-})
-
-// ── Pairing asks first (AQU-646, Sam 2026-08-20) ─────────────────────────
-//
-// "When a link is broken or made, there should be a modal pop-up that asks are
-// you sure? I know that sounds super annoying, but for now better safe than
-// sorry."
-//
-// It is affordable because the bulk pairing happens at import — this mode
-// corrects the tail — and it earns its keep because a pairing decides which
-// recording is attributed to which line, and a mis-click says so silently.
-
-describe("confirming a pairing", () => {
-  const subs = [cell({ id: "s1", original: "Andrew, look.", medium: "text", startTime: 10, endTime: 20 })]
-  const cues = [cell({ id: "c1", original: "Andrew, look.", startTime: 10, endTime: 20 })]
-  const tracks = deriveTracksForFile(null, {
-    isSubtitleImport: true, hasMediaCells: false, hasAudioCues: true,
-  })
-
-  const renderLinking = (over: Record<string, unknown> = {}) => {
-    const onToggleCueLink = vi.fn()
-    render(
-      <TimelineEditor
-        fileId="f1" coreMediaUrl={null} editable cells={subs}
-        tracks={tracks} audioCues={cues} onRetimeSubtitle={() => {}}
-        onToggleCueLink={onToggleCueLink} {...LINKING_ON} {...over}
-      />,
-    )
-    return onToggleCueLink
-  }
-
-  /** Pick one side's chip, then click the other's — the click that pairs. */
-  const clickBothSides = () => {
-    const targets = screen.getAllByTestId("tl-link-target")
-    const s1 = targets.find((el) => el.getAttribute("data-cell-id") === "s1")!
-    const c1 = targets.find((el) => el.getAttribute("data-cell-id") === "c1")!
-    fireEvent.click(s1)
-    fireEvent.click(c1)
-  }
-
-  it("asks before pairing, and does not pair until you say yes", () => {
-    const onToggleCueLink = renderLinking()
-    clickBothSides()
-    expect(onToggleCueLink).not.toHaveBeenCalled()
-    expect(screen.getByTestId("cue-link-confirm")).toBeInTheDocument()
-
-    fireEvent.click(screen.getByTestId("cue-link-confirm-go"))
-    expect(onToggleCueLink).toHaveBeenCalledWith("s1", "c1", true)
-  })
-
-  it("backing out leaves the pairing alone", () => {
-    const onToggleCueLink = renderLinking()
-    clickBothSides()
-    fireEvent.click(screen.getByTestId("cue-link-confirm-cancel"))
-    expect(onToggleCueLink).not.toHaveBeenCalled()
-    expect(screen.queryByTestId("cue-link-confirm")).not.toBeInTheDocument()
-  })
-
-  it("asks before BREAKING one too, and says which way it is going", () => {
-    // Sam: "both directions deserve it." The pair already exists here, so the
-    // same click is an unpair — and the dialog has to say so, since the two
-    // acts are opposites reached by an identical gesture.
-    const onToggleCueLink = renderLinking({
-      cueLinks: {
-        cuesForText: new Map([["s1", ["c1"]]]),
-        textForCue: new Map([["c1", ["s1"]]]),
-      },
-    })
-    clickBothSides()
-    const dialog = screen.getByTestId("cue-link-confirm")
-    expect(dialog).toHaveTextContent(/Break this pairing\?/)
-    fireEvent.click(screen.getByTestId("cue-link-confirm-go"))
-    expect(onToggleCueLink).toHaveBeenCalledWith("s1", "c1", false)
-  })
-
-  it("names both lines, because the risk is that you clicked the wrong chip", () => {
-    renderLinking()
-    clickBothSides()
-    const dialog = screen.getByTestId("cue-link-confirm")
-    // Its time and the opening of its words, for each side.
-    expect(dialog).toHaveTextContent("Andrew, look.")
-    expect(dialog).toHaveTextContent("Heard")
-    expect(dialog).toHaveTextContent("Subtitle")
   })
 })
 

@@ -270,19 +270,16 @@ it("does not resolve text cells when no review rows are displayed", () => {
 })
 
 describe("COMEANDSEE batch 1 (D4, board 79 C): on the Dub", () => {
-  it("is titled with both files and shows no linking-mode line", () => {
+  it("is titled with both files", () => {
     renderDrawer(review({ actionable: 47 }), {
       title: "Pairings · 207 · Dub ← 207 · Subtitles",
-      linkingMode: false,
     })
     expect(screen.getByTestId("cue-link-title")).toHaveTextContent("Pairings · 207 · Dub ← 207 · Subtitles")
     expect(screen.getByTestId("cue-link-actionable")).toHaveTextContent("47 to review")
-    expect(screen.queryByTestId("cue-link-mode-note")).toBeNull()
   })
 
-  it("keeps today's title and note on the Subtitles file", () => {
+  it("keeps today's title when none is given", () => {
     renderDrawer(review())
     expect(screen.getByTestId("cue-link-title")).toHaveTextContent("Pairings")
-    expect(screen.getByTestId("cue-link-mode-note")).toBeInTheDocument()
   })
 })

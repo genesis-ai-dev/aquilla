@@ -24,7 +24,6 @@ import { TimelineCard, type TimelineCardProps } from "./TimelineCard"
 import { EmptyLineMarker } from "./EmptyLineMarker"
 import { emptyLineMarkers } from "@/lib/timeline/line-markers"
 import type { SelectMods } from "./selection"
-import { CueLinkOverlay, type LaneLinkOverlay } from "./CueLinkOverlay"
 import type { TimelineLayout } from "@/lib/timeline/layout"
 import type { CellData } from "@/hooks/useCells"
 import { useT } from "@/lib/i18n/I18nProvider"
@@ -75,9 +74,6 @@ export interface TimelineLaneProps {
   /** Take back a line. The lane decides nothing — it asks this per cell. */
   canRemove?(cell: CellData): boolean
   onRemove?(cellId: string): void
-  /** Stage 4: linking mode is ON for this lane. Absent — the normal case —
-   *  renders no overlay, so a click cannot mean anything new. */
-  linkOverlay?: LaneLinkOverlay
   /** Sam's D3 (2026-10-05): drawn inside the lane, over everything, while it
    *  has no cells — the Source text lane of an empty linked video says "No
    *  captions yet · Attach captions" here. The caller positions it; it is a
@@ -110,7 +106,6 @@ export function TimelineLane({
   onAddLine,
   canRemove,
   onRemove,
-  linkOverlay,
   emptyPrompt,
   cardExtras,
 }: TimelineLaneProps) {
@@ -306,16 +301,6 @@ export function TimelineLane({
           onSeek={onSeek}
         />
       ))}
-      {linkOverlay && (
-        <CueLinkOverlay
-          items={visible.map((c) => {
-            const s = spanOf(c)
-            return { id: c.id, startSec: s.start, endSec: s.end }
-          })}
-          pxPerSec={pxPerSec}
-          {...linkOverlay}
-        />
-      )}
       {cells.length === 0 && emptyPrompt}
     </div>
     </SlotTooltipScope>

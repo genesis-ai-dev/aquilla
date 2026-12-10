@@ -5826,7 +5826,6 @@ export function ProjectWorkspace() {
   const {
     rows: cueLinkRowsAll,
     rejected: cueLinkRejectionsAll,
-    error: cueLinksError,
     hasLoaded: cueLinksLoaded,
     setLinkLocally: setCueLinkLocally,
     refresh: refreshCueLinks,
@@ -6055,13 +6054,10 @@ export function ProjectWorkspace() {
       })),
     [cellSummaries],
   )
-  /** The pairing review drawer. Open IS linking mode — one state rather than
-   *  two that can disagree. */
+  /** The pairing review drawer, opened by a reference card's Line up. */
   const [cueLinkDrawerOpen, setCueLinkDrawerOpen] = useState(false)
-  const [linkingModeRequest, setLinkingModeRequest] = useState<{ on: boolean; nonce: number }>()
   const closeCueLinkDrawer = useCallback(() => {
     setCueLinkDrawerOpen(false)
-    setLinkingModeRequest((r) => ({ on: false, nonce: (r?.nonce ?? 0) + 1 }))
   }, [])
 
   /** The auto-linker is writing pairings right now. Several hundred events and
@@ -6091,17 +6087,6 @@ export function ProjectWorkspace() {
   const [characterCheckOpen, setCharacterCheckOpen] = useState(false)
   /**
    * LEAVING A FILE PUTS THE DRAWERS AWAY. (Sam, 2026-08-18)
-   *
-   * The bug this fixes: arm "Check links", move to another file, come back —
-   * the drawer is still open and the mode is silently off. There is a comment
-   * on CueLinkDrawer claiming "open IS linking mode, one state rather than two
-   * that can disagree", and it was aspirational: the open flag lives here and
-   * `linkingMode` lives inside TimelineEditor, where an effect turns it off as
-   * soon as a file has no audio cues — without telling this side. Two states,
-   * disagreeing, exactly as the comment warned.
-   *
-   * `closeCueLinkDrawer` already does both halves, so calling it on every file
-   * change makes the comment true and leaves the two in step.
    *
    * Sits below `characterCheckOpen` so it uses the live setter rather than one
    * referenced above its own `useState` (react-hooks/immutability).
@@ -15730,16 +15715,6 @@ export function ProjectWorkspace() {
     })
   }, [cueLinkDrawerOpen, pairedReference, dubReview, audioCues, cueLinkRows, cueLinkRejections, cellStore, cellStoreVersion])
 
-  /** Resolve only the drawer rows being rendered, using the store's ID index.
-   * Recreate the reader on edits so visible review rows stay current; a closed
-   * drawer does no work and never allocates a whole-file lookup map. */
-  const cueLinkTextById = useMemo(
-    () => readAtVersion(cellStoreVersion, () => ({
-      get: (id: string) => cellStore.getCellSummary(id) ?? undefined,
-    })),
-    [cellStore, cellStoreVersion],
-  )
-  const cueLinkCueById = useMemo(() => new Map((audioCues ?? []).map((c) => [c.id, c])), [audioCues])
   // …and on a Dub, the other way round: the subtitles come from the read, the
   // heard lines are the Dub's own rows.
   const dubCueById = useMemo(
@@ -23008,13 +22983,6 @@ export function ProjectWorkspace() {
                     // sits at the contributor floor `cast.assign` requires.
                     onRequestImportCharacters={() => setImportCharactersOpen(true)}
                     canImportCharacters={canManageSources}
-                    // PROJECT_LEAD, not the contributor floor the underlying
-                    // events sit at: the checks are SETUP work, done before a
-                    // file reaches translators and dubbers, and they are the
-                    // contributors who should not be re-deciding it after. The
-                    // server floors are unchanged — this is workflow hygiene,
-                    // and the UI is the only path to these surfaces.
-                    canCheck={(project?.syncRole?.level ?? 0) >= ROLE.PROJECT_LEAD}
                     characterCount={characterCount}
                     audioCharacterCount={audioCharacterCount}
                     charactersWriting={characterWrite != null}
@@ -23022,11 +22990,6 @@ export function ProjectWorkspace() {
                     targetCells={timelineHeardCells}
                     referenceLanes={referenceLanes}
                     cueLinks={cueLinks}
-                    cueLinksFailed={Boolean(cueLinksError)}
-                    cueLinksPending={cueLinksPending}
-                    onToggleCueLink={(textCellId, cueCellId, linked) => {
-                      void handleToggleCueLink(textCellId, cueCellId, linked)
-                    }}
                     onSeekToTime={handleTimelineSeekToTime}
                     onPlayFromTime={handleTimelinePlayFromTime}
                     onScrubStart={handleTimelineScrubStart}
@@ -23111,7 +23074,6 @@ export function ProjectWorkspace() {
                           }
                         : undefined
                     }
-                    linkingModeRequest={linkingModeRequest}
                   />
                   </Suspense>
                   </div>
@@ -23537,7 +23499,7 @@ export function ProjectWorkspace() {
             !!historyCell ||
             attachmentsDrawerOpen ||
             // AQU-646: the pairing and character drawers live in this slot too.
-            (cueLinkDrawerOpen && (!!audioCueSibling || !!pairedReference)) ||
+            (cueLinkDrawerOpen && !!pairedReference) ||
             characterCheckOpen
           if (!hasRightAside) return undefined
           return (
@@ -23644,7 +23606,6 @@ export function ProjectWorkspace() {
                   open: fileDisplayName(activeFile),
                   reference: fileDisplayName(pairedReference),
                 })}
-                linkingMode={false}
                 onClose={closeCueLinkDrawer}
                 onNavigate={(cueCellId) => {
                   // A heard line is a row of the Dub: its chip and its row.
@@ -23656,34 +23617,6 @@ export function ProjectWorkspace() {
                   // A subtitle has no row on the Dub: go to its time.
                   const at = dubLinked.subtitles.get(textCellId)?.startTime
                   if (typeof at === "number") handleTimelineSeekToTime(at)
-                }}
-                onPair={(t, c) => handleReviewPair(t, c, true)}
-                onReject={(t, c) => handleReviewPair(t, c, false)}
-                onRepairAll={() => void handleRepairAllCueLinks()}
-              />
-              </Suspense>
-            )}
-            {cueLinkDrawerOpen && audioCueSibling && (
-              <Suspense fallback={null}>
-              <CueLinkDrawer
-                review={cueLinkReview}
-                pending={cueLinksPending}
-                textById={cueLinkTextById}
-                cueById={cueLinkCueById}
-                onClose={closeCueLinkDrawer}
-                onNavigate={(cueCellId, textCellIds) => {
-                  // Both surfaces: the cue centred on the timeline, and its
-                  // line(s) selected and scrolled to in the dialogue table.
-                  setTimelineActivateRequest({ cellId: cueCellId, nonce: Date.now() })
-                  handleCueActivated(cueCellId, textCellIds)
-                }}
-                onNavigateText={(textCellId) => {
-                  // A subtitle has a row of its own, so both surfaces can go
-                  // straight to it: seat its chip on the timeline, select and
-                  // scroll to the row in the table.
-                  setTimelineActivateRequest({ cellId: textCellId, nonce: Date.now() })
-                  setSelection([textCellId], textCellId)
-                  editorRef.current?.scrollToCellId(textCellId, { flash: true, follow: "engage" })
                 }}
                 onPair={(t, c) => handleReviewPair(t, c, true)}
                 onReject={(t, c) => handleReviewPair(t, c, false)}

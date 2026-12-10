@@ -30,18 +30,21 @@ describe("isListedFile", () => {
 })
 
 describe("buildFileLinks", () => {
-  it("marks the Subtitles file → and the Dub ←, each naming the other", () => {
-    const links = buildFileLinks([other, subtitles, dub])
+  it("marks a converted episode (references): the Dub ← and the Subtitles file →, each naming the other", () => {
+    const links = buildFileLinks([other, subtitles, { ...dub, references: ["0193-sub"] }])
     expect(links.get("0193-sub")).toEqual({ direction: "to", otherName: "207 · Dub" })
     expect(links.get("0194-dub")).toEqual({ direction: "from", otherName: "207 · Subtitles" })
     expect(links.has("0190-206")).toBe(false)
+  })
+
+  it("draws no mark for an anchor alone: the mark opens the reference cards, and there are none", () => {
+    expect(buildFileLinks([other, subtitles, dub]).size).toBe(0)
   })
 
   it("names the newest Dub when a failed replace left two (the workspace's rule)", () => {
     const older = { ...dub, id: "0194-aaa", name: "207 · audio cues" }
     const newer = { ...dub, id: "0195-bbb", name: "207 · Dub" }
     expect(newestDubBySubtitles([older, newer, subtitles]).get("0193-sub")?.id).toBe("0195-bbb")
-    expect(buildFileLinks([subtitles, older, newer]).get("0193-sub")?.otherName).toBe("207 · Dub")
   })
 
   it("draws no mark when the other file is not in the list", () => {

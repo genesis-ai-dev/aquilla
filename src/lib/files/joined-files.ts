@@ -3,21 +3,27 @@
 // equals. These pure helpers decide which files are joined, the order the
 // list draws them in, and the group row's name.
 
-import { newestDubBySubtitles } from "@/lib/dub/dub-link"
+import { referenceIds } from "@/lib/files/file-references"
+import { planFileMove, type PlaceableFile, type SortIndexWrite } from "@/lib/sidebar/file-sort-index"
 import { isListedFile, type FileReference } from "@/lib/parsers/types"
 
 type JoinableFile = Pick<FileReference, "id" | "name" | "role" | "anchorFileId" | "references">
 
 export interface JoinedGroup {
-  /** The first member's id, in list order: stable while the members are. */
+  /**
+   * The group's identity: its member ids, sorted. Stable however the members
+   * are reordered or renamed, so a fold stays with its group.
+   */
   key: string
-  /** The member ids, in the order the list draws them. */
+  /** The member ids, in the order the list draws them; the first hosts the group row. */
   fileIds: string[]
 }
 
 /**
  * Joined sets among `files`: a file and the files it refers to (either way),
- * and an older Subtitles file and its Dub. A set of one is not a group.
+ * by `referenceIds`, the reference cards' own read. An import's anchor is not
+ * a reference (Dec 8); a converted episode carries references both ways. A set
+ * of one is not a group.
  */
 export function joinedFileSets(files: readonly JoinableFile[]): string[][] {
   const ids = new Set(files.map((f) => f.id))
@@ -34,11 +40,10 @@ export function joinedFileSets(files: readonly JoinableFile[]): string[][] {
     if (ra !== rb) parent.set(rb, ra)
   }
   for (const f of files) parent.set(f.id, f.id)
-  for (const [subtitlesId, dub] of newestDubBySubtitles(files)) join(subtitlesId, dub.id)
   const byId = new Map(files.map((f) => [f.id, f]))
   for (const f of files) {
     if (!isListedFile(f)) continue
-    for (const ref of f.references ?? []) {
+    for (const ref of referenceIds(f)) {
       const other = byId.get(ref)
       if (other && isListedFile(other)) join(f.id, other.id)
     }
@@ -76,7 +81,8 @@ export function orderWithJoinedGroups<F extends JoinableFile>(
       placed.add(f.id)
       continue
     }
-    const group: JoinedGroup = { key: members[0]!.id, fileIds: members.map((m) => m.id) }
+    const fileIds = members.map((m) => m.id)
+    const group: JoinedGroup = { key: [...fileIds].sort().join("|"), fileIds }
     for (const m of members) {
       out.push(byId.get(m.id)!)
       placed.add(m.id)
@@ -84,6 +90,57 @@ export function orderWithJoinedGroups<F extends JoinableFile>(
     }
   }
   return { files: out, groups }
+}
+
+/**
+ * The rows a group of the list draws: every file, less the members of a
+ * folded joined group after its first (which hosts the group row). The drag
+ * list, the insert marker and the moves all count in these rows.
+ */
+export function drawnFiles<F extends { id: string }>(
+  files: readonly F[],
+  joined: ReadonlyMap<string, JoinedGroup>,
+  isFolded: (group: JoinedGroup) => boolean,
+): F[] {
+  return files.filter((f) => {
+    const group = joined.get(f.id)
+    return !group || group.fileIds[0] === f.id || !isFolded(group)
+  })
+}
+
+/**
+ * A slot counted in `drawn` (rows the list draws), as the same slot in
+ * `full` (every file of the group, in drawn order): just before the same
+ * drawn row, or at the end. Neither list holds the moved file. A file placed
+ * before a group's first row lands before the whole group, and one placed
+ * after it lands after the group's hidden members too.
+ */
+export function slotInFullList(
+  full: readonly { id: string }[],
+  drawn: readonly { id: string }[],
+  drawnSlot: number,
+): number {
+  const before = drawn[drawnSlot]
+  if (!before) return full.length
+  const at = full.findIndex((f) => f.id === before.id)
+  return at === -1 ? full.length : at
+}
+
+/**
+ * The writes that move `fileId` to `drawnSlot`, counted in `drawn` (the rows
+ * the list draws, or `drawnFiles(…, () => true)` for Move up/down, where a
+ * joined group is one step), written over `full`, the whole group. The one
+ * path for a drag and a nudge, so the marker, the move and the menu agree.
+ */
+export function planDrawnMove(
+  full: readonly PlaceableFile[],
+  drawn: readonly PlaceableFile[],
+  fileId: string,
+  drawnSlot: number,
+): SortIndexWrite[] {
+  const fullRest = full.filter((f) => f.id !== fileId)
+  const drawnRest = drawn.filter((f) => f.id !== fileId)
+  return planFileMove(full, fileId, slotInFullList(fullRest, drawnRest, drawnSlot))
 }
 
 const EXTENSION = /\.[a-z0-9]{1,5}$/i

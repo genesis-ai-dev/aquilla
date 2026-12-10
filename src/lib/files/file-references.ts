@@ -21,8 +21,12 @@ export interface FileReferences<F extends RefFile> {
   referredBy: F[]
 }
 
-/** The ids a file refers to. */
-function referenceIds(file: RefFile): string[] {
+/**
+ * The ids a file refers to: THE source of truth for "these files are joined".
+ * The reference cards, the files list's group rows and its link marks all read
+ * it, so a link button never opens onto nothing.
+ */
+export function referenceIds(file: Pick<RefFile, "id" | "references">): string[] {
   const ids: string[] = []
   for (const id of file.references ?? []) {
     if (typeof id === "string" && id && id !== file.id && !ids.includes(id)) ids.push(id)

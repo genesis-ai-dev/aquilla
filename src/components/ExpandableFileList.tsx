@@ -1,5 +1,5 @@
 import { buildFileLinks } from "@/lib/dub/dub-link"
-import { joinedFileSets, joinedGroupName, orderWithJoinedGroups } from "@/lib/files/joined-files"
+import { drawnFiles, joinedFileSets, joinedGroupName, orderWithJoinedGroups, planDrawnMove, slotInFullList, type JoinedGroup } from "@/lib/files/joined-files"
 import { useOpenReferencesMenu } from "@/components/timeline/ReferencesMenu"
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { ChangeSignal } from "@/hooks/useStableCallback"
@@ -14,8 +14,6 @@ import { JoinedGroupRow } from "./FileRow"
 import { groupByCorpus } from "@/lib/sidebar/group-by-corpus"
 import {
   hasPlacedFiles,
-  planFileMove,
-  planFileNudge,
   planFileOrderReset,
   type SortIndexWrite,
 } from "@/lib/sidebar/file-sort-index"
@@ -312,6 +310,19 @@ export function ExpandableFileList({
     else next.add(key)
     return next
   })
+  const isFolded = (join: JoinedGroup) => foldedJoins.has(join.key)
+  // Opening a file inside a folded group unfolds it, so the open file's row is
+  // never hidden behind a fold it did not ask for.
+  const [unfoldedFor, setUnfoldedFor] = useState(activeFileId)
+  if (unfoldedFor !== activeFileId) {
+    setUnfoldedFor(activeFileId)
+    const holding = activeFileId
+      ? groups.flatMap((g) => [...g.joined.values()]).find((j) => j.fileIds.includes(activeFileId))
+      : undefined
+    if (holding && foldedJoins.has(holding.key)) {
+      setFoldedJoins((prev) => new Set([...prev].filter((key) => key !== holding.key)))
+    }
+  }
   const openReferences = useOpenReferencesMenu()
 
   // AQU-1084: one-click jump to a Testament for full-Bible projects. Decided
@@ -361,11 +372,16 @@ export function ExpandableFileList({
     const file = files.find((f) => f.id === resolution.fileId)
     const target = groups.find((group) => group.label === resolution.group)
     if (!file || !target) return null
+    const targetFiles = target.files.filter((f) => f.id !== file.id)
+    const targetDrawn = drawnFiles(targetFiles, target.joined, isFolded)
     return planFileRegroup({
       file,
       targetGroup: target.label,
-      targetFiles: target.files.filter((f) => f.id !== file.id),
-      toPosition: resolution.toPosition,
+      targetFiles,
+      // The slot is counted in the rows drawn; the write, over every file.
+      toPosition: resolution.toPosition === null
+        ? null
+        : slotInFullList(targetFiles, targetDrawn, resolution.toPosition),
     })
   }
 
@@ -399,7 +415,7 @@ export function ExpandableFileList({
     if (resolution.kind !== "move") return
     const target = groups.find((group) => group.label === resolution.group)
     if (!target) return
-    submit(planFileMove(target.files, resolution.fileId, resolution.toPosition))
+    submit(planDrawnMove(target.files, drawnFiles(target.files, target.joined, isFolded), resolution.fileId, resolution.toPosition))
   }
 
   const draggedName = drag ? files.find((file) => file.id === drag.fileId)?.name ?? "" : ""
@@ -514,6 +530,11 @@ export function ExpandableFileList({
             // above or below.
             const rowsSortable = reorderEnabled
             const preview = drop?.group === group.label ? drop : null
+            // Question 280: the rows drawn (a folded group shows its group row
+            // only), which the drag list, the insert marker and a drop all count
+            // in; and the steps Move up/down takes, a joined group being one.
+            const drawn = drawnFiles(group.files, group.joined, isFolded)
+            const steps = drawnFiles(group.files, group.joined, () => true)
             const dropState: GroupDropState =
               preview === null ? null : preview.refusal ? "refused" : "target"
             const dropMessage = preview === null ? null
@@ -639,27 +660,21 @@ export function ExpandableFileList({
                   <GroupFileRows
                     sortable={rowsSortable}
                     label={group.label}
-                    fileIds={group.files
-                      .filter((file) => {
-                        const join = group.joined.get(file.id)
-                        return !join || join.key === file.id || !foldedJoins.has(join.key)
-                      })
-                      .map((file) => file.id)}
+                    fileIds={drawn.map((file) => file.id)}
                   >
-                    {group.files.map((file, position) => {
+                    {drawn.map((file, position) => {
                       const canExpand = fileHasSections(file)
                         || (file.id === activeFileId && hasActiveChapters === true)
                       const isExpanded = canExpand && expanded.has(file.id)
                       const isEditing = editingFileId === file.id
                       // Question 280: a joined file sits under its group row.
                       const join = group.joined.get(file.id)
-                      const joinFolded = join ? foldedJoins.has(join.key) : false
-                      if (join && join.key !== file.id && joinFolded) return null
+                      const joinFolded = join ? isFolded(join) : false
                       // Not while renaming: the row holds a text input, and a
                       // drag ancestor takes the pointer away from selecting inside it.
                       // A joined file moves with its group, so it is not dragged alone.
                       const isDraggable = canDragFromGroup && !isEditing && !join
-                      const joinedRow = join && join.key === file.id ? (() => {
+                      const joinedRow = join && join.fileIds[0] === file.id ? (() => {
                         const members = join.fileIds.map((id) => files.find((f) => f.id === id)).filter((f) => f !== undefined)
                         // The open file when it is one of them, else the one
                         // that refers to the other, so its cards are the ones shown.
@@ -739,11 +754,14 @@ export function ExpandableFileList({
                             onApplySuggestion={
                               onApplySuggestion ? () => onApplySuggestion(file.id) : undefined
                             }
-                            reorder={canReorderGroup ? {
-                              onUp: () => submit(planFileNudge(group.files, file.id, -1)),
-                              onDown: () => submit(planFileNudge(group.files, file.id, 1)),
-                              canUp: position > 0,
-                              canDown: position < group.files.length - 1,
+                            // A joined file moves with its group, as for a drag:
+                            // no Move up/down. Others step over a joined group
+                            // as one row.
+                            reorder={canReorderGroup && !join ? {
+                              onUp: () => submit(planDrawnMove(group.files, steps, file.id, steps.indexOf(file) - 1)),
+                              onDown: () => submit(planDrawnMove(group.files, steps, file.id, steps.indexOf(file) + 1)),
+                              canUp: steps.indexOf(file) > 0,
+                              canDown: steps.indexOf(file) < steps.length - 1,
                             } : undefined}
                           />
                           {isExpanded && (

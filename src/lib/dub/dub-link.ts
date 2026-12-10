@@ -3,9 +3,9 @@
 //
 // An episode's dub cue file (`role: "audio-cues"`, anchored to its subtitle
 // file) is listed as its own file, the Dub. The link between the two is the
-// anchor the cue file has always carried; nothing new is stored. This module
-// reads that link for the small mark after each name in the file list
-// (board 77, Q87). The Dub files and sorts like any file.
+// anchor the cue file has always carried; nothing new is stored. The small
+// mark after each name in the file list (board 77, Q87) reads the files'
+// references instead (Dec 8). The Dub files and sorts like any file.
 //
 // The film belongs to the EPISODE and is stored on the Subtitles file
 // (slice 2; board 83's note: "the film is linked once per episode and both
@@ -15,6 +15,7 @@
 // Subtitles file's film (the Nov 30 review).
 
 import { isAudioCueFile, isListedFile, type FileReference } from "@/lib/parsers/types"
+import { referenceIds } from "@/lib/files/file-references"
 import { audioIdSeededWith } from "../../../db/shared/audio-id"
 
 export type FileLinkDirection = "to" | "from"
@@ -50,18 +51,14 @@ export function newestDubBySubtitles<F extends LinkableFile>(files: readonly F[]
 export function buildFileLinks(files: readonly LinkableFile[]): Map<string, FileLink> {
   const byId = new Map(files.map((f) => [f.id, f]))
   const out = new Map<string, FileLink>()
-  for (const [subtitlesId, dub] of newestDubBySubtitles(files)) {
-    const subtitles = byId.get(subtitlesId)
-    if (!subtitles) continue
-    out.set(subtitles.id, { direction: "to", otherName: dub.name })
-    out.set(dub.id, { direction: "from", otherName: subtitles.name })
-  }
-  // A file a person gave a reference (References panel, Line up) is marked the
-  // same way: ← on the file that refers, → on the file it refers to (Sam,
-  // Dec 9). The first reference in the list names the pair.
+  // A file with a reference (References panel, Line up, or a converted
+  // episode's) is marked: ← on the file that refers, → on the file it refers
+  // to (Sam, Dec 9). The first reference in the list names the pair. Read by
+  // `referenceIds`, the reference cards' own read, so a mark always opens onto
+  // a card; an import's anchor alone is not a reference (Dec 8).
   for (const f of files) {
     if (!isListedFile(f)) continue
-    const other = (f.references ?? []).map((id) => byId.get(id)).find((o) => o && o.id !== f.id && isListedFile(o))
+    const other = referenceIds(f).map((id) => byId.get(id)).find((o) => o && isListedFile(o))
     if (!other) continue
     if (!out.has(f.id)) out.set(f.id, { direction: "from", otherName: other.name })
     if (!out.has(other.id)) out.set(other.id, { direction: "to", otherName: f.name })

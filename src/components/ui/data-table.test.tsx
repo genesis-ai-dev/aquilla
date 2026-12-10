@@ -241,6 +241,13 @@ describe("DataTable", () => {
     expect(fitted[0]).toBeGreaterThan(200)
   })
 
+  it("lets a phone-width table scroll rather than squeeze the name to nothing", () => {
+    const hints = [null, null, 104, 104, 104, 120, 144, 152, 120, 40]
+    const phone = allocateColumnWidths(hints, 282)
+    expect(phone[0]).toBe(256)
+    expect(phone.reduce((sum, w) => sum + w, 0)).toBeGreaterThan(282)
+  })
+
   // AQU-2708: admin lists have no page cap, so a plain table painted every
   // row it was given. With a bounded scroll parent the body is windowed with
   // TanStack Virtual — still one real <table>, just a screenful of <tr>s.

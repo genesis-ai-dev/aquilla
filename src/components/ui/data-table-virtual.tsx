@@ -11,6 +11,8 @@ function useVirtualColumnWidths() {
 
 const NAME_MIN_PX = 16 * 16
 const SECONDARY_FLEX_PX = 10 * 16
+/** Narrowest the name may be scaled to before the table scrolls instead. */
+const NAME_SCALED_MIN_PX = 9 * 16
 
 function parseColWidthPx(metaClass: string): number | null {
   const rem = metaClass.match(/(?:^|\s)w-\[([0-9.]+)rem\]/)
@@ -45,6 +47,10 @@ function allocateColumnWidths(hints: (number | null)[], containerPx: number): nu
   const total = raw.reduce((sum, w) => sum + w, 0)
   if (containerPx > 0 && total > containerPx) {
     const scale = containerPx / total
+    // On a phone, scaling every column to fit squeezed the name to nothing
+    // (project names vanished from the projects list). Past that point the
+    // table keeps its widths and the overflow-x scroller below takes over.
+    if (flexIdx.length > 0 && namePx * scale < NAME_SCALED_MIN_PX) return raw
     return raw.map((w) => Math.floor(w * scale))
   }
   return raw

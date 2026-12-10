@@ -1760,6 +1760,7 @@ export const org = defineNamespace({
     "org.restoreProject.dialogTitle": "Restore project",
     "org.restoreProject.dialogBody":
       "Everyone who had access to this project before will have access again.",
+    "org.projectOverview.translationProgress": "Translation progress by language",
     "org.projectOverview.filterProgressByLanguageAriaLabel": "Filter progress by language lane",
     // ── AQU-1092…1098: the plan board ──────────────────────────────────
     // Copy is deliberately unit-agnostic. A planning unit is a Bible book in
@@ -4242,6 +4243,9 @@ export const org = defineNamespace({
           "Compact chapter-row label in the per-file chapter/verse rollup, abbreviating 'Chapter' to fit a narrow column.",
         placeholders: { chapter: "The chapter's reference label, e.g. '3' — not translated." },
         maxLength: 10,
+      },
+      "org.projectOverview.translationProgress": {
+        description: "Heading for the project overview card showing translation and validation progress by target language.",
       },
       "org.projectOverview.filterProgressByLanguageAriaLabel": {
         description:

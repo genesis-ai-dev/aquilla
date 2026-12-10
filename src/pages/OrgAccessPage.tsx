@@ -206,6 +206,7 @@ export function OrgAccessPage() {
                         grantable={state.data.grantable}
                         people={state.data.people}
                         viewerUsername={session?.username ?? null}
+                        self={state.data.self}
                         onChanged={state.reload}
                         onNewProject={canCreateProject ? (folderId) => setCreatingProject((prev) => ({ folderId, n: (prev?.n ?? 0) + 1 })) : undefined}
                         onNewFolder={canCreateFolder ? newFolder : undefined}

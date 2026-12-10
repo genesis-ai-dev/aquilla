@@ -39,6 +39,26 @@ test("browser consent delivers a project credential to the agent; revocation blo
   expect((await fetch(`${sync}/api/v1/external/me`, { headers })).status).toBe(401)
 })
 
+test("an approval the agent has not collected can be revoked from API tokens", async ({ alice }, testInfo) => {
+  test.setTimeout(120_000)
+  const seeded = await seedProjectWithFile(await jwtFor("alice"), { name: "Uncollected connection" })
+  const started = await fetch(`${auth}/api/v2/agent-connect/device_authorization`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ client_id: "aquilla-agent", agent_name: "E2E agent" }),
+  })
+  const grant = await started.json() as { device_code: string; user_code: string; verification_uri_complete: string }
+  const consent = new AgentConnectionPage(alice)
+  await consent.review(grant.verification_uri_complete)
+  await consent.chooseProject(seeded.projectName)
+  await consent.authorize(grant.user_code)
+  await consent.revokeUncollected("E2E agent", testInfo.outputPath("uncollected-connection.png"))
+  const tokenResponse = await fetch(`${auth}/api/v2/agent-connect/token`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ client_id: "aquilla-agent", grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: grant.device_code }),
+  })
+  expect(await tokenResponse.json()).toEqual({ error: "access_denied" })
+})
+
 
 test("OAuth browser consent grants Act to selected current organizations only (AQU-1529)", async ({ alice }) => {
   test.setTimeout(120_000)

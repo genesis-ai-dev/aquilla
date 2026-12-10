@@ -14,6 +14,10 @@ import { countRecentEvents, recordAuthEvent, ipIdentifier, userIdentifier } from
 const routes = new Hono<AuthHonoEnv>()
 const CLIENT_ID = "aquilla-agent"
 const GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code"
+/** How long a request waits for the human, and how long an approved grant waits
+ * for the agent. A day, matching ask-mode changesets: the human is often away
+ * when the agent asks. */
+const REQUEST_TTL_SECONDS = 24 * 60 * 60
 const codeSchema = z.string().regex(/^[A-Z2-9]{4}-?[A-Z2-9]{4}$/)
 const startSchema = z.object({
   client_id: z.literal(CLIENT_ID),
@@ -97,7 +101,7 @@ routes.post("/device_authorization", async (c) => {
   }
   await recordAuthEvent(c.env.AQUILLA_PG, "agent_authorize", ident, true)
   const { token: deviceCode } = await mintApiToken()
-  // 40 bits, uniform alphabet, no ambiguous 0/1/I/O; short-lived + throttled.
+  // 40 bits, uniform alphabet, no ambiguous 0/1/I/O; expires in a day + throttled.
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
   const bytes = crypto.getRandomValues(new Uint8Array(8))
   const rawCode = Array.from(bytes, (v) => alphabet[v % alphabet.length]).join("")
@@ -107,7 +111,7 @@ routes.post("/device_authorization", async (c) => {
     `INSERT INTO agent_authorizations
       (device_hash, user_code_hash, client_id, agent_name, mode,
        requested_project_id, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, now() + interval '10 minutes')`,
+     VALUES (?, ?, ?, ?, ?, ?, now() + interval '${REQUEST_TTL_SECONDS} seconds')`,
   ).bind(await sha256Hex(deviceCode), await sha256Hex(rawCode), CLIENT_ID,
     input.agent_name, input.scope, input.project_id ?? null).run()
   // Bounded retention, indexed expiry. No plaintext code or token persists.
@@ -118,7 +122,7 @@ routes.post("/device_authorization", async (c) => {
   return c.json({ device_code: deviceCode, user_code: userCode,
     verification_uri: verificationUri,
     verification_uri_complete: `${verificationUri}#user_code=${userCode}`,
-    expires_in: 600, interval: 5 })
+    expires_in: REQUEST_TTL_SECONDS, interval: 5 })
 })
 
 // POST keeps the user code out of request URLs / access logs.
@@ -180,11 +184,11 @@ routes.post("/decision", authMiddleware, async (c) => {
     const level = await approverScopeLevel(c, c.get("user"), input.project_id, input.org_id)
     if (level == null || level < floor) return c.json({ error: "scope_denied" }, 403)
   }
-  // Approval restarts the ten-minute window so an agent whose polling gave up
+  // Approval restarts the 24-hour window so an agent whose polling gave up
   // can still redeem once the human pastes it the "approved" message.
   const changed = await c.env.AQUILLA_PG.prepare(
     `UPDATE agent_authorizations SET status = ?, user_id = ?, project_id = ?, org_id = ?, mode = ?,
-       expires_at = GREATEST(expires_at, now() + interval '10 minutes')
+       expires_at = GREATEST(expires_at, now() + interval '${REQUEST_TTL_SECONDS} seconds')
      WHERE user_code_hash = ? AND status = 'pending' AND expires_at > now()
      RETURNING status`,
   ).bind(input.approve ? "approved" : "denied", String(c.get("user").id),
@@ -192,6 +196,33 @@ routes.post("/decision", authMiddleware, async (c) => {
     input.approve ? (input.org_id ?? null) : null, mode, hash).first()
   if (!changed) return c.json({ error: "expired_token" }, 400)
   return c.json({ status: input.approve ? "approved" : "denied" })
+})
+
+// Approved but not collected: no credential exists yet, so the API tokens page
+// lists these separately. The id is the device code's hash. It cannot redeem
+// the grant, because /token hashes whatever it is sent.
+routes.get("/grants", authMiddleware, async (c) => {
+  const rows = await c.env.AQUILLA_PG.prepare(
+    `SELECT device_hash, agent_name, mode, org_id, project_id, expires_at
+     FROM agent_authorizations
+     WHERE user_id = ? AND status = 'approved' AND expires_at > now()
+     ORDER BY created_at DESC`,
+  ).bind(String(c.get("user").id)).all<Grant>()
+  return c.json({ grants: (rows.results ?? []).map((row) => ({
+    id: row.device_hash, agentName: row.agent_name, mode: row.mode,
+    orgId: row.org_id, projectId: row.project_id, expiresAt: row.expires_at })) })
+})
+
+// One conditional UPDATE, so a revoke and a redemption cannot both win. 404
+// when the agent collected first: the caller must then revoke the credential.
+routes.delete("/grants/:id", authMiddleware, async (c) => {
+  const revoked = await c.env.AQUILLA_PG.prepare(
+    `UPDATE agent_authorizations SET status = 'denied'
+     WHERE device_hash = ? AND user_id = ? AND status = 'approved' AND expires_at > now()
+     RETURNING status`,
+  ).bind(c.req.param("id"), String(c.get("user").id)).first()
+  if (!revoked) return c.json({ error: "not_found" }, 404)
+  return c.json({ ok: true })
 })
 
 routes.post("/token", async (c) => {

@@ -587,6 +587,7 @@ export const editor = defineNamespace({
     "editor.wordsThatFit.button": "Words that fit here",
     "editor.wordsThatFit.empty": "No suggestions yet",
     "editor.wordsThatFit.replace": "Replace with {word}",
+    "editor.view.showCellExamples": "Show examples below cells",
     "editor.view.healthScoreColorCoding": "Health score color coding",
     "editor.health.citedExample": "{source} → {target}",
     "editor.view.visibleStyleSegments": "Visible style segments",
@@ -2714,6 +2715,7 @@ export const editor = defineNamespace({
     "editor.lane.searchPlaceholder": "Search language lanes…",
     "editor.lane.searchAriaLabel": "Search language lanes",
     "editor.lane.searchEmpty": "No language lanes found.",
+    "editor.lane.hideArchived": "Hide archived ({count})",
     "editor.lane.showArchived": "Show archived ({count})",
     "editor.empty.noMediaSegments": "No media segments yet",
     "editor.empty.mediaLayerHint":
@@ -6693,6 +6695,9 @@ export const editor = defineNamespace({
         },
         maxLength: 60,
       },
+      "editor.view.showCellExamples": {
+        description: "Personal View switch controlling retrieved examples and saved AI draft examples.",
+      },
       "editor.view.healthScoreColorCoding": {
         description:
           "Label of the switch that colours words in an AI draft: green when the " +
@@ -10506,6 +10511,10 @@ export const editor = defineNamespace({
       "editor.lane.searchAriaLabel": {
         description:
           "Accessible label for the search field inside every lane-picker combobox (editor lane switcher, rule scope picker, rules lane filter). Filters the lane list as the user types.",
+      },
+      "editor.lane.hideArchived": {
+        description: "Collapse the archived language options in the open picker.",
+        placeholders: { count: "Number of archived language lanes." },
       },
       "editor.lane.showArchived": {
         description:

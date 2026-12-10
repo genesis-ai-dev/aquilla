@@ -82,6 +82,7 @@ export interface PresenceUser {
   focusedCell?: string
   /** Non-lock-bearing: the row the user has selected, lease or not. */
   viewingCell?: string
+  currentLane?: string
   currentFileId?: string
   selection?: TargetPresenceSelection
   ts: number
@@ -95,6 +96,7 @@ export interface PresenceUser {
 export interface PresenceTier1Row {
   connId: string
   userId: string
+  currentLane?: string
   currentFileId?: string
   focusedCell?: string
   ts: number
@@ -286,6 +288,7 @@ export type ProjectWsClientMessage =
   | { t: "token.refresh"; token: string }
   | {
       t: "presence.update"
+      currentLane?: string | null
       currentFileId?: string | null
       focusedCell?: string | null
       viewingCell?: string | null
@@ -1354,6 +1357,7 @@ function parsePresenceUser(u: unknown): PresenceUser | null {
     ts: r.ts,
     ...(typeof r.focusedCell === "string" ? { focusedCell: r.focusedCell } : {}),
     ...(typeof r.viewingCell === "string" ? { viewingCell: r.viewingCell } : {}),
+    ...(typeof r.currentLane === "string" ? { currentLane: r.currentLane } : {}),
     ...(typeof r.currentFileId === "string" ? { currentFileId: r.currentFileId } : {}),
     ...(r.selection !== undefined ? { selection: r.selection } : {}),
   }
@@ -1367,6 +1371,7 @@ function parsePresenceTier1Row(u: unknown): PresenceTier1Row | null {
     connId: typeof r.connId === "string" ? r.connId : r.userId,
     userId: r.userId,
     ts: r.ts,
+    ...(typeof r.currentLane === "string" ? { currentLane: r.currentLane } : {}),
     ...(typeof r.currentFileId === "string" ? { currentFileId: r.currentFileId } : {}),
     ...(typeof r.focusedCell === "string" ? { focusedCell: r.focusedCell } : {}),
   }

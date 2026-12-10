@@ -427,7 +427,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
     ...project,
     orgId: project.orgId,
     orgName: project.orgName ?? (project.orgId != null ? orgById.get(project.orgId)?.name : null) ?? "Workspace",
-    origin: "member" as const,
+    origin: project.orgId != null && orgById.has(project.orgId) ? "member" : undefined,
     pm: pmByProjectId.has(project.id) ? pmByProjectId.get(project.id) ?? null : project.pm,
   }))
   const username = session?.username ?? null
@@ -437,7 +437,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
     null,
     "all-orgs",
   ).sharedWithMe
-  const memberIds = new Set(projectsWithPm.map((p) => p.id))
+  const memberIds = new Set(projectsWithPm.filter((p) => p.origin === "member").map((p) => p.id))
   const queryNorm = projectQuery.trim().toLowerCase()
   const sharedRows: PortfolioProjectRow[] = sharedWithMe
     .filter((p) => !memberIds.has(p.id))
@@ -452,7 +452,8 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
         ? true
         : `${row.name} ${row.orgName ?? ""} ${row.pm?.username ?? ""}`.toLowerCase().includes(queryNorm),
     )
-  const tableProjects: PortfolioProjectRow[] = [...projectsWithPm, ...sharedRows]
+  const sharedIds = new Set(sharedRows.map((p) => p.id))
+  const tableProjects: PortfolioProjectRow[] = [...projectsWithPm.filter((p) => !sharedIds.has(p.id)), ...sharedRows]
   const hasNewSharedProjects = sharedRows.some((p) => p.isNew)
   // Hide org-rollup chrome when there is nothing to roll up — a project-only
   // invitee still gets the same projects table, just without fake 0/0/0 stats.
@@ -483,7 +484,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
   // in the DataTable.
   const filteredProjects = tableProjects.filter((p) => {
     if (originFilter === "shared" && p.origin !== "shared") return false
-    if (originFilter === "member" && p.origin === "shared") return false
+    if (originFilter === "member" && p.origin !== "member") return false
     switch (statusFilter) {
       case "stalled":
         return activityStatus(p, now) === "stalled"

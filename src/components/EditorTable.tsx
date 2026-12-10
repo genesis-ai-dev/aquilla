@@ -6587,10 +6587,11 @@ function EditorRow({
   // cell greys the toggle instead of offering a guaranteed-403 validate. Unscoped
   // members (empty scopes) → always in scope, so this is a no-op for them.
   // AQU-1571: and the project's own text rules, which the server enforces on
-  // every vote — its minimum role and named-validator list ("policy"), and
-  // "Allow self-validation" off on a line whose latest change in this lane is
-  // the viewer's ("self"). Mirrored here so the check is greyed with the
-  // reason instead of sending a vote that comes back as a red "1 failed".
+  // every vote — its minimum role ("role"), its named-validator list
+  // ("allowlist"), and "Allow self-validation" off on a line whose latest
+  // change in this lane is the viewer's ("self"). Mirrored here so the check
+  // is greyed with the reason instead of sending a vote that comes back as a
+  // red "1 failed".
   const textBlock = textValidationBlock(cell, project, { roleLevel: project.syncRole?.level ?? null, username })
   const canValidateThisCell = canValidate && isInMemberScope(myScopes, cell.fileId, activeLane) && textBlock === null
   // AQU-777: this cell's own attachments, read out of the file-wide map the
@@ -9072,6 +9073,7 @@ function EditorRow({
       canValidate={canValidate}
       canValidateThisCell={canValidateThisCell}
       blockedReason={textBlock}
+      validationRoleFloor={project.validationRoleFloor}
       onValidationChange={emitValidationChange}
     />
   )

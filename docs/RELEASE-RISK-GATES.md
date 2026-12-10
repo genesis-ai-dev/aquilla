@@ -142,13 +142,23 @@ four files, almost all version bumps.
 
 **sync** (noted): the rest of `sync-worker/src/` and `src/lib/sync/`.
 
-**ci** (noted): workflows that neither deploy the web app, decide a release,
-nor run a gate or a required check: `tauri-*`, `desktop-release-*`,
-`dependency-audit`, `audio-delta-sync`, `dev-neon-refresh`,
-`adversarial-jev`, `notify-help-bot`, `e2e-hetzner`. GitHub runs a workflow
-from dev the moment it merges, so keeping one of these out of a release
-slice protected nothing; the hold only delayed the other files in the PR.
-The list is by name: a new workflow is infra until someone places it.
+**ci** (noted): workflows that run from `dev` the moment they merge (or
+neither decide a release nor run a gate or a required PR check): `tauri-*`,
+`desktop-release-*`, `dependency-audit`, `audio-delta-sync`,
+`dev-neon-refresh`, `adversarial-jev`, `notify-help-bot`, `e2e-hetzner`,
+`dev-deploy`, `i18n-fill`, `release-deploy`. Keeping one of these out of a
+release slice protects nothing; the hold only delayed the other files in the
+PR. `ci.yml` keeps its `infra` hold, and any new workflow is `infra` until
+someone places it here.
+
+Note on approvals and check statuses (QA Walk Plan v4 Step 8):
+`release:approved` clears **risk holds only** and never waives a QA walk hold
+under `fail-only` or `strict`. When a risk check passes its automated tests
+but still requires human sign-off (changed golden, non-additive migration,
+intentional plan diff, non-version dependency edit, or an ungated `infra`
+change), `risk-label.yml` reports a **`neutral`** Check Run ("Needs a person")
+instead of turning red — so a red check always means something to fix, while
+`passedGates` keeps the hold on until `release:approved` is added.
 
 Everything else (UI, copy, agent harness, audio, comments, search, …) has
 no area and ships on the next cut unless its walk failed (§3, *Plan*).

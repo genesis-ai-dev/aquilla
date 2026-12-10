@@ -14,6 +14,7 @@
 import type { IdmlFormatMetadataV2 } from "@aquilla/idml-roundtrip"
 import { isBiblicaBookVolumeCell } from "./apostrophe-glue"
 import { isStructuralApostropheContent, isStructuralApostropheSegment } from "./note-rules"
+import { parseInertHtml } from "@/lib/richtext/inert-html"
 
 /** Trailing clause marks that leaked onto a key-term / bold run: "Davi.", "Jeoacaz,". */
 const BOLD_THEN_PUNCT = /^(.*\p{L}\p{M}*)(\s*[.,;:!?…]+)\s*$/u
@@ -321,10 +322,8 @@ export function applyBiblicaProtectedHtmlReflow(
     return targetHtml
   }
 
-  const sourceRoot = document.createElement("div")
-  sourceRoot.innerHTML = sourceHtml
-  const targetRoot = document.createElement("div")
-  targetRoot.innerHTML = targetHtml
+  const sourceRoot = parseInertHtml(sourceHtml)
+  const targetRoot = parseInertHtml(targetHtml)
   const sourceParagraph = sourceRoot.firstElementChild
   const targetParagraph = targetRoot.firstElementChild
   if (

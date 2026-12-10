@@ -1,4 +1,5 @@
 name: Dispatch QA walk
+run-name: "Dispatch QA walk — ${{ github.event_name }}${{ (github.event.issue.number || github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.event.check_run.pull_requests[0].number) && format(' #{0}', github.event.issue.number || github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.event.check_run.pull_requests[0].number) || '' }}"
 
 # Thin dispatch bridge from public `aquilla` to private `aquilla-bots`
 # (QA Walk Plan v4, Steps 4 & 6).
@@ -84,7 +85,8 @@ jobs:
           fi
 
           # Gate to open PRs targeting dev from this repo (or explicitly labeled `qa-walk` by a maintainer).
-          eligible="$(gh api "repos/${REPO}/pulls/${pr}" \
+          pr_json="$(gh api "repos/${REPO}/pulls/${pr}")"
+          eligible="$(printf '%s' "$pr_json" \
             | jq -r --arg repo "$REPO" '
               if .state == "open" and .base.ref == "dev" and
                  (.head.repo.full_name == $repo or ([.labels[].name] | index("qa-walk") != null))
@@ -95,7 +97,13 @@ jobs:
             exit 0
           fi
 
-          echo "pr_number=${pr}" >> "$GITHUB_OUTPUT"
+          pr_title="$(printf '%s' "$pr_json" \
+            | jq -r '(.title // "") | gsub("[\r\n\t]+"; " ") | gsub("  +"; " ") | .[0:100]')"
+
+          {
+            echo "pr_number=${pr}"
+            echo "pr_title=${pr_title}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Mint aquilla-dispatch token
         id: app
@@ -113,12 +121,19 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           PR_NUMBER: ${{ steps.resolve.outputs.pr_number }}
+          PR_TITLE: ${{ steps.resolve.outputs.pr_title }}
         run: |
           set -euo pipefail
-          gh api repos/genesis-ai-dev/aquilla-bots/dispatches \
-            -f event_type=preview_ready \
+          args=(
+            repos/genesis-ai-dev/aquilla-bots/dispatches
+            -f event_type=preview_ready
             -F "client_payload[pr_number]=${PR_NUMBER}"
-          echo "Dispatched preview_ready for PR #${PR_NUMBER}"
+          )
+          if [ -n "$PR_TITLE" ]; then
+            args+=(-f "client_payload[pr_title]=${PR_TITLE}")
+          fi
+          gh api "${args[@]}"
+          echo "Dispatched preview_ready for PR #${PR_NUMBER} (${PR_TITLE})"
 
   dispatch_pr_closed:
     name: Dispatch qa_pr_closed to aquilla-bots

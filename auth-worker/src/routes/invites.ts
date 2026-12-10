@@ -37,13 +37,13 @@ import {
   ROLE_NAMES,
 } from "../services/project-permissions"
 import {
-  applyInviteLaneScopes,
   MAX_INVITE_SCOPE_LANES,
   MAX_LANE_VALUE_LENGTH,
   parseScopeLanes,
   serializeScopeLanes,
 } from "../services/invite-scopes"
 import { resolveExplicitLaneChoice } from "../services/lane-choice"
+import { grantInviteMembership } from "../services/invite-membership"
 import { emailBoundInviteUnverified } from "../services/verified-email-invite"
 import { maskEmail } from "../../../db/shared/mask-email"
 
@@ -530,40 +530,17 @@ invites.post("/:token/accept", authMiddleware, async (c) => {
         continue
       }
 
-      // [Pen test 2026-10-06] Re-accept never raises a (possibly demoted) role.
-      const finalRole = existing
-        ? invite.used_at
-          ? existing.role_level
-          : Math.max(existing.role_level, invite.role_level)
-        : invite.role_level
-
-      if (existing) {
-        await c.env.AQUILLA_PG.prepare(
-          `UPDATE project_members
-              SET role_level = ?, granted_by = ?, granted_at = CURRENT_TIMESTAMP
-            WHERE project_id = ? AND user_id = ?`,
-        )
-          .bind(finalRole, invite.created_by, invite.project_id, user.id)
-          .run()
-      } else {
-        await c.env.AQUILLA_PG.prepare(
-          `INSERT INTO project_members
-             (project_id, user_id, role_level, granted_by)
-           VALUES (?, ?, ?, ?)`,
-        )
-          .bind(invite.project_id, user.id, finalRole, invite.created_by)
-          .run()
-        // AQU-528: auto-grant the invite's lane scope(s) to the NEW member on
-        // join. Only for a fresh membership — never narrow an existing member.
-        await applyInviteLaneScopes(
-          c.env,
-          invite.project_id,
-          user.id,
-          parseScopeLanes(invite.scope_lanes),
-          invite.created_by,
-          finalRole,
-        )
-      }
+      // AQU-2844: a first redemption by someone who is already a member adds
+      // the invite's lanes too. [Pen test 2026-10-06] A re-accept never raises
+      // a (possibly demoted) role.
+      const finalRole = await grantInviteMembership(c.env, {
+        projectId: invite.project_id,
+        userId: user.id,
+        inviteRole: invite.role_level,
+        createdBy: invite.created_by,
+        scopeLanes: parseScopeLanes(invite.scope_lanes),
+        firstRedemption: !invite.used_at,
+      })
 
       accepted.push({ projectId: invite.project_id, role: finalRole })
     } catch (err) {

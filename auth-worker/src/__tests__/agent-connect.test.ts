@@ -14,7 +14,7 @@ async function start(scope = "ask", project_id?: string) {
   const response = await post("device_authorization", { client_id, agent_name: "Test agent", scope, project_id })
   expect(response.status).toBe(200)
   expect(response.headers.get("cache-control")).toBe("no-store")
-  return await response.json() as { device_code: string; user_code: string; verification_uri_complete: string }
+  return await response.json() as { device_code: string; user_code: string; verification_uri_complete: string; expires_in: number }
 }
 const poll = (device_code: string) => post("token", { client_id, grant_type, device_code })
 async function seed() {
@@ -52,6 +52,14 @@ describe("browser authorization → existing credential consumer", () => {
     expect(revoked.status).toBe(200)
     expect(await validateApiCredential(env.AQUILLA_PG, token.access_token)).toBeNull()
   })
+  it("keeps a request approvable for a day, because the human is often away when the agent asks", async () => {
+    const jwt = await seed(); const request = await start()
+    expect(request.expires_in).toBe(86_400)
+    // Age the row 23 hours instead of waiting.
+    await env.AQUILLA_PG.prepare("UPDATE agent_authorizations SET expires_at = expires_at - interval '23 hours'").run()
+    expect(await (await approve(request.user_code, jwt)).json()).toEqual({ status: "approved" })
+    expect((await poll(request.device_code)).status).toBe(200)
+  })
   it("enforces pending and polling slowdown", async () => {
     const request = await start()
     expect(await (await poll(request.device_code)).json()).toEqual({ error: "authorization_pending" })
@@ -77,8 +85,35 @@ describe("browser authorization → existing credential consumer", () => {
     await env.AQUILLA_PG.prepare("UPDATE agent_authorizations SET expires_at = now() + interval '5 seconds'").run()
     await approve(request.user_code, jwt)
     const row = await env.AQUILLA_PG.prepare(
-      "SELECT expires_at > now() + interval '9 minutes' AS fresh FROM agent_authorizations").first()
+      "SELECT expires_at > now() + interval '23 hours' AS fresh FROM agent_authorizations").first()
     expect(row).toEqual({ fresh: true })
+  })
+  it("lets the approver, and only the approver, take back an approval before the agent collects it", async () => {
+    const jwt = await seed(); const bob = await jwtFor("bob"); const request = await start()
+    const grants = async (as: string) => (await (await app.request("/api/v2/agent-connect/grants",
+      { headers: authHeader(as) }, env)).json() as { grants: { id: string }[] }).grants
+    const revoke = async (as: string, id: string) => (await app.request(`/api/v2/agent-connect/grants/${id}`,
+      { method: "DELETE", headers: authHeader(as) }, env)).status
+    expect(await grants(jwt)).toEqual([])
+    await approve(request.user_code, jwt)
+    const [grant] = await grants(jwt)
+    expect(grant).toMatchObject({ agentName: "Test agent", mode: "ask", projectId: "p", orgId: null })
+    // The listed id must not work as the device code.
+    expect((await poll(grant.id)).status).toBe(400)
+    expect(await grants(bob)).toEqual([])
+    expect(await revoke(bob, grant.id)).toBe(404)
+    expect(await revoke(jwt, grant.id)).toBe(200)
+    expect(await grants(jwt)).toEqual([])
+    expect(await (await poll(request.device_code)).json()).toEqual({ error: "access_denied" })
+    expect(await env.AQUILLA_PG.prepare("SELECT id FROM api_credentials").first()).toBeNull()
+  })
+  it("does not claim to have revoked a grant the agent already collected", async () => {
+    const jwt = await seed(); const request = await start()
+    await approve(request.user_code, jwt)
+    const id = await sha256Hex(request.device_code)
+    expect((await poll(request.device_code)).status).toBe(200)
+    const response = await app.request(`/api/v2/agent-connect/grants/${id}`, { method: "DELETE", headers: authHeader(jwt) }, env)
+    expect(response.status).toBe(404)
   })
   it("denial is terminal", async () => {
     const jwt = await seed(); const request = await start()

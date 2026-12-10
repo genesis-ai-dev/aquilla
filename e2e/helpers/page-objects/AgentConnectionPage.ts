@@ -16,6 +16,16 @@ export class AgentConnectionPage {
     await this.page.getByRole("button", { name: "Authorize agent", exact: true }).click()
     await expect(this.page.getByRole("status")).toContainText("Access approved")
   }
+  /** From the approved page: open API tokens and take the approval back. */
+  async revokeUncollected(agentName: string, screenshotPath: string) {
+    await this.page.locator('a[href*="/preferences/api-tokens"]').click()
+    await expect(this.page.getByText("Approved, not collected yet", { exact: true })).toBeVisible({ timeout: 30_000 })
+    const row = this.page.getByRole("listitem").filter({ hasText: agentName })
+    await this.page.screenshot({ path: screenshotPath, fullPage: true })
+    await row.getByRole("button", { name: "Revoke", exact: true }).click()
+    await this.page.getByRole("button", { name: "Revoke connection", exact: true }).click()
+    await expect(this.page.getByText("Approved, not collected yet", { exact: true })).toBeHidden()
+  }
   async reviewOAuth(url: string) {
     await this.page.goto(url)
     await expect(this.page.getByRole("checkbox", { name: "All current organizations", exact: true })).toBeVisible({ timeout: 30_000 })

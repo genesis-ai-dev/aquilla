@@ -18,7 +18,7 @@ import app from "../index"
 import type { Env } from "../types"
 import { seedUser, jwtFor } from "./helpers/db"
 import { FEEDBACK_MAX_PER_USER } from "../utils/rate-limit"
-import { MAX_FEEDBACK_DESCRIPTION_CHARS } from "../routes/feedback"
+import { MAX_FEEDBACK_DESCRIPTION_CHARS, MAX_FEEDBACK_EMAIL_CHARS } from "../routes/feedback"
 import { buildFeedbackRouteEmail } from "../services/email"
 
 const WEBHOOK = "https://discord.example/api/webhooks/1/secret-token"
@@ -86,6 +86,7 @@ interface SubmitOptions {
   whatHappened?: string
   tryingTo?: string
   expected?: string
+  contactEmail?: string
   route?: string
   projectId?: string
   fileId?: string
@@ -101,6 +102,7 @@ async function submit(opts: SubmitOptions = {}): Promise<Response> {
   if (opts.whatHappened !== undefined) form.set("whatHappened", opts.whatHappened)
   if (opts.tryingTo !== undefined) form.set("tryingTo", opts.tryingTo)
   if (opts.expected !== undefined) form.set("expected", opts.expected)
+  if (opts.contactEmail !== undefined) form.set("contactEmail", opts.contactEmail)
   if (opts.route !== undefined) form.set("route", opts.route)
   if (opts.projectId !== undefined) form.set("projectId", opts.projectId)
   if (opts.fileId !== undefined) form.set("fileId", opts.fileId)
@@ -208,6 +210,60 @@ describe("POST /api/v2/feedback", () => {
       jwt,
     })
     expect(res.status).toBe(400)
+  })
+
+  it("shows a form-supplied contactEmail as Reply email on the Discord card alongside the account email", async () => {
+    const jwt = await signedInUser("fb-contact")
+    const discord = mockDiscord()
+
+    const res = await submit({
+      whatHappened: "Need a follow-up.",
+      contactEmail: "  real.person@church.org  ",
+      jwt,
+      overrides: withWebhook,
+    })
+
+    expect(res.status).toBe(201)
+    const post = discord.posted[0]
+    expect(fieldValue(post, "Reply email")).toBe("real.person@church.org")
+    expect(fieldValue(post, "User")).toContain("fb-contact@example.com")
+  })
+
+  it("omits Reply email on the Discord card when contactEmail is absent or blank", async () => {
+    const jwt = await signedInUser("fb-nocontact")
+    const discord = mockDiscord()
+
+    const res = await submit({
+      whatHappened: "No reply address given.",
+      contactEmail: "   ",
+      jwt,
+      overrides: withWebhook,
+    })
+
+    expect(res.status).toBe(201)
+    expect(fieldValue(discord.posted[0], "Reply email")).toBeUndefined()
+  })
+
+  it("rejects malformed or over-long contactEmail values before posting", async () => {
+    const jwt = await signedInUser("fb-badcontact")
+    const discord = mockDiscord()
+
+    const bad = [
+      "not-an-email",
+      "missing-tld@example",
+      "a@example.com\r\nBcc: evil@example.com",
+      `${"a".repeat(MAX_FEEDBACK_EMAIL_CHARS)}@example.com`,
+    ]
+    for (const contactEmail of bad) {
+      const res = await submit({
+        whatHappened: "Broken.",
+        contactEmail,
+        jwt,
+        overrides: withWebhook,
+      })
+      expect(res.status).toBe(400)
+    }
+    expect(discord.posted).toHaveLength(0)
   })
 
   it("names the org and project when the reporter can read the project", async () => {
@@ -635,5 +691,30 @@ describe("buildFeedbackRouteEmail page and file rows (AQU-2466)", () => {
     const { html, text } = buildFeedbackRouteEmail({ ...base, route: "https://evil.example/x" })
     expect(html).not.toContain("<a ")
     expect(text).toContain("Page: https://evil.example/x")
+  })
+
+  it("includes Reply email alongside the account email when contactEmail is provided", () => {
+    const { html, text } = buildFeedbackRouteEmail({
+      ...base,
+      userEmail: "burner@temp.invalid",
+      contactEmail: "translator@church.org",
+      route: "/projects",
+    })
+    expect(text).toContain("Reply email: translator@church.org")
+    expect(text).toContain("Email: burner@temp.invalid")
+    expect(html).toContain("Reply email")
+    expect(html).toContain("translator@church.org")
+  })
+
+  it("omits the project-manager fallback when contactEmail is provided on an email-less account", () => {
+    const { text } = buildFeedbackRouteEmail({
+      ...base,
+      userEmail: "",
+      contactEmail: "translator@church.org",
+      route: "/projects",
+    })
+    expect(text).toContain("Reply email: translator@church.org")
+    expect(text).toContain("Email: (none on file)")
+    expect(text).not.toContain("project manager")
   })
 })

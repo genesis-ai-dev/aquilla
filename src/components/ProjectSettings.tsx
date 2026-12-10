@@ -594,7 +594,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       return "ok" as const
     }
     if (result.kind === "duplicate") return "duplicate" as const
-    if (result.kind === "malformed_code") return "malformed_code" as const
+    if (result.kind !== "error") return result.kind
     return "invalid" as const
   }, [session?.jwt, id, refreshSharedSettingsAfterWrite])
 
@@ -619,7 +619,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       return "ok" as const
     }
     if (result.kind === "duplicate") return "duplicate" as const
-    if (result.kind === "malformed_code") return "malformed_code" as const
+    if (result.kind !== "error") return result.kind
     return "invalid" as const
   }, [session?.jwt, id, refreshSharedSettingsAfterWrite])
 

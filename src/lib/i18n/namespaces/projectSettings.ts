@@ -98,7 +98,7 @@ export const projectSettings = defineNamespace({
     "projectSettings.create.trigger": "New project",
     "projectSettings.create.dialogTitle": "Create new project",
     // AQU-1352: destination picker at the top of the create dialog.
-    "projectSettings.create.destinationLabel": "Create in",
+    "projectSettings.create.destinationLabel": "Where should this project be saved?",
     "projectSettings.create.destinationPersonal": "Personal",
     "projectSettings.create.destinationThisOrg": "this organization",
     "projectSettings.create.destinationRoleHint":

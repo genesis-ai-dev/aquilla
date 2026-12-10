@@ -122,6 +122,7 @@ export { ProjectSync } from "./project-do"
 // "script does not export class 'FileSync'" guard. See file-sync-legacy.ts.
 export { FileSync } from "./file-sync-legacy"
 import { makePostgres } from "../../db/shim/postgres"
+import { withEmailSuppressions } from "../../db/shared/email-suppressions"
 import { setAccessGrantsMode } from "../../db/shared/project-roles"
 import { trackBackgroundWork } from "./lib/background-work"
 import { migrateFenceResponse } from "./lib/migrate-fence"
@@ -406,6 +407,8 @@ const worker = {
       ...env,
       AQUILLA_PG: pgShim as unknown as AquillaDb,
       LFS_SRC: rawLfsSrc ? asReadonlyR2(rawLfsSrc) : undefined,
+      // Drop recipients that bounced for good (db/shared/email-suppressions.ts).
+      EMAIL: withEmailSuppressions(env.EMAIL, pgShim as unknown as AquillaDb),
     }
     // AQU-1835: routes hand post-response work to ctx.waitUntil (comment
     // notification emails, linked-project notify, import notifies) and keep
@@ -849,6 +852,7 @@ export default {
       await handleSideEffectBatch(batch, {
         ...env,
         AQUILLA_PG: pgShim as unknown as AquillaDb,
+        EMAIL: withEmailSuppressions(env.EMAIL, pgShim as unknown as AquillaDb),
       })
     } finally {
       ctx.waitUntil(pgShim.close())

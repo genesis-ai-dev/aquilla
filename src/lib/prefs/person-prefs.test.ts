@@ -125,6 +125,7 @@ describe("signed in", () => {
     await refreshPersonPrefs()
     expect(server.record).toEqual({
       commentEmails: "all",
+      "editor.showCellExamples": true,
       "recorder.countdown": "slow",
       "recorder.countdownBeep": true,
       "recorder.moveOnAfterSaving.v2": false,

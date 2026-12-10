@@ -16,6 +16,7 @@ import { buildAgentInstructions } from "@/lib/sync/agent-instructions"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
 import { CredentialRow } from "./CredentialRow"
+import { UncollectedConnections } from "./UncollectedConnections"
 import { scopeLabel } from "./credential-scope"
 import { Button } from "@/components/ui/button"
 import {
@@ -275,6 +276,13 @@ export function ApiTokensSection() {
           </Button>
         </div>
       )}
+      <UncollectedConnections
+        jwt={jwt}
+        orgs={orgs}
+        projects={projects}
+        refreshKey={refreshKey}
+        onChanged={refresh}
+      />
       <SettingsGroup>
         <SettingsRow label={t("onboarding.apiTokens.yourTokensLabel")} block>
           {loading && !credentials ? (

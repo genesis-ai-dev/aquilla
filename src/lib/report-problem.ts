@@ -41,6 +41,8 @@ export interface ReportProblemPayload {
   whatHappened: string
   tryingTo?: string
   expected?: string
+  /** Optional reply email for the plain-text copy fallback (never sent to PostHog). */
+  contactEmail?: string
   context: ReportContext
   /** posthog-js session replay URL, if available */
   sessionReplayUrl?: string | null
@@ -95,10 +97,12 @@ export function getSessionReplayUrl(): string | null {
  * Build a plain-text report string suitable for copying when analytics are off.
  */
 export function buildReportText(payload: ReportProblemPayload): string {
+  const contactEmail = payload.contactEmail?.trim()
   const lines = [
     `Route: ${payload.context.route}`,
     payload.context.projectId ? `Project: ${payload.context.projectId}` : null,
     payload.context.fileId ? `File: ${payload.context.fileId}` : null,
+    contactEmail ? `Reply email: ${contactEmail}` : null,
     payload.hasScreenshot ? `Screenshot: attached (sent to the team, not included here)` : null,
     `---`,
     ...(["whatHappened", "tryingTo", "expected"] as const).flatMap((key) => {

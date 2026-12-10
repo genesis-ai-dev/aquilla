@@ -14,6 +14,7 @@ import type { Store } from "@livestore/livestore"
 import type { schema } from "./schema"
 
 const DEFAULT_TIMEOUT_MS = 5000
+const SYNC_POLL_MS = 50
 
 /**
  * Resolves once every locally committed event has reached the leader
@@ -22,18 +23,23 @@ const DEFAULT_TIMEOUT_MS = 5000
  */
 export function waitForOfflineStoreSynced(store: Store<typeof schema>, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<void> {
   if (store.syncStatus().isSynced) return Promise.resolve()
+  // Polled rather than subscribed: LiveStore 0.4's subscribeSyncStatus reads
+  // one shared queue of every state since boot (Stream.fromQueue), so a first
+  // subscriber at quit is handed long-stale states — an old `isSynced` among
+  // them — and would shut down with writes still pending.
   return new Promise((resolve) => {
-    let settled = false
     const finish = () => {
-      if (settled) return
-      settled = true
+      clearInterval(poll)
       clearTimeout(timer)
-      unsub()
       resolve()
     }
-    const unsub = store.subscribeSyncStatus((status) => {
-      if (status.isSynced) finish()
-    })
+    const poll = setInterval(() => {
+      try {
+        if (store.syncStatus().isSynced) finish()
+      } catch {
+        finish() // shut down already: nothing left to wait for
+      }
+    }, SYNC_POLL_MS)
     const timer = setTimeout(finish, timeoutMs)
   })
 }

@@ -619,7 +619,7 @@ async function main(): Promise<void> {
     env: { ...HYPERDRIVE_ENV },
     // ADMIN_EMAILS: site-admin identity is by account email; the admin-console
     // specs need alice to be a platform admin. Her seeded email is
-    // alice@example.test (e2e/helpers/seed.ts). WRANGLER_LOCAL=1 + the unset
+    // alice@mail.aquilla-e2e.internal (e2e/helpers/seed.ts). WRANGLER_LOCAL=1 + the unset
     // ADMIN_REQUIRE_ELEVATION here keep the step-up off so the console opens.
     // OPENROUTER_* point the agent/chat loops at the scripted mock above.
     // SYNC_WORKER_URL/ENVIRONMENT let identity reach the isolated sync worker.
@@ -631,7 +631,7 @@ async function main(): Promise<void> {
       "--var", `BASE_URL:http://127.0.0.1:${VITE_PORT}`,
       "--var", "ADMIN_REQUIRE_ELEVATION:false",
       "--var", "ADMIN_TOTP_KEY:e2e-only-authenticator-encryption-key-not-for-hosted-use",
-      "--var", "ADMIN_EMAILS:alice@example.test",
+      "--var", "ADMIN_EMAILS:alice@mail.aquilla-e2e.internal",
       "--var", `OPENROUTER_BASE_URL:http://127.0.0.1:${OPENROUTER_MOCK_PORT}/api/v1`,
       "--var", "OPENROUTER_API_KEY:mock",
       "--var", "LEGACY_USER_MIGRATION_ENABLED:true",

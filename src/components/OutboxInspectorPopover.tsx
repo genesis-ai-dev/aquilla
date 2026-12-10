@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/collapsible"
 import { cn } from "@/lib/utils"
 import { removeOutboxEvents, requeueOutboxEvents, type OutboxRecord } from "@/lib/sync/outbox"
+import { noteDiscardedFromOutbox } from "@/lib/sync/offline-stall-rescue"
 import type { CqrsEventKind } from "@/lib/sync/outbox-types"
 import { useT } from "@/lib/i18n/I18nProvider"
 import type { TFunction } from "@/lib/i18n/I18nProvider"
@@ -300,6 +301,8 @@ export function OutboxInspectorPopover({ trigger, records, pendingCount, onRetry
     if (ids.length === 0) return
     // removeOutboxEvents notifies outbox subscribers, so usePendingOutboxRecords
     // re-reads and this popover re-renders without the discarded rows.
+    // A copy rescued from the desktop offline queue takes its queue row with it.
+    noteDiscardedFromOutbox(ids)
     void removeOutboxEvents(ids)
   }
 

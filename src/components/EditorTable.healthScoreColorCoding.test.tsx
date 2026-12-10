@@ -7,9 +7,10 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from "vitest"
-import { act, render } from "@testing-library/react"
+import { act, fireEvent, render, screen } from "@testing-library/react"
 import { QueryClientProvider, QueryClient } from "@tanstack/react-query"
 import type { ReactNode } from "react"
+import { showCellExamplesPref } from "@/lib/prefs/person-pref-list"
 import { EditorTable } from "./EditorTable"
 import { EditorActionsProvider } from "@/context/EditorActionsContext"
 import { CellStore } from "@/hooks/useActiveCellStore"
@@ -299,6 +300,14 @@ describe("EditorTable — health score color coding (#946)", () => {
       }),
     ]
     renderTable({ rows, examples: new Map() })
+
+    const savedExamples = screen.getByRole("button", { name: "1 example used for this draft" })
+    fireEvent.click(savedExamples)
+    expect(screen.getByText("the Holy Spirit")).toBeInTheDocument()
+    act(() => showCellExamplesPref.set(false))
+    expect(savedExamples).not.toBeInTheDocument()
+    act(() => showCellExamplesPref.set(true))
+    expect(screen.getByRole("button", { name: "1 example used for this draft" })).toBeVisible()
 
     expect(
       document.querySelector(`[data-cell-id="cell-a"] [data-health-span="supported"]`)?.textContent,

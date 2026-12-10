@@ -831,6 +831,8 @@ export interface FeedbackRouteEmail {
   displayName?: string | null
   /** The reporter's account email, "" when none is on file. */
   userEmail: string
+  /** Optional reply email typed on the form (preferred over userEmail for follow-up). */
+  contactEmail?: string | null
   orgName?: string | null
   projectName?: string | null
   route: string
@@ -876,12 +878,14 @@ export function buildFeedbackRouteEmail(r: FeedbackRouteEmail): {
     `[Aquilla support] ${org}${project ? ` / ${project}` : ""}: ${snippet}`,
   )
 
-  const email = r.userEmail.trim() || NO_USER_EMAIL
+  const contactEmail = r.contactEmail?.trim() || null
+  const email = r.userEmail.trim() || (contactEmail ? "(none on file)" : NO_USER_EMAIL)
   // A row's third element, when present, is the URL its value links to.
   const rows: [string, string, string?][] = [
     ["User", r.username.trim()],
   ]
   if (r.displayName?.trim()) rows.push(["Name", r.displayName.trim()])
+  if (contactEmail) rows.push(["Reply email", contactEmail])
   rows.push(["Email", email], ["Org", org])
   if (project) rows.push(["Project", project])
   const page = feedbackPageLink(r.route, project)
@@ -946,8 +950,9 @@ export type FeedbackEmailOutcome = "sent" | "unbound" | "failed"
 /**
  * Email one report to the inboxes of its matching feedback routes. Reports
  * `unbound` when EMAIL is absent or there is nobody to send to, `failed` when
- * the provider rejects it. Reply-To is the reporter when their address looks
- * real, so a reply reaches the user.
+ * the provider rejects it. Reply-To prefers the contact email typed on the form
+ * (when replyable), then the reporter's account email, so a reply reaches them
+ * even when their account uses a burner address.
  */
 export async function sendFeedbackRouteEmail(
   env: Env,
@@ -957,9 +962,11 @@ export async function sendFeedbackRouteEmail(
 ): Promise<FeedbackEmailOutcome> {
   if (!env.EMAIL || to.length === 0) return "unbound"
   const from = env.EMAIL_FROM || "noreply@support.aquilla.app"
-  const replyTo = isReplyableEmail(report.userEmail)
-    ? report.userEmail.trim()
-    : env.EMAIL_REPLY_TO || DEFAULT_REPLY_TO
+  const replyTo = isReplyableEmail(report.contactEmail)
+    ? report.contactEmail!.trim()
+    : isReplyableEmail(report.userEmail)
+      ? report.userEmail.trim()
+      : env.EMAIL_REPLY_TO || DEFAULT_REPLY_TO
   const attach = screenshot !== null && screenshot.bytes.byteLength <= FEEDBACK_EMAIL_MAX_ATTACHMENT_BYTES
   const { subject, html, text } = buildFeedbackRouteEmail({
     ...report,

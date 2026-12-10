@@ -216,6 +216,7 @@ const SCREEN_TITLE_KEYS: Partial<Record<Screen, MessageKey>> = {
   upload: "importExport.landing.upload.title",
   youtube: "importExport.landing.youtube.title",
   gdrive: "importExport.landing.gdrive.title",
+  localFolder: "importExport.landing.localFolder.title",
   helloao: "importExport.dialog.titleHelloao",
   obs: "importExport.landing.obs.title",
   dcs: "importExport.landing.dcs.title",

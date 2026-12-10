@@ -19,6 +19,7 @@ import { exportFileForLocalSync } from "./export-file"
 import { DEFAULT_OUTPUT_TEMPLATE, isIgnoredSourcePath, splitRelPath } from "./path-template"
 import {
   deleteLocalFolderLink,
+  getLocalFolderLinkById,
   getLocalFolderLinkForProject,
   patchLocalFolderLink,
   subscribeLocalFolderLinks,
@@ -31,6 +32,37 @@ import type {
 } from "./types"
 
 const WRITE_BACK_DEBOUNCE_MS = 3_500
+
+/**
+ * Module-level per-link serialization lock.
+ *
+ * Multiple components can mount `useLocalFolderSync` for the same project at
+ * once (e.g. `ProjectWorkspace` with `runWatcher: true` plus `ImportDialog` or
+ * `ProjectSettings` with `runWatcher: false`). Without cross-instance
+ * serialization, clicking "Link folder" in the dialog and the workspace's
+ * watcher effect both run an initial pass concurrently on empty `fileMappings`
+ * and import every file twice.
+ */
+const linkSyncLocks = new Map<string, Promise<void>>()
+
+async function withLinkSyncLock<T>(linkId: string, fn: () => Promise<T>): Promise<T> {
+  const prev = linkSyncLocks.get(linkId) ?? Promise.resolve()
+  let release!: () => void
+  const next = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const tail = prev.then(() => next)
+  linkSyncLocks.set(linkId, tail)
+  await prev
+  try {
+    return await fn()
+  } finally {
+    release()
+    if (linkSyncLocks.get(linkId) === tail) {
+      linkSyncLocks.delete(linkId)
+    }
+  }
+}
 
 export interface UseLocalFolderSyncOptions {
   projectId: string | null | undefined
@@ -173,9 +205,9 @@ export function useLocalFolderSync(opts: UseLocalFolderSyncOptions): UseLocalFol
         requestPermission?: boolean
       } = {},
     ): Promise<LocalFolderSyncStats | null> => {
-      const currentLink = linkRef.current
+      const initialLink = linkRef.current
       const curOpts = optsRef.current
-      if (!currentLink || !curOpts.projectId) return null
+      if (!initialLink || !curOpts.projectId) return null
 
       if (inFlightRef.current) {
         if (!passOpts.skipSources) {
@@ -197,101 +229,116 @@ export function useLocalFolderSync(opts: UseLocalFolderSyncOptions): UseLocalFol
         return null
       }
 
-      const adapter = adapterRef.current ?? (await createAdapterForLink(currentLink))
-      if (!adapter) {
-        setState((prev) => ({
-          ...prev,
-          status: "permission-needed",
-          lastError: "Folder handle unavailable on this browser. Relink the folder to resume.",
-        }))
-        return null
-      }
-      adapterRef.current = adapter
-
-      const permMode = currentLink.writeBackEnabled ? "readwrite" : "read"
-      const perm = await adapter.ensurePermission(permMode, passOpts.requestPermission === true)
-      if (perm !== "granted") {
-        setState((prev) => ({
-          ...prev,
-          status: "permission-needed",
-          lastError: null,
-        }))
-        return null
-      }
-
       inFlightRef.current = true
-      setState((prev) => ({ ...prev, status: "syncing", lastError: null }))
+      const linkId = initialLink.id
 
       try {
-        const { link: updated, stats } = await runLocalFolderSyncPass(
-          currentLink,
-          adapter,
-          {
-            existingProjectFiles: curOpts.existingFiles,
-            saveLink: async (next) => {
-              await upsertLocalFolderLink(next)
-            },
-            importOrReviseSource: async ({ relPath, bytes, existingFileId, existingFileName }) => {
-              const { base } = splitRelPath(relPath)
-              const copy = new Uint8Array(bytes.byteLength)
-              copy.set(bytes)
-              const file = new File([copy], base)
-              const reimportFileIds = new Map<string, string>()
-              if (existingFileId) {
-                for (const key of reimportKeysFor({ name: existingFileName ?? base, originalName: base })) {
-                  reimportFileIds.set(key, existingFileId)
+        return await withLinkSyncLock(linkId, async () => {
+          // Always re-read the freshest link state from IDB inside the lock so
+          // a second hook instance (e.g. ProjectWorkspace watcher mounting right
+          // after ImportDialog's Link folder) sees the fileMappings just saved
+          // and never duplicates imports.
+          const currentLink = (await getLocalFolderLinkById(linkId)) ?? linkRef.current
+          const latestOpts = optsRef.current
+          if (!currentLink || !latestOpts.projectId) return null
+
+          const adapter = adapterRef.current ?? (await createAdapterForLink(currentLink))
+          if (!adapter) {
+            setState((prev) => ({
+              ...prev,
+              status: "permission-needed",
+              lastError: "Folder handle unavailable on this browser. Relink the folder to resume.",
+            }))
+            return null
+          }
+          adapterRef.current = adapter
+
+          const permMode = currentLink.writeBackEnabled ? "readwrite" : "read"
+          const perm = await adapter.ensurePermission(permMode, passOpts.requestPermission === true)
+          if (perm !== "granted") {
+            setState((prev) => ({
+              ...prev,
+              status: "permission-needed",
+              lastError: null,
+            }))
+            return null
+          }
+
+          setState((prev) => ({ ...prev, status: "syncing", lastError: null }))
+
+          const { link: updated, stats } = await runLocalFolderSyncPass(
+            currentLink,
+            adapter,
+            {
+              existingProjectFiles: latestOpts.existingFiles,
+              saveLink: async (next) => {
+                await upsertLocalFolderLink(next)
+              },
+              importOrReviseSource: async ({ relPath, bytes, existingFileId, existingFileName }) => {
+                const { base } = splitRelPath(relPath)
+                const copy = new Uint8Array(bytes.byteLength)
+                copy.set(bytes)
+                const file = new File([copy], base)
+                const reimportFileIds = new Map<string, string>()
+                if (existingFileId) {
+                  for (const key of reimportKeysFor({ name: existingFileName ?? base, originalName: base })) {
+                    reimportFileIds.set(key, existingFileId)
+                  }
+                  reimportFileIds.set(base.toLowerCase(), existingFileId)
                 }
-                reimportFileIds.set(base.toLowerCase(), existingFileId)
-              }
-              const res = await importFile(file, {
-                projectId: curOpts.projectId!,
-                author: curOpts.username,
-                sourceLanguage: curOpts.sourceLanguage,
-                targetLanguage: curOpts.targetLanguage,
-                getToken: curOpts.getToken,
-                reimportFileIds: reimportFileIds.size > 0 ? reimportFileIds : undefined,
-              })
-              return res.refs.map((ref) => ({
-                fileId: ref.id,
-                fileName: ref.name,
-                revised: Boolean(existingFileId && ref.id === existingFileId),
-              }))
+                const res = await importFile(file, {
+                  projectId: latestOpts.projectId!,
+                  author: latestOpts.username,
+                  sourceLanguage: latestOpts.sourceLanguage,
+                  targetLanguage: latestOpts.targetLanguage,
+                  getToken: latestOpts.getToken,
+                  reimportFileIds: reimportFileIds.size > 0 ? reimportFileIds : undefined,
+                })
+                return res.refs.map((ref) => ({
+                  fileId: ref.id,
+                  fileName: ref.name,
+                  revised: Boolean(existingFileId && ref.id === existingFileId),
+                }))
+              },
+              exportTranslation: async ({ fileId, fileName, sourceExt, lane, validatedOnly }) =>
+                exportFileForLocalSync({
+                  projectId: latestOpts.projectId!,
+                  fileId,
+                  fileName,
+                  sourceExt,
+                  sourceLanguage: latestOpts.sourceLanguage,
+                  targetLanguage: lane.lang,
+                  laneParam: lane.laneParam,
+                  validatedOnly,
+                  requiredValidations: latestOpts.requiredValidations,
+                  username: latestOpts.username,
+                  getToken: latestOpts.getToken,
+                }),
             },
-            exportTranslation: async ({ fileId, fileName, sourceExt, lane, validatedOnly }) =>
-              exportFileForLocalSync({
-                projectId: curOpts.projectId!,
-                fileId,
-                fileName,
-                sourceExt,
-                sourceLanguage: curOpts.sourceLanguage,
-                targetLanguage: lane.lang,
-                laneParam: lane.laneParam,
-                validatedOnly,
-                requiredValidations: curOpts.requiredValidations,
-                username: curOpts.username,
-                getToken: curOpts.getToken,
-              }),
-          },
-          {
-            onlySourcePaths: passOpts.onlySourcePaths,
-            skipSources: passOpts.skipSources,
-            onlyExportFileIds: passOpts.onlyExportFileIds,
-            skipWriteBack: passOpts.skipWriteBack,
-            projectTargetLanes: curOpts.resolvedTargetLanes,
-          },
-        )
+            {
+              onlySourcePaths: passOpts.onlySourcePaths,
+              skipSources: passOpts.skipSources,
+              onlyExportFileIds: passOpts.onlyExportFileIds,
+              skipWriteBack: passOpts.skipWriteBack,
+              projectTargetLanes: latestOpts.resolvedTargetLanes,
+            },
+          )
 
-        if (stats.sourcesImported > 0 || stats.sourcesRevised > 0) {
-          curOpts.onSourcesSynced?.(stats)
-        }
+          linkRef.current = updated
+          setLink(updated)
 
-        setState({
-          status: stats.errors.length > 0 ? "error" : updated.enabled ? "watching" : "paused",
-          lastStats: stats,
-          lastError: stats.errors[0] ?? null,
-          lastSyncAt: updated.lastSyncAt ?? new Date().toISOString(),
+          if (stats.sourcesImported > 0 || stats.sourcesRevised > 0) {
+            latestOpts.onSourcesSynced?.(stats)
+          }
+
+          setState({
+            status: stats.errors.length > 0 ? "error" : updated.enabled ? "watching" : "paused",
+            lastStats: stats,
+            lastError: stats.errors[0] ?? null,
+            lastSyncAt: updated.lastSyncAt ?? new Date().toISOString(),
+          })
+          return stats
         })
-        return stats
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         setState((prev) => ({
@@ -478,9 +525,8 @@ export function useLocalFolderSync(opts: UseLocalFolderSyncOptions): UseLocalFol
       const current = linkRef.current
       if (!current || !current.enabled || !current.writeBackEnabled) return
       if (fileId) {
-        // Ignore target activity on files not mapped to this folder.
-        const isMapped = Object.values(current.fileMappings).some((c) => c.fileId === fileId)
-        if (!isMapped) return
+        // Queue without filtering against a possibly-stale linkRef.fileMappings:
+        // the debounced pass reads fresh fileMappings from IDB and skips unmapped files.
         if (pendingDebouncedFilesRef.current !== "all") {
           pendingDebouncedFilesRef.current.add(fileId)
         }

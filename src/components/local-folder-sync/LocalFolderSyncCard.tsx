@@ -137,6 +137,14 @@ export function LocalFolderSyncCard({
     return match ? match.id : "custom"
   }, [templateDraft])
 
+  const presetItems = useMemo(
+    () => [
+      ...OUTPUT_TEMPLATE_PRESETS.map((p) => ({ value: p.id, label: p.label })),
+      { value: "custom", label: t("importExport.localFolder.presetCustom") },
+    ],
+    [t],
+  )
+
   const handleLinkFolder = async () => {
     setPicking(true)
     try {
@@ -379,13 +387,14 @@ export function LocalFolderSyncCard({
                 {t("importExport.localFolder.presetLabel")}
               </label>
               <Select
+                items={presetItems}
                 value={selectedPresetId}
                 onValueChange={(value) => {
                   const preset = OUTPUT_TEMPLATE_PRESETS.find((p) => p.id === value)
                   if (preset) void commitTemplate(preset.template)
                 }}
               >
-                <SelectTrigger id={`lfs-preset-${link.id}`} className="w-full bg-background">
+                <SelectTrigger id={`lfs-preset-${link.id}`} data-testid="local-folder-preset-trigger" className="w-full bg-background">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

@@ -56,6 +56,12 @@ describe("LocalFolderSyncCard", () => {
 
     expect(await screen.findByTestId("local-folder-sync-linked")).toBeInTheDocument()
     expect(screen.getByTestId("local-folder-name")).toHaveTextContent("TranslationDocs")
+    expect(screen.getByTestId("local-folder-preset-trigger")).toHaveTextContent(
+      DEFAULT_OUTPUT_TEMPLATE,
+    )
+    expect(screen.getByTestId("local-folder-preset-trigger")).not.toHaveTextContent(
+      "subfolder-suffix",
+    )
     expect(screen.getByTestId("local-folder-template-preview")).toHaveTextContent(
       "translations/genesis_fr.usfm",
     )

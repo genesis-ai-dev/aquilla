@@ -10,6 +10,7 @@ import {
   SCOPE_ROLES,
   offeredRoles,
   type GrantDenial,
+  type GrantScopeType,
   type PlaceGrantability,
 } from "./grant-rules"
 import { placeParam } from "./place-lens"
@@ -52,6 +53,59 @@ export type PersonChoice =
       offRoster?: true
     }
   | { kind: "invite"; email: string }
+
+/** A roster row of GET /orgs/:id/access, as far as a person search reads it. */
+export interface PickerAccount {
+  userId: string
+  displayName: string
+  username?: string | null
+  email?: string | null
+  isGuest: boolean
+  pendingInvite?: unknown
+  /** Not a row of the People list (knownAccounts adds the viewer's own). Asked about by username, as PersonChoice.offRoster says. */
+  offRoster?: true
+}
+
+/** The payload's `self`: the viewer's own account, sent only to a platform admin. */
+export interface SelfAccount {
+  userId: string
+  username: string
+  email: string | null
+}
+
+/** Who is adding, as far as a place's person search needs to know. */
+export interface PickerViewer {
+  username: string | null
+  /** The payload's `self`. */
+  self?: SelfAccount | null
+}
+
+/**
+ * Every account a person search already knows: the People list without its
+ * pending invites, plus the viewer's own account when the server sent it and
+ * the list does not hold it (a platform admin with nothing in this
+ * organization yet). None of them is looked up again as someone outside the
+ * organization, and none of their addresses is offered an invitation.
+ */
+export function knownAccounts(people: readonly PickerAccount[], self?: SelfAccount | null): PickerAccount[] {
+  const accounts = people.filter((p) => !p.pendingInvite)
+  if (!self || accounts.some((p) => p.userId === self.userId)) return accounts
+  // Holding nothing here means no organization row either: a Guest until an organization grant says otherwise.
+  return [{ userId: self.userId, displayName: self.username, username: self.username, email: self.email, isGuest: true, offRoster: true }, ...accounts]
+}
+
+/**
+ * The viewer's own username (lower case) where a place's add list must leave
+ * it out: wherever the server refuses a grant to yourself. That is everywhere
+ * but a team.
+ *
+ * A platform admin is the exception (the payload carries `self` for them, and
+ * the write asks for the admin code): null at every place.
+ */
+export function ownUsernameLeftOut(place: GrantScopeType, viewer: PickerViewer): string | null {
+  if (viewer.self || place === "team") return null
+  return viewer.username?.toLowerCase() ?? null
+}
 
 const NOT_LOADED: PlaceGrantability = { ok: false, denial: "owner_only" }
 

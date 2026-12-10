@@ -317,6 +317,46 @@ describe("OrgAccessPage folder tree", () => {
     }
   })
 
+  // A grant to yourself is refused everywhere but a folder, unless you are a
+  // platform admin (the payload's `self`). The list must not offer what the
+  // server refuses, and must offer an admin even when the roster lacks them:
+  // then they are asked about by username, like anyone else off the roster.
+  it.each<[string, OrgAccessPayload["self"], { type: "org" | "team" | "project"; id: string }, string, "left out" | "listed" | "named"]>([
+    ["leaves the viewer out on a project", undefined, project, "Ruth", "left out"],
+    ["keeps the viewer on a folder, where they may add themself", undefined, team, "Ruth", "listed"],
+    ["offers a platform admin their own account", { userId: "1", username: "ruth", email: "ruth@example.com" }, project, "Ruth", "listed"],
+    ["offers a platform admin who holds nothing here yet", { userId: "77", username: "root", email: "root@example.com" }, org, "root", "named"],
+  ])("the add list %s", async (_why, self, scope, name, how) => {
+    payload.grantable = { "org:1": { ok: true, cap: 700 }, "team:7": { ok: true, cap: 700 }, "project:p1": { ok: true, cap: 700 } }
+    payload.self = self
+    submitGrant.mockClear()
+    try {
+      renderPage()
+      await screen.findByTestId("access-folder-tree")
+      fireEvent.click(within(folderRow(scope)).getByTestId("folder-add-person"))
+      const popover = await screen.findByTestId("add-person-popover")
+      const options = within(popover).getAllByRole("option")
+      expect(options.some((option) => option.textContent?.includes("Stale"))).toBe(true)
+      const own = options.find((option) => option.textContent?.includes(name))
+      if (how === "left out") {
+        expect(own).toBeUndefined()
+        // Their own address is theirs, hidden or not: never an invitation, never someone outside.
+        fireEvent.change(within(popover).getByPlaceholderText(/username or email/i), { target: { value: "ruth@example.com" } })
+        expect(within(popover).queryAllByRole("option")).toHaveLength(0)
+        return
+      }
+      fireEvent.click(own!)
+      fireEvent.click(within(popover).getByTestId("add-person-submit"))
+      await waitFor(() => expect(submitGrant).toHaveBeenCalledOnce())
+      const [, , grant] = submitGrant.mock.calls[0] as [string, number, { person: { username: string; offRoster?: true } }]
+      expect(grant.person.username).toBe(name.toLowerCase())
+      expect(grant.person.offRoster).toBe(how === "named" ? true : undefined)
+    } finally {
+      delete payload.grantable
+      delete payload.self
+    }
+  })
+
   // AQU-2880: choosing an email invite used to drop Project lead from the list and
   // silently move the selection to Contributor, leaving the confirm button one click
   // from adding a role nobody picked.

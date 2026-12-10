@@ -17,12 +17,15 @@ interface PeerPresenceProps {
   peers?: ProjectPresencePeer[]
   /** Subscribes to the roster here, keeping the workspace root out of the render loop. */
   store?: ProjectPresenceStore | null
+  activeLane?: string
+  laneName?: (lane: string) => string
+  jumpLanes?: readonly string[]
   onJumpToPeer?: (peer: ProjectPresencePeer) => void
   /** Human label (verse ref) for a cell id in the open file, if known. */
   resolveCellLabel?: (cellId: string) => string | undefined
 }
 
-export function PeerPresence({ peers: peersProp, store, onJumpToPeer, resolveCellLabel }: PeerPresenceProps) {
+export function PeerPresence({ peers: peersProp, store, activeLane, laneName, jumpLanes, onJumpToPeer, resolveCellLabel }: PeerPresenceProps) {
   const t = useT()
   const [showPopover, setShowPopover] = useState(false)
   const storePeers = usePresencePeers(store ?? null)
@@ -84,7 +87,8 @@ export function PeerPresence({ peers: peersProp, store, onJumpToPeer, resolveCel
         <ul className="flex flex-col gap-1">
           {peers.map((peer) => {
             const cellId = presentCellOf(peer)
-            const canJump = Boolean(peer.currentFileId || cellId)
+            const otherLane = peer.currentLane !== undefined && peer.currentLane !== activeLane ? peer.currentLane : undefined
+            const canJump = Boolean(peer.currentFileId || cellId) && (otherLane === undefined || !jumpLanes || jumpLanes.includes(otherLane))
             const at = cellId ? resolveCellLabel?.(cellId) : undefined
             return (
               <li key={peer.peerId}>
@@ -110,6 +114,7 @@ export function PeerPresence({ peers: peersProp, store, onJumpToPeer, resolveCel
                     {/* AQU-1791: one row per user; a genuine second tab or
                         device reads as a count, never a duplicate row. */}
                     {(peer.connectionCount ?? 1) > 1 ? `×${peer.connectionCount} · ` : ""}
+                    {otherLane !== undefined ? `${laneName?.(otherLane) ?? otherLane} · ` : ""}
                     {at ? `${at} · ` : ""}
                     {peer.isEditing
                       ? t("editor.presence.editing")

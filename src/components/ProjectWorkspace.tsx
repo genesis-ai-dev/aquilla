@@ -9721,26 +9721,27 @@ export function ProjectWorkspace() {
     setTranscribeTopCellId(null)
   }, [activeFileId])
 
-  const pendingPresenceJumpRef = useRef<{ fileId: string; cellId?: string } | null>(null)
+  const pendingPresenceJumpRef = useRef<{ fileId: string; lane?: string; cellId?: string } | null>(null)
   const handleJumpToPresencePeer = useCallback((peer: ProjectPresencePeer) => {
     const targetFileId = peer.currentFileId ?? activeFileId
     if (!targetFileId) return
-    if (targetFileId !== activeFileId) {
-      const peerCellId = presentCellOf(peer)
-      pendingPresenceJumpRef.current = {
-        fileId: targetFileId,
-        ...(peerCellId ? { cellId: peerCellId } : {}),
-      }
-      workspaceTabs.openFile(targetFileId)
-      return
+    const lane = peer.currentLane
+    const switchLane = lane !== undefined && lane !== activeLane
+    if (switchLane && !(canSwitchLanes(project?.syncRole?.level) ? availableLanes : scopedLanes)?.includes(lane)) return
+    const cellId = presentCellOf(peer)
+    pendingPresenceJumpRef.current = null
+    if (switchLane || targetFileId !== activeFileId) {
+      pendingPresenceJumpRef.current = { fileId: targetFileId, lane, cellId }
+      if (switchLane) setActiveLane(lane)
+      if (targetFileId !== activeFileId) workspaceTabs.openFile(targetFileId)
+    } else if (cellId) {
+      editorRef.current?.scrollToCellId(cellId, { flash: "target" })
     }
-    const peerCellId = presentCellOf(peer)
-    if (peerCellId) jumpToCellId(peerCellId)
-  }, [activeFileId, jumpToCellId, workspaceTabs])
+  }, [activeFileId, activeLane, availableLanes, project?.syncRole?.level, scopedLanes, setActiveLane, workspaceTabs])
 
   useEffect(() => {
     const pending = pendingPresenceJumpRef.current
-    if (!pending || pending.fileId !== activeFileId) return
+    if (!pending || pending.fileId !== activeFileId || lanesPending || (pending.lane !== undefined && activeLane !== pending.lane)) return
     if (!pending.cellId) {
       pendingPresenceJumpRef.current = null
       return
@@ -9748,9 +9749,9 @@ export function ProjectWorkspace() {
     // Touch the version so this effect re-runs as rows land (readAtVersion
     // keeps the subscription); the scroll itself resolves display-space by id.
     readAtVersion(cellStoreVersion, () => cellStore.getCellCount())
-    const ok = editorRef.current?.scrollToCellId(pending.cellId, { flash: true }) ?? false
+    const ok = editorRef.current?.scrollToCellId(pending.cellId, { flash: "target" }) ?? false
     if (ok) pendingPresenceJumpRef.current = null
-  }, [activeFileId, cellStore, cellStoreVersion])
+  }, [activeLane, lanesPending, activeFileId, cellStore, cellStoreVersion])
 
   // Phase 0.5: run the deterministic check over the open file's cells.
   // Scope = the open file (the editor's working unit; chapters only exist as
@@ -10309,7 +10310,7 @@ export function ProjectWorkspace() {
     viewingCell?: string | null
     selection?: TargetPresenceSelection | null
   }) => {
-    reconcilerRef.current?.send({ t: "presence.update", ...patch })
+    reconcilerRef.current?.send({ t: "presence.update", currentLane: activeLaneRef.current, ...patch })
   }, [])
   // AQU-1154: lets the WS onOpen handler (declared before the focus-lock hook
   // below) re-claim the cell the user is still editing after a reconnect.
@@ -10996,7 +10997,7 @@ export function ProjectWorkspace() {
       viewingCell: null,
       selection: null,
     })
-  }, [activeFileId, sendPresenceUpdate])
+  }, [activeFileId, activeLane, sendPresenceUpdate])
   const handleAckRemoteChange = useCallback((cellId: string) => {
     setCellsWithRemoteChange((cur) => {
       if (!cur.has(cellId)) return cur
@@ -20808,6 +20809,9 @@ export function ProjectWorkspace() {
       <PeerPresence
         store={presenceStore}
         onJumpToPeer={handleJumpToPresencePeer}
+        activeLane={activeLane}
+        laneName={historyLaneName}
+        jumpLanes={canSwitchLanes(project?.syncRole?.level) ? availableLanes : scopedLanes ?? []}
         resolveCellLabel={resolvePresenceCellLabel}
       />
       <SyncStatusIndicator status={fileSyncStatus} />

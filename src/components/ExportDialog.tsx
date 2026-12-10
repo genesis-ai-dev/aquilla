@@ -3091,7 +3091,7 @@ export function ExportDialog({
                         {
                           id: "audio" as const,
                           label: `Audio ${nativeOption.id.toUpperCase()}`,
-                          hint: "The heard lines from the audio cues, in their own timings — what was actually said, for checking the dub against the picture.",
+                          hint: "The audio cues, in their own timings — what was actually said, for checking the recordings against the picture.",
                         },
                       ] as { id: SubtitleTarget; label: string; hint: string; disabled?: boolean }[]).map((choice) => (
                         <label

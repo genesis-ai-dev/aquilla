@@ -6887,7 +6887,7 @@ export function ProjectWorkspace() {
       refreshAudioCues()
       revalidateCells()
       recordCastStep(step, plan.assignments.length)
-      toast.update(toastId, { type: "success", title: `${plan.assignments.length} heard lines now carry a character — ` +
+      toast.update(toastId, { type: "success", title: `${plan.assignments.length} cues now carry a character — ` +
           `${plan.distinctCharacters} people` +
           (newVoices > 0 ? `, ${newVoices} added to the cast` : "") +
           (plan.blankRows > 0 ? `. ${plan.blankRows} rows skipped as unspoken text.` : ".") })
@@ -7048,7 +7048,7 @@ export function ProjectWorkspace() {
     await runCharacterClear({
       fileId: cueFileId,
       cells: audioCues ?? [],
-      noun: "heard lines",
+      noun: "cues",
       after: () => {
         refreshAudioCues()
         revalidateCells()
@@ -11423,7 +11423,7 @@ export function ProjectWorkspace() {
     // the cue that performs it. Null means no cue does — nothing to record.
     const target = openRecordingTargetRef.current(cellId)
     if (!target) {
-      toast.add({ type: "info", title: "No heard line is paired with this subtitle yet." })
+      toast.add({ type: "info", title: "No line is paired with this line yet." })
       return
     }
     setRecordingCellId(target)

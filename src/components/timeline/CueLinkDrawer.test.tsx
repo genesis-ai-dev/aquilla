@@ -88,8 +88,8 @@ describe("the two kinds of proposal", () => {
     // Both sides are shown, and here they are the same words — which is
     // exactly the evidence that makes this row a near-certain accept.
     expect(within(row).getAllByText(/No\./)).toHaveLength(2)
-    expect(within(row).getByText(/heard/)).toBeInTheDocument()
-    expect(within(row).getByText(/line/)).toBeInTheDocument()
+    expect(within(row).getByText("this file")).toBeInTheDocument()
+    expect(within(row).getByText("other file")).toBeInTheDocument()
     expect(within(row).getByText(/100% · 0\.7s/)).toBeInTheDocument()
   })
 
@@ -126,10 +126,10 @@ describe("the cases with no answer", () => {
     // "Whoa!" and the opening screen cards are facts, not problems.
     renderDrawer(review({ unpairedCues: ["c3"], unpairedText: ["s3"] }))
     expect(screen.getByTestId("cue-link-orphan-cues")).toHaveTextContent(
-      "1 heard line with no subtitle nearby",
+      "1 line of this file with no line of the other nearby",
     )
     expect(screen.getByTestId("cue-link-orphan-text")).toHaveTextContent(
-      "1 line with no speech nearby",
+      "1 line of the other file with no line of this one nearby",
     )
     // Collapsed: the text itself is not on screen until asked for.
     expect(screen.queryByText(/Whoa!/)).not.toBeInTheDocument()

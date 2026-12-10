@@ -52,7 +52,7 @@ describe("DubEpisodeImportPreview", () => {
     ])
     expect(rows[0]).toHaveTextContent("TheChosen_207_en_SingleSpeaker_v2.vtt")
     expect(rows[0]).toHaveTextContent("Subtitles · 12 cues · 0:37 – 10:50")
-    expect(rows[1]).toHaveTextContent("Heard lines · 11 cues, every one with a speaker")
+    expect(rows[1]).toHaveTextContent("Cue file · 11 cues, every one with a speaker")
     expect(rows[2]).toHaveTextContent("12 rows · 5 characters · camera on/off")
     expect(rows[3]).toHaveTextContent("speakers in 207_audio_timestamps.vtt")
     expect(rows[3]).toHaveTextContent("6 characters")
@@ -141,7 +141,7 @@ describe("DubEpisodeImportPreview, cue file without speakers", () => {
     expect(rows.map((r) => r.getAttribute("data-testid"))).toEqual([
       "dub-episode-row-subs", "dub-episode-row-cues", "dub-episode-row-subSheet"
     ])
-    expect(rows[1]).toHaveTextContent("Heard lines · 4 cues")
+    expect(rows[1]).toHaveTextContent("Cue file · 4 cues")
     expect(rows[1]).not.toHaveTextContent("speaker")
     expect(screen.getByRole("combobox", { name: "Role of 900_audio_timestamps.vtt" })).toHaveTextContent("Dubbing cue file")
     expect(screen.getByRole("combobox", { name: "Role of 900_split sub_character_camera.xlsx" })).toHaveTextContent("Subtitle character sheet")

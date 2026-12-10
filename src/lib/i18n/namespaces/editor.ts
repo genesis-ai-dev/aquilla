@@ -1522,9 +1522,9 @@ export const editor = defineNamespace({
     "editor.history.stepImportRecording": "Import recording",
     "editor.history.stepLinkFilm": "Link film",
     "editor.history.stepUnlinkFilm": "Unlink film",
-    "editor.history.stepLinkCue": "Link heard line",
-    "editor.history.stepUnlinkCue": "Unlink heard line",
-    "editor.history.stepRepairCues": "Re-pair heard lines",
+    "editor.history.stepLinkCue": "Pair two lines",
+    "editor.history.stepUnlinkCue": "Unpair two lines",
+    "editor.history.stepRepairCues": "Re-pair every line",
     "editor.history.stepCharacters": plural({
       one: "Change {count} character",
       other: "Change {count} characters",
@@ -1537,7 +1537,7 @@ export const editor = defineNamespace({
     "editor.timeline.filmHeld": "held {sec} s",
     "editor.timeline.filmCut": "cut {sec} s",
     "editor.timeline.filmFolderPictureSub": "picture",
-    "editor.timeline.filmFolderCuesSub": "heard lines",
+    "editor.timeline.filmFolderCuesSub": "cues",
     "editor.timeline.bluetoothPill": "Bluetooth",
     "editor.timeline.bluetoothPillInfo": "About playing through Bluetooth",
     "editor.timeline.outputLatencyNote":
@@ -1584,8 +1584,8 @@ export const editor = defineNamespace({
     "editor.timeline.transcribeSelectionHint":
       "Ctrl/⌘-click or Shift-click chips to select more sections.",
     "editor.timeline.transcribeSelectionSharedTooltip": plural({
-      one: "Some of these sections are performed by the same heard line, so this runs {count} transcription covering all of them.",
-      other: "Some of these sections are performed by the same heard line, so this runs {count} transcriptions covering all of them.",
+      one: "Some of these sections share one recording, so this runs {count} transcription covering all of them.",
+      other: "Some of these sections share one recording, so this runs {count} transcriptions covering all of them.",
     }),
     "editor.timeline.transcribeSelectionNoAudioTooltip":
       "None of the selected sections has audio to transcribe.",
@@ -1652,19 +1652,6 @@ export const editor = defineNamespace({
     "editor.timeline.pairingFromThis": "Pairing from this one — click a line on the other row",
     "editor.timeline.pairedClickToUnpair": "Paired · click to unpair",
     "editor.timeline.clickToPair": "Click to pair with the selected chip",
-    // AQU-646: the confirmation before a pairing is made or broken.
-    "editor.timeline.linkConfirmTitle": "Pair these two lines?",
-    "editor.timeline.linkConfirmDescription":
-      "The heard line's recording will belong to this subtitle. Pairings decide which line a performance is attributed to, so it is worth checking you clicked the two you meant.",
-    "editor.timeline.unlinkConfirmTitle": "Break this pairing?",
-    "editor.timeline.unlinkConfirmDescription":
-      "These two stop being a pair. Any recording on the heard line stays where it is, but it will no longer be attributed to this subtitle.",
-    // No `linkConfirmSubtitleSide` — the row label reuses
-    // `editor.timeline.chipHeadingSubtitle`, which is already this same word for
-    // this same row. A twin would be a second thing to keep in step.
-    "editor.timeline.linkConfirmHeardSide": "Heard",
-    "editor.timeline.linkConfirmGo": "Pair them",
-    "editor.timeline.unlinkConfirmGo": "Break the pairing",
     "editor.timeline.noSpeechHere": "No speech here · {seconds} s",
     "editor.timeline.takeLoading": "Loading this clip's audio…",
     "editor.timeline.takeSaving": "Saving — kept safe on this device until it syncs",
@@ -2329,30 +2316,30 @@ export const editor = defineNamespace({
     "editor.timeline.audioVttNoCues":
       "This doesn't look like an audio VTT — no timed cues found.",
     // The audio VTT import and removal toasts (were hard-coded English). The
-    // finished import counts heard lines, never pairings: pairing is
+    // finished import counts cues, never pairings: pairing is
     // many-to-many (import map X-avtt-paired-count).
     "editor.timeline.audioCuesImporting": plural({
-      one: "Importing {count} heard line…",
-      other: "Importing {count} heard lines…",
+      one: "Importing {count} cue…",
+      other: "Importing {count} cues…",
     }),
-    "editor.timeline.audioCuesPairing": "Pairing the heard lines with the subtitle lines…",
-    "editor.timeline.audioCuesPairingProgress": "Pairing the heard lines with the subtitle lines… {percent}%",
+    "editor.timeline.audioCuesPairing": "Pairing the cues with this file's lines…",
+    "editor.timeline.audioCuesPairingProgress": "Pairing the cues with this file's lines… {percent}%",
     "editor.timeline.audioCuesSavingPairs": "Saving the pairings…",
     "editor.timeline.audioCuesImported": plural({
-      one: "Imported {count} heard line.",
-      other: "Imported {count} heard lines.",
+      one: "Imported {count} cue.",
+      other: "Imported {count} cues.",
     }),
     "editor.timeline.audioCuesFoundLines": plural({
-      one: "{count} of them found its subtitle line.",
-      other: "{count} of them found their subtitle lines.",
+      one: "{count} of them found its line.",
+      other: "{count} of them found their lines.",
     }),
     "editor.timeline.audioCuesPairingStopped":
-      "The heard lines are in, but pairing them with the subtitle lines didn't finish. You can pair them by hand.",
-    "editor.timeline.audioCuesImportOffline": "Heard lines can't be imported while offline.",
-    "editor.timeline.audioCuesImportFailed": "Couldn't import the heard lines.",
-    "editor.timeline.audioCuesImportFailedReason": "Couldn't import the heard lines: {reason}",
+      "The cues are in, but pairing them with this file's lines didn't finish. You can pair them by hand.",
+    "editor.timeline.audioCuesImportOffline": "Cues can't be imported while offline.",
+    "editor.timeline.audioCuesImportFailed": "Couldn't import the cues.",
+    "editor.timeline.audioCuesImportFailedReason": "Couldn't import the cues: {reason}",
     "editor.timeline.audioCuesReplacedNotTidied":
-      "The new heard lines are in, but the ones they replaced couldn't be tidied away.",
+      "The new cues are in, but the ones they replaced couldn't be tidied away.",
     "editor.timeline.audioCuesRemoving": "Removing the Source cues…",
     "editor.timeline.audioCuesRemoved":
       "Removed the Source cues. A Project Lead can bring them back from Recently deleted.",
@@ -2390,7 +2377,7 @@ export const editor = defineNamespace({
     "editor.timeline.charactersTitle": "Characters",
     "editor.timeline.charactersImportTitle": "Import characters",
     "editor.timeline.charactersSubtitleLines": plural({ one: "{count} subtitle line", other: "{count} subtitle lines" }),
-    "editor.timeline.charactersHeardLines": plural({ one: "{count} heard line", other: "{count} heard lines" }),
+    "editor.timeline.charactersHeardLines": plural({ one: "{count} cue", other: "{count} cues" }),
     "editor.timeline.charactersBothSides": "{subtitle} and {audio}",
     "editor.timeline.charactersImportedSummary":
       "{summary} carry a character. Import a sheet to replace a side, or clear one " +
@@ -2410,22 +2397,22 @@ export const editor = defineNamespace({
       "subtitles instead. Use the other button and it will import fine.",
     "editor.timeline.charactersWrongKindSubtitle":
       "This looks like the {sheet}, not the subtitle one — its rows line up with " +
-      "the heard lines instead. Use the other button and it will import fine.",
+      "the cues instead. Use the other button and it will import fine.",
     "editor.timeline.charactersMismatchLeadAudio":
-      "{count} of this sheet's rows match no heard line in \"{fileName}\"",
+      "{count} of this sheet's rows match no cue in \"{fileName}\"",
     "editor.timeline.charactersMismatchLeadSubtitle":
       "{count} of this sheet's rows match no line in \"{fileName}\"",
     "editor.timeline.charactersMismatch":
       "{lead} — starting at row {row}. That normally means the spreadsheet belongs " +
       "to a different episode. Nothing has been changed.",
-    "editor.timeline.charactersAssignedLeadAudio": plural({ one: "{count} heard line gets a character", other: "{count} heard lines get a character" }),
+    "editor.timeline.charactersAssignedLeadAudio": plural({ one: "{count} cue gets a character", other: "{count} cues get a character" }),
     "editor.timeline.charactersAssignedLeadSubtitle": plural({ one: "{count} line gets a character", other: "{count} lines get a character" }),
     "editor.timeline.charactersAssignedSummary":
       "{lead}, {people} people in all. Camera state comes across with them.",
     "editor.timeline.charactersBlankRows":
       "{count} rows have no character and are skipped — screen text and the like.",
     "editor.timeline.charactersWithoutRowAudio":
-      "{count} heard lines are not in the sheet and keep whatever they have.",
+      "{count} cues are not in the sheet and keep whatever they have.",
     "editor.timeline.charactersWithoutRowSubtitle":
       "{count} lines are not in the sheet and keep whatever they have.",
     "editor.timeline.charactersFilledByPosition":
@@ -2442,7 +2429,7 @@ export const editor = defineNamespace({
     "editor.timeline.charactersPickSubtitle": "Subtitle characters",
     "editor.timeline.charactersPickAudio": "Audio characters",
     "editor.timeline.charactersPickHint":
-      "One row per line of \"{fileName}\", or per heard line of its audio track. " +
+      "One row per line of \"{fileName}\", or per cue of its audio track. " +
       ".xlsx or .csv.",
     "editor.timeline.charactersAlreadyHave": "{summary} already have a character.",
     "editor.timeline.charactersClearSubtitleTitle": "Clear the characters on the subtitles?",
@@ -2450,16 +2437,16 @@ export const editor = defineNamespace({
       "{count} lines lose their character name, camera angle and line number. " +
       "Corrections made since the import go too.",
     "editor.timeline.charactersClearSubtitleAlsoAudio":
-      "The heard lines read their characters from these, so they go blank as well.",
+      "The cues read their characters from these, so they go blank as well.",
     "editor.timeline.charactersClearGo": "Clear the characters",
-    "editor.timeline.charactersClearAudioTitle": "Clear the characters on the heard lines?",
+    "editor.timeline.charactersClearAudioTitle": "Clear the characters on the cues?",
     "editor.timeline.charactersClearAudioBody":
       "{count} lines lose their character name, camera angle and line number.",
     "editor.timeline.charactersClearAudioToSubtitles":
       "They go back to reading their characters from the subtitles.",
     "editor.timeline.charactersClearAudioNone": "They show no character at all.",
     "editor.timeline.charactersClearSubtitles": "Clear subtitles",
-    "editor.timeline.charactersClearHeardLines": "Clear heard lines",
+    "editor.timeline.charactersClearHeardLines": "Clear cues",
     "editor.timeline.charactersAssignCount": plural({ one: "Assign {count} character", other: "Assign {count} characters" }),
     "editor.timeline.charactersAssign": "Assign characters",
     "editor.timeline.charactersNoRows": "That spreadsheet has no rows.",
@@ -2475,9 +2462,8 @@ export const editor = defineNamespace({
     "editor.timeline.characterCheckToCheck": "{count} to check",
     "editor.timeline.characterCheckOneSheet":
       "Both character sheets have to be imported before there is anything to " +
-      "check. Each is keyed to one side of the script — one row per subtitle line, " +
-      "one per heard line — and comparing them is what turns up a wrong pairing or " +
-      "a wrong sheet.",
+      "check. Each is keyed to one of the two paired files — one row per line of " +
+      "each — and comparing them is what turns up a wrong pairing or a wrong sheet.",
     "editor.timeline.characterCheckImportSheets": "Import character sheets",
     "editor.timeline.characterCheckNamesTitle": "Who says it · {count}",
     "editor.timeline.characterCheckNamesHint":
@@ -2497,7 +2483,7 @@ export const editor = defineNamespace({
     "editor.timeline.characterCheckAllAgree":
       "The two sheets agree everywhere they both have something to say.",
     "editor.timeline.characterCheckShared":
-      "{count} pairings sit on a subtitle row that covers several heard lines, so " +
+      "{count} pairings sit on a line that covers several lines of the other file, so " +
       "one name cannot describe them all. Nothing to fix.",
     "editor.timeline.characterCheckResolvedToggle": "Resolved · {count}",
     "editor.timeline.characterCheckResetConfirm":
@@ -2506,16 +2492,14 @@ export const editor = defineNamespace({
     "editor.timeline.characterCheckResetAll": "Un-resolve everything",
 
     // — Pairing (cue-link) drawer ——————————————————————————————
-    "editor.timeline.cueLinkHeard": "heard",
-    "editor.timeline.cueLinkLine": "line",
+    "editor.timeline.cueLinkHeard": "this file",
+    "editor.timeline.cueLinkLine": "other file",
     "editor.timeline.cueLinkPair": "Pair",
     "editor.timeline.cueLinkNotAPair": "Not a pair",
     "editor.timeline.cueLinkTitle": "Pairings",
     "editor.timeline.cueLinkWorking": "working…",
     "editor.timeline.cueLinkNothingToReview": "nothing to review",
     "editor.timeline.cueLinkToReview": "{count} to review",
-    "editor.timeline.cueLinkModeNote":
-      "Linking is on — click a heard line, then the subtitle it performs.",
     "editor.timeline.cueLinkRepairConfirm":
       "Work out every pairing again from scratch? This discards any pairing you " +
       "fixed by hand.",
@@ -2539,12 +2523,12 @@ export const editor = defineNamespace({
     "editor.timeline.cueLinkLowConfidenceTitle": "Paired, with a weak match",
     "editor.timeline.cueLinkLowConfidenceHint": "Weak wording agreement. Probably fine.",
     "editor.timeline.cueLinkOrphanCues": plural({
-      one: "{count} heard line with no subtitle nearby",
-      other: "{count} heard lines with no subtitle nearby",
+      one: "{count} line of this file with no line of the other nearby",
+      other: "{count} lines of this file with no line of the other nearby",
     }),
     "editor.timeline.cueLinkOrphanText": plural({
-      one: "{count} line with no speech nearby",
-      other: "{count} lines with no speech nearby",
+      one: "{count} line of the other file with no line of this one nearby",
+      other: "{count} lines of the other file with no line of this one nearby",
     }),
 
     // — A line's voice (the timeline's take menu, the Voices tab) ——————————
@@ -3049,10 +3033,10 @@ export const editor = defineNamespace({
     "editor.cell.transcribeShort": "Transcribe",
     "editor.audio.noAudioYet": "No audio yet.",
     "editor.audio.recordShort": "Record",
-    "editor.audio.heardLineAt": "Heard line · {range}",
+    "editor.audio.heardLineAt": "Paired line · {range}",
     "editor.audio.heardLineShared": plural({
-      one: "Shared with {count} other subtitle line — changing this recording updates that line too.",
-      other: "Shared with {count} other subtitle lines — changing this recording updates those lines too.",
+      one: "Shared with {count} other line — changing this recording updates that line too.",
+      other: "Shared with {count} other lines — changing this recording updates those lines too.",
     }),
 
     // — Recording tab: the take that plays, and the others (2026-09-29) ————
@@ -8638,24 +8622,24 @@ export const editor = defineNamespace({
         placeholders: { host: "The web site the film is on, e.g. 'cdn.example.com'. Never translate it." },
       },
       "editor.timeline.audioCuesImporting": {
-        description: "Toast while an audio VTT's heard lines (the lines actually spoken in the film) are being imported.",
-        placeholders: { count: "How many heard lines the file has." },
+        description: "Toast while an audio VTT's cues (timed lines of speech) are being imported.",
+        placeholders: { count: "How many cues the file has." },
       },
       "editor.timeline.audioCuesPairingProgress": {
-        description: "Toast while the imported heard lines are paired with the file's subtitle lines.",
+        description: "Toast while the imported cues are paired with the lines of the open file.",
         placeholders: { percent: "How much of the pairing is done, a whole number from 0 to 100." },
       },
       "editor.timeline.audioCuesImported": {
         description:
           "First sentence of the toast when an audio VTT import finishes. A second sentence " +
           "(editor.timeline.audioCuesFoundLines) may follow it.",
-        placeholders: { count: "How many heard lines were imported." },
+        placeholders: { count: "How many cues were imported." },
       },
       "editor.timeline.audioCuesFoundLines": {
         description:
-          "Second sentence of the finished import's toast: how many of the imported heard lines " +
-          "were paired with a subtitle line. 'them' is the heard lines of the first sentence.",
-        placeholders: { count: "How many heard lines were paired with at least one subtitle line." },
+          "Second sentence of the finished import's toast: how many of the imported cues " +
+          "were paired with a line of the open file. 'them' is the cues of the first sentence.",
+        placeholders: { count: "How many cues were paired with at least one line." },
       },
       "editor.timeline.audioCuesImportFailedReason": {
         description: "Toast when an audio VTT import fails, followed by the reason.",
@@ -8750,8 +8734,8 @@ export const editor = defineNamespace({
       },
       "editor.timeline.lineUpWith": {
         description:
-          "Item in the timeline's Check menu on a Dub file (or its Subtitles file): opens the list of " +
-          "pairings between the heard lines of the Dub and the subtitles of the other file, to review " +
+          "Item in the timeline's Check menu on a file joined to another by a reference: opens the list of " +
+          "pairings between the lines of this file and the lines of the other file, to review " +
           "them. 'Line up' is the name of that tool elsewhere in the app.",
         placeholders: { file: "The other file's name, e.g. '207 · Subtitles'." },
       },
@@ -8863,7 +8847,7 @@ export const editor = defineNamespace({
         description:
           "The timeline's Sources menu: its heading inside the menu, and also the hover text and " +
           "screen-reader name of the icon-only top-bar button that opens it. The menu holds the " +
-          "linked film first, then the file's other sources (heard lines, subtitles, character " +
+          "linked film first, then the file's other sources (cues, subtitles, character " +
           "sheets). One word, the same in all three places.",
         maxLength: 24,
       },
@@ -8871,7 +8855,7 @@ export const editor = defineNamespace({
         description:
           "Accessible name of the timeline's Check menu button, whose visible label " +
           "is just 'Check'. Names what the menu opens: the reviews of how the " +
-          "subtitle lines are paired with the heard lines, and of where the two " +
+          "file's lines are paired with another file's lines, and of where the two " +
           "character sheets disagree.",
       },
       "editor.timeline.muteNamed": {
@@ -9524,9 +9508,9 @@ export const editor = defineNamespace({
       "editor.history.stepImportRecording": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): an audio or video file was imported as a new file of lines. Undo moves the new file to Recently deleted. A short verb phrase.", maxLength: 40 },
       "editor.history.stepLinkFilm": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a film (video link) was linked to the file, or replaced. A short verb phrase.", maxLength: 40 },
       "editor.history.stepUnlinkFilm": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the file's film (video link) was cleared. A short verb phrase.", maxLength: 40 },
-      "editor.history.stepLinkCue": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a subtitle line was paired with a heard line (an audio cue that performs it). A short verb phrase.", maxLength: 40 },
-      "editor.history.stepUnlinkCue": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a subtitle line's pairing with a heard line was removed. A short verb phrase.", maxLength: 40 },
-      "editor.history.stepRepairCues": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): every subtitle line was paired with its heard lines again from scratch ('Re-pair'). A short verb phrase.", maxLength: 40 },
+      "editor.history.stepLinkCue": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): a line was paired with a line of another file (the file it references). A short verb phrase.", maxLength: 40 },
+      "editor.history.stepUnlinkCue": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the pairing between a line and a line of another file was removed. A short verb phrase.", maxLength: 40 },
+      "editor.history.stepRepairCues": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): every line was paired with the other file's lines again from scratch ('Re-pair'). A short verb phrase.", maxLength: 40 },
       "editor.history.stepCharacters": { description: "Name of one history step: the character (speaker) of one or more lines was set, changed or cleared. {count} is how many lines.", placeholders: { count: "A number." } },
       "editor.history.stepEditSource": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): the source text of a line was edited (one editing session). A short verb phrase.", maxLength: 40 },
       "editor.history.stepUnknown": { description: "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel) when the step was made on another of the person's devices running a newer version of the app, so this version has no name for it.", maxLength: 60 },
@@ -9643,8 +9627,8 @@ export const editor = defineNamespace({
       "editor.timeline.transcribeSelectionRecordings": {
         description:
           "Shown beside the selected-section count when the two differ: several " +
-          "subtitles can be performed by ONE heard line (22.7% of heard lines " +
-          "cover more than one), so the recording is transcribed once and " +
+          "sections can share ONE recording (a cue of another file that covers " +
+          "more than one line), so the recording is transcribed once and " +
           "covers all of them. Stating both numbers is how the user learns that " +
           "before pressing, rather than wondering afterwards.",
         placeholders: { count: "How many recordings will actually be transcribed." },
@@ -9652,7 +9636,7 @@ export const editor = defineNamespace({
       "editor.timeline.transcribeSelectionSharedTooltip": {
         description:
           "Tooltip explaining why the section count and the recording count " +
-          "differ — the sections share a heard line, and one transcription " +
+          "differ — the sections share one recording, and one transcription " +
           "covers all of them.",
         placeholders: { count: "How many recordings will actually be transcribed." },
       },
@@ -10537,22 +10521,22 @@ export const editor = defineNamespace({
       },
       "editor.audioValidation.notRecorded": {
         description:
-          "In the list of who validated a line's audio, under one heard line (in dubbing, one " +
-          "recorded performance of part of a subtitle line) that nobody has recorded yet, so " +
+          "In the list of who validated a line's audio, under one paired line (a line of another " +
+          "file that performs part of this line) that nobody has recorded yet, so " +
           "there is nothing of it to validate.",
         maxLength: 36,
       },
       "editor.audioValidation.partNotRecordedTooltip": {
         description:
           "Tooltip on a line's audio validation check when the line is performed as several " +
-          "heard lines (dubbing) and at least one of them has not been recorded, so the line " +
+          "paired lines of another file and at least one of them has not been recorded, so the line " +
           "cannot be fully validated yet.",
         maxLength: 60,
       },
       "editor.audioValidation.ariaPartUnrecorded": {
         description:
           "Screen-reader label for a line's audio validation check when part of the line (one " +
-          "of the heard lines performing it, in dubbing) has not been recorded yet. {ref} is " +
+          "of the paired lines performing it) has not been recorded yet. {ref} is " +
           "the line's reference, e.g. 'MRK 4:1'.",
         placeholders: {
           ref: "The cell's reference or fallback row number. Do not translate.",
@@ -11796,21 +11780,21 @@ export const editor = defineNamespace({
       "editor.audio.heardLineAt": {
         description:
           "Heading over one recording in the Recording tab that belongs to a " +
-          "HEARD LINE — the performance of this subtitle, which is a separate " +
-          "cue with its own place on the film. The timecode range says which " +
-          "one, since a subtitle can be performed by more than one.",
+          "PAIRED LINE — a line of another file that performs this line, with " +
+          "its own place on the film. The timecode range says which one, since " +
+          "a line can be paired with more than one.",
         placeholders: {
-          range: "The heard line's start and end times, e.g. '1:03.4–1:05.9'. Already formatted.",
+          range: "The paired line's start and end times, e.g. '1:03.4–1:05.9'. Already formatted.",
         },
       },
       "editor.audio.heardLineShared": {
         description:
-          "Warning under a heard line's recording when that one performance " +
-          "also covers other subtitle lines, so recording a new take or choosing " +
+          "Warning under a paired line's recording when that one performance " +
+          "also covers other lines, so recording a new take or choosing " +
           "another of its takes changes them as well. Count-governed; only shown " +
           "when the count is at least one.",
         placeholders: {
-          count: "How many OTHER subtitle lines this heard line performs (never zero).",
+          count: "How many OTHER lines this paired line performs (never zero).",
         },
       },
       "editor.recordingTab.newTake": {
@@ -11910,8 +11894,8 @@ export const editor = defineNamespace({
       "editor.recordingTab.transcribedOnly": {
         description:
           "Beside a take in the Recording tab that has been transcribed but cannot be checked " +
-          "against any text: a heard line (in dubbing, one recorded performance) that says only " +
-          "one part of a subtitle line split across several, so which words it should say is " +
+          "against any text: a paired line (one recorded performance) that says only " +
+          "one part of a line split across several, so which words it should say is " +
           "not known.",
         maxLength: 20,
       },
@@ -11936,8 +11920,8 @@ export const editor = defineNamespace({
       },
       "editor.recordingTab.noTakeYet": {
         description:
-          "In the Recording tab, under a heard line (one recorded performance of part of a " +
-          "subtitle line, in dubbing) that nobody has recorded yet. A New take button sits " +
+          "In the Recording tab, under a paired line (a line of another file that performs " +
+          "part of this line) that nobody has recorded yet. A New take button sits " +
           "beside it.",
         maxLength: 24,
       },
@@ -12707,18 +12691,18 @@ export const editor = defineNamespace({
       },
       "editor.timeline.charactersHeardLines": {
         description:
-          "A count of heard lines — lines of speech in the film's own audio — used " +
+          "A count of cues — timed lines of speech on the file's audio track — used " +
           "as a fragment inside longer sentences.",
-        placeholders: { count: "Number of heard lines." },
+        placeholders: { count: "Number of cues." },
       },
       "editor.timeline.charactersBothSides": {
         description:
           "Joins the two counts when both sides of the script have characters, " +
-          "e.g. '637 subtitle lines and 548 heard lines'. Only the conjunction and " +
+          "e.g. '637 subtitle lines and 548 cues'. Only the conjunction and " +
           "the order belong to the translator.",
         placeholders: {
           subtitle: "The subtitle-side count, already phrased as '637 subtitle lines'.",
-          audio: "The audio-side count, already phrased as '548 heard lines'.",
+          audio: "The audio-side count, already phrased as '548 cues'.",
         },
       },
       "editor.timeline.charactersImportedSummary": {
@@ -12727,7 +12711,7 @@ export const editor = defineNamespace({
           "has been imported: what is already there, and the two things that can " +
           "be done about it.",
         placeholders: {
-          summary: "What is already there, already phrased as e.g. '637 subtitle lines and 548 heard lines'.",
+          summary: "What is already there, already phrased as e.g. '637 subtitle lines and 548 cues'.",
         },
       },
       "editor.timeline.charactersImportHint": {
@@ -12752,7 +12736,7 @@ export const editor = defineNamespace({
       "editor.timeline.charactersWrongKindSubtitle": {
         description:
           "Refusal shown when the sheet picked under the SUBTITLE button is really " +
-          "the audio sheet — its rows line up with the heard lines instead. Says " +
+          "the audio sheet — its rows line up with the cues instead. Says " +
           "outright that the other button will work, because nothing is wrong " +
           "with the file.",
         placeholders: {
@@ -12762,7 +12746,7 @@ export const editor = defineNamespace({
       "editor.timeline.charactersMismatchLeadAudio": {
         description:
           "Bold opening of the refusal when rows of an AUDIO character sheet match " +
-          "no heard line in the file. Not a sentence — the rest follows after a dash.",
+          "no cue in the file. Not a sentence — the rest follows after a dash.",
         placeholders: {
           count: "Number of spreadsheet rows that matched nothing.",
           fileName: "Name of the file the sheet was checked against. Content — never translate it.",
@@ -12790,8 +12774,8 @@ export const editor = defineNamespace({
       "editor.timeline.charactersAssignedLeadAudio": {
         description:
           "Bold clause in the go-ahead summary for an AUDIO character sheet: how " +
-          "many heard lines gain a character. Not a sentence.",
-        placeholders: { count: "Number of heard lines that will be given a character." },
+          "many cues gain a character. Not a sentence.",
+        placeholders: { count: "Number of cues that will be given a character." },
       },
       "editor.timeline.charactersAssignedLeadSubtitle": {
         description:
@@ -12804,7 +12788,7 @@ export const editor = defineNamespace({
           "The go-ahead summary of a character import: how many lines are affected, " +
           "how many distinct people appear, and that the camera column comes across too.",
         placeholders: {
-          lead: "The bold opening clause, already phrased as e.g. '548 heard lines get a character'.",
+          lead: "The bold opening clause, already phrased as e.g. '548 cues get a character'.",
           people: "How many different characters appear across the sheet.",
         },
       },
@@ -12816,9 +12800,9 @@ export const editor = defineNamespace({
       },
       "editor.timeline.charactersWithoutRowAudio": {
         description:
-          "Note in the go-ahead summary for an AUDIO sheet: heard lines the " +
+          "Note in the go-ahead summary for an AUDIO sheet: cues the " +
           "spreadsheet says nothing about are left exactly as they are.",
-        placeholders: { count: "Number of heard lines absent from the sheet." },
+        placeholders: { count: "Number of cues absent from the sheet." },
       },
       "editor.timeline.charactersWithoutRowSubtitle": {
         description:
@@ -12864,7 +12848,7 @@ export const editor = defineNamespace({
           "present, so picking a sheet will replace a side rather than fill an " +
           "empty one.",
         placeholders: {
-          summary: "What is already there, already phrased as e.g. '637 subtitle lines and 548 heard lines'.",
+          summary: "What is already there, already phrased as e.g. '637 subtitle lines and 548 cues'.",
         },
       },
       "editor.timeline.charactersClearSubtitleBody": {
@@ -12876,9 +12860,9 @@ export const editor = defineNamespace({
       },
       "editor.timeline.charactersClearAudioBody": {
         description:
-          "The consequence spelled out in the 'clear the heard-line characters' " +
+          "The consequence spelled out in the 'clear the cue characters' " +
           "confirmation. A following sentence says what those lines will show instead.",
-        placeholders: { count: "Number of heard lines that would be emptied." },
+        placeholders: { count: "Number of cues that would be emptied." },
       },
       "editor.timeline.charactersAssignCount": {
         description:
@@ -12953,8 +12937,8 @@ export const editor = defineNamespace({
       },
       "editor.timeline.characterCheckShared": {
         description:
-          "A statement of fact rather than a job: some subtitle rows cover several " +
-          "heard lines at once, so no single character name could be right for all " +
+          "A statement of fact rather than a job: some lines cover several lines " +
+          "of the other file at once, so no single character name could be right for all " +
           "of them. Ends by saying plainly that there is nothing to do.",
         placeholders: { count: "Number of pairings in this situation." },
       },
@@ -12978,16 +12962,17 @@ export const editor = defineNamespace({
       },
       "editor.timeline.cueLinkOrphanCues": {
         description:
-          "A collapsed count at the foot of the pairing drawer: heard lines with " +
-          "no subtitle anywhere near them, which is usually nothing to act on. " +
-          "Clicking it lists them.",
-        placeholders: { count: "Number of heard lines with no nearby subtitle." },
+          "A collapsed count at the foot of the pairing drawer: lines of the open " +
+          "file with no line of the other (referenced) file anywhere near them, which " +
+          "is usually nothing to act on. Clicking it lists them.",
+        placeholders: { count: "Number of lines of the open file with nothing nearby." },
       },
       "editor.timeline.cueLinkOrphanText": {
         description:
-          "A collapsed count at the foot of the pairing drawer: subtitle lines " +
-          "with no speech anywhere near them. Clicking it lists them.",
-        placeholders: { count: "Number of subtitle lines with no nearby speech." },
+          "A collapsed count at the foot of the pairing drawer: lines of the other " +
+          "(referenced) file with no line of the open file anywhere near them. " +
+          "Clicking it lists them.",
+        placeholders: { count: "Number of lines of the other file with nothing nearby." },
       },
       // AQU-2426: importing and splitting recordings.
       "editor.splitLines.notSplitYet": { description: "Short notice on a recording over a minute long that is still one line, in the Text view and inside its clip on the timeline. 'Lines' are the file's rows.", maxLength: 40 },

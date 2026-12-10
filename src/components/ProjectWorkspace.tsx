@@ -9303,6 +9303,10 @@ export function ProjectWorkspace() {
   // four-sub-score "composite-health" path is retired.
   // Per-browser off switch (lib/health/kill-switch.ts), exposed in the
   // editor's view settings for users on very large files.
+  // This ring is the local decay of the open file. `healthFileCells` is
+  // already the active lane, so the number agrees with the per-cell breakdown
+  // beside it. The project card's ring is a different read: the server rollup
+  // for the lane the editor would open (AQU-2868).
   const health = useHealth(
     healthFileCells,
     rules,

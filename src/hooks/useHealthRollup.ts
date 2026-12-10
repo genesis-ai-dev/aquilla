@@ -35,8 +35,10 @@ export function useHealthRollup(args: {
   cells: CellData[]
   decaySettings?: DecaySettings
   enabled: boolean
+  /** Lane id or legacy tag. Omitted, the server picks the read lane. */
+  lane?: string
 }): UseHealthRollupResult {
-  const { projectId, getToken, cells, decaySettings, enabled } = args
+  const { projectId, getToken, cells, decaySettings, enabled, lane } = args
 
   const [projectHealth, setProjectHealth] = useState<number | null>(null)
   const [fileHealth, setFileHealth] = useState<Map<string, number>>(new Map())
@@ -54,7 +56,7 @@ export function useHealthRollup(args: {
   const getTokenRef = useRef(getToken)
   getTokenRef.current = getToken
 
-  const sig = `${projectId ?? ""}|${validatedSig}|${decaySettings?.maxHops ?? ""}|${decaySettings?.perHopDecay ?? ""}`
+  const sig = `${projectId ?? ""}|${lane === undefined ? "\u0000" : lane}|${validatedSig}|${decaySettings?.maxHops ?? ""}|${decaySettings?.perHopDecay ?? ""}`
 
   useEffect(() => {
     if (!enabled || !projectId) return
@@ -73,6 +75,7 @@ export function useHealthRollup(args: {
         const res: HealthRollupResponse = await fetchHealthRollup({
           projectId,
           jwt: token,
+          lane,
           maxHops: decaySettings?.maxHops,
           perHopDecay: decaySettings?.perHopDecay,
           signal: ctrl.signal,

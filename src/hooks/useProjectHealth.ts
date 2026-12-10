@@ -59,7 +59,7 @@ export interface UseProjectHealthResult {
   loading: boolean
 }
 
-export function useProjectHealth(projectId: string | null): UseProjectHealthResult {
+export function useProjectHealth(projectId: string | null, lane?: string): UseProjectHealthResult {
   const { session } = useFrontierSession()
   const owner = session?.username ?? null
 
@@ -120,8 +120,9 @@ export function useProjectHealth(projectId: string | null): UseProjectHealthResu
   const { projectHealth, loading } = useHealthRollup({
     projectId: projectId ?? undefined,
     getToken,
-    // No cells on the dashboard — the refetch key is purely projectId.
+    // No cells on the dashboard — the refetch key is the project and its lane.
     cells: [],
+    lane,
     enabled: projectId !== null && Boolean(owner && session?.jwt),
   })
 

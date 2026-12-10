@@ -407,6 +407,7 @@ export const nav = defineNamespace({
     "nav.fileList.noFilesImported": "No files imported yet.",
     "nav.fileList.expandGroup": "Expand {group}",
     "nav.fileList.collapseGroup": "Collapse {group}",
+    "nav.fileList.joinedCount": plural({ one: "{count} file", other: "{count} files" }),
     "nav.fileList.renameGroup": "Rename {group}",
     "nav.fileList.ungroupedLabel": "Ungrouped",
     "nav.fileList.jumpToTestament": "Jump to testament",
@@ -1679,6 +1680,13 @@ export const nav = defineNamespace({
       "nav.fileList.collapseGroup": {
         description: "Mirrors nav.fileList.expandGroup for the currently-expanded state.",
         placeholders: { group: "The corpus/group's own label." },
+      },
+      "nav.fileList.joinedCount": {
+        description:
+          "Muted count at the right end of the row that groups files joined by a reference in the " +
+          "files sidebar (for example a dub file and its subtitles file). Says how many files the group holds.",
+        placeholders: { count: "How many files are in the group, usually 2." },
+        maxLength: 14,
       },
       "nav.fileList.renameGroup": {
         description:

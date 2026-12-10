@@ -19,6 +19,7 @@ import {
 import { createMenuHandle } from "@/components/ui/menu-parts"
 import { FileActionMenu, type FileReorderActions } from "./FileActionMenu"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { useOpenReferencesMenu } from "@/components/timeline/ReferencesMenu"
 import { progressPercent } from "@/lib/progress/progress-percent"
 import { audioProgressSegments, textProgressSegments } from "@/lib/progress/progress-palette"
 import { ProgressSplitBar } from "@/components/progress/ProgressSplitBar"
@@ -80,6 +81,9 @@ export interface FileRowProps {
    */
   linkDirection?: "to" | "from"
   linkOtherName?: string
+  /** Question 280: a joined file, drawn level with its partner under their
+   *  shared group row, one step in. */
+  indent?: boolean
 }
 
 export function FileRow(props: FileRowProps) {
@@ -87,8 +91,9 @@ export function FileRow(props: FileRowProps) {
     file, active, expanded, progress, hasSuggestion, editing,
     onEditCommit, onEditCancel, onToggleExpand, onSelect, onShowDetails, onStartRename,
     onMove, onExport, onDownloadOriginal, downloadOriginalDisabledReason, onAssignWork, onSegmentation, onReimport, onUploadRecordings, onDelete,
-    onApplySuggestion, unassigned = false, reorder, linkDirection, linkOtherName,
+    onApplySuggestion, unassigned = false, reorder, linkDirection, linkOtherName, indent = false,
   } = props
+  const openReferences = useOpenReferencesMenu()
   const t = useT()
   const inputRef = useRef<HTMLInputElement>(null)
   const [draft, setDraft] = useState(file.name)
@@ -185,6 +190,7 @@ export function FileRow(props: FileRowProps) {
               data-unassigned={unassigned ? "true" : undefined}
               className={cn(
                 "group relative flex h-7 items-center gap-1 rounded-lg px-2 text-[13px] transition-colors",
+                indent && "ps-[30px]",
                 active ? "bg-accent text-foreground" : "hover:bg-accent",
                 // AQU-894: recede, don't disappear — and come back to full
                 // strength on hover/focus so the row never feels unusable.
@@ -260,7 +266,11 @@ export function FileRow(props: FileRowProps) {
                   </button>
                 </AppTooltip>
                 {linkDirection && linkOtherName && (
-                  <FileLinkMark direction={linkDirection} otherName={linkOtherName} />
+                  <FileLinkMark
+                    direction={linkDirection}
+                    otherName={linkOtherName}
+                    onOpen={openReferences ? (el) => openReferences(file.id, el) : undefined}
+                  />
                 )}
               </span>
             )}
@@ -367,11 +377,32 @@ export function FileRow(props: FileRowProps) {
  * to the Dub), ← on the Dub (linked from the Subtitles file). Exported for the
  * dubbing-episode import preview (board 78), which shows the same mark.
  */
-export function FileLinkMark({ direction, otherName }: { direction: "to" | "from"; otherName: string }) {
+export function FileLinkMark({ direction, otherName, onOpen }: {
+  direction: "to" | "from"
+  otherName: string
+  /** Question 279: the mark opens the References dropdown, at the mark. */
+  onOpen?: (anchor: Element) => void
+}) {
   const t = useT()
   const label = direction === "to"
     ? t("nav.fileRow.linksTo", { name: otherName })
     : t("nav.fileRow.linkedFrom", { name: otherName })
+  if (onOpen) {
+    return (
+      <AppTooltip content={label} side="bottom" align="start">
+        <button
+          type="button"
+          data-testid={`file-link-mark-${direction}`}
+          aria-label={label}
+          onClick={(e) => { e.stopPropagation(); onOpen(e.currentTarget) }}
+          className="inline-flex shrink-0 items-center gap-px rounded-sm text-[11px] font-semibold text-sky-700 hover:bg-sky-100 dark:text-sky-400 dark:hover:bg-sky-950"
+        >
+          <Link className="h-3 w-3" aria-hidden="true" />
+          <span className="text-[10px]" aria-hidden="true">{direction === "to" ? "→" : "←"}</span>
+        </button>
+      </AppTooltip>
+    )
+  }
   return (
     <AppTooltip content={label} side="bottom" align="start">
       <span
@@ -384,5 +415,60 @@ export function FileLinkMark({ direction, otherName }: { direction: "to" | "from
         <span className="text-[10px]" aria-hidden="true">{direction === "to" ? "→" : "←"}</span>
       </span>
     </AppTooltip>
+  )
+}
+
+/**
+ * Question 280 (Sam, Dec 10, option 2): the shared group row over files joined
+ * by a reference. Its chevron folds the group, the link mark opens the
+ * References dropdown, and "2 files" sits where a file's progress bar would.
+ * The files sit level beneath it, one step in: neither is under the other.
+ */
+export function JoinedGroupRow({ name, count, collapsed, onToggle, onOpenReferences }: {
+  name: string
+  count: number
+  collapsed: boolean
+  onToggle(): void
+  onOpenReferences?: (anchor: Element) => void
+}) {
+  const t = useT()
+  const toggleLabel = collapsed
+    ? t("nav.fileList.expandGroup", { group: name })
+    : t("nav.fileList.collapseGroup", { group: name })
+  return (
+    <div
+      data-testid="joined-group-row"
+      className="group relative flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-[13px] transition-colors hover:bg-accent"
+      onClick={onToggle}
+    >
+      <button
+        type="button"
+        className="rounded-md p-0.5 text-muted-foreground transition-colors hover:text-foreground"
+        aria-expanded={!collapsed}
+        aria-label={toggleLabel}
+        onClick={(e) => { e.stopPropagation(); onToggle() }}
+      >
+        <ChevronRight className={cn("h-3 w-3", !collapsed && "rotate-90")} />
+      </button>
+      {onOpenReferences ? (
+        <AppTooltip content={t("editor.references.title")} side="bottom" align="start">
+          <button
+            type="button"
+            data-testid="joined-group-link"
+            aria-label={t("editor.references.title")}
+            onClick={(e) => { e.stopPropagation(); onOpenReferences(e.currentTarget) }}
+            className="inline-flex shrink-0 items-center rounded-sm p-px text-sky-700 hover:bg-sky-100 dark:text-sky-400 dark:hover:bg-sky-950"
+          >
+            <Link className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </AppTooltip>
+      ) : (
+        <Link className="h-3.5 w-3.5 shrink-0 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+      )}
+      <span className="min-w-0 flex-1 truncate ps-1" title={name}>{name}</span>
+      <span data-testid="joined-group-count" className="shrink-0 text-[11px] text-muted-foreground">
+        {t("nav.fileList.joinedCount", { count })}
+      </span>
+    </div>
   )
 }

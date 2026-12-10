@@ -1,4 +1,6 @@
 import { buildFileLinks } from "@/lib/dub/dub-link"
+import { joinedFileSets, joinedGroupName, orderWithJoinedGroups } from "@/lib/files/joined-files"
+import { useOpenReferencesMenu } from "@/components/timeline/ReferencesMenu"
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { ChangeSignal } from "@/hooks/useStableCallback"
 import { fileDisplayName } from "@/lib/file-display-name"
@@ -8,6 +10,7 @@ import type { FileReference } from "@/lib/parsers/types"
 import { fileHasSections } from "@/lib/parsers/types"
 import { useSidebarExpansion, usePersistedToggleSet } from "@/hooks/useSidebarExpansion"
 import { FileRowSlot } from "./FileRowSlot"
+import { JoinedGroupRow } from "./FileRow"
 import { groupByCorpus } from "@/lib/sidebar/group-by-corpus"
 import {
   hasPlacedFiles,
@@ -293,8 +296,22 @@ export function ExpandableFileList({
     const filtered = needle
       ? files.filter((f) => f.name.toLowerCase().includes(needle) || fileDisplayName(f).toLowerCase().includes(needle))
       : files
-    return groupByCorpus(filtered)
+    // Question 280: files joined by a reference are drawn together, under
+    // their shared group row (option 2), where the first of them sits.
+    const sets = joinedFileSets(files)
+    return groupByCorpus(filtered).map((group) => {
+      const { files: ordered, groups: joined } = orderWithJoinedGroups(group.files, sets)
+      return { ...group, files: ordered, joined }
+    })
   }, [files, filter])
+  const [foldedJoins, setFoldedJoins] = useState<ReadonlySet<string>>(() => new Set())
+  const toggleJoin = (key: string) => setFoldedJoins((prev) => {
+    const next = new Set(prev)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    return next
+  })
+  const openReferences = useOpenReferencesMenu()
 
   // AQU-1084: one-click jump to a Testament for full-Bible projects. Decided
   // with QA (2026-09-02): the control never hides or collapses anything on the
@@ -621,16 +638,43 @@ export function ExpandableFileList({
                   <GroupFileRows
                     sortable={rowsSortable}
                     label={group.label}
-                    fileIds={group.files.map((file) => file.id)}
+                    fileIds={group.files
+                      .filter((file) => {
+                        const join = group.joined.get(file.id)
+                        return !join || join.key === file.id || !foldedJoins.has(join.key)
+                      })
+                      .map((file) => file.id)}
                   >
                     {group.files.map((file, position) => {
                       const canExpand = fileHasSections(file)
                         || (file.id === activeFileId && hasActiveChapters === true)
                       const isExpanded = canExpand && expanded.has(file.id)
                       const isEditing = editingFileId === file.id
+                      // Question 280: a joined file sits under its group row.
+                      const join = group.joined.get(file.id)
+                      const joinFolded = join ? foldedJoins.has(join.key) : false
+                      if (join && join.key !== file.id && joinFolded) return null
                       // Not while renaming: the row holds a text input, and a
                       // drag ancestor takes the pointer away from selecting inside it.
-                      const isDraggable = canDragFromGroup && !isEditing
+                      // A joined file moves with its group, so it is not dragged alone.
+                      const isDraggable = canDragFromGroup && !isEditing && !join
+                      const joinedRow = join && join.key === file.id ? (() => {
+                        const members = join.fileIds.map((id) => files.find((f) => f.id === id)).filter((f) => f !== undefined)
+                        // The open file when it is one of them, else the one
+                        // that refers to the other, so its cards are the ones shown.
+                        const target = members.find((f) => f.id === activeFileId)
+                          ?? members.find((f) => (f.references?.length ?? 0) > 0)
+                          ?? members[0]
+                        return (
+                          <JoinedGroupRow
+                            name={joinedGroupName(members.map((f) => fileDisplayName(f)))}
+                            count={members.length}
+                            collapsed={joinFolded}
+                            onToggle={() => toggleJoin(join.key)}
+                            onOpenReferences={openReferences && target ? (el) => openReferences(target.id, el) : undefined}
+                          />
+                        )
+                      })() : null
                       return (
                         <FileListRow
                           key={file.id}
@@ -641,6 +685,8 @@ export function ExpandableFileList({
                           handleLabel={isDraggable ? t("nav.fileList.reorderHandle", { name: file.name }) : null}
                           insertBefore={preview !== null && preview.refusal === null && preview.toPosition === position}
                         >
+                          {joinedRow}
+                          {!(join && joinFolded) && (
                           <div
                             onPointerEnter={() => prefetchFileProgress(projectId, file.id, getTokenForFile, lane)}
                             onFocusCapture={() => prefetchFileProgress(projectId, file.id, getTokenForFile, lane)}
@@ -654,8 +700,9 @@ export function ExpandableFileList({
                             // re-stamped per file by the workspace (`pairFileProgress`).
                             progress={fileProgress.get(file.id)}
                             unassigned={dimUnassigned && !assigned.has(file.id)}
-                            linkDirection={fileLinks.get(file.id)?.direction}
-                            linkOtherName={fileLinks.get(file.id)?.otherName}
+                            linkDirection={join ? undefined : fileLinks.get(file.id)?.direction}
+                            linkOtherName={join ? undefined : fileLinks.get(file.id)?.otherName}
+                            indent={join !== undefined}
                             hasSuggestion={suggestionFileIds.has(file.id)}
                             editing={isEditing}
                             onEditCommit={(name) => {
@@ -724,6 +771,7 @@ export function ExpandableFileList({
                             />
                           )}
                           </div>
+                          )}
                         </FileListRow>
                       )
                     })}

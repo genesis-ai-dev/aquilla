@@ -5,6 +5,7 @@ import {
   holdJournalUntilPersisted,
   isInOutboxInstead,
   isRescuedFromOfflineQueue,
+  noteDiscardedFromOutbox,
   noteRescuedOutcomes,
   rescuedOutcome,
   rescueUnpersistedOfflineWrites,
@@ -98,6 +99,52 @@ describe("noteRescuedOutcomes", () => {
     } finally {
       __resetLeaderStalledForTests()
     }
+  })
+
+  it("hands nothing back for an edit rescued because its store shut down, which reports no stall", async () => {
+    // Its queue row may exist only in the dead store's memory: handed back,
+    // the refused copy would leave IndexedDB with nowhere to go.
+    holdJournalUntilPersisted(
+      [{ id: "e1", event: { projectId: "p1" } }, { id: "e2", event: { projectId: "p1" } }] as OutboxRecord[],
+      cannotConfirmPersist,
+      () => {},
+      () => {},
+    )
+    holdJournalUntilPersisted([{ id: "e3", event: { projectId: "p1" } } as OutboxRecord], neverPersisted, () => {}, () => {})
+    await rescueUnpersistedOfflineWrites(async () => {})
+    const handedBack = noteRescuedOutcomes({
+      stale: [],
+      refused: [{ id: "e1", status: 403 }, { id: "e2", status: 422 }, { id: "e3", status: 422 }],
+    })
+    // e3's store could still confirm it (the leader isn't stalled): handed back as usual.
+    expect([...handedBack]).toEqual(["e3"])
+    expect(rescuedOutcome("e1")).toBeUndefined()
+    expect(rescuedOutcome("e2")).toBe("discarded")
+  })
+})
+
+describe("noteDiscardedFromOutbox", () => {
+  it("is undone when the copy uploads anyway, so the row is dequeued rather than reverted", async () => {
+    holdJournalUntilPersisted(
+      [{ id: "e1", event: { projectId: "p1" } }, { id: "e2", event: { projectId: "p1" } }] as OutboxRecord[],
+      neverPersisted,
+      () => {},
+      () => {},
+    )
+    await rescueUnpersistedOfflineWrites(async () => {})
+    noteDiscardedFromOutbox(["e1", "e2"])
+    // e1's POST was already out when Discard was clicked; e2 really was discarded.
+    noteRescuedOutcomes({ accepted: ["e1"], stale: [], refused: [] })
+    expect(rescuedOutcome("e1")).toBeUndefined()
+    expect(rescuedOutcome("e2")).toBe("discarded")
+  })
+
+  it("leaves a stale upload's outcome as stale", async () => {
+    holdJournalUntilPersisted([{ id: "e1", event: { projectId: "p1" } } as OutboxRecord], neverPersisted, () => {}, () => {})
+    await rescueUnpersistedOfflineWrites(async () => {})
+    noteDiscardedFromOutbox(["e1"])
+    noteRescuedOutcomes({ accepted: ["e1"], stale: ["e1"], refused: [] })
+    expect(rescuedOutcome("e1")).toBe("stale")
   })
 })
 

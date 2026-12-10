@@ -43,6 +43,8 @@ interface AwaitingPersist {
   records: readonly OutboxRecord[]
   clearJournal: () => void
   stopWatching: () => void
+  /** Its store said it can't confirm the commit (shut down): the commit may never reach disk. */
+  unconfirmable: boolean
 }
 const awaitingPersist = new Set<AwaitingPersist>()
 
@@ -67,6 +69,14 @@ const rescuedOutcomes = new Map<string, RescuedOutcome>()
  * dequeue them until the copy has landed (or failed and been forgotten).
  */
 const copyingIds = new Set<string>()
+
+/**
+ * Rescued ids whose store couldn't confirm their commit (it shut down), so
+ * their offline-queue row may exist only in a dead store's memory. Never
+ * handed back to it: a refused copy keeps IndexedDB's own handling. A
+ * shut-down store reports no stall, so `isLeaderStalled()` can't say this.
+ */
+const unconfirmableIds = new Set<string>()
 
 /** True while a rescue is still writing `id`'s IndexedDB copy. */
 export function isRescueCopyInFlight(id: string): boolean {
@@ -107,6 +117,7 @@ export function forgetRescuedFromOfflineQueue(ids: Iterable<string>): void {
   let changed = false
   for (const id of ids) {
     rescuedOutcomes.delete(id)
+    unconfirmableIds.delete(id)
     changed = rescuedIds.delete(id) || changed
   }
   if (changed) notifyRescuedChanged()
@@ -136,22 +147,28 @@ export function rescuedFromOfflineQueue(projectId: string): readonly string[] {
  * flusher removes those rather than quarantining them, and the offline
  * adapter keeps the row as refused, where Retry and Discard live.
  *
- * Not while the leader is stalled: the row it would hand back to exists only
- * in this page's memory, and a restart would lose the edit with its refusal.
+ * Not while the leader is stalled, nor for an edit rescued because its store
+ * shut down: the row it would hand back to exists only in this page's memory
+ * (or nowhere), and the edit would be lost with its refusal.
  * IndexedDB keeps its usual handling then: a 403 is quarantined (the row
  * stays rescued until that copy is retried or discarded), any other refusal
  * is dropped, and the row goes with it.
  */
 export function noteRescuedOutcomes(outcomes: {
+  /** Accepted ids: a copy the user tried to discard but that uploaded anyway is an upload, not a discard. */
+  accepted?: Iterable<string>
   stale: Iterable<string>
   refused: Iterable<{ id: string; status: number }>
 }): ReadonlySet<string> {
+  // The Discard click (or its removal failing) lost the race with this POST:
+  // the server has the edit, so its row must be dequeued, not reverted.
+  for (const id of outcomes.accepted ?? []) if (rescuedOutcomes.get(id) === "discarded") rescuedOutcomes.delete(id)
   for (const id of outcomes.stale) if (rescuedIds.has(id)) rescuedOutcomes.set(id, "stale")
   const stalled = isLeaderStalled()
   const refused = new Set<string>()
   for (const { id, status } of outcomes.refused) {
     if (!rescuedIds.has(id)) continue
-    if (stalled) {
+    if (stalled || unconfirmableIds.has(id)) {
       if (status !== 403) rescuedOutcomes.set(id, "discarded")
       continue
     }
@@ -165,7 +182,8 @@ export function noteRescuedOutcomes(outcomes: {
  * The user is discarding these outbox records (OutboxInspectorPopover). Call
  * before removing them: a rescued copy leaving the outbox otherwise reads as
  * uploaded, and its offline-queue row would be dequeued with its text still
- * shown as saved.
+ * shown as saved. Undone if the copy uploads after all (a POST already in
+ * flight, or the removal failing): see `noteRescuedOutcomes`.
  */
 export function noteDiscardedFromOutbox(ids: Iterable<string>): void {
   for (const id of ids) if (rescuedIds.has(id)) rescuedOutcomes.set(id, "discarded")
@@ -194,14 +212,16 @@ export function holdJournalUntilPersisted(
   clearJournal: () => void,
   rescue: () => void,
 ): void {
-  const entry: AwaitingPersist = { records, clearJournal, stopWatching: () => {} }
+  const entry: AwaitingPersist = { records, clearJournal, stopWatching: () => {}, unconfirmable: false }
   awaitingPersist.add(entry)
   entry.stopWatching = whenPersisted(
     () => {
       if (awaitingPersist.delete(entry)) entry.clearJournal()
     },
     () => {
-      if (awaitingPersist.has(entry)) rescue()
+      if (!awaitingPersist.has(entry)) return
+      entry.unconfirmable = true
+      rescue()
     },
   )
 }
@@ -271,6 +291,12 @@ async function rescueOnce(copy: CopyToOutbox): Promise<boolean> {
   const marked = records.map((record) => record.id).filter((id) => !rescuedIds.has(id))
   const copying = records.map((record) => record.id).filter((id) => !copyingIds.has(id))
   const markedSet = new Set(marked)
+  // Before the copy too: its refusal can come back as soon as it lands.
+  const unconfirmable = entries
+    .filter((entry) => entry.unconfirmable)
+    .flatMap((entry) => entry.records.map((record) => record.id))
+    .filter((id) => !unconfirmableIds.has(id))
+  for (const id of unconfirmable) unconfirmableIds.add(id)
   // Copying first: marking notifies, and a listener must see the row as
   // still on its way, not already in the outbox.
   for (const id of copying) copyingIds.add(id)
@@ -283,6 +309,7 @@ async function rescueOnce(copy: CopyToOutbox): Promise<boolean> {
     await copy(records)
   } catch (error) {
     forgetRescuedFromOfflineQueue(marked)
+    for (const id of unconfirmable) unconfirmableIds.delete(id)
     console.error("[outbox] Couldn't copy unsaved offline edits to IndexedDB; they stay in the restart journal", error)
     return false
   } finally {
@@ -314,6 +341,7 @@ export function forgetStallRescueForTests(): void {
   rescuedIds.clear()
   rescuedOutcomes.clear()
   copyingIds.clear()
+  unconfirmableIds.clear()
   rescuedListeners.clear()
   rescueChain = Promise.resolve(true)
 }

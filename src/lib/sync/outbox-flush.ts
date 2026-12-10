@@ -812,6 +812,7 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
     // rejections are reported: one handed back isn't dropped, so it isn't
     // reported as dropped (the offline queue shows it as refused).
     const handedBack = noteRescuedOutcomes({
+      accepted: acceptedIds,
       stale: (body.stale ?? []).map((s) => s.id),
       refused: (body.rejected ?? [])
         .filter((r) => r.status >= 400 && r.status < 500 && r.status !== 401 && !acceptedIds.has(r.id))

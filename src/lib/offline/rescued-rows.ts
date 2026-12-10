@@ -23,6 +23,7 @@ import {
 } from "@/lib/sync/offline-stall-rescue"
 import type { OutboxLookup } from "@/lib/sync/offline-routing"
 import { lookupOutboxIds, subscribeToOutbox } from "@/lib/sync/outbox"
+import { isOfflineStoreShutDown } from "./checked-commit"
 import { events, tables, type schema } from "./schema"
 
 /** The slice of the IndexedDB outbox (src/lib/sync/outbox.ts) the adapter reads. */
@@ -139,6 +140,9 @@ export function createRescuedRows(
 
   function release(): void {
     if (stopped || !anyRescuedFromOfflineQueue()) return
+    // Every query on a shut-down store throws: nothing here can be released
+    // until a restart, so don't retry (and warn) on every outbox change.
+    if (isOfflineStoreShutDown(store)) return
     if (running) {
       again = true
       return

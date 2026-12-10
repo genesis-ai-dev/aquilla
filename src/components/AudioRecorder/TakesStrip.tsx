@@ -923,6 +923,11 @@ export function TakesStrip({
                 className={cn(
                   "flex min-w-0 flex-1 items-center gap-1 tabular-nums",
                   isSplit && "min-w-[calc(11ch+0.25rem)] overflow-hidden",
+                  // Phones: too narrow for name, length, date and Rename on
+                  // one line, so they ran over the buttons after them. They
+                  // wrap instead: name, Rename and length, then the date on a
+                  // line of its own (below).
+                  !isSplit && "max-md:flex-wrap max-md:gap-y-0",
                 )}
               >
                 {isCleaned && <Bird className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />}
@@ -966,7 +971,8 @@ export function TakesStrip({
                     ) : att.durationMs != null ? (
                       // The length that plays: a trimmed take's kept part
                       // (AQU-1217), as the chip and the take on top say it.
-                      <span data-testid={`take-length-${rowKey}`} className="shrink-0 text-muted-foreground/70">
+                      // Phones: after Rename, so Rename stays beside the name.
+                      <span data-testid={`take-length-${rowKey}`} className="shrink-0 text-muted-foreground/70 max-md:order-1">
                         {formatTakeSeconds(takePlayedMs([att]) ?? att.durationMs)}s
                       </span>
                     ) : (
@@ -1030,7 +1036,7 @@ export function TakesStrip({
                           data-testid={`take-recorded-${att.audioId}`}
                           className={cn(
                             "inline-flex items-center text-[10px] text-muted-foreground/60",
-                            isSplit ? "shrink-0" : "min-w-0 max-w-full shrink",
+                            isSplit ? "shrink-0" : "min-w-0 max-w-full shrink max-md:order-last max-md:basis-full",
                           )}
                         >
                           <DateTooltip

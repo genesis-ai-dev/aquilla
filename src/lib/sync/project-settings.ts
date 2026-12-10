@@ -738,22 +738,14 @@ export type RenameLaneResult =
   | { kind: "ok"; lane: ProjectLaneView }
   | { kind: "duplicate" }
   /** AQU-1592: the code override is not a well-formed BCP 47 tag. */
-  | { kind: "malformed_code" }
+  | { kind: "malformed_code" | "too_long" | "forbidden" }
   | { kind: "error"; message: string }
 
-/**
- * AQU-1592: a 400 from the lane endpoints names which field the server
- * rejected. Only `malformed_code` gets its own message on the screen; every
- * other problem stays the generic invalid-name path the UI already had.
- */
-async function isMalformedCode(res: Response): Promise<boolean> {
-  if (res.status !== 400) return false
-  try {
-    const body = (await res.json()) as { error?: unknown }
-    return body.error === "malformed_code"
-  } catch {
-    return false
-  }
+async function laneValidationFailure(res: Response): Promise<"malformed_code" | "too_long" | "forbidden" | null> {
+  if (res.status === 403) return "forbidden"
+  if (res.status !== 400) return null
+  const body = await res.json().catch(() => null) as { error?: unknown } | null
+  return body?.error === "malformed_code" || body?.error === "too_long" ? body.error : null
 }
 
 /**
@@ -789,7 +781,8 @@ export async function renameProjectLane(
     return { kind: "error", message: e instanceof Error ? e.message : String(e) }
   }
   if (res.status === 409) return { kind: "duplicate" }
-  if (await isMalformedCode(res)) return { kind: "malformed_code" }
+  const failure = await laneValidationFailure(res)
+  if (failure) return { kind: failure }
   if (!res.ok) {
     return { kind: "error", message: `rename failed (${res.status})` }
   }
@@ -801,7 +794,7 @@ export type CreateLaneResult =
   | { kind: "ok"; lane: ProjectLaneView }
   | { kind: "duplicate" }
   /** AQU-1592: the code override is not a well-formed BCP 47 tag. */
-  | { kind: "malformed_code" }
+  | { kind: "malformed_code" | "too_long" | "forbidden" }
   | { kind: "error"; message: string }
 
 /** POST /api/v2/projects/:id/lanes. Language-edit floor. */
@@ -840,7 +833,8 @@ export async function createProjectLane(
     return { kind: "error", message: e instanceof Error ? e.message : String(e) }
   }
   if (res.status === 409) return { kind: "duplicate" }
-  if (await isMalformedCode(res)) return { kind: "malformed_code" }
+  const failure = await laneValidationFailure(res)
+  if (failure) return { kind: failure }
   if (!res.ok) return { kind: "error", message: `create failed (${res.status})` }
   const body = (await res.json()) as { lane: ProjectLaneView }
   return { kind: "ok", lane: body.lane }

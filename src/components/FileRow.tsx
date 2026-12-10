@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { fileDisplayName } from "@/lib/file-display-name"
-import { ChevronRight, Link, MoreHorizontal, Sparkles } from "lucide-react"
+import { ChevronRight, Link, Link2, MoreHorizontal, Sparkles } from "lucide-react"
 import type { FileReference } from "@/lib/parsers/types"
 import { fileHasSections } from "@/lib/parsers/types"
 import { cn } from "@/lib/utils"
@@ -459,13 +459,13 @@ export function JoinedGroupRow({ name, count, collapsed, onToggle, onOpenReferen
             onClick={(e) => { e.stopPropagation(); onOpenReferences(e.currentTarget) }}
             className="inline-flex shrink-0 items-center rounded-sm p-px text-sky-700 hover:bg-sky-100 dark:text-sky-400 dark:hover:bg-sky-950"
           >
-            <Link className="h-3.5 w-3.5" aria-hidden="true" />
+            <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </AppTooltip>
       ) : (
-        <Link className="h-3.5 w-3.5 shrink-0 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+        <Link2 className="h-3.5 w-3.5 shrink-0 text-sky-700 dark:text-sky-400" aria-hidden="true" />
       )}
-      <span className="min-w-0 flex-1 truncate ps-1" title={name}>{name}</span>
+      <span className="min-w-0 flex-1 truncate" title={name}>{name}</span>
       <span data-testid="joined-group-count" className="shrink-0 text-[11px] text-muted-foreground">
         {t("nav.fileList.joinedCount", { count })}
       </span>

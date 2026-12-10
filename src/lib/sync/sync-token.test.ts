@@ -145,21 +145,21 @@ describe("fetchSyncToken — OPS-44 elevation required", () => {
     activeSession.jwt = null
   })
 
-  it("raises the step-up prompt and flags the error as elevation-required", async () => {
+  it("flags a passive mint as elevation-required without opening a dialog", async () => {
     global.fetch = mockFetch({ status: 403, body: ELEVATION_BODY }) as unknown as typeof fetch
     const err = await fetchSyncToken("jwt-admin", "burmese-ot", "f", {}, API).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(SyncTokenError)
     expect(err).toMatchObject({ status: 403, elevationRequired: true })
-    expect(isElevationRequired()).toBe(true)
+    expect(isElevationRequired()).toBe(false)
   })
 
-  it("tells the prompt it was a sync-token mint, and names the project in the next grant", async () => {
+  it("remembers the affected project for a later explicit grant", async () => {
     notifyElevationGranted() // start from an empty refused set
     const granted = vi.fn()
     const unsubscribe = onElevationGranted(granted)
     global.fetch = mockFetch({ status: 403, body: ELEVATION_BODY }) as unknown as typeof fetch
     await fetchSyncToken("jwt-admin", "burmese-ot", "f", {}, API).catch(() => undefined)
-    expect(getElevationWaitingOn()).toBe("sync-token")
+    expect(getElevationWaitingOn()).toBeNull()
 
     notifyElevationGranted()
     expect([...granted.mock.calls[0][0]]).toEqual(["burmese-ot"])
@@ -406,7 +406,7 @@ describe("makeSyncTokenMinter — OPS-44 elevation required", () => {
     const mint = makeSyncTokenMinter(() => "jwt-admin", "burmese-ot", "f", {}, API, { onForbidden })
     expect(await mint()).toEqual({ token: null, status: 403, elevationRequired: true })
     expect(onForbidden).not.toHaveBeenCalled()
-    expect(isElevationRequired()).toBe(true)
+    expect(isElevationRequired()).toBe(false)
   })
 
   it("keeps a generic 403 on the onForbidden path, with no elevation flag", async () => {

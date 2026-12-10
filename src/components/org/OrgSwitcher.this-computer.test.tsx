@@ -72,7 +72,7 @@ describe("OrgSwitcher — This computer", () => {
     expect(localStorage.getItem("org:active")).toBe("1")
   })
 
-  it.each(["/this-computer", "/paratext"])("opens the selected workspace from %s", async (path) => {
+  it.each(["/this-computer", "/paratext", "/paratext/project", "/paratext/book", "/paratext/open"])("opens the selected workspace from %s", async (path) => {
     tauri.on = true
     await renderAt(path)
     await act(async () => { screen.getByRole("combobox", { name: /organization switcher/i }).click() })

@@ -1,5 +1,4 @@
 import { Navigate } from "react-router-dom"
-import { LoadingOverlay } from "@/components/ui/loading-overlay"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { OrgShellLoadingTemplate } from "./OrgShellLoadingTemplate"
 import { useActiveOrg } from "@/context/OrgContext"
@@ -17,9 +16,7 @@ export function OrgHomeRoute() {
   const t = useT()
   const { activeGuestOrg, activeOrg, accessibleProjectsLoading } = useActiveOrg()
   const shell = (
-    <LoadingOverlay label={t("org.routeGate.loading")} data-testid="org-home-route-loading">
-      <OrgShellLoadingTemplate />
-    </LoadingOverlay>
+    <OrgShellLoadingTemplate label={t("org.routeGate.loading")} testId="org-home-route-loading" />
   )
   if (activeGuestOrg) return <>{shell}<Navigate to="projects" replace /></>
   if (activeOrg) return <>{shell}<Navigate to="overview" replace /></>

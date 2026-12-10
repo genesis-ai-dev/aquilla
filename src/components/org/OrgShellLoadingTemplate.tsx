@@ -1,3 +1,4 @@
+import { LoadingTemplate } from "@/components/ui/loading-overlay"
 import { AppShell } from "@/components/AppShell"
 import { LoadingCursor } from "@/components/ui/loading-cursor"
 import { Page } from "@/components/ui/page"
@@ -13,17 +14,19 @@ import { OrgBreadcrumb } from "./OrgBreadcrumb"
  * different skeleton from the page it handed over to, the chrome jumped at
  * each hand-off.
  */
-export function OrgShellLoadingTemplate() {
+export function OrgShellLoadingTemplate({ label, testId }: { label: string; testId: string }) {
   return (
     <div data-testid="org-overview-loading-template" className="h-full">
       <AppShell
-        sidebar={<OrgSidebar />}
+        sidebar={<OrgSidebar loading />}
         header={<OrgBreadcrumb section="Overview" isProjectsLanding />}
         statusBar={null}
         main={
-          <Page size="wide">
-            <LoadingCursor className="text-xl" />
-          </Page>
+          <LoadingTemplate label={label} data-testid={testId}>
+            <Page size="wide">
+              <LoadingCursor className="text-xl" />
+            </Page>
+          </LoadingTemplate>
         }
       />
     </div>

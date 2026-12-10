@@ -343,7 +343,7 @@ export const ViewSettingsMenu = forwardRef<ViewSettingsMenuHandle, ViewSettingsM
               not a flex column, so the rows overflow instead of shrinking away. */}
           <div
             data-testid="view-settings-scroller"
-            className="max-h-[min(32rem,calc(100dvh-5rem))] w-full min-h-0 min-w-0 space-y-2.5 overflow-x-hidden overflow-y-auto overscroll-y-contain"
+            className="max-h-[min(32rem,calc(100dvh-5rem))] w-full min-h-0 min-w-0 space-y-2.5 pe-3 scrollbar-gutter-stable overflow-x-hidden overflow-y-auto overscroll-y-contain"
           >
           <FieldGroup className="gap-3">
             <SwitchRow

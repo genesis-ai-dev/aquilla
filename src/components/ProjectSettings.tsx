@@ -1449,7 +1449,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
               <DialogTitle>{pageTitle}</DialogTitle>
               <DialogDescription>{pageDescription}</DialogDescription>
             </DialogHeader>
-            <DialogBody className="m-0 p-0">{loadingContent}</DialogBody>
+            <DialogBody className="isolate m-0 p-0">{loadingContent}</DialogBody>
           </DialogContent>
         </Dialog>
       )
@@ -2996,7 +2996,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
           <DialogTitle>{pageTitle}</DialogTitle>
           <DialogDescription>{pageDescription}</DialogDescription>
         </DialogHeader>
-        <DialogBody className="m-0 p-0">{settingsContent}</DialogBody>
+        <DialogBody className="isolate m-0 p-0">{settingsContent}</DialogBody>
       </DialogContent>
     </Dialog>
   ) : (

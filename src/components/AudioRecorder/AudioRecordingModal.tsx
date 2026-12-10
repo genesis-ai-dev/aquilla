@@ -1943,7 +1943,7 @@ export function AudioRecordingModal({
                   size="icon-sm"
                   onClick={requestClose}
                   aria-label={t("common.close")}
-                  className="shrink-0 text-muted-foreground/60"
+                  className="shrink-0 text-muted-foreground/60 pointer-coarse:size-8"
                 >
                   <X />
                 </Button>
@@ -1962,7 +1962,7 @@ export function AudioRecordingModal({
                   disabled={!canNav || activeIndex <= 0}
                   onClick={() => gotoIndex(activeIndex - 1)}
                   aria-label={t("audio.playbackBar.previousLine")}
-                  className="h-6 w-6 shrink-0 text-muted-foreground/70"
+                  className="h-6 w-6 shrink-0 text-muted-foreground/70 pointer-coarse:size-8"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
                 </Button>
@@ -2015,7 +2015,7 @@ export function AudioRecordingModal({
                   disabled={!canNav || activeIndex >= cells.length - 1}
                   onClick={() => gotoIndex(activeIndex + 1)}
                   aria-label={t("audio.playbackBar.nextLine")}
-                  className="h-6 w-6 shrink-0 text-muted-foreground/70"
+                  className="h-6 w-6 shrink-0 text-muted-foreground/70 pointer-coarse:size-8"
                 >
                   <ChevronRight className="h-3.5 w-3.5" />
                 </Button>

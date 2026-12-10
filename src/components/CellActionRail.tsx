@@ -65,6 +65,8 @@ export function RailButton({
           disabled={disabled}
           aria-label={tooltip}
           className={cn(
+            // Touch screens: a fingertip-sized button (mouse sizes unchanged).
+            "pointer-coarse:size-8",
             disabled
               ? "text-muted-foreground/30"
               : toneClass ?? "text-muted-foreground/70 hover:text-foreground",
@@ -188,7 +190,7 @@ export function CellActionRail({
                 // unaffected: Tab still lands here and Enter/Space still open
                 // the menu.
                 onMouseDown={(e) => e.preventDefault()}
-                className="relative text-muted-foreground/70 hover:text-foreground"
+                className="relative text-muted-foreground/70 hover:text-foreground pointer-coarse:size-8"
               >
                 <MoreHorizontal className="h-3.5 w-3.5" />
                 {overflowAttentionDot && (

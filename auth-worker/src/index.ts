@@ -152,8 +152,10 @@ import {
 type HonoEnv = { Bindings: Env; Variables: Variables }
 
 import { makePostgres } from "../../db/shim/postgres"
+import { withEmailSuppressions } from "../../db/shared/email-suppressions"
 import { setAccessGrantsMode } from "../../db/shared/project-roles"
 import { sendScheduledRetentionReport } from "./lib/retention-cron"
+import { importEmailSuppressions } from "./lib/email-suppression-import"
 import { shipLog, shipErrorResponse } from "./posthog-logs"
 import { redactLogPath } from "../../shared/log-path-redaction"
 import { withStoreSecrets } from "../../db/shared/secrets-store-overlay"
@@ -574,6 +576,8 @@ app.fetch = (async (request: Request, env: Env, ctx: ExecutionContext): Promise<
   const reqEnv = {
     ...env,
     AQUILLA_PG: shim as unknown as AquillaDb,
+    // Drop recipients that bounced for good (db/shared/email-suppressions.ts).
+    EMAIL: withEmailSuppressions(env.EMAIL, shim as unknown as AquillaDb),
     HYPERDRIVE: undefined,
     PG_CONNECTION_STRING: env.HYPERDRIVE.connectionString,
     requestMemo: createRequestMemo(),
@@ -618,6 +622,7 @@ const scheduled = async (
     shim = makePostgres(env.HYPERDRIVE.connectionString)
     runEnv = { ...env, AQUILLA_PG: shim as unknown as AquillaDb, HYPERDRIVE: undefined }
   }
+  runEnv = { ...runEnv, EMAIL: withEmailSuppressions(runEnv.EMAIL, runEnv.AQUILLA_PG) }
   // Adopted contextual runs keep driving after this handler returns, on the
   // SAME connection (selfTickLoop only opens its own when PG_CONNECTION_STRING
   // is configured). The close below must wait for them.
@@ -642,6 +647,17 @@ const scheduled = async (
     await pruneRateLimitCounters(runEnv.AQUILLA_PG)
     await pruneAuthRateLimitEvents(runEnv.AQUILLA_PG)
     await pruneSocialLoginFlows(runEnv.AQUILLA_PG)
+    // Copy permanent bounces from Cloudflare's send log so we stop mailing
+    // those addresses (db/shared/email-suppressions.ts). Must never take the
+    // cron down with it.
+    try {
+      const imported = await importEmailSuppressions(runEnv, new Date())
+      if (imported.status === "ok" && imported.recorded > 0) {
+        console.log(`[email-suppressions] recorded ${imported.recorded} permanent failure(s)`)
+      }
+    } catch (err) {
+      console.warn("[email-suppressions] import failed (non-fatal):", err)
+    }
     // Autopilot prompt/reply traces expire after 30 days. Non-throwing.
     await pruneExpiredTraces(runEnv.AQUILLA_PG)
     // AQU-1845 — abandoned wave checkpoints. The driver clears its own after

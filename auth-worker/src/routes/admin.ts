@@ -26,6 +26,8 @@ import { factor, deployment } from "../lib/admin-totp"
 //                              — email routes for "Report a problem"
 //   GET|POST /dev-access, DELETE /dev-access/:email
 //                              — who may use dev.aquilla.app (admin-dev-access.ts)
+//   GET /email-suppressions, DELETE /email-suppressions/:email
+//                              — addresses we stopped mailing (admin-email-suppressions.ts)
 
 import { Hono } from "hono"
 import { zValidator } from "@hono/zod-validator"
@@ -38,6 +40,8 @@ import { getAllowedModels } from "../lib/ai-budget"
 import { aggregateAbResults } from "../lib/model-ab"
 import adminBillingRoutes from "./admin-billing"
 import adminDevAccessRoutes from "./admin-dev-access"
+import adminEmailSuppressionRoutes from "./admin-email-suppressions"
+import { findLastDeliveries, findSuppressedEmails, isReservedEmailDomain } from "../../../db/shared/email-suppressions"
 import { sendAdminElevationCodeEmail, sendRetentionReportEmail } from "../services/email"
 import { FEEDBACK_ROUTE_MAX_EMAILS, rowToRoute, type FeedbackRoute } from "../services/feedback-routes"
 import { hashPasswordWerkzeugScrypt, verifyPasswordWerkzeugScrypt } from "../utils/password"
@@ -1126,6 +1130,8 @@ admin.get("/ab-results", async (c) => {
 admin.route("/", adminBillingRoutes)
 // AQU-2469: the dev.aquilla.app access list (routes/admin-dev-access.ts).
 admin.route("/", adminDevAccessRoutes)
+// Addresses we stopped mailing after a permanent bounce (routes/admin-email-suppressions.ts).
+admin.route("/", adminEmailSuppressionRoutes)
 
 /**
  * GET /api/v2/admin/retention — active-user + retention metrics computed from
@@ -1247,9 +1253,28 @@ async function listFeedbackRoutes(env: AuthHonoEnv["Bindings"], id?: number) {
       .all<{ id: string; name: string | null }>()
     for (const p of named.results ?? []) names.set(p.id, p.name ?? p.id)
   }
+  // Which route inboxes we no longer mail (they bounced for good, or use a
+  // test domain), and when the others last received mail, so the console can
+  // say so next to the address.
+  const allEmails = routes.flatMap((r) => r.emails)
+  let suppressed = new Set<string>()
+  let deliveries = new Map<string, string>()
+  try {
+    suppressed = await findSuppressedEmails(env.AQUILLA_PG, allEmails)
+    deliveries = await findLastDeliveries(env.AQUILLA_PG, allEmails)
+  } catch (err) {
+    console.warn("[admin] email delivery status lookup failed:", err)
+  }
   return routes.map((r) => ({
     ...r,
     projects: r.projectIds.map((pid) => ({ id: pid, name: names.get(pid) ?? pid })),
+    undeliverable: r.emails.filter((e) => isReservedEmailDomain(e) || suppressed.has(e.trim().toLowerCase())),
+    lastDelivered: Object.fromEntries(
+      r.emails.flatMap((e) => {
+        const at = deliveries.get(e.trim().toLowerCase())
+        return at ? [[e, at]] : []
+      }),
+    ),
   }))
 }
 

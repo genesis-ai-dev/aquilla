@@ -171,6 +171,43 @@ describe("OrgProvider offline fallback (desktop)", () => {
     await waitFor(() => expect(readOrgDirectory("anna")?.orgs).toEqual([renamed]))
   })
 
+  // Losing the connection with the app open: nothing re-fetches until a
+  // reload, so without this the org pages stayed on the server's view and
+  // every page past them showed "Load failed".
+  it("switches to the offline view when the connection drops mid-session", async () => {
+    listMyOrgs.mockResolvedValue([memberOrg])
+    fetchAccessibleProjects.mockResolvedValue({ ok: true, projects: [guestProject] })
+    reportConnectivity(true)
+    renderProvider()
+    await waitFor(() => expect(readOrgDirectory("anna")).not.toBeNull())
+    expect(screen.getByTestId("offline").textContent).toBe("no")
+
+    reportConnectivity(false)
+    await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("yes"))
+    expect(screen.getByTestId("orgs").textContent).toBe("Acme")
+    expect(screen.getByTestId("guests").textContent).toBe("Guesthouse")
+    expect(screen.getByTestId("settled").textContent).toBe("yes")
+    // From the lists on screen: no request a stalled network could hold.
+    expect(listMyOrgs).toHaveBeenCalledTimes(1)
+    expect(fetchAccessibleProjects).toHaveBeenCalledTimes(1)
+
+    reportConnectivity(true)
+    await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("no"))
+    expect(screen.getByTestId("guests").textContent).toBe("Guesthouse")
+  })
+
+  it("stays on the server's view when the probe already read offline but the server answered", async () => {
+    // A probe that is wrong (or stale) must not take a working session
+    // offline; only a measured change does.
+    reportConnectivity(false)
+    listMyOrgs.mockResolvedValue([memberOrg])
+    fetchAccessibleProjects.mockResolvedValue({ ok: true, projects: [] })
+    renderProvider()
+    await waitFor(() => expect(readOrgDirectory("anna")).not.toBeNull())
+    await act(async () => {})
+    expect(screen.getByTestId("offline").textContent).toBe("no")
+  })
+
   it("keeps the offline view while a retry is in flight", async () => {
     rememberOrgDirectory("anna", { orgs: [memberOrg], guestOrgs: [{ id: 9, name: "Guesthouse" }] })
     listMyOrgs.mockRejectedValueOnce(new TypeError("Failed to fetch"))

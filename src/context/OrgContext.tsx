@@ -351,6 +351,11 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     [accessibleProjects, cachedGuestOrgs, offline, orgs],
   )
 
+  const enterOfflineView = useCallback((current: GuestOrg[]) => {
+    setCachedGuestOrgs(current)
+    setOrgsFromCache(true)
+  }, [setCachedGuestOrgs, setOrgsFromCache])
+
   useOfflineOrgSync({
     username,
     jwt,
@@ -361,6 +366,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     orgs,
     guestOrgs,
     retryOrgLoad,
+    enterOfflineView,
   })
 
   // When the URL names an org that is not a membership (platform-admin

@@ -79,40 +79,35 @@ export function LaneCombobox({
   const t = useT()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
-  // Persists across open/close, mirroring the pre-combobox dropdown (AQU-601).
   const [revealed, setRevealed] = useState(false)
 
   const archivedCount = options.filter((o) => o.archived).length
   const selected = options.find((o) => o.value === value) ?? null
-  // An archived active selection must be visible without a manual reveal.
-  const effectiveRevealed = revealed || selected?.archived === true
   const searching = query.trim() !== ""
+  const disclosureLabel = revealed
+    ? t("editor.lane.hideArchived", { count: archivedCount })
+    : t("editor.lane.showArchived", { count: archivedCount })
 
   const rows = useMemo<Row[]>(() => {
-    const out: Row[] = []
-    for (const option of options) {
-      // Browsing (no query): archived lanes stay behind the reveal, except
-      // the current selection. A search always covers them.
-      if (option.archived && !searching && !effectiveRevealed && option.value !== value) {
-        continue
-      }
-      out.push(option)
-    }
-    if (archivedCount > 0 && !searching && !effectiveRevealed) {
-      out.push({ kind: "reveal" })
-    }
-    return out
-  }, [options, searching, effectiveRevealed, value, archivedCount])
+    if (searching || !archivedCount) return [...options]
+    const rows: Row[] = options.filter((option) => !option.archived)
+    rows.push({ kind: "reveal" })
+    if (revealed) rows.push(...options.filter((option) => option.archived))
+    return rows
+  }, [options, searching, revealed, archivedCount])
+
+  function changeOpen(next: boolean) {
+    setOpen(next)
+    setQuery("")
+    setRevealed(next && selected?.archived === true)
+  }
 
   return (
     <ComboboxPrimitive.Root
       items={rows}
       value={selected}
       open={open}
-      onOpenChange={(next: boolean) => {
-        setOpen(next)
-        if (!next) setQuery("") // reopening always starts from a browsable list
-      }}
+      onOpenChange={changeOpen}
       inputValue={query}
       onInputValueChange={(next: string) => setQuery(next)}
       autoHighlight
@@ -122,7 +117,7 @@ export function LaneCombobox({
         if (isReveal(row)) {
           // Reveal expands in place; canceling keeps the popup open (the
           // same Base-UI move as ChapterNavigator's split milestones).
-          setRevealed(true)
+          setRevealed((previous) => !previous)
           eventDetails.cancel()
           return
         }
@@ -130,7 +125,7 @@ export function LaneCombobox({
       }}
       itemToStringLabel={(row: Row) =>
         isReveal(row)
-          ? t("editor.lane.showArchived", { count: archivedCount })
+          ? disclosureLabel
           : row.label
       }
       itemToStringValue={(row: Row) => (isReveal(row) ? " reveal" : row.value)}
@@ -166,11 +161,12 @@ export function LaneCombobox({
                 key=" reveal"
                 value={row}
                 showIndicator={false}
+                aria-expanded={revealed}
                 data-testid="lane-show-archived"
                 className="gap-1.5 text-xs text-muted-foreground"
               >
                 <Archive className="h-3 w-3" />
-                {t("editor.lane.showArchived", { count: archivedCount })}
+                {disclosureLabel}
               </ComboboxItem>
             ) : (
               <ComboboxItem
@@ -179,7 +175,7 @@ export function LaneCombobox({
                 data-testid={row.testId !== undefined ? `lane-option-${row.testId}` : undefined}
                 data-active={row.value === value ? "true" : undefined}
                 data-archived={row.archived ? "true" : undefined}
-                className={row.archived ? "text-muted-foreground" : undefined}
+                className={row.archived ? "pl-6 text-muted-foreground" : undefined}
               >
                 {row.archived && <Archive className="h-3 w-3 shrink-0" />}
                 <span className="min-w-0 truncate">{row.label}</span>
@@ -190,7 +186,7 @@ export function LaneCombobox({
         {footer && (
           <>
             <ComboboxSeparator className="mx-0 my-0" />
-            {footer(() => setOpen(false))}
+            {footer(() => changeOpen(false))}
           </>
         )}
       </ComboboxContent>

@@ -246,6 +246,7 @@ import { AppTooltip } from "@/components/ui/tooltip"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { Button } from "@/components/ui/button"
 import { readValidationCountAudio } from "@/lib/progress/read-validation-count"
+import { createWheelDeviceMemory, wheelAction, type WheelAction } from "./wheelInput"
 
 /** A text-table row click or chapter pick, consumed once per `nonce`. */
 export type TimelineActivateRequest = {
@@ -4101,7 +4102,8 @@ export function TimelineEditor({
   // SUB-12: cursor-centered wheel/pinch zoom (ctrl + wheel — a trackpad pinch
   // arrives as a ctrlKey wheel). Native listener with passive:false because
   // React's synthetic onWheel can't reliably preventDefault (the browser would
-  // page-zoom). Plain wheel (no modifier) keeps scrolling untouched.
+  // page-zoom). A trackpad's plain scroll is left to the browser; a mouse
+  // wheel is mapped by wheelInput.ts (q277).
   //
   // Stage 3 hangs the VERTICAL zoom off the same listener under ⌘ + scroll —
   // see the metaKey branch in onWheel for why that gesture and not a pinch.
@@ -4172,9 +4174,29 @@ export function TimelineEditor({
       }
     }
 
-    const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return
+    // q277: a MOUSE gets its own bindings (plain wheel moves along the film,
+    // Shift zooms time, ⌥ scrolls the tracks); a trackpad keeps everything
+    // below exactly as it was. See wheelInput.ts for how the two are told apart.
+    const wheelDevice = createWheelDeviceMemory()
+    const actionFor = (e: WheelEvent): { action: WheelAction; mouse: boolean } => {
+      const device = wheelDevice.classify(e, e.timeStamp)
+      return { action: wheelAction(e, device, el.clientWidth), mouse: device === "mouse" }
+    }
+
+    const applyWheel = (e: WheelEvent, action: WheelAction, mouse: boolean) => {
+      if (action.kind === "native") return
       e.preventDefault()
+      if (action.kind === "scrollX") {
+        el.scrollLeft += action.px
+        return
+      }
+      if (action.kind === "scrollY") {
+        el.scrollTop += action.px
+        return
+      }
+      // The amount steering either zoom: deltaY for a trackpad, the mouse's one
+      // wheel axis (wherever Shift put it, lines converted) for a mouse.
+      const deltaY = action.delta
       // ⌘ + two-finger SCROLL zooms the ROWS instead of the seconds (Sam,
       // 2026-08-13).
       //
@@ -4191,14 +4213,14 @@ export function TimelineEditor({
       // ctrl is unavailable regardless: a bare pinch already sets it, so ctrl
       // could never mean anything but "the horizontal zoom" without taking
       // pinch-to-zoom away.
-      if (e.metaKey) {
-        const rowMag = Math.abs(e.deltaY)
+      if (action.kind === "rowHeight") {
+        const rowMag = Math.abs(deltaY)
         // Half the horizontal gain, because the two axes travel very different
         // distances for the same gesture: seconds/px spans 8→240, a factor of
         // 30, while a row spans 24→160, under 7. Sharing the exponent made the
         // rows arrive at their limit about four times sooner than the seconds
         // do, which reads as a control with two settings.
-        const rowSpeed = (rowMag >= 90 ? rowMag * 0.0022 : Math.min(rowMag * 0.019, 0.55)) * 0.5
+        const rowSpeed = (mouse || rowMag >= 90 ? rowMag * 0.0022 : Math.min(rowMag * 0.019, 0.55)) * 0.5
         // FRACTIONAL, and from the accumulator rather than the rendered height.
         // Both halves matter. A row height is an integer — half pixels blur the
         // border under every lane — so a gentle tick's third-of-a-pixel step
@@ -4207,7 +4229,7 @@ export function TimelineEditor({
         // fraction is kept here and only the DISPLAY is rounded, so slow pinches
         // accumulate instead of being thrown away one tick at a time.
         const from = rowHTargetRef.current
-        const next = from * Math.exp(e.deltaY < 0 ? rowSpeed : -rowSpeed)
+        const next = from * Math.exp(deltaY < 0 ? rowSpeed : -rowSpeed)
         rowHTargetRef.current = Math.min(ROW_H_MAX, Math.max(ROW_H_MIN, next))
         commitRowHeight(rowHTargetRef.current)
         return
@@ -4218,11 +4240,12 @@ export function TimelineEditor({
       // grows linearly with the tick and is CAPPED (not cliffed) so a hard
       // pinch is uniformly fast — the old <40 threshold dropped fast-pinch
       // ticks into the 8×-weaker wheel gain, deadening exactly the fast case.
-      const mag = Math.abs(e.deltaY)
-      const speed = mag >= 90 ? mag * 0.0022 : Math.min(mag * 0.019, 0.55)
+      // A mouse notch always takes the wheel gain, whatever its size.
+      const mag = Math.abs(deltaY)
+      const speed = mouse || mag >= 90 ? mag * 0.0022 : Math.min(mag * 0.019, 0.55)
       const target = Math.max(
         ZOOM_MIN,
-        Math.min(maxPxPerSecRef.current, zoomTargetRef.current * Math.exp(e.deltaY < 0 ? speed : -speed)),
+        Math.min(maxPxPerSecRef.current, zoomTargetRef.current * Math.exp(deltaY < 0 ? speed : -speed)),
       )
       if (target === zoomTargetRef.current && target === pxPerSecRef.current) return
       zoomTargetRef.current = target
@@ -4248,9 +4271,15 @@ export function TimelineEditor({
     // anchor lands a gutter-width left of the viewport, which is where the
     // pointer genuinely is), the plain wheel drives the column's own scroller,
     // whose scroll event then slides the gutter back under the pointer.
+    const onWheel = (e: WheelEvent) => {
+      const { action, mouse } = actionFor(e)
+      applyWheel(e, action, mouse)
+    }
+
     const onGutterWheel = (e: WheelEvent) => {
-      if (e.ctrlKey || e.metaKey) {
-        onWheel(e)
+      const { action, mouse } = actionFor(e)
+      if (action.kind !== "native") {
+        applyWheel(e, action, mouse)
         return
       }
       e.preventDefault()

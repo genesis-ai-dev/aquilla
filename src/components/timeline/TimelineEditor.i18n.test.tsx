@@ -1,7 +1,7 @@
-// AQU-2259: the Sources and Check menu rows were hard-coded English ("Film",
-// "Audio cues", "Subtitles", "Characters", "Check links"), so they stayed
-// English in every language. Rendered here through a marking translator: a
-// label that skips t() comes out unmarked.
+// AQU-2259: the Sources menu rows were hard-coded English ("Film", "Audio
+// cues", "Subtitles", "Characters"), so they stayed English in every language.
+// Rendered here through a marking translator: a label that skips t() comes out
+// unmarked.
 import { describe, it, expect, vi } from "vitest"
 import { render, screen, fireEvent } from "@testing-library/react"
 import { translate } from "@/lib/i18n/translate"
@@ -15,25 +15,18 @@ vi.mock("@/lib/i18n/I18nProvider", async (importOriginal) => {
 })
 
 describe("timeline menus go through translation (AQU-2259)", () => {
-  it("labels every Sources row from the catalog", () => {
+  it("labels every film menu row from the catalog", () => {
     render(
       <TimelineEditor
         fileId="f1"
-        coreMediaUrl={null}
+        coreMediaUrl="https://cdn/v.mp4"
+        film={{ name: "v.mp4", showing: true, onHide: () => {}, onShow: () => {} }}
         editable
         cells={[]}
         onRetimeSubtitle={() => {}}
         onRequestLinkVideo={() => {}}
-        // Question 267 (Dec 9): the Film row is in the menu only for someone
-        // who may not link (the bar's "Link film" button is the way in
-        // otherwise), and the menu has no Source cues or Characters row.
-        canLinkVideo={false}
         onRequestImportCaptions={() => {}}
         canImportCaptions
-        onRequestAlignScript={() => {}}
-        canAlignScript
-        onRequestExtractSubtitles={() => {}}
-        canExtractSubtitles
       />,
     )
     const trigger = screen.getByTestId("tl-sources-menu")
@@ -41,16 +34,15 @@ describe("timeline menus go through translation (AQU-2259)", () => {
     expect(trigger).toHaveAccessibleName("⟦Film⟧")
     fireEvent.click(trigger)
     const rows = screen.getAllByRole("menuitem")
-    expect(rows).toHaveLength(4)
+    expect(rows).toHaveLength(2)
     for (const row of rows) {
       // The row's own label, before its badge.
       expect(row.textContent?.trimStart().startsWith("⟦")).toBe(true)
     }
-    expect(screen.getByRole("menuitem", { name: /⟦Film⟧/ })).toBeInTheDocument()
-    expect(screen.getByRole("menuitem", { name: /⟦Attach captions⟧/ })).toBeInTheDocument()
-    expect(screen.getByRole("menuitem", { name: /⟦Align script⟧/ })).toBeInTheDocument()
-    expect(screen.getByRole("menuitem", { name: /⟦Subtitles⟧/ })).toBeInTheDocument()
-    expect(screen.queryByRole("menuitem", { name: /⟦Source cues⟧/ })).toBeNull()
-    expect(screen.queryByRole("menuitem", { name: /⟦Characters⟧/ })).toBeNull()
+    // Question 281 (Dec 10): captions, script alignment and subtitles moved to
+    // the open file's ⋯ menu.
+    for (const gone of [/⟦Attach captions⟧/, /⟦Align script⟧/, /⟦Subtitles⟧/, /⟦Source cues⟧/, /⟦Characters⟧/]) {
+      expect(screen.queryByRole("menuitem", { name: gone })).toBeNull()
+    }
   })
 })

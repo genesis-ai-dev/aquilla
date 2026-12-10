@@ -288,12 +288,9 @@ vi.mock("@/lib/audio/audio-coordinator", () => ({
 const cell = (o: Partial<CellData>): CellData =>
   ({ fileId: "f1", original: "", translated: "", ...o }) as unknown as CellData
 
-/** Arm linking mode. It used to be its own toolbar button; since 2026-08-18 it
- *  is an item in the Check menu, which importing and reviewing no longer share. */
-function armLinking() {
-  fireEvent.click(screen.getByTestId("tl-check-menu"))
-  fireEvent.click(screen.getByText("Check links"))
-}
+/** Arm linking mode. The bar's Check menu is gone (question 281, Dec 10); the
+ *  workspace arms the mode through this prop. */
+const LINKING_ON = { linkingModeRequest: { on: true, nonce: 1 } }
 
 describe("TimelineEditor", () => {
   // The timeline is the innermost shortcut claimant unless a test says otherwise.
@@ -442,7 +439,7 @@ describe("TimelineEditor", () => {
     expect(videos.every((v) => v.getAttribute("data-testid") === "tl-film-grabber" && v.muted)).toBe(true)
   })
 
-  it("keeps the film row out of the film menu for someone who may link, and shows it greyed, with its state, to someone who may not", () => {
+  it("keeps the film row out of the film menu for someone who may link, and shows no menu to someone who may not", () => {
     const onRequestLinkVideo = vi.fn()
     const first = render(
       <TimelineEditor
@@ -452,8 +449,6 @@ describe("TimelineEditor", () => {
         cells={[]}
         onRetimeSubtitle={() => {}}
         onRequestLinkVideo={onRequestLinkVideo}
-        onRequestExtractSubtitles={() => {}}
-        canExtractSubtitles
       />,
     )
     // REWRITTEN 2026-12-09 (question 267): someone who may link has the bar's
@@ -464,9 +459,9 @@ describe("TimelineEditor", () => {
     expect(screen.queryByTestId("tl-sources-menu")).toBeNull()
     first.unmount()
 
-    // Someone who may not link has no button; the row says the film's state
-    // and is greyed.
-    const second = render(
+    // Someone who may not link has no button, and a greyed Film row alone is
+    // nothing of theirs, so there is no menu either.
+    render(
       <TimelineEditor
         fileId="f2"
         coreMediaUrl={null}
@@ -475,40 +470,10 @@ describe("TimelineEditor", () => {
         onRetimeSubtitle={() => {}}
         onRequestLinkVideo={onRequestLinkVideo}
         canLinkVideo={false}
-        // A second, usable row keeps the menu on screen — without one it
-        // hides entirely (see "the Sources menu disappears when nothing in it
-        // is yours" below). Permission is still per ROW, not per button.
-        onRequestExtractSubtitles={() => {}}
-        canExtractSubtitles
       />,
     )
     expect(screen.queryByTestId("tl-link-film")).toBeNull()
-    fireEvent.click(screen.getByTestId("tl-sources-menu"))
-    const unlinked = screen.getByRole("menuitem", { name: /Film/ })
-    expect(unlinked).toHaveTextContent("not linked")
-    expect(unlinked).toHaveAttribute("data-disabled")
-    second.unmount()
-
-    render(
-      <TimelineEditor
-        fileId="f2"
-        coreMediaUrl="https://cdn/v.mp4"
-        editable
-        cells={[]}
-        onRetimeSubtitle={() => {}}
-        onRequestLinkVideo={onRequestLinkVideo}
-        canLinkVideo={false}
-        onRequestExtractSubtitles={() => {}}
-        canExtractSubtitles
-      />,
-    )
-    fireEvent.click(screen.getByTestId("tl-sources-menu"))
-    const gated = screen.getByRole("menuitem", { name: /Film/ })
-    expect(gated).toHaveTextContent("linked")
-    expect(gated).not.toHaveTextContent("not linked")
-    expect(gated).toHaveAttribute("data-disabled")
-    // …and the row they CAN use is not greyed out beside it.
-    expect(screen.getByRole("menuitem", { name: /Subtitles/ })).not.toHaveAttribute("data-disabled")
+    expect(screen.queryByTestId("tl-sources-menu")).toBeNull()
     expect(onRequestLinkVideo).toHaveBeenCalledTimes(1)
   })
 
@@ -3109,7 +3074,6 @@ describe("TimelineEditor — the Source-audio row (the audio VTT's cues)", () =>
             cell({ id: "b", original: "B", medium: "text", startTime: 20.3, endTime: 30 }),
           ]}
           canAddLine onAddLine={async () => null} onRetimeSubtitle={() => {}}
-          hasAudioCueTrack
         />,
       )
       // The same silence the test above offers both over.
@@ -3144,50 +3108,6 @@ describe("TimelineEditor — rows come from the track model", () => {
     expect(screen.getByTestId("tl-card-other-cue")).toHaveTextContent("Other wording")
     fireEvent.click(screen.getByTestId("tl-card-new-cue"))
     expect(seek).toHaveBeenLastCalledWith(2)
-  })
-
-  it("opens caption attachment from Sources", () => {
-    const attach = vi.fn()
-    render(<TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={rowCells}
-      onRetimeSubtitle={() => {}} onRequestImportCaptions={attach} />)
-    fireEvent.click(screen.getByTestId("tl-sources-menu"))
-    fireEvent.click(screen.getByRole("menuitem", { name: "Attach captions" }))
-    expect(attach).toHaveBeenCalledOnce()
-  })
-
-  // D#7 (import map, Nov 2): a greyed Sources row says why, behind its (i).
-  it("says why each greyed Sources row is greyed", () => {
-    render(<TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={rowCells}
-      onRetimeSubtitle={() => {}}
-      onRequestLinkVideo={vi.fn()} canLinkVideo={false}
-      onRequestExtractSubtitles={vi.fn()} canExtractSubtitles={false}
-      // Sources shows only while one of its rows can be used.
-      onRequestImportCaptions={vi.fn()} canImportCaptions />)
-    fireEvent.click(screen.getByTestId("tl-sources-menu"))
-    const why = (name: RegExp) => screen.getByRole("menuitem", { name })
-    expect(why(/^Film/)).toHaveAccessibleDescription("Only a Project Lead or above can link or change the film.")
-    expect(why(/^Subtitle/)).toHaveAccessibleDescription("Only a Maintainer or above can extract subtitles.")
-    // Question 267 (Dec 9): the Source cues and Characters rows are gone.
-    expect(screen.getAllByRole("menuitem")).toHaveLength(3)
-  })
-
-  it("says a file's subtitles are already in when that is why Subtitles is greyed", () => {
-    render(<TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={rowCells}
-      onRetimeSubtitle={() => {}}
-      onRequestExtractSubtitles={vi.fn()} canExtractSubtitles subtitleCueCount={12}
-      onRequestImportCaptions={vi.fn()} canImportCaptions />)
-    fireEvent.click(screen.getByTestId("tl-sources-menu"))
-    expect(screen.getByRole("menuitem", { name: /^Subtitle/ }))
-      .toHaveAccessibleDescription("This file's subtitles are already imported.")
-  })
-
-  it("opens script alignment from Sources with track-editing permission", () => {
-    const align = vi.fn()
-    render(<TimelineEditor fileId="f1" coreMediaUrl={null} editable cells={rowCells}
-      onRetimeSubtitle={() => {}} onRequestAlignScript={align} canAlignScript />)
-    fireEvent.click(screen.getByTestId("tl-sources-menu"))
-    fireEvent.click(screen.getByRole("menuitem", { name: "Align script" }))
-    expect(align).toHaveBeenCalledOnce()
   })
 
   it("never fills a loading caption track with the parent file's wording", () => {
@@ -4255,10 +4175,10 @@ describe("TimelineEditor — linking mode's know-nothing states", () => {
         fileId="f1" coreMediaUrl={VIDEO} editable cells={subs}
         tracks={tracks} audioCues={cues} onRetimeSubtitle={() => {}}
         onToggleCueLink={() => {}}
+        {...LINKING_ON}
         {...over}
       />,
     )
-    armLinking()
   }
 
   const amberCount = () =>
@@ -4388,30 +4308,15 @@ describe("TimelineEditor — pairing in progress", () => {
       />,
     )
 
-  it("says it is pairing rather than offering to", () => {
-    // The Check square carries a spinner while pairing runs (its name is in
-    // its tooltip since the media redesign put it in the 40 px top bar).
-    renderPairing({ cueLinksPending: true })
-    expect(within(screen.getByTestId("tl-check-menu")).getByRole("status")).toBeInTheDocument()
-  })
-
-  it("goes back to offering once the pairings have landed", () => {
-    renderPairing({ cueLinksPending: false })
-    fireEvent.click(screen.getByTestId("tl-check-menu"))
-    expect(screen.getByText("Check links")).toBeInTheDocument()
-  })
-
   it("does not claim 'never been paired' while pairing is still running", () => {
     // The notice is for a standing state. Mid-write it is a state actively
     // being left, and saying so would send you off to fix what is fixing itself.
-    renderPairing({ cueLinksPending: true })
-    armLinking()
+    renderPairing({ cueLinksPending: true, ...LINKING_ON })
     expect(screen.queryByTestId("tl-linking-notice")).not.toBeInTheDocument()
   })
 
   it("still says it once pairing has finished and found nothing", () => {
-    renderPairing({ cueLinksPending: false })
-    armLinking()
+    renderPairing({ cueLinksPending: false, ...LINKING_ON })
     expect(screen.getByTestId("tl-linking-notice")).toHaveTextContent(/never been paired/)
   })
 })
@@ -4494,6 +4399,8 @@ describe("TimelineEditor — selecting an audio cue", () => {
 // resolutions.
 
 describe("who may use the Check tools", () => {
+  // Question 281 (Dec 10): the bar's Check menu is gone; canCheck still gates
+  // linking mode, and never the film menu.
   const checkProps = {
     cells: [
       { id: "s1", fileId: "f1", original: "One", translated: "", startTime: 0, endTime: 2 },
@@ -4506,66 +4413,21 @@ describe("who may use the Check tools", () => {
       { id: "q1", fileId: "f2", original: "One", startTime: 0, endTime: 2 },
     ] as unknown as React.ComponentProps<typeof TimelineEditor>["audioCues"],
     onToggleCueLink: () => {},
-    onReviewCharacterDisagreements: () => {},
     editable: true,
   } satisfies Partial<React.ComponentProps<typeof TimelineEditor>>
-
-  // Question 267 (Dec 9): Line up and Check characters are on the reference's
-  // card; the bar keeps them only for a file with an older hidden cue file.
-  it("offers both checks when the bar is cleared, on a file with an older hidden cue file", () => {
-    render(<TimelineEditor {...checkProps} canCheck hasAudioCueTrack characterDisagreements={2} />)
-    expect(screen.getByTestId("tl-check-count")).toHaveTextContent("2")
-    fireEvent.click(screen.getByTestId("tl-check-menu"))
-    expect(screen.getByText("Check links")).toBeInTheDocument()
-    expect(screen.getByText("Check characters")).toBeInTheDocument()
-    expect(screen.getByText("Check characters").closest("[data-align]")).toHaveAttribute("data-align", "start")
-  })
-
-  it("offers Check links alone, with no count, on any other file", () => {
-    render(<TimelineEditor {...checkProps} canCheck characterDisagreements={2} />)
-    expect(screen.queryByTestId("tl-check-count")).not.toBeInTheDocument()
-    fireEvent.click(screen.getByTestId("tl-check-menu"))
-    expect(screen.getByText("Check links")).toBeInTheDocument()
-    expect(screen.queryByText("Check characters")).not.toBeInTheDocument()
-  })
-
-  it("hides the whole menu below it", () => {
-    render(<TimelineEditor {...checkProps} canCheck={false} />)
-    expect(screen.queryByTestId("tl-check-menu")).not.toBeInTheDocument()
-  })
 
   it("leaves Sources alone — importing has its own floor", () => {
     render(
       <TimelineEditor
         {...checkProps}
         canCheck={false}
-        onRequestExtractSubtitles={() => {}}
-        canExtractSubtitles
+        coreMediaUrl="https://cdn/v.mp4"
+        film={{ name: "v.mp4", showing: true, onHide: () => {}, onShow: () => {} }}
       />,
     )
     expect(screen.getByTestId("tl-sources-menu")).toBeInTheDocument()
   })
 
-})
-
-// AQU-1758 (Sam's decision 7): Sources sits behind the project's "film and
-// sources" setting, off by default for a project of books and documents.
-describe("the Sources menu follows the project's film and sources setting", () => {
-  const props = {
-    cells: [{ id: "s1", fileId: "f1", original: "One", translated: "", startTime: 0, endTime: 2 }] as unknown as CellData[],
-    fileId: "f1", coreMediaUrl: null, editable: true, onRetimeSubtitle: () => {},
-    onRequestExtractSubtitles: () => {}, canExtractSubtitles: true,
-  }
-
-  it("shows it when the setting is on", () => {
-    render(<TimelineEditor {...props} showSources />)
-    expect(screen.getByTestId("tl-sources-menu")).toBeInTheDocument()
-  })
-
-  it("hides it when the setting is off", () => {
-    render(<TimelineEditor {...props} showSources={false} />)
-    expect(screen.queryByTestId("tl-sources-menu")).not.toBeInTheDocument()
-  })
 })
 
 // ── Sources is project setup (Sam, 2026-08-18) ───────────────────────────
@@ -4585,10 +4447,9 @@ describe("the Sources menu disappears when nothing in it is yours", () => {
     onRetimeSubtitle: () => {},
     editable: true,
     onRequestLinkVideo: () => {},
-    // Question 267 (Dec 9): the menu's rows are the film, captions, script
-    // alignment and subtitles; Source cues and Characters left it.
+    // Question 281 (Dec 10): captions, script alignment and subtitles left the
+    // menu for the open file's ⋯ menu.
     onRequestImportCaptions: () => {},
-    onRequestExtractSubtitles: () => {},
   } satisfies Partial<React.ComponentProps<typeof TimelineEditor>>
 
   it("is gone entirely for someone who can attach none of it", () => {
@@ -4597,25 +4458,11 @@ describe("the Sources menu disappears when nothing in it is yours", () => {
         {...sourceProps}
         canLinkVideo={false}
         canImportCaptions={false}
-        canExtractSubtitles={false}
       />,
     )
     expect(screen.queryByTestId("tl-sources-menu")).not.toBeInTheDocument()
   })
 
-  it("stays for someone who can attach even one of them", () => {
-    // A lead missing one specific permission keeps the menu — and the badges
-    // that say what is already attached.
-    render(
-      <TimelineEditor
-        {...sourceProps}
-        canLinkVideo={false}
-        canImportCaptions={false}
-        canExtractSubtitles
-      />,
-    )
-    expect(screen.getByTestId("tl-sources-menu")).toBeInTheDocument()
-  })
 })
 
 // ── What the text column under the timeline is called (Sam, 2026-08-20) ─────
@@ -4798,10 +4645,9 @@ describe("confirming a pairing", () => {
       <TimelineEditor
         fileId="f1" coreMediaUrl={null} editable cells={subs}
         tracks={tracks} audioCues={cues} onRetimeSubtitle={() => {}}
-        onToggleCueLink={onToggleCueLink} {...over}
+        onToggleCueLink={onToggleCueLink} {...LINKING_ON} {...over}
       />,
     )
-    armLinking()
     return onToggleCueLink
   }
 
@@ -7602,39 +7448,6 @@ describe("TimelineEditor — captions becoming a linked video's rows (AQU-1566)"
     expect(onPromote).toHaveBeenCalledWith("ep-captions")
   })
 
-  it("enables Attach captions without the track-editing switch when the workspace says so", () => {
-    const attach = vi.fn()
-    render(<TimelineEditor {...base} onRequestImportCaptions={attach} canImportCaptions />)
-    fireEvent.click(screen.getByTestId("tl-sources-menu"))
-    const item = screen.getByRole("menuitem", { name: "Attach captions" })
-    expect(item).not.toHaveAttribute("data-disabled")
-    expect(screen.queryByText("Enable track editing in Project Settings")).toBeNull()
-    fireEvent.click(item)
-    expect(attach).toHaveBeenCalledOnce()
-  })
-
-  it("still asks for the switch for a timeline-only track (a file with rows)", () => {
-    render(<TimelineEditor {...base} onRequestImportCaptions={vi.fn()} canImportCaptions={false}
-      // A usable row keeps the menu on screen.
-      onRequestExtractSubtitles={() => {}} canExtractSubtitles />)
-    fireEvent.click(screen.getByTestId("tl-sources-menu"))
-    const item = screen.getByRole("menuitem", { name: "Attach captions" })
-    expect(item).toHaveAttribute("data-disabled")
-    // Just greyed out, with nothing beside the label (Sam, Oct 5); the reason
-    // is behind the row's (i) — a click opens it in place (AQU-2260) — and is
-    // its accessible description.
-    expect(within(item).queryByText("track editing off")).toBeNull()
-    expect(item).toHaveAccessibleDescription("Track editing is off. Turn it on in Project settings.")
-    const info = within(item).getByRole("button", { name: "About Attach captions" })
-    // The row is disabled, so its (i) has to take the pointer back itself.
-    expect(info.parentElement!.className).toMatch(/pointer-events-auto/)
-    const reason = document.getElementById(info.getAttribute("aria-controls")!)!
-    expect(reason).toHaveAttribute("data-open", "false")
-    fireEvent.click(info)
-    expect(reason).toHaveAttribute("data-open", "true")
-    expect(reason).toHaveTextContent("Track editing is off. Turn it on in Project settings.")
-  })
-
   // The viewer decision: a Viewer keeps "Open Media view" and may watch. What
   // the workspace hands a viewer is exactly this (every setup row present but
   // not theirs, no track callbacks), and none of it may surface.
@@ -8109,7 +7922,7 @@ describe("TimelineEditor — splitting refused below Contributor (AQU-2585)", ()
   it("in the media view, the corner ⋯'s blade keeps its name, greyed, with the reason behind its (i)", async () => {
     renderWithTooltips(
       <>
-        <MediaTopBar afterTools={<span />} trailing={<span />} />
+        <MediaTopBar leading={<span />} trailing={<span />} />
         <TimelineEditor
           fileId="f1" coreMediaUrl={null} editable cells={[takeCell()]}
           onRetimeSubtitle={() => {}} onHistoryResult={vi.fn()} onCutTargets={vi.fn()}
@@ -8271,7 +8084,7 @@ describe("TimelineEditor — hiding tracks (AQU-1684)", () => {
 
 // Canvas board 55, option E (Sam, Oct 28): the media view's top bar in two
 // groups. Left: Sources (an icon, the film first in it), Timing (no label, no
-// length, no (i)), a thin divider, Check, then History. Add track is the + in
+// length, no (i)), then History (the divider and Check left, Dec 10). Add track is the + in
 // the timeline's corner; undo, redo and the blade live in the corner's ⋯.
 describe("TimelineEditor — the media view's top bar (board 55, option E)", () => {
   beforeEach(() => { topOwner.value = 1 })
@@ -8280,7 +8093,7 @@ describe("TimelineEditor — the media view's top bar (board 55, option E)", () 
     const onLink = vi.fn()
     renderWithTooltips(
       <>
-        <MediaTopBar afterTools={<span data-testid="history-stub" />} trailing={<span data-testid="trailing-stub" />} />
+        <MediaTopBar leading={<span data-testid="history-stub" />} trailing={<span data-testid="trailing-stub" />} />
         <TimelineEditor
           fileId="f1" coreMediaUrl="https://cdn.test/a.mp4" editable timingMode="dubbing"
           cells={[cell({ id: "d1", medium: "media", startTime: 0, endTime: 2, original: "Hello" })]}
@@ -8297,18 +8110,21 @@ describe("TimelineEditor — the media view's top bar (board 55, option E)", () 
     return { film, onLink }
   }
 
-  it("lays the left side out as Sources, Timing, a divider, then History — nothing else", async () => {
+  it("lays the left side out as History, Sources, Timing — nothing else", async () => {
     drawBar()
     const bar = screen.getByTestId("media-top-bar")
     await waitFor(() => expect(within(bar).getByTestId("tl-sources-menu")).toBeInTheDocument())
     const ids = [...bar.querySelectorAll("[data-testid]")].map((el) => el.getAttribute("data-testid"))
     const at = (id: string) => ids.indexOf(id)
-    for (const id of ["tl-sources-menu", "tl-timing-mode", "tl-tools-divider", "history-stub", "trailing-stub"]) {
+    for (const id of ["tl-sources-menu", "tl-timing-mode", "history-stub", "trailing-stub"]) {
       expect(at(id), id).toBeGreaterThanOrEqual(0)
     }
+    // Question 279 (Dec 10): History first on the left, in every view.
+    expect(at("history-stub")).toBeLessThan(at("tl-sources-menu"))
     expect(at("tl-sources-menu")).toBeLessThan(at("tl-timing-mode"))
-    expect(at("tl-timing-mode")).toBeLessThan(at("tl-tools-divider"))
-    expect(at("tl-tools-divider")).toBeLessThan(at("history-stub"))
+    // Question 281 (Dec 10): no divider and no Check menu between them.
+    expect(at("tl-tools-divider")).toBe(-1)
+    expect(at("tl-check-menu")).toBe(-1)
     // Timing has no label, no length and no (i) in the bar.
     expect(bar.textContent).not.toMatch(/Timing:|long/)
     expect(within(bar).queryByTestId("tl-timing-length")).toBeNull()

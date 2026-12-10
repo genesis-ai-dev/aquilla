@@ -510,7 +510,7 @@ import { useComments } from "@/hooks/useComments"
 import { useFileAttachments } from "@/hooks/useFileAttachments"
 import { removeAttachmentFromCell } from "@/lib/attachments/attach-file"
 import type { CellAttachmentRecord } from "@/lib/sync/cell-attachments-read-types"
-import { Archive, CheckSquare, MessagesSquare, Settings as SettingsIcon, Lock, ClipboardList, Trash2, Undo2, Sparkles, BookOpen, Users, UserCheck, ArrowRight, PanelLeftClose, Mic, Plus, Pencil, FolderInput, Download, SplitSquareVertical, BarChart3, Blocks, Loader2, RefreshCw, Info, ArrowDownToLine, ArrowRightLeft, UserRound } from "lucide-react"
+import { Archive, CheckSquare, MessagesSquare, Settings as SettingsIcon, Lock, ClipboardList, Trash2, Undo2, Sparkles, BookOpen, Users, UserCheck, ArrowRight, PanelLeftClose, Mic, Plus, Pencil, FolderInput, Download, SplitSquareVertical, BarChart3, Blocks, Loader2, RefreshCw, Info, ArrowDownToLine, ArrowRightLeft, UserRound, ClipboardCheck, Captions } from "lucide-react"
 import { toast } from "@/components/ui/toast"
 import { SplitIntoLinesDialog, type SplitMode } from "@/components/timeline/SplitIntoLinesDialog"
 import { NotSplitNoticeClip } from "@/components/timeline/NotSplitNotice"
@@ -754,7 +754,9 @@ import { buildRepetitionCounts } from "@/lib/workflow/repetition-propagation"
 import { useStableCallback, useChangeSignal } from "@/hooks/useStableCallback"
 import { memoWhileClosed } from "@/components/memoWhileClosed"
 import { useStableValue, mapsEqual, shallowEqualObjects } from "@/hooks/useStableValue"
-import { ChapterNavTrailingContext, CHAPTER_NAV_TRAILING_OUTLET } from "@/components/ChapterNavTrailingSlot"
+import { ChapterNavTrailingContext, CHAPTER_NAV_TRAILING_OUTLET, ChapterNavLeadingContext, CHAPTER_NAV_LEADING_OUTLET } from "@/components/ChapterNavTrailingSlot"
+import { ReferencesButton, ReferencesMenuContext, CLOSED_REFERENCES_MENU, type ReferencesMenuState } from "@/components/timeline/ReferencesMenu"
+import type { ReferencesPanelProps } from "@/components/timeline/ReferencesPanel"
 import { showBulkValidateToast, useRepetitionValidation, type BulkRepetitionOutcome, type UseRepetitionValidation } from "@/hooks/useRepetitionValidation"
 import {
   batchValidateChunkSize,
@@ -834,9 +836,6 @@ const TimelineEditor = lazy(() =>
 )
 const AgentWorkbench = lazy(() =>
   import("./agent/AgentWorkbench").then((m) => ({ default: m.AgentWorkbench })),
-)
-const ReferencesPanel = lazy(() =>
-  import("./timeline/ReferencesPanel").then((m) => ({ default: m.ReferencesPanel })),
 )
 const StationPanel = lazy(() =>
   import("@/components/station/StationPanel").then((m) => ({ default: m.StationPanel })),
@@ -5619,6 +5618,9 @@ export function ProjectWorkspace() {
     () => fileReferences(activeReferenceFile, referenceFiles),
     [activeReferenceFile, referenceFiles],
   )
+  // Question 279: the References dropdown beside History (closed, at its
+  // button, or at a link mark in the files list).
+  const [referencesMenu, setReferencesMenu] = useState<ReferencesMenuState>(CLOSED_REFERENCES_MENU)
   // ── Line up (COMEANDSEE; Sam Dec 8: any file, any reference, q248) ──
   // The open file lines up with ONE of its references at a time: the one a
   // person last picked (Line up on its card, or the chooser), else the first.
@@ -15851,21 +15853,6 @@ export function ProjectWorkspace() {
   }, [activeFileId, cellsLoading, editorFirstPaint, cellSummaries, pairedReference?.id, dubLinked.status,
     dubLinked.linksLoaded, dubLinked.linksError, dubLinked.linkRows.length, handleRepairAllCueLinks,
     canLineUp, lineUpNonce])
-  // COMEANDSEE batch 1 (D4, board 9): the Check menu's "Line up with …", with
-  // what is left to review, on any file with a reference.
-  const timelineLineUp = useMemo(() => {
-    if (!pairedReference || !canLineUp) return null
-    const refId = pairedReference.id
-    return {
-      label: t("editor.timeline.lineUpWith", { file: fileDisplayName(pairedReference) }),
-      badge: dubReview
-        ? (dubReview.actionable === 0
-            ? t("editor.timeline.cueLinkNothingToReview")
-            : t("editor.timeline.cueLinkToReview", { count: dubReview.actionable }))
-        : null,
-      onClick: () => void startLineUp(refId),
-    }
-  }, [pairedReference, canLineUp, dubReview, startLineUp, t])
   // COMEANDSEE batch 1 (M1/D2, board 9): the row of the reference lined up
   // with — its lines, read-only and silent, the selected line's pairs ringed,
   // and the readout "Line 19 · 85". Absent until its lines are read (offline:
@@ -17688,10 +17675,9 @@ export function ProjectWorkspace() {
     fileId: activeFileId,
     timelineStacked,
     filmPresent: filmShown,
-    // Every listed file can show others (Add a reference), so the tab is
-    // there whenever the project has another file to add or shows one.
-    referencesPresent: fileRefs.refersTo.length > 0 || fileRefs.referredBy.length > 0
-      || (canEditReferences && addableReferences(activeReferenceFile, referenceFiles).length > 0),
+    // Question 279 (Sam, Dec 10): References is not a panel any more; the
+    // cards open from the button beside History, in every view.
+    referencesPresent: false,
     start: mediaStart,
     left: dockLeft,
     // A hidden text panel stays mounted (frozen, or a tab behind the film), so
@@ -21022,6 +21008,54 @@ export function ProjectWorkspace() {
         onClick: () => setImportCharactersOpen(true),
       })
     }
+    // Question 281 (Sam, Dec 10): Attach captions, Align script and Subtitles
+    // left the film's menu for here, under the character sheet, so they are
+    // reachable before a film is linked. Same gates as they had there: the
+    // project's "film and sources" setting, the Maintainer floor, and Align
+    // script and Subtitles only once the file has its recording / clip.
+    if (activeFile && canManageSources && filmAndSourcesOn) {
+      const trackEditingOff = t("editor.timeline.trackEditingOffHint")
+      fileRuns.push({
+        id: "attach-captions",
+        label: t("importExport.captionTrack.attach"),
+        icon: ClipboardCheck,
+        disabled: !canImportCaptions,
+        disabledReason: trackEditingOff,
+        testId: "file-menu-attach-captions",
+        onClick: () => openCaptionDialog(activeFile.id),
+      })
+      if (alignmentClipUrl) {
+        fileRuns.push({
+          id: "align-script",
+          label: t("importExport.scriptAlignment.align"),
+          icon: ClipboardCheck,
+          disabled: !canEditTracks,
+          disabledReason: trackEditingOff,
+          testId: "file-menu-align-script",
+          onClick: () => setAlignmentDialogFileId(activeFile.id),
+        })
+      }
+    }
+    if (activeFile && filmAndSourcesOn && canExtractSubtitlesFromClip) {
+      fileRuns.push({
+        id: "extract-subtitles",
+        label: t("editor.timeline.laneSubtitle"),
+        icon: Captions,
+        disabled: !canManageSources || timelineTextCellCount > 0,
+        disabledReason: timelineTextCellCount > 0
+          ? t("editor.timeline.sourcesSubtitlesAlreadyIn")
+          : t("editor.timeline.sourcesSubtitlesMaintainerOnly"),
+        testId: "file-menu-subtitles",
+        badge: (
+          <span className="text-[11px] text-muted-foreground">
+            {timelineTextCellCount > 0
+              ? t("editor.timeline.badgeImportedCount", { count: timelineTextCellCount })
+              : t("editor.timeline.badgeNotImported")}
+          </span>
+        ),
+        onClick: () => setExtractSubtitlesFileId(activeFile.id),
+      })
+    }
 
     if (fileRuns.length > 0) {
       items.push({ id: "sep-actions-heading", type: "separator" })
@@ -21175,6 +21209,14 @@ export function ProjectWorkspace() {
     return items
   }, [
     actionCtx,
+    // Question 281: the three rows that left the film's menu.
+    filmAndSourcesOn,
+    canImportCaptions,
+    openCaptionDialog,
+    alignmentClipUrl,
+    canEditTracks,
+    canExtractSubtitlesFromClip,
+    timelineTextCellCount,
     // AQU-2664: actionCtx reads the take count through a ref.
     evenOutTakesInFile,
     // COMEANDSEE slice 1: the Dub's "Pull linked text into empty lines…".
@@ -21722,9 +21764,66 @@ export function ProjectWorkspace() {
     />
   )
 
+  // Question 279 (Sam, Dec 10): the open file's reference cards, in the
+  // dropdown beside History (every view) instead of a Media-view panel. The
+  // link mark in the files list opens the same dropdown, at the mark.
+  const referencesJoined = fileRefs.refersTo.length > 0 || fileRefs.referredBy.length > 0
+  const referencesPanelProps: ReferencesPanelProps = {
+    refersTo: fileRefs.refersTo.map((file) => {
+      // The one lined up is read with its pairings (useDubLinkedText);
+      // the others by useReferencedFileLines. Same card either way.
+      const paired = file.id === pairedReference?.id
+      const read = paired
+        ? { status: dubLinked.status, readAt: dubLinked.readAt, refreshing: dubLinked.refreshing, refreshFailed: dubLinked.refreshFailed }
+        : referencedLines.reads.get(file.id)
+      return {
+        id: file.id,
+        name: fileDisplayName(file),
+        status: read?.status ?? "loading",
+        readAt: read?.readAt ?? null,
+        refreshing: read?.refreshing ?? false,
+        refreshFailed: read?.refreshFailed ?? false,
+        onReadAgain: paired
+          ? () => {
+              void dubLinked.reload()
+              dubLinked.refreshLinks()
+            }
+          : () => referencedLines.reload(file.id),
+        ...(canEditReferences && activeFileId
+          ? { onRemove: () => void changeReferences(activeFileId, "remove", file.id) }
+          : {}),
+        ...(canLineUp && !audioCueSibling
+          ? { lineUp: { toReview: paired ? dubReview?.actionable ?? null : null, onOpen: () => { setReferencesMenu(CLOSED_REFERENCES_MENU); void startLineUp(file.id) } } }
+          : {}),
+        // Question 267: Check characters, across the reference lined up with.
+        ...(paired && !audioCueSibling && (project?.syncRole?.level ?? 0) >= ROLE.PROJECT_LEAD
+          ? { checkCharacters: { open: characterAgreement ? characterAgreement.open.length : null, onOpen: () => { setReferencesMenu(CLOSED_REFERENCES_MENU); openCharacterCheck() } } }
+          : {}),
+      }
+    }),
+    referredBy: fileRefs.referredBy.map((f) => ({ id: f.id, name: fileDisplayName(f) })),
+    add: canEditReferences && activeFileId ? {
+      files: addableReferences(activeReferenceFile, referenceFiles).map((f) => ({ id: f.id, name: fileDisplayName(f) })),
+      onAdd: (id) => void changeReferences(activeFileId, "add", id),
+    } : null,
+  }
+  const openReferencesFor = (fileId: string, anchor: Element) => {
+    if (fileId !== activeFileId) workspaceTabs.openFile(fileId)
+    setReferencesMenu({ open: true, anchor })
+  }
+  // History first on the left of the bar in every view (Sam, Dec 10), with
+  // References beside it while the open file is joined to another.
+  const fileHeaderLeading = activeFileId ? (
+    <span data-testid="file-header-leading" className="flex shrink-0 items-center gap-1.5">
+      <HistoryPanel onResult={reportHistory} laneName={historyLaneName} align="start" />
+      {referencesJoined && (
+        <ReferencesButton panel={referencesPanelProps} state={referencesMenu} onStateChange={setReferencesMenu} />
+      )}
+    </span>
+  ) : null
+
   const fileChapterToolbar = activeFileId ? (
     <FileChapterToolbar
-      historyControl={<HistoryPanel onResult={reportHistory} laneName={historyLaneName} />}
       layoutSwitch={documentLayoutOffered ? (
         <EditorLayoutSwitch
           document={documentLayoutActive}
@@ -21930,6 +22029,7 @@ export function ProjectWorkspace() {
                     onDismiss={handleDismissBanner}
                   />
                 )}
+                <ReferencesMenuContext.Provider value={openReferencesFor}>
                 <ExpandableFileList
                   projectId={projectId!}
                   files={project.files}
@@ -21970,6 +22070,7 @@ export function ProjectWorkspace() {
                   onReorderFiles={handleFileListReorder}
                   onMoveFileToGroup={handleFileListMoveToGroup}
                 />
+                </ReferencesMenuContext.Provider>
                 <SidebarProjectSection items={projectNavItems}>
                   {/* FRO-192: member's per-project assignment pickup — a sidebar button that opens a popover. */}
                   {project?.id && jwt && (
@@ -22599,7 +22700,7 @@ export function ProjectWorkspace() {
               // then History. Right: the status ring, the views, Panels, ⋯.
               // The transport is the thin strip along the bottom of the view.
               <MediaTopBar
-                afterTools={<HistoryPanel onResult={reportHistory} laneName={historyLaneName} align="start" />}
+                leading={fileHeaderLeading}
                 trailing={
                   <>
                     <MediaStatusRing
@@ -22615,8 +22716,6 @@ export function ProjectWorkspace() {
                     </MediaStatusRing>
                     {fileChapterToolbar && isValidElement<FileChapterToolbarProps>(fileChapterToolbar)
                       ? cloneElement(fileChapterToolbar, {
-                          // History sits on the left of this bar.
-                          historyControl: undefined,
                           beforeMenu: (
                             <MediaPanelsMenu
                               dock={dock}
@@ -22795,21 +22894,6 @@ export function ProjectWorkspace() {
                     // is the video's own sound.
                     linkedVideoEmpty={captionRowsMode
                       ? { captionTrackCount: attachedCaptionTracks.length } : null}
-                    onRequestAlignScript={canManageSources && activeFile && alignmentClipUrl
-                      ? () => setAlignmentDialogFileId(activeFile.id) : undefined}
-                    canAlignScript={canEditTracks}
-                    // AQU-1139: the clip's own subtitles into THIS file's
-                    // source lane. Withheld entirely until a clip is attached
-                    // — the cues are timed against its clock — and gated on the
-                    // same source.* floor as the audio cues above, because it
-                    // creates cells exactly the same way.
-                    onRequestExtractSubtitles={
-                      canExtractSubtitlesFromClip && activeFileId
-                        ? () => setExtractSubtitlesFileId(activeFileId)
-                        : undefined
-                    }
-                    canExtractSubtitles={canManageSources}
-                    subtitleCueCount={timelineTextCellCount}
                     // Writes cell metadata rather than creating cells, so it
                     // sits at the contributor floor `cast.assign` requires.
                     onRequestImportCharacters={() => setImportCharactersOpen(true)}
@@ -22824,14 +22908,8 @@ export function ProjectWorkspace() {
                     characterCount={characterCount}
                     audioCharacterCount={audioCharacterCount}
                     charactersWriting={characterWrite != null}
-                    characterDisagreements={characterAgreement?.open.length ?? 0}
-                    onReviewCharacterDisagreements={openCharacterCheck}
-                    hasAudioCueTrack={audioCueSibling !== null}
                     audioCues={audioCues}
                     targetCells={timelineHeardCells}
-                    // COMEANDSEE batch 1 (D4, M1/D2): Line up in the Check menu,
-                    // and on a Dub its Subtitles file's lines as the last row.
-                    lineUp={timelineLineUp}
                     referenceLanes={referenceLanes}
                     cueLinks={cueLinks}
                     cueLinksFailed={Boolean(cueLinksError)}
@@ -22923,13 +23001,6 @@ export function ProjectWorkspace() {
                           }
                         : undefined
                     }
-                    onLinkingModeChange={(on) => {
-                      setCueLinkDrawerOpen(on)
-                      if (on) {
-                        setCharacterCheckOpen(false)
-                        setCheckOpen(false)
-                      }
-                    }}
                     linkingModeRequest={linkingModeRequest}
                   />
                   </Suspense>
@@ -23028,7 +23099,7 @@ export function ProjectWorkspace() {
                 // chapter toolbar (and its lens switch) stays above it.
                 <div className="flex h-full min-h-0 flex-col">
                   {/* The Text view's bar, on the right as there (Sam, Oct 28). */}
-                  {fileChapterToolbar ? <div data-testid="transcribe-toolbar-row" className={`${EDITOR_SURFACE_TOOLBAR_CLASS} justify-end`}>{fileChapterToolbar}</div> : null}
+                  {fileChapterToolbar ? <div data-testid="transcribe-toolbar-row" className={`${EDITOR_SURFACE_TOOLBAR_CLASS} justify-between`}>{fileHeaderLeading}{fileChapterToolbar}</div> : null}
                   <Suspense fallback={<LoadingPanel label={t("common.loading")} />}>
                   <TranscribeEditor
                     ref={transcribeRef}
@@ -23073,7 +23144,11 @@ export function ProjectWorkspace() {
                   handleRef={bindEditorRef}
                   services={extensionEditorServices}
                   revealCellId={searchParams.get("cellId")}
-                  {...(!timelineStacked && fileChapterToolbar ? { toolbarTrailing: fileChapterToolbar } : {})}
+                  {...(!timelineStacked && fileChapterToolbar ? {
+                    // The extension draws its own chapter row; the host's
+                    // controls sit over its right end, History first.
+                    toolbarTrailing: <span className="flex items-center gap-2">{fileHeaderLeading}{fileChapterToolbar}</span>,
+                  } : {})}
                 />
                 {extensionEditorRev4.overlay}
                 </>
@@ -23097,6 +23172,7 @@ export function ProjectWorkspace() {
                     commitTarget={handleAgentTargetCommit}
                     getToken={getTokenForFile}
                     toolbar={fileChapterToolbar}
+                    toolbarLeading={fileHeaderLeading}
                     sourceDir={fileMeta.sourceTextDirection}
                     targetDir={fileMeta.targetTextDirection}
                     sourceFontSize={fontSizes.source}
@@ -23114,6 +23190,7 @@ export function ProjectWorkspace() {
                 // bottom strip is playing is marked.
                 enabled={timelineStacked && (isSubtitleFile || !activeFileTimeOrdered)}
               />
+              <ChapterNavLeadingContext.Provider value={fileHeaderLeading}>
               <ChapterNavTrailingContext.Provider value={fileChapterToolbar}>
               <EditorTable
             ref={bindEditorRef} project={editorProject ?? project} cellStore={cellStore}
@@ -23262,6 +23339,7 @@ export function ProjectWorkspace() {
             // so it reaches the table through context and the prop is one
             // constant outlet — see ChapterNavTrailingSlot.
             chapterNavTrailing={timelineStacked || !fileChapterToolbar ? undefined : CHAPTER_NAV_TRAILING_OUTLET}
+            chapterNavLeading={timelineStacked || !fileHeaderLeading ? undefined : CHAPTER_NAV_LEADING_OUTLET}
             // AQU-2310: gated on role and live link inside the table.
             milestoneEditing={milestoneEditing}
             // The table names the milestone on screen, including the text view,
@@ -23272,59 +23350,13 @@ export function ProjectWorkspace() {
             onChapterPicked={sequenceTimeline ? handleChapterPicked : undefined}
           />
               </ChapterNavTrailingContext.Provider>
+              </ChapterNavLeadingContext.Provider>
               </>
               )}
               </div>
               <CellRowsLoadStatus progress={cellLoadProgress} loading={cellsLoading} error={cellsError || carryOnWaitingOnRecordings} onRetryClick={retryCellsAndRecordings} />
               </>,
                     dock.hosts.text,
-                  )
-                : null}
-              {/* COMEANDSEE batch 3 (M2): References, a tab on the right. */}
-              {dock.hosts.references && timelineStacked && dock.view.present.includes("references")
-                ? createPortal(
-                    <Suspense fallback={null}>
-                      <ReferencesPanel
-                        refersTo={fileRefs.refersTo.map((file) => {
-                          // The one lined up is read with its pairings (useDubLinkedText);
-                          // the others by useReferencedFileLines. Same card either way.
-                          const paired = file.id === pairedReference?.id
-                          const read = paired
-                            ? { status: dubLinked.status, readAt: dubLinked.readAt, refreshing: dubLinked.refreshing, refreshFailed: dubLinked.refreshFailed }
-                            : referencedLines.reads.get(file.id)
-                          return {
-                            id: file.id,
-                            name: fileDisplayName(file),
-                            status: read?.status ?? "loading",
-                            readAt: read?.readAt ?? null,
-                            refreshing: read?.refreshing ?? false,
-                            refreshFailed: read?.refreshFailed ?? false,
-                            onReadAgain: paired
-                              ? () => {
-                                  void dubLinked.reload()
-                                  dubLinked.refreshLinks()
-                                }
-                              : () => referencedLines.reload(file.id),
-                            ...(canEditReferences && activeFileId
-                              ? { onRemove: () => void changeReferences(activeFileId, "remove", file.id) }
-                              : {}),
-                            ...(canLineUp && !audioCueSibling
-                              ? { lineUp: { toReview: paired ? dubReview?.actionable ?? null : null, onOpen: () => void startLineUp(file.id) } }
-                              : {}),
-                            // Question 267: Check characters, across the reference lined up with.
-                            ...(paired && !audioCueSibling && (project?.syncRole?.level ?? 0) >= ROLE.PROJECT_LEAD
-                              ? { checkCharacters: { open: characterAgreement ? characterAgreement.open.length : null, onOpen: openCharacterCheck } }
-                              : {}),
-                          }
-                        })}
-                        referredBy={fileRefs.referredBy.map((f) => ({ id: f.id, name: fileDisplayName(f) }))}
-                        add={canEditReferences && activeFileId ? {
-                          files: addableReferences(activeReferenceFile, referenceFiles).map((f) => ({ id: f.id, name: fileDisplayName(f) })),
-                          onAdd: (id) => void changeReferences(activeFileId, "add", id),
-                        } : null}
-                      />
-                    </Suspense>,
-                    dock.hosts.references,
                   )
                 : null}
               {/* AQU-2327: the Station, once — a tab beside Lines (the text). */}

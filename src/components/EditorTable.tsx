@@ -1272,6 +1272,9 @@ interface EditorTableProps {
   onFootnoteCreated?: () => void
   /** Optional controls on the right of the chapter navigation row. */
   chapterNavTrailing?: React.ReactNode
+  /** The row's left end: History, and References on a joined file
+   *  (question 279). Same context-outlet shape as `chapterNavTrailing`. */
+  chapterNavLeading?: React.ReactNode
   /**
    * AQU-2310: rename / edit range / remove a milestone from a navigator row,
    * and "New milestone…". Passed unconditionally, like `onSetMilestone`: the
@@ -1418,6 +1421,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
   onVisibleFootnotesChange,
   onFootnoteCreated,
   chapterNavTrailing,
+  chapterNavLeading,
   milestoneEditing,
   onActiveChapterChange,
   onChapterPicked,
@@ -3739,14 +3743,18 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
   const stripNavSlot = useUiSlot("strip-nav")
 
   const renderChapterNavigation = () => {
-    if (!showMilestoneNav && !chapterNavTrailing) return null
+    if (!showMilestoneNav && !chapterNavTrailing && !chapterNavLeading) return null
 
     return (
       <div
         data-testid="editor-chapter-row"
         className={EDITOR_SURFACE_TOOLBAR_CLASS}
       >
-        {showMilestoneNav ? (
+        {chapterNavLeading ? (
+          <div data-testid="editor-chapter-row-leading" className="flex shrink-0 items-center lg:min-w-0 lg:flex-1">
+            {chapterNavLeading}
+          </div>
+        ) : showMilestoneNav ? (
           <div className="hidden min-w-0 flex-1 lg:block" aria-hidden="true" />
         ) : null}
         {showMilestoneNav ? (

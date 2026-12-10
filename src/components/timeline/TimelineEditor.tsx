@@ -26,12 +26,10 @@ import {
 import { createPortal } from "react-dom"
 import {
   AudioLines,
-  Captions,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
-  ClipboardCheck,
   Eye,
   EyeOff,
   FastForward,
@@ -46,7 +44,6 @@ import {
   Undo2,
   MoreHorizontal,
   Plus,
-  Users,
   LockOpen,
   Rows3,
   X,
@@ -65,7 +62,6 @@ import { layOutProgramme, playStartLineId, programmeLines, recordingsLines } fro
 import { hasTiming } from "@/lib/timeline/derive"
 import { deriveSourceRegions, EMPTY_SOURCE_REGIONS, type SourceRegionMap } from "@/lib/timeline/source-regions"
 import { isUserAddedLine } from "@/lib/timeline/user-lines"
-import { Spinner } from "@/components/ui/spinner"
 import { OverflowMenu, type OverflowMenuItem } from "@/components/OverflowMenu"
 import { SourceRegionLane } from "./SourceRegionLane"
 import { FilmTrackLane } from "./FilmTrackLane"
@@ -452,26 +448,6 @@ export interface TimelineEditorProps {
    * Absent/null for every other file.
    */
   linkedVideoEmpty?: { captionTrackCount: number } | null
-  onRequestAlignScript?(): void
-  canAlignScript?: boolean
-  /**
-   * AQU-1139: open the Extract-subtitles dialog — read a clip's sidecar
-   * subtitle file into THIS file's source lane. Lives up in the workspace with
-   * the other two for the same reason: it owns the emit and the refresh.
-   *
-   * Presence renders the row. The workspace withholds it unless the file is
-   * time-ordered and has no source text of its own — extracting over existing
-   * cues is a reconcile, which is `import-file-target.ts`'s job, not this one's.
-   */
-  onRequestExtractSubtitles?(): void
-  /** False disables it. Same floor and same reasoning as the audio-VTT import:
-   *  the extraction creates cells, so a button below `source.cell.create`
-   *  (PROJECT_LEAD) could only mint a 403. */
-  canExtractSubtitles?: boolean
-  /** How many timed source cells this file already has — the Subtitles row's
-   *  state badge, and the reason the row can read "imported" rather than
-   *  offering an extraction that would duplicate them. */
-  subtitleCueCount?: number
   /** AQU-646 stage 6: the character spreadsheet. */
   onRequestImportCharacters?(): void
   canImportCharacters?: boolean
@@ -482,18 +458,6 @@ export interface TimelineEditorProps {
   /** A character write is in flight — hundreds of events, so the row says so
    *  rather than showing a count that is about to change. */
   charactersWriting?: boolean
-  /** Links where the two character sheets contradict each other. Non-zero puts
-   *  an amber count on the Characters row: two independent opinions disagreeing
-   *  is the one signal neither sheet can give on its own. */
-  characterDisagreements?: number
-  /** Open the list of those disagreements. */
-  onReviewCharacterDisagreements?(): void
-  /**
-   * COMEANDSEE batch 1 (D4, board 9): the Check menu's "Line up with 207 ·
-   * Subtitles" on a Dub (or "… · Dub" on its Subtitles file), with its "N to
-   * review" badge. Absent: no item.
-   */
-  lineUp?: { label: string; badge: string | null; onClick(): void } | null
   /**
    * COMEANDSEE batch 1 (M1/D2, board 9): other files' lines, read-only and
    * silent, one row each after the tracks ("Subtitles · from 207 · Subtitles
@@ -532,9 +496,6 @@ export interface TimelineEditorProps {
    * the same cells. Absent ⇒ the cell itself.
    */
   takeCellsFor?: (cellId: string) => readonly CellData[]
-  /** Linking mode turned on or off here. The workspace opens its review
-   *  drawer in step, so the drawer being open IS the mode. */
-  onLinkingModeChange?(on: boolean): void
   /** Push the mode from outside — the drawer's own close button. Nonce-keyed
    *  like `activateRequest`, so setting it to the same value twice still
    *  fires. */
@@ -560,9 +521,6 @@ export interface TimelineEditorProps {
    *  `source.cell.create` (PROJECT_LEAD): offering a button that can only mint
    *  a 403 is worse than offering none. */
   canImportAudioVtt?: boolean
-  /** Whether an audio-cue sibling already exists for this file — the control
-   *  then REPLACES rather than adds, and says so. */
-  hasAudioCueTrack?: boolean
   /**
    * AQU-646 stage 2: the audio VTT's cues — the cells of the hidden sibling
    * file, transcript in `original`, times in seconds, and no `medium` (they are
@@ -1365,12 +1323,6 @@ const TRACK_RENDER: Record<
 const NO_SUMMARY_SPANS: SummarySpan[] = []
 const NO_RINGED: ReadonlySet<string> = new Set()
 const NO_REFERENCE_LANES: readonly ReferenceLaneProps[] = []
-/** The Check menu's Line up item: the Pairings drawer's own violet link
- *  (COMEANDSEE batch 1, board 9). */
-function LineUpIcon({ className }: { className?: string }) {
-  return <Link2 className={cn(className, "text-violet-600 dark:text-violet-400")} />
-}
-
 /**
  * The colour of the dot beside a track's name.
  *
@@ -1423,26 +1375,16 @@ export function TimelineEditor({
   onRequestImportCaptions,
   canImportCaptions = true,
   linkedVideoEmpty = null,
-  onRequestAlignScript,
-  canAlignScript = false,
-  onRequestExtractSubtitles,
-  canExtractSubtitles = true,
-  subtitleCueCount = 0,
-  characterDisagreements = 0,
-  onReviewCharacterDisagreements,
-  lineUp,
   referenceLanes = NO_REFERENCE_LANES,
   canCheck = true,
   targetCells,
   takeCellsFor,
-  onLinkingModeChange,
   linkingModeRequest,
   onCueActivated,
   cueLinks,
   cueLinksFailed = false,
   cueLinksPending = false,
   onToggleCueLink,
-  hasAudioCueTrack = false,
   audioCues,
   onSeekToTime,
   onPlayFromTime,
@@ -2597,73 +2539,9 @@ export function TimelineEditor({
   // than per button, which is strictly better than the buttons were: linking a
   // film is project-lead-level, while both cell-writing imports sit at the
   // source.cell.create floor.
-  /**
-   * The CHECK menu — reviewing, as against Sources' importing. (Sam,
-   * 2026-08-18: "make a check drop down for link cues and for characters".)
-   *
-   * "Check links" is where the old "Link cues" button went, and it still ARMS
-   * LINKING MODE rather than only opening a list. That is deliberate: the
-   * drawer being open IS the mode. Because a dropdown item reads like "show me
-   * a list", the drawer says in its header that linking is on — a line that is
-   * present exactly while the mode is, which a toast cannot be.
-   */
-  const checkMenuItems = useMemo<OverflowMenuItem[]>(() => {
-    const items: OverflowMenuItem[] = []
-    // COMEANDSEE batch 1 (D4, board 9): Line up with the other file of the
-    // pair, first, with what is left to review.
-    if (lineUp && canCheck && hasAudioCueTrack) {
-      items.push({
-        id: "check-line-up",
-        label: lineUp.label,
-        icon: LineUpIcon,
-        badge: lineUp.badge ? (
-          <span data-testid="tl-line-up-badge" className="text-[11px] text-muted-foreground">{lineUp.badge}</span>
-        ) : undefined,
-        onClick: lineUp.onClick,
-      })
-    }
-    if (linkingAvailable) {
-      items.push({
-        id: "check-links",
-        label: linkingMode ? t("editor.timeline.menuStopLinking") : t("editor.timeline.menuCheckLinks"),
-        icon: Link2,
-        badge: cueLinksPending ? (
-          <span className="text-[11px] text-muted-foreground">{t("editor.timeline.badgePairing")}</span>
-        ) : undefined,
-        onClick: () =>
-          setLinkingMode((on) => {
-            onLinkingModeChange?.(!on)
-            return !on
-          }),
-      })
-    }
-    // Question 267: on any other file the checks are on its reference's card.
-    if (onReviewCharacterDisagreements && canCheck && hasAudioCueTrack) {
-      items.push({
-        id: "check-characters",
-        label: t("editor.timeline.menuCheckCharacters"),
-        icon: Users,
-        badge:
-          characterDisagreements > 0 ? (
-            <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
-              {characterDisagreements}
-            </span>
-          ) : undefined,
-        onClick: onReviewCharacterDisagreements,
-      })
-    }
-    return items
-  }, [
-    linkingAvailable, linkingMode, cueLinksPending, onLinkingModeChange,
-    onReviewCharacterDisagreements, characterDisagreements, canCheck, lineUp, hasAudioCueTrack,
-  ])
 
   const sourceMenuItems = useMemo<OverflowMenuItem[]>(() => {
     const items: OverflowMenuItem[] = []
-    // Why a track row is off, as the row's hover text: the row itself stays
-    // clean and greyed out (Sam, Oct 5 — a badge beside "Attach captions" was
-    // too many words for one row).
-    const trackEditingOff = t("editor.timeline.trackEditingOffHint")
     // D#7 (import map, Nov 2): every greyed row says why, behind its (i).
     // Linking a film is a Project Lead action (role-policy `file.video.set`);
     // the other sources are the Maintainer's (ProjectWorkspace's
@@ -2708,56 +2586,13 @@ export function TimelineEditor({
         onClick: onRequestLinkVideo,
       })
     }
-    // Question 267 (Sam, Dec 9): no Source cues import here (a cue file is an
-    // ordinary import with a reference), and the character sheet is imported
-    // from Voices.
-    if (onRequestImportCaptions) {
-      items.push({
-        id: "caption-track", label: t("importExport.captionTrack.attach"),
-        icon: ClipboardCheck, disabled: !canImportCaptions,
-        disabledReason: trackEditingOff,
-        onClick: onRequestImportCaptions,
-      })
-    }
-    if (onRequestAlignScript) {
-      items.push({
-        id: "align-script", label: t("importExport.scriptAlignment.align"),
-        icon: ClipboardCheck, disabled: !canAlignScript,
-        disabledReason: trackEditingOff,
-        onClick: onRequestAlignScript,
-      })
-    }
-    // AQU-1139: between the film and the characters, because that is the order
-    // the work happens in — the clip arrives, then its words, then who says
-    // them. The badge is the state that decides whether the row is worth
-    // clicking: a file that already has its cues needs no extraction.
-    if (onRequestExtractSubtitles) {
-      items.push({
-        id: "subtitles",
-        label: t("editor.timeline.laneSubtitle"),
-        icon: Captions,
-        disabled: !canExtractSubtitles || subtitleCueCount > 0,
-        disabledReason: subtitleCueCount > 0
-          ? t("editor.timeline.sourcesSubtitlesAlreadyIn")
-          : t("editor.timeline.sourcesSubtitlesMaintainerOnly"),
-        badge: (
-          <span className="text-[11px] text-muted-foreground">
-            {subtitleCueCount > 0
-              ? t("editor.timeline.badgeImportedCount", { count: subtitleCueCount })
-              : t("editor.timeline.badgeNotImported")}
-          </span>
-        ),
-        onClick: onRequestExtractSubtitles,
-      })
-    }
+    // Question 281 (Sam, Dec 10): Attach captions, Align script and
+    // Subtitles live in the open file's ⋯ menu, reachable without a film.
     // A heading with nothing under it says nothing.
     if (items.at(-1)?.id === "sources-heading") items.pop()
     return items
   }, [
-    film, showSources, onRequestLinkVideo, canLinkVideo, coreMediaUrl,
-    onRequestImportCaptions, canImportCaptions, t,
-    onRequestAlignScript, canAlignScript,
-    onRequestExtractSubtitles, canExtractSubtitles, subtitleCueCount,
+    film, showSources, onRequestLinkVideo, canLinkVideo, coreMediaUrl, t,
   ])
 
   /**
@@ -5598,48 +5433,8 @@ export function TimelineEditor({
           standInInfo={layout.programme?.slots.some((slot) => slot.standIn) ? t("editor.timeline.standInInfo") : undefined}
         />
       )}
-      {/* Board 55, option E: a thin divider between what the file is (Sources,
-          Timing) and its state (Check, then History beside it). */}
-      {topToolsSlot && <span aria-hidden data-testid="tl-tools-divider" className="mx-0.5 h-5 w-px shrink-0 bg-border" />}
-      {/* Stage 4: linking mode. An explicit toggle, off by default, because
-          while it is off clicking must stay exactly what it always was —
-          seek, select, drag, trim. Only offered once there are cues to pair
-          with and the file is editable. */}
-      {checkMenuItems.length > 0 && (
-        <OverflowMenu
-          items={checkMenuItems}
-          triggerVariant="outline"
-          triggerSize="icon-sm"
-          // The square sits in the bar, not on the window's edge. The panel
-          // opens from the button's left edge, the same way Timing does.
-          align="start"
-          triggerTooltip={t(linkingMode ? "editor.timeline.checkMenuLinking" : "editor.timeline.checkMenu")}
-          triggerIcon={cueLinksPending ? Spinner : ClipboardCheck}
-          // Armed linking is a MODE, so the control has to look different
-          // while it is on — the confusing state Sam hit was one where
-          // nothing on screen said which way it was set.
-          triggerClassName={cn(
-            "relative",
-            linkingMode &&
-              "bg-violet-100 text-violet-700 hover:bg-violet-100 dark:bg-violet-950 dark:text-violet-300",
-          )}
-          // THE COUNT RIDES ON THE TRIGGER, not on an item — a badge you
-          // have to open a menu to see is not doing a badge's job.
-          triggerBadge={
-            characterDisagreements > 0 && hasAudioCueTrack ? (
-              <span
-                data-testid="tl-check-count"
-                // On the square's corner, as the mock-up draws it.
-                className="absolute -end-1.5 -top-1.5 rounded-full bg-amber-500 px-1 text-[10px] leading-4 font-semibold text-white"
-              >
-                {characterDisagreements}
-              </span>
-            ) : undefined
-          }
-          testId="tl-check-menu"
-          ariaLabel={t("editor.timeline.checkMenuAria")}
-        />
-      )}
+      {/* Question 281 (Sam, Dec 10): no Check menu on the bar. A file's
+          checks are on its reference's card (References, beside History). */}
       {/* AQU-1767: Undo / Redo — the edit history, app-wide. */}
       {onHistoryResult && !compactTools && (
         <>

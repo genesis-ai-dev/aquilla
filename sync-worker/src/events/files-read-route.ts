@@ -102,8 +102,8 @@ interface FileSummary {
   /** The file's audio timing mode (file.timing.set), read from meta. Null ⇒
    *  the project-level default applies. */
   timingMode: 'dubbing' | 'audioFirst' | null
-  /** COMEANDSEE slice 2 (Q84): the file's own Delivers (file.delivers.set),
-   *  read from meta. Null ⇒ none of its own (a Dub then delivers Audio). */
+  /** The file's own Delivers (file.delivers.set), read from meta. Null ⇒
+   *  none of its own: it delivers its language's (question 276, Sam, Dec 10). */
   delivers: 'text' | 'audio' | 'text_and_audio' | null
   /** The file's added references (file.references.set), read from meta: the
    *  ids of the other files it shows as read-only rows. [] ⇒ none. */

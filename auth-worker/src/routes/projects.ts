@@ -177,8 +177,8 @@ interface FileProjection {
   /** The file's audio timing mode (file.timing.set), read from files.meta.
    *  Omitted when unset → client falls back to the project-level default. */
   timingMode?: "dubbing" | "audioFirst"
-  /** COMEANDSEE slice 2 (Q84): the file's own Delivers (file.delivers.set),
-   *  read from files.meta. Omitted when it has none. */
+  /** The file's own Delivers (file.delivers.set), read from files.meta, over
+   *  its language's (question 276, Sam, Dec 10). Omitted when it has none. */
   delivers?: "text" | "audio" | "text_and_audio"
   /** The file's added references (file.references.set), read from
    *  files.meta: the other files it shows as read-only rows. Omitted when none. */

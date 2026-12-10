@@ -20,6 +20,13 @@ export const fileDetails = defineNamespace({
     // Media redesign slice 2: a language that counts its recordings.
     "fileDetails.audioProgressValue": "{recorded} of {total} lines recorded · {approved} validated",
     "fileDetails.bothProgressValue": "{done} of {total} lines done on text and audio",
+    // Question 276 (Sam, Dec 10): a file's own Delivers, over its language's.
+    "fileDetails.delivers": "Delivers",
+    "fileDetails.deliversInfoLabel": "About what this file delivers",
+    "fileDetails.deliversInfo": "A file delivers what its language does. A project lead can set it for this file only; its progress then counts by that.",
+    "fileDetails.deliversLanguageDefault": "Language default ({value})",
+    "fileDetails.deliversSetForFile": "Set for this file",
+    "fileDetails.deliversSourceAria": "Where {file} takes what it delivers from",
     "fileDetails.rename": "Rename",
     "fileDetails.reimport": "Re-import",
     "fileDetails.renameDialogTitle": "Rename file",
@@ -57,6 +64,36 @@ export const fileDetails = defineNamespace({
           "Metadata row label for the file's source format (value is an acronym like " +
           "USFM or DOCX). Short noun.",
         maxLength: 20,
+      },
+      "fileDetails.delivers": {
+        description:
+          "Metadata row label: what the file delivers — Text, Audio, or Text and audio. Same word " +
+          "as the 'Delivers' choice in Project settings → Languages.",
+        maxLength: 20,
+      },
+      "fileDetails.deliversInfoLabel": {
+        description: "Screen-reader label of the (i) button beside 'Delivers'; it opens a short explanation.",
+      },
+      "fileDetails.deliversInfo": {
+        description:
+          "Explanation opened by the (i) beside 'Delivers': a file follows its language's Delivers " +
+          "choice unless a project lead sets one for this file; its progress is then counted by it.",
+      },
+      "fileDetails.deliversLanguageDefault": {
+        description:
+          "Choice in a small menu beside 'Delivers' (and the read-only value): the file follows its " +
+          "language's choice. Same pattern as 'Organization default (…)' on Project settings.",
+        placeholders: { value: "The language's choice, already translated: Text, Audio, or Text and audio." },
+      },
+      "fileDetails.deliversSetForFile": {
+        description:
+          "Choice in the same menu: the file has its own Delivers value, set in the control beside it. " +
+          "Counterpart of 'Set for this project' on Project settings.",
+        maxLength: 32,
+      },
+      "fileDetails.deliversSourceAria": {
+        description: "Screen-reader name of the menu choosing between the language's Delivers and the file's own.",
+        placeholders: { file: "The file's name (user content). Do not translate." },
       },
       "fileDetails.corpus": {
         description:

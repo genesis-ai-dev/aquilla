@@ -1075,6 +1075,14 @@ export interface FileReference {
    */
   timingMode?: AudioTimingMode | null
   /**
+   * The file's OWN Delivers, overriding its language's for this file only
+   * (question 276, Sam, Dec 10: as a project overrides its organization's
+   * defaults). Stored in files.meta JSON (`file.delivers.set`). Absent or
+   * null ⇒ the file delivers its language's choice; see `fileDelivers` in
+   * src/lib/lanes/file-delivers.ts.
+   */
+  delivers?: import("@/lib/lanes/lane-delivers").LaneDelivers | null
+  /**
    * The other files of the project this file shows beside its own lines, as
    * read-only reference rows, added in the References panel. Stored in
    * files.meta JSON (`file.references.set`). Separate from `anchorFileId`,

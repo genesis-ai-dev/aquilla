@@ -1487,6 +1487,30 @@ export async function emitFileVideoSet(input: FileVideoSetInput): Promise<string
   return eventId
 }
 
+export interface FileDeliversSetInput {
+  projectId: string
+  fileId: string
+  /** The file's own Delivers; null clears it (the file follows its language). */
+  delivers: "text" | "audio" | "text_and_audio" | null
+  author: string
+  clientTs?: number
+}
+
+/** Emit a `file.delivers.set`: a file's own Delivers over its language's
+ *  (question 276, Sam, Dec 10). Project lead floor: the server rejects lower roles. */
+export async function emitFileDeliversSet(input: FileDeliversSetInput): Promise<string> {
+  const { eventId } = await enqueueEvent({
+    kind: "file.delivers.set",
+    projectId: input.projectId,
+    fileId: input.fileId,
+    parentId: null,
+    author: input.author,
+    payload: { delivers: input.delivers },
+    clientTs: input.clientTs,
+  })
+  return eventId
+}
+
 export interface FileReferencesSetInput {
   projectId: string
   fileId: string

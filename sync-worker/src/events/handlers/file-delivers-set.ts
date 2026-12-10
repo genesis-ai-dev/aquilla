@@ -1,7 +1,8 @@
 // Pure handler for AuthorizedEvent<'file.delivers.set'>. (COMEANDSEE slice 2)
 //
-// Sets (or clears) what a file delivers when it has a choice of its own — a
-// Dub file: Audio until a lead switches it to Text and audio (Q84). Lives in
+// Sets (or clears) a file's own Delivers, which overrides its language's
+// for that file (question 276, Sam, Dec 10: any file, as a project overrides
+// its organization's defaults). Lives in
 // files.meta JSON beside timingMode; null clears the key. Writes the canonical
 // event row PLUS a files UPDATE (shared SQL with the rebuild projection —
 // buildFileDeliversSetStmt). Non-chain-mutating; project lead floor.

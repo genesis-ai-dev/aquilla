@@ -139,6 +139,19 @@ describe("assignment progress by what the language delivers", () => {
     }
   })
 
+  it("a file's own Delivers counts its lines over the language's (question 276)", async () => {
+    // A Text language; the file is set to Audio: only approved recordings count.
+    await seed("text", [{ text: 2, audio: null }, { text: null, audio: 2 }, { text: null, audio: 2 }, { text: 2, audio: 2 }])
+    expect(await anaProgress()).toEqual({ total: 4, done: 2 })
+    await env.AQUILLA_PG.prepare(`UPDATE files SET meta = '{"delivers":"audio"}' WHERE id = 'f1'`).run()
+    expect(await anaProgress()).toEqual({ total: 4, done: 3 })
+    await env.AQUILLA_PG.prepare(`UPDATE files SET meta = '{"delivers":"text_and_audio"}' WHERE id = 'f1'`).run()
+    expect(await anaProgress()).toEqual({ total: 4, done: 1 })
+    // Cleared: the language's again.
+    await env.AQUILLA_PG.prepare(`UPDATE files SET meta = '{}' WHERE id = 'f1'`).run()
+    expect(await anaProgress()).toEqual({ total: 4, done: 2 })
+  })
+
   it("tells the org inbox what the language delivers, so its link lands on the right line (P2.2)", async () => {
     await seed("audio", [{ text: null, audio: 2 }, { text: null, audio: null }])
     const rows = await getMyAssignmentsAcrossOrg(testEnv, 1, 2)

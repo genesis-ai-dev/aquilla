@@ -61,6 +61,7 @@ import type { FileFilterFocusHandle } from "@/hooks/useFileFilterFocus"
 // re-declaration would have dropped it silently on the way to FileRow.
 import type { FileStats } from "@/lib/progress/file-summary-progress"
 import type { LaneDelivers } from "@/lib/lanes/lane-delivers"
+import { fileDelivers } from "@/lib/lanes/file-delivers"
 
 /** What the Reset-order confirmation needs to remember while it is open: which
  *  group is being reset, how to label it, and the writes that will clear it. */
@@ -696,8 +697,8 @@ export function ExpandableFileList({
                             active={file.id === activeFileId}
                             expanded={isExpanded}
                             expandable={canExpand}
-                            // COMEANDSEE slice 2 (77.4): a Dub draws its own bar,
-                            // re-stamped per file by the workspace (`pairFileProgress`).
+                            // Each file draws its own bar, re-stamped per file by the
+                            // workspace (`pairFileProgress`, `ownDeliversFileProgress`).
                             progress={fileProgress.get(file.id)}
                             unassigned={dimUnassigned && !assigned.has(file.id)}
                             linkDirection={join ? undefined : fileLinks.get(file.id)?.direction}
@@ -751,7 +752,8 @@ export function ExpandableFileList({
                               fileId={file.id}
                               validationCount={validationCount}
                               countStructural={countStructural}
-                              delivers={delivers}
+                              // Question 276: a file's own Delivers over its language's.
+                              delivers={fileDelivers(file, delivers ?? null)}
                               getTokenForFile={getTokenForFile}
                               getChapters={file.id === activeFileId ? getActiveChapterHealth : undefined}
                               chaptersSignal={file.id === activeFileId ? activeChapterHealthSignal : undefined}

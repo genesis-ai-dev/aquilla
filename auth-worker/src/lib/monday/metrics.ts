@@ -26,6 +26,8 @@
 //     recordings, against the file's cue sheet where it has one; a Text and
 //     audio one by the lines done on both halves. Completion % and Status
 //     follow, so a recording-only project is "In progress" from its first take.
+//     A file with a Delivers of its own (files.meta) counts by that instead
+//     (question 276, Sam, Dec 10).
 
 import { ROLE } from "../../types"
 import { countedFileSql, inAudioCountedFileSql } from "../../../../db/shared/counted-files"
@@ -396,7 +398,11 @@ export async function computeProjectMetrics(
       // count to the board's total a second time. An archived lane's row is
       // the same kind of extra: the board would count work nobody is still
       // planning.
-      `SELECT fsp.file_id AS file_id, l.id AS lane_id, l.delivers AS delivers,
+      //
+      // Question 276 (Sam, Dec 10): a file's own Delivers (files.meta, set by
+      // file.delivers.set) wins over its language's for that file.
+      `SELECT fsp.file_id AS file_id, l.id AS lane_id,
+              COALESCE((COALESCE(NULLIF(df.meta, ''), '{}')::jsonb ->> 'delivers'), l.delivers) AS delivers,
               fsp.total_count AS total_count,
               fsp.filled_count AS filled_count,
               fsp.validator_histogram AS validator_histogram,
@@ -413,6 +419,7 @@ export async function computeProjectMetrics(
          JOIN lanes l
            ON l.project_id = fsp.project_id AND l.id = fsp.lane_id AND l.role = 'target'
           AND l.archived_at IS NULL
+         LEFT JOIN files df ON df.project_id = fsp.project_id AND df.id = fsp.file_id
         WHERE fsp.project_id = ? AND fsp.scope = 'file'`,
     )
     .bind(projectId)

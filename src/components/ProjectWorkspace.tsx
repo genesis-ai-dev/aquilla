@@ -185,13 +185,16 @@ import {
   heardLineFor, pairedSubtitles, referenceCells, subtitleReadout, type ReferenceLaneProps,
 } from "@/lib/dub/reference-lane"
 import { filmOwnerId, filmStoredUnder, formatFilmLength, lineUpCandidates, withDubDefaults } from "@/lib/dub/dub-link"
-import { pairFileProgress } from "@/lib/dub/file-delivers"
+import { fileDelivers, ownDelivers, ownDeliversFileProgress, pairFileProgress } from "@/lib/lanes/file-delivers"
 import type { DubEpisodeImport } from "@/lib/dub/dub-episode-import"
 import { finishDubEpisodeImport, startDubEpisodeImport, type DubEpisodeJob } from "./dub/run-dub-episode-import"
 import { holdsLinkedText, linkedTextFor, planPull, pullAgainKind, subtitleChangedSincePull, type PullFill, type PullPlan, type PullSubtitleLine } from "@/lib/dub/pull-linked-text"
 import type { PullLinkedTextActions } from "@/context/EditorActionsContext"
 /** References panel: adding or removing a reference, one Undo step. */
 const FILE_REFERENCES_STEP = "file.references"
+/** Question 276 (Sam, Dec 10): a file's own Delivers, one Undo step. */
+const FILE_DELIVERS_STEP = "file.delivers"
+interface FileDeliversStepData { fileId: string; before: LaneDelivers | null; after: LaneDelivers | null }
 const NO_CUE_LINKS: CueLink[] = []
 const NO_CUE_REJECTIONS: CueLinkRejection[] = []
 const NO_PAIRED_IDS: ReadonlySet<string> = new Set()
@@ -392,7 +395,7 @@ import {
   buildFileScopedTokenFetcher,
   buildProjectAwareMinter,
 } from "@/lib/sync/cqrs-bridge"
-import { canHarmonize, emitCastAssign, emitCellLabelSet, emitSourceCellCommit, emitCellHarmonize, emitSourceCellVisibilitySet, emitTargetCellCommit, emitTargetCellCommits, emitCellBacktranslationSet, emitCellGlossSet, emitFileRename, emitFileCorpusSet, emitFileReorder, emitFileDelete, emitFileRestore, emitCellValidate, emitCellAudioValidate, emitCellUnvalidate, emitCellAudioUnvalidate, emitCellAudioSelect, emitCellAudioDeselect, emitSourceCellRestore, emitCellRetime, emitCellLaneRetime, emitCellAudioTrim, emitCellAudioGain, emitCellAudioEven, emitCellAudioMeasure, emitCellAudioPlace, emitCellAudioCut, emitCellAudioUncut, emitCellAudioRemove, emitCellAudioRename, emitCellLinkSet, emitFileVideoSet, emitFileReferencesSet, emitFileTimingSet, emitFileTrackSet, emitFileMilestoneSet, emitFileMilestoneRemove, emitTermCreate, emitTermUpdate, enqueueEvents } from "@/lib/sync/events-emit"
+import { canHarmonize, emitCastAssign, emitCellLabelSet, emitSourceCellCommit, emitCellHarmonize, emitSourceCellVisibilitySet, emitTargetCellCommit, emitTargetCellCommits, emitCellBacktranslationSet, emitCellGlossSet, emitFileRename, emitFileCorpusSet, emitFileReorder, emitFileDelete, emitFileRestore, emitCellValidate, emitCellAudioValidate, emitCellUnvalidate, emitCellAudioUnvalidate, emitCellAudioSelect, emitCellAudioDeselect, emitSourceCellRestore, emitCellRetime, emitCellLaneRetime, emitCellAudioTrim, emitCellAudioGain, emitCellAudioEven, emitCellAudioMeasure, emitCellAudioPlace, emitCellAudioCut, emitCellAudioUncut, emitCellAudioRemove, emitCellAudioRename, emitCellLinkSet, emitFileVideoSet, emitFileDeliversSet, emitFileReferencesSet, emitFileTimingSet, emitFileTrackSet, emitFileMilestoneSet, emitFileMilestoneRemove, emitTermCreate, emitTermUpdate, enqueueEvents } from "@/lib/sync/events-emit"
 import { autoLinkable, pairedLineCounts, planCueLinks } from "@/lib/timeline/cue-links"
 import type { CharacterAssignmentPlan } from "@/lib/import/character-sheet"
 import { postSplitCastCopies, resolveCellEditingFloor, resolveTimingLocked } from "@/lib/sync/project-settings"
@@ -661,7 +664,7 @@ import {
   NO_LANE_TAKES,
   planUnitsToFileProgress,
 } from "@/lib/progress/editor-lane-progress"
-import { laneCountsAudio, laneRowDelivers } from "@/lib/lanes/lane-delivers"
+import { laneCountsAudio, laneRowDelivers, type LaneDelivers } from "@/lib/lanes/lane-delivers"
 import { useProjectPlan } from "@/hooks/useProjectPlan"
 import { applyPushedFileProgress, expectPushedFileProgress, invalidateFileProgress, invalidateProjectFileProgress, setLocalFileProgress } from "@/lib/progress/file-progress-resource"
 import { applyStructuralPolicy, isStructuralCell } from "@/lib/cells/structural"
@@ -2404,12 +2407,44 @@ export function ProjectWorkspace() {
     return row ? laneRowDelivers(row) : null
   }, [laneRows, activeLaneId])
   /**
-   * What the open file delivers: its language's choice, as every file (Sam,
-   * Dec 8: Delivers is set per language only). Kept as its own name for the
-   * places that are about the open file — its footer, audio column, text
-   * tools.
+   * What the OPEN FILE delivers: its own Delivers when it has one, else its
+   * language's (question 276, Sam, Dec 10; `fileDelivers`). Everything below
+   * that reads `activeLaneDelivers` is about the open file — its footer,
+   * media status ring, audio column, text tools — so it follows the file. The
+   * other files' bars read `languageDelivers` and then each file's own
+   * (`editorFileProgress`).
    */
-  const activeLaneDelivers = languageDelivers
+  // A Delivers change this tab wrote, shown (and undoable) before the project
+  // read brings it back — the film's `filmWrittenRef` pattern. An entry
+  // drops once the read agrees.
+  const [deliversWritten, setDeliversWritten] = useState<ReadonlyMap<string, LaneDelivers | null>>(() => new Map())
+  const deliversFiles = useMemo(() => {
+    const files = hydratedProject?.files ?? []
+    if (deliversWritten.size === 0) return files
+    return files.map((f) => (deliversWritten.has(f.id) ? { ...f, delivers: deliversWritten.get(f.id) ?? null } : f))
+  }, [hydratedProject?.files, deliversWritten])
+  useEffect(() => {
+    if (deliversWritten.size === 0) return
+    const files = hydratedProject?.files ?? []
+    const stale = [...deliversWritten].filter(([id, v]) => {
+      const f = files.find((x) => x.id === id)
+      return !f || ownDelivers(f) === v
+    })
+    if (stale.length === 0) return
+    setDeliversWritten((prev) => {
+      const next = new Map(prev)
+      for (const [id] of stale) next.delete(id)
+      return next
+    })
+  }, [hydratedProject?.files, deliversWritten])
+  const activeFileForDelivers = useMemo(
+    () => (activeFileId ? deliversFiles.find((f) => f.id === activeFileId) ?? null : null),
+    [activeFileId, deliversFiles],
+  )
+  const activeLaneDelivers = useMemo(
+    () => fileDelivers(activeFileForDelivers, languageDelivers),
+    [activeFileForDelivers, languageDelivers],
+  )
   const laneCountsRecordings = laneCountsAudio(activeLaneDelivers)
   const languageCountsRecordings = laneCountsAudio(languageDelivers)
   // AQU-1326: opening a file used to fan out every workspace data hook at
@@ -5522,6 +5557,71 @@ export function ProjectWorkspace() {
     [activeFileId, project?.files, readFilmLink, writeFilmLink],
   )
   useEffect(() => { applyLinkVideoRef.current = applyLinkVideo }, [applyLinkVideo])
+
+  /**
+   * Question 276 (Sam, Dec 10): a lead sets what one file delivers over its
+   * language's, or sets it back (null). One files.meta key, one Undo step; a
+   * refusal says so and changes nothing.
+   */
+  const writeFileDelivers = useCallback(
+    async (fileId: string, delivers: LaneDelivers | null): Promise<boolean> => {
+      if (!project?.id) return false
+      try {
+        await emitFileDeliversSet({ projectId: project.id, fileId, delivers, author: currentUsername })
+        let refused = false
+        await flushOutboxBatch({
+          getTokenForFile: getTokenForProjectFile,
+          onRejected: (entries) => { refused ||= entries.some((r) => r.kind === "file.delivers.set" && r.fileId === fileId) },
+        })
+        if (refused) throw new Error("refused")
+        setDeliversWritten((prev) => new Map(prev).set(fileId, delivers))
+        refresh()
+        return true
+      } catch {
+        toast.add({ type: "error", title: canPerform("file.delivers.set", project.syncRole?.level ?? null)
+          ? t("editor.fileDelivers.failed")
+          : denialMessageForEvent(t, "file.delivers.set", project.syncRole?.level ?? null, ROLE.PROJECT_LEAD) })
+        return false
+      }
+    },
+    [project?.id, project?.syncRole?.level, currentUsername, getTokenForProjectFile, refresh, t],
+  )
+  const fileDeliversNowRef = useRef<(fileId: string) => LaneDelivers | null | undefined>(() => undefined)
+  fileDeliversNowRef.current = (fileId) => {
+    const f = deliversFiles.find((x) => x.id === fileId)
+    return f ? ownDelivers(f) : undefined
+  }
+  /** `next` null = follow the language again. */
+  const setFileDelivers = useCallback(async (fileId: string, next: LaneDelivers | null) => {
+    const file = deliversFiles.find((f) => f.id === fileId)
+    if (!file) return
+    const before = ownDelivers(file)
+    if (before === next) return
+    if (!(await writeFileDelivers(fileId, next))) return
+    recordStep<FileDeliversStepData>({
+      kind: FILE_DELIVERS_STEP,
+      data: { fileId, before, after: next },
+      labelKey: "editor.fileDelivers.step",
+      fileId,
+      fileName: file.name,
+    })
+  }, [deliversFiles, writeFileDelivers])
+  useEffect(() => registerStepKinds({
+    [FILE_DELIVERS_STEP]: {
+      undo: async (d: FileDeliversStepData) => {
+        const now = fileDeliversNowRef.current(d.fileId)
+        if (now === undefined) return { kind: "skipped", reason: "gone" }
+        if (now !== d.after) return { kind: "skipped", reason: "changed" }
+        return (await writeFileDelivers(d.fileId, d.before)) ? { kind: "done" } : { kind: "failed", error: new Error("refused") }
+      },
+      redo: async (d: FileDeliversStepData) => {
+        const now = fileDeliversNowRef.current(d.fileId)
+        if (now === undefined) return { kind: "skipped", reason: "gone" }
+        if (now !== d.before) return { kind: "skipped", reason: "changed" }
+        return (await writeFileDelivers(d.fileId, d.after)) ? { kind: "done" } : { kind: "failed", error: new Error("refused") }
+      },
+    } as StepHandler<never>,
+  }), [writeFileDelivers])
 
   // Flow B (2026-08-05; AQU-2227): linking a film that will move the file onto
   // Follows source says so first. NOTE the mode is computed INLINE — the
@@ -14237,16 +14337,26 @@ export function ProjectWorkspace() {
         for (const [fileId, stats] of fileProgress) rows.set(fileId, { ...stats, delivers: languageDelivers })
       }
     } else {
-      rows = planUnitsToFileProgress(lanePlan.units, languageDelivers)
+      // Each file by its own Delivers, else its language's (question 276).
+      const byId = new Map(deliversFiles.map((f) => [f.id, f]))
+      rows = planUnitsToFileProgress(lanePlan.units, (fileId) => fileDelivers(byId.get(fileId), languageDelivers))
     }
     // …then COMEANDSEE slice 2 (77.4): each episode's two rows on their own,
-    // from the files listing's own figures for each.
-    rows = pairFileProgress(rows, allFilesProgressSnapshot, hydratedProject?.files ?? [], activeFileId)
-    // The open file is live.
-    if (activeFileId && laneCountsRecordings && editorStatusBarProgress.total > 0) rows.set(activeFileId, editorStatusBarProgress)
+    // from the files listing's own figures for each…
+    rows = pairFileProgress(rows, allFilesProgressSnapshot, deliversFiles, activeFileId, languageDelivers)
+    // …then every file with a Delivers of its own counted by it (question 276).
+    rows = ownDeliversFileProgress(rows, allFilesProgressSnapshot, deliversFiles, activeFileId)
+    // The open file is live, counted by what IT delivers.
+    if (activeFileId) {
+      if (laneCountsRecordings && editorStatusBarProgress.total > 0) rows.set(activeFileId, editorStatusBarProgress)
+      else if (!laneCountsRecordings && activeLaneDelivers !== languageDelivers) {
+        const live = fileProgress.get(activeFileId)
+        if (live) rows.set(activeFileId, { ...live, delivers: activeLaneDelivers })
+      }
+    }
     return rows
-  }, [languageCountsRecordings, laneCountsRecordings, fileProgress, lanePlan.units, languageDelivers,
-    activeFileId, editorStatusBarProgress, allFilesProgressSnapshot, hydratedProject?.files])
+  }, [languageCountsRecordings, laneCountsRecordings, fileProgress, lanePlan.units, languageDelivers, activeLaneDelivers,
+    activeFileId, editorStatusBarProgress, allFilesProgressSnapshot, deliversFiles])
 
   // AQU-2110: and which of those lines are AUDIO VALIDATED, so the chapter
   // picker's rollup can show the audio pair — a chapter on an audio-only
@@ -24478,6 +24588,16 @@ export function ProjectWorkspace() {
         onOpenChange={(v) => { if (!v) setDetailsFileId(null) }}
         file={detailsFileId ? project.files.find((f) => f.id === detailsFileId) ?? null : null}
         progress={detailsFileId ? editorFileProgress.get(detailsFileId) : undefined}
+        // Question 276 (Sam, Dec 10): the file's own Delivers over its
+        // language's; a Project lead sets it.
+        delivers={(() => {
+          const f = detailsFileId ? deliversFiles.find((x) => x.id === detailsFileId) : undefined
+          if (!f || !languageDelivers) return undefined
+          const own = ownDelivers(f)
+          return canPerform("file.delivers.set", project.syncRole?.level ?? null)
+            ? { own, language: languageDelivers, onChange: (next: LaneDelivers | null) => { void setFileDelivers(f.id, next) } }
+            : { own, language: languageDelivers }
+        })()}
       />
       <RenameDialog
         open={renameFileId !== null}

@@ -197,9 +197,8 @@ export type EventKind =
   // with is per-file too. Non-chain-mutating; maintainer floor (structural,
   // same clearance as project settings).
   | 'file.timing.set'
-  // COMEANDSEE slice 2 (Q84): what this file delivers when it has a choice of
-  // its own (a Dub: Audio until a lead switches it to Text and audio), stored
-  // in files.meta JSON. Non-chain-mutating; project lead floor, like the
+  // A file's own Delivers, over its language's (question 276, Sam, Dec 10),
+  // stored in files.meta JSON. Non-chain-mutating; project lead floor, like the
   // language's Delivers choice and the file's timing.
   | 'file.delivers.set'
   // The other files of the project this file shows beside its own lines, as
@@ -1385,7 +1384,7 @@ export interface EventPayloads {
     timingMode: 'dubbing' | 'audioFirst' | null
   }
   // COMEANDSEE slice 2: set/clear the file's own Delivers, stored in
-  // files.meta JSON; null clears it (a Dub then delivers Audio again).
+  // files.meta JSON; null clears it (the file follows its language again).
   'file.delivers.set': {
     delivers: 'text' | 'audio' | 'text_and_audio' | null
   }

@@ -1314,6 +1314,9 @@ export const editor = defineNamespace({
     "editor.dub.pullStep": "Pull linked text",
     "editor.dub.pullDone": plural({ one: "Filled {count} line from {name}.", other: "Filled {count} lines from {name}." }),
     "editor.dub.pullFailed": "Couldn't pull the linked text.",
+    // Question 276 (Sam, Dec 10): a file's own Delivers, over its language's.
+    "editor.fileDelivers.step": "Change what this file delivers",
+    "editor.fileDelivers.failed": "Couldn't save what this file delivers.",
     // COMEANDSEE slice 2 (board 77 C): a Dub's own Delivers.
     // COMEANDSEE slice 2 (board 79 A/B): line up a Dub with its Subtitles file.
     "editor.dub.lineUpMenu": "Line up with another file…",
@@ -9354,6 +9357,11 @@ export const editor = defineNamespace({
         placeholders: { count: "How many lines were filled.", name: "The subtitle file's name (user content)." },
       },
       "editor.dub.pullFailed": { description: "Error toast when filling dub lines failed." },
+      "editor.fileDelivers.step": {
+        description: "Name of one step in the edit history (Undo/Redo): a project lead changed what one file delivers (Text, Audio, or Text and audio), or set it back to its language's choice.",
+        maxLength: 40,
+      },
+      "editor.fileDelivers.failed": { description: "Error toast when changing what a file delivers could not be saved." },
       "editor.dub.lineUpMenu": {
         description: "File menu item on any file: opens a window to pair each of this file's lines with the lines of another file, by time. Ends with an ellipsis because it opens a window.",
       },

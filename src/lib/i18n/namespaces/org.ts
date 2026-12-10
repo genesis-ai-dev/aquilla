@@ -208,9 +208,11 @@ export const org = defineNamespace({
     "org.access.give.personLabel": "Person",
     "org.access.give.roleLabel": "Role",
     "org.access.give.placeLabel": "Place",
-    "org.access.give.personSearch": "Search people or type an email",
+    "org.access.give.personSearch": "Type a name, username or email",
     "org.access.give.placeSearch": "Search places",
-    "org.access.give.noPeople": "No one matches. Type a full email address to invite them.",
+    "org.access.give.noPeople": "No one matches. Type their exact username, or an email address to invite them.",
+    "org.access.give.outsidePeople": "Other people on Aquilla",
+    "org.access.give.outsideError": "Couldn't look up that username. Try again in a moment.",
     "org.access.give.noPlaces": "No places match",
     "org.access.give.noRoles": "No role you can give fits this place",
     "org.access.give.inviteEmail": "Invite {email}",
@@ -1760,6 +1762,7 @@ export const org = defineNamespace({
     "org.restoreProject.dialogTitle": "Restore project",
     "org.restoreProject.dialogBody":
       "Everyone who had access to this project before will have access again.",
+    "org.projectOverview.translationProgress": "Translation progress by language",
     "org.projectOverview.filterProgressByLanguageAriaLabel": "Filter progress by language lane",
     // ── AQU-1092…1098: the plan board ──────────────────────────────────
     // Copy is deliberately unit-agnostic. A planning unit is a Bible book in
@@ -2591,6 +2594,12 @@ export const org = defineNamespace({
       "org.access.remove.partial": {
         description: "AQU-2321: a removal of several grants stopped partway; removals are separate requests and are not undone.",
         placeholders: { done: "How many grants were removed.", total: "How many the dialog tried to remove." },
+      },
+      "org.access.give.outsidePeople": {
+        description: "Give access person list: heading of the last group, accounts matching the typed username that are not on this organization's list of people.",
+      },
+      "org.access.give.outsideError": {
+        description: "Give access person list: the search for accounts outside the organization failed, so no claim is made that nobody matches.",
       },
       "org.access.give.inviteEmail": {
         description: "AQU-2320: Give access person list item that turns a typed email address into an invitation.",
@@ -4242,6 +4251,9 @@ export const org = defineNamespace({
           "Compact chapter-row label in the per-file chapter/verse rollup, abbreviating 'Chapter' to fit a narrow column.",
         placeholders: { chapter: "The chapter's reference label, e.g. '3' — not translated." },
         maxLength: 10,
+      },
+      "org.projectOverview.translationProgress": {
+        description: "Heading for the project overview card showing translation and validation progress by target language.",
       },
       "org.projectOverview.filterProgressByLanguageAriaLabel": {
         description:

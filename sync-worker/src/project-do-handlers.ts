@@ -47,6 +47,7 @@ export interface PresenceState {
    * claim was denied are still visible on the cell they are looking at.
    */
   viewingCell?: string
+  currentLane?: string
   currentFileId?: string
   selection?: PresenceSelection
   ts: number
@@ -150,6 +151,7 @@ export interface ServerPresenceDraft {
 export interface PresenceTier1Row {
   connId: string
   userId: string
+  currentLane?: string
   currentFileId?: string
   focusedCell?: string
   ts: number
@@ -365,6 +367,7 @@ export interface ClientFocusRelease {
 }
 export interface ClientPresenceUpdate {
   t: "presence.update"
+  currentLane?: string | null
   currentFileId?: string | null
   focusedCell?: string | null
   viewingCell?: string | null
@@ -429,6 +432,10 @@ export function parseProjectDoClientMessage(raw: string): ProjectDoClientMessage
   }
   if (t === "presence.update") {
     const out: ClientPresenceUpdate = { t: "presence.update" }
+    if ("currentLane" in m) {
+      if (m.currentLane !== null && typeof m.currentLane !== "string") return null
+      out.currentLane = m.currentLane
+    }
     if ("currentFileId" in m) {
       if (m.currentFileId !== null && typeof m.currentFileId !== "string") return null
       out.currentFileId = m.currentFileId
@@ -618,6 +625,7 @@ function samePresence(a: PresenceState | undefined, b: PresenceState | undefined
     a.userId === b.userId &&
     a.focusedCell === b.focusedCell &&
     a.viewingCell === b.viewingCell &&
+    a.currentLane === b.currentLane &&
     a.currentFileId === b.currentFileId &&
     sameSelection(a.selection, b.selection)
   )
@@ -684,6 +692,7 @@ export function presenceTier1Row(user: PresenceState): PresenceTier1Row {
   return {
     connId: user.connId,
     userId: user.userId,
+    ...(user.currentLane !== undefined ? { currentLane: user.currentLane } : {}),
     ...(user.currentFileId !== undefined ? { currentFileId: user.currentFileId } : {}),
     ...(user.focusedCell !== undefined ? { focusedCell: user.focusedCell } : {}),
     ts: user.ts,
@@ -701,6 +710,7 @@ export function sameTier1Row(a: PresenceTier1Row | undefined, b: PresenceTier1Ro
   return (
     a.connId === b.connId &&
     a.userId === b.userId &&
+    a.currentLane === b.currentLane &&
     a.currentFileId === b.currentFileId &&
     a.focusedCell === b.focusedCell
   )
@@ -747,6 +757,7 @@ function clearFocusedPresence(cur: PresenceState, now: number): PresenceState {
   return {
     connId: cur.connId,
     userId: cur.userId,
+    ...(cur.currentLane !== undefined ? { currentLane: cur.currentLane } : {}),
     ...(cur.currentFileId ? { currentFileId: cur.currentFileId } : {}),
     // Losing the lease does not move the user: they are still on that row.
     ...(cur.viewingCell ? { viewingCell: cur.viewingCell } : {}),
@@ -879,6 +890,13 @@ export function applyPresenceUpdate(
   const before = nextPresence.get(connId)
   const next: PresenceState = { ...(before ?? { connId, userId, ts: now }), connId, userId, ts: now }
 
+  if ("currentLane" in msg) {
+    if (typeof msg.currentLane === "string") {
+      next.currentLane = msg.currentLane
+    } else {
+      delete next.currentLane
+    }
+  }
   if ("currentFileId" in msg) {
     if (typeof msg.currentFileId === "string") {
       next.currentFileId = msg.currentFileId

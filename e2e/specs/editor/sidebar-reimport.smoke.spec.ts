@@ -26,7 +26,12 @@ test("sidebar re-import updates this file and flags the changed source", async (
   await workspace.validateCell(index)
   // AQU-2379: exercise the real obstruction, not only the menu with no tooltip.
   const fileRow = alice.locator('[data-showcase="sidebar.file"]').filter({ hasText: /genesis\.usfm/i }).first()
-  await fileRow.getByRole("button", { name: "genesis.usfm", exact: true }).hover()
+  const name = fileRow.getByRole("button", { name: "genesis.usfm", exact: true })
+  // Exercise the obstruction only where the full-name tooltip is needed.
+  // Limit the label rather than changing the dock width for the re-import.
+  await name.evaluate((button) => { button.style.maxWidth = "4ch" })
+  await expect.poll(() => name.evaluate((button) => button.scrollWidth > button.clientWidth)).toBe(true)
+  await name.hover()
   await expect(alice.getByRole("tooltip").filter({ hasText: /genesis\.usfm/i })).toBeVisible()
   await workspace.sidebarReimportUpdate(UPDATED)
 

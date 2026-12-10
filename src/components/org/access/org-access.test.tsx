@@ -139,6 +139,16 @@ vi.mock("@/components/org/OrgBreadcrumb", () => ({ OrgBreadcrumb: () => null }))
 vi.mock("@/context/OrgContext", () => ({ useActiveOrg: () => ({ activeOrg: { id: 1, name: "Biblica ETT", role: { level: 700 } }, activeOrgId: 1, activeGuestOrg: null }) }))
 vi.mock("@/hooks/useFrontierSession", () => ({ useFrontierSession: () => ({ session: { jwt: "jwt", username: "ruth" } }) }))
 
+/** Every account on Aquilla the username lookup can answer for. */
+const aquillaAccounts = [{ id: 501, username: "outsider" }, { id: 9, username: "naladda" }]
+vi.mock("@/lib/frontier/members", async (orig) => ({
+  ...(await orig<typeof import("@/lib/frontier/members")>()),
+  lookupUser: (_jwt: string, name: string) => Promise.resolve(aquillaAccounts.find((a) => a.username === name) ?? null),
+}))
+vi.mock("@/hooks/useUserSearch", () => ({
+  useUserSearch: (query: string) => ({ query, results: [], isLoading: false, needsMorePrefix: false, lastFetchOk: true }),
+}))
+
 const { OrgAccessPage } = await import("@/pages/OrgAccessPage")
 
 function renderPage() {
@@ -256,6 +266,97 @@ describe("OrgAccessPage folder tree", () => {
     }
   })
 
+  // Before this, someone outside the organization could only be added by email,
+  // which caps them at the invitation's role even when their account exists.
+  it("finds someone outside the organization by username, in their own group, and gives them any role the viewer may give", async () => {
+    payload.grantable = { "org:1": { ok: false, denial: "owner_only" }, "project:p1": { ok: true, cap: 500 } }
+    submitGrant.mockClear()
+    try {
+      renderPage()
+      await screen.findByTestId("access-folder-tree")
+      fireEvent.click(within(folderRow(project)).getByTestId("folder-add-person"))
+      const popover = await screen.findByTestId("add-person-popover")
+      const search = within(popover).getByPlaceholderText(/username or email/i)
+
+      // Someone already on the list is offered once, never again as an outsider.
+      fireEvent.change(search, { target: { value: "naladda" } })
+      expect(await within(popover).findAllByRole("option")).toHaveLength(1)
+      expect(within(popover).queryByTestId("outside-people")).toBeNull()
+
+      fireEvent.change(search, { target: { value: "@Outsider" } })
+      const outside = await within(popover).findByTestId("outside-people")
+      expect(outside).toHaveTextContent("Other people on Aquilla")
+      fireEvent.click(within(outside).getByRole("option", { name: "outsider" }))
+
+      // An account, not an invitation: Project lead stays open to them.
+      const lead = popover.querySelector('[data-role-level="500"]') as HTMLElement
+      expect(lead).not.toHaveAttribute("data-role-capped")
+      fireEvent.click(within(lead).getByRole("radio"))
+      fireEvent.click(within(popover).getByTestId("add-person-submit"))
+      await waitFor(() => expect(submitGrant).toHaveBeenCalledOnce())
+      const [, , grant] = submitGrant.mock.calls[0] as [string, number, { person: object; roleLevel: number }]
+      expect(grant.person).toMatchObject({ kind: "account", userId: "501", username: "outsider", isGuest: true, offRoster: true })
+      expect(grant.roleLevel).toBe(500)
+    } finally {
+      delete payload.grantable
+    }
+  })
+
+  it("says nobody matches only once the username lookup has answered", async () => {
+    payload.grantable = { "project:p1": { ok: true, cap: 500 } }
+    try {
+      renderPage()
+      await screen.findByTestId("access-folder-tree")
+      fireEvent.click(within(folderRow(project)).getByTestId("folder-add-person"))
+      const popover = await screen.findByTestId("add-person-popover")
+      fireEvent.change(within(popover).getByPlaceholderText(/username or email/i), { target: { value: "ghost-user" } })
+      expect(popover).toHaveTextContent("Searching…")
+      await waitFor(() => expect(popover).toHaveTextContent(/No one matches/))
+    } finally {
+      delete payload.grantable
+    }
+  })
+
+  // A grant to yourself is refused everywhere but a folder, unless you are a
+  // platform admin (the payload's `self`). The list must not offer what the
+  // server refuses, and must offer an admin even when the roster lacks them:
+  // then they are asked about by username, like anyone else off the roster.
+  it.each<[string, OrgAccessPayload["self"], { type: "org" | "team" | "project"; id: string }, string, "left out" | "listed" | "named"]>([
+    ["leaves the viewer out on a project", undefined, project, "Ruth", "left out"],
+    ["keeps the viewer on a folder, where they may add themself", undefined, team, "Ruth", "listed"],
+    ["offers a platform admin their own account", { userId: "1", username: "ruth", email: "ruth@example.com" }, project, "Ruth", "listed"],
+    ["offers a platform admin who holds nothing here yet", { userId: "77", username: "root", email: "root@example.com" }, org, "root", "named"],
+  ])("the add list %s", async (_why, self, scope, name, how) => {
+    payload.grantable = { "org:1": { ok: true, cap: 700 }, "team:7": { ok: true, cap: 700 }, "project:p1": { ok: true, cap: 700 } }
+    payload.self = self
+    submitGrant.mockClear()
+    try {
+      renderPage()
+      await screen.findByTestId("access-folder-tree")
+      fireEvent.click(within(folderRow(scope)).getByTestId("folder-add-person"))
+      const popover = await screen.findByTestId("add-person-popover")
+      const options = within(popover).getAllByRole("option")
+      expect(options.some((option) => option.textContent?.includes("Stale"))).toBe(true)
+      const own = options.find((option) => option.textContent?.includes(name))
+      if (how === "left out") {
+        expect(own).toBeUndefined()
+        // Their own address is theirs, hidden or not: never an invitation, never someone outside.
+        fireEvent.change(within(popover).getByPlaceholderText(/username or email/i), { target: { value: "ruth@example.com" } })
+        expect(within(popover).queryAllByRole("option")).toHaveLength(0)
+        return
+      }
+      fireEvent.click(own!)
+      fireEvent.click(within(popover).getByTestId("add-person-submit"))
+      await waitFor(() => expect(submitGrant).toHaveBeenCalledOnce())
+      const [, , grant] = submitGrant.mock.calls[0] as [string, number, { person: { username: string; offRoster?: true } }]
+      expect(grant.person.username).toBe(name.toLowerCase())
+      expect(grant.person.offRoster).toBe(how === "named" ? true : undefined)
+    } finally {
+      delete payload.grantable
+      delete payload.self
+    }
+  })
+
   // AQU-2880: choosing an email invite used to drop Project lead from the list and
   // silently move the selection to Contributor, leaving the confirm button one click
   // from adding a role nobody picked.
@@ -273,7 +374,7 @@ describe("OrgAccessPage folder tree", () => {
       fireEvent.click(within(lead() as HTMLElement).getByRole("radio"))
       expect(within(popover).getByTestId("add-person-submit")).toHaveTextContent("Add as Project Lead")
 
-      fireEvent.change(within(popover).getByPlaceholderText(/type an email/i), { target: { value: "nobody-test@example.com" } })
+      fireEvent.change(within(popover).getByPlaceholderText(/username or email/i), { target: { value: "nobody-test@example.com" } })
       fireEvent.click(await within(popover).findByRole("option", { name: /Invite nobody-test@example.com/i }))
 
       // The rung stays on screen, disabled with its reason — it is not removed.
@@ -315,12 +416,12 @@ describe("OrgAccessPage folder tree", () => {
       await screen.findByTestId("access-folder-tree")
       fireEvent.click(within(folderRow(project)).getByTestId("folder-add-person"))
       const popover = await screen.findByTestId("add-person-popover")
-      fireEvent.change(within(popover).getByPlaceholderText(/type an email/i), { target: { value: "nobody-test@example.com" } })
+      fireEvent.change(within(popover).getByPlaceholderText(/username or email/i), { target: { value: "nobody-test@example.com" } })
       fireEvent.click(await within(popover).findByRole("option", { name: /Invite nobody-test@example.com/i }))
       expect(popover.querySelector('[data-role-level="500"]')).toHaveAttribute("data-role-capped", "true")
 
       fireEvent.click(within(popover).getByRole("button", { name: "Change" }))
-      fireEvent.change(within(popover).getByPlaceholderText(/type an email/i), { target: { value: "Stale" } })
+      fireEvent.change(within(popover).getByPlaceholderText(/username or email/i), { target: { value: "Stale" } })
       fireEvent.click(await within(popover).findByRole("option", { name: (n) => n.includes("Stale") }))
       const lead = popover.querySelector('[data-role-level="500"]') as HTMLElement
       expect(lead).not.toHaveAttribute("data-role-capped")

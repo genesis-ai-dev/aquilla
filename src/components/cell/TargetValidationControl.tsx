@@ -7,6 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { NOTE_CONTENT_CLASS, NoteOnClick } from "@/components/ui/info-note"
 import { cn } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { roleNameKey } from "@/lib/frontier/roles"
 import { DateTooltip } from "@/components/ui/date-tooltip"
 import type { TextValidationBlock } from "@/lib/review/text-validation-policy"
 import { nextValidatorsListState } from "./validators-list-state"
@@ -33,6 +34,8 @@ interface TargetValidationControlProps {
    * click votes is still `canValidateThisCell`, which the caller narrows by it.
    */
   blockedReason?: TextValidationBlock | null
+  /** The project's minimum validator role, named when `blockedReason` is "role". */
+  validationRoleFloor?: "reviewer" | "project_lead" | "maintainer" | null
   onValidationChange: (validated: boolean) => unknown
 }
 
@@ -125,6 +128,7 @@ export function TargetValidationControl({
   canValidate,
   canValidateThisCell,
   blockedReason = null,
+  validationRoleFloor = null,
   onValidationChange,
 }: TargetValidationControlProps) {
   const { t } = useI18n()
@@ -189,18 +193,22 @@ export function TargetValidationControl({
   const validationColorClass = state === "full-self" || state === "full-others" || state === "full" || state === "self"
     ? "text-green-500"
     : state === "others" ? "text-muted-foreground/60" : "text-muted-foreground/30"
-  // AQU-1571: a project rule about WHO validates reads like the role limit it
-  // is ("unavailable" — not naming the named-validator list; audio names its
-  // rules since AQU-2585); the reader's own latest change says so, since the way
-  // forward is someone else; scope comes last, as the rule nearest to hand
-  // is the one worth reading.
+  // AQU-2888: name the project rule, the way audio has since AQU-2585. The
+  // reader's own latest change says so, since the way forward is someone else.
+  // A rule this client cannot name stays the general "unavailable" sentence.
+  // Scope comes last, as the rule nearest to hand is the one worth reading.
+  const roleKey = blockedReason === "role" && validationRoleFloor ? roleNameKey(validationRoleFloor) : undefined
   const tooltip = canValidateThisCell
     ? t("editor.validation.notValidatedTooltip")
-    : !canValidate || blockedReason === "policy"
-      ? t("editor.validation.unavailableTooltip")
-      : blockedReason === "self"
-        ? t("editor.validation.ownEditTooltip")
-        : t("editor.validation.outOfScopeTooltip")
+    : blockedReason === "self"
+      ? t("editor.validation.ownEditTooltip")
+      : roleKey
+        ? t("editor.validation.roleFloorTooltip", { role: t(roleKey, { count: 2 }) })
+        : blockedReason === "allowlist"
+          ? t("editor.validation.namedValidatorsOnlyTooltip")
+          : !canValidate || blockedReason === "policy" || blockedReason === "role"
+            ? t("editor.validation.unavailableTooltip")
+            : t("editor.validation.outOfScopeTooltip")
   // Why the viewer cannot add a vote, at the foot of the "Text validated by" list —
   // the same place the audio control puts it, so a blocked reason is never
   // hidden just because somebody else voted first.

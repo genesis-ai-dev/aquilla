@@ -587,6 +587,7 @@ export const editor = defineNamespace({
     "editor.wordsThatFit.button": "Words that fit here",
     "editor.wordsThatFit.empty": "No suggestions yet",
     "editor.wordsThatFit.replace": "Replace with {word}",
+    "editor.view.showCellExamples": "Show examples below cells",
     "editor.view.healthScoreColorCoding": "Health score color coding",
     "editor.health.citedExample": "{source} → {target}",
     "editor.view.visibleStyleSegments": "Visible style segments",
@@ -6690,6 +6691,9 @@ export const editor = defineNamespace({
           word: "The alternative word, in the translation's own language and script.",
         },
         maxLength: 60,
+      },
+      "editor.view.showCellExamples": {
+        description: "Personal View switch controlling retrieved examples and saved AI draft examples.",
       },
       "editor.view.healthScoreColorCoding": {
         description:

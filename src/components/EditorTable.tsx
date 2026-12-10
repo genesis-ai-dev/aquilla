@@ -1,3 +1,5 @@
+import { showCellExamplesPref } from "@/lib/prefs/person-pref-list"
+import { usePersonPref } from "@/lib/prefs/person-prefs"
 import React, { useEffect, useLayoutEffect, useRef, useCallback, useMemo, useState, forwardRef, useImperativeHandle } from "react"
 import { useStableCallback, useChangeSignal, useChangeSignalVersion, type ChangeSignal } from "@/hooks/useStableCallback"
 import { memoizedRowPropsEqual } from "@/components/editor-row-memo"
@@ -103,7 +105,7 @@ import { v7 as uuidv7 } from "uuid"
 import { firstEventId, resolveTargetCommitParent } from "@/lib/sync/target-commit-parent"
 import { emitTargetCellCommit, emitTargetCellCommitAndValidate, emitSourceCellCommit, emitCellValidate, emitCellUnvalidate, emitCellWaive, emitCellUnwaive, emitCellAudioValidate, emitCellAudioUnvalidate } from "@/lib/sync/events-emit"
 import { resolveSourceCommitParent, reconcilePendingSourceCommit } from "@/lib/sync/source-commit-chain"
-import { ExamplePanel, type ExampleOrigin } from "./ExamplePanel"
+import { ExamplePanel, SavedDraftExamples, type ExampleOrigin } from "./ExamplePanel"
 import { HighlightedText, buildHighlightsFromExamples, type HealthDisplaySpan } from "./HighlightedText"
 import { highlightedSlice } from "./highlighted-slice"
 import {
@@ -6544,6 +6546,7 @@ function EditorRow({
   // preference is on, the same rows also carry a solid leading-edge accent.
   // Per-row subscription, like the media-cursor and presence hooks above it.
   const highlightUnresolvedComments = useUnresolvedCommentHighlight()
+  const showCellExamples = usePersonPref(showCellExamplesPref)
   const healthScoreColorCoding = useHealthScoreColorCoding()
   // FRO perf cleanup: pure pass-through openers (never consumed by
   // EditorTable/MemoizedRow) come from context instead of the prop chain —
@@ -9878,7 +9881,7 @@ function EditorRow({
           )}
           {/* Bible verses under the source when the columns don't fit (and on phones). */}
           <BibleRowStack row={bibleRow} />
-          {cellExamples.length > 0 && (
+          {showCellExamples && cellExamples.length > 0 && (
             <ExamplePanel
               examples={cellExamples}
               // AQU-1393: the source the examples were retrieved FOR — what the
@@ -9894,6 +9897,9 @@ function EditorRow({
                   : undefined
               }
             />
+          )}
+          {showCellExamples && !localTargetDraft && cell.aiDrafted && !!cell.aiDraft?.exampleTexts?.length && (
+            <SavedDraftExamples examples={cell.aiDraft.exampleTexts} />
           )}
           {/* THE TIMING, AT THE FOOT OF THE CELL. Rendered ONLY for a
               timecode, and that asymmetry with the lane above is deliberate:

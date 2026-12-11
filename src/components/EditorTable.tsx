@@ -110,6 +110,7 @@ import { HighlightedText, buildHighlightsFromExamples, type HealthDisplaySpan } 
 import { highlightedSlice } from "./highlighted-slice"
 import {
   buildDraftHealthSpans,
+  isUnvalidatedAiDraft,
   clipDraftHealthExcerpt,
   resolveDraftHealthExamples,
 } from "@/lib/completion/draft-health-spans"
@@ -7342,16 +7343,17 @@ function EditorRow({
     }
     return out
   }, [cellInfractions, waivedInfractions, waivedKeys, ruleSeverity])
+  const showsHealthSpans = isUnvalidatedAiDraft(cell)
   const healthDisplaySpans = useMemo<HealthDisplaySpan[]>(() => {
+    if (!showsHealthSpans) return []
     if (
       fastIsoSpans
       && fastIsoSpans.length > 0
-      && cell.status !== "validated"
       && (liveTargetText == null || liveTargetText === visibleTranslated)
     ) {
       return [...fastIsoSpans]
     }
-    if (!healthScoreColorCoding || !cell.aiDrafted) return []
+    if (!healthScoreColorCoding) return []
     const draftText = liveTargetText ?? visibleTranslated
     if (!draftText?.trim()) return []
     const examples = resolveDraftHealthExamples({
@@ -7374,10 +7376,9 @@ function EditorRow({
         : undefined,
     }))
   }, [
+    showsHealthSpans,
     fastIsoSpans,
-    cell.status,
     healthScoreColorCoding,
-    cell.aiDrafted,
     cell.aiDraft?.exampleIds,
     cell.aiDraft?.exampleTexts,
     cellExamples,

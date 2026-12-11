@@ -67,7 +67,7 @@ async function mapInternalFailure(res: Response): Promise<Response> {
   // property of the request (this file's format), not a server fault, so it
   // maps to validation_failed like the import side's unsupported formats.
   if (res.status === 501) return externalError('validation_failed', message, 400)
-  if (res.status === 400) return externalError('validation_failed', message, 400)
+  if (res.status === 400 || res.status === 422) return externalError('validation_failed', message, 400)
   return externalError('job_failed', message, 500)
 }
 
@@ -122,7 +122,15 @@ export async function handleExternalExportRequest(
   const token = await mintInternalToken(env, authed.ctx, projectId, fileId)
   const internalUrl = new URL(request.url)
   internalUrl.pathname = `/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/source`
-  internalUrl.search = `?lane=${encodeURIComponent(lane.lane.legacyTag ?? '')}`
+  const internalParams = new URLSearchParams()
+  internalParams.set('lane', lane.lane.legacyTag ?? '')
+  if (url.searchParams.get('validated') === '1') internalParams.set('validated', '1')
+  if (url.searchParams.get('mode') === 'raw') {
+    internalParams.set('mode', 'raw')
+  } else {
+    internalParams.set('inject', '1')
+  }
+  internalUrl.search = `?${internalParams.toString()}`
 
   const internalRes = await handleExportSourceRequest(
     new Request(internalUrl.toString(), { headers: { Authorization: `Bearer ${token}` } }),

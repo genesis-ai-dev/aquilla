@@ -310,6 +310,8 @@ export const ha: Catalog = {
   "nav.fileList.resetOrderConfirm": "Ku mayar da tsari",
   "nav.outbox.popoverAriaLabel": "Canje-canjen da suke jira",
   "nav.outbox.title": "Canje-canjen da ke jira",
+  "nav.outbox.waiting": "Ana jiran tabbaci daga mai gudanarwa",
+  "nav.outbox.verifyToSync": "Tabbatar don daidaitawa",
   "nav.outbox.allSynced": "An daidaita duka",
   "nav.outbox.pendingCount": "{count} suna jira",
   "nav.outbox.failedCount": "{count} sun gaza",

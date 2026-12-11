@@ -309,6 +309,8 @@ export const ar: Catalog = {
   "nav.fileList.resetOrderConfirm": "إعادة ضبط الترتيب",
   "nav.outbox.popoverAriaLabel": "التغييرات المعلَّقة",
   "nav.outbox.title": "صندوق الصادر",
+  "nav.outbox.waiting": "بانتظار تحقّق المسؤول",
+  "nav.outbox.verifyToSync": "التحقّق للمزامنة",
   "nav.outbox.allSynced": "تمت مزامنة الكل",
   "nav.outbox.pendingCount": "{count} معلَّق",
   "nav.outbox.failedCount": "{count} فاشل",

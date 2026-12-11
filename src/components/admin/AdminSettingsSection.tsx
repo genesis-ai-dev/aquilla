@@ -9,6 +9,7 @@ import { AdminSectionSkeleton } from "./shared"
 import { SearchSelect } from "@/components/ui/search-select"
 import { ModelListEditor, type ModelListValue } from "./ModelListEditor"
 import { AbResultsPanel } from "./AbResultsPanel"
+import { ProjectModelsEditor } from "./ProjectModelsEditor"
 import {
   getPlatformSettings,
   updatePlatformSettings,
@@ -94,6 +95,13 @@ export function AdminSettingsSection({ jwt }: { jwt: string }) {
     void refresh()
   }, [refresh])
 
+  // A project pin saves on its own and bumps the row version this form sends
+  // back on save. Adopt the new version without re-hydrating, so unsaved edits
+  // in the form survive and its next save is not a 409.
+  const adoptVersion = useCallback((version: number) => {
+    setData((prev) => (prev ? { ...prev, version } : prev))
+  }, [])
+
   const save = useCallback(async () => {
     if (!data) return
     setBusy(true)
@@ -150,6 +158,19 @@ export function AdminSettingsSection({ jwt }: { jwt: string }) {
 
       <Section title="Models" description="The allowed model list and which model powers chat and the agent.">
         <ModelListEditor value={modelList} onChange={setModelList} />
+      </Section>
+
+      <Section
+        title="Project models"
+        description="Pin a single project to a different model. Clicking a model saves it at once; it applies within ~30s."
+      >
+        <ProjectModelsEditor
+          jwt={jwt}
+          allowedModels={data.effective.allowedModels}
+          chatDefault={data.effective.defaultLlmModel}
+          agentDefault={data.effective.agentModel}
+          onVersionChange={adoptVersion}
+        />
       </Section>
 
       <Section

@@ -309,6 +309,8 @@ export const th: Catalog = {
   "nav.fileList.resetOrderConfirm": "รีเซ็ตลำดับ",
   "nav.outbox.popoverAriaLabel": "การเปลี่ยนแปลงที่รอดำเนินการ",
   "nav.outbox.title": "กล่องขาออก",
+  "nav.outbox.waiting": "กำลังรอการยืนยันจากผู้ดูแลระบบ",
+  "nav.outbox.verifyToSync": "ยืนยันเพื่อซิงค์",
   "nav.outbox.allSynced": "ซิงค์ครบแล้ว",
   "nav.outbox.pendingCount": "รอดำเนินการ {count} รายการ",
   "nav.outbox.failedCount": "ล้มเหลว {count} รายการ",

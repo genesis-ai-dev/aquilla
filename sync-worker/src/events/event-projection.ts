@@ -26,6 +26,7 @@ import { eventQualifiedParentKey } from './chain-claims'
 import { ROLE } from './role-policy'
 import { trackPatchRequiresExisting } from './track-editing-authority'
 import { usableCorpusMarker } from './corpus-marker'
+import { sameFileSql } from '../../../db/shared/cell-lookup-sql'
 import { assignDeclaredLanguages } from '../../../db/shared/file-declared-languages'
 import { cellMetadataMergeBaseSql } from '../../../db/shared/cell-metadata-sql'
 import { usableSortIndex } from './sort-index'
@@ -698,7 +699,7 @@ function fileCountersSql(scope: FileCountersScope): string {
             AND c.file_id = f.id
            LEFT JOIN cells s
              ON s.project_id = c.project_id
-            AND s.file_id = c.file_id
+            AND ${sameFileSql('s', 'c')}
             AND s.cell_id = c.cell_id
             AND s.side = 'source'
           WHERE f.project_id = ?${narrow}

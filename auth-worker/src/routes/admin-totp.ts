@@ -18,6 +18,9 @@ import {
   secondFactorIdentifier,
 } from "../utils/rate-limit"
 
+import { verifyAccountAuthenticator } from "../lib/admin-account-authenticator"
+import { deployment as accountDeployment, securityFactor } from "../lib/account-security"
+
 const routes = new Hono<AuthHonoEnv>()
 const proof = z.object({ code: z.string().min(6).max(64) })
 routes.use("*", async (c, next) => {
@@ -26,11 +29,22 @@ routes.use("*", async (c, next) => {
 })
 routes.get("/", async (c) => {
   const row = await factor(c)
+  const configured = Boolean(
+    c.env.ADMIN_TOTP_KEY && c.env.ADMIN_TOTP_KEY.length >= 32,
+  )
+  const account =
+    configured && !row?.enabled
+      ? await securityFactor(
+          c.env.AQUILLA_PG,
+          c.get("user").id,
+          accountDeployment(c),
+        )
+      : null
   return c.json({
     enabled: row?.enabled === true,
-    configured: Boolean(
-      c.env.ADMIN_TOTP_KEY && c.env.ADMIN_TOTP_KEY.length >= 32,
-    ),
+    accountLinked: Boolean(row?.enabled && row.account_generation),
+    availableAccountGeneration: account?.enabled ? account.generation : null,
+    configured,
   })
 })
 // Count every attempt, not only failed attempts, so overlapping guesses count.
@@ -53,6 +67,11 @@ routes.use("*", async (c, next) => {
   }
   await next()
 })
+// The shared factor consumes the same account time step and guess budgets on
+// every surface. The admin binding and grant are committed with that proof.
+routes.post("/account", zValidator("json", z.object({ code: z.string().regex(/^\d{6}$/) })), c =>
+  verifyAccountAuthenticator(c, c.req.valid("json").code))
+
 routes.post("/setup", async (c) => {
   const user = c.get("user"),
     scope = deployment(c)
@@ -173,6 +192,7 @@ routes.post(
     const input = c.req.valid("json"),
       row = await factor(c),
       user = c.get("user")
+    if (row?.account_generation) return c.json({ error: "account_authenticator_required" }, 409)
     if (!row?.enabled) return c.json({ error: "not_enrolled" }, 400)
     let step: number | null = null
     if (!input.recovery) {

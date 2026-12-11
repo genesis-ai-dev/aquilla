@@ -106,6 +106,25 @@ export function resolveDraftHealthExamples(opts: {
   return out
 }
 
+/**
+ * Whether a cell may carry health highlights: an AI prediction that no human
+ * has validated yet. One validation is enough to clear them, even when the
+ * project asks for more. The server also clears `aiDrafted` on validate, but
+ * that only reaches the client when the row is refetched, so the validators
+ * are checked here too.
+ */
+export function isUnvalidatedAiDraft(cell: {
+  aiDrafted?: boolean
+  status?: string
+  activeValidators?: readonly string[]
+  endorsementCount?: number
+}): boolean {
+  return cell.aiDrafted === true
+    && cell.status !== "validated"
+    && (cell.activeValidators?.length ?? 0) === 0
+    && (cell.endorsementCount ?? 0) === 0
+}
+
 /** Phrase-overlap spans of `draft` against cited example targets. */
 export function buildDraftHealthSpans(
   draft: string,

@@ -1,10 +1,9 @@
 import { Button } from "@/components/ui/button"
 import { notifyElevationRequired } from "@/lib/errors/elevation-required-signal"
-import { ELEVATION_HOLD_REASON } from "@/lib/sync/outbox-types"
 import { forwardRef } from "react"
 import { cn } from "@/lib/utils"
 import { OutboxInspectorPopover } from "./OutboxInspectorPopover"
-import type { OutboxRecord } from "@/lib/sync/outbox"
+import { isAdminVerificationHold, type OutboxRecord } from "@/lib/sync/outbox"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { useLeaderStalled } from "@/lib/offline/leader-watchdog"
 import { useOfflineQueueCounts } from "@/lib/offline/queue-counts"
@@ -130,8 +129,7 @@ export function OutboxSyncIndicator({
   if (!records) return trigger
 
   const heldProjects = new Set(records
-    .filter((record) => record.status === "pending" && record.lastError?.status === 403
-      && record.lastError.reason === ELEVATION_HOLD_REASON)
+    .filter(isAdminVerificationHold)
     .map((record) => record.event.projectId))
 
   return (

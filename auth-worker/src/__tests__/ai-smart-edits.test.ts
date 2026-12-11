@@ -247,6 +247,19 @@ describe("POST /api/v1/ai/smart-edits/llm", () => {
     expect(res.status).toBe(403)
   })
 
+  it("runs on the project's pinned chat model when an admin has pinned one", async () => {
+    // A pin (lib/project-models.ts) chooses what this project's AI runs on;
+    // a suggestion from the platform default would ignore that choice.
+    const jwt = await seedMember()
+    await env.AQUILLA_PG.prepare("INSERT INTO platform_settings (id, settings, version) VALUES (1, ?, 1)")
+      .bind(JSON.stringify({ projectModels: { [PROJECT_ID]: { chatModel: "anthropic/claude-haiku-4-5" } } }))
+      .run()
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(reply({ edits: [] }))
+    const res = await app.request("/api/v1/ai/smart-edits/llm", { method: "POST", headers: authHeader(jwt), body: body() }, llmEnv())
+    expect(res.status).toBe(200)
+    expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body)).model).toBe("anthropic/claude-haiku-4-5")
+  })
+
   it("still asks the model, without team evidence, when the edit memory cannot be read", async () => {
     const jwt = await seedMember()
     await env.AQUILLA_PG.prepare("ALTER TABLE smart_edit_observations RENAME TO smart_edit_observations_gone").run()

@@ -29,6 +29,7 @@ import { runAiGuard } from "../lib/ai-budget"
 import { getPlatformSettingsCached } from "../lib/platform-settings"
 import { creditGuard, recordCredit } from "../lib/credits"
 import { DEFAULT_LLM_MODEL_ID } from "../lib/model-defaults"
+import { projectAgentModel } from "../lib/project-models"
 import { resolveProjectRoleShared } from "../../../db/shared/project-roles"
 import { BRIEF_L1_MAX_CHARS, BRIEF_L1_SYSTEM_PROMPT } from "../../../db/shared/brief"
 import { admitLlmCall, legacyLedgers, projectOrgId } from "../lib/billing/paid-llm"
@@ -85,7 +86,11 @@ aiBriefInternal.post("/internal/brief-summary", zValidator("json", bodySchema), 
   }
 
   const platformSettings = await getPlatformSettingsCached(c.env)
-  const model = platformSettings.agentModel || c.env.AGENT_MODEL_DEFAULT || DEFAULT_LLM_MODEL_ID
+  const model =
+    projectAgentModel(platformSettings, body.projectId) ||
+    platformSettings.agentModel ||
+    c.env.AGENT_MODEL_DEFAULT ||
+    DEFAULT_LLM_MODEL_ID
 
   const guard = await runAiGuard(model, Number(body.userId), db, c.env)
   if (!guard.ok) return c.json(guard.body, guard.status)

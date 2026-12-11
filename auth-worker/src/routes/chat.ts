@@ -30,6 +30,7 @@ import { recordWords, wordCapBody, wordGuard } from "../lib/billing/words"
 import { openRouterExtras, streamUsageOptions } from "../lib/llm-vendor"
 import { makePostgres, type AquillaDb } from "../../../db/shim/postgres"
 import { DEFAULT_LLM_MODEL_ID } from "../lib/model-defaults"
+import { projectChatModel } from "../lib/project-models"
 import {
   AB_OUTCOMES,
   pickAbArm,
@@ -139,12 +140,18 @@ function isDefaultRequest(requested: string): boolean {
 /**
  * "default", "free-tier", or an empty model string means "let the server
  * pick". Anything else passes through unchanged. The server pick is the
+ * admin's pin for the request's project (lib/project-models.ts), then the
  * admin-set platform_settings.defaultLlmModel, then DEFAULT_LLM_MODEL, then the
  * hardcoded fallback.
  */
-function resolveModel(env: Env, requested: string, settings: PlatformSettings): string {
+function resolveModel(
+  env: Env,
+  requested: string,
+  settings: PlatformSettings,
+  projectPin: string | undefined,
+): string {
   const fallback =
-    settings.defaultLlmModel || env.DEFAULT_LLM_MODEL || DEFAULT_LLM_MODEL_ID
+    projectPin || settings.defaultLlmModel || env.DEFAULT_LLM_MODEL || DEFAULT_LLM_MODEL_ID
   if (isDefaultRequest(requested)) return fallback
   return requested
 }
@@ -286,14 +293,20 @@ chat.post(
     }
 
     const settings = await getPlatformSettingsCached(c.env)
-    let model = resolveModel(c.env, request.model, settings)
+    // The pin is keyed on the project the client says it is drafting in. That
+    // hint is unverified, which is fine: a pin can only name an allowlisted
+    // model, and any caller may already request one of those by name.
+    const projectPin = projectChatModel(settings, request.projectId)
+    let model = resolveModel(c.env, request.model, settings, projectPin)
 
     // Model A/B (FRO: admin console experiments): only default-model traffic
     // is eligible — an explicit model request is never reassigned. When an
     // arm is rolled, the served model may become the challenger, and the
     // assignment is echoed back via X-AB-* headers for outcome feedback.
     const user = c.get("user")
-    const ab = isDefaultRequest(request.model) ? pickAbArm(settings, model) : null
+    // A pinned project is an explicit choice too, so it sits out the experiment.
+    const ab =
+      isDefaultRequest(request.model) && !projectPin ? pickAbArm(settings, model) : null
     if (ab) model = ab.model
 
     // Volumetric floor: unlike the guards below, this actually blocks (see

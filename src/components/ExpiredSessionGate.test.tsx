@@ -1,8 +1,10 @@
 import { describe, it, expect, beforeEach, vi } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { act, render, screen, waitFor } from "@testing-library/react"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { ExpiredSessionGate, isSessionGuardedPath } from "./ExpiredSessionGate"
+import { offlineOrgViewPath } from "@/lib/offline/offline-org-view-path"
 import type { FrontierSession } from "@/lib/frontier/types"
+import { rememberOrgDirectory } from "@/lib/offline/org-directory-cache"
 
 // AQU-885. `isJwtExpired` is exercised for real — only the stored session is
 // faked, since the whole point is that expiry is decided from the token alone.
@@ -23,6 +25,19 @@ vi.mock("@/lib/offline/launch-resume", () => ({
   pendingOfflineLaunchResume: () => offlineResume,
 }))
 
+// Desktop connectivity: null outside the app / before the first probe.
+let desktop = false
+let connectivity: boolean | null = null
+vi.mock("@/lib/offline/is-tauri", () => ({ isTauriRuntime: () => desktop }))
+vi.mock("@/lib/offline/connectivity", () => ({
+  useDesktopConnectivity: () => connectivity,
+}))
+// Whether the app has given up waiting for a first probe reading.
+let connectivityWaitOver = false
+vi.mock("@/lib/offline/connectivity-wait", () => ({
+  useConnectivityWaitOver: () => connectivityWaitOver,
+}))
+
 /** Fake JWT with an `exp` claim `secondsFromNow` out. */
 function fakeJwt(secondsFromNow: number): string {
   const exp = Math.floor(Date.now() / 1000) + secondsFromNow
@@ -39,13 +54,24 @@ function LoginProbe() {
   return <div>login page{search}</div>
 }
 
+/** Stands in for the signed-in app and reports which route it is on. */
+function AppShellProbe() {
+  const { pathname } = useLocation()
+  return (
+    <div>
+      <div>app shell</div>
+      <span data-testid="path">{pathname}</span>
+    </div>
+  )
+}
+
 function renderAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <ExpiredSessionGate />
       <Routes>
         <Route path="/login" element={<LoginProbe />} />
-        <Route path="*" element={<div>app shell</div>} />
+        <Route path="*" element={<AppShellProbe />} />
       </Routes>
     </MemoryRouter>,
   )
@@ -54,7 +80,16 @@ function renderAt(path: string) {
 beforeEach(() => {
   accountsValue = { active: null, loading: false }
   offlineResume = null
+  desktop = false
+  connectivity = null
+  connectivityWaitOver = false
+  localStorage.clear()
 })
+
+/** Org lists from an earlier online load — what the offline org pages show. */
+function rememberOrgs() {
+  rememberOrgDirectory("anna", { orgs: [], guestOrgs: [] })
+}
 
 describe("ExpiredSessionGate (AQU-885)", () => {
   it("sends a boot with an already-expired stored token to sign-in instead of the dashboard", async () => {
@@ -122,6 +157,122 @@ describe("ExpiredSessionGate (AQU-885)", () => {
     expect(await screen.findByText(/^login page/)).toBeInTheDocument()
   })
 
+  it("holds sign-in on the org pages while the desktop app is offline", async () => {
+    accountsValue = { active: session(fakeJwt(-60)), loading: false }
+    rememberOrgs()
+    desktop = true
+    connectivity = false
+    renderAt("/orgs/3/projects")
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.getByText("app shell")).toBeInTheDocument()
+    expect(screen.queryByText(/^login page/)).not.toBeInTheDocument()
+  })
+
+  it("sends the desktop app to sign-in once it is back online", async () => {
+    accountsValue = { active: session(fakeJwt(-60)), loading: false }
+    rememberOrgs()
+    desktop = true
+    connectivity = true
+    renderAt("/orgs/3/projects")
+    expect(await screen.findByText(/^login page/)).toBeInTheDocument()
+  })
+
+  it("holds sign-in on desktop until the first connectivity probe has answered", async () => {
+    // An offline launch: the session check settles long before the probe.
+    accountsValue = { active: session(fakeJwt(-60)), loading: false }
+    rememberOrgs()
+    desktop = true
+    connectivity = null
+    renderAt("/orgs/all")
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.getByText("app shell")).toBeInTheDocument()
+    expect(screen.queryByText(/^login page/)).not.toBeInTheDocument()
+  })
+
+  it("still sends pages with no offline view to sign-in while offline", async () => {
+    // Only the org pages can show downloaded projects; holding elsewhere left
+    // a server-only page that could not load and no way to sign in.
+    accountsValue = { active: session(fakeJwt(-60)), loading: false }
+    rememberOrgs()
+    desktop = true
+    connectivity = false
+    renderAt("/shared")
+    expect(await screen.findByText(/^login page/)).toBeInTheDocument()
+  })
+
+  it("moves a server-only org page to the org's projects page while offline", async () => {
+    // Members, teams, settings, … can only fail offline; the projects page
+    // lists what's downloaded.
+    accountsValue = { active: session(fakeJwt(-60)), loading: false }
+    rememberOrgs()
+    desktop = true
+    connectivity = false
+    renderAt("/orgs/3/members")
+    await waitFor(() => expect(screen.getByTestId("path").textContent).toBe("/orgs/3/projects"))
+    expect(screen.queryByText(/^login page/)).not.toBeInTheDocument()
+  })
+
+  it("leaves a server-only org page where it is until offline is measured", async () => {
+    // Connectivity unknown: if it turns out online, sign-in should come back
+    // to the page the user was on.
+    accountsValue = { active: session(fakeJwt(-60)), loading: false }
+    rememberOrgs()
+    desktop = true
+    connectivity = null
+    renderAt("/orgs/3/settings/identity")
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.getByTestId("path").textContent).toBe("/orgs/3/settings/identity")
+  })
+
+  it("sends a session that lapses mid-visit to sign-in when it lapses", async () => {
+    // Expiry is a matter of the clock; nothing else re-renders the gate then.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      // isJwtExpired allows 30 s of skew: this one lapses 2 s from now.
+      accountsValue = { active: session(fakeJwt(32)), loading: false }
+      renderAt("/orgs/all")
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+      expect(screen.getByText("app shell")).toBeInTheDocument()
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+      expect(await screen.findByText(/^login page/)).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("stops holding sign-in once the first probe is overdue", async () => {
+    // A probe that never reports (e.g. its URL never reached Rust) must not
+    // strand the user with neither sign-in nor the offline pages.
+    accountsValue = { active: session(fakeJwt(-60)), loading: false }
+    rememberOrgs()
+    desktop = true
+    connectivity = null
+    connectivityWaitOver = true
+    renderAt("/orgs/all")
+    expect(await screen.findByText(/^login page/)).toBeInTheDocument()
+  })
+
+  it("keeps holding sign-in while measured offline, however long that lasts", async () => {
+    accountsValue = { active: session(fakeJwt(-60)), loading: false }
+    rememberOrgs()
+    desktop = true
+    connectivity = false
+    connectivityWaitOver = true
+    renderAt("/orgs/all")
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByText(/^login page/)).not.toBeInTheDocument()
+  })
+
+  it("sends the desktop app to sign-in offline when no org lists were ever cached", async () => {
+    // Nothing for the offline org pages to show: holding would strand the
+    // user on an empty dashboard until the connection returns.
+    accountsValue = { active: session(fakeJwt(-60)), loading: false }
+    desktop = true
+    connectivity = false
+    renderAt("/orgs/all")
+    expect(await screen.findByText(/^login page/)).toBeInTheDocument()
+  })
+
   it("sends a later visit to the org page to sign-in after the launch already resumed", async () => {
     // The launch reopened the project, then the user came back to `/` —
     // that visit is not the launch, so the past resume must not hold sign-in.
@@ -142,6 +293,26 @@ describe("ExpiredSessionGate (AQU-885)", () => {
     accountsValue = { active: session(fakeJwt(-60)), loading: false }
     renderAt("/project/p1/editor")
     expect(screen.getByText("app shell")).toBeInTheDocument()
+  })
+})
+
+describe("offlineOrgViewPath", () => {
+  it("keeps the pages that list downloaded projects where they are", () => {
+    for (const p of ["/", "/app", "/orgs", "/orgs/all", "/orgs/3", "/orgs/3/", "/orgs/3/overview", "/orgs/3/projects"]) {
+      expect(offlineOrgViewPath(p)).toBe(p)
+    }
+  })
+
+  it("moves the other org pages to that org's projects page", () => {
+    for (const p of ["/orgs/3/members", "/orgs/3/teams/5", "/orgs/3/settings/identity", "/orgs/3/comments"]) {
+      expect(offlineOrgViewPath(p)).toBe("/orgs/3/projects")
+    }
+  })
+
+  it("has nothing for the routes with no offline view", () => {
+    for (const p of ["/shared", "/admin", "/projects", "/projects/p1", "/orgs/all/members"]) {
+      expect(offlineOrgViewPath(p)).toBeNull()
+    }
   })
 })
 

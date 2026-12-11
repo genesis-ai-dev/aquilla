@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { renderHook, waitFor, act } from "@testing-library/react"
-import { isOnline, useConnectivity } from "./connectivity"
+import { isOnline, useConnectivity, useDesktopConnectivity } from "./connectivity"
 
 let tauriRuntime = false
 vi.mock("./is-tauri", () => ({
@@ -84,5 +84,35 @@ describe("isOnline", () => {
     tauriRuntime = true
     invoke.mockRejectedValueOnce(new Error("not ready"))
     expect(await isOnline()).toBeNull()
+  })
+})
+
+describe("useDesktopConnectivity", () => {
+  it("retries on its own when the first attempt to watch fails", async () => {
+    // An idle screen makes no further current()/subscribe calls, so without a
+    // retry an early IPC failure left connectivity unknown until the
+    // unknown-wait ran out and an offline launch fell through to sign-in.
+    tauriRuntime = true
+    listen.mockRejectedValueOnce(new Error("IPC bridge not ready"))
+    const { result } = renderHook(() => useDesktopConnectivity())
+    await waitFor(() => expect(result.current).toBe(true))
+    expect(listen).toHaveBeenCalledTimes(2)
+  })
+
+  it("does not cut a pending retry short from current() on every render", async () => {
+    // current() is the hook's getSnapshot, so it runs on every render. While a
+    // retry is waiting, those calls must not start fresh IPC attempts.
+    vi.resetModules()
+    tauriRuntime = true
+    listen.mockRejectedValueOnce(new Error("IPC bridge not ready"))
+    const { desktopConnectivity } = await import("./connectivity")
+    desktopConnectivity.current()
+    await waitFor(() => expect(listen).toHaveBeenCalledTimes(1))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    for (let i = 0; i < 10; i++) desktopConnectivity.current()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(listen).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(desktopConnectivity.current()).toBe(true))
+    expect(listen).toHaveBeenCalledTimes(2)
   })
 })

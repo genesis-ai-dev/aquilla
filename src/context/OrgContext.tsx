@@ -8,6 +8,17 @@ import { isJwtExpired } from "@/lib/frontier/auth"
 import { UserError } from "@/lib/errors/user-error"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
 import { rememberListedProjects } from "@/lib/sync/project-record-seed"
+import { isTauriRuntime } from "@/lib/offline/is-tauri"
+import { desktopConnectivity } from "@/lib/offline/connectivity"
+import {
+  currentExpiredCacheMode,
+  decideExpiredSession,
+  decideGuestOrgsOnFailure,
+  decideOrgFailure,
+  deriveGuestOrgs,
+} from "@/lib/offline/org-directory-fallback"
+import { useOfflineOrgState } from "@/hooks/useOfflineOrgState"
+import { useOfflineOrgSync } from "@/hooks/useOfflineOrgSync"
 import {
   ALL_ORGS_PARAM,
   ORG_STORAGE_KEY,
@@ -64,6 +75,12 @@ interface OrgContextValue {
    */
   retryOrgLoad: () => Promise<void>
   /**
+   * Desktop: the server couldn't be reached (or the session has lapsed), so
+   * `orgs` / `guestOrgs` are the lists last loaded online (org-directory-cache.ts)
+   * and `accessibleProjects` is empty. Org pages show only what's downloaded.
+   */
+  offline: boolean
+  /**
    * An org the caller can open without belonging to it — one a platform admin
    * reaches through the switcher catalog — is in neither `orgs` (memberships)
    * nor `guestOrgs` (project grants), so it is fetched by id. This is the
@@ -86,10 +103,20 @@ const NO_ORG_LOOKUPS: OrgLookups = { jwt: null, byId: new Map() }
 
 const OrgContext = createContext<OrgContextValue | null>(null)
 
+/**
+ * Desktop: how long the project directory may take before it counts as
+ * unreachable. The offline view waits for it, and a stalled network would
+ * otherwise hold it for WebKit's ~60 s default. Matches `listMyOrgs`. Only
+ * while the probe doesn't read the server as reachable: a directory that is
+ * slow to build keeps waiting (see `keepWaiting` below).
+ */
+const DESKTOP_DIRECTORY_TIMEOUT_MS = 15_000
+
 export function OrgProvider({ children }: { children: ReactNode }) {
   const { session, loading: sessionLoading } = useFrontierSession()
   const location = useLocation()
   const jwt = session?.jwt ?? null
+  const username = session?.username ?? null
   const [orgs, setOrgs] = useState<OrgSummary[]>([])
   // Seed from localStorage for non-/orgs routes (e.g. /project/...)/editor until
   // the user navigates into an org shell; `/orgs/...` always wins (below).
@@ -108,6 +135,12 @@ export function OrgProvider({ children }: { children: ReactNode }) {
   const [accessibleProjectsLoading, setAccessibleProjectsLoading] = useState(true)
   const [accessibleProjectsError, setAccessibleProjectsError] = useState<string | null>(null)
   const [resolvedProjectsJwt, setResolvedProjectsJwt] = useState<string | null>(null)
+  // Desktop offline fallbacks: the org list and the guest orgs come from the
+  // last online load instead of the server (see `offline` above).
+  const {
+    orgsFromCache, setOrgsFromCache, isRetryingFromCache,
+    cachedGuestOrgs, setCachedGuestOrgs, readCache, jwtExpired, expiredCache,
+  } = useOfflineOrgState({ jwt, username })
   // Keyed by org id, so a name can never be shown under another org's id.
   const [orgLookups, setOrgLookups] = useState<OrgLookups>(NO_ORG_LOOKUPS)
   // Bumped by every load of the org list. That list cannot say anything about
@@ -133,6 +166,23 @@ export function OrgProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async (): Promise<OrgSummary[]> => {
     const requestId = ++orgRequestRef.current
+    // When the URL already names an org, don't clamp away from it here —
+    // OrgRouteGate owns unauthorized/missing UX. Only auto-pick when the
+    // path isn't driving org context (project routes, etc.).
+    const applyOrgs = (list: OrgSummary[]) => {
+      setOrgs(list)
+      if (parseOrgPath(pathnameRef.current)) return
+      setActiveOrgId((cur) =>
+        list.length === 0 ? null
+        : list.length === 1 ? list[0].id
+        : cur != null && list.some((o) => o.id === cur) ? cur
+        : null
+      )
+    }
+    // Desktop only: the lists last loaded online, used when the server can't be.
+    const cached = readCache()
+    // `orgsFromCache` is cleared only once the server answers: a retry while
+    // still unreachable must not flash the online pages for its duration.
     if (sessionLoading) {
       setLoading(true)
       return []
@@ -140,6 +190,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     if (!jwt) {
       setOrgs([])
       setActiveOrgId(null)
+      setOrgsFromCache(false)
       setResolvedOrgJwt(null)
       setLoading(false)
       return []
@@ -150,41 +201,61 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     // drive re-auth — the previous behavior rendered an empty all-orgs
     // dashboard with no org picker and no explanation.
     if (isJwtExpired(jwt)) {
-      setOrgs([])
-      setActiveOrgId(null)
+      // Desktop: a session that lapsed in the field still reaches its
+      // downloaded projects — sign-in can't happen until it's back online.
+      const outcome = decideExpiredSession(cached?.orgs ?? null, currentExpiredCacheMode())
+      // Not an org-load failure: an error left by an earlier load must not
+      // cover the cached view (or the sign-in that follows).
+      setError(null)
+      if (outcome.kind === "wait") {
+        setLoading(true)
+        return []
+      }
+      if (outcome.kind === "cache") {
+        applyOrgs(outcome.value)
+        setOrgsFromCache(true)
+      } else {
+        setOrgs([])
+        setActiveOrgId(null)
+        setOrgsFromCache(false)
+      }
       setResolvedOrgJwt(jwt)
       setLoading(false)
       void notifySessionExpiredIfCurrent(jwt)
-      return []
+      return outcome.kind === "cache" ? outcome.value : []
     }
-    setLoading(true); setError(null)
+    const retryingFromCache = isRetryingFromCache()
+    if (!retryingFromCache) setLoading(true)
+    setError(null)
     try {
       const list = await listMyOrgs(jwt)
       if (orgRequestRef.current !== requestId) return []
-      setOrgs(list)
+      applyOrgs(list)
+      // Only a server answer re-asks looked-up orgs; the cached lists say
+      // nothing new about them.
       setOrgLookupEpoch((epoch) => epoch + 1)
-      // When the URL already names an org, don't clamp away from it here —
-      // OrgRouteGate owns unauthorized/missing UX. Only auto-pick when the
-      // path isn't driving org context (project routes, etc.).
-      const fromPath = parseOrgPath(pathnameRef.current)
-      if (fromPath) return list
-      setActiveOrgId((cur) =>
-        list.length === 0 ? null
-        : list.length === 1 ? list[0].id
-        : cur != null && list.some((o) => o.id === cur) ? cur
-        : null
-      )
+      setOrgsFromCache(false)
+      // Leaving the cached view: the online pages must wait for a directory
+      // request that is still out rather than paint it as empty.
+      if (retryingFromCache && projectsInFlightRef.current) setAccessibleProjectsLoading(true)
       return list
     } catch (e) {
       if (orgRequestRef.current !== requestId) return []
+      // A request that never got an answer (offline, timeout) shows the cache;
+      // see keepsCachedView for when a server answer does.
+      const outcome = decideOrgFailure(e, cached?.orgs ?? null, retryingFromCache)
+      if (outcome.kind === "cache") {
+        applyOrgs(outcome.orgs)
+        setOrgsFromCache(true)
+        return outcome.orgs
+      }
       setOrgs([])
       setActiveOrgId(null)
-      if (e instanceof UserError && e.category === "session-expired") {
-        // Guarded: a 401 from a JWT that re-login has since replaced must not
-        // re-raise the banner (see lib/frontier/session-expiry.ts).
-        void notifySessionExpiredIfCurrent(jwt)
-      }
-      setError(e instanceof Error ? e.message : String(e))
+      setOrgsFromCache(false)
+      // Guarded: a 401 from a JWT that re-login has since replaced must not
+      // re-raise the banner (see lib/frontier/session-expiry.ts).
+      if (outcome.sessionExpired) void notifySessionExpiredIfCurrent(jwt)
+      setError(outcome.message)
       return []
     } finally {
       if (orgRequestRef.current === requestId) {
@@ -192,7 +263,8 @@ export function OrgProvider({ children }: { children: ReactNode }) {
         setLoading(false)
       }
     }
-  }, [jwt, sessionLoading])
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `expiredCache` re-runs it; the decision itself is read at call time
+  }, [jwt, sessionLoading, expiredCache, readCache, setOrgsFromCache, isRetryingFromCache])
 
   useEffect(() => { void refresh() }, [refresh])
 
@@ -200,6 +272,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
   // provider, sidebar, and dashboard each issued this same expensive request,
   // and this provider issued it twice as `orgs` changed during startup.
   const refreshAccessibleProjects = useCallback(async (): Promise<CloudProjectSummary[]> => {
+    const cached = readCache()
     if (sessionLoading) {
       setAccessibleProjectsLoading(true)
       return []
@@ -209,6 +282,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
       projectsInFlightRef.current = null
       setAccessibleProjects([])
       setAccessibleProjectsError(null)
+      setCachedGuestOrgs(null)
       setResolvedProjectsJwt(null)
       setAccessibleProjectsLoading(false)
       return []
@@ -219,8 +293,14 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     if (isJwtExpired(jwt)) {
       projectsRequestRef.current += 1
       projectsInFlightRef.current = null
+      const outcome = decideExpiredSession(cached?.guestOrgs ?? null, currentExpiredCacheMode())
+      if (outcome.kind === "wait") {
+        setAccessibleProjectsLoading(true)
+        return []
+      }
       setAccessibleProjects([])
       setAccessibleProjectsError(null)
+      setCachedGuestOrgs(outcome.kind === "cache" ? outcome.value : null)
       setResolvedProjectsJwt(jwt)
       setAccessibleProjectsLoading(false)
       return []
@@ -233,14 +313,19 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     if (pending?.jwt === jwt) return pending.promise
 
     const requestId = ++projectsRequestRef.current
-    setAccessibleProjectsLoading(true)
+    // `cachedGuestOrgs` stays until the server answers (see `orgsFromCache`).
+    if (!isRetryingFromCache()) setAccessibleProjectsLoading(true)
     // AQU-883: clear the previous failure up front so a retry drops consumers
     // back through their loading state instead of leaving a stale error card
     // on screen next to a spinner.
     setAccessibleProjectsError(null)
     const promise = (async () => {
       try {
-        const result = await fetchAccessibleProjectsResult(jwt)
+        const result = await fetchAccessibleProjectsResult(jwt, undefined, undefined, undefined, {
+          timeoutMs: isTauriRuntime() ? DESKTOP_DIRECTORY_TIMEOUT_MS : undefined,
+          // The probe reached the server: it is slow, not gone.
+          keepWaiting: () => desktopConnectivity.current() === true,
+        })
         if (!result.ok) {
           if (result.reason === "unauthenticated") {
             void notifySessionExpiredIfCurrent(jwt)
@@ -253,13 +338,17 @@ export function OrgProvider({ children }: { children: ReactNode }) {
         const projects = result.projects
         if (projectsRequestRef.current !== requestId) return []
         setAccessibleProjects(projects)
+        setCachedGuestOrgs(null)
         return projects
       } catch (e) {
         // AQU-883: this used to swallow every failure into an empty list, so a
         // blocked/401/5xx directory fetch was indistinguishable from "you have
         // no shared projects" — guest orgs and shared projects just vanished.
         if (projectsRequestRef.current === requestId) {
+          // The error is still recorded; it is masked while `offline` and
+          // shows if the org list leaves the cache.
           setAccessibleProjects([])
+          setCachedGuestOrgs(decideGuestOrgsOnFailure(e, cached?.guestOrgs ?? null))
           setAccessibleProjectsError(e instanceof Error ? e.message : String(e))
         }
         return []
@@ -275,7 +364,8 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     })()
     projectsInFlightRef.current = { jwt, requestId, promise }
     return promise
-  }, [jwt, sessionLoading])
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `expiredCache` re-runs it; the decision itself is read at call time
+  }, [jwt, sessionLoading, expiredCache, readCache, setCachedGuestOrgs, isRetryingFromCache])
 
   useEffect(() => { void refreshAccessibleProjects() }, [refreshAccessibleProjects])
 
@@ -288,15 +378,31 @@ export function OrgProvider({ children }: { children: ReactNode }) {
 
   // AQU-473: derive guest orgs from the shared project directory instead of
   // refetching it whenever the member-org list changes.
-  const guestOrgs = useMemo(() => {
-    const memberOrgIds = new Set(orgs.map((o) => o.id))
-    const seen = new Map<number, GuestOrg>()
-    for (const p of accessibleProjects) {
-      if (p.orgId == null || memberOrgIds.has(p.orgId)) continue
-      if (!seen.has(p.orgId)) seen.set(p.orgId, { id: p.orgId, name: p.orgName ?? null })
-    }
-    return Array.from(seen.values())
-  }, [accessibleProjects, orgs])
+  // Offline is decided by the org list alone: a directory that failed while
+  // `/orgs` answered is the AQU-883 error state, not the offline pages.
+  const offline = orgsFromCache
+  const guestOrgs: GuestOrg[] = useMemo(
+    () => deriveGuestOrgs(orgs, accessibleProjects, offline ? cachedGuestOrgs : null),
+    [accessibleProjects, cachedGuestOrgs, offline, orgs],
+  )
+
+  const enterOfflineView = useCallback((current: GuestOrg[]) => {
+    setCachedGuestOrgs(current)
+    setOrgsFromCache(true)
+  }, [setCachedGuestOrgs, setOrgsFromCache])
+
+  useOfflineOrgSync({
+    username,
+    jwt,
+    jwtExpired,
+    offline,
+    settledOnline: !isLoading && !accessibleProjectsLoading && !error && !accessibleProjectsError
+      && resolvedOrgJwt === jwt && resolvedProjectsJwt === jwt,
+    orgs,
+    guestOrgs,
+    retryOrgLoad,
+    enterOfflineView,
+  })
 
   const requestOrgLookup = useCallback((id: number) => {
     if (!jwt) return
@@ -435,7 +541,8 @@ export function OrgProvider({ children }: { children: ReactNode }) {
       guestOrgs: visibleGuestOrgs,
       accessibleProjects: visibleAccessibleProjects,
       accessibleProjectsLoading: accessibleProjectsLoading || !projectsReady,
-      accessibleProjectsError: projectsReady ? accessibleProjectsError : null,
+      // Offline, the directory failing is expected; the offline pages say so.
+      accessibleProjectsError: projectsReady && !offline ? accessibleProjectsError : null,
       setActiveOrg,
       setAllOrgs,
       isLoading: isLoading || !orgsReady,
@@ -443,6 +550,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
       refresh,
       refreshAccessibleProjects,
       retryOrgLoad,
+      offline: offline && orgsReady && projectsReady,
       lookedUpOrg,
       requestOrgLookup,
     }}>

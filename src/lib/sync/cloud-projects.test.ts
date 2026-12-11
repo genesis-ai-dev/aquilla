@@ -2,7 +2,9 @@
 import { describe, it, expect, vi, afterEach } from "vitest"
 import {
   createCloudProject,
+  DIRECTORY_MAX_WAIT_FACTOR,
   fetchAccessibleProjects,
+  fetchAccessibleProjectsResult,
   fetchOrgDeletedFiles,
   listProjectsPage,
   minimalProjectRecord,
@@ -70,6 +72,152 @@ describe("fetchAccessibleProjects", () => {
 
     global.fetch = vi.fn(async () => { throw new Error("offline") }) as unknown as typeof fetch
     expect(await fetchAccessibleProjects("jwt", undefined, API)).toEqual([])
+  })
+
+  it("reports a request that outlasts timeoutMs as unreachable", async () => {
+    vi.useFakeTimers()
+    try {
+      // A stalled network: no answer until the request is aborted.
+      global.fetch = vi.fn((_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
+        }),
+      ) as unknown as typeof fetch
+      let settled = false
+      const pending = fetchAccessibleProjectsResult("jwt", undefined, API, undefined, { timeoutMs: 15_000 })
+      void pending.then(() => { settled = true })
+      await vi.advanceTimersByTimeAsync(14_999)
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await pending).toEqual({ ok: false, reason: "unreachable" })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("keeps waiting past timeoutMs while keepWaiting says the server is reachable", async () => {
+    // The server only sends headers once the directory is built; a slow build
+    // on a reachable server must not read as offline.
+    vi.useFakeTimers()
+    try {
+      global.fetch = vi.fn((_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
+          setTimeout(() => resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({ projects: [{ id: 7 }] }),
+          } as unknown as Response), 40_000)
+        }),
+      ) as unknown as typeof fetch
+      const pending = fetchAccessibleProjectsResult("jwt", undefined, API, undefined, {
+        timeoutMs: 15_000,
+        keepWaiting: () => true,
+      })
+      await vi.advanceTimersByTimeAsync(40_000)
+      expect(await pending).toEqual({ ok: true, projects: [{ id: 7 }] })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("aborts at the next timeout once keepWaiting turns false", async () => {
+    vi.useFakeTimers()
+    try {
+      global.fetch = vi.fn((_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
+        }),
+      ) as unknown as typeof fetch
+      let reachable = true
+      let settled = false
+      const pending = fetchAccessibleProjectsResult("jwt", undefined, API, undefined, {
+        timeoutMs: 15_000,
+        keepWaiting: () => reachable,
+      })
+      void pending.then(() => { settled = true })
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(settled).toBe(false)
+      reachable = false
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await pending).toEqual({ ok: false, reason: "unreachable" })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("gives up at maxWaitMs even while keepWaiting still says reachable", async () => {
+    // The probe counts any HTTP answer (an edge error page, a captive portal)
+    // as reachable; a server that never answers must not hold the request for good.
+    vi.useFakeTimers()
+    try {
+      global.fetch = vi.fn((_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
+        }),
+      ) as unknown as typeof fetch
+      let settled = false
+      const pending = fetchAccessibleProjectsResult("jwt", undefined, API, undefined, {
+        timeoutMs: 15_000,
+        keepWaiting: () => true,
+        maxWaitMs: 40_000,
+      })
+      void pending.then(() => { settled = true })
+      await vi.advanceTimersByTimeAsync(39_000)
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(await pending).toEqual({ ok: false, reason: "unreachable" })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("caps the wait at DIRECTORY_MAX_WAIT_FACTOR timeouts by default", async () => {
+    vi.useFakeTimers()
+    try {
+      global.fetch = vi.fn((_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
+        }),
+      ) as unknown as typeof fetch
+      const pending = fetchAccessibleProjectsResult("jwt", undefined, API, undefined, {
+        timeoutMs: 15_000,
+        keepWaiting: () => true,
+      })
+      await vi.advanceTimersByTimeAsync(15_000 * DIRECTORY_MAX_WAIT_FACTOR)
+      expect(await pending).toEqual({ ok: false, reason: "unreachable" })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("does not time out a slow body once the server has answered", async () => {
+    // A large directory on a slow link: headers arrive quickly, the body takes
+    // longer than timeoutMs. The network is up, so this must not read as offline.
+    vi.useFakeTimers()
+    try {
+      global.fetch = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => ({
+        ok: true,
+        status: 200,
+        json: () =>
+          new Promise((resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
+            setTimeout(() => resolve({ projects: [{ id: 7 }] }), 20_000)
+          }),
+      })) as unknown as typeof fetch
+      const pending = fetchAccessibleProjectsResult("jwt", undefined, API, undefined, { timeoutMs: 15_000 })
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(await pending).toEqual({ ok: true, projects: [{ id: 7 }] })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("sends no abort signal without timeoutMs", async () => {
+    const fetchMock = mockFetch(200, { projects: [] })
+    global.fetch = fetchMock as unknown as typeof fetch
+    await fetchAccessibleProjectsResult("jwt", undefined, API)
+    expect(fetchMock.mock.calls[0][1]!.signal).toBeUndefined()
   })
 })
 

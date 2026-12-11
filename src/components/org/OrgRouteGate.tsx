@@ -18,13 +18,14 @@
  * `SignedOutWorkspace` (route-preserving sign-in link) before any org check,
  * matching OrgHome / OrgOverview / ProjectOverview / ProjectWorkspace.
  */
-import type { ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import { Link, Navigate, Outlet, useLocation, useParams } from "react-router-dom"
 import { AlertTriangle } from "lucide-react"
 import { useActiveOrg } from "@/context/OrgContext"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { usePlatformAdmin } from "@/hooks/usePlatformAdmin"
 import { orgKeyFromParam, ALL_ORGS_PARAM, orgHomePath, orgProjectsPath, parseOrgPath } from "@/lib/navigation/org-paths"
+import { offlineOrgViewPath } from "@/lib/offline/offline-org-view-path"
 import { AccountSwitcher } from "@/components/AccountSwitcher"
 import { Button } from "@/components/ui/button"
 import { NotFoundIcon } from "@/components/ui/empty"
@@ -37,11 +38,24 @@ export function OrgRouteGate() {
   const t = useT()
   const { orgId: orgIdParam } = useParams<{ orgId: string }>()
   const orgKey = orgKeyFromParam(orgIdParam)
-  const { orgs, guestOrgs, isLoading, accessibleProjectsLoading, error } = useActiveOrg()
+  const { orgs, guestOrgs, isLoading, accessibleProjectsLoading, error, offline } = useActiveOrg()
   const { session, loading: sessionLoading } = useFrontierSession()
   const { isAdmin: isPlatformAdmin, loading: platformAdminLoading } = usePlatformAdmin()
   const jwt = session?.jwt ?? null
   const location = useLocation()
+  // Desktop: the page last shown with the server's view. When the connection
+  // drops mid-session it stays mounted — the offline redirect below would
+  // unmount it and throw away whatever the user had typed — and only
+  // navigating to another server-only page leaves for the offline view.
+  // Forgotten once the user leaves it: coming back (Back, a link) remounts the
+  // page, so what it had loaded and what was typed are gone either way, and
+  // its requests would fail — the offline view is the better landing then.
+  const [onlinePath, setOnlinePath] = useState<string | null>(null)
+  if (!offline && !isLoading && !error && jwt && onlinePath !== location.pathname) {
+    setOnlinePath(location.pathname)
+  } else if (offline && onlinePath != null && onlinePath !== location.pathname) {
+    setOnlinePath(null)
+  }
 
   // Signed-out state: session finished loading but no JWT. Membership can't be
   // judged from empty org lists, and the not-found / error chrome is for
@@ -61,6 +75,19 @@ export function OrgRouteGate() {
 
   if (error) {
     return <OrgAccessProblem reason="error" detail={error} />
+  }
+
+  // Desktop, offline (cached org lists): only home, overview and projects have
+  // an offline view. Every other org page (teams, members, comments, settings,
+  // …) is server-only and would mount into failing requests, so it goes to the
+  // org's downloaded projects — the same mapping ExpiredSessionGate applies to
+  // an expired session. A page already open when the connection dropped is
+  // left alone (see `onlinePath`).
+  if (offline && onlinePath !== location.pathname) {
+    const target = offlineOrgViewPath(location.pathname)
+    if (target != null && target !== location.pathname) {
+      return <Navigate to={target} replace />
+    }
   }
 
   const isMember = orgs.some((o) => o.id === orgKey)

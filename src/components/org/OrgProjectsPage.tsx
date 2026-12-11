@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ATTENTION_PROJECT_SORT } from "@/lib/org/project-list-sort"
-import { Link, useNavigate } from "react-router-dom"
+import { Link, useNavigate, useParams } from "react-router-dom"
 import { AppShell } from "@/components/AppShell"
 import { OrgSidebar } from "./OrgSidebar"
 import { OrgBreadcrumb } from "./OrgBreadcrumb"
 import { useActiveOrg } from "@/context/OrgContext"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
+import { useHoldOnlineWhileOpen, useOfflineViewHold } from "@/hooks/useOfflineViewHold"
 import { ProjectCreateDialog } from "@/components/ProjectCreateDialog"
 import { OrgProjectsDataTable } from "./OrgProjectsDataTable"
+import { OfflineProjectsPage } from "./OfflineProjectsPage"
 import { ProjectSortMenu } from "./ProjectSortMenu"
 import {
   PM_FILTER_ALL,
@@ -50,6 +52,7 @@ import { Page, PageHeader } from "@/components/ui/page"
 import { Archive } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import { orgKeyFromParam } from "@/lib/navigation/org-paths"
 
 /**
  * Teams-style projects list for a single org: search, status filter, New project,
@@ -60,6 +63,18 @@ import { useI18n } from "@/lib/i18n/I18nProvider"
  * directory instead.
  */
 export function OrgProjectsPage() {
+  // Desktop: offline swaps to the downloaded projects — unless New project is
+  // open, which would take what the user typed with it (useOfflineViewHold).
+  const { showOffline, holdOnline } = useOfflineViewHold()
+  // The org comes from the route, not `activeOrgId`: that is set from the path
+  // in an effect, so the first render after moving between orgs still carries
+  // the previous id (or none) and would list another org's projects.
+  const orgKey = orgKeyFromParam(useParams<{ orgId: string }>().orgId)
+  const orgId = typeof orgKey === "number" ? orgKey : null
+  return showOffline ? <OfflineProjectsPage orgId={orgId} /> : <OrgProjectsOnline holdOnline={holdOnline} />
+}
+
+function OrgProjectsOnline({ holdOnline }: { holdOnline: (held: boolean) => void }) {
   const { t } = useI18n()
   const {
     activeOrg,
@@ -102,6 +117,8 @@ export function OrgProjectsPage() {
     rows: [],
   })
   const [directoryTick, setDirectoryTick] = useState(0)
+  const [createOpen, setCreateOpen] = useState(false)
+  useHoldOnlineWhileOpen(createOpen, holdOnline)
   // AQU-2654: ONE function for the life of the page. The table's rows are
   // drawn through callbacks that close over this, so when it was rebuilt on
   // every render (it closed over `portfolio`, a new object each time) every
@@ -352,6 +369,7 @@ export function OrgProjectsPage() {
                       <ProjectCreateDialog
                         orgId={activeOrgId}
                         onCreated={handleCreated}
+                        onOpenChange={setCreateOpen}
                         linkableProjects={accessibleProjects}
                       />
                     </div>

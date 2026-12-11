@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { render, screen } from "@testing-library/react"
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
+import { fireEvent, render, screen } from "@testing-library/react"
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom"
 import { OrgRouteGate } from "./OrgRouteGate"
 
 // AQU-790: guest orgs use the same `/orgs/:orgId` path convention as owned
@@ -18,6 +18,7 @@ const orgContext = vi.hoisted(() => ({
   isLoading: false,
   accessibleProjectsLoading: false,
   error: null as string | null,
+  offline: false,
 }))
 
 type FakeSession = { jwt: string; username: string; createdAt: string } | null
@@ -58,21 +59,39 @@ function LocationProbe() {
   return <output data-testid="location">{location.pathname}</output>
 }
 
-function renderGate(initialEntry: string) {
-  return render(
+/** In-app navigation (the gate stays mounted), as the sidebar links do. */
+function NavButtons() {
+  const navigate = useNavigate()
+  return (
+    <>
+      {["/orgs/7/teams", "/orgs/7/settings"].map((to) => (
+        <button key={to} type="button" onClick={() => { void navigate(to) }}>go {to}</button>
+      ))}
+    </>
+  )
+}
+
+function gateTree(initialEntry: string) {
+  return (
     <MemoryRouter initialEntries={[initialEntry]}>
       <Routes>
         <Route path="/orgs/:orgId" element={<OrgRouteGate />}>
           <Route index element={<div>ORG INDEX</div>} />
           <Route path="projects" element={<div>ORG PROJECTS</div>} />
           <Route path="settings" element={<div>ORG SETTINGS</div>} />
+          <Route path="teams" element={<div>ORG TEAMS</div>} />
           <Route path="assigned" element={<div>ORG ASSIGNED</div>} />
         </Route>
         <Route path="/this-computer" element={<div>THIS COMPUTER</div>} />
       </Routes>
       <LocationProbe />
-    </MemoryRouter>,
+      <NavButtons />
+    </MemoryRouter>
   )
+}
+
+function renderGate(initialEntry: string) {
+  return render(gateTree(initialEntry))
 }
 
 beforeEach(() => {
@@ -81,6 +100,7 @@ beforeEach(() => {
   orgContext.isLoading = false
   orgContext.accessibleProjectsLoading = false
   orgContext.error = null
+  orgContext.offline = false
   sessionState.session = { jwt: "jwt", username: "alice", createdAt: "x" }
   sessionState.loading = false
   platformAdmin.isAdmin = false
@@ -129,6 +149,49 @@ describe("OrgRouteGate (AQU-790 guest orgs)", () => {
     orgContext.orgs = [{ id: 7 }]
     renderGate("/orgs/7/settings")
     expect(screen.getByText("ORG SETTINGS")).toBeInTheDocument()
+  })
+
+  // Desktop, offline: only home/overview/projects have an offline view. The
+  // other org pages are server-only, and the offline sidebar still links them.
+  it("sends a member's server-only sub-route to the org's projects page when offline", () => {
+    orgContext.orgs = [{ id: 7 }]
+    orgContext.offline = true
+    renderGate("/orgs/7/settings")
+    expect(screen.queryByText("ORG SETTINGS")).not.toBeInTheDocument()
+    expect(screen.getByTestId("location")).toHaveTextContent("/orgs/7/projects")
+    expect(screen.getByText("ORG PROJECTS")).toBeInTheDocument()
+  })
+
+  // Going offline mid-session must not unmount the page the user is on (and
+  // any unsaved form in it); only leaving it for another server-only page
+  // redirects.
+  it("leaves a page that loaded online in place when the view goes offline", () => {
+    orgContext.orgs = [{ id: 7 }]
+    const { rerender } = renderGate("/orgs/7/settings")
+    expect(screen.getByText("ORG SETTINGS")).toBeInTheDocument()
+
+    orgContext.offline = true
+    rerender(gateTree("/orgs/7/settings"))
+    expect(screen.getByText("ORG SETTINGS")).toBeInTheDocument()
+    expect(screen.getByTestId("location")).toHaveTextContent("/orgs/7/settings")
+
+    fireEvent.click(screen.getByText("go /orgs/7/teams"))
+    expect(screen.queryByText("ORG TEAMS")).not.toBeInTheDocument()
+    expect(screen.getByTestId("location")).toHaveTextContent("/orgs/7/projects")
+
+    fireEvent.click(screen.getByText("go /orgs/7/settings"))
+    expect(screen.queryByText("ORG SETTINGS")).not.toBeInTheDocument()
+    expect(screen.getByTestId("location")).toHaveTextContent("/orgs/7/projects")
+  })
+
+  it("keeps the org index and projects routes when offline", () => {
+    orgContext.orgs = [{ id: 7 }]
+    orgContext.offline = true
+    const { unmount } = renderGate("/orgs/7")
+    expect(screen.getByText("ORG INDEX")).toBeInTheDocument()
+    unmount()
+    renderGate("/orgs/7/projects")
+    expect(screen.getByText("ORG PROJECTS")).toBeInTheDocument()
   })
 
   it("waits (no not-found) while the project directory is still loading", () => {

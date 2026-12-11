@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { Link, useNavigate } from "react-router-dom"
+import { Link, Navigate, useNavigate } from "react-router-dom"
 import { type ColumnDef } from "@tanstack/react-table"
 import { FolderKanban } from "lucide-react"
 import { AppShell } from "@/components/AppShell"
@@ -88,6 +88,16 @@ const METRIC_GROUP = "grid min-w-0 rounded-lg border bg-card text-card-foregroun
  * credits. The full searchable directory also lives on `/orgs/:id/projects`.
  */
 export function OrgOverview() {
+  const { offline } = useActiveOrg()
+  // Desktop, offline: stats and rollups are server-only; the projects page
+  // lists what's downloaded. Relative to this route, not `activeOrgId`: that
+  // comes from the path in an effect, so the first render can still carry the
+  // previous id (or none) and would mount the online page's server requests.
+  if (offline) return <Navigate to="../projects" replace />
+  return <OrgOverviewOnline />
+}
+
+function OrgOverviewOnline() {
   const { t } = useI18n()
   const { activeOrg, activeOrgId, accessibleProjects, isLoading: orgLoading } = useActiveOrg()
   const { session, loading: sessionLoading } = useFrontierSession()

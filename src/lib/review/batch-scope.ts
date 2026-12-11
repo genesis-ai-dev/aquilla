@@ -38,6 +38,22 @@ export function initialChapterScope(
   return chapters[0]
 }
 
+/**
+ * Where the dialog lands when "Whole book" is turned off.
+ *
+ * The chapter that was chosen before the button was pressed, so one click
+ * widens to the book and a second returns to where the reader was. A chapter
+ * the file no longer has falls back to the first one. A file with no chapters
+ * has only the whole book.
+ */
+export function chapterAfterWholeBook(
+  chapters: readonly string[],
+  chapterBefore: string | null | undefined,
+): string {
+  if (chapterBefore && chapterBefore !== WHOLE_BOOK && chapters.includes(chapterBefore)) return chapterBefore
+  return chapters[0] ?? WHOLE_BOOK
+}
+
 export function applyChapterScope<T extends { group?: string | null }>(
   cells: readonly T[],
   chapter: string | null | undefined,

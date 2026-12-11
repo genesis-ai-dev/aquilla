@@ -48,6 +48,7 @@ export const nav = defineNamespace({
     "nav.help.menuLabel": "Help & community",
     "nav.help.tour": "Take the tour",
     "nav.help.docs": "Help",
+    "nav.help.courses": "Courses",
     "nav.help.discord": "Discord server",
     "nav.help.contactSupport": "Contact support",
 
@@ -703,6 +704,9 @@ export const nav = defineNamespace({
       },
       "nav.help.docs": {
         description: "Dropdown item linking out to the external help/documentation site.",
+      },
+      "nav.help.courses": {
+        description: "Dropdown item linking to the same-origin Aquilla Courseware training hub (/courses/).",
       },
       "nav.help.discord": {
         description: "Dropdown item linking out to the community Discord server.",

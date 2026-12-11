@@ -4,6 +4,7 @@ import {
   ExternalLink,
   Mail,
   BookOpen,
+  GraduationCap,
   Map,
   MessageSquarePlus,
   ChevronDown,
@@ -127,6 +128,16 @@ export function HelpMenu({ compact = false, showTour = true }: HelpMenuProps) {
               <Home />
               {t("workspace.helpMenu.homepage")}
               <ExternalLink className="ml-auto opacity-60" />
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              className={HELP_ITEM_CLASS}
+              render={
+                // Hard <a>: /courses/ is served by the standalone aquilla-courses Worker.
+                <a href="/courses/" onClick={() => setOpen(false)} />
+              }
+            >
+              <GraduationCap />
+              {t("nav.help.courses")}
             </DropdownMenuItem>
             <DropdownMenuItem
               className={HELP_ITEM_CLASS}

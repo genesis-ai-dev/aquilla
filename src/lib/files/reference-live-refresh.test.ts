@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { changesReferenceRead, createReferenceLiveRefresher } from "./reference-live-refresh"
+import { changesReferenceRead, createReferenceLiveRefresher, pairingsKey, pairingsKeyReference, referenceReadsFor } from "./reference-live-refresh"
 
 describe("createReferenceLiveRefresher", () => {
   beforeEach(() => { vi.useFakeTimers() })
@@ -57,5 +57,40 @@ describe("changesReferenceRead", () => {
     expect(changesReferenceRead({ kind: "cell.retime", file: "s" })).toBe(true)
     expect(changesReferenceRead({ kind: "cell.link.set", file: "s" })).toBe(true)
     expect(changesReferenceRead({ kind: "target.cell.commit" })).toBe(false)
+  })
+})
+
+describe("referenceReadsFor: pairings stored on either file of the link", () => {
+  const open = { openFileId: "dub", refersTo: ["subs", "notes"], pairedReferenceId: "subs" }
+
+  it("a pairing stored on the reference's side re-reads the reference (its lines and pairings)", () => {
+    expect(referenceReadsFor({ kind: "cell.link.set", file: "subs" }, open)).toEqual(["subs"])
+  })
+
+  it("a pairing stored on the open file's side re-reads the pairings with the reference lined up with", () => {
+    const keys = referenceReadsFor({ kind: "cell.link.set", file: "dub" }, open)
+    expect(keys).toEqual([pairingsKey("subs")])
+    expect(pairingsKeyReference(keys[0])).toBe("subs")
+  })
+
+  it("other changes to the open file re-read no reference", () => {
+    expect(referenceReadsFor({ kind: "target.cell.commit", file: "dub" }, open)).toEqual([])
+    expect(referenceReadsFor({ kind: "cell.link.set", file: "dub" }, { ...open, pairedReferenceId: null })).toEqual([])
+  })
+
+  it("a file the open one does not refer to re-reads nothing; a plain reference re-reads its lines", () => {
+    expect(referenceReadsFor({ kind: "cell.link.set", file: "elsewhere" }, open)).toEqual([])
+    expect(referenceReadsFor({ kind: "target.cell.commit", file: "notes" }, open)).toEqual(["notes"])
+    expect(pairingsKeyReference("notes")).toBeNull()
+  })
+
+  it("someone else's pairings on the open file refresh by themselves, once per burst", () => {
+    vi.useFakeTimers()
+    const refresh = vi.fn()
+    const r = createReferenceLiveRefresher({ refresh, delayMs: 1000 })
+    for (let i = 0; i < 4; i++) for (const k of referenceReadsFor({ kind: "cell.link.set", file: "dub" }, open)) r.changed(k)
+    vi.advanceTimersByTime(1000)
+    expect(refresh.mock.calls).toEqual([[pairingsKey("subs")]])
+    vi.useRealTimers()
   })
 })

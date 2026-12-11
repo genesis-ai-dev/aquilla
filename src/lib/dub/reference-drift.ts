@@ -6,8 +6,8 @@
 //     per-line "subtitle changed" rule, `subtitleChangedSincePull`), counting
 //     only those still untouched, since those are what Pull again refills;
 //   - "N lines not paired" → Re-pair: pairings the auto-pairing would make
-//     where a line has no pair now (a line the reference gained, or one whose
-//     partner it lost). Re-pair from the card writes exactly these, so the
+//     between lines that both have no pair now (a line the reference gained,
+//     or one whose partner it lost). Re-pair from the card writes exactly these, so the
 //     count and the action never disagree, and it never unpairs anything.
 //
 // Pure.
@@ -40,12 +40,12 @@ export function linesChangedSincePull({ lines, pulled, textForCue, subtitles, un
   return out
 }
 
-const key = (textCellId: string, cueCellId: string) => `${textCellId} ${cueCellId}`
-
 /**
- * The pairings `wanted` (autoPairs) would add where one of the two lines has
- * no pair now. A line paired by hand elsewhere keeps its pair: nothing here is
- * ever unpaired.
+ * The pairings `wanted` (autoPairs) would add between two lines that BOTH
+ * have no pair now. A line that has a pair (made by hand or not) never gets
+ * another from here, so a hand pairing is never joined by a second partner;
+ * and nothing here is ever unpaired. (A whole Re-pair is the way to redo
+ * pairs that exist.)
  */
 export function newPairsForUnpaired(
   wanted: readonly CueLinkPlan[],
@@ -53,7 +53,5 @@ export function newPairsForUnpaired(
 ): CueLinkPlan[] {
   const textPaired = new Set(current.map((l) => l.fromCellId))
   const cuePaired = new Set(current.map((l) => l.toCellId))
-  const held = new Set(current.map((l) => key(l.fromCellId, l.toCellId)))
-  return wanted.filter((p) =>
-    !held.has(key(p.textCellId, p.cueCellId)) && (!textPaired.has(p.textCellId) || !cuePaired.has(p.cueCellId)))
+  return wanted.filter((p) => !textPaired.has(p.textCellId) && !cuePaired.has(p.cueCellId))
 }

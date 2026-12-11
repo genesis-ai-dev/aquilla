@@ -36,11 +36,19 @@ describe("newPairsForUnpaired", () => {
   const plan = (textCellId: string, cueCellId: string): CueLinkPlan => ({ textCellId, cueCellId, confidence: 0.9, basis: "words" })
   const link = (fromCellId: string, toCellId: string) => ({ fromCellId, toCellId })
 
-  it("only pairs that give a pair to a line that has none", () => {
+  it("only pairs two lines that both have no pair", () => {
     const wanted = [plan("s1", "d1"), plan("s2", "d2"), plan("s3", "d3"), plan("s1", "d3")]
-    // s2/d2 paired differently by hand; s3 is a line the reference gained.
+    // s2/d2 paired differently by hand; s3 and d3 are lines with no pair.
     const current = [link("s1", "d1"), link("s2", "d9"), link("s8", "d2")]
-    expect(newPairsForUnpaired(wanted, current).map((p) => `${p.textCellId}-${p.cueCellId}`)).toEqual(["s3-d3", "s1-d3"])
+    expect(newPairsForUnpaired(wanted, current).map((p) => `${p.textCellId}-${p.cueCellId}`)).toEqual(["s3-d3"])
+  })
+
+  it("a line paired by hand to another line never gets a second pair, from either side", () => {
+    // d5 was paired by hand to s9; s5 by hand to d8. The matcher wants s5-d5
+    // and s6-d5 and s5-d6: each would give a hand-paired line a second partner.
+    const wanted = [plan("s5", "d5"), plan("s6", "d5"), plan("s5", "d6")]
+    const current = [link("s9", "d5"), link("s5", "d8")]
+    expect(newPairsForUnpaired(wanted, current)).toEqual([])
   })
 
   it("a line whose partner the reference lost counts again", () => {

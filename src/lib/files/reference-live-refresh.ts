@@ -26,6 +26,36 @@ export function changesReferenceRead(frame: AppliedFrameLike): boolean {
   return Boolean(frame.file)
 }
 
+/** The refresher key for re-reading only the pairings with a reference. */
+export const pairingsKey = (referenceId: string) => `pairings:${referenceId}`
+/** The reference whose pairings a key names, or null for a file's lines. */
+export const pairingsKeyReference = (key: string): string | null =>
+  key.startsWith("pairings:") ? key.slice("pairings:".length) : null
+
+/**
+ * What an applied event re-reads while `openFileId` is open: a change to a
+ * file it refers to re-reads that file (its lines, and for the reference
+ * lined up with, the pairings too). A pairing is stored on ONE of its two
+ * files, whichever side the pairs already go (pairing-view.ts), so a pairing
+ * written on the open file's side arrives as a change to the open file: that
+ * re-reads the pairings with the reference lined up with (not its lines).
+ */
+export function referenceReadsFor(
+  frame: AppliedFrameLike,
+  { openFileId, refersTo, pairedReferenceId }: {
+    openFileId: string | null
+    refersTo: readonly string[]
+    pairedReferenceId: string | null
+  },
+): string[] {
+  if (!changesReferenceRead(frame)) return []
+  if (refersTo.includes(frame.file!)) return [frame.file!]
+  if (frame.file === openFileId && frame.kind === "cell.link.set" && pairedReferenceId) {
+    return [pairingsKey(pairedReferenceId)]
+  }
+  return []
+}
+
 export interface ReferenceLiveRefresherOptions {
   /** Quiet time after the last change before re-reading. */
   delayMs?: number

@@ -280,7 +280,7 @@ import { ExtensionsBar } from "./tools/ExtensionsBar"
 import { useToolsMount } from "./tools/ToolsMountContext"
 import { STANDARD_EDITOR } from "@/lib/tools/editor-choice"
 import { publishProjectApplied } from "@/lib/tools/project-applied-bus"
-import { changesReferenceRead, createReferenceLiveRefresher } from "@/lib/files/reference-live-refresh"
+import { changesReferenceRead, createReferenceLiveRefresher, pairingsKeyReference, referenceReadsFor, type AppliedFrameLike } from "@/lib/files/reference-live-refresh"
 import { CloneVoiceModalHost as CloneVoiceModalHostImpl } from "./voice/CloneVoiceModalHost"
 import { VoicePlaybackBar } from "./voice/VoicePlaybackBar"
 import { startQueue, getQueueState, seekQueueToTime, setQueueTimingMode,
@@ -373,7 +373,7 @@ import { cellLabelStepHandlers, recordCellLabelStep } from "@/lib/history/label-
 import { sourceStepHandlers } from "@/lib/history/source-steps"
 import { recordingLinesStepHandlers } from "@/lib/history/recording-lines-steps"
 import { rowStepHandlers } from "@/lib/history/row-steps"
-import { correctTimebaseOnLink, timebaseNotice, timebaseStepHandlers, type LinkTimebasePlan, type TimebaseStepContext } from "@/lib/timeline/timebase-on-link"
+import { correctTimebaseOnLink, timebaseNotice, timebaseStepHandlers, withLandedTimes, type LinkTimebasePlan, type TimebaseStepContext } from "@/lib/timeline/timebase-on-link"
 import { HistoryPanel as HistoryPanelImpl } from "./history/HistoryPanel"
 import { editStepHandlers } from "@/lib/history/edit-steps"
 import { TrackWriteNotes, trackStepHandlers, trackFieldsOf, type TrackFields, type TrackTake } from "@/lib/history/track-steps"
@@ -400,7 +400,7 @@ import {
   buildProjectAwareMinter,
 } from "@/lib/sync/cqrs-bridge"
 import { canHarmonize, emitCastAssign, emitCellLabelSet, emitSourceCellCommit, emitCellHarmonize, emitSourceCellVisibilitySet, emitTargetCellCommit, emitTargetCellCommits, emitCellBacktranslationSet, emitCellGlossSet, emitFileRename, emitFileCorpusSet, emitFileReorder, emitFileDelete, emitFileRestore, emitCellValidate, emitCellAudioValidate, emitCellUnvalidate, emitCellAudioUnvalidate, emitCellAudioSelect, emitCellAudioDeselect, emitSourceCellRestore, emitCellRetime, emitCellLaneRetime, emitCellAudioTrim, emitCellAudioGain, emitCellAudioEven, emitCellAudioMeasure, emitCellAudioPlace, emitCellAudioCut, emitCellAudioUncut, emitCellAudioRemove, emitCellAudioRename, emitCellLinkSet, emitFileVideoSet, emitFileDeliversSet, emitFileReferencesSet, emitFileTimebaseSet, emitFileTimingSet, emitFileTrackSet, emitFileMilestoneSet, emitFileMilestoneRemove, emitTermCreate, emitTermUpdate, enqueueEvents } from "@/lib/sync/events-emit"
-import { pairedLineCounts, type CueLinkPlan } from "@/lib/timeline/cue-links"
+import { pairedLineCounts, type CueLinkPlan, type LinkableCue } from "@/lib/timeline/cue-links"
 import { linesChangedSincePull, newPairsForUnpaired } from "@/lib/dub/reference-drift"
 import type { CharacterAssignmentPlan } from "@/lib/import/character-sheet"
 import { postSplitCastCopies, resolveCellEditingFloor, resolveTimingLocked } from "@/lib/sync/project-settings"
@@ -5803,7 +5803,7 @@ export function ProjectWorkspace() {
   // Sam, Dec 11: a referenced file's lines update by themselves. The project
   // socket below reports each change by file; these are set where the
   // reference reads are (useDubLinkedText / useReferencedFileLines).
-  const referenceChangedRef = useRef<(fileId: string) => void>(() => {})
+  const referenceChangedRef = useRef<(frame: AppliedFrameLike) => void>(() => {})
   const referencesResyncRef = useRef<() => void>(() => {})
   // Matt's QA (2026-08-21): unlocking the timings must free the AUDIO VTT's
   // chips too, not only the subtitle rows — Sam's original ruling on the lock.
@@ -10829,7 +10829,7 @@ export function ProjectWorkspace() {
                 timelineTextRefreshRef.current(msg.file)
               }
               if (msg.project === pid && changesReferenceRead({ kind: msg.kind, file: msg.file })) {
-                referenceChangedRef.current(msg.file!)
+                referenceChangedRef.current({ kind: msg.kind, file: msg.file })
               }
               if (msg.file && msg.project === pid && (
                 msg.kind?.startsWith('source.cell.') ||
@@ -15796,11 +15796,16 @@ export function ProjectWorkspace() {
    * rather than re-stated (~650 events otherwise), and the ones it no longer
    * wants are unlinked out loud, because silence would leave them standing.
    */
-  const handleRepairAllCueLinks = useCallback(async (scope: "all" | "unpaired" = "all") => {
+  const handleRepairAllCueLinks = useCallback(async (
+    scope: "all" | "unpaired" = "all",
+    /** The open file's lines to pair, when the caller knows them better than
+     *  the store does yet (the link step: the times it just corrected). */
+    heardLines?: readonly LinkableCue[],
+  ) => {
     // COMEANDSEE batch 1 (D4): from either file of the pair. On a Dub, its
     // own lines are the heard lines and the read subtitles the text.
     const textCells = pairedReference ? dubSubtitleCells : null
-    const heard = pairedReference ? cellStore.getAllSummaries() : audioCues
+    const heard = pairedReference ? (heardLines ?? cellStore.getAllSummaries()) : audioCues
     if (!project?.id || !activeFile || !pairSubtitlesId || !pairDubId || !heard) return
     setCueLinksPending(true)
     try {
@@ -16058,6 +16063,8 @@ export function ProjectWorkspace() {
       description: t(notice.key, { seconds: notice.seconds }),
     })
   }, [t])
+  const lineUpPairNowRef = useRef({ repair: handleRepairAllCueLinks, linkCount: 0, canLineUp: false, pairedReferenceId: null as string | null })
+  lineUpPairNowRef.current = { repair: handleRepairAllCueLinks, linkCount: dubLinked.linkRows.length, canLineUp, pairedReferenceId: pairedReference?.id ?? null }
   const startLineUp = useCallback(async (refId: string) => {
     setLineUpOpen(false)
     const fileId = activeFileId
@@ -16081,21 +16088,30 @@ export function ProjectWorkspace() {
     const ctx = timebaseCtxRef.current
     const reference = pairedReference
     void (async () => {
+      // The lines as read now; the pairing below reads them with the times
+      // the correction wrote (withLandedTimes), never the times before it.
+      const lines = cellStore.getAllSummaries()
+      let heard: LinkableCue[] | undefined
       if (ctx) {
         try {
-          const plan = await correctTimebaseOnLink({
+          const out = await correctTimebaseOnLink({
             fileId: pending.target,
             fileName: activeFileNameRef.current,
-            lines: cellStore.getAllSummaries(),
+            lines,
             referenceLines: dubSubtitleCells,
             recorded: activeFile?.audioVttTimebase ?? null,
           }, ctx)
-          if (plan) announceTimebase(plan, reference ? fileDisplayName(reference) : "")
+          if (out) heard = withLandedTimes(lines, out.landed)
+          if (out?.complete) announceTimebase(out.plan, reference ? fileDisplayName(reference) : "")
         } catch (e) {
           console.warn("[timebase] correction on linking failed", e)
         }
       }
-      if (dubLinked.linkRows.length === 0 && canLineUp) await handleRepairAllCueLinks()
+      // The correction awaited the server: read the pairings and the re-pair
+      // as they are now, not as they were when this began.
+      const now = lineUpPairNowRef.current
+      if (activeFileIdRef.current !== pending.target || now.pairedReferenceId !== pending.ref) return
+      if (now.linkCount === 0 && now.canLineUp) await now.repair("all", heard)
       setCharacterCheckOpen(false)
       setCheckOpen(false)
       setCueLinkDrawerOpen(true)
@@ -16145,7 +16161,14 @@ export function ProjectWorkspace() {
   // re-reads that file (the Refresh path), once per burst of edits. Offline,
   // or with the socket down, nothing arrives: Refresh stays, and a reconnect
   // re-reads every reference once.
-  const refreshReferenceRead = (fileId: string) => {
+  const refreshReferenceRead = (key: string) => {
+    // A pairing written on this file's side: only the pairings are re-read.
+    const pairingsOf = pairingsKeyReference(key)
+    if (pairingsOf != null) {
+      if (pairingsOf === pairedReference?.id) dubLinked.refreshLinks()
+      return
+    }
+    const fileId = key
     if (fileId === pairedReference?.id) {
       void dubLinked.reload()
       dubLinked.refreshLinks()
@@ -16159,8 +16182,12 @@ export function ProjectWorkspace() {
     refresh: (fileId) => refreshReferenceReadRef.current(fileId),
   }))
   useEffect(() => () => referenceLiveRefresher.cancel(), [referenceLiveRefresher, activeFileId])
-  referenceChangedRef.current = (fileId) => {
-    if (fileRefs.refersTo.some((f) => f.id === fileId)) referenceLiveRefresher.changed(fileId)
+  referenceChangedRef.current = (frame) => {
+    for (const key of referenceReadsFor(frame, {
+      openFileId: activeFileId,
+      refersTo: fileRefs.refersTo.map((f) => f.id),
+      pairedReferenceId: pairedReference?.id ?? null,
+    })) referenceLiveRefresher.changed(key)
   }
   referencesResyncRef.current = () => {
     for (const f of fileRefs.refersTo) referenceLiveRefresher.changed(f.id)

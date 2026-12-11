@@ -139,10 +139,20 @@ export interface TimebaseStepContext {
 
 const same = (a: LineTiming | null, b: LineTiming) => a != null && a.startMs === b.startMs && a.endMs === b.endMs
 
+/** What a correction on linking did. */
+export interface LinkTimebaseOutcome {
+  plan: LinkTimebasePlan
+  /** The lines that moved, with the times they now hold (all of `plan.moves`
+   *  unless some were refused). Pairing after the correction reads these. */
+  landed: LineMove[]
+  /** Every line moved and the correction is recorded (the notice says so). */
+  complete: boolean
+}
+
 /**
  * Correct a file's line times on linking, when the check says so, as one
- * history step. Resolves the plan it carried out, or null when it did
- * nothing (no permission, nothing to correct, or the retimes were refused).
+ * history step. Resolves what it carried out, or null when it moved nothing
+ * (no permission, nothing to correct, or every retime was refused).
  */
 export async function correctTimebaseOnLink(
   args: {
@@ -153,7 +163,7 @@ export async function correctTimebaseOnLink(
     recorded: RecordedTimebase | null | undefined
   },
   ctx: TimebaseStepContext,
-): Promise<LinkTimebasePlan | null> {
+): Promise<LinkTimebaseOutcome | null> {
   if (!ctx.mayMoveTimes()) return null
   const plan = planLinkTimebase(args)
   if (!plan) return null
@@ -173,13 +183,30 @@ export async function correctTimebaseOnLink(
     lane: null,
   })
   // A file only part-corrected is not recorded as corrected.
-  if (landed.length < plan.moves.length) return null
+  if (landed.length < plan.moves.length) return { plan, landed, complete: false }
   try {
     await ctx.writeTimebase(args.fileId, plan.timebase)
   } catch (e) {
     console.warn("[timebase] the correction's record was not saved", e)
   }
-  return plan
+  return { plan, landed, complete: true }
+}
+
+/**
+ * `lines` with the times a correction just wrote (ms → seconds), so the
+ * pairing that follows linking compares on corrected times without waiting
+ * for a re-read of the file. Lines not moved are returned as they are.
+ */
+export function withLandedTimes<T extends { id: string; startTime?: number | null; endTime?: number | null }>(
+  lines: readonly T[],
+  landed: readonly LineMove[],
+): T[] {
+  if (landed.length === 0) return [...lines]
+  const at = new Map(landed.map((m) => [m.cellId, m.after]))
+  return lines.map((l) => {
+    const t = at.get(l.id)
+    return t ? { ...l, startTime: t.startMs / 1000, endTime: t.endMs / 1000 } : l
+  })
 }
 
 /**

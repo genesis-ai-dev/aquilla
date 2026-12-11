@@ -3423,3 +3423,5 @@ CREATE TABLE IF NOT EXISTS account_security_attempts (
 ALTER TABLE users ADD COLUMN IF NOT EXISTS created_by_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS created_in_org_id BIGINT;
 ALTER TABLE password_reset_tokens ADD COLUMN IF NOT EXISTS origin TEXT;
+-- An admin approval references the account factor without copying its seed.
+ALTER TABLE admin_totp ADD COLUMN IF NOT EXISTS account_generation TEXT;

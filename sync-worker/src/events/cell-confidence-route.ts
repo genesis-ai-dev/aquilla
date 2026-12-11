@@ -19,7 +19,7 @@
 // incremental k-NN graph. Auth: sync-token JWT scoped to `projectId`.
 
 import { verifyTokenForProject } from "../auth"
-import { sameFileSql } from "./cell-lookup-sql"
+import { sameFileSql } from "../../../db/shared/cell-lookup-sql"
 import { makeVerifiedProjectId, queryFileSourceNeighbors } from "./scoped-search"
 import { lexicalConfidence } from "../lib/confidence/lexical-confidence"
 import { loadVirtualSourceFile, type ManifestR2Bucket } from "../../../db/shared/virtual-source-store"

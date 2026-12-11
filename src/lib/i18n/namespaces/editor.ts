@@ -780,6 +780,9 @@ export const editor = defineNamespace({
       other: "+{count} minor edits",
     }),
     "editor.history.author": "by {author}",
+    "editor.history.currentBadge": "Current",
+    "editor.history.justNow": "Just now",
+    "editor.history.yesterday": "Yesterday",
     "editor.history.currentMarker": "· current",
     "editor.history.bumpedMarker": "· bumped by a concurrent edit",
     "editor.history.examples": plural({
@@ -7593,6 +7596,9 @@ export const editor = defineNamespace({
             "in a heavier weight, so it must stay a placeholder.",
         },
       },
+      "editor.history.currentBadge": { description: "Badge on the revision used by the cell." },
+      "editor.history.justNow": { description: "Edit made within the last minute today." },
+      "editor.history.yesterday": { description: "Edit made on the previous local calendar day." },
       "editor.history.currentMarker": {
         description:
           "Marker appended to the attribution line of the entry that IS the cell's " +

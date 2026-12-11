@@ -6,6 +6,7 @@ mod fs_bridge;
 mod hot_bundle;
 mod keychain;
 mod llm_proxy;
+mod local_folder_sync;
 mod paratext;
 mod repo_root;
 mod shutdown_guard;
@@ -136,6 +137,7 @@ pub fn run() {
             app.manage(shutdown_guard::ShutdownGuardState::new());
             app.manage(app_update::AppUpdateState::default());
             app.manage(paratext::ParatextWatchers::default());
+            app.manage(local_folder_sync::LocalFolderWatchers::default());
 
             Ok(())
         })
@@ -182,6 +184,11 @@ pub fn run() {
                     paratext::paratext_watch,
                     paratext::paratext_unwatch,
                     paratext::paratext_is_running,
+                    local_folder_sync::local_folder_list,
+                    local_folder_sync::local_folder_read,
+                    local_folder_sync::local_folder_write,
+                    local_folder_sync::local_folder_watch,
+                    local_folder_sync::local_folder_unwatch,
                     hot_bundle::check_bundle_update,
                     hot_bundle::bundle_booted,
                     hot_bundle::get_bundle_status,
@@ -228,6 +235,11 @@ pub fn run() {
                     paratext::paratext_watch,
                     paratext::paratext_unwatch,
                     paratext::paratext_is_running,
+                    local_folder_sync::local_folder_list,
+                    local_folder_sync::local_folder_read,
+                    local_folder_sync::local_folder_write,
+                    local_folder_sync::local_folder_watch,
+                    local_folder_sync::local_folder_unwatch,
                     hot_bundle::check_bundle_update,
                     hot_bundle::bundle_booted,
                     hot_bundle::get_bundle_status,

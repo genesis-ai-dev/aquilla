@@ -278,6 +278,7 @@ import { ExtensionsBar } from "./tools/ExtensionsBar"
 import { useToolsMount } from "./tools/ToolsMountContext"
 import { STANDARD_EDITOR } from "@/lib/tools/editor-choice"
 import { publishProjectApplied } from "@/lib/tools/project-applied-bus"
+import { changesReferenceRead, createReferenceLiveRefresher } from "@/lib/files/reference-live-refresh"
 import { CloneVoiceModalHost as CloneVoiceModalHostImpl } from "./voice/CloneVoiceModalHost"
 import { VoicePlaybackBar } from "./voice/VoicePlaybackBar"
 import { startQueue, getQueueState, seekQueueToTime, setQueueTimingMode,
@@ -5795,6 +5796,11 @@ export function ProjectWorkspace() {
     getToken: getTokenForFile,
   })
   const timelineTextRefreshRef = useRef<(fileId?: string) => void>(() => {})
+  // Sam, Dec 11: a referenced file's lines update by themselves. The project
+  // socket below reports each change by file; these are set where the
+  // reference reads are (useDubLinkedText / useReferencedFileLines).
+  const referenceChangedRef = useRef<(fileId: string) => void>(() => {})
+  const referencesResyncRef = useRef<() => void>(() => {})
   // Matt's QA (2026-08-21): unlocking the timings must free the AUDIO VTT's
   // chips too, not only the subtitle rows — Sam's original ruling on the lock.
   // Same event the re-import reconcile emits (`cell.retime` against the hidden
@@ -10744,6 +10750,9 @@ export function ProjectWorkspace() {
           refreshComments,
           refreshAllFilesProgress: () => refreshAllFilesProgressRef.current(),
         })
+        // Changes to a referenced file broadcast while the socket was down
+        // are gone too: re-read the references once.
+        referencesResyncRef.current()
       })
       reconciler = createWsReconciler(
         {
@@ -10813,6 +10822,9 @@ export function ProjectWorkspace() {
             if (msg.t === "event.applied") {
               if (msg.project === pid && msg.file && msg.cell) {
                 timelineTextRefreshRef.current(msg.file)
+              }
+              if (msg.project === pid && changesReferenceRead({ kind: msg.kind, file: msg.file, ownWrite: isOwnWriteEcho(msg, currentUsername) })) {
+                referenceChangedRef.current(msg.file!)
               }
               if (msg.file && msg.project === pid && (
                 msg.kind?.startsWith('source.cell.') ||
@@ -16075,6 +16087,30 @@ export function ProjectWorkspace() {
     enabled: editorFirstPaint,
     getToken: getTokenForFile,
   })
+  // Sam, Dec 11: while this file is open, a change to a file it refers to
+  // re-reads that file (the Refresh path), once per burst of edits. Offline,
+  // or with the socket down, nothing arrives: Refresh stays, and a reconnect
+  // re-reads every reference once.
+  const refreshReferenceRead = (fileId: string) => {
+    if (fileId === pairedReference?.id) {
+      void dubLinked.reload()
+      dubLinked.refreshLinks()
+    } else if (otherReferenceIds.includes(fileId)) {
+      referencedLines.reload(fileId)
+    }
+  }
+  const refreshReferenceReadRef = useRef(refreshReferenceRead)
+  refreshReferenceReadRef.current = refreshReferenceRead
+  const [referenceLiveRefresher] = useState(() => createReferenceLiveRefresher({
+    refresh: (fileId) => refreshReferenceReadRef.current(fileId),
+  }))
+  useEffect(() => () => referenceLiveRefresher.cancel(), [referenceLiveRefresher, activeFileId])
+  referenceChangedRef.current = (fileId) => {
+    if (fileRefs.refersTo.some((f) => f.id === fileId)) referenceLiveRefresher.changed(fileId)
+  }
+  referencesResyncRef.current = () => {
+    for (const f of fileRefs.refersTo) referenceLiveRefresher.changed(f.id)
+  }
   const referenceLanes = useMemo<ReferenceLaneProps[]>(() => {
     const out: ReferenceLaneProps[] = []
     for (const file of fileRefs.refersTo) {

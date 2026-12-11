@@ -422,6 +422,7 @@ export const nav = defineNamespace({
     // -- OutboxInspectorPopover --
     "nav.outbox.popoverAriaLabel": "Pending changes",
     "nav.outbox.title": "Pending changes",
+    "nav.outbox.verifyToSync": "Verify to sync",
     "nav.outbox.allSynced": "All synced",
     "nav.outbox.pendingCount": "{count} pending",
     "nav.outbox.failedCount": "{count} failed",
@@ -1753,6 +1754,7 @@ export const nav = defineNamespace({
       "nav.outbox.popoverAriaLabel": {
         description: "Accessible label for the whole outbox popover panel.",
       },
+      "nav.outbox.verifyToSync": { description: "Button beside the queue status for an admin to verify and send held edits." },
       "nav.outbox.title": {
         description: "Heading at the top of the outbox popover.",
       },

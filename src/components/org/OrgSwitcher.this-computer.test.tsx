@@ -72,6 +72,15 @@ describe("OrgSwitcher — This computer", () => {
     expect(localStorage.getItem("org:active")).toBe("1")
   })
 
+  it.each(["/this-computer", "/paratext", "/paratext/project", "/paratext/book", "/paratext/open"])("opens the selected workspace from %s", async (path) => {
+    tauri.on = true
+    await renderAt(path)
+    await act(async () => { screen.getByRole("combobox", { name: /organization switcher/i }).click() })
+    const org = await screen.findByRole("option", { name: /acme/i })
+    await act(async () => { org.click() })
+    await waitFor(() => expect(screen.getByTestId("loc").textContent).toBe("/orgs/1"))
+  })
+
   it("reads as the selected scope on this-computer routes, including the Paratext pages", async () => {
     tauri.on = true
     await renderAt("/paratext")

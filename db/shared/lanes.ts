@@ -718,14 +718,15 @@ export async function insertTargetLane(
     /** Media redesign slice 1: what it delivers. Omitted, the column's default (Text). */
     delivers?: LaneDelivers
   },
+  afterInsert?: (tx: AquillaDb, laneId: string) => Promise<void>,
 ): Promise<void> {
   const existing = await listProjectLanes(db, projectId)
   const position = existing.reduce((max, row) => Math.max(max, row.position), -1) + 1
   const delivers = lane.delivers ?? "text"
   // The new language owes every file from now on: its progress rows land with
   // it, or each reader would count it short until every file was next edited.
-  await db.batch([
-    db
+  const insert = (target: AquillaDb) =>
+    target
       .prepare(
         `INSERT INTO lanes (id, project_id, role, language, name, lang_code, legacy_tag, position,
                             delivers, records_audio)
@@ -734,9 +735,17 @@ export async function insertTargetLane(
       .bind(
         lane.id, projectId, lane.language, lane.name, lane.langCode, lane.legacyTag, position,
         delivers, deliversRecordsAudio(delivers),
-      ),
-    seedLaneProgressStmt(db, projectId),
-  ])
+      )
+  if (afterInsert) {
+    if (!db.transaction) throw new Error("Lane creation with grants requires a transaction")
+    await db.transaction(async (tx) => {
+      await insert(tx).run()
+      await seedLaneProgressStmt(tx, projectId).run()
+      await afterInsert(tx, lane.id)
+    })
+    return
+  }
+  await db.batch([insert(db), seedLaneProgressStmt(db, projectId)])
 }
 
 /**
@@ -760,6 +769,7 @@ export async function createTargetLane(
     /** Media redesign slice 1: what the new language delivers. Omitted, Text. */
     delivers?: LaneDelivers
   },
+  afterInsert?: (tx: AquillaDb, laneId: string) => Promise<void>,
 ): Promise<
   | { ok: true; laneId: string; language: string; name: string | null; legacyTag: string; langCode: string | null }
   | { ok: false; problem: NewTargetLaneProblem }
@@ -783,7 +793,7 @@ export async function createTargetLane(
       langCode: plan.langCode,
       legacyTag: plan.legacyTag,
       delivers: input.delivers,
-    })
+    }, afterInsert)
     return {
       inserted: true as const,
       laneId,

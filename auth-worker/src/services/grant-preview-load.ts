@@ -10,9 +10,11 @@
 import type { AccessGrant, GrantScope, GrantSource } from "../../../db/shared/access-grants"
 import { laneDisplayNameSql } from "../../../db/shared/lanes"
 import { laneReadWallEnabled } from "../../../src/lib/lanes/read-wall"
+import { enforceRateLimit, userRateLimitIdentifier } from "../../../db/shared/rate-limit"
 import type { Env } from "../types"
 import type { ViewerScope } from "./access-payload"
 import type { Granter, GrantTarget, OrgWorld } from "./grant-preview"
+import { lookupUserByUsername } from "./user-lookup"
 
 export async function loadGrantWorld(env: Env, vs: ViewerScope, orgId: number): Promise<{ world: OrgWorld; granter: Granter } | null> {
   const org = await env.AQUILLA_PG.prepare("SELECT id, name FROM organizations WHERE id = ?")
@@ -157,4 +159,52 @@ export async function loadGrantTarget(env: Env, orgId: number, userId: number): 
   const isOrgMember = memberRow != null
   if (!isOrgMember && grants.length === 0 && laneGrants.length === 0) return null
   return { kind: "account", userId: String(userId), displayName: user.username, isOrgMember, grants, laneGrants }
+}
+
+type AccountTarget = Extract<GrantTarget, { kind: "account" }>
+
+/** Same size as GET /users/lookup's window: naming an account confirms it exists, so it must not be bulk-walkable. */
+const NAMED_PERSON_MAX_PER_WINDOW = 60
+
+export type NamedTarget =
+  | {
+      ok: true
+      /** What the granter may be told about: their own roster's facts, or an account holding nothing here. */
+      shown: AccountTarget
+      /** What the account really holds in this org. The write decides by this. */
+      actual: AccountTarget
+      /** Not on the granter's People lens. */
+      offRoster: boolean
+    }
+  | { ok: false; reason: "not_found" | "rate_limited" }
+
+/**
+ * A person the granter NAMED by exact username instead of picking from their
+ * People lens: usually someone outside the organization.
+ *
+ * Someone who does hold access here, in a place this granter cannot see, is
+ * `shown` exactly like a stranger. A different answer would tell a Project
+ * lead who belongs to an org whose roster is hidden from them.
+ */
+export async function loadNamedTarget(
+  env: Env,
+  orgId: number,
+  callerId: number,
+  username: string,
+  rosterUserIds: ReadonlySet<string>,
+): Promise<NamedTarget> {
+  const limit = await enforceRateLimit(env.AQUILLA_PG, {
+    kind: "access_named_person",
+    identifier: userRateLimitIdentifier(callerId),
+    limit: NAMED_PERSON_MAX_PER_WINDOW,
+    failMode: "open",
+  })
+  if (!limit.allowed) return { ok: false, reason: "rate_limited" }
+  const user = await lookupUserByUsername(env, username)
+  if (!user) return { ok: false, reason: "not_found" }
+  const userId = String(user.id)
+  const stranger: AccountTarget = { kind: "account", userId, displayName: user.username, isOrgMember: false, grants: [], laneGrants: [] }
+  const actual = (await loadGrantTarget(env, orgId, Number(user.id))) ?? stranger
+  const offRoster = !rosterUserIds.has(userId)
+  return { ok: true, shown: offRoster ? stranger : actual, actual, offRoster }
 }

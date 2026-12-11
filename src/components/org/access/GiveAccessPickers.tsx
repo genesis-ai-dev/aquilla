@@ -4,19 +4,19 @@
  * sentence blank by blank and each list is searchable by keyboard.
  */
 import { useState, type ReactNode } from "react"
-import { ChevronDown, UserPlus } from "lucide-react"
+import { ChevronDown } from "lucide-react"
 
 import { PLACE_ICON } from "@/components/access/place-icons"
 import { RoleBadge } from "@/components/access/RoleBadge"
 import { ScopeBreadcrumb } from "@/components/access/ScopeBreadcrumb"
-import { Badge } from "@/components/ui/badge"
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { inviteEmail, placeBlock, type PersonChoice, type PlaceRow } from "@/lib/access/give-access"
+import { placeBlock, type PersonChoice, type PlaceRow } from "@/lib/access/give-access"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { cn } from "@/lib/utils"
 
 import type { OrgAccessPerson } from "./org-access-data"
+import { PersonSearch } from "./PersonSearch"
 
 function Blank({
   label,
@@ -63,44 +63,10 @@ export function PersonBlank({
   onChange: (next: PersonChoice) => void
 }) {
   const t = useT()
-  const [query, setQuery] = useState("")
-  const q = query.trim().toLowerCase()
-  const accounts = people.filter((p) => !p.pendingInvite)
-  const matches = q
-    ? accounts.filter((p) => p.displayName.toLowerCase().includes(q) || p.email?.toLowerCase().includes(q))
-    : accounts
-  const email = inviteEmail(query)
-  // An address that is already someone's is that person, not an invite.
-  const offerInvite = email != null && !accounts.some((p) => p.email?.toLowerCase() === email)
   const shown = value?.kind === "invite" ? value.email : value?.displayName
   return (
     <Blank label={t("org.access.give.personLabel")} filled={value != null} testId="give-person" list={(close) => (
-      <Command shouldFilter={false}>
-        <CommandInput value={query} onValueChange={setQuery} placeholder={t("org.access.give.personSearch")} aria-label={t("org.access.give.personSearch")} />
-        <CommandList>
-          {matches.length === 0 && !offerInvite && <CommandEmpty>{t("org.access.give.noPeople")}</CommandEmpty>}
-          {offerInvite && (
-            <CommandItem value={`invite:${email}`} onSelect={() => { onChange({ kind: "invite", email }); close() }}>
-              <UserPlus aria-hidden />
-              {t("org.access.give.inviteEmail", { email })}
-            </CommandItem>
-          )}
-          {matches.map((p) => (
-            <CommandItem
-              key={p.userId}
-              value={`person:${p.userId}`}
-              onSelect={() => {
-                onChange({ kind: "account", userId: p.userId, displayName: p.displayName, username: p.username ?? null, email: p.email ?? null, isGuest: p.isGuest })
-                close()
-              }}
-            >
-              <span className="min-w-0 flex-1 truncate">{p.displayName}</span>
-              {p.email && p.email !== p.displayName && <span className="truncate text-xs text-muted-foreground">{p.email}</span>}
-              {p.isGuest && <Badge variant="outline">{t("org.access.inspector.guest")}</Badge>}
-            </CommandItem>
-          ))}
-        </CommandList>
-      </Command>
+      <PersonSearch people={people} onSelect={(next) => { onChange(next); close() }} />
     )}>
       {shown ?? t("org.access.give.personBlank")}
     </Blank>

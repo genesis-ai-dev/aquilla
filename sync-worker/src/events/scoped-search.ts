@@ -18,6 +18,7 @@
 import { targetVisibilityClause } from "./lane-read-wall"
 import type { SyncTokenClaims } from "../auth"
 import { targetLaneDualReadBinds, targetLaneDualReadSql } from "./lane-id-sql"
+import { sameFileSql } from "./cell-lookup-sql"
 import { notHiddenSql, visibleSourceSql } from "./hidden-cells-scope"
 import { inCountedFileSql } from "../../../db/shared/counted-files"
 import { wireLegacyTagSql } from "../../../db/shared/lane-sql"
@@ -1377,47 +1378,42 @@ export async function queryFileSourceNeighbors(
   const targetLang = opts.targetLang ?? ""
 
   // One statement:
-  //   askers = translated + unvalidated source cells in the file (one lane)
-  //   q      = OR-tsquery rebuilt from each asker's value_tsv lexemes
-  //   n      = top-k same-file, same-lane translated source neighbors by ts_rank
+  //   corpus = the file's translated, visible source cells (one lane), read once
+  //   askers = the unvalidated ones, each with the OR-tsquery rebuilt from its
+  //            value_tsv lexemes
+  //   n      = top-k other corpus cells by ts_rank
+  // Both CTEs are MATERIALIZED on purpose (AQU-2917): every asker is compared
+  // with the whole file, so the file is joined once and held, not re-joined
+  // per asker.
   const sql =
-    "WITH askers AS (" +
-    "  SELECT s.cell_id AS asker_id, s.value_tsv AS asker_tsv" +
-    "  FROM cells s" +
-    "  JOIN cells t" +
-    "    ON t.project_id = s.project_id AND t.file_id = s.file_id" +
-    "   AND t.cell_id = s.cell_id AND t.side = 'target'" +
-    "   AND " + targetLaneDualReadSql("t") +
-    "  WHERE s.project_id = ? AND s.file_id = ? AND s.side = 'source'" +
-    // AQU-1424: a parked cell does not ASK for neighbors either — nothing will
-    // be drafted into it while it is hidden.
-    "    AND " + visibleSourceSql("s") +
-    "    AND t.value <> '' AND t.validated = 0" +
-    "  LIMIT ?" +
-    ") " +
-    "SELECT a.asker_id AS asker_id, n.cell_id AS cell_id, n.value AS value," +
-    "       n.target_value AS target_value, n.rank AS rank " +
-    "FROM askers a " +
-    "CROSS JOIN LATERAL (" +
-    "  SELECT string_agg('''' || replace(lx.lexeme, '''', '') || '''', ' | ') AS terms" +
-    "  FROM (SELECT lexeme FROM unnest(a.asker_tsv) LIMIT " + MAX_QUERY_TERMS + ") lx" +
-    ") q " +
-    "JOIN LATERAL (" +
-    "  SELECT c.cell_id AS cell_id, c.value AS value, tc.value AS target_value," +
-    "         ts_rank(c.value_tsv, to_tsquery('simple', q.terms)) AS rank" +
+    "WITH corpus AS MATERIALIZED (" +
+    "  SELECT c.cell_id, c.value, c.value_tsv, tc.value AS target_value, tc.validated" +
     "  FROM cells c" +
     "  JOIN cells tc" +
-    "    ON tc.project_id = c.project_id AND tc.file_id = c.file_id" +
+    "    ON tc.project_id = c.project_id AND " + sameFileSql("tc", "c") +
     "   AND tc.cell_id = c.cell_id AND tc.side = 'target' AND tc.value <> ''" +
     "   AND " + targetLaneDualReadSql("tc") +
     "  WHERE c.project_id = ? AND c.file_id = ? AND c.side = 'source'" +
-    // AQU-1424: and it is not offered AS a neighbor.
+    // AQU-1424: a parked cell neither asks for neighbors nor is offered as one.
     "    AND " + visibleSourceSql("c") +
-    "    AND c.cell_id <> a.asker_id" +
-    "    AND c.value_tsv @@ to_tsquery('simple', q.terms)" +
+    "), askers AS MATERIALIZED (" +
+    "  SELECT a.cell_id AS asker_id, to_tsquery('simple', (" +
+    "    SELECT string_agg('''' || replace(lx.lexeme, '''', '') || '''', ' | ')" +
+    "    FROM (SELECT lexeme FROM unnest(a.value_tsv) LIMIT " + MAX_QUERY_TERMS + ") lx" +
+    "  )) AS tsq" +
+    "  FROM corpus a WHERE a.validated = 0" +
+    "  LIMIT ?" +
+    ") " +
+    "SELECT q.asker_id AS asker_id, n.cell_id AS cell_id, n.value AS value," +
+    "       n.target_value AS target_value, n.rank AS rank " +
+    "FROM askers q " +
+    "JOIN LATERAL (" +
+    "  SELECT c.cell_id, c.value, c.target_value, ts_rank(c.value_tsv, q.tsq) AS rank" +
+    "  FROM corpus c" +
+    "  WHERE c.cell_id <> q.asker_id AND c.value_tsv @@ q.tsq" +
     "  ORDER BY rank DESC" +
     "  LIMIT ?" +
-    ") n ON q.terms IS NOT NULL"
+    ") n ON true"
 
   // Per-statement ceiling (AQU-1005). The unscoped predecessor of this query
   // ran for minutes on large projects and saturated the shared compute (a
@@ -1433,9 +1429,6 @@ export async function queryFileSourceNeighbors(
       verifiedProjectId,
       fileId,
       maxAskers,
-      ...targetLaneDualReadBinds(verifiedProjectId, targetLang),
-      verifiedProjectId,
-      fileId,
       topK,
     )
     .all<{ asker_id: string; cell_id: string; value: string; target_value: string; rank: number }>()

@@ -164,7 +164,8 @@ export function linkTeamsToLaneStmts(
 ): AquillaStatement[] {
   const groupFilter = filter.codex
     ? `EXISTS (SELECT 1 FROM groups g WHERE g.id = gpg.group_id AND g.legacy_uuid IS NOT NULL)`
-    : `gpg.group_id IN (SELECT x.v::BIGINT FROM jsonb_array_elements_text(?::jsonb) AS x(v))`
+    : `gpg.group_id IN (SELECT x.v::BIGINT FROM jsonb_array_elements_text(?::text::jsonb) AS x(v))`
+  // Bind serialized JSON as text so postgres.js does not JSON-encode it again.
   const groupParam = filter.codex ? [] : [JSON.stringify(filter.groupIds.map(String))]
   const link = db
     .prepare(

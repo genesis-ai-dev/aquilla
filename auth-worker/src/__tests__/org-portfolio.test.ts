@@ -703,6 +703,24 @@ describe("GET /api/v2/orgs/:orgId/portfolio", () => {
 })
 
 describe("POST /api/v2/orgs/portfolio", () => {
+  it("limits platform-wide project search to authenticated platform admins", async () => {
+    await seedUser(1, "owner")
+    await seedUser(2, "root")
+    await env.AQUILLA_PG.prepare("INSERT INTO organizations (id, name, owner_user_id) VALUES (1, 'Other workspace', 1)").run()
+    await env.AQUILLA_PG.prepare("INSERT INTO projects (id, name, org_id, created_by) VALUES ('pa', 'Test Paratext Project', 1, 1)").run()
+    const search = async (username: string) => app.request("/api/v2/orgs/portfolio", {
+      method: "POST",
+      headers: { ...authHeader(await jwtFor(username)), "Content-Type": "application/json" },
+      body: JSON.stringify({ adminSearch: true, orgIds: [], q: "test paratext", limit: 1 }),
+    }, env)
+    expect((await search("owner")).status).toBe(403)
+    const result = await search("root")
+    expect(result.status).toBe(200)
+    expect(await result.json()).toMatchObject({
+      portfolios: [{ orgName: "Other workspace", projects: [{ id: "pa" }] }],
+    })
+  })
+
   it("runs one set-based database aggregate for all unique organizations", async () => {
     const all = vi.fn().mockResolvedValue({ results: [] })
     const aggregateOrgBinds: unknown[][] = []

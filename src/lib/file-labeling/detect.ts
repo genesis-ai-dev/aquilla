@@ -136,8 +136,9 @@ function detectNumberedFamily(files: FileReference[]): RenameSuggestion[] {
 //   - A Subtitles file's name says so ("sub", "subs", "subtitles", "captions",
 //     "cc", "sdh") or, beside a Dub of the same episode, says nothing at all:
 //     the plain one is the subtitles.
-// Two files are never offered the same name: any that would still be named
-// alike (or like a file already there) are left for the person to name.
+// Two files are never offered the same name (Sam, Dec 11: at its simplest, a
+// "(1)" after the second): any that would still be named alike, or like a
+// file already there, get "(1)", "(2)"… in the order the files are listed.
 const DUB_WORDS = new Set(["dub", "dubs", "dubbed", "dubbing", "audio", "voice", "voices", "voiceover", "vo", "lipsync", "timestamps", "timestamp", "timings", "speaker", "speakers"])
 const SUB_WORDS = new Set(["sub", "subs", "subtitle", "subtitles", "subtitled", "caption", "captions", "cc", "sdh", "forced"])
 
@@ -180,11 +181,15 @@ function nameEpisodeKinds(episodes: RenameSuggestion[], files: readonly FileRefe
   }
   // Never two alike: not among the suggestions, nor with a file that keeps its name.
   const renamed = new Set(named.map((s) => s.fileId))
-  const taken = new Map<string, number>()
-  for (const f of files) if (!renamed.has(f.id)) taken.set(f.name, (taken.get(f.name) ?? 0) + 1)
-  for (const s of named) taken.set(s.suggestedName, (taken.get(s.suggestedName) ?? 0) + 1)
+  const taken = new Set(files.filter((f) => !renamed.has(f.id)).map((f) => f.name))
   const order = new Map(episodes.map((s, n) => [s.fileId, n]))
-  return named.filter((s) => taken.get(s.suggestedName) === 1).sort((a, b) => order.get(a.fileId)! - order.get(b.fileId)!)
+  named.sort((a, b) => order.get(a.fileId)! - order.get(b.fileId)!)
+  return named.map((s) => {
+    let name = s.suggestedName
+    for (let n = 1; taken.has(name); n++) name = `${s.suggestedName} (${n})`
+    taken.add(name)
+    return name === s.suggestedName ? s : { ...s, suggestedName: name }
+  })
 }
 
 export function detectSuggestions(project: ProjectRecord): RenameSuggestion[] {

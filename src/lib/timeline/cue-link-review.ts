@@ -87,6 +87,19 @@ export interface CueLinkReview {
 }
 
 const key = (textCellId: string, cueCellId: string): string => `${textCellId} ${cueCellId}`
+/** The pairs a person said are not pairs, matched either way round: a record
+ *  is kept on whichever file the pairs were stored from when it was made, and
+ *  which way that is can change (pairing-view.ts decides it from the pairs
+ *  that still exist; with none left it falls back to the default). Line ids
+ *  are unique across files, so either order names the same two lines. */
+const declinedSet = (rejected: readonly { fromCellId: string; toCellId: string }[] | undefined): Set<string> => {
+  const out = new Set<string>()
+  for (const r of rejected ?? []) {
+    out.add(key(r.fromCellId, r.toCellId))
+    out.add(key(r.toCellId, r.fromCellId))
+  }
+  return out
+}
 
 export interface ReviewCueLinksArgs {
   /** In document order. */
@@ -110,7 +123,7 @@ export function reviewCueLinks({
     ;(cueToText.get(l.toCellId) ?? cueToText.set(l.toCellId, []).get(l.toCellId)!).push(l.fromCellId)
     ;(textToCue.get(l.fromCellId) ?? textToCue.set(l.fromCellId, []).get(l.fromCellId)!).push(l.toCellId)
   }
-  const declined = new Set((rejected ?? []).map((r) => key(r.fromCellId, r.toCellId)))
+  const declined = declinedSet(rejected)
 
   const textIndex = new Map(textCells.map((c, i) => [c.id, i]))
   const unpairedTextIdx = textCells
@@ -275,7 +288,7 @@ export interface AutoPairsArgs {
 const AUTO_PAIR_ROUNDS = 4
 
 export function autoPairs({ textCells, audioCues, rejected }: AutoPairsArgs): CueLinkPlan[] {
-  const declined = new Set((rejected ?? []).map((r) => key(r.fromCellId, r.toCellId)))
+  const declined = declinedSet(rejected)
   const out = autoLinkable(planCueLinks({ textCells, audioCues }))
     .filter((p) => !declined.has(key(p.textCellId, p.cueCellId)))
   const have = new Set(out.map((p) => key(p.textCellId, p.cueCellId)))

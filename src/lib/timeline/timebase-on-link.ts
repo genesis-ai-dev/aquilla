@@ -182,14 +182,15 @@ export async function correctTimebaseOnLink(
     fileName: args.fileName ?? null,
     lane: null,
   })
-  // A file only part-corrected is not recorded as corrected.
-  if (landed.length < plan.moves.length) return { plan, landed, complete: false }
+  // Recorded even when part was refused: the lines that moved are on the
+  // reference's timebase now, and a later link measuring again would scale
+  // them a second time. (Undo of the step clears it once every line is back.)
   try {
     await ctx.writeTimebase(args.fileId, plan.timebase)
   } catch (e) {
     console.warn("[timebase] the correction's record was not saved", e)
   }
-  return { plan, landed, complete: true }
+  return { plan, landed, complete: landed.length === plan.moves.length }
 }
 
 /**
@@ -229,8 +230,11 @@ export function timebaseStepHandlers(ctx: TimebaseStepContext): Record<string, S
     if (writes.length === 0) return { kind: "skipped", reason: gone === d.moves.length ? "gone" : "changed" }
     const refused = await ctx.retime(d.fileId, writes)
     if (refused == null || refused.size >= writes.length) return { kind: "failed", error: new Error("retime refused") }
-    await ctx.writeTimebase(d.fileId, which === "undo" ? d.before : d.after)
     const moved = writes.length - refused.size
+    // The record says the lines are corrected while any of them still is:
+    // Undo removes it only once every line is back (else a later link would
+    // scale the ones left a second time); Redo writes it whenever one moves.
+    if (which === "redo" || moved === d.moves.length) await ctx.writeTimebase(d.fileId, which === "undo" ? d.before : d.after)
     return moved < d.moves.length
       ? { kind: "done", partial: { skipped: d.moves.length - moved } }
       : { kind: "done" }

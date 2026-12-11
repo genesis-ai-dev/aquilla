@@ -104,7 +104,7 @@ describe("timebase correction on linking", () => {
     off()
   })
 
-  it("a refusal part-way keeps the lines that moved as one Undo step, and records no correction", async () => {
+  it("a refusal part-way keeps the lines that moved as one Undo step, recorded so they are never scaled twice", async () => {
     const lines = wrongSpeed()
     const f = fakeFile(lines)
     const off = registerStepKinds(timebaseStepHandlers(f.ctx))
@@ -113,11 +113,25 @@ describe("timebase correction on linking", () => {
     expect(out?.complete).toBe(false)
     expect(out?.landed).toHaveLength(159)
     expect(out?.landed.some((m) => m.cellId === "h7")).toBe(false)
-    expect(f.state.recorded).toBeNull()
+    expect(f.state.recorded?.scale).toBeCloseTo(1.001, 6)
+    // A later link does not correct again.
+    expect(await correctTimebaseOnLink({ fileId: "dub", lines: f.now(), referenceLines: reference, recorded: f.state.recorded }, f.ctx)).toBeNull()
     expect(historyView().undoSteps).toHaveLength(1)
     f.state.refuse = new Set()
     expect((await undoLast())?.outcome.kind).toBe("done")
     for (const l of lines) expect(f.times.get(l.id)!.startMs).toBe(Math.round(l.startTime! * 1000))
+    expect(f.state.recorded).toBeNull()
+    off()
+  })
+
+  it("an Undo that puts back only some lines keeps the record (the rest are still corrected)", async () => {
+    const lines = wrongSpeed()
+    const f = fakeFile(lines)
+    const off = registerStepKinds(timebaseStepHandlers(f.ctx))
+    await correctTimebaseOnLink({ fileId: "dub", lines, referenceLines: reference, recorded: null }, f.ctx)
+    f.times.set("h3", { startMs: 1, endMs: 2 })
+    expect((await undoLast())?.outcome).toEqual({ kind: "done", partial: { skipped: 1 } })
+    expect(f.state.recorded?.scale).toBeCloseTo(1.001, 6)
     off()
   })
 

@@ -15998,7 +15998,10 @@ export function ProjectWorkspace() {
   // reference's, as one Undo step, recorded where the import recorded it
   // (lib/timeline/timebase-on-link). Only for someone who may move line
   // times; anyone else pairs on corrected times as before (cue-links).
-  const mayMoveLineTimes = canPerform("cell.retime", project?.syncRole?.level ?? null) && (!timingLocked || canUnlockTiming)
+  // A file whose timings are locked is left alone even for a lead who could
+  // unlock it: the lock is a person's decision, and linking is not unlocking.
+  // Pairing still compares on corrected times (cue-links).
+  const mayMoveLineTimes = canPerform("cell.retime", project?.syncRole?.level ?? null) && !timingLocked
   const timebaseCtxRef = useRef<TimebaseStepContext | null>(null)
   timebaseCtxRef.current = {
     mayMoveTimes: () => mayMoveLineTimes,

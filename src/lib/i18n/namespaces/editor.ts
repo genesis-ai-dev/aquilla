@@ -1348,7 +1348,7 @@ export const editor = defineNamespace({
     "editor.dub.lineUpOtherFile": plural({ one: "{count} line", other: "{count} lines" }),
     "editor.dub.lineUpInfo": "Pairs each line of this file with the other file's lines it covers, by time.",
     "editor.dub.lineUpInfoLabel": "About linking",
-    "editor.dub.lineUpInfoMore": "A line can cover several of the other file's lines (joined), one of them can cover several lines here (split), and a line with nothing under it stays unpaired. The other file becomes a reference of this one if it isn't already. Neither file's times move.",
+    "editor.dub.lineUpInfoMore": "A line can cover several of the other file's lines (joined), one of them can cover several lines here (split), and a line with nothing under it stays unpaired. The other file becomes a reference of this one if it isn't already. Neither file's times move, except to correct this file when it runs at another frame speed than the other (one Undo step).",
     "editor.dub.lineUpGo": "Link",
     "editor.dub.changedMark": "{file} changed",
     "editor.dub.pullAgain": "Pull again",
@@ -9425,7 +9425,7 @@ export const editor = defineNamespace({
       "editor.dub.lineUpInfo": { description: "Line-up window: one sentence saying what lining up does; an (i) beside it opens more." },
       "editor.dub.lineUpInfoLabel": { description: "Screen-reader label of the (i) in the line-up window." },
       "editor.dub.lineUpInfoMore": {
-        description: "Line-up window: the longer explanation the (i) opens: how lines pair, that the other file becomes a reference, and that no times move.",
+        description: "Line-up window: the longer explanation the (i) opens: how lines pair, that the other file becomes a reference, and that times move only to correct a file at another frame speed.",
       },
       "editor.dub.lineUpGo": { description: "Line-up window: the button that lines the two files up." },
       "editor.dub.changedMark": {

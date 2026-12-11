@@ -76,8 +76,10 @@ export interface ReferenceLiveRefresher {
   cancel(): void
 }
 
+// Each re-read is the whole referenced file, so a burst that never goes quiet
+// (someone typing steadily) re-reads at most every 30 s: weak networks.
 export const REFERENCE_REFRESH_DELAY_MS = 1500
-export const REFERENCE_REFRESH_MAX_WAIT_MS = 6000
+export const REFERENCE_REFRESH_MAX_WAIT_MS = 30_000
 
 export function createReferenceLiveRefresher({
   delayMs = REFERENCE_REFRESH_DELAY_MS,

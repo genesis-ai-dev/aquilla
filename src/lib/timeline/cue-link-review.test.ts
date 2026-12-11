@@ -396,6 +396,14 @@ describe("autoPairs (Sam, Dec 11: the near-certain rows pair without asking)", (
     expect(pairs.map((p) => `${p.textCellId}-${p.cueCellId}`)).toEqual(["s3-c3"])
   })
 
+  it("a 'not a pair' record kept the other way round (pairs stored from the other file) still holds", () => {
+    // Everything was unpaired on the other file's side: the records name the
+    // heard line first, and with no pairs left the view no longer flips them.
+    const rejected = [{ fromCellId: "c2", toCellId: "s2" }, { fromCellId: "c1", toCellId: "s1" }]
+    expect(autoPairs({ textCells, audioCues, rejected }).map((p) => `${p.textCellId}-${p.cueCellId}`)).toEqual(["s3-c3"])
+    expect(reviewCueLinks({ textCells, audioCues, links: [link("s3", "c3", 1)], rejected }).confident).toEqual([])
+  })
+
   it("a hole with two candidates stays for a person, and no pair is written twice", () => {
     const text = [cue("s1", 0, 2, "Good morning to you"), cue("s2", 4, 5, "Yes."), cue("s3", 9, 10, "Yes."), cue("s4", 14, 16, "The boat is ready")]
     const heard = [cue("c1", 0, 2, "Good morning to you"), cue("c2", 3, 3.4, "Yes."), cue("c4", 14, 16, "The boat is ready")]

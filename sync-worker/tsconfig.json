@@ -11,7 +11,10 @@
     // the contract tests import, Vite's types. tsconfig.runtime.json checks the
     // Worker code without Vite's types.
     "types": ["@cloudflare/workers-types", "node", "vite/client"],
-    "paths": { "@/*": ["../src/*"] },
+    "paths": {
+      "@/*": ["../src/*"],
+      "@aquilla/idml-roundtrip": ["../packages/idml-roundtrip/src/index.ts"]
+    },
     "lib": ["ES2022"]
   },
   "include": ["src/**/*.ts"]

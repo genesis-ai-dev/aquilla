@@ -30,7 +30,7 @@
 
 import { isElement, type XmlElement } from "@/lib/parsers/xml-lite"
 import type { DocxPiece } from "@/lib/parsers/docx-structure"
-import { directRprChild, escapeXml, rPrWithMarks, textRunXml, type Mark } from "./docx-runs"
+import { directRprChild, escapeXml, rPrWithMarks, textRunXml, type Mark } from "./docx-runs-core"
 
 type Leaf = Exclude<DocxPiece, { kind: "container" }>
 type TextPiece = Extract<DocxPiece, { kind: "text" }>

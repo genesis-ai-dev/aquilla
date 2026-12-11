@@ -1,4 +1,4 @@
-import type { CellData } from "@/hooks/useCells"
+import type { RoundTripCell } from "@/lib/export/roundtrip-cell"
 import { isUserAddedLine, splitFromCellId } from "@/lib/timeline/user-line-origin"
 
 export interface PackageBlockTranslation {
@@ -31,9 +31,9 @@ export interface BlockPart {
  * line the cells no longer show). A block with no translated line and no lost
  * line has no parts: the client's paragraph stays as it is.
  */
-export function blockParts(cells: readonly CellData[], lostLines = false): BlockPart[] {
+export function blockParts(cells: readonly RoundTripCell[], lostLines = false): BlockPart[] {
   const live = cells.filter((cell) => cell.hidden !== true)
-  const translated = (cell: CellData) => visibleTranslation(cell) !== ""
+  const translated = (cell: RoundTripCell) => visibleTranslation(cell) !== ""
   if (!live.some(translated) && !lostLines && live.length === cells.length) return []
   return live.map((cell): BlockPart => translated(cell)
     ? { plain: visibleTranslation(cell), html: cell.translatedHtml?.trim() ?? "", source: cell.original ?? "" }
@@ -47,7 +47,7 @@ export function blockParts(cells: readonly CellData[], lostLines = false): Block
  * source, like an untranslated line, and a paragraph with no translated line
  * is left as it is.
  */
-export function positionalBlockParts(cells: readonly CellData[]): BlockPart[] {
+export function positionalBlockParts(cells: readonly RoundTripCell[]): BlockPart[] {
   return blockParts(cells.map((cell) => (cell.hidden === true
     ? { ...cell, hidden: undefined, translated: "", translatedHtml: undefined }
     : cell)))
@@ -59,7 +59,7 @@ export function positionalBlockParts(cells: readonly CellData[]): BlockPart[] {
  * erased leaves its empty markup behind (`<p></p>`), and that is no
  * translation, so the line keeps its source.
  */
-function visibleTranslation(cell: CellData): string {
+function visibleTranslation(cell: RoundTripCell): string {
   const plain = (cell.translated ?? "").trim()
   if (plain !== "") return plain
   const html = cell.translatedHtml ?? ""
@@ -90,7 +90,7 @@ export function packageBlockKey(memberPath: string, blockPath: string): string {
 
 /** A row a split chain can pass through: a live cell, or a deleted one as the
  *  server reports it (AQU-2552 review r7). */
-type LineRecord = Pick<CellData, "id" | "metadata" | "group">
+type LineRecord = Pick<RoundTripCell, "id" | "metadata" | "group">
 
 /**
  * AQU-2552 (review r6): a line split in the editor is still a line of the
@@ -106,9 +106,9 @@ type LineRecord = Pick<CellData, "id" | "metadata" | "group">
  * which carry the row's `cellId` and its create-time metadata.
  */
 function splitPieceRoot(
-  cells: readonly CellData[],
+  cells: readonly RoundTripCell[],
   removed: readonly RemovedCellLocatorSource[] = [],
-): (cell: Pick<CellData, "metadata">) => LineRecord | null {
+): (cell: Pick<RoundTripCell, "metadata">) => LineRecord | null {
   const byId = new Map<string, LineRecord>()
   for (const entry of removed) {
     if (typeof entry.cellId === "string" && entry.cellId !== "") {
@@ -132,9 +132,9 @@ function splitPieceRoot(
 
 /** The locator of the imported line a split piece came from (see above). */
 function splitPieceHome(
-  cells: readonly CellData[],
+  cells: readonly RoundTripCell[],
   removed: readonly RemovedCellLocatorSource[] = [],
-): (cell: Pick<CellData, "metadata">) => PackageBlockLocator | null {
+): (cell: Pick<RoundTripCell, "metadata">) => PackageBlockLocator | null {
   const rootOf = splitPieceRoot(cells, removed)
   return (cell) => {
     const root = rootOf(cell)
@@ -154,18 +154,18 @@ function splitPieceHome(
  * records of deleted rows) names that line and its group.
  */
 export function positionalLines(
-  cells: readonly CellData[],
+  cells: readonly RoundTripCell[],
   removed: readonly RemovedCellLocatorSource[] = [],
-): Map<string, CellData[]> {
+): Map<string, RoundTripCell[]> {
   const rootOf = splitPieceRoot(cells, removed)
   const live = new Set<LineRecord>(cells)
-  const pieces = new Map<LineRecord, CellData[]>()
+  const pieces = new Map<LineRecord, RoundTripCell[]>()
   for (const cell of cells) {
     if (!isUserAddedLine(cell)) continue
     const root = rootOf(cell)
     if (root) pieces.set(root, [...(pieces.get(root) ?? []), cell])
   }
-  const lines = new Map<string, CellData[]>()
+  const lines = new Map<string, RoundTripCell[]>()
   for (const cell of cells) {
     if (isUserAddedLine(cell)) {
       const root = rootOf(cell)
@@ -183,7 +183,7 @@ export function positionalLines(
   return lines
 }
 
-function packageBlockLocator(cell: Pick<CellData, "metadata">): PackageBlockLocator | null {
+function packageBlockLocator(cell: Pick<RoundTripCell, "metadata">): PackageBlockLocator | null {
   const envelope = cell.metadata?.aquillaImport
   if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) return null
   const normalized = envelope as Record<string, unknown>
@@ -211,12 +211,12 @@ function packageBlockLocator(cell: Pick<CellData, "metadata">): PackageBlockLoca
  * deleting cells must never inject a translation into a different paragraph.
  * `removed` (the server's removed cells) tells which blocks lost a line. */
 export function translationsByPackageBlock(
-  cells: CellData[],
+  cells: RoundTripCell[],
   removed: readonly RemovedCellLocatorSource[] = [],
 ): Map<string, PackageBlockTranslation> {
   const lost = blocksOf(removed, cells)
   const homeOf = splitPieceHome(cells, removed)
-  const grouped = new Map<string, Array<{ cell: CellData; locator: PackageBlockLocator; rank: number }>>()
+  const grouped = new Map<string, Array<{ cell: RoundTripCell; locator: PackageBlockLocator; rank: number }>>()
   cells.forEach((cell, index) => {
     // AQU-2552 (review r6): a split piece is a line of its line's paragraph,
     // after that line (rank 0) and after earlier pieces, in row order.
@@ -291,7 +291,7 @@ export interface RemovedCellLocatorSource {
  */
 export function removedPackageBlockKeys(
   removed: readonly RemovedCellLocatorSource[],
-  cells: readonly CellData[] = [],
+  cells: readonly RoundTripCell[] = [],
 ): Set<string> {
   const keys = blocksOf(removed, cells)
   const homeOf = splitPieceHome(cells, removed)
@@ -305,7 +305,7 @@ export function removedPackageBlockKeys(
 
 /** The package blocks these removed cells came from (a removed split piece's
  *  is its line's, AQU-2552 review r6, even when that line is gone too, r7). */
-function blocksOf(removed: readonly RemovedCellLocatorSource[], cells: readonly CellData[] = []): Set<string> {
+function blocksOf(removed: readonly RemovedCellLocatorSource[], cells: readonly RoundTripCell[] = []): Set<string> {
   const homeOf = splitPieceHome(cells, removed)
   const keys = new Set<string>()
   for (const entry of removed) {
@@ -334,8 +334,8 @@ function blocksOf(removed: readonly RemovedCellLocatorSource[], cells: readonly 
  * there and not as a paragraph of its own.
  */
 export function insertionsAfterPackageBlock(
-  cells: readonly CellData[],
-  isAdded: (cell: CellData) => boolean,
+  cells: readonly RoundTripCell[],
+  isAdded: (cell: RoundTripCell) => boolean,
   removed: readonly RemovedCellLocatorSource[] = [],
 ): Map<string, string[]> {
   const insertions = new Map<string, string[]>()
@@ -372,6 +372,6 @@ export function insertionsAfterPackageBlock(
  *  imported before locators existed map cells to paragraphs BY POSITION, where
  *  neither an insertion nor a removal can be expressed. The export dialog reads
  *  this so its note describes what will really happen to THIS file. */
-export function hasPackageLocators(cells: readonly CellData[]): boolean {
+export function hasPackageLocators(cells: readonly RoundTripCell[]): boolean {
   return cells.some((cell) => packageBlockLocator(cell) !== null)
 }

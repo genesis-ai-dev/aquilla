@@ -215,3 +215,18 @@ export function timebaseStepHandlers(ctx: TimebaseStepContext): Record<string, S
     } as StepHandler<never>,
   }
 }
+
+/**
+ * The notice after a correction, without frame-rate talk (Sam, Aug 21): which
+ * way the lines drifted and how far off the last ones would have been. A
+ * drift early means the file's times ran fast; late, slow.
+ */
+export function timebaseNotice(verdict: Pick<CorrectVerdict, "driftAtEndSec">): {
+  key: "editor.references.timebaseRanFast" | "editor.references.timebaseRanSlow"
+  seconds: string
+} {
+  return {
+    key: verdict.driftAtEndSec > 0 ? "editor.references.timebaseRanFast" : "editor.references.timebaseRanSlow",
+    seconds: Math.abs(verdict.driftAtEndSec).toFixed(1),
+  }
+}

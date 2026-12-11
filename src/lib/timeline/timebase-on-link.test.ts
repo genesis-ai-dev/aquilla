@@ -7,6 +7,7 @@ import { clearHistoryStoreForTests } from "@/lib/history/history-store"
 import {
   correctTimebaseOnLink,
   planLinkTimebase,
+  timebaseNotice,
   timebaseStepHandlers,
   type LineTiming,
   type RecordedTimebase,
@@ -146,5 +147,18 @@ describe("timebase correction on linking", () => {
 
   it("does nothing when the drift cannot be measured", () => {
     expect(planLinkTimebase({ lines: wrongSpeed().slice(0, 5), referenceLines: reference.slice(0, 5), recorded: null })).toBeNull()
+  })
+})
+
+describe("timebaseNotice (no frame-rate talk, Sam Aug 21)", () => {
+  it("says which way the lines drifted and how far, in seconds", () => {
+    expect(timebaseNotice({ driftAtEndSec: 2.64 })).toEqual({ key: "editor.references.timebaseRanFast", seconds: "2.6" })
+    expect(timebaseNotice({ driftAtEndSec: -1.05 })).toEqual({ key: "editor.references.timebaseRanSlow", seconds: "1.1" })
+  })
+  it("its words never name a frame rate", async () => {
+    const { editor } = await import("@/lib/i18n/namespaces/editor")
+    const messages = JSON.stringify(editor).match(/"editor\.references\.timebase[A-Za-z]*":\s*"[^"]*"/g) ?? []
+    expect(messages.length).toBeGreaterThanOrEqual(3)
+    for (const m of messages) expect(m).not.toMatch(/fps|frame/i)
   })
 })

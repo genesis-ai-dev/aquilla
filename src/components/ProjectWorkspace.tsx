@@ -373,7 +373,7 @@ import { cellLabelStepHandlers, recordCellLabelStep } from "@/lib/history/label-
 import { sourceStepHandlers } from "@/lib/history/source-steps"
 import { recordingLinesStepHandlers } from "@/lib/history/recording-lines-steps"
 import { rowStepHandlers } from "@/lib/history/row-steps"
-import { correctTimebaseOnLink, timebaseStepHandlers, type LinkTimebasePlan, type TimebaseStepContext } from "@/lib/timeline/timebase-on-link"
+import { correctTimebaseOnLink, timebaseNotice, timebaseStepHandlers, type LinkTimebasePlan, type TimebaseStepContext } from "@/lib/timeline/timebase-on-link"
 import { HistoryPanel as HistoryPanelImpl } from "./history/HistoryPanel"
 import { editStepHandlers } from "@/lib/history/edit-steps"
 import { TrackWriteNotes, trackStepHandlers, trackFieldsOf, type TrackFields, type TrackTake } from "@/lib/history/track-steps"
@@ -16053,18 +16053,15 @@ export function ProjectWorkspace() {
     retime: (fileId, moves) => timebaseCtxRef.current?.retime(fileId, moves) ?? Promise.resolve(null),
     writeTimebase: (fileId, tb) => timebaseCtxRef.current?.writeTimebase(fileId, tb) ?? Promise.resolve(),
   })), [])
-  /** The old import window's words: the two rates, and the drift at the end. */
+  /** One notice: which way the lines drifted and by how much at the end,
+   *  without frame-rate talk (Sam, Aug 21). */
   const announceTimebase = useCallback((plan: LinkTimebasePlan, referenceName: string) => {
-    const v = plan.verdict
-    const rates = v.namedRatio && v.cue.fps > 0 && v.reference.fps > 0
-      ? t("editor.references.timebaseNamed", { from: v.cue.label, to: v.reference.label, fileName: referenceName })
-      : t(v.scale > 1 ? "editor.references.timebaseFast" : "editor.references.timebaseSlow", {
-          percent: Math.abs((v.scale - 1) * 100).toFixed(1), fileName: referenceName,
-        })
-    const drift = t(v.driftAtEndSec > 0 ? "editor.references.timebaseDriftEarly" : "editor.references.timebaseDriftLate", {
-      seconds: Math.abs(v.driftAtEndSec).toFixed(1),
+    const notice = timebaseNotice(plan.verdict)
+    toast.add({
+      type: "success",
+      title: t("editor.references.timebaseCorrected", { fileName: referenceName }),
+      description: t(notice.key, { seconds: notice.seconds }),
     })
-    toast.add({ type: "success", title: t("editor.references.timebaseCorrected", { fileName: referenceName }), description: `${rates} ${drift}` })
   }, [t])
   const startLineUp = useCallback(async (refId: string) => {
     setLineUpOpen(false)

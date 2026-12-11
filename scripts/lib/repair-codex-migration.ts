@@ -23,7 +23,7 @@
 //     (no typed language and no name a person gave it).
 import type { CodexNotebookFile } from "../../src/lib/codex-editor/types"
 import type { AskedLane } from "../../db/shared/lanes"
-import { laneDisplayName, laneLanguage } from "../../src/lib/lanes/lane-display"
+import { laneDisplayName } from "../../src/lib/lanes/lane-display"
 import { BLANK_LANE_PLACEHOLDER, SOURCE_LANE_PLACEHOLDER } from "../../src/lib/lanes/backfill-plan"
 import { isIdmlPair } from "../../src/lib/migrate/idml"
 import { migratedFileName } from "../../src/lib/migrate/map"
@@ -157,11 +157,19 @@ export interface LaneRepair {
   notes: string[]
 }
 
-/** A lane names no language: none typed, and no name other than a placeholder. */
+/**
+ * A lane names no language: none typed, and no name other than a placeholder.
+ * "None typed" is exactly what the lane upsert in db/shared/lanes.ts fills
+ * (NULL or '', and on a target lane its own id or an 8-hex id), so a dry run
+ * never reports a fill the write would not make.
+ */
 export function laneIsBlank(lane: LaneRow): boolean {
   const name = (lane.name ?? "").trim()
   const personName = name && name !== BLANK_LANE_PLACEHOLDER && name !== SOURCE_LANE_PLACEHOLDER ? name : null
-  return laneLanguage({ role: lane.role === "source" ? "source" : "target", language: lane.language, name: personName }) === ""
+  if (personName) return false
+  const language = lane.language ?? ""
+  if (language === "") return true
+  return lane.role === "target" && (language === lane.id || /^[0-9a-f]{8}$/.test(language))
 }
 
 /**

@@ -42,6 +42,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { ensureProjectLanes } from '../db/shared/lanes'
+import { linkTeamsToLaneStmts } from '../db/shared/lane-grants'
 import { makeMaintenancePostgres, type AquillaStatement } from '../db/shim/postgres'
 import { parseCodexNotebook } from '../src/lib/codex-editor/parse-codex'
 import type { CodexNotebookFile } from '../src/lib/codex-editor/types'
@@ -53,7 +54,7 @@ import {
   type GitLabProject,
 } from '../src/lib/migrate/gitlab/api'
 import { resolveCredentialsFromEnv, type GitLabCredentials } from '../src/lib/migrate/gitlab/auth'
-import { codexRepairEventId, fileCreateEventId, fileIdFor, projectIdFor } from '../src/lib/migrate/ids'
+import { codexRepairEventId, fileIdFor, projectIdFor } from '../src/lib/migrate/ids'
 import { codexProjectLanguages } from '../src/lib/migrate/languages'
 import { allocateSeqRange, buildBulkEventInsertStmts, buildSettleSeqRangeStmt } from '../sync-worker/src/events/event-insert'
 import { buildEventProjectionStmts } from '../sync-worker/src/events/event-projection'
@@ -216,32 +217,27 @@ async function mapPooled<T, R>(items: readonly T[], width: number, fn: (item: T)
   return out
 }
 
+const TOUCHED_KINDS_SQL = `kind IN ('file.rename', 'file.video.set')`
+
 /**
- * The files a person has renamed or set a film on, among `rows`. A file whose
- * chain head is still its `file.create` has had no file-level event at all
- * (every rename and film event moves `files.event_id`), so only the others
- * are looked up in the event log.
+ * The files that have ever been renamed or had a film set or cleared, by
+ * anyone (a person, or an earlier run of this repair), read straight from the
+ * event log, plus how many such events the project has: the write below
+ * refuses to land if that number moved while the notebooks were being read.
  */
-async function personTouched(
-  db: Db,
-  projectId: string,
-  rows: ReadonlyArray<MigratedFileRow & { event_id: string | null }>,
-): Promise<PersonTouched> {
+async function personTouched(db: Db, projectId: string): Promise<PersonTouched & { eventCount: number }> {
   const renamed = new Set<string>()
   const filmSet = new Set<string>()
-  for (const row of rows) {
-    if (row.event_id === fileCreateEventId(projectId, row.id)) continue
-    const { results } = await db
-      .prepare(
-        `SELECT DISTINCT kind FROM events
-          WHERE project_id = ? AND file_id = ? AND kind IN ('file.rename', 'file.video.set')`,
-      )
-      .bind(projectId, row.id)
-      .all<{ kind: string }>()
-    for (const { kind } of results) (kind === 'file.rename' ? renamed : filmSet).add(row.id)
-  }
-  return { renamed, filmSet }
+  const { results } = await db
+    .prepare(`SELECT file_id, kind FROM events WHERE project_id = ? AND file_id IS NOT NULL AND ${TOUCHED_KINDS_SQL}`)
+    .bind(projectId)
+    .all<{ file_id: string; kind: string }>()
+  for (const { file_id, kind } of results) (kind === 'file.rename' ? renamed : filmSet).add(file_id)
+  return { renamed, filmSet, eventCount: results.length }
 }
+
+/** Raised inside the write transaction when someone renamed a file or changed a film mid-run. */
+const CHANGED_MID_RUN = 'codex-repair: names or films changed during the run'
 
 interface ProjectOutcome {
   renames: number
@@ -252,16 +248,16 @@ interface ProjectOutcome {
 async function repairProject(db: Db, checkout: CodexCheckout, flags: Flags): Promise<ProjectOutcome> {
   const { projectId, projectKey } = checkout
   const { results: rows } = await db
-    .prepare(`SELECT id, name, kind, meta, event_id FROM files WHERE project_id = ? AND deleted_at IS NULL`)
+    .prepare(`SELECT id, name, kind, meta FROM files WHERE project_id = ? AND deleted_at IS NULL`)
     .bind(projectId)
-    .all<MigratedFileRow & { event_id: string | null }>()
+    .all<MigratedFileRow>()
   const byId = new Map(rows.map((r) => [r.id, r]))
   const { targets, sources } = await checkout.stems()
   const stems = [...new Set([...targets, ...sources])].sort()
   const matched = stems
     .map((stem) => ({ stem, row: byId.get(fileIdFor(projectKey, stem)) }))
-    .filter((m): m is { stem: string; row: MigratedFileRow & { event_id: string | null } } => m.row !== undefined)
-  const touched = await personTouched(db, projectId, matched.map((m) => m.row))
+    .filter((m): m is { stem: string; row: MigratedFileRow } => m.row !== undefined)
+  const touched = await personTouched(db, projectId)
 
   const decided = await mapPooled(matched, 6, async ({ stem, row }) => {
     const could = couldRepairFile(row, stem, touched)
@@ -307,6 +303,16 @@ async function repairProject(db: Db, checkout: CodexCheckout, flags: Flags): Pro
   if (!flags.apply) return outcome
 
   if (fileRepairs.length > 0) {
+    // Cheap early look at the same condition the in-transaction guard checks,
+    // so a change seen now does not leave a seq block pending until its TTL.
+    const stillSame = (await personTouched(db, projectId)).eventCount === touched.eventCount
+    if (!stillSame) {
+      console.log(`    SKIPPED names and films: someone renamed a file or changed a film during the run; re-run this project`)
+      outcome.renames = 0
+      outcome.films = 0
+    }
+  }
+  if (fileRepairs.length > 0 && outcome.renames + outcome.films > 0) {
     const planned: Array<{ fileId: string; kind: 'file.rename' | 'file.video.set'; payload: unknown }> = []
     for (const { row, repair } of fileRepairs) {
       if (repair.rename) planned.push({ fileId: row.id, kind: 'file.rename', payload: { name: repair.rename.to } })
@@ -328,15 +334,47 @@ async function repairProject(db: Db, checkout: CodexCheckout, flags: Flags): Pro
       serverTs: now + j,
       serverSeq: firstSeq + j,
     }))
-    const stmts: AquillaStatement[] = buildBulkEventInsertStmts(
+    // First statement of the transaction: if a rename or film event landed
+    // since the read above (someone working while the notebooks were read),
+    // fail the whole write rather than replace their change. Names and films
+    // only change through those events, so the count is the whole check.
+    const guard = db
+      .prepare(
+        // The cast is on the CASE result, not a literal: Postgres folds a
+        // constant CAST at plan time and would fail every write.
+        `SELECT (CASE WHEN (SELECT count(*) FROM events WHERE project_id = ? AND file_id IS NOT NULL AND ${TOUCHED_KINDS_SQL}) <> ?
+                      THEN CAST(? AS text) ELSE '0' END)::integer AS changed`,
+      )
+      .bind(projectId, touched.eventCount, CHANGED_MID_RUN)
+    const stmts: AquillaStatement[] = [guard, ...buildBulkEventInsertStmts(
       db,
       events.map(({ payload, ...e }) => ({ ...e, payloadJson: JSON.stringify(payload) })),
-    )
+    )]
     for (const event of events) buildEventProjectionStmts(db, event, stmts)
     stmts.push(buildSettleSeqRangeStmt(db, projectId, firstSeq))
-    await db.batch(stmts)
+    try {
+      await db.batch(stmts)
+    } catch (error) {
+      if (!String(error instanceof Error ? error.message : error).includes(CHANGED_MID_RUN)) throw error
+      // The seq block stays pending until its TTL, as after any failed ingest.
+      console.log(`    SKIPPED names and films: someone renamed a file or changed a film during the run; re-run this project`)
+      outcome.renames = 0
+      outcome.films = 0
+    }
   }
-  if (laneRepair.asks.length > 0) await ensureProjectLanes(db, projectId, { lanes: laneRepair.asks })
+  if (laneRepair.asks.length > 0) {
+    // Same as /migrate/ingest: a lane this creates is linked to the project's
+    // Codex teams (the first target lane is also granted by ensureProjectLanes).
+    const targetLaneIds = async () => new Set((await db
+      .prepare(`SELECT id FROM lanes WHERE project_id = ? AND role = 'target'`)
+      .bind(projectId)
+      .all<{ id: string }>()).results.map((r) => r.id))
+    const before = await targetLaneIds()
+    await ensureProjectLanes(db, projectId, { lanes: laneRepair.asks })
+    for (const laneId of [...(await targetLaneIds())].filter((id) => !before.has(id))) {
+      await db.batch(linkTeamsToLaneStmts(db, projectId, laneId, { codex: true }, null))
+    }
+  }
   return outcome
 }
 

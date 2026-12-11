@@ -104,6 +104,9 @@ describe("decideLaneRepair", () => {
     expect(laneIsBlank(lane({ role: "source", name: "Source" }))).toBe(true)
     expect(laneIsBlank(lane({ name: "Team B draft" }))).toBe(false)
     expect(laneIsBlank(lane({ language: "Spanish" }))).toBe(false)
+    // Only what the lane upsert would fill counts: whitespace is kept by it.
+    expect(laneIsBlank(lane({ role: "source", language: "  " }))).toBe(false)
+    expect(laneIsBlank(lane({ id: "ab12cd34", language: "ab12cd34" }))).toBe(true)
   })
 
   it("never overwrites a language a person typed", () => {

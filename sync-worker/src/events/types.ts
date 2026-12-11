@@ -41,6 +41,12 @@ export interface TermMatchOptionsPayload {
   excludedForms?: string[]
 }
 
+/** Mirrors `ConceptPronunciation` in src/lib/terminology/model.ts. */
+export interface ConceptPronunciationPayload {
+  phonetic?: string
+  audioId?: string
+}
+
 /** Mirrors `ConceptExternalIds` in src/lib/terminology/model.ts (AQU-1693). */
 export interface ConceptExternalIdsPayload {
   acai?: string
@@ -96,6 +102,9 @@ export type EventKind =
   | 'cell.audio.trim'
   // AQU-2327: a take's volume and fades — data on the clip, like the trim.
   | 'cell.audio.gain'
+  // AQU-2664: the loudness a take is evened out to — its OWN stage, before
+  // the take's volume and fades; it never writes them.
+  | 'cell.audio.even'
   | 'cell.audio.place'
   // AQU-1767: cut one dub piece in two at a point in its own audio. Both
   // pieces share the bytes, stay on the same row, and start unvalidated.
@@ -287,6 +296,14 @@ export interface AiDraftProvenance {
     evidenceCoverage?: number
     evidenceWeight?: number
   }
+  /**
+   * AQU-2628 / AQU-2642: set when the lane's orthography rewrote a drafted
+   * cell on its way to the changeset — how many words the rules changed and
+   * how many approved exceptions protected a word from them. Absent when the
+   * project records no orthography, or the draft was already written in it.
+   * Mirrors the field the app path stamps (src/lib/sync/outbox-types.ts).
+   */
+  orthography?: { wordsConverted: number; exceptionsApplied: number }
 }
 
 /** AQU-1673: where an imported proposal's text came from. Stamped on the
@@ -425,6 +442,12 @@ export interface EventPayloads {
      * Null for target-owned cells with no source counterpart.
      */
     sourceEventId?: string | null
+    /**
+     * AQU-2459 Phase B: 122-bit content hash (`contentHashOf`) of the source
+     * unit observed at commit time. Stored on `cells.source_content_hash` so
+     * staleness works directly against virtual manifests (including revert-to-fresh).
+     */
+    sourceContentHash?: string | null
     /**
      * AQU-292 / AI provenance: when true, tags this commit as machine-drafted
      * (the `cell.commit.llm-accept` variant per AD-2). Set by the AI completion
@@ -660,6 +683,13 @@ export interface EventPayloads {
      */
     transcriptAi?: { model: string; at: number; changes: number }
     /**
+     * AQU-2733: these `timings` are a person's own words (a transcript they
+     * corrected and saved), not a transcription's. Kept in
+     * `cell_audio.transcript_by_person`; an attach with words and without it
+     * makes the transcript the machine's again.
+     */
+    byPerson?: boolean
+    /**
      * AQU-2327: a version saved from the Station (or made by its Remove noise):
      * which kinds of change it holds, each once ('deleted', 'inserted',
      * 'noise'), and the cells it went on. Read back from the event log by the
@@ -717,6 +747,23 @@ export interface EventPayloads {
     audioId: string
     trimStartMs: number | null
     trimEndMs: number | null
+    /** AQU-1462: see `cell.audio.attach`. */
+    targetLang?: string
+    /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
+    laneId?: string
+  }
+  /**
+   * AQU-2664: the loudness (LUFS) this take is evened out to, null = not
+   * evened out — always stated. Its own stage, BEFORE the take's own volume
+   * and fades (Sam, Nov 19: "I do not want normalization to override volume
+   * automation"): it sets `even_target_lufs` and nothing else, so running,
+   * re-running or clearing evening out never touches `gain_db`, the fades,
+   * the track volume or the votes. The correction itself is worked out from
+   * the target and the stored reading (src/lib/audio/take-gain.ts).
+   */
+  'cell.audio.even': {
+    audioId: string
+    evenTargetLufs: number | null
     /** AQU-1462: see `cell.audio.attach`. */
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
@@ -882,7 +929,17 @@ export interface EventPayloads {
   // a no-op, so the event is idempotent and can never overwrite fresher data.
   'cell.audio.measure': {
     audioId: string
-    durationMs: number
+    /** AQU-2664: may be left out (or 0) by a loudness reading whose take's
+     *  length isn't known; nothing is then stored — never a 0. */
+    durationMs?: number
+    /** AQU-2664: the recording's integrated loudness (LUFS, -70 = silent)
+     *  and true peak (dBTP), both or neither. Fill-only, like the duration. */
+    loudnessLufs?: number
+    truePeakDb?: number
+    /** AQU-2664: the window of the recording it measured, ms (to null = the
+     *  end). A reading of another window replaces the stored one. */
+    loudnessFromMs?: number | null
+    loudnessToMs?: number | null
     /** AQU-1462: see `cell.audio.attach`. */
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
@@ -907,6 +964,9 @@ export interface EventPayloads {
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
     laneId?: string
+    /** AQU-2733: true when the recorder's app cast this vote for a fresh take
+     *  (AQU-490), not a person's verdict on the words. Absent = a person's. */
+    auto?: boolean
   }
   'cell.audio.unvalidate': {
     audioId: string
@@ -1031,6 +1091,8 @@ export interface EventPayloads {
     counts: { equal: number; changed: number; moved: number; inserted: number; deleted: number }
     /** import | reimport | adopt | drive | git | dcs | langquest */
     origin: string
+    /** AQU-2459 Phase B: true when source cells live solely in the R2 manifest (zero Postgres source rows). */
+    sourceVirtual?: boolean
   }
 
   // ── Comments (non-chain-mutating) ──────────────────────────────────────
@@ -1077,6 +1139,8 @@ export interface EventPayloads {
     match?: TermMatchOptionsPayload
     /** AQU-1693: the Bible entity the concept names. */
     externalIds?: ConceptExternalIdsPayload
+    /** How to say the source term. */
+    pronunciation?: ConceptPronunciationPayload
   }
   // Partial patch. Only the keys present are written — absent keys keep their
   // projected value, so two people editing DIFFERENT fields of the same
@@ -1091,6 +1155,8 @@ export interface EventPayloads {
     match?: TermMatchOptionsPayload
     /** AQU-1693: replaces the links wholesale when present; `{}` unlinks. */
     externalIds?: ConceptExternalIdsPayload
+    /** Replaces the pronunciation wholesale; `{}` clears it. */
+    pronunciation?: ConceptPronunciationPayload
   }
   'term.delete': {
     conceptId: string // soft-delete: stamps deleted_at
@@ -1330,6 +1396,11 @@ export interface EventPayloads {
       /** AQU-2252: false makes an added track a layer (its takes set no line's
        *  length while the file follows its recordings); null clears it. */
       setsLineLengths?: boolean | null
+      /** AQU-2664 (board 74): the track's volume, dB, −150…+6, or "-inf" for
+       *  silence — shared and exported. null clears it back to 0 dB. A look,
+       *  not a structure: an ungated key (track-editing-authority.ts), and on
+       *  its own it needs only a take's volume floor (Contributor). */
+      volumeDb?: number | '-inf' | null
     } | null
   }
 
@@ -1457,6 +1528,8 @@ export interface EventPayloads {
   'target.cell.repin': {
     /** The (now-current) source row's event_id to pin the target to. */
     sourceEventId: string
+    /** AQU-2459 Phase B: the (now-current) source unit's 122-bit contentHash. */
+    sourceContentHash?: string | null
     /** The target row's event_id as observed by the reviewer when they
      *  opened the review panel. The UPDATE's WHERE clause requires
      *  cells.event_id to still equal this — if a translator re-committed

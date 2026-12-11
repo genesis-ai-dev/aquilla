@@ -33,6 +33,18 @@ export interface AbTestConfig {
   trafficPct: number
 }
 
+/**
+ * A platform admin's model pin for one project. Each role is optional: an
+ * unset role keeps using the platform-wide model for that role.
+ */
+export interface ProjectModelOverride {
+  /** Served when this project's chat/drafting request asks for the default;
+   *  also its smart-edit and transcript-cleanup calls. */
+  chatModel?: string
+  /** The translation agent, its draft tool, DraftCells and the brief summary. */
+  agentModel?: string
+}
+
 export interface PlatformSettings {
   /** Default model for /chat/completions when the client sends ""/"default"/"free-tier". */
   defaultLlmModel?: string
@@ -66,6 +78,11 @@ export interface PlatformSettings {
   aiDailySpendCeilingUsd?: number
   /** Champion/challenger A/B experiment on the default chat model. */
   abTest?: AbTestConfig
+  /** Per-project model pins, keyed by project id (lib/project-models.ts).
+   *  Kept here, not in project_settings, because project members can write
+   *  that blob and this choice spends the platform's key: only the admin
+   *  console may set it. Every value must be in the allowed-models list. */
+  projectModels?: Record<string, ProjectModelOverride>
   /** Field Plan catalog overrides (amounts + Stripe price ids). */
   fieldPlan?: FieldPlanSettings
 }
@@ -132,6 +149,19 @@ function parseSettings(raw: string): PlatformSettings {
         trafficPct: Math.min(100, Math.max(0, a.trafficPct)),
       }
     }
+  }
+  const pm = obj.projectModels
+  if (pm && typeof pm === "object" && !Array.isArray(pm)) {
+    const projectModels: Record<string, ProjectModelOverride> = {}
+    for (const [projectId, raw] of Object.entries(pm as Record<string, unknown>)) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue
+      const r = raw as Record<string, unknown>
+      const override: ProjectModelOverride = {}
+      if (typeof r.chatModel === "string" && r.chatModel) override.chatModel = r.chatModel
+      if (typeof r.agentModel === "string" && r.agentModel) override.agentModel = r.agentModel
+      if (Object.keys(override).length > 0) projectModels[projectId] = override
+    }
+    if (Object.keys(projectModels).length > 0) out.projectModels = projectModels
   }
   const fp = obj.fieldPlan
   if (fp && typeof fp === "object" && !Array.isArray(fp)) {

@@ -1,3 +1,5 @@
+import accountSecurityRoutes from "./routes/account-security"
+import coursesRoutes from "./routes/courses"
 // aquilla-identity (Phase D) — full identity worker for the codex-web frontend.
 //
 // Promoted from stub auth surface to the complete identity + project surface.
@@ -80,7 +82,11 @@ import orgsRoutes from "./routes/orgs"
 import usersRoutes from "./routes/users"
 import meRoutes from "./routes/me"
 import accessRoutes from "./routes/access"
+import orgCommentsRoutes from "./routes/org-comments"
 import orgAccessRoutes from "./routes/org-access"
+import orgAccountsRoutes from "./routes/org-accounts"
+import orgAccessLaneRoutes from "./routes/org-access-lanes"
+import orgAccessPersonRoutes from "./routes/org-access-person"
 import accessAuditRoutes from "./routes/access-audit"
 import adminRoutes from "./routes/admin"
 import testResetRoutes from "./routes/test-reset"
@@ -147,8 +153,10 @@ import {
 type HonoEnv = { Bindings: Env; Variables: Variables }
 
 import { makePostgres } from "../../db/shim/postgres"
+import { withEmailSuppressions } from "../../db/shared/email-suppressions"
 import { setAccessGrantsMode } from "../../db/shared/project-roles"
 import { sendScheduledRetentionReport } from "./lib/retention-cron"
+import { importEmailSuppressions } from "./lib/email-suppression-import"
 import { shipLog, shipErrorResponse } from "./posthog-logs"
 import { redactLogPath } from "../../shared/log-path-redaction"
 import { withStoreSecrets } from "../../db/shared/secrets-store-overlay"
@@ -287,6 +295,7 @@ app.get("/", (c) =>
     name: "aquilla-identity",
     routes: [
       "/api/v2/auth/*",
+      "/api/v2/courses/*",
       "/api/v2/sync-token",
       "/api/v2/users/*",
       "/api/v2/orgs/*",
@@ -317,8 +326,11 @@ app.get("/healthz", (c) => c.json({ ok: true }))
 app.get("/api/v2/health", (c) => c.json({ ok: true, name: "aquilla-identity" }))
 
 app.route("/api/v2/auth/email-change", emailChangeRoutes)
+app.route("/api/v2/auth/security", accountSecurityRoutes)
 app.route("/api/v2/auth/oauth/google", googleLoginRoutes)
 app.route("/api/v2/auth", authRoutes)
+// Aquilla Courseware progress and official Frontier R&D certificates (migration 0225).
+app.route("/api/v2/courses", coursesRoutes)
 // Legacy alias: old clients (and frontier-server-era tokens) still hit
 // /api/v1/auth/* — keep the auth surface mounted there too.
 app.route("/api/v1/auth", authRoutes)
@@ -326,7 +338,11 @@ app.route("/api/v2/sync-token", syncTokenRoutes)
 app.route("/api/v2/users", usersRoutes)
 app.route("/api/v2/users", accessRoutes)
 app.route("/api/v2/me", meRoutes)
+app.route("/api/v2/orgs", orgCommentsRoutes)
 app.route("/api/v2/orgs", orgAccessRoutes)
+app.route("/api/v2/orgs", orgAccountsRoutes)
+app.route("/api/v2/orgs", orgAccessLaneRoutes)
+app.route("/api/v2/orgs", orgAccessPersonRoutes)
 app.route("/api/v2/orgs", accessAuditRoutes)
 app.route("/api/v2/orgs", orgSettingsRoutes)
 // Org termbase publish/subscribe (migration 0030). Mounted under BOTH prefixes
@@ -503,6 +519,8 @@ app.route("/__marketing__", marketingSeedRoutes)
 app.notFound((c) => c.json({ error: "Not found" }, 404))
 
 app.onError((err, c) => {
+  if (err.message === "rate_limited") return c.json({error:err.message},429)
+  if (["settings_verification_required","fresh_verification_required"].includes(err.message)) return c.json({error:err.message},403)
   console.error("Unhandled error in auth-worker:", err)
   return c.json({ error: "Internal server error" }, 500)
 })
@@ -562,6 +580,8 @@ app.fetch = (async (request: Request, env: Env, ctx: ExecutionContext): Promise<
   const reqEnv = {
     ...env,
     AQUILLA_PG: shim as unknown as AquillaDb,
+    // Drop recipients that bounced for good (db/shared/email-suppressions.ts).
+    EMAIL: withEmailSuppressions(env.EMAIL, shim as unknown as AquillaDb),
     HYPERDRIVE: undefined,
     PG_CONNECTION_STRING: env.HYPERDRIVE.connectionString,
     requestMemo: createRequestMemo(),
@@ -606,6 +626,7 @@ const scheduled = async (
     shim = makePostgres(env.HYPERDRIVE.connectionString)
     runEnv = { ...env, AQUILLA_PG: shim as unknown as AquillaDb, HYPERDRIVE: undefined }
   }
+  runEnv = { ...runEnv, EMAIL: withEmailSuppressions(runEnv.EMAIL, runEnv.AQUILLA_PG) }
   // Adopted contextual runs keep driving after this handler returns, on the
   // SAME connection (selfTickLoop only opens its own when PG_CONNECTION_STRING
   // is configured). The close below must wait for them.
@@ -630,6 +651,17 @@ const scheduled = async (
     await pruneRateLimitCounters(runEnv.AQUILLA_PG)
     await pruneAuthRateLimitEvents(runEnv.AQUILLA_PG)
     await pruneSocialLoginFlows(runEnv.AQUILLA_PG)
+    // Copy permanent bounces from Cloudflare's send log so we stop mailing
+    // those addresses (db/shared/email-suppressions.ts). Must never take the
+    // cron down with it.
+    try {
+      const imported = await importEmailSuppressions(runEnv, new Date())
+      if (imported.status === "ok" && imported.recorded > 0) {
+        console.log(`[email-suppressions] recorded ${imported.recorded} permanent failure(s)`)
+      }
+    } catch (err) {
+      console.warn("[email-suppressions] import failed (non-fatal):", err)
+    }
     // Autopilot prompt/reply traces expire after 30 days. Non-throwing.
     await pruneExpiredTraces(runEnv.AQUILLA_PG)
     // AQU-1845 — abandoned wave checkpoints. The driver clears its own after

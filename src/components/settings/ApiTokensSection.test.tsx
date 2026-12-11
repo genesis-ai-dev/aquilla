@@ -8,7 +8,7 @@
 // the server will just 403 on anyway with no warning up front.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { render, screen, fireEvent, waitFor } from "@testing-library/react"
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react"
 import { pickSelectOption } from "@/test-utils/select"
 import { pickComboboxOption } from "@/test-utils/combobox"
 import { ApiTokensSection } from "./ApiTokensSection"
@@ -24,7 +24,12 @@ vi.mock("@/lib/sync/credentials", () => ({
   mintCredential: vi.fn(),
   revokeCredential: vi.fn(),
 }))
-vi.mock("@/lib/frontier/orgs", () => ({ listMyOrgs: vi.fn() }))
+vi.mock("@/lib/sync/agent-connect", async (importActual) => ({
+  ...(await importActual<typeof import("@/lib/sync/agent-connect")>()),
+  listUncollectedGrants: vi.fn(),
+  revokeUncollectedGrant: vi.fn(),
+}))
+vi.mock("@/lib/frontier/orgs", () => ({ listMyOrgs: vi.fn(), fetchWithTimeout: vi.fn() }))
 // AQU-1357: partial mock — see src/lib/sync/cloud-projects-mock-guard.test.ts.
 vi.mock("@/lib/sync/cloud-projects", async (importActual) => ({
   ...(await importActual<typeof import("@/lib/sync/cloud-projects")>()),
@@ -38,6 +43,7 @@ vi.mock("@/lib/sync/cloud-projects", async (importActual) => ({
 
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { listCredentials, mintCredential, revokeCredential } from "@/lib/sync/credentials"
+import { listUncollectedGrants, revokeUncollectedGrant, type UncollectedGrant } from "@/lib/sync/agent-connect"
 import { listMyOrgs } from "@/lib/frontier/orgs"
 import { fetchAccessibleProjectsResult } from "@/lib/sync/cloud-projects"
 import { STALL_WATCHDOG_MS } from "@/test-utils/timeouts"
@@ -113,8 +119,52 @@ beforeEach(() => {
     projects: [PROJECT_CONTRIBUTOR, PROJECT_MAINTAINER],
   })
   mockListCredentials.mockResolvedValue([ASK_CREDENTIAL, REVOKED_CREDENTIAL])
+  vi.mocked(listUncollectedGrants).mockResolvedValue([])
 })
 afterEach(() => vi.restoreAllMocks())
+
+const GRANT: UncollectedGrant = {
+  id: "grant-1", agentName: "Night agent", mode: "ask", orgId: null,
+  projectId: "proj-maint", expiresAt: "2030-01-01T00:00:00.000Z",
+}
+
+describe("approved connections the agent has not collected", () => {
+  async function openRevoke() {
+    vi.mocked(listUncollectedGrants).mockResolvedValueOnce([GRANT])
+    render(<ApiTokensSection />)
+    const row = (await screen.findByText("Night agent")).closest("li")!
+    fireEvent.click(within(row).getByRole("button", { name: "Revoke" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke connection" }))
+  }
+
+  it("stays out of the way when there are none", async () => {
+    render(<ApiTokensSection />)
+    await screen.findByText("Import agent")
+    expect(screen.queryByText("Approved, not collected yet")).not.toBeInTheDocument()
+  })
+
+  it("revokes one and drops it from the list", async () => {
+    vi.mocked(revokeUncollectedGrant).mockResolvedValue("revoked")
+    await openRevoke()
+    await waitFor(() => expect(screen.queryByText("Night agent")).not.toBeInTheDocument())
+    expect(revokeUncollectedGrant).toHaveBeenCalledWith("test-jwt", "grant-1")
+  })
+
+  it("says so when the agent collected first, because its token is still live", async () => {
+    vi.mocked(revokeUncollectedGrant).mockResolvedValue("gone")
+    await openRevoke()
+    expect(await screen.findByRole("alert")).toHaveTextContent("revoke it under Your tokens")
+    // The tokens list is refetched so the live token is there to revoke.
+    await waitFor(() => expect(mockListCredentials).toHaveBeenCalledTimes(2))
+  })
+
+  it("keeps the tokens list usable when this list fails to load", async () => {
+    vi.mocked(listUncollectedGrants).mockRejectedValue(new Error("500"))
+    render(<ApiTokensSection />)
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load approved connections")
+    expect(await screen.findByText("Import agent")).toBeInTheDocument()
+  })
+})
 
 describe("ApiTokensSection", () => {
   it("copies connection instructions without minting or disclosing a token", async () => {
@@ -150,7 +200,7 @@ describe("ApiTokensSection", () => {
   it("labels an OAuth grant as a connected app, revocable but with no agent setup", async () => {
     mockListCredentials.mockResolvedValue([{ ...ASK_CREDENTIAL, name: "Zapier", oauth: true }])
     render(<ApiTokensSection />)
-    expect(await screen.findByText("connected app")).toBeInTheDocument()
+    expect(await screen.findByText("Connected app")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Revoke" })).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Agent setup" })).not.toBeInTheDocument()
   })
@@ -567,11 +617,11 @@ describe("ApiTokensSection", () => {
 
       const readOnlyRow = screen.getByText(/aqk_ro1234/).closest("li")!
       const writeRow = screen.getByText(/aqk_rw1234/).closest("li")!
-      expect(readOnlyRow).toHaveTextContent("read-only")
+      expect(readOnlyRow).toHaveTextContent("Read-only")
       // "ask" would suggest writes are merely gated on approval, not impossible.
       expect(readOnlyRow).not.toHaveTextContent(/\bask\b/)
       expect(writeRow).toHaveTextContent("ask")
-      expect(writeRow).not.toHaveTextContent("read-only")
+      expect(writeRow).not.toHaveTextContent("Read-only")
     })
   })
   // AQU-2102: the closed trigger used to print whatever was stored — a numeric org

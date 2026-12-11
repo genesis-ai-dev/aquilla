@@ -13,7 +13,7 @@ import { useAccountAnalytics } from "@/hooks/useAccountAnalytics"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { recordGroup, type StepInput } from "@/lib/history/history"
-import { AudioLines, Languages, Play, Sparkles, Wand2, X } from "lucide-react"
+import { AudioLines, Copy, Languages, Play, Sparkles, Wand2, X } from "lucide-react"
 import { toast } from "@/components/ui/toast"
 import { Spinner } from "@/components/ui/spinner"
 import type { CellData } from "@/hooks/useCells"
@@ -24,15 +24,20 @@ import { Button } from "@/components/ui/button"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { InfoNote } from "@/components/ui/info-note"
 import { cn } from "@/lib/utils"
-import { clearSelection, MAX_SELECTED, useSelectedIds } from "@/lib/audio/selection"
+import { clearSelection, useSelectedIds } from "@/lib/audio/selection"
+import { cellTextForDisplay, effectiveSourceText } from "@/lib/cell-text"
+import { chapterOfReference, formatSelectionCopy, writeFormattedSelection } from "@/lib/editor/selection-copy"
 import { emitCellValidate, emitCellUnvalidate, emitCellAudioValidate, emitCellAudioUnvalidate } from "@/lib/sync/events-emit"
 import { useAudioValidationCommit } from "@/lib/audio/audio-validation-commit"
 import { isBulkAudioValidatableByMe, isBulkAudioUnvalidatableByMe } from "@/lib/review/bulk-audio-validation"
 import { fileHasAudio as fileHasAnyAudio } from "@/lib/audio/file-has-audio"
-import { hasAnyPlayableAudio, startQueue } from "@/lib/audio/play-queue"
+import { linesPlaybackStopsAt, startQueue, useProgrammeFilm } from "@/lib/audio/play-queue"
+import { filmOverRun, type ProgrammeTrackOptions } from "@/lib/timeline/programme"
+import { useSkipSilentLinesPref } from "@/lib/store/skip-silent-lines-pref"
 import { mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
 import { BatchVoiceDialog } from "@/components/voice/BatchVoiceDialog"
-import { audioEntryFromCell, audioValidationTakes } from "@/lib/audio/audio-validation-permissions"
+import { audioEntryFromCell, audioValidationTakes, myTakeVote, type MyTakeVote } from "@/lib/audio/audio-validation-permissions"
+import { audioVoteStepData } from "@/lib/history/audio-vote-step"
 import type { LinkedTake } from "@/lib/audio/linked-takes"
 import { canPerform } from "@/lib/sync/role-policy"
 import { isBulkValidationEligible } from "@/lib/review/review-eligibility"
@@ -50,7 +55,7 @@ import {
   noPermissionMessage,
   summarizeBatchValidate,
 } from "@/lib/review/batch-validate-summary"
-import { namedCellRef } from "@/lib/cell-named-ref"
+import { lineName, lineNumber, lineReference, readLineNumbering } from "@/lib/cells/line-name"
 import { createEditorStructureCache } from "@/lib/editor-structure-cache"
 import { BATCH_VALIDATE_ATTEMPTED } from "@/lib/event-names"
 import { showBulkValidateToast, type BulkRepetitionOutcome, type UseRepetitionValidation } from "@/hooks/useRepetitionValidation"
@@ -101,6 +106,17 @@ interface Props {
   completeBatch?: (cells: CellData[]) => Promise<void> | void
   /** Audio mode surfaces "Voice together" instead of Translate/Validate. */
   audioMode?: boolean
+  /**
+   * What Play, Play all and Space play on this file (the workspace's
+   * `playbackCells`). Sam, Nov 12: on a file with a linked film, "Play
+   * selected" plays its lines as a run of these, so the film follows it.
+   */
+  playbackLines?: CellData[]
+  /** The file follows its recordings, and the added tracks laid in with its
+   *  lines: what the strip is handed (`freeTiming`, `programmeTracks`), so
+   *  the "Play selected" count is the queue's answer for this file. */
+  freeTiming?: boolean
+  programmeTracks?: ProgrammeTrackOptions
   /**
    * Media redesign slice 2 (P2.3): the language delivers Audio and no text, so
    * the text actions (AI translate, validate text, harmonize) and the voices
@@ -158,7 +174,7 @@ type Running =
   | { kind: "voice" }
   | { kind: "validate-audio" }
 
-export function SelectionBar({ project, cellStore, session, username, activeLane, myScopes, audioByCellId, linkedTakesByCell, completeBatch, audioMode, audioOnlyLane = false, orderedBy, mediaLayer = false, onVoiceTogether, onHarmonize, canHarmonize = true, onValidationCommitted, prepareBulkRepetitions, reportBulkRepetitions }: Props) {
+export function SelectionBar({ project, cellStore, session, username, activeLane, myScopes, audioByCellId, linkedTakesByCell, completeBatch, audioMode, playbackLines, freeTiming = false, programmeTracks, audioOnlyLane = false, orderedBy, mediaLayer = false, onVoiceTogether, onHarmonize, canHarmonize = true, onValidationCommitted, prepareBulkRepetitions, reportBulkRepetitions }: Props) {
   const analytics = useAccountAnalytics()
   const t = useT()
   // AQU-1503: skip clauses join the way a list is written in the reader's
@@ -193,10 +209,50 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
   // can still be named the way the reader sees it.
   const fileCellIds = useCellIds(cellStore, orderedBy, mediaLayer)
   const structureCache = useMemo(() => createEditorStructureCache(), [cellStore])
+  const readNumbering = useCallback(
+    () => readAtVersion(cellStoreVersion, () => readLineNumbering(cellStore, fileCellIds, structureCache)),
+    [cellStore, cellStoreVersion, fileCellIds, structureCache],
+  )
 
   const selectedCells = useMemo(() => {
-    return readAtVersion(cellStoreVersion, () => cellStore.getCellsByIds(selected).slice(0, MAX_SELECTED))
-  }, [cellStore, cellStoreVersion, selected])
+    return readAtVersion(cellStoreVersion, () => {
+      const cells = cellStore.getCellsByIds(selected)
+      const order = new Map(fileCellIds.map((id, index) => [id, index]))
+      cells.sort((a, b) =>
+        (order.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (order.get(b.id) ?? Number.MAX_SAFE_INTEGER))
+      return cells
+    })
+  }, [cellStore, cellStoreVersion, fileCellIds, selected])
+
+  // Copy reads the cells, not the mounted rows, so a chapter pastes in full.
+  // Document order, verse number from the # column, one paragraph per line.
+  const copyPayload = useCallback((side: "source" | "target") => {
+    const numbering = readNumbering()
+    return formatSelectionCopy(selectedCells.map((cell) => {
+      const raw = side === "source" ? effectiveSourceText(cell) : cell.translated
+      const chapter = chapterOfReference(cell.group) ?? chapterOfReference(cell.globalReferences?.[0])
+      return {
+        number: lineNumber(cell, numbering),
+        chapter: chapter?.key ?? null,
+        chapterLabel: chapter?.label ?? null,
+        text: cellTextForDisplay(raw),
+      }
+    }))
+  }, [readNumbering, selectedCells])
+  const sourceCopy = useMemo(() => copyPayload("source"), [copyPayload])
+  const targetCopy = useMemo(() => copyPayload("target"), [copyPayload])
+  const onCopySide = useCallback((side: "source" | "target") => {
+    const payload = side === "source" ? sourceCopy : targetCopy
+    if (!payload.text) return
+    void writeFormattedSelection(payload).then(() => {
+      toast.add({
+        type: "success",
+        title: t(side === "source" ? "editor.selection.copiedSource" : "editor.selection.copiedTarget"),
+      })
+    }, () => {
+      toast.add({ type: "error", title: t("editor.selection.copyFailed") })
+    })
+  }, [sourceCopy, targetCopy, t])
 
   const missingCount = useMemo(
     () => selectedCells.filter((c) => !c.translated.trim() && c.original?.trim()).length,
@@ -290,18 +346,14 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
     // Lines go by their references ("GEN 1:1") when every one has one, else by
     // the table's # column ("rows 4, 5 and 10", Sam's ask), else unnamed rather
     // than half-named: a heading has no number.
-    const refs = lines.map(namedCellRef)
-    const rowNumbers = readAtVersion(cellStoreVersion, () =>
-      structureCache.read(fileCellIds, cellStore)).sequentialNumberByCellId
-    // The table's rule: a line's imported number, else its place in the file
-    // (a plain document numbers 1, 2, 3…). A file that has imported numbers
-    // leaves its headings unnumbered, so those name nothing.
-    const position = rowNumbers.size > 0 ? null : new Map(fileCellIds.map((id, i) => [id, i + 1]))
-    const numbers = lines.map((c) => rowNumbers.get(c.id) ?? position?.get(c.id))
+    // The same pieces `nameCell` below joins (src/lib/cells/line-name.ts).
+    const numbering = readNumbering()
+    const refs = lines.map((c) => lineReference(c, numbering))
+    const numbers = lines.map((c) => lineNumber(c, numbering))
     const names = refs.every((ref): ref is string => Boolean(ref))
       ? { key: "editor.selection.validatePartialNamed" as const, items: refs as string[] }
-      : numbers.every((n): n is number => n !== undefined)
-        ? { key: "editor.selection.validatePartialRows" as const, items: (numbers as number[]).map(String) }
+      : numbers.every((n): n is string => n !== null)
+        ? { key: "editor.selection.validatePartialRows" as const, items: numbers as string[] }
         : null
     const shown = names && names.items.length > PARTIAL_REFS_SHOWN
       ? [
@@ -324,7 +376,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
         </span>
       </span>
     )
-  }, [validatableCount, selectedCells, username, myScopes, activeLane, project.id, textScopeCanValidate, noPermissionReason, allowSelfValidation, t, formatLocaleList, cellStore, cellStoreVersion, fileCellIds, structureCache])
+  }, [validatableCount, selectedCells, username, myScopes, activeLane, project.id, textScopeCanValidate, noPermissionReason, allowSelfValidation, t, formatLocaleList, readNumbering])
   const allHaveTranslation = selectedCells.length > 0 && selectedCells.every((c) => c.translated.trim())
   const voiceableCount = useMemo(
     () => selectedCells.filter((c) => c.type !== "paratext" && c.translated.trim()).length,
@@ -355,12 +407,68 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
   // with no audio and carries on, so this is a count for the button's badge and
   // the has-anything-to-play test — not a filter on what is handed to the queue
   // (dropping the silent lines would be the same run, one highlight short).
-  // AQU-2495 (review, Nov 9): each line counted the way the queue plays it,
-  // so following the recordings a line recorded only on an added track counts.
-  const playableSelectedCount = useMemo(
-    () => playbackRange.filter((c) => hasAnyPlayableAudio([c])).length,
-    [playbackRange],
+  //
+  // Sam, Nov 12 (question 44), and its review: the run "Play selected" starts
+  // (`selectionRun`, below) and the chosen lines it stops at, as the queue
+  // decides them (play-queue's `linesPlaybackStopsAt`), so "Play selected 3"
+  // plays 3. On a file with a linked film a line nobody has recorded counts:
+  // the film is its to play; a line laid out past the film's end does not.
+  // The workspace's word about the film is read here so the count follows it.
+  // The check of the q44 fixes (Nov 12): so are "Skip lines with nothing to
+  // play" and the timing and tracks the bar is handed, and the stops are
+  // worked out again only when one of them, or the lines, change.
+  const film = useProgrammeFilm()
+  const skipSilent = useSkipSilentLinesPref()
+  const ask = useMemo(
+    () => ({ freeTiming, ...(programmeTracks ? { tracks: programmeTracks } : {}), film, skipSilent }),
+    [freeTiming, programmeTracks, film, skipSilent],
   )
+  // The second check (Nov 13), NOTE 2: the lines Play plays are laid out only
+  // when it can be asked, a film behind them and something chosen in the
+  // Media view; not again for every click.
+  const anyChosen = audioMode === true && playbackRange.length > 0
+  const filmCovers = useMemo(
+    () => playbackLines != null && filmOverRun(film, playbackLines.map((c) => c.id)).coverSec > 0,
+    [playbackLines, film],
+  )
+  // Sam, Nov 27 (AQU-2798): following the recordings with Split into
+  // milestones on, the milestone is a window onto the film's clock, laid out
+  // from its start (`programmeTracks.originSec`). A run of chosen lines inside
+  // it is a run of its lines too, film or not, so each chosen line plays where
+  // it sits there and the playhead (and any film) jumps between them; laid
+  // back to back they would all start at the milestone's start.
+  // (Its start is given, 0 too, whenever a milestone is the window.)
+  const inWindow = freeTiming === true && programmeTracks?.originSec != null
+  const fileStops = useMemo(
+    () => (anyChosen && (filmCovers || inWindow) && playbackLines ? linesPlaybackStopsAt(playbackLines, ask) : null),
+    [anyChosen, filmCovers, inWindow, playbackLines, ask],
+  )
+  // On a film file it is a run of the lines Play plays when every chosen line
+  // on the timeline is among them (the check of the q44 fixes, Nov 12,
+  // SHOULD B: none may be left out). A selection reaching past them (a book's other chapter) is a
+  // run of the chosen lines on their own, as on a file with no film: the
+  // queue keeps the film out of such a run (N9).
+  const selectionRun = useMemo(() => {
+    if (!anyChosen) return { cells: playbackRange, only: null, stopCount: 0 }
+    if (playbackLines && fileStops && (film || inWindow)) {
+      // The second check (Nov 13), NOTE 3: asked only of the chosen rows on
+      // the timeline (the film's word names every line it draws, in every
+      // chapter). A row it does not draw, a chapter heading while "Count
+      // headings" is off or an unrecorded hidden line, cannot play anyway.
+      // Membership by a Set (N11). Where the run starts is the queue's to
+      // say: its first chosen stop, in the order it plays them.
+      const inList = new Set(playbackLines.map((c) => c.id))
+      // With no film, every chosen row counts: one outside the milestone's
+      // lines makes it a run of the chosen lines on their own, none dropped.
+      const onTimeline = playbackRange.filter((c) => (film ? film.cellIds.has(c.id) : true)).map((c) => c.id)
+      if (onTimeline.length > 0 && onTimeline.every((id) => inList.has(id))) {
+        const only = new Set(onTimeline)
+        return { cells: playbackLines, only, stopCount: onTimeline.filter((id) => fileStops.has(id)).length }
+      }
+    }
+    return { cells: playbackRange, only: null, stopCount: linesPlaybackStopsAt(playbackRange, { ...ask, film: null }).size }
+  }, [anyChosen, playbackRange, playbackLines, fileStops, film, inWindow, ask])
+  const playableSelectedCount = selectionRun.stopCount
 
   /**
    * AQU-2123: play the chosen lines back to back, hands-free, and STOP after
@@ -378,28 +486,30 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
    * (`progOwnsProgressClock`). This is the same contract a single line's own
    * play button already uses; a range is just a longer deliberate subset.
    */
+  //
+  // Sam, Nov 12 (question 44): on a file with a linked film behind the lines
+  // Play plays, the chosen lines are played as a run of those lines
+  // (`PlayContext.only`): on the file's clock, so the film follows it, shown
+  // and heard, stepping over the lines not chosen and stopping at the end of
+  // the last one. Anywhere else, as before.
   const onPlaySelected = useCallback(() => {
     if (!session?.jwt) return
-    startQueue({ cells: playbackRange, projectId: project.id, session, snapshot: true }, 0, true)
-  }, [playbackRange, project.id, session])
+    const { cells, only } = selectionRun
+    startQueue(only
+      ? { cells, projectId: project.id, session, only }
+      : { cells, projectId: project.id, session, snapshot: true }, 0, true)
+  }, [selectionRun, project.id, session])
 
   // AQU-1722: a line's name the way the reader sees it — its reference, else
   // the table's # column, else nothing. The same rule the partial-validate
   // hover uses, so one line is named identically wherever it is mentioned.
   const nameCell = useCallback(
-    (cell: CellData): string => {
-      const ref = namedCellRef(cell)
-      if (ref) return ref
-      const rowNumbers = readAtVersion(cellStoreVersion, () =>
-        structureCache.read(fileCellIds, cellStore)).sequentialNumberByCellId
-      // A file with imported numbers leaves its headings unnumbered, so those
-      // name nothing; a plain document numbers by position instead.
-      const number = rowNumbers.size > 0
-        ? rowNumbers.get(cell.id)
-        : (fileCellIds.indexOf(cell.id) + 1) || undefined
-      return number === undefined ? "" : t("audio.batchVoice.rowName", { number })
-    },
-    [cellStore, cellStoreVersion, fileCellIds, structureCache, t],
+    (cell: CellData): string =>
+      lineName(cell, readNumbering(), {
+        row: (label) => t("editor.line.rowName", { number: label }),
+        empty: t("editor.line.emptyName"),
+      }),
+    [readNumbering, t],
   )
   // AQU-186: cells with at least one infraction or fix proposal — v1 minimum:
   // show affordance when ≥ 1 selected cell has a translated value (proxy for
@@ -439,8 +549,10 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
    * would eventually disagree about the same take.
    */
   const { audioTakeTargets, audioRemoveTargets, audioHasAnyTake } = useMemo(() => {
-    const give: Array<{ fileId: string; cellId: string; audioId: string }> = []
-    const back: Array<{ fileId: string; cellId: string; audioId: string }> = []
+    // `mine`: your vote as it stands — when it is the automatic one
+    // (AQU-2733), Undo puts that back as it was (audioVoteStepData).
+    const give: Array<{ fileId: string; cellId: string; audioId: string; mine: MyTakeVote }> = []
+    const back: Array<{ fileId: string; cellId: string; audioId: string; mine: MyTakeVote }> = []
     if (!audioByCellId && !linkedTakesByCell) return { audioTakeTargets: give, audioRemoveTargets: back, audioHasAnyTake: false }
     let anyTake = false
     // A heard line performing two selected lines is one take, voted once.
@@ -460,7 +572,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
         if (seen.has(key)) continue
         seen.add(key)
         anyTake = true
-        const target = { fileId: owner.fileId, cellId: owner.id, audioId: take.audioId }
+        const target = { fileId: owner.fileId, cellId: owner.id, audioId: take.audioId, mine: myTakeVote(take, username) }
         if (isBulkAudioValidatableByMe(row, take, username, myScopes, activeLane)) give.push(target)
         if (isBulkAudioUnvalidatableByMe(row, take, username, myScopes, activeLane)) back.push(target)
       }
@@ -523,7 +635,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
         { labelKey: "editor.history.stepValidateAudioMany", labelParams: { count: audioTakeTargets.length }, fileId: selectedCells[0]?.fileId ?? null },
         audioTakeTargets.map((target) => ({
           kind: "vote.audio",
-          data: { cellId: target.cellId, audioId: target.audioId, voted: true },
+          data: audioVoteStepData(target.cellId, target.audioId, true, target.mine),
           labelKey: "editor.history.stepValidateAudio",
           fileId: selectedCells[0]?.fileId ?? null,
         })),
@@ -567,7 +679,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
         { labelKey: "editor.history.stepUnvalidateAudioMany", labelParams: { count: audioRemoveTargets.length }, fileId: selectedCells[0]?.fileId ?? null },
         audioRemoveTargets.map((target) => ({
           kind: "vote.audio",
-          data: { cellId: target.cellId, audioId: target.audioId, voted: false },
+          data: audioVoteStepData(target.cellId, target.audioId, false, target.mine),
           labelKey: "editor.history.stepUnvalidateAudio",
           fileId: selectedCells[0]?.fileId ?? null,
         })),
@@ -755,13 +867,12 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
   }, [selectedCells, username, activeLane, myScopes, unvalidatableCount, isBusy, project.id, onValidationCommitted, t])
 
   // AQU-365: viewers (and any role below the lowest gated action here —
-  // REVIEWER 300, the validate floor) get no selection affordance at all.
+  // REVIEWER 300, the validate floor) get none of the actions that write.
+  // Copy does not write, so they still get the bar: sharing a chapter with
+  // a translator is the reason a selection of a whole chapter exists.
   // canPerform fails OPEN when the role is unknown (local/legacy projects
-  // with no syncRole), so this only suppresses the bar for a KNOWN
-  // sub-reviewer role — never blocks legacy non-cloud projects.
-  if (roleLevel != null && !canPerform("cell.validate", roleLevel) && !canCommitTarget) {
-    return null
-  }
+  // with no syncRole), so this only limits a KNOWN sub-reviewer role.
+  const copyOnly = roleLevel != null && !canPerform("cell.validate", roleLevel) && !canCommitTarget
 
   if (selectedCells.length === 0) return null
 
@@ -786,12 +897,36 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
         )}
       </span>
       <div className="mx-1 h-5 w-px rounded-lg" />
+      <AppTooltip content={sourceCopy.text ? null : t("editor.selection.copyEmpty")}>
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          onClick={() => onCopySide("source")}
+          disabled={!sourceCopy.text}
+        >
+          <Copy className="me-1 h-3.5 w-3.5" />
+          {t("editor.selection.copySource")}
+        </Button>
+      </AppTooltip>
+      <AppTooltip content={targetCopy.text ? null : t("editor.selection.copyEmpty")}>
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          onClick={() => onCopySide("target")}
+          disabled={!targetCopy.text}
+        >
+          <Copy className="me-1 h-3.5 w-3.5" />
+          {t("editor.selection.copyTarget")}
+        </Button>
+      </AppTooltip>
       {/* AQU-2123: hands-free review of a chosen range. First of the audio
           actions because it is the one a team lead reaching for a selection in
           the Audio lens wants: listen to what is there, then decide. Offered on
           an audio-only lane too (there is audio to hear and no text to voice),
           which is why this is the one audio action not gated on `audioOnlyLane`. */}
-      {audioMode && (
+      {!copyOnly && audioMode && (
         <AppTooltip content={
           !session?.jwt ? t("editor.selection.playSelectedUnavailable") :
           playableSelectedCount === 0 ? t("editor.selection.playSelectedNoAudio") :
@@ -818,7 +953,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
           These carry their own words, so they have none. Why one is greyed
           out opens on a click on it; what Voice together and Generate voice
           each do, being easy to confuse, is behind an (i) beside each. */}
-      {audioMode && !audioOnlyLane && (
+      {!copyOnly && audioMode && !audioOnlyLane && (
         <span className="flex shrink-0 items-center gap-0.5">
         <AppTooltip content={
           !onVoiceTogether ? t("editor.selection.voiceUnavailable") :
@@ -856,7 +991,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
           voice, rather than one shared clip. Sits beside "Voice together"
           because the two are easy to confuse and the (i)s beside them are
           where the difference is stated. */}
-      {audioMode && !audioOnlyLane && (
+      {!copyOnly && audioMode && !audioOnlyLane && (
         <span className="flex shrink-0 items-center gap-0.5">
         <AppTooltip content={voiceableCount === 0 ? t("audio.batchVoice.needTranslated") : null}>
           <Button
@@ -882,7 +1017,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
         )}
         </span>
       )}
-      {!audioMode && !audioOnlyLane && (
+      {!copyOnly && !audioMode && !audioOnlyLane && (
         <>
       <AppTooltip content={
         // AQU-1459: the permission reason comes FIRST. A validator sees why the
@@ -971,7 +1106,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
           OUTSIDE the `!audioMode` branch, unlike the text actions: the Audio
           view is where recordings are worked on, and this is the one
           validation it offers. */}
-      {(fileHasAudio || audioOnlyLane) && (
+      {!copyOnly && (fileHasAudio || audioOnlyLane) && (
         <>
           <AppTooltip content={validateAudioDisabledReason || null}>
             <Button
@@ -1008,7 +1143,7 @@ export function SelectionBar({ project, cellStore, session, username, activeLane
           </AppTooltip>
         </>
       )}
-      {!audioMode && !audioOnlyLane && (
+      {!copyOnly && !audioMode && !audioOnlyLane && (
         <>
       {/* AQU-186: Harmonize affordance — appears when ≥ 1 selected cell has a
           translation (v1 minimum per spec). Disabled when canHarmonize=false

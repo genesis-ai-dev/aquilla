@@ -1,6 +1,16 @@
 // Decides whether the Release cut workflow may cut a release slice from the
 // unreleased PRs on origin/dev, and what to cut. Deterministic by design: the
 // workflow acts on this JSON and judges nothing itself.
+//
+// A commit pushed straight to dev with no PR is planned too, in its dev
+// position (docs/decisions/0014-direct-dev-commits-on-the-release-line.md):
+// picked when it only touches generated locale catalogs, held as "not a PR"
+// otherwise. One that changes a file is never left out of the plan.
+//
+// A catalog-only entry the cut picked in part (it left out the keys whose
+// English source was not on the release line yet) stays in the plan until
+// the rest is in: held while every entry it needs is held, ready again the
+// moment one of them is (release-catalog-keys.mjs has the marker it reads).
 // Usage: node scripts/release-plan.mjs [--now=<iso>]   (run after `git fetch origin --tags`)
 import { execFileSync } from "node:child_process"
 import { pathToFileURL } from "node:url"
@@ -17,28 +27,114 @@ export function isReleaseBranch(name) {
 // the automatic line, is decided in release-risk.mjs (the labeler reads the
 // same table). Re-exported so the plan's consumers have one import.
 import { classifyFiles, holdingAreas } from "./release-risk.mjs"
+import { catalogWaitReason, partialPicks } from "./release-catalog-keys.mjs"
 
 export { classifyFiles }
+
+// What a walk has to say for a PR to ride the line (WALK_POLICY, a repository
+// variable release-cut.yml passes through):
+//
+//   advisory (default, 2026-11-27)  no walk verdict holds. The walk stays
+//       a comment on the PR and the `qa-walk` status; a person who reads a
+//       FAIL fixes forward.
+//   fail-only (default 2026-11-19 to 2026-11-27)  only a walk that tried
+//       and could not prove the claim holds: FAIL, FLAKY, BLOCKED (all read
+//       as `fail`). A PR nobody walked (`unknown`) and a PASS at test level
+//       only (`partial`) ship.
+//   strict    the rule until 2026-11-19: anything but PASS or `none` holds.
+//
+// Why the default moved. "Nobody saw it in a browser" is not one of the
+// outcomes that cannot be fixed forward (RELEASE-RISK-GATES.md §1), and for
+// two weeks it was the hold on three PRs in four: 36 of the 47 PRs waiting
+// on 2026-11-19 had no walk or a test-level one, against 6 held by a risk
+// area. The walks were missing for reasons unrelated to the changes (a
+// comment format the planner could not read, then previews the walker could
+// not sign in to), so the hold measured the walker, and people cleared it by
+// labelling every PR `release:approved` in batches. What stands behind an
+// unwalked PR now is the release slice's own full suite and smart Jev, and
+// the rollback watch after the deploy (release-rollback.mjs). `strict` is
+// the switch back, with no code change.
+//
+// Why it moved again (2026-11-27 audit of the PRs merged since 2026-10-01).
+// 68 PRs got a FAIL walk: 17 were fixed and walked again to PASS, and 51
+// merged with no later PASS. 74 PRs got BLOCKED and 18 FLAKY, which
+// AGENTS.md calls checker bugs, and all three read as `fail` here. So the
+// fail-only hold still measured the walker more often than the change, and
+// a failed walk is not one of the outcomes that cannot be fixed forward.
+// `fail-only` and `strict` are the switches back.
+//
+// `desktop` (2026-12-11) is a walk that left a claim for the real desktop
+// app (release-plan-walk.mjs, NEEDS_DESKTOP). It holds under `fail-only`
+// and `strict` alike: the walk tried and could not prove the claim, and no
+// later bot walk can, so it waits for a person who checked the desktop app
+// to post a plain PASS walk at that head. Under `advisory` it ships like
+// every other verdict.
+export const WALK_POLICIES = ["advisory", "fail-only", "strict"]
+export const DEFAULT_WALK_POLICY = "advisory"
+
+export function walkPolicy(env = process.env) {
+  return WALK_POLICIES.includes(env.WALK_POLICY) ? env.WALK_POLICY : DEFAULT_WALK_POLICY
+}
+
+/** Whether this walk verdict keeps a PR off the line under `policy`. */
+export function walkHolds(walk, policy = DEFAULT_WALK_POLICY) {
+  if (policy === "advisory") return false
+  if (walk === "PASS" || walk === "none") return false
+  return policy === "strict" ? true : walk !== "unknown" && walk !== "partial"
+}
 
 // A PR is off the automatic line when a holding area it touches has no
 // green gate (release-risk.mjs AREA_GATES; `gates` is the list of areas
 // whose gate check passed on the PR's head, from release-plan-walk.mjs),
-// or its walk is not proven: FAIL, FLAKY and BLOCKED all mean the bot
-// could not prove the outcome, and `unknown` (no matching walk comment
-// yet) and `partial` (a PASS the bot qualified as test level only: no
-// live preview walk) hold too. The `release:approved` label is a person's sign-off
-// after the manual QA path, and clears both: once a person has signed,
-// the line picks the PR like any other.
-export function prHolds(pr) {
-  if (pr.approved) return false
-  return holdingAreas(pr.areas ?? [], pr.gates).length > 0 || (pr.walk !== "PASS" && pr.walk !== "none")
+// or its walk holds under the policy above. The `release:approved` label is
+// a person's sign-off for risk holds ONLY: it clears holding areas, never a
+// walk hold (QA Walk Plan v4 Step 8).
+//
+// A direct commit (`direct: true`, no PR number) has no walk, no gate run
+// and no PR to carry the label, so none of that is read for it: it is ready
+// only when every file it touches is a generated locale catalog, and held
+// otherwise until a person picks it onto a release branch by hand.
+export function prHolds(pr, policy = DEFAULT_WALK_POLICY) {
+  if (pr.direct) return !isLocaleCatalogOnly(pr.files ?? [])
+  const riskHolds = !pr.approved && holdingAreas(pr.areas ?? [], pr.gates).length > 0
+  return riskHolds || walkHolds(pr.walk, policy)
 }
 
-// Why a held PR is held, for the release notes and the PR comment.
+// The reason a held direct commit carries. release-cut.mjs keys the notes'
+// "pick it by hand" sentence on it.
+export const NOT_A_PR = "not a PR"
+
+// What the notes and the hold nudge say for a `desktop` walk: unlike the
+// other walk holds, no new bot walk clears it, so the reason names who does.
+export const DESKTOP_HOLD_REASON = "walk desktop, waits for a person to check the desktop app"
+
+// Why a held PR is held, for the release notes and the PR comment. A direct
+// commit is held for not being a PR whatever it touches; its holding areas
+// ride along so the person picking it by hand sees them.
 export function holdReason(pr) {
   const areas = holdingAreas(pr.areas ?? [], pr.gates)
-  if (areas.length) return `touches ${areas.join(", ")}`
+  if (pr.direct) return areas.length ? `${NOT_A_PR}; touches ${areas.join(", ")}` : NOT_A_PR
+  if (!pr.approved && areas.length) return `touches ${areas.join(", ")}`
+  if (pr.walk === "desktop") return DESKTOP_HOLD_REASON
   return `walk ${pr.walk}`
+}
+
+// A catalog-only entry an earlier cut picked in part carries `leftOut`: the
+// keys still owed, and `needs`, the entries whose English source they wait
+// for, as entryLabel writes them. It is held while every one of those is
+// held, because the cut could then add nothing. Once one is ready, or has
+// shipped and left the plan, the entry is ready and the cut puts back the
+// keys whose English it finds. With nothing named in `needs` it is always
+// ready: the cut looks on every run and says what it found.
+//
+// `held` is the entries prHolds keeps off the line. This is a second,
+// separate hold on purpose: prHolds judges an entry alone, and this one
+// cannot be judged without the rest of the plan.
+export function catalogWaitHolds(pr, held) {
+  const needs = pr.leftOut?.needs ?? []
+  if (!needs.length) return false
+  const labels = new Set(held.map(entryLabel))
+  return needs.every((need) => labels.has(need))
 }
 
 // A PR whose diff touches only docs, only test/journey files, or only
@@ -58,6 +154,39 @@ const DOCS_OR_TEST_FILE = /\.md$|^docs\/|\.test\.[jt]sx?$|^e2e\//
 
 export function isDocsOrTestOnly(files) {
   return files.length > 0 && files.every((file) => DOCS_OR_TEST_FILE.test(file) || NO_UI_SCRIPT.test(file))
+}
+
+// The generated locale catalogs: one module per non-English locale, written
+// by `scripts/i18n-catalog.ts import`, and the source-hash sidecar it keeps
+// beside them. A direct commit touching nothing else is the daily
+// localization push, which appends keys to every catalog; the release line
+// has to carry it in dev order, or the next PR that appends locale keys
+// conflicts in the sidecar (2026-11-20: #2075 and #2124, behind six such
+// commits). Same idea as isDocsOrTestOnly: a path check, no walk to wait for.
+//
+// en.ts (the English source barrel), index.ts and all.ts (the registries a
+// new locale edits) are code, not catalogs, and so are the tests beside them.
+//
+// The import also prunes translation-baseline.json (AQU-2740: the keys each
+// locale may still show in English), so that file is part of the same push.
+const LOCALE_CATALOG_FILE = /^src\/lib\/i18n\/(source-hashes\.json$|translation-baseline\.json$|messages\/(?!(?:en|index|all)\.ts$)[A-Za-z-]+\.ts$)/
+
+export function isLocaleCatalogOnly(files) {
+  return files.length > 0 && files.every((file) => LOCALE_CATALOG_FILE.test(file))
+}
+
+// How a planned entry is named to a person: `#N` for a PR, the short dev sha
+// for a direct commit, which has no number.
+export function entryLabel(entry) {
+  return entry.direct ? String(entry.sha).slice(0, 9) : `#${entry.number}`
+}
+
+// "3 PR(s)", or "3 PR(s) and 1 direct commit(s)" once the list carries any.
+// `adjective` goes before "PR(s)": tally(ready, "ready") is "3 ready PR(s)".
+export function tally(entries, adjective = "") {
+  const direct = entries.filter((entry) => entry.direct).length
+  const prs = `${entries.length - direct} ${adjective ? `${adjective} ` : ""}PR(s)`
+  return direct ? `${prs} and ${direct} direct commit(s)` : prs
 }
 
 function branchName(now, usedSuffixes) {
@@ -86,22 +215,33 @@ function branchName(now, usedSuffixes) {
 // workflow builds and tests the picked set before anything deploys; a pick
 // that applies but breaks the build holds its PR as "pick failed verify" by
 // hand (RELEASE-CUT.md).
-export function planRelease({ openReleases, prs, now, usedSuffixesToday = [], base }) {
-  const common = { openReleases, prCount: prs.length, base }
-  if (openReleases.length) {
-    return { ...common, cut: false, reason: `release in flight: ${openReleases.join(", ")}`, prs: [], held: [] }
-  }
+//
+// `prs` is every unreleased entry in dev order, direct commits among them:
+// a ready one is picked in its dev position like a PR, a held one is listed
+// with the rest of `held`. prCount counts the PRs, directCount the rest.
+export function planRelease({ openReleases, prs, now, usedSuffixesToday = [], base, policy = DEFAULT_WALK_POLICY }) {
+  const directCount = prs.filter((pr) => pr.direct).length
   const strip = ({ pathHolds, behindFloor, ...pr }) => pr
-  const held = prs.filter((pr) => prHolds(pr)).map((pr) => ({ ...strip(pr), why: holdReason(pr) }))
-  const ready = prs.filter((pr) => !prHolds(pr)).map(strip)
+  // The held list is reported whether or not this run cuts: the hold nudge
+  // (release-hold-nudge.mjs) reads it on every run, and a release in flight
+  // is no reason to stop saying which PRs wait for a person.
+  const heldByRule = prs.filter((pr) => prHolds(pr, policy))
+  const waits = (pr) => !heldByRule.includes(pr) && catalogWaitHolds(pr, heldByRule)
+  const why = (pr) => (waits(pr) ? catalogWaitReason(pr.leftOut.keys, pr.leftOut.needs) : holdReason(pr))
+  const held = prs.filter((pr) => heldByRule.includes(pr) || waits(pr)).map((pr) => ({ ...strip(pr), why: why(pr) }))
+  const ready = prs.filter((pr) => !heldByRule.includes(pr) && !waits(pr)).map(strip)
+  const common = { openReleases, prCount: prs.length - directCount, directCount, base, walkPolicy: policy }
+  if (openReleases.length) {
+    return { ...common, cut: false, reason: `release in flight: ${openReleases.join(", ")}`, prs: [], held }
+  }
   if (!prs.length) return { ...common, cut: false, reason: "no unreleased PRs", prs: [], held }
   if (!ready.length) {
-    return { ...common, cut: false, reason: `${held.length} PR(s) waiting on a person, none ready`, prs: [], held }
+    return { ...common, cut: false, reason: `${tally(held)} waiting on a person, none ready`, prs: [], held }
   }
   return {
     ...common,
     cut: true,
-    reason: `${ready.length} ready PR(s), ${held.length} held, no release in flight`,
+    reason: `${tally(ready, "ready")}, ${held.length} held, no release in flight`,
     branch: branchName(now, usedSuffixesToday),
     areas: [...new Set(ready.flatMap((pr) => pr.areas))].sort(),
     prs: ready,
@@ -124,16 +264,32 @@ export function prNumberFromSubject(subject) {
 // a "(cherry picked from commit <sha>)" line to its body. That line is not a
 // `key: value` trailer, so `%(trailers)` never sees it: read %b. A pick made
 // without -x still carries the "Merge pull request #N" subject, so the PR
-// number is the second, weaker key.
+// number is the second, weaker key. A direct commit has no number: the -x
+// line is the only proof production carries it, so a hand pick of one
+// without -x leaves it in the plan.
+//
+// `partial` is the third mark: a catalog pick the cut made in part writes
+// "(partially picked from commit <sha>; left out: …)" where -x would have
+// written its line (release-catalog-keys.mjs). It maps the dev sha to the
+// keys still owed and the entries they wait for. `tagEntries` is newest
+// first, and the newest marker for a sha is the one that counts: each later
+// cut that puts some keys back writes a new one with what is left.
 export function releasedMarks(tagEntries) {
   const shas = new Set()
   const numbers = new Set()
+  const partial = new Map()
   for (const { subject, body } of tagEntries) {
     for (const [, sha] of body.matchAll(/\(cherry picked from commit ([0-9a-f]{40})\)/g)) shas.add(sha)
+    for (const { sha, keys, needs } of partialPicks(body)) {
+      if (!partial.has(sha)) partial.set(sha, { keys, needs })
+    }
     const number = prNumberFromSubject(subject)
     if (number !== undefined) numbers.add(number)
   }
-  return { shas, numbers }
+  // The -x line is the proof the whole commit is in. A sha that has both was
+  // picked in part and finished later.
+  for (const sha of shas) partial.delete(sha)
+  return { shas, numbers, partial }
 }
 
 // Splits dev's first-parent commits above the cut point (oldest first) into
@@ -146,8 +302,13 @@ export function releasedMarks(tagEntries) {
 // are still unreleased; those come back marked behindFloor. The range starts
 // at the cut point, not the floor, because a range starting at the floor
 // would drop those PRs from the plan and ship them without their hold.
+//
+// A commit picked in part is not released. Its partial mark outranks the PR
+// number in the pick's subject, which only says that some pick of that PR
+// exists.
 export function splitReleased({ devEntries, marks, cutPoint }) {
-  const released = (entry) => marks.shas.has(entry.sha) || marks.numbers.has(prNumberFromSubject(entry.subject))
+  const released = (entry) =>
+    marks.shas.has(entry.sha) || (!marks.partial?.has(entry.sha) && marks.numbers.has(prNumberFromSubject(entry.subject)))
   let floorIndex = -1
   devEntries.forEach((entry, index) => {
     if (released(entry)) floorIndex = index
@@ -192,8 +353,19 @@ function logEntries(range, cwd) {
   })
 }
 
-// Every PR merged to dev that production does not run yet, oldest first, and
-// the floor no slice may cut below. cwd is for tests driving a scratch repo.
+// Every first-parent commit on dev that production does not run yet, oldest
+// first, and the floor no slice may cut below: the merged PRs, and between
+// them, in their dev position, the commits pushed straight to dev with no
+// PR (`direct: true`, no number, the subject carried in place of a title).
+// Until 2026-11-20 a direct commit was skipped here, so it was never
+// picked, never listed as held and in no release notes; the release line
+// then lacked its lines and every later PR built on them conflicted.
+//
+// The one commit left out is a direct commit that changes no file against
+// its first parent (a merge that brought nothing in): there is nothing to
+// pick, and a pick of it would come out empty.
+//
+// cwd is for tests driving a scratch repo.
 export function unreleasedPrs({ cwd } = {}) {
   const tags = lines(git(["tag", "--list", "20*", "--sort=-v:refname"], { cwd }))
   // Before the first calver tag, origin/main is what production runs.
@@ -210,8 +382,21 @@ export function unreleasedPrs({ cwd } = {}) {
   const base = git(["rev-parse", `${released}^{commit}`], { cwd })
   const prs = []
   for (const { sha, mergedAt, subject, behindFloor } of unreleased) {
+    // What an earlier cut left out of this commit, for the cut to finish.
+    const leftOut = marks.partial.has(sha) ? { leftOut: marks.partial.get(sha) } : {}
     const number = prNumberFromSubject(subject)
-    if (number === undefined) continue
+    if (number === undefined) {
+      // Nobody reviewed a direct commit, so its rule reads every path it
+      // touches: --no-renames lists a rename's old path beside the new one.
+      const files = lines(git(["diff", "--name-only", "--no-renames", `${sha}^1`, sha], { cwd }))
+      if (!files.length) continue
+      // No PR, so no walk comment and no label will ever exist: `walk` is
+      // "none" for the catalog-only commit the line picks and "unknown" for
+      // the rest, and prHolds decides from the files alone.
+      const walk = isLocaleCatalogOnly(files) ? "none" : "unknown"
+      prs.push({ sha, subject, direct: true, mergedAt, walk, behindFloor, files, ...leftOut, ...classifyFiles(files) })
+      continue
+    }
     const parent = subject.startsWith("Merge pull request") ? `${sha}^1` : `${sha}^`
     const files = lines(git(["diff", "--name-only", parent, sha], { cwd }))
     // Anything with a UI claim needs the GitHub-API walk lookup (see
@@ -220,7 +405,7 @@ export function unreleasedPrs({ cwd } = {}) {
     const walk = isDocsOrTestOnly(files) ? "none" : "unknown"
     // files rides along so the cut can say which held PR a pick that did
     // not land was built on, without a GitHub call of its own.
-    prs.push({ number, sha, mergedAt, walk, behindFloor, files, ...classifyFiles(files) })
+    prs.push({ number, sha, mergedAt, walk, behindFloor, files, ...leftOut, ...classifyFiles(files) })
   }
   return { prs, floor, base }
 }
@@ -231,8 +416,8 @@ async function main() {
   const unreleased = unreleasedPrs()
   let { prs } = unreleased
   // Without a token this stays the git-only command: every non-docs/test PR
-  // reports walk: unknown, which holds, so cuts still happen but nothing
-  // deploys itself until the lookup can run.
+  // reports walk: unknown and no gate result, so only PRs with no holding
+  // area are ready.
   const token = process.env.GITHUB_TOKEN
   if (token) {
     const { fillWalks } = await import("./release-plan-walk.mjs")
@@ -244,6 +429,7 @@ async function main() {
     now,
     usedSuffixesToday: usedSuffixesToday(now),
     base: unreleased.base,
+    policy: walkPolicy(),
   })
   console.log(JSON.stringify(plan, null, 2))
 }

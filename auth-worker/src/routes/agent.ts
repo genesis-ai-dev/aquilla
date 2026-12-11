@@ -59,6 +59,7 @@ import { buildAugmentSystemPrompt } from "../lib/agent/prompt-augment"
 import { sandboxDestroy } from "../lib/agent/sandbox-client"
 import { openRouterExtras, streamUsageOptions } from "../lib/llm-vendor"
 import { DEFAULT_LLM_MODEL_ID } from "../lib/model-defaults"
+import { projectAgentModel } from "../lib/project-models"
 import { AgentUsageMeter } from "../lib/billing/agent-usage"
 import { admitPaidCall, paidCallMeterMode } from "../lib/billing/paid-call"
 import {
@@ -122,12 +123,26 @@ function resolveOpenRouterUrl(env: Env): string {
     ? `${env.OPENROUTER_BASE_URL.replace(/\/$/, "")}/chat/completions`
     : OPENROUTER_URL
 }
-/** Resolve the agent model: admin-set store wins, then env, then the default. */
-function resolveAgentModel(env: Env, settings: PlatformSettings): string {
-  return settings.agentModel || env.AGENT_MODEL_DEFAULT || DEFAULT_LLM_MODEL_ID
+/** Resolve the agent model: the project's pin wins, then the admin-set store,
+ *  then env, then the default. */
+function resolveAgentModel(env: Env, settings: PlatformSettings, projectId: string): string {
+  return (
+    projectAgentModel(settings, projectId) ||
+    settings.agentModel ||
+    env.AGENT_MODEL_DEFAULT ||
+    DEFAULT_LLM_MODEL_ID
+  )
 }
-/** The draft tool's translation model — may be stronger than the orchestrator. */
-function resolveDraftModel(env: Env, settings: PlatformSettings, agentModel: string): string {
+/** The draft tool's translation model — may be stronger than the orchestrator.
+ *  A pinned project drafts on its pin: the pin exists to choose what
+ *  translates this project, so the platform draft model must not outrank it. */
+function resolveDraftModel(
+  env: Env,
+  settings: PlatformSettings,
+  agentModel: string,
+  projectId: string,
+): string {
+  if (projectAgentModel(settings, projectId)) return agentModel
   return settings.agentDraftModel || env.AGENT_DRAFT_MODEL_DEFAULT || agentModel
 }
 // Iteration budget counts model rounds that WRITE or run raw SQL (draft /
@@ -591,7 +606,7 @@ agent.post("/run", authMiddleware, zValidator("json", runRequestSchema), async (
 
   // Resolve the agent model from the global store (env/default fallback).
   const platformSettings = await getPlatformSettingsCached(c.env)
-  const agentModel = resolveAgentModel(c.env, platformSettings)
+  const agentModel = resolveAgentModel(c.env, platformSettings, body.projectId)
 
   // AI guard: model allowlist + per-user/global daily budget (AQU-265).
   const guard = await runAiGuard(agentModel, user.id, c.env.AQUILLA_PG, c.env)
@@ -691,7 +706,7 @@ agent.post("/run", authMiddleware, zValidator("json", runRequestSchema), async (
       const send = (frame: AgentFrame) => {
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`))
       }
-      runAgentLoop({ env, body, storedConvo, storedUntrusted, user, roleLevel: role.level, runId, orgId, apiKey: preflight.apiKey, model: agentModel, draftModel: resolveDraftModel(c.env, platformSettings, agentModel), signal, send, usage, waitUntil, resolvedLaneId })
+      runAgentLoop({ env, body, storedConvo, storedUntrusted, user, roleLevel: role.level, runId, orgId, apiKey: preflight.apiKey, model: agentModel, draftModel: resolveDraftModel(c.env, platformSettings, agentModel, body.projectId), signal, send, usage, waitUntil, resolvedLaneId })
         .catch((err) => {
           // Last-resort: surface, then settle the ledger as error.
           try {
@@ -806,10 +821,12 @@ async function runAgentLoop({ env, body, storedConvo, storedUntrusted, user, rol
     runId,
     projectId: body.projectId,
     roleLevel,
+    userId: user.id,
     fileId: body.context?.fileId,
     cellId: body.context?.cellId,
     lane: resolvedLaneId,
     aliases,
+    r2: env.SNAPSHOTS,
   }
 
   // Situational grounding: resolve the focused file's name/kind and the
@@ -1513,6 +1530,7 @@ async function runReadTool(args: ReadArgs, t: ToolCallEnv): Promise<string> {
     focusedFileId: t.stageCtx.fileId,
     lane: t.stageCtx.lane,
     aliases: t.aliases,
+    r2: t.env.SNAPSHOTS,
   })
   t.send({
     type: "code_result",
@@ -1531,6 +1549,7 @@ async function runExamplesTool(args: ExamplesArgs, t: ToolCallEnv): Promise<stri
     projectId: t.stageCtx.projectId,
     lane: t.stageCtx.lane,
     aliases: t.aliases,
+    r2: t.env.SNAPSHOTS,
   })
   t.send({
     type: "code_result",
@@ -1550,6 +1569,7 @@ async function runSearchTool(args: SearchArgs, t: ToolCallEnv): Promise<string> 
     focusedFileId: t.stageCtx.fileId,
     lane: t.stageCtx.lane,
     aliases: t.aliases,
+    r2: t.env.SNAPSHOTS,
   })
   t.send({
     type: "code_result",
@@ -1582,6 +1602,7 @@ async function runDraftTool(args: DraftArgs, t: ToolCallEnv): Promise<string> {
       lane: t.stageCtx.lane,
       aliases: t.aliases,
       stageCtx: t.stageCtx,
+      r2: t.env.SNAPSHOTS,
       sourceLanguage: t.draft.sourceLanguage,
       targetLanguage: t.draft.targetLanguage,
       translationInstructions: t.draft.translationInstructions,

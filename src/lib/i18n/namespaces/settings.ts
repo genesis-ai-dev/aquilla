@@ -31,9 +31,6 @@ export const settings = defineNamespace({
     "settings.save.theirsKeptNoName": "Someone else changed this first, so their change is kept.",
     "settings.save.offline": "Not saved: you're offline.",
     "settings.save.failed": "Couldn't save. Try again.",
-    // ── AQU-2265: the temporary note left where a setting used to live ──
-    "settings.moved.note": "This setting moved to {where}.",
-    "settings.moved.goThere": "Go to it",
     // ── AQU-2259: the author name for edits made while signed out ──
     "settings.preferences.authorName.label": "Name when signed out",
     "settings.preferences.authorName.description": "Used as the author of your edits when you work without signing in.",
@@ -123,7 +120,10 @@ export const settings = defineNamespace({
     "settings.transcription.model.omni": "Omnilingual",
     "settings.transcription.model.omniDescription":
       "Meta's model for more than 1,600 languages, including many that no other model knows.",
-    "settings.transcription.model.zeroShot": "Omnilingual Zero-Shot",
+    "settings.transcription.model.omniFast": "Omnilingual fast",
+    "settings.transcription.model.omniFastDescription":
+      "Fastest. A rough phonetic first pass in 1,600+ languages; best followed by the AI cleanup.",
+    "settings.transcription.model.zeroShot": "Omnilingual zero-shot",
     "settings.transcription.model.zeroShotDescription":
       "Any language — learns from your project's recorded takes. Slower, and uses more credits.",
     "settings.transcription.model.supports": "Supports {language}",
@@ -156,8 +156,7 @@ export const settings = defineNamespace({
     "settings.transcription.zeroShot.batchConfirm": "Transcribe",
     "settings.transcription.zeroShot.orgLabel": "Allow zero-shot transcription",
     "settings.transcription.zeroShot.orgDescription":
-      "Members can choose the Omnilingual Zero-Shot model in their Preferences. It learns a " +
-      "language from the project's own recordings, and uses more credits than the automatic model.",
+      "Members can choose the Omnilingual zero-shot model in their Preferences. It learns a language from the project's own recordings, and uses more credits than the automatic model.",
     "settings.transcription.zeroShot.orgSaveFailed": "Could not save that setting",
     "settings.transcription.zeroShot.orgBlocked": "Only organization admins can change this.",
 
@@ -226,25 +225,27 @@ export const settings = defineNamespace({
 
     // ── MediaDefaultsSection ── AQU-1768
     "settings.mediaDefaults.groupLabel": "Timeline and recordings",
+    // AQU-2647: org default for who may edit source text. Projects may override.
+    "settings.sourceText.groupLabel": "Source text",
+    "settings.sourceText.label": "Who can edit source text",
+    "settings.sourceText.description":
+      "Who may change the source text in a project that does not set its own. The same people may hide a cell and split a line at quotation marks. Maintainers and owners always may.",
+    "settings.sourceText.saveFailed": "Couldn’t save who may edit source text.",
+    "settings.sourceText.blocked": "You need to be a maintainer to change this.",
     "settings.mediaDefaults.timingLockedDescription":
       "Whether imported timings are locked against dragging. Projects use this unless they set their own.",
     "settings.mediaDefaults.allowTrackEditingDescription":
-      "Whether maintainers may add, group and recolour timeline tracks. On unless you turn it off. Projects use this unless they set their own.",
-    // AQU-1967: this row names CELLS — its label always did, and so does the
-    // project page's copy of it — and it carries the one rule that decides
-    // whether the rung picked here means what an org admin reads into it:
-    // removing an IMPORTED cell needs a maintainer whatever this says
-    // (cell-editing-gate.ts `canRemoveImportedCells`, mirrored at the
-    // perimeter in sync-worker authorize.ts). Biblica ETT set the tier to
-    // Project Lead expecting their leads to be able to delete cells; every
-    // cell in a project imported from USFM is an imported cell, so each lead's
-    // Remove entry stayed disabled and the setting read as broken. The project
-    // page said so already (projectSettings.cellEditing.description) and this
-    // one did not, which is the whole of that surprise.
+      "Whether maintainers may add, group and recolor timeline tracks. On unless you turn it off. Projects use this unless they set their own.",
+    // AQU-1967 / AQU-2632: this row names CELLS, and the rung picked here is
+    // the whole rule: whoever it admits can remove any cell, imported ones
+    // included (it used to stop at Maintainer for imported cells, which made
+    // "Project lead" read as broken for every project imported from Scripture
+    // files). cell-editing-gate.ts and sync-worker cell-removal-authority.ts
+    // both read it.
     "settings.mediaDefaults.cellEditingFloorDescription":
       "Who may add and remove cells. Removing a cell also removes its translations, recordings and "
-      + "comments; removing an imported cell always needs a maintainer, whatever this is set to. "
-      + "Projects use this unless they set their own.",
+      + "comments. Whoever this allows can remove any cell, including cells that came in with an "
+      + "imported file. Projects use this unless they set their own.",
     "settings.mediaDefaults.allowSelfValidationAudioDescription":
       "Whether people may validate their own recordings. Projects use this unless they set their own.",
     "settings.mediaDefaults.validationRoleFloorAudioDescription":
@@ -278,11 +279,9 @@ export const settings = defineNamespace({
       "A contributor or above can claim a book, chapter or take for themselves. Leads and " +
       "maintainers can always assign work to anyone, whatever this is set to.",
     "settings.laneAssignmentAuthority.label": "Allow language lane coordinators to assign work",
-    "settings.laneAssignmentAuthority.summary": "Members limited to some language lanes can assign work inside them.",
+    "settings.laneAssignmentAuthority.summary": "Members limited to specific language lanes can assign work inside them.",
     "settings.laneAssignmentAuthority.info":
-      "Give a mentor or coordinator the language lanes they look after under Members, and they " +
-      "can hand out chapters there without any other admin rights. Members who aren't limited " +
-      "to some language lanes aren't affected.",
+      "Give a mentor or coordinator the language lanes they look after under Members, and they can hand out chapters there without any other admin rights. Members who aren't limited to specific language lanes aren't affected.",
 
     // ── OrgProviderSection (org settings → AI provider keys) ──
     "settings.providerKeys.groupLabel": "Provider keys",
@@ -402,7 +401,7 @@ export const settings = defineNamespace({
     // Open-dropdown option text for the language-edit floor select; see the
     // roster/progress options above for why the level number is baked in.
     "settings.languageEdit.optionProjectLead":
-      "Project Lead — default. Project managers fix their own languages",
+      "Project Lead — default. Project managers change their own languages",
     "settings.languageEdit.optionMaintainer": "Maintainer — only maintainers change languages",
     "settings.languageEdit.ownerOnlyError":
       "Only org owners can change the language permission policy.",
@@ -509,6 +508,14 @@ export const settings = defineNamespace({
     "settings.orgSettingsIndex.navIdentity": "Identity",
     "settings.orgSettingsIndex.navSecurity": "Security",
     "settings.orgSettingsIndex.navGroupPeopleProjects": "People & projects",
+    // ── AQU-2740: strings that were hard-coded in English at the call site ──
+    "settings.orgSettingsIndex.hintSecurity": "Visibility & permissions",
+    "settings.orgSettingsIndex.hintBilling": "Plan & AI usage",
+    "settings.orgSettingsIndex.hintProviders": "Org keys",
+    "settings.orgSettingsIndex.hintMonday": "Board sync",
+    "settings.orgSettingsIndex.hintTeams": "Groups of members",
+    "settings.orgSettingsIndex.hintAccess": "Folders, roles & invites",
+    "settings.orgSettingsIndex.hintProjectDefaults": "Inherited by every project",
     // "Organization settings" page title → editor.navTitle.organizationSettings (identical text)
     // "Organization" nav-group label → onboarding.apiTokens.orgLabel (identical text;
     //   org.breadcrumb.organizationFallback already holds the documented exception
@@ -525,7 +532,7 @@ export const settings = defineNamespace({
     "settings.monday.connectFailed": "Connecting to Monday.com failed. Try again.",
     // Plain-language reasons a Monday.com connection failed, shown on the
     // /oauth/callback page and in the org settings notice (lib/monday/oauth-return.ts).
-    "settings.monday.failure.cancelled": "Connecting was cancelled in Monday.com, so nothing was connected.",
+    "settings.monday.failure.cancelled": "Connecting was canceled in Monday.com, so nothing was connected.",
     "settings.monday.failure.expired":
       "This connection request expired. It has to be approved in Monday.com within 10 minutes. Start again from Aquilla.",
     "settings.monday.failure.rejected": "Monday.com didn't accept the approval. Try connecting again.",
@@ -563,7 +570,7 @@ export const settings = defineNamespace({
     "settings.monday.notAdminOptionDescription":
       "Copy the install link and send it to your Monday admin. Once they've " +
       "installed the Aquilla app, come back here and connect.",
-    "settings.monday.addToMondayAlt": "Add to monday.com",
+    "settings.monday.addToMondayAlt": "Add to Monday.com",
     "settings.monday.disconnectConfirmTitle": "Disconnect Monday.com?",
     "settings.monday.disconnectConfirmBody":
       "This removes the connection for the whole organization. Every " +
@@ -640,6 +647,41 @@ export const settings = defineNamespace({
       screenshot: "project-settings",
     },
     keys: {
+      "settings.orgSettingsIndex.hintSecurity": {
+        description:
+          "Short grey hint at the right of the 'Security' row on the Organization settings index, saying what the page covers. Keep it a short noun phrase.",
+        maxLength: 32,
+      },
+      "settings.orgSettingsIndex.hintBilling": {
+        description:
+          "Short grey hint at the right of the 'Billing' row on the Organization settings index: the page shows the org's plan and its AI usage. Keep it a short noun phrase.",
+        maxLength: 32,
+      },
+      "settings.orgSettingsIndex.hintProviders": {
+        description:
+          "Short grey hint at the right of the AI provider keys row on the Organization settings index: the API keys the organization supplies for AI providers.",
+        maxLength: 32,
+      },
+      "settings.orgSettingsIndex.hintMonday": {
+        description:
+          "Short grey hint at the right of the Monday.com row on the Organization settings index: the page sets up syncing project progress to a Monday.com board.",
+        maxLength: 32,
+      },
+      "settings.orgSettingsIndex.hintTeams": {
+        description:
+          "Short grey hint at the right of the 'Teams' row on the Organization settings index: a team is a named group of org members that can be added to projects together.",
+        maxLength: 32,
+      },
+      "settings.orgSettingsIndex.hintAccess": {
+        description:
+          "Short grey hint at the right of the 'People & access' row on the Organization settings index: the page shows the organization as folders and sets who can open each one, with what role, and sends invites.",
+        maxLength: 32,
+      },
+      "settings.orgSettingsIndex.hintProjectDefaults": {
+        description:
+          "Short grey hint at the right of the 'Project defaults' row on the Organization settings index: settings made there apply to every project unless the project sets its own.",
+        maxLength: 32,
+      },
       "settings.locked.section": {
         description:
           "One line at the top of a settings card the reader cannot change, saying who can. " +
@@ -739,13 +781,15 @@ export const settings = defineNamespace({
       "settings.save.failed": {
         description: "Shown beside a setting whose save failed for a reason with no message of its own.",
       },
-      "settings.moved.note": {
+      "settings.transcription.model.omniFast": {
         description:
-          "A quiet line left for a few weeks where a setting used to be, saying where it lives now. " +
-          "Followed by a 'Go to it' link (settings.moved.goThere).",
-        placeholders: {
-          where: "The setting's new home as a path of already-translated page names joined by ' → ', e.g. 'Preferences → General'.",
-        },
+          "Radio label for a hosted transcription model: the small, quick version of Meta's " +
+          "'Omnilingual' model. 'Omnilingual' is a product name and stays as it is; translate 'fast'.",
+      },
+      "settings.transcription.model.omniFastDescription": {
+        description:
+          "One line under the 'Omnilingual fast' model choice. It answers in seconds but writes what it " +
+          "hears sound by sound, so the text is rough. 'AI cleanup' is the step that corrects a transcript afterwards.",
       },
       "settings.transcription.model.supports": {
         description: "Tick line on a transcription model's row: the model knows the project's language.",
@@ -898,6 +942,22 @@ export const settings = defineNamespace({
         description:
           "Heading of a group on the organization's Project defaults page holding the timeline and recording defaults " +
           "(timing lock, track editing, who may add and remove cells, recording validation).",
+      },
+      "settings.sourceText.groupLabel": {
+        description: "Heading of the group on the organization's Project defaults page for who may edit source text.",
+      },
+      "settings.sourceText.label": {
+        description: "Row label for the dropdown in that group. The same words as the project setting.",
+      },
+      "settings.sourceText.description": {
+        description:
+          "Help text under that row. Says projects follow this unless they set their own, and that the same people may hide a cell and split a line at quotation marks.",
+      },
+      "settings.sourceText.saveFailed": {
+        description: "Error shown when saving the organization's source-text floor fails.",
+      },
+      "settings.sourceText.blocked": {
+        description: "Error shown when someone below maintainer tries to change the organization's source-text floor.",
       },
       "settings.mediaDefaults.timingLockedDescription": {
         description: "Help text under the timing-lock row in that group. An on/off switch sits beside it.",

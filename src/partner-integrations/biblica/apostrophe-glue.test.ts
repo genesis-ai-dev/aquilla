@@ -32,6 +32,8 @@ import {
   isBiblicaBookVolumeCell,
   isBiblicaGlueEligibleCell,
 } from "./apostrophe-glue"
+import { applyBiblicaProtectedHtmlReflow } from "./export-reflow"
+import { spyOnLiveInnerHtml } from "@/lib/richtext/inert-html-spy"
 
 const PLAIN = "$ID/[No character style]"
 const GLUE = "ʼ"
@@ -262,5 +264,63 @@ describe("Biblica apostrophe glue", () => {
     // A generic IDML cell has no Biblica bucket, so nothing is ever stripped.
     expect(isBiblicaGlueEligibleCell({})).toBe(false)
     expect(isBiblicaGlueEligibleCell(null)).toBe(false)
+  })
+})
+
+describe("hostile cell HTML", () => {
+  const metadata = { editableSlotIndexes: [0], slotCount: 1 } as unknown as IdmlFormatMetadataV2
+  const hostile =
+    `<p><span data-idml-slot="0" data-idml-character-style="${PLAIN}">${GLUE}</span>` +
+    '<img src="x" onerror="globalThis.__glueHit = 1"></p>'
+
+  it("is never parsed into the live page by the glue and reflow helpers", () => {
+    const spy = spyOnLiveInnerHtml()
+    try {
+      expect([...biblicaApostropheGlueSlots(hostile, metadata)]).toEqual([0])
+      clearBiblicaApostropheGlue({ biblica: { contentType: "notes" } }, hostile, hostile, metadata)
+      applyBiblicaProtectedHtmlReflow({ biblica: { contentType: "notes" } }, hostile, hostile, metadata)
+      expect(spy.calls.filter((html) => html.includes("onerror"))).toEqual([])
+    } finally {
+      spy.restore()
+    }
+  })
+
+  it("normalizes glue and reflow cleanly when globalThis.document is absent (Worker runtime)", async () => {
+    const { strings } = await importCells(BOOK_VOLUME_STORY)
+    const note = strings.find((entry) => entry.original.includes("Israel"))!
+    const drafted = draftFrom(
+      note.originalHtml!,
+      (text) => (text === GLUE ? GLUE : text.toUpperCase()),
+    )
+    const savedDocument = globalThis.document
+    Object.defineProperty(globalThis, "document", {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    })
+    try {
+      const cleaned = clearBiblicaApostropheGlue(
+        note.metadata,
+        note.originalHtml!,
+        drafted,
+        idmlMetadataOf(note),
+      )
+      expect(cleaned).not.toContain(GLUE)
+      expect(cleaned).toContain('data-idml-slot="1"')
+
+      const reflowed = applyBiblicaProtectedHtmlReflow(
+        note.metadata,
+        note.originalHtml!,
+        drafted,
+        idmlMetadataOf(note),
+      )
+      expect(reflowed).not.toContain(GLUE)
+    } finally {
+      Object.defineProperty(globalThis, "document", {
+        value: savedDocument,
+        configurable: true,
+        writable: true,
+      })
+    }
   })
 })

@@ -100,6 +100,12 @@ export interface Env {
    *  `support@aquilla.app`; that address must be routed to a human in
    *  Cloudflare Email Routing for "a real person reads it" to be true. */
   EMAIL_REPLY_TO?: string
+  /** Account whose Cloudflare Email Sending log the cron reads for bounces
+   *  (lib/email-suppression-import.ts). A plain var. */
+  EMAIL_SENDING_ACCOUNT_ID?: string
+  /** SECRET: Cloudflare API token with Account Analytics: Read on
+   *  EMAIL_SENDING_ACCOUNT_ID. Unset = the bounce import is skipped. */
+  CF_EMAIL_LOG_API_TOKEN?: string
   /** Team inbox for public contact-form submissions (marketing "book a call"
    *  form). Must be a routed/verified destination in Cloudflare Email Routing.
    *  Defaults to joel@frontierrnd.com (routes/contact.ts). */
@@ -137,6 +143,11 @@ export interface Env {
   /** Fail-closed rollout flag. Only the exact string "true" enables legacy
    * lookup for identities absent from Neon. */
   LEGACY_USER_MIGRATION_ENABLED?: string
+
+  /** AQU-2686: switch for PIN access links (routes/access-links.ts). Only the
+   * exact string "true" turns them on; unset or anything else answers every
+   * access-link route with a 404 before it reads the request or the DB. */
+  ACCESS_LINKS_ENABLED?: string
   /** Cloudflare D1 HTTP API coordinates. The token must have D1 Read only. */
   FRONTIER_D1_ACCOUNT_ID?: string
   FRONTIER_D1_DATABASE_ID?: string
@@ -492,6 +503,7 @@ export interface UserRow {
   id: number
   username: string
   email: string
+  display_name?: string | null
   password_hash: string | null
   preferences: string
   created_at: string
@@ -506,6 +518,7 @@ export interface AuthUser {
   id: number
   username: string
   email: string
+  display_name?: string | null
   password_hash: string | null
   preferences: Record<string, unknown>
   created_at: string
@@ -518,6 +531,7 @@ export interface UserResponse {
   id: number
   username: string
   email: string
+  display_name: string | null
   preferences: Record<string, unknown>
 }
 

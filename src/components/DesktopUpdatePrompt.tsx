@@ -8,6 +8,7 @@ import { useConnectivity } from "@/lib/offline/connectivity"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { tables } from "@/lib/offline/schema"
 import { subscribeToOutbox } from "@/lib/sync/outbox"
+import { subscribeRescuedFromOfflineQueue } from "@/lib/sync/offline-stall-rescue"
 import {
   addQueues,
   EMPTY_QUEUE,
@@ -60,6 +61,7 @@ type PendingUpdate = { kind: "shell"; version: string } | { kind: "bundle"; vers
 type Props = {
   commands?: DesktopUpdateCommands
   recheckMs?: number
+  bundleRecheckMs?: number
   graceMs?: number
 }
 
@@ -67,6 +69,7 @@ type Props = {
 export function DesktopUpdatePrompt({
   commands = tauriCommands,
   recheckMs = RECHECK_MS,
+  bundleRecheckMs,
   graceMs = UPDATE_DRAIN_GRACE_MS,
 }: Props): null {
   const t = useT()
@@ -82,7 +85,12 @@ export function DesktopUpdatePrompt({
   const [graceOver, setGraceOver] = useState(false)
 
   const requestShellCheck = useCallback(() => setShellCheckNonce((n) => n + 1), [])
-  const staged = useStagedHotBundle({ source: commands, online, onShellOutdated: requestShellCheck })
+  const staged = useStagedHotBundle({
+    source: commands,
+    online,
+    onShellOutdated: requestShellCheck,
+    recheckMs: bundleRecheckMs,
+  })
   const update = useMemo<PendingUpdate | null>(
     () =>
       shellUpdate
@@ -117,7 +125,13 @@ export function DesktopUpdatePrompt({
     const recheck = () => setQueue(readOfflineQueue(store))
     recheck()
     // Statuses only — all readOfflineQueue reads; whole rows would decode every payload per commit.
-    return store.subscribe(tables.eventQueue.select("status"), recheck)
+    const unsubscribeQueue = store.subscribe(tables.eventQueue.select("status"), recheck)
+    // A row rescued to IndexedDB (or handed back) changes the count with no queue commit.
+    const unsubscribeRescued = subscribeRescuedFromOfflineQueue(recheck)
+    return () => {
+      unsubscribeQueue()
+      unsubscribeRescued()
+    }
   }, [store])
 
   useEffect(() => {

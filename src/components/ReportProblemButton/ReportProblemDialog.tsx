@@ -28,6 +28,7 @@ import { useLocation, useParams } from "react-router-dom"
 import { Camera, ImagePlus, X } from "lucide-react"
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogHeader,
   DialogTitle,
@@ -35,7 +36,8 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
-import { Field, FieldError, FieldLabel } from "@/components/ui/field"
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { useAnalyticsConsent } from "@/hooks/useAnalyticsConsent"
 import { loadActiveSession } from "@/lib/frontier/session-store"
@@ -51,6 +53,7 @@ import {
   captureScreenFrame,
   cropImage,
   isScreenshotCaptureSupported,
+  isValidFeedbackEmail,
   submitFeedback,
   validateAttachedImage,
 } from "@/lib/feedback"
@@ -75,6 +78,7 @@ export function ReportProblemDialog({ open, onOpenChange }: Props) {
   const [whatHappened, setWhatHappened] = useState("")
   const [tryingTo, setTryingTo] = useState("")
   const [expected, setExpected] = useState("")
+  const [contactEmail, setContactEmail] = useState("")
   const [state, setState] = useState<State>("idle")
   const [attempted, setAttempted] = useState(false)
   const [sendError, setSendError] = useState(false)
@@ -98,6 +102,10 @@ export function ReportProblemDialog({ open, onOpenChange }: Props) {
     fileId: params.fileId,
   }
   const whatHappenedError = !whatHappened.trim() ? t("nav.report.whatHappenedRequired") : null
+  const contactEmailError =
+    contactEmail.trim() && !isValidFeedbackEmail(contactEmail)
+      ? t("nav.report.contactEmailInvalid")
+      : null
   const canCapture = isScreenshotCaptureSupported()
 
   const dropScreenshot = useCallback(() => {
@@ -179,7 +187,7 @@ export function ReportProblemDialog({ open, onOpenChange }: Props) {
 
   async function handleSubmit() {
     setAttempted(true)
-    if (whatHappenedError || state === "sending") return
+    if (whatHappenedError || contactEmailError || state === "sending") return
 
     const replayUrl = getSessionReplayUrl()
     setSendError(false)
@@ -194,6 +202,7 @@ export function ReportProblemDialog({ open, onOpenChange }: Props) {
         whatHappened: whatHappened.trim(),
         tryingTo: tryingTo.trim(),
         expected: expected.trim(),
+        contactEmail: contactEmail.trim(),
         route: context.route,
         projectId: context.projectId,
         fileId: context.fileId,
@@ -220,11 +229,12 @@ export function ReportProblemDialog({ open, onOpenChange }: Props) {
 
   function handleCopy() {
     setAttempted(true)
-    if (whatHappenedError) return
+    if (whatHappenedError || contactEmailError) return
     const text = buildReportText({
       whatHappened: whatHappened.trim(),
       tryingTo: tryingTo.trim(),
       expected: expected.trim(),
+      contactEmail: contactEmail.trim(),
       context,
       hasScreenshot: screenshot !== null,
     })
@@ -237,6 +247,7 @@ export function ReportProblemDialog({ open, onOpenChange }: Props) {
     setWhatHappened("")
     setTryingTo("")
     setExpected("")
+    setContactEmail("")
     setFrame(null)
     setImageError(null)
     setState("idle")
@@ -250,10 +261,14 @@ export function ReportProblemDialog({ open, onOpenChange }: Props) {
 
   return (
     <Dialog open={open && !capturing} onOpenChange={handleClose}>
-      <DialogContent className={frame ? "max-w-3xl" : "max-w-md"}>
+      {/* Crop state: the `sm:` prefix is needed because the base class list carries
+          `sm:max-w-lg`, which a bare max-w-* never beats at 640px and wider. */}
+      <DialogContent
+        className={frame ? "max-h-[94dvh] sm:max-w-[min(96vw,100rem)]" : "max-w-md"}
+      >
         <DialogHeader>
           <DialogTitle>{t("nav.report.title")}</DialogTitle>
-          <DialogDescription>
+          <DialogDescription className={frame ? "sr-only" : undefined}>
             {analyticsEnabled
               ? t("nav.report.descriptionEnabled")
               : t("nav.report.descriptionDisabled")}
@@ -281,7 +296,7 @@ export function ReportProblemDialog({ open, onOpenChange }: Props) {
           />
         ) : (
           <>
-            <div className="flex flex-col gap-2 py-1">
+            <DialogBody className="flex flex-col gap-2 py-1">
               <Field data-invalid={attempted && !!whatHappenedError}>
                 <FieldLabel htmlFor="report-problem-what-happened">
                   {t("nav.report.whatHappenedLabel")}
@@ -329,6 +344,29 @@ export function ReportProblemDialog({ open, onOpenChange }: Props) {
                   onChange={(e) => setExpected(e.target.value)}
                   className="resize-none"
                 />
+              </Field>
+
+              <Field data-invalid={attempted && !!contactEmailError}>
+                <FieldLabel htmlFor="report-problem-contact-email">
+                  {t("nav.report.contactEmailLabel")}
+                  <span className="font-normal text-muted-foreground">
+                    {" "}
+                    {t("nav.report.optional")}
+                  </span>
+                </FieldLabel>
+                <Input
+                  id="report-problem-contact-email"
+                  type="email"
+                  autoComplete="email"
+                  placeholder={t("nav.report.contactEmailPlaceholder")}
+                  value={contactEmail}
+                  onChange={(e) => setContactEmail(e.target.value)}
+                  aria-invalid={attempted && !!contactEmailError}
+                />
+                <FieldDescription className="text-xs">
+                  {t("nav.report.contactEmailHint")}
+                </FieldDescription>
+                {attempted && contactEmailError && <FieldError>{contactEmailError}</FieldError>}
               </Field>
 
               <div className="flex flex-col gap-2">
@@ -415,13 +453,13 @@ export function ReportProblemDialog({ open, onOpenChange }: Props) {
                   {t("nav.report.analyticsOffNotice")}
                 </p>
               )}
+            </DialogBody>
 
-              {sendError && (
-                <p className="text-xs text-destructive" role="alert">
-                  {t("nav.report.sendFailed")}
-                </p>
-              )}
-            </div>
+            {sendError && (
+              <p className="text-xs text-destructive" role="alert">
+                {t("nav.report.sendFailed")}
+              </p>
+            )}
 
             <DialogFooter className="flex-col gap-2 sm:flex-row">
               <Button

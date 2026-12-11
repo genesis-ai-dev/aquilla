@@ -106,8 +106,12 @@ where
 }
 
 /// Register via `Builder::on_window_event` (applies to all windows). Covers
-/// the window's close button / Cmd+W.
+/// the main window's close button / Cmd+W. Secondary windows (e.g. About) close
+/// normally; guarding them would quit the whole app.
 pub fn handle_window_event(window: &Window, event: &WindowEvent) {
+    if window.label() != "main" {
+        return;
+    }
     if let WindowEvent::CloseRequested { api, .. } = event {
         let app = window.app_handle();
         let state = app.state::<ShutdownGuardState>();

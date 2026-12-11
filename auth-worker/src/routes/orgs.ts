@@ -7,7 +7,13 @@ import { zValidator } from "@hono/zod-validator"
 import { z } from "zod"
 import { authMiddleware, optionalCaller, type AuthHonoEnv } from "../middleware/auth"
 import { isPlatformAdminEmail, hasActiveElevation } from "../middleware/platform-admin"
+import { selfGrantDenial, type SelfGrantDenial } from "../services/elevation-gate"
 import { ROLE, type AuthUser, type Env } from "../types"
+import { notifySyncWorkerOfMemberRemoval } from "../services/sync-worker-notify"
+import {
+  LAST_PROJECT_OWNER_MESSAGE,
+  soleDirectOwnerProjectsInOrg,
+} from "../services/last-project-owner"
 import {
   addGroupMember,
   attachGroupProject,
@@ -68,13 +74,17 @@ import { getOrgAssignmentWorkload, getMyAssignmentsAcrossOrg } from "../services
 import { loadProjectVisibilityOverrides } from "../../../db/shared/visibility-floors"
 import { ViewerScope } from "../services/access-payload"
 import { sendOrgInviteEmail } from "../services/email"
+import { resolveInviteToken } from "../services/invite-ref"
 import { emailBoundInviteUnverified } from "../services/verified-email-invite"
 import { getTeamMemberRole, setTeamMemberRole, TEAM_SCOPE_ROLES } from "../services/team-roles"
+import { orgReachProjectIds, revokeLiveSessionsWhereLost, teamProjectIds } from "../services/live-revocation"
 import {
   applyTeamMemberLaneGrants,
   applyTeamProjectLaneGrants,
   applyTeamRosterLaneChecks,
+  loadTeamProjectIds,
   reconcileMemberProjectLanes,
+  removeTeamLaneAccess,
   relevelTeamMemberLaneGrants,
   resolveTeamLaneSelection,
   saveTeamLaneSelection,
@@ -367,6 +377,7 @@ orgs.get("/:orgId", async (c) => {
 const portfolioOrgIdsField = z.array(z.number().int().positive()).optional()
 
 const portfolioBatchBody = z.object({
+  adminSearch: z.boolean().optional(),
   orgIds: portfolioOrgIdsField,
   q: z.string().max(200).optional(),
   limit: z.number().int().positive().max(100).optional(),
@@ -432,10 +443,21 @@ orgs.post("/portfolio/summary", zValidator("json", portfolioSummaryBody), async 
 /** POST /api/v2/orgs/portfolio — batched per-project rollups for all-org views. */
 orgs.post("/portfolio", zValidator("json", portfolioBatchBody), async (c) => {
   const user = c.get("user")
-  const { orgIds, q: qRaw, limit: limitNum, cursor: cursorRaw } = c.req.valid("json")
+  const { orgIds, adminSearch, q: qRaw, limit: limitNum, cursor: cursorRaw } = c.req.valid("json")
   const scope = await resolvePortfolioOrgIds(c.env, user, orgIds)
   if ("error" in scope) return c.json({ error: scope.error }, 403)
-  const { orgIds: uniqueOrgIds, isAdmin } = scope
+  const isAdmin = scope.isAdmin
+  const names = new Map<number, string>()
+  if (adminSearch) {
+    if (!isAdmin) return c.json({ error: "platform admin required" }, 403)
+    if (!qRaw?.trim() || !limitNum) return c.json({ error: "search and limit required" }, 400)
+    const matches = await c.env.AQUILLA_PG.prepare(
+      `SELECT DISTINCT o.id, o.name FROM organizations o JOIN projects p ON p.org_id = o.id
+       WHERE p.archived_at IS NULL AND strpos(lower(p.name), ?) > 0`,
+    ).bind(qRaw.trim().toLowerCase()).all<{ id: number; name: string }>()
+    for (const org of matches.results ?? []) names.set(Number(org.id), org.name)
+  }
+  const uniqueOrgIds = adminSearch ? [...names.keys()] : scope.orgIds
   if (uniqueOrgIds.length === 0) return c.json({ portfolios: [], nextCursor: null })
 
   const q = (qRaw ?? "").trim().toLowerCase()
@@ -463,7 +485,8 @@ orgs.post("/portfolio", zValidator("json", portfolioBatchBody), async (c) => {
   }
 
   return c.json({
-    portfolios: uniqueOrgIds.map((orgId) => ({
+    portfolios: (adminSearch ? [...byOrg.keys()] : uniqueOrgIds).map((orgId) => ({
+      ...(adminSearch ? { orgName: names.get(Number(orgId)) } : {}),
       orgId,
       projects: (byOrg.get(orgId) ?? []).map(({ orgId: _orgId, ...project }) => project),
     })),
@@ -502,6 +525,12 @@ orgs.get("/:orgId/portfolio", async (c) => {
   // different numbers, and neither one is an omitted field.
   const seesEveryLanguage =
     isAdmin || role >= READ_WALL_MAINTAINER || !laneReadWallEnabled(c.env.LANE_READ_WALL)
+  if (c.req.query("fields") === "projects") {
+    const { projects, nextCursor } = await listOrgPortfolioPage(
+      c.env, [orgId], { userId: user.id, isAdmin }, page, undefined, c.req.query("projectId"),
+    )
+    return c.json({ projects: projects.map(({ orgId: _orgId, ...project }) => project), nextCursor })
+  }
   const [{ projects, nextCursor }, activeLanguageCount] = await Promise.all([
     listOrgPortfolioPage(c.env, [orgId], { userId: user.id, isAdmin }, page),
     seesEveryLanguage
@@ -552,8 +581,9 @@ orgs.get("/:orgId/members/:userId/access", async (c) => {
     return c.json({ error: "org role >= maintainer required" }, 403)
   }
   const access = await getMemberEffectiveAccess(c.env, orgId, targetUserId)
-  if (role >= ROLE.OWNER || Number(user.id) === targetUserId) return c.json(access)
+  if (role >= ROLE.OWNER || Number(user.id) === targetUserId || access.projects.length === 0) return c.json(access)
   const vs = new ViewerScope(c.env, user)
+  await vs.preloadOrgProjects(orgId, access.projects.map((project) => project.projectId))
   const projects = []
   for (const project of access.projects) {
     if (await vs.canSeeProject(project.projectId, orgId)) projects.push(project)
@@ -692,6 +722,7 @@ orgs.get("/:orgId/members-matrix", async (c) => {
         username: m.username,
         role: { level: m.roleLevel, name: ROLE_NAMES[m.roleLevel] ?? `level_${m.roleLevel}`, source: m.source },
         secondarySources: m.secondarySources,
+        createdThisProject: Number(m.userId) === Number(p.createdBy),
       })),
     })),
   })
@@ -847,7 +878,12 @@ orgs.delete("/:orgId/groups/:groupId", async (c) => {
   const callerRole = await resolveTeamWriteRole(c, orgId)
   if (typeof callerRole !== "number") return callerRole
   if (!(await groupExistsInOrg(c.env, orgId, groupId))) return c.json({ error: "group not found" }, 404)
+  // AQU-2355: read who and where before the rows go, then take away exactly
+  // the lanes this team gave.
+  const deletedTeamProjects = await loadTeamProjectIds(c.env.AQUILLA_PG, groupId)
+  const deletedTeamMembers = await teamMemberIds(c.env, groupId)
   await deleteGroup(c.env, orgId, groupId)
+  await removeTeamLaneAccess(c.env.AQUILLA_PG, deletedTeamProjects, deletedTeamMembers, user.id)
   await auditMembershipChange(c.env, user, {
     action: "team.delete",
     where: { scope: "team", orgId, groupId },
@@ -1004,6 +1040,9 @@ orgs.delete("/:orgId/groups/:groupId/members/:userId", async (c) => {
   if (typeof callerRole !== "number") return callerRole
   if (!(await groupExistsInOrg(c.env, orgId, groupId))) return c.json({ error: "group not found" }, 404)
   await removeGroupMember(c.env, groupId, targetUserId)
+  // AQU-2355 / AQU-2354: leaving a team removes exactly the lanes the team gave
+  // (rows a direct grant wrote stay, at their own level).
+  await removeTeamLaneAccess(c.env.AQUILLA_PG, await loadTeamProjectIds(c.env.AQUILLA_PG, groupId), [targetUserId], user.id)
   await auditMembershipChange(c.env, user, {
     action: "team.member.remove",
     where: { scope: "team", orgId, groupId },
@@ -1011,6 +1050,9 @@ orgs.delete("/:orgId/groups/:groupId/members/:userId", async (c) => {
     roleBefore: null,
     roleAfter: null,
   })
+  // AQU-2321 (AQU-346): leaving a team can close every project it opened.
+  // Eject live sessions on each one nothing else still admits them to.
+  await revokeLiveSessionsWhereLost(c.env, targetUserId, await teamProjectIds(c.env, groupId), (work) => deferBestEffort(c, work))
   return c.json({ removed: true })
 })
 
@@ -1091,9 +1133,10 @@ const orgMemberBatch = z.object({
 })
 const orgMemberBody = z.union([orgMemberBatch, orgMemberSingle])
 
-const ORG_GRANT_ERROR_STATUS: Record<string, 400 | 404> = {
+const ORG_GRANT_ERROR_STATUS: Record<string, 400 | 403 | 404> = {
   user_not_found: 404,
   self_grant: 400,
+  self_grant_elevation: 403,
 }
 
 type OrgGrantOutcome =
@@ -1158,6 +1201,15 @@ async function resolveOrgWriteRole(
 const TEAM_ELEVATION_ERROR = "elevation required to manage teams with platform-admin access"
 const INVITE_ELEVATION_ERROR = "elevation required to manage invites with platform-admin access"
 
+/** waitUntil only exists with a real ExecutionContext (prod); the test harness has none and the getter throws. */
+function deferBestEffort(c: Context<AuthHonoEnv>, work: Promise<unknown>): void {
+  try {
+    c.executionCtx.waitUntil(work)
+  } catch {
+    void work
+  }
+}
+
 const resolveTeamWriteRole = (c: Context<AuthHonoEnv>, orgId: number) =>
   resolveOrgWriteRole(c, orgId, ROLE.MAINTAINER, "org role >= maintainer required", TEAM_ELEVATION_ERROR)
 
@@ -1167,6 +1219,10 @@ const resolveTeamWriteRole = (c: Context<AuthHonoEnv>, orgId: number) =>
  * the caller as a whole-request gate (matching the pre-batch behavior); there is
  * no role-cap or target-outranks check on this endpoint, so single-user callers
  * see exactly the same outcomes as before.
+ *
+ * A grant to the caller's own account is refused unless `selfDenial` answers
+ * null: an elevated platform admin (services/elevation-gate.ts selfGrantRule).
+ * It is only asked when the target is the caller.
  */
 async function grantOrgMemberOne(
   env: Env,
@@ -1174,6 +1230,7 @@ async function grantOrgMemberOne(
   callerUserId: number,
   entry: { username: string; role: number },
   actor: AuthUser,
+  selfDenial: () => Promise<SelfGrantDenial | null>,
 ): Promise<OrgGrantOutcome> {
   const { username, role } = entry
   const target = await lookupUserByUsername(env, username)
@@ -1181,7 +1238,8 @@ async function grantOrgMemberOne(
     return { ok: false, username, code: "user_not_found", message: "user not found" }
   }
   if (target.id === callerUserId) {
-    return { ok: false, username, code: "self_grant", message: "cannot grant role to self" }
+    const denial = await selfDenial()
+    if (denial) return { ok: false, username, ...denial }
   }
 
   const roleBefore = await priorMembershipRole(env, actor, { scope: "org", orgId }, target.id)
@@ -1232,7 +1290,7 @@ orgs.post(
         { username: string; ok: true } | { username: string; ok: false; error: { code: string; message: string } }
       > = []
       for (const entry of entries) {
-        const outcome = await grantOrgMemberOne(c.env, orgId, user.id, entry, user)
+        const outcome = await grantOrgMemberOne(c.env, orgId, user.id, entry, user, () => selfGrantDenial(c))
         results.push(
           outcome.ok
             ? { username: entry.username, ok: true }
@@ -1242,7 +1300,7 @@ orgs.post(
       return c.json({ results })
     }
 
-    const outcome = await grantOrgMemberOne(c.env, orgId, user.id, body, user)
+    const outcome = await grantOrgMemberOne(c.env, orgId, user.id, body, user, () => selfGrantDenial(c))
     if (!outcome.ok) {
       return c.json({ error: outcome.message }, ORG_GRANT_ERROR_STATUS[outcome.code] ?? 400)
     }
@@ -1409,7 +1467,6 @@ orgs.delete("/:orgId/invites/:token", async (c) => {
   const user = c.get("user")
   const orgId = parseInt(c.req.param("orgId"), 10)
   if (!Number.isFinite(orgId)) return c.json({ error: "invalid orgId" }, 400)
-  const token = c.req.param("token")
 
   const callerRole = await resolveOrgWriteRole(
     c,
@@ -1420,6 +1477,19 @@ orgs.delete("/:orgId/invites/:token", async (c) => {
   )
   if (typeof callerRole !== "number") return callerRole
 
+  // The People list names an invite by its ref, not its token (services/invite-ref.ts).
+  const pending = await c.env.AQUILLA_PG.prepare(
+    "SELECT token FROM org_invites WHERE org_id = ? AND used_at IS NULL",
+  )
+    .bind(orgId)
+    .all<{ token: string }>()
+  const token = await resolveInviteToken(
+    (pending.results ?? []).map((r) => r.token),
+    c.req.param("token"),
+  )
+  // Nothing pending by that name: say so, so a cancel that removed nothing is not reported as done.
+  if (!token) return c.json({ ok: true, removed: false })
+
   const invite = await isAdminActor(c.env, user)
     ? await c.env.AQUILLA_PG.prepare(
         "SELECT role_level, email FROM org_invites WHERE token = ? AND org_id = ? AND used_at IS NULL",
@@ -1427,12 +1497,14 @@ orgs.delete("/:orgId/invites/:token", async (c) => {
         .bind(token, orgId)
         .first<{ role_level: number; email: string | null }>()
     : null
-  await c.env.AQUILLA_PG.prepare(
+  const result = await c.env.AQUILLA_PG.prepare(
     `DELETE FROM org_invites WHERE token = ? AND org_id = ? AND used_at IS NULL`,
   )
     .bind(token, orgId)
     .run()
-  if (invite) {
+  const changes = result.meta?.changes
+  const removed = typeof changes === "number" ? changes > 0 : true
+  if (removed && invite) {
     await auditMembershipChange(c.env, user, {
       action: "org.invite.revoke",
       where: { scope: "org", orgId },
@@ -1441,7 +1513,7 @@ orgs.delete("/:orgId/invites/:token", async (c) => {
       email: invite.email,
     })
   }
-  return c.json({ ok: true })
+  return c.json({ ok: true, removed })
 })
 
 orgs.post("/accept-invite", zValidator("json", acceptOrgInviteBody), async (c) => {
@@ -1611,12 +1683,14 @@ orgs.delete("/:orgId/members/me", async (c) => {
     }
   }
 
+  const leftTeamProjects = await orgTeamProjectsOf(c.env, orgId, user.id)
   await c.env.AQUILLA_PG.batch([
     c.env.AQUILLA_PG.prepare("DELETE FROM org_members WHERE org_id = ? AND user_id = ?").bind(orgId, user.id),
     c.env.AQUILLA_PG.prepare(
       `DELETE FROM group_members WHERE user_id = ? AND group_id IN (SELECT id FROM groups WHERE org_id = ?)`,
     ).bind(user.id, orgId),
   ])
+  await removeTeamLaneAccess(c.env.AQUILLA_PG, leftTeamProjects, [user.id], user.id)
   await auditMembershipChange(c.env, user, {
     action: "org.member.remove",
     where: { scope: "org", orgId },
@@ -1644,12 +1718,77 @@ orgs.delete("/:orgId/members/:userId", async (c) => {
   }
 
   const roleBefore = await priorMembershipRole(c.env, user, { scope: "org", orgId }, targetUserId)
+  const grantedProjects = await c.env.AQUILLA_PG.prepare(
+    `SELECT p.id AS id
+       FROM project_members pm
+       JOIN projects p ON p.id = pm.project_id
+      WHERE pm.user_id = ? AND p.org_id = ?`,
+  )
+    .bind(targetUserId, orgId)
+    .all<{ id: string }>()
+  const targetUser = await c.env.AQUILLA_PG.prepare("SELECT username FROM users WHERE id = ?")
+    .bind(targetUserId)
+    .first<{ username: string }>()
+  // A direct Owner row is the project's owner. An org Owner does not substitute
+  // for one, so this removal stops while the person is the only one left.
+  const soleOwnerProjects = await soleDirectOwnerProjectsInOrg(
+    c.env.AQUILLA_PG,
+    orgId,
+    targetUserId,
+  )
+  if (soleOwnerProjects.length > 0) {
+    return c.json(
+      {
+        error: "last_owner",
+        message: LAST_PROJECT_OWNER_MESSAGE,
+        projects: soleOwnerProjects,
+      },
+      409,
+    )
+  }
+  // AQU-2355: read the projects their teams reach before the memberships go.
+  const removedTeamProjects = await orgTeamProjectsOf(c.env, orgId, targetUserId)
+  // AQU-2321: read what this membership (and the teams it takes) opens before
+  // the delete. The direct-grant projects above are notified below on their
+  // own, so they are left out here to send each project one notice.
+  const directProjectIds = new Set((grantedProjects.results ?? []).map((p) => p.id))
+  const reached = (await orgReachProjectIds(c.env, orgId, targetUserId)).filter(
+    (id) => !directProjectIds.has(id),
+  )
+  // AQU-2357: a direct project grant is not a way back in after the org
+  // removes someone. Lane and scope rows go with it (AQU-1818).
   await c.env.AQUILLA_PG.batch([
     c.env.AQUILLA_PG.prepare("DELETE FROM org_members WHERE org_id = ? AND user_id = ?").bind(orgId, targetUserId),
     c.env.AQUILLA_PG.prepare(
       `DELETE FROM group_members WHERE user_id = ? AND group_id IN (SELECT id FROM groups WHERE org_id = ?)`,
     ).bind(targetUserId, orgId),
+    c.env.AQUILLA_PG.prepare(
+      `DELETE FROM project_member_lane_roles
+        WHERE user_id = ? AND project_id IN (SELECT id FROM projects WHERE org_id = ?)`,
+    ).bind(targetUserId, orgId),
+    c.env.AQUILLA_PG.prepare(
+      `DELETE FROM project_member_scopes
+        WHERE user_id = ? AND project_id IN (SELECT id FROM projects WHERE org_id = ?)`,
+    ).bind(targetUserId, orgId),
+    c.env.AQUILLA_PG.prepare(
+      `DELETE FROM project_members
+        WHERE user_id = ? AND project_id IN (SELECT id FROM projects WHERE org_id = ?)`,
+    ).bind(targetUserId, orgId),
   ])
+  // AQU-2355: the batch above cleared this org's projects. This takes the
+  // team-given rows on any project those teams reach outside it.
+  await removeTeamLaneAccess(c.env.AQUILLA_PG, removedTeamProjects, [targetUserId], user.id)
+  for (const project of grantedProjects.results ?? []) {
+    const notifyPromise = notifySyncWorkerOfMemberRemoval(c.env, project.id, {
+      userId: targetUserId,
+      username: targetUser?.username,
+    })
+    try {
+      c.executionCtx.waitUntil(notifyPromise)
+    } catch {
+      void notifyPromise
+    }
+  }
   await auditMembershipChange(c.env, user, {
     action: "org.member.remove",
     where: { scope: "org", orgId },
@@ -1657,6 +1796,9 @@ orgs.delete("/:orgId/members/:userId", async (c) => {
     roleBefore,
     roleAfter: null,
   })
+  // AQU-2321 (AQU-346): an org removal (and the team rows it takes with it)
+  // can close many projects at once; eject live sessions on each lost one.
+  await revokeLiveSessionsWhereLost(c.env, targetUserId, reached, (work) => deferBestEffort(c, work))
 
   return c.json({ removed: true })
 })
@@ -1757,8 +1899,8 @@ orgs.post("/:orgId/groups/:groupId/projects", zValidator("json", attachBody), as
   const result = await attachGroupProject(c.env, orgId, groupId, projectId, roleLevel, user.id)
   if (result === "no-project") return c.json({ error: "project not found" }, 404)
   if (result === "cross-org") return c.json({ error: "project is not in this org" }, 409)
-  // AQU-1813: a named lane list freezes the attachment to those lanes. Omitting
-  // it keeps the living "every lane" attachment the Codex sync still sends.
+  // AQU-1813 / AQU-2355: the attachment lists its lanes. Omitting the list
+  // means every current lane; a lane created later is not added.
   await saveTeamLaneSelection(c.env.AQUILLA_PG, groupId, projectId, selection.selection)
   await applyTeamRosterLaneChecks(c.env.AQUILLA_PG, groupId, projectId, user.id)
   await auditMembershipChange(c.env, user, {
@@ -1846,5 +1988,27 @@ orgs.delete("/:orgId/groups/:groupId/projects/:projectId", async (c) => {
   })
   return c.json({ removed: true })
 })
+
+/** AQU-2355: the people on a team, read before the team is deleted. */
+async function teamMemberIds(env: Env, groupId: number): Promise<number[]> {
+  const { results } = await env.AQUILLA_PG.prepare("SELECT user_id FROM group_members WHERE group_id = ?")
+    .bind(groupId)
+    .all<{ user_id: number | string }>()
+  return (results ?? []).map((row) => Number(row.user_id))
+}
+
+/** AQU-2355: the projects a person reaches through this org's teams, read before they leave them. */
+async function orgTeamProjectsOf(env: Env, orgId: number, userId: number): Promise<string[]> {
+  const { results } = await env.AQUILLA_PG.prepare(
+    `SELECT DISTINCT gpg.project_id
+       FROM group_members gm
+       JOIN groups g ON g.id = gm.group_id AND g.org_id = ?
+       JOIN group_project_grants gpg ON gpg.group_id = gm.group_id
+      WHERE gm.user_id = ?`,
+  )
+    .bind(orgId, userId)
+    .all<{ project_id: string }>()
+  return (results ?? []).map((row) => row.project_id)
+}
 
 export default orgs

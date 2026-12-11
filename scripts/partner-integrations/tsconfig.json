@@ -1,0 +1,39 @@
+{
+  /* Partner-owned operator tools. They run under Node and load the app's own
+   * IDML code, which reads the DOM, so they need both sets of types — which
+   * neither tsconfig.app.json (no Node) nor tsconfig.node.json (no DOM) has.
+   * tsconfig.node.json leaves this folder out; check it on its own:
+   *
+   *   npx tsc -p scripts/partner-integrations
+   *
+   * The root build does not reference this file, because the folder is
+   * removed from the public copy and a reference to a missing project would
+   * break that build. */
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "esnext",
+    "types": ["node", "vite/client"],
+    "skipLibCheck": true,
+
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "jsx": "react-jsx",
+
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "erasableSyntaxOnly": true,
+    "noFallthroughCasesInSwitch": true,
+
+    "paths": {
+      "@/*": ["../../src/*"],
+      "@aquilla/idml-roundtrip": ["../../packages/idml-roundtrip/src/index.ts"],
+      "@aquilla/idml-roundtrip/worker": ["../../packages/idml-roundtrip/src/worker.ts"]
+    }
+  },
+  "include": ["."]
+}

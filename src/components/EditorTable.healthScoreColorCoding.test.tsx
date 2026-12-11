@@ -7,14 +7,16 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from "vitest"
-import { act, render } from "@testing-library/react"
+import { act, fireEvent, render, screen } from "@testing-library/react"
 import { QueryClientProvider, QueryClient } from "@tanstack/react-query"
 import type { ReactNode } from "react"
+import { showCellExamplesPref } from "@/lib/prefs/person-pref-list"
 import { EditorTable } from "./EditorTable"
 import { EditorActionsProvider } from "@/context/EditorActionsContext"
 import { CellStore } from "@/hooks/useActiveCellStore"
 import type { ProjectRecord } from "@/lib/parsers/types"
 import type { CellRow } from "@/lib/sync/cells-read-types"
+import type { HealthDisplaySpan } from "@/lib/richtext/rule-ranges"
 import type { ScoredPair } from "@/lib/search/dual-index"
 import {
   resetHealthScoreColorCodingCacheForTests,
@@ -132,13 +134,13 @@ function sourceRow(id: string, ref: string, value: string): CellRow {
   }
 }
 
-function makeStore(rows: CellRow[]): CellStore {
+function makeStore(rows: CellRow[], requiredValidations = 1): CellStore {
   const store = new CellStore()
   store.setRuntime({
     projectId: project.id,
     fileId: "file-1",
     username: "tester",
-    requiredValidations: 1,
+    requiredValidations,
     auditStats: new Map(),
   })
   store.replaceRows(rows, { full: true, maxServerSeq: 1 })
@@ -156,6 +158,7 @@ function renderTable(opts?: {
   rows?: CellRow[]
   examples?: Map<string, ScoredPair[]>
   store?: CellStore
+  fastIsoSpans?: Map<string, HealthDisplaySpan[]>
 }) {
   const store = opts?.store ?? makeStore(opts?.rows ?? DEFAULT_ROWS)
   const qc = new QueryClient()
@@ -175,6 +178,7 @@ function renderTable(opts?: {
           onCompleteSingle={() => {}}
           onCompleteBatch={() => {}}
           healthMap={new Map()}
+          fastIsoSpansByCellId={opts?.fastIsoSpans}
           lineNumbersEnabled={false}
           cellLabelsEnabled={false}
           sourceTextDirection="ltr"
@@ -234,6 +238,29 @@ describe("EditorTable — health score color coding (#946)", () => {
     renderTable()
 
     expect(healthSpansIn("cell-b")).toHaveLength(0)
+  })
+
+  // Highlights mark AI predictions nobody has reviewed. A project that needs two
+  // validations must not keep flagging text after the first person signs it off.
+  it("marks anomaly spans only on AI drafts with no validation at all", () => {
+    setHealthScoreColorCoding(true)
+    const ids = ["ai", "ai-partial", "human", "human-partial"]
+    const rows = ids.flatMap((id, i) => [
+      sourceRow(id, `GEN 1:${i + 1}`, `source ${i}`),
+      targetRow(id, `GEN 1:${i + 1}`, "Espiritu Santo came", {
+        aiDrafted: id.startsWith("ai"),
+        endorsementCount: id.endsWith("partial") ? 1 : 0,
+      }),
+    ])
+    renderTable({
+      store: makeStore(rows, 2),
+      fastIsoSpans: new Map(ids.map((id) => [id, [{ start: 0, end: 8, kind: "guessed" as const }]])),
+    })
+
+    expect(healthSpansIn("ai")).toHaveLength(1)
+    expect(healthSpansIn("ai-partial")).toHaveLength(0)
+    expect(healthSpansIn("human")).toHaveLength(0)
+    expect(healthSpansIn("human-partial")).toHaveLength(0)
   })
 
   it("paints an AI draft as guessed when it cites no examples", () => {
@@ -299,6 +326,14 @@ describe("EditorTable — health score color coding (#946)", () => {
       }),
     ]
     renderTable({ rows, examples: new Map() })
+
+    const savedExamples = screen.getByRole("button", { name: "1 example used for this draft" })
+    fireEvent.click(savedExamples)
+    expect(screen.getByText("the Holy Spirit")).toBeInTheDocument()
+    act(() => showCellExamplesPref.set(false))
+    expect(savedExamples).not.toBeInTheDocument()
+    act(() => showCellExamplesPref.set(true))
+    expect(screen.getByRole("button", { name: "1 example used for this draft" })).toBeVisible()
 
     expect(
       document.querySelector(`[data-cell-id="cell-a"] [data-health-span="supported"]`)?.textContent,

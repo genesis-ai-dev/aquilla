@@ -6,6 +6,8 @@ Rules for any AI coding assistant working in this repo (Claude Code, Cursor, Cop
 
 **`npm run build` (i.e. `tsc -b && vite build`) is the CI gate, not `tsc --noEmit`.** Do not revert the CI workflow to `--noEmit` — it misses project-reference / `erasableSyntaxOnly` errors that only `tsc -b` catches (see AQU-213 / AQU-219).
 
+Run the type-check as `pnpm typecheck`, in scripts and workflows too. It is the same `tsc -b` under a 6 GiB heap; a bare `tsc -b` gets Node's default ceiling (about 4 GiB at best), which the app project (about 4.8 GB) fits only while GC keeps up, and when it stops fitting every PR's preview, the dev deploy and release-verify go red together.
+
 Cloudflare PR previews use `pnpm build:workers-build`: `tsc -b && vite build`
 plus environment/artifact checks. They run no tests, lint, or secret scans.
 QA tests the published preview; its green check proves compilation only.
@@ -19,26 +21,45 @@ and required checks are green. `ci.yml` is that check: lint (including
 `pnpm neon:check`. The base is `dev`, the label is not `on hold`, and the
 pull request is not stacked on an open parent. GitHub Actions does not click
 merge, and auto-merge cannot read `on hold` or a stacked parent, so the agent
-merges. A `FLAKY` or `BLOCKED` walk is a checker bug: fix the journey and walk
-again. `scripts/release-plan.mjs` reads the same comment later and keeps the
-PR off the hourly release line unless the walk is `PASS` or `none` — as it
-does for a PR whose files touch a holding risk area (`risk:*` labels,
-`docs/RELEASE-RISK-GATES.md`) until a person adds `release:approved`.
+merges. (Two exceptions. `desktop-release-cut.yml` merges the version-bump pull
+request it opened itself, and only when the diff is the four version files;
+`docs/DESKTOP-RELEASES.md`. `i18n-fill.yml` merges the translation pull request
+it opened itself, and only when the diff is generated locale catalogs;
+`docs/decisions/0021-translations-are-filled-after-the-merge.md`.) A `FLAKY` or `BLOCKED` walk is a checker bug: fix the journey and walk
+again. `walk-status.yml` reports the walk on the PR's head as the `qa-walk`
+status (pending until a browser walk is posted at that head).
+`scripts/release-plan.mjs` reads the same comment later, and since 2026-11-27
+no walk verdict keeps a PR off the release line (`WALK_POLICY=fail-only` or
+`strict` restores a hold; `docs/RELEASE-RISK-GATES.md` §7). What holds is a PR whose files touch a holding risk area
+(`risk:*` labels, `docs/RELEASE-RISK-GATES.md`) until that area's gate check is
+green on the PR's head or a person adds `release:approved`.
 
 | Surface | Trigger | What it proves |
 | --- | --- | --- |
 | `Workers Builds: aquilla-web-preview` | every PR | compilation and the preview deploy. Still a required check. It does not run unit tests, lint, or the secret scan. |
 | `.github/workflows/ci.yml` | every pull request to `dev`, and `workflow_dispatch` | lint, `i18n:check`, the secret scan, unit tests, worker tests, and `pnpm neon:check`. Required on `dev` once a run there is green. Typecheck, the Vite build, Tauri, and the IDML browser suite stay on `workflow_dispatch`. |
 | Grok walk | comment on the PR, not a check | `PASS` at the head sha. `FLAKY` and `BLOCKED` are a checker bug; walk again. |
-| Smart Jev (`<!-- aquilla-smart-tests -->`) | one Hetzner run of the release branch's current HEAD, after any pile-on | a `FAIL` means that HEAD does not deploy. `INCONCLUSIVE` and `HARNESS UNAVAILABLE` do not hold. It does not run on pull requests. |
-| Adversarial Jev | the advisory `pr` job on every non-draft PR into `dev`, plus the 09:00 UTC nightly against deployed `dev` and `workflow_dispatch` | the `pr` job attacks the PR's own preview, keeps one sticky comment, and files no tickets; it goes red only when the harness said nothing about the commit (`HARNESS UNAVAILABLE`, `NOT RUN`, `NOT VERIFIED` — AQU-1899). The nightly files Linear tickets. Neither affects the cut or the deploy. |
+| Smart Jev (`<!-- aquilla-smart-tests -->`) | one Hetzner run of the release branch's current HEAD, after any pile-on | advisory since 2026-11-27: the deploy neither waits for it nor holds on a `FAIL` (`docs/RELEASE-RISK-GATES.md` §7). It does not run on pull requests. |
+| Adversarial Jev | the 09:00 UTC nightly against deployed `dev`, and `workflow_dispatch`. No per-PR job since 2026-11-27 | the nightly files Linear tickets. It does not affect the cut or the deploy. |
 | `.github/workflows/e2e-hetzner.yml` | **`workflow_dispatch` only** | smoke/smart e2e on the self-hosted box |
+
+**UI text is translated after the merge (AQU-2792).** A pull request adds the English
+message and its context notes, and leaves the locale catalogs alone. `i18n:check` reads
+the branch's English (context notes, retired words) and does not fail on a string that is
+not translated yet. When the pull request reaches `dev`, `.github/workflows/i18n-fill.yml`
+translates what is new or reworded into every locale (`pnpm i18n:fill`) and lands it as a
+catalog-only pull request of its own. Do not translate in a feature branch, and never
+grow `src/lib/i18n/translation-baseline.json` by hand. `pnpm i18n:coverage` says whether
+`dev` is fully translated. The full workflow is in `docs/I18N-CONTEXT-CATALOG.md`, under
+"Translation coverage".
 
 Branch protection requires the `ci.yml` jobs that always report a status
 (`lint`, `unit`, `schema-migrations`, `auth-worker-tests`, `sync-worker-tests`,
 `agent-worker-tests`) and the Cloudflare preview. `unit` aggregates the three
 `unit (shard N/3)` matrix jobs that split the root Vitest suite (AQU-1991); its
-name is what protection pins. Admins are exempt
+name is what protection pins. `sync-worker-tests` and `auth-worker-tests`
+aggregate their own shards the same way (three and two), and those shards run
+only when that worker changed. Admins are exempt
 (`enforce_admins` is false). The gate only works if that account does not merge
 around a red check.
 
@@ -98,7 +119,10 @@ Smoke tests are production guardrails for the ~25 cross-layer journeys in `e2e/J
   `@wdio/tauri-service` embedded provider, not Playwright/tauri-driver — see
   `docs/superpowers/plans/2026-04-30-e2e-framework-and-smoke.md` "Plan 3" for why). Runs in
   `tauri-release.yml` (release gate) and `tauri-build.yml` (PRs touching `src-tauri/**`), not a
-  push gate.
+  push gate. A browser walk reaches the desktop-only screens through the emulated shell,
+  `e2e/desktop-shell/desktop-shell.js` (`e2e/journeys/PR-BOT.md`, "A desktop-only claim…"). A new
+  Tauri command must be listed there as answered or native-only, or
+  `src/lib/offline/desktop-shell.test.ts` fails.
 
 ## Project-level conventions
 
@@ -135,6 +159,38 @@ The SignIn step renders a **"Dev login (skip auth)"** button when `import.meta.e
 Both routes 404 unless `WRANGLER_LOCAL=1`; prod `wrangler.toml` never sets it. **Never set it on a deployed worker.** This used to say the blast radius was "log in as a user that doesn't exist in prod" — that is wrong (SEC-8): `/__dev__/login` runs the seed *before* minting the token, so it creates `dev`/`alice`/`bob` with password `dev` in whatever database is bound and then hands back a valid session. See [auth-worker/src/routes/dev-seed.ts](auth-worker/src/routes/dev-seed.ts) and [docs/OPSEC.md](docs/OPSEC.md).
 
 For the E2E suite, prefer the existing `/__test__/reset` + alice/bob/carol helpers (`e2e/helpers/seed.ts`) — those give clean isolation per test. The `/__dev__/login` bypass is for manual browser dev and ad-hoc Playwright probes.
+
+## Interaction performance — every action is instant or honestly in the background
+
+A click that takes 800 ms is a defect, the same as a wrong value. The cause in this app is
+never one slow function: it is **React commits per action × tree rendered per commit × work
+done in render** (measured in AQU-2654; `docs/decisions/0013-interaction-cost-is-commits-times-tree.md`
+has the numbers and the full list). When you write or review UI code, apply these — each one
+is checkable in a diff without a profiler:
+
+1. **One user action is one state transition.** Do not `setState` on both sides of an
+   `await`, and do not let a store emit once per mutation of one event. Batch, then announce once.
+2. **A write does not read back what it just wrote.** The write's response or its applied
+   frame carries the result. The same `GET` from two subscribers is one shared read.
+3. **No new state in `ProjectWorkspace.tsx` or `EditorTable.tsx`.** State lives in the
+   smallest component that needs it, or in a store read through a selector.
+   `scripts/perf/structure-ratchet.test.ts` fails when either file gains a `useState`.
+4. **Closed is unmounted.** A dialog, popover, menu or tooltip that is not open renders
+   nothing. One overlay per list, told which row it is for — never one per row.
+5. **A list row's props are stable.** No object, array, map or closure built in the parent's
+   render is passed to a memoized row.
+6. **Render does not compile, parse, scan or sort.** No `new RegExp`, no walk over every cell
+   or every glossary term in a component body or a per-keystroke handler. Cache on the identity
+   of the inputs (by content, when callers build the input in render), or do it when the user asks.
+7. **Long work is honest.** Anything that outlives the gesture that started it shows progress,
+   shows completion, and fails loudly.
+
+Measure with **`pnpm perf:interaction`** (`scripts/perf/README.md` → "Interaction benchmark").
+It counts React commits, component renders and requests per action and enforces
+`scripts/perf/interaction-budgets.json`. If your change touches the editor's commit, focus,
+open or tab-return path, run it before and after and put the changed numbers in the PR. A
+budget is lowered when a number improves and is not raised to make a change pass. The nightly
+routine (`docs/routines/PERF-NIGHTLY.md`) runs it against `dev` and fixes what regressed.
 
 ## Slow-request logs — treat them as failures
 
@@ -249,7 +305,10 @@ structure (extra sections go *after* the template's). ⚠️ All three templates
 `to-issues` AFK slice (an explicit `state` overrides the template's — verified 2026-08-28)
 — and **check the create response shows the status you intended**; if an issue meant for
 `Triage` came back `Todo`, immediately re-save it. **Agent-created issues are also left
-unassigned** — never pass `assignee`. The team's Triage Responsibility is set to **No
+unassigned** — never pass `assignee` *(exception: automated QA walk failure tickets created by
+`aquilla-bots` with the `[qa-walk-failure:pr-N]` marker and `HITL` label are assigned to the
+developer associated with the PR — the PR author, or the PR's Linear ticket assignee for
+automation-opened PRs, falling back to Matthew — per QA Walk Plan v4 Step 6)*. The team's Triage Responsibility is set to **No
 action** in Linear (since 2026-10-22), so nothing auto-assigns at create time and there is
 no rotation assignee to clear. If a create response does show an assignee, the Linear
 setting has drifted: re-save with `assignee: null` (the response omitting the assignee

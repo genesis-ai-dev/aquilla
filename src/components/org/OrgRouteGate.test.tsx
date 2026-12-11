@@ -34,6 +34,9 @@ vi.mock("@/hooks/useFrontierSession", () => ({
   useFrontierSession: () => sessionState,
 }))
 
+const tauri = vi.hoisted(() => ({ on: false }))
+vi.mock("@/lib/offline/is-tauri", () => ({ isTauriRuntime: () => tauri.on }))
+
 const platformAdmin = vi.hoisted(() => ({ isAdmin: false, loading: false }))
 vi.mock("@/hooks/usePlatformAdmin", () => ({
   usePlatformAdmin: () => platformAdmin,
@@ -65,6 +68,7 @@ function renderGate(initialEntry: string) {
           <Route path="settings" element={<div>ORG SETTINGS</div>} />
           <Route path="assigned" element={<div>ORG ASSIGNED</div>} />
         </Route>
+        <Route path="/this-computer" element={<div>THIS COMPUTER</div>} />
       </Routes>
       <LocationProbe />
     </MemoryRouter>,
@@ -81,6 +85,7 @@ beforeEach(() => {
   sessionState.loading = false
   platformAdmin.isAdmin = false
   platformAdmin.loading = false
+  tauri.on = false
 })
 
 describe("OrgRouteGate (AQU-790 guest orgs)", () => {
@@ -164,7 +169,7 @@ describe("OrgRouteGate (AQU-1046 signed-out)", () => {
     sessionState.session = null
     renderGate("/orgs/1")
 
-    expect(screen.getByText("Log in to see your workspace")).toBeInTheDocument()
+    expect(screen.getByText("Sign in to see your workspace")).toBeInTheDocument()
     expect(screen.queryByText("Organization not found")).not.toBeInTheDocument()
     expect(screen.queryByText("ORG INDEX")).not.toBeInTheDocument()
     // The gate's not-found chrome (header account switcher) must not be used.
@@ -201,7 +206,7 @@ describe("OrgRouteGate (AQU-1046 signed-out)", () => {
     renderGate("/orgs/1")
 
     expect(screen.getByRole("status", { name: "Loading organization" })).toBeInTheDocument()
-    expect(screen.queryByText("Log in to see your workspace")).not.toBeInTheDocument()
+    expect(screen.queryByText("Sign in to see your workspace")).not.toBeInTheDocument()
     expect(screen.queryByText("Organization not found")).not.toBeInTheDocument()
   })
 
@@ -210,7 +215,7 @@ describe("OrgRouteGate (AQU-1046 signed-out)", () => {
     renderGate("/orgs/999")
 
     expect(screen.getByText("Organization not found")).toBeInTheDocument()
-    expect(screen.queryByText("Log in to see your workspace")).not.toBeInTheDocument()
+    expect(screen.queryByText("Sign in to see your workspace")).not.toBeInTheDocument()
   })
 })
 
@@ -228,4 +233,18 @@ describe("OrgRouteGate (platform-admin catalog orgs)", () => {
     expect(screen.getByText("ORG INDEX")).toBeInTheDocument()
     expect(screen.queryByText(/not found/i)).not.toBeInTheDocument()
   })
+})
+
+describe("desktop organization loading", () => {
+  it.each(["isLoading", "accessibleProjectsLoading"] as const)(
+    "keeps sidebar navigation outside the loading boundary during %s",
+    (pending) => {
+      tauri.on = true
+      orgContext[pending] = true
+      renderGate("/orgs/7")
+      expect(screen.getByRole("status", { name: "Loading organization" })).toBeVisible()
+      expect(screen.getByTestId("org-sidebar").closest("[inert]")).toBeNull()
+      expect(screen.queryByText("This computer")).not.toBeInTheDocument()
+    },
+  )
 })

@@ -1,5 +1,10 @@
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
-import { fillWalks, isTrustedWalkAuthor, lookupPr, lookupWalk, normalizeVerdict, parseWalkComment, walkOf, walkTrustedLogins } from "./release-plan-walk.mjs"
+import { parse as parseYaml } from "yaml"
+import { NEEDS_DESKTOP, fillWalks, isTrustedWalkAuthor, lookupPr, lookupWalk, normalizeVerdict, parseWalkComment, walkFromComments, walkOf, walkTrustedLogins } from "./release-plan-walk.mjs"
+import { pendingMigrations, walkStatus } from "./release-walk-status.mjs"
 
 const HEAD_SHA = "a".repeat(40)
 const OTHER_SHA = "b".repeat(40)
@@ -118,6 +123,16 @@ describe("parseWalkComment, qualified PASS", () => {
   it("still does not read a qualified verdict other than PASS", () => {
     expect(parseWalkComment(`## Bot walk — PR 1 @ ${HEAD_SHA}\n\n**NOT CHECKED (scripts only)** · no UI`)).toBeNull()
     expect(parseWalkComment(`## Bot walk — PR 1 @ ${HEAD_SHA}\n\n**FAIL (claim 2)** · 1/2`)).toBeNull()
+    expect(parseWalkComment(`## Bot walk — PR 1 @ ${HEAD_SHA}\n\n**FAIL (${NEEDS_DESKTOP})** · 1/2`)).toBeNull()
+  })
+
+  // The one qualifier NOT CHECKED takes: every claim was left for the real
+  // desktop app. Written after the bold it is not a qualifier, as before.
+  it("reads the needs-the-desktop-app qualifier on PASS and on NOT CHECKED", () => {
+    const line = (status: string) => `<!-- aquilla-qa-walk ${HEAD_SHA} -->\n## QA walk — #2283 @ ${HEAD_SHA}\n\n${status} · claim walks 4/5 · replays: none`
+    expect(parseWalkComment(line(`**PASS (${NEEDS_DESKTOP})**`))).toEqual({ prNumber: 2283, sha: HEAD_SHA, verdict: "PASS", qualifier: NEEDS_DESKTOP })
+    expect(parseWalkComment(line(`**NOT CHECKED (${NEEDS_DESKTOP})**`))).toEqual({ prNumber: 2283, sha: HEAD_SHA, verdict: "NOT CHECKED", qualifier: NEEDS_DESKTOP })
+    expect(parseWalkComment(line(`**NOT CHECKED** (${NEEDS_DESKTOP})`))).toEqual({ prNumber: 2283, sha: HEAD_SHA, verdict: "NOT CHECKED" })
   })
 })
 
@@ -127,6 +142,12 @@ describe("walkOf", () => {
     expect(walkOf({ prNumber: 1, sha: HEAD_SHA, verdict: "PASS" })).toBe("PASS")
     expect(walkOf({ prNumber: null, sha: HEAD_SHA, verdict: "BLOCKED" })).toBe("fail")
     expect(walkOf({ prNumber: null, sha: HEAD_SHA, verdict: "NOT CHECKED" })).toBe("none")
+  })
+
+  it("is desktop when the walk left a claim for the desktop app, whatever the walked claims said", () => {
+    expect(walkOf({ prNumber: 1, sha: HEAD_SHA, verdict: "PASS", qualifier: NEEDS_DESKTOP })).toBe("desktop")
+    expect(walkOf({ prNumber: 1, sha: HEAD_SHA, verdict: "NOT CHECKED", qualifier: NEEDS_DESKTOP })).toBe("desktop")
+    expect(walkOf({ prNumber: 1, sha: HEAD_SHA, verdict: "PASS", qualifier: "Needs the desktop app" })).toBe("desktop")
   })
 })
 
@@ -289,6 +310,26 @@ describe("lookupWalk", () => {
     }
   })
 
+  // A `desktop` walk waits for a person. Their sign-off is a plain PASS walk
+  // at the same head, and it has the last word: the bot walking that head
+  // again cannot put the hold back. A new head is a new walk.
+  it("lets a person's plain PASS at the head clear a needs-the-desktop-app walk, in either order", async () => {
+    const bot = (status: string, sha = HEAD_SHA) => ({ body: `<!-- aquilla-qa-walk ${sha} -->\n## QA walk — #771 @ ${sha}\n\n**${status} (${NEEDS_DESKTOP})** · claim walks 0/1` })
+    const person = { body: `## QA walk — #771 @ ${HEAD_SHA}\n\n**PASS** · checked in the desktop app by a person` }
+    const cases: Array<[FakeComment[], string]> = [
+      [[bot("NOT CHECKED")], "desktop"],
+      [[bot("PASS")], "desktop"],
+      [[bot("NOT CHECKED"), person], "PASS"],
+      [[person, bot("PASS")], "PASS"],
+      [[{ body: walkComment(771, HEAD_SHA, "FAIL") }, bot("PASS")], "fail"],
+      [[{ body: `## QA walk — #771 @ ${"9".repeat(40)}\n\n**PASS** · an older head` }, bot("NOT CHECKED")], "desktop"],
+    ]
+    for (const [comments, walk] of cases) {
+      const { fetchImpl } = fakeGitHub({ associatedPrs: [{ number: 771, head: { sha: HEAD_SHA }, merge_commit_sha: MERGE_SHA }], comments })
+      expect(await lookupWalk({ mergeSha: MERGE_SHA, token: "t", fetchImpl })).toBe(walk)
+    }
+  })
+
   // Anyone with a GitHub account can comment on a PR in a public repository.
   // A walk decides whether a merged PR rides the hourly production line, so
   // only someone with standing in the repository may post one.
@@ -440,5 +481,134 @@ describe("fillWalks", () => {
     expect(filled[0].walk).toBe("unknown")
     expect(filled[1].walk).toBe("PASS")
     expect(call).toBeGreaterThan(1)
+  })
+
+  // A commit pushed straight to dev has no PR. Whatever GitHub would say
+  // about its sha (here: an approved PR with a PASS walk) is another change's
+  // sign-off, so the commit is never looked up at all.
+  it("passes a direct commit through without asking GitHub about it", async () => {
+    const { fetchImpl, calls } = fakeGitHub({
+      associatedPrs: [{ number: 811, head: { sha: HEAD_SHA }, merge_commit_sha: MERGE_SHA, labels: [{ name: "release:approved" }] }],
+      comments: [{ body: walkComment(811, HEAD_SHA, "PASS") }],
+    })
+    const commit = { sha: MERGE_SHA, subject: "chore(desktop): bump shell", direct: true, walk: "unknown" }
+    expect(await fillWalks([commit], { token: "t", fetchImpl })).toEqual([commit])
+    expect(calls).toEqual([])
+  })
+})
+
+// The `qa-walk` status a PR shows before it merges is the planner's own
+// reading of the same comments (release-walk-status.mjs).
+describe("the qa-walk status", () => {
+  const member = (body: string) => ({ body, author_association: "MEMBER", user: { login: "walker" } })
+  const HEAD = "0ba1c726c9283a53347af4fe6a8e91eab9cbbdb0"
+  const walkAt = (comments: ReturnType<typeof member>[]) => walkFromComments(comments, { number: 2070, headSha: HEAD })
+
+  it.each([
+    ["no walk comment", [], "unknown", "pending"],
+    ["a walk of an older head", [member("## QA walk — #2070 @ 1111111\n\n**PASS**")], "unknown", "pending"],
+    ["a PASS at test level only (PR 2070, as posted)", [member("## QA walk — #2070 @ 0ba1c726\n\n**PASS (test-level)** · claim walks 4/4")], "partial", "pending"],
+    ["a PASS in a browser", [member("<!-- aquilla-qa-walk 0ba1c726 -->\n## QA walk — #2070 @ 0ba1c726\n\n**PASS**")], "PASS", "success"],
+    ["a FAIL", [member("## QA walk — #2070 @ 0ba1c726\n\n**FAIL**")], "fail", "failure"],
+    ["NOT CHECKED: no UI claim", [member("## QA walk — #2070 @ 0ba1c726\n\n**NOT CHECKED**")], "none", "success"],
+    ["every claim left for the desktop app", [member("## QA walk — #2070 @ 0ba1c726\n\n**NOT CHECKED (needs the desktop app)** · claim walks 0/1")], "desktop", "pending"],
+    ["walked claims pass, one left for the desktop app", [member("## QA walk — #2070 @ 0ba1c726\n\n**PASS (needs the desktop app)** · claim walks 4/5")], "desktop", "pending"],
+    ["a stranger's PASS", [{ ...member("## QA walk — #2070 @ 0ba1c726\n\n**PASS**"), author_association: "NONE" }], "unknown", "pending"],
+  ])("%s", (_name, comments, walk, state) => {
+    expect(walkAt(comments)).toBe(walk)
+    expect(walkStatus(walkAt(comments)).state).toBe(state)
+  })
+
+  it("explains pending SQL migrations when unwalked, caps description at 140 chars, and yields to real verdicts", () => {
+    const files = [
+      { filename: "db/postgres/migrations/0220_second.sql", status: "modified" },
+      { filename: "db/postgres/migrations/0219_org_created_accounts.sql", status: "added" },
+      { filename: "db/postgres/migrations/0218_removed.sql", status: "removed" },
+      { filename: "db/postgres/migrations/README.md", status: "added" },
+      { filename: "src/pages/OrgAccessPage.tsx", status: "modified" },
+    ]
+    const migrations = pendingMigrations(files)
+    expect(migrations).toEqual(["0219_org_created_accounts.sql", "0220_second.sql"])
+
+    expect(walkStatus("unknown", { pendingMigrations: ["0219_org_created_accounts.sql"] })).toEqual({
+      state: "pending",
+      description: "Waits for dev walk after merge (pending migration: 0219_org_created_accounts.sql)",
+    })
+    expect(walkStatus("unknown", { pendingMigrations: migrations })).toEqual({
+      state: "pending",
+      description: "Waits for dev walk after merge (pending migrations: 0219_org_created_accounts.sql, 0220_second.sql)",
+    })
+
+    const many = [
+      "0219_org_created_accounts_and_rescue_links.sql",
+      "0220_second_very_long_migration_filename.sql",
+      "0221_third_very_long_migration_filename.sql",
+      "0222_fourth_very_long_migration_filename.sql",
+    ]
+    const capped = walkStatus("unknown", { pendingMigrations: many })
+    expect(capped.state).toBe("pending")
+    expect(capped.description.length).toBeLessThanOrEqual(140)
+    expect(capped.description).toContain("0219_org_created_accounts_and_rescue_links.sql")
+    expect(capped.description).toMatch(/\+\d+ more\)$/)
+
+    const hugeSingle = walkStatus("unknown", { pendingMigrations: [`0225_${"x".repeat(120)}.sql`] })
+    expect(hugeSingle.description.length).toBeLessThanOrEqual(140)
+    expect(hugeSingle.description.endsWith("…)")).toBe(true)
+
+    expect(walkStatus("PASS", { pendingMigrations: migrations }).state).toBe("success")
+    expect(walkStatus("fail", { pendingMigrations: migrations }).state).toBe("failure")
+  })
+
+  it("gates walk-status.yml issue_comment runs on walk markers/headings with job-level concurrency", () => {
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
+    const workflow = parseYaml(
+      readFileSync(path.join(repoRoot, ".github/workflows/walk-status.yml"), "utf8"),
+    ) as {
+      concurrency?: unknown
+      jobs: {
+        status: {
+          if: string
+          concurrency?: { group?: string; "cancel-in-progress"?: boolean }
+        }
+      }
+    }
+
+    // Concurrency must live on the job, not the workflow, so skipped
+    // non-walk issue_comment runs (e.g. Cloudflare preview comments) do not
+    // cancel an in-progress pull_request run.
+    expect(workflow.concurrency).toBeUndefined()
+    expect(workflow.jobs.status.concurrency).toEqual({
+      group: "walk-status-${{ github.event.pull_request.number || github.event.issue.number }}",
+      "cancel-in-progress": true,
+    })
+
+    const condition = workflow.jobs.status.if
+    const bodyNeedles = [...condition.matchAll(/contains\(github\.event\.comment\.body,\s*'([^']+)'\)/g)].map((m) => m[1])
+    const editedFromNeedles = [...condition.matchAll(/contains\(github\.event\.changes\.body\.from,\s*'([^']+)'\)/g)].map((m) => m[1])
+    expect(bodyNeedles.length).toBeGreaterThan(0)
+    expect(editedFromNeedles).toEqual(bodyNeedles)
+
+    // Every comment shape parseWalkComment accepts must pass the workflow filter.
+    const validWalkComments = [
+      `<!-- aquilla-qa-walk ${HEAD} -->\n**PASS** · claim walks 2/2`,
+      `<!-- aquilla-qa-walk sha=${HEAD} -->\n**FAIL** · claim walks 1/2`,
+      `<!-- aquilla-qa-walk -->\n## QA walk — #2070 @ ${HEAD.slice(0, 8)}\n\n**PASS**`,
+      `## Bot walk — PR 2070 @ ${HEAD}\n\n**PASS**`,
+      `## QA walk — #2070 @ ${HEAD.slice(0, 8)}\n\n**NOT CHECKED**`,
+    ]
+    for (const body of validWalkComments) {
+      expect(parseWalkComment(body)).not.toBeNull()
+      expect(bodyNeedles.some((needle) => body.toLowerCase().includes(needle.toLowerCase()))).toBe(true)
+    }
+
+    // Non-walk PR comments (such as Cloudflare's preview deployment comment) must be filtered out.
+    const nonWalkComments = [
+      "## Deploying with Cloudflare Workers\n| Status | Name |\n| ✅ Deployment successful! | aquilla-web-preview |",
+      "Looks good to me!",
+    ]
+    for (const body of nonWalkComments) {
+      expect(parseWalkComment(body)).toBeNull()
+      expect(bodyNeedles.some((needle) => body.toLowerCase().includes(needle.toLowerCase()))).toBe(false)
+    }
   })
 })

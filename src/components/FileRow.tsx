@@ -4,6 +4,7 @@ import { ChevronRight, MoreHorizontal, Sparkles } from "lucide-react"
 import type { FileReference } from "@/lib/parsers/types"
 import { fileHasSections } from "@/lib/parsers/types"
 import { cn } from "@/lib/utils"
+import { useOverflowTitle } from "@/hooks/useOverflowTitle"
 import { AppTooltip } from "@/components/ui/tooltip"
 import {
   ContextMenu,
@@ -23,7 +24,7 @@ import { audioProgressSegments, textProgressSegments } from "@/lib/progress/prog
 import { ProgressSplitBar } from "@/components/progress/ProgressSplitBar"
 import { fileProgressView, type FileStats } from "@/lib/progress/file-summary-progress"
 
-interface FileRowProps {
+export interface FileRowProps {
   file: FileReference
   active: boolean
   expanded: boolean
@@ -43,6 +44,8 @@ interface FileRowProps {
   /** Opens the Export dialog for this file. */
   onExport?: () => void
   onDownloadOriginal?: () => void
+  /** AQU-2476: Download original stays, disabled, when the export floor refuses it. */
+  downloadOriginalDisabledReason?: string
   /** Opens Assign work scoped to this file. Hidden when the caller cannot assign. */
   onAssignWork?: () => void
   /**
@@ -75,7 +78,7 @@ export function FileRow(props: FileRowProps) {
   const {
     file, active, expanded, progress, hasSuggestion, editing,
     onEditCommit, onEditCancel, onToggleExpand, onSelect, onShowDetails, onStartRename,
-    onMove, onExport, onDownloadOriginal, onAssignWork, onSegmentation, onReimport, onUploadRecordings, onDelete,
+    onMove, onExport, onDownloadOriginal, downloadOriginalDisabledReason, onAssignWork, onSegmentation, onReimport, onUploadRecordings, onDelete,
     onApplySuggestion, unassigned = false, reorder,
   } = props
   const t = useT()
@@ -124,6 +127,7 @@ export function FileRow(props: FileRowProps) {
   // AQU-1937: an extension's display label is what the row shows; the hover
   // keeps the stored (imported) name reachable.
   const shownName = fileDisplayName(file)
+  const { ref: nameRef, title: clippedName } = useOverflowTitle(shownName)
   const baseNameTooltip = shownName !== file.name
     ? t("nav.fileRow.importedAsTooltip", { name: shownName, originalName: file.name })
     : file.originalName && file.originalName !== file.name
@@ -145,6 +149,7 @@ export function FileRow(props: FileRowProps) {
       onMove={onMove}
       onExport={onExport}
       onDownloadOriginal={onDownloadOriginal}
+      downloadOriginalDisabledReason={downloadOriginalDisabledReason}
       onAssignWork={onAssignWork}
       onSegmentation={onSegmentation}
       onReimport={onReimport}
@@ -232,9 +237,10 @@ export function FileRow(props: FileRowProps) {
               />
             ) : (
               // Keep the name tooltip clear of the adjacent file-actions button.
-              <AppTooltip content={fileNameTooltip} side="bottom" align="start">
+              <AppTooltip content={fileNameTooltip} disabled={!clippedName && fileNameTooltip === shownName} side="bottom" align="start">
                 <button
                   type="button"
+                  ref={nameRef}
                   className="block w-full truncate text-left"
                   onClick={(e) => {
                     e.stopPropagation()

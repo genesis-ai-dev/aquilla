@@ -118,7 +118,10 @@ in two narrower places: a miss, and the replays.
   hard stop — do not invent a preview URL or wait for one. The release
   planner (`scripts/release-plan-walk.mjs`) reads this verdict and treats it
   the same as a docs-only diff: no hold, no human gate on this account
-  alone.
+  alone. A PR whose claims all need the real desktop app is not this case:
+  it has a screen, one no browser walk can open. Its status is
+  `**NOT CHECKED (needs the desktop app)**`, which does hold ("A
+  desktop-only claim…" below).
 - A step the PR body itself leaves unticked ("secret not configured
   yet") is not walked, with that reason; it is not FAIL. FAIL is for
   an effect the PR claims and the preview does not show (PR 630).
@@ -281,6 +284,100 @@ If the PR says a surface is *absent* (not disabled), assert absence: the
 heading, button, or test-id is not in the snapshot. A greyed-out control
 is a fail against an absence claim.
 
+**A disabled control explains itself on a click, never on a hover
+(AQU-2260).** When the PR says a disabled button's note reads something,
+hovering proves nothing. `AppTooltip` around a disabled control shows no
+tooltip, and the note's text is not in the page until the note is open, so
+a search of the DOM comes back empty too. Click the control where it sits,
+or focus it and press Enter or Space. The button itself takes no pointer
+events, so the click lands on the span around it
+(`[data-slot="tooltip-disabled-trigger"]`); a driver that refuses to click
+a disabled element clicks that span instead. The note opens in an element
+with role `dialog` (`[data-slot="disabled-reason-note"]`), and a second
+click or a click outside shuts it. Quote the note from there. A hover only
+names an enabled icon-only button. PR 2151 got a **FAIL** for `Coming next`
+after a 4-second hover and a DOM search on all three walks; the walk at the
+head before it had clicked and read the note. The **FAIL** is a note still
+missing after the click, on all three walks.
+
+**A desktop-only claim is walked under the emulated desktop shell, never
+judged from the plain web page.** Some screens exist only in the desktop
+app: the **This computer** workspace, the Paratext bridge, and any control
+the diff puts behind `isTauriRuntime()`. In an ordinary browser those
+screens say they need the desktop app (`/this-computer` draws only *The
+Paratext bridge needs the desktop app…*), so the effect cannot show there
+for anyone. That is the wrong surface, not a miss. PR 2283 got a **FAIL**
+0/3 for a *Synced project folders* section on `/this-computer` that the
+web page was never going to draw.
+
+Walk such an item in a second browser context that loads
+`e2e/desktop-shell/desktop-shell.js` from `dev` as an init script, before
+any page script (Playwright: `context.addInitScript({ path })`; the hosted
+walker has it at `/work/context/desktop-shell.js`). The preview's own build
+then takes its desktop branches. Sign in there as usual. Use that context
+for the desktop-only screens and controls alone: everything a browser user
+also has is walked in the normal context, and a miss seen only under the
+shell on a shared screen is walked again without it before it counts.
+
+The shell answers the app's read commands with "nothing there" and refuses
+every command with an effect outside the page.
+`window.__AQUILLA_DESKTOP_SHELL__.refused()` lists what it refused. So an
+item ends one of three ways:
+
+- The effect shows. The item passes; its note says `desktop shell
+  (emulated)`.
+- The effect is missing on all three walks and `refused()` is empty.
+  **FAIL**: the web code did not draw what the PR claims for desktop.
+- The screen needed the real shell: `refused()` names a `native` or
+  `unknown` command (a command the PR itself adds is `unknown`), the page
+  shows a `desktop-shell:` error, a native dialog would have opened (the
+  folder picker answers "cancelled"), or the claim is about what the shell
+  does rather than what the page draws (watching a folder, writing a file,
+  the keychain, an update, a restart, anything remembered after a
+  relaunch; the emulated shell forgets on reload). The item's result is
+  **NEEDS DESKTOP**, naming the command. Never **FAIL**, never **PASS**,
+  and not **NOT CHECKED** either, which the planner reads as "nothing to
+  see". The native smoke suite (`e2e/tauri/`, run by `tauri-build` on a PR
+  that touches `src-tauri/**`) covers the shell's wiring, not the claim:
+  quote its result for the head when there is one.
+
+**An item left for the desktop app waits for a person.** One **NEEDS
+DESKTOP** item is enough, and the status line says so:
+
+- `**PASS (needs the desktop app)**` when every item you could walk
+  passed.
+- `**NOT CHECKED (needs the desktop app)**` when every item is NEEDS
+  DESKTOP.
+- A **FAIL**, **FLAKY** or **BLOCKED** on an item you walked stays what it
+  is. The desktop items wait for the next walk.
+
+The planner reads both qualified lines as `desktop` and keeps the PR off
+the release line (under the `fail-only` and `strict` walk policies). No
+later bot walk clears that, and neither does `release:approved`. A person
+with standing in the repository opens the PR's head in the desktop app
+(the installers `tauri-build` links on the PR, or `pnpm tauri:dev` on the
+branch), checks each NEEDS DESKTOP item, and posts:
+
+```
+## QA walk — #<n> @ <full head sha>
+
+**PASS** · desktop app checked by a person
+
+<per NEEDS DESKTOP item: what you did and what you saw>
+```
+
+That plain PASS has the last word for the head it names. A new push is a
+new head: the bot walks it, and the person checks again. If the desktop
+app does not do what the PR claims, say so on the PR instead; the hold
+stays.
+
+To stage a screen, set `window.__AQUILLA_DESKTOP_SHELL_SEED__` in an init
+script added before the shell: `online` (false for the offline state),
+`paratext` (`roots`, `projects`, `registeredUser`, `paratextRunning` of the
+folder scan) and `dialogOpen` (the path a native picker returns). A staged
+answer proves what the screen draws for that answer and nothing more, so
+the note says what was staged.
+
 Persistence claims get a reload. Appearance claims get navigation without
 reload *and* a reload. The 626 miss was an appearance claim treated as a
 click claim.
@@ -370,10 +467,17 @@ A status with a qualifier, `**PASS (test level only)**` or
 there was no preview to walk, that is **BLOCKED**; if the diff has no
 screen, that is **NOT CHECKED**.
 
+One qualifier is a status of its own: `(needs the desktop app)`, inside
+the bold, on **PASS** or on **NOT CHECKED**. It reads as `desktop` and the
+PR waits for a person ("An item left for the desktop app waits for a
+person", above). Write it exactly so; any other qualifier on NOT CHECKED
+is not read at all.
+
 Short. A reviewer reads the first line and knows whether to look. Status
 is exactly one of **PASS**, **FAIL**, **FLAKY**, **BLOCKED**,
-**NOT CHECKED**. Never "approved" or "LGTM": the bot may say the change
-looks good; it may not say it is accepted.
+**NOT CHECKED**, with the desktop qualifier when it applies. Never
+"approved" or "LGTM": the bot may say the change looks good; it may not
+say it is accepted.
 
 The counts are items, not repetitions: "walk 4/4" means four checklist
 items, each seen once; "replays 9/9" means three stories at three runs

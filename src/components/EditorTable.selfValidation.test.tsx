@@ -35,10 +35,12 @@ const { emitCellValidate, emitCellUnvalidate, emitTargetCellCommit, reviewContex
   emitTargetCellCommit: vi.fn(() => Promise.resolve("commit-event")),
   reviewContextualDraft: vi.fn(() => Promise.resolve()),
 }))
-vi.mock("@/lib/sync/events-emit", () => ({
+vi.mock("@/lib/sync/events-emit", async () => ({
   emitCellValidate,
   emitCellUnvalidate,
   emitTargetCellCommit,
+  emitTargetCellCommitAndValidate: (await import("@/test-utils/commit-and-validate-double"))
+    .commitAndValidateDouble(emitTargetCellCommit, emitCellValidate),
   emitSourceCellCommit: vi.fn(() => Promise.resolve("source-event")),
   emitCellWaive: vi.fn(() => Promise.resolve("waive-event")),
   emitCellUnwaive: vi.fn(() => Promise.resolve("unwaive-event")),
@@ -213,19 +215,19 @@ describe("EditorTable — text validation blocked where the server would refuse 
     expect(emitCellValidate).not.toHaveBeenCalled()
   })
 
-  it("reads as unavailable under a minimum role above the reader's", async () => {
+  it("names the minimum role that blocks validation", async () => {
     renderTable(projectWith({ validationRoleFloor: "project_lead" }, ROLE.CONTRIBUTOR), makeStore([target("bonjour", "alice")]))
     const button = await screen.findByRole("button", { name: /^Not validated — .*\.$/ })
     expect(button).toHaveAttribute("aria-disabled", "true")
-    expect(await reasonOf(button)).toHaveTextContent("Text validation unavailable")
+    expect(await reasonOf(button)).toHaveTextContent("Validation on this project is limited to Project Leads and above.")
     fireEvent.click(button)
     expect(emitCellValidate).not.toHaveBeenCalled()
   })
 
-  it("reads as unavailable to a reader left off the named-validator list", async () => {
+  it("says only named validators can validate when the reader is left off the list", async () => {
     renderTable(projectWith({ validationNamedUsers: ["alice"] }), makeStore([target("bonjour", "alice")]))
     const button = await screen.findByRole("button", { name: /^Not validated — .*\.$/ })
-    expect(await reasonOf(button)).toHaveTextContent("Text validation unavailable")
+    expect(await reasonOf(button)).toHaveTextContent("Only named validators can validate on this project.")
     fireEvent.click(button)
     expect(emitCellValidate).not.toHaveBeenCalled()
   })

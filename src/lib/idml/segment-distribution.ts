@@ -10,6 +10,8 @@
  * empty: that split is typesetting, not a second sentence.
  */
 
+import { parseInertHtml } from "@/lib/richtext/inert-html"
+
 export interface SourceDistributionSlot {
   readonly index: number
   readonly style: string
@@ -33,8 +35,7 @@ export function readSourceDistributionSlots(
   editableSlotIndexes: readonly number[],
 ): SourceDistributionSlot[] {
   if (typeof document === "undefined") return []
-  const root = document.createElement("div")
-  root.innerHTML = sourceHtml
+  const root = parseInertHtml(sourceHtml)
   const slots: SourceDistributionSlot[] = []
   for (const index of editableSlotIndexes) {
     const span = root.querySelector(`span[data-idml-slot="${index}"]`)
@@ -63,7 +64,7 @@ export function targetDistributionCollapsesSource(
   if (styles.size < 2) return false
   const filled = meaningful.filter((run) => (placed.get(run.home) ?? "").length > 0)
   if (filled.length !== 1) return false
-  const only = filled[0]!
+  const only = filled[0]
   return meaningful.some((run) => styleKey(run.style) !== styleKey(only.style))
 }
 
@@ -120,14 +121,14 @@ function splitRuns(runs: readonly DistributionRun[], translation: string): strin
   let end = runs.length
 
   while (start < end) {
-    const taken = takeLeftAnchor(runs[start]!.sourceText, rest)
+    const taken = takeLeftAnchor(runs[start].sourceText, rest)
     if (taken === undefined) break
     parts[start] = taken
     rest = rest.slice(taken.length)
     start += 1
   }
   while (end > start) {
-    const taken = takeRightAnchor(runs[end - 1]!.sourceText, rest)
+    const taken = takeRightAnchor(runs[end - 1].sourceText, rest)
     if (taken === undefined) break
     parts[end - 1] = taken
     rest = rest.slice(0, rest.length - taken.length)

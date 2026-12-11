@@ -26,6 +26,7 @@ import {
   requeueTransientlyFailedOutboxEvents,
   stampOutboxError,
   subscribeToOutbox,
+  holdOutboxNotifications,
   setActiveOutboxOwner,
   claimLegacyOutboxEvents,
   outboxRecordCountAllOwners,
@@ -34,6 +35,13 @@ import type { CqrsRawEvent } from "./outbox-types"
 import type { OutboxRecord } from "./outbox"
 import { CQRS_SCHEMA_VERSION } from "./outbox-types"
 import { flushOutboxBatch } from "./outbox-flush"
+import { forgetStallRescueForTests } from "./offline-stall-rescue"
+
+// A commit routed to the offline queue keeps waiting on its store's leader
+// (a 100 ms poll); stop every wait so none lands in the next test's outbox.
+afterEach(() => {
+  forgetStallRescueForTests()
+})
 import { journalBatch, journalTargetCommit, readJournal, clearJournal, forgetInFlightJournalForTests } from "./outbox-recovery"
 
 // ── Tauri offline routing (Phase 4) test harness ───────────────────────────
@@ -810,7 +818,7 @@ describe("Tauri offline routing", () => {
     }
   })
 
-  it("journals a target commit before waiting on the offline store, and clears it once routed", async () => {
+  it("journals a target commit before waiting on the offline store, and clears it once persisted", async () => {
     setActiveOutboxOwner("alice")
     setTauriRuntime(true)
     markProjectOfflineReady("proj1")
@@ -820,7 +828,8 @@ describe("Tauri offline routing", () => {
     expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ ownerKey: "alice", event: { id: "tc1" } })
     await pending
 
-    expect(localStorage.getItem(key)).toBeNull()
+    // Kept until the leader has written the commit to disk, then cleared.
+    await vi.waitFor(() => expect(localStorage.getItem(key)).toBeNull())
     expect(currentOfflineStore!.query(offlineTables.eventQueue.select()).map((r) => r.id)).toEqual(["tc1"])
     expect(await outboxPendingCount()).toBe(0)
   })
@@ -1296,4 +1305,71 @@ describe("Tauri offline routing", () => {
     expect((await peekPendingOutboxBatch(10)).map((r) => r.id).sort()).toEqual(["cm1", "tc-held"])
   })
 
+})
+
+describe("cqrs outbox — notification hold (AQU-2654)", () => {
+  const sample: CqrsRawEvent<"target.cell.commit"> = {
+    id: "e1",
+    schemaVersion: CQRS_SCHEMA_VERSION,
+    kind: "target.cell.commit",
+    projectId: "p",
+    fileId: "f",
+    cellId: "c",
+    author: "a",
+    payload: { value: "x", valueHtml: "<p>x</p>" },
+    clientTs: 1,
+  }
+
+  beforeEach(async () => {
+    localStorage.clear()
+    await resetOutboxConnectionForTests()
+    await new Promise<void>((resolve, reject) => {
+      const d = indexedDB.deleteDatabase("aquilla-cqrs-outbox")
+      d.onblocked = () => resolve()
+      d.onsuccess = () => resolve()
+      d.onerror = () => reject(d.error)
+    })
+  })
+
+  // AQU-2654. WHY: an edit that validates itself queues two events a few
+  // milliseconds apart, and every subscriber re-read the outbox and re-rendered
+  // for the state in between.
+  it("holdOutboxNotifications: events queued while held are announced once, on release", async () => {
+    const listener = vi.fn()
+    const unsubscribe = subscribeToOutbox(listener)
+    try {
+      const release = holdOutboxNotifications()
+      await enqueueOutboxEvent(sample)
+      await enqueueOutboxEvent({ ...sample, id: "e2" })
+      // Held: nobody was told — but both are durably queued already.
+      expect(listener).not.toHaveBeenCalled()
+      expect((await peekPendingOutboxBatch(10)).map((r) => r.id)).toEqual(["e1", "e2"])
+      release()
+      expect(listener).toHaveBeenCalledTimes(1)
+      // Idempotent, and nothing is announced when nothing changed while held.
+      release()
+      holdOutboxNotifications()()
+      expect(listener).toHaveBeenCalledTimes(1)
+      await enqueueOutboxEvent({ ...sample, id: "e3" })
+      expect(listener).toHaveBeenCalledTimes(2)
+    } finally {
+      unsubscribe()
+    }
+  })
+
+  it("holdOutboxNotifications: a hold nobody releases gives way on its own", () => {
+    vi.useFakeTimers()
+    const listener = vi.fn()
+    const unsubscribe = subscribeToOutbox(listener)
+    try {
+      holdOutboxNotifications()
+      setActiveOutboxOwner("someone-else") // notifies synchronously
+      expect(listener).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(2_000)
+      expect(listener).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+      unsubscribe()
+    }
+  })
 })

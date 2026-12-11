@@ -12,6 +12,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest"
+import { enqueueOutboxEvent } from "./outbox"
 
 const { mockCapture } = vi.hoisted(() => ({ mockCapture: vi.fn() }))
 
@@ -160,6 +161,19 @@ describe("automatic votes (AQU-1572)", () => {
     expect(captured(CELL_VALIDATED)).toEqual([expect.objectContaining({ medium: "audio", auto: true })])
   })
 
+  // AQU-2733: the recorder's automatic vote also says so on the wire, so the
+  // transcript check can leave it out; a clicked vote carries no marker.
+  it("sends auto: true on the automatic audio vote's payload, and nothing on a clicked one", async () => {
+    const enqueue = vi.mocked(enqueueOutboxEvent)
+    enqueue.mockClear()
+    await emitCellAudioValidate({ ...CELL, audioId: "a1.wav", auto: true })
+    await emitCellAudioValidate({ ...CELL, audioId: "a1.wav" })
+    const payloads = enqueue.mock.calls.map((args) => (args[0] as { payload: Record<string, unknown> }).payload)
+    expect(payloads).toHaveLength(2)
+    expect(payloads[0]).toMatchObject({ audioId: "a1.wav", auto: true })
+    expect(payloads[1]).not.toHaveProperty("auto")
+  })
+
   it("reports every other validation as auto: false, never leaving it out", async () => {
     await emitCellValidate({ ...CELL, editEventId: "ev1" })
     await emitCellUnvalidate({ ...CELL, editEventId: "ev1" })
@@ -219,11 +233,13 @@ describe("telemetry-only inputs never reach the wire (AQU-1572)", () => {
     }
   })
 
-  it("audio validate and unvalidate queue only the take and the lane", async () => {
-    for (const emit of [emitCellAudioValidate, emitCellAudioUnvalidate]) {
-      const payload = await payloadOf(() => emit({ ...CELL, audioId: "a1.wav", targetLang: "spa", ...TELEMETRY_ONLY }))
-      expect(Object.keys(payload).sort()).toEqual(["audioId", "targetLang"])
-    }
+  // AQU-2733: `auto` on an audio VOTE is the one exception: the server keeps
+  // it, so the transcript check can leave the app's own vote out.
+  it("audio validate queues the take, the lane and the auto marker; unvalidate only the take and the lane", async () => {
+    const vote = await payloadOf(() => emitCellAudioValidate({ ...CELL, audioId: "a1.wav", targetLang: "spa", ...TELEMETRY_ONLY }))
+    expect(Object.keys(vote).sort()).toEqual(["audioId", "auto", "targetLang"])
+    const unvote = await payloadOf(() => emitCellAudioUnvalidate({ ...CELL, audioId: "a1.wav", targetLang: "spa", ...TELEMETRY_ONLY }))
+    expect(Object.keys(unvote).sort()).toEqual(["audioId", "targetLang"])
   })
 })
 

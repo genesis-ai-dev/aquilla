@@ -3,13 +3,34 @@
 // self-contained form, the linked-target form, and the LangQuest import — so
 // nothing here is new, only asked first and one at a time.
 
-import { FilePlus2, Link2 } from "lucide-react"
+import { useNavigate } from "react-router-dom"
+import { isTauriRuntime } from "@/lib/offline/is-tauri"
+import { THIS_COMPUTER_PATH } from "@/components/this-computer/routes"
+import { FilePlus2, Laptop, Link2 } from "lucide-react"
 import { OptionButton, StepHeading } from "@/components/wizard/OptionButton"
 import { LangQuestLogo } from "@/components/langquest/LangQuestLogo"
 import { useT } from "@/lib/i18n/I18nProvider"
 import type { ProjectSource } from "@/lib/langquest/wizard"
 
-export function ProjectSourceStep({ onPick, disabled }: { onPick: (source: ProjectSource) => void; disabled?: boolean }) {
+function ThisComputerOption({ onLeave, disabled }: { onLeave: () => void; disabled?: boolean }) {
+  const navigate = useNavigate()
+  const t = useT()
+  return (
+    <OptionButton
+      icon={<Laptop />}
+      title={t("paratextBridge.thisComputer.title")}
+      hint={t("paratextBridge.thisComputer.description")}
+      onClick={() => {
+        onLeave()
+        navigate(THIS_COMPUTER_PATH)
+      }}
+      disabled={disabled}
+      data-testid="project-source-this-computer"
+    />
+  )
+}
+
+export function ProjectSourceStep({ onPick, onLeave, disabled }: { onPick: (source: ProjectSource) => void; onLeave: () => void; disabled?: boolean }) {
   const t = useT()
   return (
     <div className="flex flex-col gap-4" data-testid="project-source-step">
@@ -39,6 +60,7 @@ export function ProjectSourceStep({ onPick, disabled }: { onPick: (source: Proje
           disabled={disabled}
           data-testid="project-create-langquest"
         />
+        {isTauriRuntime() && <ThisComputerOption onLeave={onLeave} disabled={disabled} />}
       </div>
     </div>
   )

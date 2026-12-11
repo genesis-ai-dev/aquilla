@@ -24,13 +24,13 @@ import { useActiveOrg } from "@/context/OrgContext"
 import { ProjectNoAccess } from "@/components/ProjectNoAccess"
 import { useNavHistoryTitle } from "@/context/NavHistoryContext"
 import { ConfirmActionDialog } from "@/components/ConfirmActionDialog"
+import { RestoreProjectDialog } from "@/components/RestoreProjectDialog"
 import { archiveProjectRemote, unarchiveProjectRemote } from "@/lib/sync/archive"
 import { setProjectDeadline, setProjectPm } from "@/lib/sync/cloud-projects"
 import { markProjectOpened } from "@/lib/frontier/opened-shared-store"
 import { useProjectLifecycle } from "@/hooks/useProjectLifecycle"
 import { InactiveProjectBanner } from "@/components/InactiveProjectBanner"
 import { LinkSeedFailedBanner } from "@/components/LinkSeedFailedNotice"
-import { downloadProjectBundle } from "@/lib/sync/export-bundle"
 import { downloadImportedOriginal, downloadImportedOriginalsZip } from "@/lib/file-original-download"
 import { AssignWork } from "./AssignWork"
 import { TeamValidationList } from "./TeamValidationList"
@@ -112,7 +112,7 @@ import { useRereadWhenSettingsMayHaveMoved } from "@/hooks/useRereadWhenSettings
 import { UserError } from "@/lib/errors/user-error"
 import { resolveProjectPolicy } from "@/lib/sync/project-org-policy"
 import { ROLE } from "@/lib/frontier/roles"
-import { canOpenAssignUi } from "@/lib/sync/role-policy"
+import { canDownloadOriginals, canOpenAssignUi } from "@/lib/sync/role-policy"
 import { useMyScopeGrant } from "@/hooks/useMyScopes"
 import { laneScopesAsTags } from "@/lib/lanes/scope-ids"
 import {
@@ -416,6 +416,7 @@ export function ProjectOverview() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false)
+  const [restoreConfirmOpen, setRestoreConfirmOpen] = useState(false)
   // The portfolio row the list this page was opened from was already showing.
   // `loadRow` below still reads the org's portfolio and replaces it.
   const [audio, setAudio] = useState<PortfolioProject | null>(() => readPortfolioRowSeed(jwt, id))
@@ -475,6 +476,8 @@ export function ProjectOverview() {
   // AQU-1969: each open validate assignment, with its assignee's own approvals.
   const [validations, setValidations] = useState<ValidationAssignment[]>([])
   const [workloadRefused, setWorkloadRefused] = useState(false)
+  // Any other failure (a timeout, a 5xx): the card says so and offers a retry.
+  const [workloadFailed, setWorkloadFailed] = useState(false)
 
   // AQU-538 §3.3: the lane filter tab selection. `null` = "All" — today's
   // cross-lane behavior, byte-identical (StatTiles read the PortfolioProject
@@ -590,6 +593,13 @@ export function ProjectOverview() {
   )
   // Primitives, so the memos below depend on values rather than on the
   // policy object (a new one every render).
+  // AQU-2476: originals are a server route. An unset floor is Maintainer,
+  // not "no floor". The plan CSV stays on `canExport` — it never leaves
+  // the browser.
+  const canDownloadImportedOriginals = canDownloadOriginals(
+    projectRoleLevel,
+    projectPolicy.exportMinRole,
+  )
   const policyAllowSelfAssignment = projectPolicy.allowSelfAssignment
   const policyAssignmentMinRole = projectPolicy.assignmentMinRole
   const policyAllowScopedLaneAssignment = projectPolicy.allowScopedLaneAssignment
@@ -665,7 +675,7 @@ export function ProjectOverview() {
   const loadRow = useCallback(async () => {
     if (!jwt || portfolioOrgId == null) return
     try {
-      const list = await getPortfolio(jwt, portfolioOrgId)
+      const list = await getPortfolio(jwt, portfolioOrgId, id)
       setAudio(list.find((p) => p.id === id) ?? null)
     } catch {
       setAudio(null)
@@ -695,7 +705,8 @@ export function ProjectOverview() {
   //
   // AQU-1771: a refusal (403) hides the Team card outright. Read as an empty
   // list it showed "No open assignments in this project yet." to someone the
-  // server would not tell, which is a claim, not an absence.
+  // server would not tell, which is a claim, not an absence. The same goes for
+  // a read that failed: it is not an empty list either.
   const loadWorkload = useCallback(async () => {
     if (!jwt || !id) return
     try {
@@ -703,10 +714,13 @@ export function ProjectOverview() {
       setWorkload(team.roster)
       setValidations(team.validations)
       setWorkloadRefused(false)
+      setWorkloadFailed(false)
     } catch (err) {
+      const refused = err instanceof UserError && err.status === 403
       setWorkload([])
       setValidations([])
-      setWorkloadRefused(err instanceof UserError && err.status === 403)
+      setWorkloadRefused(refused)
+      setWorkloadFailed(!refused)
     }
   }, [jwt, id])
 
@@ -1504,15 +1518,42 @@ export function ProjectOverview() {
   // source-language label can find it. It is not a target lane. Listing it
   // here put the source language in the Languages table and, because the
   // former default target also uses lane "", opened two staff popovers.
-  const projectLanes: PortfolioLane[] = (audio?.lanes ?? []).filter((lane) => lane.role !== "source")
+  // AQU-2655: memoized on the portfolio row's own lanes, so the lane table's
+  // rows and column definitions (and the plan picker below) keep their identity
+  // across the overview's other renders instead of being rebuilt on every one.
+  const audioLanes = audio?.lanes
+  const projectLanes = useMemo<PortfolioLane[]>(
+    () => {
+      const byId = new Map(targetLaneRows.map((row) => [row.id, row]))
+      const byTag = new Map(targetLaneRows.map((row) => [row.legacyTag ?? row.id, row]))
+      return (audioLanes ?? []).filter((lane) => lane.role !== "source").map((lane) => {
+        const row = (lane.laneId && byId.get(lane.laneId)) || byTag.get(lane.lane)
+        if (row && row.archivedAt !== undefined) return { ...lane, archived: !!row.archivedAt }
+        return isLaneArchived(lane.lane, project?.archivedLanes) ? { ...lane, archived: true } : lane
+      })
+    },
+    [audioLanes, targetLaneRows, project?.archivedLanes],
+  )
   // AQU-1458: an archived lane is not another active language. The progress
   // tabs stay hidden for a single active lane.
   // AQU-2194: the Languages section, though, renders for ANY target language,
   // one included. Its row's ⋯ → Staff… is where a person is put on a language,
   // and a one-language project needs that as much as a five-language one
   // (Come and See, Oct 26). It still renders when only an archived lane is left.
-  const activeProjectLanes = projectLanes.filter((lane) => lane.archived !== true)
-  const archivedProjectLanes = projectLanes.filter((lane) => lane.archived === true)
+  const activeProjectLanes = useMemo(
+    () => projectLanes.filter((lane) => lane.archived !== true),
+    [projectLanes],
+  )
+  const archivedProjectLanes = useMemo(
+    () => projectLanes.filter((lane) => lane.archived === true),
+    [projectLanes],
+  )
+  const projectTargetLanes = project?.targetLanes
+  const projectTargetLanguage = project?.targetLanguage
+  const laneTableExtraLanes = useMemo(
+    () => extraRegistryLanes(projectTargetLanes, projectTargetLanguage),
+    [projectTargetLanes, projectTargetLanguage],
+  )
   const showLaneTabs = activeProjectLanes.length > 1
   const showLanguages = activeProjectLanes.length > 0 || archivedProjectLanes.length > 0
   // AQU-1586: label a lane by its ROW's name, not its tag — a tag is the event
@@ -1639,24 +1680,6 @@ export function ProjectOverview() {
       // awaited: the header PM field reads useProject, not the directory.
       void refreshAccessibleProjects()
       setPmDialogOpen(false)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function handleDownloadBundle() {
-    if (!jwt || !project) return
-    const fileId = project.files[0]?.id
-    if (!fileId) {
-      setError(t("org.projectOverview.noFilesToExport"))
-      return
-    }
-    setBusy(true)
-    setError(null)
-    try {
-      await downloadProjectBundle({ projectId: id, projectName: project.name, jwt, fileId })
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -1951,11 +1974,16 @@ export function ProjectOverview() {
                       </Link>
                     )}
                     {canManage && isArchived && (
-                      <Button size="sm" variant="outline" onClick={handleRestore} disabled={busy}>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setRestoreConfirmOpen(true)}
+                        disabled={busy}
+                      >
                         {t("common.restore")}
                       </Button>
                     )}
-                    {/* Archive + Download + Lifecycle + Offline moved into overflow menu */}
+                    {/* Archive + Lifecycle + Offline moved into overflow menu */}
                     {(canManage || canToggleLifecycle || isTauriRuntime()) && !isArchived && (
                       <DropdownMenu>
                         <DropdownMenuTrigger
@@ -1971,15 +1999,6 @@ export function ProjectOverview() {
                           }
                         />
                         <DropdownMenuContent align="end" className="min-w-40">
-                          {canManage && (
-                            <DropdownMenuItem
-                              onClick={handleDownloadBundle}
-                              disabled={busy || (project?.files.length ?? 0) === 0}
-                            >
-                              <Download className="size-4" />
-                              {t("org.projectOverview.downloadDeliverable")}
-                            </DropdownMenuItem>
-                          )}
                           {canToggleLifecycle && (
                             <DropdownMenuItem
                               onClick={handleToggleLifecycle}
@@ -2273,6 +2292,14 @@ export function ProjectOverview() {
                   </DialogContent>
                 </Dialog>
 
+                <RestoreProjectDialog
+                  open={restoreConfirmOpen}
+                  onOpenChange={setRestoreConfirmOpen}
+                  onConfirm={() => {
+                    void handleRestore()
+                  }}
+                />
+
                 <ConfirmActionDialog
                   open={archiveConfirmOpen}
                   onOpenChange={setArchiveConfirmOpen}
@@ -2282,8 +2309,8 @@ export function ProjectOverview() {
                       ? `Archive "${project.name}"? It will be hidden from the active projects list. Data is kept and maintainers can restore it anytime from Archived projects.`
                       : "Archive this project? It will be hidden from the active projects list. Data is kept and maintainers can restore it anytime from Archived projects."
                   }
-                  confirmLabel="Archive"
-                  checkboxLabel="I understand this project will be hidden from the active list."
+                  confirmLabel={t("org.projectOverview.archive")}
+                  checkboxLabel={t("org.projectOverview.archiveConfirmCheckbox")}
                   variant="destructive"
                   onConfirm={() => {
                     void handleArchive()
@@ -2305,7 +2332,7 @@ export function ProjectOverview() {
               {audio && audio.totalCells > 0 && (
                 <div className="rounded-lg border bg-card p-5" data-testid="progress-card">
                   <div className="mb-3 flex items-center justify-between gap-2">
-                    <h2 className="text-xs font-semibold text-muted-foreground">{t("fileDetails.progress")}</h2>
+                    <h2 className="text-xs font-semibold text-muted-foreground">{t("org.projectOverview.translationProgress")}</h2>
                     <div className="flex items-center gap-1.5">
                       {/* AQU-593: hide stat widgets you don't find helpful. */}
                       {availableStatKeys.length > 0 && (
@@ -2508,12 +2535,13 @@ export function ProjectOverview() {
                 <OverviewLaneTable
                   projectId={id}
                   projectName={project?.name}
+                  orgName={orgs.find((org) => org.id === portfolioOrgId)?.name ?? (activeOrg?.id === portfolioOrgId ? activeOrg.name : null)}
                   orgId={portfolioOrgId}
                   jwt={jwt}
                   lanes={activeProjectLanes}
                   archivedLanes={archivedProjectLanes}
                   defaultLanguageLabel={project?.targetLanguage || t("org.projectOverview.laneDefaultFallback")}
-                  extraLanes={extraRegistryLanes(project?.targetLanes, project?.targetLanguage)}
+                  extraLanes={laneTableExtraLanes}
                   assignLanes={assignLanes}
                   staffedLaneIds={staffedLaneIds}
                   teamLanes={teamLanes}
@@ -2677,11 +2705,14 @@ export function ProjectOverview() {
                 />
               )}
 
-              {/* AQU-656: original imported blobs. Hidden when the org export
-                  floor forbids it, and when no file has a stored original —
+              {/* AQU-656 / AQU-2476: original imported blobs. Hidden below the
+                  effective export floor (an unset floor is Maintainer, the
+                  same default the download routes apply) and when no file
+                  has a stored original. Every control here is a download
+                  that route refuses, so a below-floor reader gets no card.
                   Codex-migrated / pre-sidecar files are AQU-991, not a
                   storage-audit empty state here. */}
-              {orgSettings.canExport && originalFiles.length > 0 && jwt && (
+              {canDownloadImportedOriginals && originalFiles.length > 0 && jwt && (
                 <div className="rounded-lg border bg-card p-5" data-testid="imported-originals">
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <h2 className="text-xs font-semibold text-muted-foreground">
@@ -2890,7 +2921,14 @@ export function ProjectOverview() {
                     )}
                     {teamOpen && (
                       <div id="overview-team-panel">
-                        {workload.length === 0 && validations.length === 0 ? (
+                        {workloadFailed ? (
+                          <div className="flex flex-wrap items-center gap-2" role="alert" data-testid="overview-team-error">
+                            <p className="text-sm text-muted-foreground">{t("org.projectOverview.teamAssignmentsLoadError")}</p>
+                            <Button type="button" variant="outline" size="sm" onClick={() => void loadWorkload()}>
+                              {t("common.retry")}
+                            </Button>
+                          </div>
+                        ) : workload.length === 0 && validations.length === 0 ? (
                           /* AQU-2479: an empty assignment list must not read as
                              "this project has no team" — access can come from an
                              attached team with nothing assigned yet. So point at

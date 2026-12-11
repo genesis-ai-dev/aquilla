@@ -22,10 +22,21 @@ import { useAccountAnalytics } from "@/hooks/useAccountAnalytics"
 // all camera angles.
 
 import { ExtensionExports } from "@/components/tools/ExtensionExports"
-import { useState, useEffect, useMemo, useRef, useCallback, type ComponentType } from "react"
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, type ComponentType } from "react"
+import { flushSync } from "react-dom"
 import { Download, AlertTriangle, CheckCircle2, ChevronRight } from "lucide-react"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { formatNumber } from "@/lib/i18n/format"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { RichMessage } from "@/lib/i18n/RichMessage"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import {
@@ -53,7 +64,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Input } from "@/components/ui/input"
 import { downloadBlob as downloadExportBlob } from "@/lib/export/export-service"
 import { collectInlineStyleWarnings, type ExportFidelityWarning } from "@/lib/export/fidelity"
-import { chapterFilenameSuffix, chapterNumbersByLabel, filterCellsByChapter, listChapterLabels } from "@/lib/export/chapter-scope"
+import { chapterFilenameSuffix, chapterLabelForCell, chapterNumbersByLabel, listChapterLabels } from "@/lib/export/chapter-scope"
 import {
   DEFAULT_EXPORT_CONTENT_MODE,
   dropHiddenCells,
@@ -69,10 +80,14 @@ import {
   unvalidatedAudioLineIds,
 } from "@/lib/export/audio-validation-scope"
 import { audioLineLabels } from "@/lib/export/audio-line-labels"
+import { trackVolumeOverrides, withTrackVolumes } from "@/lib/audio/track-volume"
+import { monoMeterHeldCount, withMonoLoudness } from "@/lib/export/mono-loudness"
+import { MonoLoudnessOption } from "@/components/MonoLoudnessOption"
+import { EpisodeExportOptions } from "@/components/EpisodeExportOptions"
 import { downloadSourceFile, downloadProjectZip, fetchSourceSidecar, fetchRemovedCells } from "@/lib/sync/source-export"
 import { exportPlainTextStructured } from "@/lib/export/exporters/plaintext"
 import { exportMarkdownStructured } from "@/lib/export/exporters/markdown"
-import { exportHtml, hasBibleVerses } from "@/lib/export/exporters/html"
+import { exportHtml, isBibleBookFile } from "@/lib/export/exporters/html"
 import { exportTsv } from "@/lib/export/exporters/tsv"
 import { exportCsv } from "@/lib/export/exporters/csv"
 import { exportXliff12Structured } from "@/lib/export/exporters/xliff12-structured"
@@ -85,7 +100,7 @@ import { buildHtmlProjectZip } from "@/lib/export/exporters/html-project"
 import type { TextExportFormat } from "@/lib/export/project-zip-export"
 import { toast } from "@/components/ui/toast"
 
-import { previewAudioByCharacter } from "@/lib/export/audio-by-character"
+import { estimateEpisodeExport, previewAudioByCharacter } from "@/lib/export/audio-by-character"
 import { previewAudioByChapter } from "@/lib/export/audio-chapter"
 import { exportMetadataCsv } from "@/lib/export/exporters/metadata-csv"
 import { injectSdbhXml } from "@/lib/parsers/sdbh"
@@ -117,9 +132,9 @@ import {
 import { idmlTelemetryProperties } from "@/lib/idml/telemetry"
 import { hasPackageLocators } from "@/lib/export/import-locators"
 
-export type ExportFormat = "usfm" | "txt" | "md" | "html" | "json" | "tsv" | "csv" | "xlf" | "tmx" | "vtt" | "srt" | "audio-by-character" | "audio-by-line" | "audio-chapter" | "character-sheets" | "project-report" | "docx" | "pptx" | "idml" | "plain-text-dump" | "metadata-csv" | "sdbh-xml"
+export type ExportFormat = "usfm" | "txt" | "md" | "html" | "json" | "tsv" | "csv" | "xlf" | "tmx" | "vtt" | "srt" | "audio-by-character" | "audio-episode" | "audio-by-line" | "audio-chapter" | "character-sheets" | "project-report" | "docx" | "docx-lines" | "pdf" | "pptx" | "idml" | "plain-text-dump" | "metadata-csv" | "sdbh-xml"
 export type ExportScope = "file" | "project"
-type AudioMode = "audio-by-character" | "audio-by-line" | "audio-chapter"
+type AudioMode = "audio-by-character" | "audio-episode" | "audio-by-line" | "audio-chapter"
 
 interface FormatOption {
   id: ExportFormat
@@ -148,6 +163,25 @@ const BASE_FORMAT_OPTIONS: FormatOption[] = [
     ext: ".docx",
     descriptionKey: "importExport.format.docx.description",
     lossy: false,
+  },
+  {
+    // AQU-2551 (question 54): a new Word document written from the lines, for
+    // a file with no uploaded .docx to write into (a PDF source, and any
+    // other). Offered wherever the round-trip Word export is not.
+    id: "docx-lines",
+    labelKey: "importExport.format.docxLines.label",
+    ext: ".docx",
+    descriptionKey: "importExport.format.docxLines.description",
+    lossy: true,
+  },
+  {
+    // AQU-2680 (question 54): the same lines as a PDF, from the browser's own
+    // print window ("Save as PDF"); offered beside "New Word document".
+    id: "pdf",
+    labelKey: "importExport.format.pdfPrint.label",
+    ext: ".pdf",
+    descriptionKey: "importExport.format.pdfPrint.description",
+    lossy: true,
   },
   {
     // AQU-152a: PPTX export with slide/shape/paragraph structure preserved.
@@ -260,6 +294,15 @@ const BASE_FORMAT_OPTIONS: FormatOption[] = [
     lossy: false,
   },
   {
+    // The same placement as by character, on ONE track: a single mono WAV
+    // the length of the episode. Sits beside it because it is its sibling.
+    id: "audio-episode",
+    labelKey: "importExport.format.audioEpisode.label",
+    ext: ".wav",
+    descriptionKey: "importExport.dialog.audioEpisodeModeHint",
+    lossy: false,
+  },
+  {
     id: "character-sheets",
     labelKey: "importExport.format.characterSheets.label",
     ext: ".xlsx",
@@ -339,7 +382,7 @@ const ROUND_TRIP_EXPORT_FORMATS: ReadonlySet<ExportFormat> = new Set<ExportForma
   "json",
 ])
 
-interface ExportDialogProps {
+export interface ExportDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   /**
@@ -432,6 +475,10 @@ interface ExportDialogProps {
   targetLanguage?: string
   /** Storage lane for the active target. Distinct from its display language. */
   targetLang?: string
+  /** AQU-2539: the active target's BCP 47 code ("fr-FR"), when one is known.
+   *  The Word export sets it as the proofing language and applies French
+   *  spacing for French. `targetLanguage` above is freeform ("French"). */
+  targetLanguageCode?: string | null
   /** Project TTS settings including cast assignments and voice library.
    *  Required for "audio-by-character" export; safe to omit for other formats. */
   ttsSettings?: ProjectTtsSettings
@@ -571,6 +618,7 @@ export function ExportDialog({
   sourceLanguage = "und",
   targetLanguage = "und",
   targetLang = "",
+  targetLanguageCode = null,
   ttsSettings,
   getToken,
   orgId,
@@ -592,6 +640,9 @@ export function ExportDialog({
   // says this file has none (a file migrated from Codex), there is no primary
   // download either, and the format list opens instead.
   const roundTripAvailable = activeFileHasOriginalSource !== false
+  // AQU-2551: Word is offered one way or the other: into the uploaded .docx
+  // when there is one, else as a new document from the lines.
+  const roundTripWord = activeFileType === "docx" && roundTripAvailable
   const nativeFormatCandidate = activeFileType ? NATIVE_EXPORT_BY_FILE_TYPE[activeFileType] ?? null : null
   const nativeFormatId =
     nativeFormatCandidate && ROUND_TRIP_EXPORT_FORMATS.has(nativeFormatCandidate) && !roundTripAvailable
@@ -720,6 +771,21 @@ export function ExportDialog({
   /** AQU-1575, Audio by line only: copy each take as stored, or write every
    *  take as 16-bit / 48 kHz / mono WAV for a broadcast deliverable. */
   const [lineAudioFormat, setLineAudioFormat] = useState<ExportDialogMemory["lineAudioFormat"]>("original")
+  // Sam, question 93: mono loudness as heard (default) or as a meter reads it.
+  const [monoLoudness, setMonoLoudness] = useState<ExportDialogMemory["monoLoudness"]>("heard")
+  const [episodeLayout, setEpisodeLayout] = useState<ExportDialogMemory["episodeLayout"]>("timed")
+  // AQU-2811: the last full-episode preview, as an object URL. Dropped (and
+  // revoked) on close and when the layout changes, so what plays is never an
+  // older build than the settings on screen.
+  const [episodePreviewUrl, setEpisodePreviewUrl] = useState<string | null>(null)
+  useEffect(() => {
+    if (!episodePreviewUrl) return
+    return () => URL.revokeObjectURL(episodePreviewUrl)
+  }, [episodePreviewUrl])
+  useEffect(() => {
+    if (!open) setEpisodePreviewUrl(null)
+  }, [open])
+
   /** Which audio deliverable the Audio card will produce. Mix tracks, a review
    *  folder, and a chapter stitch share a card and a button rather than
    *  competing as separate entries in the format list. */
@@ -769,20 +835,34 @@ export function ExportDialog({
       setVttIncludeSource(remembered.includeSource)
       setIncludeChapterHeadings(remembered.includeChapterHeadings)
       setLineAudioFormat(remembered.lineAudioFormat)
+      setMonoLoudness(remembered.monoLoudness)
+      setEpisodeLayout(remembered.episodeLayout)
       // The remembered format is checked against what is actually on offer —
       // ids come and go with the file type and the build, and selecting one
       // that is no longer listed would leave the radio group with no selection
       // and the Export button acting on a format nobody can see.
-      if (
-        remembered.foldFormat &&
-        BASE_FORMAT_OPTIONS.some((f) => f.id === remembered.foldFormat)
-      ) {
-        setFormat(remembered.foldFormat as ExportFormat)
+      // Round-trip ids (idml, docx, …) are in the catalog for every file, but
+      // the fold only lists the one this file was imported as. Remembering
+      // InDesign from another file in the project must not make Export read a
+      // Word package as an IDML archive.
+      // AQU-2551: and the two Word choices swap with the file, so a remembered
+      // one is only restored where it is the one this file offers.
+      // AQU-2680: the PDF goes with "New Word document".
+      const otherWord = roundTripWord ? ["docx-lines", "pdf"] : ["docx"]
+      const rememberedFormat = remembered.foldFormat
+      const roundTripOnly = rememberedFormat === "usfm" || rememberedFormat === "docx"
+        || rememberedFormat === "pptx" || rememberedFormat === "idml" || rememberedFormat === "json"
+      const rememberedIsOffered = !!rememberedFormat
+        && !otherWord.includes(rememberedFormat)
+        && BASE_FORMAT_OPTIONS.some((f) => f.id === rememberedFormat)
+        && !(roundTripOnly && (rememberedFormat !== activeFileType || !roundTripAvailable))
+      if (rememberedIsOffered) {
+        setFormat(rememberedFormat as ExportFormat)
       }
       restoredRef.current = true
     }
     prevOpenRef.current = open
-  }, [open, nativeFormatId, currentUsername, projectId, isDubbingFile])
+  }, [open, nativeFormatId, currentUsername, projectId, isDubbingFile, roundTripWord, activeFileType, roundTripAvailable])
   const [dumpIncludeRefs, setDumpIncludeRefs] = useState(false)
 
   // AQU-437: Filename control state. Default changes with scope/format.
@@ -794,6 +874,11 @@ export function ExportDialog({
   /** The live export toast, so the catch-all below can turn a spinner that
    *  will never finish into the error it actually was. */
   const exportToastRef = useRef<string | null>(null)
+  // The full-episode export is the one that writes hundreds of megabytes over
+  // several minutes, so it asks first, and can be stopped once it is running.
+  const [episodeConfirmOpen, setEpisodeConfirmOpen] = useState(false)
+  const [episodeRunning, setEpisodeRunning] = useState(false)
+  const exportAbortRef = useRef<AbortController | null>(null)
 
   // Keep the base name in sync when the active file changes (e.g. dialog reopened on a new file).
   useEffect(() => {
@@ -1016,6 +1101,8 @@ export function ExportDialog({
       includeSource: vttIncludeSource,
       includeChapterHeadings,
       lineAudioFormat,
+      monoLoudness,
+      episodeLayout,
     })
   }, [
     open,
@@ -1030,6 +1117,8 @@ export function ExportDialog({
     vttIncludeSource,
     includeChapterHeadings,
     lineAudioFormat,
+    monoLoudness,
+    episodeLayout,
   ])
 
   /**
@@ -1072,7 +1161,7 @@ export function ExportDialog({
 
   // AQU-2183: html does project scope too, through its own orchestrator (a zip
   // of book pages plus an index), not through buildProjectZip's one-entry-per-file shape.
-  const fileOnlyFormats = ["audio-by-character", "audio-by-line", "audio-chapter", "character-sheets", "vtt", "docx", "pptx", "idml", "json", "plain-text-dump"] as const
+  const fileOnlyFormats = ["audio-by-character", "audio-episode", "audio-by-line", "audio-chapter", "character-sheets", "vtt", "docx", "docx-lines", "pdf", "pptx", "idml", "json", "plain-text-dump"] as const
   const isFileOnlyFormat = fileOnlyFormats.includes(format as typeof fileOnlyFormats[number])
   // SDBH XML reinjection spans every lexicon file — inherently project scope.
   // The report describes a PROJECT: name consistency only means anything across
@@ -1095,7 +1184,7 @@ export function ExportDialog({
    * original is plain text, so the worker cuts the chapter out of it. That is
    * a different mechanism with its own condition — see `canScopeToChapter`.
    */
-  const chapterScopeFormats = ["txt", "md", "html", "tsv", "csv", "xlf", "tmx", "vtt", "srt", "plain-text-dump", "metadata-csv"] as const
+  const chapterScopeFormats = ["txt", "md", "html", "docx-lines", "pdf", "tsv", "csv", "xlf", "tmx", "vtt", "srt", "plain-text-dump", "metadata-csv"] as const
   const supportsChapterScope = (fmt: ExportFormat): boolean =>
     (chapterScopeFormats as readonly string[]).includes(fmt)
 
@@ -1103,20 +1192,9 @@ export function ExportDialog({
   const [sdbhSkeleton, setSdbhSkeleton] = useState<File | null>(null)
   const hasSdbhFiles = projectFiles.some((f) => f.type === "sdbh")
 
-  /**
-   * AQU-2182/AQU-2210: the Web page lays out one Bible book. A USFM or eBible
-   * file is one by definition (AQU-2211: a migrated book now lands as either);
-   * a `codex` file only when its lines carry Bible verse references — migrated
-   * Codex projects also store dubbing episodes, Pilgrim's Progress and
-   * commentaries as `codex`, and only the lines tell them apart.
-   */
-  const offersHtmlPage = useMemo(
-    () =>
-      activeFileType === "usfm"
-      || activeFileType === "ebible"
-      || (activeFileType === "codex" && hasBibleVerses(cells)),
-    [activeFileType, cells],
-  )
+  /** AQU-2182/AQU-2210: the Web page lays out one Bible book — the same rule
+   *  that offers the Bible document layout and its reading preview. */
+  const offersHtmlPage = useMemo(() => isBibleBookFile(activeFileType, cells), [activeFileType, cells])
 
   /**
    * What the fold offers, in what order.
@@ -1129,21 +1207,26 @@ export function ExportDialog({
    * metadata sheet, then the project report. Every other project is untouched
    * and keeps the original order.
    */
+  const hasTimedCells = useMemo(() => open && cells.some((c) => c.startTime != null), [open, cells])
   const foldFormats = useMemo(() => {
     const visible = formatOptions.filter((f) => {
       // AQU-2211: the round-trip formats also need the file's original upload.
       if (f.id === "usfm") return activeFileType === "usfm" && roundTripAvailable
-      if (f.id === "docx") return activeFileType === "docx" && roundTripAvailable // AQU-233: only for docx imports
+      if (f.id === "docx") return roundTripWord // AQU-233: only for docx imports
+      if (f.id === "docx-lines" || f.id === "pdf") return !roundTripWord // AQU-2551, AQU-2680: where the round trip is not
       if (f.id === "pptx") return activeFileType === "pptx" && roundTripAvailable // AQU-152a: only for pptx imports
       if (f.id === "idml") return activeFileType === "idml" && roundTripAvailable // only for idml imports
       if (f.id === "json") return activeFileType === "json" && roundTripAvailable // AQU-525: only for json imports
       if (f.id === "html") return offersHtmlPage // AQU-2182/AQU-2210: a Bible book only
       if (f.id === "sdbh-xml") return hasSdbhFiles // SDBH round-trip: only for lexicon projects
       if (f.id === "plain-text-dump") return false // shown in Advanced section only
+      // Lines are placed by their timestamps, so a file with none (a Bible
+      // book) has nothing this could write.
+      if (f.id === "audio-episode") return hasTimedCells
       return true
     })
     if (!isDubbingFile) return visible
-    const featured = new Set<string>(["audio-by-character", "audio-by-line", "audio-chapter", nativeFormatId ?? ""])
+    const featured = new Set<string>(["audio-by-character", "audio-episode", "audio-by-line", "audio-chapter", nativeFormatId ?? ""])
     const rest = visible.filter((f) => !featured.has(f.id))
     // The sibling subtitle format leads: a file imported as VTT features VTT
     // and offers SRT here, and the other way round.
@@ -1158,7 +1241,7 @@ export function ExportDialog({
       return at === -1 ? first.length : at
     }
     return [...rest].sort((a, b) => rank(a.id) - rank(b.id))
-  }, [activeFileType, formatOptions, hasSdbhFiles, isDubbingFile, nativeFormatId, offersHtmlPage, roundTripAvailable])
+  }, [activeFileType, formatOptions, hasSdbhFiles, hasTimedCells, isDubbingFile, nativeFormatId, offersHtmlPage, roundTripAvailable, roundTripWord])
 
 
   // A selected format can also vanish without a file switch (sdbh-xml is
@@ -1167,13 +1250,18 @@ export function ExportDialog({
     if (format === "sdbh-xml" && !hasSdbhFiles) setFormat("tsv")
   }, [format, hasSdbhFiles])
 
-  // Web page comes and goes per file inside one project (a migrated project can
-  // hold Bible books beside Pilgrim's Progress), while the remembered fold
-  // format is restored per project — so a page remembered from Ruth must not
-  // stay selected, unseen, on a file that is not offered it.
+  // The fold format is remembered per project. A choice that this file does
+  // not offer — a Web page remembered from Ruth, or InDesign remembered from
+  // another file — must not stay selected unseen, where the footer Export
+  // button would still run it.
   useEffect(() => {
-    if (format === "html" && !offersHtmlPage) setFormat(nativeFormatId ?? "tsv")
-  }, [format, offersHtmlPage, nativeFormatId])
+    const roundTripOnly = format === "usfm" || format === "docx" || format === "pptx"
+      || format === "idml" || format === "json"
+    const hiddenRoundTrip = roundTripOnly && (format !== activeFileType || !roundTripAvailable)
+    if (hiddenRoundTrip || (format === "html" && !offersHtmlPage)) {
+      setFormat(nativeFormatId ?? "tsv")
+    }
+  }, [format, activeFileType, roundTripAvailable, offersHtmlPage, nativeFormatId])
 
   // Reset scope to "file" when switching to a file-only format.
   useEffect(() => {
@@ -1188,6 +1276,15 @@ export function ExportDialog({
     | { kind: "ok"; msg: string }
     | { kind: "ok-lossy"; msg: string; lossyVerseCount: number }
   >({ kind: "idle" })
+  // AQU-2680 browser pass: the status sits at the foot of a long, scrolling
+  // dialog, so whenever it is set it is brought into view, before the page
+  // paints (the PDF's print window opens right after). Progress ticks of a
+  // busy status don't scroll again, so a long export doesn't fight the person.
+  const statusRef = useRef<HTMLDivElement>(null)
+  const statusScrollKey = status.kind === "busy" ? status.kind : `${status.kind}:${"msg" in status ? status.msg : ""}`
+  useLayoutEffect(() => {
+    statusRef.current?.scrollIntoView?.({ block: "nearest" })
+  }, [statusScrollKey])
   // Inline-style fidelity report for the last export (parity run: users must
   // see when formatting could not be carried into edited translations).
   const [fidelityWarnings, setFidelityWarnings] = useState<ExportFidelityWarning[]>([])
@@ -1196,6 +1293,11 @@ export function ExportDialog({
     downloadName: string
   } | null>(null)
   const [repairingCopy, setRepairingCopy] = useState(false)
+  // AQU-2680 re-check finding 3: what the PDF export printed, so the Word
+  // file of the same lines is one click away beside the print message. Some
+  // apps' built-in browsers (Gmail, Slack, X, LinkedIn, Telegram on iPhone)
+  // have no print and don't say so; this is their way out.
+  const [pdfWordFallback, setPdfWordFallback] = useState<{ cells: CellData[]; name: string } | null>(null)
   // Translations the failed InDesign export found outside the file's style
   // runs. Non-zero offers the placement beside the error.
   const [idmlUnplacedCount, setIdmlUnplacedCount] = useState(0)
@@ -1334,12 +1436,12 @@ export function ExportDialog({
   }, [open])
 
   /**
-   * Apply the voice filter to a cell array.
-   * When voiceFilter is empty, all cells are returned.
+   * Does a cell pass the voice filter? An empty voiceFilter passes every cell.
+   * AQU-2551 re-review finding 7: a predicate, so the line it drops goes
+   * through scopeCellsForExport's paragraph-start carry.
    */
-  function applyVoiceFilter(cs: CellData[]): CellData[] {
-    if (!voiceFilter) return cs
-    return cs.filter((c) => getCellVoice(c) === voiceFilter)
+  function keepsVoice(c: CellData): boolean {
+    return !voiceFilter || getCellVoice(c) === voiceFilter
   }
 
   // AQU-465: Chapter scope — the middle ground between "current file" and
@@ -1394,10 +1496,46 @@ export function ExportDialog({
    * describe who is recorded in the file, which is true whatever this download
    * is allowed to contain.
    */
+  // AQU-2664: every take carries its track's volume (the header's fader), so
+  // the files sound like the timeline.
   const audioExportCells = useMemo(
-    () => scopeAudioCellsForExport(audioSourceCells, contentMode, audioValidationRequirement),
-    [audioSourceCells, contentMode, audioValidationRequirement],
+    // Question 93: with the meter choice, evened mono takes are stamped for the
+    // one gain rule to write 3 dB hotter (export/mono-loudness.ts).
+    () => withMonoLoudness(
+      withTrackVolumes(
+        scopeAudioCellsForExport(audioSourceCells, contentMode, audioValidationRequirement),
+        trackVolumeOverrides(timelineTracks),
+      ),
+      monoLoudness,
+    ),
+    [audioSourceCells, contentMode, audioValidationRequirement, timelineTracks, monoLoudness],
   )
+
+  // Re-check S4: evened takes the meter reading would hold back.
+  const monoHeldCount = useMemo(
+    () => (monoLoudness === "meter" ? monoMeterHeldCount(audioExportCells) : 0),
+    [monoLoudness, audioExportCells],
+  )
+
+  const episodeEstimate = useMemo(
+    () => estimateEpisodeExport(audioExportCells, ttsSettings, resolveCharacterName),
+    [audioExportCells, ttsSettings, resolveCharacterName],
+  )
+  /** "One file, about 52 minutes long (300 MB). Preparing it usually takes about 5 minutes." */
+  const episodeEstimateText =
+    episodeEstimate.clips === 0
+      ? null
+      : t("importExport.dialog.episodeEstimate", {
+          count: Math.max(1, Math.round(episodeEstimate.durationSec / 60)),
+          // Whole megabytes, counted in millions of bytes as Finder and
+          // Explorer count them: "284.8 MB" claims a precision an estimate
+          // does not have.
+          // i18n-exempt "MB" is a unit symbol
+          size: `${formatNumber(Math.max(1, Math.round(episodeEstimate.bytes / 1_000_000)), locale)} MB`,
+          time: t("importExport.dialog.episodeEstimateTime", {
+            count: Math.max(1, Math.round(episodeEstimate.exportSec / 60)),
+          }),
+        })
 
   const chapterLabels = useMemo(() => (open ? listChapterLabels(cells) : []), [open, cells])
 
@@ -1443,7 +1581,7 @@ export function ExportDialog({
   // Load cells for all project files when project scope is selected and the
   // format is a client-side one. Disabled until the user actually picks
   // project scope so we don't fan-out N fetches on dialog open.
-  const projectScopeEnabled = format === "sdbh-xml" || (scope === "project" && format !== "usfm" && format !== "audio-by-character" && format !== "audio-by-line" && format !== "audio-chapter" && format !== "vtt" && format !== "docx" && format !== "pptx" && format !== "json" && format !== "plain-text-dump")
+  const projectScopeEnabled = format === "sdbh-xml" || (scope === "project" && format !== "usfm" && format !== "audio-by-character" && format !== "audio-episode" && format !== "audio-by-line" && format !== "audio-chapter" && format !== "vtt" && format !== "docx" && format !== "docx-lines" && format !== "pdf" && format !== "pptx" && format !== "json" && format !== "plain-text-dump")
 
   const { files: projectFileCells, isLoading: projectCellsLoading, error: projectCellsError } =
     useProjectCells({
@@ -1491,9 +1629,18 @@ export function ExportDialog({
        * the words as they were heard rather than as they were translated.
        */
        audioCues?: boolean
+      /** The person has said yes to the full-episode export's confirm step. */
+      confirmed?: boolean
+      /** AQU-2811: build the full episode and play it in the dialog instead of
+       *  downloading it. Skips the confirm step — nothing is written to disk. */
+      preview?: boolean
     },
   ) {
     if (!activeFileId) return
+    if ((overrideFormat ?? format) === "audio-episode" && !opts?.confirmed && !opts?.preview && episodeEstimate.clips > 0) {
+      setEpisodeConfirmOpen(true)
+      return
+    }
     // The primary "Download <file>" button passes the native format explicitly
     // and always targets the current file; the footer Export button uses the
     // selected radio format + scope.
@@ -1509,6 +1656,7 @@ export function ExportDialog({
     setStatus({ kind: "busy", msg: t("importExport.status.exporting") })
     setFidelityWarnings([])
     setIdmlRecovery(null)
+    setPdfWordFallback(null)
     setIdmlUnplacedCount(0)
     let recoverableIdmlOriginal: { bytes: ArrayBuffer; downloadName: string } | null = null
     let idmlTelemetryStartedAt: number | null = null
@@ -1588,7 +1736,10 @@ export function ExportDialog({
         // AQU-1148: a non-validated cell keeps its place (the package is located
         // through it) but carries no translation, so the exporter leaves that
         // paragraph's original words alone — as it already does when untranslated.
-        const result = await exportDocx(rawBytes, scopeRoundTripCells(cells, contentMode), { removedCells })
+        const result = await exportDocx(rawBytes, scopeRoundTripCells(cells, contentMode), {
+          removedCells,
+          targetLanguage: targetLanguageCode,
+        })
         const baseName = buildExportStem(false) // AQU-437: user-chosen stem
         downloadBlob(result.blob, `${baseName}.docx`)
         setFidelityWarnings([
@@ -1597,7 +1748,14 @@ export function ExportDialog({
             segment: w.segment,
             detail: w.detail,
           })),
-          ...collectInlineStyleWarnings(cells),
+          // AQU-2539: only paragraphs where a look was actually lost, by their
+          // first words, with the words that lost it.
+          ...(result.lostLooks ?? []).map((l) => ({
+            kind: "look-lost" as const,
+            segment: l.segment,
+            detail: l.words.map((w) => `“${w}”`).join(", "),
+          })),
+          ...collectInlineStyleWarnings(cells, { formattingReportedByExporter: true }),
         ])
         const fileName = `${baseName}.docx`
         setStatus({
@@ -1710,7 +1868,13 @@ export function ExportDialog({
             ? t("importExport.status.downloadedNoTranslations", { fileName })
             : t("importExport.status.downloadedJsonValuesTranslated", { fileName, count: injected }),
         })
-      } else if (fmt === "audio-by-character") {
+      } else if (fmt === "audio-by-character" || fmt === "audio-episode") {
+        // "audio-episode" is the same export with every character on ONE
+        // track: a single WAV the length of the episode, not a zip.
+        const episode = fmt === "audio-episode"
+        const abort = episode ? new AbortController() : null
+        exportAbortRef.current = abort
+        setEpisodeRunning(episode)
         // A TOAST, not just the dialog's own line (Sam, 2026-08-18). This is
         // the one export that takes real time — every take is fetched, decoded
         // and laid onto a track — and the dialog's status is only visible while
@@ -1719,7 +1883,12 @@ export function ExportDialog({
         exportToastRef.current = toast.add({
           type: "loading",
           timeout: 0,
-          title: t("importExport.status.preparingCharacterExport"),
+          title: episode
+            ? t("importExport.status.preparingEpisodeExport")
+            : t("importExport.status.preparingCharacterExport"),
+          ...(abort
+            ? { actionProps: { children: t("common.cancel"), onClick: () => abort.abort() } }
+            : {}),
         })
         setStatus({ kind: "busy", msg: t("importExport.status.decodingAudio") })
         const { exportAudioByCharacter } = await import("@/lib/export/audio-by-character")
@@ -1731,6 +1900,9 @@ export function ExportDialog({
         const getSyncToken = (_pid: string, fileId: string) => getToken(fileId)
         const result = await exportAudioByCharacter({
           cells: audioExportCells,
+          singleTrack: episode,
+          episodeLayout,
+          signal: abort?.signal,
           resolveName: resolveCharacterName,
           settings: ttsSettings,
           projectId,
@@ -1760,11 +1932,17 @@ export function ExportDialog({
                     : // Everything is decoded; what is left is rendering the
                       // last character's track and compressing, which on a
                       // long episode is where the wait actually goes.
-                      t("importExport.status.buildingArchive"),
+                      episode
+                      ? t("importExport.status.buildingEpisodeFile")
+                      : t("importExport.status.buildingArchive"),
               })
             }
           },
         })
+        // Past here there is nothing left to stop: the file is built.
+        exportAbortRef.current = null
+        setEpisodeRunning(false)
+        if (exportToastRef.current != null) toast.update(exportToastRef.current, { actionProps: undefined })
         // REFUSE RATHER THAN DOWNLOAD NOTHING. A zip with no entries is still
         // a valid archive, and handing one over reads as success.
         if (result.characters === 0) {
@@ -1786,8 +1964,19 @@ export function ExportDialog({
           exportToastRef.current = null
           return
         }
+        if (episode && opts?.preview) {
+          // AQU-2811: the same file, played here rather than downloaded.
+          setEpisodePreviewUrl(URL.createObjectURL(result.blob))
+          const readyMsg = t("importExport.status.episodePreviewReady")
+          setStatus({ kind: "ok", msg: readyMsg })
+          if (exportToastRef.current != null) {
+            toast.update(exportToastRef.current, { type: "success", title: readyMsg })
+          }
+          exportToastRef.current = null
+          return
+        }
         const safe = buildExportStem(false) // AQU-437: user-chosen stem
-        downloadBlob(result.blob, `${safe}_audio-by-character.zip`)
+        downloadBlob(result.blob, episode ? `${safe}_full-episode.wav` : `${safe}_audio-by-character.zip`)
         // Say what did NOT make it, in words. An unplaceable take is not a
         // failure to read the audio — it is a line with no time on it, and the
         // fix is in the file rather than in the export.
@@ -1800,9 +1989,13 @@ export function ExportDialog({
             `${result.untimed} recording${result.untimed === 1 ? " has" : "s have"} no timing, so ${result.untimed === 1 ? "it was" : "they were"} left out`,
           )
         }
-        const doneMsg = notes.length
-          ? `Exported audio by character — ${notes.join("; ")}.`
-          : `Exported ${result.characters} character track${result.characters === 1 ? "" : "s"}.`
+        const doneMsg = episode
+          ? notes.length
+            ? `${t("importExport.status.exportedEpisodeAudio")} — ${notes.join("; ")}.`
+            : t("importExport.status.exportedEpisodeAudio")
+          : notes.length
+            ? `Exported audio by character — ${notes.join("; ")}.`
+            : `Exported ${result.characters} character track${result.characters === 1 ? "" : "s"}.`
         setStatus({ kind: "ok", msg: doneMsg })
         if (exportToastRef.current != null) {
           toast.update(exportToastRef.current, { type: "success", title: doneMsg })
@@ -2082,7 +2275,7 @@ export function ExportDialog({
             })),
             title: projectName,
             validatedOnly,
-            lang: targetLanguage,
+            lang: targetLanguageCode ?? undefined,
           })
           const htmlName = buildExportStem(true)
           downloadBlob(htmlZip.blob, `${htmlName}.zip`)
@@ -2138,7 +2331,9 @@ export function ExportDialog({
         // them.
         const filteredCells = opts?.audioCues
           ? dropHiddenCells(audioCells ?? [])
-          : scopeCellsForExport([...filterCellsByChapter(applyVoiceFilter(cells), chapter)], contentMode)
+          : scopeCellsForExport(cells, contentMode, voiceFilter || chapter
+            ? (c) => keepsVoice(c) && (!chapter || chapterLabelForCell(c) === chapter)
+            : undefined)
         let blob: Blob
         // `_audio` rather than the sibling's own name (`<file> · audio cues`),
         // which carries a space and a middle dot and would need sanitising
@@ -2155,13 +2350,46 @@ export function ExportDialog({
           case "md":
             blob = exportMarkdownStructured(filteredCells)
             break
+          case "docx-lines": {
+            // AQU-2551: built from the same scoped lines as the text formats.
+            const { exportDocxFromLines } = await import("@/lib/export/exporters/docx-from-lines")
+            // AQU-2680 browser pass: the lane's language code ("es"), never its name ("Spanish"); none when unknown.
+            blob = await exportDocxFromLines(filteredCells, { lang: targetLanguageCode ?? undefined })
+            break
+          }
+          case "pdf": {
+            // AQU-2680: the print window saves the PDF; where this browser
+            // cannot print, the Word file is saved instead, with how to make
+            // the PDF from it. A cancel in the print window saves nothing.
+            const { exportPdfOrWord } = await import("@/lib/export/pdf-or-word")
+            // AQU-2680 re-check finding 5: the message is up before the
+            // print window opens, as Chrome's holds the page until it closes.
+            const showPrintMessage = () => {
+              setStatus({ kind: "ok", msg: t("importExport.status.pdfChooseSaveAsPdf") })
+              setPdfWordFallback({ cells: filteredCells, name: `${baseName}.docx` })
+            }
+            const result = await exportPdfOrWord(filteredCells, {
+              title: baseName,
+              lang: targetLanguageCode ?? undefined,
+              print: { beforePrint: () => flushSync(showPrintMessage) },
+            })
+            setFidelityWarnings(collectInlineStyleWarnings(filteredCells))
+            if (result.kind === "print") {
+              showPrintMessage()
+            } else {
+              setPdfWordFallback(null)
+              downloadBlob(result.blob, `${baseName}.docx`)
+              setStatus({ kind: "ok", msg: result.notice })
+            }
+            return
+          }
           case "html":
             // AQU-2182: scoped like the other text formats — hidden cells,
             // validated-only and the chapter range are already applied above.
             blob = exportHtml(filteredCells, {
               fileName: activeFileName,
               validatedOnly,
-              lang: targetLanguage,
+              lang: targetLanguageCode ?? undefined,
             })
             break
           case "tsv":
@@ -2241,6 +2469,19 @@ export function ExportDialog({
           durationMs: performance.now() - idmlTelemetryStartedAt,
         }))
       }
+      const cancelled = exportAbortRef.current?.signal.aborted === true
+      exportAbortRef.current = null
+      setEpisodeRunning(false)
+      if (cancelled) {
+        // Stopped on purpose is not a failure, and must not read as one.
+        const msg = t("importExport.status.exportCancelled")
+        setStatus({ kind: "idle" })
+        if (exportToastRef.current != null) {
+          toast.update(exportToastRef.current, { type: "info", title: msg, timeout: 5000, actionProps: undefined })
+          exportToastRef.current = null
+        }
+        return
+      }
       const msg = unplaced > 0
         ? t(
             idmlPlacementKeepsValidation
@@ -2265,6 +2506,7 @@ export function ExportDialog({
       setStatus({ kind: "idle" })
       setFidelityWarnings([])
       setIdmlRecovery(null)
+      setPdfWordFallback(null)
       setIdmlUnplacedCount(0)
     }
     onOpenChange(next)
@@ -2418,6 +2660,28 @@ export function ExportDialog({
    * export audio: inside the Audio card for a dubbing file, under the format
    * list everywhere else.
    */
+  /** What the full-episode export will hand over, said before it is asked for. */
+  const renderEpisodeEstimate = () => (
+    <>
+      {episodeEstimateText && (
+        <p data-testid="export-episode-estimate" className="text-xs leading-relaxed text-muted-foreground">
+          {episodeEstimateText}
+        </p>
+      )}
+      <EpisodeExportOptions
+        layout={episodeLayout}
+        onLayoutChange={(next) => {
+          setEpisodeLayout(next)
+          setEpisodePreviewUrl(null)
+        }}
+        previewUrl={episodePreviewUrl}
+        previewing={episodeRunning}
+        canPreview={episodeEstimate.clips > 0}
+        onPreview={() => void handleExport("audio-episode", { preview: true })}
+      />
+    </>
+  )
+
   const renderCharacterPreview = () => {
           // WHICH DELIVERABLE THIS DESCRIBES. A dubbing file picks the shape on
           // the Audio card, everything else in the format list.
@@ -2680,6 +2944,11 @@ export function ExportDialog({
                     hint: "One track per character, every take at its own place on the timeline. All the tracks start at 0:00, so they drop onto a DAW already lined up with each other and with the film. For mixing.",
                   },
                   {
+                    id: "audio-episode" as const,
+                    label: t("importExport.dialog.audioEpisodeModeLabel"),
+                    hint: t("importExport.dialog.audioEpisodeModeHint"),
+                  },
+                  {
                     id: "audio-by-line" as const,
                     label: "By line",
                     hint: "One file per recording, numbered in playing order, each carrying a timestamp a DAW can place it from — plus a manifest listing them all. For reviewing and re-recording individual lines.",
@@ -2722,6 +2991,8 @@ export function ExportDialog({
                 ))}
               </RadioGroup>
               {audioMode === "audio-by-line" && renderLineFormatOption()}
+              <MonoLoudnessOption value={monoLoudness} onChange={setMonoLoudness} heldCount={monoHeldCount} />
+              {audioMode === "audio-episode" && renderEpisodeEstimate()}
               {/* The preview belongs WITH the button that acts on it. */}
               {audioMode === "audio-chapter" ? renderChapterPreview() : renderCharacterPreview()}
               {renderUnvalidatedAudioNote()}
@@ -3198,16 +3469,21 @@ export function ExportDialog({
         {!isDubbingFile && format === "audio-by-line"
           // i18n-exempt "file" is an ExportScope tag, not copy
           && effectiveScope === "file" && renderLineFormatOption()}
+        {!isDubbingFile && (format === "audio-by-character" || format === "audio-episode" || format === "audio-by-line" || format === "audio-chapter")
+          // i18n-exempt "file" is an ExportScope tag, not copy
+          && effectiveScope === "file" && <MonoLoudnessOption value={monoLoudness} onChange={setMonoLoudness} heldCount={monoHeldCount} />}
         {/* Who is recorded — on the card for a dubbing file. */}
-        {!isDubbingFile && (format === "audio-by-character" || format === "audio-by-line")
+        {!isDubbingFile && (format === "audio-by-character" || format === "audio-episode" || format === "audio-by-line")
           // i18n-exempt "file" is an ExportScope tag, not copy
           && effectiveScope === "file" && renderCharacterPreview()}
+        {!isDubbingFile && format === "audio-episode"
+          && effectiveScope === "file" && renderEpisodeEstimate()}
         {!isDubbingFile && format === "audio-chapter"
           && effectiveScope === "file" && renderChapterPreview()}
         {/* AQU-965: the same warning on the format-list side — a scripture
             file's chapter stitch has no Audio card to carry it. */}
         {!isDubbingFile
-          && (format === "audio-by-character" || format === "audio-by-line" || format === "audio-chapter")
+          && (format === "audio-by-character" || format === "audio-episode" || format === "audio-by-line" || format === "audio-chapter")
           && effectiveScope === "file" && renderUnvalidatedAudioNote()}
 
         {/* Lossy warning banner */}
@@ -3329,6 +3605,7 @@ export function ExportDialog({
         {/* i18n-exempt "idle" is an export-status kind tag, not copy */}
         {status.kind !== "idle" && (
           <div
+            ref={statusRef}
             role="status"
             aria-live="polite"
             className={
@@ -3354,6 +3631,10 @@ export function ExportDialog({
             )}
             <span className="flex flex-col gap-1">
               <span>{status.msg}</span>
+              {/* i18n-exempt "busy" is an export-status kind tag, not copy */}
+              {status.kind === "busy" && episodeRunning && (
+                <span data-testid="export-keeps-running">{t("importExport.status.exportKeepsRunning")}</span>
+              )}
               {/* i18n-exempt "error" is an export-status kind tag, not copy */}
               {status.kind === "error" && idmlRecovery && (
                 <span className="flex flex-wrap items-center gap-2 pt-1">
@@ -3390,6 +3671,22 @@ export function ExportDialog({
                   </Button>
                 </span>
               )}
+              {status.kind === "ok" && pdfWordFallback && (
+                <span className="pt-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      void (async () => {
+                        const { exportDocxFromLines } = await import("@/lib/export/exporters/docx-from-lines")
+                        downloadBlob(await exportDocxFromLines(pdfWordFallback.cells, { lang: targetLanguageCode ?? undefined }), pdfWordFallback.name)
+                      })()
+                    }}
+                  >
+                    {t("importExport.dialog.pdfOrDownloadWord")}
+                  </Button>
+                </span>
+              )}
               {status.kind === "ok-lossy" && (
                 <span className="flex items-start gap-1 text-amber-600 dark:text-amber-400 text-xs font-medium">
                   <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
@@ -3400,28 +3697,34 @@ export function ExportDialog({
           </div>
         )}
 
-        {/* Inline-style fidelity report: formatting the export could not keep. */}
+        {/* Inline-style fidelity report: formatting the export could not keep.
+            Word paragraphs that lost a look (AQU-2539) get a note of their own,
+            headed in plain words; every other warning keeps the first one. */}
         {/* i18n-exempt "ok" is an export-status kind tag, not copy */}
-        {fidelityWarnings.length > 0 && (status.kind === "ok" || status.kind === "ok-lossy") && (
+        {(status.kind === "ok" || status.kind === "ok-lossy") && ([
+          [fidelityWarnings.filter((w) => w.kind !== "look-lost"), "importExport.dialog.fidelityWarningsHeader"],
+          [fidelityWarnings.filter((w) => w.kind === "look-lost"), "importExport.dialog.lookLostHeader"],
+        ] as const).map(([list, header]) => list.length > 0 && (
           <div
+            key={header}
             role="note"
             className="flex flex-col gap-1 rounded-xl bg-amber-50 px-3 py-2.5 text-xs text-amber-700 dark:bg-amber-950/30 dark:text-amber-400"
           >
             <span className="flex items-center gap-1 font-medium">
               <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
-              {t("importExport.dialog.fidelityWarningsHeader", { count: fidelityWarnings.length })}
+              {t(header, { count: list.length })}
             </span>
             <ul className="ms-4 list-disc space-y-0.5">
-              {fidelityWarnings.slice(0, 6).map((w, i) => (
+              {list.slice(0, 6).map((w, i) => (
                 <li key={i}>
                   <span className="font-medium">{w.segment}</span>: {w.detail}
                 </li>
               ))}
-              {fidelityWarnings.length > 6 && <li>{t("importExport.dialog.andMore", { count: fidelityWarnings.length - 6 })}</li>}
+              {list.length > 6 && <li>{t("importExport.dialog.andMore", { count: list.length - 6 })}</li>}
             </ul>
           </div>
-        )}
-        <ExtensionExports projectId={projectId} fileId={activeFileId} lane={targetLang ?? ""} getToken={getToken} />
+        ))}
+        <ExtensionExports projectId={projectId} fileId={activeFileId} lane={targetLang ?? ""} getToken={getToken} onBeforeNavigate={() => handleOpenChange(false)} />
         </>
         )}
         </DialogBody>
@@ -3457,6 +3760,27 @@ export function ExportDialog({
           )}
         </DialogFooter>
       </DialogContent>
+      <AlertDialog open={episodeConfirmOpen} onOpenChange={setEpisodeConfirmOpen}>
+        <AlertDialogContent data-testid="export-episode-confirm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("importExport.dialog.episodeConfirmTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {episodeEstimateText} {t("importExport.dialog.episodeConfirmCloseNote")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setEpisodeConfirmOpen(false)
+                void handleExport("audio-episode", { confirmed: true })
+              }}
+            >
+              {t("importExport.dialog.episodeConfirmStart")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Dialog>
   )
 }

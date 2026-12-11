@@ -8,7 +8,7 @@
 // file — which is worse than the empty tab this fixes.
 
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { render, screen, fireEvent, waitFor, act } from "@testing-library/react"
+import { render, screen, fireEvent, waitFor, act, cleanup } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { expectClickNote } from "@/test-utils/tooltip"
@@ -572,7 +572,96 @@ describe("the take that plays", () => {
   it("says how many words differ and shows what was heard", () => {
     draw({ timings: words("the translated lime") })
     expect(screen.getByTestId("cell-take-verdict")).toHaveTextContent("1 word differs")
-    expect(screen.getByText(/sounds a little different/i)).toBeInTheDocument()
+    expect(screen.getByText("The automatic transcript doesn't match the text")).toBeInTheDocument()
+  })
+
+  // AQU-2733 (Sam, 2026-11-23): a person's edit beats the machine's.
+  describe("Transcribe again", () => {
+    const withHeard = (asrText: string) => {
+      const owner = cueOwner()
+      const id = owner.selectedAudioId!
+      ;(owner.attachments as unknown as Record<string, Record<string, unknown>>)[id] = {
+        ...(owner.attachments as unknown as Record<string, Record<string, unknown>>)[id], asrText,
+      }
+      return owner
+    }
+
+    it("asks before replacing a transcript a person edited, and keeps it on Cancel", async () => {
+      const confirm = vi.fn(() => false)
+      window.confirm = confirm
+      draw({ owner: withHeard("the translated lime"), timings: words("the translated mine") })
+      fireEvent.click(screen.getByRole("button", { name: /transcribe again/i }))
+      expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/edited by hand/))
+      await act(async () => {})
+      expect(transcribeCalls).toHaveLength(0)
+    })
+
+    it("replaces the edited transcript once the person says OK", async () => {
+      window.confirm = vi.fn(() => true)
+      draw({ owner: withHeard("the translated lime"), timings: words("the translated mine") })
+      fireEvent.click(screen.getByRole("button", { name: /transcribe again/i }))
+      await waitFor(() => expect(transcribeCalls).toHaveLength(1))
+    })
+
+    // AQU-2733, Sam Nov 27 (question 117): the card heads a corrected one so.
+    it("heads a transcript a person edited 'Corrected transcript'", () => {
+      draw({ owner: withHeard("the translated lime"), timings: words("the translated mine") })
+      expect(screen.getByText("Corrected transcript")).toBeInTheDocument()
+      expect(screen.queryByText("The automatic transcript doesn't match the text")).toBeNull()
+    })
+
+    it("keeps the automatic heading on a transcript nobody edited", () => {
+      draw({ owner: withHeard("the translated lime"), timings: words("the translated lime") })
+      expect(screen.getByText("The automatic transcript doesn't match the text")).toBeInTheDocument()
+      expect(screen.queryByText("Corrected transcript")).toBeNull()
+    })
+
+    it("re-runs an unedited transcript without asking", async () => {
+      const confirm = vi.fn(() => false)
+      window.confirm = confirm
+      draw({ owner: withHeard("the translated lime"), timings: words("the translated lime") })
+      fireEvent.click(screen.getByRole("button", { name: /transcribe again/i }))
+      await waitFor(() => expect(transcribeCalls).toHaveLength(1))
+      expect(confirm).not.toHaveBeenCalled()
+    })
+  })
+
+  // AQU-2733 (Sam, 2026-11-23): a person's approval beats the machine's.
+  it("does not say words differ once a person approved the take", () => {
+    const owner = cueOwner()
+    const id = owner.selectedAudioId!
+    ;(owner.attachments as unknown as Record<string, Record<string, unknown>>)[id] = {
+      ...(owner.attachments as unknown as Record<string, Record<string, unknown>>)[id], validators: ["ana"], validatorCount: 1,
+    }
+    draw({ owner, timings: words("the translated lime") })
+    expect(screen.queryByTestId("cell-take-verdict")).toBeNull()
+    expect(screen.queryByText(/word differs/i)).toBeNull()
+    // Review 5: nor does its transcript card read as a flag.
+    expect(screen.getByText("Automatic transcript")).toBeTruthy()
+    expect(screen.queryByText(/doesn't match the text/)).toBeNull()
+  })
+
+  // AQU-2733: but the vote the app casts for a fresh recording is not a
+  // person's verdict — the check stays on until somebody gives one.
+  it("still says words differ when the only vote is the recorder's automatic one", () => {
+    const owner = cueOwner()
+    const id = owner.selectedAudioId!
+    const takes = owner.attachments as unknown as Record<string, Record<string, unknown>>
+    const base = takes[id]
+    const drawWith = (vote: Record<string, unknown>) => {
+      takes[id] = { ...base, ...vote }
+      draw({ owner, timings: words("the translated lime") })
+    }
+    drawWith({ validators: ["u"], validatorCount: 1, autoValidators: ["u"] })
+    expect(screen.getByTestId("cell-take-verdict")).toHaveTextContent(/word differs/i)
+    cleanup()
+    // The recorder approving it on purpose clears it…
+    drawWith({ validators: ["u"], validatorCount: 1 })
+    expect(screen.queryByTestId("cell-take-verdict")).toBeNull()
+    cleanup()
+    // …and un-approving brings it back.
+    drawWith({ validators: [], validatorCount: 0 })
+    expect(screen.getByTestId("cell-take-verdict")).toHaveTextContent(/word differs/i)
   })
 
   it("names who recorded it, and when the text has moved on since", () => {

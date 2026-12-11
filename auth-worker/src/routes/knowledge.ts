@@ -11,8 +11,13 @@ import { authMiddleware, type AuthHonoEnv } from "../middleware/auth"
 import { ROLE, type Env } from "../types"
 import { resolveProjectRole } from "../services/project-permissions"
 import { getEffectiveOrgRole } from "../services/org-permissions"
-import { DocumentExtractionError, extractTextFromDocx, extractTextFromPdf } from "./parse-document"
+import {
+  roleWithoutUnelevatedAdmin,
+  orgLevelWithoutUnelevatedAdmin,
+} from "../services/elevation-gate"
+import { DocumentExtractionError, extractTextFromDocx, startsAsPdf } from "./parse-document"
 import { shipLog } from "../posthog-logs"
+import { declaresOversizeBody, readBytesWithLimit } from "../../../shared/http-body-limit"
 import { indexKnowledgeDoc, KB_INDEX_BUDGET_MS } from "../lib/knowledge/index-doc"
 import { kickKnowledgeIndexDriver } from "../lib/knowledge/index-driver"
 import { propagateKnowledgeDocs } from "../../../db/shared/inherited-settings"
@@ -29,11 +34,11 @@ import {
   kbExtension,
   kbR2Key,
   MAX_KB_ORIGINAL_BYTES,
-  MAX_KB_EXTRACT_INPUT_BYTES,
   MAX_KB_TEXT_CHARS,
   type KnowledgeScopeRef,
   type KnowledgeDocMeta,
 } from "../../../db/shared/knowledge"
+import { MAX_DOCX_BYTES } from "../../../shared/docx-limit"
 
 type ErrorCode =
   | "not_found"
@@ -41,6 +46,11 @@ type ErrorCode =
   | "validation_failed"
   | "storage_unavailable"
   | "job_failed"
+  // AQU-2551: a PDF arrived without the text the app reads from it.
+  | "pdf_text_required"
+  // A DOCX over MAX_DOCX_BYTES. The app checks the size before uploading and
+  // words this code itself; the message is for other callers.
+  | "docx_too_large"
 
 function errorJson(code: ErrorCode, message: string, status: ContentfulStatusCode) {
   return { body: { error: { code, message } }, status } as const
@@ -81,7 +91,12 @@ function kbContentTypeForExtension(fileName: string): string {
 }
 
 type ExtractResult =
-  | { ok: true; text: string }
+  | {
+      ok: true
+      text: string
+      /** Only the first MAX_KB_TEXT_CHARS of the document's text was kept. */
+      truncated: boolean
+    }
   | {
       ok: false
       code: ErrorCode
@@ -91,22 +106,29 @@ type ExtractResult =
       documentXmlBytes?: number
     }
 
-function extractText(fileName: string, bytes: Uint8Array): ExtractResult {
+/** `pdfText`: the text the app read from a PDF in the browser (AQU-2551). The
+ *  server never reads a PDF itself; it checks that the original is one. */
+function extractText(fileName: string, bytes: Uint8Array, pdfText: string | null): ExtractResult {
   const ext = kbExtension(fileName)
   let text: string
   if (ext === ".md" || ext === ".txt") {
     text = new TextDecoder().decode(bytes)
-  } else if (ext === ".docx" || ext === ".pdf") {
-    if (bytes.byteLength > MAX_KB_EXTRACT_INPUT_BYTES) {
+  } else if (ext === ".pdf") {
+    if (!startsAsPdf(bytes)) {
+      return { ok: false, code: "validation_failed", message: "the file is not a PDF", status: 422 }
+    }
+    text = pdfText ?? ""
+  } else if (ext === ".docx") {
+    if (bytes.byteLength > MAX_DOCX_BYTES) {
       return {
         ok: false,
-        code: "validation_failed",
-        message: `file exceeds the ${MAX_KB_EXTRACT_INPUT_BYTES}-byte extraction limit`,
+        code: "docx_too_large",
+        message: `file exceeds the ${MAX_DOCX_BYTES}-byte extraction limit`,
         status: 400,
       }
     }
     try {
-      text = ext === ".docx" ? extractTextFromDocx(bytes) : extractTextFromPdf(bytes)
+      text = extractTextFromDocx(bytes)
     } catch (err) {
       // AQU-1499: this used to be a bare `catch` returning a flat "could not
       // extract text", so an uploader whose file failed for a knowable,
@@ -138,7 +160,11 @@ function extractText(fileName: string, bytes: Uint8Array): ExtractResult {
       status: 422,
     }
   }
-  return { ok: true, text: text.slice(0, MAX_KB_TEXT_CHARS) }
+  return {
+    ok: true,
+    text: text.slice(0, MAX_KB_TEXT_CHARS),
+    truncated: text.length > MAX_KB_TEXT_CHARS,
+  }
 }
 
 /** Fire-and-forget a background task off c.executionCtx.waitUntil when there
@@ -290,15 +316,116 @@ async function restartIndexing(c: Context<AuthHonoEnv>, docId: string): Promise<
   return c.json({ ok: true }, 202)
 }
 
+/** The multipart envelope of a PDF upload: the original (up to its own cap)
+ *  plus its text (up to MAX_KB_TEXT_CHARS, at most 3 UTF-8 bytes a UTF-16
+ *  unit), with room for the part headers. */
+export const MAX_KB_PDF_FORM_BYTES = MAX_KB_ORIGINAL_BYTES + 3 * MAX_KB_TEXT_CHARS + 64 * 1024
+
+const PDF_TEXT_REQUIRED: Record<"app" | "api", string> = {
+  app: "PDFs are read in the app before they are uploaded: reload the page and upload this PDF again.",
+  api: "PDFs can't be read through the API: send the document's text as a .txt or .md file, or upload the PDF in the app.",
+}
+
+/** AQU-2551 re-review finding 6: a PDF form of up to ~31 MB was held three
+ *  times at once (the raw body, the parsed form, the file's buffer), about
+ *  80–90 MB of a Worker's 128 MB. Now: a declared Content-Length over the cap
+ *  is refused before a byte is read; the form is parsed once, straight from
+ *  the request, through a byte counter that stops it past the cap (a body
+ *  with no declared length); and only the file's one buffer is kept. */
+export async function readPdfForm(
+  headers: Headers,
+  body: ReadableStream<Uint8Array> | null,
+): Promise<{ ok: true; bytes: Uint8Array; text: string } | { ok: false; reason: "too-large" | "bad-form" | "no-text" }> {
+  if (declaresOversizeBody(headers, MAX_KB_PDF_FORM_BYTES)) return { ok: false, reason: "too-large" }
+  let seen = 0
+  let tooLarge = false
+  const capped = body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, ctrl) {
+      seen += chunk.byteLength
+      if (seen > MAX_KB_PDF_FORM_BYTES) {
+        tooLarge = true
+        ctrl.error(new Error("form exceeds its limit"))
+        return
+      }
+      ctrl.enqueue(chunk)
+    },
+  }))
+  let file: ReturnType<FormData["get"]>
+  let text: ReturnType<FormData["get"]>
+  try {
+    const form = await new Response(capped ?? null, { headers: { "content-type": headers.get("content-type") ?? "" } }).formData()
+    file = form.get("file")
+    text = form.get("text")
+  } catch {
+    return { ok: false, reason: tooLarge ? "too-large" : "bad-form" }
+  }
+  if (!file || typeof file === "string") return { ok: false, reason: "bad-form" }
+  if (typeof text !== "string") return { ok: false, reason: "no-text" }
+  const bytes = new Uint8Array(await (file as File).arrayBuffer())
+  file = null
+  // A form sends its text's line ends as CRLF; the text is stored with LF.
+  // Only the first MAX_KB_TEXT_CHARS + 1 characters are kept (the one past
+  // the cap tells the route the text was cut), so the line-end pass runs
+  // over no more than that. A CRLF shrinks to one character, so a raw prefix
+  // twice that long always holds them, whatever its line ends.
+  const kept = MAX_KB_TEXT_CHARS + 1
+  return { ok: true, bytes, text: text.slice(0, 2 * kept).replace(/\r\n?/g, "\n").slice(0, kept) }
+}
+
+/** AQU-2551 (review findings 1–3): the server no longer reads PDFs. The app
+ *  reads one in the browser and posts a form with the original (`file`) and
+ *  its text (`text`); the original is stored as it came. A PDF sent any other
+ *  way (raw bytes from an old page, or the Agent API) is refused with
+ *  `pdf_text_required`. */
+async function readPdfUpload(
+  c: Context<AuthHonoEnv>,
+  via: "app" | "api",
+): Promise<
+  | { ok: true; bytes: Uint8Array; text: string }
+  | { ok: false; body: ReturnType<typeof errorJson>["body"]; status: ContentfulStatusCode }
+> {
+  const refused = () => errorJson("pdf_text_required", PDF_TEXT_REQUIRED[via], 415)
+  const type = c.req.header("content-type") ?? ""
+  if (via === "api" || !type.toLowerCase().startsWith("multipart/form-data")) return { ok: false, ...refused() }
+  const read = await readPdfForm(c.req.raw.headers, c.req.raw.body)
+  if (read.ok) return read
+  if (read.reason === "too-large") {
+    return { ok: false, ...errorJson("validation_failed", `file exceeds the ${MAX_KB_ORIGINAL_BYTES}-byte limit`, 400) }
+  }
+  if (read.reason === "no-text") return { ok: false, ...refused() }
+  return { ok: false, ...errorJson("validation_failed", "expected a form with the PDF and its text", 400) }
+}
+
 /** The one upload implementation: extension allowlist → size cap → text
  *  extraction → R2 put → row insert → async indexing. Exported so the
  *  server-to-server route the Agent API bridges through (routes/
  *  knowledge-internal.ts, AQU-1762) runs exactly this, rather than forking a
  *  second uploader that would strand its docs at index_status 'pending'. */
+/**
+ * OPS-59: the numeric writer for a propagation's bookkeeping write.
+ *
+ * `project_settings.updated_by` is BIGINT, so this must NOT be the username
+ * that `knowledge_docs.created_by` (TEXT) takes — that mismatch is the whole
+ * finding. Two kinds of caller reach {@link handleUpload}: the in-app routes,
+ * which carry an authenticated session, and `routes/knowledge-internal.ts`,
+ * a shared-secret server-to-server route that has no session at all and names
+ * its principal in `x-acting-user-id` instead. Reading the session
+ * unconditionally would throw on the second. `settingsWriterId` coerces
+ * whatever comes back, so an unreadable value costs the attribution, not the
+ * write.
+ */
+function propagationWriterId(c: Context<AuthHonoEnv>): number | string | null {
+  const sessionUser = c.get("user") as AuthHonoEnv["Variables"]["user"] | undefined
+  if (sessionUser) return sessionUser.id
+  return c.req.header("x-acting-user-id")?.trim() ?? null
+}
+
 export async function handleUpload(
   c: Context<AuthHonoEnv>,
   scope: KnowledgeScopeRef,
   createdBy: string,
+  /** "api": the Agent API, which has no browser to read a PDF first. */
+  via: "app" | "api" = "app",
 ): Promise<Response> {
   const bucket = c.env.SNAPSHOTS
   if (!bucket) {
@@ -327,11 +454,33 @@ export async function handleUpload(
   // get them rendered as HTML for any viewer who opens the original. Derive it instead
   // from the extension we already validated above.
   const contentType = kbContentTypeForExtension(fileName)
-  const bytes = new Uint8Array(await c.req.arrayBuffer())
+  let bytes: Uint8Array
+  let pdfText: string | null = null
+  if (kbExtension(fileName) === ".pdf") {
+    const read = await readPdfUpload(c, via)
+    if (!read.ok) return c.json(read.body, read.status)
+    bytes = read.bytes
+    pdfText = read.text
+  } else {
+    // AQU-2594: read through the cap (AQU-1858's reader), not whole and then
+    // measured: a chunked body could otherwise hold the platform's 100 MB+
+    // request limit in a 128 MB isolate.
+    const upload = await readBytesWithLimit(c.req.raw.headers, c.req.raw.body, MAX_KB_ORIGINAL_BYTES)
+    if (!upload.ok) {
+      const { body, status } = errorJson(
+        "validation_failed",
+        `file exceeds the ${MAX_KB_ORIGINAL_BYTES}-byte limit`,
+        400,
+      )
+      return c.json(body, status)
+    }
+    bytes = upload.bytes
+  }
   if (bytes.byteLength === 0) {
     const { body, status } = errorJson("validation_failed", "uploaded file is empty", 400)
     return c.json(body, status)
   }
+  // A PDF's form is capped at MAX_KB_PDF_FORM_BYTES; its original has its own cap.
   if (bytes.byteLength > MAX_KB_ORIGINAL_BYTES) {
     const { body, status } = errorJson(
       "validation_failed",
@@ -341,7 +490,7 @@ export async function handleUpload(
     return c.json(body, status)
   }
 
-  const extracted = extractText(fileName, bytes)
+  const extracted = extractText(fileName, bytes, pdfText)
   if (!extracted.ok) {
     // AQU-1499: count the rejections. Partners hit this on their first
     // knowledge-base upload and work around it privately (re-saving the file),
@@ -419,8 +568,12 @@ export async function handleUpload(
   const doc = await getDocMeta(c.env.AQUILLA_PG, id)
   if ("projectId" in scope) {
     try {
+      // OPS-59: `createdBy` is a USERNAME (it feeds the TEXT
+      // knowledge_docs.created_by column); project_settings.updated_by is
+      // BIGINT, so the propagation's bookkeeping write must carry the numeric
+      // user id or it fails and knowledgeDocCopies is never recorded.
       await propagateKnowledgeDocs(c.env.AQUILLA_PG, scope.projectId, {
-        updatedBy: createdBy,
+        updatedBy: propagationWriterId(c),
         blobs: bucket,
         r2KeyPrefix: c.env.R2_KEY_PREFIX,
       })
@@ -429,7 +582,9 @@ export async function handleUpload(
     }
   }
 
-  return c.json({ doc }, 201)
+  // AQU-2594: say when only the first part of the text was kept, so the
+  // uploader is told rather than handed a silently shorter document.
+  return c.json(extracted.truncated ? { doc, textTruncated: true } : { doc }, 201)
 }
 
 async function handleDelete(
@@ -450,8 +605,10 @@ async function handleDelete(
   if (bucket) await bucket.delete(meta.r2Key).catch(() => {})
   if (meta.projectId) {
     try {
+      // OPS-59: meta.createdBy is a username; this write needs the numeric
+      // id, and the actor deleting is the correct attribution regardless.
       await propagateKnowledgeDocs(c.env.AQUILLA_PG, meta.projectId, {
-        updatedBy: meta.createdBy,
+        updatedBy: propagationWriterId(c),
         blobs: bucket ?? null,
         r2KeyPrefix: c.env.R2_KEY_PREFIX,
       })
@@ -516,6 +673,68 @@ async function requireRole(
   return { ok: true }
 }
 
+// ──────────────────────────────────────────────────────────────────────────
+// OPS-58 (2026-11-23). `requireRole` above resolves a role a platform operator
+// wins outright: resolveProjectRole contributes { source: "platform", level:
+// 700 } for every ADMIN_EMAILS / platform_admins operator, and this router's
+// write floor is ROLE.PROJECT_LEAD (500), so the floor was cleared by the
+// admin contribution's own value on every project on the platform, with no
+// elevation asserted and no genuine grant required.
+//
+// Why a knowledge doc is not "one more un-gated write":
+//
+//   * It is RETRIEVED CONTENT, not a setting. The text lands in
+//     knowledge_docs.extracted_text and comes back out through searchKnowledge
+//     and the section-tree reads, and extractStyleRulesFromDoc
+//     (src/lib/rules/style-rule-extractor.ts) feeds those sections to a
+//     completion that proposes the project's own style rules.
+//   * It REPLICATES ACROSS TENANTS. Both writes call propagateKnowledgeDocs
+//     (db/shared/inherited-settings.ts), whose listLiveDownstreams has no org
+//     predicate, so the row and its R2 blob are copied into every receiving
+//     downstream, transitively to MAX_CHAIN. The artefact outlives the
+//     authority that created it — OPS-44/49/51/53/56 a sixth time, and the
+//     first where the artefact makes copies of itself.
+//   * The DELETE is irreversible: it drops the row and then the R2 original,
+//     which is the tenant's only copy.
+//
+// So: strip platform power unless the session is elevated, then re-apply this
+// route's own floor to what genuinely remains (the OPS-53 / OPS-56 shape). An
+// operator who genuinely leads the project is unaffected.
+//
+// The READS deliberately keep using `requireRole`: AQU-2003 priced un-elevated
+// platform access as read-only on our own content, not refused, and 11-09 and
+// 11-16 left their reads open on the same grounds.
+async function requireWriteRole(
+  c: Context<AuthHonoEnv>,
+  projectId: string,
+  floor: number,
+  /** Spliced into the 403 as "elevation required to ${action} with …". */
+  action: string,
+): Promise<{ ok: true } | { ok: false; res: Response }> {
+  const user = c.get("user")
+  const role = await resolveProjectRole(c.env, user, projectId)
+  // The genuine floor is checked first so a contributor's refusal stays
+  // byte-identical to the pre-OPS-58 wording.
+  if (!role || role.level < floor) {
+    const { body, status } = errorJson(
+      "permission_denied",
+      "you do not have sufficient access on this project",
+      403,
+    )
+    return { ok: false, res: c.json(body, status) }
+  }
+  const effective = await roleWithoutUnelevatedAdmin(c, user, projectId, role)
+  if (!effective || effective.level < floor) {
+    const { body, status } = errorJson(
+      "permission_denied",
+      `elevation required to ${action} with platform-admin access`,
+      403,
+    )
+    return { ok: false, res: c.json(body, status) }
+  }
+  return { ok: true }
+}
+
 /** A doc is visible from a project when it belongs to it or to its org. */
 async function projectVisibleDoc(
   c: Context<AuthHonoEnv>,
@@ -547,7 +766,8 @@ projectKnowledge.get("/:projectId/knowledge/search", authMiddleware, async (c) =
   const gate = await requireRole(c, projectId, ROLE.VIEWER)
   if (!gate.ok) return gate.res
   const q = c.req.query("q") ?? ""
-  const limit = Math.min(Number.parseInt(c.req.query("limit") ?? "5", 10) || 5, 20)
+  // Clamped both ways: a negative `limit` reached Postgres `LIMIT` and 500'd.
+  const limit = Math.max(1, Math.min(Number.parseInt(c.req.query("limit") ?? "5", 10) || 5, 20))
   return c.json({ snippets: await searchKnowledge(c.env.AQUILLA_PG, projectId, q, limit) })
 })
 
@@ -602,7 +822,12 @@ projectKnowledge.get("/:projectId/knowledge/:docId/original", authMiddleware, as
 
 projectKnowledge.post("/:projectId/knowledge", authMiddleware, async (c) => {
   const projectId = c.req.param("projectId") ?? ""
-  const gate = await requireRole(c, projectId, ROLE.PROJECT_LEAD)
+  const gate = await requireWriteRole(
+    c,
+    projectId,
+    ROLE.PROJECT_LEAD,
+    "upload a knowledge document to a project",
+  )
   if (!gate.ok) return gate.res
   const user = c.get("user")
   return handleUpload(c, { projectId }, user.username ?? String(user.id))
@@ -611,7 +836,12 @@ projectKnowledge.post("/:projectId/knowledge", authMiddleware, async (c) => {
 projectKnowledge.delete("/:projectId/knowledge/:docId", authMiddleware, async (c) => {
   const projectId = c.req.param("projectId") ?? ""
   const docId = c.req.param("docId") ?? ""
-  const gate = await requireRole(c, projectId, ROLE.PROJECT_LEAD)
+  const gate = await requireWriteRole(
+    c,
+    projectId,
+    ROLE.PROJECT_LEAD,
+    "delete a project's knowledge document",
+  )
   if (!gate.ok) return gate.res
 
   return handleDelete(c, docId, (meta) => {
@@ -630,7 +860,12 @@ projectKnowledge.delete("/:projectId/knowledge/:docId", authMiddleware, async (c
 projectKnowledge.post("/:projectId/knowledge/:docId/reindex", authMiddleware, async (c) => {
   const projectId = c.req.param("projectId") ?? ""
   const docId = c.req.param("docId") ?? ""
-  const gate = await requireRole(c, projectId, ROLE.PROJECT_LEAD)
+  const gate = await requireWriteRole(
+    c,
+    projectId,
+    ROLE.PROJECT_LEAD,
+    "reindex a project's knowledge document",
+  )
   if (!gate.ok) return gate.res
 
   const meta = await getDocMeta(c.env.AQUILLA_PG, docId)
@@ -678,6 +913,35 @@ async function requireOrgRole(
     return { ok: false, res: c.json(body, status) }
   }
   return { ok: true, role }
+}
+
+/**
+ * OPS-58, org twin of {@link requireWriteRole}. `getEffectiveOrgRole` returns
+ * Math.max(membership ?? 0, 700) for a platform operator and this router's
+ * write floor is ROLE.MAINTAINER (600), so the floor was cleared by platform
+ * power alone on every org on the platform. Strip it unless elevated, then
+ * re-apply the floor to the genuine membership row.
+ */
+async function requireOrgWriteRole(
+  c: Context<AuthHonoEnv>,
+  orgId: number,
+  floor: number,
+  /** Spliced into the 403 as "elevation required to ${action} with …". */
+  action: string,
+): Promise<{ ok: true; role: number } | { ok: false; res: Response }> {
+  const gate = await requireOrgRole(c, orgId, floor)
+  if (!gate.ok) return gate
+  const user = c.get("user")
+  const effective = await orgLevelWithoutUnelevatedAdmin(c, orgId, user, gate.role)
+  if (effective == null || effective < floor) {
+    const { body, status } = errorJson(
+      "permission_denied",
+      `elevation required to ${action} with platform-admin access`,
+      403,
+    )
+    return { ok: false, res: c.json(body, status) }
+  }
+  return { ok: true, role: effective }
 }
 
 orgKnowledge.get("/:orgId/knowledge", authMiddleware, async (c) => {
@@ -755,7 +1019,12 @@ orgKnowledge.post("/:orgId/knowledge", authMiddleware, async (c) => {
     const { body, status } = errorJson("validation_failed", "invalid org id", 400)
     return c.json(body, status)
   }
-  const gate = await requireOrgRole(c, orgId, ROLE.MAINTAINER)
+  const gate = await requireOrgWriteRole(
+    c,
+    orgId,
+    ROLE.MAINTAINER,
+    "upload a knowledge document to an organization",
+  )
   if (!gate.ok) return gate.res
   const user = c.get("user")
   return handleUpload(c, { orgId }, user.username ?? String(user.id))
@@ -767,7 +1036,12 @@ orgKnowledge.delete("/:orgId/knowledge/:docId", authMiddleware, async (c) => {
     const { body, status } = errorJson("validation_failed", "invalid org id", 400)
     return c.json(body, status)
   }
-  const gate = await requireOrgRole(c, orgId, ROLE.MAINTAINER)
+  const gate = await requireOrgWriteRole(
+    c,
+    orgId,
+    ROLE.MAINTAINER,
+    "delete an organization's knowledge document",
+  )
   if (!gate.ok) return gate.res
   const docId = c.req.param("docId") ?? ""
 
@@ -786,7 +1060,12 @@ orgKnowledge.post("/:orgId/knowledge/:docId/reindex", authMiddleware, async (c) 
     const { body, status } = errorJson("validation_failed", "invalid org id", 400)
     return c.json(body, status)
   }
-  const gate = await requireOrgRole(c, orgId, ROLE.MAINTAINER)
+  const gate = await requireOrgWriteRole(
+    c,
+    orgId,
+    ROLE.MAINTAINER,
+    "reindex an organization's knowledge document",
+  )
   if (!gate.ok) return gate.res
   const docId = c.req.param("docId") ?? ""
   const meta = await getDocMeta(c.env.AQUILLA_PG, docId)

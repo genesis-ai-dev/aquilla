@@ -26,7 +26,9 @@ import { eventQualifiedParentKey } from './chain-claims'
 import { ROLE } from './role-policy'
 import { trackPatchRequiresExisting } from './track-editing-authority'
 import { usableCorpusMarker } from './corpus-marker'
+import { sameFileSql } from '../../../db/shared/cell-lookup-sql'
 import { assignDeclaredLanguages } from '../../../db/shared/file-declared-languages'
+import { cellMetadataMergeBaseSql } from '../../../db/shared/cell-metadata-sql'
 import { usableSortIndex } from './sort-index'
 import { lineRoomToStore } from './line-room-authority'
 import { commentAuthorLabel } from './comment-authorship'
@@ -48,6 +50,7 @@ import { eventLaneTag } from '../../../src/lib/lanes/event-lane'
 import { visibleCellIdSql, visibleSourceSql } from './hidden-cells-scope'
 import { liveCellIdSql, liveSourceSql } from './tombstoned-cells-scope'
 import { coerceExternalIds } from '../../../src/lib/terminology/external-ids'
+import { coercePronunciation, hasPronunciation } from '../../../src/lib/terminology/pronunciation'
 import { buildRemovedCellArchiveStmt, buildRemovedCellRestoreStmts } from './removed-cell-archive'
 import {
   CUT_LEVEL_UNCHANGED_SQL,
@@ -76,6 +79,20 @@ function createExternalIdsJson(raw: unknown): string | null {
 function updateExternalIdsJson(raw: unknown): string | null {
   const ids = raw === undefined ? undefined : coerceExternalIds(raw)
   return ids === undefined ? null : JSON.stringify(ids)
+}
+
+// A concept's pronunciation, coerced for the same reason as the link above.
+
+/** term.create: the pronunciation as JSON, or NULL (absent, malformed or empty). */
+function createPronunciationJson(raw: unknown): string | null {
+  const value = raw === undefined ? undefined : coercePronunciation(raw)
+  return hasPronunciation(value) ? JSON.stringify(value) : null
+}
+
+/** term.update, for COALESCE: NULL leaves the column alone (absent or malformed); `{}` clears. */
+function updatePronunciationJson(raw: unknown): string | null {
+  const value = raw === undefined ? undefined : coercePronunciation(raw)
+  return value === undefined ? null : JSON.stringify(value)
 }
 
 // A single event row as it lives in Postgres. JSON.parse on `payload` is the
@@ -154,6 +171,7 @@ export function buildBulkTargetCellCommitStmt(
       payload.valueHtml ?? null,
       event.id,
       payload.sourceEventId ?? null,
+      payload.sourceContentHash ?? null,
       event.author,
       event.serverTs,
       countWords(value),
@@ -164,12 +182,12 @@ export function buildBulkTargetCellCommitStmt(
     )
   }
   const placeholders = Array(rows.length)
-    .fill(`(?, ?, ?, 'target', ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, 0, ?, ?, ?, ${laneIdResolveSql('target')})`)
+    .fill(`(?, ?, ?, 'target', ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, 0, ?, ?, ?, ${laneIdResolveSql('target')})`)
     .join(',\n')
   return db.prepare(
     `INSERT INTO cells (
       project_id, file_id, cell_id, side, value, value_html, type,
-      canonical_ref, anchor_cell_id, event_id, source_event_id,
+      canonical_ref, anchor_cell_id, event_id, source_event_id, source_content_hash,
       last_editor, last_edit_at, validated, word_count, content_hash, ai_drafted, lane_id
     ) VALUES ${placeholders}
     ON CONFLICT(project_id, file_id, cell_id, lane_id) DO UPDATE SET
@@ -177,6 +195,7 @@ export function buildBulkTargetCellCommitStmt(
       value_html = excluded.value_html,
       event_id = excluded.event_id,
       source_event_id = excluded.source_event_id,
+      source_content_hash = excluded.source_content_hash,
       last_editor = excluded.last_editor,
       last_edit_at = excluded.last_edit_at,
       word_count = excluded.word_count,
@@ -186,6 +205,238 @@ export function buildBulkTargetCellCommitStmt(
       ai_drafted = excluded.ai_drafted,
       lane_id = COALESCE(excluded.lane_id, cells.lane_id)`,
   ).bind(...binds)
+}
+
+export interface BulkGatedTargetCellCommitItem {
+  event: PersistedEvent<'target.cell.commit'>
+  chainGate: ChainSlot
+}
+
+/**
+ * Multi-row gated projection for `target.cell.commit` batches in `POST /events`.
+ * Preserves AD-2 `chain_claims` + head-CAS (`cells.event_id = parent_id`) arbitration
+ * and returns the `event_id` of every row that actually advanced `cells`.
+ */
+export function buildBulkGatedTargetCellCommitStmt(
+  db: AquillaDb,
+  items: readonly BulkGatedTargetCellCommitItem[],
+): AquillaStatement {
+  if (items.length === 0) throw new Error('buildBulkGatedTargetCellCommitStmt: empty items')
+  const placeholders = Array(items.length)
+    .fill('(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .join(',\n')
+  const binds: unknown[] = []
+  for (const { event, chainGate } of items) {
+    if (!event.fileId || !event.cellId) {
+      throw new Error(`target.cell.commit event ${event.id} is missing fileId or cellId`)
+    }
+    const tp = event.payload as EventPayloads['target.cell.commit']
+    const value = tp.value ?? ''
+    const valueHtml = tp.valueHtml ?? null
+    const sourceEventId = tp.sourceEventId ?? null
+    const sourceContentHash = tp.sourceContentHash ?? null
+    const aiDrafted = tp.ai_suggestion ? 1 : 0
+    const aiDraft = aiDrafted ? JSON.stringify(tp.ai_draft ?? null) : null
+    const laneTag = laneOfEvent(event.kind, tp)
+    const wordCount = countWords(value)
+    const hash = contentHash(value)
+    binds.push(
+      event.projectId,
+      event.fileId,
+      event.cellId,
+      laneTag,
+      value,
+      valueHtml,
+      event.id,
+      event.parentId ?? null,
+      chainGate.parentKey,
+      sourceEventId,
+      sourceContentHash,
+      event.author,
+      event.serverTs,
+      wordCount,
+      hash,
+      aiDrafted,
+      aiDraft,
+    )
+  }
+  return db
+    .prepare(
+      `WITH input(
+  project_id, file_id, cell_id, lane_tag, value, value_html,
+  event_id, parent_id, parent_key, source_event_id, source_content_hash,
+  author, server_ts, word_count, content_hash, ai_drafted, ai_draft
+) AS (
+  VALUES ${placeholders}
+),
+resolved AS (
+  SELECT
+    i.project_id,
+    i.file_id,
+    i.cell_id,
+    (SELECT id FROM public.lanes
+      WHERE project_id = i.project_id AND role = 'target' AND legacy_tag = i.lane_tag) AS lane_id,
+    i.value,
+    i.value_html::text AS value_html,
+    i.event_id,
+    i.parent_id::text AS parent_id,
+    i.parent_key,
+    i.source_event_id::text AS source_event_id,
+    i.source_content_hash::text AS source_content_hash,
+    i.author,
+    i.server_ts::bigint AS server_ts,
+    i.word_count::integer AS word_count,
+    i.content_hash,
+    i.ai_drafted::integer AS ai_drafted,
+    i.ai_draft::text::jsonb AS ai_draft
+  FROM input i
+  WHERE EXISTS (
+    SELECT 1 FROM chain_claims cc
+     WHERE cc.project_id = i.project_id
+       AND cc.file_id = i.file_id
+       AND cc.cell_id = i.cell_id
+       AND cc.parent_key = i.parent_key
+       AND cc.event_id = i.event_id
+  )
+),
+updated AS (
+  UPDATE cells c
+     SET value               = r.value,
+         value_html          = r.value_html,
+         event_id            = r.event_id,
+         source_event_id     = r.source_event_id,
+         source_content_hash = r.source_content_hash,
+         last_editor         = r.author,
+         last_edit_at        = r.server_ts,
+         word_count          = r.word_count,
+         content_hash        = r.content_hash,
+         validated           = 0,
+         endorsement_count   = 0,
+         ai_drafted          = r.ai_drafted,
+         ai_draft            = r.ai_draft,
+         lane_id             = COALESCE(r.lane_id, c.lane_id)
+    FROM resolved r
+   WHERE c.project_id = r.project_id
+     AND c.file_id    = r.file_id
+     AND c.cell_id    = r.cell_id
+     AND c.lane_id    = r.lane_id
+     AND c.event_id   = r.parent_id
+  RETURNING c.event_id
+),
+inserted AS (
+  INSERT INTO cells (
+    project_id, file_id, cell_id, side, value, value_html, type,
+    canonical_ref, anchor_cell_id, event_id, source_event_id,
+    source_content_hash,
+    last_editor, last_edit_at, validated, word_count, content_hash,
+    ai_drafted, ai_draft, lane_id
+  )
+  SELECT
+    r.project_id, r.file_id, r.cell_id, 'target', r.value, r.value_html, NULL,
+    NULL, NULL, r.event_id, r.source_event_id,
+    r.source_content_hash,
+    r.author, r.server_ts, 0, r.word_count, r.content_hash,
+    r.ai_drafted, r.ai_draft, r.lane_id
+  FROM resolved r
+  WHERE NOT EXISTS (SELECT 1 FROM updated u WHERE u.event_id = r.event_id)
+  ON CONFLICT (project_id, file_id, cell_id, lane_id) DO NOTHING
+  RETURNING event_id
+)
+SELECT event_id FROM updated
+UNION ALL
+SELECT event_id FROM inserted`,
+    )
+    .bind(...binds)
+}
+
+/**
+ * Multi-row Autopilot draft reconciliation for `target.cell.commit` batches.
+ * Mirrors the single-row `contextual_drafts` + `contextual_run_events` statement
+ * in `buildEventProjectionStmts` (AQU-826 / AQU-1610).
+ */
+export function buildBulkContextualDraftReconcileStmt(
+  db: AquillaDb,
+  events: readonly PersistedEvent<'target.cell.commit'>[],
+): AquillaStatement {
+  if (events.length === 0) throw new Error('buildBulkContextualDraftReconcileStmt: empty events')
+  const placeholders = Array(events.length).fill('(?, ?, ?, ?, ?, ?, ?, ?)').join(',\n')
+  const binds: unknown[] = []
+  for (const event of events) {
+    if (!event.fileId || !event.cellId) {
+      throw new Error(`target.cell.commit event ${event.id} is missing fileId or cellId`)
+    }
+    const tp = event.payload as EventPayloads['target.cell.commit']
+    const value = tp.value ?? ''
+    const laneTag = laneOfEvent(event.kind, tp)
+    binds.push(
+      event.projectId,
+      event.fileId,
+      event.cellId,
+      laneTag,
+      value,
+      event.id,
+      event.author,
+      event.serverTs,
+    )
+  }
+  return db
+    .prepare(
+      `WITH input(
+  project_id, file_id, cell_id, lane_tag, value, event_id, author, server_ts
+) AS (
+  VALUES ${placeholders}
+),
+reconciled AS (
+  UPDATE contextual_drafts AS draft
+     SET status = CASE WHEN draft.text = i.value THEN 'applied' ELSE 'superseded' END,
+         reviewed_at = to_timestamp(i.server_ts::double precision / 1000.0),
+         reviewed_by = i.author
+    FROM input i
+   WHERE draft.project_id = i.project_id
+     AND draft.file_id    = i.file_id
+     AND draft.cell_id    = i.cell_id
+     AND draft.created_at <= to_timestamp(i.server_ts::double precision / 1000.0)
+     AND draft.status     = 'proposed'
+     AND draft.lane_id    = (
+           SELECT id FROM public.lanes
+            WHERE project_id = i.project_id AND role = 'target' AND legacy_tag = i.lane_tag
+         )
+     AND EXISTS (
+           SELECT 1
+             FROM cells AS projected
+            WHERE projected.project_id = i.project_id
+              AND projected.file_id    = i.file_id
+              AND projected.cell_id    = i.cell_id
+              AND projected.side       = 'target'
+              AND projected.lane_id    = draft.lane_id
+              AND projected.event_id   = i.event_id
+         )
+  RETURNING draft.id, draft.run_id, draft.project_id,
+            draft.file_id, draft.cell_id, draft.status,
+            i.event_id AS commit_event_id,
+            i.server_ts::double precision AS commit_server_ts
+)
+INSERT INTO contextual_run_events
+  (id, run_id, project_id, file_id, kind, span_id, span_label,
+   status, phase, summary, details, created_at)
+SELECT commit_event_id, run_id, project_id, file_id, 'draft_reviewed', NULL, NULL,
+       status,
+       NULL,
+       CASE WHEN status = 'applied' THEN 'Draft applied' ELSE 'Draft superseded' END,
+       jsonb_build_object(
+         'draftId', left(id, 256),
+         'cellId', left(cell_id, 256),
+         'outcome', status
+       ),
+       to_timestamp(commit_server_ts / 1000.0)
+  FROM reconciled
+ WHERE octet_length(run_id) <= 512
+   AND octet_length(project_id) <= 512
+   AND octet_length(file_id) <= 512
+   AND commit_event_id ~ '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-7[0-9A-Fa-f]{3}-[89ABab][0-9A-Fa-f]{3}-[0-9A-Fa-f]{12}$'
+ON CONFLICT (id) DO NOTHING`,
+    )
+    .bind(...binds)
 }
 
 /**
@@ -327,9 +578,9 @@ export function laneOfGlossEvent(payload: unknown): string {
   return typeof lang === 'string' ? lang : ''
 }
 
-// FTS index maintenance: none. Postgres auto-maintains the cells.value_tsv
-// generated column + GIN index on every cells write, so the projection emits no
-// FTS statements (the old SQLite FTS5 cells_fts shadow-table upkeep is gone).
+// Full-text index maintenance: none. Postgres auto-maintains the
+// cells.value_tsv generated column + its GIN index on every cells write, so the
+// projection emits no index statements of its own.
 
 /**
  * Recompute the denormalized `files` rollup counters from the live `cells`
@@ -448,10 +699,14 @@ function fileCountersSql(scope: FileCountersScope): string {
             AND c.file_id = f.id
            LEFT JOIN cells s
              ON s.project_id = c.project_id
-            AND s.file_id = c.file_id
+            AND ${sameFileSql('s', 'c')}
             AND s.cell_id = c.cell_id
             AND s.side = 'source'
           WHERE f.project_id = ?${narrow}
+            -- AQU-2459 Phase B: virtual source files have zero source rows in
+            -- cells and maintain their counters from the R2 manifest via
+            -- virtual-progress.ts. Never let a SQL counter sweep zero them out.
+            AND f.source_virtual = FALSE
             -- AQU-1424: every FILTERed counter above is gated here once rather than
             -- one by one. Alias s IS the shared source row, so its hidden_at answers for
             -- the whole cell; c.hidden_at would let every target row of a parked cell
@@ -646,9 +901,160 @@ export function buildBulkSourceCellCreateStmt(
         transcription  = excluded.transcription,
         camera_state   = excluded.camera_state,
         metadata       = excluded.metadata,
+        tombstoned_at  = NULL,
         lane_id        = COALESCE(excluded.lane_id, cells.lane_id)`,
     )
     .bind(...binds)
+}
+
+/** Max rows per multi-row `source.cell.mirror` projection INSERT. Each row
+ *  binds 24–26 parameters, so 500 rows (~13k binds) stays well below
+ *  postgres.js's 65,534-bind limit while turning hundreds of single-row
+ *  statements into one statement. */
+const MIRROR_BULK_CELL_ROWS = 500
+
+/**
+ * Multi-row projection for `source.cell.mirror` events (mirrorSync fast path).
+ *
+ * Preserves byte-identical semantics to `buildEventProjectionStmts`'s
+ * `source.cell.mirror` case:
+ *   - Only touches `side = 'source'` rows (via `laneIdResolveSql('source')`);
+ *     target rows and validations are never touched.
+ *   - Preserves the monotonic guard
+ *     `WHERE cells.upstream_seq IS NULL OR cells.upstream_seq < excluded.upstream_seq`.
+ *   - Groups non-deleted, non-adopt rows by `(hiddenProvided, standsInFor)` so
+ *     absent `hidden` leaves existing `hidden_at` untouched and `upstream_cell_id`
+ *     is only written for adopted stand-ins (pre-0140 schema compatibility).
+ *   - Delegates rare `deleted` and `adopt` rows to `buildEventProjectionStmts`
+ *     with `deferFileCounters: true`.
+ */
+export function buildBulkSourceCellMirrorStmts(
+  db: AquillaDb,
+  events: readonly PersistedEvent[],
+): AquillaStatement[] {
+  if (events.length === 0) return []
+  const stmts: AquillaStatement[] = []
+  const buckets = new Map<string, { hiddenProvided: boolean; standsInFor: boolean; rows: PersistedEvent[] }>()
+
+  for (const event of events) {
+    if (event.kind !== 'source.cell.mirror') {
+      buildEventProjectionStmts(db, event, stmts, { deferFileCounters: true })
+      continue
+    }
+    const p = event.payload as EventPayloads['source.cell.mirror']
+    if (!event.fileId || !event.cellId) {
+      throw new Error(`source.cell.mirror event ${event.id} is missing fileId or cellId`)
+    }
+    if (p.deleted || p.adopt === true) {
+      buildEventProjectionStmts(db, event, stmts, { deferFileCounters: true })
+      continue
+    }
+    const hiddenProvided = typeof p.hidden === 'boolean'
+    const standsInFor = p.upstream.cellId !== event.cellId
+    const key = `${hiddenProvided ? 1 : 0}:${standsInFor ? 1 : 0}`
+    let bucket = buckets.get(key)
+    if (!bucket) {
+      bucket = { hiddenProvided, standsInFor, rows: [] }
+      buckets.set(key, bucket)
+    }
+    bucket.rows.push(event)
+  }
+
+  for (const { hiddenProvided, standsInFor, rows } of buckets.values()) {
+    // Postgres rejects ON CONFLICT DO UPDATE touching the same key twice in
+    // one statement; last-wins matches sequential per-row upserts.
+    const byCell = new Map<string, PersistedEvent>()
+    for (const event of rows) {
+      byCell.set(`${event.projectId}\0${event.fileId}\0${event.cellId}`, event)
+    }
+    const deduped = [...byCell.values()]
+    const upstreamCellCol = standsInFor ? ', upstream_cell_id' : ''
+    const upstreamCellVal = standsInFor ? ', ?' : ''
+    const upstreamCellAssign = standsInFor ? 'upstream_cell_id  = excluded.upstream_cell_id,' : ''
+    const hiddenAtAssign = hiddenProvided ? 'hidden_at         = excluded.hidden_at,' : ''
+    const rowPlaceholder =
+      `(?, ?, ?, 'source', ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, ?, ?, ` +
+      `?, ?, ?, ?, ?, ?, ?::text::jsonb, ?, ?, NULL, ?${upstreamCellVal}, ${laneIdResolveSql('source')})`
+
+    for (let i = 0; i < deduped.length; i += MIRROR_BULK_CELL_ROWS) {
+      const chunk = deduped.slice(i, i + MIRROR_BULK_CELL_ROWS)
+      const binds: unknown[] = []
+      for (const event of chunk) {
+        const p = event.payload as EventPayloads['source.cell.mirror']
+        const value = p.value ?? ''
+        const valueHtml = p.valueHtml ?? null
+        const hiddenAt = hiddenProvided && p.hidden ? event.serverTs : null
+        binds.push(
+          event.projectId,
+          event.fileId,
+          event.cellId,
+          value,
+          valueHtml,
+          p.type ?? null,
+          p.canonicalRef ?? null,
+          p.anchorCellId ?? null,
+          event.id,
+          event.author,
+          event.serverTs,
+          countWords(value),
+          contentHash(value),
+          p.startMs ?? null,
+          p.endMs ?? null,
+          p.medium ?? null,
+          p.sequenceIndex ?? null,
+          p.transcription ?? null,
+          p.cameraState ?? null,
+          p.metadata != null ? JSON.stringify(p.metadata) : null,
+          p.upstream.eventId,
+          p.upstream.seq,
+          hiddenAt,
+          ...(standsInFor ? [p.upstream.cellId] : []),
+          ...laneIdResolveBinds('source', event.projectId, ''),
+        )
+      }
+      const placeholders = Array(chunk.length).fill(rowPlaceholder).join(',\n')
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO cells (
+              project_id, file_id, cell_id, side, value, value_html, type,
+              canonical_ref, anchor_cell_id, event_id, source_event_id,
+              last_editor, last_edit_at, validated, word_count, content_hash,
+              start_ms, end_ms, medium, sequence_index, transcription, camera_state, metadata,
+              upstream_event_id, upstream_seq, tombstoned_at, hidden_at${upstreamCellCol}, lane_id
+            ) VALUES ${placeholders}
+            ON CONFLICT (project_id, file_id, cell_id, lane_id) DO UPDATE SET
+              ${hiddenAtAssign}
+              ${upstreamCellAssign}
+              value             = excluded.value,
+              value_html        = excluded.value_html,
+              type              = COALESCE(excluded.type, cells.type),
+              canonical_ref     = COALESCE(excluded.canonical_ref, cells.canonical_ref),
+              anchor_cell_id    = COALESCE(excluded.anchor_cell_id, cells.anchor_cell_id),
+              event_id          = excluded.event_id,
+              last_editor       = excluded.last_editor,
+              last_edit_at      = excluded.last_edit_at,
+              word_count        = excluded.word_count,
+              content_hash      = excluded.content_hash,
+              start_ms          = COALESCE(excluded.start_ms, cells.start_ms),
+              end_ms            = COALESCE(excluded.end_ms, cells.end_ms),
+              medium            = COALESCE(excluded.medium, cells.medium),
+              sequence_index    = COALESCE(excluded.sequence_index, cells.sequence_index),
+              transcription     = COALESCE(excluded.transcription, cells.transcription),
+              camera_state      = COALESCE(excluded.camera_state, cells.camera_state),
+              metadata          = COALESCE(excluded.metadata, cells.metadata),
+              upstream_event_id = excluded.upstream_event_id,
+              upstream_seq      = excluded.upstream_seq,
+              tombstoned_at     = NULL,
+              lane_id           = COALESCE(excluded.lane_id, cells.lane_id)
+            WHERE cells.upstream_seq IS NULL OR cells.upstream_seq < excluded.upstream_seq`,
+          )
+          .bind(...binds),
+      )
+    }
+  }
+
+  return stmts
 }
 
 /** Caller hint: which projection tables this event will touch. */
@@ -763,6 +1169,14 @@ export function buildEventProjectionStmts(
      * cut-vote-archive.ts) is not written again from today's rows.
      */
     rebuild?: boolean
+    /**
+     * AQU-2459 Phase B: when deleting a source cell belonging to a virtual
+     * source file (`files.source_virtual = TRUE`), mark `tombstoned_at` on the
+     * sparse Postgres overlay instead of hard-deleting the row — otherwise
+     * reading the file would fall back to the immutable R2 manifest and
+     * resurrect the deleted cell.
+     */
+    virtualSourceTombstone?: boolean
   },
 ): ProjectionTouches[] {
   // AQU-927: one un-rounded ms value would otherwise reject the whole batch.
@@ -869,10 +1283,6 @@ export function buildEventProjectionStmts(
       // NOTE: buildBulkSourceCellCreateStmt (above) mirrors this insert for
       // the bulk-import path — change them together.
 
-      // FTS5 maintenance (pre-DML): delete the old indexed value if a cells
-      // row already exists for this key. No-op when this is a genuine first
-      // insert.
-
       // The lane is part of the row key via lane_id. '' for source creates and
       // default-lane target creates; a non-'' target lane creates that lane's
       // own row beside its siblings. The projection target_lang column is not filled.
@@ -908,6 +1318,7 @@ export function buildEventProjectionStmts(
               transcription  = excluded.transcription,
               camera_state   = excluded.camera_state,
               metadata       = excluded.metadata,
+              tombstoned_at  = NULL,
               lane_id        = COALESCE(excluded.lane_id, cells.lane_id)${gateConflictWhere}`,
           )
           .bind(
@@ -937,9 +1348,6 @@ export function buildEventProjectionStmts(
           ),
       )
 
-      // FTS5 maintenance (post-DML): insert the new value now that the cells
-      // row reflects the post-create/update state.
-
       if (!opts?.deferFileCounters)
         stmts.push(fileCountersRecomputeStmt(db, event.projectId, event.fileId, event.serverTs))
       return ['cells', 'files']
@@ -958,25 +1366,50 @@ export function buildEventProjectionStmts(
       if (!p.metadata || typeof p.metadata !== 'object' || Array.isArray(p.metadata)) {
         throw new Error(`${event.kind} event ${event.id} has invalid metadata`)
       }
-      const metadataJson = JSON.stringify(p.metadata)
-      stmts.push(
-        db
-          .prepare(
-            `UPDATE cells SET
-               metadata = (COALESCE(metadata, '{}'::jsonb) || ?::text::jsonb),
-               value_html = CASE WHEN ?::text IS NULL THEN value_html ELSE ?::text END
-             WHERE project_id = ? AND file_id = ? AND cell_id = ?
-               AND side = 'source'`,
-          )
-          .bind(
-            metadataJson,
-            p.valueHtml ?? null,
-            p.valueHtml ?? null,
-            event.projectId,
-            event.fileId,
-            event.cellId,
-          ),
-      )
+      // The source row is written only for what the patch carries.
+      //
+      // A patch with no keys changes none, so the row's metadata is not
+      // assigned at all: whatever shape it is stored in, it stays byte for
+      // byte what it was. That is the "markup only" save of an IDML
+      // translation (`emitIdmlTargetMarkup`), which sends `{}` beside the
+      // target HTML. It used to run the merge anyway, and on a row a source
+      // link mirrored — whose envelope is stored as a JSON string — `||`
+      // answered with the array `["<envelope>", {}]`. Each line placed that
+      // way lost its IDML locator, and the export it was placed for stopped
+      // on "has no supported IDML v2 locator".
+      //
+      // A patch that does carry keys merges onto the stored value read as an
+      // object (`cellMetadataMergeBaseSql`), for the same reason.
+      if (Object.keys(p.metadata).length > 0) {
+        stmts.push(
+          db
+            .prepare(
+              `UPDATE cells SET
+                 metadata = (${cellMetadataMergeBaseSql()} || ?::text::jsonb),
+                 value_html = CASE WHEN ?::text IS NULL THEN value_html ELSE ?::text END
+               WHERE project_id = ? AND file_id = ? AND cell_id = ?
+                 AND side = 'source'`,
+            )
+            .bind(
+              JSON.stringify(p.metadata),
+              p.valueHtml ?? null,
+              p.valueHtml ?? null,
+              event.projectId,
+              event.fileId,
+              event.cellId,
+            ),
+        )
+      } else if (p.valueHtml != null) {
+        stmts.push(
+          db
+            .prepare(
+              `UPDATE cells SET value_html = ?
+               WHERE project_id = ? AND file_id = ? AND cell_id = ?
+                 AND side = 'source'`,
+            )
+            .bind(p.valueHtml, event.projectId, event.fileId, event.cellId),
+        )
+      }
       if (p.targetHtml !== undefined) {
         stmts.push(
           db
@@ -1075,13 +1508,10 @@ export function buildEventProjectionStmts(
       const hash = contentHash(value)
       const wordCount = countWords(value)
 
-      // FTS5 maintenance (pre-DML): remove the OLD indexed value before we
-      // overwrite the cells row. Must run first so the old value is still
-      // readable from `cells`.
-
       if (event.kind === 'target.cell.commit') {
         const tp = p as EventPayloads['target.cell.commit']
         const sourceEventId = tp.sourceEventId ?? null
+        const sourceContentHash = tp.sourceContentHash ?? null
         // AQU-292: set ai_drafted=1 when the commit carries ai_suggestion, clear to 0
         // on any human commit (ai_suggestion absent). Human edit reclassifies the cell.
         const aiDrafted = tp.ai_suggestion ? 1 : 0
@@ -1110,23 +1540,25 @@ export function buildEventProjectionStmts(
               `INSERT INTO cells (
                 project_id, file_id, cell_id, side, value, value_html, type,
                 canonical_ref, anchor_cell_id, event_id, source_event_id,
+                source_content_hash,
                 last_editor, last_edit_at, validated, word_count, content_hash,
                 ai_drafted, ai_draft, lane_id
-              ) SELECT ?, ?, ?, 'target', ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, 0, ?, ?, ?, ?, ${laneIdResolveSql('target')}${gateWhere}
+              ) SELECT ?, ?, ?, 'target', ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ${laneIdResolveSql('target')}${gateWhere}
               ON CONFLICT(project_id, file_id, cell_id, lane_id) DO UPDATE SET
-                value             = excluded.value,
-                value_html        = excluded.value_html,
-                event_id          = excluded.event_id,
-                source_event_id   = excluded.source_event_id,
-                last_editor       = excluded.last_editor,
-                last_edit_at      = excluded.last_edit_at,
-                word_count        = excluded.word_count,
-                content_hash      = excluded.content_hash,
-                validated         = 0,
-                endorsement_count = 0,
-                ai_drafted        = excluded.ai_drafted,
-                ai_draft          = excluded.ai_draft,
-                lane_id           = COALESCE(excluded.lane_id, cells.lane_id)${gateConflictWhere}`,
+                value               = excluded.value,
+                value_html          = excluded.value_html,
+                event_id            = excluded.event_id,
+                source_event_id     = excluded.source_event_id,
+                source_content_hash = excluded.source_content_hash,
+                last_editor         = excluded.last_editor,
+                last_edit_at        = excluded.last_edit_at,
+                word_count          = excluded.word_count,
+                content_hash        = excluded.content_hash,
+                validated           = 0,
+                endorsement_count   = 0,
+                ai_drafted          = excluded.ai_drafted,
+                ai_draft            = excluded.ai_draft,
+                lane_id             = COALESCE(excluded.lane_id, cells.lane_id)${gateConflictWhere}`,
             )
             .bind(
               event.projectId,
@@ -1136,6 +1568,7 @@ export function buildEventProjectionStmts(
               valueHtml,
               event.id,
               sourceEventId,
+              sourceContentHash,
               event.author,
               event.serverTs,
               wordCount,
@@ -1310,14 +1743,21 @@ export function buildEventProjectionStmts(
               )
               .bind(event.projectId, event.fileId, event.cellId),
           )
+          // AQU-2733: and the transcript's words are now a person's, so
+          // Transcribe again asks before replacing them.
+          stmts.push(
+            db
+              .prepare(
+                `UPDATE cell_audio SET transcript_by_person = true
+                  WHERE project_id = ? AND file_id = ? AND cell_id = ? AND role = 'source'`,
+              )
+              .bind(event.projectId, event.fileId, event.cellId),
+          )
           if (!opts?.deferFileCounters)
             stmts.push(fileCountersRecomputeStmt(db, event.projectId, event.fileId, event.serverTs))
           return ['cells', 'files', 'cell_audio']
         }
       }
-
-      // FTS5 maintenance (post-DML): insert the new indexed value now that
-      // the cells row has been updated/upserted.
 
       if (!opts?.deferFileCounters)
         stmts.push(fileCountersRecomputeStmt(db, event.projectId, event.fileId, event.serverTs))
@@ -1337,10 +1777,6 @@ export function buildEventProjectionStmts(
       const side = event.kind === 'target.cell.delete' ? 'target' : 'source'
       const lane = laneOfEvent(event.kind, event.payload)
       const dependentGateBinds = dependentGateBindsFor(side, lane)
-
-      // FTS5 maintenance (pre-DML): remove the indexed value BEFORE deleting
-      // the cells row so the OLD value is still readable for the 'delete'
-      // command.
 
       // AQU-1068: TAKE THE CELL'S DEPENDENTS WITH IT.
       //
@@ -1552,22 +1988,46 @@ export function buildEventProjectionStmts(
 
       // LAST, deliberately: every statement above tests this row's head with
       // `HEAD_EXISTS`, and they run in batch order.
-      stmts.push(
-        db
-          .prepare(
-            `DELETE FROM cells
-             WHERE project_id = ? AND file_id = ? AND cell_id = ? AND side = ?
-               AND (side = 'source' OR ${targetLaneDualReadSql()})${gateAnd}`,
-          )
-          .bind(
-            event.projectId,
-            event.fileId,
-            event.cellId,
-            side,
-            ...targetLaneDualReadBinds(event.projectId, lane),
-            ...gateBinds,
-          ),
-      )
+      if (opts?.virtualSourceTombstone && side === 'source') {
+        stmts.push(
+          db
+            .prepare(
+              `UPDATE cells
+                  SET tombstoned_at = ?,
+                      event_id = ?,
+                      last_editor = ?,
+                      last_edit_at = ?
+                WHERE project_id = ? AND file_id = ? AND cell_id = ? AND side = 'source'${gateAnd}`,
+            )
+            .bind(
+              event.serverTs,
+              event.id,
+              event.author,
+              event.serverTs,
+              event.projectId,
+              event.fileId,
+              event.cellId,
+              ...gateBinds,
+            ),
+        )
+      } else {
+        stmts.push(
+          db
+            .prepare(
+              `DELETE FROM cells
+               WHERE project_id = ? AND file_id = ? AND cell_id = ? AND side = ?
+                 AND (side = 'source' OR ${targetLaneDualReadSql()})${gateAnd}`,
+            )
+            .bind(
+              event.projectId,
+              event.fileId,
+              event.cellId,
+              side,
+              ...targetLaneDualReadBinds(event.projectId, lane),
+              ...gateBinds,
+            ),
+        )
+      }
 
       if (!opts?.deferFileCounters)
         stmts.push(fileCountersRecomputeStmt(db, event.projectId, event.fileId, event.serverTs))
@@ -2155,13 +2615,21 @@ case 'cell.audio.attach': {
             `INSERT INTO cell_audio (
               project_id, file_id, cell_id, audio_id, slot, url, mime_type,
               voice_id, reference_audio_id, duration_ms, label, trim_start_ms, trim_end_ms,
-              timings_json, asr_text, asr_model, transcript_ai,
+              timings_json, asr_text, asr_model, transcript_ai, transcript_by_person,
               selected, deleted, event_id, created_ts, role, created_by, lane_id, piece_of
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${wordsOnly ? 0 : 1}, 0, ?, ?, ?, ?,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${wordsOnly ? 0 : 1}, 0, ?, ?, ?, ?,
                       ${attachPieceOf ? attachPieceLaneSql() : audioLaneResolveSql()}, ?)
             ON CONFLICT(project_id, file_id, cell_id, audio_id) DO UPDATE SET
               slot               = excluded.slot,
               url                = excluded.url,
+              -- AQU-2664: a re-attach that swaps the audio is a new recording,
+              -- so the old one's reading goes (the evened-out target stays
+              -- and waits for the next measure: an unmeasured take plays at
+              -- its own volume). The same url keeps it.
+              loudness_lufs      = CASE WHEN cell_audio.url IS DISTINCT FROM excluded.url THEN NULL ELSE cell_audio.loudness_lufs END,
+              true_peak_db       = CASE WHEN cell_audio.url IS DISTINCT FROM excluded.url THEN NULL ELSE cell_audio.true_peak_db END,
+              loudness_from_ms   = CASE WHEN cell_audio.url IS DISTINCT FROM excluded.url THEN NULL ELSE cell_audio.loudness_from_ms END,
+              loudness_to_ms     = CASE WHEN cell_audio.url IS DISTINCT FROM excluded.url THEN NULL ELSE cell_audio.loudness_to_ms END,
               mime_type          = COALESCE(excluded.mime_type, cell_audio.mime_type),
               voice_id           = COALESCE(excluded.voice_id, cell_audio.voice_id),
               reference_audio_id = COALESCE(excluded.reference_audio_id, cell_audio.reference_audio_id),
@@ -2181,6 +2649,10 @@ case 'cell.audio.attach': {
               transcript_ai      = CASE WHEN excluded.transcript_ai IS NOT NULL THEN excluded.transcript_ai
                                         WHEN excluded.timings_json IS NOT NULL THEN NULL
                                         ELSE cell_audio.transcript_ai END,
+              -- AQU-2733: whose words these are. Decided by every attach that
+              -- writes words (bound NULL when it writes none), kept by the rest.
+              transcript_by_person = CASE WHEN excluded.timings_json IS NOT NULL THEN excluded.transcript_by_person
+                                          ELSE cell_audio.transcript_by_person END,
               selected           = ${wordsOnly ? 'cell_audio.selected' : '1'},
               deleted            = ${wordsOnly ? 'cell_audio.deleted' : '0'},
               event_id           = excluded.event_id,
@@ -2237,6 +2709,10 @@ case 'cell.audio.attach': {
             p.asr && typeof p.asr.text === 'string' ? p.asr.text : null,
             p.asr && typeof p.asr.model === 'string' ? p.asr.model : null,
             p.transcriptAi ? JSON.stringify(p.transcriptAi) : null,
+            // AQU-2733: a person's save says so; any other words are the
+            // machine's (an AI cleanup never counts as a person's, even if a
+            // client sent both). No words, no opinion.
+            p.timings ? (p.byPerson === true && !p.transcriptAi) : null,
             event.id,
             event.serverTs,
             // AQU-490: 'source' only when the attach says so — an import
@@ -2441,6 +2917,29 @@ case 'cell.audio.attach': {
       return ['cell_audio']
     }
 
+    case 'cell.audio.even': {
+      // AQU-2664: the loudness this take is evened out to, and nothing else —
+      // its own stage before the take's volume and fades, which it never
+      // writes (nor the votes). Always stated; null clears it.
+      const p = event.payload as EventPayloads['cell.audio.even']
+      if (!event.fileId || !event.cellId) {
+        throw new Error(`cell.audio.even event ${event.id} is missing fileId or cellId`)
+      }
+      const t = p.evenTargetLufs
+      if (typeof p.audioId !== 'string' || (t !== null && (typeof t !== 'number' || !Number.isFinite(t)))) {
+        throw new Error(`cell.audio.even event ${event.id} has a malformed payload`)
+      }
+      stmts.push(
+        db
+          .prepare(
+            `UPDATE cell_audio SET even_target_lufs = ?
+              WHERE project_id = ? AND file_id = ? AND cell_id = ? AND audio_id = ?`,
+          )
+          .bind(t, event.projectId, event.fileId, event.cellId, p.audioId),
+      )
+      return ['cell_audio']
+    }
+
     case 'cell.audio.place': {
       // WHERE THIS TAKE SITS, and nothing else. (AQU-646 stage 3)
       //
@@ -2502,6 +3001,14 @@ case 'cell.audio.attach': {
       // (cut-vote-archive.ts), and a cut naming the piece an undo of it
       // removed is that cut's Redo: the piece comes back (step 0) and the
       // first piece gets back the votes it had when the cut was undone.
+      // AQU-2494 (review, Nov 9): the take's volume and fades (AQU-2327) go
+      // with the cut. Both pieces keep the volume; the fade-in stays on the
+      // piece that holds the take's start and the fade-out moves to the piece
+      // that holds its end, each no longer than its piece. Before, the copy
+      // left all three on the first piece: the second played at the recorded
+      // volume and the fade-out landed at the cut. A replay of the same cut is
+      // safe: step 1 does nothing on its conflict, and step 2 clears a
+      // fade-out already cleared and re-clamps a fade-in to the same length.
       const p = event.payload as EventPayloads['cell.audio.cut']
       if (!event.fileId || !event.cellId) {
         throw new Error(`cell.audio.cut event ${event.id} is missing fileId or cellId`)
@@ -2552,15 +3059,25 @@ case 'cell.audio.attach': {
           .prepare(
             `INSERT INTO cell_audio (
               project_id, file_id, cell_id, audio_id, slot, url, mime_type, voice_id,
-              reference_audio_id, duration_ms, timings_json, selected, deleted, event_id,
+              reference_audio_id, duration_ms, timings_json, asr_text, asr_model, transcript_ai, transcript_by_person,
+              selected, deleted, event_id,
               created_ts, lane_id, trim_start_ms, trim_end_ms, label, validator_count,
-              created_by, role, target_offset_ms, recordings_offset_ms, piece_of
+              created_by, role, target_offset_ms, recordings_offset_ms, piece_of,
+              gain_db, fade_in_ms, fade_out_ms,
+              loudness_lufs, true_peak_db, loudness_from_ms, loudness_to_ms, even_target_lufs
             )
+            -- AQU-2733 review: the words' provenance travels with them, so a
+            -- piece whose transcript a person corrected still reads corrected.
             SELECT a.project_id, a.file_id, a.cell_id, ?, a.slot, a.url, a.mime_type, a.voice_id,
-                   a.reference_audio_id, a.duration_ms, a.timings_json, a.selected, 0, ?,
+                   a.reference_audio_id, a.duration_ms, a.timings_json, a.asr_text, a.asr_model, a.transcript_ai, a.transcript_by_person,
+                   a.selected, 0, ?,
                    ?, a.lane_id, ?, a.trim_end_ms, COALESCE(?, a.label), 0,
                    a.created_by, a.role, a.target_offset_ms, a.recordings_offset_ms,
-                   COALESCE(a.piece_of, a.audio_id)
+                   COALESCE(a.piece_of, a.audio_id),
+                   a.gain_db, NULL,
+                   CASE WHEN a.fade_out_ms IS NULL THEN NULL
+                        ELSE LEAST(a.fade_out_ms, COALESCE(a.trim_end_ms, a.duration_ms) - ?) END,
+                   a.loudness_lufs, a.true_peak_db, a.loudness_from_ms, a.loudness_to_ms, a.even_target_lufs
               FROM cell_audio a
              WHERE a.project_id = ? AND a.file_id = ? AND a.cell_id = ? AND a.audio_id = ?
                AND a.deleted = 0 AND a.role = 'dub'
@@ -2574,6 +3091,7 @@ case 'cell.audio.attach': {
             event.serverTs,
             atMs,
             p.newLabel ?? null,
+            atMs,
             event.projectId,
             event.fileId,
             event.cellId,
@@ -2601,13 +3119,17 @@ case 'cell.audio.attach': {
       stmts.push(
         db
           .prepare(
-            `UPDATE cell_audio SET trim_end_ms = ?, label = COALESCE(?, label)
+            `UPDATE cell_audio SET trim_end_ms = ?, label = COALESCE(?, label),
+                    fade_out_ms = NULL,
+                    fade_in_ms = CASE WHEN fade_in_ms IS NULL THEN NULL
+                                      ELSE LEAST(fade_in_ms, ? - COALESCE(trim_start_ms, 0)) END
               WHERE project_id = ? AND file_id = ? AND cell_id = ? AND audio_id = ?
                 AND ${cutLanded}`,
           )
           .bind(
             atMs,
             p.firstLabel ?? null,
+            atMs,
             event.projectId,
             event.fileId,
             event.cellId,
@@ -2783,14 +3305,42 @@ case 'cell.audio.attach': {
       if (!event.fileId || !event.cellId) {
         throw new Error(`cell.audio.measure event ${event.id} is missing fileId or cellId`)
       }
-      stmts.push(
-        db
-          .prepare(
-            `UPDATE cell_audio SET duration_ms = COALESCE(duration_ms, ?)
-              WHERE project_id = ? AND file_id = ? AND cell_id = ? AND audio_id = ?`,
-          )
-          .bind(p.durationMs, event.projectId, event.fileId, event.cellId, p.audioId),
-      )
+      // AQU-2664: a reading may come without a known length; a missing or
+      // zero duration stores nothing (fill-only, a 0 would stay for good).
+      if (typeof p.durationMs === 'number' && p.durationMs > 0) {
+        stmts.push(
+          db
+            .prepare(
+              `UPDATE cell_audio SET duration_ms = COALESCE(duration_ms, ?)
+                WHERE project_id = ? AND file_id = ? AND cell_id = ? AND audio_id = ?`,
+            )
+            .bind(p.durationMs, event.projectId, event.fileId, event.cellId, p.audioId),
+        )
+      }
+      // AQU-2664: the loudness and true peak of the take's WINDOW of the
+      // recording, both or neither, with the window they measured. The same
+      // window again is a no-op (a replay, a second device); another window
+      // (the take was cut or trimmed since) replaces the old reading.
+      if (p.loudnessLufs !== undefined || p.truePeakDb !== undefined) {
+        const ok = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
+        const okMs = (v: unknown) => v == null || ok(v)
+        if (!ok(p.loudnessLufs) || !ok(p.truePeakDb) || !okMs(p.loudnessFromMs) || !okMs(p.loudnessToMs)) {
+          throw new Error(`cell.audio.measure event ${event.id} has a malformed loudness reading`)
+        }
+        const from = p.loudnessFromMs == null ? null : Math.round(p.loudnessFromMs)
+        const to = p.loudnessToMs == null ? null : Math.round(p.loudnessToMs)
+        stmts.push(
+          db
+            .prepare(
+              `UPDATE cell_audio SET loudness_lufs = ?, true_peak_db = ?, loudness_from_ms = ?, loudness_to_ms = ?
+                WHERE project_id = ? AND file_id = ? AND cell_id = ? AND audio_id = ?
+                  AND (loudness_lufs IS NULL
+                       OR loudness_from_ms IS DISTINCT FROM ?::bigint
+                       OR loudness_to_ms IS DISTINCT FROM ?::bigint)`,
+            )
+            .bind(p.loudnessLufs, p.truePeakDb, from, to, event.projectId, event.fileId, event.cellId, p.audioId, from, to),
+        )
+      }
       return ['cell_audio']
     }
 
@@ -2906,15 +3456,21 @@ case 'cell.audio.attach': {
               // a fact about the take. NULL while the take itself is
               // un-backfilled (AQU-1616); the SET below fills it on the next
               // vote once the take has one.
+              //
+              // AQU-2733: `auto` is the vote's own marker, true only when the
+              // recorder's app cast it for a fresh take. A newer vote replaces
+              // it, so a clicked approval (no marker) clears it. Older clients
+              // never send it, so their votes count as a person's.
               `INSERT INTO cell_audio_validators (
-                 project_id, file_id, cell_id, audio_id, username, decided_ts, lane_id
+                 project_id, file_id, cell_id, audio_id, username, decided_ts, lane_id, auto
                ) VALUES (?, ?, ?, ?, ?, ?, (
                  SELECT lane_id FROM cell_audio
                   WHERE project_id = ? AND file_id = ? AND cell_id = ? AND audio_id = ?
-               ))
+               ), ?)
                ON CONFLICT(project_id, file_id, cell_id, audio_id, username)
                DO UPDATE SET decided_ts = excluded.decided_ts,
-                             lane_id = COALESCE(excluded.lane_id, cell_audio_validators.lane_id)
+                             lane_id = COALESCE(excluded.lane_id, cell_audio_validators.lane_id),
+                             auto = excluded.auto
                  WHERE excluded.decided_ts > cell_audio_validators.decided_ts`,
             )
             .bind(
@@ -2928,6 +3484,7 @@ case 'cell.audio.attach': {
               event.fileId,
               event.cellId,
               p.audioId,
+              p.auto === true,
             ),
         )
       } else {
@@ -3113,8 +3670,8 @@ case 'cell.audio.attach': {
             // is an idempotent no-op rather than a duplicate concept.
             `INSERT INTO concepts (
               concept_id, project_id, source_term, renderings, notes,
-              status, case_sensitive, match_options, external_ids, created_by, created_at, updated_at, deleted_at
-            ) VALUES (?, ?, ?, ${STAMP_RENDERINGS_SQL}, ?, ?, ?, ?::text::jsonb, ?::text::jsonb, ?, ?, ?, NULL)
+              status, case_sensitive, match_options, external_ids, pronunciation, created_by, created_at, updated_at, deleted_at
+            ) VALUES (?, ?, ?, ${STAMP_RENDERINGS_SQL}, ?, ?, ?, ?::text::jsonb, ?::text::jsonb, ?::text::jsonb, ?, ?, ?, NULL)
             ON CONFLICT(concept_id) DO NOTHING`,
           )
           .bind(
@@ -3128,6 +3685,7 @@ case 'cell.audio.attach': {
             p.caseSensitive ? 1 : 0,
             p.match === undefined ? null : JSON.stringify(p.match),
             createExternalIdsJson(p.externalIds),
+            createPronunciationJson(p.pronunciation),
             event.author,
             event.serverTs,
             event.serverTs,
@@ -3163,6 +3721,7 @@ case 'cell.audio.attach': {
                case_sensitive = COALESCE(?, case_sensitive),
                match_options  = COALESCE(?::text::jsonb, match_options),
                external_ids   = COALESCE(?::text::jsonb, external_ids),
+               pronunciation  = COALESCE(?::text::jsonb, pronunciation),
                updated_at     = ?
              WHERE concept_id = ? AND project_id = ? AND deleted_at IS NULL`,
           )
@@ -3173,6 +3732,7 @@ case 'cell.audio.attach': {
             p.caseSensitive === undefined ? null : p.caseSensitive ? 1 : 0,
             p.match === undefined ? null : JSON.stringify(p.match),
             updateExternalIdsJson(p.externalIds),
+            updatePronunciationJson(p.pronunciation),
             event.serverTs,
             p.conceptId,
             event.projectId,
@@ -3967,6 +4527,15 @@ case 'cell.audio.attach': {
       const applyGuard = p.adopt === true
         ? ''
         : 'WHERE cells.upstream_seq IS NULL OR cells.upstream_seq < excluded.upstream_seq'
+      // AQU-2549: the join keeps an unchanged line's event id, as a re-import
+      // keeps an `equal` unit's (file-revision-apply.ts). A target is pinned to
+      // that id, and a file imported in one step pins every line to its
+      // `file.revision`, which carries no per-line text — so a moved id read as
+      // "source changed" on every translated line. A line whose text the join
+      // changes takes the mirror's id and is flagged, as any upstream edit is.
+      const eventIdAssign = p.adopt === true
+        ? 'CASE WHEN cells.value IS NOT DISTINCT FROM excluded.value THEN cells.event_id ELSE excluded.event_id END'
+        : 'excluded.event_id'
       stmts.push(
         db
           .prepare(
@@ -3989,7 +4558,7 @@ case 'cell.audio.attach': {
               type              = COALESCE(excluded.type, cells.type),
               canonical_ref     = COALESCE(excluded.canonical_ref, cells.canonical_ref),
               anchor_cell_id    = COALESCE(excluded.anchor_cell_id, cells.anchor_cell_id),
-              event_id          = excluded.event_id,
+              event_id          = ${eventIdAssign},
               last_editor       = excluded.last_editor,
               last_edit_at      = excluded.last_edit_at,
               word_count        = excluded.word_count,
@@ -4131,12 +4700,14 @@ case 'cell.audio.attach': {
         db
           .prepare(
             `UPDATE cells
-                SET source_event_id = ?
+                SET source_event_id = ?,
+                    source_content_hash = COALESCE(?, source_content_hash)
               WHERE project_id = ? AND file_id = ? AND cell_id = ? AND side = 'target'
                 AND event_id = ?`,
           )
           .bind(
             p.sourceEventId,
+            p.sourceContentHash ?? null,
             event.projectId,
             event.fileId,
             event.cellId,

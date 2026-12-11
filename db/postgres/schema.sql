@@ -29,6 +29,7 @@ CREATE TABLE users (
     username      TEXT UNIQUE NOT NULL,
     email         TEXT UNIQUE NOT NULL,
     password_hash TEXT,
+    password_login_disabled BOOLEAN NOT NULL DEFAULT false,
     preferences   TEXT NOT NULL DEFAULT '{}',
     created_at    TIMESTAMPTZ DEFAULT now(),
     updated_at    TIMESTAMPTZ DEFAULT now(),
@@ -226,17 +227,17 @@ CREATE TABLE group_project_grants (
     role_level INTEGER NOT NULL,
     granted_by BIGINT,
     granted_at TIMESTAMPTZ DEFAULT now(),
-    -- AQU-1813: false = this attachment still means every target lane, including
-    -- one created later (Codex attaches before the content sweep builds lanes).
-    -- true = group_project_lanes is the whole set, and a lane created later
-    -- stays off until someone edits the attachment.
-    lanes_explicit BOOLEAN NOT NULL DEFAULT false,
+    -- AQU-1813 / AQU-2355 (0214): always true. group_project_lanes is the
+    -- whole set of lanes the attachment covers, and a lane created later stays
+    -- off until someone adds it. (false meant "every lane, forever"; 0214
+    -- converted those rows to the lanes they covered.)
+    lanes_explicit BOOLEAN NOT NULL DEFAULT true,
     PRIMARY KEY (group_id, project_id)
 );
 
--- The lanes checked on an explicit team attachment (AQU-1813). Empty when
--- lanes_explicit is false. All checks the lanes that exist at that moment;
--- it does not keep watching for new ones.
+-- The lanes a team attachment covers (AQU-1813, AQU-2355). Attaching with
+-- "all" stores the lanes that exist at that moment; it does not keep watching
+-- for new ones.
 CREATE TABLE IF NOT EXISTS group_project_lanes (
     group_id   BIGINT NOT NULL,
     project_id TEXT NOT NULL,
@@ -364,6 +365,14 @@ CREATE TABLE project_settings (
     -- every source import, so it joins this projection rather than being the
     -- one write-path read that reopens the blob (db/shared/import-floor.ts).
     wp_import_min_role JSONB GENERATED ALWAYS AS ((settings::jsonb) -> 'importMinRole') STORED,
+    -- AQU-2309 (0205): who may set, rename, resize and remove hand-set
+    -- milestones. Absent reads as maintainer (db/shared/milestone-floor.ts).
+    -- The events route reads this column instead of the settings blob.
+    wp_milestone_floor JSONB GENERATED ALWAYS AS ((settings::jsonb) -> 'milestoneFloor') STORED,
+    -- AQU-2647 (0212): who may edit source text, hide a cell, and split a line
+    -- at quotes. Absent reads as maintainer (db/shared/source-text-floor.ts).
+    -- The events route reads this column instead of the settings blob.
+    wp_source_text_floor JSONB GENERATED ALWAYS AS ((settings::jsonb) -> 'sourceTextFloor') STORED,
     -- AQU-1771 (0174): this project's own, stricter-only floors for who sees
     -- its member list and each member's progress — read on every roster and
     -- named-progress check (members, mentions, assignments, activity), so they
@@ -388,6 +397,30 @@ CREATE TABLE project_settings (
     auto_propagate_repetitions TEXT GENERATED ALWAYS AS ((settings::jsonb)->>'autoPropagateRepetitions') STORED
 );
 CREATE INDEX project_settings_agent_react ON project_settings(project_id) WHERE agent_react;
+
+-- 0210 (AQU-2719): the authored living-memory entries, moved OFF the blob
+-- above and onto rows — the same move terminology made onto `concepts` in
+-- 0084, and for the same reasons: a whole-array key can only ever express
+-- "here is the entire list", so every save rewrote it from the writer's stale
+-- snapshot, and every unrelated settings read paid to parse it. Keyed on the
+-- entry's own client-minted id, so the move and the save path are idempotent
+-- without a lock. `sort_index` carries the array order the blob expressed.
+--
+-- Readers never assume these rows exist: the settings read merges them with
+-- whatever is still under the blob key, so an un-migrated project, a
+-- half-migrated one, and an entry the move refused to carry all read
+-- correctly (db/shared/living-memory-entries.ts).
+CREATE TABLE project_living_memory_entries (
+    entry_id   TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    kind       TEXT NOT NULL DEFAULT 'standard',
+    text       TEXT NOT NULL,
+    author     TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT '',
+    sort_index INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX project_living_memory_entries_project_idx
+    ON project_living_memory_entries (project_id, sort_index);
 
 -- 0158 (AQU-1846): the react watcher's per-project bookmark and its
 -- round-robin stamp. Deliberately NOT in the settings blob: persisting the
@@ -750,6 +783,30 @@ CREATE TABLE IF NOT EXISTS feedback_routes (
 );
 CREATE INDEX IF NOT EXISTS idx_feedback_routes_org ON feedback_routes(org_id);
 
+-- Addresses we no longer send mail to (migration 0220). auth-worker's cron
+-- copies permanent failures from Cloudflare's send log here; both workers drop
+-- these recipients before sending (db/shared/email-suppressions.ts). Active
+-- while cleared_at is NULL or older than last_failed_at.
+CREATE TABLE IF NOT EXISTS email_suppressions (
+    email           TEXT PRIMARY KEY,
+    reason          TEXT NOT NULL,
+    detail          TEXT,
+    last_sender     TEXT,
+    last_subject    TEXT,
+    first_failed_at TIMESTAMPTZ NOT NULL,
+    last_failed_at  TIMESTAMPTZ NOT NULL,
+    cleared_at      TIMESTAMPTZ,
+    cleared_by      BIGINT REFERENCES users(id) ON DELETE SET NULL
+);
+
+-- When each address last received our mail (migration 0221), from the same send
+-- log. Proves the inbox exists, NOT that the account holder controls it: never
+-- set users.email_verified_at from it.
+CREATE TABLE IF NOT EXISTS email_deliveries (
+    email             TEXT PRIMARY KEY,
+    last_delivered_at TIMESTAMPTZ NOT NULL
+);
+
 CREATE TABLE files (
     id             TEXT PRIMARY KEY,
     project_id     TEXT NOT NULL,
@@ -789,6 +846,9 @@ CREATE TABLE files (
     -- AQU-2459: head of the file's revision chain (migration 0197). NULL =
     -- legacy materialized file; set once the revisions route adopts it.
     head_revision_n INTEGER,
+    -- AQU-2459 Phase B (migration 0216): TRUE when source cells live solely in
+    -- the head R2 revision manifest rather than as N rows in `cells`.
+    source_virtual BOOLEAN NOT NULL DEFAULT FALSE,
     UNIQUE (id, project_id)
 );
 
@@ -804,6 +864,9 @@ CREATE TABLE cells (
     anchor_cell_id    TEXT,
     event_id          TEXT NOT NULL,
     source_event_id   TEXT,
+    -- AQU-2459 Phase B (migration 0216): 122-bit content hash of the source
+    -- unit this target cell was committed or repinned against.
+    source_content_hash TEXT,
     last_editor       TEXT,
     last_edit_at      BIGINT NOT NULL,
     validated         INTEGER NOT NULL DEFAULT 0,
@@ -1038,6 +1101,12 @@ CREATE TABLE cell_audio_validators (
     -- every row that predates the backfill (AQU-1616); not part of the PK,
     -- because (take, person) is already unique without it.
     lane_id    TEXT,
+    -- AQU-2733 (migration 0217): the app cast this vote by itself for the
+    -- recorder of a fresh take; not a person's verdict on the words, so the
+    -- transcript check does not count it. A later vote replaces the row.
+    -- Votes cast before 0217 shipped are marked by the one-time data fix
+    -- db/postgres/rollout/aqu2733-validators-auto-backfill.sql.
+    auto       BOOLEAN NOT NULL DEFAULT false,
     PRIMARY KEY (project_id, file_id, cell_id, audio_id, username)
 );
 
@@ -1073,6 +1142,12 @@ CREATE TABLE cell_audio (
     asr_text           TEXT,
     asr_model          TEXT,
     transcript_ai      TEXT,
+    -- AQU-2733 (migration 0217): whose words the transcript is. true: a
+    -- person saved them; false: a transcription or an AI cleanup wrote them;
+    -- NULL: written before 0217 (the app falls back to comparing with what
+    -- ASR heard). Every attach that writes words sets it; one without words
+    -- (a trim) leaves it.
+    transcript_by_person BOOLEAN,
     selected           INTEGER NOT NULL DEFAULT 0,
     deleted            INTEGER NOT NULL DEFAULT 0,
     event_id           TEXT NOT NULL,
@@ -1155,6 +1230,17 @@ CREATE TABLE cell_audio (
     gain_db            REAL,
     fade_in_ms         BIGINT,
     fade_out_ms        BIGINT,
+    -- AQU-2664 (0211): the recording's loudness (LUFS, -70 = silent) and true
+    -- peak (dBTP), measured once by cell.audio.measure (fill-only); and the
+    -- loudness it is evened out to, only by cell.audio.even (NULL = not evened;
+    -- its own stage before gain_db and the fades, which it never writes).
+    -- The correction is worked out from these; the recording never changes.
+    loudness_lufs      REAL,
+    true_peak_db       REAL,
+    -- the window of the recording the reading measured (to NULL = the end)
+    loudness_from_ms   BIGINT,
+    loudness_to_ms     BIGINT,
+    even_target_lufs   REAL,
     PRIMARY KEY (project_id, file_id, cell_id, audio_id)
 );
 
@@ -1341,6 +1427,8 @@ CREATE TABLE concepts (
     match_options  JSONB,
     -- AQU-1693 (0166): {"acai": "<ACAI entity id>"}; NULL or {} = not linked.
     external_ids   JSONB,
+    -- 0214: {"phonetic": "...", "audioId": "..."}; NULL or {} = none.
+    pronunciation  JSONB,
     created_by     TEXT,
     created_at     BIGINT NOT NULL,
     updated_at     BIGINT NOT NULL,
@@ -1380,6 +1468,10 @@ CREATE TABLE assignment_cells (
     assignment_id TEXT NOT NULL,
     file_id       TEXT NOT NULL,
     cell_id       TEXT NOT NULL,
+    -- AQU-2459 Phase B: grouping columns carried for virtual source files.
+    canonical_ref TEXT,
+    start_ms      INTEGER,
+    type          TEXT,
     PRIMARY KEY (assignment_id, file_id, cell_id)
 );
 
@@ -1488,6 +1580,11 @@ CREATE INDEX idx_cell_audio_file ON cell_audio(project_id, file_id) WHERE delete
 -- AQU-1591 (migration 0135): the lane-scoped form of the index above — the
 -- per-file audio read and the progress audio CTE both filter on the lane now.
 CREATE INDEX idx_cell_audio_lane ON cell_audio(project_id, file_id, lane_id) WHERE deleted = 0;
+-- AQU-2682 (0206, 0207): has any take, live or removed, named this recording?
+-- By its id, and by the stored recording its url plays (only `frontier-audio://`
+-- urls name one, so an outside link of any length is never in the index).
+CREATE INDEX idx_cell_audio_name ON cell_audio(project_id, file_id, audio_id);
+CREATE INDEX idx_cell_audio_stored_url ON cell_audio(project_id, file_id, url) WHERE url LIKE 'frontier-audio://%';
 CREATE INDEX idx_cell_word_morph_file ON cell_word_morph(project_id, file_id);
 CREATE INDEX idx_cell_word_morph_lemma ON cell_word_morph(lemma) WHERE lemma IS NOT NULL;
 CREATE INDEX idx_cell_bt_cell ON cell_backtranslations(project_id, file_id, cell_id, created_at DESC);
@@ -1711,6 +1808,11 @@ CREATE TABLE IF NOT EXISTS project_member_lane_roles (
     role_level INTEGER NOT NULL,
     granted_by BIGINT,
     granted_at TIMESTAMPTZ DEFAULT now(),
+    -- 0215 (AQU-2355): the team this row exists because of. NULL = a direct
+    -- grant (and every row written before 0215). Removing someone from that
+    -- team, or unlinking the team from the lane, removes the row unless another
+    -- of their teams still covers the lane.
+    team_group_id BIGINT,
     PRIMARY KEY (project_id, user_id, lane)
 );
 CREATE INDEX IF NOT EXISTS idx_pmlr_project_user
@@ -2929,6 +3031,7 @@ ALTER TABLE project_member_lane_roles ADD CONSTRAINT project_member_lane_roles_l
 -- AQU-1352 P1 (migration 0119): one read shape for every org/project grant.
 -- Lane and file scopes are not included. Platform admin is env-driven, not a row.
 -- 0121: security_invoker (keeps the AQU-289 RLS backstop) + team-scope rows.
+-- AQU-2357: created_by is history. The creator's Owner grant is a project_members row.
 CREATE OR REPLACE VIEW access_grants WITH (security_invoker = true) AS
   SELECT om.user_id::BIGINT            AS user_id,
          'org'::TEXT                   AS scope_type,
@@ -2950,12 +3053,6 @@ CREATE OR REPLACE VIEW access_grants WITH (security_invoker = true) AS
          gpg.granted_by::BIGINT, gpg.granted_at
     FROM group_project_grants gpg
     JOIN group_members gm ON gm.group_id = gpg.group_id
-  UNION ALL
-  SELECT p.created_by::BIGINT, 'project'::TEXT, p.id::TEXT,
-         700::INT, 'creator'::TEXT, NULL::BIGINT,
-         NULL::BIGINT, p.created_at
-    FROM projects p
-   WHERE p.created_by IS NOT NULL
   UNION ALL
   SELECT gm.user_id::BIGINT, 'team'::TEXT, gm.group_id::TEXT,
          gm.role_level::INT, 'direct'::TEXT, NULL::BIGINT,
@@ -3288,3 +3385,67 @@ CREATE TABLE email_change_requests (
 
 ALTER TABLE users ADD COLUMN email_changed_at TIMESTAMPTZ;
 ALTER TABLE password_reset_tokens ADD COLUMN email_at_issue TEXT;
+
+-- AQU-2631: optional account settings protection; never a login requirement.
+CREATE TABLE IF NOT EXISTS account_security (
+ user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ deployment TEXT NOT NULL,
+ generation TEXT NOT NULL,
+ secret_enc TEXT NOT NULL,
+ enabled BOOLEAN NOT NULL DEFAULT false,
+ setup_session TEXT NOT NULL,
+ expires_at TIMESTAMPTZ NOT NULL,
+ confirmed_step BIGINT,
+ last_step BIGINT NOT NULL DEFAULT -1,
+ recovery_hashes JSONB NOT NULL DEFAULT '[]',
+ PRIMARY KEY(user_id,deployment)
+);
+CREATE TABLE IF NOT EXISTS account_security_grants (
+ user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ deployment TEXT NOT NULL,
+ session_key TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('primary','google','factor')),
+ generation TEXT NOT NULL,
+ expires_at TIMESTAMPTZ NOT NULL,
+ PRIMARY KEY(user_id,deployment,session_key,kind)
+);
+CREATE TABLE IF NOT EXISTS account_security_attempts (
+ user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ deployment TEXT NOT NULL,
+ started_at TIMESTAMPTZ NOT NULL,
+ attempts INTEGER NOT NULL,
+ PRIMARY KEY(user_id,deployment)
+);
+
+-- 0219_org_created_accounts.sql: who made an account for someone else, and for
+-- which organization; and how a set-password link reached its holder. See the
+-- migration for the rules (auth-worker routes/org-accounts.ts enforces them).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS created_by_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS created_in_org_id BIGINT;
+ALTER TABLE password_reset_tokens ADD COLUMN IF NOT EXISTS origin TEXT;
+-- An admin approval references the account factor without copying its seed.
+ALTER TABLE admin_totp ADD COLUMN IF NOT EXISTS account_generation TEXT;
+
+-- 0225_courseware.sql: user-scoped Aquilla Courseware lesson progress and
+-- immutable official Frontier R&D completion certificates.
+CREATE TABLE IF NOT EXISTS course_lesson_progress (
+    user_id          BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    lesson_id        TEXT NOT NULL,
+    video_watched_at TIMESTAMPTZ,
+    quiz_passed_at   TIMESTAMPTZ,
+    completed_at     TIMESTAMPTZ,
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, lesson_id)
+);
+
+CREATE TABLE IF NOT EXISTS course_certificates (
+    id             TEXT PRIMARY KEY,
+    user_id        BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    scope          TEXT NOT NULL,
+    recipient_name TEXT NOT NULL,
+    issued_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (user_id, scope)
+);
+
+CREATE INDEX IF NOT EXISTS idx_course_certificates_user_id
+    ON course_certificates (user_id);

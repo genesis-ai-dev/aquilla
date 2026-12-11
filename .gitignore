@@ -77,6 +77,9 @@ e2e/recordings/output/
 .wrangler-e2e-registry/
 .wrangler-e2e-registry-*/
 
+# Biblica Codex migration reports (translations and cached Align styles answers)
+.codex-migration/
+
 # legacy-migration change-detection state
 .migrate-state.json
 /.superpowers
@@ -111,6 +114,8 @@ ds-bundle/
 # AQU-832 — generated i18n translator hand-off bundle (pnpm i18n:export)
 i18n-export/
 i18n-todo/
+# the file a reviewer corrects (pnpm i18n:review); it comes back by hand, not by commit
+i18n-review/
 
 # Google OAuth credential downloads — never commit
 client_secret*.json

@@ -2,22 +2,48 @@ name: Risk labels
 
 # Labels every pull request into dev with the production risk areas its
 # files touch (`risk:events`, `risk:auth`, `risk:offline-sync`,
-# `risk:migration`, `risk:infra`, and the noted-only `risk:export`,
-# `risk:sync`), from the one file map in scripts/release-risk.mjs. A PR
-# carrying a holding area is kept off the hourly release line by
-# scripts/release-plan.mjs until a person adds `release:approved`; see
-# docs/RELEASE-RISK-GATES.md. The planner classifies the merged diff itself,
-# so these labels inform people and route review; they are not the gate.
+# `risk:migration`, `risk:infra`, `risk:release-tooling`, `risk:deps`, and
+# the noted-only `risk:export`, `risk:sync`, `risk:ci`), from the one file map
+# in scripts/release-risk.mjs. A PR carrying a holding area is kept off the
+# release line by scripts/release-plan.mjs until that area's gate check below
+# concludes `success` on its head, or a person adds `release:approved` (which
+# clears risk holds only, never a QA walk hold); see docs/RELEASE-RISK-GATES.md.
+#
+# "Needs a person" (a changed golden, a non-additive migration, an intentional
+# plan diff, a non-version dependency change, or an ungated `infra` area) is
+# reported as a `neutral` Check Run rather than a red job failure: a red check
+# here always means something broken to fix, while `neutral` keeps the hold on
+# until a person reviews and adds `release:approved` (`passedGates` in
+# scripts/release-plan-walk.mjs lifts a hold ONLY on `conclusion === "success"`).
+#
+# Job names (`*-check`) are deliberately distinct from the Check Run names read
+# by `AREA_GATES` (`replay-gate`, `auth-matrix`, `offline-gate`, `migration-gate`,
+# `plan-diff`, `deps-gate`) so a green job never overwrites a `neutral` verdict.
+#
+# Who holds what (pen test 2026-12-11, infrastructure & deployment):
+# - The gate jobs run the PR's own code (its install scripts, its tests, its
+#   planner), so they get a read-only token and `persist-credentials: false`.
+#   A `success` check run from `github-actions` is what lifts a hold
+#   (release-plan-walk.mjs GATE_PRODUCER), so the token that can post one
+#   must never be reachable from PR code: not in `.git/config`, not in an
+#   env var, and not in a later step of the same job, which PR code can
+#   reach through $GITHUB_PATH / $GITHUB_ENV.
+# - The real-project corpora come from R2 with CLOUDFLARE_API_TOKEN. Each
+#   job fetches them with the BASE commit's script and packages, before any
+#   PR code runs in that job, and copies them into the PR checkout. They are
+#   never uploaded as an artifact: this repository is public.
+# - `post-gates` posts every verdict. It runs nothing from the PR: it checks
+#   out base, fetches the PR's merge commit as a tree to diff the goldens,
+#   and reads the gate jobs' results.
 
 on:
   pull_request:
     branches: [dev]
     types: [opened, synchronize, reopened]
 
+# Each job asks for what it needs; see "Who holds what" above.
 permissions:
   contents: read
-  pull-requests: write
-  checks: read
 
 concurrency:
   group: risk-label-${{ github.event.pull_request.number }}
@@ -26,14 +52,22 @@ concurrency:
 jobs:
   label:
     runs-on: ubuntu-latest
+    # Runs base code only: labels the PR and posts the `risk-review` check.
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: read
+      checks: write
     outputs:
       areas: ${{ steps.label.outputs.areas }}
+      ungated: ${{ steps.label.outputs.ungated }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # The classifier runs from the base branch, so a PR cannot
           # relabel itself by editing the file map in the same change.
           ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 22
@@ -48,74 +82,99 @@ jobs:
             echo "scripts/release-risk-label.mjs is not on the base branch yet; nothing to classify"
             echo "holds=false" >> "$GITHUB_OUTPUT"
             echo "areas=" >> "$GITHUB_OUTPUT"
+            echo "ungated=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           node scripts/release-risk-label.mjs "$PR_NUMBER"
+      - if: steps.label.outputs.ungated != '' && github.event.pull_request.head.repo.full_name == github.repository
+        name: Report needs-a-person status for ungated holding areas
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          UNGATED: ${{ steps.label.outputs.ungated }}
+        run: |
+          if [ -f scripts/release-risk-check.mjs ]; then
+            node scripts/release-risk-check.mjs \
+              --name risk-review \
+              --sha "$HEAD_SHA" \
+              --conclusion neutral \
+              --title "Needs a person: touches ${UNGATED}" \
+              --summary "This PR touches ungated holding area(s) (\`${UNGATED}\`). Review the diff and add \`release:approved\` to clear the risk hold (QA walk rules still apply)."
+          fi
       - if: steps.label.outputs.holds == 'true'
         env:
           AREAS: ${{ steps.label.outputs.areas }}
         run: |
-          echo "### Off the hourly line until a person approves" >> "$GITHUB_STEP_SUMMARY"
-          echo "Areas: $AREAS. After manual QA, add the \`release:approved\` label." >> "$GITHUB_STEP_SUMMARY"
+          echo "### Off the release line until its gates are green or a person approves" >> "$GITHUB_STEP_SUMMARY"
+          echo "Areas: $AREAS. Each area with a gate check below ships once its gate concludes \`success\`; \`neutral\` (needs a person) and \`infra\` wait for a person to add \`release:approved\` (risk holds only)." >> "$GITHUB_STEP_SUMMARY"
 
   # The events gate (docs/RELEASE-RISK-GATES.md "Replay gate"). Runs only for a
   # PR that touches the events area, on the PR's own head: the corpus of real
   # projects (fetched from R2) plus the synthetic ones replay through this
-  # build's rebuild to the committed golden projection. Green here lifts the
-  # `events` hold in scripts/release-plan.mjs (AREA_GATES), so the job's name
-  # is the check name the planner reads. The job also fails when golden.json
-  # changed in the PR: a projection change on purpose still goes to a person.
-  replay-gate:
+  # build's rebuild to the committed golden projection. Posts `replay-gate`
+  # check run (`success` when golden is unchanged; `neutral` when golden changed
+  # on purpose so a person reviews it without turning checks red).
+  replay-check:
     needs: label
+    permissions:
+      contents: read
     if: contains(needs.label.outputs.areas, 'events')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 22
           cache: pnpm
           cache-dependency-path: sync-worker/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-        working-directory: sync-worker
-      - name: Fetch the real-project corpora from R2
+      - name: Install the base commit's sync-worker packages (for its wrangler)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/corpus-base" "$BASE_SHA"
+          cd "$RUNNER_TEMP/corpus-base/sync-worker"
+          pnpm install --frozen-lockfile
+      # Before any PR code runs in this job: PR code (an install script, a
+      # test) could put a `node` or `npx` of its own on $GITHUB_PATH, and the
+      # PR's lockfile chooses the wrangler binary. This token deploys
+      # production (deploy-workers.yml uses the same secret).
+      - name: Fetch the real-project corpora from R2 with the base commit's script
+        working-directory: ${{ runner.temp }}/corpus-base
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: 6a80496d1e59948a9cbaa3c643ba81d7
         run: node scripts/replay-corpus.mjs fetch
+      - name: Copy the corpora into the PR checkout
+        run: |
+          mkdir -p sync-worker/replay-corpus/cache
+          cp -R "$RUNNER_TEMP/corpus-base/sync-worker/replay-corpus/cache/." sync-worker/replay-corpus/cache/
+      - run: pnpm install --frozen-lockfile
+        working-directory: sync-worker
       - name: Replay every corpus against this build
         env:
           REPLAY_CORPUS_REQUIRED: "1"
         run: pnpm exec vitest run src/__tests__/replay-corpus.test.ts
         working-directory: sync-worker
-      - name: A changed golden means the projection changed on purpose; a person reviews it
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if ! git diff --quiet "$BASE_SHA" HEAD -- sync-worker/replay-corpus/golden.json; then
-            echo "::error file=sync-worker/replay-corpus/golden.json::golden.json changed in this PR: the replay gate stays red so the hold stays on. Review the golden diff and add release:approved." 
-            exit 1
-          fi
 
   # The auth gate (docs/RELEASE-RISK-GATES.md "Gates"). Runs only for a PR
-  # that touches the auth area, on the PR's own head: every (principal ×
-  # guarded route) request goes through both workers' handlers against a
-  # PGlite fixture and must answer the status the committed goldens pin.
-  # Green here lifts the `auth` hold in scripts/release-plan.mjs (AREA_GATES),
-  # so the job's name is the check name the planner reads. The job also fails
-  # when either golden.json changed in the PR: a permission change on purpose
-  # still goes to a person.
-  auth-matrix:
+  # that touches the auth area, on the PR's own head. Posts `auth-matrix`
+  # check run (`success` when goldens are unchanged; `neutral` when a golden
+  # changed on purpose so a person reviews it without turning checks red).
+  auth-check:
     needs: label
+    permissions:
+      contents: read
     if: contains(needs.label.outputs.areas, 'auth')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
@@ -125,13 +184,6 @@ jobs:
             pnpm-lock.yaml
             auth-worker/pnpm-lock.yaml
             sync-worker/pnpm-lock.yaml
-      # Both workers import repo-root source (auth-worker's legacy-user
-      # migration service reaches src/lib/migrate, whose ids.ts needs `uuid`;
-      # sync-worker's read routes reach src/lib too), and those modules resolve
-      # their packages from the ROOT node_modules. Without this install the
-      # auth-worker half died on "Cannot find package 'uuid'" before running a
-      # test — on every risk:auth PR since the gate landed. Same three installs
-      # as ci.yml's auth-worker-tests / sync-worker-tests.
       - run: pnpm install --frozen-lockfile
       - run: pnpm install --frozen-lockfile
         working-directory: auth-worker
@@ -143,11 +195,356 @@ jobs:
       - name: Auth matrix, sync-worker half (sync tokens, PATs, admin bearer)
         run: pnpm exec vitest run src/__tests__/permission-matrix.test.ts
         working-directory: sync-worker
-      - name: A changed golden means a permission answer changed on purpose; a person reviews it
+
+  # The offline-sync gate (docs/RELEASE-RISK-GATES.md "Gates"). Posts
+  # `offline-gate` check run (`success` or `neutral` when golden changed).
+  offline-check:
+    needs: label
+    permissions:
+      contents: read
+    if: contains(needs.label.outputs.areas, 'offline-sync')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Every scripted fault, against the real outbox
+        run: pnpm vitest run src/lib/sync/offline-gate/offline-gate.test.ts
+
+  # The migration gate (scripts/gate-migration.ts). Real errors (edited/removed
+  # migration, SQL failure, schema.sql drift, or broken base replay/auth on an
+  # additive migration) fail RED. A clean, drift-free non-additive migration
+  # posts `migration-gate` as `neutral` ("Needs a person") without turning red.
+  migration-check:
+    needs: label
+    permissions:
+      contents: read
+    if: contains(needs.label.outputs.areas, 'migration')
+    runs-on: ubuntu-latest
+    # Set by base code reading the PR's files; no PR code runs in this job.
+    outputs:
+      status: ${{ steps.mig.outputs.status }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            auth-worker/pnpm-lock.yaml
+            sync-worker/pnpm-lock.yaml
+      - name: Check out the base commit beside the PR, with its own packages
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if ! git diff --quiet "$BASE_SHA" HEAD -- auth-worker/permission-matrix/golden.json sync-worker/permission-matrix/golden.json; then
-            echo "::error::permission-matrix/golden.json changed in this PR: the auth-matrix gate stays red so the hold stays on. Review the golden diff and add release:approved."
-            exit 1
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE_SHA"
+          cd "$RUNNER_TEMP/base"
+          test -f scripts/gate-migration.ts || { echo "::error::scripts/gate-migration.ts is not on the base branch yet; this PR waits for a person"; exit 1; }
+          pnpm install --frozen-lockfile
+          (cd auth-worker && pnpm install --frozen-lockfile)
+          (cd sync-worker && pnpm install --frozen-lockfile)
+      - name: Additive statements only, and the result is schema.sql
+        id: mig
+        working-directory: ${{ runner.temp }}/base
+        run: |
+          set +e
+          pnpm exec tsx scripts/gate-migration.ts check . "$GITHUB_WORKSPACE"
+          rc=$?
+          set -e
+          if [ "$rc" -eq 0 ]; then
+            echo "status=additive" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" -eq 3 ]; then
+            echo "status=needs_person" >> "$GITHUB_OUTPUT"
+          else
+            exit "$rc"
+          fi
+      - name: Put the PR's schema under the base commit's code, keeping the base's own beside it
+        if: steps.mig.outputs.status == 'additive'
+        run: |
+          cp "$RUNNER_TEMP/base/db/postgres/schema.sql" "$RUNNER_TEMP/base-schema.sql"
+          cp db/postgres/schema.sql "$RUNNER_TEMP/base/db/postgres/schema.sql"
+      - name: Fetch the real-project corpora from R2
+        if: steps.mig.outputs.status == 'additive'
+        working-directory: ${{ runner.temp }}/base
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 6a80496d1e59948a9cbaa3c643ba81d7
+        run: node scripts/replay-corpus.mjs fetch
+      - name: The base commit's replay corpus and sync-worker matrix, on the new schema
+        if: steps.mig.outputs.status == 'additive'
+        working-directory: ${{ runner.temp }}/base/sync-worker
+        env:
+          REPLAY_CORPUS_REQUIRED: "1"
+          REPLAY_BASELINE_SCHEMA: ${{ runner.temp }}/base-schema.sql
+        run: pnpm exec vitest run src/__tests__/replay-corpus.test.ts src/__tests__/permission-matrix.test.ts
+      - name: The base commit's auth-worker matrix, on the new schema
+        if: steps.mig.outputs.status == 'additive'
+        working-directory: ${{ runner.temp }}/base/auth-worker
+        run: pnpm exec vitest run src/__tests__/permission-matrix.test.ts
+
+  # The release-tooling gate (scripts/gate-plan-diff.mjs). Base tests +
+  # unchanged plan output posts `plan-diff` as `success`; an intentional change
+  # in release-plan output posts `plan-diff` as `neutral` ("Needs a person").
+  plan-diff-check:
+    needs: label
+    # Read-only: gate-plan-diff.mjs runs the PR's own planner with this token
+    # in its environment, for the walk and gate lookups.
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: read
+    if: contains(needs.label.outputs.areas, 'release-tooling')
+    runs-on: ubuntu-latest
+    # Both come from running the PR's own scripts, so the PR can steer them;
+    # that is true of any behavioural gate on code the PR controls, and is
+    # why this gate only ever covers `plan-diff` itself.
+    outputs:
+      base_tests: ${{ steps.base_tests.outputs.status }}
+      diff: ${{ steps.diff.outputs.status }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Fetch tags, dev and release branches, and check out the base commit beside the PR
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch origin --tags
+          git fetch origin 'refs/heads/dev:refs/remotes/origin/dev' 'refs/heads/release/*:refs/remotes/origin/release/*'
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE_SHA"
+          test -f "$RUNNER_TEMP/base/scripts/gate-plan-diff.mjs" || { echo "::error::scripts/gate-plan-diff.mjs is not on the base branch yet; this PR waits for a person"; exit 1; }
+      - name: The base commit's tests, against this PR's scripts
+        id: base_tests
+        run: |
+          git -C "$RUNNER_TEMP/base" ls-files 'scripts/release-*.test.*' | while read -r file; do
+            cp "$RUNNER_TEMP/base/$file" "$file"
+          done
+          set +e
+          pnpm vitest run scripts/release-
+          rc=$?
+          set -e
+          if [ "$rc" -eq 0 ]; then
+            echo "status=same" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=needs_person" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Same plan, same cut, same deploy decision on today's queue
+        id: diff
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WALK_TRUSTED_LOGINS: ${{ vars.WALK_TRUSTED_LOGINS }}
+          WALK_POLICY: ${{ vars.WALK_POLICY }}
+          AUTO_MIGRATE: ${{ vars.AUTO_MIGRATE }}
+          JEV_TRUSTED_LOGINS: ${{ vars.JEV_TRUSTED_LOGINS }}
+        run: |
+          git config user.name "aquilla-release-bot"
+          git config user.email "release-bot@aquilla.app"
+          set +e
+          node "$RUNNER_TEMP/base/scripts/gate-plan-diff.mjs" "$RUNNER_TEMP/base" .
+          rc=$?
+          set -e
+          if [ "$rc" -eq 0 ]; then
+            echo "status=same" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" -eq 1 ]; then
+            echo "status=needs_person" >> "$GITHUB_OUTPUT"
+          else
+            exit "$rc"
+          fi
+
+  # The dependency gate (scripts/gate-deps.mjs). Real test failures fail RED;
+  # non-version/engine manifest changes or changed goldens post `deps-gate` as
+  # `neutral` ("Needs a person") without turning checks red.
+  deps-check:
+    needs: label
+    permissions:
+      contents: read
+    if: contains(needs.label.outputs.areas, 'deps')
+    runs-on: ubuntu-latest
+    # Set by base code before any PR package is installed.
+    outputs:
+      manifest: ${{ steps.manifest.outputs.status }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            auth-worker/pnpm-lock.yaml
+            sync-worker/pnpm-lock.yaml
+      - name: Only versions changed, and not the test engine's
+        id: manifest
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE_SHA"
+          test -f "$RUNNER_TEMP/base/scripts/gate-deps.mjs" || { echo "::error::scripts/gate-deps.mjs is not on the base branch yet; this PR waits for a person"; exit 1; }
+          set +e
+          node "$RUNNER_TEMP/base/scripts/gate-deps.mjs" "$RUNNER_TEMP/base" .
+          rc=$?
+          set -e
+          if [ "$rc" -eq 0 ]; then
+            echo "status=versions_only" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" -eq 1 ]; then
+            echo "status=needs_person" >> "$GITHUB_OUTPUT"
+          else
+            exit "$rc"
+          fi
+      - name: Install the base commit's sync-worker packages (for its wrangler)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/corpus-base" "$BASE_SHA"
+          cd "$RUNNER_TEMP/corpus-base/sync-worker"
+          pnpm install --frozen-lockfile
+      # Before any PR code runs in this job: PR code (an install script, a
+      # test) could put a `node` or `npx` of its own on $GITHUB_PATH, and the
+      # PR's lockfile chooses the wrangler binary. This token deploys
+      # production (deploy-workers.yml uses the same secret).
+      - name: Fetch the real-project corpora from R2 with the base commit's script
+        working-directory: ${{ runner.temp }}/corpus-base
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 6a80496d1e59948a9cbaa3c643ba81d7
+        run: node scripts/replay-corpus.mjs fetch
+      - name: Copy the corpora into the PR checkout
+        run: |
+          mkdir -p sync-worker/replay-corpus/cache
+          cp -R "$RUNNER_TEMP/corpus-base/sync-worker/replay-corpus/cache/." sync-worker/replay-corpus/cache/
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile
+        working-directory: auth-worker
+      - run: pnpm install --frozen-lockfile
+        working-directory: sync-worker
+      - name: Replay corpus and sync-worker matrix on the new dependency set
+        working-directory: sync-worker
+        env:
+          REPLAY_CORPUS_REQUIRED: "1"
+        run: pnpm exec vitest run src/__tests__/replay-corpus.test.ts src/__tests__/permission-matrix.test.ts
+      - name: Auth-worker matrix on the new dependency set
+        working-directory: auth-worker
+        run: pnpm exec vitest run src/__tests__/permission-matrix.test.ts
+
+  # Posts every gate's verdict as a completed Check Run on the PR head. This
+  # is the only job holding `checks: write` besides `label`, and it runs no
+  # code from the PR: base checkout, no install, and the PR's merge commit
+  # fetched only so `git diff` can compare its goldens with base. A gate job
+  # that failed or was skipped posts nothing, as before (a red job is the
+  # signal). Fork PRs get no verdict: their gates hold until a person
+  # approves, as before.
+  post-gates:
+    needs: [label, replay-check, auth-check, offline-check, migration-check, plan-diff-check, deps-check]
+    if: ${{ !cancelled() && needs.label.result == 'success' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+      - name: Post each gate's verdict
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MERGE_SHA: ${{ github.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPLAY: ${{ needs.replay-check.result }}
+          AUTH: ${{ needs.auth-check.result }}
+          OFFLINE: ${{ needs.offline-check.result }}
+          MIGRATION: ${{ needs.migration-check.result }}
+          MIG_STATUS: ${{ needs.migration-check.outputs.status }}
+          PLAN: ${{ needs.plan-diff-check.result }}
+          BASE_TESTS: ${{ needs.plan-diff-check.outputs.base_tests }}
+          DIFF_STATUS: ${{ needs.plan-diff-check.outputs.diff }}
+          DEPS: ${{ needs.deps-check.result }}
+          MANIFEST_STATUS: ${{ needs.deps-check.outputs.manifest }}
+        run: |
+          set -euo pipefail
+          # The tree the gate jobs tested (refs/pull/N/merge at this run).
+          git fetch --no-tags --depth=1 "$REPO_URL" "$MERGE_SHA"
+          golden_same() { git diff --quiet "$BASE_SHA" "$MERGE_SHA" -- "$@"; }
+          post() {
+            node scripts/release-risk-check.mjs --name "$1" --sha "$HEAD_SHA" --conclusion "$2" --title "$3" --summary "$4"
+          }
+
+          if [ "$REPLAY" = "success" ]; then
+            if golden_same sync-worker/replay-corpus/golden.json; then
+              post replay-gate success "Replay gate passed" "All replay corpora matched the unchanged golden projection."
+            else
+              echo "::notice file=sync-worker/replay-corpus/golden.json::golden.json changed in this PR: needs a person to review the golden diff and add release:approved."
+              post replay-gate neutral "Needs a person: replay golden.json changed" "Replay tests passed, but \`sync-worker/replay-corpus/golden.json\` changed in this PR. Review the golden diff and add \`release:approved\` to clear the events hold."
+            fi
+          fi
+
+          if [ "$AUTH" = "success" ]; then
+            if golden_same auth-worker/permission-matrix/golden.json sync-worker/permission-matrix/golden.json; then
+              post auth-matrix success "Auth matrix passed" "Both worker permission matrices matched the unchanged goldens."
+            else
+              echo "::notice::permission-matrix/golden.json changed in this PR: needs a person to review the golden diff and add release:approved."
+              post auth-matrix neutral "Needs a person: permission-matrix golden changed" "Both permission matrices passed, but a \`permission-matrix/golden.json\` changed in this PR. Review the permission diff and add \`release:approved\` to clear the auth hold."
+            fi
+          fi
+
+          if [ "$OFFLINE" = "success" ]; then
+            if golden_same src/lib/sync/offline-gate/golden.json; then
+              post offline-gate success "Offline gate passed" "All scripted outbox fault scenarios matched the unchanged golden."
+            else
+              echo "::notice file=src/lib/sync/offline-gate/golden.json::golden.json changed in this PR: needs a person to review the golden diff and add release:approved."
+              post offline-gate neutral "Needs a person: offline-gate golden.json changed" "Offline fault tests passed, but \`src/lib/sync/offline-gate/golden.json\` changed in this PR. Review the golden diff and add \`release:approved\` to clear the offline-sync hold."
+            fi
+          fi
+
+          if [ "$MIGRATION" = "success" ]; then
+            if [ "$MIG_STATUS" = "additive" ]; then
+              post migration-gate success "Migration gate passed" "Migration is additive, matches schema.sql, and passes base replay + auth matrices."
+            else
+              post migration-gate neutral "Needs a person: non-additive migration" "Migration matches schema.sql with no drift, but includes non-additive SQL. Review the migration, run \`pnpm neon:apply:prod --snapshot\` when ready, and add \`release:approved\`."
+            fi
+          fi
+
+          if [ "$PLAN" = "success" ]; then
+            if [ "$BASE_TESTS" = "same" ] && [ "$DIFF_STATUS" = "same" ]; then
+              post plan-diff success "Plan diff passed" "Base tests pass and the release plan matches base on today's queue."
+            else
+              post plan-diff neutral "Needs a person: release behavior or plan output changed" "Pinned release tests or plan output on today's queue changed (base_tests=${BASE_TESTS}, plan_diff=${DIFF_STATUS}). Review the diff and add \`release:approved\` to clear the release-tooling hold."
+            fi
+          fi
+
+          if [ "$DEPS" = "success" ]; then
+            if [ "$MANIFEST_STATUS" = "versions_only" ] && golden_same sync-worker/replay-corpus/golden.json auth-worker/permission-matrix/golden.json sync-worker/permission-matrix/golden.json; then
+              post deps-gate success "Deps gate passed" "Only dependency versions changed and replay + auth goldens still hold."
+            else
+              post deps-gate neutral "Needs a person: dependency or golden change" "Tests passed, but non-version/engine dependency fields or a golden changed. Review the diff and add \`release:approved\` to clear the deps hold."
+            fi
           fi

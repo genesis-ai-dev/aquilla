@@ -9,7 +9,7 @@
  * named, left out by default, and taken only when the reader ticks the box.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { ChevronRight } from "lucide-react"
+import { Check, ChevronRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -19,6 +19,7 @@ import {
 import { Field, FieldContent, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { SearchSelect } from "@/components/ui/search-select"
+import { Toggle } from "@/components/ui/toggle"
 import { useT } from "@/lib/i18n/I18nProvider"
 import {
   classifyBatchDraft,
@@ -40,7 +41,7 @@ import {
   type BatchValidateSummary,
   type SummarizeOptions,
 } from "@/lib/review/batch-validate-summary"
-import { WHOLE_BOOK, applyChapterScope } from "@/lib/review/batch-scope"
+import { WHOLE_BOOK, applyChapterScope, chapterAfterWholeBook } from "@/lib/review/batch-scope"
 import { cn } from "@/lib/utils"
 
 export type BatchFileModalRequest =
@@ -97,6 +98,8 @@ export function BatchFileModal({
   const [refreshAi, setRefreshAi] = useState(false)
   const [scope, setScope] = useState<"next" | "all">(request.kind === "draft" ? request.scope : "all")
   const [chapter, setChapter] = useState(initialChapter)
+  // The chapter "Whole book" hands back when it is turned off again.
+  const [chapterBeforeWhole, setChapterBeforeWhole] = useState<string | null>(null)
   // Reset once per opening. A later change to the chapter in view (the table
   // reports it as the reader scrolls) must not wipe a choice already made.
   const openedFor = useRef<BatchFileModalRequest | null>(null)
@@ -116,6 +119,7 @@ export function BatchFileModal({
     setRefreshAi(false)
     setScope(request.kind === "draft" ? request.scope : "all")
     setChapter(chapters.includes(initialChapter) ? initialChapter : (chapters[0] ?? WHOLE_BOOK))
+    setChapterBeforeWhole(null)
   }, [open, request, chapters, initialChapter])
 
   const scopedValidate = useMemo(
@@ -234,13 +238,22 @@ export function BatchFileModal({
   const showDraftScope = request.kind === "draft" && draftIncludedCount > batchSize
   // A whole Bible is a thousand chapters. SearchSelect mounts only the rows
   // in view; a plain Select mounted every one and the menu stalled on open.
+  // The whole book is the button beside the list, not a row at the end of it:
+  // the last of fifty rows (or of a thousand) was a scroll away from a reader
+  // who wanted the book.
   const chapterOptions = useMemo(
-    () => [
-      ...chapters.map((label) => ({ value: label, label })),
-      { value: WHOLE_BOOK, label: t("editor.batchFile.wholeBook") },
-    ],
-    [chapters, t],
+    () => chapters.map((label) => ({ value: label, label })),
+    [chapters],
   )
+  const wholeBook = chapter === WHOLE_BOOK
+  const setWholeBook = (on: boolean) => {
+    if (on) {
+      setChapterBeforeWhole(chapter)
+      setChapter(WHOLE_BOOK)
+    } else {
+      setChapter(chapterAfterWholeBook(chapters, chapterBeforeWhole))
+    }
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -259,12 +272,26 @@ export function BatchFileModal({
               <p className="text-sm font-medium text-foreground">{bookName}</p>
             )}
             {chapters.length > 0 && (
-              <SearchSelect
-                aria-label={t("editor.batchFile.chapterLabel")}
-                options={chapterOptions}
-                value={chapter}
-                onValueChange={setChapter}
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                <Toggle
+                  variant="outline"
+                  pressed={wholeBook}
+                  onPressedChange={setWholeBook}
+                  className="aria-pressed:border-primary aria-pressed:bg-primary/15 aria-pressed:text-primary"
+                >
+                  {wholeBook && <Check data-icon="inline-start" aria-hidden />}
+                  {t("editor.batchFile.wholeBook")}
+                </Toggle>
+                {/* With the whole book on, the list shows its own name and
+                    choosing a chapter from it narrows the run again. */}
+                <SearchSelect
+                  aria-label={t("editor.batchFile.chapterLabel")}
+                  options={chapterOptions}
+                  value={wholeBook ? null : chapter}
+                  onValueChange={setChapter}
+                  placeholder={t("editor.batchFile.chapterLabel")}
+                />
+              </div>
             )}
           </div>
         )}

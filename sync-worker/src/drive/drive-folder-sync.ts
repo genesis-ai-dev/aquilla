@@ -286,6 +286,9 @@ async function syncOneFile(
         artifactSha256: sha,
         stamp: revision.stamp,
         origin: prev ? 'drive' : 'import',
+        // As the Import dialog sends: source cells live in the revision
+        // manifest only, with no `cells` rows.
+        virtual: true,
         units: revision.units,
         ...(prev
           ? { file: fileMeta, artifactId, rawSourceFormat: 'docx' }

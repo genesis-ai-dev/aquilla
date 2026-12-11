@@ -11,6 +11,8 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import JSZip from 'jszip'
 import { makeTestDb } from './helpers/pg-test-db'
+import { makeTestToken } from './helpers/auth'
+import { handleCellsReadRequest } from '../events/cells-read-route'
 import { syncDriveFolderLink, type DriveSyncEnv } from '../drive/drive-folder-sync'
 import { resetServiceAccountTokenCacheForTests } from '../drive/google-auth'
 import { GOOGLE_DOC_MIME } from '../drive/drive-api'
@@ -142,9 +144,17 @@ async function setup(opts: { linkUserId?: number } = {}) {
   const sync = () => syncDriveFolderLink(env, LINK, { fetchFn: drive.fetchFn })
   const fileOf = async () =>
     (await db.prepare('SELECT file_id FROM drive_folder_files WHERE link_id = ? AND drive_file_id = ?').bind(LINK, DOC).first<{ file_id: string }>())?.file_id
-  const sourceCells = async (fileId: string) =>
-    (await rows<{ cell_id: string; file_id: string; side: string; value: string; hidden_at: number | null; sequence_index: number }>('cells'))
-      .filter((c) => c.file_id === fileId && c.side === 'source')
+  // Through the route the editor reads: the source cells live in the revision
+  // manifest, not in `cells` rows.
+  const sourceCells = async (fileId: string) => {
+    const token = await makeTestToken(SECRET, { projectId: PROJECT, fileId, role: 500 })
+    const res = await handleCellsReadRequest(
+      new Request(`https://x/api/v1/projects/${PROJECT}/files/${fileId}/cells?side=source`, { headers: { Authorization: `Bearer ${token}` } }),
+      env as unknown as Parameters<typeof handleCellsReadRequest>[1],
+    )
+    expect(res?.status).toBe(200)
+    return ((await res!.json()) as { cells: Array<{ cellId: string; value: string }> }).cells
+  }
   const revisions = async () => (await rows<{ revision_n: number; origin: string }>('file_revisions')).sort((a, b) => a.revision_n - b.revision_n)
   return { db, rows, env, drive, sync, fileOf, sourceCells, revisions }
 }
@@ -167,6 +177,8 @@ describe('Drive folder sync', () => {
     expect(file).toMatchObject({ name: 'Chapter 1.docx', deleted_at: null, head_revision_n: 1 })
     expect(JSON.parse(file!.meta).aquillaImport.origin).toMatchObject({ provider: 'google-drive', driveFileId: DOC, folderLinkId: LINK })
     expect((await t.sourceCells(fileId!)).map((c) => c.value)).toEqual(['First paragraph.', 'Second paragraph.'])
+    // Virtual, as an Import dialog upload is: no source rows in Postgres.
+    expect((await t.rows<{ file_id: string }>('cells')).filter((c) => c.file_id === fileId)).toEqual([])
     // One revision event, not one source.cell.create per paragraph.
     const kinds = (await t.rows<{ kind: string; file_id: string }>('events')).filter((e) => e.file_id === fileId).map((e) => e.kind)
     expect(kinds.filter((k) => k === 'source.cell.create')).toEqual([])
@@ -204,7 +216,7 @@ describe('Drive folder sync', () => {
     await t.sync()
     const fileId = (await t.fileOf())!
     const before = await t.sourceCells(fileId)
-    const keepId = before.find((c) => c.value === 'Keep me.')!.cell_id
+    const keepId = before.find((c) => c.value === 'Keep me.')!.cellId
     // Upstream: a paragraph inserted at the top, the second one edited.
     await t.drive.put(DOC, 'Chapter 1', ['A new opening.', 'Keep me.', 'Edited text.'])
     const result = await t.sync()
@@ -213,11 +225,11 @@ describe('Drive folder sync', () => {
     expect(result.revised).toEqual(['Chapter 1'])
     const revs = await t.revisions()
     expect(revs.map((r) => [r.revision_n, r.origin])).toEqual([[1, 'import'], [2, 'drive']])
-    const after = (await t.sourceCells(fileId)).filter((c) => c.hidden_at == null)
+    const after = await t.sourceCells(fileId)
     // The unchanged paragraph keeps its cell id — the id a translation hangs
     // on — although a paragraph was inserted above it.
-    expect(after.find((c) => c.value === 'Keep me.')?.cell_id).toBe(keepId)
-    expect(after.map((c) => c.value).sort()).toEqual(['A new opening.', 'Edited text.', 'Keep me.'])
+    expect(after.find((c) => c.value === 'Keep me.')?.cellId).toBe(keepId)
+    expect(after.map((c) => c.value)).toEqual(['A new opening.', 'Keep me.', 'Edited text.'])
   })
 
   it('stops writing when the person who linked the folder is no longer a project lead', async () => {

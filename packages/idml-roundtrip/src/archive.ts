@@ -681,7 +681,7 @@ function validateExtraFields(
 function decodeMemberPath(rawName: Uint8Array, isUtf8: boolean): string {
   if (isUtf8) {
     try {
-      return new TextDecoder("utf-8", { fatal: true }).decode(rawName)
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(rawName)
     } catch {
       fail("INVALID_ZIP", "ZIP member name is not valid UTF-8")
     }

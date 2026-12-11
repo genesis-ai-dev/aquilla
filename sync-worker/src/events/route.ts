@@ -22,12 +22,21 @@
 
 import type { RawEvent } from './types'
 import type { RealtimeMessage, ProjectionTable } from './realtime'
-import { authorize } from './authorize'
+import { authorize, type AuthorizedEvent } from './authorize'
 import { stampToolProvenance } from './tool-provenance'
 import { dispatchEvent, type DispatchOutcome } from './dispatch'
-import { allocateSeqRange, buildSettleSeqRangeStmt } from './event-insert'
-import { CELL_ROW_COLUMNS, mapCellRow, type CellRowOut, type CellRowRaw } from './cell-row-serialize'
+import { allocateSeqRange, buildBulkEventInsertStmt, buildSettleSeqRangeStmt } from './event-insert'
 import {
+  CELL_ROW_COLUMNS,
+  mapCellRow,
+  mapVirtualSourceRowToOut,
+  type CellRowOut,
+  type CellRowRaw,
+} from './cell-row-serialize'
+import {
+  buildBulkContextualDraftReconcileStmt,
+  buildBulkGatedTargetCellCommitStmt,
+  buildBulkSourceCellCreateStmt,
   CHAIN_MUTATING_KINDS,
   fileCountersRecomputeStmt,
   isChainArbitrated,
@@ -37,12 +46,25 @@ import {
   type PersistedEvent,
 } from './event-projection'
 import {
+  getVirtualFileHead,
+  loadProjectVirtualSourceFiles,
+  loadVirtualSourceCellHeads,
+  loadVirtualSourceFile,
+  type LoadedVirtualFile,
+  type ManifestR2Bucket,
+} from '../../../db/shared/virtual-source-store'
+import { buildVirtualFileProgressStmts } from './virtual-progress'
+import {
+  buildBulkChainClaimStmt,
   GENESIS_PARENT_KEY,
   eventQualifiedParentKey,
   qualifyParentKeyBase,
   slotKey,
   type ChainSlot,
 } from './chain-claims'
+import { handleCellEvent } from './handlers/cell-events'
+import { ensureBlankTargetBridgeStmt } from '../../../db/shared/lanes'
+import { firstTargetLaneStmts } from '../../../db/shared/lane-grants'
 import { buildFileProgressPushFrames } from './progress-push'
 import { visibleLanesForRead } from './lane-read-wall'
 import type { FileProgressPushFrame, RecomputedFile } from './progress-push'
@@ -127,6 +149,7 @@ function cellRowsKey(project: string, file: string, cell: string): string {
 async function readEventAppliedRows(
   db: AquillaDb,
   entries: ReadonlyArray<{ eventFrame: { kind: string; project: string; file?: string; cell?: string } }>,
+  r2?: ManifestR2Bucket,
 ): Promise<Map<string, CellRowOut[]> | null> {
   const slots = new Map<string, [string, string, string]>()
   for (const { eventFrame: f } of entries) {
@@ -146,7 +169,7 @@ async function readEventAppliedRows(
   try {
     const result = await db
       .prepare(
-        `SELECT ${CELL_ROW_COLUMNS}, project_id, file_id FROM cells WHERE (project_id, file_id, cell_id) IN (${placeholders})`,
+        `SELECT ${CELL_ROW_COLUMNS}, project_id, file_id FROM cells WHERE (project_id, file_id, cell_id) IN (${placeholders}) AND tombstoned_at IS NULL`,
       )
       .bind(...tuples.flat())
       .all<CellRowRaw & { project_id: string; file_id: string }>()
@@ -156,6 +179,40 @@ async function readEventAppliedRows(
       const mapped = mapCellRow(raw)
       if (bucket) bucket.push(mapped)
       else out.set(key, [mapped])
+    }
+    // AQU-2459 Phase B: a virtual source file has no `side = 'source'` row in
+    // Postgres `cells` (unless manually edited). Without including the live
+    // virtual source row here, `applied[].rows` would carry only the target
+    // row and the client would drop the cell from the editor immediately on
+    // commit!
+    if (r2) {
+      const missingSourceByFile = new Map<string, { projectId: string; fileId: string; cellIds: string[] }>()
+      for (const [key, [projectId, fileId, cellId]] of slots) {
+        const bucket = out.get(key)
+        if (bucket?.some((r) => r.side === 'source')) continue
+        const fk = `${projectId}\0${fileId}`
+        let group = missingSourceByFile.get(fk)
+        if (!group) {
+          group = { projectId, fileId, cellIds: [] }
+          missingSourceByFile.set(fk, group)
+        }
+        group.cellIds.push(cellId)
+      }
+      for (const { projectId, fileId, cellIds } of missingSourceByFile.values()) {
+        const head = await getVirtualFileHead(db, projectId, fileId)
+        if (!head) continue
+        const vf = await loadVirtualSourceFile(db, r2, projectId, fileId, { head })
+        if (!vf) continue
+        for (const cellId of cellIds) {
+          const vrow = vf.byCellId.get(cellId)
+          if (!vrow) continue
+          const key = cellRowsKey(projectId, fileId, cellId)
+          const bucket = out.get(key)
+          const mapped = mapVirtualSourceRowToOut(vrow)
+          if (bucket) bucket.unshift(mapped)
+          else out.set(key, [mapped])
+        }
+      }
     }
   } catch (err) {
     // Best-effort: without rows the client refetches exactly as before.
@@ -253,6 +310,8 @@ export interface EventsRouteEnv {
   BASE_URL?: string
   /** AQU-1415: "1" turns the lane write wall on. Unset keeps additive scopes. */
   LANE_READ_WALL?: string
+  /** AQU-2459 Phase B: R2 bucket holding revision manifests for virtual source files. */
+  SNAPSHOTS?: R2Bucket
   /** PostHog Logs project token; unset (local dev, e2e) makes telemetry a no-op. */
   POSTHOG_KEY?: string
   POSTHOG_HOST?: string
@@ -321,6 +380,19 @@ interface CellKey {
 
 function cellKeyOf(projectId: string, fileId: string, cellId: string): string {
   return `${projectId}\0${fileId}\0${cellId}`
+}
+
+/**
+ * Kinds whose projection writes `UPDATE cells ... WHERE side = 'source'`.
+ * On a virtual source file that row is not in Postgres until this request
+ * seeds it from the manifest. `cast.assign` and `cell.label.set` do not
+ * start with `source.cell.`, so they used to match zero rows: the event
+ * was logged, the cast was saved, and the line stayed unassigned (AQU-2876).
+ */
+function eventSeedsVirtualSourceRow(kind: string): boolean {
+  if (kind === 'source.cell.create') return false
+  if (kind.startsWith('source.cell.')) return true
+  return kind === 'cell.audio.attach' || kind === 'cast.assign' || kind === 'cell.label.set'
 }
 
 /**
@@ -673,6 +745,198 @@ async function prefetchTakeRecorders(
   return recorders
 }
 
+export interface EventsWriteInternalOpts {
+  /** Internal caller (commit.ts) skips post-commit counter/progress recompute
+   *  on non-final chunks of a multi-chunk file apply so full-file progress is
+   *  recomputed once per file instead of once per chunk. Never read from HTTP. */
+  deferFileRecompute?: boolean
+  /** Extra files that must be included in the post-commit recompute pass
+   *  (e.g. final chunk after earlier deferred chunks, even if the final chunk
+   *  had 0 accepted events). */
+  extraRecomputeFiles?: ReadonlyArray<{ projectId: string; fileId: string }>
+}
+
+async function buildFileCounterRecomputeStmts(
+  db: AquillaDb,
+  r2: ManifestR2Bucket | undefined,
+  f: CounterImpact,
+  recomputeTs: number,
+): Promise<AquillaStatement[]> {
+  const virtualStmts = await buildVirtualFileProgressStmts(db, r2, {
+    projectId: f.projectId,
+    fileId: f.fileId,
+    updatedAt: recomputeTs,
+  })
+  if (virtualStmts) return virtualStmts
+  const stmts: AquillaStatement[] = []
+  stmts.push(fileCountersRecomputeStmt(db, f.projectId, f.fileId, recomputeTs))
+  if (f.fullSections) {
+    // A full rebuild supersedes any per-cell section recompute for the
+    // same file, so the touched cell ids are deliberately dropped here.
+    stmts.push(...fullProgressRecomputeStmts(db, f.projectId, f.fileId, recomputeTs))
+  } else {
+    stmts.push(fileProgressRecomputeStmt(db, f.projectId, f.fileId, recomputeTs))
+    if (f.cellIds.size > 0) {
+      stmts.push(
+        sectionsProgressRecomputeStmt(db, f.projectId, f.fileId, recomputeTs, [...f.cellIds]),
+      )
+    }
+  }
+  return stmts
+}
+
+async function runFileCounterRecomputePass(
+  db: AquillaDb,
+  env: EventsRouteEnv,
+  impacts: readonly CounterImpact[],
+  committedCountForLog: number,
+): Promise<Array<{ file: RecomputedFile; recomputeTs: number }>> {
+  const runBatch = (stmts: AquillaStatement[]) =>
+    db.batchPipelined ? db.batchPipelined(stmts) : db.batch(stmts)
+  const recomputedFiles: Array<{ file: RecomputedFile; recomputeTs: number }> = []
+  // Sequential, as the single all-files batch it replaced was: a wide
+  // request must not open one transaction per file at once.
+  for (const impact of impacts) {
+    try {
+      // AQU-1826: coalesced per file across requests. The pass that answers
+      // us always starts after this impact was merged, so the counters are
+      // still correct by the time the request responds.
+      const pass = await coalesceFileCounterRecompute(impact, async (drained) => {
+        const recomputeTs = Date.now()
+        const stmts = await buildFileCounterRecomputeStmts(db, env.SNAPSHOTS, drained, recomputeTs)
+        if (stmts.length === 0) return null
+        await runBatch(stmts)
+        return { recomputeTs, fullSections: drained.fullSections }
+      })
+      // AQU-1832: the pass may have drained other requests' cells along
+      // with ours; the rows it stamped are fresher for them, not wrong,
+      // and the client's revision guard orders them. `fullSections` is the
+      // drained pass's — if any sharer moved section membership, every
+      // section row was rewritten and the frame must say so (`complete`).
+      if (pass) {
+        recomputedFiles.push({
+          file: { projectId: impact.projectId, fileId: impact.fileId, fullSections: pass.fullSections },
+          recomputeTs: pass.recomputeTs,
+        })
+      }
+    } catch (recomputeErr) {
+      // AQU-1832: nothing was rewritten for this file, so nothing is
+      // pushed for it — it was never added to `recomputedFiles`. A frame
+      // built now would publish the PREVIOUS pass's numbers as this
+      // commit's answer, and the client would stop asking for the right
+      // ones. Clients fall back to the read, which is where the self-heal
+      // below becomes visible.
+      //
+      // The events are committed; only the derived counters are behind.
+      // Loud, because a silent miss here is a counter drift nobody can
+      // trace back — but not fatal, and NOT reported as a rejection.
+      console.error(
+        `[events] file counter recompute failed after commit (${committedCountForLog} events accepted; counters self-heal on the next commit):`,
+        recomputeErr,
+      )
+    }
+  }
+  return recomputedFiles
+}
+
+async function buildProgressPushFramesMap(
+  db: AquillaDb,
+  env: EventsRouteEnv,
+  recomputedFiles: ReadonlyArray<{ file: RecomputedFile; recomputeTs: number }>,
+): Promise<Map<string, FileProgressPushFrame[]>> {
+  const pushFramesByFile = new Map<string, FileProgressPushFrame[]>()
+  if (env.ProjectSync && env.SYNC_SECRET_KEY && recomputedFiles.length > 0) {
+    const built = await Promise.all(
+      recomputedFiles.map(({ file, recomputeTs }) =>
+        buildFileProgressPushFrames(db, file, recomputeTs).catch((err) => {
+          // Non-fatal by construction: without a frame the client refetches,
+          // which is exactly the behaviour this replaces.
+          console.warn('[events/route] progress push build failed:', err)
+          return [] as FileProgressPushFrame[]
+        }),
+      ),
+    )
+    for (const frames of built) {
+      if (frames.length === 0) continue
+      pushFramesByFile.set(`${frames[0].project}|${frames[0].file}`, frames)
+    }
+  }
+  return pushFramesByFile
+}
+
+async function fanOutProjectSyncMessages(
+  env: EventsRouteEnv,
+  byProject: ReadonlyMap<string, Array<AppliedFrame | FileProgressPushFrame>>,
+  ctx: Pick<ExecutionContext, 'waitUntil'> | undefined,
+): Promise<void> {
+  if (!env.ProjectSync || !env.SYNC_SECRET_KEY || byProject.size === 0) return
+  const doFanOut: Promise<void>[] = []
+  for (const [project, messages] of byProject) {
+    const id = env.ProjectSync.idFromName(project)
+    const stub = env.ProjectSync.get(id)
+    // PERF-8: ONE __broadcast subrequest per (project, request) — the
+    // per-event fan-out burned ~1 subrequest per committed event against
+    // the 1000/invocation cap. Single events keep the legacy one-message
+    // body (an old DO instance mid-rolling-deploy still understands it);
+    // larger batches use the additive broadcast.batch envelope, which the
+    // DO unpacks into the same per-event WS frames clients already parse.
+    const body = JSON.stringify(
+      messages.length === 1 ? messages[0] : { t: 'broadcast.batch', messages },
+    )
+    doFanOut.push(
+      stub.fetch('http://do.internal/__broadcast', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${env.SYNC_SECRET_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body,
+      }).then(async (res) => {
+        if (!res.ok) console.warn(`[events/route] ProjectSync broadcast failed for ${project}: HTTP ${res.status}`)
+      }).catch((err) => {
+        console.warn('[events/route] ProjectSync broadcast error:', err)
+      }),
+    )
+  }
+  // AQU-1837: the subrequests above are ALREADY in flight (stub.fetch is
+  // eager) — awaiting them is what used to cost the author. A busy project
+  // DO queues this __broadcast behind its own work, and every save in the
+  // project inherited that delay. The author's own result is complete at
+  // this point (`applied[]` rides the HTTP response below) and a missed
+  // peer broadcast is non-fatal by design, so let the fan-out settle after
+  // the response instead of in front of it.
+  await deferBestEffort(Promise.all(doFanOut), ctx, 'events/route ProjectSync fan-out')
+}
+
+/** Recompute file counters and push progress frames after an internal caller
+ *  deferred recomputes on earlier chunks and then aborted partway. */
+export async function recomputeFileCountersAfterPartialCommit(
+  env: EventsRouteEnv,
+  projectId: string,
+  fileId: string,
+  ctx?: Pick<ExecutionContext, 'waitUntil'>,
+): Promise<void> {
+  if (!env.AQUILLA_PG) return
+  const db = env.AQUILLA_PG
+  const recomputedFiles = await runFileCounterRecomputePass(
+    db,
+    env,
+    [{ projectId, fileId, fullSections: false, cellIds: new Set() }],
+    0,
+  )
+  const pushFramesByFile = await buildProgressPushFramesMap(db, env, recomputedFiles)
+  if (pushFramesByFile.size === 0) return
+  const byProject = new Map<string, Array<AppliedFrame | FileProgressPushFrame>>()
+  for (const frames of pushFramesByFile.values()) {
+    for (const frame of frames) {
+      const list = byProject.get(frame.project)
+      if (list) list.push(frame)
+      else byProject.set(frame.project, [frame])
+    }
+  }
+  await fanOutProjectSyncMessages(env, byProject, ctx)
+}
+
 /**
  * POST /events
  *
@@ -693,6 +957,7 @@ export async function handleEventsWriteRequest(
   request: Request,
   env: EventsRouteEnv,
   ctx?: Pick<ExecutionContext, 'waitUntil'>,
+  internalOpts?: EventsWriteInternalOpts,
 ): Promise<Response | null> {
   // 1. URL match.
   const url = new URL(request.url)
@@ -809,6 +1074,15 @@ export async function handleEventsWriteRequest(
 
   // ── Per-event accumulation ─────────────────────────────────────────────
 
+  interface BulkTargetCommitSpec {
+    event: PersistedEvent<'target.cell.commit'>
+    authed: AuthorizedEvent<'target.cell.commit'>
+    payloadJson: string
+    laneTag: string
+    updateProjection: boolean
+    chainSlot?: ChainSlot
+  }
+
   interface PendingEntry {
     id: string
     stmtStart: number
@@ -839,6 +1113,9 @@ export async function handleEventsWriteRequest(
     /** File whose counter recompute was deferred (QW-10) — coalesced to one
      * recompute per (file, chunk). */
     counterFile?: { projectId: string; fileId: string }
+    /** Deferred bulk-coalescable `target.cell.commit` payload (assembled at
+     * chunking time so multi-row writes collapse to ~3–4 statements). */
+    bulkTargetCommit?: BulkTargetCommitSpec
   }
 
   const pendingStmts: AquillaStatement[] = []
@@ -885,10 +1162,11 @@ export async function handleEventsWriteRequest(
   // later rejects is a harmless read.
   const candidateIds = new Set<string>()
   const chainCells = new Map<string, CellKey>()
+  const virtualSeedCells = new Map<string, CellKey>()
   const sourceCommitCells = new Map<string, CellKey>()
   const validateCells = new Map<string, CellKey>()
-  /** The edits this request's cell.validate events name (AQU-1571). */
-  const validateEditIds = new Set<string>()
+  // Replay checks and validation pins both need existence in the same event log.
+  const eventIdsToRead = new Set<string>()
   const validateTakes = new Map<string, TakeKey>()
   /** Takes this request attaches, with the urls it attaches them under (see
    *  the cell.audio.attach note below). */
@@ -921,6 +1199,13 @@ export async function handleEventsWriteRequest(
     if (isChainMutatingKind(e.kind)) {
       chainCells.set(key, { projectId: e.projectId, fileId: e.fileId, cellId: e.cellId })
     }
+    // AQU-2459 Phase B: non-chained source mutations (e.g. source.cell.visibility.set,
+    // source.cell.metadata.patch, source.cell.reanchor, cell.audio.attach,
+    // cast.assign, cell.label.set) still UPDATE cells WHERE side = 'source'
+    // and must materialize a sparse overlay row when the file is virtual.
+    if (typeof e.kind === 'string' && eventSeedsVirtualSourceRow(e.kind)) {
+      virtualSeedCells.set(key, { projectId: e.projectId, fileId: e.fileId, cellId: e.cellId })
+    }
     // FRO-476: local source.cell.commit is the kind the live-mode lock
     // rejects (see prefetchLiveMirrorLocks). source.cell.mirror is exempt —
     // it's how the lock's own content gets updated.
@@ -933,7 +1218,7 @@ export async function handleEventsWriteRequest(
     if (e.kind === 'cell.validate') {
       validateCells.set(key, { projectId: e.projectId, fileId: e.fileId, cellId: e.cellId })
       const editEventId = (e.payload as { editEventId?: unknown } | undefined)?.editEventId
-      if (typeof editEventId === 'string' && editEventId) validateEditIds.add(editEventId)
+      if (typeof editEventId === 'string' && editEventId) eventIdsToRead.add(editEventId)
     }
     // AQU-490: the audio twin (see prefetchTakeRecorders), gathered on the
     // same terms — before the project's allowSelfValidationAudio setting is
@@ -972,19 +1257,39 @@ export async function handleEventsWriteRequest(
       }
     }
   }
+  for (const id of candidateIds) eventIdsToRead.add(id)
+  const headLookupCells =
+    virtualSeedCells.size === 0
+      ? [...chainCells.values()]
+      : [...new Map([...chainCells, ...virtualSeedCells]).values()]
   const [
-    existingIds, chainWinners, cellHeads, liveMirrorLocks, commentAuthors, validateTargets,
-    takeRecorders, knownEditIds,
+    existingIds, chainWinners, cellHeads, virtualCellHeads, liveMirrorLocks, commentAuthors, validateTargets,
+    takeRecorders,
   ] = await Promise.all([
-      readExistingEventIds(db, candidateIds),
+      readExistingEventIds(db, eventIdsToRead),
       prefetchChainWinners(db, [...chainCells.values()]),
-      prefetchCellHeads(db, [...chainCells.values()]),
+      prefetchCellHeads(db, headLookupCells),
+      env.SNAPSHOTS
+        ? loadVirtualSourceCellHeads(db, env.SNAPSHOTS, headLookupCells)
+        : Promise.resolve(new Map()),
       prefetchLiveMirrorLocks(db, [...sourceCommitCells.values()]),
       prefetchCommentAuthors(db, foreignComments),
       prefetchLastEditors(db, [...validateCells.values()]),
       prefetchTakeRecorders(db, [...validateTakes.values()]),
-      readExistingEventIds(db, validateEditIds),
     ])
+
+  // AQU-2459 Phase B: supplement `cellHeads` with virtual source cell heads
+  // from R2 manifests when no sparse Postgres `side = 'source'` overlay row
+  // exists yet, so pinned target commits and sparse source edits pass head
+  // validation without materializing N source rows at import time.
+  const unmaterializedVirtualSources = new Set<string>()
+  for (const [cellKey, vhead] of virtualCellHeads) {
+    const sourceHeadKey = `${cellKey}\0source\0`
+    if (!cellHeads.has(sourceHeadKey)) {
+      cellHeads.set(sourceHeadKey, vhead.eventId)
+      unmaterializedVirtualSources.add(cellKey)
+    }
+  }
 
   // PERF-2: project_settings is read at most once per (request, project) —
   // and, since perf/events-write-path, that ONE memo is shared with the
@@ -1549,7 +1854,7 @@ export async function handleEventsWriteRequest(
           if (
             editEventId !== undefined &&
             !editedHere &&
-            !knownEditIds.has(editEventId) &&
+            !existingIds.has(editEventId) &&
             !validateTargets.heads.has(editEventId)
           ) {
             rejected.push({
@@ -1796,6 +2101,77 @@ export async function handleEventsWriteRequest(
     // `rejected` instead falls through to markOutboxAttempt, burns the retry
     // budget, terminates as `failed` and stays visible in the inspector —
     // no client change, and no reclassification for the other 40+ kinds.
+    const isVirtualSourceDelete =
+      rawEvent.kind === 'source.cell.delete' &&
+      rawEvent.fileId != null &&
+      rawEvent.cellId != null &&
+      virtualCellHeads.has(cellKeyOf(rawEvent.projectId, rawEvent.fileId, rawEvent.cellId))
+
+    let assignmentVirtualFiles: Map<string, LoadedVirtualFile> | undefined
+    if (rawEvent.kind === 'assignment.create' && env.SNAPSHOTS) {
+      const scope = (authResult.event.event.payload as { scope?: Array<{ fileId?: string }> })?.scope
+      const scopeFileIds = [...new Set((scope ?? []).map((e) => e.fileId).filter((id): id is string => Boolean(id)))]
+      if (scopeFileIds.length > 0) {
+        const loaded = await loadProjectVirtualSourceFiles(db, env.SNAPSHOTS, rawEvent.projectId, {
+          fileIds: scopeFileIds,
+        })
+        if (loaded.length > 0) {
+          assignmentVirtualFiles = new Map(loaded.map((vf) => [vf.head.fileId, vf]))
+        }
+      }
+    }
+
+    if (rawEvent.kind === 'target.cell.commit' && candidate.fileId && candidate.cellId) {
+      const targetEvent = candidate as PersistedEvent<'target.cell.commit'>
+      const laneTag = laneOfEvent(targetEvent.kind, targetEvent.payload)
+      const chainSlot =
+        updateProjection && isChainArbitrated(targetEvent.kind, targetEvent.parentId ?? null)
+          ? {
+              projectId: targetEvent.projectId,
+              fileId: targetEvent.fileId!,
+              cellId: targetEvent.cellId!,
+              parentKey: eventQualifiedParentKey(targetEvent.parentId, targetEvent.kind, targetEvent.payload),
+            }
+          : undefined
+      const eventFrame: Extract<RealtimeMessage, { t: 'event' }> = {
+        v: 1,
+        t: 'event',
+        id: targetEvent.id,
+        kind: targetEvent.kind,
+        project: targetEvent.projectId,
+        file: targetEvent.fileId!,
+        cell: targetEvent.cellId!,
+        ts: serverTs,
+      }
+      pendingEntries.push({
+        id: rawEvent.id,
+        stmtStart: pendingStmts.length,
+        stmtCount: 0,
+        eventFrame,
+        serverSeq,
+        dirtyEntry: {
+          project: targetEvent.projectId,
+          file: targetEvent.fileId!,
+          tables: new Set<ProjectionTable>(updateProjection ? ['events', 'cells', 'files'] : ['events']),
+        },
+        author: authResult.event.claims.username,
+        viaExternal: authResult.event.claims.src === 'external',
+        chainSlot,
+        counterFile: updateProjection
+          ? { projectId: targetEvent.projectId, fileId: targetEvent.fileId! }
+          : undefined,
+        bulkTargetCommit: {
+          event: targetEvent,
+          authed: authResult.event as AuthorizedEvent<'target.cell.commit'>,
+          payloadJson: JSON.stringify(targetEvent.payload),
+          laneTag,
+          updateProjection,
+          chainSlot,
+        },
+      })
+      continue
+    }
+
     let outcome: DispatchOutcome
     try {
       outcome = dispatchEvent(db, authResult.event, serverTs, {
@@ -1803,6 +2179,8 @@ export async function handleEventsWriteRequest(
         updateProjection,
         deferFileCounters: true,
         validationCount: validationCountForDispatch,
+        virtualSourceTombstone: isVirtualSourceDelete,
+        virtualFiles: assignmentVirtualFiles,
       })
     } catch (err) {
       console.error(`[events] handler for ${rawEvent.kind} failed:`, err)
@@ -1823,6 +2201,55 @@ export async function handleEventsWriteRequest(
     }
 
     const stmtsBefore = pendingStmts.length
+    let seedOffset = 0
+    // AQU-2459 Phase B: if a manual source mutation (or source audio transcript)
+    // touches a virtual source cell that has no sparse row in Postgres `cells`
+    // yet, seed that ONE row from the manifest right before the event's UPDATE
+    // so every existing `UPDATE cells SET ... WHERE side = 'source'` handler
+    // lands cleanly as a sparse overlay.
+    if (
+      updateProjection &&
+      rawEvent.fileId &&
+      rawEvent.cellId &&
+      eventSeedsVirtualSourceRow(rawEvent.kind)
+    ) {
+      const ck = cellKeyOf(rawEvent.projectId, rawEvent.fileId, rawEvent.cellId)
+      if (unmaterializedVirtualSources.has(ck)) {
+        const vhead = virtualCellHeads.get(ck)
+        if (vhead) {
+          const u = vhead.unit
+          const seedEvent: PersistedEvent<'source.cell.create'> = {
+            id: u.eventId,
+            schemaVersion: 1,
+            projectId: rawEvent.projectId,
+            fileId: rawEvent.fileId,
+            cellId: u.cellId,
+            parentId: null,
+            kind: 'source.cell.create',
+            author: vhead.head.author,
+            payload: {
+              cellId: u.cellId,
+              anchorCellId: vhead.anchorCellId,
+              value: u.text,
+              ...(u.html !== undefined ? { valueHtml: u.html } : {}),
+              ...(u.type !== undefined ? { type: u.type } : {}),
+              ...(u.canonicalRef !== undefined ? { canonicalRef: u.canonicalRef } : {}),
+              ...(u.medium !== undefined ? { medium: u.medium } : {}),
+              ...(u.startMs !== undefined ? { startMs: u.startMs } : {}),
+              ...(u.endMs !== undefined ? { endMs: u.endMs } : {}),
+              ...(u.paragraphStart !== undefined ? { paragraphStart: u.paragraphStart } : {}),
+              sequenceIndex: u.sequenceIndex,
+              ...(u.metadata !== undefined ? { metadata: u.metadata } : {}),
+            },
+            clientTs: vhead.head.createdAt,
+            serverTs: vhead.head.createdAt,
+          }
+          pendingStmts.push(buildBulkSourceCellCreateStmt(db, [seedEvent]))
+          unmaterializedVirtualSources.delete(ck)
+          seedOffset = 1
+        }
+      }
+    }
     for (const stmt of outcome.result.stmts) {
       pendingStmts.push(stmt)
     }
@@ -1841,14 +2268,20 @@ export async function handleEventsWriteRequest(
       id: rawEvent.id,
       stmtStart: stmtsBefore,
       stmtCount: pendingStmts.length - stmtsBefore,
-      eventInsertStmtIndex: outcome.result.eventInsertStmtIndex,
+      eventInsertStmtIndex:
+        outcome.result.eventInsertStmtIndex !== undefined
+          ? outcome.result.eventInsertStmtIndex + seedOffset
+          : undefined,
       eventFrame: outcome.result.eventFrame,
       serverSeq,
       dirtyEntry,
       author: authResult.event.claims.username,
       viaExternal: authResult.event.claims.src === 'external',
       chainSlot: outcome.result.chainSlot,
-      headStmtIndex: outcome.result.headStmtIndex,
+      headStmtIndex:
+        outcome.result.headStmtIndex !== undefined
+          ? outcome.result.headStmtIndex + seedOffset
+          : undefined,
       counterFile: outcome.result.counterFile,
     })
   }
@@ -1861,10 +2294,19 @@ export async function handleEventsWriteRequest(
   // which is the whole point: the batch this retries may have committed its
   // events and died before its own recompute, and a burst that ends on such a
   // retry has no later event to heal the file.
-  if (pendingStmts.length > 0 || replayedCounterFiles.size > 0) {
+  if (
+    pendingStmts.length > 0 ||
+    pendingEntries.length > 0 ||
+    replayedCounterFiles.size > 0 ||
+    (internalOpts?.extraRecomputeFiles?.length ?? 0) > 0
+  ) {
     interface PendingChunk {
       entries: PendingEntry[]
       stmts: AquillaStatement[]
+      bulkMeta?: {
+        eventsStmtIndex: number
+        cellsStmtIndex?: number
+      }
     }
 
     const chunks: PendingChunk[] = []
@@ -1927,56 +2369,176 @@ export async function handleEventsWriteRequest(
           }
         }
       }
+      for (const extra of internalOpts?.extraRecomputeFiles ?? []) {
+        const key = `${extra.projectId}|${extra.fileId}`
+        if (!counterFiles.has(key)) {
+          counterFiles.set(key, {
+            projectId: extra.projectId,
+            fileId: extra.fileId,
+            fullSections: false,
+            cellIds: new Set(),
+          })
+        }
+      }
       return [...counterFiles.values()]
     }
 
-    // AQU-1832: `recomputeTs` is the stamp the pass writes into every row it
-    // rewrites, and the push read selects the pass's own output by it. The
-    // pass that runs these statements hands the stamp back (recomputeCommitted
-    // below) instead of keeping it in a closure this request may never run.
-    const buildRecomputeStmts = (f: CounterImpact, recomputeTs: number): AquillaStatement[] => {
-      const stmts: AquillaStatement[] = []
-      stmts.push(fileCountersRecomputeStmt(db, f.projectId, f.fileId, recomputeTs))
-      if (f.fullSections) {
-        // A full rebuild supersedes any per-cell section recompute for the
-        // same file, so the touched cell ids are deliberately dropped here.
-        stmts.push(...fullProgressRecomputeStmts(db, f.projectId, f.fileId, recomputeTs))
-      } else {
-        stmts.push(fileProgressRecomputeStmt(db, f.projectId, f.fileId, recomputeTs))
-        if (f.cellIds.size > 0) {
-          stmts.push(
-            sectionsProgressRecomputeStmt(db, f.projectId, f.fileId, recomputeTs, [...f.cellIds]),
-          )
+    let entryIdx = 0
+    while (entryIdx < pendingEntries.length) {
+      const entry = pendingEntries[entryIdx]!
+      if (!entry.bulkTargetCommit) {
+        const eventStmts = pendingStmts.slice(
+          entry.stmtStart,
+          entry.stmtStart + entry.stmtCount,
+        )
+
+        if (eventStmts.length > BATCH_LIMIT) {
+          rejected.push({
+            id: entry.id,
+            status: 500,
+            reason: `event produced ${eventStmts.length} SQL statements, exceeding batch limit ${BATCH_LIMIT}`,
+          })
+          entryIdx += 1
+          continue
         }
-      }
-      return stmts
-    }
 
-    for (const entry of pendingEntries) {
-      const eventStmts = pendingStmts.slice(
-        entry.stmtStart,
-        entry.stmtStart + entry.stmtCount,
-      )
+        if (
+          currentChunk.stmts.length > 0 &&
+          currentChunk.stmts.length + eventStmts.length > BATCH_LIMIT
+        ) {
+          chunks.push(currentChunk)
+          currentChunk = { entries: [], stmts: [] }
+        }
 
-      if (eventStmts.length > BATCH_LIMIT) {
-        rejected.push({
-          id: entry.id,
-          status: 500,
-          reason: `event produced ${eventStmts.length} SQL statements, exceeding batch limit ${BATCH_LIMIT}`,
-        })
+        currentChunk.entries.push(entry)
+        currentChunk.stmts.push(...eventStmts)
+        entryIdx += 1
         continue
       }
 
-      if (
-        currentChunk.stmts.length > 0 &&
-        currentChunk.stmts.length + eventStmts.length > BATCH_LIMIT
-      ) {
+      // Collect contiguous `target.cell.commit` entries into one multi-row bulk
+      // chunk, splitting only if the same `(project, file, cell, lane)` would
+      // update twice in one SQL statement (e.g. a same-batch C1 -> C2 chain).
+      const group: PendingEntry[] = []
+      const seenProjectedKeys = new Set<string>()
+      while (entryIdx < pendingEntries.length && group.length < MAX_EVENTS_PER_REQUEST) {
+        const candidateEntry = pendingEntries[entryIdx]!
+        const spec = candidateEntry.bulkTargetCommit
+        if (!spec) break
+        if (spec.updateProjection) {
+          const projKey = `${spec.event.projectId}\0${spec.event.fileId}\0${spec.event.cellId}\0${spec.laneTag}`
+          if (seenProjectedKeys.has(projKey)) break
+          seenProjectedKeys.add(projKey)
+        }
+        group.push(candidateEntry)
+        entryIdx += 1
+      }
+
+      if (group.length === 1) {
+        const single = group[0]!
+        const spec = single.bulkTargetCommit!
+        const singleOutcome = handleCellEvent(db, spec.authed, spec.event.serverTs, {
+          serverSeq: single.serverSeq,
+          updateProjection: spec.updateProjection,
+          deferFileCounters: true,
+        })
+        single.bulkTargetCommit = undefined
+        single.eventInsertStmtIndex = singleOutcome.eventInsertStmtIndex
+        single.headStmtIndex = singleOutcome.headStmtIndex
+        single.chainSlot = singleOutcome.chainSlot
+        const eventStmts = singleOutcome.stmts
+        single.stmtCount = eventStmts.length
+
+        if (eventStmts.length > BATCH_LIMIT) {
+          rejected.push({
+            id: single.id,
+            status: 500,
+            reason: `event produced ${eventStmts.length} SQL statements, exceeding batch limit ${BATCH_LIMIT}`,
+          })
+          continue
+        }
+
+        if (
+          currentChunk.stmts.length > 0 &&
+          currentChunk.stmts.length + eventStmts.length > BATCH_LIMIT
+        ) {
+          chunks.push(currentChunk)
+          currentChunk = { entries: [], stmts: [] }
+        }
+
+        currentChunk.entries.push(single)
+        currentChunk.stmts.push(...eventStmts)
+        continue
+      }
+
+      if (currentChunk.stmts.length > 0) {
         chunks.push(currentChunk)
         currentChunk = { entries: [], stmts: [] }
       }
 
-      currentChunk.entries.push(entry)
-      currentChunk.stmts.push(...eventStmts)
+      const bulkStmts: AquillaStatement[] = []
+      const eventsStmtIndex = 0
+      bulkStmts.push(
+        buildBulkEventInsertStmt(
+          db,
+          group.map((g) => {
+            const spec = g.bulkTargetCommit!
+            return {
+              id: spec.event.id,
+              schemaVersion: spec.event.schemaVersion,
+              projectId: spec.event.projectId,
+              fileId: spec.event.fileId,
+              cellId: spec.event.cellId,
+              parentId: spec.event.parentId,
+              kind: spec.event.kind,
+              author: spec.event.author,
+              payloadJson: spec.payloadJson,
+              clientTs: spec.event.clientTs,
+              serverTs: spec.event.serverTs,
+              serverSeq: g.serverSeq,
+            }
+          }),
+          { returningId: true },
+        ),
+      )
+
+      const projected = group.filter((g) => g.bulkTargetCommit!.updateProjection)
+      let cellsStmtIndex: number | undefined
+      if (projected.length > 0) {
+        if (projected.some((g) => g.bulkTargetCommit!.laneTag === '')) {
+          const bridgeProjectId = projected[0]!.bulkTargetCommit!.event.projectId
+          bulkStmts.push(ensureBlankTargetBridgeStmt(db, bridgeProjectId))
+          bulkStmts.push(...firstTargetLaneStmts(db, bridgeProjectId, { legacyTag: '' }, null))
+        }
+        const claimItems = projected
+          .filter((g) => g.bulkTargetCommit!.chainSlot !== undefined)
+          .map((g) => ({ slot: g.bulkTargetCommit!.chainSlot!, eventId: g.id }))
+        if (claimItems.length > 0) {
+          bulkStmts.push(buildBulkChainClaimStmt(db, claimItems))
+        }
+        const gatedItems = projected
+          .filter((g) => g.bulkTargetCommit!.chainSlot !== undefined)
+          .map((g) => ({
+            event: g.bulkTargetCommit!.event,
+            chainGate: g.bulkTargetCommit!.chainSlot!,
+          }))
+        if (gatedItems.length > 0) {
+          cellsStmtIndex = bulkStmts.length
+          bulkStmts.push(buildBulkGatedTargetCellCommitStmt(db, gatedItems))
+        }
+        bulkStmts.push(
+          buildBulkContextualDraftReconcileStmt(
+            db,
+            projected.map((g) => g.bulkTargetCommit!.event),
+          ),
+        )
+      }
+
+      chunks.push({
+        entries: group,
+        stmts: bulkStmts,
+        bulkMeta: { eventsStmtIndex, cellsStmtIndex },
+      })
     }
 
     if (currentChunk.stmts.length > 0) {
@@ -1998,8 +2560,32 @@ export async function handleEventsWriteRequest(
     // offsets assume.)
     const flagChainLosers = (
       chunk: PendingChunk,
-      results: ReadonlyArray<{ meta: { changes: number } }>,
+      results: ReadonlyArray<{ results?: ReadonlyArray<Record<string, unknown>>; meta: { changes: number } }>,
     ): void => {
+      if (chunk.bulkMeta) {
+        const insertedIds = new Set(
+          (results[chunk.bulkMeta.eventsStmtIndex]?.results ?? []).map((r) => String(r.id)),
+        )
+        const wonHeadIds =
+          chunk.bulkMeta.cellsStmtIndex !== undefined
+            ? new Set(
+                (results[chunk.bulkMeta.cellsStmtIndex]?.results ?? []).map((r) => String(r.event_id)),
+              )
+            : new Set<string>()
+        for (const e of chunk.entries) {
+          if (!insertedIds.has(e.id)) {
+            replayedCellEventIds.add(e.id)
+            staleEntries.delete(e.id)
+          } else if (e.bulkTargetCommit?.updateProjection && !wonHeadIds.has(e.id) && !staleEntries.has(e.id)) {
+            staleEntries.set(e.id, {
+              id: e.id,
+              fileId: e.eventFrame.file ?? null,
+              cellId: e.eventFrame.cell ?? null,
+            })
+          }
+        }
+        return
+      }
       let offset = 0
       for (const e of chunk.entries) {
         if (
@@ -2047,48 +2633,13 @@ export async function handleEventsWriteRequest(
      * the last chunk, and on the failure path over the durable prefix.
      */
     const recomputeCommitted = async (): Promise<void> => {
-      // Sequential, as the single all-files batch it replaced was: a wide
-      // request must not open one transaction per file at once.
-      for (const impact of collectCounterImpacts(committedEntries)) {
-        try {
-          // AQU-1826: coalesced per file across requests. The pass that answers
-          // us always starts after this impact was merged, so the counters are
-          // still correct by the time the request responds.
-          const pass = await coalesceFileCounterRecompute(impact, async (drained) => {
-            const recomputeTs = Date.now()
-            const stmts = buildRecomputeStmts(drained, recomputeTs)
-            if (stmts.length === 0) return null
-            await runBatch(stmts)
-            return { recomputeTs, fullSections: drained.fullSections }
-          })
-          // AQU-1832: the pass may have drained other requests' cells along
-          // with ours; the rows it stamped are fresher for them, not wrong,
-          // and the client's revision guard orders them. `fullSections` is the
-          // drained pass's — if any sharer moved section membership, every
-          // section row was rewritten and the frame must say so (`complete`).
-          if (pass) {
-            recomputedFiles.push({
-              file: { projectId: impact.projectId, fileId: impact.fileId, fullSections: pass.fullSections },
-              recomputeTs: pass.recomputeTs,
-            })
-          }
-        } catch (recomputeErr) {
-          // AQU-1832: nothing was rewritten for this file, so nothing is
-          // pushed for it — it was never added to `recomputedFiles`. A frame
-          // built now would publish the PREVIOUS pass's numbers as this
-          // commit's answer, and the client would stop asking for the right
-          // ones. Clients fall back to the read, which is where the self-heal
-          // below becomes visible.
-          //
-          // The events are committed; only the derived counters are behind.
-          // Loud, because a silent miss here is a counter drift nobody can
-          // trace back — but not fatal, and NOT reported as a rejection.
-          console.error(
-            `[events] file counter recompute failed after commit (${committedEntries.length} events accepted; counters self-heal on the next commit):`,
-            recomputeErr,
-          )
-        }
-      }
+      const done = await runFileCounterRecomputePass(
+        db,
+        env,
+        collectCounterImpacts(committedEntries),
+        committedEntries.length,
+      )
+      recomputedFiles.push(...done)
     }
 
     try {
@@ -2097,7 +2648,9 @@ export async function handleEventsWriteRequest(
         flagChainLosers(chunk, results)
         committedEntries.push(...chunk.entries)
       }
-      await recomputeCommitted()
+      if (!internalOpts?.deferFileRecompute) {
+        await recomputeCommitted()
+      }
     } catch (err) {
       console.error("[events] DB batch failed:", err)
       const batchFailure = dbFailureInfo(err)
@@ -2247,23 +2800,7 @@ export async function handleEventsWriteRequest(
     // `progressPushed` flag, and only when there is a DO to broadcast
     // through: with no fan-out there is no push for a client to wait for, so
     // the flag would be a promise nothing keeps.
-    const pushFramesByFile = new Map<string, FileProgressPushFrame[]>()
-    if (env.ProjectSync && env.SYNC_SECRET_KEY && recomputedFiles.length > 0) {
-      const built = await Promise.all(
-        recomputedFiles.map(({ file, recomputeTs }) =>
-          buildFileProgressPushFrames(db, file, recomputeTs).catch((err) => {
-            // Non-fatal by construction: without a frame the client refetches,
-            // which is exactly the behaviour this replaces.
-            console.warn('[events/route] progress push build failed:', err)
-            return [] as FileProgressPushFrame[]
-          }),
-        ),
-      )
-      for (const frames of built) {
-        if (frames.length === 0) continue
-        pushFramesByFile.set(`${frames[0].project}|${frames[0].file}`, frames)
-      }
-    }
+    const pushFramesByFile = await buildProgressPushFramesMap(db, env, recomputedFiles)
 
     // Inline each committed cell's CURRENT projected rows (post-commit) so
     // clients apply the head directly instead of a GET …/cells?cellIds=
@@ -2272,7 +2809,7 @@ export async function handleEventsWriteRequest(
     // ProjectSync DO broadcast (peers) and the HTTP response `applied[]`
     // (the author's own client, which would otherwise refetch after its
     // outbox flush — see src/lib/sync/outbox-flush.ts onApplied).
-    const rowsByCell = await readEventAppliedRows(db, newEntries)
+    const rowsByCell = await readEventAppliedRows(db, newEntries, env.SNAPSHOTS)
     const progressPushedFiles = new Set(pushFramesByFile.keys())
     for (const entry of newEntries) {
       appliedFrames.push(buildAppliedFrame(entry, rowsByCell, progressPushedFiles))
@@ -2301,42 +2838,7 @@ export async function handleEventsWriteRequest(
           else byProject.set(frame.project, [frame])
         }
       }
-      const doFanOut: Promise<void>[] = []
-      for (const [project, messages] of byProject) {
-        const id = env.ProjectSync.idFromName(project)
-        const stub = env.ProjectSync.get(id)
-        // PERF-8: ONE __broadcast subrequest per (project, request) — the
-        // per-event fan-out burned ~1 subrequest per committed event against
-        // the 1000/invocation cap. Single events keep the legacy one-message
-        // body (an old DO instance mid-rolling-deploy still understands it);
-        // larger batches use the additive broadcast.batch envelope, which the
-        // DO unpacks into the same per-event WS frames clients already parse.
-        const body = JSON.stringify(
-          messages.length === 1 ? messages[0] : { t: 'broadcast.batch', messages },
-        )
-        doFanOut.push(
-          stub.fetch('http://do.internal/__broadcast', {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${env.SYNC_SECRET_KEY}`,
-              'Content-Type': 'application/json',
-            },
-            body,
-          }).then(async (res) => {
-            if (!res.ok) console.warn(`[events/route] ProjectSync broadcast failed for ${project}: HTTP ${res.status}`)
-          }).catch((err) => {
-            console.warn('[events/route] ProjectSync broadcast error:', err)
-          }),
-        )
-      }
-      // AQU-1837: the subrequests above are ALREADY in flight (stub.fetch is
-      // eager) — awaiting them is what used to cost the author. A busy project
-      // DO queues this __broadcast behind its own work, and every save in the
-      // project inherited that delay. The author's own result is complete at
-      // this point (`applied[]` rides the HTTP response below) and a missed
-      // peer broadcast is non-fatal by design, so let the fan-out settle after
-      // the response instead of in front of it.
-      await deferBestEffort(Promise.all(doFanOut), ctx, 'events/route ProjectSync fan-out')
+      await fanOutProjectSyncMessages(env, byProject, ctx)
     }
 
     // FRO-479 push accelerator — see link-notify.ts for the full contract.

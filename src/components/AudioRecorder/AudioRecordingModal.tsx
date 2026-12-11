@@ -60,7 +60,7 @@ import { probeDurationMsSafe } from "@/lib/import"
 import { COUNTDOWN_FROM, useCountdown } from "./useCountdown"
 import { AudioWaveform } from "./AudioWaveform"
 import { DurationBar } from "./DurationBar"
-import { RecordingVideoSurface } from "./RecordingVideoSurface"
+import { filmStartForLine, RecordingVideoSurface } from "./RecordingVideoSurface"
 import {
   setRecordingVideoCollapsed,
   useRecordingVideoCollapsed,
@@ -175,6 +175,10 @@ interface Props {
    * audio cues.
    */
   filmFileId?: string | null
+  /** Sam, Nov 27: with Split into milestones on, where the open milestone
+   *  starts on the film's clock; a line with no times yet shows the film
+   *  there (`filmStartForLine`). 0 or absent: the whole file. */
+  filmWindowStartSec?: number
   /**
    * Media redesign slice 2: the line's language delivers audio and no text.
    * The performer reads the SOURCE (gap 8) — the cue's own words on a dubbing
@@ -412,7 +416,7 @@ export type AudioRecordingModalProps = Props
 
 export function AudioRecordingModal({
   open, project, cells: allCells, activeCellId, targetSlot = RECORDING_SLOT, laneTag, timelineTracks, username,
-  onActiveCellChange, onTakeSaved, onLastTakeRemoved, readAloudFor, filmFileId, onEditText, onClose,
+  onActiveCellChange, onTakeSaved, onLastTakeRemoved, readAloudFor, filmFileId, filmWindowStartSec = 0, onEditText, onClose,
   deliversAudioOnly = false,
 }: Props) {
   const t = useT()
@@ -1372,6 +1376,8 @@ export function AudioRecordingModal({
         recordedBy: username,
         validators: autoValidate ? [username] : [],
         validatorCount: autoValidate ? 1 : 0,
+        // AQU-2733: and that vote is the app's, not a verdict on the words.
+        ...(autoValidate ? { autoValidators: [username] } : {}),
       }, attachEventId)
       notifyAudioAttachmentsChanged(activeCell.fileId)
       // Decision 11: recording a take is one Undo step. Undo takes the take
@@ -1878,7 +1884,7 @@ export function AudioRecordingModal({
           <div className="relative hidden w-[60%] shrink-0 overflow-hidden rounded-l-3xl bg-black sm:block">
             <RecordingVideoSurface
               src={filmUrl}
-              startSec={activeCell.startTime ?? null}
+              startSec={filmStartForLine(activeCell.startTime, filmWindowStartSec)}
               // The picture is already rolling by now — the lead-in below
               // started it at the top of the countdown and brought it to this
               // line's first frame at zero. `running` only keeps it going, and
@@ -1927,7 +1933,7 @@ export function AudioRecordingModal({
                   aria-label={t("audio.recordingModal.expandFilmAriaLabel")}
                   className="h-7 shrink-0 gap-1.5 px-2 text-[11px] text-muted-foreground/70"
                 >
-                  <Maximize2 className="h-3.5 w-3.5" /> {t("editor.timeline.videoPaneTitle")}
+                  <Maximize2 className="h-3.5 w-3.5" /> {t("editor.dock.filmShow")}
                 </Button>
               )}
               <AppTooltip content={t("audio.recordingModal.closeTooltip")}>

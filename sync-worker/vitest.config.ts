@@ -1,11 +1,16 @@
-import { fileURLToPath } from "node:url"
+import path from "node:path"
 import { defineConfig } from "vitest/config"
 
 export default defineConfig({
-  // Shared SPA modules (../src) import each other through `@/`, the alias the
-  // SPA and tsconfig.json both define; wrangler's esbuild reads it from
-  // tsconfig.json. The Drive folder sync bundles the import normalizer.
-  resolve: { alias: { "@/": fileURLToPath(new URL("../src/", import.meta.url)) } },
+  resolve: {
+    alias: {
+      "@": path.resolve(import.meta.dirname, "../src"),
+      "@aquilla/idml-roundtrip": path.resolve(
+        import.meta.dirname,
+        "../packages/idml-roundtrip/src/index.ts",
+      ),
+    },
+  },
   test: {
     environment: "node",
     include: ["src/**/*.test.{ts,js}"],

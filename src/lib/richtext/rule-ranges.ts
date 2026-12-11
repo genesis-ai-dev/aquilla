@@ -10,7 +10,7 @@
  * those underlines; the rich-text path passes no health spans.
  */
 
-import type { DraftHealthSpan } from "@/lib/completion/draft-health-spans"
+import type { DraftHealthSpan, HealthSpanKind } from "@/lib/completion/draft-health-spans"
 import { cn } from "@/lib/utils"
 
 export interface RangeHighlight {
@@ -50,7 +50,10 @@ export interface DisplayChunk {
   health?: HealthDisplaySpan
 }
 
-export type HealthDisplaySpan = DraftHealthSpan & { title?: string }
+export type HealthDisplaySpan = Omit<DraftHealthSpan, "kind"> & {
+  kind: HealthSpanKind
+  title?: string
+}
 
 /** The classes for one finding's span; `depth` 0 is the innermost. */
 export function rangeSpanClass(range: RangeHighlight, depth: number): string {

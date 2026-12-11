@@ -14,7 +14,7 @@
  * SPA's write path (the vast majority of real traffic) is unaffected.
  */
 
-import type { CqrsRawEvent } from "./outbox-types"
+import { ELEVATION_HOLD_REASON, type CqrsRawEvent } from "./outbox-types"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import {
   journalTargetCommit,
@@ -31,6 +31,13 @@ import {
   type JournalContents,
 } from "./outbox-recovery"
 import { planOfflineRouting } from "./offline-routing"
+import {
+  anyUnconfirmableAwaitingPersist,
+  holdJournalUntilPersisted,
+  rescueUnpersistedOfflineWrites as rescueStalledOfflineWrites,
+  untilJournalClearedOrStalled,
+  type WhenPersisted,
+} from "./offline-stall-rescue"
 import { purgeCellsCacheForQuota } from "./cells-cache"
 import { withStorageQuotaRecovery } from "@/lib/storage/storage-pressure"
 
@@ -216,6 +223,9 @@ function notifyOutboxChanged(): void {
 /** Closes the singleton connection (tests only). */
 export async function resetOutboxConnectionForTests(): Promise<void> {
   heldIds.clear()
+  clearTimeout(shutDownRescueRetry)
+  shutDownRescueRetry = undefined
+  shutDownRescueRetryMs = SHUT_DOWN_RESCUE_RETRY_MS
   forgetInFlightJournalForTests()
   if (!dbPromise) return
   try {
@@ -312,8 +322,8 @@ async function openDb(): Promise<IDBDatabase> {
   return dbPromise
 }
 
-/** Which of `ids` are in the outbox, in any status and for any account. */
-async function lookupOutboxIds(ids: readonly string[]): Promise<ReadonlySet<string>> {
+/** Which of `ids` are in the IndexedDB outbox, in any status (any owner). */
+export async function lookupOutboxIds(ids: readonly string[]): Promise<ReadonlySet<string>> {
   if (ids.length === 0) return new Set()
   // An id whose write is still running may be on its way into IndexedDB:
   // wait for where it went rather than miss it (a write only ever waits on
@@ -379,20 +389,75 @@ async function recoverIntoQueues(db: IDBDatabase, { records, keys }: JournalCont
       : null
     const routedIds = new Set(routing?.routed.map((event) => event.id))
     await addOutboxRecords(db, STORE, pending.filter((record) => !routedIds.has(record.id)))
+    let whenPersisted: WhenPersisted | null = null
     if (routing && routedIds.size > 0) {
       try {
-        routing.commit()
+        whenPersisted = routing.commit()
       } catch (error) {
         console.warn("[outbox] Offline queue refused recovered edits; using the HTTP outbox", error)
         await addOutboxRecords(db, STORE, pending.filter((record) => routedIds.has(record.id)))
       }
     }
-    clearJournal(keys)
+    if (whenPersisted) {
+      holdJournalUntilPersisted(pending.filter((record) => routedIds.has(record.id)), whenPersisted, () => clearJournal(keys), rescueNow)
+    } else {
+      clearJournal(keys)
+    }
     if (pending.length > 0) notifyOutboxChanged()
   } catch (error) {
     releaseJournal(keys)
     console.warn("[outbox] Couldn't recover journaled edits; will retry on next launch", error)
   }
+}
+
+/**
+ * The offline store's leader has stopped persisting (OfflineLeaderWatchdog):
+ * copies every edit it hasn't confirmed into the IndexedDB outbox, so a
+ * restart, or the page dying, can't lose it, and it uploads over HTTP when
+ * online. See offline-stall-rescue.ts.
+ */
+export async function rescueUnpersistedOfflineWrites(): Promise<boolean> {
+  let copied = false
+  const safe = await rescueStalledOfflineWrites(async (records) => {
+    // Add-not-put: an id already in IndexedDB keeps its state.
+    await addRecordsWithQuotaRecovery(records)
+    copied = true
+  })
+  if (copied) notifyOutboxChanged()
+  return safe
+}
+
+// A store that shut down reports no stall, so OfflineLeaderWatchdog's retry
+// loop never runs for its edits: a copy that fails (a full disk) is retried
+// here until it lands. Their journal entries keep them safe meanwhile.
+const SHUT_DOWN_RESCUE_RETRY_MS = 10_000
+let shutDownRescueRetryMs = SHUT_DOWN_RESCUE_RETRY_MS
+let shutDownRescueRetry: ReturnType<typeof setTimeout> | undefined
+
+function retryShutDownRescue(): void {
+  if (shutDownRescueRetry !== undefined || !anyUnconfirmableAwaitingPersist()) return
+  shutDownRescueRetry = setTimeout(() => {
+    shutDownRescueRetry = undefined
+    rescueNow()
+  }, shutDownRescueRetryMs)
+}
+
+/** For a commit its store can't confirm: copied to IndexedDB now, and retried until that works. */
+const rescueNow = (): void => {
+  rescueUnpersistedOfflineWrites().then(
+    (safe) => {
+      if (!safe) retryShutDownRescue()
+    },
+    (error: unknown) => {
+      console.warn("[outbox] Couldn't rescue edits from an offline store that shut down; trying again", error)
+      retryShutDownRescue()
+    },
+  )
+}
+
+/** Test-only: how long a failed rescue for a shut-down store waits before trying again. */
+export function setShutDownRescueRetryMsForTests(ms: number): void {
+  shutDownRescueRetryMs = ms
 }
 
 /**
@@ -490,8 +555,21 @@ export async function enqueueOutboxEvents(
     return
   }
   // In order, each run its own transaction, offline commit and journal
-  // entry, so at most one run's worth sits in localStorage at a time.
-  for (const run of splitForJournal(records)) await writeJournaledBatch(run, ownerKey)
+  // entry, so at most one run's worth sits in localStorage at a time: an
+  // offline run's entry is held until the leader persists it, so the next
+  // run waits for that — briefly. A leader that doesn't confirm in time may
+  // be dead, and the runs not yet written are journaled nowhere: the rest
+  // go to IndexedDB, which holds them as soon as it's written (the flusher
+  // keeps them behind their parents still in the offline queue).
+  // The last run has nothing after it to hold back.
+  const runs = splitForJournal(records)
+  let routeOffline = isTauriRuntime()
+  for (const [i, run] of runs.entries()) {
+    const { journalCleared } = await writeJournaledBatch(run, ownerKey, routeOffline)
+    if (routeOffline && i < runs.length - 1 && !(await untilJournalClearedOrStalled(journalCleared))) {
+      routeOffline = false
+    }
+  }
 }
 
 export interface EnqueueBatchOptions {
@@ -505,10 +583,21 @@ export interface EnqueueBatchOptions {
   splitToJournal?: boolean
 }
 
+const noJournalEntry = (): void => {}
+
 /** One batch write, journaled whole when it fits (or, for a target commit
- *  too big for a batch entry, under its own per-commit entry). */
-async function writeJournaledBatch(records: OutboxRecord[], ownerKey: OutboxRecord["ownerKey"] | undefined): Promise<void> {
-  let clearEntry = () => {}
+ *  too big for a batch entry, under its own per-commit entry).
+ *  Resolves once written, with a promise of the journal entry clearing. */
+async function writeJournaledBatch(
+  records: OutboxRecord[],
+  ownerKey: OutboxRecord["ownerKey"] | undefined,
+  routeOffline = isTauriRuntime(),
+): Promise<{ journalCleared: Promise<void> }> {
+  let markCleared = () => {}
+  const cleared = new Promise<void>((resolve) => {
+    markCleared = resolve
+  })
+  let clearEntry = noJournalEntry
   if (ownerKey !== undefined) {
     const journalKey = journalBatch(records)
     const commit = journalKey ? null : commitJournaledAlone(records)
@@ -519,7 +608,17 @@ async function writeJournaledBatch(records: OutboxRecord[], ownerKey: OutboxReco
       clearEntry = () => clearJournalRecord(commit.id)
     }
   }
-  await writeOutboxRecords(records, { routeOffline: isTauriRuntime(), clearJournal: clearEntry })
+  // Nothing journaled, so nothing can pile up in localStorage: the next run
+  // needn't wait on this one's leader.
+  if (clearEntry === noJournalEntry) markCleared()
+  await writeOutboxRecords(records, {
+    routeOffline,
+    clearJournal: () => {
+      clearEntry()
+      markCleared()
+    },
+  })
+  return { journalCleared: cleared }
 }
 
 /**
@@ -553,6 +652,9 @@ async function writeOutboxRecords(
   const toRecords = (list: readonly CqrsRawEvent[]) => list.map((event) => byEvent.get(event)!)
 
   let wrote: boolean
+  // Set once the offline queue took the routed events: their journal entry
+  // then waits for the leader to persist them (holdJournalUntilPersisted).
+  let offlineCommit: { routed: readonly OutboxRecord[]; whenPersisted: WhenPersisted } | null = null
   // Ids this call added to IndexedDB. A record that was already queued before
   // it (a re-enqueue) isn't ours to remove on failure.
   let added: string[] = []
@@ -577,7 +679,7 @@ async function writeOutboxRecords(
     const inIndexedDb = new Set(toWrite.map((rec) => rec.id))
     if (routing && routing.routed.length > 0) {
       try {
-        routing.commit()
+        offlineCommit = { routed: toRecords(routing.routed), whenPersisted: routing.commit() }
       } catch (error) {
         // The offline store refused them (shut down, a materializer error):
         // send them over HTTP instead, so the batch still lands whole.
@@ -606,7 +708,8 @@ async function writeOutboxRecords(
       if (writeDestinations.get(rec.id) === destination) writeDestinations.delete(rec.id)
     }
   }
-  clearJournal()
+  if (offlineCommit) holdJournalUntilPersisted(offlineCommit.routed, offlineCommit.whenPersisted, clearJournal, rescueNow)
+  else clearJournal()
   if (wrote) notifyOutboxChanged()
 }
 
@@ -1260,4 +1363,8 @@ export async function outboxRecordCountAllOwners(): Promise<number> {
   } catch {
     return 0
   }
+}
+
+export function isAdminVerificationHold(record: OutboxRecord): boolean {
+  return record.status === "pending" && record.lastError?.status === 403 && record.lastError.reason === ELEVATION_HOLD_REASON
 }

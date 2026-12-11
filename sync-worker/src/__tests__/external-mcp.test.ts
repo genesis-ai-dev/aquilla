@@ -26,6 +26,7 @@ import { PLAN_IMPORT_MAX_CELLS } from '../external/commands'
 import { MAX_ARTIFACT_BYTES } from '../external/artifacts-route'
 import { mintApiToken } from '../../../db/shared/api-credentials'
 import { makeTestDb, type TestDb } from './helpers/pg-test-db'
+import { encodeCursor } from '../external/pagination'
 
 const SECRET = 'test-secret'
 const PROJECT = 'proj-a'
@@ -347,6 +348,47 @@ describe('MCP tools/call — reads', () => {
     const projects = (payload as any).projects
     expect(projects).toHaveLength(1)
     expect(projects[0]).toMatchObject({ id: PROJECT, name: 'Project A', role_source: 'member' })
+    expect((payload as any).total).toBe(1)
+    expect((payload as any).nextCursor).toBeNull()
+  })
+
+  // A user with 200 projects was told she had 100: the tool silently capped the
+  // list and gave the agent no way to know more existed. The total must be the
+  // full count, and nextCursor must reach every project — including a page past
+  // the end, which has no rows to carry the window count.
+  it('list_projects reports the full total and pages through every project', async () => {
+    const env = makeEnv(tdb.db)
+    // Unscoped: a project-scoped credential rightly sees only its one project.
+    const token = await credToken(tdb, { userId: 1, username: 'alice', projectId: null })
+    for (const id of ['proj-b', 'proj-c']) {
+      await tdb.pg.query(`INSERT INTO projects (id, name, created_by) VALUES ($1, $2, 99)`, [id, `Project ${id}`])
+      await tdb.pg.query(`INSERT INTO project_members (project_id, user_id, role_level) VALUES ($1, 1, 400)`, [id])
+    }
+    const call = async (args: Record<string, unknown>) => {
+      const res = await rpc(env, token, {
+        jsonrpc: '2.0', id: 7, method: 'tools/call',
+        params: { name: 'list_projects', arguments: args },
+      })
+      return toolPayload(((await res.json()) as any).result).payload as {
+        projects: { id: string }[]; total: number; nextCursor: string | null
+      }
+    }
+
+    const page1 = await call({ limit: 2 })
+    expect(page1.total).toBe(3)
+    expect(page1.projects).toHaveLength(2)
+    expect(page1.nextCursor).not.toBeNull()
+
+    const page2 = await call({ limit: 2, cursor: page1.nextCursor })
+    expect(page2.total).toBe(3)
+    expect(page2.nextCursor).toBeNull()
+    const ids = [...page1.projects, ...page2.projects].map((p) => p.id).sort()
+    expect(ids).toEqual(['proj-a', 'proj-b', 'proj-c'])
+
+    const pastEnd = await call({ limit: 2, cursor: encodeCursor(10) })
+    expect(pastEnd.projects).toEqual([])
+    expect(pastEnd.total).toBe(3)
+    expect(pastEnd.nextCursor).toBeNull()
   })
 
   // AQU-1229: the memory tools are thin MCP mirrors of the REST reads (whose

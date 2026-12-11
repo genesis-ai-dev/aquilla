@@ -74,7 +74,3 @@ export function putStationPcm(key: string, data: Float32Array, rate = TARGET_RAT
   decoded.set(key, Promise.resolve(pcm))
   return pcm
 }
-
-export function __resetStationPcmForTests(): void {
-  decoded.clear()
-}

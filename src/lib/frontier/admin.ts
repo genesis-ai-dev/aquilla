@@ -257,11 +257,12 @@ export async function requestAdminElevation(jwt: string): Promise<{ sent: boolea
 }
 
 /** Exchange a code for a ~6h elevated session. Throws UserError(400) on a bad code. */
-export async function verifyAdminElevation(jwt: string, code: string): Promise<{ elevatedUntil: string }> {
-  const res = await fetchWithTimeout(`${FRONTIER_BASE}/api/v2/admin/elevation/verify`, {
+export async function verifyAdminElevation(jwt: string, code: string, approveAccount?: {generation: string; code: string}): Promise<{ elevatedUntil: string }> {
+  const path = approveAccount ? "approve-account" : "verify"
+  const res = await fetchWithTimeout(`${FRONTIER_BASE}/api/v2/admin/elevation/${path}`, {
     method: "POST",
     headers: { ...authHeaders(jwt), "Content-Type": "application/json" },
-    body: JSON.stringify({ code }),
+    body: JSON.stringify({ code, approveAccount }),
   })
   if (!res.ok) throw new UserError(res.status, await readError(res))
   const body = (await res.json()) as { elevatedUntil: string }
@@ -394,12 +395,6 @@ export async function getAdminOrg(jwt: string, orgId: number): Promise<AdminOrg>
   if (res.status === 404) throw new UserError(404, "Organization not found")
   if (!res.ok) throw new UserError(res.status, "")
   return ((await res.json()) as { org: AdminOrg }).org
-}
-
-export async function getAdminTeams(jwt: string): Promise<AdminTeam[]> {
-  const res = await fetchWithTimeout(`${FRONTIER_BASE}/api/v2/admin/teams`, { headers: authHeaders(jwt) })
-  if (!res.ok) throw new UserError(res.status, "")
-  return ((await res.json()) as { teams: AdminTeam[] }).teams
 }
 
 export async function getAdminTeamsPage(jwt: string, query: AdminListQuery): Promise<AdminListPage<AdminTeam>> {
@@ -896,6 +891,10 @@ export interface AdminFeedbackRoute {
   label: string | null
   enabled: boolean
   createdAt: string | null
+  /** Of `emails`, the ones we no longer mail: they bounced for good, or use a test domain. */
+  undeliverable?: string[]
+  /** When each of `emails` last received mail (ISO). No entry = no delivery on record. */
+  lastDelivered?: Record<string, string>
 }
 
 export interface FeedbackRouteInput {
@@ -941,6 +940,35 @@ export async function deleteAdminFeedbackRoute(jwt: string, id: number): Promise
     method: "DELETE",
     headers: authHeaders(jwt),
   })
+  if (!res.ok) throw new UserError(res.status, await readError(res))
+}
+
+// --- Undeliverable email: addresses we stopped mailing after a permanent bounce ---
+
+export interface AdminEmailSuppression {
+  email: string
+  /** Cloudflare's failure cause, e.g. `suppressed`, `mailbox_gmail_unknown`. */
+  reason: string
+  detail: string | null
+  /** The sender and subject of the last failed message: which product and which mail. */
+  lastSender: string | null
+  lastSubject: string | null
+  firstFailedAt: string
+  lastFailedAt: string
+}
+
+export async function getAdminEmailSuppressions(jwt: string): Promise<AdminEmailSuppression[]> {
+  const res = await fetchWithTimeout(`${FRONTIER_BASE}/api/v2/admin/email-suppressions`, { headers: authHeaders(jwt) })
+  if (!res.ok) throw new UserError(res.status, await readError(res))
+  return ((await res.json()) as { suppressions: AdminEmailSuppression[] }).suppressions
+}
+
+/** Let an address receive mail again. It is blocked again if its next message fails too. */
+export async function clearAdminEmailSuppression(jwt: string, email: string): Promise<void> {
+  const res = await fetchWithTimeout(
+    `${FRONTIER_BASE}/api/v2/admin/email-suppressions/${encodeURIComponent(email)}`,
+    { method: "DELETE", headers: authHeaders(jwt) },
+  )
   if (!res.ok) throw new UserError(res.status, await readError(res))
 }
 
@@ -992,6 +1020,6 @@ export async function adminTotp<T>(jwt: string, path = "", body?: object): Promi
   })
   if (!res.ok) throw new UserError(res.status, await readError(res))
   const result = await res.json() as T
-  if (path === "verify" && !(body as {disable?: boolean})?.disable) notifyElevationGranted()
+  if ((path === "account" || path === "verify") && !(body as {disable?: boolean})?.disable) notifyElevationGranted()
   return result
 }

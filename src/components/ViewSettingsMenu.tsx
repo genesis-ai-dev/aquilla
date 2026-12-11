@@ -1,3 +1,5 @@
+import { showCellExamplesPref } from "@/lib/prefs/person-pref-list"
+import { usePersonPref } from "@/lib/prefs/person-prefs"
 import {
   useState,
   useEffect,
@@ -169,6 +171,7 @@ export const ViewSettingsMenu = forwardRef<ViewSettingsMenuHandle, ViewSettingsM
   // ProjectWorkspace would be two more parameters carrying no extra meaning.
   const highlightUnresolvedComments = useUnresolvedCommentHighlight()
   const ghostTextEnabled = useGhostTextEnabled()
+  const showCellExamples = usePersonPref(showCellExamplesPref)
   const healthScoreColorCoding = useHealthScoreColorCoding()
   const visibleStyleSegments = useVisibleStyleSegments()
   const lowMemoryMode = useLowMemoryMode()
@@ -343,7 +346,7 @@ export const ViewSettingsMenu = forwardRef<ViewSettingsMenuHandle, ViewSettingsM
               not a flex column, so the rows overflow instead of shrinking away. */}
           <div
             data-testid="view-settings-scroller"
-            className="max-h-[min(32rem,calc(100dvh-5rem))] w-full min-h-0 min-w-0 space-y-2.5 overflow-x-hidden overflow-y-auto overscroll-y-contain"
+            className="max-h-[min(32rem,calc(100dvh-5rem))] w-full min-h-0 min-w-0 space-y-2.5 pe-3 scrollbar-gutter-stable overflow-x-hidden overflow-y-auto overscroll-y-contain"
           >
           <FieldGroup className="gap-3">
             <SwitchRow
@@ -392,6 +395,12 @@ export const ViewSettingsMenu = forwardRef<ViewSettingsMenuHandle, ViewSettingsM
               label={t("editor.view.ghostText")}
               checked={ghostTextEnabled}
               onCheckedChange={setGhostTextEnabled}
+            />
+            <SwitchRow
+              id="view-cell-examples"
+              label={t("editor.view.showCellExamples")}
+              checked={showCellExamples}
+              onCheckedChange={showCellExamplesPref.set}
             />
             <SwitchRow
               id="view-health-score-color-coding"

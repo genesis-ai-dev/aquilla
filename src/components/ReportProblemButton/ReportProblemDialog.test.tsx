@@ -137,7 +137,48 @@ describe("ReportProblemDialog delivery (AQU-1028)", () => {
       whatHappened: "it froze",
       tryingTo: "save",
       expected: "",
+      contactEmail: "",
     })
+  })
+
+  it("sends the optional contact email to the server and includes it in Copy report", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal("navigator", { ...globalThis.navigator, clipboard: { writeText } })
+    renderDialog()
+    typeDescription("cannot export")
+    fireEvent.change(screen.getByLabelText(/email we can reply to/i), {
+      target: { value: "  translator@church.org  " },
+    })
+
+    fireEvent.click(screen.getByRole("button", { name: /copy report/i }))
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("Reply email: translator@church.org"))
+
+    fireEvent.click(screen.getByRole("button", { name: /send report/i }))
+    await waitFor(() => expect(submitFeedback).toHaveBeenCalledTimes(1))
+    expect(submitFeedback.mock.calls[0][1]).toMatchObject({
+      whatHappened: "cannot export",
+      contactEmail: "translator@church.org",
+    })
+    expect(JSON.stringify(captureReportProblem.mock.calls[0])).not.toContain("translator@church.org")
+  })
+
+  it("refuses a malformed contact email before sending or copying", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal("navigator", { ...globalThis.navigator, clipboard: { writeText } })
+    renderDialog()
+    typeDescription("cannot export")
+    fireEvent.change(screen.getByLabelText(/email we can reply to/i), {
+      target: { value: "not-an-email" },
+    })
+
+    fireEvent.click(screen.getByRole("button", { name: /send report/i }))
+    await waitFor(() =>
+      expect(screen.getByText(/enter a valid email address, or leave this blank/i)).toBeInTheDocument(),
+    )
+    expect(submitFeedback).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole("button", { name: /copy report/i }))
+    expect(writeText).not.toHaveBeenCalled()
   })
 
   it("refuses to send an empty description", async () => {

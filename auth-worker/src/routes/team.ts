@@ -44,6 +44,7 @@ import {
   projectIsActive,
   requireAutopilotReleased,
   requireRole,
+  requireWriteRole,
 } from "./_contextual-helpers"
 import {
   appendMessage,
@@ -154,7 +155,7 @@ team.post(
   zValidator("json", postMessageSchema),
   async (c) => {
     const projectId = c.req.param("projectId") ?? ""
-    const gate = await requireRole(c, projectId, ROLE.CONTRIBUTOR)
+    const gate = await requireWriteRole(c, projectId, ROLE.CONTRIBUTOR, "post to the team channel")
     if (!gate.ok) return gate.res
     // AQU-1050 — admission. A message in this channel addresses the
     // orchestrator, so posting one is how a human asks the team for work;

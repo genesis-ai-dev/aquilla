@@ -16,6 +16,7 @@ import type { TranslationRule } from "@/lib/parsers/types"
 import {
   buildDraftHealthSpans,
   clipDraftHealthExcerpt,
+  isUnvalidatedAiDraft,
   resolveDraftHealthExamples,
   type DraftHealthExample,
 } from "@/lib/completion/draft-health-spans"
@@ -27,11 +28,15 @@ import type { ToolHealthSpan } from "../../../shared/tools/editor-api"
 export interface HealthSpanCell {
   translated: string
   aiDrafted?: boolean
+  status?: string
+  activeValidators?: readonly string[]
+  endorsementCount?: number
   aiDraft?: { exampleIds?: string[]; exampleTexts?: { cellId: string; source: string; target: string }[] } | null
 }
 
 /** EditorTable's wash for one cell: null when the reader's "Highlight
- *  validated vs guessed words" setting is off or the cell is not AI-drafted. */
+ *  validated vs guessed words" setting is off or the cell is not an AI draft
+ *  that is still waiting for its first validation. */
 export function healthSpansForCell(opts: {
   enabled: boolean
   cell: HealthSpanCell
@@ -43,7 +48,7 @@ export function healthSpansForCell(opts: {
   t: TFunction
 }): ToolHealthSpan[] | null {
   const { enabled, cell, t } = opts
-  if (!enabled || !cell.aiDrafted) return null
+  if (!enabled || !isUnvalidatedAiDraft(cell)) return null
   const draft = opts.text ?? cell.translated
   if (!draft?.trim()) return null
   const examples: DraftHealthExample[] = resolveDraftHealthExamples({

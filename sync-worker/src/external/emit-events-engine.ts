@@ -281,7 +281,7 @@ export async function prepareEmitEvents(
   const refs = collectRefs(cmd.events)
   const hasTerms = cmd.events.some((e) => TERM_EMIT_KINDS.has(e.kind))
   const [states, files, comments, assignments, concepts, termbaseFloor, commentFloors] = await Promise.all([
-    resolveCellStates(db, projectId, refs.cellRefs),
+    resolveCellStates(db, projectId, refs.cellRefs, env.SNAPSHOTS),
     loadFiles(db, projectId, refs.fileIds),
     loadComments(db, projectId, refs.commentIds),
     loadAssignments(db, projectId, refs.assignmentIds),
@@ -672,7 +672,7 @@ export async function commitEmitEvents(
   if (wasStaged) {
     const refs = collectRefs(cmd.events)
     const [states, files, comments, assignments, concepts] = await Promise.all([
-      resolveCellStates(db, projectId, refs.cellRefs),
+      resolveCellStates(db, projectId, refs.cellRefs, env.SNAPSHOTS),
       loadFiles(db, projectId, refs.fileIds),
       loadComments(db, projectId, refs.commentIds),
       loadAssignments(db, projectId, refs.assignmentIds),

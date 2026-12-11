@@ -313,6 +313,49 @@ describe('artifact parse — preview (REST)', () => {
     expect(body.sampleCells[2].content).toBe('One, two')
   })
 
+  // AQU-2544, question 51: the Agent API import parses a .txt on the Sentence
+  // setting (no cell unit), where every line is its own paragraph, blank lines
+  // skipped. Before, the lines between blank lines were joined into cells of
+  // up to 200 characters.
+  it('parses a multi-line .txt one cell per line', async () => {
+    const lines = ['In the beginning God created.', 'And the earth was formless.', 'And God said, let there be light.']
+    const artifactId = await upload(env, leadToken, 'Genesis.txt', `Genesis\n\n${lines.join('\n')}\n`, 'text/plain')
+    const res = (await handleExternalArtifactsRequest(parseReq(leadToken, artifactId), env))!
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as PreviewBody
+    expect(body.fileType).toBe('txt')
+    expect(body.totalCells).toBe(4)
+    expect(body.sampleCells.map((c) => c.content)).toEqual(['Genesis', ...lines])
+  })
+
+  it('AQU-1311: a CSV whose first row has a stray tab is not split on tabs', async () => {
+    const csv = 'Hello\tthere,Bonjour\nGood night,Bonne nuit\nOne more,Encore un\n'
+    const artifactId = await upload(env, leadToken, 'pairs.csv', csv, 'text/csv')
+    const res = (await handleExternalArtifactsRequest(parseReq(leadToken, artifactId, { laneId: 'deflane1' }), env))!
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as PreviewBody
+    expect(body.sampleCells.map((c) => c.content)).toEqual(['Hello\tthere', 'Good night', 'One more'])
+  })
+
+  it('AQU-1311: a tab-separated .txt keeps the detected kind "tsv", as on dev', async () => {
+    const tsv = 'Hello\tBonjour\nGood night\tBonne nuit\n'
+    const artifactId = await upload(env, leadToken, 'pairs.txt', tsv, 'text/plain')
+    const res = (await handleExternalArtifactsRequest(parseReq(leadToken, artifactId, { laneId: 'deflane1' }), env))!
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as PreviewBody
+    expect(body.fileType).toBe('tsv')
+    expect(body.sampleCells.map((c) => c.content)).toEqual(['Hello', 'Good night'])
+  })
+
+  it('AQU-1311: a .tsv of prose is split on tabs', async () => {
+    const tsv = 'In the beginning, God created, and all.\tAu commencement, Dieu créa, et tout.\nThe earth was formless, empty, and dark.\tLa terre était informe, vide, et sombre.\n'
+    const artifactId = await upload(env, leadToken, 'prose.tsv', tsv, 'text/tab-separated-values')
+    const res = (await handleExternalArtifactsRequest(parseReq(leadToken, artifactId, { laneId: 'deflane1' }), env))!
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as PreviewBody
+    expect(body.sampleCells.map((c) => c.content)).toEqual(['In the beginning, God created, and all.', 'The earth was formless, empty, and dark.'])
+  })
+
   it('honors an explicit fileType override where sniffing would misclassify', async () => {
     // .properties content sniffs as plaintext (no commas/tabs/JSON markers).
     const artifactId = await upload(
@@ -566,6 +609,40 @@ describe('artifact parse — stage (REST)', () => {
       content: 'Goodbye',
       variants: [{ laneId: 'deflane1', content: 'Au revoir' }],
     })
+  })
+
+  it('AQU-1311: a .tsv whose first line looks comma-separated is split on tabs AND stored as "tsv"', async () => {
+    // The first line has more commas than tabs, so the one-line sniff says
+    // "csv"; the .tsv name makes the reader split on tabs. The stored kind
+    // (which picks the export's default format) must say the same.
+    const tsv = 'In the beginning, God created, and all.\tAu commencement, Dieu créa, et tout.\nThe earth was formless, empty, and dark.\tLa terre était informe, vide, et sombre.\n'
+    const artifactId = await upload(env, leadToken, 'prose.tsv', tsv, 'text/tab-separated-values')
+    const res = (await handleExternalArtifactsRequest(
+      parseReq(leadToken, artifactId, { stage: true, laneId: 'deflane1' }),
+      env,
+    ))!
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as StageBody
+    expect(body.parse.fileType).toBe('tsv')
+
+    const stored = await tdb.rows<{ commands: unknown }>('changesets')
+    const commands = (
+      typeof stored[0].commands === 'string' ? JSON.parse(stored[0].commands) : stored[0].commands
+    ) as PlanImportCommand[]
+    expect(commands[0].fileType).toBe('tsv')
+    expect(commands[0].cells.map((c) => c.content)).toEqual([
+      'In the beginning, God created, and all.',
+      'The earth was formless, empty, and dark.',
+    ])
+  })
+
+  it('AQU-1311: a comma file misnamed .tsv is read on commas and stored as "csv"', async () => {
+    const artifactId = await upload(env, leadToken, 'pairs.tsv', CSV_BILINGUAL, 'text/tab-separated-values')
+    const res = (await handleExternalArtifactsRequest(parseReq(leadToken, artifactId, { laneId: 'deflane1' }), env))!
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as PreviewBody
+    expect(body.fileType).toBe('csv')
+    expect(body.sampleCells[0].content).toBe('Hello')
   })
 
   it('rejects staging past the PlanImport cell cap with validation_failed', async () => {

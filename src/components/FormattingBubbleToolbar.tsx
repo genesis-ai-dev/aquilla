@@ -1,6 +1,6 @@
-import type { MouseEventHandler } from "react"
+import type { MouseEventHandler, ReactNode } from "react"
 import { useEditorState, type Editor as TiptapEditor } from "@tiptap/react"
-import { Bold, Code, Italic, Strikethrough, Underline as UnderlineIcon } from "lucide-react"
+import { Bold, Code, Highlighter, Italic, Strikethrough, Underline as UnderlineIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { WordsThatFitMenu } from "@/components/WordsThatFitMenu"
@@ -8,7 +8,7 @@ import type { ForecastClient } from "@/lib/forecast/forecast-client"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { cn } from "@/lib/utils"
 
-const MARKS = ["bold", "italic", "underline", "strike", "code"] as const
+const MARKS = ["bold", "italic", "underline", "strike", "highlight", "code"] as const
 type Mark = (typeof MARKS)[number]
 
 /** Bit 0 = "there is a selection"; bits 1.. = which of MARKS are active on it. */
@@ -26,6 +26,104 @@ function formattingToolbarState(editor: Pick<TiptapEditor, "state" | "isActive">
   let state = HAS_SELECTION
   for (const mark of MARKS) if (editor.isActive(mark)) state |= markBit(mark)
   return state
+}
+
+/**
+ * The same answer, but also for a collapsed caret (AQU-2874). The rail's
+ * formatting menu toggles marks at the caret for what is typed next, so its
+ * buttons must draw the caret's stored marks — which `formattingToolbarState`
+ * deliberately reports as "nothing" so that typing cannot render the hidden
+ * bubble. Only mounted while that menu is open ("closed is unmounted",
+ * decision 0013), so typing with it shut still renders nothing.
+ */
+function markToolbarState(editor: Pick<TiptapEditor, "state" | "isActive"> | null): number {
+  if (!editor) return 0
+  let state = editor.state.selection.empty ? 0 : HAS_SELECTION
+  for (const mark of MARKS) if (editor.isActive(mark)) state |= markBit(mark)
+  return state
+}
+
+/**
+ * The five mark buttons, shared by the selection bubble and the cell action
+ * rail's formatting menu (AQU-2874). Subscribes to exactly what it draws
+ * (AQU-2654, decision 0013 "subscribe to what you render").
+ *
+ * Every button runs its command through `.chain().focus()`, so it works both
+ * over a selection (marks the selection) and at a collapsed caret (sets the
+ * stored mark for what is typed next) — and it brings the caret back when the
+ * click moved focus into a menu.
+ */
+export function FormattingMarkButtons({ editor }: { editor: TiptapEditor }) {
+  const t = useT()
+  const state = useEditorState({ editor, selector: ({ editor: current }) => markToolbarState(current) })
+  const active = (mark: Mark) => Boolean(state & markBit(mark))
+  const markButton = (
+    mark: Mark,
+    label: string,
+    tooltip: string,
+    icon: ReactNode,
+    run: () => void,
+  ) => (
+    <AppTooltip content={tooltip}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        onClick={run}
+        aria-label={label}
+        aria-pressed={active(mark)}
+        className={cn("rounded-md", active(mark) && "bg-accent")}
+      >
+        {icon}
+      </Button>
+    </AppTooltip>
+  )
+  return (
+    <>
+      {markButton(
+        "bold",
+        t("editor.format.bold"),
+        t("editor.format.boldTooltip"),
+        <Bold className="h-3 w-3" />,
+        () => editor.chain().focus().toggleBold().run(),
+      )}
+      {markButton(
+        "italic",
+        t("editor.format.italic"),
+        t("editor.format.italicTooltip"),
+        <Italic className="h-3 w-3" />,
+        () => editor.chain().focus().toggleItalic().run(),
+      )}
+      {markButton(
+        "underline",
+        t("editor.format.underline"),
+        t("editor.format.underlineTooltip"),
+        <UnderlineIcon className="h-3 w-3" />,
+        () => editor.chain().focus().toggleUnderline().run(),
+      )}
+      {markButton(
+        "strike",
+        t("editor.format.strikethrough"),
+        t("editor.format.strikethrough"),
+        <Strikethrough className="h-3 w-3" />,
+        () => editor.chain().focus().toggleStrike().run(),
+      )}
+      {markButton(
+        "highlight",
+        t("editor.format.highlight"),
+        t("editor.format.highlightTooltip"),
+        <Highlighter className="h-3 w-3" />,
+        () => editor.chain().focus().toggleMark("highlight").run(),
+      )}
+      {markButton(
+        "code",
+        t("editor.format.code"),
+        t("editor.format.code"),
+        <Code className="h-3 w-3" />,
+        () => editor.chain().focus().toggleCode().run(),
+      )}
+    </>
+  )
 }
 
 interface FormattingBubbleToolbarProps {
@@ -48,10 +146,8 @@ interface FormattingBubbleToolbarProps {
  * its buttons only while there is a selection for the bubble to show them on.
  */
 export function FormattingBubbleToolbar({ editor, onMouseDown, forecastClient, cellId }: FormattingBubbleToolbarProps) {
-  const t = useT()
   const state = useEditorState({ editor, selector: ({ editor: current }) => formattingToolbarState(current) })
   if (!(state & HAS_SELECTION)) return null
-  const active = (mark: Mark) => Boolean(state & markBit(mark))
   return (
     // `relative z-30`: the row's floating action rail is z-20 and, since
     // round 5 made the mic/upload/TTS buttons permanent rather than
@@ -64,66 +160,7 @@ export function FormattingBubbleToolbar({ editor, onMouseDown, forecastClient, c
       className="relative z-30 flex gap-0.5 rounded-lg bg-card p-0.5"
       onMouseDown={onMouseDown}
     >
-      <AppTooltip content={t("editor.format.boldTooltip")}>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          onClick={() => editor.chain().focus().toggleBold().run()}
-          aria-label={t("editor.format.bold")}
-          className={cn("rounded-md", active("bold") && "bg-accent")}
-        >
-          <Bold className="h-3 w-3" />
-        </Button>
-      </AppTooltip>
-      <AppTooltip content={t("editor.format.italicTooltip")}>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          onClick={() => editor.chain().focus().toggleItalic().run()}
-          aria-label={t("editor.format.italic")}
-          className={cn("rounded-md", active("italic") && "bg-accent")}
-        >
-          <Italic className="h-3 w-3" />
-        </Button>
-      </AppTooltip>
-      <AppTooltip content={t("editor.format.underlineTooltip")}>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          onClick={() => editor.chain().focus().toggleUnderline().run()}
-          aria-label={t("editor.format.underline")}
-          className={cn("rounded-md", active("underline") && "bg-accent")}
-        >
-          <UnderlineIcon className="h-3 w-3" />
-        </Button>
-      </AppTooltip>
-      <AppTooltip content={t("editor.format.strikethrough")}>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          onClick={() => editor.chain().focus().toggleStrike().run()}
-          aria-label={t("editor.format.strikethrough")}
-          className={cn("rounded-md", active("strike") && "bg-accent")}
-        >
-          <Strikethrough className="h-3 w-3" />
-        </Button>
-      </AppTooltip>
-      <AppTooltip content={t("editor.format.code")}>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          onClick={() => editor.chain().focus().toggleCode().run()}
-          aria-label={t("editor.format.code")}
-          className={cn("rounded-md", active("code") && "bg-accent")}
-        >
-          <Code className="h-3 w-3" />
-        </Button>
-      </AppTooltip>
+      <FormattingMarkButtons editor={editor} />
       {forecastClient && <WordsThatFitMenu editor={editor} client={forecastClient} cellId={cellId} />}
     </div>
   )

@@ -60,6 +60,7 @@ export async function docxRevisionUnits(
       ...(unit.sourceHtml ? { html: unit.sourceHtml } : {}),
       ...(str.type !== undefined ? { type: str.type } : {}),
       ...(unit.canonicalRef ? { canonicalRef: unit.canonicalRef } : {}),
+      ...(str.paragraphStart ? { paragraphStart: true } : {}),
       sequenceIndex: unit.physicalOrder,
       metadata,
     }

@@ -1,7 +1,7 @@
 import { IdmlError } from "./errors.js"
 
 export async function sha256(bytes: Uint8Array | ArrayBuffer): Promise<string> {
-  const subtle = globalThis.crypto?.subtle
+  const subtle = typeof crypto !== "undefined" ? crypto.subtle : undefined
   if (!subtle) {
     throw new IdmlError(
       "EXPORT_REJECTED",

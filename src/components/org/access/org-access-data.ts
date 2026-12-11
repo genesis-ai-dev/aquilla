@@ -6,10 +6,12 @@
 import { FRONTIER_API_URL } from "@/lib/sync/sync-token"
 import { UserError } from "@/lib/errors/user-error"
 import { formatScopePath } from "@/lib/access/scope-path"
+import type { SelfAccount } from "@/lib/access/give-access"
 import type { PlaceGrantability } from "@/lib/access/grant-rules"
 import type { AccessChainEntry, ScopeRef } from "@/lib/access/types"
 import type { TFunction } from "@/lib/i18n/I18nProvider"
 import { originLabel, roleLabel } from "@/components/access/labels"
+import { neutralizeFormulaLeader } from "@/lib/export/exporters/csv-safety"
 
 export interface DirectGrantee {
   userId: string
@@ -61,6 +63,12 @@ export interface OrgAccessPayload {
   people: OrgAccessPerson[]
   /** AQU-2320: per place (`type:id`), may this viewer give access there. Absent before AQU-2320: nothing is grantable. */
   grantable?: Record<string, PlaceGrantability>
+  /**
+   * The viewer's own account, sent only to a platform admin: the one viewer
+   * who may add themself (the write asks for the admin code). Absent: the
+   * add list leaves the viewer's own account out (lib/access/give-access.ts ownUsernameLeftOut).
+   */
+  self?: SelfAccount
 }
 
 export async function fetchOrgAccess(jwt: string, orgId: number, apiUrl: string = FRONTIER_API_URL): Promise<OrgAccessPayload> {
@@ -69,7 +77,12 @@ export async function fetchOrgAccess(jwt: string, orgId: number, apiUrl: string 
   return (await res.json()) as OrgAccessPayload
 }
 
-const csvCell = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)
+// AQU-2593: a name that starts with a formula character gets the shared
+// spreadsheet guard before it is quoted.
+const csvCell = (raw: string) => {
+  const v = neutralizeFormulaLeader(raw)
+  return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v
+}
 
 /** One row per (person, grant). Scope column is formatScopePath — the same
  *  bytes the chips and breadcrumbs render (spec §3.9). */

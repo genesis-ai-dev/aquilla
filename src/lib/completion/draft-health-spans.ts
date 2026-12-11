@@ -28,7 +28,10 @@ export interface DraftHealthSpan {
 export const HEALTH_SPAN_CLASS = {
   supported: "bg-emerald-500/20",
   guessed: "bg-amber-500/25",
+  anomaly: "bg-rose-500/25 underline decoration-rose-500/70 decoration-dotted underline-offset-2",
 } as const
+
+export type HealthSpanKind = keyof typeof HEALTH_SPAN_CLASS
 
 const MARKS_RE = /\p{M}/gu
 
@@ -101,6 +104,25 @@ export function resolveDraftHealthExamples(opts: {
     if (pair) push({ cellId: id, source: pair.source, target: pair.target })
   }
   return out
+}
+
+/**
+ * Whether a cell may carry health highlights: an AI prediction that no human
+ * has validated yet. One validation is enough to clear them, even when the
+ * project asks for more. The server also clears `aiDrafted` on validate, but
+ * that only reaches the client when the row is refetched, so the validators
+ * are checked here too.
+ */
+export function isUnvalidatedAiDraft(cell: {
+  aiDrafted?: boolean
+  status?: string
+  activeValidators?: readonly string[]
+  endorsementCount?: number
+}): boolean {
+  return cell.aiDrafted === true
+    && cell.status !== "validated"
+    && (cell.activeValidators?.length ?? 0) === 0
+    && (cell.endorsementCount ?? 0) === 0
 }
 
 /** Phrase-overlap spans of `draft` against cited example targets. */

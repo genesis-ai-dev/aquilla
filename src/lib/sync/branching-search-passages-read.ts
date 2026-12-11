@@ -1,7 +1,7 @@
 // Typed fetch wrapper for the AD-13 passages route.
 //
 //   GET /api/v1/projects/:projectId/branching-search/passages
-//     ?q=<text>[&topK=N][&radius=N][&validatedOnly=true][&excludeCellId=<uuid>][&targetLang=<lane>]
+//     ?q=<text>[&topK=N][&radius=N][&validation=<level>][&excludeCellId=<uuid>][&targetLang=<lane>]
 //
 // Same retrieval as `branching-search-read.ts` (flat results); this one
 // expands each hit ±radius cells from the same file so the AI batch path
@@ -9,6 +9,7 @@
 
 import { syncWorkerHttpOrigin } from "./sync-worker-url"
 import type { BranchingSearchPassagesResponse } from "./branching-search-passages-read-types"
+import type { DraftingExampleValidation } from "../../../db/shared/drafting-settings"
 
 export class BranchingSearchPassagesError extends Error {
   status: number
@@ -43,7 +44,8 @@ export interface BranchingSearchPassagesArgs {
   /** Number of context cells before AND after each hit. Server clamps to
    *  [0, 10]; default 2 when omitted. */
   radius?: number
-  validatedOnly?: boolean
+  /** Which translated cells may be returned (`draftingSettings.exampleValidation`). */
+  validation?: DraftingExampleValidation
   excludeCellId?: string
   /** Lane tag (`activeLane`). Always sent, including `""` for the default lane. */
   targetLang?: string
@@ -57,7 +59,13 @@ export async function fetchBranchingSearchPassages(
   qs.set("q", args.query)
   if (args.topK !== undefined) qs.set("topK", String(args.topK))
   if (args.radius !== undefined) qs.set("radius", String(args.radius))
-  if (args.validatedOnly) qs.set("validatedOnly", "true")
+  if (args.validation) {
+    qs.set("validation", args.validation)
+    // A sync-worker from before the three levels reads only this flag, and
+    // without it would search unreviewed cells too. It then applies the
+    // strictest level, which is the safe direction.
+    if (args.validation !== "all") qs.set("validatedOnly", "true")
+  }
   if (args.excludeCellId) qs.set("excludeCellId", args.excludeCellId)
   qs.set("targetLang", args.targetLang ?? "")
 

@@ -1,6 +1,6 @@
 // GET /api/v1/projects/:projectId/files/:fileId/source
 //
-// Reconstructs the source file (currently USFM only) by:
+// Reconstructs the source file (USFM, plain text, SRT) by:
 //   1. Reading the imported raw bytes from `file_source_blobs`
 //   2. Reading the file's target-side cells (current translations)
 //   3. Running the lossless serializer to substitute each verse's text
@@ -10,9 +10,9 @@
 // empty cells fall back to the source verse so the file stays valid USFM.
 //
 // `?mode=raw` skips the parse/serialize overlay and returns the stored
-// original upload verbatim (X-Export-Mode: raw-original). Only USFM and plain
-// text need the branch — binary sidecar formats and unserialized formats
-// already return their stored bytes as-is.
+// original upload verbatim (X-Export-Mode: raw-original). Only USFM, plain
+// text and SRT need the branch — binary sidecar formats and unserialized
+// formats already return their stored bytes as-is.
 //
 // `?chapter=N` (AQU-2561, USFM only) returns the book's front matter followed
 // by that one chapter instead of the whole file — see `lib/usfm-chapter.ts`.
@@ -39,6 +39,8 @@ import { countLossyVersesWithLayout, serializeUsfmWithLayout } from "../../../db
 import { findUsfmChapter, serializeUsfmChapter } from "../lib/usfm-chapter"
 import { buildUsfmExportPlan } from "./usfm-export-plan"
 import { buildPlainTextExport } from "./plaintext-export"
+import { buildSrtExport } from "./subtitle-export"
+import { buildDocxExport, buildIdmlExport } from "./package-export"
 import { readOriginalSourceBytes } from "./original-source"
 import { detectTextFidelity } from "../../../src/lib/export/text-fidelity"
 
@@ -83,6 +85,10 @@ export async function handleExportSourceRequest(
   // below only where it means something, so a caller that sends it for another
   // format gets that format's whole file rather than an error.
   const chapterParam = url.searchParams.get("chapter")
+  // ?inject=1 — run server-side translation injection for DOCX/IDML (used by
+  // external Agent API and server-side cloud folder write-back). Omitted keeps
+  // `X-Export-Mode: raw-sidecar` so SPA callers can inject client-side.
+  const inject = url.searchParams.get("inject") === "1"
   const db = env.AQUILLA_PG
 
   const authHeader = request.headers.get("Authorization") ?? ""
@@ -183,6 +189,28 @@ export async function handleExportSourceRequest(
       )
     }
 
+    if (inject && !rawMode && (blob.format === "docx" || blob.format === "idml")) {
+      try {
+        const out = blob.format === "docx"
+          ? await buildDocxExport(db, env.SNAPSHOTS, projectId, fileId, lane, binary, { validatedOnly })
+          : await buildIdmlExport(db, env.SNAPSHOTS, projectId, fileId, lane, binary, { validatedOnly })
+        return withCors(
+          new Response(out.bytes, {
+            status: 200,
+            headers: {
+              "Content-Type": mimeType,
+              "Content-Disposition": attachmentDisposition(downloadName),
+              "X-Export-Mode": out.untouched ? "raw-sidecar" : "server-injected",
+            },
+          }),
+          request,
+        )
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        return withCors(new Response(message, { status: 422 }), request)
+      }
+    }
+
     return withCors(
       new Response(binary, {
         status: 200,
@@ -257,7 +285,69 @@ export async function handleExportSourceRequest(
     const storedText = stored.ok
       ? new TextDecoder("utf-8", { ignoreBOM: true, fatal: false }).decode(stored.bytes)
       : null
-    const { body, untouched } = await buildPlainTextExport(db, projectId, fileId, lane, {
+    const { body, untouched } = await buildPlainTextExport(
+      db,
+      projectId,
+      fileId,
+      lane,
+      {
+        validatedOnly,
+        ...(storedText != null ? { fidelity: detectTextFidelity(storedText) } : {}),
+      },
+      env.SNAPSHOTS,
+    )
+    if (untouched && stored.ok) {
+      return withCors(
+        new Response(stored.bytes, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/plain; charset=utf-8",
+            "Content-Disposition": attachmentDisposition(fileName),
+            "X-Export-Mode": "raw-original",
+          },
+        }),
+        request,
+      )
+    }
+    return withCors(
+      new Response(body, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Content-Disposition": attachmentDisposition(fileName),
+        },
+      }),
+      request,
+    )
+  }
+
+  // AQU-2645: SRT has a target serializer — the same cue rules as the in-app
+  // export, built from the projection. Before it, every subtitle file came
+  // back as the preserved upload (`raw-original`), so the one thing a
+  // subtitle partner needs from the Agent API — the target transcript with
+  // the original cue timings — could not be produced at all.
+  //
+  // Same honesty rule as the `.txt` branch above (AQU-2383): the rebuild
+  // renumbers cues and rewrites every timestamp to strict `HH:MM:SS,mmm`, so
+  // a target nobody has touched is served as the stored upload instead, and a
+  // rebuild carries the upload's byte-order mark and line terminator.
+  //
+  // `?mode=raw` skips the rebuild and falls through to the stored upload
+  // below, which is what the project export's "source documents" folder asks
+  // for. VTT deliberately does NOT come through here: its in-app exporter
+  // reconstructs `<v Speaker>` voice tags from the project's cast assignments
+  // and TTS settings, which this route does not read, so a server-side VTT
+  // would silently drop speaker labels the upload carried. It keeps returning
+  // the preserved original until that serializer exists.
+  if (blob.format === "srt" && !rawMode) {
+    const stored = await readOriginalSourceBytes(blob, env.SNAPSHOTS)
+    // `ignoreBOM: true` KEEPS the mark in the decoded string (the flag name
+    // reads backwards), which is the very thing the envelope detection looks
+    // for. See the note on the `.txt` branch above.
+    const storedText = stored.ok
+      ? new TextDecoder("utf-8", { ignoreBOM: true, fatal: false }).decode(stored.bytes)
+      : null
+    const { body, untouched } = await buildSrtExport(db, projectId, fileId, lane, {
       validatedOnly,
       ...(storedText != null ? { fidelity: detectTextFidelity(storedText) } : {}),
     })
@@ -278,6 +368,10 @@ export async function handleExportSourceRequest(
       new Response(body, {
         status: 200,
         headers: {
+          // text/plain, not application/x-subrip: an SRT is text, and the MCP
+          // `export_file` tool can only carry a `text/*` body inline — a
+          // subtitle format served under an application type is exactly the
+          // failure AQU-2645 was filed for.
           "Content-Type": "text/plain; charset=utf-8",
           "Content-Disposition": attachmentDisposition(fileName),
         },
@@ -360,10 +454,10 @@ export async function handleExportSourceRequest(
 
   // Translations, plus what the editor did to the file's structure: content
   // added under a verse, and verses removed outright. AQU-1068 moved all three
-  // into one shared builder because export-bundle-route.ts carried a
+  // into one shared builder because export-bundle-route.ts (since removed) carried a
   // character-for-character copy of the translations query with nothing
   // enforcing the duplication.
-  const { overrides, edits } = await buildUsfmExportPlan(db, projectId, fileId, lane, { validatedOnly })
+  const { overrides, edits } = await buildUsfmExportPlan(db, projectId, fileId, lane, { validatedOnly }, env.SNAPSHOTS)
 
   // Safe re-imports intentionally move the immutable original to R2 and
   // atomically repoint file_source_blobs. Resolve either storage generation so
@@ -424,5 +518,5 @@ export async function handleExportSourceRequest(
   )
 }
 
-// resolveExportFloor is now in ./export-floor.ts (shared with export-bundle-route.ts).
+// resolveExportFloor is in ./export-floor.ts (shared with originals-bundle-route.ts).
 // Imported above — see AQU-253 note in that module for behavior and caveats.

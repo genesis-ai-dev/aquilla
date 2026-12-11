@@ -31,7 +31,6 @@ import { markProjectOpened } from "@/lib/frontier/opened-shared-store"
 import { useProjectLifecycle } from "@/hooks/useProjectLifecycle"
 import { InactiveProjectBanner } from "@/components/InactiveProjectBanner"
 import { LinkSeedFailedBanner } from "@/components/LinkSeedFailedNotice"
-import { downloadProjectBundle } from "@/lib/sync/export-bundle"
 import { downloadImportedOriginal, downloadImportedOriginalsZip } from "@/lib/file-original-download"
 import { AssignWork } from "./AssignWork"
 import { TeamValidationList } from "./TeamValidationList"
@@ -477,6 +476,8 @@ export function ProjectOverview() {
   // AQU-1969: each open validate assignment, with its assignee's own approvals.
   const [validations, setValidations] = useState<ValidationAssignment[]>([])
   const [workloadRefused, setWorkloadRefused] = useState(false)
+  // Any other failure (a timeout, a 5xx): the card says so and offers a retry.
+  const [workloadFailed, setWorkloadFailed] = useState(false)
 
   // AQU-538 §3.3: the lane filter tab selection. `null` = "All" — today's
   // cross-lane behavior, byte-identical (StatTiles read the PortfolioProject
@@ -674,7 +675,7 @@ export function ProjectOverview() {
   const loadRow = useCallback(async () => {
     if (!jwt || portfolioOrgId == null) return
     try {
-      const list = await getPortfolio(jwt, portfolioOrgId)
+      const list = await getPortfolio(jwt, portfolioOrgId, id)
       setAudio(list.find((p) => p.id === id) ?? null)
     } catch {
       setAudio(null)
@@ -704,7 +705,8 @@ export function ProjectOverview() {
   //
   // AQU-1771: a refusal (403) hides the Team card outright. Read as an empty
   // list it showed "No open assignments in this project yet." to someone the
-  // server would not tell, which is a claim, not an absence.
+  // server would not tell, which is a claim, not an absence. The same goes for
+  // a read that failed: it is not an empty list either.
   const loadWorkload = useCallback(async () => {
     if (!jwt || !id) return
     try {
@@ -712,10 +714,13 @@ export function ProjectOverview() {
       setWorkload(team.roster)
       setValidations(team.validations)
       setWorkloadRefused(false)
+      setWorkloadFailed(false)
     } catch (err) {
+      const refused = err instanceof UserError && err.status === 403
       setWorkload([])
       setValidations([])
-      setWorkloadRefused(err instanceof UserError && err.status === 403)
+      setWorkloadRefused(refused)
+      setWorkloadFailed(!refused)
     }
   }, [jwt, id])
 
@@ -1518,8 +1523,16 @@ export function ProjectOverview() {
   // across the overview's other renders instead of being rebuilt on every one.
   const audioLanes = audio?.lanes
   const projectLanes = useMemo<PortfolioLane[]>(
-    () => (audioLanes ?? []).filter((lane) => lane.role !== "source"),
-    [audioLanes],
+    () => {
+      const byId = new Map(targetLaneRows.map((row) => [row.id, row]))
+      const byTag = new Map(targetLaneRows.map((row) => [row.legacyTag ?? row.id, row]))
+      return (audioLanes ?? []).filter((lane) => lane.role !== "source").map((lane) => {
+        const row = (lane.laneId && byId.get(lane.laneId)) || byTag.get(lane.lane)
+        if (row && row.archivedAt !== undefined) return { ...lane, archived: !!row.archivedAt }
+        return isLaneArchived(lane.lane, project?.archivedLanes) ? { ...lane, archived: true } : lane
+      })
+    },
+    [audioLanes, targetLaneRows, project?.archivedLanes],
   )
   // AQU-1458: an archived lane is not another active language. The progress
   // tabs stay hidden for a single active lane.
@@ -1667,24 +1680,6 @@ export function ProjectOverview() {
       // awaited: the header PM field reads useProject, not the directory.
       void refreshAccessibleProjects()
       setPmDialogOpen(false)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function handleDownloadBundle() {
-    if (!jwt || !project) return
-    const fileId = project.files[0]?.id
-    if (!fileId) {
-      setError(t("org.projectOverview.noFilesToExport"))
-      return
-    }
-    setBusy(true)
-    setError(null)
-    try {
-      await downloadProjectBundle({ projectId: id, projectName: project.name, jwt, fileId })
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -1988,7 +1983,7 @@ export function ProjectOverview() {
                         {t("common.restore")}
                       </Button>
                     )}
-                    {/* Archive + Download + Lifecycle + Offline moved into overflow menu */}
+                    {/* Archive + Lifecycle + Offline moved into overflow menu */}
                     {(canManage || canToggleLifecycle || isTauriRuntime()) && !isArchived && (
                       <DropdownMenu>
                         <DropdownMenuTrigger
@@ -2004,15 +1999,6 @@ export function ProjectOverview() {
                           }
                         />
                         <DropdownMenuContent align="end" className="min-w-40">
-                          {canManage && (
-                            <DropdownMenuItem
-                              onClick={handleDownloadBundle}
-                              disabled={busy || (project?.files.length ?? 0) === 0}
-                            >
-                              <Download className="size-4" />
-                              {t("org.projectOverview.downloadDeliverable")}
-                            </DropdownMenuItem>
-                          )}
                           {canToggleLifecycle && (
                             <DropdownMenuItem
                               onClick={handleToggleLifecycle}
@@ -2346,7 +2332,7 @@ export function ProjectOverview() {
               {audio && audio.totalCells > 0 && (
                 <div className="rounded-lg border bg-card p-5" data-testid="progress-card">
                   <div className="mb-3 flex items-center justify-between gap-2">
-                    <h2 className="text-xs font-semibold text-muted-foreground">{t("fileDetails.progress")}</h2>
+                    <h2 className="text-xs font-semibold text-muted-foreground">{t("org.projectOverview.translationProgress")}</h2>
                     <div className="flex items-center gap-1.5">
                       {/* AQU-593: hide stat widgets you don't find helpful. */}
                       {availableStatKeys.length > 0 && (
@@ -2935,7 +2921,14 @@ export function ProjectOverview() {
                     )}
                     {teamOpen && (
                       <div id="overview-team-panel">
-                        {workload.length === 0 && validations.length === 0 ? (
+                        {workloadFailed ? (
+                          <div className="flex flex-wrap items-center gap-2" role="alert" data-testid="overview-team-error">
+                            <p className="text-sm text-muted-foreground">{t("org.projectOverview.teamAssignmentsLoadError")}</p>
+                            <Button type="button" variant="outline" size="sm" onClick={() => void loadWorkload()}>
+                              {t("common.retry")}
+                            </Button>
+                          </div>
+                        ) : workload.length === 0 && validations.length === 0 ? (
                           /* AQU-2479: an empty assignment list must not read as
                              "this project has no team" — access can come from an
                              attached team with nothing assigned yet. So point at

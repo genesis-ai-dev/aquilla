@@ -7,7 +7,7 @@ import {
   resolveSession,
   type AuthHonoEnv,
 } from "../middleware/auth"
-import { accountMutation } from "../lib/account-mutation"
+import { accountMutation, dropUnredeemedAgentGrants } from "../lib/account-mutation"
 import {
   deployment,
   securityFactor,
@@ -17,6 +17,7 @@ import {
   requireSettingsProof,
   requireCurrentSecuritySession,
   consumeFactor,
+  noteWrongFactorCode,
   encryptAccountSeed,
   decryptAccountSeed,
 } from "../lib/account-security"
@@ -42,7 +43,9 @@ routes.use(
     await next()
   },
 )
-routes.onError((error, c) => {
+routes.onError(async (error, c) => {
+  // The transaction that refused the code has rolled back by now.
+  await noteWrongFactorCode(c, error)
   const known = [
     "rate_limited",
     "invalid_password",
@@ -241,6 +244,23 @@ routes.post(
       await requireCurrentSecuritySession(c, db)
       const input = c.req.valid("json")
       await consumeFactor(c, db, input.code, !!input.recovery)
+      if (input.disable || input.regenerate) {
+        // Each Worker approves independently. Invalidate every approval for
+        // this enrollment and the sessions those approvals established.
+        await db
+          .prepare(
+            `WITH removed AS (DELETE FROM admin_totp WHERE user_id=? AND account_generation=(
+             SELECT generation FROM account_security WHERE user_id=? AND deployment=?) RETURNING generation)
+           DELETE FROM admin_elevations WHERE user_id=? AND factor_generation IN (SELECT generation FROM removed)`,
+          )
+          .bind(
+            c.get("user").id,
+            c.get("user").id,
+            deployment(c),
+            c.get("user").id,
+          )
+          .run()
+      }
       if (input.disable) {
         await db
           .prepare(
@@ -315,13 +335,15 @@ routes.post(
           )
           .bind(c.get("user").id)
           .run()
-        if (previous?.password)
+        if (previous?.password) {
           await db
             .prepare(
               "UPDATE api_credentials SET revoked_at=COALESCE(revoked_at,now()) WHERE user_id=?",
             )
             .bind(String(c.get("user").id))
             .run()
+          await dropUnredeemedAgentGrants(db, c.get("user").id)
+        }
         return row!.session_version
       },
     )
@@ -378,6 +400,7 @@ routes.post("/remove-password", async (c) => {
         )
         .bind(String(user.id))
         .run()
+      await dropUnredeemedAgentGrants(db, user.id)
       return row!.session_version
     },
   )

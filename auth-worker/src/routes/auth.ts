@@ -1,5 +1,5 @@
 import { accountMutation } from "../lib/account-mutation"
-import { requireSettingsProof, deployment, securityFactor, consumeFactor, securityAttempt } from "../lib/account-security"
+import { requireSettingsProof, deployment, securityFactor, consumeFactor, noteWrongFactorCode, securityAttempt } from "../lib/account-security"
 import { ANALYTICS_CONSENT_KEY, ANALYTICS_DISCLOSURE_VERSION, parseAnalyticsDecision } from "../../../shared/analytics-consent"
 // Auth routes ported from frontier-server/cloudflare/src/routes/auth.ts.
 //
@@ -52,6 +52,7 @@ import {
 } from "../services/dev-access"
 import { evictUserSessions } from "../lib/session-cache"
 import { withPostResponseDb } from "../lib/post-response-db"
+import { rescueLinkStillAllowed } from "../services/org-account-rescue"
 import {
   LegacyUserMigrationError,
   migrateLegacyUserCandidate,
@@ -788,22 +789,13 @@ auth.post("/logout", authMiddleware, async (c) => {
 //                       exportMinRole pattern in org-settings.ts if you need to
 //                       implement this path.
 //
-// PASSWORD changes are NOT offered here — see SWARM-TODO below.
+// PASSWORD changes are NOT offered here — see the note below.
 //
-// SWARM-TODO (password-reset policy): Decide whether self-serve password reset
-// (the existing /password-reset/request email-token flow) is sufficient, or
-// whether org Maintainer/Owner should be able to trigger a reset on behalf of
-// a subordinate user. If the latter, add a POST /api/v2/orgs/:orgId/members/:userId/reset-password
-// route gated at org MAINTAINER (600). Leave this decision to Ryder — do not
-// build it without sign-off.
-//
-// SWARM-TODO (admin credential reset): There is no route today for an org
-// Maintainer/Owner to reset a subordinate user's password. The email-token flow
-// (POST /api/v2/auth/password-reset/request) is self-serve only (requires the
-// user's email inbox). An org-managed reset path is a deliberate product
-// decision: if the programme manager needs to issue a new password to a
-// translator who has lost email access, a new admin route is needed. Track
-// separately.
+// An org-managed reset exists for accounts the organization itself created:
+// POST /api/v2/orgs/:orgId/accounts/:userId/rescue (routes/org-accounts.ts)
+// mints a set-password link for the org's Owner, or for the Maintainer who
+// created the account. Accounts people registered themselves have only the
+// self-serve email flow below.
 
 /** AQU-2259: the longest display name PATCH /auth/me accepts, after trimming. */
 const DISPLAY_NAME_MAX_LENGTH = 80
@@ -845,7 +837,7 @@ auth.patch("/me", authMiddleware, zValidator("json", patchMeSchema), async (c) =
 
   // AQU-436: password self-change is not offered here.
   // Use POST /api/v2/auth/password-reset/request (email-token flow).
-  // See SWARM-TODO above for the org-managed reset path.
+  // See the note above for the org-managed reset path.
   if (body.password !== undefined || body.new_password !== undefined) {
     return c.json(
       {
@@ -1432,6 +1424,29 @@ async function deliverPasswordReset(c: Context<AuthHonoEnv>, email: string, retu
     return c.json(genericResponse)
 }
 
+/**
+ * Answer a reset attempt whose link did not check out.
+ *
+ * [Pen test] Auth & session (2026-12-07). The attempt throttle is keyed on the
+ * username, which is not a secret (collaborators see it), and it used to be
+ * checked before the link was looked at. Ten junk tokens every fifteen minutes
+ * therefore kept an account's real reset link answering 429 for as long as
+ * someone cared to send them: whoever held a stolen password could stop the
+ * owner resetting it. The lock now refuses only a link that is wrong. The
+ * token is 122 random bits, so a caller presenting the right one is not
+ * guessing, and wrong ones are still refused once the count is spent.
+ */
+async function refuseResetAttempt(
+  c: Context<AuthHonoEnv>,
+  identifier: string,
+  locked: boolean,
+  error: string,
+): Promise<Response> {
+  if (locked) return c.json({ error: "Too many attempts. Please try again later." }, 429)
+  await recordAuthEvent(c.env.AQUILLA_PG, "password_reset_attempt", identifier, false)
+  return c.json({ error }, 400)
+}
+
 auth.post(
   "/password-reset/verify",
   zValidator("json", verifyResetTokenSchema),
@@ -1451,22 +1466,16 @@ auth.post(
         identifier,
         { onlyFailures: true },
       )
-      if (recentFailures >= PASSWORD_RESET_ATTEMPT_MAX_FAILURES) {
-        return c.json(
-          { error: "Too many attempts. Please try again later." },
-          429,
-        )
-      }
+      // Read before the lookup, applied only to a link that fails it: see
+      // refuseResetAttempt.
+      const locked = recentFailures >= PASSWORD_RESET_ATTEMPT_MAX_FAILURES
 
       const user = await c.env.AQUILLA_PG.prepare(
         "SELECT id FROM users WHERE username = ?",
       )
         .bind(username)
         .first<{ id: number }>()
-      if (!user) {
-        await recordAuthEvent(c.env.AQUILLA_PG, "password_reset_attempt", identifier, false)
-        return c.json({ error: "Invalid token" }, 400)
-      }
+      if (!user) return refuseResetAttempt(c, identifier, locked, "Invalid token")
 
       // [Pen test] Auth & session mgmt (2026-08-24): match on the SHA-256
       // digest, never on stored plaintext. The pre-0080 `token_hash IS NULL`
@@ -1483,10 +1492,7 @@ auth.post(
       )
         .bind(user.id, await sha256Hex(token))
         .first<ResetTokenRow>()
-      if (!resetToken) {
-        await recordAuthEvent(c.env.AQUILLA_PG, "password_reset_attempt", identifier, false)
-        return c.json({ error: "Invalid token" }, 400)
-      }
+      if (!resetToken) return refuseResetAttempt(c, identifier, locked, "Invalid token")
 
       const expiresAt = new Date(resetToken.expires_at)
       if (expiresAt < new Date()) {
@@ -1495,8 +1501,7 @@ auth.post(
         )
           .bind(user.id)
           .run()
-        await recordAuthEvent(c.env.AQUILLA_PG, "password_reset_attempt", identifier, false)
-        return c.json({ error: "Token expired" }, 400)
+        return refuseResetAttempt(c, identifier, locked, "Token expired")
       }
       await recordAuthEvent(c.env.AQUILLA_PG, "password_reset_attempt", identifier, true)
       return c.json({ message: "Token is valid" })
@@ -1523,22 +1528,16 @@ auth.post(
         identifier,
         { onlyFailures: true },
       )
-      if (recentFailures >= PASSWORD_RESET_ATTEMPT_MAX_FAILURES) {
-        return c.json(
-          { error: "Too many attempts. Please try again later." },
-          429,
-        )
-      }
+      // Read before the lookup, applied only to a link that fails it: see
+      // refuseResetAttempt.
+      const locked = recentFailures >= PASSWORD_RESET_ATTEMPT_MAX_FAILURES
 
       const user = await c.env.AQUILLA_PG.prepare(
         "SELECT id FROM users WHERE username = ?",
       )
         .bind(username)
         .first<{ id: number }>()
-      if (!user) {
-        await recordAuthEvent(c.env.AQUILLA_PG, "password_reset_attempt", identifier, false)
-        return c.json({ error: "Invalid token" }, 400)
-      }
+      if (!user) return refuseResetAttempt(c, identifier, locked, "Invalid token")
 
       // [Pen test] Auth & session mgmt (2026-08-24): match on the SHA-256
       // digest, never on stored plaintext. The pre-0080 `token_hash IS NULL`
@@ -1555,10 +1554,7 @@ auth.post(
       )
         .bind(user.id, await sha256Hex(token))
         .first<ResetTokenRow>()
-      if (!resetToken) {
-        await recordAuthEvent(c.env.AQUILLA_PG, "password_reset_attempt", identifier, false)
-        return c.json({ error: "Invalid token" }, 400)
-      }
+      if (!resetToken) return refuseResetAttempt(c, identifier, locked, "Invalid token")
       const expiresAt = new Date(resetToken.expires_at)
       if (expiresAt < new Date()) {
         await c.env.AQUILLA_PG.prepare(
@@ -1566,8 +1562,7 @@ auth.post(
         )
           .bind(user.id)
           .run()
-        await recordAuthEvent(c.env.AQUILLA_PG, "password_reset_attempt", identifier, false)
-        return c.json({ error: "Token expired" }, 400)
+        return refuseResetAttempt(c, identifier, locked, "Token expired")
       }
       await recordAuthEvent(c.env.AQUILLA_PG, "password_reset_attempt", identifier, true)
 
@@ -1577,6 +1572,36 @@ auth.post(
         c.set("user",recoveryUser)
         await securityAttempt(c)
       }
+      // Links minted for an org-created account (routes/org-accounts.ts) carry
+      // an origin. Read apart from the claim below so a database that
+      // migration 0219 has not reached still resets passwords: there the
+      // column is missing and no link of either kind can exist. Any other
+      // failed read refuses the reset, because the origin decides whether the
+      // rescue check below runs.
+      let linkOrigin: string | null = null
+      try {
+        linkOrigin = (await c.env.AQUILLA_PG.prepare(
+          "SELECT origin FROM password_reset_tokens WHERE user_id = ? AND token_hash = ?",
+        )
+          .bind(user.id, await sha256Hex(token))
+          .first<{ origin: string | null }>())?.origin ?? null
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        if (!/column "?origin"? does not exist/i.test(message)) {
+          console.error("[password-reset] link origin read failed; refusing the reset:", err)
+          return c.json({ error: "Password reset is temporarily unavailable. Please try again." }, 503)
+        }
+      }
+      // A rescue link was also shown to the person who asked for it. It stays
+      // usable only while the account is still that organization's alone:
+      // asked again here because the account may have gained access elsewhere
+      // since the link was minted.
+      if (linkOrigin === "rescue" && !(await rescueLinkStillAllowed(c.env, user.id))) {
+        await c.env.AQUILLA_PG.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(user.id).run()
+        return c.json({ error: "This link can no longer be used. Request a new one from the sign-in page." }, 400)
+      }
+      // The first link is only ever mailed, so redeeming it proves the mailbox.
+      const setupLink = linkOrigin === "account_setup"
       const passwordHash = await hashPasswordWerkzeugScrypt(new_password)
       // AQU-2536: claim once and commit all recovery effects together. A
       // competing request waits on the same token rows, then claims nothing.
@@ -1608,6 +1633,13 @@ auth.post(
       ), revoked AS (
         UPDATE api_credentials SET revoked_at=COALESCE(revoked_at,now())
         WHERE user_id IN (SELECT id::text FROM changed) RETURNING id
+      ), device_grants AS (
+        -- A grant approved before the reset would mint a credential after it.
+        DELETE FROM agent_authorizations
+        WHERE status='approved' AND user_id IN (SELECT id::text FROM changed)
+      ), oauth_codes AS (
+        DELETE FROM mcp_oauth_codes
+        WHERE status='issued' AND user_id IN (SELECT id::text FROM changed)
       ), logged AS (
         INSERT INTO activity_logs(user_id,activity_type,description)
         SELECT id,'password_reset_completed','Password changed via reset link' FROM changed
@@ -1617,9 +1649,19 @@ auth.post(
       })
       if (!changed) return c.json({ error: "Invalid or expired token" }, 400)
       evictUserSessions(user.id)
+      if (setupLink) {
+        await c.env.AQUILLA_PG.prepare(
+          "UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = ?",
+        )
+          .bind(user.id)
+          .run()
+          .catch((err: unknown) => console.warn("[org-accounts] verify-on-setup failed (non-fatal):", err))
+      }
 
       return c.json({ message: "Password reset successful" })
     } catch (error) {
+      // A wrong authenticator code counts toward the day's cap, here as in settings.
+      await noteWrongFactorCode(c, error)
       if(error instanceof Error && ["settings_verification_required","invalid_code","rate_limited"].includes(error.message)) return c.json({error:error.message},403)
       console.error("Password reset error:", error)
       return c.json({ error: "Failed to reset password" }, 500)

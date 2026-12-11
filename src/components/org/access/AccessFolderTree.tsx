@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { AppTooltip } from "@/components/ui/tooltip"
-import { placeRows } from "@/lib/access/give-access"
+import { placeRows, type SelfAccount } from "@/lib/access/give-access"
 import type { PlaceGrantability } from "@/lib/access/grant-rules"
 import { filterPlaceTree, parsePlaceParam, placeParam } from "@/lib/access/place-lens"
 import type { ScopeRef } from "@/lib/access/types"
@@ -53,6 +53,8 @@ export interface AccessFolderTreeProps {
   grantable: Record<string, PlaceGrantability> | undefined
   people: OrgAccessPerson[]
   viewerUsername: string | null
+  /** The payload's `self`: the viewer's own account, when they may add themself (a platform admin). */
+  self?: SelfAccount
   /** After a grant was added, changed or removed. The page re-reads the tree. */
   onChanged: () => void
   /** Present when the viewer may make a project here; `folderId` is the folder it goes in. */
@@ -74,6 +76,7 @@ export function AccessFolderTree({
   grantable,
   people,
   viewerUsername,
+  self,
   onChanged,
   onNewProject,
   onNewFolder,
@@ -197,7 +200,7 @@ export function AccessFolderTree({
           <span className="flex-1" />
           <FolderPeopleStack folder={folder} editing={editing} />
           {canGrant && row ? (
-            <AddPersonPopover orgId={orgId} place={row} people={people} onGranted={onChanged} />
+            <AddPersonPopover orgId={orgId} place={row} people={people} viewer={{ username: viewerUsername, self }} onGranted={onChanged} />
           ) : (
             <span className="size-7 shrink-0" aria-hidden />
           )}

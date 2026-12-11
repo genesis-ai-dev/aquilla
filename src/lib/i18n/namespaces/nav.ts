@@ -346,6 +346,10 @@ export const nav = defineNamespace({
     "nav.report.whatHappenedLabel": "What happened?",
     "nav.report.tryingToLabel": "What were you trying to do?",
     "nav.report.expectedLabel": "What did you expect to happen?",
+    "nav.report.contactEmailLabel": "Email we can reply to",
+    "nav.report.contactEmailPlaceholder": "you@example.com",
+    "nav.report.contactEmailHint": "Where we can reach you if we have follow-up questions.",
+    "nav.report.contactEmailInvalid": "Enter a valid email address, or leave this blank.",
     "nav.report.optional": "Optional",
     "nav.report.whatHappenedRequired": "Say what happened before sending.",
     "nav.report.takeScreenshot": "Take a screenshot",
@@ -418,6 +422,8 @@ export const nav = defineNamespace({
     // -- OutboxInspectorPopover --
     "nav.outbox.popoverAriaLabel": "Pending changes",
     "nav.outbox.title": "Pending changes",
+    "nav.outbox.waiting": "Waiting for admin verification",
+    "nav.outbox.verifyToSync": "Verify to sync",
     "nav.outbox.allSynced": "All synced",
     "nav.outbox.pendingCount": "{count} pending",
     "nav.outbox.failedCount": "{count} failed",
@@ -1375,6 +1381,31 @@ export const nav = defineNamespace({
           "would happen instead. A plain question.",
         screenshot: "confirm-dialog",
       },
+      "nav.report.contactEmailLabel": {
+        description:
+          "Visible label above the optional email input on the 'Report a problem' " +
+          "form, so users whose Aquilla account uses a burner or unmonitored email " +
+          "can leave an address the team can reply to.",
+        screenshot: "confirm-dialog",
+      },
+      "nav.report.contactEmailPlaceholder": {
+        description:
+          "Example email address shown inside the empty contact email input. " +
+          "Keep it looking like a placeholder email address.",
+        screenshot: "confirm-dialog",
+      },
+      "nav.report.contactEmailHint": {
+        description:
+          "Short helper line below the contact email input explaining why the user " +
+          "might enter an address.",
+        screenshot: "confirm-dialog",
+      },
+      "nav.report.contactEmailInvalid": {
+        description:
+          "Validation error under the contact email input when the user typed " +
+          "something that is not a valid email address.",
+        screenshot: "confirm-dialog",
+      },
       "nav.report.optional": {
         description:
           "Small muted tag after the label of a field the user may leave empty, e.g. " +
@@ -1724,6 +1755,8 @@ export const nav = defineNamespace({
       "nav.outbox.popoverAriaLabel": {
         description: "Accessible label for the whole outbox popover panel.",
       },
+      "nav.outbox.waiting": { description: "Sync status while queued edits need an admin code to send." },
+      "nav.outbox.verifyToSync": { description: "Button beside the queue status for an admin to verify and send held edits." },
       "nav.outbox.title": {
         description: "Heading at the top of the outbox popover.",
       },

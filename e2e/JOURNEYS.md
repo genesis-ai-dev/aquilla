@@ -21,7 +21,7 @@ not a micro-spec farm.
 | Projects | Project settings rename/save persists | `e2e/specs/projects/project-settings.smoke.spec.ts` |
 | Projects | Knowledge Base upload, extracted-text read, and delete persist through Postgres + R2 (via Living Memory → Knowledge, `/project/:id/memory/knowledge`) | `e2e/specs/projects/project-settings.smoke.spec.ts` |
 | Projects | Setup checklist survives refresh | `e2e/specs/editor/setup-checklist-survives-refresh.smoke.spec.ts` |
-| Agent connection | Browser consent issues a scoped credential; OAuth selects current organizations in Act mode; later organizations stay excluded; OAuth is MCP-bound while device tokens retain REST access; MCP artifact upload → preview → import → commit persists source content; revocation blocks access | `e2e/specs/agent/agent-connection.smoke.spec.ts` |
+| Agent connection | Browser consent issues a scoped credential; OAuth selects current organizations in Act mode; later organizations stay excluded; OAuth is MCP-bound while device tokens retain REST access; MCP artifact upload → preview → import → commit persists source content; revocation blocks access; an approval the agent has not collected can be revoked from API tokens | `e2e/specs/agent/agent-connection.smoke.spec.ts` |
 | Agent workbench | The workbench shows the file open in the editor — the Document view lists its cells, a reload keeps them, and Text returns to the same file (AQU-1496) | `e2e/specs/agent/workbench-open-file.smoke.spec.ts` |
 | Orgs | Add member to org, member sees it | `e2e/specs/orgs/members.smoke.spec.ts` |
 | Orgs | A member leaves an organization, and a member leaves a project they were individually added to; the last owner and a personal workspace are refused, and inherited project access survives the dropped direct grant and is reported rather than implied gone (AQU-1993). No new smoke: a regression here leaves someone a member they wanted to stop being — it loses no data, access or committed artifact — and the guards it has to keep (last owner, personal workspace, inherited-only, the cascade) are server rules, covered where they live. | Covered in worker integration (`auth-worker/src/__tests__/leave-org-and-project.test.ts` — both routes against real Postgres: the cascade to team rows, the last-owner and personal-workspace refusals, the inherited-only refusal, and the surviving-path report) and RTL/unit (`src/pages/Settings.test.tsx` — the Danger-zone control for a non-owner, the confirm → leave → org switch, the last-owner message, and its absence on a personal workspace; `src/components/ProjectSettings/LeaveProjectSection.test.tsx` — confirm-first, navigate away only when access is really gone, and both refusals; `src/lib/frontier/orgs.test.ts` / `members.test.ts` — the clients) |
@@ -65,7 +65,7 @@ not a micro-spec farm.
 | Collab | Cross-user validate | `e2e/specs/collab/cross-user-validate.smoke.spec.ts` |
 | Sharing | Invite link → join → dashboard visibility; org invitation → password recovery in a fresh browser session → explicit acceptance and server-verified membership. The browser consumes the actual reset email captured by Miniflare; worker integration tests also cover ordinary resets and rejected redirect targets (no real mail is sent). | `e2e/specs/projects/share-invite.smoke.spec.ts` |
 | Terminology | Wildcard term chip (domain sentinel) | `e2e/specs/terminology/wildcard-term-chip.smoke.spec.ts` |
-| Admin | Admin TOTP enrollment, recovery acknowledgment and recovery-code removal; Billing credit catalog and organization usage grants; weekly allowance grants persist through admin → Postgres → workspace usage, while global Free limits and personal-workspace exceptions are covered in worker integration and RTL tests | `e2e/specs/projects/admin-console-billing.smoke.spec.ts` |
+| Admin | Queued edit and validation delivered after approving an existing account authenticator from Verify to sync; admin TOTP enrollment, recovery acknowledgment and recovery-code removal; Billing credit catalog and organization usage grants; weekly allowance grants persist through admin → Postgres → workspace usage, while global Free limits and personal-workspace exceptions are covered in worker integration and RTL tests | `e2e/specs/projects/admin-console-billing.smoke.spec.ts` |
 
 ## Smart journeys (adaptive navigation, independent outcomes)
 
@@ -78,10 +78,10 @@ provide advisory evidence; they do not silently replace a release check.
 | --- | --- | --- |
 | Open a project and file, edit the intended translation, preserve every other source/target, and read the correction in server state and a fresh session | Normal; immediate hard navigation after input; delayed HTTP | `smart-tests/journeys/edit-durability.spec.ts` |
 | Rename a project, rename a file, or post exactly one comment on the intended cell; retain identities and all translation content | Separate reset fixture per outcome; authoritative API and fresh browser verification | `smart-tests/journeys/project-outcomes.spec.ts` |
-| Sign off on exactly one finished translation; keep every other row unsigned and every translation byte unchanged | Normal; immediate hard navigation the moment the control flips | `smart-tests/journeys/validation-outcomes.spec.ts` |
-| Reject a missing write and a corrupted target, accept a real durable edit | Model-free oracle qualification | `smart-tests/journeys/qualification.spec.ts` |
-| Reject an unsigned file and a misplaced sign-off, accept a real validation | Model-free oracle qualification | `smart-tests/journeys/qualification.spec.ts` |
-| Expose meaningful controls to Jev's actual DOM reader, and activate a target before offering fill | Eight initial route surfaces and editor activation | `smart-tests/journeys/dom-audit.spec.ts` |
+| Sign off on or retract sign-off on exactly one finished translation in Psalm 134; keep every other row's validation state and every translation byte unchanged | Normal sign-off; immediate hard navigation on sign-off; retract via validator popover | `smart-tests/journeys/validation-outcomes.spec.ts` |
+| Find and replace a repeated term across translated Psalm 134 verses while leaving unmatched verses and source rows unchanged | Replace all via Search -> Find & replace panel; authoritative projection and fresh session | `smart-tests/journeys/find-replace.spec.ts` |
+| Reject missing/broken edits, unsigned/misplaced/unretracted validations, and partial find-and-replace; accept real outcomes | Model-free oracle qualifications | `smart-tests/journeys/qualification.spec.ts` |
+| Expose meaningful controls to Jev's actual DOM reader across two target lanes, Search dock, editor activation, and validation popover | Eight initial route surfaces, Search entry, editor activation, validation gutter & withdraw popover | `smart-tests/journeys/dom-audit.spec.ts` |
 
 ### Planned smart journeys
 
@@ -94,17 +94,12 @@ the covered outcome actually is rather than what it was meant to be.
 
 | # | Outcome a user cares about | Authoritative oracle | Adverse condition | Why adaptive |
 | --- | --- | --- | --- | --- |
-| 1 | A reviewer withdraws a sign-off they gave in error, and the row stops counting as approved | `cell_validators` projection plus the event log holding both a `cell.validate` and its `cell.unvalidate` | Withdraw immediately after granting, before the first flush | The withdraw control lives inside a popover the sign-off journey never opens |
-| 2 | Two people edit the same cell offline and both edits survive reconcile, with one winning head | Per-cell history: both commits logged, exactly one projected head, loser reported in `stale[]` | Partition one writer, edit both, then rejoin | The parent-chain rule is the core architecture claim and has no adaptive coverage |
-| 3 | A translator finds and replaces a term across a file without touching unmatched cells | Projection: every matched cell changed, every unmatched cell's value and chain head identical | Navigate away mid-replace | Replace is destructive at scale; a wrong match set is invisible in the UI |
-| 4 | An invited member joins and sees exactly the projects their role allows | `projects` read as the invitee, plus a denied read on an unshared project | Accept the invite in a second browser session | Permission leaks are the highest-severity failure and need a real second identity |
-| 5 | An export round-trips: what a user downloads re-imports to the same cells | Re-import the downloaded bytes and compare projections cell by cell | Export while one cell has an unflushed edit | Byte-level fidelity is what the product promises publishers |
-| 6 | A staged agent changeset only reaches translations after a human approves it | Projection unchanged while staged; changed only after approval; changeset row's status | Reject one changeset, approve another | The approval gate is a safety property; it must fail closed |
-| 7 | A source re-import updates source text and leaves every human translation intact | Projection: source values change, target values and target heads do not | Re-import while a target edit is in flight | The destructive path most likely to silently lose human work |
-| 8 | A contributor records audio on a cell and it plays back after a reload | R2 object plus the cell's audio projection | Reload before the upload completes | Media upload has no adaptive coverage and fails differently from text |
-
-Rows 1 and 3 are the cheapest to add next: both reuse the existing seeded
-file and need no second identity or media fixture.
+| 1 | Two people edit the same cell offline and both edits survive reconcile, with one winning head | Per-cell history: both commits logged, exactly one projected head, loser reported in `stale[]` | Partition one writer, edit both, then rejoin | The parent-chain rule is the core architecture claim and has no adaptive coverage |
+| 2 | An invited member joins and sees exactly the projects their role allows | `projects` read as the invitee, plus a denied read on an unshared project | Accept the invite in a second browser session | Permission leaks are the highest-severity failure and need a real second identity |
+| 3 | An export round-trips: what a user downloads re-imports to the same cells | Re-import the downloaded bytes and compare projections cell by cell | Export while one cell has an unflushed edit | Byte-level fidelity is what the product promises publishers |
+| 4 | A staged agent changeset only reaches translations after a human approves it | Projection unchanged while staged; changed only after approval; changeset row's status | Reject one changeset, approve another | The approval gate is a safety property; it must fail closed |
+| 5 | A source re-import updates source text and leaves every human translation intact | Projection: source values change, target values and target heads do not | Re-import while a target edit is in flight | The destructive path most likely to silently lose human work |
+| 6 | A contributor records audio on a cell and it plays back after a reload | R2 object plus the cell's audio projection | Reload before the upload completes | Media upload has no adaptive coverage and fails differently from text |
 
 ## Adversarial journeys (deployed dev, advisory)
 
@@ -138,8 +133,9 @@ accept, import-and-edit, …) stay hermetic per-test.
 | Rules create / edit / delete / org / dialogs | `e2e/specs/rules/rules-crud.smoke.spec.ts` |
 | Share invite link chrome (role / expiry / copy / email) | `e2e/specs/projects/share-invite.smoke.spec.ts` (chrome session only; join/accept tests stay per-test) |
 
-`teams.smoke.spec.ts` is **not** a surface session — create/delete/member/
-attach mutations conflict across steps, so it keeps hermetic per-test resets.
+`access-folders.smoke.spec.ts` (folders on People & access, which replaced the
+Teams pages in AQU-2778) is **not** a surface session — create/member/move
+mutations conflict across steps, so it keeps hermetic per-test resets.
 
 `violation.smoke.spec.ts` stays separate from `rules-crud` (editor-side effect).
 
@@ -426,18 +422,28 @@ UI chrome that used to be one smoke file per click is covered under
   wall had walled off. The verdict rule is `src/lib/lanes/grant-gap.test.ts` (all granted /
   gap / deliberate scoping / a grant below Viewer / Maintainer-by-role / wall off); the three
   rendered states, the "no access" marker and the one-click regrant are in
-  `MemberLaneScopeEditor.test.tsx`; the endpoint payload, the lead-only gate, the regrant
-  granting every target lane (archived included) and a lane created after the regrant still
-  reaching the member (AQU-1781) are in
+  `MemberLaneScopeEditor.test.tsx` (no "Unscoped" line since AQU-2355); the endpoint payload,
+  the lead-only gate, and the regrant granting every current target lane (archived included,
+  not lanes created later — AQU-2355) are in
   `auth-worker/src/__tests__/member-scopes-lane-grants.test.ts`. No smoke: the gap is a
   two-table DISAGREEMENT, so a walk only shows it with the read wall on (`LANE_READ_WALL`,
-  unset locally and in e2e) AND grants that have drifted. Since AQU-1781 (a new lane is
-  granted to members who read every lane), AQU-1782 (direct add writes grants) and AQU-1801
+  unset locally and in e2e) AND grants that have drifted. Since AQU-1782 (direct add writes
+  grants) and AQU-1801
   (the three team writes do too — team add, team→project attach, team→project role change,
   pinned in `auth-worker/src/__tests__/team-lane-grants.test.ts`) the app's own flows no
   longer produce that drift — it lives in data written before them — so a walk has to delete
   a grant row by hand first. The inspector-shows-the-gap → regrant →
   contributor-reloads walk is on this issue's QA checklist rather than written blind.
+- A lane grant grants only the lanes it lists (AQU-2355): a lane created later reaches
+  Maintainers and Owners by role, its creator, and the people and teams ticked in the Add a
+  language form's "Who else gets this language lane" (the people and teams on the other lanes,
+  unticked, with their role there, plus Select all) — nobody else; a lane-less project's first
+  lane still reaches its members and links its teams. Server rules in
+  `auth-worker/src/__tests__/lane-create-grants.test.ts` (route, candidates, picks, refusals,
+  Codex team links) and `sync-worker/src/__tests__/lane-create-grants.test.ts` (the bridge as a
+  first lane only, never re-granted on a later write); the form in `LanguagesSection.test.tsx`;
+  migration 0214 equals its dry run in `scripts/explicit-lane-grants-migration.test.ts`. No smoke:
+  e2e runs with the read wall off (`LANE_READ_WALL` unset), so a walk cannot see who reads a lane.
 - Org import floor (AQU-2304): an org owner sets **Settings → Security → "Who can import files"**
   to Maintainer, and in every project of that org only maintainers and owners may bring a NEW
   source file in — the Import dialog's "New source text", the sidebar re-import and the IDML copy

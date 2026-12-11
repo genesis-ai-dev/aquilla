@@ -1,4 +1,5 @@
 import totpRoutes from "./admin-totp"
+import { verifyAccountAuthenticator } from "../lib/admin-account-authenticator"
 import { factor, deployment } from "../lib/admin-totp"
 // Platform-operator (site-wide admin) surface — read-only, cross-tenant.
 //
@@ -26,8 +27,10 @@ import { factor, deployment } from "../lib/admin-totp"
 //                              — email routes for "Report a problem"
 //   GET|POST /dev-access, DELETE /dev-access/:email
 //                              — who may use dev.aquilla.app (admin-dev-access.ts)
+//   GET /email-suppressions, DELETE /email-suppressions/:email
+//                              — addresses we stopped mailing (admin-email-suppressions.ts)
 
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
 import { zValidator } from "@hono/zod-validator"
 import { z } from "zod"
 import { authMiddleware, type AuthHonoEnv } from "../middleware/auth"
@@ -38,6 +41,8 @@ import { getAllowedModels } from "../lib/ai-budget"
 import { aggregateAbResults } from "../lib/model-ab"
 import adminBillingRoutes from "./admin-billing"
 import adminDevAccessRoutes from "./admin-dev-access"
+import adminEmailSuppressionRoutes from "./admin-email-suppressions"
+import { findLastDeliveries, findSuppressedEmails, isReservedEmailDomain } from "../../../db/shared/email-suppressions"
 import { sendAdminElevationCodeEmail, sendRetentionReportEmail } from "../services/email"
 import { FEEDBACK_ROUTE_MAX_EMAILS, rowToRoute, type FeedbackRoute } from "../services/feedback-routes"
 import { hashPasswordWerkzeugScrypt, verifyPasswordWerkzeugScrypt } from "../utils/password"
@@ -56,6 +61,9 @@ import {
   ADMIN_ELEVATION_VERIFY_MAX_FAILURES,
   countRecentEvents,
   recordAuthEvent,
+  recordWrongSecondFactorCode,
+  secondFactorGuessesSpent,
+  secondFactorIdentifier,
 } from "../utils/rate-limit"
 
 const admin = new Hono<AuthHonoEnv>()
@@ -191,11 +199,17 @@ admin.post("/elevation/request", async (c) => {
  * elevated session. Single-use (all of the user's codes are cleared on
  * success); audited.
  */
-const elevationVerifySchema = z.object({ code: z.string().min(4).max(12) })
+const emailProof = z.object({ code: z.string().min(4).max(12) })
+const accountApproval = z.object({ generation: z.string().uuid(), code: z.string().regex(/^\d{6}$/) })
+admin.post("/elevation/verify", zValidator("json", emailProof), c =>
+  verifyEmailProof(c, c.req.valid("json").code))
+admin.post("/elevation/approve-account", zValidator("json", emailProof.extend({ approveAccount: accountApproval })), c => {
+  const {code, approveAccount} = c.req.valid("json")
+  return verifyEmailProof(c, code, approveAccount)
+})
 
-admin.post("/elevation/verify", zValidator("json", elevationVerifySchema), async (c) => {
+async function verifyEmailProof(c: Context<AuthHonoEnv>, code: string, approval?: z.infer<typeof accountApproval>) {
   const user = c.get("user")
-  const { code } = c.req.valid("json")
   if ((await factor(c))?.enabled) return c.json({ error: "totp_required" }, 409)
 
   // [Pen test] Auth & session mgmt (2026-07-27): this endpoint had no attempt
@@ -210,7 +224,12 @@ admin.post("/elevation/verify", zValidator("json", elevationVerifySchema), async
     identifier,
     { onlyFailures: true },
   )
-  if (recentFailures >= ADMIN_ELEVATION_VERIFY_MAX_FAILURES) {
+  // The window above is fifteen minutes; this is the day (utils/rate-limit.ts).
+  const dayBucket = secondFactorIdentifier("admin-email", "all", user.id)
+  if (
+    recentFailures >= ADMIN_ELEVATION_VERIFY_MAX_FAILURES ||
+    (await secondFactorGuessesSpent(c.env.AQUILLA_PG, dayBucket))
+  ) {
     return c.json(
       { error: "rate_limited", message: "Too many attempts. Please try again later." },
       429,
@@ -246,11 +265,18 @@ admin.post("/elevation/verify", zValidator("json", elevationVerifySchema), async
   }
   if (!match) {
     await recordAuthEvent(c.env.AQUILLA_PG, "admin_elevation_verify", identifier, false)
+    await recordWrongSecondFactorCode(c.env.AQUILLA_PG, dayBucket)
     return c.json(
       { error: "invalid_code", message: "That code is invalid or has expired." },
       400,
     )
   }
+
+  if (approval)
+    return verifyAccountAuthenticator(c, approval.code, {
+      generation: approval.generation,
+      emailCodeId: match.id,
+    })
 
   // Single-use: clear every outstanding code for this user.
   await c.env.AQUILLA_PG.prepare(`DELETE FROM admin_elevation_codes WHERE user_id = ?`)
@@ -292,7 +318,7 @@ admin.post("/elevation/verify", zValidator("json", elevationVerifySchema), async
     .run()
 
   return c.json({ elevated: true, elevatedUntil: until })
-})
+}
 
 // Everything below requires an active elevated session (no-op when the console
 // is not hardened — see requireAdminElevation).
@@ -1117,6 +1143,8 @@ admin.get("/ab-results", async (c) => {
 admin.route("/", adminBillingRoutes)
 // AQU-2469: the dev.aquilla.app access list (routes/admin-dev-access.ts).
 admin.route("/", adminDevAccessRoutes)
+// Addresses we stopped mailing after a permanent bounce (routes/admin-email-suppressions.ts).
+admin.route("/", adminEmailSuppressionRoutes)
 
 /**
  * GET /api/v2/admin/retention — active-user + retention metrics computed from
@@ -1238,9 +1266,28 @@ async function listFeedbackRoutes(env: AuthHonoEnv["Bindings"], id?: number) {
       .all<{ id: string; name: string | null }>()
     for (const p of named.results ?? []) names.set(p.id, p.name ?? p.id)
   }
+  // Which route inboxes we no longer mail (they bounced for good, or use a
+  // test domain), and when the others last received mail, so the console can
+  // say so next to the address.
+  const allEmails = routes.flatMap((r) => r.emails)
+  let suppressed = new Set<string>()
+  let deliveries = new Map<string, string>()
+  try {
+    suppressed = await findSuppressedEmails(env.AQUILLA_PG, allEmails)
+    deliveries = await findLastDeliveries(env.AQUILLA_PG, allEmails)
+  } catch (err) {
+    console.warn("[admin] email delivery status lookup failed:", err)
+  }
   return routes.map((r) => ({
     ...r,
     projects: r.projectIds.map((pid) => ({ id: pid, name: names.get(pid) ?? pid })),
+    undeliverable: r.emails.filter((e) => isReservedEmailDomain(e) || suppressed.has(e.trim().toLowerCase())),
+    lastDelivered: Object.fromEntries(
+      r.emails.flatMap((e) => {
+        const at = deliveries.get(e.trim().toLowerCase())
+        return at ? [[e, at]] : []
+      }),
+    ),
   }))
 }
 

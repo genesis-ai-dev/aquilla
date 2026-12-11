@@ -563,6 +563,113 @@ describe("stageEvents — lanes (AQU-1447)", () => {
   })
 })
 
+/**
+ * AQU-2865: an agent run whose request named no lane (`context.lane` is
+ * optional, and several senders omitted it) staged `target.cell.*` events with
+ * `laneId`/`targetLang` DELETED. The client refuses such a write — it names no
+ * lane of the project — so the drafts could never be applied from the review
+ * screen: Accept did nothing, for good. A lane the run did not name is now
+ * resolved against the project, and a batch that cannot be resolved to one
+ * lane is refused HERE instead of staging drafts nobody can apply.
+ *
+ * The fixture's default target lane carries the empty tag, which an empty
+ * `ctx.lane` still resolves to, so these tests retag it: a project whose lanes
+ * all carry a real tag is the shape where an omitted lane resolves to nothing
+ * (every project created since AQU-1594 — including the reported one).
+ */
+describe("stageEvents — a run that names no lane (AQU-2865)", () => {
+  const commit = () => [
+    { kind: "target.cell.commit", fileId: FILE, cellId: CELL, payload: { value: "Au commencement" } },
+  ]
+
+  /** Retag the fixture's default ('') target lane, so no '' lane remains. */
+  async function retagDefaultTargetLane(tag: string): Promise<string> {
+    await env.AQUILLA_PG.prepare(
+      `UPDATE lanes SET legacy_tag = ?, lang_code = ?, name = ?
+         WHERE project_id = ? AND role = 'target' AND legacy_tag = ''`,
+    )
+      .bind(tag, tag, tag, PROJECT)
+      .run()
+    const row = await env.AQUILLA_PG.prepare(
+      `SELECT id FROM lanes WHERE project_id = ? AND role = 'target' AND legacy_tag = ?`,
+    )
+      .bind(PROJECT, tag)
+      .first<{ id: string }>()
+    return row!.id
+  }
+
+  async function addTargetLane(id: string, tag: string) {
+    await env.AQUILLA_PG.prepare(
+      `INSERT INTO lanes (id, project_id, role, name, lang_code, legacy_tag, position)
+       VALUES (?, ?, 'target', ?, ?, ?, 2)`,
+    )
+      .bind(id, PROJECT, tag, tag, tag)
+      .run()
+  }
+
+  it("stages into the project's ONLY target lane, naming it by id and tag", async () => {
+    const laneId = await retagDefaultTargetLane("fr")
+    const result = await stageEvents(env.AQUILLA_PG, commit(), ctx({ lane: "" }))
+    const event = result.proposal!.events[0]
+    expect(event.payload.laneId).toBe(laneId)
+    expect(event.payload.targetLang).toBe("fr")
+    // The lane also keys the cell read, so the commit still chains correctly.
+    expect(event.parentId).toBe(TARGET_HEAD)
+  })
+
+  it("refuses the write when the project has several target lanes, rather than staging it lane-less", async () => {
+    await retagDefaultTargetLane("fr")
+    await addTargetLane("b4e10d2f", "es")
+    const result = await stageEvents(env.AQUILLA_PG, commit(), ctx({ lane: "" }))
+    expect(result.proposal).toBeNull()
+    expect(result.modelVerdictBlock).toContain("names no target language")
+    expect(result.modelVerdictBlock).toContain("ask the user which language")
+  })
+
+  it("ignores an archived lane when deciding there is only one", async () => {
+    const laneId = await retagDefaultTargetLane("fr")
+    await addTargetLane("b4e10d2f", "es")
+    await env.AQUILLA_PG.prepare(`UPDATE lanes SET archived_at = now() WHERE id = ? AND project_id = ?`)
+      .bind("b4e10d2f", PROJECT)
+      .run()
+    const result = await stageEvents(env.AQUILLA_PG, commit(), ctx({ lane: "" }))
+    expect(result.proposal!.events[0].payload.laneId).toBe(laneId)
+  })
+
+  it("carries the lane on a target.cell.create too — a target row is minted IN a lane", async () => {
+    const laneId = await retagDefaultTargetLane("fr")
+    const result = await stageEvents(
+      env.AQUILLA_PG,
+      [{ kind: "target.cell.create", fileId: FILE, payload: { value: "Au commencement" } }],
+      ctx({ lane: "", roleLevel: 600 }),
+    )
+    const event = result.proposal!.events[0]
+    expect(event.kind).toBe("target.cell.create")
+    expect(event.payload.laneId).toBe(laneId)
+    expect(event.payload.targetLang).toBe("fr")
+  })
+
+  it("leaves a comment alone — it is not addressed by lane", async () => {
+    await retagDefaultTargetLane("fr")
+    await addTargetLane("b4e10d2f", "es")
+    const result = await stageEvents(
+      env.AQUILLA_PG,
+      [{ kind: "comment.create", fileId: FILE, cellId: CELL, payload: { body: "which language?" } }],
+      ctx({ lane: "" }),
+    )
+    expect(result.proposal).not.toBeNull()
+    expect(result.modelVerdictBlock).toContain("staged")
+  })
+
+  it("never substitutes a lane for a run that NAMED one — an unknown tag stays what it named", async () => {
+    await retagDefaultTargetLane("fr")
+    const result = await stageEvents(env.AQUILLA_PG, commit(), ctx({ lane: "zz99zz99" }))
+    const event = result.proposal!.events[0]
+    expect(event.payload.targetLang).toBe("zz99zz99")
+    expect(event.payload).not.toHaveProperty("laneId")
+  })
+})
+
 // AQU-609: a rule with scope "lane" governs only its own lane, so lane-scoped
 // rules must not lint other lanes' drafts. Staging feeds every NEEDS REVIEW
 // line back to the model as an instruction to redraft — a rule pinned to "fr"

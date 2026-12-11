@@ -54,6 +54,25 @@ describe("parseEmailList", () => {
 })
 
 describe("AdminFeedbackRoutesSection", () => {
+  it("tells a working inbox from a blocked one and from one with no mail on record", async () => {
+    const [route] = await api.getAdminFeedbackRoutes("t")
+    vi.mocked(api.getAdminFeedbackRoutes).mockResolvedValue([
+      {
+        ...route!,
+        emails: ["works@desk.co", "dead@desk.co", "new@desk.co"],
+        undeliverable: ["dead@desk.co"],
+        // Mail reached the dead one before it started bouncing: blocked wins.
+        lastDelivered: { "works@desk.co": "2026-12-05T12:00:00Z", "dead@desk.co": "2026-11-01T12:00:00Z" },
+      },
+    ])
+    render(<AdminFeedbackRoutesSection jwt="t" />)
+    const date = new Date("2026-12-05T12:00:00Z").toLocaleDateString()
+    const badge = await screen.findByText(`delivering, last ${date}`)
+    expect(badge.parentElement?.textContent).toContain("works@desk.co")
+    expect(screen.getAllByText(/^delivering/)).toHaveLength(1)
+    expect(screen.getByText("undeliverable").parentElement?.textContent).toContain("dead@desk.co")
+  })
+
   it("lists a route and saves an edit with the filtered select-all", async () => {
     render(<AdminFeedbackRoutesSection jwt="t" />)
     expect(await screen.findByText("1 project")).toBeTruthy()

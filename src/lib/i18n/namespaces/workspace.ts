@@ -43,6 +43,9 @@ export const workspace = defineNamespace({
     // Tauri offline mode: the local store's leader worker stopped persisting
     // writes (src/lib/offline/leader-watchdog.ts). Restarting the app fixes it.
     "workspace.offline.leaderStalledToast": "Your recent changes aren't being saved on this device. Restart the app to fix this — changes made since it started may be lost.",
+    // Same, once the edits it hadn't saved were moved to the upload queue
+    // (rescueUnpersistedOfflineWrites in src/lib/sync/outbox.ts).
+    "workspace.offline.leaderStalledBackedUpToast": "This device stopped saving changes to your offline copy, so your edits are being kept in the upload queue instead. They're safe and will upload when you're online. Restart the app to fix offline saving.",
     "workspace.offline.leaderStalledRestart": "Restart app",
     "workspace.offline.slowBootToast": "Your offline projects are taking a while to open. This can take a few minutes after an update. If it doesn't finish, restart the app.",
     // Tauri: the offline store's leader stopped before it opened (src/lib/offline/store.ts).
@@ -326,8 +329,20 @@ export const workspace = defineNamespace({
 
     // -- CellTranscriptPreview --
     "workspace.transcriptPreview.transcribeAgain": "Transcribe again",
-    "workspace.transcriptPreview.useWhatWasHeard": "Use what was heard",
     "workspace.transcriptPreview.useAsText": "Use as the text",
+    // AQU-2733: the card's headline, saying plainly the words are the app's
+    // own automatic transcript, not a person's.
+    "workspace.transcriptPreview.headingStale": "You changed the text after recording",
+    "workspace.transcriptPreview.headingMatch": "Your recording matches your text",
+    "workspace.transcriptPreview.headingDiffers": "The automatic transcript doesn't match the text",
+    "workspace.transcriptPreview.headingNoText": "Automatic transcript",
+    // AQU-2733 (Sam, Nov 27): a person corrected it; it is theirs now.
+    "workspace.transcriptPreview.headingCorrected": "Corrected transcript",
+    "workspace.transcriptPreview.confirmReplaceEdited": "This transcript was edited by hand. Replace it with a new automatic transcript?",
+    "workspace.transcriptPreview.confirmReplaceEditedMany": plural({
+      one: "{count} of these transcripts was edited by hand. Replace it with a new automatic transcript? Cancel keeps it and transcribes the rest.",
+      other: "{count} of these transcripts were edited by hand. Replace them with new automatic transcripts? Cancel keeps them and transcribes the rest.",
+    }),
 
     // -- ErrorBoundary --
     "workspace.errorBoundary.reload": "Reload",
@@ -647,6 +662,15 @@ export const workspace = defineNamespace({
           "Paired with a 'Restart app' action (workspace.offline.leaderStalledRestart). " +
           "Two full sentences with periods. Plain language — no 'worker', 'store' " +
           "or 'sync' jargon.",
+      },
+      "workspace.offline.leaderStalledBackedUpToast": {
+        description:
+          "Replaces workspace.offline.leaderStalledToast in the Tauri desktop app " +
+          "once the edits the on-device storage hadn't saved were moved to the " +
+          "queue that uploads them to the server. Reassures that nothing is lost " +
+          "and that restarting fixes offline saving. Paired with a 'Restart app' " +
+          "action (workspace.offline.leaderStalledRestart). Three full sentences " +
+          "with periods. Plain language — no 'worker', 'store' or 'sync' jargon.",
       },
       "workspace.offline.leaderStalledRestart": {
         description:
@@ -1625,15 +1649,44 @@ export const workspace = defineNamespace({
           "recording. Appears in two visual variants (outline for stale, " +
           "ghost for differs) but identical text both times.",
       },
-      "workspace.transcriptPreview.useWhatWasHeard": {
-        description:
-          "Button label that adopts the recording's transcript as the cell's " +
-          "text, shown when the cell already has different text.",
-      },
       "workspace.transcriptPreview.useAsText": {
         description:
           "Button label that adopts the recording's transcript as the cell's " +
           "text, shown when the cell has no text yet.",
+      },
+      "workspace.transcriptPreview.headingStale": {
+        description: "Headline of the transcript card under a take when the line's text was shortened after the recording was transcribed.",
+      },
+      "workspace.transcriptPreview.headingMatch": {
+        description: "Headline of the transcript card when the recording's automatic transcript says the line's text.",
+      },
+      "workspace.transcriptPreview.headingDiffers": {
+        description:
+          "Headline of the transcript card when the app's automatic (speech-to-text) transcript of a recording " +
+          "differs from the line's text. Must make clear the transcript is the app's machine transcription, not a person's.",
+      },
+      "workspace.transcriptPreview.headingNoText": {
+        description:
+          "Headline of the transcript card on a line with no text yet, or on a take a person has approved: the " +
+          "words below are the app's automatic (speech-to-text) transcript of the recording, shown without judging it.",
+      },
+      "workspace.transcriptPreview.headingCorrected": {
+        description:
+          "Headline of the transcript card once a person has corrected the app's automatic transcript by hand: the " +
+          "words below are that person's correction, no longer the app's. Replaces the 'doesn't match' and " +
+          "'Automatic transcript' headlines, as the gloss box says 'Corrected by a translator'.",
+      },
+      "workspace.transcriptPreview.confirmReplaceEditedMany": {
+        description:
+          "AQU-2733. Browser confirm when a person presses Transcribe on several selected timeline sections and some " +
+          "of their transcripts were corrected by hand. OK replaces those too; Cancel keeps them and transcribes only " +
+          "the others.",
+        placeholders: { count: "How many of the selected transcripts were edited by hand." },
+      },
+      "workspace.transcriptPreview.confirmReplaceEdited": {
+        description:
+          "Browser confirm shown when a person presses Transcribe again on a take whose transcript someone corrected " +
+          "by hand. OK replaces the hand-edited transcript with a new automatic one; Cancel keeps it.",
       },
 
       "workspace.errorBoundary.reload": {

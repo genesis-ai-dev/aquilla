@@ -16,6 +16,7 @@ import type { CellUnit } from "./core-types"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import type { PersistedTrackOverrides } from "@/lib/timeline/tracks"
 import type { CameraState } from "@/lib/sync/cells-read-types"
+import type { DraftingExampleValidation } from "../../../db/shared/drafting-settings"
 
 /**
  * AQU-997: `"codex"` and `"source"` were reaching the client from the wire long
@@ -26,7 +27,7 @@ import type { CameraState } from "@/lib/sync/cells-read-types"
  * unnoticed: nothing type-errored, the values simply failed every predicate
  * that tests membership of a literal set.
  */
-export type FileType = "md" | "docx" | "pptx" | "idml" | "xlsx" | "txt" | "html" | "epub" | "json" | "po" | "properties" | "vtt" | "srt" | "sbv" | "usfm" | "ebible" | "helloao" | "xliff" | "tmx" | "csv" | "tsv" | "audio" | "video" | "obs" | "sdbh" | "codex" | "source" | "custom"
+export type FileType = "md" | "docx" | "pdf" | "pptx" | "idml" | "xlsx" | "txt" | "html" | "epub" | "json" | "po" | "properties" | "vtt" | "srt" | "sbv" | "usfm" | "ebible" | "helloao" | "xliff" | "tmx" | "csv" | "tsv" | "audio" | "video" | "obs" | "sdbh" | "codex" | "source" | "custom"
 
 /** File types whose parsers produce scripture-style sections (globalReferences
  *  populated, section labels meaningful).
@@ -1321,6 +1322,13 @@ export interface CompletionSettings {
   useOnlyValidatedExamples?: boolean
 
   /**
+   * Which translated cells drafting retrieves as examples: any translated
+   * cell, cells with at least one validation, or (the default) cells that met
+   * the project's validation count. Spec key: `exampleValidation`.
+   */
+  exampleValidation?: DraftingExampleValidation
+
+  /**
    * Language the AI assistant uses in chat responses, independent of the
    * project's UI locale. Spec key: `main_chat_language`.
    * Label in UI: "Assistant language".
@@ -1493,52 +1501,58 @@ export interface ProjectPermissions {
   accessLevel?: number
 }
 
+/** The file type an import reads a file as, by its extension (lowercase, no
+ *  dot). Exported so the translation import's accept list follows it
+ *  (AQU-2544) instead of keeping a second list. */
+export const FILE_TYPE_BY_EXTENSION: Readonly<Record<string, FileType>> = {
+  md: "md",
+  markdown: "md",
+  docx: "docx",
+  // AQU-2551: read in the browser by pdf.js; never sent to the AI sandbox.
+  pdf: "pdf",
+  pptx: "pptx",
+  idml: "idml",
+  xlsx: "xlsx",
+  txt: "txt",
+  html: "html",
+  htm: "html",
+  epub: "epub",
+  json: "json",
+  arb: "json",
+  po: "po",
+  pot: "po",
+  properties: "properties",
+  vtt: "vtt",
+  srt: "srt",
+  sbv: "sbv",
+  usfm: "usfm",
+  sfm: "usfm",
+  usx: "usfm",
+  xlf: "xliff",
+  xliff: "xliff",
+  tmx: "tmx",
+  csv: "csv",
+  tsv: "tsv",
+  // Timeline-segment-model: audio/video files import as a single media
+  // segment on a time-ordered file (no text parser — opaque media blob).
+  mp3: "audio",
+  wav: "audio",
+  m4a: "audio",
+  aac: "audio",
+  flac: "audio",
+  ogg: "audio",
+  oga: "audio",
+  opus: "audio",
+  mp4: "video",
+  m4v: "video",
+  mov: "video",
+  webm: "video",
+  mkv: "video",
+}
+
 export function detectFileType(fileName: string): FileType | null {
   const ext = fileName.split(".").pop()?.toLowerCase()
-  const map: Record<string, FileType> = {
-    md: "md",
-    markdown: "md",
-    docx: "docx",
-    pptx: "pptx",
-    idml: "idml",
-    xlsx: "xlsx",
-    txt: "txt",
-    html: "html",
-    htm: "html",
-    epub: "epub",
-    json: "json",
-    arb: "json",
-    po: "po",
-    pot: "po",
-    properties: "properties",
-    vtt: "vtt",
-    srt: "srt",
-    sbv: "sbv",
-    usfm: "usfm",
-    sfm: "usfm",
-    usx: "usfm",
-    xlf: "xliff",
-    xliff: "xliff",
-    tmx: "tmx",
-    csv: "csv",
-    tsv: "tsv",
-    // Timeline-segment-model: audio/video files import as a single media
-    // segment on a time-ordered file (no text parser — opaque media blob).
-    mp3: "audio",
-    wav: "audio",
-    m4a: "audio",
-    aac: "audio",
-    flac: "audio",
-    ogg: "audio",
-    oga: "audio",
-    opus: "audio",
-    mp4: "video",
-    m4v: "video",
-    mov: "video",
-    webm: "video",
-    mkv: "video",
-  }
-  return map[ext || ""] || null
+  return FILE_TYPE_BY_EXTENSION[ext || ""] || null
 }
 
 /** True for file types that are opaque media blobs (no text parser). */

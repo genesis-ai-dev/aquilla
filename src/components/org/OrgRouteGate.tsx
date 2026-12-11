@@ -28,10 +28,10 @@ import { orgKeyFromParam, ALL_ORGS_PARAM, orgHomePath, orgProjectsPath, parseOrg
 import { AccountSwitcher } from "@/components/AccountSwitcher"
 import { Button } from "@/components/ui/button"
 import { NotFoundIcon } from "@/components/ui/empty"
-import { LoadingOverlay } from "@/components/ui/loading-overlay"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { OrgBreadcrumb } from "./OrgBreadcrumb"
 import { SignedOutWorkspace } from "./SignedOutWorkspace"
+import { OrgShellLoadingTemplate } from "./OrgShellLoadingTemplate"
 
 export function OrgRouteGate() {
   const t = useT()
@@ -56,7 +56,7 @@ export function OrgRouteGate() {
   }
 
   if (isLoading) {
-    return <LoadingOverlay label={t("org.routeGate.loading")} data-testid="org-route-loading" />
+    return <OrgShellLoadingTemplate testId="org-route-loading" label={t("org.routeGate.loading")} />
   }
 
   if (error) {
@@ -72,7 +72,7 @@ export function OrgRouteGate() {
     // Platform admins can open any org; wait for that probe too so a catalog
     // org is not classified as missing before we know the caller is an operator.
     if (accessibleProjectsLoading || platformAdminLoading) {
-      return <LoadingOverlay label={t("org.routeGate.loading")} data-testid="org-route-loading" />
+      return <OrgShellLoadingTemplate testId="org-route-loading" label={t("org.routeGate.loading")} />
     }
     if (isPlatformAdmin) {
       return <Outlet />
@@ -145,7 +145,7 @@ function OrgAccessProblem({
 
 /** Minimal chrome so not-found / error still expose the account menu.
  *  Full OrgSidebar is wrong here — it would render member nav for an org
- *  the caller cannot access. Loading uses LoadingOverlay instead so a
+ *  the caller cannot access. Loading uses the organization sidebar instead so a
  *  header profile does not flash before the destination sidebar. */
 function OrgGateChrome({ children }: { children: ReactNode }) {
   return (

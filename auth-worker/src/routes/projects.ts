@@ -86,19 +86,20 @@ import {
 import { loadTeamsInOrg, TEAM_ATTACH_DEFAULT_ROLE, TEAM_CREATE_MIN_ROLE } from "../services/team-roles"
 import { loadLaneMateIds, selectMentionCandidates } from "../services/mention-candidates"
 import { hasActiveElevation, isPlatformAdminEmail } from "../middleware/platform-admin"
-import { projectElevationDenial } from "../services/elevation-gate"
+import { projectElevationDenial, selfGrantDenial, type SelfGrantDenial } from "../services/elevation-gate"
+import { resolveInviteToken } from "../services/invite-ref"
 import { lookupUserByUsernameOrEmail } from "../services/user-lookup"
 import { looksLikeEmail, maskEmail } from "../../../db/shared/mask-email"
 import { auditMembershipChange, isAdminActor, priorMembershipRole } from "../services/admin-audit"
 import { sendProjectInviteEmail } from "../services/email"
 import {
-  applyInviteLaneScopes,
   MAX_INVITE_SCOPE_LANES,
   MAX_LANE_VALUE_LENGTH,
   parseScopeLanes,
   serializeScopeLanes,
 } from "../services/invite-scopes"
 import { emailBoundInviteUnverified } from "../services/verified-email-invite"
+import { grantInviteMembership } from "../services/invite-membership"
 import {
   notifySyncWorkerOfMemberRemoval,
   notifySyncWorkerOfMemberRoleChange,
@@ -1737,6 +1738,7 @@ const PROJECT_GRANT_ERROR_STATUS: Record<string, 400 | 403 | 404 | 409> = {
   role_above_caller: 403,
   user_not_found: 404,
   self_grant: 400,
+  self_grant_elevation: 403,
   target_outranks_caller: 403,
   lane_choice_required: 400,
   lane_choice_conflict: 400,
@@ -1755,6 +1757,11 @@ type ProjectGrantOutcome =
  * outrank them) so that in a batch one ineligible person never rolls back the
  * valid grants. Returns a discriminated outcome; the caller shapes it into
  * either the legacy single response or a batch `results` entry.
+ *
+ * The self-grant guard has one way through: `selfDenial` answers null for an
+ * elevated platform admin (services/elevation-gate.ts selfGrantRule). It is
+ * only asked when the target is the caller, and every other check here (the
+ * role cap, the last-owner rule, the lane choice) still runs on that grant.
  */
 async function grantProjectMemberOne(
   env: Env,
@@ -1763,6 +1770,7 @@ async function grantProjectMemberOne(
   callerUserId: number,
   entry: { username: string; role: number; allCurrentLanes?: boolean; scopeLanes?: string[] },
   actor: AuthUser,
+  selfDenial: () => Promise<SelfGrantDenial | null>,
 ): Promise<ProjectGrantOutcome> {
   const { username, role } = entry
   // Caller cannot grant a role higher than their own level.
@@ -1799,7 +1807,8 @@ async function grantProjectMemberOne(
     }
   }
   if (target.id === callerUserId) {
-    return { ok: false, username, code: "self_grant", message: "cannot grant role to self" }
+    const denial = await selfDenial()
+    if (denial) return { ok: false, username, ...denial }
   }
 
   const existing = await env.AQUILLA_PG.prepare(
@@ -1949,7 +1958,7 @@ projects.post(
         { username: string; ok: true } | { username: string; ok: false; error: { code: string; message: string } }
       > = []
       for (const entry of entries) {
-        const outcome = await grantProjectMemberOne(c.env, projectId, callerRole, user.id, entry, user)
+        const outcome = await grantProjectMemberOne(c.env, projectId, callerRole, user.id, entry, user, () => selfGrantDenial(c))
         if (outcome.ok) {
           notifyRoleChangeBestEffort(c, projectId, {
             userId: outcome.userId,
@@ -1967,7 +1976,7 @@ projects.post(
     }
 
     // Single-user mode — response + error statuses preserved exactly.
-    const outcome = await grantProjectMemberOne(c.env, projectId, callerRole, user.id, body, user)
+    const outcome = await grantProjectMemberOne(c.env, projectId, callerRole, user.id, body, user, () => selfGrantDenial(c))
     if (!outcome.ok) {
       if (outcome.code === "last_owner") {
         return c.json({ error: "last_owner", message: outcome.message }, 409)
@@ -2628,14 +2637,7 @@ projects.post(
       return c.json({ error: "Invite already used", code: "used" }, 410)
     }
 
-    // [Pen test 2026-10-06] A same-user re-click must not restore a role the
-    // owner has since lowered: only a first redemption may raise the role.
-    const finalRole = existing
-      ? invite.used_at
-        ? existing.role_level
-        : Math.max(existing.role_level, invite.role_level)
-      : invite.role_level
-
+    let finalRole: number
     try {
       // [Pen test 2026-09-29] Claim the single-use invite (compare-and-swap)
       // BEFORE granting membership, so two concurrent redeemers can't both be
@@ -2652,34 +2654,18 @@ projects.post(
           return c.json({ error: "Invite already used", code: "used" }, 410)
         }
       }
-      if (existing) {
-        await c.env.AQUILLA_PG.prepare(
-          `UPDATE project_members
-           SET role_level = ?, granted_by = ?, granted_at = CURRENT_TIMESTAMP
-           WHERE project_id = ? AND user_id = ?`,
-        )
-          .bind(finalRole, invite.created_by, invite.project_id, user.id)
-          .run()
-      } else {
-        await c.env.AQUILLA_PG.prepare(
-          `INSERT INTO project_members
-             (project_id, user_id, role_level, granted_by)
-           VALUES (?, ?, ?, ?)`,
-        )
-          .bind(invite.project_id, user.id, finalRole, invite.created_by)
-          .run()
-        // AQU-528: a lane-scoped invite auto-grants its lane(s) to the NEW
-        // member on join. Only for a fresh membership — applying to an existing
-        // (possibly unscoped, broader) member would silently narrow their access.
-        await applyInviteLaneScopes(
-          c.env,
-          invite.project_id,
-          user.id,
-          parseScopeLanes(invite.scope_lanes),
-          invite.created_by,
-          finalRole,
-        )
-      }
+      // AQU-2844: a first redemption by someone who is already a member adds
+      // the invite's lanes too. [Pen test 2026-10-06] A same-user re-click
+      // must not restore a role the owner has since lowered: only a first
+      // redemption may raise the role.
+      finalRole = await grantInviteMembership(c.env, {
+        projectId: invite.project_id,
+        userId: user.id,
+        inviteRole: invite.role_level,
+        createdBy: invite.created_by,
+        scopeLanes: parseScopeLanes(invite.scope_lanes),
+        firstRedemption: !invite.used_at,
+      })
     } catch (err) {
       console.error("[invites] accept failed:", err)
       return c.json({ error: "Failed to accept invite" }, 500)
@@ -2693,7 +2679,6 @@ projects.post(
 projects.delete("/:projectId/invites/:token", authMiddleware, async (c) => {
   const user = c.get("user")
   const projectId = c.req.param("projectId") as string
-  const token = c.req.param("token") as string
 
   const callerRole = await resolveProjectRole(c.env, user, projectId)
   if (!callerRole || callerRole.level < INVITE_MIN_ROLE) {
@@ -2701,6 +2686,18 @@ projects.delete("/:projectId/invites/:token", authMiddleware, async (c) => {
   }
   const unelevated = await projectElevationDenial(c, callerRole)
   if (unelevated) return unelevated
+
+  // The People list names an invite by its ref, not its token (services/invite-ref.ts).
+  const pending = await c.env.AQUILLA_PG.prepare(
+    "SELECT token FROM project_invites WHERE project_id = ? AND used_by IS NULL",
+  )
+    .bind(projectId)
+    .all<{ token: string }>()
+  const token = await resolveInviteToken(
+    (pending.results ?? []).map((r) => r.token),
+    c.req.param("token") as string,
+  )
+  if (!token) return c.json({ removed: false })
 
   const invite = await isAdminActor(c.env, user)
     ? await c.env.AQUILLA_PG.prepare(

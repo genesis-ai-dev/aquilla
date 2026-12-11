@@ -6,6 +6,16 @@ import { createOfflineSyncAdapter, MAX_FLUSH_BATCH, type MintToken } from "./syn
 import { __resetConflictsForTests, getConflicts } from "./conflicts"
 import { catchUpProject } from "./catch-up"
 import { isProjectUnavailable, resetProjectAccessForTests } from "./project-access"
+import { subscribeToDiscardedOfflineCommits } from "./refused-writes"
+import {
+  forgetStallRescueForTests,
+  isRescuedFromOfflineQueue,
+  holdJournalUntilPersisted,
+  noteDiscardedFromOutbox,
+  noteRescuedOutcomes,
+  rescueUnpersistedOfflineWrites,
+} from "@/lib/sync/offline-stall-rescue"
+import type { OutboxRecord } from "@/lib/sync/outbox"
 
 // The catch-up pull reads over real HTTP; these tests are about the socket and
 // the flush, so stub it (catch-up.test.ts covers it). The row-mapping helpers
@@ -555,6 +565,399 @@ describe("flush triggering", () => {
     })
 
     adapter.close()
+  })
+
+  it("leaves rows rescued into IndexedDB to the HTTP flusher, without spinning on them", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
+    queueCommit("q1")
+    queueCommit("q2")
+    // The leader stalled before persisting q1, so it was copied to IndexedDB.
+    holdJournalUntilPersisted([{ id: "q1", event: { projectId: "proj1" } } as OutboxRecord], () => () => {}, () => {}, () => {})
+    expect(await rescueUnpersistedOfflineWrites(async () => {})).toBe(true)
+
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ accepted: [{ id: "q2" }] }), { status: 200 }))
+    const adapter = createOfflineSyncAdapter({
+      projectId: "proj1",
+      store,
+      mintToken: okMint,
+      baseUrl: "https://sync.example.com",
+      webSocketCtor: FakeWsCtor,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      flushDebounceMs: 1,
+      // q1's IndexedDB copy hasn't uploaded yet.
+      outbox: { has: async (ids) => new Set(ids.filter((id) => id === "q1")), subscribe: () => () => {} },
+    })
+    try {
+      await waitFor(() => fetchImpl.mock.calls.length > 0)
+      await new Promise((r) => setTimeout(r, 50))
+
+      expect(fetchImpl).toHaveBeenCalledTimes(1)
+      const [, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit]
+      const body = JSON.parse(init.body as string) as { events: Array<{ id: string }> }
+      expect(body.events.map((e) => e.id)).toEqual(["q2"])
+      expect(store.query(tables.eventQueue.select("id"))).toEqual(["q1"])
+    } finally {
+      adapter.close()
+      forgetStallRescueForTests()
+    }
+  })
+
+  it("dequeues a rescued row once its IndexedDB copy has uploaded, and not before", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
+    queueCommit("q1")
+    holdJournalUntilPersisted([{ id: "q1", event: { projectId: "proj1" } } as OutboxRecord], () => () => {}, () => {}, () => {})
+    expect(await rescueUnpersistedOfflineWrites(async () => {})).toBe(true)
+
+    // A fake outbox: q1 sits in IndexedDB until the HTTP flusher "uploads" it.
+    const inOutbox = new Set(["q1"])
+    const listeners = new Set<() => void>()
+    const outbox = {
+      has: vi.fn(async (ids: readonly string[]) => new Set(ids.filter((id) => inOutbox.has(id)))),
+      subscribe: (cb: () => void) => {
+        listeners.add(cb)
+        return () => listeners.delete(cb)
+      },
+    }
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ accepted: [] }), { status: 200 }))
+    const adapter = createOfflineSyncAdapter({
+      projectId: "proj1",
+      store,
+      mintToken: okMint,
+      baseUrl: "https://sync.example.com",
+      webSocketCtor: FakeWsCtor,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      flushDebounceMs: 1,
+      outbox,
+    })
+    try {
+      await waitFor(() => outbox.has.mock.calls.length > 0)
+      await new Promise((r) => setTimeout(r, 30))
+      // Still in IndexedDB: the row stays, so the edit still counts as unsynced.
+      expect(store.query(tables.eventQueue.select("id"))).toEqual(["q1"])
+      expect(isRescuedFromOfflineQueue("q1")).toBe(true)
+
+      inOutbox.delete("q1")
+      for (const cb of listeners) cb()
+      await waitFor(() => store.query(tables.eventQueue.select("id")).length === 0)
+      expect(isRescuedFromOfflineQueue("q1")).toBe(false)
+      // Never sent from the offline queue.
+      expect(fetchImpl).not.toHaveBeenCalled()
+    } finally {
+      adapter.close()
+      forgetStallRescueForTests()
+    }
+  })
+
+  it.each([
+    ["stale", { stale: ["q1"], refused: [] }],
+    ["refused", { stale: [], refused: [{ id: "q1", status: 422 }] }],
+  ] as const)("settles a rescued row whose IndexedDB copy came back %s as its own POST would have", async (outcome, outcomes) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
+    queueCommit("q1")
+    holdJournalUntilPersisted([{ id: "q1", event: { projectId: "proj1" } } as OutboxRecord], () => () => {}, () => {}, () => {})
+    expect(await rescueUnpersistedOfflineWrites(async () => {})).toBe(true)
+
+    const inOutbox = new Set(["q1"])
+    const listeners = new Set<() => void>()
+    const outbox = {
+      has: vi.fn(async (ids: readonly string[]) => new Set(ids.filter((id) => inOutbox.has(id)))),
+      subscribe: (cb: () => void) => {
+        listeners.add(cb)
+        return () => listeners.delete(cb)
+      },
+    }
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ accepted: [] }), { status: 200 }))
+    const adapter = createOfflineSyncAdapter({
+      projectId: "proj1",
+      store,
+      mintToken: okMint,
+      baseUrl: "https://sync.example.com",
+      webSocketCtor: FakeWsCtor,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      flushDebounceMs: 1,
+      outbox,
+    })
+    try {
+      await waitFor(() => outbox.has.mock.calls.length > 0)
+      // The HTTP flusher records the outcome, then removes the copy.
+      const handedBack = noteRescuedOutcomes(outcomes)
+      expect(handedBack.has("q1")).toBe(outcome === "refused")
+      inOutbox.delete("q1")
+      for (const cb of listeners) cb()
+      await waitFor(() => !isRescuedFromOfflineQueue("q1"))
+
+      const conflicted = getConflicts().has(cellRowId("proj1", "file1", "GEN 1:1", "target", DEFAULT_LANE_KEY))
+      if (outcome === "stale") {
+        expect(store.query(tables.eventQueue.select("id"))).toEqual([])
+        expect(conflicted).toBe(true)
+      } else {
+        // Back in the offline queue as refused, where Retry and Discard are.
+        expect(store.query(tables.eventQueue.select("id", "status"))).toEqual([{ id: "q1", status: "failed" }])
+        expect(conflicted).toBe(false)
+      }
+      expect(fetchImpl).not.toHaveBeenCalled()
+    } finally {
+      adapter.close()
+      forgetStallRescueForTests()
+    }
+  })
+
+  it("treats a rescued copy discarded from the outbox as discarded, not uploaded", async () => {
+    // The IndexedDB copy was quarantined (whole-request 403 / retry budget
+    // spent) and the user discarded it there. It leaves the outbox with no
+    // server outcome; the editor must drop the discarded text it still shows,
+    // as it does for a refused offline-queue row the user discards.
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
+    queueCommit("q1")
+    holdJournalUntilPersisted([{ id: "q1", event: { projectId: "proj1" } } as OutboxRecord], () => () => {}, () => {}, () => {})
+    expect(await rescueUnpersistedOfflineWrites(async () => {})).toBe(true)
+
+    const onDiscarded = vi.fn()
+    const stopDiscards = subscribeToDiscardedOfflineCommits(store, "proj1", "file1", onDiscarded)
+    const inOutbox = new Set(["q1"])
+    const listeners = new Set<() => void>()
+    const outbox = {
+      has: vi.fn(async (ids: readonly string[]) => new Set(ids.filter((id) => inOutbox.has(id)))),
+      subscribe: (cb: () => void) => {
+        listeners.add(cb)
+        return () => listeners.delete(cb)
+      },
+    }
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ accepted: [] }), { status: 200 }))
+    const adapter = createOfflineSyncAdapter({
+      projectId: "proj1",
+      store,
+      mintToken: okMint,
+      baseUrl: "https://sync.example.com",
+      webSocketCtor: FakeWsCtor,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      flushDebounceMs: 1,
+      outbox,
+    })
+    try {
+      await waitFor(() => outbox.has.mock.calls.length > 0)
+      // Discarded in the outbox inspector, which notes it before removing.
+      noteDiscardedFromOutbox(["q1"])
+      inOutbox.delete("q1")
+      for (const cb of listeners) cb()
+      await waitFor(() => !isRescuedFromOfflineQueue("q1"))
+
+      expect(onDiscarded).toHaveBeenCalledWith("GEN 1:1", "hola")
+      expect(store.query(tables.eventQueue.select("id"))).toEqual([])
+      expect(fetchImpl).not.toHaveBeenCalled()
+    } finally {
+      stopDiscards()
+      adapter.close()
+      forgetStallRescueForTests()
+    }
+  })
+
+  it("leaves a rescued row's refusal to its IndexedDB copy when a POST from before the rescue is refused", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
+    queueCommit("q1")
+
+    let answer: () => void = () => {}
+    const fetchImpl = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = () =>
+            resolve(
+              new Response(
+                JSON.stringify({ accepted: [], rejected: [{ id: "q1", status: 403, reason: "forbidden" }], stale: [] }),
+                { status: 200 },
+              ),
+            )
+        }),
+    )
+    // In IndexedDB only once rescued.
+    let rescued = false
+    const adapter = createOfflineSyncAdapter({
+      projectId: "proj1",
+      store,
+      mintToken: okMint,
+      baseUrl: "https://sync.example.com",
+      webSocketCtor: FakeWsCtor,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      flushDebounceMs: 1,
+      outbox: { has: async (ids) => new Set(rescued ? ids : []), subscribe: () => () => {} },
+    })
+    try {
+      await waitFor(() => fetchImpl.mock.calls.length > 0)
+      holdJournalUntilPersisted([{ id: "q1", event: { projectId: "proj1" } } as OutboxRecord], () => () => {}, () => {}, () => {})
+      expect(
+        await rescueUnpersistedOfflineWrites(async () => {
+          rescued = true
+        }),
+      ).toBe(true)
+
+      answer()
+      await new Promise((r) => setTimeout(r, 30))
+      // Not "failed": that would list it as refused while counts and Retry skip it.
+      expect(store.query(tables.eventQueue.select("status").where({ id: "q1" }))).not.toContain("failed")
+      expect(isRescuedFromOfflineQueue("q1")).toBe(true)
+    } finally {
+      adapter.close()
+      forgetStallRescueForTests()
+    }
+  })
+
+  it("doesn't dequeue a rescued row while its IndexedDB copy is still being written", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
+    queueCommit("q1")
+    holdJournalUntilPersisted([{ id: "q1", event: { projectId: "proj1" } } as OutboxRecord], () => () => {}, () => {}, () => {})
+
+    const inOutbox = new Set<string>()
+    const listeners = new Set<() => void>()
+    const outbox = {
+      has: vi.fn(async (ids: readonly string[]) => new Set(ids.filter((id) => inOutbox.has(id)))),
+      subscribe: (cb: () => void) => {
+        listeners.add(cb)
+        return () => listeners.delete(cb)
+      },
+    }
+    // The copy is slow (a quota purge): q1 is marked rescued but not in IndexedDB yet.
+    let landCopy = () => {}
+    const rescue = rescueUnpersistedOfflineWrites(
+      () => new Promise<void>((resolve) => {
+        landCopy = () => {
+          inOutbox.add("q1")
+          resolve()
+        }
+      }),
+    )
+    const adapter = createOfflineSyncAdapter({
+      projectId: "proj1",
+      store,
+      mintToken: okMint,
+      baseUrl: "https://sync.example.com",
+      webSocketCtor: FakeWsCtor,
+      fetchImpl: vi.fn() as unknown as typeof fetch,
+      flushDebounceMs: 1,
+      outbox,
+    })
+    try {
+      await waitFor(() => isRescuedFromOfflineQueue("q1"))
+      // Another edit's outbox write mid-copy.
+      for (const cb of listeners) cb()
+      await new Promise((r) => setTimeout(r, 30))
+      expect(store.query(tables.eventQueue.select("id"))).toEqual(["q1"])
+
+      landCopy()
+      expect(await rescue).toBe(true)
+      for (const cb of listeners) cb()
+      await new Promise((r) => setTimeout(r, 30))
+      // In IndexedDB now, waiting to upload: still counts as unsynced.
+      expect(store.query(tables.eventQueue.select("id"))).toEqual(["q1"])
+    } finally {
+      adapter.close()
+      forgetStallRescueForTests()
+    }
+  })
+
+  it("after a restart, leaves rows that also have an IndexedDB copy to the HTTP flusher", async () => {
+    store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
+    // The leader persisted both before the restart; q1 had also been rescued.
+    queueCommit("q1")
+    queueCommit("q2")
+    expect(isRescuedFromOfflineQueue("q1")).toBe(false)
+
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ accepted: [{ id: "q2" }] }), { status: 200 }))
+    const adapter = createOfflineSyncAdapter({
+      projectId: "proj1",
+      store,
+      mintToken: okMint,
+      baseUrl: "https://sync.example.com",
+      webSocketCtor: FakeWsCtor,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      flushDebounceMs: 1,
+      outbox: { has: async (ids) => new Set(ids.filter((id) => id === "q1")), subscribe: () => () => {} },
+    })
+    try {
+      await waitFor(() => fetchImpl.mock.calls.length > 0)
+      await new Promise((r) => setTimeout(r, 30))
+      expect(isRescuedFromOfflineQueue("q1")).toBe(true)
+      expect(fetchImpl).toHaveBeenCalledTimes(1)
+      const [, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit]
+      const body = JSON.parse(init.body as string) as { events: Array<{ id: string }> }
+      expect(body.events.map((e) => e.id)).toEqual(["q2"])
+    } finally {
+      adapter.close()
+      forgetStallRescueForTests()
+    }
+  })
+
+  it("forgets a rescued row once a POST that began before the rescue lands it", async () => {
+    store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
+    queueCommit("q1")
+
+    let answer: () => void = () => {}
+    const fetchImpl = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = () => resolve(new Response(JSON.stringify({ accepted: [{ id: "q1" }] }), { status: 200 }))
+        }),
+    )
+    // Once rescued, q1's IndexedDB copy waits to upload, so release keeps the row.
+    let rescued = false
+    const adapter = createOfflineSyncAdapter({
+      projectId: "proj1",
+      store,
+      mintToken: okMint,
+      baseUrl: "https://sync.example.com",
+      webSocketCtor: FakeWsCtor,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      flushDebounceMs: 1,
+      outbox: { has: async (ids) => new Set(rescued ? ids : []), subscribe: () => () => {} },
+    })
+    try {
+      await waitFor(() => fetchImpl.mock.calls.length > 0)
+      // The leader stalls mid-POST, and the rescue copies q1.
+      holdJournalUntilPersisted([{ id: "q1", event: { projectId: "proj1" } } as OutboxRecord], () => () => {}, () => {}, () => {})
+      expect(
+        await rescueUnpersistedOfflineWrites(async () => {
+          rescued = true
+        }),
+      ).toBe(true)
+      expect(isRescuedFromOfflineQueue("q1")).toBe(true)
+
+      answer()
+      await waitFor(() => store.query(tables.eventQueue.select("id")).length === 0)
+      // Nothing left to leave alone, so hasPending is back on its cheap path.
+      await waitFor(() => !isRescuedFromOfflineQueue("q1"))
+    } finally {
+      adapter.close()
+      forgetStallRescueForTests()
+    }
+  })
+
+  it("stops watching the outbox once closed", async () => {
+    let subscribed = 0
+    const outbox = {
+      has: async () => new Set<string>(),
+      subscribe: () => {
+        subscribed += 1
+        return () => {
+          subscribed -= 1
+        }
+      },
+    }
+    const adapter = createOfflineSyncAdapter({
+      projectId: "proj1",
+      store,
+      mintToken: okMint,
+      baseUrl: "https://sync.example.com",
+      webSocketCtor: FakeWsCtor,
+      outbox,
+    })
+    expect(subscribed).toBe(1)
+    adapter.close()
+    expect(subscribed).toBe(0)
   })
 
   it("stops flushing once closed", async () => {

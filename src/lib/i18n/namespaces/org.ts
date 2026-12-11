@@ -69,6 +69,43 @@ export const org = defineNamespace({
     // -- AQU-1352 §3.7 roster wiring (ProjectMembersPage) --
     // -- AQU-1352 §3.6 People & access page (AQU-1072) --
     "org.access.page.title": "People & access",
+    // -- Accounts the organization creates for its people, and their rescue --
+    "org.accounts.create.open": "Create account",
+    "org.accounts.create.title": "Create an account for a team member",
+    "org.accounts.create.description":
+      "They join {org} right away and get an email with a link to choose their own password. You never see or set a password.",
+    "org.accounts.create.usernameHint": "They sign in with this. It can't be changed later.",
+    "org.accounts.create.emailHint": "The link to choose a password goes here.",
+    "org.accounts.create.submit": "Create account",
+    "org.accounts.create.submitting": "Creating…",
+    "org.accounts.create.errorUsername": "Usernames are 3 to 50 characters.",
+    "org.accounts.create.errorExists":
+      "That username or email already has an account. If it's theirs, invite them by email instead.",
+    "org.accounts.create.errorDevAccess": "That email isn't on the access list for this environment.",
+    "org.accounts.create.errorGeneric": "Couldn't create the account. Nothing was created; try again.",
+    "org.accounts.create.doneTitle": "Account {username} created",
+    "org.accounts.create.doneSent":
+      "They're a member of {org} now. We emailed {email} a link to choose a password. It works once and expires in 7 days.",
+    "org.accounts.create.doneNotSent":
+      "The account exists, but the email to {email} could not be sent. Get a link to give them yourself.",
+    "org.accounts.create.getLink": "Get a link",
+    "org.accounts.errorRateLimited": "Too many requests. Try again in an hour.",
+    "org.accounts.rescue.open": "Reset password",
+    "org.accounts.rescue.openAriaLabel": "Reset password for {name}",
+    "org.accounts.rescue.title": "Reset the password for {username}?",
+    "org.accounts.rescue.description":
+      "This creates a link to choose a new password. We email it to them, and you can copy it to give them yourself. Their current password keeps working until the link is used. They'll see in their activity log that you did this.",
+    "org.accounts.rescue.submit": "Create link",
+    "org.accounts.rescue.submitting": "Creating…",
+    "org.accounts.rescue.errorGeneric": "Couldn't create a link for this account.",
+    "org.accounts.rescue.doneTitle": "Link created",
+    "org.accounts.rescue.doneSent": "We emailed the link to {email}. It works once and expires in 24 hours.",
+    "org.accounts.rescue.doneNotSent": "The email to {email} could not be sent. The link works once and expires in 24 hours.",
+    "org.accounts.rescue.theirAddress": "their address",
+    "org.accounts.rescue.linkHint": "If {username} can't get to that mailbox, give them this link yourself. Anyone who has it can set the password.",
+    "org.accounts.rescue.linkWithheld":
+      "This account now also has access outside this organization, so the link is only sent by email and can't be copied here.",
+    "org.accounts.passwordNotSet": "Password not set",
     "org.access.manage": "Manage access",
     "org.access.page.treeView": "By scope",
     "org.access.page.noDirect": "No direct grants",
@@ -151,6 +188,8 @@ export const org = defineNamespace({
     "org.access.tree.roleBlurb.200": "Read and comment",
     "org.access.tree.roleBlurb.100": "Read only",
     "org.access.tree.addAs": "Add as {role}",
+    // AQU-2880: the confirm button with no role chosen — reachable whenever an invite clears the picked one.
+    "org.access.tree.addPickRole": "Pick a role",
     "org.access.tree.addFailed": "Couldn't add them. Nothing was changed.",
     "org.access.tree.newProject": "New project",
     "org.access.tree.newLanguage": "Add a language to {name}",
@@ -169,9 +208,11 @@ export const org = defineNamespace({
     "org.access.give.personLabel": "Person",
     "org.access.give.roleLabel": "Role",
     "org.access.give.placeLabel": "Place",
-    "org.access.give.personSearch": "Search people or type an email",
+    "org.access.give.personSearch": "Type a name, username or email",
     "org.access.give.placeSearch": "Search places",
-    "org.access.give.noPeople": "No one matches. Type a full email address to invite them.",
+    "org.access.give.noPeople": "No one matches. Type their exact username, or an email address to invite them.",
+    "org.access.give.outsidePeople": "Other people on Aquilla",
+    "org.access.give.outsideError": "Couldn't look up that username. Try again in a moment.",
     "org.access.give.noPlaces": "No places match",
     "org.access.give.noRoles": "No role you can give fits this place",
     "org.access.give.inviteEmail": "Invite {email}",
@@ -185,6 +226,11 @@ export const org = defineNamespace({
     "org.access.give.reset.not_offered": "{role} isn't a role on a {place}, so the role was cleared.",
     "org.access.give.reset.above_cap": "{role} is above your own role there ({cap}), so the role was cleared.",
     "org.access.give.reset.above_invite_cap": "An invitation carries at most {cap}, so the role was cleared.",
+    // -- AQU-2880: the invitation cap, said out loud instead of silently lowering the picked role --
+    "org.access.give.inviteCap": "An invitation carries at most {cap}.",
+    "org.access.give.inviteCapAfterAccept": "To give {role}, change their role once they've accepted.",
+    "org.access.give.roleNeedsAccount": "An invitation can't carry this role",
+    "org.access.give.maintainerElsewhere": "Maintainer is given on the organization or a team, not here.",
     "org.access.give.whatChanges": "What changes",
     "org.access.give.previewIdle": "Choose a person, a role and a place to see what changes.",
     "org.access.give.previewLoading": "Checking what changes…",
@@ -778,7 +824,6 @@ export const org = defineNamespace({
     "org.projectOverview.inactiveBadge": "Inactive",
     // "Restore" → common.restore (identical text)
     "org.projectOverview.moreActionsAria": "More actions",
-    "org.projectOverview.downloadDeliverable": "Download deliverable",
     "org.projectOverview.markAsActive": "Mark as active",
     "org.projectOverview.markAsInactive": "Mark as inactive",
     "org.projectOverview.archive": "Archive",
@@ -906,6 +951,8 @@ export const org = defineNamespace({
     // that read like the project's roster, while the card only ever lists
     // open assignments. The roster is the Members card below it.
     "org.projectOverview.teamAssignmentsTitle": "Team assignments",
+    // A failed read must not look like an empty list. Paired with common.retry.
+    "org.projectOverview.teamAssignmentsLoadError": "Couldn't load team assignments.",
     "org.projectOverview.noOpenAssignments": "No open assignments in this project yet.",
     // AQU-2479: under that empty state, so "no assignments" is never read as
     // "no team". Opens the Members card, which is the actual roster.
@@ -913,7 +960,6 @@ export const org = defineNamespace({
     "org.projectOverview.openAssignmentsStat": "{count} open · {percent}",
     "org.projectOverview.viewActivityAria": "View activity for {username}",
     "org.projectOverview.hide": "Hide",
-    "org.projectOverview.noFilesToExport": "This project has no files to export yet.",
     "org.projectOverview.archiveForbidden": "Only owners can archive a project.",
     "org.projectOverview.restoreForbidden": "Only owners can restore a project.",
     "org.projectOverview.loadingVerses": "Loading verses…",
@@ -1158,6 +1204,7 @@ export const org = defineNamespace({
     "org.overviewLaneTable.openAction": "Open",
     "org.overviewLaneTable.staffAction": "Staff…",
     "org.overviewLaneTable.addLanguageAction": "Add language lane",
+    "org.overviewLaneTable.manageLanguagesAction": "Manage language lanes",
     "org.overviewLaneTable.archivedGroup": "Archived ({count})",
     "org.overviewLaneTable.archivedBadge": "Archived",
 
@@ -1328,7 +1375,6 @@ export const org = defineNamespace({
     "org.memberLaneScopeEditor.editScopesAriaLabel":
       "Edit {username}'s language lane scopes on this project",
     "org.memberLaneScopeEditor.scopesHeading": "{username}'s scopes",
-    "org.memberLaneScopeEditor.unscopedFullAccess": "Unscoped — full access",
     "org.memberLaneScopeEditor.languagesLegend": "Language lanes they can work in",
     "org.memberLaneScopeEditor.mainLanguageFallback": "Main language",
     "org.memberLaneScopeEditor.unknownLane": "{lane} (not a language lane in this project)",
@@ -1340,8 +1386,10 @@ export const org = defineNamespace({
     // so the inspector reports the grants rather than claiming "full access".
     "org.memberLaneScopeEditor.grantsLegend": "Language lanes they can read",
     "org.memberLaneScopeEditor.laneNoAccess": "no access",
-    "org.memberLaneScopeEditor.grantGapWarning":
-      "This member is unscoped, but doesn't have a grant for every language lane. The language lanes marked “no access” read as empty for them.",
+    // AQU-2355: "unscoped" described the retired "every lane, forever" meaning.
+    "org.memberLaneScopeEditor.laneGapWarning":
+      "This member has no grant on some language lanes. The language lanes marked " +
+      "“no access” read as empty for them.",
     "org.memberLaneScopeEditor.grantAllButton": "Grant all current language lanes",
     "org.memberLaneScopeEditor.grantAllHint": "Takes effect for them within 15 minutes, or on their next sign-in.",
     "org.memberLaneScopeEditor.visibleByRole":
@@ -1624,7 +1672,6 @@ export const org = defineNamespace({
     "org.orgProjectsDataTable.noSearchMatch": "No projects match your search.",
     // AQU-1097: the plan rollup. Never says "books" — a unit is a book, an
     // episode or a document depending on the project.
-    "org.orgProjectsDataTable.awaitingValidation": "Awaiting validation",
     "org.orgProjectsDataTable.unitsColumn": "Done",
     "org.orgProjectsDataTable.unitsDoneValue": "{done} of {total}",
     "org.orgProjectsDataTable.unitsDoneAria": "{done} of {total} units marked done",
@@ -1717,6 +1764,7 @@ export const org = defineNamespace({
     "org.restoreProject.dialogTitle": "Restore project",
     "org.restoreProject.dialogBody":
       "Everyone who had access to this project before will have access again.",
+    "org.projectOverview.translationProgress": "Translation progress by language",
     "org.projectOverview.filterProgressByLanguageAriaLabel": "Filter progress by language lane",
     // ── AQU-1092…1098: the plan board ──────────────────────────────────
     // Copy is deliberately unit-agnostic. A planning unit is a Bible book in
@@ -2103,6 +2151,57 @@ export const org = defineNamespace({
         "Organizations, teams, members and invitations — the permanent chrome above a project: the org switcher, breadcrumb trail, member and team management, invite flows and permission surfaces. Most of these strings sit in a narrow header or sidebar that is on screen on every route, so they compete for horizontal space with the project's own content.",
     },
     keys: {
+      "org.accounts.create.open": {
+        description: "Button in the header of the People & access page, for organization Maintainers and Owners. Opens a dialog that creates a new user account for a team member (username, email, role). Different from inviting: the person does not sign up themselves.",
+      },
+      "org.accounts.create.description": {
+        description: "Explains what creating an account does, under the dialog title.",
+        placeholders: { org: "The organization's name; not translated." },
+      },
+      "org.accounts.create.doneTitle": {
+        description: "Dialog title after the account was created.",
+        placeholders: { username: "The new account's username; not translated." },
+      },
+      "org.accounts.create.doneSent": {
+        description: "Confirmation after the account was created and the email with the set-password link was sent.",
+        placeholders: { org: "The organization's name; not translated.", email: "The new member's email address." },
+      },
+      "org.accounts.create.doneNotSent": {
+        description: "Shown instead of the confirmation when the account was created but the email could not be sent. A 'Get a link' button follows.",
+        placeholders: { email: "The new member's email address." },
+      },
+      "org.accounts.create.getLink": {
+        description: "Button that opens the reset-password dialog for the account just created, so the creator can copy a set-password link.",
+      },
+      "org.accounts.rescue.open": {
+        description: "Small button on a person's row in the People roster, shown only for accounts this organization created. Opens a dialog that creates a link for choosing a new password. Keep it short.",
+      },
+      "org.accounts.rescue.openAriaLabel": {
+        description: "Accessible name of that button.",
+        placeholders: { name: "The person's name; not translated." },
+      },
+      "org.accounts.rescue.title": {
+        description: "Title of the dialog that confirms creating a set-password link for someone else's account.",
+        placeholders: { username: "The account's username; not translated." },
+      },
+      "org.accounts.rescue.doneSent": {
+        description: "After the link was created and emailed to the account's holder.",
+        placeholders: { email: "The account holder's email address, or the phrase from org.accounts.rescue.theirAddress when it is not shown." },
+      },
+      "org.accounts.rescue.doneNotSent": {
+        description: "After the link was created but the email could not be sent.",
+        placeholders: { email: "The account holder's email address, or the phrase from org.accounts.rescue.theirAddress." },
+      },
+      "org.accounts.rescue.theirAddress": {
+        description: "Stands in for an email address inside org.accounts.rescue.doneSent / doneNotSent when the address is not shown to this viewer. Lower case, mid-sentence.",
+      },
+      "org.accounts.rescue.linkHint": {
+        description: "Above the copyable set-password link.",
+        placeholders: { username: "The account's username; not translated." },
+      },
+      "org.accounts.passwordNotSet": {
+        description: "Small badge on a person's row in the People roster: the organization created this account and the person has not chosen a password yet, so they have never signed in.",
+      },
       "org.access.tree.kindFolder": {
         description: "Small grey label after a folder's name in the People & access tree. A folder groups projects inside an organization (stored as a team). Lower case, one word if possible.",
       },
@@ -2189,6 +2288,9 @@ export const org = defineNamespace({
       "org.access.tree.addAs": {
         description: "The add-person popover's confirm button. {role} is the localized role name picked above it, e.g. \"Add as Contributor\".",
         placeholders: { role: "Localized role name, e.g. Contributor." },
+      },
+      "org.access.tree.addPickRole": {
+        description: "AQU-2880: the add-person popover's confirm button while no role is chosen, so it reads as an instruction rather than a bare noun. The button is disabled in this state. Short.",
       },
       "org.access.tree.addFailed": {
         description: "Error under the add-person popover when the grant could not be saved.",
@@ -2495,6 +2597,12 @@ export const org = defineNamespace({
         description: "AQU-2321: a removal of several grants stopped partway; removals are separate requests and are not undone.",
         placeholders: { done: "How many grants were removed.", total: "How many the dialog tried to remove." },
       },
+      "org.access.give.outsidePeople": {
+        description: "Give access person list: heading of the last group, accounts matching the typed username that are not on this organization's list of people.",
+      },
+      "org.access.give.outsideError": {
+        description: "Give access person list: the search for accounts outside the organization failed, so no claim is made that nobody matches.",
+      },
       "org.access.give.inviteEmail": {
         description: "AQU-2320: Give access person list item that turns a typed email address into an invitation.",
         placeholders: { email: "The typed email address; never translated." },
@@ -2520,6 +2628,20 @@ export const org = defineNamespace({
       "org.access.give.reset.above_invite_cap": {
         description: "AQU-2320: notice when an invitation clears a role above what an invitation may carry.",
         placeholders: { cap: "Localized label of the highest role an invitation carries there." },
+      },
+      "org.access.give.inviteCap": {
+        description: "AQU-2880: first sentence of the line under the role list of the add-person popover and the Give access dialog when the chosen person is an email invitation. States the highest role an invitation carries at this kind of place. Followed in the same paragraph by org.access.give.inviteCapAfterAccept.",
+        placeholders: { cap: "Localized label of the highest role an invitation carries there, e.g. \"Contributor\"." },
+      },
+      "org.access.give.inviteCapAfterAccept": {
+        description: "AQU-2880: second sentence of that line — the way to give a role an invitation cannot carry, namely changing the person's role once they have accepted the invitation. Follows either org.access.give.inviteCap or org.access.give.reset.above_invite_cap in the same paragraph.",
+        placeholders: { role: "Localized label(s) of the role(s) an invitation cannot carry there, comma-separated, e.g. \"Project Lead\"." },
+      },
+      "org.access.give.roleNeedsAccount": {
+        description: "AQU-2880: reason shown in place of the one-line summary under a role in the add-person popover's role list when that role is disabled because the chosen person is an email invitation rather than an existing account. Short.",
+      },
+      "org.access.give.maintainerElsewhere": {
+        description: "AQU-2880: hint under the role list of the add-person popover on a project or a language, telling the user that the Maintainer role is granted on the organization row or a team row, since people look for it here and a project does not offer it.",
       },
       "org.access.give.redundant": {
         description: "AQU-2320: What changes line when the person already holds this role or more at the place.",
@@ -3502,9 +3624,6 @@ export const org = defineNamespace({
           "describes the lane, so where the word must agree with a noun it agrees with " +
           "the word used for a language lane.",
       },
-      "org.orgProjectsDataTable.awaitingValidation": {
-        description: "Legend for translated text or recorded audio still awaiting validation.",
-      },
       "org.orgProjectsDataTable.unitsColumn": {
         description:
           "Column header on the org projects table: how many of a project's planning " +
@@ -4134,6 +4253,9 @@ export const org = defineNamespace({
           "Compact chapter-row label in the per-file chapter/verse rollup, abbreviating 'Chapter' to fit a narrow column.",
         placeholders: { chapter: "The chapter's reference label, e.g. '3' — not translated." },
         maxLength: 10,
+      },
+      "org.projectOverview.translationProgress": {
+        description: "Heading for the project overview card showing translation and validation progress by target language.",
       },
       "org.projectOverview.filterProgressByLanguageAriaLabel": {
         description:

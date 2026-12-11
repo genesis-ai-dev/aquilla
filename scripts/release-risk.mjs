@@ -38,11 +38,13 @@ export const HOLDING_AREAS = new Set(["events", "offline-sync", "auth", "migrati
 //            merge, so keeping one out of a release slice protected nothing:
 //            the hold only delayed the unrelated files in the same PR.
 
-// Workflows that neither deploy the web app, decide a release, nor run a
-// gate or a required check. Listed by name, so a new workflow holds as infra
-// until someone decides it belongs here.
+// Workflows that run from dev the moment they merge (or neither decide a
+// release nor run a gate or required PR check): holding them out of a release
+// slice protects nothing. `ci.yml`, `risk-label.yml`, `release-cut.yml`,
+// `release-verify.yml`, and `walk-status.yml` stay holding as `infra`, as does
+// any new workflow until someone places it here.
 const OFF_LINE_WORKFLOW =
-  /^\.github\/workflows\/(tauri-[a-z-]+|desktop-release-[a-z-]+|dependency-audit|audio-delta-sync|dev-neon-refresh|adversarial-jev|notify-help-bot|e2e-hetzner)\.yml$/
+  /^\.github\/workflows\/(tauri-[a-z-]+|desktop-release-[a-z-]+|dependency-audit|audio-delta-sync|dev-neon-refresh|adversarial-jev|notify-help-bot|e2e-hetzner|dev-deploy|i18n-fill|release-deploy)\.yml$/
 const WORKFLOW = /^\.github\/workflows\//
 
 // The order is the order areas print in. A file can land in several.
@@ -84,7 +86,7 @@ const AREA_PATTERNS = [
   ],
   [
     "export",
-    /^src\/lib\/export\/|^packages\/idml-roundtrip\/|^src\/lib\/parsers\/usfm-lossless\/|^sync-worker\/src\/events\/(export-route|export-bundle-route|plaintext-export|usfm-export-plan)\.ts$/,
+    /^src\/lib\/export\/|^packages\/idml-roundtrip\/|^src\/lib\/parsers\/usfm-lossless\/|^sync-worker\/src\/events\/(export-route|plaintext-export|usfm-export-plan)\.ts$/,
   ],
   ["sync", /^(sync-worker\/src\/|src\/lib\/sync\/)/],
   // Filled in by classifyFiles (a workflow is infra or ci, never both); the
@@ -199,6 +201,12 @@ export function gateEnabled(area, env = process.env) {
 // names) are taken off the list.
 export function holdingAreas(areas, passedGates = []) {
   return areas.filter((area) => HOLDING_AREAS.has(area) && !passedGates.includes(area))
+}
+
+// Holding areas that have no automated gate check in AREA_GATES (e.g. `infra`)
+// and therefore always need a person to add `release:approved`.
+export function ungatedHoldingAreas(areas) {
+  return areas.filter((area) => HOLDING_AREAS.has(area) && !(area in AREA_GATES))
 }
 
 export const RISK_LABEL_PREFIX = "risk:"

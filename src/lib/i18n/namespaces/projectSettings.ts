@@ -98,7 +98,7 @@ export const projectSettings = defineNamespace({
     "projectSettings.create.trigger": "New project",
     "projectSettings.create.dialogTitle": "Create new project",
     // AQU-1352: destination picker at the top of the create dialog.
-    "projectSettings.create.destinationLabel": "Create in",
+    "projectSettings.create.destinationLabel": "Where should this project be saved?",
     "projectSettings.create.destinationPersonal": "Personal",
     "projectSettings.create.destinationThisOrg": "this organization",
     "projectSettings.create.destinationRoleHint":
@@ -444,7 +444,7 @@ export const projectSettings = defineNamespace({
     "projectSettings.group.metricsLabel": "AI metrics",
     "projectSettings.group.metricsDescription": "Post-edit distance and AI usage",
     "projectSettings.group.integrationsLabel": "Integrations",
-    "projectSettings.group.integrationsDescription": "Monday.com and Airtable sync",
+    "projectSettings.group.integrationsDescription": "ElevenLabs voices, Monday.com and Airtable sync",
     // experimental group label → projectSettings.section.experimental (identical text)
     "projectSettings.group.experimentalDescription": "Autopilot, extensions, and other early features",
     // The headings the index groups its rows under. "Integrations" →
@@ -459,7 +459,7 @@ export const projectSettings = defineNamespace({
     "projectSettings.hint.git": "Git",
     "projectSettings.hint.custom": "Custom",
     "projectSettings.hint.postEdit": "Post-edit",
-    "projectSettings.hint.integrations": "Monday.com, Airtable",
+    "projectSettings.hint.integrations": "ElevenLabs, Monday.com, Airtable",
 
     // ── Section labels (ALL_SECTIONS + reused as the matching card titles) ──
     "projectSettings.section.sourceLink": "Source link",
@@ -468,7 +468,6 @@ export const projectSettings = defineNamespace({
     "projectSettings.section.projectInfo": "Project info",
     "projectSettings.section.languages": "Languages",
     "projectSettings.section.import": "Import",
-    "projectSettings.section.user": "User",
     // ── AQU-1993: leaving a project (the one self-service control here) ──
     "projectSettings.section.leaveProject": "Leave project",
     "projectSettings.leave.rowLabel": "Leave project",
@@ -497,6 +496,8 @@ export const projectSettings = defineNamespace({
     "projectSettings.section.terminology": "Terminology",
     "projectSettings.section.termbaseSharing": "Term base sharing",
     "projectSettings.section.aiMetrics": "AI metrics",
+    "projectSettings.section.elevenLabs": "ElevenLabs",
+    "projectSettings.elevenLabs.keyLabel": "Your ElevenLabs key",
     "projectSettings.section.monday": "Monday.com",
     "projectSettings.section.airtable": "Airtable",
     "projectSettings.section.experimental": "Experimental",
@@ -567,10 +568,19 @@ export const projectSettings = defineNamespace({
     "projectSettings.ai.assistantLanguagePlaceholder": "e.g. English, Français, Español…",
     "projectSettings.ai.assistantLanguageDescription":
       "For everyone on this project who hasn't chosen their own in Preferences. Left empty, the assistant answers in the language each person writes in.",
-    "projectSettings.ai.approvedExamplesOnlyLabel": "Validated examples only",
-    "projectSettings.ai.approvedExamplesOnlyDescription":
-      "Drafting always retrieves human-validated project translations. Raw machine " +
-      "drafts never enter the trusted example pool.",
+    "projectSettings.ai.exampleValidationLabel": "Cells used as examples",
+    "projectSettings.ai.exampleValidationDescription":
+      "Which of this project's translations AI drafting may retrieve as examples.",
+    "projectSettings.ai.exampleValidationAll": "All translated cells",
+    "projectSettings.ai.exampleValidationValidated": "Validated cells only",
+    "projectSettings.ai.exampleValidationFullyValidated": "Fully validated cells only (default)",
+    "projectSettings.ai.exampleValidationInfoAria": "About the cells used as examples",
+    "projectSettings.ai.exampleValidationInfo":
+      "\"Fully validated cells only\" is for projects that require more than one validation " +
+      "for a cell: a cell is used only after it has every validation the project requires. " +
+      "\"Validated cells only\" uses a cell after its first validation. When the project " +
+      "requires one validation, the two are the same. \"All translated cells\" also uses " +
+      "translations nobody has reviewed, AI drafts included.",
     "projectSettings.ai.referenceExampleFormatLabel": "Reference example format",
     "projectSettings.ai.referenceExampleFormatSourceAndTarget": "Source + target (default)",
     "projectSettings.ai.referenceExampleFormatTargetOnly": "Target only",
@@ -1286,6 +1296,20 @@ export const projectSettings = defineNamespace({
     "projectSettings.languages.addDuplicateNotice":
       "Another language lane is already named \"{lane}\". You can still add this one; the language " +
       "switcher numbers them.",
+    // AQU-2355: a new language lane reaches nobody below Maintainer unless
+    // picked here.
+    "projectSettings.languages.grantLegend": "Who else gets this language lane",
+    "projectSettings.languages.grantHint":
+      "People and teams on this project's other language lanes. Each gets the role they have there. " +
+      "Maintainers and Owners see every language lane already. Anyone you leave unticked can be added later.",
+    "projectSettings.languages.grantSelectAll": "Select all",
+    "projectSettings.languages.grantPersonLine": "{role} · {lanes}",
+    "projectSettings.languages.grantTeamLine": plural({
+      one: "Team · {role} · {count} person · {lanes}",
+      other: "Team · {role} · {count} people · {lanes}",
+    }),
+    "projectSettings.languages.grantLoading": "Loading people on the other language lanes…",
+    "projectSettings.languages.grantNoLanes": "no language lane yet",
     "projectSettings.languages.archiveConfirmShort": "Archive \"{lane}\"?",
     "projectSettings.languages.archiveHint":
       "It leaves the language switcher, but nothing is deleted: its work is kept and " +
@@ -1695,6 +1719,12 @@ export const projectSettings = defineNamespace({
         "button text.",
     },
     keys: {
+      "projectSettings.section.elevenLabs": {
+        description: "Heading of the ElevenLabs card in project settings' Integrations, where the user connects or disconnects their own ElevenLabs API key. ElevenLabs is a brand name: do not translate it.",
+      },
+      "projectSettings.elevenLabs.keyLabel": {
+        description: "Label beside the ElevenLabs key input (or the connected line with Disconnect) in Integrations. The key is the user's own, kept on this device. ElevenLabs is a brand name.",
+      },
       "projectSettings.leave.confirmTitle": {
         description:
           "Title of the confirm dialog a person opens to leave a project themselves "
@@ -1708,6 +1738,17 @@ export const projectSettings = defineNamespace({
         placeholders: {
           name: "The project's name — not translated.",
         },
+      },
+      "projectSettings.ai.exampleValidationInfoAria": {
+        description:
+          "Accessible name of the (i) beside 'Cells used as examples' in Project settings; " +
+          "the (i) explains the three choices, above all 'Fully validated cells only'.",
+      },
+      "projectSettings.ai.exampleValidationInfo": {
+        description:
+          "The explanation the (i) beside 'Cells used as examples' opens. The three quoted names are the " +
+          "options of that menu and must match their translations. 'Validation' is a reviewer approving a " +
+          "cell's translation; a project can require several before a cell counts as validated.",
       },
       "projectSettings.timeline.lockInfoAria": {
         description:
@@ -2381,6 +2422,42 @@ export const projectSettings = defineNamespace({
         placeholders: {
           lane: "The existing language's display name, as the switcher shows it (data, not translated).",
         },
+      },
+      "projectSettings.languages.grantLegend": {
+        description:
+          "Heading of the checklist inside the Add a language form. Lists the people and teams already on the " +
+          "project's other language lanes; none is ticked. Ticking one gives them the new language lane too.",
+      },
+      "projectSettings.languages.grantHint": {
+        description:
+          "Explanation under that heading. A new language lane is given to nobody automatically except " +
+          "Maintainers and Owners, who see every language lane.",
+      },
+      "projectSettings.languages.grantSelectAll": {
+        description: "Checkbox at the top of that checklist that ticks (or unticks) every person and team in it.",
+      },
+      "projectSettings.languages.grantPersonLine": {
+        description: "Detail line under a person's name in that checklist.",
+        placeholders: {
+          role: "The role they hold on the other language lanes, already translated (e.g. Contributor).",
+          lanes: "Comma-separated names of those language lanes (data, not translated).",
+        },
+      },
+      "projectSettings.languages.grantTeamLine": {
+        description: "Detail line under a team's name in that checklist.",
+        placeholders: {
+          role: "The team's role on this project, already translated (e.g. Contributor).",
+          count: "How many people are on the team.",
+          lanes: "Comma-separated names of the language lanes the team is on (data, not translated).",
+        },
+      },
+      "projectSettings.languages.grantLoading": {
+        description: "Shown in place of that checklist while it loads.",
+      },
+      "projectSettings.languages.grantNoLanes": {
+        description:
+          "Fills the language-lane part of a team's detail line in that checklist when the team is attached " +
+          "to the project but on no language lane yet (for example a project just created inside the team).",
       },
       "projectSettings.languages.archiveConfirmShort": {
         description:

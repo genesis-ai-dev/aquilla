@@ -370,6 +370,7 @@ import { cellLabelStepHandlers, recordCellLabelStep } from "@/lib/history/label-
 import { sourceStepHandlers } from "@/lib/history/source-steps"
 import { recordingLinesStepHandlers } from "@/lib/history/recording-lines-steps"
 import { rowStepHandlers } from "@/lib/history/row-steps"
+import { correctTimebaseOnLink, timebaseStepHandlers, type LinkTimebasePlan, type TimebaseStepContext } from "@/lib/timeline/timebase-on-link"
 import { HistoryPanel as HistoryPanelImpl } from "./history/HistoryPanel"
 import { editStepHandlers } from "@/lib/history/edit-steps"
 import { TrackWriteNotes, trackStepHandlers, trackFieldsOf, type TrackFields, type TrackTake } from "@/lib/history/track-steps"
@@ -395,7 +396,7 @@ import {
   buildFileScopedTokenFetcher,
   buildProjectAwareMinter,
 } from "@/lib/sync/cqrs-bridge"
-import { canHarmonize, emitCastAssign, emitCellLabelSet, emitSourceCellCommit, emitCellHarmonize, emitSourceCellVisibilitySet, emitTargetCellCommit, emitTargetCellCommits, emitCellBacktranslationSet, emitCellGlossSet, emitFileRename, emitFileCorpusSet, emitFileReorder, emitFileDelete, emitFileRestore, emitCellValidate, emitCellAudioValidate, emitCellUnvalidate, emitCellAudioUnvalidate, emitCellAudioSelect, emitCellAudioDeselect, emitSourceCellRestore, emitCellRetime, emitCellLaneRetime, emitCellAudioTrim, emitCellAudioGain, emitCellAudioEven, emitCellAudioMeasure, emitCellAudioPlace, emitCellAudioCut, emitCellAudioUncut, emitCellAudioRemove, emitCellAudioRename, emitCellLinkSet, emitFileVideoSet, emitFileDeliversSet, emitFileReferencesSet, emitFileTimingSet, emitFileTrackSet, emitFileMilestoneSet, emitFileMilestoneRemove, emitTermCreate, emitTermUpdate, enqueueEvents } from "@/lib/sync/events-emit"
+import { canHarmonize, emitCastAssign, emitCellLabelSet, emitSourceCellCommit, emitCellHarmonize, emitSourceCellVisibilitySet, emitTargetCellCommit, emitTargetCellCommits, emitCellBacktranslationSet, emitCellGlossSet, emitFileRename, emitFileCorpusSet, emitFileReorder, emitFileDelete, emitFileRestore, emitCellValidate, emitCellAudioValidate, emitCellUnvalidate, emitCellAudioUnvalidate, emitCellAudioSelect, emitCellAudioDeselect, emitSourceCellRestore, emitCellRetime, emitCellLaneRetime, emitCellAudioTrim, emitCellAudioGain, emitCellAudioEven, emitCellAudioMeasure, emitCellAudioPlace, emitCellAudioCut, emitCellAudioUncut, emitCellAudioRemove, emitCellAudioRename, emitCellLinkSet, emitFileVideoSet, emitFileDeliversSet, emitFileReferencesSet, emitFileTimebaseSet, emitFileTimingSet, emitFileTrackSet, emitFileMilestoneSet, emitFileMilestoneRemove, emitTermCreate, emitTermUpdate, enqueueEvents } from "@/lib/sync/events-emit"
 import { autoLinkable, pairedLineCounts, planCueLinks } from "@/lib/timeline/cue-links"
 import type { CharacterAssignmentPlan } from "@/lib/import/character-sheet"
 import { postSplitCastCopies, resolveCellEditingFloor, resolveTimingLocked } from "@/lib/sync/project-settings"
@@ -15915,6 +15916,71 @@ export function ProjectWorkspace() {
   const lineUpFilmSec = lineUpFilmKnownSec
     ?? (lineUpFilmReadSec && lineUpFilmReadSec.url === lineUpFilmUrl ? lineUpFilmReadSec.sec : null)
   const [lineUpNonce, setLineUpNonce] = useState(0)
+  // ── Timebase on linking (Sam, Dec 11) ──
+  // "Import an audio VTT" corrected a 24 fps cue file against its 23.976
+  // subtitles at import; a Dub imported on its own (Dec 8) has nothing to
+  // compare with until it is linked. So linking runs the same check, and a
+  // file at another speed has every line's time corrected onto the
+  // reference's, as one Undo step, recorded where the import recorded it
+  // (lib/timeline/timebase-on-link). Only for someone who may move line
+  // times; anyone else pairs on corrected times as before (cue-links).
+  const mayMoveLineTimes = canPerform("cell.retime", project?.syncRole?.level ?? null) && (!timingLocked || canUnlockTiming)
+  const timebaseCtxRef = useRef<TimebaseStepContext | null>(null)
+  timebaseCtxRef.current = {
+    mayMoveTimes: () => mayMoveLineTimes,
+    readTiming: (cellId) => {
+      const cell = getActiveCell(cellId)
+      if (!cell || cell.startTime == null || cell.endTime == null) return null
+      return { startMs: Math.round(cell.startTime * 1000), endMs: Math.round(cell.endTime * 1000) }
+    },
+    // Ordinary line retimes (`cell.retime`), so what hangs on each line stays
+    // on it, exactly as when one line's time is dragged.
+    retime: async (fileId, moves) => {
+      if (!project?.id || fileId !== activeFileId) return false
+      try {
+        for (const m of moves) {
+          applyOptimisticCellTiming(m.cellId, { startMs: m.startMs, endMs: m.endMs })
+          await emitCellRetime({ projectId: project.id, fileId, cellId: m.cellId, startMs: m.startMs, endMs: m.endMs, author: currentUsername })
+        }
+        let refused = false
+        await flushOutboxBatch({
+          getTokenForFile: getTokenForProjectFile,
+          onRejected: (entries) => { refused ||= entries.some((r) => r.kind === "cell.retime" && r.fileId === fileId) },
+        })
+        revalidateCells()
+        return !refused
+      } catch (e) {
+        console.warn("[timebase] retime failed", e)
+        revalidateCells()
+        return false
+      }
+    },
+    writeTimebase: async (fileId, timebase) => {
+      if (!project?.id) return
+      await emitFileTimebaseSet({ projectId: project.id, fileId, timebase, author: currentUsername })
+      await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
+      refresh()
+    },
+  }
+  useEffect(() => registerStepKinds(timebaseStepHandlers({
+    mayMoveTimes: () => timebaseCtxRef.current?.mayMoveTimes() ?? false,
+    readTiming: (cellId) => timebaseCtxRef.current?.readTiming(cellId) ?? null,
+    retime: (fileId, moves) => timebaseCtxRef.current?.retime(fileId, moves) ?? Promise.resolve(false),
+    writeTimebase: (fileId, tb) => timebaseCtxRef.current?.writeTimebase(fileId, tb) ?? Promise.resolve(),
+  })), [])
+  /** The old import window's words: the two rates, and the drift at the end. */
+  const announceTimebase = useCallback((plan: LinkTimebasePlan, referenceName: string) => {
+    const v = plan.verdict
+    const rates = v.namedRatio && v.cue.fps > 0 && v.reference.fps > 0
+      ? t("editor.references.timebaseNamed", { from: v.cue.label, to: v.reference.label, fileName: referenceName })
+      : t(v.scale > 1 ? "editor.references.timebaseFast" : "editor.references.timebaseSlow", {
+          percent: Math.abs((v.scale - 1) * 100).toFixed(1), fileName: referenceName,
+        })
+    const drift = t(v.driftAtEndSec > 0 ? "editor.references.timebaseDriftEarly" : "editor.references.timebaseDriftLate", {
+      seconds: Math.abs(v.driftAtEndSec).toFixed(1),
+    })
+    toast.add({ type: "success", title: t("editor.references.timebaseCorrected", { fileName: referenceName }), description: `${rates} ${drift}` })
+  }, [t])
   const startLineUp = useCallback(async (refId: string) => {
     setLineUpOpen(false)
     const fileId = activeFileId
@@ -15935,15 +16001,31 @@ export function ProjectWorkspace() {
     if (pairedReference?.id !== pending.ref) return
     if (dubLinked.status !== "ready" || !dubLinked.linksLoaded || dubLinked.linksError) return
     pendingLineUpRef.current = null
+    const ctx = timebaseCtxRef.current
+    const reference = pairedReference
     void (async () => {
+      if (ctx) {
+        try {
+          const plan = await correctTimebaseOnLink({
+            fileId: pending.target,
+            fileName: activeFileNameRef.current,
+            lines: cellStore.getAllSummaries(),
+            referenceLines: dubSubtitleCells,
+            recorded: activeFile?.audioVttTimebase ?? null,
+          }, ctx)
+          if (plan) announceTimebase(plan, reference ? fileDisplayName(reference) : "")
+        } catch (e) {
+          console.warn("[timebase] correction on linking failed", e)
+        }
+      }
       if (dubLinked.linkRows.length === 0 && canLineUp) await handleRepairAllCueLinks()
       setCharacterCheckOpen(false)
       setCheckOpen(false)
       setCueLinkDrawerOpen(true)
     })()
-  }, [activeFileId, cellsLoading, editorFirstPaint, cellSummaries, pairedReference?.id, dubLinked.status,
+  }, [activeFileId, cellsLoading, editorFirstPaint, cellSummaries, pairedReference, dubLinked.status,
     dubLinked.linksLoaded, dubLinked.linksError, dubLinked.linkRows.length, handleRepairAllCueLinks,
-    canLineUp, lineUpNonce])
+    canLineUp, lineUpNonce, cellStore, dubSubtitleCells, activeFile?.audioVttTimebase, announceTimebase])
   // COMEANDSEE batch 1 (M1/D2, board 9): the row of the reference lined up
   // with — its lines, read-only and silent, the selected line's pairs ringed,
   // and the readout "Line 19 · 85". Absent until its lines are read (offline:

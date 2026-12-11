@@ -150,6 +150,10 @@ export type OutboxEventKind =
   | "file.delivers.set"
   // A file's added references (References panel), the whole list, in files.meta.
   | "file.references.set"
+  // Sam, Dec 11: the timebase correction a file's line times carry, at
+  // files.meta.aquillaImport.audioVtt.timebase (where the audio VTT import
+  // records it). Written with a correction's retimes, when a file is linked.
+  | "file.timebase.set"
   // Stage 1 (first-class timeline tracks): one track's presentation overrides
   // — rename, reorder, group — also in files.meta. DORMANT on arrival: the
   // pipeline ships complete, but nothing emits this kind until stage 3 puts
@@ -975,6 +979,10 @@ export interface OutboxEventPayloads {
   // the whole list in the order they were added; [] removes them all.
   "file.references.set": {
     references: string[]
+  }
+  // The file's recorded timebase correction; null removes it (Undo).
+  "file.timebase.set": {
+    timebase: { fromFps?: string; toFps?: string; scale: number } | null
   }
   // Stage 1: ONE track's presentation delta, merged per-field into
   // files.meta.trackOverrides[trackId]. `patch: null` deletes the entry —

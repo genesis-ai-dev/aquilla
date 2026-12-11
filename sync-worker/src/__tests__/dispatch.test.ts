@@ -87,6 +87,7 @@ async function makeAuthorized<K extends EventKind>(kind: K, role = 500) {
     'file.timing.set': { timingMode: 'audioFirst' },
     'file.delivers.set': { delivers: 'text_and_audio' },
     'file.references.set': { references: ['other-file'] },
+    'file.timebase.set': { timebase: { fromFps: '24', toFps: '23.976', scale: 1.001 } },
     'file.corpus.set': { corpusMarker: 'Treasure Hunt Bible' },
     'file.extension.set': { extension: { kind: 'reference', tags: ['uw'] } },
     'file.reorder': { sortIndex: 1024 },

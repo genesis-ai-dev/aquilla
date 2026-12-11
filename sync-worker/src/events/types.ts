@@ -206,6 +206,13 @@ export type EventKind =
   // files.meta JSON as the whole list. One-way; the import-made anchor
   // (anchorFileId) is separate. Non-chain-mutating; project lead floor.
   | 'file.references.set'
+  // The timebase correction a file's line times carry (Sam, Dec 11): the
+  // 24-against-23.976 fix "Import an audio VTT" recorded at import, now also
+  // made when a file is linked with a reference. Stored at
+  // files.meta.aquillaImport.audioVtt.timebase, the same place the import
+  // wrote it; null removes it (Undo). Non-chain-mutating; the floor of a line
+  // retime, raised with it while the timings are locked (timing-authority).
+  | 'file.timebase.set'
   // Sidebar folder / corpus group for a file, stored in files.meta JSON.
   // Non-chain-mutating; contributor-level — same class as file.rename (label
   // cleanup), not track structure. Null clears the file back to Ungrouped.
@@ -1392,6 +1399,10 @@ export interface EventPayloads {
   // they were added, stored in files.meta.references; [] removes the key.
   'file.references.set': {
     references: string[]
+  }
+  // The file's recorded timebase correction; null removes it.
+  'file.timebase.set': {
+    timebase: { fromFps?: string; toFps?: string; scale: number } | null
   }
   // Stage 1: ONE track's presentation delta, merged per-field into
   // files.meta.trackOverrides[trackId]. `patch: null` deletes the entry —

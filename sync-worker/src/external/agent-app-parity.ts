@@ -139,6 +139,7 @@ export const EVENT_PARITY: Record<EventKind, Parity> = {
   'file.corpus.set': gap('no agent command moves a file between sidebar folders'),
   'file.delivers.set': gap('no agent command sets what a file delivers'),
   'file.references.set': gap('no agent command adds a reference to a file'),
+  'file.timebase.set': gap('no agent command corrects a file\'s timebase'),
   'file.extension.set': gap('written by Smart Extensions; no agent command'),
   'file.reorder': gap('no agent command sets a file\'s sidebar position'),
   'file.delete': EMIT,

@@ -1133,6 +1133,16 @@ export const editor = defineNamespace({
     "editor.references.writeFailed": "Couldn't change this file's references. Try again when you're back online.",
     "editor.references.addStep": "Add a reference",
     "editor.references.removeStep": "Remove a reference",
+    // Sam, Dec 11: linking a file with a reference runs "Import an audio
+    // VTT"'s old timebase check, and corrects the file's line times when they
+    // run at another speed. One notice: the two rates and the drift at the end.
+    "editor.references.timebaseCorrected": "Timings corrected to match \"{fileName}\"",
+    "editor.references.timebaseNamed": "This file was timed at {from} fps, but \"{fileName}\" is at {to} fps.",
+    "editor.references.timebaseFast": "This file ran {percent}% fast against \"{fileName}\".",
+    "editor.references.timebaseSlow": "This file ran {percent}% slow against \"{fileName}\".",
+    "editor.references.timebaseDriftEarly": "Left alone, its lines would have been about {seconds} seconds early by the end. Undo puts them back.",
+    "editor.references.timebaseDriftLate": "Left alone, its lines would have been about {seconds} seconds late by the end. Undo puts them back.",
+    "editor.history.stepTimebase": "Correct line timings",
     "editor.timeline.laneUntimed": "Untimed",
     "editor.timeline.laneUntimedSub": "no timecode yet",
     // AQU-2252 (Sam, Oct 29): an added track made a layer — music, sound
@@ -8808,6 +8818,66 @@ export const editor = defineNamespace({
       },
       "editor.references.removeStep": {
         description: "Undo history entry: a reference was removed in the References panel.",
+        maxLength: 40,
+      },
+      "editor.references.timebaseCorrected": {
+        description:
+          "Toast title after linking a file with a reference file: this file's line times ran at a slightly " +
+          "different speed (a frame-rate mismatch) and were corrected to line up with that reference. " +
+          "{fileName} is the reference file's name.",
+        maxLength: 80,
+        placeholders: {
+          fileName: "The reference file's name, as the file list shows it.",
+        },
+      },
+      "editor.references.timebaseNamed": {
+        description:
+          "Toast body, first sentence: the two frame rates. {from} and {to} are numbers such as 24 and 23.976; " +
+          "fps = frames per second. {fileName} is the reference file's name.",
+        placeholders: {
+          from: "This file's frame rate, a number such as 24.",
+          to: "The reference file's frame rate, a number such as 23.976.",
+          fileName: "The reference file's name, as the file list shows it.",
+        },
+      },
+      "editor.references.timebaseFast": {
+        description:
+          "Toast body, first sentence, when the frame rates cannot be named: the file's times ran this percent " +
+          "fast against the reference. {percent} is a number such as 0.1.",
+        placeholders: {
+          percent: "How far off the speed was, in percent, with one decimal, such as 0.1.",
+          fileName: "The reference file's name, as the file list shows it.",
+        },
+      },
+      "editor.references.timebaseSlow": {
+        description:
+          "Toast body, first sentence, when the frame rates cannot be named: the file's times ran this percent " +
+          "slow against the reference. {percent} is a number such as 0.1.",
+        placeholders: {
+          percent: "How far off the speed was, in percent, with one decimal, such as 0.1.",
+          fileName: "The reference file's name, as the file list shows it.",
+        },
+      },
+      "editor.references.timebaseDriftEarly": {
+        description:
+          "Toast body, second sentence: how far off the last lines would have been without the correction " +
+          "({seconds} such as 0.9), and that Undo restores the old times.",
+        placeholders: {
+          seconds: "How far off the last lines would have been, in seconds, with one decimal, such as 0.9.",
+        },
+      },
+      "editor.references.timebaseDriftLate": {
+        description:
+          "Toast body, second sentence: how far off the last lines would have been without the correction " +
+          "({seconds} such as 0.9), and that Undo restores the old times.",
+        placeholders: {
+          seconds: "How far off the last lines would have been, in seconds, with one decimal, such as 0.9.",
+        },
+      },
+      "editor.history.stepTimebase": {
+        description:
+          "Name of one step in the edit history (Undo/Redo tooltips, toasts and the History panel): every line's " +
+          "time in a file was corrected to the speed of its reference file. A short verb phrase.",
         maxLength: 40,
       },
       "editor.timeline.laneTargetAudioSub": {

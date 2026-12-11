@@ -264,6 +264,10 @@ export const REQUIRED_ROLE: Record<EventKind, number> = {
   // A file's added references draw rows on its timeline for everyone who
   // opens it: shared layout, the floor of the file's timing.
   'file.references.set': ROLE.PROJECT_LEAD,
+  // Sam, Dec 11: written with the line retimes of a timebase correction, so
+  // the floor of `cell.retime`, raised with it while the timings are locked
+  // (timing-authority.ts).
+  'file.timebase.set': ROLE.CONTRIBUTOR,
   // Track structure IS file structure: renaming, reordering or regrouping a
   // track relayouts the timeline for every collaborator who opens the file —
   // the same rationale that put file.timing.set at this floor. Deliberately

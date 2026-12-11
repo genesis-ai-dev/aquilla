@@ -4377,6 +4377,17 @@ case 'cell.audio.attach': {
       return ['files']
     }
 
+    case 'file.timebase.set': {
+      // Rebuild path; the dispatch path (handlers/file-timebase-set.ts) uses
+      // the same shared SQL builder.
+      const p = event.payload as EventPayloads['file.timebase.set']
+      if (!event.fileId) {
+        throw new Error(`file.timebase.set event ${event.id} is missing fileId`)
+      }
+      stmts.push(buildFileTimebaseSetStmt(db, event.projectId, event.fileId, event.id, p?.timebase ?? null))
+      return ['files']
+    }
+
     case 'file.corpus.set': {
       const p = event.payload as EventPayloads['file.corpus.set']
       if (!event.fileId) {
@@ -5057,6 +5068,59 @@ export function buildFileReferencesSetStmt(
         WHERE id = ? AND project_id = ?`,
     )
     .bind(JSON.stringify(list), eventId, fileId, projectId)
+}
+
+/** A recorded timebase correction, shape-checked: a finite positive scale and
+ *  the two rates only when they are strings. Anything else reads as none. */
+export function cleanFileTimebase(raw: unknown): { fromFps?: string; toFps?: string; scale: number } | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const t = raw as { fromFps?: unknown; toFps?: unknown; scale?: unknown }
+  if (typeof t.scale !== 'number' || !Number.isFinite(t.scale) || t.scale <= 0) return null
+  return {
+    ...(typeof t.fromFps === 'string' ? { fromFps: t.fromFps } : {}),
+    ...(typeof t.toFps === 'string' ? { toFps: t.toFps } : {}),
+    scale: t.scale,
+  }
+}
+
+/**
+ * Sam, Dec 11: a file's timebase correction, at
+ * files.meta.aquillaImport.audioVtt.timebase (where "Import an audio VTT"
+ * records it). The rest of the import record is kept; a level that is not an
+ * object is started afresh. Null removes the correction only.
+ */
+export function buildFileTimebaseSetStmt(
+  db: AquillaDb,
+  projectId: string,
+  fileId: string,
+  eventId: string,
+  timebase: unknown,
+): AquillaStatement {
+  const NOW = "(extract(epoch from now()) * 1000)::bigint"
+  const clean = cleanFileTimebase(timebase)
+  const META = "COALESCE(NULLIF(meta, ''), '{}')::jsonb"
+  if (clean == null) {
+    return db
+      .prepare(
+        `UPDATE files
+            SET meta = (${META} #- '{aquillaImport,audioVtt,timebase}')::text,
+                event_id = ?, updated_at = ${NOW}
+          WHERE id = ? AND project_id = ?`,
+      )
+      .bind(eventId, fileId, projectId)
+  }
+  const OBJ = (path: string) =>
+    `(CASE WHEN jsonb_typeof(${META} #> '${path}') = 'object' THEN ${META} #> '${path}' ELSE '{}'::jsonb END)`
+  return db
+    .prepare(
+      `UPDATE files
+          SET meta = (${META} || jsonb_build_object('aquillaImport',
+                ${OBJ('{aquillaImport}')} || jsonb_build_object('audioVtt',
+                  ${OBJ('{aquillaImport,audioVtt}')} || jsonb_build_object('timebase', ?::text::jsonb))))::text,
+              event_id = ?, updated_at = ${NOW}
+        WHERE id = ? AND project_id = ?`,
+    )
+    .bind(JSON.stringify(clean), eventId, fileId, projectId)
 }
 
 export function buildFileTimingSetStmt(

@@ -1511,6 +1511,30 @@ export async function emitFileDeliversSet(input: FileDeliversSetInput): Promise<
   return eventId
 }
 
+export interface FileTimebaseSetInput {
+  projectId: string
+  fileId: string
+  /** The correction the file's line times now carry; null removes it. */
+  timebase: { fromFps?: string; toFps?: string; scale: number } | null
+  author: string
+  clientTs?: number
+}
+
+/** Emit a `file.timebase.set`: record (or remove) the timebase correction a
+ *  file's line times carry (Sam, Dec 11). Floor of a line retime. */
+export async function emitFileTimebaseSet(input: FileTimebaseSetInput): Promise<string> {
+  const { eventId } = await enqueueEvent({
+    kind: "file.timebase.set",
+    projectId: input.projectId,
+    fileId: input.fileId,
+    parentId: null,
+    author: input.author,
+    payload: { timebase: input.timebase },
+    clientTs: input.clientTs,
+  })
+  return eventId
+}
+
 export interface FileReferencesSetInput {
   projectId: string
   fileId: string

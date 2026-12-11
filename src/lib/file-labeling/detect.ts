@@ -127,8 +127,69 @@ function detectNumberedFamily(files: FileReference[]): RenameSuggestion[] {
   return out
 }
 
+// Sam, Dec 11 (Come and See): an episode often has two cue files, its Dub (the
+// lines to voice) and its Subtitles. Named the same, the files list can't tell
+// them apart, so an episode's name says which one it is when the file's name
+// hints at it. No file is special (Dec 8): this reads names only.
+//   - A Dub's name tends to say it is for audio: "dub", "audio", "voice",
+//     "timestamps", "speaker" ("singlespeaker").
+//   - A Subtitles file's name says so ("sub", "subs", "subtitles", "captions",
+//     "cc", "sdh") or, beside a Dub of the same episode, says nothing at all:
+//     the plain one is the subtitles.
+// Two files are never offered the same name: any that would still be named
+// alike (or like a file already there) are left for the person to name.
+const DUB_WORDS = new Set(["dub", "dubs", "dubbed", "dubbing", "audio", "voice", "voices", "voiceover", "vo", "lipsync", "timestamps", "timestamp", "timings", "speaker", "speakers"])
+const SUB_WORDS = new Set(["sub", "subs", "subtitle", "subtitles", "subtitled", "caption", "captions", "cc", "sdh", "forced"])
+
+export type CueFileKind = "dub" | "subtitles"
+
+/** What a cue file's name says it is, if anything. */
+export function cueKindFromName(name: string): CueFileKind | null {
+  const words = stripExt(name).toLowerCase().split(/[^a-z]+/).filter(Boolean)
+  const dub = words.some((w) => DUB_WORDS.has(w) || w.endsWith("speaker") || w.endsWith("speakers"))
+  const sub = words.some((w) => SUB_WORDS.has(w))
+  if (dub === sub) return null
+  return dub ? "dub" : "subtitles"
+}
+
+const KIND_LABEL: Record<CueFileKind, string> = { dub: "Dub", subtitles: "Subtitles" }
+
+function nameEpisodeKinds(episodes: RenameSuggestion[], files: readonly FileReference[]): RenameSuggestion[] {
+  const byName = new Map<string, RenameSuggestion[]>()
+  for (const s of episodes) {
+    const g = byName.get(s.suggestedName) ?? []
+    g.push(s)
+    byName.set(s.suggestedName, g)
+  }
+  const named: RenameSuggestion[] = []
+  for (const group of byName.values()) {
+    const kinds = group.map((s) => cueKindFromName(s.currentName))
+    const plain = kinds.filter((k) => k === null).length
+    // The one plain file beside the other kind is that other kind's partner.
+    if (group.length > 1 && plain === 1) {
+      const hinted = new Set(kinds.filter((k): k is CueFileKind => k !== null))
+      if (hinted.size === 1) {
+        const other: CueFileKind = hinted.has("dub") ? "subtitles" : "dub"
+        kinds[kinds.indexOf(null)] = other
+      }
+    }
+    group.forEach((s, n) => {
+      const k = kinds[n]
+      named.push(k ? { ...s, suggestedName: `${s.suggestedName} \u00b7 ${KIND_LABEL[k]}` } : s)
+    })
+  }
+  // Never two alike: not among the suggestions, nor with a file that keeps its name.
+  const renamed = new Set(named.map((s) => s.fileId))
+  const taken = new Map<string, number>()
+  for (const f of files) if (!renamed.has(f.id)) taken.set(f.name, (taken.get(f.name) ?? 0) + 1)
+  for (const s of named) taken.set(s.suggestedName, (taken.get(s.suggestedName) ?? 0) + 1)
+  const order = new Map(episodes.map((s, n) => [s.fileId, n]))
+  return named.filter((s) => taken.get(s.suggestedName) === 1).sort((a, b) => order.get(a.fileId)! - order.get(b.fileId)!)
+}
+
 export function detectSuggestions(project: ProjectRecord): RenameSuggestion[] {
   const out: RenameSuggestion[] = []
+  const episodes: RenameSuggestion[] = []
   const claimed = new Set<string>()
 
   for (const file of project.files) {
@@ -136,10 +197,16 @@ export function detectSuggestions(project: ProjectRecord): RenameSuggestion[] {
       const bible = detectBibleBook(file)
       if (bible) { out.push(bible); claimed.add(file.id); continue }
       const se = detectSeasonEpisode(file)
-      if (se) { out.push(se); claimed.add(file.id); continue }
+      if (se) { episodes.push(se); claimed.add(file.id); continue }
     } catch (e) {
       console.warn(`[detect] error on file ${file.id}:`, e)
     }
+  }
+
+  try {
+    out.push(...nameEpisodeKinds(episodes, project.files))
+  } catch (e) {
+    console.warn(`[detect] episode kinds error:`, e)
   }
 
   const remainder = project.files.filter((f) => !claimed.has(f.id))

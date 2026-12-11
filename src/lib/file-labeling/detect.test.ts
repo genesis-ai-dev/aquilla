@@ -143,3 +143,60 @@ describe("detectSuggestions — priority", () => {
     expect(s.every((x) => x.source === "bible-book")).toBe(true)
   })
 })
+
+// Sam, Dec 11: an episode's Dub and Subtitles were both offered
+// "Season 2 · Episode 7", and the files list could not tell them apart.
+describe("detectSuggestions — an episode's Dub and Subtitles", () => {
+  const names = (files: FileReference[]) =>
+    Object.fromEntries(detectSuggestions(mkProject(files)).map((s) => [s.fileId, s.suggestedName]))
+
+  it("a name that says audio is the Dub; the plain one beside it is the Subtitles", () => {
+    expect(names([
+      mkFile({ id: "sub", name: "show_207_en_v2.vtt", type: "vtt" }),
+      mkFile({ id: "dub", name: "show_207_en_audio_timestamps.vtt", type: "vtt" }),
+    ])).toEqual({ sub: "Season 2 · Episode 7 · Subtitles", dub: "Season 2 · Episode 7 · Dub" })
+  })
+
+  it("a speaker or dub word marks the Dub too; sub, subs, captions, SDH mark the Subtitles", () => {
+    expect(names([
+      mkFile({ id: "a", name: "Show S01E03 singlespeaker.vtt", type: "vtt" }),
+      mkFile({ id: "b", name: "Show S01E03 SDH.srt", type: "srt" }),
+      mkFile({ id: "c", name: "Show S01E04 DUB.vtt", type: "vtt" }),
+      mkFile({ id: "d", name: "Show S01E04 subs.vtt", type: "vtt" }),
+    ])).toEqual({
+      a: "Season 1 · Episode 3 · Dub", b: "Season 1 · Episode 3 · Subtitles",
+      c: "Season 1 · Episode 4 · Dub", d: "Season 1 · Episode 4 · Subtitles",
+    })
+  })
+
+  it("a lone file says what it is when its name does, and stays plain when it doesn't", () => {
+    expect(names([
+      mkFile({ id: "a", name: "show_306_audio.vtt", type: "vtt" }),
+      mkFile({ id: "b", name: "show_307.vtt", type: "vtt" }),
+    ])).toEqual({ a: "Season 3 · Episode 6 · Dub", b: "Season 3 · Episode 7" })
+  })
+
+  it("never offers two files the same name: alike ones are left for the person", () => {
+    expect(names([
+      mkFile({ id: "a", name: "show_302_en.vtt", type: "vtt" }),
+      mkFile({ id: "b", name: "show_302_en-2.vtt", type: "vtt" }),
+      mkFile({ id: "c", name: "show_303_audio.vtt", type: "vtt" }),
+      mkFile({ id: "d", name: "show_303_dub.vtt", type: "vtt" }),
+    ])).toEqual({})
+  })
+
+  it("never offers a name another file already has", () => {
+    expect(names([
+      mkFile({ id: "kept", name: "Season 4 · Episode 1 · Dub", type: "vtt" }),
+      mkFile({ id: "a", name: "show_401_audio.vtt", type: "vtt" }),
+      mkFile({ id: "b", name: "show_401.vtt", type: "vtt" }),
+    ])).toEqual({ b: "Season 4 · Episode 1 · Subtitles" })
+  })
+
+  it("a name that says both, or neither beside another plain one, is not guessed", () => {
+    expect(names([
+      mkFile({ id: "a", name: "show_501_audio_subs.vtt", type: "vtt" }),
+      mkFile({ id: "b", name: "show_501.vtt", type: "vtt" }),
+    ])).toEqual({})
+  })
+})

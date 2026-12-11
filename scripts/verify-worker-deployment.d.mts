@@ -39,6 +39,19 @@ export function validateProductionDeployment(
   expectation: DeploymentExpectation,
 ): string
 
+export function isVersionNotFound(error: unknown): boolean
+
+export function retryWhileVersionNotFound<T>(
+  action: () => Promise<T>,
+  options?: {
+    versionId?: string
+    attempts?: number
+    delayMs?: number
+    poll?: (delay: number) => Promise<unknown>
+    log?: (line: string) => void
+  },
+): Promise<T>
+
 export function verifyWorkerVersion(
   surface: WorkerSurface,
   environment: DeploymentEnvironment,

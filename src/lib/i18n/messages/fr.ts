@@ -303,6 +303,8 @@ export const fr: Catalog = {
   "nav.fileList.resetOrderConfirm": "Réinitialiser l’ordre",
   "nav.outbox.popoverAriaLabel": "Modifications en attente",
   "nav.outbox.title": "Modifications en attente",
+  "nav.outbox.waiting": "En attente de vérification par l'administrateur",
+  "nav.outbox.verifyToSync": "Vérifier pour synchroniser",
   "nav.outbox.allSynced": "Tout est synchronisé",
   "nav.outbox.pendingCount": "{count} en attente",
   "nav.outbox.failedCount": "{count} échec(s)",

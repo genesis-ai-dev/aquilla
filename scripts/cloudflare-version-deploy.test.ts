@@ -1,7 +1,10 @@
 import { EventEmitter } from "node:events"
 import { writeFileSync } from "node:fs"
-import type { spawn } from "node:child_process"
+import { spawn } from "node:child_process"
 import path from "node:path"
+// The real process: the root vitest config's `process` global is a browser
+// shim with no stderr to spy on.
+import process from "node:process"
 import { describe, expect, it, vi } from "vitest"
 import {
   deploymentVersionTag,
@@ -252,5 +255,110 @@ describe("verified Cloudflare version deployment", () => {
         sourceId: "abcdef123456",
       }),
     ).rejects.toThrow("refusing to promote development bindings to aquilla-identity")
+  })
+})
+
+// The production deploys of 2026-12-11: the binding check found the uploaded
+// version, and twenty seconds later `wrangler versions deploy` could not.
+describe("promoting a version Cloudflare cannot find yet", () => {
+  const VERSION_NOT_FOUND = [
+    "✘ [ERROR] A request to the Cloudflare API (/accounts/account/workers/scripts/aquilla-identity/versions/version-123) failed.",
+    "",
+    "  The requested Worker version could not be found, please check the ID being passed and try again. [code: 100146]",
+  ].join("\n")
+
+  // Stands in for pnpm with a real child process, so the pipe the deployer
+  // reads stderr through is a real one: `versions deploy` fails with each
+  // queued stderr in turn and then succeeds; every other command succeeds.
+  function wrangler(promoteFailures: string[]) {
+    const calls: { args: string[]; stdio: unknown }[] = []
+    const spawnCommand = ((_: string, args: readonly string[], options: {
+      cwd?: string
+      env?: NodeJS.ProcessEnv
+      stdio?: "inherit" | ("inherit" | "pipe")[]
+    }) => {
+      calls.push({ args: [...args], stdio: options.stdio })
+      if (args.includes("upload")) {
+        writeFileSync(
+          options.env?.WRANGLER_OUTPUT_FILE_PATH as string,
+          `${JSON.stringify({
+            type: "version-upload",
+            worker_name: "aquilla-identity",
+            version_id: "version-123",
+          })}\n`,
+        )
+      }
+      const failure = args.includes("versions") && args.includes("deploy")
+        ? promoteFailures.shift()
+        : undefined
+      const script = failure === undefined
+        ? ""
+        : "process.stderr.write(process.argv[1]); process.exitCode = 1"
+      return spawn(process.execPath, ["-e", script, ...(failure === undefined ? [] : [failure])], {
+        cwd: options.cwd,
+        stdio: options.stdio,
+      })
+    }) as unknown as typeof spawn
+    const commands = () => calls.map(({ args }) => args.slice(2, 4).join(" "))
+    return { calls, commands, spawnCommand }
+  }
+
+  function deploy(spawnCommand: typeof spawn, poll: (delay: number) => Promise<unknown>) {
+    return runVerifiedDeployment({
+      surface: "identity",
+      environment: "production",
+      expectedWorker: "aquilla-identity",
+      sourceId: "abcdef123456",
+      spawnCommand,
+      poll,
+      verifyVersion: vi.fn().mockResolvedValue("version-123"),
+      verifyDeployment: vi.fn().mockResolvedValue("version-123"),
+    })
+  }
+
+  // Three to five real `node -e` children each; the default 5 s is too close
+  // on a loaded runner.
+  const TIMEOUT_MS = 30_000
+
+  it("promotes again, and keeps what wrangler said in the log", { timeout: TIMEOUT_MS }, async () => {
+    const written = vi.spyOn(process.stderr, "write").mockReturnValue(true)
+    const said = vi.spyOn(console, "log").mockImplementation(() => {})
+    const poll = vi.fn().mockResolvedValue(undefined)
+    const { calls, commands, spawnCommand } = wrangler([VERSION_NOT_FOUND, VERSION_NOT_FOUND])
+    try {
+      await expect(deploy(spawnCommand, poll)).resolves.toMatchObject({ versionId: "version-123", promoted: true })
+
+      expect(commands()).toEqual([
+        "versions upload",
+        "versions deploy",
+        "versions deploy",
+        "versions deploy",
+        "triggers deploy",
+      ])
+      expect(poll.mock.calls).toEqual([[10_000], [10_000]])
+      expect(calls[1].stdio).toEqual(["inherit", "inherit", "pipe"])
+      expect(written.mock.calls.map(([chunk]) => String(chunk)).join(""))
+        .toBe(`${VERSION_NOT_FOUND}${VERSION_NOT_FOUND}`)
+      expect(said).toHaveBeenCalledWith(expect.stringContaining(
+        "Cloudflare cannot find version version-123 yet (attempt 1 of 19)",
+      ))
+    } finally {
+      written.mockRestore()
+      said.mockRestore()
+    }
+  })
+
+  it("does not promote again after any other failure", { timeout: TIMEOUT_MS }, async () => {
+    const written = vi.spyOn(process.stderr, "write").mockReturnValue(true)
+    const poll = vi.fn()
+    const { commands, spawnCommand } = wrangler(["✘ [ERROR] Authentication error [code: 10000]"])
+    try {
+      await expect(deploy(spawnCommand, poll)).rejects.toThrow("pnpm exited with status 1")
+
+      expect(commands()).toEqual(["versions upload", "versions deploy"])
+      expect(poll).not.toHaveBeenCalled()
+    } finally {
+      written.mockRestore()
+    }
   })
 })

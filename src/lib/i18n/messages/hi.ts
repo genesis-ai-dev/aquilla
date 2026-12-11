@@ -309,6 +309,8 @@ export const hi: Catalog = {
   "nav.fileList.resetOrderConfirm": "क्रम रीसेट करें",
   "nav.outbox.popoverAriaLabel": "लंबित बदलाव",
   "nav.outbox.title": "लंबित बदलाव",
+  "nav.outbox.waiting": "व्यवस्थापक की पुष्टि का इंतज़ार है",
+  "nav.outbox.verifyToSync": "सिंक करने के लिए पुष्टि करें",
   "nav.outbox.allSynced": "सब सिंक",
   "nav.outbox.pendingCount": "{count} लंबित",
   "nav.outbox.failedCount": "{count} विफल",

@@ -34,7 +34,7 @@ Four more repository variables are the switches of the 2026-11-19 changes
 
 | Variable | Unset | Set |
 | --- | --- | --- |
-| `WALK_POLICY` | No walk verdict holds a PR (`advisory`, §7). | `fail-only`: a failed walk holds. `strict`: anything but a PASS walk holds, as before 2026-11-19. |
+| `WALK_POLICY` | No walk verdict holds a PR (`advisory`, §7). | `fail-only`: a failed walk holds, and so does one that left a claim for the desktop app (`desktop`, §3 *Plan*). `strict`: anything but a PASS walk holds, as before 2026-11-19. |
 | `AUTO_ROLLBACK` | The rollback watch reports what it would do. | Not read since 2026-11-27: `release-deploy.yml` passes `off` (§7). |
 | `AUTO_MIGRATE` | A migration holds for a person; the deploy stops at a pending one. | `on`: a green `migration-gate` lifts the hold, and the deploy applies additive pending migrations itself. |
 | `ROLLBACK_WATCH_MINUTES` | 10 | How long the watch runs after a deploy. |
@@ -219,7 +219,17 @@ repository: an organization member, the owner or a collaborator
 `WALK_TRUSTED_LOGINS` repository variable. Anyone can comment on a PR in a
 public repository, so a stranger's `**PASS**` or `**FAIL**` is not a walk. A PASS the bot qualified, such as `**PASS (test level
 only)**`, is `partial`: it ran tests and never opened a preview; it holds
-only under the strict policy. A walk may be
+only under the strict policy. One qualifier is its own value: `**PASS
+(needs the desktop app)**` or `**NOT CHECKED (needs the desktop app)**` is
+`desktop`, a walk that left a claim only the real desktop app can show
+(`e2e/journeys/PR-BOT.md`, *A desktop-only claim…*). It holds under
+`fail-only` and `strict`, and the held list says `walk desktop, waits for
+a person to check the desktop app`. Neither a later bot walk nor
+`release:approved` clears it: a person with standing in the repository
+checks the claim in the desktop app at that head and posts a plain
+`**PASS**` walk comment for it, which outranks the qualified one. Until
+2026-12-11 a PR whose every claim was native-only read as `none` and
+shipped unseen. A walk may be
 posted after the merge: the planner takes the newest walk that names the
 PR's head sha, which is how a dev re-walk (`e2e/journeys/PR-BOT.md`,
 *Re-walk on dev after merge*, for a PR whose preview walk a pending

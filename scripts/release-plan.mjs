@@ -62,6 +62,13 @@ export { classifyFiles }
 // fail-only hold still measured the walker more often than the change, and
 // a failed walk is not one of the outcomes that cannot be fixed forward.
 // `fail-only` and `strict` are the switches back.
+//
+// `desktop` (2026-12-11) is a walk that left a claim for the real desktop
+// app (release-plan-walk.mjs, NEEDS_DESKTOP). It holds under `fail-only`
+// and `strict` alike: the walk tried and could not prove the claim, and no
+// later bot walk can, so it waits for a person who checked the desktop app
+// to post a plain PASS walk at that head. Under `advisory` it ships like
+// every other verdict.
 export const WALK_POLICIES = ["advisory", "fail-only", "strict"]
 export const DEFAULT_WALK_POLICY = "advisory"
 
@@ -97,6 +104,10 @@ export function prHolds(pr, policy = DEFAULT_WALK_POLICY) {
 // "pick it by hand" sentence on it.
 export const NOT_A_PR = "not a PR"
 
+// What the notes and the hold nudge say for a `desktop` walk: unlike the
+// other walk holds, no new bot walk clears it, so the reason names who does.
+export const DESKTOP_HOLD_REASON = "walk desktop, waits for a person to check the desktop app"
+
 // Why a held PR is held, for the release notes and the PR comment. A direct
 // commit is held for not being a PR whatever it touches; its holding areas
 // ride along so the person picking it by hand sees them.
@@ -104,6 +115,7 @@ export function holdReason(pr) {
   const areas = holdingAreas(pr.areas ?? [], pr.gates)
   if (pr.direct) return areas.length ? `${NOT_A_PR}; touches ${areas.join(", ")}` : NOT_A_PR
   if (!pr.approved && areas.length) return `touches ${areas.join(", ")}`
+  if (pr.walk === "desktop") return DESKTOP_HOLD_REASON
   return `walk ${pr.walk}`
 }
 

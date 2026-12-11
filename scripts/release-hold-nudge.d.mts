@@ -6,7 +6,7 @@ import type { HeldPr } from "./release-plan.mjs"
  * [limitHours, limitHours + windowHours).
  */
 export function holdNudge(
-  plan: { held?: (Pick<HeldPr, "mergedAt" | "why"> & Partial<Pick<HeldPr, "number" | "direct" | "sha">>)[] },
+  plan: { held?: (Pick<HeldPr, "mergedAt" | "why"> & Partial<Pick<HeldPr, "number" | "direct" | "sha" | "leftOut">>)[] },
   now: string,
   options?: { limitHours?: number; windowHours?: number },
 ): string | null

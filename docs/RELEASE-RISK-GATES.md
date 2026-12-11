@@ -244,6 +244,13 @@ appended locale keys after them, were listed as `pick conflict in
 src/lib/i18n/source-hashes.json` on every hourly cut. The record is
 `docs/decisions/0014-direct-dev-commits-on-the-release-line.md`.
 
+A catalog-only entry can be on the line in part. The cut leaves out of its
+pick the catalog keys whose English string is not on the branch (Cut,
+below), and the plan then lists the entry as held, with the keys and the
+held PR that brings their English, for as long as that PR is held
+(`release-plan.mjs`, `catalogWaitHolds`). It needs no pick and no label:
+releasing the PR its reason names is what puts the keys back.
+
 **Gates: how a high-risk area becomes low-risk by test.** A gate is a
 required check on the PR's head sha, named in `release-risk.mjs`
 `AREA_GATES`, that proves the area's forbidden outcome did not happen for
@@ -419,6 +426,29 @@ and the cut continues with the rest:
   held PR it needs ships. (Before 2026-11-19 every empty pick was skipped,
   and #1968, #2046, #2047 and #2051 sat on every cut for days waiting for
   a person to "record it by hand" with no stated way to do so.)
+- `N catalog key(s) left out until their English source is on the release
+  line (<keys>); needs #N`: the pick landed, and it was catalog-only (a
+  localization commit, or the fill's pull request). The locale catalogs
+  are typed against the English keys under `src/lib/i18n/namespaces/`, so
+  a catalog key whose English string is in a PR the cut left behind fails
+  `pnpm run build` in every locale. That is what stopped
+  release/2026/12/11-09: 07baa5987 translated `nav.outbox.waiting`, which
+  the held #2360 adds. After such a pick the cut compares the keys it
+  added to each catalog with the English keys on the branch
+  (`release-cut.mjs`, `buildReleaseBranch`; the text work is in
+  `release-catalog-keys.mjs`). It takes the lines of a key with no English
+  source out of the catalogs and amends the pick. The rest of the commit
+  stays, with the hash sidecar as picked, so later commits that append
+  locale keys still apply. `needs #N` is every held entry whose own diff
+  adds one of those keys, read from the commits. The amended pick carries
+  `(partially picked from commit <sha>; left out: <keys>; needs #N)` where
+  `-x` wrote its line, so the planner does not count the commit as
+  released. On the cut that picks #N, the commit is not picked again: the
+  keys whose English has arrived are put back from the dev commit's
+  catalogs, in one commit that ends with the `-x` line once nothing is
+  owed. Such an entry is counted as "picked in part" in the run summary
+  and listed in the held line, never in the picked table, and a branch
+  that would hold nothing else is not cut.
 
 **Releasing a held direct commit.** A direct commit held as `not a PR`
 is listed on every cut, in the held line, as `<short sha> "<subject>" (not

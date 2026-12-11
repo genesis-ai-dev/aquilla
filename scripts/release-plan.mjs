@@ -6,6 +6,11 @@
 // position (docs/decisions/0014-direct-dev-commits-on-the-release-line.md):
 // picked when it only touches generated locale catalogs, held as "not a PR"
 // otherwise. One that changes a file is never left out of the plan.
+//
+// A catalog-only entry the cut picked in part (it left out the keys whose
+// English source was not on the release line yet) stays in the plan until
+// the rest is in: held while every entry it needs is held, ready again the
+// moment one of them is (release-catalog-keys.mjs has the marker it reads).
 // Usage: node scripts/release-plan.mjs [--now=<iso>]   (run after `git fetch origin --tags`)
 import { execFileSync } from "node:child_process"
 import { pathToFileURL } from "node:url"
@@ -22,6 +27,7 @@ export function isReleaseBranch(name) {
 // the automatic line, is decided in release-risk.mjs (the labeler reads the
 // same table). Re-exported so the plan's consumers have one import.
 import { classifyFiles, holdingAreas } from "./release-risk.mjs"
+import { catalogWaitReason, partialPicks } from "./release-catalog-keys.mjs"
 
 export { classifyFiles }
 
@@ -99,6 +105,24 @@ export function holdReason(pr) {
   if (pr.direct) return areas.length ? `${NOT_A_PR}; touches ${areas.join(", ")}` : NOT_A_PR
   if (!pr.approved && areas.length) return `touches ${areas.join(", ")}`
   return `walk ${pr.walk}`
+}
+
+// A catalog-only entry an earlier cut picked in part carries `leftOut`: the
+// keys still owed, and `needs`, the entries whose English source they wait
+// for, as entryLabel writes them. It is held while every one of those is
+// held, because the cut could then add nothing. Once one is ready, or has
+// shipped and left the plan, the entry is ready and the cut puts back the
+// keys whose English it finds. With nothing named in `needs` it is always
+// ready: the cut looks on every run and says what it found.
+//
+// `held` is the entries prHolds keeps off the line. This is a second,
+// separate hold on purpose: prHolds judges an entry alone, and this one
+// cannot be judged without the rest of the plan.
+export function catalogWaitHolds(pr, held) {
+  const needs = pr.leftOut?.needs ?? []
+  if (!needs.length) return false
+  const labels = new Set(held.map(entryLabel))
+  return needs.every((need) => labels.has(need))
 }
 
 // A PR whose diff touches only docs, only test/journey files, or only
@@ -189,8 +213,11 @@ export function planRelease({ openReleases, prs, now, usedSuffixesToday = [], ba
   // The held list is reported whether or not this run cuts: the hold nudge
   // (release-hold-nudge.mjs) reads it on every run, and a release in flight
   // is no reason to stop saying which PRs wait for a person.
-  const held = prs.filter((pr) => prHolds(pr, policy)).map((pr) => ({ ...strip(pr), why: holdReason(pr) }))
-  const ready = prs.filter((pr) => !prHolds(pr, policy)).map(strip)
+  const heldByRule = prs.filter((pr) => prHolds(pr, policy))
+  const waits = (pr) => !heldByRule.includes(pr) && catalogWaitHolds(pr, heldByRule)
+  const why = (pr) => (waits(pr) ? catalogWaitReason(pr.leftOut.keys, pr.leftOut.needs) : holdReason(pr))
+  const held = prs.filter((pr) => heldByRule.includes(pr) || waits(pr)).map((pr) => ({ ...strip(pr), why: why(pr) }))
+  const ready = prs.filter((pr) => !heldByRule.includes(pr) && !waits(pr)).map(strip)
   const common = { openReleases, prCount: prs.length - directCount, directCount, base, walkPolicy: policy }
   if (openReleases.length) {
     return { ...common, cut: false, reason: `release in flight: ${openReleases.join(", ")}`, prs: [], held }
@@ -228,15 +255,29 @@ export function prNumberFromSubject(subject) {
 // number is the second, weaker key. A direct commit has no number: the -x
 // line is the only proof production carries it, so a hand pick of one
 // without -x leaves it in the plan.
+//
+// `partial` is the third mark: a catalog pick the cut made in part writes
+// "(partially picked from commit <sha>; left out: …)" where -x would have
+// written its line (release-catalog-keys.mjs). It maps the dev sha to the
+// keys still owed and the entries they wait for. `tagEntries` is newest
+// first, and the newest marker for a sha is the one that counts: each later
+// cut that puts some keys back writes a new one with what is left.
 export function releasedMarks(tagEntries) {
   const shas = new Set()
   const numbers = new Set()
+  const partial = new Map()
   for (const { subject, body } of tagEntries) {
     for (const [, sha] of body.matchAll(/\(cherry picked from commit ([0-9a-f]{40})\)/g)) shas.add(sha)
+    for (const { sha, keys, needs } of partialPicks(body)) {
+      if (!partial.has(sha)) partial.set(sha, { keys, needs })
+    }
     const number = prNumberFromSubject(subject)
     if (number !== undefined) numbers.add(number)
   }
-  return { shas, numbers }
+  // The -x line is the proof the whole commit is in. A sha that has both was
+  // picked in part and finished later.
+  for (const sha of shas) partial.delete(sha)
+  return { shas, numbers, partial }
 }
 
 // Splits dev's first-parent commits above the cut point (oldest first) into
@@ -249,8 +290,13 @@ export function releasedMarks(tagEntries) {
 // are still unreleased; those come back marked behindFloor. The range starts
 // at the cut point, not the floor, because a range starting at the floor
 // would drop those PRs from the plan and ship them without their hold.
+//
+// A commit picked in part is not released. Its partial mark outranks the PR
+// number in the pick's subject, which only says that some pick of that PR
+// exists.
 export function splitReleased({ devEntries, marks, cutPoint }) {
-  const released = (entry) => marks.shas.has(entry.sha) || marks.numbers.has(prNumberFromSubject(entry.subject))
+  const released = (entry) =>
+    marks.shas.has(entry.sha) || (!marks.partial?.has(entry.sha) && marks.numbers.has(prNumberFromSubject(entry.subject)))
   let floorIndex = -1
   devEntries.forEach((entry, index) => {
     if (released(entry)) floorIndex = index
@@ -324,6 +370,8 @@ export function unreleasedPrs({ cwd } = {}) {
   const base = git(["rev-parse", `${released}^{commit}`], { cwd })
   const prs = []
   for (const { sha, mergedAt, subject, behindFloor } of unreleased) {
+    // What an earlier cut left out of this commit, for the cut to finish.
+    const leftOut = marks.partial.has(sha) ? { leftOut: marks.partial.get(sha) } : {}
     const number = prNumberFromSubject(subject)
     if (number === undefined) {
       // Nobody reviewed a direct commit, so its rule reads every path it
@@ -334,7 +382,7 @@ export function unreleasedPrs({ cwd } = {}) {
       // "none" for the catalog-only commit the line picks and "unknown" for
       // the rest, and prHolds decides from the files alone.
       const walk = isLocaleCatalogOnly(files) ? "none" : "unknown"
-      prs.push({ sha, subject, direct: true, mergedAt, walk, behindFloor, files, ...classifyFiles(files) })
+      prs.push({ sha, subject, direct: true, mergedAt, walk, behindFloor, files, ...leftOut, ...classifyFiles(files) })
       continue
     }
     const parent = subject.startsWith("Merge pull request") ? `${sha}^1` : `${sha}^`
@@ -345,7 +393,7 @@ export function unreleasedPrs({ cwd } = {}) {
     const walk = isDocsOrTestOnly(files) ? "none" : "unknown"
     // files rides along so the cut can say which held PR a pick that did
     // not land was built on, without a GitHub call of its own.
-    prs.push({ number, sha, mergedAt, walk, behindFloor, files, ...classifyFiles(files) })
+    prs.push({ number, sha, mergedAt, walk, behindFloor, files, ...leftOut, ...classifyFiles(files) })
   }
   return { prs, floor, base }
 }

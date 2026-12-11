@@ -3914,7 +3914,6 @@ export const fr: Catalog = {
   "importExport.captionTrack.title": "Joindre des sous-titres à {name}",
   "importExport.captionTrack.file": "Fichier de sous-titres",
   "importExport.captionTrack.invalidFile": "Choisissez un fichier de sous-titres VTT, SRT ou SBV.",
-  "importExport.captionTrack.saveFailed": "Impossible d'enregistrer cette piste de sous-titres.",
   "importExport.captionTrack.rowsDescription": "Ces sous-titres deviennent les lignes de ce fichier, prêtes à traduire. Vérifiez d'abord leur texte et leur minutage.",
   "importExport.captionTrack.addAsRows": "Ajouter comme lignes",
   "importExport.captionTrack.rowsExist": "Quelqu'un a déjà ajouté des lignes à ce fichier. Elles s'affichent maintenant.",

@@ -4519,7 +4519,6 @@ export const pa: Catalog = {
   "importExport.captionTrack.title": "{name} ਨਾਲ ਉਪਸਿਰਲੇਖ ਜੋੜੋ",
   "importExport.captionTrack.file": "ਉਪਸਿਰਲੇਖ ਫ਼ਾਈਲ",
   "importExport.captionTrack.invalidFile": "ਇੱਕ VTT, SRT ਜਾਂ SBV ਉਪਸਿਰਲੇਖ ਫ਼ਾਈਲ ਚੁਣੋ.",
-  "importExport.captionTrack.saveFailed": "ਇਹ ਉਪਸਿਰਲੇਖ ਟ੍ਰੈਕ ਸੰਭਾਲਿਆ ਨਹੀਂ ਜਾ ਸਕਿਆ.",
   "importExport.captionTrack.rowsDescription": "ਇਹ ਉਪਸਿਰਲੇਖ ਇਸ ਫ਼ਾਈਲ ਦੀਆਂ ਕਤਾਰਾਂ ਬਣ ਜਾਂਦੇ ਹਨ, ਅਨੁਵਾਦ ਲਈ ਤਿਆਰ. ਪਹਿਲਾਂ ਉਨ੍ਹਾਂ ਦਾ ਸ਼ਬਦ ਅਤੇ ਸਮਾਂ ਜਾਂਚੋ.",
   "importExport.captionTrack.addAsRows": "ਉਪਸਿਰਲੇਖ ਕਤਾਰਾਂ ਵਜੋਂ ਜੋੜੋ",
   "importExport.captionTrack.rowsExist": "ਕਿਸੇ ਨੇ ਇਸ ਫ਼ਾਈਲ ਵਿੱਚ ਪਹਿਲਾਂ ਹੀ ਕਤਾਰਾਂ ਜੋੜੀਆਂ ਹਨ. ਉਹ ਹੁਣ ਦਿਖ ਰਹੀਆਂ ਹਨ.",

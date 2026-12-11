@@ -4517,7 +4517,6 @@ export const sw: Catalog = {
   "importExport.captionTrack.title": "Ambatanisha manukuu kwa {name}",
   "importExport.captionTrack.file": "Faili ya manukuu",
   "importExport.captionTrack.invalidFile": "Chagua faili ya manukuu ya VTT, SRT au SBV.",
-  "importExport.captionTrack.saveFailed": "Imeshindwa kuhifadhi wimbo huu wa manukuu.",
   "importExport.captionTrack.rowsDescription": "Manukuu haya yanakuwa mistari ya faili hii, tayari kutafsiriwa. Kagua kwanza maneno na muda.",
   "importExport.captionTrack.addAsRows": "Ongeza manukuu kama mistari",
   "importExport.captionTrack.rowsExist": "Mtu fulani amekwisha kuongeza mistari kwenye faili hii. Sasa inaonekana.",

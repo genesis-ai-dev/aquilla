@@ -15,7 +15,6 @@ export const importExport = defineNamespace({
     "importExport.captionTrack.title": "Attach captions to {name}",
     "importExport.captionTrack.file": "Caption file",
     "importExport.captionTrack.invalidFile": "Choose a VTT, SRT, or SBV caption file.",
-    "importExport.captionTrack.saveFailed": "Couldn't save this caption track.",
     // AQU-1566: on a linked video with no rows the same dialog adds the
     // captions as the file's own rows, so it asks for no track.
     "importExport.captionTrack.rowsDescription":

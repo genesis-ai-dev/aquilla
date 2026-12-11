@@ -4518,7 +4518,6 @@ export const ha: Catalog = {
   "importExport.captionTrack.title": "Ku haɗa rubutun allo da {name}",
   "importExport.captionTrack.file": "Fayil ɗin rubutun allo",
   "importExport.captionTrack.invalidFile": "Ku zaɓi fayil ɗin rubutun allo na VTT, SRT, ko SBV.",
-  "importExport.captionTrack.saveFailed": "An kasa ajiye wannan waƙar rubutu.",
   "importExport.captionTrack.rowsDescription": "Waɗannan rubutun allo suna zama jerorin wannan fayil, a shirye don fassara. Ku duba jumlarsu da lokacinsu da farko.",
   "importExport.captionTrack.addAsRows": "Ku ƙara rubutun allo a matsayin jere",
   "importExport.captionTrack.rowsExist": "Wani ya riga ya ƙara jere zuwa wannan fayil. Ana nuna su yanzu.",

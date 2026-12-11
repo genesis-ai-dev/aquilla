@@ -3936,7 +3936,6 @@ export const ar: Catalog = {
   "importExport.captionTrack.title": "إرفاق ترجمة نصية بـ {name}",
   "importExport.captionTrack.file": "ملف الترجمة النصية",
   "importExport.captionTrack.invalidFile": "اختر ملف ترجمة نصية بصيغة VTT أو SRT أو SBV.",
-  "importExport.captionTrack.saveFailed": "تعذّر حفظ مسار الترجمة النصية هذا.",
   "importExport.mediaPreview.title": "استيراد {name}",
   "importExport.mediaPreview.description": "راجع الصياغة والتوقيت قبل الاستيراد. ملفاتك الأصلية محفوظة.",
   "importExport.mediaPreview.textSource": "مصدر النص",

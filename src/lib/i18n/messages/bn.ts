@@ -4528,7 +4528,6 @@ export const bn: Catalog = {
   "importExport.captionTrack.title": "{name}-এ ক্যাপশন যুক্ত করুন",
   "importExport.captionTrack.file": "ক্যাপশন ফাইল",
   "importExport.captionTrack.invalidFile": "একটি VTT, SRT, বা SBV ক্যাপশন ফাইল বেছে নিন।",
-  "importExport.captionTrack.saveFailed": "এই ক্যাপশন ট্র্যাক সংরক্ষণ হয়নি।",
   "importExport.captionTrack.rowsDescription": "এই ক্যাপশন এই ফাইলের সারি হয়, অনুবাদের জন্য প্রস্তুত। আগে তাদের লেখা ও সময় দেখে নিন।",
   "importExport.captionTrack.addAsRows": "সারি হিসেবে ক্যাপশন যোগ করুন",
   "importExport.captionTrack.rowsExist": "কেউ ইতিমধ্যে এই ফাইলে সারি যোগ করেছেন। সেগুলো এখন দেখাচ্ছে।",

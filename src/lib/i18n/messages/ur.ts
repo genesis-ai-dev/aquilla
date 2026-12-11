@@ -4521,7 +4521,6 @@ export const ur: Catalog = {
   "importExport.captionTrack.title": "{name} سے کیپشن جوڑیں",
   "importExport.captionTrack.file": "کیپشن فائل",
   "importExport.captionTrack.invalidFile": "VTT، SRT، یا SBV کیپشن فائل چنیں۔",
-  "importExport.captionTrack.saveFailed": "یہ کیپشن ٹریک محفوظ نہیں ہو سکا۔",
   "importExport.captionTrack.rowsDescription": "یہ کیپشن اس فائل کی قطاریں بن جاتے ہیں، ترجمہ کے لیے تیار۔ پہلے الفاظ اور وقت دیکھ لیں۔",
   "importExport.captionTrack.addAsRows": "کیپشن قطاروں کے طور پر شامل کریں",
   "importExport.captionTrack.rowsExist": "کسی نے اس فائل میں قطاریں پہلے ہی شامل کی ہیں۔ وہ اب دکھ رہی ہیں۔",

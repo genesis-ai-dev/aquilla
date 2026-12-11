@@ -116,7 +116,7 @@ export function ImportTimelineTextDialog(props: Props) {
       if (!pending.signal.aborted) onCancel()
     } catch (cause) {
       if (!pending.signal.aborted) setError(cause instanceof Error ? cause.message
-        : t("importExport.captionTrack.saveFailed"))
+        : t(rows ? "importExport.captionTrack.rowsFailed" : "importExport.captionReference.failed"))
     } finally {
       if (!pending.signal.aborted) setBusy(false)
     }

@@ -3934,7 +3934,6 @@ export const zh_Hans: Catalog = {
   "importExport.captionTrack.title": "将字幕附加到 {name}",
   "importExport.captionTrack.file": "字幕文件",
   "importExport.captionTrack.invalidFile": "请选择 VTT、SRT 或 SBV 字幕文件。",
-  "importExport.captionTrack.saveFailed": "无法保存此字幕轨道。",
   "importExport.mediaPreview.title": "导入 {name}",
   "importExport.mediaPreview.description": "导入前请检查文字和时间。您的原始文件会被保留。",
   "importExport.mediaPreview.textSource": "文本来源",

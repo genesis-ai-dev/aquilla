@@ -4441,7 +4441,6 @@ export const hi: Catalog = {
   "importExport.captionTrack.title": "{name} पर कैप्शन जोड़ें",
   "importExport.captionTrack.file": "कैप्शन फ़ाइल",
   "importExport.captionTrack.invalidFile": "एक VTT, SRT या SBV कैप्शन फ़ाइल चुनें।",
-  "importExport.captionTrack.saveFailed": "यह कैप्शन ट्रैक सहेजा नहीं जा सका।",
   "importExport.captionTrack.rowsDescription": "ये कैप्शन इस फ़ाइल की पंक्तियाँ बनते हैं, अनुवाद के लिए तैयार। पहले उनका शब्द और समय जाँचें।",
   "importExport.captionTrack.addAsRows": "कैप्शन पंक्तियों के रूप में जोड़ें",
   "importExport.captionTrack.rowsExist": "किसी ने इस फ़ाइल में पंक्तियाँ पहले से जोड़ दी हैं। वे अभी दिख रही हैं।",

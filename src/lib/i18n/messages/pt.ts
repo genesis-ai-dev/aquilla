@@ -4418,7 +4418,6 @@ export const pt: Catalog = {
   "importExport.captionTrack.title": "Anexar legendas a {name}",
   "importExport.captionTrack.file": "Arquivo de legendas",
   "importExport.captionTrack.invalidFile": "Escolha um arquivo de legendas VTT, SRT ou SBV.",
-  "importExport.captionTrack.saveFailed": "Não foi possível salvar esta trilha de legendas.",
   "importExport.captionTrack.rowsDescription": "Estas legendas passam a ser as linhas deste arquivo, prontas para traduzir. Confira primeiro o texto e os tempos.",
   "importExport.captionTrack.addAsRows": "Adicionar legendas como linhas",
   "importExport.captionTrack.rowsExist": "Alguém já adicionou linhas a este arquivo. Elas já estão sendo mostradas.",

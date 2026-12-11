@@ -21332,8 +21332,12 @@ export function ProjectWorkspace() {
     // for References. In its place, the caption file comes in as its own file
     // beside this one and is linked to it, as "Add a reference" links (the
     // first reference runs the link step). Offered to whoever may both import
-    // a file and change references, on a file that can have references.
-    if (activeFile && activeReferenceFile && isListedFile(activeReferenceFile) && canEditReferences && canImportSource) {
+    // a file and change references, on a file that can have references. Not
+    // on an empty linked video: there its captions become its own rows (the
+    // card's Attach captions, AQU-1566), and a reference would have no lines
+    // to pair with.
+    if (activeFile && activeReferenceFile && isListedFile(activeReferenceFile) && canEditReferences && canImportSource
+      && !captionRowsMode) {
       fileRuns.push({
         id: "add-captions-reference",
         label: t("importExport.captionReference.menu"),
@@ -21541,6 +21545,7 @@ export function ProjectWorkspace() {
     // Add captions as a reference.
     canEditReferences,
     canImportSource,
+    captionRowsMode,
     canEditTracks,
     canExtractSubtitlesFromClip,
     timelineTextCellCount,
@@ -25029,7 +25034,7 @@ export function ProjectWorkspace() {
             filmUrl={activeFile.coreMediaUrl}
             onCancel={() => setCaptionDialog(null)}
             onConfirm={async input => {
-              if (!canManageSources) throw new Error(t("importExport.captionTrack.saveFailed"))
+              if (!canManageSources) throw new Error(t("importExport.captionTrack.rowsFailed"))
               // Keyed on the reviewed captions themselves: pressing again
               // with the same review reuses the staged file and receipt, while
               // an edit after a failure is new content and a new import.
@@ -25086,8 +25091,11 @@ export function ProjectWorkspace() {
               }
               const ref = refs[0]
               if (!ref) throw new Error(t("importExport.captionReference.failed"))
+              // A Cancel that came after the file was in keeps the file (no
+              // data disappears) but adds no reference: the person said stop.
+              const cancelled = signal.aborted
               await handleImported(refs, undefined, { open: false })
-              addCaptionReferenceRef.current(targetId, ref.id)
+              if (!cancelled) addCaptionReferenceRef.current(targetId, ref.id)
             }}
           />
           </Suspense>

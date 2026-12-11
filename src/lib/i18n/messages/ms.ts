@@ -3917,7 +3917,6 @@ export const ms: Catalog = {
   "importExport.captionTrack.title": "Lampirkan sari kata pada {name}",
   "importExport.captionTrack.file": "Fail sari kata",
   "importExport.captionTrack.invalidFile": "Pilih fail sari kata VTT, SRT atau SBV.",
-  "importExport.captionTrack.saveFailed": "Tidak dapat menyimpan trek sari kata ini.",
   "importExport.mediaPreview.description": "Semak perkataan dan masa sebelum mengimport. Fail asal anda dipelihara.",
   "importExport.mediaPreview.textSource": "Sumber teks",
   "importExport.mediaPreview.automatic": "Transkripsi audio",

@@ -3942,7 +3942,6 @@ export const id: Catalog = {
   "importExport.captionTrack.title": "Lampirkan teks ke {name}",
   "importExport.captionTrack.file": "File teks",
   "importExport.captionTrack.invalidFile": "Pilih file teks VTT, SRT, atau SBV.",
-  "importExport.captionTrack.saveFailed": "Gagal menyimpan trek teks ini.",
   "importExport.captionTrack.rowsDescription": "Takarir ini menjadi baris file ini, siap diterjemahkan. Periksa dulu kata-kata dan pewaktuannya.",
   "importExport.captionTrack.addAsRows": "Tambahkan sebagai baris",
   "importExport.captionTrack.rowsExist": "Seseorang sudah menambahkan baris ke file ini. Baris itu kini ditampilkan.",

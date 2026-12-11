@@ -3931,7 +3931,6 @@ export const th: Catalog = {
   "importExport.captionTrack.title": "แนบคำบรรยายกับ {name}",
   "importExport.captionTrack.file": "ไฟล์คำบรรยาย",
   "importExport.captionTrack.invalidFile": "เลือกไฟล์คำบรรยาย VTT, SRT หรือ SBV",
-  "importExport.captionTrack.saveFailed": "บันทึกแทร็กคำบรรยายนี้ไม่ได้",
   "importExport.mediaPreview.title": "นำเข้า {name}",
   "importExport.mediaPreview.description": "ตรวจทานถ้อยคำและเวลาก่อนนำเข้า ไฟล์ต้นฉบับของคุณจะถูกเก็บรักษาไว้",
   "importExport.mediaPreview.textSource": "แหล่งข้อความ",

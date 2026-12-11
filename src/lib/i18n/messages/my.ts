@@ -3933,7 +3933,6 @@ export const my: Catalog = {
   "importExport.captionTrack.title": "{name} တွင် စာတန်းထိုးတွဲရန်",
   "importExport.captionTrack.file": "စာတန်းထိုးဖိုင်",
   "importExport.captionTrack.invalidFile": "VTT၊ SRT သို့မဟုတ် SBV စာတန်းထိုးဖိုင်ကို ရွေးပါ။",
-  "importExport.captionTrack.saveFailed": "ဤစာတန်းထိုးထရက်ခ်ကို သိမ်းဆည်း၍မရပါ။",
   "importExport.mediaPreview.title": "{name} ကို တင်သွင်းရန်",
   "importExport.mediaPreview.description": "တင်သွင်းမီ စကားလုံးများနှင့် အချိန်ကိုက်မှုကို ပြန်စစ်ပါ။ သင့်မူရင်းဖိုင်များကို ထိန်းသိမ်းထားသည်။",
   "importExport.mediaPreview.textSource": "စာသားရင်းမြစ်",

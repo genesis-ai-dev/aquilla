@@ -4523,7 +4523,6 @@ export const am: Catalog = {
   "importExport.captionTrack.title": "ንዑስ ጽሑፍ ወደ {name} ያያይዙ",
   "importExport.captionTrack.file": "የንዑስ ጽሑፍ ፋይል",
   "importExport.captionTrack.invalidFile": "የVTT፣ SRT ወይም SBV የንዑስ ጽሑፍ ፋይል ይምረጡ።",
-  "importExport.captionTrack.saveFailed": "ይህን የንዑስ ጽሑፍ ትራክ ማስቀመጥ አልተቻለም።",
   "importExport.captionTrack.rowsDescription": "እነዚህ ንዑስ ጽሑፎች ለመተርጎም ዝግጁ የዚህ ፋይል ረድፎች ይሆናሉ። መጀመሪያ ቃላታቸውን እና ጊዜያቸውን ይፈትሹ።",
   "importExport.captionTrack.addAsRows": "ንዑስ ጽሑፎችን እንደ ረድፎች ይጨምሩ",
   "importExport.captionTrack.rowsExist": "አንድ ሰው አስቀድሞ ወደ ይህ ፋይል ረድፎች ጨምሯል። አሁን እየታዩ ነው።",

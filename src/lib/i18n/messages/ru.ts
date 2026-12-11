@@ -3977,7 +3977,6 @@ export const ru: Catalog = {
   "importExport.captionTrack.title": "Прикрепить субтитры к {name}",
   "importExport.captionTrack.file": "Файл субтитров",
   "importExport.captionTrack.invalidFile": "Выберите файл субтитров VTT, SRT или SBV.",
-  "importExport.captionTrack.saveFailed": "Не удалось сохранить эту дорожку субтитров.",
   "importExport.captionTrack.rowsDescription": "Эти субтитры станут строками этого файла, готовыми к переводу. Сначала проверьте текст и тайминг.",
   "importExport.captionTrack.addAsRows": "Добавить как строки",
   "importExport.captionTrack.rowsExist": "Кто-то уже добавил строки в этот файл. Теперь они показаны.",

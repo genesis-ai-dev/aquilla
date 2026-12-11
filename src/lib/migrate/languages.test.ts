@@ -29,6 +29,13 @@ describe("codexProjectLanguages", () => {
     })
   })
 
+  it("borrows the list's name for a flat entry that has only a code", () => {
+    expect(codexProjectLanguages({
+      sourceLanguage: { tag: "eng" },
+      languages: [{ tag: "eng", refName: "English", projectStatus: "source" }],
+    })).toEqual({ sourceTag: "eng", laneLanguages: { source: "English" } })
+  })
+
   it("names a lane by its code when Codex recorded no name", () => {
     expect(codexProjectLanguages({ languages: [{ tag: "xyz", projectStatus: "target" }] }))
       .toEqual({ targetTag: "xyz", laneLanguages: { target: "xyz" } })

@@ -5,7 +5,6 @@ import { assessIdmlPair } from "./idml"
 import { mapFilePairToEvents, collectSpeakers, migratedFileName, type FilePairInput, type MapOptions } from "./map"
 import {
   fileIdFor,
-  fileVideoSetEventId,
   sourceCellCreateEventId,
   targetCommitEventId,
   validateEventId,
@@ -893,6 +892,8 @@ describe("fileType from the Codex notebook (AQU-2211)", () => {
     const mapped = fileCreate(pairWith({ importerType: "subtitles", originalName: "ep.vtt", videoUrl: "https://v/1.mp4" }))
     expect(mapped.projectionMeta).toEqual({
       legacyCodex: { importerType: "subtitles", originalName: "ep.vtt", videoUrl: "https://v/1.mp4" },
+      // A playable film on a subtitle file is also the file's film (Dec 11).
+      coreMediaUrl: "https://v/1.mp4",
     })
     const unmapped = fileCreate(pairWith({ importerType: "macula", originalName: "1CH.macula", audioOnly: false }, { name: "1CH" }))
     expect(unmapped.projectionMeta).toEqual({ legacyCodex: { importerType: "macula", originalName: "1CH.macula" } })
@@ -936,29 +937,20 @@ describe("a migrated file looks like a native one (Dec 11)", () => {
   })
   const subtitle = { importerType: "subtitles", originalName: "harbour_ep_01.vtt" }
   const events = (p: FilePairInput) => mapFilePairToEvents(p, OPTS)
-  const filmEvents = (p: FilePairInput) => events(p).filter((e) => e.kind === "file.video.set")
+  const film = (p: FilePairInput) =>
+    (events(p)[0].payload.projectionMeta as { coreMediaUrl?: string } | undefined)?.coreMediaUrl
 
-  it("links a subtitle file's http(s) Codex film the way a native file is linked", () => {
+  it("gives a subtitle file its http(s) Codex film as files.meta.coreMediaUrl, on the file.create", () => {
     const url = "https://films.example.org/harbour/ep01.mp4"
     const out = events(pair({ ...subtitle, videoUrl: url }))
-    const film = out.filter((e) => e.kind === "file.video.set")
-    const fileId = fileIdFor(OPTS.projectKey, stem)
-    expect(film).toEqual([{
-      id: fileVideoSetEventId(OPTS.projectId, fileId, url),
-      kind: "file.video.set",
-      fileId,
-      cellId: null,
-      parentId: null,
-      author: OPTS.fallbackAuthor,
-      clientTs: OPTS.fallbackTs,
-      payload: { coreMediaUrl: url },
-    }])
-    // Right after the file exists, before any cell.
-    expect(out.map((e) => e.kind).slice(0, 2)).toEqual(["file.create", "file.video.set"])
-    // The origin record keeps the link too.
-    expect(out[0].payload.projectionMeta).toEqual({ legacyCodex: { ...subtitle, videoUrl: url } })
-    // Deterministic: a re-run is a replay.
-    expect(filmEvents(pair({ ...subtitle, videoUrl: url }))[0].id).toBe(film[0].id)
+    // The film is set with the file and by nothing else: no event of its own
+    // that a re-run could re-send over a film linked since in Aquilla.
+    expect(out[0].kind).toBe("file.create")
+    expect(out[0].payload.projectionMeta).toEqual({
+      legacyCodex: { ...subtitle, videoUrl: url },
+      coreMediaUrl: url,
+    })
+    expect(out.filter((e) => e.kind === "file.video.set")).toEqual([])
   })
 
   it("leaves YouTube links, project paths and non-http links in legacyCodex only", () => {
@@ -972,18 +964,17 @@ describe("a migrated file looks like a native one (Dec 11)", () => {
       "not a url",
     ]) {
       const out = events(pair({ ...subtitle, videoUrl }))
-      expect(out.filter((e) => e.kind === "file.video.set"), videoUrl).toEqual([])
       expect(out[0].payload.projectionMeta, videoUrl).toEqual({ legacyCodex: { ...subtitle, videoUrl } })
     }
   })
 
   it("links a film only on time-ordered files", () => {
     const videoUrl = "https://films.example.org/a.mp4"
-    expect(filmEvents(pair({ importerType: "subtitles", originalName: "a.srt", videoUrl }))).toHaveLength(1)
-    expect(filmEvents(pair({ originalName: "a.sbv", videoUrl }))).toHaveLength(1)
-    expect(filmEvents(pair({ importerType: "usfm", originalName: "GEN.usfm", videoUrl }))).toEqual([])
-    expect(filmEvents(pair({ importerType: "docx", originalName: "a.docx", videoUrl }))).toEqual([])
-    expect(filmEvents(pair({ originalName: "plain", videoUrl }))).toEqual([])
+    expect(film(pair({ importerType: "subtitles", originalName: "a.srt", videoUrl }))).toBe(videoUrl)
+    expect(film(pair({ originalName: "a.sbv", videoUrl }))).toBe(videoUrl)
+    expect(film(pair({ importerType: "usfm", originalName: "GEN.usfm", videoUrl }))).toBeUndefined()
+    expect(film(pair({ importerType: "docx", originalName: "a.docx", videoUrl }))).toBeUndefined()
+    expect(film(pair({ originalName: "plain", videoUrl }))).toBeUndefined()
   })
 
   it("names the file as Codex showed it: target fileDisplayName, then source, then the stem", () => {

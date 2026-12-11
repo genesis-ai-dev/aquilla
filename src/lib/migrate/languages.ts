@@ -40,21 +40,31 @@ function entryOf(value: unknown): CodexLanguageEntry | undefined {
 /** Source and target as Codex records them; flat fields win over the list. */
 export function codexProjectLanguages(meta: unknown): CodexProjectLanguages {
   const m = entryOf(meta) as Record<string, unknown> | undefined
-  let source = entryOf(m?.sourceLanguage)
-  let target = entryOf(m?.targetLanguage)
+  const flatSource = entryOf(m?.sourceLanguage)
+  const flatTarget = entryOf(m?.targetLanguage)
+  let listSource: CodexLanguageEntry | undefined
+  let listTarget: CodexLanguageEntry | undefined
   const list = m?.languages
   if (Array.isArray(list)) {
     for (const raw of list) {
       const l = entryOf(raw)
-      if (!l) continue
-      if (l.projectStatus === "source" && !text(source?.tag)) source = l
-      if (l.projectStatus === "target" && !text(target?.tag)) target = l
+      if (!l || !text(l.tag)) continue
+      if (l.projectStatus === "source" && !listSource) listSource = l
+      if (l.projectStatus === "target" && !listTarget) listTarget = l
     }
   }
+  const source = text(flatSource?.tag) ? flatSource : listSource
+  const target = text(flatTarget?.tag) ? flatTarget : listTarget
   const sourceTag = text(source?.tag)
   const targetTag = text(target?.tag)
-  const sourceName = text(source?.refName) ?? sourceTag
-  const targetName = text(target?.refName) ?? targetTag
+  // A flat entry with a code and no name borrows the list's name for the same
+  // code, so the lane reads "English" rather than "eng".
+  const nameOf = (chosen?: CodexLanguageEntry, other?: CodexLanguageEntry) =>
+    text(chosen?.refName)
+    ?? (other && text(other.tag) === text(chosen?.tag) ? text(other.refName) : undefined)
+    ?? text(chosen?.tag)
+  const sourceName = nameOf(source, listSource)
+  const targetName = nameOf(target, listTarget)
   return {
     ...(sourceTag ? { sourceTag } : {}),
     ...(targetTag ? { targetTag } : {}),

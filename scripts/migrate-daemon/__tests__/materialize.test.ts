@@ -278,9 +278,8 @@ describe("materialize", () => {
       fileType: "vtt",
       sourceLanguage: "eng",
       targetLanguage: "fra",
+      projectionMeta: { coreMediaUrl: "https://films.example.org/harbour/01.mp4" },
     })
-    expect(lines.find((l) => l.event.kind === "file.video.set")?.event.payload)
-      .toEqual({ coreMediaUrl: "https://films.example.org/harbour/01.mp4" })
     db.close()
   })
 

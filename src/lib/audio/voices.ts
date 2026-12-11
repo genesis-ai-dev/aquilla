@@ -109,8 +109,9 @@ export function resolveVoice(
 /** The key prefix that marks a whole character's entry in a cast map. */
 export const CHARACTER_CAST_PREFIX = "character:"
 
-/** The cast-map key for one character. Names are matched trimmed, exactly as
- *  the character sheet and `buildCastAdditions` match them. */
+/** The cast-map key for one character: the name trimmed, case kept. (Which
+ *  VOICE a character gets is matched without regard to case — see
+ *  `buildCastAdditions` — but the character's own entry is its name.) */
 export function characterCastKey(name: string): string {
   return CHARACTER_CAST_PREFIX + name.trim()
 }

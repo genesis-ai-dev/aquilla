@@ -200,7 +200,9 @@ export interface CharacterCastWrite {
  * entry rather than one per line — the sheet has just written each line's
  * `cast_name`, so the line already says who it is.
  *
- * Voices are matched by name and reused, exactly as `buildCastAdditions` does,
+ * Voices are matched by name, without regard to case, and reused, exactly as
+ * `buildCastAdditions` does (a "NARRATOR" character speaks with the built-in
+ * "Narrator"),
  * so clearing a sheet and importing it again gives every character back the
  * same voice and colour. A character that already has a working entry keeps it:
  * re-importing a sheet must not undo someone recasting Jesus with a trained
@@ -215,8 +217,9 @@ export function buildCharacterCastWrite(
   mintId: () => string,
 ): CharacterCastWrite {
   const voices: Voice[] = [...getVoiceLibrary(settings)]
-  const byName = new Map<string, string>()
-  for (const v of voices) byName.set(v.name, v.id)
+  const voiceKey = (name: string) => name.trim().toLowerCase()
+  const byName = new Map<string, string>() // lower-cased name → voiceId; first voice wins
+  for (const v of voices) if (!byName.has(voiceKey(v.name))) byName.set(voiceKey(v.name), v.id)
   const libraryIds = new Set(voices.map((v) => v.id))
 
   const castAssignments: Record<string, string> = { ...(settings?.castAssignments ?? {}) }
@@ -224,12 +227,12 @@ export function buildCharacterCastWrite(
     const name = castName?.trim()
     if (!name) continue
     delete castAssignments[cellId]
-    let voiceId = byName.get(name)
+    let voiceId = byName.get(voiceKey(name))
     if (!voiceId) {
       voiceId = mintId()
       const color = VOICE_PALETTE[voices.length % VOICE_PALETTE.length]
       voices.push({ id: voiceId, name, color })
-      byName.set(name, voiceId)
+      byName.set(voiceKey(name), voiceId)
       libraryIds.add(voiceId)
     }
     const key = characterCastKey(name)

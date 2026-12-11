@@ -51,6 +51,23 @@ describe("buildCastAdditions", () => {
     expect(result.castAssignments).toEqual({ c1: narrator.id, c2: "new-1", c3: "new-1", c4: narrator.id })
   })
 
+  it("a native import's named and unnamed NARRATOR lines both speak with the built-in Narrator", () => {
+    let n = 0
+    const write = buildSpeakerCastWrite(
+      [
+        { cellId: "c1", speaker: "NARRATOR", castNamed: true },
+        { cellId: "c2", speaker: "NARRATOR" },
+        { cellId: "c3", speaker: "MARA", castNamed: true },
+      ],
+      undefined,
+      () => `new-${++n}`,
+    )
+    const narrator = write.voices[0]
+    expect(narrator).toMatchObject({ name: "Narrator", builtIn: true })
+    expect(write.voices.map((v) => v.name)).toEqual(["Narrator", "MARA"])
+    expect(write.castAssignments).toMatchObject({ "character:NARRATOR": narrator.id, c2: narrator.id })
+  })
+
   it("keeps the first voice when the library already holds a case-only twin", () => {
     const existing: ProjectTtsSettings = {
       voices: [

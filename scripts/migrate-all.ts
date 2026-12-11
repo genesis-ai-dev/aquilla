@@ -158,11 +158,11 @@ const STATE_FILE = ".migrate-state.json"
 //     no longer dropped as a replay of their first one (AQU-2750). Only
 //     sign-offs made since 2026-11-24 change; a re-derive sends those and
 //     nothing else.
-// v7: a subtitle file's playable Codex film becomes its film (file.video.set);
-//     files are named from Codex's `fileDisplayName`; file.create carries the
-//     project's languages, and the ingest fills blank lanes with them. Only the
-//     file.video.set is new to an already-migrated project — a file.create is
-//     a replay there (see the PR's backfill note for names and languages).
+// v7: file.create gains a subtitle file's playable Codex film
+//     (projectionMeta.coreMediaUrl), Codex's `fileDisplayName` as the name and
+//     the project's language codes; the ingest fills blank lanes with the
+//     language names. A file.create is a replay on an already-migrated
+//     project, so none of this reaches one (the PR's backfill note covers them).
 const CONTENT_LOGIC_VERSION = 7
 type MigState = Record<
   string,

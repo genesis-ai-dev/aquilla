@@ -566,18 +566,15 @@ describe("migrate-ingest seq pre-allocation (AQU-1005)", () => {
       expect(await lanes()).toEqual([{ role: "source", legacy_tag: null, language: "" }])
     })
 
-    it("a migrated file.video.set lands as the file's coreMediaUrl", async () => {
-      const film: IngestEventIn = {
-        id: "v1",
-        kind: "file.video.set",
-        fileId: FILE,
-        cellId: null,
-        parentId: null,
-        author: "legacy-import",
-        clientTs: 1600000000000,
-        payload: { coreMediaUrl: "https://films.example.org/ep01.mp4" },
+    it("a migrated file's film lands as its coreMediaUrl, and a replay leaves a film linked since alone", async () => {
+      const withFilm: IngestEventIn = {
+        ...fileCreate,
+        payload: {
+          ...(fileCreate.payload as Record<string, unknown>),
+          projectionMeta: { coreMediaUrl: "https://films.example.org/ep01.mp4" },
+        },
       }
-      const res = await handleMigrateIngestRequest(ingestRequest([fileCreate, film], { laneLanguages }), env())
+      const res = await handleMigrateIngestRequest(ingestRequest([withFilm], { laneLanguages }), env())
       expect(res?.status).toBe(200)
       const row = await t.pg.query<{ name: string; meta: string }>(
         `SELECT name, meta FROM files WHERE project_id=$1 AND id=$2`,
@@ -589,6 +586,15 @@ describe("migrate-ingest seq pre-allocation (AQU-1005)", () => {
         declaredSourceLanguage: "eng",
         declaredTargetLanguage: "fra",
       })
+      // Someone links another film in Aquilla; the next migration run replays
+      // the same file.create and must not put the Codex film back.
+      await t.pg.query(
+        `UPDATE files SET meta = (meta::jsonb || '{"coreMediaUrl":"https://mine.example.org/cut.mp4"}')::text WHERE id=$1`,
+        [FILE],
+      )
+      await handleMigrateIngestRequest(ingestRequest([withFilm, cellCreate("s9", "cell-9", "x")], { laneLanguages }), env())
+      const after = await t.pg.query<{ meta: string }>(`SELECT meta FROM files WHERE id=$1`, [FILE])
+      expect(JSON.parse(after.rows[0].meta).coreMediaUrl).toBe("https://mine.example.org/cut.mp4")
     })
   })
 })

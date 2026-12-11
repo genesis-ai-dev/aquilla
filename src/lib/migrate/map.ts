@@ -20,7 +20,6 @@ import type { CodexNotebookFile, CodexCell, EditHistory } from "../codex-editor/
 import {
   fileIdFor,
   fileCreateEventId,
-  fileVideoSetEventId,
   sourceCellCreateEventId,
   sourceCellDeleteEventId,
   sourceCellVisibilityEventId,
@@ -299,6 +298,18 @@ export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): Inge
   // as `meta.legacyCodex`, so nothing is lost where no mapping has been decided.
   const legacyMeta = legacyCodexFileMeta(pair)
   const fileType = idml ? "idml" : legacyFileTypeFor(legacyMeta) ?? "codex"
+  // The film Codex linked to a subtitle file becomes the file's film: the same
+  // `files.meta.coreMediaUrl` a person's "link a video" (file.video.set)
+  // writes. It rides on the file.create, not a file.video.set of its own, so
+  // it is set when the file is made and never again: a re-run is a replay and
+  // cannot replace a film someone has since linked in Aquilla, and a later
+  // file.video.set from the app always wins on rebuild. Links it cannot play
+  // stay in legacyCodex only (see migratedFilmUrl).
+  const filmUrl = migratedFilmUrl(legacyMeta, fileType)
+  const projectionMeta = {
+    ...(legacyMeta ? { legacyCodex: legacyMeta } : {}),
+    ...(filmUrl ? { coreMediaUrl: filmUrl } : {}),
+  }
 
   events.push({
     id: fileCreateEventId(projectId, fileId),
@@ -312,7 +323,7 @@ export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): Inge
       name: migratedFileName(pair),
       fileType,
       ...(bookCode ? { bookCode } : {}),
-      ...(legacyMeta ? { projectionMeta: { legacyCodex: legacyMeta } } : {}),
+      ...(Object.keys(projectionMeta).length > 0 ? { projectionMeta } : {}),
       ...(idml
         ? {
             kind: "idml",
@@ -342,24 +353,6 @@ export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): Inge
       ...(opts.targetLanguage ? { targetLanguage: opts.targetLanguage } : {}),
     },
   })
-
-  // The film Codex linked to a subtitle file becomes the file's film, through
-  // the same `file.video.set` a person's "link a video" writes (it lands in
-  // `files.meta.coreMediaUrl`). Links it cannot play stay in legacyCodex only
-  // (see migratedFilmUrl).
-  const filmUrl = migratedFilmUrl(legacyMeta, fileType)
-  if (filmUrl) {
-    events.push({
-      id: fileVideoSetEventId(projectId, fileId, filmUrl),
-      kind: "file.video.set",
-      fileId,
-      cellId: null,
-      parentId: null,
-      author: fallbackAuthor,
-      clientTs: fallbackTs,
-      payload: { coreMediaUrl: filmUrl },
-    })
-  }
 
   const orderedCells = orderedCodexPairCells(pair)
   const sourceById = new Map<string, CodexCell>()

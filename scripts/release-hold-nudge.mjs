@@ -41,7 +41,11 @@ export function holdNudge(plan, now, { limitHours = HOLD_NUDGE_HOURS, windowHour
   const oldest = over.reduce((a, b) => (b.hours > a.hours ? b : a))
   const named = crossed.map((pr) => `${entryLabel(pr)} (${pr.why})`).join(", ")
   const total = over.length > crossed.length ? ` ${over.length} merged changes have now waited that long; the oldest is ${entryLabel(oldest)}, ${age(oldest.hours)}.` : ""
-  return `⏳ Held ${limitHours} h, not in production: ${named}.${total} A green gate or the \`release:approved\` label puts a PR on the next cut; a direct commit waits for a person to pick it.`
+  // An entry named for catalog keys left out waits for the PR its reason
+  // names, not for a pick: say so, or the sentence before sends a person to
+  // pick a commit that is already on the line.
+  const catalogs = crossed.some((pr) => pr.leftOut) ? " Catalog keys left out follow the PR they need; nobody picks them." : ""
+  return `⏳ Held ${limitHours} h, not in production: ${named}.${total} A green gate or the \`release:approved\` label puts a PR on the next cut; a direct commit waits for a person to pick it.${catalogs}`
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

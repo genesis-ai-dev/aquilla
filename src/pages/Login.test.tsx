@@ -344,6 +344,33 @@ describe("Login page — next param", () => {
       expect(navigate).toHaveBeenCalledWith("/app", { replace: true })
     },
   )
+
+  it("performs a hard browser redirect for sibling Worker /courses/* destinations after login", async () => {
+    mockLogin.mockResolvedValue({ username: "alice", jwt: "tok" })
+    const replaceSpy = vi.spyOn(window.location, "replace").mockImplementation(() => {})
+    try {
+      const target = "/courses/translator-essentials/translate-a-verse/"
+      renderLogin(`/login?next=${encodeURIComponent(target)}`)
+      fillLogin("alice", "secret")
+      await submitLogin()
+      await waitFor(() => expect(replaceSpy).toHaveBeenCalledWith(target))
+      expect(navigate).not.toHaveBeenCalled()
+    } finally {
+      replaceSpy.mockRestore()
+    }
+  })
+
+  it("performs a hard browser redirect when already signed in and returning to /courses/*", async () => {
+    mockSession = { jwt: "valid-jwt", username: "alice", createdAt: new Date().toISOString() }
+    const replaceSpy = vi.spyOn(window.location, "replace").mockImplementation(() => {})
+    try {
+      renderLogin(`/login?next=${encodeURIComponent("/courses/")}`)
+      await waitFor(() => expect(replaceSpy).toHaveBeenCalledWith("/courses/"))
+      expect(navigate).not.toHaveBeenCalled()
+    } finally {
+      replaceSpy.mockRestore()
+    }
+  })
 })
 
 it("keeps a paid selection when switching from sign-in to account creation", () => {

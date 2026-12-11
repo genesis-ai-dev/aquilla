@@ -1,4 +1,4 @@
-import { Navigate, Link, useNavigate, useSearchParams } from "react-router-dom"
+import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { ChevronLeft } from "lucide-react"
@@ -15,7 +15,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { isJwtExpired } from "@/lib/frontier/auth"
 import { billingSelectionPath, readBillingIntent } from "@/lib/billing/intent"
-import { loginPath, safeLoginNext } from "@/lib/navigation/login-path"
+import { loginPath, navigateAfterAuth, safeLoginNext } from "@/lib/navigation/login-path"
+import { AuthRedirect } from "@/components/auth/AuthRedirect"
 import { useT } from "@/lib/i18n/I18nProvider"
 
 const SIGNUP_STARTED_KEY = "aquilla:signupStarted"
@@ -61,11 +62,11 @@ export function Signup() {
   const next = billing.kind === "paid"
     ? billingSelectionPath(billing.selection)
     : safeLoginNext(params.get("next"))
-  const complete = () => navigate(next, { replace: true })
+  const complete = () => navigateAfterAuth(navigate, next)
 
   if (loading) return <div className="flex min-h-screen items-center justify-center"><Spinner /></div>
   if (sessionLoadError && !session) return <SessionHydrationError retry={retrySessionLoad} />
-  if (session && !isJwtExpired(session.jwt)) return <Navigate to={next} replace />
+  if (session && !isJwtExpired(session.jwt)) return <AuthRedirect to={next} />
 
   return <main className="flex h-svh flex-col bg-background p-4 sm:p-6">
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-8"><div className="m-auto w-full max-w-md shrink-0">

@@ -3425,3 +3425,27 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS created_in_org_id BIGINT;
 ALTER TABLE password_reset_tokens ADD COLUMN IF NOT EXISTS origin TEXT;
 -- An admin approval references the account factor without copying its seed.
 ALTER TABLE admin_totp ADD COLUMN IF NOT EXISTS account_generation TEXT;
+
+-- 0225_courseware.sql: user-scoped Aquilla Courseware lesson progress and
+-- immutable official Frontier R&D completion certificates.
+CREATE TABLE IF NOT EXISTS course_lesson_progress (
+    user_id          BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    lesson_id        TEXT NOT NULL,
+    video_watched_at TIMESTAMPTZ,
+    quiz_passed_at   TIMESTAMPTZ,
+    completed_at     TIMESTAMPTZ,
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, lesson_id)
+);
+
+CREATE TABLE IF NOT EXISTS course_certificates (
+    id             TEXT PRIMARY KEY,
+    user_id        BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    scope          TEXT NOT NULL,
+    recipient_name TEXT NOT NULL,
+    issued_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (user_id, scope)
+);
+
+CREATE INDEX IF NOT EXISTS idx_course_certificates_user_id
+    ON course_certificates (user_id);

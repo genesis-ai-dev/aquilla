@@ -309,6 +309,8 @@ export const zh_Hant: Catalog = {
   "nav.fileList.resetOrderConfirm": "重設排序",
   "nav.outbox.popoverAriaLabel": "待處理的變更",
   "nav.outbox.title": "待同步的變更",
+  "nav.outbox.waiting": "等待管理員驗證",
+  "nav.outbox.verifyToSync": "驗證以同步",
   "nav.outbox.allSynced": "已全部同步",
   "nav.outbox.pendingCount": "{count} 項待處理",
   "nav.outbox.failedCount": "{count} 項失敗",

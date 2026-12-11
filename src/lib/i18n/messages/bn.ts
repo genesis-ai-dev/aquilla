@@ -309,6 +309,8 @@ export const bn: Catalog = {
   "nav.fileList.resetOrderConfirm": "ক্রম রিসেট করুন",
   "nav.outbox.popoverAriaLabel": "অপেক্ষমাণ পরিবর্তন",
   "nav.outbox.title": "অপেক্ষমাণ পরিবর্তন",
+  "nav.outbox.waiting": "অ্যাডমিনের যাচাইকরণের অপেক্ষায়",
+  "nav.outbox.verifyToSync": "সিঙ্ক করতে যাচাই করুন",
   "nav.outbox.allSynced": "সব সিঙ্ক হয়েছে",
   "nav.outbox.pendingCount": "{count}টি অপেক্ষমাণ",
   "nav.outbox.failedCount": "{count}টি ব্যর্থ",

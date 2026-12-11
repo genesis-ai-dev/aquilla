@@ -310,6 +310,8 @@ export const sw: Catalog = {
   "nav.fileList.resetOrderConfirm": "Weka upya mpangilio",
   "nav.outbox.popoverAriaLabel": "Mabadiliko yanayosubiri",
   "nav.outbox.title": "Mabadiliko yanayosubiri",
+  "nav.outbox.waiting": "Inasubiri uthibitishaji wa msimamizi",
+  "nav.outbox.verifyToSync": "Thibitisha ili kusawazisha",
   "nav.outbox.allSynced": "Yote yamelandanishwa",
   "nav.outbox.pendingCount": "{count} zinazosubiri",
   "nav.outbox.failedCount": "{count} zimeshindwa",

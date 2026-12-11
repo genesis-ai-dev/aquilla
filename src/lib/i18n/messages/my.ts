@@ -309,6 +309,8 @@ export const my: Catalog = {
   "nav.fileList.resetOrderConfirm": "အစီအစဉ် ပြန်လည်သတ်မှတ်ရန်",
   "nav.outbox.popoverAriaLabel": "ဆိုင်းငံ့ထားသော ပြောင်းလဲမှုများ",
   "nav.outbox.title": "အထွက်ပုံး",
+  "nav.outbox.waiting": "စီမံခန့်ခွဲသူ၏ အတည်ပြုမှုကို စောင့်နေသည်",
+  "nav.outbox.verifyToSync": "ထပ်တူပြုရန် အတည်ပြုပါ",
   "nav.outbox.allSynced": "အားလုံး ထပ်တူပြုပြီး",
   "nav.outbox.pendingCount": "{count} ခု ဆိုင်းငံ့ဆဲ",
   "nav.outbox.failedCount": "{count} ခု မအောင်မြင်",

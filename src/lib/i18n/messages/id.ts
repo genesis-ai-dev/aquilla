@@ -303,6 +303,8 @@ export const id: Catalog = {
   "nav.fileList.resetOrderConfirm": "Setel ulang urutan",
   "nav.outbox.popoverAriaLabel": "Perubahan tertunda",
   "nav.outbox.title": "Perubahan tertunda",
+  "nav.outbox.waiting": "Menunggu verifikasi admin",
+  "nav.outbox.verifyToSync": "Verifikasi untuk menyinkronkan",
   "nav.outbox.allSynced": "Semua tersinkron",
   "nav.outbox.pendingCount": "{count} tertunda",
   "nav.outbox.failedCount": "{count} gagal",

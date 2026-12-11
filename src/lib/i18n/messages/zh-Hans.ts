@@ -309,6 +309,8 @@ export const zh_Hans: Catalog = {
   "nav.fileList.resetOrderConfirm": "重置顺序",
   "nav.outbox.popoverAriaLabel": "待处理的变更",
   "nav.outbox.title": "待处理的更改",
+  "nav.outbox.waiting": "等待管理员验证",
+  "nav.outbox.verifyToSync": "验证以同步",
   "nav.outbox.allSynced": "已全部同步",
   "nav.outbox.pendingCount": "{count} 项待处理",
   "nav.outbox.failedCount": "{count} 项失败",

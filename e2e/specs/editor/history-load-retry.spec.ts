@@ -110,3 +110,14 @@ test("a history load that cannot reach the sync worker names a network failure, 
   await expect(ws.historyEntry(VALUE)).toBeVisible({ timeout: 30_000 })
   await expect(alice.getByText(NETWORK_FAILURE)).toHaveCount(0)
 })
+
+test("the current revision shows its local edit time and full date on hover", async ({ alice }) => {
+  const { ws } = await openCellWithServerHistory(alice)
+  await ws.openHistoryDrawer(CELL_INDEX)
+  const revision = ws.historyEntry(VALUE)
+  await expect(revision.getByText("Current", { exact: true })).toBeVisible()
+  const timestamp = revision.locator("time")
+  await expect(timestamp).toHaveText(/Just now · .*\d{2}:\d{2}/)
+  await timestamp.hover()
+  await expect(alice.getByRole("tooltip")).toContainText(/\d{4}.*\d{1,2}:\d{2}:\d{2}/)
+})

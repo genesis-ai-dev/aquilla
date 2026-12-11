@@ -1110,7 +1110,7 @@ export const editor = defineNamespace({
     // COMEANDSEE batch 1 (board 9): a Dub file's rows, and the reference lane
     // that shows its Subtitles file's lines under them.
     "editor.timeline.referenceLaneSub": "from {file} · reference",
-    "editor.timeline.lineUpWith": "Line up with {file}",
+    "editor.timeline.lineUpWith": "Link with {file}",
     "editor.timeline.cueLinkTitleFiles": "Pairings · {open} ← {reference}",
     // COMEANDSEE batch 3 (M2, board 18): the References panel in the media
     // view's dock. One-way: a file shows the files it refers to.
@@ -1120,7 +1120,7 @@ export const editor = defineNamespace({
     "editor.references.statusError": "Couldn't read it",
     "editor.references.readAgain": "Read again",
     "editor.references.statusRefreshFailed": "Couldn't read again · read {time}",
-    "editor.references.lineUp": "Line up",
+    "editor.references.lineUp": "Link lines",
     "editor.references.check": "Check",
     "editor.references.empty": "No references.",
     "editor.references.addedHint": "Shown read-only as its own row on the timeline, while it follows the source.",
@@ -1309,7 +1309,7 @@ export const editor = defineNamespace({
     "editor.dub.pullNothing": "There are no empty lines to fill.",
     "editor.dub.pullReading": "Reading {file}…",
     "editor.dub.pullOffline": "{file} couldn't be read. Connect to pull linked text.",
-    "editor.dub.pullNotLinedUp": "No line is paired with {file} yet. Line up with {file} first.",
+    "editor.dub.pullNotLinedUp": "No line is paired with {file} yet. Link with {file} first.",
     "editor.dub.pulledMark": "pulled from {name}",
     "editor.dub.pullStep": "Pull linked text",
     "editor.dub.pullDone": plural({ one: "Filled {count} line from {name}.", other: "Filled {count} lines from {name}." }),
@@ -1319,15 +1319,15 @@ export const editor = defineNamespace({
     "editor.fileDelivers.failed": "Couldn't save what this file delivers.",
     // COMEANDSEE slice 2 (board 77 C): a Dub's own Delivers.
     // COMEANDSEE slice 2 (board 79 A/B): line up a Dub with its Subtitles file.
-    "editor.dub.lineUpMenu": "Line up with another file…",
-    "editor.dub.lineUpTitle": "Line up with another file",
+    "editor.dub.lineUpMenu": "Link with a reference file…",
+    "editor.dub.lineUpTitle": "Link with a reference file",
     "editor.dub.lineUpSameFilm": plural({ one: "{count} line · same film", other: "{count} lines · same film" }),
     "editor.dub.lineUpSameFilmLength": plural({ one: "{count} line · same film, {length}", other: "{count} lines · same film, {length}" }),
     "editor.dub.lineUpOtherFile": plural({ one: "{count} line", other: "{count} lines" }),
     "editor.dub.lineUpInfo": "Pairs each line of this file with the other file's lines it covers, by time.",
-    "editor.dub.lineUpInfoLabel": "About lining up",
+    "editor.dub.lineUpInfoLabel": "About linking",
     "editor.dub.lineUpInfoMore": "A line can cover several of the other file's lines (joined), one of them can cover several lines here (split), and a line with nothing under it stays unpaired. The other file becomes a reference of this one if it isn't already. Neither file's times move.",
-    "editor.dub.lineUpGo": "Line up",
+    "editor.dub.lineUpGo": "Link",
     "editor.dub.changedMark": "{file} changed",
     "editor.dub.pullAgain": "Pull again",
     "editor.dub.pullAgainTitle": "Pull again into line {line}?",
@@ -8710,7 +8710,7 @@ export const editor = defineNamespace({
         description:
           "Item in the timeline's Check menu on a file joined to another by a reference: opens the list of " +
           "pairings between the lines of this file and the lines of the other file, to review " +
-          "them. 'Line up' is the name of that tool elsewhere in the app.",
+          "them. 'Link' is the name of that tool elsewhere in the app (Sam, Dec 11: was 'Line up').",
         placeholders: { file: "The other file's name, e.g. '207 · Subtitles'." },
       },
       "editor.timeline.cueLinkTitleFiles": {
@@ -9301,7 +9301,7 @@ export const editor = defineNamespace({
         placeholders: { file: "The reference file's name (user content)." },
       },
       "editor.dub.pullNotLinedUp": {
-        description: "Pull window when no line is paired with the reference file yet, so nothing can be pulled. A 'Line up' button follows.",
+        description: "Pull window when no line is paired with the reference file yet, so nothing can be pulled. A 'Link lines' button follows.",
         placeholders: { file: "The reference file's name (user content)." },
       },
       "editor.dub.pulledMark": {

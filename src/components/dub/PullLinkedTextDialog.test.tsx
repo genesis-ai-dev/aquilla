@@ -52,7 +52,7 @@ describe("PullLinkedTextDialog", () => {
     const onLineUp = vi.fn()
     renderWindow({ plan: { fills: [], keptOwnText: 0, noLink: 40, linkedNotTranslated: 0 }, status: "notLinedUp", onLineUp })
     expect(screen.getByTestId("pull-linked-not-lined-up").textContent).toContain(
-      "No line is paired with 207 · Subtitles yet. Line up with 207 · Subtitles first.",
+      "No line is paired with 207 · Subtitles yet. Link with 207 · Subtitles first.",
     )
     expect(screen.queryByTestId("pull-count-fills")).toBeNull()
     expect(screen.queryByText("There are no empty lines to fill.")).toBeNull()

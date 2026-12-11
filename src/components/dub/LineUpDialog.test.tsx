@@ -14,7 +14,7 @@ describe("LineUpDialog", () => {
   it("offers every file, says which share the film, and lines up with the one picked", () => {
     const onLineUp = vi.fn()
     render(<I18nProvider><LineUpDialog open candidates={candidates} filmLength="42:06" onLineUp={onLineUp} onCancel={vi.fn()} /></I18nProvider>)
-    expect(screen.getByText("Line up with another file")).toBeTruthy()
+    expect(screen.getByText("Link with a reference file")).toBeTruthy()
     expect(screen.getByText("805 lines · same film, 42:06")).toBeTruthy()
     expect(screen.getByText("790 lines")).toBeTruthy()
     fireEvent.click(screen.getByTestId("line-up-confirm"))

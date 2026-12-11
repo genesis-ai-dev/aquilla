@@ -500,6 +500,7 @@ export const projectSettings = defineNamespace({
     "projectSettings.elevenLabs.keyLabel": "Your ElevenLabs key",
     "projectSettings.section.monday": "Monday.com",
     "projectSettings.section.airtable": "Airtable",
+    "projectSettings.section.localFolderSync": "Local folder sync",
     "projectSettings.section.experimental": "Experimental",
 
     // ── Project Info card ──
@@ -3773,6 +3774,10 @@ export const projectSettings = defineNamespace({
       "projectSettings.voice.leadsManageDescription": {
         description:
           "Help text under that switch. Explains that project leads gain voice controls only while it is on, and that turning it off does not delete voices.",
+      },
+      "projectSettings.section.localFolderSync": {
+        description: "Section heading in Project Settings → Integrations for linking a local folder on this computer to watch source files and write back translations.",
+        maxLength: 32,
       },
     },
   },

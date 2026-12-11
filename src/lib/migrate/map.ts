@@ -20,6 +20,7 @@ import type { CodexNotebookFile, CodexCell, EditHistory } from "../codex-editor/
 import {
   fileIdFor,
   fileCreateEventId,
+  fileVideoSetEventId,
   sourceCellCreateEventId,
   sourceCellDeleteEventId,
   sourceCellVisibilityEventId,
@@ -33,7 +34,7 @@ import type { IngestEvent } from "./types"
 import { decodeHtmlEntities } from "../html-entities"
 import { codexFootnotesToUsfm } from "./codex-footnotes"
 import { isKnownBookCode } from "../file-labeling/bible-book-names"
-import { legacyCodexFileMeta, legacyFileTypeFor } from "./file-type"
+import { legacyCodexFileMeta, legacyFileTypeFor, migratedFilmUrl } from "./file-type"
 import { validateIdmlTranslation } from "@aquilla/idml-roundtrip"
 import {
   canonicalIdmlCellMetadata,
@@ -196,9 +197,11 @@ const editValueHtml = (e: EditHistory): string =>
 
 export interface FilePairInput {
   /** Stem shared by the source/target pair (UUID suffix included), used for
-   *  the deterministic file id and as the display name, e.g.
+   *  the deterministic file id, e.g.
    *  "TheChosen_101_en_52-aa53cdc6-17ed-4420-8466-a0746b". */
   relPath: string
+  /** The stem again, as callers pass it. It is the book-code key and the
+   *  fallback file name; the name shown in Aquilla is `migratedFileName`. */
   name: string
   /** Parsed `.source` notebook (absent for target-only files). */
   source?: CodexNotebookFile
@@ -262,6 +265,20 @@ export function legacyBookCodeFor(fileName: string): string | undefined {
   return isKnownBookCode(stem) ? stem.toUpperCase() : undefined
 }
 
+/**
+ * The name a migrated file gets: the name Codex showed for it
+ * (`metadata.fileDisplayName`, target notebook first, then source), else the
+ * stem. Codex names its notebooks after the importer and a UUID
+ * ("subcue_source-c3b7997b-…"), which is not a name a person gave the file.
+ */
+export function migratedFileName(pair: FilePairInput): string {
+  const shown = (nb: CodexNotebookFile | undefined): string | undefined => {
+    const v = nb?.metadata?.fileDisplayName
+    return typeof v === "string" && v.trim() ? v.trim() : undefined
+  }
+  return shown(pair.target) ?? shown(pair.source) ?? pair.name
+}
+
 /** Map one source/target file pair to its deterministic event stream. */
 export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): IngestEvent[] {
   const { projectId, projectKey, fallbackAuthor, fallbackTs } = opts
@@ -292,7 +309,7 @@ export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): Inge
     author: fallbackAuthor,
     clientTs: fallbackTs,
     payload: {
-      name: pair.name,
+      name: migratedFileName(pair),
       fileType,
       ...(bookCode ? { bookCode } : {}),
       ...(legacyMeta ? { projectionMeta: { legacyCodex: legacyMeta } } : {}),
@@ -325,6 +342,24 @@ export function mapFilePairToEvents(pair: FilePairInput, opts: MapOptions): Inge
       ...(opts.targetLanguage ? { targetLanguage: opts.targetLanguage } : {}),
     },
   })
+
+  // The film Codex linked to a subtitle file becomes the file's film, through
+  // the same `file.video.set` a person's "link a video" writes (it lands in
+  // `files.meta.coreMediaUrl`). Links it cannot play stay in legacyCodex only
+  // (see migratedFilmUrl).
+  const filmUrl = migratedFilmUrl(legacyMeta, fileType)
+  if (filmUrl) {
+    events.push({
+      id: fileVideoSetEventId(projectId, fileId, filmUrl),
+      kind: "file.video.set",
+      fileId,
+      cellId: null,
+      parentId: null,
+      author: fallbackAuthor,
+      clientTs: fallbackTs,
+      payload: { coreMediaUrl: filmUrl },
+    })
+  }
 
   const orderedCells = orderedCodexPairCells(pair)
   const sourceById = new Map<string, CodexCell>()

@@ -249,6 +249,41 @@ describe("materialize", () => {
     db.close()
   })
 
+  it("carries the film, display name and languages the way scripts/migrate.ts does (Dec 11)", async () => {
+    const db = new DaemonDb(":memory:")
+    const dir = makeProjectDir(["subcue_source-0a1b2c3d"])
+    const codexPath = path.join(dir, "files/target", "subcue_source-0a1b2c3d.codex")
+    const notebook = JSON.parse(fs.readFileSync(codexPath, "utf8")) as { metadata: Record<string, unknown> }
+    notebook.metadata = {
+      ...notebook.metadata,
+      importerType: "subtitles",
+      originalName: "harbour_01.vtt",
+      fileDisplayName: "Harbour · Episode 1",
+      videoUrl: "https://films.example.org/harbour/01.mp4",
+    }
+    fs.writeFileSync(codexPath, JSON.stringify(notebook))
+    fs.writeFileSync(path.join(dir, "metadata.json"), JSON.stringify({
+      languages: [
+        { tag: "eng", refName: "English", projectStatus: "source" },
+        { tag: "fra", refName: "French", projectStatus: "target" },
+      ],
+    }))
+
+    const r = await materialize(deps(db), { job: job(), project: seed(db), dir, httpUrlToRepo: "https://git/x.git" })
+    expect(r.laneLanguages).toEqual({ source: "English", target: "French" })
+    const lines = []
+    for await (const b of readPlan(r.planPath, 100)) lines.push(...b)
+    expect(lines.find((l) => l.event.kind === "file.create")?.event.payload).toMatchObject({
+      name: "Harbour · Episode 1",
+      fileType: "vtt",
+      sourceLanguage: "eng",
+      targetLanguage: "fra",
+    })
+    expect(lines.find((l) => l.event.kind === "file.video.set")?.event.payload)
+      .toEqual({ coreMediaUrl: "https://films.example.org/harbour/01.mp4" })
+    db.close()
+  })
+
   it("CONTENT_LOGIC_VERSION matches scripts/migrate-all.ts", () => {
     const src = fs.readFileSync(path.resolve(__dirname, "../../migrate-all.ts"), "utf8")
     const m = src.match(/const CONTENT_LOGIC_VERSION = (\d+)/)

@@ -84,6 +84,21 @@ interface MigrateIngestBody {
    *  migration query time. The CLI calls POST /migrate/finalize once per project
    *  afterward to recompute every file's counters set-based (O(total cells)). */
   deferFileCounters?: boolean
+  /** The languages the Codex project records, as lane languages ("English",
+   *  "French"). They fill the source lane and the default target lane (the
+   *  `''` lane every migrated translation lands on) while those are still
+   *  blank — a language someone has since typed is never replaced. */
+  laneLanguages?: { source?: string; target?: string }
+}
+
+/** The body's `laneLanguages`, trimmed; undefined when it names none. */
+function laneLanguagesOf(body: MigrateIngestBody): { source?: string; target?: string } | undefined {
+  const raw = body.laneLanguages
+  if (typeof raw !== 'object' || raw === null) return undefined
+  const source = typeof raw.source === 'string' ? raw.source.trim() : ''
+  const target = typeof raw.target === 'string' ? raw.target.trim() : ''
+  if (!source && !target) return undefined
+  return { ...(source ? { source } : {}), ...(target ? { target } : {}) }
 }
 
 function isMigrateIngestBody(x: unknown): x is MigrateIngestBody {
@@ -312,8 +327,16 @@ export async function handleMigrateIngestRequest(
         ).results ?? []).map((row) => row.id),
       )
     const before = await targetLaneIds()
+    // Migrated translations name no lane, so they land on the `''` lane; the
+    // Codex target language belongs to that lane, and asking for it here keeps
+    // `lanesAskedFromLanguages` from making a second lane tagged with the
+    // language beside it (a chunk can carry a file.create and no translation).
+    const laneLanguages = laneLanguagesOf(body)
+    const dataTargetTags = dataTargetTagsFromEvents(body.events)
+    if (laneLanguages?.target && !dataTargetTags.includes('')) dataTargetTags.push('')
     await ensureProjectLanes(db, body.projectId, {
-      dataTargetTags: dataTargetTagsFromEvents(body.events),
+      ...(laneLanguages ? { languages: laneLanguages } : {}),
+      dataTargetTags,
     })
     // AQU-2355: a lane created later reaches nobody below Maintainer, and a
     // team attachment lists its lanes. Codex attaches each project to its

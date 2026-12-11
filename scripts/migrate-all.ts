@@ -52,6 +52,7 @@ import { projectIdFor, fileIdFor } from "../src/lib/migrate/ids"
 import { syncGroupsToNeon, type Placement } from "../src/lib/migrate/group-sync"
 import { parseCodexNotebook } from "../src/lib/codex-editor/parse-codex"
 import { mapFilePairToEvents, collectSpeakers, type FilePairInput } from "../src/lib/migrate/map"
+import { codexProjectLanguages, type CodexProjectLanguages } from "../src/lib/migrate/languages"
 import { computeOrphanRetractions } from "./lib/migrate-orphans"
 import { eventHash } from "./migrate-daemon/plan"
 import { collectCellAudio, audioAttachEvent } from "../src/lib/migrate/audio"
@@ -157,7 +158,12 @@ const STATE_FILE = ".migrate-state.json"
 //     no longer dropped as a replay of their first one (AQU-2750). Only
 //     sign-offs made since 2026-11-24 change; a re-derive sends those and
 //     nothing else.
-const CONTENT_LOGIC_VERSION = 6
+// v7: a subtitle file's playable Codex film becomes its film (file.video.set);
+//     files are named from Codex's `fileDisplayName`; file.create carries the
+//     project's languages, and the ingest fills blank lanes with them. Only the
+//     file.video.set is new to an already-migrated project — a file.create is
+//     a replay there (see the PR's backfill note for names and languages).
+const CONTENT_LOGIC_VERSION = 7
 type MigState = Record<
   string,
   { contentSha?: string; contentLogic?: number; audioSha?: string; audioFastSha?: string }
@@ -387,6 +393,14 @@ function parseNb(file: string | undefined): CodexNotebookFile | undefined {
     return undefined
   }
 }
+/** The languages the checkout's metadata.json records (none when unreadable). */
+function readLanguages(dir: string): CodexProjectLanguages {
+  try {
+    return codexProjectLanguages(JSON.parse(fs.readFileSync(path.join(dir, "metadata.json"), "utf8")))
+  } catch {
+    return {}
+  }
+}
 function buildPairs(dir: string): FilePairInput[] {
   const targets = listByStem(path.join(dir, "files/target"), ".codex")
   const sources = listByStem(path.join(dir, ".project/sourceTexts"), ".source")
@@ -423,6 +437,7 @@ async function ingest(
   events: IngestEvent[],
   eventsOnly = false,
   chunkSize = INGEST_CHUNK,
+  laneLanguages?: CodexProjectLanguages["laneLanguages"],
 ): Promise<void> {
   const secret = process.env.SYNC_SECRET_KEY
   if (!secret) throw new Error("SYNC_SECRET_KEY not set (load .env: `set -a; . ./.env; set +a`)")
@@ -431,6 +446,7 @@ async function ingest(
       projectId,
       events: events.slice(i, i + chunkSize),
       eventsOnly,
+      ...(laneLanguages ? { laneLanguages } : {}),
       // Skip the O(N²) per-cell file-counter recompute; finalizeCounters() runs
       // it once per project after ingest (the single biggest throughput win).
       deferFileCounters: true,
@@ -529,6 +545,7 @@ async function doProject(
   const projectId = projectIdFor(String(p.id), "gitlab")
   const dir = await fetchProject(p.id, true) // content sweep: text only (no LFS)
   const pairs = buildPairs(dir)
+  const languages = readLanguages(dir)
   const events: IngestEvent[] = []
   const idmlPlans: Array<{
     pair: FilePairInput
@@ -552,6 +569,8 @@ async function doProject(
       ...mapFilePairToEvents(pair, {
         projectId,
         projectKey: String(p.id),
+        ...(languages.sourceTag ? { sourceLanguage: languages.sourceTag } : {}),
+        ...(languages.targetTag ? { targetLanguage: languages.targetTag } : {}),
         fallbackAuthor: FALLBACK_AUTHOR,
         fallbackTs: NOW ?? Date.now(),
         ...(assessment ? { idmlAssessment: assessment } : {}),
@@ -653,7 +672,7 @@ async function doProject(
     && artifactFileIds.has(event.fileId)
   ))
   if (prerequisiteEvents.length > 0) {
-    await ingest(projectId, prerequisiteEvents, false)
+    await ingest(projectId, prerequisiteEvents, false, INGEST_CHUNK, languages.laneLanguages)
   }
   for (const plan of idmlPlans) {
     if (!plan.original) {
@@ -678,7 +697,7 @@ async function doProject(
   }
   const prerequisiteIds = new Set(prerequisiteEvents.map((event) => event.id))
   const remainingEvents = newEvents.filter((event) => !prerequisiteIds.has(event.id))
-  await ingest(projectId, remainingEvents, args.eventsOnly)
+  await ingest(projectId, remainingEvents, args.eventsOnly, INGEST_CHUNK, languages.laneLanguages)
   // Deferred file-counters: recompute them once now that all cells are projected.
   if (!args.eventsOnly) await finalizeCounters(projectId)
   let voices = 0

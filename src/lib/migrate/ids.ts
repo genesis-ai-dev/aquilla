@@ -55,6 +55,13 @@ export const fileIdFor = (projectKey: string, relPath: string): string =>
 export const fileCreateEventId = (projectId: string, fileId: string): string =>
   u5(`file-create:${projectId}:${fileId}`)
 
+/** event id for the `file.video.set` that links a migrated subtitle file to
+ *  the film Codex recorded for it (`metadata.videoUrl`). Keyed by the URL, so a
+ *  re-run with the same link is a replay, and a link changed in Codex is a new
+ *  event that moves the file to the new film. */
+export const fileVideoSetEventId = (projectId: string, fileId: string, url: string): string =>
+  u5(`file-video-set:${projectId}:${fileId}:${url}`)
+
 /** event id for the genesis `source.cell.create`. */
 export const sourceCellCreateEventId = (
   projectId: string,

@@ -31,6 +31,37 @@ describe("buildCastAdditions", () => {
     expect(result.voices.every((v) => v.builtIn)).toBe(true)
     expect(result.voices.length).toBe(1)
   })
+
+  it("matches speakers to existing voices without regard to case, so NARRATOR joins the built-in Narrator", () => {
+    let n = 0
+    const result = buildCastAdditions(
+      [
+        { cellId: "c1", speaker: "NARRATOR" },
+        { cellId: "c2", speaker: "TOBIAS" },
+        { cellId: "c3", speaker: "Tobias " },
+        { cellId: "c4", speaker: "narrator" },
+      ],
+      undefined, // a project that never opened Voice Studio: the library is the Narrator preset
+      () => `new-${++n}`,
+    )
+    const narrator = result.voices[0]
+    expect(narrator).toMatchObject({ name: "Narrator", builtIn: true })
+    // One new voice, named as the script first wrote it; no second narrator.
+    expect(result.voices.map((v) => v.name)).toEqual(["Narrator", "TOBIAS"])
+    expect(result.castAssignments).toEqual({ c1: narrator.id, c2: "new-1", c3: "new-1", c4: narrator.id })
+  })
+
+  it("keeps the first voice when the library already holds a case-only twin", () => {
+    const existing: ProjectTtsSettings = {
+      voices: [
+        { id: "v-narrator", name: "Narrator", color: "#000" },
+        { id: "v-shout", name: "NARRATOR", color: "#111" },
+      ],
+    }
+    const result = buildCastAdditions([{ cellId: "c1", speaker: "NARRATOR" }], existing, () => "x")
+    expect(result.voices.map((v) => v.id)).toEqual(["v-narrator", "v-shout"])
+    expect(result.castAssignments).toEqual({ c1: "v-narrator" })
+  })
 })
 
 // AQU-813 regression guard: a Codex project whose audio carries no voice labels

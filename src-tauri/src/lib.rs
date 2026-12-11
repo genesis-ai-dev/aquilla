@@ -10,6 +10,7 @@ mod paratext;
 mod repo_root;
 mod shutdown_guard;
 mod titlebar;
+mod zoom;
 
 use llm_proxy::LlmConfig;
 use tauri::utils::config::BackgroundThrottlingPolicy;
@@ -59,7 +60,11 @@ pub fn run() {
 
     builder
         .menu(about::build_menu)
-        .on_menu_event(about::handle_menu_event)
+        .on_menu_event(|app, event| {
+            if !zoom::handle_menu_event(app, event.id().as_ref()) {
+                about::handle_menu_event(app, event);
+            }
+        })
         .on_window_event(shutdown_guard::handle_window_event)
         .setup(|app| {
             if cfg!(debug_assertions) {
@@ -88,7 +93,9 @@ pub fn run() {
                 // stop flushing until the user brings the window back. Throttle
                 // keeps it running at the hidden-page timer clamp. macOS 14+ only;
                 // ignored elsewhere.
-                .background_throttling(BackgroundThrottlingPolicy::Throttle);
+                .background_throttling(BackgroundThrottlingPolicy::Throttle)
+                // Cmd/Ctrl + "+" and the numpad keys; the View menu owns = - 0.
+                .initialization_script(zoom::KEY_FALLBACK_SCRIPT);
             // macOS: drop the native title strip and let the SPA's top row be the
             // title bar, traffic lights floating over it. y=28 centres them on
             // AppShell's 52px header band; the SPA keeps that corner clear and
@@ -110,6 +117,7 @@ pub fn run() {
                 main_window
             };
             main_window.build()?;
+            zoom::setup(app.handle());
             hot_bundle::start(app.handle());
 
             connectivity::start_connectivity_loop(app.handle().clone());
@@ -147,6 +155,7 @@ pub fn run() {
                     keychain::set_token,
                     keychain::clear_token,
                     titlebar::titlebar_double_click,
+                    zoom::zoom_step,
                     keychain::get_refresh_token,
                     auth::open_auth_browser,
                     auth::cancel_auth_browser,
@@ -193,6 +202,7 @@ pub fn run() {
                     keychain::set_token,
                     keychain::clear_token,
                     titlebar::titlebar_double_click,
+                    zoom::zoom_step,
                     keychain::get_refresh_token,
                     auth::open_auth_browser,
                     auth::cancel_auth_browser,

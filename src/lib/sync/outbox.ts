@@ -14,7 +14,7 @@
  * SPA's write path (the vast majority of real traffic) is unaffected.
  */
 
-import type { CqrsRawEvent } from "./outbox-types"
+import { ELEVATION_HOLD_REASON, type CqrsRawEvent } from "./outbox-types"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import {
   journalTargetCommit,
@@ -1363,4 +1363,8 @@ export async function outboxRecordCountAllOwners(): Promise<number> {
   } catch {
     return 0
   }
+}
+
+export function isAdminVerificationHold(record: OutboxRecord): boolean {
+  return record.status === "pending" && record.lastError?.status === 403 && record.lastError.reason === ELEVATION_HOLD_REASON
 }

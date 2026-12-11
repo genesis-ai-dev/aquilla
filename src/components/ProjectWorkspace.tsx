@@ -226,6 +226,7 @@ import type { FindToggles } from "@/lib/search/workspace-index"
 import type { EditorTableHandle } from "./EditorTable"
 import type { WorkspaceSearchResult } from "@/hooks/useWorkspaceSearch"
 import { StatusBar as StatusBarImpl, statusBarFigure } from "./StatusBar"
+import { isAdminVerificationHold } from "@/lib/sync/outbox"
 import { SyncStatusIndicator } from "./SyncStatusIndicator"
 import { OutboxSyncIndicator } from "./OutboxSyncIndicator"
 import { EditorTable, type BacktranslationActionSource } from "./EditorTable"
@@ -10256,7 +10257,9 @@ export function ProjectWorkspace() {
     reconciler: liveReconciler,
     pendingCount: Math.max(0, outboxPending - outboxFailed),
     failureStreak: outboxFailures,
+    verificationHeld: outboxInspectorRecords.some(row => row.event.projectId === project?.id && isAdminVerificationHold(row)),
   })
+
   // Read the current file list inside the WS connect path without making it a
   // reconnect trigger — otherwise every file-list change (e.g. each batch of a
   // large import landing) tears the socket down and recreates it.

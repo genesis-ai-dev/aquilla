@@ -23,7 +23,10 @@ export const GATE_SWITCHES: Record<string, string>
 /** Whether a green run of `area`'s gate may lift the hold, given the environment. */
 export function gateEnabled(area: string, env?: Record<string, string | undefined>): boolean
 
-/** The holding areas of `areas` not cleared by a passed gate. */
+/** Areas (`ci`, `infra`) whose presence voids every gate credit: the PR edits a workflow that could post its own gate check. */
+export const GATE_FORGING_AREAS: Set<string>
+
+/** The holding areas of `areas` not cleared by a passed gate (no credit at all when a GATE_FORGING_AREAS area is present). */
 export function holdingAreas(areas: string[], passedGates?: string[]): string[]
 
 /** Holding areas in `areas` that have no automated gate in AREA_GATES (e.g. `infra`). */

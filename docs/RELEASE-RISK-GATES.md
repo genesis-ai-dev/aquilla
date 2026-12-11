@@ -160,6 +160,26 @@ change), `risk-label.yml` reports a **`neutral`** Check Run ("Needs a person")
 instead of turning red — so a red check always means something to fix, while
 `passedGates` keeps the hold on until `release:approved` is added.
 
+Who may post a gate's verdict (pen test 2026-12-11). A `success` check run
+from `github-actions` is what lifts a hold, so the token that can post one
+never meets PR code:
+
+- The gate jobs in `risk-label.yml` run the PR's install scripts, tests and
+  planner. They get a read-only token and `persist-credentials: false`.
+  `post-gates` posts every verdict. It runs nothing from the PR, and it
+  diffs the goldens itself from the PR's merge commit. A step later in the
+  same job is not safe either, because PR code can reach it through
+  `$GITHUB_PATH` / `$GITHUB_ENV`.
+- The R2 corpora are fetched with `CLOUDFLARE_API_TOKEN` by the base
+  commit's script and packages, before any PR code runs in that job. That
+  token deploys production.
+- A PR that edits any workflow (`ci` or `infra`) gets no gate credit at all
+  (`GATE_FORGING_AREAS` in `scripts/release-risk.mjs`). GitHub runs a
+  same-repo PR's `pull_request` workflows from the PR's own copy, so such a
+  PR could have posted its own green check.
+- `plan-diff` is still decided by running the PR's own scripts, so it can
+  only ever vouch for `release-tooling`.
+
 Everything else (UI, copy, agent harness, audio, comments, search, …) has
 no area and ships on the next cut unless its walk failed (§3, *Plan*).
 

@@ -100,6 +100,11 @@ import { AgentWorkbench, type AgentWorkbenchProps } from "./AgentWorkbench"
 import { AgentDockPanel } from "@/components/AgentDockPanel"
 import { fetchContextualRuns } from "@/lib/contextual/transport"
 import { resetTeamConversationsForTesting } from "@/lib/agent/team-conversations"
+import {
+  resetProjectTargetLanesForTests,
+  setProjectLaneHint,
+  setProjectTargetLanes,
+} from "@/lib/sync/project-target-lanes"
 
 const PROJECT = `wb-test-${Math.random().toString(36).slice(2)}`
 
@@ -284,6 +289,7 @@ beforeAll(() => {
 beforeEach(() => {
   agentSessionStore(PROJECT, "alice").reset()
   resetTeamConversationsForTesting()
+  resetProjectTargetLanesForTests()
   // EditorModeToggle reads the md breakpoint for its mode labels (AQU-980).
   vi.stubGlobal("matchMedia", vi.fn().mockImplementation(() => ({
     matches: true,
@@ -527,6 +533,60 @@ describe("AgentWorkbench review loop", () => {
     expect(screen.queryByText("∅", { selector: ".flex.min-w-0 *" })).not.toBeInTheDocument()
   })
 
+  /**
+   * AQU-2865: the drafts a run staged without a lane (the server stripped
+   * `laneId`/`targetLang` whenever the run named none) could not be accepted
+   * at all: `enqueueEvents` refused the lane-less write and the rejection was
+   * swallowed, so Accept looked like a dead button.
+   */
+  it("accepts drafts staged with no lane on a project with one target language", async () => {
+    setProjectTargetLanes(PROJECT, [{ id: "lane-it", legacyTag: "it" }])
+    await primeSessionWithDraftRun()
+    render(<AgentWorkbench {...workbenchProps()} />)
+    fireEvent.click(screen.getByRole("tab", { name: "Review drafts" }))
+
+    fireEvent.click(screen.getByRole("button", { name: /Accept remaining/ }))
+
+    await waitFor(() => expect(screen.getAllByText("✓ accepted")).toHaveLength(2))
+    expect(screen.queryByTestId("working-set-apply-error")).not.toBeInTheDocument()
+  })
+
+  it("accepts lane-less drafts into the lane the person is working in", async () => {
+    setProjectTargetLanes(PROJECT, [
+      { id: "lane-es", legacyTag: "es" },
+      { id: "lane-it", legacyTag: "it" },
+    ])
+    setProjectLaneHint(PROJECT, { laneId: "lane-it", targetLang: "it" })
+    await primeSessionWithDraftRun()
+    render(<AgentWorkbench {...workbenchProps()} />)
+    fireEvent.click(screen.getByRole("tab", { name: "Review drafts" }))
+
+    fireEvent.click(screen.getByRole("button", { name: /Accept remaining/ }))
+
+    await waitFor(() => expect(screen.getAllByText("✓ accepted")).toHaveLength(2))
+  })
+
+  it("says so and keeps the rows pending when an accept cannot be applied", async () => {
+    // Two languages and no active lane: the drafts name none, so there is no
+    // answer — and the person must be told rather than left clicking.
+    setProjectTargetLanes(PROJECT, [
+      { id: "lane-es", legacyTag: "es" },
+      { id: "lane-it", legacyTag: "it" },
+    ])
+    await primeSessionWithDraftRun()
+    render(<AgentWorkbench {...workbenchProps()} />)
+    fireEvent.click(screen.getByRole("tab", { name: "Review drafts" }))
+
+    fireEvent.click(screen.getByRole("button", { name: /Accept remaining/ }))
+
+    const alert = await screen.findByTestId("working-set-apply-error")
+    expect(alert).toHaveTextContent(/Nothing was applied/)
+    expect(alert).toHaveTextContent(/which language/)
+    // Still pending: nothing was decided, so they can be accepted again.
+    expect(screen.queryByText("✓ accepted")).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Accept remaining/ })).toBeEnabled()
+  })
+
   it("undo flips accepted rows to undone and restores the pre-draft value", async () => {
     await primeSessionWithDraftRun()
     render(<AgentWorkbench {...workbenchProps()} />)
@@ -650,7 +710,7 @@ describe("AgentWorkbench editor chrome (AQU-980)", () => {
     expect(agentMode.compareDocumentPosition(chatOptions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     fireEvent.click(textTab)
     expect(onLensChange).toHaveBeenCalledWith("text")
-    expect(within(row).queryByRole("button", { name: "Collapse Agent pane" })).not.toBeInTheDocument()
+    expect(within(row).queryByRole("button", { name: "Collapse agent pane" })).not.toBeInTheDocument()
     expect(within(row).queryByTestId("file-options-menu")).not.toBeInTheDocument()
   })
 
@@ -681,7 +741,7 @@ describe("AgentWorkbench editor chrome (AQU-980)", () => {
     render(<AgentWorkbench {...workbenchProps()} onCollapse={onCollapse} />)
 
     const header = screen.getByTestId("agent-toolbar-row")
-    const collapse = within(header).getByRole("button", { name: "Collapse Agent pane" })
+    const collapse = within(header).getByRole("button", { name: "Collapse agent pane" })
     expect(collapse).not.toHaveTextContent("Collapse")
     expect(within(header).getByRole("link", { name: "Back to editor" })).toBeInTheDocument()
     fireEvent.click(collapse)

@@ -271,6 +271,30 @@ describe("admin authenticator", () => {
     expect(deployment(context("https://branch-a.example"))).not.toBe(deployment(context("https://branch-b.example")))
     expect(deployment(context("https://branch-a.example/path"))).toBe(deployment(context("https://branch-a.example")))
   })
+  // [Pen test] Auth & session (2026-12-07): see utils/rate-limit.ts. The burst
+  // window is aged out by hand to stand in for the day passing.
+  it("caps wrong six-digit codes over the day, and still takes a recovery code", async () => {
+    const s = await enroll()
+    const step = Math.floor(Date.now() / 30000)
+    const live = await Promise.all([-1, 0, 1].map((d) => totp(s.secret, step + d)))
+    const wrong = ["000000", "111111", "222222", "333333"].find((c) => !live.includes(c))!
+    const ageBurstWindow = () =>
+      env.AQUILLA_PG.prepare(
+        "UPDATE admin_totp_attempts SET started_at=now()-interval '6 minutes'",
+      ).run()
+    for (let i = 0; i < 20; i++) {
+      if (i % 5 === 0) await ageBurstWindow()
+      expect((await call("totp/verify", { code: wrong })).status).toBe(400)
+    }
+    await ageBurstWindow()
+    // enroll() used the current step, so the next one is the fresh right code.
+    const right = await call("totp/verify", { code: await totp(s.secret, step + 1) })
+    expect(right.status).toBe(429)
+    expect(await right.json()).toEqual({ error: "rate_limited" })
+    expect(
+      (await call("totp/verify", { code: s.recoveryCodes[0], recovery: true })).status,
+    ).toBe(200)
+  })
   it("limits attempts even with a valid admin session", async () => {
     const s = await enroll()
     for (let i = 0; i < 7; i++)

@@ -12,7 +12,7 @@
 
 import { credentialAllowsOrganization } from '../../../db/shared/api-credentials'
 import { ExternalError } from './errors'
-import { uploadArtifact } from './mcp-artifact-upload'
+import { createUploadUrl, uploadArtifact } from './mcp-artifact-upload'
 import type { ExternalErrorCode } from './errors'
 import { REQUIRED_ROLE, ROLE } from '../events/role-policy'
 import { assertCredentialScope } from './token-bridge'
@@ -32,7 +32,10 @@ import { handleExternalQualityRequest } from './quality-routes'
 import { handleExternalChangesetsRequest } from './changesets-route'
 import { handleExternalTranscriptionRequest } from './transcription-route'
 import { listProjectsForCredential } from './projects-list'
+import { decodeCursor, encodeCursor } from './pagination'
 import { loadProjectDetail } from './project-detail'
+import { ORG_MEMBER_COMMAND_KINDS } from './commands-org-members'
+import { listOrgMembers, ORG_MEMBERS_READ_FLOOR, resolveOrgMemberLevel } from './org-members-read'
 import { listOrgsForCredential } from './orgs-list'
 import { claimSupportAccess, PLATFORM_ROLE_LEVEL } from './support-access'
 import { MAX_SEARCH_PROJECTS } from './search-reads'
@@ -292,7 +295,7 @@ function getCapabilities(cred: ApiCredentialContext): McpToolResult {
       // original bytes FIRST, then let the server's built-in parsers turn them
       // into a staged, human-approvable changeset.
       workflow: [
-        '1. Upload the ORIGINAL file bytes via REST: POST .../projects/:projectId/artifacts with headers "Authorization: Bearer aqk_..." and "x-artifact-name: <filename>" (body = raw bytes). Upload is REST-only — MCP JSON-RPC cannot carry binary; from Claude Code, curl it. This preserves the original in storage for round-trip export.',
+        '1. Upload the ORIGINAL file bytes via REST: POST .../projects/:projectId/artifacts with headers "Authorization: Bearer aqk_..." and "x-artifact-name: <filename>" (body = raw bytes). From MCP, call create_upload_url and curl the bytes to the URL it returns (upload_artifact only takes small files inline). This preserves the original in storage for round-trip export.',
         '2. preview_import { projectId, artifactId } — the server parses with its built-in importers and returns totalCells + the first 10 cells, WITHOUT staging. Pass fileType to override detection.',
         '3. prepare_import (same arguments) — parses again and stages a PlanImport changeset linking the artifact; returns { changesetId, digest, summary, mode, approvalUrl? }.',
         '4. confirm_changeset as usual (ask mode: a human approves at the approvalUrl first).',
@@ -303,7 +306,7 @@ function getCapabilities(cred: ApiCredentialContext): McpToolResult {
         'Formats in clientOnlyFormats need DOM/browser parsers and are not yet server-' +
         'parseable — import those through the in-app Import dialog, or parse them yourself ' +
         'and stage raw PlanImport cells over REST. Limits: artifact uploads max ' +
-        `${MAX_ARTIFACT_BYTES} bytes (25MB); imports max ${PLAN_IMPORT_MAX_CELLS} cells ` +
+        `${MAX_ARTIFACT_BYTES} bytes (64MiB); imports max ${PLAN_IMPORT_MAX_CELLS} cells ` +
         'per changeset. A multi-book USFM artifact parses into one file per book — stage ' +
         'each book separately via resultIndex.',
     },
@@ -415,6 +418,35 @@ function getCapabilities(cred: ApiCredentialContext): McpToolResult {
         'command\'s projectId must equal the changeset\'s. Receipt shape: { credentialId, ' +
         'channel, changesetId, command: "Membership", appliedAt, projectId, membership[] }.',
     },
+    // AQU-2662: the ORG half of governance. Separate from `membership` above
+    // because almost nothing carries over — a different roster, a different
+    // floor, a different scope rule, and a reach that spans every project in
+    // the org rather than one.
+    orgMembership: {
+      readTool: 'list_org_members',
+      mcpStagingTool: 'prepare_translations',
+      commitTool: 'confirm_changeset',
+      commandKinds: ORG_MEMBER_COMMAND_KINDS,
+      note:
+        'Read the org roster with list_org_members, then stage AddOrgMember / SetOrgRole / ' +
+        'RemoveOrgMember via prepare_translations\'s `commands` argument and commit with ' +
+        'confirm_changeset. Receipt-only (a plain org_members row write, not an event). ' +
+        'People are named by USERNAME. Every one of these requires org OWNER (700) on the ' +
+        'TARGET org and each must be the SOLE command in its changeset; prepare ALWAYS ' +
+        'stages them in ask-mode regardless of the credential\'s mode, because staffing an ' +
+        'org is exactly the class of change that must pass a human at the approvalUrl. A ' +
+        'project-scoped credential can never reach this surface at all (scope_denied), and ' +
+        'the changeset URL\'s project id is only where the plan is filed \u2014 it is not the ' +
+        'thing being changed. Refusals, all permission_denied: below OWNER on the target ' +
+        'org, granting a role above your own, targeting yourself, or demoting/removing the ' +
+        'organization\'s owner seat or its last remaining owner. list_org_members\'s ' +
+        '`direct` field picks the command (AddOrgMember needs no org_members row, SetOrgRole ' +
+        'and RemoveOrgMember need one) and its `orgOwner` field marks the seat none of them ' +
+        'can touch. An org role reaches EVERY project in the org, so to confine an org ' +
+        'maintainer to N projects you RemoveOrgMember once and then InviteMember on each of ' +
+        'the N projects \u2014 two changesets, two approvals, because org and project ' +
+        'membership commands never share one.',
+    },
     multiLanguage: {
       note:
         'A project holds a source lane and any number of target lanes. Each lane has an id, ' +
@@ -520,12 +552,19 @@ async function listProjects(
   }
   // Shared with REST GET /api/v1/external/projects (projects-list.ts) so the
   // two adapters can never drift.
-  const projects = await listProjectsForCredential(
+  const offset = decodeCursor(str(args, 'cursor'))
+  const { projects, total } = await listProjectsForCredential(
     env.AQUILLA_PG,
     cred,
-    { ...(orgId !== undefined ? { orgId } : {}), tool: 'list_projects' },
+    {
+      ...(orgId !== undefined ? { orgId } : {}),
+      ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
+      offset,
+      tool: 'list_projects',
+    },
   )
-  return ok({ projects })
+  const seen = offset + projects.length
+  return ok({ projects, total, nextCursor: seen < total ? encodeCursor(seen) : null })
 }
 
 async function getProject(
@@ -994,6 +1033,48 @@ async function listMembers(
   const projectId = str(args, 'projectId')
   if (!projectId) return fail('validation_failed', 'projectId is required')
   return runRead(env, token, `${encodeURIComponent(projectId)}/members`)
+}
+
+/** The ORG roster (AQU-2662). Unlike listMembers this does not delegate to the
+ *  REST route: it reads through the same shared listOrgMembers the route does,
+ *  the way list_orgs / list_projects pair with their routes through
+ *  orgs-list.ts / projects-list.ts. */
+async function listOrgMembersTool(
+  env: ExternalEnv,
+  cred: ApiCredentialContext,
+  args: Record<string, unknown>,
+): Promise<McpToolResult> {
+  if (!env.AQUILLA_PG) return fail('job_failed', 'AQUILLA_PG not configured')
+  const raw = str(args, 'orgId')
+  if (raw === undefined) return fail('validation_failed', 'orgId is required')
+  // Same refusal as the write half: org governance is out of reach for a
+  // project-scoped credential.
+  if (cred.projectId != null) {
+    return fail('scope_denied', 'a project-scoped credential cannot read the org membership roster')
+  }
+  const orgId = Number(raw)
+  if (!Number.isInteger(orgId)) return fail('validation_failed', 'orgId must be an integer org id')
+  if (!credentialAllowsOrganization(cred, String(orgId))) {
+    return fail('scope_denied', 'credential is not scoped to this org')
+  }
+  const callerLevel = await resolveOrgMemberLevel(env.AQUILLA_PG, orgId, cred.userId)
+  if (callerLevel == null || callerLevel < ORG_MEMBERS_READ_FLOOR) {
+    return fail(
+      'permission_denied',
+      'org role owner is required to read the org membership roster',
+      // Nested under `details` so this denial is byte-identical to the REST
+      // route's (org-read-routes.ts), which callers may already branch on.
+      { details: { requiredRole: ORG_MEMBERS_READ_FLOOR } },
+    )
+  }
+  const roster = await listOrgMembers(env.AQUILLA_PG, orgId)
+  if (!roster) return fail('not_found', `org ${orgId} not found`)
+  return ok({
+    data: roster.members,
+    total: roster.total,
+    truncated: roster.truncated,
+    nextCursor: null,
+  })
 }
 
 async function readTermConsistency(
@@ -1687,6 +1768,8 @@ export async function callTool(
       return listTerms(env, token, args)
     case 'list_members':
       return listMembers(env, token, args)
+    case 'list_org_members':
+      return listOrgMembersTool(env, cred, args)
     case 'prepare_translations':
       return prepareTranslations(env, token, args, ctx)
     case 'patch_settings':
@@ -1699,6 +1782,8 @@ export async function callTool(
       return regenerateBriefSummaryTool(env, token, args, ctx)
     case 'upload_artifact':
       return uploadArtifact(env, token, args)
+    case 'create_upload_url':
+      return createUploadUrl(env, cred, args)
     case 'preview_import':
       return runParseArtifact(env, token, args, false)
     case 'prepare_import':

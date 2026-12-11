@@ -27,6 +27,17 @@ import { AGENT_REQUIRED_ROLE, ROLE_NAME } from "./schema-card"
 import { loadLintRules, lintDraft, rulesForLane } from "./lint"
 import { cellEditingFloorFromSettings, isCellEditingKind } from "../../../../db/shared/cell-editing-floor"
 import { withOrgMediaDefaults } from "../../../../db/shared/media-setting-defaults"
+import { loadLaneGrants } from "../../../../db/shared/lane-visibility"
+import {
+  DEFAULT_SOURCE_TEXT_FLOOR,
+  effectiveSourceTextFloor,
+  sourceTextAuthorityLevel,
+} from "../../../../db/shared/source-text-floor"
+import { loadVirtualSourceFile, type ManifestR2Bucket } from "../../../../db/shared/virtual-source-store"
+
+function isSourceTextEditKind(kind: string): boolean {
+  return kind === "source.cell.commit" || kind === "source.cell.visibility.set"
+}
 
 // ── Wire contract (must match the plan doc byte-for-byte) ───────────────────
 
@@ -90,6 +101,9 @@ export interface EmitStageContext {
   runId: string
   projectId: string
   roleLevel: number
+  /** The person the agent acts for. Used to count a language-lane grant
+   *  toward the source-text floor. Absent in tests that do not stage one. */
+  userId?: number
   /** Focused file/cell for :file / :cell resolution. */
   fileId?: string
   cellId?: string
@@ -101,6 +115,8 @@ export interface EmitStageContext {
   /** AQU-1670: optional telemetry sink for the stage-outcome event. Never
    *  awaited and never load-bearing — a throwing sink cannot fail a batch. */
   onStageOutcome?: StageOutcomeSink
+  /** AQU-2459 Phase B: R2 bucket for hydrating virtual source cells. */
+  r2?: ManifestR2Bucket
 }
 
 interface RawEmitEvent {
@@ -201,6 +217,7 @@ async function fetchCellPair(
   fileId: string,
   cellId: string,
   laneId: string | null,
+  r2?: ManifestR2Bucket,
 ): Promise<CellPair> {
   const { results } = await db
     .prepare(
@@ -210,7 +227,20 @@ async function fetchCellPair(
     )
     .bind(projectId, fileId, cellId, laneId)
     .all<CellRow>()
-  return splitPair(results ?? [])
+  const pair = splitPair(results ?? [])
+  if (!pair.source && r2) {
+    const vFile = await loadVirtualSourceFile(db, r2, projectId, fileId)
+    const vRow = vFile?.byCellId.get(cellId)
+    if (vRow && vRow.tombstoned_at == null) {
+      pair.source = {
+        side: "source",
+        event_id: vRow.event_id,
+        value: vRow.value,
+        canonical_ref: vRow.canonical_ref,
+      }
+    }
+  }
+  return pair
 }
 
 // ── Batched cell reads (AQU-1670) ───────────────────────────────────────────
@@ -243,6 +273,7 @@ async function fetchCellPairChunk(
   projectId: string,
   laneId: string | null,
   cells: readonly { fileId: string; cellId: string }[],
+  r2?: ManifestR2Bucket,
 ): Promise<Map<string, CellPair>> {
   const placeholders = cells.map(() => "(?, ?)").join(", ")
   const binds: unknown[] = [projectId, laneId]
@@ -271,9 +302,33 @@ async function fetchCellPairChunk(
   // or a cell that genuinely does not exist (the common `target.cell.create`
   // collision check) would fall back to its own query every time.
   const pairs = new Map<string, CellPair>()
+  const missingSourceFileIds = new Set<string>()
   for (const c of cells) {
     const key = pairKey(c.fileId, c.cellId)
-    pairs.set(key, splitPair(rowsByCell.get(key) ?? []))
+    const pair = splitPair(rowsByCell.get(key) ?? [])
+    pairs.set(key, pair)
+    if (!pair.source) missingSourceFileIds.add(c.fileId)
+  }
+
+  if (r2 && missingSourceFileIds.size > 0) {
+    const loaded = await Promise.all(
+      [...missingSourceFileIds].map(async (fid) => [fid, await loadVirtualSourceFile(db, r2, projectId, fid)] as const),
+    )
+    const vFileById = new Map(loaded)
+    for (const c of cells) {
+      const key = pairKey(c.fileId, c.cellId)
+      const pair = pairs.get(key)
+      if (!pair || pair.source) continue
+      const vRow = vFileById.get(c.fileId)?.byCellId.get(c.cellId)
+      if (vRow && vRow.tombstoned_at == null) {
+        pair.source = {
+          side: "source",
+          event_id: vRow.event_id,
+          value: vRow.value,
+          canonical_ref: vRow.canonical_ref,
+        }
+      }
+    }
   }
   return pairs
 }
@@ -286,6 +341,7 @@ async function prefetchCellPairs(
   projectId: string,
   laneId: string | null,
   cells: readonly { fileId: string; cellId: string }[],
+  r2?: ManifestR2Bucket,
 ): Promise<{ pairs: Map<string, CellPair>; failed: boolean }> {
   const pairs = new Map<string, CellPair>()
   if (cells.length === 0) return { pairs, failed: false }
@@ -296,7 +352,7 @@ async function prefetchCellPairs(
     let ok = false
     for (let attempt = 0; attempt < PREFETCH_ATTEMPTS; attempt++) {
       try {
-        for (const [key, pair] of await fetchCellPairChunk(db, projectId, laneId, chunk)) {
+        for (const [key, pair] of await fetchCellPairChunk(db, projectId, laneId, chunk, r2)) {
           pairs.set(key, pair)
         }
         ok = true
@@ -335,6 +391,7 @@ class CellPairReader {
     private readonly projectId: string,
     private readonly laneId: string | null,
     private readonly pairs: Map<string, CellPair>,
+    private readonly r2?: ManifestR2Bucket,
   ) {
     this.prefetched = pairs.size
   }
@@ -344,7 +401,7 @@ class CellPairReader {
     const hit = this.pairs.get(key)
     if (hit) return hit
     this.fallbackQueries++
-    const pair = await fetchCellPair(this.db, this.projectId, fileId, cellId, this.laneId)
+    const pair = await fetchCellPair(this.db, this.projectId, fileId, cellId, this.laneId, this.r2)
     this.pairs.set(key, pair)
     return pair
   }
@@ -355,9 +412,45 @@ type Verdict =
   | { kind: "rejected"; reason: string }
   | { kind: "stale"; reason: string }
 
-/** AQU-1068: the project's cell-editing tier, or null for nobody. Best-effort
- *  in the same sense as the lint rules — but failing CLOSED, because the
- *  refusing answer is the safe one here. */
+/** AQU-2647: the source-text floor and this caller's clearance. Fail closed to Maintainer. */
+async function loadSourceTextGate(
+  db: AquillaDb,
+  ctx: EmitStageContext,
+): Promise<{ floor: number; authority: number }> {
+  let floor = DEFAULT_SOURCE_TEXT_FLOOR
+  try {
+    const row = await db
+      .prepare(
+        `SELECT ps.settings AS project_settings, os.settings AS org_settings
+           FROM (SELECT ?::text AS id) q
+           LEFT JOIN project_settings ps ON ps.project_id = q.id
+           LEFT JOIN projects p ON p.id = q.id
+           LEFT JOIN org_settings os ON os.org_id = p.org_id`,
+      )
+      .bind(ctx.projectId)
+      .first<{ project_settings: string | null; org_settings: string | null }>()
+    const project = row?.project_settings ? JSON.parse(row.project_settings) : null
+    const org = row?.org_settings ? JSON.parse(row.org_settings) : null
+    floor = effectiveSourceTextFloor(project?.sourceTextFloor, org?.sourceTextFloor)
+  } catch {
+    floor = DEFAULT_SOURCE_TEXT_FLOOR
+  }
+  let authority = ctx.roleLevel
+  if (ctx.userId != null && ctx.roleLevel < DEFAULT_SOURCE_TEXT_FLOOR) {
+    try {
+      const grants = await loadLaneGrants(db, ctx.projectId, ctx.userId)
+      authority = sourceTextAuthorityLevel({
+        projectRole: ctx.roleLevel,
+        laneLevels: grants.map((grant) => grant.level),
+      })
+    } catch {
+      authority = ctx.roleLevel
+    }
+  }
+  return { floor, authority }
+}
+
+/** AQU-1068: the project's cell-editing tier, or null for nobody. Fail closed. */
 async function loadCellEditingFloor(db: AquillaDb, projectId: string): Promise<number | null> {
   try {
     // AQU-1768: a project with no tier of its own follows its org's default.
@@ -379,6 +472,78 @@ async function loadCellEditingFloor(db: AquillaDb, projectId: string): Promise<n
   }
 }
 
+/**
+ * Kinds whose projection writes a row keyed by lane (the client's
+ * LANE_ADDRESSED_KINDS, src/lib/sync/events-emit.ts). Staging one without a
+ * lane on a project that HAS lanes produces a draft nobody can apply.
+ */
+const LANE_ADDRESSED_KINDS = new Set<string>([
+  "target.cell.create",
+  "target.cell.commit",
+  "target.cell.delete",
+  "target.cell.reorder",
+  "target.cell.repin",
+  "cell.validate",
+  "cell.unvalidate",
+])
+
+/**
+ * AQU-2865: the lane this run's target writes belong to.
+ *
+ * `ctx.lane` is whatever the run request named, and naming it is OPTIONAL —
+ * several senders omitted it. `resolveLaneIdOrTag` then resolves to no lane,
+ * the staged `target.cell.*` payloads have their `laneId`/`targetLang` DELETED
+ * (below), and the client refuses the accept: `TargetLaneUnresolvedError`,
+ * "names no lane of this project". The draft was unapplicable forever.
+ *
+ * A lane the run did not name is therefore resolved against the project:
+ *  - no target lane row at all → lane-less is correct, the write mints the
+ *    `''` bridge lane in its own batch (AQU-1594 / AQU-1615);
+ *  - exactly one live target lane → that lane, the only possible answer;
+ *  - anything else → UNRESOLVED, and every lane-addressed event in the batch
+ *    is refused with that reason. Staging a lane-less one would strand it
+ *    again, and choosing among several would put a draft in a language nobody
+ *    asked for; the model is told to ask instead.
+ */
+async function resolveRunLane(
+  db: AquillaDb,
+  projectId: string,
+  requested: string,
+  needed: boolean,
+): Promise<{ lane: ResolvedLane; laneUnresolved: string | null }> {
+  const named = await resolveLaneIdOrTag(db, projectId, requested)
+  // A run that NAMED a lane keeps what it named, resolved or not: the route
+  // already refuses an unknown lane (400), and substituting a different lane
+  // here would write a draft into a language the run did not ask for.
+  if (named.laneId || !needed || requested.trim() !== "") {
+    return { lane: named, laneUnresolved: null }
+  }
+  const { results } = await db
+    .prepare(
+      `SELECT id, legacy_tag, archived_at FROM lanes
+        WHERE project_id = ? AND role = 'target'
+        ORDER BY position, id`,
+    )
+    .bind(projectId)
+    .all<{ id: string; legacy_tag: string | null; archived_at: string | Date | null }>()
+  const rows = results ?? []
+  if (rows.length === 0) return { lane: named, laneUnresolved: null }
+  const live = rows.filter((row) => row.archived_at == null)
+  if (live.length === 1) {
+    return {
+      lane: { laneId: live[0].id, targetLang: live[0].legacy_tag ?? "" },
+      laneUnresolved: null,
+    }
+  }
+  return {
+    lane: named,
+    laneUnresolved:
+      live.length === 0
+        ? "this run names no target language and every target language on this project is archived — ask the user which language to translate into"
+        : `this run names no target language and this project has ${live.length} — ask the user which language to translate into, then re-send the write for that language`,
+  }
+}
+
 async function stageOne(
   /** AQU-1670: batch-prefetched cell reads; see CellPairReader. */
   pairs: CellPairReader,
@@ -392,6 +557,12 @@ async function stageOne(
   cellEditingFloor: number | null | undefined,
   /** Resolved once per batch. `laneId` keys cell reads; `targetLang` is the legacy tag. */
   lane: ResolvedLane,
+  /** AQU-2865: why the run's lane could not be resolved, or null. A
+   *  lane-addressed kind is refused rather than staged lane-less. */
+  laneUnresolved: string | null,
+  /** AQU-2647: the source-text floor, and the caller's clearance for it.
+   *  Undefined when the batch does not edit source text. */
+  sourceText?: { floor: number; authority: number },
 ): Promise<Verdict> {
   if (typeof raw !== "object" || raw === null || typeof raw.kind !== "string") {
     return { kind: "rejected", reason: "each event needs a string `kind`" }
@@ -403,7 +574,27 @@ async function stageOne(
   if (floor === undefined) {
     return { kind: "rejected", reason: `unknown event kind "${kind}"` }
   }
-  if (ctx.roleLevel < floor) {
+
+  // AQU-2865: a write that lands in a lane may not be staged without one.
+  if (laneUnresolved !== null && LANE_ADDRESSED_KINDS.has(kind)) {
+    return { kind: "rejected", reason: laneUnresolved }
+  }
+  // AQU-2647: a language-lane grant counts toward editing source text. The
+  // static floor is Contributor; the project's tier is what decides.
+  if (sourceText != null && isSourceTextEditKind(kind)) {
+    if (sourceText.authority < floor) {
+      return {
+        kind: "rejected",
+        reason: `role too low: ${kind} requires ${ROLE_NAME[floor] ?? floor} (${floor}), you act as ${ROLE_NAME[sourceText.authority] ?? sourceText.authority} (${sourceText.authority})`,
+      }
+    }
+    if (sourceText.authority < sourceText.floor) {
+      return {
+        kind: "rejected",
+        reason: `role too low to edit source text (${kind})`,
+      }
+    }
+  } else if (ctx.roleLevel < floor) {
     return {
       kind: "rejected",
       reason: `role too low: ${kind} requires ${ROLE_NAME[floor] ?? floor} (${floor}), you act as ${ROLE_NAME[ctx.roleLevel] ?? ctx.roleLevel} (${ctx.roleLevel})`,
@@ -526,6 +717,14 @@ async function stageOne(
     // Provenance injection (AQU-292), same as target.cell.commit.
     payload.ai_suggestion = true
     payload.agent_run_id = ctx.runId
+    // AQU-2865: a target row is minted IN a lane, so the create carries the
+    // run's lane the same way the commit below does.
+    if (kind === "target.cell.create") {
+      if (lane.laneId) payload.laneId = lane.laneId
+      else delete payload.laneId
+      if (lane.targetLang) payload.targetLang = lane.targetLang
+      else delete payload.targetLang
+    }
   } else if (needsCell || kind === "comment.create") {
     if (needsCell && (!fileId || !cellId)) {
       return { kind: "rejected", reason: `${kind} needs fileId and cellId` }
@@ -733,7 +932,12 @@ export async function stageEvents(
   const anyCommit = rawEvents.some(
     (r) => (r as RawEmitEvent)?.kind === "target.cell.commit",
   )
-  const lane = await resolveLaneIdOrTag(db, ctx.projectId, ctx.lane)
+  // AQU-2865: the run's lane must be a real lane before any lane-addressed
+  // event is staged, so the fallback lookup runs only when one is present.
+  const anyLaneAddressed = rawEvents.some(
+    (r) => typeof (r as RawEmitEvent)?.kind === "string" && LANE_ADDRESSED_KINDS.has((r as RawEmitEvent).kind as string),
+  )
+  const { lane, laneUnresolved } = await resolveRunLane(db, ctx.projectId, ctx.lane, anyLaneAddressed)
   const lintRules = anyCommit ? rulesForLane(await loadLintRules(db, ctx.projectId), lane.targetLang) : []
   const lintLines: string[] = []
 
@@ -743,6 +947,10 @@ export async function stageEvents(
     (r) => typeof (r as RawEmitEvent)?.kind === "string" && isCellEditingKind((r as RawEmitEvent).kind as string),
   )
   const cellEditingFloor = anyCellEditing ? await loadCellEditingFloor(db, ctx.projectId) : undefined
+  const anySourceText = rawEvents.some(
+    (r) => typeof (r as RawEmitEvent)?.kind === "string" && isSourceTextEditKind((r as RawEmitEvent).kind as string),
+  )
+  const sourceText = anySourceText ? await loadSourceTextGate(db, ctx) : undefined
 
   // AQU-1670: ONE read for every cell the batch names, BEFORE the per-event
   // loop. This is what keeps staging flat in cell count instead of one
@@ -752,15 +960,16 @@ export async function stageEvents(
     ctx.projectId,
     lane.laneId,
     collectBatchCells(rawEvents, ctx),
+    ctx.r2,
   )
-  const pairs = new CellPairReader(db, ctx.projectId, lane.laneId, prefetch.pairs)
+  const pairs = new CellPairReader(db, ctx.projectId, lane.laneId, prefetch.pairs, ctx.r2)
 
   for (let i = 0; i < rawEvents.length; i++) {
     const raw = rawEvents[i] as RawEmitEvent
     const kind = typeof raw?.kind === "string" ? raw.kind : "?"
     let verdict: Verdict
     try {
-      verdict = await stageOne(pairs, raw, ctx, cellEditingFloor, lane)
+      verdict = await stageOne(pairs, raw, ctx, cellEditingFloor, lane, laneUnresolved, sourceText)
     } catch (err) {
       verdict = { kind: "rejected", reason: `stage error: ${err instanceof Error ? err.message : String(err)}` }
     }

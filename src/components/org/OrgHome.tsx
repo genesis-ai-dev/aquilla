@@ -1,3 +1,4 @@
+import { usePlatformAdmin } from "@/hooks/usePlatformAdmin"
 import { useEffect, useMemo, useState } from "react"
 import { ATTENTION_PROJECT_SORT } from "@/lib/org/project-list-sort"
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom"
@@ -171,13 +172,23 @@ function useOrgSummaryColumns(): ColumnDef<OrgPortfolioSummary>[] {
 }
 
 export function OrgHome() {
-  const { offline } = useActiveOrg()
+  const orgContext = useActiveOrg()
+  const sessionState = useFrontierSession()
   // Desktop, offline: the dashboard's rollups are server-only.
-  return offline ? <OfflineProjectsPage orgId={null} /> : <OrgHomeOnline />
+  if (orgContext.offline) return <OfflineProjectsPage orgId={null} />
+  // A directory page, its cursor and pending invitations belong to one
+  // authenticated scope. Drop them together before painting another scope.
+  const memberIds = orgContext.orgs.map(org => org.id).sort((a, b) => a - b)
+  const scope = JSON.stringify([sessionState.session?.jwt, memberIds])
+  return <OrgHomeDashboard key={scope} orgContext={orgContext} sessionState={sessionState} />
 }
 
-function OrgHomeOnline() {
+function OrgHomeDashboard({ orgContext, sessionState }: {
+  orgContext: ReturnType<typeof useActiveOrg>
+  sessionState: ReturnType<typeof useFrontierSession>
+}) {
   const { t } = useI18n()
+  const { isAdmin, loading: adminLoading } = usePlatformAdmin()
   const orgSummaryColumns = useOrgSummaryColumns()
   const {
     orgs,
@@ -191,8 +202,8 @@ function OrgHomeOnline() {
     refresh,
     refreshAccessibleProjects,
     retryOrgLoad,
-  } = useActiveOrg()
-  const { session, loading: sessionLoading } = useFrontierSession()
+  } = orgContext
+  const { session, loading: sessionLoading } = sessionState
   const navigate = useNavigate()
   const location = useLocation()
   // AQU-864: this component is mounted at `/orgs/all`. The landing guard must
@@ -211,7 +222,12 @@ function OrgHomeOnline() {
     () => [...new Set([...orgs, ...guestOrgs].map((org) => org.id))].sort((a, b) => a - b),
     [orgs, guestOrgs],
   )
-  const portfolioScopeKey = !jwt || orgLoading || accessibleProjectsLoading
+  const landing = isAllOrgsRoute && !isAdmin
+    ? resolveAllOrgsLanding({ orgs, accessibleProjects, orgsError, accessibleProjectsError })
+    : null
+  // A one-membership redirect is only known once foreign project grants settle.
+  const showsPortfolio = isAdmin || !isAllOrgsRoute || landing?.kind === "portfolio"
+  const portfolioScopeKey = !jwt || orgLoading || accessibleProjectsLoading || !showsPortfolio
     ? null
     : `all:${portfolioOrgIds.join(",")}`
 
@@ -223,6 +239,7 @@ function OrgHomeOnline() {
   // first-load state from it prevents a post-render effect from painting an
   // empty portfolio as real data before its request has even started.
   const [resolvedPortfolioScopeKey, setResolvedPortfolioScopeKey] = useState<string | null>(null)
+  const [summaryAttempt, setSummaryAttempt] = useState(0)
   const [error, setError] = useState<string | null>(null)
   // AQU-864: the no-organization empty state needs a working action; without a
   // real org there is nothing to create a project in, so the offer is the org.
@@ -236,9 +253,14 @@ function OrgHomeOnline() {
     () => new Map(accessibleProjects.map((project) => [project.id, project.pm ?? null])),
     [accessibleProjects],
   )
+  const [directoryAttempt, setDirectoryAttempt] = useState(0)
   const directory = useProjectDirectory({
+    requireFreshPage: true,
+    refreshKey: directoryAttempt,
+    adminSearch: isAdmin && originFilter === "all",
     jwt,
-    enabled: Boolean(jwt) && !orgLoading && directoryOrgIds.length > 0,
+    enabled: Boolean(jwt) && !orgLoading && (directoryOrgIds.length > 0 || isAdmin) &&
+      (!isAllOrgsRoute || orgs.length > 1 || (!accessibleProjectsLoading && showsPortfolio)),
     query: projectQuery,
     orgIds: directoryOrgIds,
   })
@@ -249,7 +271,7 @@ function OrgHomeOnline() {
       setResolvedPortfolioScopeKey(null)
       return
     }
-    if (orgLoading) return
+    if (portfolioScopeKey == null) return
     if (orgs.length === 0) {
       setError(null)
       setAggregates({ ...emptyPortfolioAggregate(), orgs: [] })
@@ -276,7 +298,7 @@ function OrgHomeOnline() {
         if (!cancelled) setResolvedPortfolioScopeKey(portfolioScopeKey)
       })
     return () => { cancelled = true }
-  }, [jwt, orgLoading, orgs, portfolioOrgIds, portfolioScopeKey])
+  }, [jwt, orgs.length, portfolioOrgIds, portfolioScopeKey, summaryAttempt])
 
   // AQU-326: received-invites surface. Org-independent (matched by email).
   useEffect(() => {
@@ -310,7 +332,7 @@ function OrgHomeOnline() {
   // Keep cold-start data atomic while preserving the destination's geometry.
   // The template is intentionally disconnected from partial org/project state:
   // unknown values remain skeletons and startup has one visual transition.
-  if (orgShellLoading) {
+  if (orgShellLoading || (jwt && adminLoading && landing?.kind === "org")) {
     return <OrgHomeLoadingShell label={t("org.orgHome.loadingDashboard")} />
   }
 
@@ -319,8 +341,7 @@ function OrgHomeOnline() {
   // no membership. Below that it used to render the all-orgs dashboard with
   // nothing in scope — 0/0/0 stats and no way forward. Send the caller to
   // the surface that does list what they can reach instead of stranding them.
-  if (isAllOrgsRoute) {
-    const landing = resolveAllOrgsLanding({ orgs, accessibleProjects, orgsError, accessibleProjectsError })
+  if (landing) {
     if (landing.kind === "org") {
       return <Navigate to={orgHomePath(landing.orgId)} replace />
     }
@@ -388,9 +409,8 @@ function OrgHomeOnline() {
     }
   }
 
-  if (portfolioScopeKey != null && resolvedPortfolioScopeKey !== portfolioScopeKey) {
-    return <OrgHomeLoadingShell label={t("org.orgHome.loadingDashboard")} />
-  }
+  const summaryReady = portfolioScopeKey != null && resolvedPortfolioScopeKey === portfolioScopeKey
+  const showSummary = summaryReady && !error && aggregates != null
 
   // Rollup stats. Computed on the server from the same visible projects the
   // unpaged portfolio used to send down, so the tiles do not depend on which
@@ -409,8 +429,8 @@ function OrgHomeOnline() {
   const projectsWithPm: PortfolioProjectRow[] = directory.projects.map((project) => ({
     ...project,
     orgId: project.orgId,
-    orgName: (project.orgId != null ? orgById.get(project.orgId)?.name : null) ?? "Workspace",
-    origin: "member" as const,
+    orgName: project.orgName ?? (project.orgId != null ? orgById.get(project.orgId)?.name : null) ?? "Workspace",
+    origin: project.orgId != null && orgById.has(project.orgId) ? "member" : undefined,
     pm: pmByProjectId.has(project.id) ? pmByProjectId.get(project.id) ?? null : project.pm,
   }))
   const username = session?.username ?? null
@@ -420,7 +440,7 @@ function OrgHomeOnline() {
     null,
     "all-orgs",
   ).sharedWithMe
-  const memberIds = new Set(projectsWithPm.map((p) => p.id))
+  const memberIds = new Set(projectsWithPm.filter((p) => p.origin === "member").map((p) => p.id))
   const queryNorm = projectQuery.trim().toLowerCase()
   const sharedRows: PortfolioProjectRow[] = sharedWithMe
     .filter((p) => !memberIds.has(p.id))
@@ -435,7 +455,8 @@ function OrgHomeOnline() {
         ? true
         : `${row.name} ${row.orgName ?? ""} ${row.pm?.username ?? ""}`.toLowerCase().includes(queryNorm),
     )
-  const tableProjects: PortfolioProjectRow[] = [...projectsWithPm, ...sharedRows]
+  const sharedIds = new Set(sharedRows.map((p) => p.id))
+  const tableProjects: PortfolioProjectRow[] = [...projectsWithPm.filter((p) => !sharedIds.has(p.id)), ...sharedRows]
   const hasNewSharedProjects = sharedRows.some((p) => p.isNew)
   // Hide org-rollup chrome when there is nothing to roll up — a project-only
   // invitee still gets the same projects table, just without fake 0/0/0 stats.
@@ -466,7 +487,7 @@ function OrgHomeOnline() {
   // in the DataTable.
   const filteredProjects = tableProjects.filter((p) => {
     if (originFilter === "shared" && p.origin !== "shared") return false
-    if (originFilter === "member" && p.origin === "shared") return false
+    if (originFilter === "member" && p.origin !== "member") return false
     switch (statusFilter) {
       case "stalled":
         return activityStatus(p, now) === "stalled"
@@ -487,10 +508,7 @@ function OrgHomeOnline() {
       main={
         <Page size="wide">
           <PageHeader title={workspaceLabel} inset={false} />
-          {error ? (
-            <p className="text-sm text-destructive">{error}</p>
-          ) : (
-            <div className="space-y-6">
+          <div className="space-y-6">
               {/* AQU-326: received invites — the user has been invited but
                   hasn't accepted yet. Without this, an invite whose email/link
                   never arrived is undiscoverable in-app. */}
@@ -527,21 +545,30 @@ function OrgHomeOnline() {
                 </Section>
               )}
 
+              {showOrgRollup && summaryReady && error && (
+                  <div role="alert" className="flex items-center gap-2 text-sm text-destructive">
+                    {error}
+                    <Button size="sm" onClick={() => {
+                      setResolvedPortfolioScopeKey(null)
+                      setSummaryAttempt(n => n + 1)
+                    }}>{t("common.retry")}</Button>
+                  </div>
+              )}
               {showOrgRollup && (
-              <div className={STAT_TILE_GRID}>
+              <div className={STAT_TILE_GRID} aria-busy={!summaryReady}>
                 <StatTile label={t("org.orgHome.organizations")} value={orgs.length} />
-                <StatTile label={t("nav.projects")} value={rollup.projectCount} />
-                <StatTile label={t("org.orgHome.avgTranslated")} value={`${progressPercentOfFraction(avgTranslatedPct)}%`} />
-                <StatTile label={t("org.orgHome.avgValidated")} value={`${progressPercentOfFraction(avgValidatedPct)}%`} />
-                <StatTile label={t("org.orgHome.stalled")} value={stalledCount} />
+                <StatTile label={t("nav.projects")} value={showSummary ? rollup.projectCount : "—"} />
+                <StatTile label={t("org.orgHome.avgTranslated")} value={showSummary ? `${progressPercentOfFraction(avgTranslatedPct)}%` : "—"} />
+                <StatTile label={t("org.orgHome.avgValidated")} value={showSummary ? `${progressPercentOfFraction(avgValidatedPct)}%` : "—"} />
+                <StatTile label={t("org.orgHome.stalled")} value={showSummary ? stalledCount : "—"} />
                 <StatTile
                   label={t("org.orgHome.overdue")}
                   value={
-                    <span className={overdueCount > 0 ? "text-destructive" : undefined}>
-                      {overdueCount}
+                    <span className={showSummary && overdueCount > 0 ? "text-destructive" : undefined}>
+                      {showSummary ? overdueCount : "—"}
                     </span>
                   }
-                  className={attentionCount > 0 ? "border-amber-500/40" : undefined}
+                  className={showSummary && attentionCount > 0 ? "border-amber-500/40" : undefined}
                 />
               </div>
               )}
@@ -569,7 +596,7 @@ function OrgHomeOnline() {
                       shared with you". Announce it above whatever member
                       projects the portfolio did load — hiding those would
                       overstate the failure — and offer an in-place retry. */}
-                  {accessibleProjectsError ? (
+                  {(accessibleProjectsError || directory.error) ? (
                     <EmptyState
                       data-testid="project-directory-error"
                       variant="inline"
@@ -578,13 +605,16 @@ function OrgHomeOnline() {
                       title={t("org.orgHome.projectDirectoryError.title")}
                       description={t("org.orgHome.projectDirectoryError.description")}
                       action={
-                        <Button size="sm" onClick={() => { void refreshAccessibleProjects() }}>
+                        <Button size="sm" onClick={() => {
+                          if (accessibleProjectsError) void refreshAccessibleProjects()
+                          if (directory.error) setDirectoryAttempt(n => n + 1)
+                        }}>
                           {t("common.retry")}
                         </Button>
                       }
                     />
                   ) : null}
-                    {accessibleProjectsError && tableProjects.length === 0 ? null : (
+                    {(accessibleProjectsError || directory.error) && tableProjects.length === 0 ? null : (
                     <div
                       data-testid="projects-scroll"
                       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
@@ -667,7 +697,7 @@ function OrgHomeOnline() {
                     )}
                 </Section>
 
-                {showOrgRollup && (
+                {showOrgRollup && showSummary && (
                 <Section
                   data-testid="organizations-panel"
                   title={t("org.orgHome.organizations")}
@@ -697,7 +727,7 @@ function OrgHomeOnline() {
                         getRowId={(s) => String(s.org.id)}
                         onRowClick={(s) => openOrg(s.org.id)}
                         initialSorting={[{ id: "organization", desc: false }]}
-                        searchPlaceholder="Filter organizations…"
+                        searchPlaceholder={t("org.orgHome.organizationsPanel.filterPlaceholder")}
                         globalFilterFn={(row, _columnId, filterValue) => {
                           const q = String(filterValue).trim().toLowerCase()
                           if (!q) return true
@@ -726,8 +756,7 @@ function OrgHomeOnline() {
                 </Section>
                 )}
               </div>
-            </div>
-          )}
+          </div>
         </Page>
       }
     />

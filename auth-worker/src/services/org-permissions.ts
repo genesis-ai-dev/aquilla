@@ -1,5 +1,7 @@
 // Organization-permission helpers for the codex-web identity/project backend.
 
+import { mediaDefaultsFromOrgSettings } from "../../../db/shared/media-setting-defaults"
+import { isSourceTextTier } from "../../../db/shared/source-text-floor"
 import type { Env, AuthUser } from "../types"
 import { langquestStateByProject, type ProjectLangQuestState } from "../lib/langquest/connections"
 import { ORG_WIDE_ACCESS_FLOOR, resolveProjectRole, resolveProjectRoles } from "./project-permissions"
@@ -352,21 +354,29 @@ export async function listPlatformAdminOrgsPage(
     binds.push(...exclude)
   }
 
-  if (opts.cursor) {
-    const cursorName = opts.cursor.name.toLowerCase()
-    where.push(
-      "(lower(coalesce(name, '')) > ? OR (lower(coalesce(name, '')) = ? AND id > ?))",
-    )
-    binds.push(cursorName, cursorName, opts.cursor.id)
-  }
-
   const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""
+  const normalizedName = "lower(coalesce(name, ''))"
+  const rankSql = opts.q
+    ? `CASE WHEN ${normalizedName} = ? THEN 0 WHEN strpos(${normalizedName}, ?) = 1 THEN 1 ELSE 2 END`
+    : "0"
+  if (opts.q) binds.unshift(opts.q, opts.q)
+
+  let afterCursor = ""
+  if (opts.cursor) {
+    const name = opts.cursor.name.toLowerCase()
+    const rank = !opts.q || name === opts.q ? 0 : name.startsWith(opts.q) ? 1 : 2
+    afterCursor = "WHERE (match_rank, sort_name, id) > (?, ?, ?)"
+    binds.push(rank, name, opts.cursor.id)
+  }
   binds.push(opts.limit + 1)
 
   const rows = await env.AQUILLA_PG.prepare(
-    `SELECT id, name FROM organizations
-      ${whereSql}
-      ORDER BY lower(coalesce(name, '')), id
+    `SELECT id, name FROM (
+       SELECT id, name, ${rankSql} AS match_rank, ${normalizedName} AS sort_name
+       FROM organizations ${whereSql}
+     ) ranked
+      ${afterCursor}
+      ORDER BY match_rank, sort_name, id
       LIMIT ?`,
   )
     .bind(...binds)
@@ -383,8 +393,8 @@ export async function listPlatformAdminOrgsPage(
 }
 
 /**
- * Orgs the caller can reach via a project-level grant (direct, group, or
- * creator) — including orgs they also belong to. GET /orgs uses this to keep
+ * Orgs the caller can reach via a project-level grant (direct or group) —
+ * including orgs they also belong to. GET /orgs uses this to keep
  * those orgs off the platform-admin append, so a real guest grant surfaces as
  * Guest in the org picker instead of Admin.
  */
@@ -394,8 +404,7 @@ export async function listProjectGrantOrgIds(env: Env, userId: number): Promise<
        FROM projects p
       WHERE p.org_id IS NOT NULL
         AND (
-          p.created_by = ?
-          OR EXISTS (
+          EXISTS (
             SELECT 1 FROM project_members pm
              WHERE pm.project_id = p.id AND pm.user_id = ?
           )
@@ -406,7 +415,7 @@ export async function listProjectGrantOrgIds(env: Env, userId: number): Promise<
           )
         )`,
   )
-    .bind(userId, userId, userId)
+    .bind(userId, userId)
     .all<{ id: number }>()
   return new Set((rows.results ?? []).map((r) => r.id))
 }
@@ -624,9 +633,9 @@ export interface EffectiveMember {
 
 /**
  * Effective members for a project — per AD-12, max-wins across direct +
- * group + org + creator. A user gets one row, attributed to whichever path
+ * group + org. A user gets one row, attributed to whichever path
  * produced the highest role_level. Ties resolve by declaration order
- * (override > group > org > creator) so an explicit project grant gets
+ * (override > group > org) so an explicit project grant gets
  * attribution credit when it ties with an inherited grant.
  *
  * Per spec 02-foundations.md AD-12 "Required ops surfaces (members UI)":
@@ -638,7 +647,7 @@ export async function listEffectiveProjectMembers(
   env: Env,
   projectId: string,
   orgId: number | null,
-  createdBy: number,
+  _createdBy: number,
 ): Promise<EffectiveMember[]> {
   // Each path is fetched separately and merged via max-wins so attribution
   // is exact (a JOIN-based approach would lose per-user attribution).
@@ -725,15 +734,6 @@ export async function listEffectiveProjectMembers(
     }
   }
 
-  const creatorRow = await env.AQUILLA_PG.prepare(
-    "SELECT id, username, email FROM users WHERE id = ?",
-  )
-    .bind(createdBy)
-    .first<{ id: number; username: string; email: string | null }>()
-  if (creatorRow) {
-    record(creatorRow.id, creatorRow.username, creatorRow.email, "creator", 700)
-  }
-
   // Derive winner + secondarySources for each user.
   const results: EffectiveMember[] = []
   for (const [userId, { username, email, paths }] of allPaths) {
@@ -801,6 +801,8 @@ function deriveEffectiveMembers(
 
 export interface ProjectEffectiveMembers {
   projectId: string
+  /** projects.created_by. History only — not a grant path (AQU-2357). */
+  createdBy: number | null
   members: EffectiveMember[]
 }
 
@@ -836,13 +838,12 @@ export async function listEffectiveMembersForOrg(
        ) gg ON gg.project_id = p.id
       WHERE p.org_id = ? AND p.archived_at IS NULL
         AND (
-          p.created_by = ?
-          OR pm.user_id = ?
+          pm.user_id = ?
           OR gg.max_grant IS NOT NULL
           OR (om.user_id = ? AND om.role_level >= ${ORG_WIDE_ACCESS_FLOOR})
         )`,
   )
-    .bind(viewerId, viewerId, viewerId, orgId, viewerId, viewerId, viewerId)
+    .bind(viewerId, viewerId, viewerId, orgId, viewerId, viewerId)
     .all<{ id: string; created_by: number }>()
 
   const projects = accessible.results ?? []
@@ -888,18 +889,6 @@ export async function listEffectiveMembersForOrg(
     .bind(...projectIds)
     .all<{ project_id: string; user_id: number; username: string; role_level: number | null }>()
 
-  // 5. Creator usernames, one query for the whole set.
-  const creatorIds = [...new Set(projects.map((p) => p.created_by))]
-  const creatorPlaceholders = creatorIds.map(() => "?").join(", ")
-  const creatorRows = await env.AQUILLA_PG.prepare(
-    `SELECT id, username FROM users WHERE id IN (${creatorPlaceholders})`,
-  )
-    .bind(...creatorIds)
-    .all<{ id: number; username: string }>()
-  const creatorUsername = new Map<number, string>()
-  for (const r of creatorRows.results ?? []) creatorUsername.set(r.id, r.username)
-
-  // Bucket the flat result rows by project, then derive per-project winners.
   const pathsByProject = new Map<string, Map<number, { username: string; paths: PathEntry[] }>>()
   const ensure = (projectId: string): Map<number, { username: string; paths: PathEntry[] }> => {
     let m = pathsByProject.get(projectId)
@@ -928,10 +917,10 @@ export async function listEffectiveMembersForOrg(
     if (r.role_level == null) continue
     record(r.project_id, r.user_id, r.username, "group", r.role_level)
   }
-  // org + creator paths apply to every accessible project. AQU-435: below
-  // Maintainer the org path opens nothing; AQU-1274: it still keeps a team
-  // attachment from silently demoting a higher org role. Direct and group
-  // paths are recorded above, so the per-project map answers both questions.
+  // Org path on every accessible project. AQU-435: below Maintainer the org
+  // path opens nothing; AQU-1274: it still keeps a team attachment from
+  // silently demoting a higher org role. Direct and group paths are recorded
+  // above, so the per-project map answers both questions.
   for (const p of projects) {
     const perProject = ensure(p.id)
     for (const om of orgMembers.results ?? []) {
@@ -944,12 +933,11 @@ export async function listEffectiveMembersForOrg(
       if (level == null) continue
       record(p.id, om.user_id, om.username, "org", level)
     }
-    const cu = creatorUsername.get(p.created_by)
-    if (cu) record(p.id, p.created_by, cu, "creator", 700)
   }
 
   return projects.map((p) => ({
     projectId: p.id,
+    createdBy: p.created_by,
     members: deriveEffectiveMembers(ensure(p.id)),
   }))
 }
@@ -1281,8 +1269,10 @@ export async function attachGroupProject(env: Env, orgId: number, groupId: numbe
   if (!proj) return "no-project"
   if (proj.org_id !== orgId) return "cross-org"
   await env.AQUILLA_PG.prepare(
-    `INSERT INTO group_project_grants (group_id, project_id, role_level, granted_by) VALUES (?, ?, ?, ?)
-     ON CONFLICT(group_id, project_id) DO UPDATE SET role_level = excluded.role_level, granted_by = excluded.granted_by`,
+    // AQU-2355: an attachment lists its lanes (`group_project_lanes`); there is
+    // no "every lane, forever" attachment, so the flag is always true.
+    `INSERT INTO group_project_grants (group_id, project_id, role_level, granted_by, lanes_explicit) VALUES (?, ?, ?, ?, TRUE)
+     ON CONFLICT(group_id, project_id) DO UPDATE SET role_level = excluded.role_level, granted_by = excluded.granted_by, lanes_explicit = TRUE`,
   ).bind(groupId, projectId, roleLevel, grantedBy).run()
   return "ok"
 }
@@ -1591,18 +1581,15 @@ function validatedFromHistogram(raw: LaneDbRow["validator_histogram"], threshold
 async function fetchPortfolioLanes(
   env: Env,
   orgIds: number[],
-  projectIds?: readonly string[],
+  projectIds: readonly string[],
 ): Promise<{ lanes: Map<string, PortfolioLane[]>; sourceActivity: Map<string, number> }> {
   const byProject = new Map<string, PortfolioLane[]>()
   const sourceActivity = new Map<string, number>()
-  if (orgIds.length === 0) return { lanes: byProject, sourceActivity }
+  if (orgIds.length === 0 || projectIds.length === 0) return { lanes: byProject, sourceActivity }
   const placeholders = orgIds.map(() => "?").join(", ")
-  const projectFilter =
-    projectIds != null && projectIds.length > 0
-      ? ` AND p.id IN (${projectIds.map(() => "?").join(", ")})`
-      : ""
-  const orgBinds: unknown[] = [...orgIds]
-  const projectBinds: unknown[] = projectIds != null && projectIds.length > 0 ? [...projectIds] : []
+  // One parameter also fits an unpaged portfolio with thousands of grants.
+  const projectFilter = " AND p.id IN (SELECT jsonb_array_elements_text(?::text::jsonb))"
+  const scopeBinds = [...orgIds, JSON.stringify(projectIds)]
   const [laneRows, settingsRows, nameRows] = await Promise.all([
     env.AQUILLA_PG.prepare(
       // AQU-1599: the lane comes from the `lanes` row the projection wrote this
@@ -1638,7 +1625,7 @@ async function fetchPortfolioLanes(
           -- sheet a dubbing project records against; \`text_counted\` above
           -- keeps those rows out of the text sums, as the text rule did here.
           AND ${inAudioCountedFileSql('fsp')}${projectFilter}`,
-    ).bind(...orgBinds, ...projectBinds).all<LaneDbRow>(),
+    ).bind(...scopeBinds).all<LaneDbRow>(),
     env.AQUILLA_PG.prepare(
       // Driven FROM projects, not from project_settings: a project that has
       // never had a settings row still inherits its org's answer, and inner-
@@ -1655,7 +1642,7 @@ async function fetchPortfolioLanes(
          LEFT JOIN project_settings ps ON ps.project_id = p.id
          LEFT JOIN org_settings os ON os.org_id = p.org_id
         WHERE p.org_id IN (${placeholders}) AND p.archived_at IS NULL${projectFilter}`,
-    ).bind(...orgBinds, ...projectBinds).all<PortfolioSettingsDbRow>(),
+    ).bind(...scopeBinds).all<PortfolioSettingsDbRow>(),
     env.AQUILLA_PG.prepare(
       `SELECT l.project_id AS project_id, l.id AS id, ${laneDisplayNameSql("l")} AS name,
               l.role AS role, l.legacy_tag AS legacy_tag, l.position AS position,
@@ -1664,7 +1651,7 @@ async function fetchPortfolioLanes(
          FROM lanes l
          JOIN projects p ON p.id = l.project_id
         WHERE p.org_id IN (${placeholders}) AND p.archived_at IS NULL${projectFilter}`,
-    ).bind(...orgBinds, ...projectBinds).all<{
+    ).bind(...scopeBinds).all<{
       project_id: string
       id: string
       name: string
@@ -1940,14 +1927,13 @@ async function fetchPortfolioLanes(
  * AQU-745: per-project visibility predicate for the portfolio rollups. Mirrors
  * the GET /api/v2/projects access predicate (projects.ts) so the org dashboard
  * cannot leak project names the caller can't already open. A regular member
- * sees only projects reached via creator / direct membership / group grant; the
+ * sees only projects reached via a direct membership or a group grant; the
  * org path (blanket visibility) fires only at Maintainer+ (ORG_WIDE_ACCESS_FLOOR),
- * and platform admins bypass entirely. Emits `<isAdmin>, <userId>×4` binds in
+ * and platform admins bypass entirely. Emits `<isAdmin>, <userId>×3` binds in
  * this exact order — append them to the query in the same order.
  */
 const PORTFOLIO_VISIBILITY_PREDICATE = `(
           ?::int = 1
-          OR p.created_by = ?
           OR EXISTS (SELECT 1 FROM project_members pm
                       WHERE pm.project_id = p.id AND pm.user_id = ?)
           OR EXISTS (SELECT 1 FROM group_project_grants gpg
@@ -2088,8 +2074,10 @@ const PORTFOLIO_UNIT_COLUMNS = `
  * opting out at that scale the answer is a partial index on structural source
  * cells, not another join shape.
  */
-const portfolioCtes = (orgPredicate: string) => `
-     WITH policy AS (
+// The summary needs project audio coverage only. Count distinct recorded cells
+// per file before materializing. Directory rows also expose duration and votes.
+const portfolioCtes = (candidates: string, planFileScope: string, summary: boolean) => `
+     WITH ${candidates}policy AS (
        SELECT p.id AS project_id,
               COALESCE(ps.count_structural, os.count_structural) = 'false' AS excluded,
               -- AQU-490: how many validators a TAKE needs on this project, read
@@ -2104,7 +2092,7 @@ const portfolioCtes = (orgPredicate: string) => `
          FROM projects p
          LEFT JOIN project_settings ps ON ps.project_id = p.id
          LEFT JOIN org_settings os ON os.org_id = p.org_id
-        WHERE p.${orgPredicate}
+        WHERE p.id IN (SELECT id FROM candidates)
      ), ${uncountedAudioFilesCteSql('SELECT project_id FROM policy')},
      structural_cells AS (
        -- AQU-1626: scoped to counted files, because this set is a SUBTRACTOR
@@ -2141,12 +2129,13 @@ const portfolioCtes = (orgPredicate: string) => `
        -- review, 2026-09-22). The recorded-milliseconds sum below deliberately
        -- keeps every selected dub take: that is hours of audio present, not
        -- hours left to judge.
-       SELECT a.project_id, a.file_id, a.cell_id,
-              MIN(a.validator_count) FILTER (
-                WHERE ${takeSoundsOnItsTrackSql('a')}
-              ) AS dub_votes,
-              SUM(a.duration_ms) AS recorded_ms,
-              BOOL_OR(sc.cell_id IS NOT NULL) AS structural
+       SELECT a.project_id, a.file_id,
+              ${summary
+                ? "COUNT(DISTINCT a.cell_id) FILTER (WHERE sc.cell_id IS NULL) AS audio_cells"
+                : `a.cell_id,
+                   MIN(a.validator_count) FILTER (WHERE ${takeSoundsOnItsTrackSql('a')}) AS dub_votes,
+                   SUM(a.duration_ms) AS recorded_ms,
+                   BOOL_OR(sc.cell_id IS NOT NULL) AS structural`}
          FROM cell_audio a
          LEFT JOIN structural_cells sc
            ON sc.project_id = a.project_id
@@ -2161,21 +2150,25 @@ const portfolioCtes = (orgPredicate: string) => `
           -- sibling (AQU-1278), so the text rule here read every dubbed
           -- episode as 0% recorded while its plan board showed the takes.
           AND ${inAudioCountedFileSetSql('a')}
-          AND a.project_id IN (SELECT id FROM projects WHERE ${orgPredicate})
-        GROUP BY a.project_id, a.file_id, a.cell_id
+          -- Build the authorized ID array once so the existing project/file
+          -- index can select takes before the structural and file joins.
+          AND a.project_id = ANY(ARRAY(SELECT id FROM candidates))
+        GROUP BY a.project_id, a.file_id${summary ? "" : ", a.cell_id"}
      ), au AS MATERIALIZED (
        -- Level two: count those cells per project, against the project's own
        -- threshold. A plain join to policy, deliberately -- asking for the
        -- threshold with a correlated subquery per row is the shape that caused
        -- the timeout, and it must not come back through this door.
        SELECT c.project_id,
-              COUNT(*) FILTER (WHERE NOT c.structural) AS audio_cells,
-              COUNT(*) FILTER (
-                WHERE NOT c.structural AND c.dub_votes >= pol.audio_threshold
-              ) AS validated_audio_cells,
-              COALESCE(SUM(c.recorded_ms), 0) AS recorded_ms
+              ${summary
+                ? "SUM(c.audio_cells) AS audio_cells, 0 AS validated_audio_cells, 0 AS recorded_ms"
+                : `COUNT(*) FILTER (WHERE NOT c.structural) AS audio_cells,
+                   COUNT(*) FILTER (
+                     WHERE NOT c.structural AND c.dub_votes >= pol.audio_threshold
+                   ) AS validated_audio_cells,
+                   COALESCE(SUM(c.recorded_ms), 0) AS recorded_ms`}
          FROM au_cells c
-         JOIN policy pol ON pol.project_id = c.project_id
+         ${summary ? "" : "JOIN policy pol ON pol.project_id = c.project_id"}
         GROUP BY c.project_id
      ), af AS MATERIALIZED (
        -- AQU-1954: the files that carry a recording, one row each, so the
@@ -2212,7 +2205,7 @@ const portfolioCtes = (orgPredicate: string) => `
         WHERE s.role = 'audio-cues' AND s.deleted_at IS NULL AND s.anchor_file_id IS NOT NULL
         ORDER BY s.project_id, s.anchor_file_id, s.id DESC
      ), pu AS MATERIALIZED (
-       ${planUnitCountsSql(`f.project_id IN (SELECT id FROM projects WHERE ${orgPredicate})`)}
+       ${planUnitCountsSql(planFileScope)}
      )`
 
 export type PortfolioPageOpts = {
@@ -2320,6 +2313,7 @@ async function visiblePortfolioText(
   viewer: { userId: number; isAdmin: boolean },
   rows: PortfolioDbRow[],
   lanesByProject: Map<string, PortfolioLane[]>,
+  includeDraftCounts: boolean,
 ): Promise<Map<string, VisiblePortfolioText> | null> {
   if (viewer.isAdmin || !laneReadWallEnabled(env.LANE_READ_WALL) || rows.length === 0) return null
 
@@ -2356,7 +2350,7 @@ async function visiblePortfolioText(
   const [identities, grants, aiCounts] = await Promise.all([
     loadTargetLaneIdentitiesForProjects(env.AQUILLA_PG, projectIds),
     loadLaneGrantsForProjects(env.AQUILLA_PG, viewer.userId, projectIds),
-    aiDraftedByLane(env, projectIds),
+    includeDraftCounts ? aiDraftedByLane(env, projectIds) : new Map<string, Map<string, number>>(),
   ])
 
   const overrides = new Map<string, VisiblePortfolioText>()
@@ -2395,9 +2389,9 @@ async function visiblePortfolioText(
  * Same population billing counts (`countTargetLanesByOrg`): unarchived target
  * lanes on projects that are not archived and not paused. Same decision as
  * `visiblePortfolioText` about which of those lanes the caller may see: a
- * project they created, or where their project role is maintainer or above,
- * contributes every active lane; otherwise only lanes whose legacy tag the
- * read wall would show. Projects they cannot open contribute nothing.
+ * project where their project role is maintainer or above contributes every
+ * active lane; otherwise only lanes whose legacy tag the read wall would
+ * show. Projects they cannot open contribute nothing.
  *
  * The select list is ids and tags. Lane names are not read, so fixing the
  * number cannot put a hidden name on the response.
@@ -2408,7 +2402,7 @@ export async function countVisibleActiveLanguages(
   userId: number,
 ): Promise<number> {
   const { results } = await env.AQUILLA_PG.prepare(
-    `SELECT l.id AS lane_id, p.id AS project_id, p.created_by AS created_by,
+    `SELECT l.id AS lane_id, p.id AS project_id,
             l.legacy_tag AS legacy_tag, l.archived_at AS archived_at
        FROM lanes l
        JOIN projects p ON p.id = l.project_id
@@ -2417,22 +2411,20 @@ export async function countVisibleActiveLanguages(
         AND COALESCE(p.is_active, TRUE)
         AND l.role = 'target'
         AND ${PORTFOLIO_VISIBILITY_PREDICATE}`,
-  ).bind(orgId, 0, userId, userId, userId, userId).all<{
+  ).bind(orgId, 0, userId, userId, userId).all<{
     lane_id: string
     project_id: string
-    created_by: number | string | null
     legacy_tag: string | null
     archived_at: string | null
   }>()
 
   const byProject = new Map<string, {
-    createdBy: number
     lanes: { id: string; legacyTag: string | null; archivedAt: string | null }[]
   }>()
   for (const row of results ?? []) {
     let entry = byProject.get(row.project_id)
     if (!entry) {
-      entry = { createdBy: Number(row.created_by), lanes: [] }
+      entry = { lanes: [] }
       byProject.set(row.project_id, entry)
     }
     entry.lanes.push({ id: row.lane_id, legacyTag: row.legacy_tag, archivedAt: row.archived_at })
@@ -2445,13 +2437,8 @@ export async function countVisibleActiveLanguages(
   // Same stand-in as visiblePortfolioText: an empty email cannot match the
   // platform-admin allowlist and widen this caller. Admins never reach here.
   const user = { id: userId, email: "" } as AuthUser
-  const unsettled: string[] = []
+  const unsettled = [...byProject.keys()]
   let count = 0
-  for (const [projectId, entry] of byProject) {
-    if (entry.createdBy === userId) count += activeCount(entry.lanes)
-    else unsettled.push(projectId)
-  }
-  if (unsettled.length === 0) return count
 
   const roles = await resolveProjectRoles(env, user, unsettled)
   const restricted: string[] = []
@@ -2497,6 +2484,19 @@ export async function listOrgPortfolioPage(
   viewer: { userId: number; isAdmin: boolean },
   page: PortfolioPageOpts | null,
   now: number = Date.now(),
+  projectId?: string,
+): Promise<{ projects: OrgPortfolioRow[]; nextCursor: string | null }> {
+  return readPortfolio(env, orgIds, viewer, page, now, projectId, "directory")
+}
+
+async function readPortfolio(
+  env: Env,
+  orgIds: number[],
+  viewer: { userId: number; isAdmin: boolean },
+  page: PortfolioPageOpts | null,
+  now: number,
+  projectId: string | undefined,
+  purpose: "directory" | "summary",
 ): Promise<{ projects: OrgPortfolioRow[]; nextCursor: string | null }> {
   const uniqueOrgIds = [...new Set(orgIds)].filter((id) => Number.isInteger(id) && id > 0)
   if (uniqueOrgIds.length === 0) return { projects: [], nextCursor: null }
@@ -2504,6 +2504,10 @@ export async function listOrgPortfolioPage(
   const placeholders = uniqueOrgIds.map(() => "?").join(", ")
   const extraWhere: string[] = []
   const extraBinds: unknown[] = []
+  if (projectId !== undefined) {
+    extraWhere.push("p.id = ?")
+    extraBinds.push(projectId)
+  }
   if (page?.q) {
     extraWhere.push("strpos(lower(p.name), ?) > 0")
     extraBinds.push(page.q)
@@ -2517,6 +2521,13 @@ export async function listOrgPortfolioPage(
   const limitSql = page ? " LIMIT ?" : ""
   if (page) extraBinds.push(page.limit + 1)
 
+  const scope = `p.org_id IN (${placeholders}) AND p.archived_at IS NULL AND ${PORTFOLIO_VISIBILITY_PREDICATE}`
+  // An unpaged org overview can still belong to someone with only one grant.
+  // Resolve its visible projects before any file/audio/plan aggregation.
+  const candidateOrder = page ? ` ORDER BY ${orderSql}${limitSql}` : ""
+  const candidates = `candidates AS MATERIALIZED (
+    SELECT p.id FROM projects p WHERE ${scope}${extraWhereSql}${candidateOrder}
+  ), `
   // Perf (dashboard 15s timeout fix):
   //  - Languages come from lane rows (AQU-1595), not the generated
   //    source_language / target_language columns and not the settings blob.
@@ -2529,8 +2540,14 @@ export async function listOrgPortfolioPage(
   //    1:1 project_settings join).
   //  - pu (AQU-1097): plan-unit counts per project, same 1:1 MATERIALIZED
   //    shape as au, bounded to the same org set.
+  // Only units with a pending deadline can contribute to the summary's
+  // attention count. Keep the canonical unit definition for those files.
+  const planFileScope = "f.project_id IN (SELECT id FROM candidates)" + (purpose === "summary"
+    ? ` AND EXISTS (SELECT 1 FROM plan_units due WHERE due.project_id = f.project_id
+                    AND due.file_id = f.id AND due.done_at IS NULL AND due.target_date IS NOT NULL)`
+    : "")
   const rows = await env.AQUILLA_PG.prepare(
-    `${portfolioCtes(`org_id IN (${placeholders})`)}
+    `${portfolioCtes(candidates, planFileScope, purpose === "summary")}
      SELECT p.org_id AS org_id, p.id AS id, p.name AS name, p.deadline_at AS deadline_at,${PORTFOLIO_CELL_COLUMNS}
             MAX(f.last_edit_at)                     AS last_edit_at,
             MAX(p.created_by)                       AS created_by,
@@ -2538,21 +2555,12 @@ export async function listOrgPortfolioPage(
             COALESCE(MAX(au.validated_audio_cells), 0) AS validated_audio_cells,
             COALESCE(MAX(au.recorded_ms), 0)           AS recorded_ms,${PORTFOLIO_UNIT_COLUMNS}
        FROM projects p${PORTFOLIO_JOINS}
-      WHERE p.org_id IN (${placeholders}) AND p.archived_at IS NULL
-        AND ${PORTFOLIO_VISIBILITY_PREDICATE}
-        ${extraWhereSql}
+      WHERE p.id IN (SELECT id FROM candidates)
       GROUP BY p.org_id, p.id, p.name
-      ORDER BY ${orderSql}
-      ${limitSql}`,
+      ORDER BY ${orderSql}`,
   ).bind(
-    // Org scopes in CTE order: the AQU-1083 policy, the audio scope inside it,
-    // the plan-unit counts (preceded by their AoE cutoff date), then the outer
-    // WHERE.
-    ...uniqueOrgIds, ...uniqueOrgIds,
-    aoeTodayIso(now), ...uniqueOrgIds,
-    ...uniqueOrgIds,
-    viewer.isAdmin ? 1 : 0, viewer.userId, viewer.userId, viewer.userId, viewer.userId,
-    ...extraBinds,
+    ...uniqueOrgIds, viewer.isAdmin ? 1 : 0, viewer.userId, viewer.userId, viewer.userId,
+    ...extraBinds, aoeTodayIso(now),
   ).all<PortfolioDbRow>()
 
   const list = rows.results ?? []
@@ -2562,20 +2570,22 @@ export async function listOrgPortfolioPage(
   const { lanes: lanesByProject, sourceActivity } = await fetchPortfolioLanes(
     env,
     uniqueOrgIds,
-    page ? pageRows.map((row) => row.id) : undefined,
+    pageRows.map((row) => row.id),
   )
   // AQU-1421: below Maintainer, with the read wall on, lane names and the text
   // totals that sum them come from the granted lanes only. Audio stays (a take
   // is keyed by cell, not by lane). Plan-unit counts stay (a unit is a file
   // section, not a lane). Wall off is the query as written.
-  const visibleText = await visiblePortfolioText(env, viewer, pageRows, lanesByProject)
+  const visibleText = await visiblePortfolioText(env, viewer, pageRows, lanesByProject, purpose === "directory")
   // AQU-2105: the list marks LangQuest-linked projects and says whether their
   // sync is healthy. One small read beside the rollup, not a join into it.
-  const langquest = await langquestStateByProject(env, pageRows.map((row) => row.id), now)
+  const langquest = purpose === "directory"
+    ? await langquestStateByProject(env, pageRows.map((row) => row.id), now)
+    : null
   return {
     projects: pageRows.map((row) => ({
       ...mapPortfolioRow(row, lanesByProject, visibleText?.get(row.id), sourceActivity.get(row.id) ?? null),
-      langquest: langquest.get(row.id) ?? null,
+      langquest: langquest?.get(row.id) ?? null,
       orgId: row.org_id,
     })),
     nextCursor: hasMore && last ? encodeProjectDirectoryCursor(last.id, last.name) : null,
@@ -2621,7 +2631,7 @@ export async function getOrgDeletedFiles(
       ORDER BY f.deleted_at DESC NULLS LAST, LOWER(f.name)`,
   ).bind(
     orgId,
-    viewer.isAdmin ? 1 : 0, viewer.userId, viewer.userId, viewer.userId, viewer.userId,
+    viewer.isAdmin ? 1 : 0, viewer.userId, viewer.userId, viewer.userId,
   ).all<{
     file_id: string
     name: string
@@ -2659,9 +2669,8 @@ export async function getOrgPortfolios(
  * return. The client dashboard no longer needs that full payload to paint
  * translated/validated averages and stalled, overdue, and attention counts.
  *
- * This does not change the portfolio SQL. Query-plan work on that rollup is
- * separate (the cells-scan follow-up). Values stay the unweighted per-project
- * mean, under the same visibility predicate and lane-activity rules.
+ * Values are the unweighted per-project mean under the same visibility and
+ * lane-activity rules. The summary skips enrichment consumed only by project rows.
  */
 export async function summarizeVisiblePortfolios(
   env: Env,
@@ -2673,7 +2682,7 @@ export async function summarizeVisiblePortfolios(
   if (uniqueOrgIds.length === 0) {
     return { totals: emptyPortfolioAggregate(), orgs: [] }
   }
-  const { projects } = await listOrgPortfolioPage(env, uniqueOrgIds, viewer, null, now)
+  const { projects } = await readPortfolio(env, uniqueOrgIds, viewer, null, now, undefined, "summary")
   return summarizePortfoliosByOrg(projects, uniqueOrgIds, now)
 }
 
@@ -2693,10 +2702,12 @@ export interface MemberEffectiveAccess {
 
 /**
  * Per-project grant-path breakdown for one org member (AD-12 effective-access).
- * Covers the org's non-archived projects where the user has a direct / group /
- * creator path; orgRole is reported once at the top level, but per AQU-435 it
- * only appears as a per-project `org` contribution (and folds into `resolved`)
- * at Maintainer+. Read-only "why does X have access?" surface.
+ * Covers the org's non-archived projects where the user has a direct or group
+ * path. `creator` is history (AQU-2357): true when this person created the
+ * project, and it does not add to `resolved`. orgRole is reported once at the
+ * top level, but per AQU-435 it only appears as a per-project `org`
+ * contribution (and folds into `resolved`) at Maintainer+. Read-only "why
+ * does X have access?" surface.
  */
 export async function getMemberEffectiveAccess(
   env: Env,
@@ -2753,10 +2764,12 @@ export async function getMemberEffectiveAccess(
       hasDirectGrant: row.direct != null,
       hasGroupGrant: groupMax > 0,
     })
-    row.resolved = Math.max(row.direct ?? 0, groupMax, row.org ?? 0, row.creator ? 700 : 0)
+    row.resolved = Math.max(row.direct ?? 0, groupMax, row.org ?? 0)
   }
 
-  const projects = Array.from(map.values()).sort((a, b) => a.projectName.localeCompare(b.projectName))
+  const projects = Array.from(map.values())
+    .filter((row) => row.resolved > 0)
+    .sort((a, b) => a.projectName.localeCompare(b.projectName))
   return { orgRole, projects }
 }
 
@@ -2901,9 +2914,13 @@ async function loadOrgSettingsBlob(env: Env, orgId: number): Promise<Record<stri
   )
     .bind(orgId)
     .first<OrgSettingsRowShape>()
-  if (!row) return {}
+  return parseOrgSettings(row?.settings)
+}
+
+function parseOrgSettings(raw: string | null | undefined): Record<string, unknown> {
+  if (!raw) return {}
   try {
-    const parsed = JSON.parse(row.settings)
+    const parsed = JSON.parse(raw)
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       return parsed as Record<string, unknown>
     }
@@ -2997,7 +3014,11 @@ export const DEFAULT_COUNT_STRUCTURAL_CELLS = true
 
 export async function getOrgCountStructuralCells(env: Env, orgId: number): Promise<boolean> {
   const settings = await loadOrgSettingsBlob(env, orgId)
-  const raw = (settings as Record<string, unknown>)?.countStructuralCells
+  return countStructuralCellsFromSettings(settings)
+}
+
+function countStructuralCellsFromSettings(settings: Record<string, unknown>): boolean {
+  const raw = settings.countStructuralCells
   return typeof raw === "boolean" ? raw : DEFAULT_COUNT_STRUCTURAL_CELLS
 }
 
@@ -3022,30 +3043,6 @@ export async function getTermbaseEditMinRoleForProject(
     .first<{ org_id: number | null }>()
   if (!project?.org_id) return DEFAULT_TERMBASE_EDIT_MIN_ROLE
   return getTermbaseEditMinRole(env, project.org_id)
-}
-
-/**
- * AQU-1083: the org default a project inherits when it has no answer of its
- * own. Null for a project with no org — there is no default to inherit, which
- * the caller renders as the built-in "count them".
- *
- * This rides on the project's SETTINGS response rather than its project
- * record, deliberately: an open editor re-reads its settings on a remote
- * change frame and on window focus, and never re-reads the project record at
- * all. Putting it here is what lets an org-level flip reach a workspace that
- * is already open.
- */
-export async function getOrgCountStructuralCellsForProject(
-  env: Env,
-  projectId: string,
-): Promise<boolean | null> {
-  const project = await env.AQUILLA_PG.prepare(
-    "SELECT org_id FROM projects WHERE id = ?",
-  )
-    .bind(projectId)
-    .first<{ org_id: number | null }>()
-  if (!project?.org_id) return null
-  return getOrgCountStructuralCells(env, project.org_id)
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -3275,14 +3272,14 @@ export interface ProjectNameViewer {
  * AQU-1938: the AQU-745 rule the org dashboard uses (PORTFOLIO_VISIBILITY_PREDICATE)
  * as a condition over `projects p`, with its binds in order. The org settings
  * counts are open to every org member, but a project's NAME is not: below
- * Maintainer a member sees only the projects they created or were given. So
+ * Maintainer a member sees only the projects they were given. So
  * the names that ride along with a count go through the same rule, and the
  * rest are left to "and N more".
  */
 export function projectNameVisibleSql(viewer: ProjectNameViewer): { sql: string; binds: unknown[] } {
   return {
     sql: PORTFOLIO_VISIBILITY_PREDICATE,
-    binds: [viewer.isAdmin ? 1 : 0, viewer.userId, viewer.userId, viewer.userId, viewer.userId],
+    binds: [viewer.isAdmin ? 1 : 0, viewer.userId, viewer.userId, viewer.userId],
   }
 }
 
@@ -3396,20 +3393,19 @@ export async function getProjectOrgPolicy(
   projectId: string,
   /** The project's own settings blob, when the caller already holds it. */
   projectSettings?: Readonly<Record<string, unknown>>,
-): Promise<{ orgPolicy: ProjectOrgPolicy; visibility: ProjectVisibilityFloors }> {
-  const project = await env.AQUILLA_PG.prepare("SELECT org_id FROM projects WHERE id = ?")
-    .bind(projectId)
-    .first<{ org_id: number | null }>()
-  const orgId = project?.org_id ?? null
-  const [settings, own] = await Promise.all([
-    orgId != null ? loadOrgSettingsBlob(env, orgId) : Promise.resolve({} as Record<string, unknown>),
-    projectSettings
-      ? {
-          rosterViewMinRole: parseProjectVisibilityFloor(projectSettings.rosterViewMinRole),
-          memberProgressViewMinRole: parseProjectVisibilityFloor(projectSettings.memberProgressViewMinRole),
-        }
-      : loadProjectVisibilityOverride(env.AQUILLA_PG, projectId),
-  ])
+) {
+  const row = await env.AQUILLA_PG.prepare(
+    `SELECT p.org_id, os.settings FROM projects p
+       LEFT JOIN org_settings os ON os.org_id = p.org_id
+      WHERE p.id = ?`,
+  ).bind(projectId).first<{ org_id: number | null; settings: string | null }>()
+  const settings = parseOrgSettings(row?.settings)
+  const own = projectSettings
+    ? {
+        rosterViewMinRole: parseProjectVisibilityFloor(projectSettings.rosterViewMinRole),
+        memberProgressViewMinRole: parseProjectVisibilityFloor(projectSettings.memberProgressViewMinRole),
+      }
+    : await loadProjectVisibilityOverride(env.AQUILLA_PG, projectId)
   const org: VisibilityFloors = {
     rosterViewMinRole: extractRoleFloor(settings, "rosterViewMinRole", DEFAULT_ROSTER_VIEW_MIN_ROLE),
     memberProgressViewMinRole: extractRoleFloor(
@@ -3418,6 +3414,9 @@ export async function getProjectOrgPolicy(
   }
   const exportRaw = settings.exportMinRole
   return {
+    orgCountStructuralCells: row?.org_id == null ? null : countStructuralCellsFromSettings(settings),
+    orgMediaDefaults: mediaDefaultsFromOrgSettings(settings),
+    orgSourceTextFloor: isSourceTextTier(settings.sourceTextFloor) ? settings.sourceTextFloor : null,
     orgPolicy: {
       ...org,
       allowSelfAssignment: settings.allowSelfAssignment === true,

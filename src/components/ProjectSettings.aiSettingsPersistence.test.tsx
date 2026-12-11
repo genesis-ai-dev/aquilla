@@ -161,21 +161,25 @@ describe("ProjectSettings — AI Settings persistence (AQU-408)", () => {
   const draftingWrites = () =>
     patchSharedMock.mock.calls.map((c) => (c[0] as { draftingSettings?: Partial<CompletionSettings> }).draftingSettings)
 
-  it("persists Top K and context, each by itself, while retrieval stays on approved examples", async () => {
+  it("persists Top K, context and the example level, each by itself", async () => {
     renderSettings()
 
-    const topK = screen.getByLabelText(/examples retrieved/i)
+    const topK = screen.getByLabelText(/reference examples/i)
     fireEvent.change(topK, { target: { value: "17" } })
     fireEvent.blur(topK)
     await waitFor(() => expect(draftingWrites()).toEqual([{ top_k: 17 }]))
     await pickSelectOption(/context window/i, /large — chapter/i)
     await waitFor(() => expect(draftingWrites()).toEqual([{ top_k: 17 }, { contextSize: "large" }]))
 
-    const approvedOnly = screen.getByRole("switch", { name: /approved examples only/i })
-    // Base UI Switch: checked + locked via data-* (not the native disabled prop).
-    expect(approvedOnly).toHaveAttribute("aria-checked", "true")
-    expect(approvedOnly).toHaveAttribute("data-disabled")
-    expect(approvedOnly).toHaveAttribute("data-checked")
+    // Which cells drafting may copy from: a project that never chose shows the
+    // strictest level (what it has always had), and choosing another is one
+    // write of that field alone.
+    expect(screen.getByRole("combobox", { name: /cells used as examples/i }))
+      .toHaveTextContent(/fully validated cells only/i)
+    await pickSelectOption(/cells used as examples/i, /^validated cells only/i)
+    await waitFor(() => expect(draftingWrites()).toEqual([
+      { top_k: 17 }, { contextSize: "large" }, { exampleValidation: "validated" },
+    ]))
 
     // AQU-2259: these are the team's settings, saved to the shared settings,
     // each merged into what is stored, so a field not touched is never reset.
@@ -189,7 +193,7 @@ describe("ProjectSettings — AI Settings persistence (AQU-408)", () => {
   it("says Saved beside the field, and the page stays open", async () => {
     renderSettings()
 
-    const topK = screen.getByLabelText(/examples retrieved/i)
+    const topK = screen.getByLabelText(/reference examples/i)
     fireEvent.change(topK, { target: { value: "17" } })
     fireEvent.blur(topK)
 
@@ -202,7 +206,7 @@ describe("ProjectSettings — AI Settings persistence (AQU-408)", () => {
   it("has no Save bar, and typing back to the stored value saves nothing", () => {
     renderSettings()
     expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull()
-    const input = screen.getByLabelText(/examples retrieved/i)
+    const input = screen.getByLabelText(/reference examples/i)
     fireEvent.change(input, { target: { value: "17" } })
     fireEvent.change(input, { target: { value: "15" } })
     fireEvent.blur(input)

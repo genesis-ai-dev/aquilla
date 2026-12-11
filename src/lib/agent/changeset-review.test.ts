@@ -76,6 +76,16 @@ describe("summaryFactEntries", () => {
     ])
   })
 
+  it("shows the org by name and keeps its id off the fact list", () => {
+    // People approving should never have to read an org id.
+    expect(
+      summaryFactEntries({ command: "AddOrgMember", targetOrg: "Acme", targetOrgId: "10" }),
+    ).toEqual([
+      ["command", "AddOrgMember"],
+      ["targetOrg", "Acme"],
+    ])
+  })
+
   it("drops values that are neither string nor number rather than stringifying them", () => {
     expect(summaryFactEntries({ ok: 1, nested: { a: 1 }, flag: true })).toEqual([["ok", 1]])
   })

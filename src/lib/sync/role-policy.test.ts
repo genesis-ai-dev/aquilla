@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest"
 import {
   ROLE,
   canAttachSourceAudio,
+  canSetTrackVolume,
   requiredRoleFor,
   canPerform,
   canOpenAssignUi,
@@ -16,7 +17,14 @@ import {
   resolveImportFloor,
   canImportSourceFiles,
   importDenialFloor,
+  DEFAULT_EXPORT_MIN_ROLE,
+  resolveExportFloor,
+  canDownloadOriginals,
 } from "./role-policy"
+// The server's own table, read directly so the two cannot drift unnoticed.
+import { REQUIRED_ROLE as SERVER_REQUIRED_ROLE } from "../../../sync-worker/src/events/role-policy"
+import { denialMessage, type DenialT } from "@/lib/permissions/denial"
+import { translate } from "@/lib/i18n/translate"
 
 describe("role-policy (client mirror)", () => {
   it("mirrors the server's required roles for the kinds that broke in prod", () => {
@@ -25,7 +33,7 @@ describe("role-policy (client mirror)", () => {
     // future server change forces this mirror to update too.
     expect(requiredRoleFor("cell.waive")).toBe(ROLE.CONTRIBUTOR)
     expect(requiredRoleFor("cell.validate")).toBe(ROLE.REVIEWER)
-    expect(requiredRoleFor("source.cell.commit")).toBe(ROLE.PROJECT_LEAD)
+    expect(requiredRoleFor("source.cell.commit")).toBe(ROLE.CONTRIBUTOR)
     expect(requiredRoleFor("comment.create")).toBe(ROLE.COMMENTER)
   })
 
@@ -46,8 +54,11 @@ describe("role-policy (client mirror)", () => {
     expect(requiredRoleFor("source.cell.create")).toBe(ROLE.COMMENTER)
     expect(requiredRoleFor("source.cell.delete")).toBe(ROLE.COMMENTER)
     expect(requiredRoleFor("source.cell.reorder")).toBe(ROLE.COMMENTER)
-    // Not a blanket drop: committing a source edit is still a lead's act.
-    expect(requiredRoleFor("source.cell.commit")).toBe(ROLE.PROJECT_LEAD)
+    // AQU-2647: a source edit's static floor is Contributor, the lowest the
+    // source-text setting can admit. The setting itself (default Maintainer)
+    // is what refuses a lower rank.
+    expect(requiredRoleFor("source.cell.commit")).toBe(ROLE.CONTRIBUTOR)
+    expect(requiredRoleFor("source.cell.visibility.set")).toBe(ROLE.CONTRIBUTOR)
   })
 
   it("lets the client enqueue a commenter's insert instead of blocking it locally", () => {
@@ -520,5 +531,85 @@ describe("importDenialFloor", () => {
     expect(importDenialFloor()).toBe(ROLE.PROJECT_LEAD)
     expect(importDenialFloor(ROLE.CONTRIBUTOR)).toBe(ROLE.PROJECT_LEAD)
     expect(importDenialFloor(9999)).toBe(ROLE.PROJECT_LEAD)
+  })
+})
+
+// AQU-2588 (review question 3): the audio vote's floor is read from this
+// mirror by audioValidationScope and every surface's Approve / Remove, so a
+// drift from the server would quietly offer (or hide) a vote the server
+// decides otherwise. Pinned to the server's table, not to a number.
+describe("audio vote floors match the server", () => {
+  it.each(["cell.audio.validate", "cell.audio.unvalidate"] as const)("%s", (kind) => {
+    expect(requiredRoleFor(kind)).not.toBeNull()
+    expect(requiredRoleFor(kind)).toBe(SERVER_REQUIRED_ROLE[kind])
+  })
+})
+
+// AQU-2664 (Sam, Nov 19): a track's volume is a take's volume floor; the
+// track's other settings stay with maintainers (the worker's trackPatchRoleFloor).
+describe("canSetTrackVolume", () => {
+  it("is a contributor's, like a take's volume, and not a viewer's", () => {
+    expect(canSetTrackVolume(ROLE.CONTRIBUTOR)).toBe(true)
+    expect(canSetTrackVolume(ROLE.MAINTAINER)).toBe(true)
+    expect(canSetTrackVolume(ROLE.VIEWER)).toBe(false)
+    expect(canSetTrackVolume(ROLE.CONTRIBUTOR)).toBe(canPerform("cell.audio.gain", ROLE.CONTRIBUTOR))
+  })
+
+  it("leaves the track's other settings at the maintainer floor", () => {
+    expect(canPerform("file.track.set", ROLE.CONTRIBUTOR)).toBe(false)
+    })
+  })
+
+// AQU-2476: the export floor the original-download routes actually apply.
+// `canExport` treats an unset floor as no gate; these do not.
+const denialT: DenialT = (key, vars) => translate(undefined, key, vars)
+
+describe("resolveExportFloor", () => {
+  it("keeps an in-range org value, lowered or raised", () => {
+    expect(resolveExportFloor(ROLE.CONTRIBUTOR)).toBe(ROLE.CONTRIBUTOR)
+    expect(resolveExportFloor(ROLE.MAINTAINER)).toBe(ROLE.MAINTAINER)
+    expect(resolveExportFloor(ROLE.OWNER)).toBe(ROLE.OWNER)
+  })
+
+  it("reads unset, non-numeric, or off-ladder as Maintainer — including not-read-yet", () => {
+    expect(DEFAULT_EXPORT_MIN_ROLE).toBe(ROLE.MAINTAINER)
+    expect(resolveExportFloor(undefined)).toBe(ROLE.MAINTAINER)
+    expect(resolveExportFloor(null)).toBe(ROLE.MAINTAINER)
+    expect(resolveExportFloor(NaN)).toBe(ROLE.MAINTAINER)
+    expect(resolveExportFloor(-1)).toBe(ROLE.MAINTAINER)
+    expect(resolveExportFloor(9999)).toBe(ROLE.MAINTAINER)
+    // A string stored in the JSON is the server's non-numeric case.
+    expect(resolveExportFloor("owner" as unknown as number)).toBe(ROLE.MAINTAINER)
+  })
+})
+
+describe("canDownloadOriginals", () => {
+  it("refuses a Contributor when the org never set a floor", () => {
+    expect(canDownloadOriginals(ROLE.CONTRIBUTOR)).toBe(false)
+    expect(canDownloadOriginals(ROLE.CONTRIBUTOR, null)).toBe(false)
+    expect(canDownloadOriginals(ROLE.PROJECT_LEAD, undefined)).toBe(false)
+    expect(canDownloadOriginals(ROLE.MAINTAINER, null)).toBe(true)
+    expect(canDownloadOriginals(ROLE.OWNER)).toBe(true)
+  })
+
+  it("follows a floor the org lowered or raised", () => {
+    expect(canDownloadOriginals(ROLE.CONTRIBUTOR, ROLE.CONTRIBUTOR)).toBe(true)
+    expect(canDownloadOriginals(ROLE.REVIEWER, ROLE.CONTRIBUTOR)).toBe(false)
+    expect(canDownloadOriginals(ROLE.MAINTAINER, ROLE.OWNER)).toBe(false)
+    expect(canDownloadOriginals(ROLE.OWNER, ROLE.OWNER)).toBe(true)
+  })
+
+  it("fails open on an unknown role, like canPerform", () => {
+    expect(canDownloadOriginals(null, null)).toBe(true)
+    expect(canDownloadOriginals(undefined, ROLE.OWNER)).toBe(true)
+  })
+
+  it("names the effective floor in the shared denial line", () => {
+    const unset = denialMessage(denialT, resolveExportFloor(null), ROLE.CONTRIBUTOR)
+    expect(unset).toContain("Contributors cannot perform this action")
+    expect(unset).toContain("at least Maintainer access")
+    const raised = denialMessage(denialT, resolveExportFloor(ROLE.OWNER), ROLE.MAINTAINER)
+    expect(raised).toContain("Maintainers cannot perform this action")
+    expect(raised).toContain("at least Owner access")
   })
 })

@@ -16,7 +16,7 @@
  */
 
 import type { CameraState } from "@/lib/sync/cells-read-types"
-import type { ConceptExternalIds, TermRendering, TermMatchOptions } from "@/lib/terminology/types"
+import type { ConceptExternalIds, ConceptPronunciation, TermRendering, TermMatchOptions } from "@/lib/terminology/types"
 
 // ── Kind union (must mirror sync-worker/src/events/types.ts) ──────────────
 
@@ -59,6 +59,8 @@ export type OutboxEventKind =
   | "cell.audio.trim"
   // AQU-2327: a take's volume and fades — data on the clip, like the trim.
   | "cell.audio.gain"
+  // AQU-2664: a take's evened-out loudness — its own stage, before its volume.
+  | "cell.audio.even"
   | "cell.audio.place"
   // AQU-1767: cut one dub piece in two (contributor, like trim).
   | "cell.audio.cut"
@@ -294,6 +296,8 @@ export interface OutboxEventPayloads {
      * time. Null when no source counterpart exists (target-owned cell).
      */
     sourceEventId?: string | null
+    /** AQU-2459 Phase B: 122-bit source content hash observed at commit time. */
+    sourceContentHash?: string | null
     /**
      * AQU-177 / search-and-replace: when true, the cell-service projector
      * re-anchors prior validations to the new head rather than dropping them
@@ -469,6 +473,9 @@ export interface OutboxEventPayloads {
     asr?: { text: string; model: string }
     /** Provenance of an AI cleanup; new timings without it clear the mark. */
     transcriptAi?: { model: string; at: number; changes: number }
+    /** AQU-2733: these timings are a person's own words (a transcript they
+     *  corrected and saved). Absent on every other words write. */
+    byPerson?: boolean
     /** AQU-2327: a version saved from the Station (or made by its Remove
      *  noise) — what changed and the lines (cell ids) it went on, which the
      *  Station's History reads back ("Version 2 saved: a part deleted, audio
@@ -521,6 +528,17 @@ export interface OutboxEventPayloads {
     gainDb: number | null
     fadeInMs: number | null
     fadeOutMs: number | null
+    /** AQU-1462: see `cell.audio.attach`. */
+    targetLang?: string
+    /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
+    laneId?: string
+  }
+  /** AQU-2664: the loudness this take is evened out to (null = not evened
+   *  out), always stated. Its own stage BEFORE the take's volume and fades,
+   *  which it never writes. */
+  "cell.audio.even": {
+    audioId: string
+    evenTargetLufs: number | null
     /** AQU-1462: see `cell.audio.attach`. */
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
@@ -611,7 +629,14 @@ export interface OutboxEventPayloads {
   // measuring an arbitrary take can never change which take is active.
   "cell.audio.measure": {
     audioId: string
-    durationMs: number
+    /** AQU-2664: left out when not known (never 0). */
+    durationMs?: number
+    /** AQU-2664: the recording's loudness and true peak, both or neither,
+     *  and the window of it they measured (to null = the end). */
+    loudnessLufs?: number
+    truePeakDb?: number
+    loudnessFromMs?: number | null
+    loudnessToMs?: number | null
     /** AQU-1462: see `cell.audio.attach`. */
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
@@ -628,6 +653,9 @@ export interface OutboxEventPayloads {
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
     laneId?: string
+    /** AQU-2733: true when the recorder's app cast this vote for a fresh take
+     *  (AQU-490), not a person's verdict on the words. Absent = a person's. */
+    auto?: boolean
   }
   /**
    * Withdrawing a vote. `targetUsername` names WHOSE, for a maintainer
@@ -807,6 +835,8 @@ export interface OutboxEventPayloads {
     match?: TermMatchOptions
     /** AQU-1693: the Bible entity the concept names. */
     externalIds?: ConceptExternalIds
+    /** How to say the source term. */
+    pronunciation?: ConceptPronunciation
   }
   // Partial patch: only the keys present are written, so two people editing
   // different fields of one concept both survive. `renderings` is replaced
@@ -820,6 +850,8 @@ export interface OutboxEventPayloads {
     match?: TermMatchOptions
     /** AQU-1693: replaces the links wholesale; `{}` unlinks. */
     externalIds?: ConceptExternalIds
+    /** Replaces the pronunciation wholesale; `{}` clears it. */
+    pronunciation?: ConceptPronunciation
   }
   "term.delete": {
     conceptId: string // soft-delete: stamps deleted_at
@@ -948,6 +980,9 @@ export interface OutboxEventPayloads {
       sourceTrackId?: string | null
       /** AQU-2252: false makes an added track a layer; null clears it. */
       setsLineLengths?: boolean | null
+      /** AQU-2664: the track's volume, dB (−150…+6), or "-inf" for silence;
+     *  null clears it to 0 dB. */
+      volumeDb?: number | "-inf" | null
     } | null
   }
   // Timeline editor: set/clear a file's core video URL (timeline preview).
@@ -960,6 +995,8 @@ export interface OutboxEventPayloads {
   "target.cell.repin": {
     /** The (now-current) source row's event_id to pin the target to. */
     sourceEventId: string
+    /** AQU-2459 Phase B: the (now-current) source unit's 122-bit content hash. */
+    sourceContentHash?: string | null
     /** The target row's event_id as observed when the reviewer opened the
      *  review panel — the server no-ops if the head has since moved. */
     expectedTargetEventId: string
@@ -1060,3 +1097,5 @@ export interface VersionChanges {
    *  the same step, and keeps its name. Absent: saved as a new version. */
   over?: boolean
 }
+
+export const ELEVATION_HOLD_REASON = "waiting for admin verification"

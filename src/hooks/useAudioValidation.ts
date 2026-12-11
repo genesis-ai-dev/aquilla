@@ -59,7 +59,8 @@ export function useAudioValidation(opts: {
   const getTokenForFile = useMemo(() => buildProjectAwareMinter(() => jwtRef.current), [])
   const roleLevel = project.syncRole?.level ?? null
 
-  const reason = useMemo(() => audioBlockedReason(t), [t])
+  const roleFloor = project.validationRoleFloorAudio
+  const reason = useMemo(() => audioBlockedReason(t, { validationRoleFloorAudio: roleFloor }), [t, roleFloor])
 
   const takesFor = useCallback(
     (cell: CellLikeAudio | undefined) =>

@@ -19,6 +19,8 @@ import { makeAudioSyncTokenFetcher } from "@/lib/audio/sync-token-fetcher"
 import {
   SETTLED_GRACE_MS,
   UNBOUND_TTL_MS,
+  audioVoteOf,
+  withAudioVote,
   fileHasLiveShadowEvents,
   getOptimisticShadows,
   learnShadowLanes,
@@ -45,6 +47,8 @@ import type { CodexCellAttachment, WordTiming } from "@/lib/codex-editor/types"
 /** Coalescing window for outbox-driven refetches (the outbox notifies on every
  *  mutation app-wide; we only care that OUR file's events moved). */
 const OUTBOX_REFETCH_DEBOUNCE_MS = 300
+/** AQU-2654: the longest a gathered re-read waits while requests keep coming. */
+const CONFIRM_READ_MAX_WAIT_MS = 2_000
 
 /**
  * AQU-2132: backoff for a read that could not answer — a sync-token mint that
@@ -104,6 +108,36 @@ function applyShadow(
     delete selectedBySlot[shadow.slot]
     return withProjections({ ...base, selectedBySlot })
   }
+  if (shadow.kind === "words") {
+    // AQU-2654: a patch over a clip the read holds. With no such clip (deleted
+    // meanwhile, or another lane's take) there is nothing to put words on.
+    const att = base.attachments[shadow.audioId]
+    if (!att) return base
+    const { timings, asrText, asrModel, transcriptAi, transcriptByPerson } = shadow.words
+    return {
+      ...base,
+      attachments: {
+        ...base.attachments,
+        [shadow.audioId]: {
+          ...att,
+          ...(asrText !== undefined ? { asrText } : {}),
+          ...(asrModel !== undefined ? { asrModel } : {}),
+          transcriptAi,
+          ...(transcriptByPerson !== undefined ? { transcriptByPerson } : {}),
+        },
+      },
+      audioTimings: { ...(base.audioTimings as Record<string, unknown>), [shadow.audioId]: timings },
+    }
+  }
+  if (shadow.kind === "vote") {
+    // AQU-2733: a patch over a clip the read holds, like words.
+    const att = base.attachments[shadow.audioId]
+    if (!att) return base
+    return {
+      ...base,
+      attachments: { ...base.attachments, [shadow.audioId]: withAudioVote(att, shadow.username, shadow.vote) },
+    }
+  }
   if (shadow.kind === "remove") {
     const attachments = { ...base.attachments }
     delete attachments[shadow.audioId]
@@ -123,14 +157,44 @@ function applyShadow(
     return withProjections({ ...base, attachments, selectedBySlot })
   }
   const att = shadow.att
+  // AQU-2733 review: what the transcription heard and the AI-cleanup mark are
+  // the server's (or a words overlay's) to say, never this copy's. A trim,
+  // move or cut copies the whole take as it was when the write left; if that
+  // write fails the copy stays, and its old AI mark would read a transcript a
+  // person has since corrected as AI-cleaned — so Transcribe again would
+  // replace it without asking. So they come from the row underneath whenever
+  // the read holds this take. A take the read does not hold yet (a cut's new
+  // piece) keeps the copy's, which is what the server copies onto it.
+  const under = base.attachments[att.audioId]
+  let merged: AudioAttachmentOut = att
+  if (under) {
+    merged = { ...att }
+    delete merged.asrText
+    delete merged.asrModel
+    delete merged.transcriptAi
+    delete merged.transcriptByPerson
+    if (under.asrText !== undefined) merged.asrText = under.asrText
+    if (under.asrModel !== undefined) merged.asrModel = under.asrModel
+    if (under.transcriptAi !== undefined) merged.transcriptAi = under.transcriptAi
+    if (under.transcriptByPerson !== undefined) merged.transcriptByPerson = under.transcriptByPerson
+    // AQU-2733 review (Nov 27): which vote is automatic is the server's to
+    // say too. While this copy and the row underneath list the same voters (a
+    // trim or a move, which change no vote), the row's mark wins, so a vote a
+    // person gave after this write left is not shown as the app's again. A
+    // cut changes the votes, so there the copy keeps its own.
+    if (sameVoters(att.validators, under.validators)) {
+      delete merged.autoValidators
+      if (under.autoValidators !== undefined) merged.autoValidators = under.autoValidators
+    }
+  }
   // The flag rides the APPLIED copy only — the stored overlay stays pristine so
   // confirmation comparisons never trip over it.
   const applied: AudioAttachmentOut =
     sync === "saving"
-      ? { ...att, pendingSync: true }
+      ? { ...merged, pendingSync: true }
       : sync === "failed"
-        ? { ...att, syncFailed: true }
-        : att
+        ? { ...merged, syncFailed: true }
+        : merged
   // AQU-924: a FAILED overlay keeps its attachment but surrenders its selection
   // claim. Those two halves of "this clip is here and it's the active one" fail
   // differently: the attachment is the only surviving record that the clip
@@ -158,12 +222,35 @@ function applyShadow(
   })
 }
 
+function sameVoters(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  const x = [...(a ?? [])].sort()
+  const y = [...(b ?? [])].sort()
+  return x.length === y.length && x.every((name, i) => name === y[i])
+}
+
 /** Has the server read caught up with what this overlay was asserting? */
 function shadowConfirmed(entry: CellAudioEntry | undefined, shadow: OptimisticShadow): boolean {
   if (shadow.kind === "deselect") return !entry || !slotSelections(entry)[shadow.slot]
   if (shadow.kind === "remove") {
     // The read omits deleted rows, so absence IS the confirmation.
     return !entry?.attachments[shadow.audioId]
+  }
+  if (shadow.kind === "words") {
+    const server = entry?.attachments[shadow.audioId]
+    // No such clip on the read: nothing is being asserted any more.
+    if (!entry || !server) return true
+    const { timings, asrText, transcriptAi, transcriptByPerson } = shadow.words
+    if (asrText !== undefined && (server.asrText ?? "") !== asrText) return false
+    if (transcriptByPerson !== undefined && server.transcriptByPerson !== transcriptByPerson) return false
+    if ((server.transcriptAi?.at ?? null) !== (transcriptAi?.at ?? null)) return false
+    const read = (entry.audioTimings as Record<string, unknown>)[shadow.audioId]
+    const words = Array.isArray(read) ? (read as Array<{ word?: unknown }>) : []
+    return words.length === timings.length && words.every((w, i) => w.word === timings[i].word)
+  }
+  if (shadow.kind === "vote") {
+    const server = entry?.attachments[shadow.audioId]
+    if (!entry || !server) return true
+    return audioVoteOf(server, shadow.username) === shadow.vote
   }
   if (!entry) return false
   const att = shadow.att
@@ -199,6 +286,9 @@ function shadowConfirmed(entry: CellAudioEntry | undefined, shadow: OptimisticSh
   if (att.gainDb !== undefined && (server.gainDb ?? null) !== att.gainDb) return false
   if (att.fadeInMs !== undefined && (server.fadeInMs ?? null) !== att.fadeInMs) return false
   if (att.fadeOutMs !== undefined && (server.fadeOutMs ?? null) !== att.fadeOutMs) return false
+  // AQU-2664: an even-out (or clear) overlay, and a loudness reading, by the same rule.
+  if (att.evenTargetLufs !== undefined && (server.evenTargetLufs ?? null) !== att.evenTargetLufs) return false
+  if (att.loudnessLufs !== undefined && att.loudnessLufs !== null && server.loudnessLufs == null) return false
   return true
 }
 
@@ -249,6 +339,11 @@ function keepShadow(
     // server), so continuing to hide it would assert a deletion that never
     // happened — and unlike an attach there is no attachment to badge, so the
     // lie would be silent. Letting the clip reappear IS the honest signal.
+    //
+    // AQU-2654: a failed WORDS write keeps the old rule too. The take is on the
+    // server with the words it had; painting the unsaved ones on would show a
+    // transcript nobody else can see. The Transcribe row reports the failure
+    // itself (TranscribeEditor watches its own writes in the outbox).
     if (status === "failed") return shadow.kind === "attach"
   }
   if (inLane && shadowConfirmed(entry, shadow)) return false
@@ -265,6 +360,16 @@ export interface UseFileAudioAttachmentsResult {
    *  empty map means "not read yet", not "no recordings"; a refetch never
    *  turns it false again. */
   hasLoaded: boolean
+  /**
+   * AQU-2426 (review, Nov 9): this file's read has come back WITH an answer
+   * (or there is nothing to read). `hasLoaded` also turns true on a read that
+   * failed, so nothing waits forever; a reader that must not take "no answer"
+   * for "no recordings" (carrying on a kept transcription) waits on this.
+   */
+  answered: boolean
+  /** AQU-2426 (review, Nov 9): this file's read has failed and its automatic
+   *  retries are spent; only `revalidate` (a Retry) reads it again. */
+  failed: boolean
   revalidate: () => void
 }
 
@@ -315,6 +420,10 @@ export function useFileAudioAttachments(
   // The project/file whose read last came back. Keyed rather than a boolean so
   // a file switch reads as "not loaded" at once, with no reset to forget.
   const [settledKey, setSettledKey] = useState<string | null>(null)
+  // AQU-2426 (review, Nov 9): the read key that last came back with an
+  // answer, and the one whose read failed with its retries spent.
+  const [answeredKey, setAnsweredKey] = useState<string | null>(null)
+  const [failedKey, setFailedKey] = useState<string | null>(null)
   const laneKey = lane ?? "\u0000all"
   const readKey = projectId && fileId ? `${projectId}/${fileId}/${laneKey}` : null
   /**
@@ -342,10 +451,12 @@ export function useFileAudioAttachments(
    */
   const nothingToRead = !fileId || (!jwt && !sessionLoading)
   const hasLoaded = nothingToRead || (readKey !== null && settledKey === readKey)
+  const answered = nothingToRead || (readKey !== null && answeredKey === readKey)
+  const failed = !answered && readKey !== null && failedKey === readKey
   const generationRef = useRef(0)
   // One-shot sweep so a settled overlay still prunes when nothing else pokes.
   const sweepRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const doFetchRef = useRef<(() => Promise<void>) | null>(null)
+  const doFetchRef = useRef<((opts?: { mount?: boolean }) => Promise<void>) | null>(null)
   // AQU-2132: the bounded retry for a read that could not answer, and the read
   // key the attempt counter belongs to so a new file gets its own budget.
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -362,7 +473,7 @@ export function useFileAudioAttachments(
     retryRef.current = null
   }, [])
 
-  const doFetch = useCallback(async () => {
+  const doFetch = useCallback(async (opts?: { mount?: boolean }) => {
     // No project/file, or auth not ready yet → nothing to read. Gating on `jwt`
     // here (rather than only inside getToken) makes it a real dependency, so the
     // fetch re-runs the moment the session lands on a cold reload.
@@ -403,7 +514,10 @@ export function useFileAudioAttachments(
     const failRead = (): void => {
       if (answeredKeyRef.current !== key) setByCellId((prev) => (prev.size === 0 ? prev : EMPTY))
       const attempt = retryAttemptsRef.current
-      if (attempt >= READ_RETRY_DELAYS_MS.length) return
+      if (attempt >= READ_RETRY_DELAYS_MS.length) {
+        setFailedKey(key)
+        return
+      }
       retryAttemptsRef.current = attempt + 1
       retryRef.current = setTimeout(() => {
         retryRef.current = null
@@ -429,10 +543,15 @@ export function useFileAudioAttachments(
       // instances via the module-level coalescer, so the three mounts
       // ProjectWorkspace keeps for one file cost one request each time.
       const [res, outboxRecords] = await Promise.all([
+        // AQU-2655: a mount (or a switch to another file or lane) is not news
+        // that the takes changed, so it joins whatever read of this key is
+        // already on its way, however old. The instances that mount after
+        // first paint used to queue a follow-up read of their own behind it.
+        // Every poke, retry and sweep still takes the freshness rule above.
         attachmentsCoalescer.run(`${projectId}/${fileId}/${laneKey}`, async () => {
           const token = await getToken(projectId, fileId)
           return token ? fetchFileAudioAttachments(projectId, fileId, token, lane) : null
-        }),
+        }, { joinLatest: opts?.mount === true }),
         getOutboxRecords(queuedIds),
       ])
       if (gen !== generationRef.current) return // a newer fetch superseded us
@@ -461,12 +580,18 @@ export function useFileAudioAttachments(
         // this lane's read; another lane's stay registered for that lane.
         let entry = map.get(cellId)
         for (const s of live) {
-          if (shadowInLane(s, lane)) entry = applyShadow(entry, s, syncViewFor(s, outboxStatus))
+          if (!shadowInLane(s, lane)) continue
+          // Words for a clip this read does not hold add nothing, not even an
+          // empty entry for the cell.
+          if ((s.kind === "words" || s.kind === "vote") && !entry?.attachments[s.audioId]) continue
+          entry = applyShadow(entry, s, syncViewFor(s, outboxStatus))
         }
         if (entry) map.set(cellId, entry)
       }
       setByCellId((prev) => (map.size === 0 && prev.size === 0 ? prev : map))
       answeredKeyRef.current = key
+      setAnsweredKey(key)
+      setFailedKey(null)
       retryAttemptsRef.current = 0
       // Re-arm a sweep for the EARLIEST grace deadline still outstanding.
       // Arming only on a fresh transition was wrong: two overlays settling a
@@ -509,7 +634,7 @@ export function useFileAudioAttachments(
   }, [doFetch])
 
   useEffect(() => {
-    void doFetch()
+    void doFetch({ mount: true })
   }, [doFetch])
 
   useEffect(
@@ -521,33 +646,103 @@ export function useFileAudioAttachments(
     [cancelRetry],
   )
 
-  // Refetch when a producer pokes this file's bus channel.
+  // ── When to read the file again ──────────────────────────────────────────
+  // Two things ask for it: a producer poking this file's bus channel (a local
+  // emit, or the echo of any `cell.audio.*` event applied on the server), and
+  // the outbox moving while this file has live overlays (an event of theirs
+  // was delivered, retried, or quarantined — the subscription fires on every
+  // outbox mutation app-wide).
+  //
+  // AQU-2654: both used to read at once, every time. Transcribing thirty rows
+  // re-read the whole file 46 times: once per enqueue ~300 ms later, once per
+  // echo. Now:
+  //   - An outbox move is only news when one of this file's overlay events has
+  //     LEFT the queue or failed. While they are all still queued the server
+  //     has nothing to say about them, so the read is skipped (the check is
+  //     one local IndexedDB read). An overlay not yet bound to its event
+  //     cannot be checked this way, so it still reads.
+  //   - While the only overlays in flight are WORDS on takes (transcript
+  //     writes — they paint themselves, and their echo carries nothing this
+  //     device does not already show), pokes are gathered with those outbox
+  //     moves into ONE read once things have been quiet for
+  //     OUTBOX_REFETCH_DEBOUNCE_MS, and at least every CONFIRM_READ_MAX_WAIT_MS
+  //     so somebody else's change is never held up for long. Any other poke
+  //     still reads at once, as before.
+  const confirmRef = useRef<{
+    timer: ReturnType<typeof setTimeout> | null
+    firstAt: number | null
+    poked: boolean
+  }>({ timer: null, firstAt: null, poked: false })
   useEffect(() => {
     if (!fileId) return
-    return subscribeAudioAttachments(fileId, () => {
-      void doFetch()
-    })
-  }, [fileId, doFetch])
+    const pending = confirmRef.current
+    let live = true
 
-  // The outbox moved (an event was delivered, retried, or quarantined). Only
-  // our own live overlays care, so gate on that and coalesce — this fires on
-  // every outbox mutation app-wide.
-  useEffect(() => {
-    if (!fileId) return
-    let timer: ReturnType<typeof setTimeout> | null = null
-    const unsub = subscribeToOutbox(() => {
-      if (timer !== null) return
-      if (!fileHasLiveShadowEvents(fileId)) return
-      timer = setTimeout(() => {
-        timer = null
-        void doFetch()
-      }, OUTBOX_REFETCH_DEBOUNCE_MS)
+    /** Has an overlay's event left the queue or failed — or can it not be told? */
+    const overlayEventMoved = async (): Promise<boolean> => {
+      const queued: string[] = []
+      for (const list of getOptimisticShadows(fileId).values()) {
+        for (const s of list) {
+          if (s.phase === "queued" && s.eventId) queued.push(s.eventId)
+          else if (s.phase === "binding") return true
+        }
+      }
+      if (queued.length === 0) return true
+      const records = await getOutboxRecords(queued).catch(() => null)
+      return records === null || records.length !== queued.length || records.some((r) => r.status !== "pending")
+    }
+
+    const fire = () => {
+      const poked = pending.poked
+      pending.timer = null
+      pending.firstAt = null
+      pending.poked = false
+      void (async () => {
+        if (!poked && !(await overlayEventMoved())) return
+        if (live) void doFetchRef.current?.()
+      })()
+    }
+    const request = (poked: boolean) => {
+      const now = Date.now()
+      pending.firstAt ??= now
+      pending.poked ||= poked
+      if (pending.timer !== null) clearTimeout(pending.timer)
+      const wait = Math.min(OUTBOX_REFETCH_DEBOUNCE_MS, pending.firstAt + CONFIRM_READ_MAX_WAIT_MS - now)
+      pending.timer = setTimeout(fire, Math.max(0, wait))
+    }
+
+    /** Every overlay still in flight is words on a take (and there is one).
+     *  A vote may ride beside them (AQU-2733): its overlay holds the vote
+     *  until a read shows it, so a later read loses nothing. */
+    const onlyWordsInFlight = (): boolean => {
+      let any = false
+      for (const list of getOptimisticShadows(fileId).values()) {
+        for (const s of list) {
+          if (s.phase === "settled" || s.kind === "vote") continue
+          if (s.kind !== "words") return false
+          any = true
+        }
+      }
+      return any
+    }
+
+    const unsubBus = subscribeAudioAttachments(fileId, () => {
+      if (onlyWordsInFlight()) request(true)
+      else void doFetchRef.current?.()
+    })
+    const unsubOutbox = subscribeToOutbox(() => {
+      if (fileHasLiveShadowEvents(fileId)) request(false)
     })
     return () => {
-      unsub()
-      if (timer !== null) clearTimeout(timer)
+      live = false
+      unsubBus()
+      unsubOutbox()
+      if (pending.timer !== null) clearTimeout(pending.timer)
+      pending.timer = null
+      pending.firstAt = null
+      pending.poked = false
     }
-  }, [fileId, doFetch])
+  }, [fileId])
 
   // Optimistic overlays: a local producer (recording / TTS / take select /
   // trim / delete) just changed something. The bus records the overlay; here we
@@ -558,6 +753,8 @@ export function useFileAudioAttachments(
       // AQU-1978: another lane's overlay is not painted on this lane's read.
       if (!shadowInLane(shadow, lane)) return
       setByCellId((prev) => {
+        // Words for a clip this read does not hold: nothing to paint.
+        if ((shadow.kind === "words" || shadow.kind === "vote") && !prev.get(cellId)?.attachments[shadow.audioId]) return prev
         const next = new Map(prev)
         // A just-injected overlay is always in flight; the next fetch re-derives
         // its real state (including AQU-924's failed case) from the outbox.
@@ -567,7 +764,7 @@ export function useFileAudioAttachments(
     })
   }, [fileId, lane])
 
-  return { byCellId, isLoading, hasLoaded, revalidate: doFetch }
+  return { byCellId, isLoading, hasLoaded, answered, failed, revalidate: doFetch }
 }
 
 // Fold the per-file audio read (`byCellId`) into a cell list, populating the
@@ -607,6 +804,12 @@ export function mergeCellsWithAudio(
         ...(a.gainDb != null ? { gainDb: a.gainDb } : {}),
         ...(a.fadeInMs != null ? { fadeInMs: a.fadeInMs } : {}),
         ...(a.fadeOutMs != null ? { fadeOutMs: a.fadeOutMs } : {}),
+        // AQU-2664: its loudness reading and evened-out target.
+        ...(a.loudnessLufs != null ? { loudnessLufs: a.loudnessLufs } : {}),
+        ...(a.truePeakDb != null ? { truePeakDb: a.truePeakDb } : {}),
+        ...(a.loudnessFromMs != null ? { loudnessFromMs: a.loudnessFromMs } : {}),
+        ...(a.loudnessToMs != null ? { loudnessToMs: a.loudnessToMs } : {}),
+        ...(a.evenTargetLufs != null ? { evenTargetLufs: a.evenTargetLufs } : {}),
         // SUB-48: "saved here, not yet at the server" — drives the saving hint.
         ...(a.pendingSync ? { pendingSync: true as const } : {}),
         // AQU-924: "saved here, and it will NOT reach the server on its own."
@@ -622,6 +825,8 @@ export function mergeCellsWithAudio(
         ...(a.validators ? { validators: a.validators } : {}),
         // AQU-2296: WHEN each of them voted, for the date under each name.
         ...(a.validatorDecidedTs ? { validatorDecidedTs: a.validatorDecidedTs } : {}),
+        // AQU-2733: which vote is the automatic one, for the transcript check.
+        ...(a.autoValidators ? { autoValidators: a.autoValidators } : {}),
         ...(a.role ? { role: a.role } : {}),
         ...(a.recordedBy != null ? { recordedBy: a.recordedBy } : {}),
         // AQU-1767: which take a piece was cut from — the chips, the playback
@@ -631,6 +836,8 @@ export function mergeCellsWithAudio(
         ...(a.asrText != null ? { asrText: a.asrText } : {}),
         ...(a.asrModel != null ? { asrModel: a.asrModel } : {}),
         ...(a.transcriptAi ? { transcriptAi: a.transcriptAi } : {}),
+        // AQU-2733 review: whose words the transcript is.
+        ...(a.transcriptByPerson != null ? { transcriptByPerson: a.transcriptByPerson } : {}),
       }
     }
     return {

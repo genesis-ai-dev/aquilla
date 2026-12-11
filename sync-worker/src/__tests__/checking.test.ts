@@ -34,6 +34,8 @@ beforeAll(async () => {
   data = await makeTestDb({
     users: [{ id: 1, username: "owner", email: "owner@example.test" }],
     projects: [{ id: "p", name: "Pattani", created_by: 1 }],
+    // AQU-2357: creation writes this Owner row. created_by grants nothing.
+    project_members: [{ project_id: "p", user_id: 1, role_level: 700, granted_by: 1 }],
     files: [{ id: "f", project_id: "p", name: "Mark", event_id: "f-event" }],
     cells: ["c1", "c2"].map((cellId, index) => ({ project_id: "p", file_id: "f", cell_id: cellId,
       side: "source", target_lang: "", value: `Passage ${index + 1}`, canonical_ref: `MRK 1:${index + 1}`, event_id: `${cellId}-event`, last_edit_at: 1,
@@ -117,5 +119,16 @@ describe("checking capabilities", () => {
     const expired = await create()
     await data.db.prepare("UPDATE checking_links SET expires_at = 1 WHERE token = ?").bind(expired).run()
     expect((await request(`/${expired}/join`, undefined, { name: "Kathryn" })).status).toBe(401)
+  })
+  it("locks a PIN after five guesses even when they arrive together", async () => {
+    // Eight at once: the test database refuses more statements in flight than one request's pool.
+    const link = await create("viewer", "1234")
+    const guesses = await Promise.all(Array.from({ length: 8 }, (_, i) =>
+      request(`/${link}/join`, undefined, { name: "Guest", pin: String(2000 + i) })))
+    expect(guesses.map((r) => r.status)).toEqual(Array(8).fill(401))
+    // Only five were ever compared; the rest met the lock before the hash.
+    expect(await data.db.prepare("SELECT failed_attempts FROM checking_links WHERE token = ?").bind(link).first())
+      .toEqual({ failed_attempts: 5 })
+    expect((await request(`/${link}/join`, undefined, { name: "Kathryn", pin: "1234" })).status).toBe(401)
   })
 })

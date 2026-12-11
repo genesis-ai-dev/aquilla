@@ -8,6 +8,11 @@
 // validate arguments before dispatch.
 
 import { PROJECT_SETTINGS_KEYS } from '../../../db/shared/project-settings-keys'
+import {
+  CLIENT_ONLY_PROSE,
+  FILE_TYPE_OVERRIDE_HINT,
+  SERVER_PARSEABLE_PROSE,
+} from './import-parse-formats'
 
 /** MCP tool annotations (spec `ToolAnnotations`). Hosts use them to decide
  *  when to ask the user before a call: ChatGPT's "ask before changes" setting
@@ -103,9 +108,13 @@ const TOOL_SPECS: McpToolSpec[] = [
   {
     name: 'list_projects',
     description:
-      'List up to 100 projects the credential owner can access (via project membership, ' +
+      'List the projects the credential owner can access (via project membership, ' +
       'project creation, or org membership), further narrowed to the credential org/project ' +
-      'scope. Archived projects are excluded. Each item has { id, name, org_id, role_source } ' +
+      'scope. Archived projects are excluded. Returns { projects, total, nextCursor }: total ' +
+      'is how many projects the owner can see in all, not just this page; a non-null ' +
+      'nextCursor means there are more — pass it back as cursor (limit default 100, max 500). ' +
+      'Always report total when telling the user how many projects they have. ' +
+      'Each item has { id, name, org_id, role_source } ' +
       'where role_source hints how access is granted (creator|member|org). Use before ' +
       'get_project / search_project to find a project id. Optional orgId restricts the list ' +
       'to one org (get ids from list_orgs) — naming an org outside the credential\'s scope ' +
@@ -117,6 +126,8 @@ const TOOL_SPECS: McpToolSpec[] = [
           type: 'string',
           description: 'Restrict to one org (from list_orgs). Omit for every accessible project.',
         },
+        limit: { type: 'number', description: 'Page size, 1–500 (default 100).' },
+        cursor: { type: 'string', description: 'Opaque nextCursor from the previous page.' },
       },
       additionalProperties: false,
     },
@@ -969,6 +980,52 @@ const TOOL_SPECS: McpToolSpec[] = [
     },
   },
   {
+    name: 'list_org_members',
+    description:
+      'Read the ORGANIZATION membership roster (AQU-2662) — who holds an org role, at what ' +
+      'level, and who sits in the org\'s owner seat. One entry per person: userId, username, ' +
+      'role (the canonical level: 100 viewer \u00b7 200 commenter \u00b7 300 reviewer \u00b7 ' +
+      '400 contributor \u00b7 500 project_lead \u00b7 600 maintainer \u00b7 700 owner), ' +
+      'roleName, roleSource, direct and orgOwner. Highest role first. Requires org OWNER ' +
+      '(700) \u2014 the same floor as changing org membership; below it you get ' +
+      'permission_denied, not an empty list, and a project-scoped credential gets ' +
+      'scope_denied (org governance is out of its reach entirely).\n\n' +
+      'READ THIS BEFORE STAGING AN ORG MEMBERSHIP CHANGE. Three fields decide what is ' +
+      'legal:\n' +
+      '1. `direct` \u2014 true when the person holds an `org_members` row. SetOrgRole and ' +
+      'RemoveOrgMember act on that row and are refused without one; AddOrgMember is refused ' +
+      'when there is one.\n' +
+      '2. `role` \u2014 the level the gate judges: you can never grant above your own, and ' +
+      'never target yourself.\n' +
+      '3. `orgOwner` \u2014 true for the holder of the organization\'s owner seat. That seat ' +
+      'cannot be demoted or removed through this API at all, nor can the last remaining ' +
+      'owner. roleSource is `member` (an org_members row) or `owner` (the seat held without ' +
+      'one).\n\n' +
+      'THIS IS THE READ THAT MAKES "confine an org maintainer to N projects" plannable: an ' +
+      'org-level role reaches EVERY project in the org, so somebody who shows up here at ' +
+      'maintainer is on all of them. The fix is RemoveOrgMember once, then InviteMember on ' +
+      'each of the N projects they should keep \u2014 and list_members on a project will show ' +
+      'them as roleSource `org`, direct: false until you do.\n\n' +
+      'The response is { data, total, truncated, nextCursor: null }. This read does not page: ' +
+      'at most 500 rows come back, highest role first, and `truncated: true` with a larger ' +
+      '`total` means the org has more members than that \u2014 the rows you get are the top of ' +
+      'the ladder. No email addresses are returned; the membership commands name people by ' +
+      'username, exactly as this tool reports them. Errors: permission_denied (403), ' +
+      'scope_denied (403), validation_failed (400), not_found (404), rate_limited (429). ' +
+      'This tool performs no membership writes.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        orgId: {
+          type: 'string',
+          description: 'The organization id, as list_orgs reports it.',
+        },
+      },
+      required: ['orgId'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'prepare_translations',
     description:
       'Stage a batch of commands as an immutable changeset (execution plan) WITHOUT applying ' +
@@ -1413,6 +1470,30 @@ const TOOL_SPECS: McpToolSpec[] = [
     },
   },
   {
+    name: 'create_upload_url',
+    description:
+      'Get a signed, single-use URL for uploading a source or audio file too large for ' +
+      'upload_artifact (up to 64 MiB). PUT the raw file bytes to uploadUrl from a shell, ' +
+      'e.g. curl --data-binary @file, within 15 minutes; no Authorization header is ' +
+      'needed. The PUT response is { artifactId, sha256, sizeBytes, kind }, the same as ' +
+      'upload_artifact, for preview_import / prepare_import, prepare_link_media or ' +
+      'transcribe_audio. Creating the URL stores nothing. The same project scope, write ' +
+      'access, contributor permissions and upload rate limits apply, and are checked ' +
+      'again when the bytes arrive. Treat the URL as a secret: anyone holding it can ' +
+      'upload one file to this project as you until it expires.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...projectIdProp,
+        name: { type: 'string', description: 'Original filename, including its extension.' },
+        kind: { type: 'string', enum: ['source', 'audio'] },
+        contentType: { type: 'string', description: 'MIME type; audio requires a supported audio MIME type. Use application/octet-stream when unsure for a source file.' },
+      },
+      required: ['projectId', 'name', 'kind', 'contentType'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'upload_artifact',
     description:
       'Upload a source or audio artifact through MCP without replaying OAuth on REST. ' +
@@ -1421,8 +1502,8 @@ const TOOL_SPECS: McpToolSpec[] = [
       'does not import content, attach audio, or spend transcription credits. ' +
       'Returns artifactId for preview_import / prepare_import, prepare_link_media or ' +
       'transcribe_audio. Existing project scope, write access, contributor permissions ' +
-      'and upload rate limits apply. For larger files use Aquilla or a separately ' +
-      'authorized REST client; never replay an MCP OAuth token on REST.',
+      'and upload rate limits apply. For larger files, or any file you can reach from a ' +
+      'shell, use create_upload_url instead; never replay an MCP OAuth token on REST.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1447,10 +1528,9 @@ const TOOL_SPECS: McpToolSpec[] = [
       'MCP OAuth on REST. Preserving the original in storage also enables ' +
       'round-trip export later. (2) preview_import to check the parse. (3) prepare_import ' +
       'to stage a PlanImport changeset. (4) the normal confirm_changeset / approval flow. ' +
-      'Server-parseable formats: txt, md, json, po, properties, obs, vtt, srt, sbv, csv, ' +
-      'tsv, usfm, docx (format is auto-detected; pass fileType to override — required for ' +
-      'po/properties/obs/sbv, which are not sniffable). Still DOM-bound: pptx, html, ' +
-      'xliff, tmx, usx, idml are NOT server-parseable — they return validation_failed ' +
+      `Server-parseable formats: ${SERVER_PARSEABLE_PROSE} (format is auto-detected; pass ` +
+      'fileType to override — required for po/properties/obs/sbv, which are not sniffable). ' +
+      `NOT server-parseable yet: ${CLIENT_ONLY_PROSE} — they return validation_failed ` +
       'naming the client-side alternatives (in-app Import dialog, or raw PlanImport cells). ' +
       'Returns { fileName, fileType, totalCells, sampleCells (first 10), warnings, ' +
       'results } — `results` lists every parsed file when a multi-book USFM splits into ' +
@@ -1465,8 +1545,7 @@ const TOOL_SPECS: McpToolSpec[] = [
         },
         fileType: {
           type: 'string',
-          description:
-            'Override format detection: txt|md|json|po|properties|obs|vtt|srt|sbv|csv|tsv|usfm (sfm, markdown, plaintext, text accepted as aliases).',
+          description: FILE_TYPE_OVERRIDE_HINT,
         },
         fileName: { type: 'string', description: 'Name for the file to be created (default: the artifact name).' },
         sourceLanguage: { type: 'string', description: 'BCP-47-ish source language tag for the created file.' },
@@ -1510,8 +1589,7 @@ const TOOL_SPECS: McpToolSpec[] = [
         },
         fileType: {
           type: 'string',
-          description:
-            'Override format detection: txt|md|json|po|properties|obs|vtt|srt|sbv|csv|tsv|usfm (sfm, markdown, plaintext, text accepted as aliases).',
+          description: FILE_TYPE_OVERRIDE_HINT,
         },
         fileName: { type: 'string', description: 'Name for the created file (default: the artifact name).' },
         sourceLanguage: { type: 'string', description: 'BCP-47-ish source language tag for the created file.' },
@@ -1754,8 +1832,10 @@ export const TOOL_KINDS: Record<string, ToolKind> = {
   read_term_consistency: 'read',
   list_terms: 'read',
   list_members: 'read',
+  list_org_members: 'read',
   prepare_translations: 'stage',
   upload_artifact: 'upload',
+  create_upload_url: 'upload',
   preview_import: 'read',
   prepare_import: 'stage',
   export_file: 'read',

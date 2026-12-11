@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "r
 import type { CellData } from "@/hooks/useCells"
 import type { CellStore } from "@/hooks/useActiveCellStore"
 import type { BacktranslationActionSource, BacktranslationRecord } from "@/lib/completion/bt-record"
+import { toolBacktranslate, toolSaveBacktranslation, type ToolBacktranslationDeps } from "./tool-backtranslation"
 import type { RuleInfraction, TranslationRule } from "@/lib/parsers/types"
 import type { Concept, TermMatchingSettings } from "@/lib/terminology/types"
 import type { ProjectPresenceStore, TargetPresenceSelection } from "@/lib/sync/presence-store"
@@ -356,6 +357,13 @@ export function useExtensionEditorServices(args: ExtensionEditorServicesArgs): T
     return cell
   }, [])
 
+  const toolBtDeps = useCallback((): ToolBacktranslationDeps => ({
+    cellOf,
+    cache: argsRef.current.backtranslationCache,
+    runBacktranslation: argsRef.current.runBacktranslation,
+    saveBacktranslation: argsRef.current.saveBacktranslation,
+  }), [cellOf])
+
   const actions = useMemo(() => ({
     commitTarget: async (cellId: string, snapshot: { value: string; valueHtml: string }, origin: ToolOrigin) => {
       const res = await argsRef.current.commitTarget(cellId, snapshot, origin)
@@ -387,16 +395,10 @@ export function useExtensionEditorServices(args: ExtensionEditorServicesArgs): T
       argsRef.current.completeParagraph(cellId)
       return true
     },
-    backtranslate: async (cellId: string) => {
-      const cell = cellOf(cellId)
-      const hasReading = argsRef.current.backtranslationCache?.has(cellId)
-      await argsRef.current.runBacktranslation(cell, hasReading ? "regenerate" : "read-back")
-      return true
-    },
-    saveBacktranslation: (cellId: string, text: string) => {
-      argsRef.current.saveBacktranslation(cellOf(cellId), text, false)
-      return true
-    },
+    // AQU-2736: a tool never replaces a translator's reading, and what it
+    // saves is machine text, never headed as a translator's (tool-backtranslation.ts).
+    backtranslate: (cellId: string) => toolBacktranslate(toolBtDeps(), cellId),
+    saveBacktranslation: (cellId: string, text: string) => toolSaveBacktranslation(toolBtDeps(), cellId, text),
     openHistory: (cellId: string) => argsRef.current.openHistory(cellId),
     openAttachments: (cellId: string) => {
       const first = Object.keys(argsRef.current.store.getCellView(cellId)?.attachments ?? {})[0] ?? ""
@@ -419,7 +421,7 @@ export function useExtensionEditorServices(args: ExtensionEditorServicesArgs): T
       return cell ? suggestFor({ cellId, fileId: cell.fileId, source: cell.original, prefix }) : Promise.resolve([])
     },
     suggestionFeedback: (cellId: string, suggestionId: string, accepted: boolean) => recordSuggestionFeedback(cellId, suggestionId, accepted),
-  }), [cellOf])
+  }), [cellOf, toolBtDeps])
 
   return useMemo(() => {
     if (!args.enabled || !config) return undefined

@@ -59,7 +59,7 @@ import {
   type EventsWriteResponse,
 } from './commit-gates'
 import { changesetAuthorityDenied } from './authority'
-import { resolveCellStates } from './preconditions'
+import { resolveCellStates, type CellState } from './preconditions'
 import { isPlanSatisfied } from './supersede'
 import { resolveSupersedeState } from './supersede-state'
 import { compilePlanImport } from './import-manifest'
@@ -70,7 +70,7 @@ import { SOURCE_ARTIFACT_FORMATS } from '../../../shared/import-contract'
 import { assertCredentialMayWrite, assertCredentialScope, mintInternalSyncToken } from './token-bridge'
 import { uuidv7 } from './uuid'
 import { audioObjectKey } from '../audio'
-import { handleEventsWriteRequest } from '../events/route'
+import { handleEventsWriteRequest, recomputeFileCountersAfterPartialCommit } from '../events/route'
 import { artifactBindingConflictColumn, laneIdResolveSql } from '../events/lane-id-sql'
 import { ROLE } from '../events/role-policy'
 import { resolveAssignmentAuthority } from '../events/assignment-authority'
@@ -396,6 +396,7 @@ export async function commitChangesetCore(
   //     would false-positive; the stored ids + /events idempotency make the
   //     re-apply safe regardless.
   let confirmationId: string | null = cs.confirmationId ?? null
+  let liveStates: Map<string, CellState> | null = null
   if (cs.status === 'staged') {
     // Expiry.
     if (new Date(cs.expiresAt).getTime() < Date.now()) {
@@ -409,7 +410,7 @@ export async function commitChangesetCore(
     // Re-check preconditions against the live projection BEFORE we take the
     // commit or touch the confirmation — a drifted plan must be rejected without
     // burning the approval.
-    const liveStates = await resolveCellStates(db, projectId, cs.preconditions)
+    liveStates = await resolveCellStates(db, projectId, cs.preconditions, env.SNAPSHOTS)
     const drift: { fileId: string; cellId: string }[] = []
     for (const pre of cs.preconditions) {
       const s = liveStates.get(laneCellKey(pre.fileId, pre.cellId, pre.laneId))
@@ -585,16 +586,24 @@ export async function commitChangesetCore(
   )
   // A current plan stores lanes.id. An older staged plan may still store a
   // tag; stampStoredLaneId writes that tag as targetLang and does not alias it.
+  // AQU-2459 Phase B: on a crash-retry (status='committing'), the staged drift
+  // gate above was skipped; hydrate virtual source content hashes if needed so
+  // re-posted target.cell.commit events still pin sourceContentHash.
+  if (liveStates === null && env.SNAPSHOTS && cs.preconditions.length > 0) {
+    liveStates = await resolveCellStates(db, projectId, cs.preconditions, env.SNAPSHOTS)
+  }
   const laneRows = (await loadProjectSettings(db, projectId)).lanes ?? []
   const eventsByFile = new Map<string, RawEvent<'target.cell.commit'>[]>()
   const allEventIds: string[] = []
   const clientTs = Date.now()
   for (const pre of cs.preconditions) {
-    const cmd = commandByCell.get(laneCellKey(pre.fileId, pre.cellId, pre.laneId))
+    const preKey = laneCellKey(pre.fileId, pre.cellId, pre.laneId)
+    const cmd = commandByCell.get(preKey)
     if (!cmd) continue
     const laneStamp = stampStoredLaneId(cmd.laneId, laneRows)
+    const sourceContentHash = liveStates?.get(preKey)?.sourceContentHash ?? null
     const ev: RawEvent<'target.cell.commit'> = {
-      id: plannedSet.get(laneCellKey(pre.fileId, pre.cellId, pre.laneId)) ?? uuidv7(),
+      id: plannedSet.get(preKey) ?? uuidv7(),
       schemaVersion: 1,
       kind: 'target.cell.commit',
       projectId,
@@ -620,6 +629,7 @@ export async function commitChangesetCore(
         // elsewhere, so the cell must not land as a pending AI draft.
         ...(cmd.importOrigin ? { imported_origin: cmd.importOrigin } : {}),
         sourceEventId: pre.sourceEventId,
+        ...(sourceContentHash ? { sourceContentHash } : {}),
       },
       clientTs,
     }
@@ -643,7 +653,7 @@ export async function commitChangesetCore(
 
   for (const [fileId, events] of eventsByFile) {
     // AQU-1852: RE-MINT as the apply runs. The internal sync token lives 300s,
-    // and a whole-book apply posts tens of chunks — so one token minted up
+    // and a whole-book apply posts multiple chunks — so one token minted up
     // front expires mid-apply, the perimeter rejects every remaining event with
     // "token expired", and the changeset still closed as `committed` carrying
     // only the events that beat the clock. Silent tail loss on the largest
@@ -652,7 +662,9 @@ export async function commitChangesetCore(
     // refreshing tightens the gate rather than bypassing it.
     let token = ''
     let tokenMintedAt = 0
-    for (let i = 0; i < events.length; i += EVENTS_POST_CHUNK) {
+    let fileAcceptedCount = 0
+    for (let i = 0; i < events.length; i += SET_TRANSLATION_EVENTS_CHUNK) {
+      const isLastChunk = i + SET_TRANSLATION_EVENTS_CHUNK >= events.length
       if (Date.now() - tokenMintedAt >= INTERNAL_TOKEN_REFRESH_MS) {
         try {
           token = await mintInternalSyncToken(env, db, cred, projectId, fileId)
@@ -660,20 +672,33 @@ export async function commitChangesetCore(
         } catch (err) {
           // A mint that fails partway (membership revoked mid-apply) must not
           // strand the changeset either — record what landed, then surface it.
+          if (fileAcceptedCount > 0) {
+            await recomputeFileCountersAfterPartialCommit(env, projectId, fileId, ctx)
+          }
           const applied = allEventIds.filter((eid) => acceptedIds.has(eid))
           await stampProvenance(db, buildProvenance(request, cs, confirmationId, channel, viaSupportAccess), applied)
           await recordPartialApply(db, id, applied, cs.summary.warnings, 'could not refresh the internal write token')
           return toErrorResponse(err)
         }
       }
-      const chunk = events.slice(i, i + EVENTS_POST_CHUNK)
+      const chunk = events.slice(i, i + SET_TRANSLATION_EVENTS_CHUNK)
       const req = new Request('https://internal/events', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ events: chunk }),
       })
-      const res = await handleEventsWriteRequest(req, env, ctx)
-      if (!res) return errorResponse('job_failed', 'events perimeter did not respond')
+      const res = await handleEventsWriteRequest(req, env, ctx, {
+        deferFileRecompute: !isLastChunk,
+        ...(isLastChunk && fileAcceptedCount > 0
+          ? { extraRecomputeFiles: [{ projectId, fileId }] }
+          : {}),
+      })
+      if (!res) {
+        if (fileAcceptedCount > 0) {
+          await recomputeFileCountersAfterPartialCommit(env, projectId, fileId, ctx)
+        }
+        return errorResponse('job_failed', 'events perimeter did not respond')
+      }
       const out = (await res.json()) as EventsWriteResponse | { error?: unknown }
       // AQU-1852: a refusal of the WHOLE post (413, 400, …) carries no
       // `accepted` key. Never read it as a write response — record what did
@@ -681,6 +706,9 @@ export async function commitChangesetCore(
       // retry resumes from it (the stored planned ids keep the re-post
       // idempotent) instead of the apply throwing with nothing written down.
       if (!Array.isArray((out as EventsWriteResponse).accepted)) {
+        if (fileAcceptedCount > 0) {
+          await recomputeFileCountersAfterPartialCommit(env, projectId, fileId, ctx)
+        }
         const reason =
           typeof (out as { error?: unknown }).error === 'string'
             ? (out as { error: string }).error
@@ -695,6 +723,7 @@ export async function commitChangesetCore(
         })
       }
       const write = out as EventsWriteResponse
+      fileAcceptedCount += write.accepted.length
       for (const a of write.accepted) acceptedIds.add(a.id)
       for (const r of write.rejected) rejected.push(r)
       for (const s of write.stale ?? []) staleFromPerimeter.push(s.id)
@@ -748,14 +777,15 @@ export async function commitChangesetCore(
   return Response.json({ receipt })
 }
 
+/** Events per POST to the /events perimeter for `SetTranslation` commits —
+ *  matches `MAX_EVENTS_PER_REQUEST` (500) so bulk target-cell commits send
+ *  5× fewer internal requests and coalesce into single multi-row SQL chunks. */
+const SET_TRANSLATION_EVENTS_CHUNK = 500
+
 /** Statements per POST to the /events perimeter — mirrors the perimeter's own
  *  BATCH_LIMIT (100), and so is provably under its MAX_EVENTS_PER_REQUEST (500)
- *  refusal. EVERY apply path that can compile more than a handful of events
- *  chunks by this: a PlanImport can seed thousands of source cells, and
- *  AQU-1852 a SetTranslation changeset can carry thousands of target commits.
- *  The new file remains soft-hidden until every chunk and artifact binding
- *  succeeds; an interrupted apply is retryable and never exposes a silently
- *  truncated file. */
+ *  refusal. PlanImport can seed thousands of source cells; the new file remains
+ *  soft-hidden until every chunk and artifact binding succeeds. */
 const EVENTS_POST_CHUNK = 100
 
 /** Re-mint the internal sync token once it is this old (AQU-1852). The token
@@ -1273,9 +1303,8 @@ async function commitOrgRoleLevel(
 /**
  * Commit a CreateProject (spec §2, receipt-only). Re-checks scope + org role
  * live, runs the shared gates (commit-gates.ts), then applies the row write via
- * createProjectShared with writeCreatorMembership: true (the receipt-only apply
- * has no implicit creator-path resolver, so the owner-level 700 membership row
- * must be written explicitly). An id claimed by ANOTHER caller between prepare
+ * createProjectShared, which writes the creator's Owner grant itself
+ * (AQU-2357). An id claimed by ANOTHER caller between prepare
  * and commit → `conflict`; the caller's OWN prior attempt (a crash-retry that
  * already inserted) is absorbed idempotently.
  */
@@ -1311,7 +1340,7 @@ async function commitCreateProject(
   if (gate instanceof Response) return gate
   const confirmationId = gate.confirmationId
 
-  // Apply — MANDATORY writeCreatorMembership: true (see JSDoc above).
+  // Apply. The shared insert writes the creator's Owner grant.
   let inserted: boolean
   try {
     const created = await createProjectShared(db, {
@@ -1319,7 +1348,6 @@ async function commitCreateProject(
       name: cmd.name,
       orgId,
       createdBy: cred.userId,
-      writeCreatorMembership: true,
       // Lanes become rows. The four project-level language keys are not written.
       ...(cmd.lanes !== undefined ? { lanes: cmd.lanes } : {}),
     })
@@ -1523,7 +1551,12 @@ async function commitLinkMedia(
     // Re-check the target cell still exists (lane-independent — the
     // default-lane entry reports source/any-lane-target existence, so the
     // command's own laneId is deliberately left out of the lookup).
-    const cellStates = await resolveCellStates(db, projectId, [{ fileId: cmd.fileId, cellId: cmd.cellId }])
+    const cellStates = await resolveCellStates(
+      db,
+      projectId,
+      [{ fileId: cmd.fileId, cellId: cmd.cellId }],
+      env.SNAPSHOTS,
+    )
     const s = cellStates.get(laneCellKey(cmd.fileId, cmd.cellId))
     if (!s || (!s.sourceExists && !s.targetExists)) {
       await db

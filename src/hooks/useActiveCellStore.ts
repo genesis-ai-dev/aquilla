@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { CellData } from "./useCells"
 import { buildCellData, PAINT_COALESCE_MS } from "./useCells"
 import type { CellAuditStats } from "./useCellsAuditStats"
@@ -12,7 +12,7 @@ import {
   scheduleCellsCacheWrite,
   walkAnchorChain,
 } from "@/lib/sync/cells-cache"
-import { peekOutboxBatch, subscribeToOutbox } from "@/lib/sync/outbox"
+import { peekOutboxShared, subscribeToOutbox } from "@/lib/sync/outbox"
 import { isStructuralCell } from "@/lib/cells/structural"
 import { isHiddenCell } from "@/lib/cells/hidden"
 import { extractUsfmFootnotes, type ExtractedFootnote } from "@/lib/footnotes/extract"
@@ -170,6 +170,12 @@ export interface CellSummary {
   audioApproved?: boolean
   /** Media redesign slice 2: mirrors `CellData.laneStatus`. */
   laneStatus?: CellData["status"]
+  /** AQU-2544: mirrors `CellData.paragraphStart`, so a translation import
+   *  can pair paragraph by paragraph. Absent on a continuation line. */
+  paragraphStart?: boolean
+  /** AQU-2544: a PO entry's context (`metadata.po.msgctxt`), so a translation
+   *  import keeps two entries with the same msgid apart. */
+  msgctxt?: string
 }
 
 /**
@@ -471,8 +477,9 @@ export class CellStore {
     userMilestones: EMPTY_USER_MILESTONES,
   }
 
-  /** The language the rows are sorted for now. It follows the hook's `lane`
-   *  one effect pass later (decision 11: an undo waits for it). */
+  /** The language the rows are sorted for now. Updated before paint in
+   *  `useActiveCellStore`'s layout effect (AQU-2889; decision 11: an undo waits
+   *  for it). */
   get viewLane(): string {
     return this.ctx.lane ?? ""
   }
@@ -496,6 +503,11 @@ export class CellStore {
   // enter the paired view (`targetById`/`order`). Always empty for N=1.
   private otherLaneTargetRows: CellRow[] = []
   private pendingOverlay = new Map<string, PendingOverlay>()
+  // AQU-2654: see `batch()`.
+  private batchDepth = 0
+  private batchedCellIds: Set<string> | null = null
+  private batchedList = false
+  private batchedAll = false
   private pendingProgressEventIds: string[] = []
   private optimisticEdits = new Map<string, OptimisticEdit>()
   private freshnessFloors = new Map<string, number>()
@@ -541,6 +553,7 @@ export class CellStore {
   private cellListeners = new Map<string, Set<() => void>>()
   private listListeners = new Set<() => void>()
   private allListeners = new Set<() => void>()
+  private laneListeners = new Set<() => void>()
   private listVersion = 0
   private fileVersion = 0
   private derivedVersion = 0
@@ -762,6 +775,9 @@ export class CellStore {
       // the view (and per-lane progress) instantly, with no refetch. N=1 never
       // reaches here — the hook always passes `''`.
       this.replaceRows(this.toRows(), { full: true, maxServerSeq: this.maxServerSeq })
+      // AQU-2889: wake lane-sync subscribers synchronously so the workspace can
+      // hold `lanes-loading` until the store has re-partitioned for the open lane.
+      for (const listener of this.laneListeners) listener()
       return
     }
     if (statsChanged || userChanged || completeChanged) {
@@ -861,6 +877,36 @@ export class CellStore {
     this.emit(clearedIds)
   }
 
+  /**
+   * AQU-2654: apply several mutations as ONE announcement. Every mutator
+   * still updates rows, versions and derived indexes as it runs — reads
+   * inside the batch see each step — but listeners are told once, when the
+   * outermost batch ends, with the union of the cells that changed. Landing
+   * one applied frame is three mutations (confirm the shadow, mark the cell
+   * fresh, replace its rows); announced one by one that was three passes over
+   * every subscriber for a single event.
+   */
+  batch<T>(run: () => T): T {
+    this.batchDepth++
+    try {
+      return run()
+    } finally {
+      if (--this.batchDepth === 0) this.flushBatch()
+    }
+  }
+
+  private flushBatch(): void {
+    const cells = this.batchedCellIds
+    const list = this.batchedList
+    const all = this.batchedAll
+    this.batchedCellIds = null
+    this.batchedList = false
+    this.batchedAll = false
+    if (cells) this.emitCells(cells)
+    if (list) this.emitList()
+    if (all) this.emitAll()
+  }
+
   subscribeList = (listener: () => void): (() => void) => {
     this.listListeners.add(listener)
     return () => this.listListeners.delete(listener)
@@ -870,6 +916,13 @@ export class CellStore {
     this.allListeners.add(listener)
     return () => this.allListeners.delete(listener)
   }
+
+  subscribeViewLane = (listener: () => void): (() => void) => {
+    this.laneListeners.add(listener)
+    return () => this.laneListeners.delete(listener)
+  }
+
+  getViewLane = (): string => this.ctx.lane ?? ""
 
   subscribeCell = (cellId: string, listener: () => void): (() => void) => {
     let set = this.cellListeners.get(cellId)
@@ -1224,7 +1277,9 @@ export class CellStore {
       // chapter health builder's `isExcluded`, and batch drafting's target list —
       // can apply the same predicate without reaching back into the store's rows.
       hidden: view.hidden,
+      paragraphStart: view.paragraphStart,
       ...summaryCastName(view.metadata),
+      ...summaryMsgctxt(view.metadata),
     }
     const entry = {
       version,
@@ -3123,19 +3178,38 @@ export class CellStore {
   }
 
   private emit(changedIds: Iterable<string>): void {
-    for (const id of changedIds) {
-      const listeners = this.cellListeners.get(id)
-      if (listeners) for (const listener of Array.from(listeners)) listener()
+    if (this.batchDepth > 0) {
+      const batched = (this.batchedCellIds ??= new Set<string>())
+      for (const id of changedIds) batched.add(id)
+      this.batchedList = true
+      this.batchedAll = true
+      return
     }
+    this.emitCells(changedIds)
     this.emitList()
     this.emitAll()
   }
 
+  private emitCells(changedIds: Iterable<string>): void {
+    for (const id of changedIds) {
+      const listeners = this.cellListeners.get(id)
+      if (listeners) for (const listener of Array.from(listeners)) listener()
+    }
+  }
+
   private emitList(): void {
+    if (this.batchDepth > 0) {
+      this.batchedList = true
+      return
+    }
     for (const listener of Array.from(this.listListeners)) listener()
   }
 
   private emitAll(): void {
+    if (this.batchDepth > 0) {
+      this.batchedAll = true
+      return
+    }
     for (const listener of Array.from(this.allListeners)) listener()
   }
 }
@@ -3170,6 +3244,9 @@ export interface UseActiveCellStoreOptions {
 
 export interface UseActiveCellStoreResult {
   store: CellStore
+  /** AQU-2889: the lane `store` is currently partitioned for, updated
+   *  synchronously in the layout effect when `lane` changes. */
+  viewLane: string
   revalidate: () => void
   /** Explicit recovery after a failed hard load. Unlike a soft revalidate,
    * this restores the loading state while no authoritative rows are present. */
@@ -3219,6 +3296,7 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
     userMilestones = EMPTY_USER_MILESTONES,
   } = opts
   const store = useMemo(() => new CellStore(), [])
+  const viewLane = useSyncExternalStore(store.subscribeViewLane, store.getViewLane, () => "")
   // Debug handle for the console and e2e probes. Published from an effect
   // rather than during render — render must stay free of external writes
   // (react-hooks/immutability). `store` is stable for the hook's lifetime, so
@@ -3269,11 +3347,11 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
   tokenFetcherRef.current = getToken
   offlineStoreRef.current = offlineStore
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     // AQU-538: `lane` flows through here; setRuntime re-partitions the loaded
-    // rows against it on change (instant lane switch, no refetch). This effect
-    // is defined before the (projectId, fileId, enabled) reload effect, so on a
-    // lane change the store's active lane is updated before any fetch runs.
+    // rows against it on change (instant lane switch, no refetch). Running in
+    // useLayoutEffect guarantees re-partitioning finishes before paint (AQU-2889)
+    // and still runs before the (projectId, fileId, enabled) reload effect.
     store.setRuntime({ projectId, fileId, username, requiredValidations, auditStats, auditStatsComplete, lane, countStructural, showHidden, userMilestones })
   }, [auditStats, auditStatsComplete, countStructural, fileId, lane, projectId, requiredValidations, showHidden, userMilestones, store, username])
 
@@ -3648,7 +3726,7 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
     const activeLane = lane
     let cancelled = false
     async function refresh() {
-      const all = await peekOutboxBatch(2000)
+      const all = await peekOutboxShared(2000)
       if (cancelled) return
       const next = new Map<string, PendingOverlay>()
       const pendingProgressEventIds: string[] = []
@@ -3801,9 +3879,11 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
             continue
           }
           exhaustedByDiscard = false
-          store.clearConfirmedShadows(rows, startSeq)
-          store.markCellFresh(cellId)
-          store.replaceRowsForCell(cellId, rows)
+          store.batch(() => {
+            store.clearConfirmedShadows(rows, startSeq)
+            store.markCellFresh(cellId)
+            store.replaceRowsForCell(cellId, rows)
+          })
           refreshCellsCacheFromStore()
           return
         }
@@ -3881,7 +3961,7 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
     }
   }, [store])
 
-  return { store, revalidate, retry, revalidateCell, applyOptimisticTargetEdit, applyOptimisticTargetEdits, applyOptimisticCellTiming, loadProgress, isLoading, isRefreshing, isError }
+  return { store, viewLane, revalidate, retry, revalidateCell, applyOptimisticTargetEdit, applyOptimisticTargetEdits, applyOptimisticCellTiming, loadProgress, isLoading, isRefreshing, isError }
 }
 
 /**
@@ -3914,8 +3994,50 @@ export function useCellView(store: CellStore, cellId: string): CellViewModel | n
   return useMemo(() => readAtVersion(version, () => store.getCellView(cellId)), [cellId, store, version])
 }
 
+/**
+ * How long a whole-file subscriber waits before it is told the store changed.
+ * See `useCellStoreVersion`.
+ */
+export const WHOLE_FILE_NOTIFY_MS = 32
+
+/**
+ * `store.subscribeAll`, told at most once per `WHOLE_FILE_NOTIFY_MS`.
+ * Exported for the test that pins the property.
+ */
+export function subscribeAllCoalesced(store: Pick<CellStore, "subscribeAll">, listener: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const unsubscribe = store.subscribeAll(() => {
+    if (timer !== null) return
+    timer = setTimeout(() => {
+      timer = null
+      listener()
+    }, WHOLE_FILE_NOTIFY_MS)
+  })
+  return () => {
+    unsubscribe()
+    if (timer !== null) clearTimeout(timer)
+  }
+}
+
+/**
+ * The store's whole-file version, for components that derive something from
+ * EVERY cell (the workspace, the table shell).
+ *
+ * AQU-2654: such a component re-renders its whole tree, so it is told about a
+ * burst of store changes once, a couple of frames later, instead of once per
+ * mutation. One commit mutates the store five or six times (the optimistic
+ * edit, the pending overlay per outbox change, the applied rows, the audit
+ * diff), usually next to a React state update for the same event; each
+ * synchronous notification was its own full render, and a second one when the
+ * state update rendered. Waiting lets the state update's render read the new
+ * version (the snapshot is always live — only the wake-up is late), so the
+ * two become one. Rows are NOT affected: they subscribe per cell
+ * (`useCellView`) and to the list (`useCellIds`), both told synchronously, so
+ * an edit still shows in its row at once.
+ */
 export function useCellStoreVersion(store: CellStore): number {
-  return useSyncExternalStore(store.subscribeAll, store.getAllVersion, () => 0)
+  const subscribe = useCallback((listener: () => void) => subscribeAllCoalesced(store, listener), [store])
+  return useSyncExternalStore(subscribe, store.getAllVersion, () => 0)
 }
 
 export function useCellStoreViews(store: CellStore): CellViewModel[] {
@@ -3927,6 +4049,12 @@ function summaryCastName(metadata: CellData["metadata"]): { castName?: string } 
   const raw = metadata?.cast_name
   const name = typeof raw === "string" ? raw.trim() : ""
   return name ? { castName: name } : {}
+}
+
+function summaryMsgctxt(metadata: CellData["metadata"]): { msgctxt?: string } {
+  const po = metadata?.po
+  const raw = po && typeof po === "object" ? (po as { msgctxt?: unknown }).msgctxt : undefined
+  return typeof raw === "string" && raw ? { msgctxt: raw } : {}
 }
 
 function deriveStatus(translated: string, validated: boolean): CellData["status"] {
@@ -3981,10 +4109,13 @@ function sameStampRecord(
 function auditStatsEqual(a: CellAuditStats | undefined, b: CellAuditStats | undefined): boolean {
   if (a === b) return true
   if (!a || !b) return false
+  // AQU-2654: `editCount`, `contentHash` and `lastEditAt` are deliberately
+  // not compared. No view is built from them (buildCellData reads the
+  // validators, their stamps and the waivers), and they are exactly the
+  // fields on which the entry derived from an applied commit differs from the
+  // optimistic overlay it replaces — which bumped the cell, and re-rendered
+  // the workspace, to draw the same thing again.
   return (
-    a.editCount === b.editCount &&
-    a.contentHash === b.contentHash &&
-    a.lastEditAt === b.lastEditAt &&
     a.lastEditEventId === b.lastEditEventId &&
     sameStringArray(a.activeValidators, b.activeValidators) &&
     // AQU-2296: a re-validation on the SAME head moves one person's

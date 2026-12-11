@@ -620,6 +620,155 @@ export async function sendAdminElevationCodeEmail(
   }
 }
 
+/**
+ * AQU-2636: standalone "confirm your email" mail, for the Send verification
+ * link button in account settings. Distinct from the welcome mail, which
+ * carries the same link but only exists at sign-up — an account whose 7-day
+ * sign-up link lapsed had no way to get another one, and since AQU-2634 an
+ * unverified address no longer resolves in Add members or email-bound invites.
+ *
+ * Returns whether the provider accepted it, so the route can tell the caller
+ * the link is on its way rather than claiming it unconditionally. Like every
+ * sender here it swallows the provider error (logged, never reflected).
+ */
+function buildVerificationHtml(verifyUrl: string): string {
+  return `
+    <html>
+      <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #111;">
+        <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+          <h2 style="color: #2563eb; margin-bottom: 16px;">Confirm your email address</h2>
+          <p>Confirm this address so teammates can add you to their projects by
+             email, and so you don't lose access to your Aquilla account.</p>
+          <p style="margin: 24px 0; text-align: center;">
+            <a href="${verifyUrl}"
+               style="display: inline-block; padding: 12px 24px; background-color: #16a34a; color: white; text-decoration: none; border-radius: 6px;">
+              Verify my email
+            </a>
+          </p>
+          <p style="color: #6b7280; font-size: 0.875rem;">
+            This link works once and expires in 7 days. If you asked for a newer
+            link, use that one instead — it replaces this one.
+          </p>
+          <p style="color: #6b7280; font-size: 0.875rem;">
+            If you didn't ask for this, you can ignore it. Nothing changes until
+            the link is opened.
+          </p>
+        </div>
+      </body>
+    </html>
+  `.trim()
+}
+
+export async function sendVerificationEmail(
+  env: Env,
+  toEmail: string,
+  verifyUrl: string,
+): Promise<boolean> {
+  if (!env.EMAIL) return false
+  const from = env.EMAIL_FROM || "noreply@support.aquilla.app"
+  const replyTo = env.EMAIL_REPLY_TO || DEFAULT_REPLY_TO
+  try {
+    await env.EMAIL.send({
+      from,
+      replyTo,
+      // Only ever the one address the account already stores. Never a list.
+      to: [toEmail],
+      subject: "Confirm your Aquilla email address",
+      html: buildVerificationHtml(verifyUrl),
+      text: `Confirm your Aquilla email address: ${verifyUrl}\n\nThis link works once and expires in 7 days.`,
+    })
+    return true
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    console.warn("[verify] verification email failed:", message)
+    return false
+  }
+}
+
+/**
+ * The mail an organization-created account gets: the first one ("setup", sent
+ * when a Maintainer or Owner creates the account) and the one a rescue sends
+ * ("rescue", when that organization mints a new set-password link for it).
+ * Both name who acted and for which organization, and carry the username,
+ * because the reader did not choose it. Pure and exported so the copy can be
+ * unit-tested without an EMAIL binding.
+ */
+export function buildAccountLinkEmail(
+  kind: "setup" | "rescue",
+  link: string,
+  details: { orgName: string; actor: string; username: string },
+): { subject: string; html: string; text: string } {
+  const org = escapeHtml(details.orgName)
+  const actor = escapeHtml(details.actor)
+  const username = escapeHtml(details.username)
+  const setup = kind === "setup"
+  const subject = setup
+    ? `${details.actor} created an Aquilla account for you in ${details.orgName}`
+    : `${details.actor} sent you a link to set a new Aquilla password`
+  const heading = setup ? `Your account in ${org} is ready` : "Set a new password"
+  const lead = setup
+    ? `<strong>${actor}</strong> created an Aquilla account for you and added you to the <strong>${org}</strong> organization. Choose a password to start using it.`
+    : `<strong>${actor}</strong> from the <strong>${org}</strong> organization created a link for you to set a new password on your Aquilla account. Your current password keeps working until you use the link.`
+  const button = setup ? "Set my password" : "Set a new password"
+  const footer = setup
+    ? "If you weren't expecting this account, you can ignore this email. Nobody can sign in to the account until a password is set from this link."
+    : "If you didn't ask for this, you can ignore this email. Nothing changes unless the link is used."
+  const html = `
+    <html>
+      <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #111;">
+        <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+          <h2 style="color: #2563eb; margin-bottom: 16px;">${heading}</h2>
+          <p>${lead}</p>
+          <p>Your username is <strong>${username}</strong>.</p>
+          <p style="margin: 20px 0; text-align: center;">
+            <a href="${link}"
+               style="display: inline-block; padding: 12px 24px; background-color: #2563eb; color: white; text-decoration: none; border-radius: 6px;">
+              ${button}
+            </a>
+          </p>
+          <p>Or copy and paste this link into your browser:</p>
+          <p style="background-color: #f3f4f6; padding: 10px; word-break: break-all;">
+            ${link}
+          </p>
+          <p>This link works once and expires in ${setup ? "7 days" : "24 hours"}.</p>
+          <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 20px 0;">
+          <p style="color: #6b7280; font-size: 0.875rem;">${footer}</p>
+        </div>
+      </body>
+    </html>
+  `.trim()
+  const text = setup
+    ? `${details.actor} created an Aquilla account for you in ${details.orgName}. Your username is ${details.username}. Set your password: ${link}\n\nThis link works once and expires in 7 days.`
+    : `${details.actor} from ${details.orgName} created a link for you to set a new Aquilla password. Your username is ${details.username}. Set a new password: ${link}\n\nThis link works once and expires in 24 hours. Your current password keeps working until you use it.`
+  return { subject: oneLine(subject), html, text }
+}
+
+/**
+ * Deliver an account setup or rescue link. Returns whether the provider
+ * accepted it, so the route can tell the caller the truth: with no EMAIL
+ * binding (local/e2e) or a failed send, nothing is on its way.
+ */
+export async function sendAccountLinkEmail(
+  env: Env,
+  kind: "setup" | "rescue",
+  toEmail: string,
+  link: string,
+  details: { orgName: string; actor: string; username: string },
+): Promise<boolean> {
+  if (!env.EMAIL) return false
+  const from = env.EMAIL_FROM || "noreply@support.aquilla.app"
+  const replyTo = env.EMAIL_REPLY_TO || DEFAULT_REPLY_TO
+  const { subject, html, text } = buildAccountLinkEmail(kind, link, details)
+  try {
+    await env.EMAIL.send({ from, replyTo, to: [toEmail], subject, html, text })
+    return true
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    console.warn("[org-accounts] account link email failed:", message)
+    return false
+  }
+}
+
 export async function sendPasswordResetEmail(
   env: Env,
   toEmail: string,
@@ -682,6 +831,8 @@ export interface FeedbackRouteEmail {
   displayName?: string | null
   /** The reporter's account email, "" when none is on file. */
   userEmail: string
+  /** Optional reply email typed on the form (preferred over userEmail for follow-up). */
+  contactEmail?: string | null
   orgName?: string | null
   projectName?: string | null
   route: string
@@ -727,12 +878,14 @@ export function buildFeedbackRouteEmail(r: FeedbackRouteEmail): {
     `[Aquilla support] ${org}${project ? ` / ${project}` : ""}: ${snippet}`,
   )
 
-  const email = r.userEmail.trim() || NO_USER_EMAIL
+  const contactEmail = r.contactEmail?.trim() || null
+  const email = r.userEmail.trim() || (contactEmail ? "(none on file)" : NO_USER_EMAIL)
   // A row's third element, when present, is the URL its value links to.
   const rows: [string, string, string?][] = [
     ["User", r.username.trim()],
   ]
   if (r.displayName?.trim()) rows.push(["Name", r.displayName.trim()])
+  if (contactEmail) rows.push(["Reply email", contactEmail])
   rows.push(["Email", email], ["Org", org])
   if (project) rows.push(["Project", project])
   const page = feedbackPageLink(r.route, project)
@@ -797,8 +950,9 @@ export type FeedbackEmailOutcome = "sent" | "unbound" | "failed"
 /**
  * Email one report to the inboxes of its matching feedback routes. Reports
  * `unbound` when EMAIL is absent or there is nobody to send to, `failed` when
- * the provider rejects it. Reply-To is the reporter when their address looks
- * real, so a reply reaches the user.
+ * the provider rejects it. Reply-To prefers the contact email typed on the form
+ * (when replyable), then the reporter's account email, so a reply reaches them
+ * even when their account uses a burner address.
  */
 export async function sendFeedbackRouteEmail(
   env: Env,
@@ -808,9 +962,11 @@ export async function sendFeedbackRouteEmail(
 ): Promise<FeedbackEmailOutcome> {
   if (!env.EMAIL || to.length === 0) return "unbound"
   const from = env.EMAIL_FROM || "noreply@support.aquilla.app"
-  const replyTo = isReplyableEmail(report.userEmail)
-    ? report.userEmail.trim()
-    : env.EMAIL_REPLY_TO || DEFAULT_REPLY_TO
+  const replyTo = isReplyableEmail(report.contactEmail)
+    ? report.contactEmail!.trim()
+    : isReplyableEmail(report.userEmail)
+      ? report.userEmail.trim()
+      : env.EMAIL_REPLY_TO || DEFAULT_REPLY_TO
   const attach = screenshot !== null && screenshot.bytes.byteLength <= FEEDBACK_EMAIL_MAX_ATTACHMENT_BYTES
   const { subject, html, text } = buildFeedbackRouteEmail({
     ...report,

@@ -137,12 +137,12 @@ type PortfolioProject = import("@/lib/frontier/portfolio").PortfolioProject
 
 // deadlineStatus stub — we control it per test via module-level variable
 let _deadlineStatusResult: "overdue" | "soon" | "ok" | null = null
-const getPortfolio = vi.fn((_jwt: string, _orgId: number): Promise<PortfolioProject[]> => Promise.resolve([]))
+const getPortfolio = vi.fn((_jwt: string, _orgId: number, _projectId?: string): Promise<PortfolioProject[]> => Promise.resolve([]))
 vi.mock("@/lib/frontier/portfolio", async (importActual) => ({
   // Media redesign slice 1: the real language-by-language measures
   // (portfolioMeasure, laneStartedPct, …), which the stubs below never touch.
   ...(await importActual<typeof import("@/lib/frontier/portfolio")>()),
-  getPortfolio: (jwt: string, orgId: number) => getPortfolio(jwt, orgId),
+  getPortfolio: (...args: Parameters<typeof getPortfolio>) => getPortfolio(...args),
   // Real implementations — tests must not override these with wrong stubs
   // AQU-1566: audio is measured against the server's audio total (a dubbing
   // file's cue sheet), falling back to totalCells for an older server.
@@ -223,6 +223,7 @@ vi.mock("@/components/StaffLanePopover", () => ({
 const fetchMyScopeGrant = vi.fn(async (..._a: unknown[]): Promise<unknown> => null)
 vi.mock("@/lib/sync/member-scopes", () => ({
   fetchMemberScopes: vi.fn(async () => []),
+  fetchMemberScopeView: vi.fn(async () => ({ scopes: [], laneNames: {} })),
   putMemberScopes: vi.fn(async () => ({ scopes: [], laneNames: {} })),
   // AQU-1994: `null` is "the server did not say", which leaves every Assign
   // surface offering the project's own lanes exactly as it did before.
@@ -252,10 +253,6 @@ vi.mock("@/lib/sync/cloud-projects", async (importOriginal) => ({
     projects: await fetchAccessibleProjects(jwt),
   }),
   resolveCloudProjectResult: vi.fn(async () => ({ ok: true as const, project: { id: "p1", orgId: 1 } })),
-}))
-const downloadProjectBundle = vi.fn()
-vi.mock("@/lib/sync/export-bundle", () => ({
-  downloadProjectBundle: (...a: unknown[]) => downloadProjectBundle(...a),
 }))
 
 // AQU-500: stub the shared download helper so CSV-export tests can assert on
@@ -641,7 +638,7 @@ describe("ProjectOverview load states", () => {
 
     renderOverview()
 
-    expect(await screen.findByText(/log in to see your workspace/i)).toBeInTheDocument()
+    expect(await screen.findByText(/sign in to see your workspace/i)).toBeInTheDocument()
     expect(screen.queryByText("Loading…")).not.toBeInTheDocument()
 
     const signIn = screen.getByRole("link", { name: /^log in$/i })
@@ -1120,9 +1117,37 @@ describe("ProjectOverview archive/restore", () => {
     renderOverview()
 
     expect(await screen.findByText("Archived")).toBeInTheDocument()
-    const btn = screen.getByRole("button", { name: "Restore" })
-    fireEvent.click(btn)
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }))
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Restore" }))
 
+    await waitFor(() => expect(unarchiveProjectRemote).toHaveBeenCalledWith("p1", "jwt"))
+  })
+
+  it("confirms before restoring an archived project, and the confirm button is not destructive (AQU-2456)", async () => {
+    useProject.mockReturnValue({ project: projectRecord({ level: 700, deletedAt: "2026-05-01" }), status: "ready", refresh })
+    unarchiveProjectRemote.mockResolvedValue({ kind: "restored" })
+    renderOverview()
+
+    fireEvent.click(await screen.findByRole("button", { name: "Restore" }))
+    const dialog = await screen.findByRole("dialog")
+    expect(dialog).toHaveTextContent(
+      "Everyone who had access to this project before will have access again.",
+    )
+    expect(unarchiveProjectRemote).not.toHaveBeenCalled()
+
+    const confirm = within(dialog).getByRole("button", { name: "Restore" })
+    expect(confirm).toHaveClass("bg-primary")
+    expect(confirm.className).not.toMatch(/bg-destructive/)
+    expect(confirm.className).not.toMatch(/text-destructive/)
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }))
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+    expect(unarchiveProjectRemote).not.toHaveBeenCalled()
+    expect(screen.getByText("Archived")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }))
+    const again = await screen.findByRole("dialog")
+    fireEvent.click(within(again).getByRole("button", { name: "Restore" }))
     await waitFor(() => expect(unarchiveProjectRemote).toHaveBeenCalledWith("p1", "jwt"))
   })
 
@@ -1142,6 +1167,7 @@ describe("ProjectOverview archive/restore", () => {
     const portfolioReads = getPortfolio.mock.calls.length
 
     fireEvent.click(screen.getByRole("button", { name: "Restore" }))
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Restore" }))
 
     await waitFor(() => expect(screen.queryByTestId("overview-archived-notice")).toBeNull())
     expect(LOADED_PROJECT_SETTINGS.refresh).toHaveBeenCalled()
@@ -1190,28 +1216,6 @@ describe("ProjectOverview archive/restore", () => {
     await screen.findByRole("button", { name: "Open project" })
     await waitFor(() => expect(fetchProjectPlan).toHaveBeenCalled())
     expect(screen.queryByTestId("overview-archived-notice")).not.toBeInTheDocument()
-  })
-
-  it("maintainer sees Download deliverable in overflow; clicking triggers the bundle download", async () => {
-    useProject.mockReturnValue({
-      project: projectRecord({ level: 600, files: [{ id: "f1", name: "GEN", type: "usfm", createdAt: "x", cellCount: 0 }] }),
-      status: "ready",
-      refresh,
-    })
-    fetchSyncToken.mockResolvedValue({ token: "tok" })
-    fetchProjectFiles.mockResolvedValue([fileSummary(1)])
-    downloadProjectBundle.mockResolvedValue(undefined)
-    renderOverview()
-
-    // Open overflow
-    const moreBtn = await screen.findByRole("button", { name: "More actions" })
-    fireEvent.click(moreBtn)
-
-    const btn = await screen.findByRole("menuitem", { name: "Download deliverable" })
-    fireEvent.click(btn)
-    await waitFor(() =>
-      expect(downloadProjectBundle).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p1", fileId: "f1" })),
-    )
   })
 
   it("non-maintainer does not see the overflow menu", async () => {
@@ -1547,7 +1551,7 @@ describe("ProjectOverview project-only invitee access (AQU-474)", () => {
     renderOverview()
 
     // Portfolio was queried using the project's own orgId (99), not activeOrgId (null).
-    await waitFor(() => expect(getPortfolio).toHaveBeenCalledWith("jwt", 99))
+    await waitFor(() => expect(getPortfolio).toHaveBeenCalledWith("jwt", 99, "p1"))
     expect(navigate).not.toHaveBeenCalled()
   })
 
@@ -1569,7 +1573,7 @@ describe("ProjectOverview project-only invitee access (AQU-474)", () => {
     renderOverview()
 
     await screen.findByRole("button", { name: "Open project" })
-    await waitFor(() => expect(getPortfolio).toHaveBeenCalledWith("jwt", 99))
+    await waitFor(() => expect(getPortfolio).toHaveBeenCalledWith("jwt", 99, "p1"))
     expect(getPortfolio).not.toHaveBeenCalledWith("jwt", 1)
     // (The sidebar reads the ACTIVE org's settings for its own nav, so org 1
     // may appear among all calls; the overview's own read is org 99's.)
@@ -2805,11 +2809,16 @@ describe("ProjectOverview lane table + tabs (AQU-538 §3.3)", () => {
   })
 
   it("AQU-1458: tucks archived lanes into a collapsed group and keeps a one-active-lane project visible", async () => {
-    useLaneProject()
+    useProject.mockReturnValue({
+      project: projectRecord({ level: 700, lanes: [
+        { id: "sw-id", role: "target", legacyTag: "sw", name: "Swahili", langCode: "sw", position: 1, archivedAt: "2026-12-10" },
+      ] }),
+      status: "ready", refresh,
+    })
     getPortfolio.mockResolvedValue([laneProject({
       lanes: [
         { lane: "", totalCells: 100, filledCells: 80, validatedCells: 50, lastEditAt: NOW },
-        { lane: "sw", name: "Swahili", totalCells: 100, filledCells: 20, validatedCells: 8, lastEditAt: NOW, archived: true, position: 1 },
+        { lane: "sw", name: "Swahili", totalCells: 100, filledCells: 20, validatedCells: 8, lastEditAt: NOW, position: 1 },
         { lane: "fr", name: "French", totalCells: 100, filledCells: 10, validatedCells: 4, lastEditAt: NOW, archived: true, position: 2 },
       ],
     })])
@@ -2858,7 +2867,7 @@ describe("ProjectOverview lane table + tabs (AQU-538 §3.3)", () => {
 
     const table = await screen.findByTestId("overview-lane-table")
     const languages = within(table).getByRole("heading", { level: 2, name: "Languages" })
-    const progress = screen.getByRole("heading", { level: 2, name: "Progress" })
+    const progress = screen.getByRole("heading", { level: 2, name: "Translation progress by language" })
 
     // happy-dom resolves no stylesheet, so the utility classes that decide
     // size, weight and colour are what there is to compare.
@@ -3569,11 +3578,14 @@ describe("imported originals on the overview (AQU-656)", () => {
     }
   }
 
-  function useFiles(files: import("@/lib/sync/cells-read").FileSummary[]) {
+  function useFiles(
+    files: import("@/lib/sync/cells-read").FileSummary[],
+    level: number = ROLE.MAINTAINER,
+  ) {
     fetchProjectFiles.mockResolvedValue(files)
     useProject.mockReturnValue({
       project: projectRecord({
-        level: 400,
+        level,
         name: "My Project",
         files: files.map((f) => ({
           id: f.fileId, name: f.name, type: "usfm", createdAt: "x", cellCount: f.cellCount,
@@ -3619,16 +3631,58 @@ describe("imported originals on the overview (AQU-656)", () => {
     expect(screen.queryByTestId("download-original-file")).not.toBeInTheDocument()
   })
 
-  it("hides original-download controls when the caller is below the org's export floor", async () => {
-    useOrgSettingsMock.mockReturnValue({ ...defaultOrgSettingsMock(), canExport: false })
-    useFiles([fileWith("f1", "Genesis.usfm", true)])
+  it("hides the originals card for a Contributor when the org never set a floor, and keeps the plan CSV", async () => {
+    // The bug's own shape: canExport is true because the setting is absent,
+    // and the download routes still refuse below Maintainer.
+    useOrgSettingsMock.mockReturnValue({
+      ...defaultOrgSettingsMock(),
+      canExport: true,
+      exportMinRole: null,
+    })
+    fetchProjectPlan.mockResolvedValue({
+      projectId: "p1", lane: "", validationCount: 1, revision: 1,
+      units: [{
+        fileId: "f1", fileName: "Genesis.usfm", fileRole: null, fileKind: null, sectionKey: "",
+        totalCount: 10, filledCount: 5, validatedCount: 2,
+        audioCount: 0, audioValidatedCount: 0, lastEditAt: null,
+        targetDate: null, doneAt: null, doneBy: null, updatedAt: null, updatedBy: null,
+      }],
+    })
+    useFiles([fileWith("f1", "Genesis.usfm", true)], ROLE.CONTRIBUTOR)
+
+    renderOverview()
+
+    expect(await screen.findByTestId("plan-csv-download")).toBeInTheDocument()
+    expect(screen.queryByTestId("imported-originals")).not.toBeInTheDocument()
+    expect(screen.queryByTestId("download-originals-zip")).not.toBeInTheDocument()
+    expect(screen.queryByTestId("download-original-file")).not.toBeInTheDocument()
+  })
+
+  it("shows the originals card to a Contributor when the org lowered the floor", async () => {
+    useOrgSettingsMock.mockReturnValue({
+      ...defaultOrgSettingsMock(),
+      canExport: true,
+      exportMinRole: ROLE.CONTRIBUTOR,
+    })
+    useFiles([fileWith("f1", "Genesis.usfm", true)], ROLE.CONTRIBUTOR)
+
+    renderOverview()
+
+    expect(await screen.findByTestId("imported-originals")).toBeInTheDocument()
+  })
+
+  it("hides the originals card from a Maintainer when the org raised the floor to Owner", async () => {
+    useOrgSettingsMock.mockReturnValue({
+      ...defaultOrgSettingsMock(),
+      canExport: false,
+      exportMinRole: ROLE.OWNER,
+    })
+    useFiles([fileWith("f1", "Genesis.usfm", true)], ROLE.MAINTAINER)
 
     renderOverview()
 
     await screen.findByTestId("plan-board")
     expect(screen.queryByTestId("imported-originals")).not.toBeInTheDocument()
-    expect(screen.queryByTestId("download-originals-zip")).not.toBeInTheDocument()
-    expect(screen.queryByTestId("download-original-file")).not.toBeInTheDocument()
   })
 
   const manyOriginals = (n: number) =>

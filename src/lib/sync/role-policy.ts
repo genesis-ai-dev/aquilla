@@ -49,20 +49,21 @@ const REQUIRED_ROLE: Record<string, number> = {
   // mirror would refuse to enqueue it, so the button would do nothing at all
   // and never even produce the 403 that explains why.
   "source.cell.create": ROLE.COMMENTER,
-  "source.cell.commit": ROLE.PROJECT_LEAD,
+  // AQU-2647: Contributor is the lowest rung sourceTextFloor can admit, in
+  // lock-step with the server. The tier in force (default Maintainer) is what
+  // actually decides; this mirror only stops a rank the setting can never allow.
+  "source.cell.commit": ROLE.CONTRIBUTOR,
   "source.cell.delete": ROLE.COMMENTER,
   "source.cell.reorder": ROLE.COMMENTER,
-  // AQU-1422: PROJECT_LEAD, in lock-step with the server. Hiding a cell takes it
-  // out of translation and out of every export for EVERYONE, in every lane — the
-  // same class of decision as source.cell.commit, and not the low-floored
-  // create/delete/reorder trio (those sit at COMMENTER because re-import, DCS
-  // repair and diarization all emit them through a user's own outbox).
+  // AQU-1422 / AQU-2647: hiding a cell shares sourceTextFloor with a source
+  // edit. The static floor matches source.cell.commit (Contributor). It is not
+  // the create/delete/reorder trio at Commenter.
   //
   // THE MIRROR MATTERS HERE PARTICULARLY: this module fails OPEN on an unknown
-  // kind, so a missing row would let a contributor's outbox enqueue a hide that
-  // the server then 403s — the row would vanish optimistically and come back on
+  // kind, so a missing row would let a viewer's outbox enqueue a hide that the
+  // server then 403s — the row would vanish optimistically and come back on
   // reload, which reads as data loss rather than as a refusal.
-  "source.cell.visibility.set": ROLE.PROJECT_LEAD,
+  "source.cell.visibility.set": ROLE.CONTRIBUTOR,
   // In lock-step with the server (sync-worker role-policy.ts): rewriting a
   // cell's markup under its translation is a lead's call.
   "source.cell.metadata.patch": ROLE.PROJECT_LEAD,
@@ -87,6 +88,7 @@ const REQUIRED_ROLE: Record<string, number> = {
   "cell.audio.trim": ROLE.CONTRIBUTOR,
   // AQU-2327: volume and fades need what a trim needs.
   "cell.audio.gain": ROLE.CONTRIBUTOR,
+  "cell.audio.even": ROLE.CONTRIBUTOR,
   "cell.audio.place": ROLE.CONTRIBUTOR,
   // AQU-1767: cutting a take needs exactly what trimming it needs (Sam, 2026-10-12).
   "cell.audio.cut": ROLE.CONTRIBUTOR,
@@ -244,6 +246,30 @@ export const SOURCE_AUDIO_ATTACH_FLOOR: number = ROLE.PROJECT_LEAD
 /** Same fail-open contract as `canPerform`: an unknown role is let through. */
 export function canAttachSourceAudio(roleLevel: number | null | undefined): boolean {
   return roleLevel == null || roleLevel >= SOURCE_AUDIO_ATTACH_FLOOR
+}
+
+/**
+ * AQU-2664 (Sam, Nov 19): may this person move a track's volume fader? A
+ * `file.track.set` that sets ONLY `volumeDb` is held to a take's volume floor
+ * (`cell.audio.gain`); every other track setting keeps `file.track.set`'s.
+ * Mirrors sync-worker/src/events/track-editing-authority.ts `trackPatchRoleFloor`.
+ */
+export function canSetTrackVolume(roleLevel: number | null | undefined): boolean {
+  return canPerform("cell.audio.gain", roleLevel)
+}
+
+/**
+ * The kind whose floor an event is held to. A `file.track.set` whose patch
+ * sets only `volumeDb` is held to `cell.audio.gain`'s (the fader); every other
+ * event to its own kind's. Mirrors the server's `trackPatchRoleFloor`, so the
+ * app never refuses a volume move the server would take (AQU-2798, Dec 1: a
+ * contributor's film slider was refused here before it was ever sent).
+ */
+export function floorKindFor(kind: string, payload: unknown): string {
+  if (kind !== "file.track.set") return kind
+  const patch = typeof payload === "object" && payload !== null ? (payload as { patch?: unknown }).patch : undefined
+  const keys = typeof patch === "object" && patch !== null && !Array.isArray(patch) ? Object.keys(patch) : []
+  return keys.length > 0 && keys.every((k) => k === "volumeDb") ? "cell.audio.gain" : kind
 }
 
 /**
@@ -616,4 +642,48 @@ export function importDenialFloor(
     requiredRoleFor("file.create") ?? DEFAULT_IMPORT_MIN_ROLE,
     resolveImportFloor(importMinRole),
   )
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+// AQU-2476: the org-configurable export floor, for server-only downloads.
+//
+// CLIENT MIRROR of sync-worker/src/events/export-floor.ts. The server
+// re-resolves the floor on every original download, so this is an affordance
+// value — never authority.
+//
+// An unset, non-numeric, or off-ladder value is MAINTAINER (600), the same
+// reading as the route. That is the opposite of `canExport`, which treats an
+// unset floor as "no client gate" because the Export dialog's client-side
+// formats really do work below it. Download original has no client-side half,
+// so it has to use this resolver. Unknown-and-not-read-yet resolves like
+// unset: the only answer that changes once the org's settings land is an org
+// that lowered the floor.
+// ──────────────────────────────────────────────────────────────────────────
+
+/** Floor for downloading an imported original when the org hasn't configured one. */
+export const DEFAULT_EXPORT_MIN_ROLE = ROLE.MAINTAINER
+
+/** Clamp an org-configured export floor to the role ladder, else Maintainer. */
+export function resolveExportFloor(minRole?: number | null): number {
+  if (typeof minRole !== "number" || !Number.isFinite(minRole)) {
+    return DEFAULT_EXPORT_MIN_ROLE
+  }
+  if (minRole < ROLE.VIEWER || minRole > ROLE.OWNER) return DEFAULT_EXPORT_MIN_ROLE
+  return minRole
+}
+
+/**
+ * Whether `roleLevel` may download an imported original. The org's floor,
+ * defaulting to Maintainer — there is no separate static bar, and the org
+ * may lower it.
+ *
+ * Fail-open on an unknown role, exactly as `canPerform`: a local project
+ * has no sync role and no org floor to apply.
+ */
+export function canDownloadOriginals(
+  roleLevel: number | null | undefined,
+  exportMinRole?: number | null,
+): boolean {
+  if (roleLevel == null) return true
+  return roleLevel >= resolveExportFloor(exportMinRole)
 }

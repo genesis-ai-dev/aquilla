@@ -5,6 +5,9 @@ import { OrgHomeRoute } from "./OrgHomeRoute"
 
 let orgValue: Record<string, unknown> = {}
 vi.mock("@/context/OrgContext", () => ({ useActiveOrg: () => orgValue }))
+// The org shell it keeps up while redirecting pulls in the sidebar's account
+// and data hooks; this test is about where it redirects.
+vi.mock("./OrgShellLoadingTemplate", () => ({ OrgShellLoadingTemplate: () => null }))
 
 function renderAt(path: string) {
   return render(

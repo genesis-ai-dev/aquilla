@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react"
 import { SearchSelect } from "@/components/ui/search-select"
-import { SettingMovedNote } from "@/components/settings/SettingMovedNote"
-import { settingMovedNotesShowing } from "@/lib/settings/setting-moved"
-import { authorNameFor, LOCAL_AUTHOR_NAME_SETTING_ID } from "@/lib/store/local-author-name"
+import { authorNameFor } from "@/lib/store/local-author-name"
 import { notifySmartExtensionsChanged } from "@/lib/tools/smart-extensions-enabled"
 import { Navigate, useLocation, useParams, useNavigate, useSearchParams, type Location } from "react-router-dom"
 import {
@@ -23,6 +21,7 @@ import { LoadingPanel } from "@/components/ui/loading-overlay"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Switch } from "@/components/ui/switch"
+import { DEFAULT_EXAMPLE_VALIDATION, type DraftingExampleValidation } from "../../db/shared/drafting-settings"
 import { OptionalMark } from "@/components/ui/field"
 import { Slider } from "@/components/ui/slider"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
@@ -111,6 +110,8 @@ import { ChecksRow, InstructionsRow } from "./ProjectSettings/AiGuidanceRows"
 import {
   resolveTimingLocked,
   createProjectLane,
+  fetchNewLaneGrantCandidates,
+  type NewLaneGrantPicks,
   renameProjectLane,
   setProjectLaneArchived,
   setProjectLaneDelivers,
@@ -154,9 +155,9 @@ import { SettingsNav, type SettingsSection } from "./ProjectSettings/SettingsNav
 import { BackLink, NavList, NavRow } from "@/components/ui/nav-list"
 import { readValidationCount, readValidationCountAudio } from "@/lib/progress/read-validation-count"
 import { setUserApiKey, useUserApiKey } from "@/lib/store/user-api-keys"
-import type { CellEditingTier, CellLabelTier, MilestoneFloor } from "@/lib/sync/project-settings"
+import type { CellEditingTier, CellLabelTier, MilestoneFloor, SourceTextTier } from "@/lib/sync/project-settings"
 import { FLOOR_LABEL } from "@/pages/settings/constants"
-import { CELL_EDITING_FLOOR_OPTIONS, CELL_LABEL_FLOOR_OPTIONS, MILESTONE_FLOOR_OPTIONS, cellEditingTierLabel } from "@/components/ProjectSettings/cell-editing-floor-options"
+import { CELL_EDITING_FLOOR_OPTIONS, CELL_LABEL_FLOOR_OPTIONS, MILESTONE_FLOOR_OPTIONS, SOURCE_TEXT_FLOOR_OPTIONS, cellEditingTierLabel, sourceTextTierLabel } from "@/components/ProjectSettings/cell-editing-floor-options"
 import { OrgDefaultSource, orgBooleanOptionLabel } from "@/components/ProjectSettings/OrgDefaultSource"
 import { ProjectImportFloorSection } from "@/components/ProjectSettings/ProjectImportFloorSection"
 import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
@@ -249,7 +250,7 @@ interface SavedSettings {
   temperature: number
   top_k: number
   contextSize: ContextSize
-  useOnlyValidatedExamples: boolean
+  exampleValidation: DraftingExampleValidation
   main_chat_language: string
   fewShotExampleFormat: "source-and-target" | "target-only"
   completionBatchSize: number
@@ -275,6 +276,8 @@ interface SavedSettings {
   cellEditingFloor: CellEditingTier | null
   /** AQU-2408: who may type a label on a cell; null = maintainer (the default). */
   cellLabelFloor: CellLabelTier | null
+  /** AQU-2647: the project's own source-text floor; null = follow the organization. */
+  sourceTextFloor: SourceTextTier | null
   /** AQU-2309: who may set milestones; null = maintainer (the default). */
   milestoneFloor: MilestoneFloor | null
   /** AQU-646 stage 2: may this project's timelines be restructured? */
@@ -316,7 +319,7 @@ function readSavedSettings(project: ProjectRecord): SavedSettings {
     temperature: project.completionSettings?.temperature ?? 0.3,
     top_k: project.completionSettings?.top_k ?? DEFAULT_APPROVED_EXAMPLE_COUNT,
     contextSize: project.completionSettings?.contextSize ?? "medium",
-    useOnlyValidatedExamples: true,
+    exampleValidation: project.completionSettings?.exampleValidation ?? DEFAULT_EXAMPLE_VALIDATION,
     main_chat_language: project.completionSettings?.main_chat_language ?? "",
     fewShotExampleFormat: project.completionSettings?.fewShotExampleFormat ?? "source-and-target",
     completionBatchSize: project.completionSettings?.completionBatchSize ?? MAX_BATCH_COMPLETIONS,
@@ -343,6 +346,7 @@ function readSavedSettings(project: ProjectRecord): SavedSettings {
     allowSelfValidationAudio: typeof project.allowSelfValidationAudio === "boolean" ? project.allowSelfValidationAudio : null,
     cellEditingFloor: project.cellEditingFloor ?? null,
     cellLabelFloor: project.cellLabelFloor ?? null,
+    sourceTextFloor: project.sourceTextFloor ?? null,
     milestoneFloor: project.milestoneFloor ?? null,
     allowTrackEditing: typeof project.allowTrackEditing === "boolean" ? project.allowTrackEditing : null,
     filmAndSources: typeof project.filmAndSources === "boolean" ? project.filmAndSources : null,
@@ -491,6 +495,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
     // AQU-1768: what "Organization default" means for the media settings.
     // Defaulted for callers (and test doubles) that predate the field.
     orgMediaDefaults = NO_ORG_MEDIA_DEFAULTS,
+    orgSourceTextFloor = null,
   } = useProjectSettings(id ?? null, project?.syncRole?.level ?? null, {
     // AQU-1086: the org's language-edit floor rides on the project record, so
     // the language fields below can be enabled for a project lead when the org
@@ -589,7 +594,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       return "ok" as const
     }
     if (result.kind === "duplicate") return "duplicate" as const
-    if (result.kind === "malformed_code") return "malformed_code" as const
+    if (result.kind !== "error") return result.kind
     return "invalid" as const
   }, [session?.jwt, id, refreshSharedSettingsAfterWrite])
 
@@ -602,6 +607,8 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       allowDuplicateName?: boolean
       /** Media redesign: the add form's Delivers choice. */
       delivers?: LaneDelivers
+      /** AQU-2355: the people and teams ticked to get the new lane too. */
+      grants?: NewLaneGrantPicks
     },
   ) => {
     const jwt = session?.jwt
@@ -612,9 +619,16 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       return "ok" as const
     }
     if (result.kind === "duplicate") return "duplicate" as const
-    if (result.kind === "malformed_code") return "malformed_code" as const
+    if (result.kind !== "error") return result.kind
     return "invalid" as const
   }, [session?.jwt, id, refreshSharedSettingsAfterWrite])
+
+  // AQU-2355: who the add form offers the new lane to.
+  const loadGrantCandidates = useCallback(async () => {
+    const jwt = session?.jwt
+    if (!jwt || !id) return null
+    return fetchNewLaneGrantCandidates(jwt, id)
+  }, [session?.jwt, id])
 
   // Media redesign slice 1: the "Delivers" choice on one language row.
   const setLaneDelivers = useCallback(async (laneId: string, delivers: LaneDelivers): Promise<LaneDeliversOutcome> => {
@@ -649,17 +663,6 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
     },
     [session?.jwt, id],
   )
-  const {
-    metrics: postEditMetrics,
-    isLoading: metricsLoading,
-    isError: metricsError,
-    revalidate: revalidateMetrics,
-  } = usePostEditMetrics({
-    projectId: isCloudProject ? (id ?? null) : null,
-    files: metricsFiles,
-    getJwt,
-    enabled: isCloudProject && !!id,
-  })
 
   // AQU-478: file-scoped sync-token minter for the Upstream-changes panel
   // (mirrors ProjectWorkspace's getTokenForFile — per-file JWTs, cached).
@@ -770,13 +773,13 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
   const canChangeShared = canEditShared && showsShared
   const {
     name, provider, endpoint, apiKey, model, maxTokens, temperature,
-    top_k: topK, contextSize, fewShotExampleFormat,
+    top_k: topK, contextSize, exampleValidation, fewShotExampleFormat,
     main_chat_language: mainChatLanguage, completionBatchSize, validationBatchSize,
     liveBacktranslation, backtranslationModel,
     autoSyncEnabled, autoSyncInterval, validationCount, validationCountAudio,
     validationRoleFloor, validationNamedUsers, allowSelfValidation,
     validationRoleFloorAudio, validationNamedUsersAudio, allowSelfValidationAudio,
-    cellEditingFloor, cellLabelFloor, milestoneFloor, allowTrackEditing, filmAndSources, timingLocked, harmonize_min_role: harmonizeMinRole,
+    cellEditingFloor, cellLabelFloor, sourceTextFloor, milestoneFloor, allowTrackEditing, filmAndSources, timingLocked, harmonize_min_role: harmonizeMinRole,
     bibleResourcesEnabled, bibleEnrichments, decaySettings, audioMediaStrategy, geminiApiKey,
     precedingTargetCells, importExcludeFrontMatter, importCellUnit, smartQuotes, termMatching,
   } = live
@@ -795,6 +798,8 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
   const effectiveCellEditingFloor: CellEditingTier = cellEditingFloor ?? orgMediaDefaults.cellEditingFloor ?? "none"
   // AQU-2408: no organization default — the built-in one is maintainer.
   const effectiveCellLabelFloor: CellLabelTier = cellLabelFloor ?? "maintainer"
+  // AQU-2647: the project's own tier, else the organization's, else Maintainer.
+  const effectiveSourceTextFloor: SourceTextTier = sourceTextFloor ?? orgSourceTextFloor ?? "maintainer"
   // AQU-2309: no organization default — the built-in one is maintainer.
   const effectiveMilestoneFloor: MilestoneFloor = milestoneFloor ?? "maintainer"
   // A known role below project lead does not see the control. A project lead
@@ -1030,8 +1035,6 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
         }
       : { id: "section-bible-resources", label: t("bibleData.card.title"), keywords: ["bible resources", "aquifer", "bibletranslation", "reference", "scholarly", "translation notes"] },
     { id: "section-import", label: t("projectSettings.section.import"), keywords: ["import", "usfm", "front matter", "book title", "book name", "introduction", "toc", "running header", "paratext", "door43"] },
-    // AQU-2259: only the "this setting moved" note is left here, until it expires.
-    { id: "section-user", label: t("projectSettings.section.user"), keywords: ["username", "author"], visible: settingMovedNotesShowing() },
     // AQU-1993: self-service, so it is NOT in the Members pane — that pane can
     // be hidden by the organization's member-list policy, which would hide the
     // way out from the very people who need it.
@@ -1040,7 +1043,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
     // AQU-1068: a permission, so it lives with the roles rather than in the
     // Timeline card it grew out of — it governs ordinary text files now, not
     // just the timeline's silences.
-    { id: "section-cell-editing", label: t("projectSettings.cellEditing.sectionTitle"), keywords: ["add cell", "remove cell", "insert", "delete", "structure", "verse", "line", "row", "restructure", "permission", "role", "label", "cell label", "who can label", "milestone", "who can set milestones"] },
+    { id: "section-cell-editing", label: t("projectSettings.cellEditing.sectionTitle"), keywords: ["add cell", "remove cell", "insert", "delete", "structure", "verse", "line", "row", "restructure", "permission", "role", "label", "cell label", "who can label", "milestone", "who can set milestones", "source text", "who can edit source", "hide cell", "split"] },
     // AQU-2342: the ONE instructions text every AI draft reads (it replaced
     // the brief, the system prompt and Living Memory's instruction entries).
     // Its own section id gives it a row in the AI pane AND makes a search for
@@ -1066,6 +1069,9 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
     { id: "section-terminology", label: t("projectSettings.section.terminology"), keywords: ["terminology", "termbase", "glossary", "concepts", "matching", "prefix", "prefixes", "suffix", "suffixes", "affix", "affixes", "marks", "vowel points", "forms"] },
     { id: "section-termbase-sharing", label: t("projectSettings.section.termbaseSharing"), keywords: ["term base", "termbase", "publish", "subscribe", "org", "shared", "glossary"], visible: SHOW_TERMBASE_SHARING_IN_SETTINGS },
     { id: "section-ai-metrics", label: t("projectSettings.section.aiMetrics"), keywords: ["post-edit", "edit distance", "ai metrics", "magnitude", "levenshtein", "ned", "biblica"] },
+    // AQU-2811: the user's own ElevenLabs key (per user + device), also under
+    // Voice — Integrations is where people look to connect an outside account.
+    { id: "section-elevenlabs", label: t("projectSettings.section.elevenLabs"), keywords: ["elevenlabs", "eleven labs", "integration", "api key", "connect", "disconnect", "tts", "voices"] },
     // Monday.com board sync — cloud (synced) projects only: the link lives on
     // the server against the project's org connection.
     { id: "section-monday", label: t("projectSettings.section.monday"), keywords: ["monday", "integration", "board", "push", "progress sync", "project management"], visible: isCloudProject },
@@ -1083,6 +1089,24 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
   // mount; the box stays user-editable/clearable afterward.
   const [searchQuery, setSearchQuery] = useState(() => searchParams.get("q") ?? "")
   const lowerQuery = searchQuery.trim().toLowerCase()
+  // AQU-2654: the post-edit figures cost a sync-token and an /events read PER
+  // FILE (40 requests on a 20-file project, 132 on a whole Bible), and they
+  // were read every time project settings opened, on any pane and in the
+  // in-place dialog. They are read when the pane that shows them is the one
+  // on screen: the Metrics pane, or a settings search (which lists every
+  // matching card, this one included).
+  const metricsOnScreen = sectionParam === "metrics" || lowerQuery.length > 0
+  const {
+    metrics: postEditMetrics,
+    isLoading: metricsLoading,
+    isError: metricsError,
+    revalidate: revalidateMetrics,
+  } = usePostEditMetrics({
+    projectId: isCloudProject ? (id ?? null) : null,
+    files: metricsFiles,
+    getJwt,
+    enabled: isCloudProject && !!id && metricsOnScreen,
+  })
 
   // AQU-2031: `?focus=<target>` is the pane-mode counterpart of `?q=`. A caller
   // that wants one card reachable in one click deep-links to the card's GROUP
@@ -1132,7 +1156,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       description: t("projectSettings.group.generalDescription"),
       icon: SlidersHorizontal,
       hub: "project",
-      sectionIds: ["section-project-info", "section-languages", "section-cell-editing", "section-bible-resources", "section-import", "section-user", "section-leave-project"],
+      sectionIds: ["section-project-info", "section-languages", "section-cell-editing", "section-bible-resources", "section-import", "section-leave-project"],
     },
     {
       id: "members",
@@ -1203,7 +1227,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       description: t("projectSettings.group.integrationsDescription"),
       icon: Plug,
       hub: "integrations",
-      sectionIds: ["section-monday", "section-airtable"],
+      sectionIds: ["section-elevenlabs", "section-monday", "section-airtable"],
     },
     {
       id: "experimental",
@@ -1300,7 +1324,6 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       "section-languages",
       "section-bible-resources",
       "section-import",
-      "section-user",
       "section-leave-project",
       "section-members",
       "section-instructions",
@@ -1317,6 +1340,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
       "section-git-sync",
       "section-terminology",
       "section-termbase-sharing",
+      "section-elevenlabs",
       "section-monday",
       "section-airtable",
       "section-ai-metrics",
@@ -1425,7 +1449,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
               <DialogTitle>{pageTitle}</DialogTitle>
               <DialogDescription>{pageDescription}</DialogDescription>
             </DialogHeader>
-            <DialogBody className="m-0 p-0">{loadingContent}</DialogBody>
+            <DialogBody className="isolate m-0 p-0">{loadingContent}</DialogBody>
           </DialogContent>
         </Dialog>
       )
@@ -1595,7 +1619,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                       id="pname"
                       required
                       value={name}
-                      onCommit={(next, info) => void commit.name(next, info)}
+                      onCommit={(next, info) => commit.name(next, info)}
                       disabled={!canRenameProject}
                       aria-label={t("projectSettings.info.titleLabel")}
                       className="w-56 bg-background"
@@ -1646,6 +1670,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
             laneRecords={isCloudProject ? sharedLanes ?? undefined : undefined}
             onRenameLane={isCloudProject ? renameLane : undefined}
             onCreateLane={isCloudProject ? createLane : undefined}
+            onLoadGrantCandidates={isCloudProject ? loadGrantCandidates : undefined}
             onSetLaneArchived={isCloudProject ? setLaneArchived : undefined}
             onSetLaneDelivers={isCloudProject ? setLaneDelivers : undefined}
             onLoadLaneLastChange={isCloudProject ? loadLaneLastChange : undefined}
@@ -1749,6 +1774,56 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                 }
               />
               )}
+              {/* AQU-2647: who may edit source text, hide a cell, and split a
+                  line at quotes. The project's own tier, or the organization's. */}
+              <SettingsRow
+                saveId="sourceTextFloor"
+                label={<label htmlFor="source-text-floor">{t("projectSettings.sourceText.label")}</label>}
+                description={t("projectSettings.sourceText.description")}
+                control={
+                  <DisabledFieldTooltip disabled={!canEditShared} tooltip={sharedDisabledTooltip ?? null}>
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                    <OrgDefaultSource
+                      id="source-text-floor-source"
+                      settingLabel={t("projectSettings.sourceText.label")}
+                      inherited={sourceTextFloor == null}
+                      orgOptionLabel={t("projectSettings.mediaDefaults.orgValue", {
+                        value: sourceTextTierLabel(t, orgSourceTextFloor ?? "maintainer"),
+                      })}
+                      disabled={!canChangeShared}
+                      onChange={(inherit) => setShared("sourceTextFloor", inherit ? undefined : effectiveSourceTextFloor)}
+                    />
+                    <Select
+                      items={SOURCE_TEXT_FLOOR_OPTIONS.map((o) => ({
+                        value: o.value,
+                        label: t(o.labelKey),
+                      }))}
+                      disabled={!canChangeShared}
+                      value={effectiveSourceTextFloor}
+                      onValueChange={(value) => {
+                        if (value && value !== effectiveSourceTextFloor) setShared("sourceTextFloor", value as SourceTextTier)
+                      }}
+                    >
+                      <SelectTrigger
+                        id="source-text-floor"
+                        data-testid="settings-source-text-floor"
+                        aria-label={t("projectSettings.sourceText.label")}
+                        className="w-80 bg-background"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {SOURCE_TEXT_FLOOR_OPTIONS.map((o) => (
+                            <SelectItem key={o.value} value={o.value}>{t(o.labelKey)}</SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                    </div>
+                  </DisabledFieldTooltip>
+                }
+              />
               {/* AQU-2408: who may type a label on a cell. Two rungs, maintainer
                   unless opened to project leads; no organization default. The
                   tier is enforced where the Label field is drawn, like the one
@@ -1888,21 +1963,6 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                     </Select>
                   </DisabledFieldTooltip>
                 }
-              />
-            </SettingsGroup>
-          </div>
-        )}
-
-        {searchGroupLabel("section-user")}
-        {sectionsToRender.some((s) => s.id === "section-user") && (
-          <div id="section-user">
-            <SettingsGroup label={t("projectSettings.section.user")}>
-              {/* AQU-2259: a person's own setting, so it lives in Preferences now. */}
-              <SettingMovedNote
-                to="/preferences"
-                target={LOCAL_AUTHOR_NAME_SETTING_ID}
-                where={[t("nav.account.preferences"), t("common.general")]}
-                onNavigate={requestNavigate}
               />
             </SettingsGroup>
           </div>
@@ -2067,15 +2127,38 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
                 }
               />
               <SettingsRow
-                label={<label htmlFor="validated-only">{t("projectSettings.ai.approvedExamplesOnlyLabel")}</label>}
-                description={t("projectSettings.ai.approvedExamplesOnlyDescription")}
+                saveId="draftingSettings.exampleValidation"
+                label={<label htmlFor="example-validation">{t("projectSettings.ai.exampleValidationLabel")}</label>}
+                description={t("projectSettings.ai.exampleValidationDescription")}
+                info={{
+                  label: t("projectSettings.ai.exampleValidationInfoAria"),
+                  content: t("projectSettings.ai.exampleValidationInfo"),
+                  testId: "settings-example-validation-info",
+                }}
                 control={
-                  <Switch
-                    id="validated-only"
-                    checked
-                    disabled
-                    aria-label={t("projectSettings.ai.approvedExamplesOnlyLabel")}
-                  />
+                  <Select
+                    items={{
+                      all: t("projectSettings.ai.exampleValidationAll"),
+                      validated: t("projectSettings.ai.exampleValidationValidated"),
+                      "fully-validated": t("projectSettings.ai.exampleValidationFullyValidated"),
+                    }}
+                    value={exampleValidation}
+                    onValueChange={(value) => {
+                      if (value && value !== exampleValidation) setDrafting("exampleValidation", value)
+                    }}
+                    disabled={!canChangeShared}
+                  >
+                    <SelectTrigger id="example-validation" aria-label={t("projectSettings.ai.exampleValidationLabel")} className="w-56 bg-background">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem value="all">{t("projectSettings.ai.exampleValidationAll")}</SelectItem>
+                        <SelectItem value="validated">{t("projectSettings.ai.exampleValidationValidated")}</SelectItem>
+                        <SelectItem value="fully-validated">{t("projectSettings.ai.exampleValidationFullyValidated")}</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
                 }
               />
               <SettingsRow
@@ -2833,6 +2916,19 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
           />
         )}
 
+        {searchGroupLabel("section-elevenlabs")}
+        {sectionsToRender.some((s) => s.id === "section-elevenlabs") && (
+          <div id="section-elevenlabs">
+            {/* AQU-2811: the same connect card as Voice, so connecting or
+                disconnecting here is the same key (src/lib/audio/elevenlabs/key.ts). */}
+            <SettingsGroup label={t("projectSettings.section.elevenLabs")}>
+              <SettingsRow label={t("projectSettings.elevenLabs.keyLabel")} description={t("projectSettings.voice.elevenLabsHelp")} block>
+                <ElevenLabsConnectCard projectId={id} session={session} />
+              </SettingsRow>
+            </SettingsGroup>
+          </div>
+        )}
+
         {searchGroupLabel("section-monday")}
         {id && sectionsToRender.some((s) => s.id === "section-monday") && (
           <MondayIntegrationSection
@@ -2880,6 +2976,8 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
             onSetSmartExtensionsEnabled={(enabled) => {
               void commit.recordedPatch()({ smartExtensionsEnabled: enabled }).then(() => notifySmartExtensionsChanged(id))
             }}
+            smartEditsEnabled={sharedSettingsBlob.smartEditsEnabled}
+            onSetSmartEditsEnabled={(enabled) => { void commit.recordedPatch()({ smartEditsEnabled: enabled }) }}
           />
         )}
           </div>
@@ -2898,7 +2996,7 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
           <DialogTitle>{pageTitle}</DialogTitle>
           <DialogDescription>{pageDescription}</DialogDescription>
         </DialogHeader>
-        <DialogBody className="m-0 p-0">{settingsContent}</DialogBody>
+        <DialogBody className="isolate m-0 p-0">{settingsContent}</DialogBody>
       </DialogContent>
     </Dialog>
   ) : (

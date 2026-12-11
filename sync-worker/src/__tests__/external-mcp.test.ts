@@ -26,6 +26,7 @@ import { PLAN_IMPORT_MAX_CELLS } from '../external/commands'
 import { MAX_ARTIFACT_BYTES } from '../external/artifacts-route'
 import { mintApiToken } from '../../../db/shared/api-credentials'
 import { makeTestDb, type TestDb } from './helpers/pg-test-db'
+import { encodeCursor } from '../external/pagination'
 
 const SECRET = 'test-secret'
 const PROJECT = 'proj-a'
@@ -226,7 +227,7 @@ describe('MCP tools/list', () => {
     })
   })
 
-  it('returns all 39 tools each with an input schema', async () => {
+  it('returns all 40 tools each with an input schema', async () => {
     const env = makeEnv(tdb.db)
     const token = await credToken(tdb)
     const res = await rpc(env, token, { jsonrpc: '2.0', id: 2, method: 'tools/list' })
@@ -244,7 +245,10 @@ describe('MCP tools/list', () => {
         'list_changesets',
         // AQU-2403 membership roster read.
         'list_members',
-        'list_memory', 'list_orgs', 'list_projects',
+        'list_memory',
+        // AQU-2662 ORG membership roster read.
+        'list_org_members',
+        'list_orgs', 'list_projects',
         // AQU-2195 style-rule read.
         'list_style_rules',
         // AQU-1175 termbase read.
@@ -261,10 +265,10 @@ describe('MCP tools/list', () => {
         'search_project', 'search_projects',
         // Omnilingual ASR spec §7.
         'transcribe_audio', 'transcription_status',
-        'upload_artifact', 'wait_for_changeset',
+        'upload_artifact', 'create_upload_url', 'wait_for_changeset',
       ].sort(),
     )
-    expect(body.result.tools).toHaveLength(39)
+    expect(body.result.tools).toHaveLength(41)
     for (const tool of body.result.tools) {
       expect(typeof tool.description).toBe('string')
       expect(tool.description.length).toBeGreaterThan(20)
@@ -344,6 +348,47 @@ describe('MCP tools/call — reads', () => {
     const projects = (payload as any).projects
     expect(projects).toHaveLength(1)
     expect(projects[0]).toMatchObject({ id: PROJECT, name: 'Project A', role_source: 'member' })
+    expect((payload as any).total).toBe(1)
+    expect((payload as any).nextCursor).toBeNull()
+  })
+
+  // A user with 200 projects was told she had 100: the tool silently capped the
+  // list and gave the agent no way to know more existed. The total must be the
+  // full count, and nextCursor must reach every project — including a page past
+  // the end, which has no rows to carry the window count.
+  it('list_projects reports the full total and pages through every project', async () => {
+    const env = makeEnv(tdb.db)
+    // Unscoped: a project-scoped credential rightly sees only its one project.
+    const token = await credToken(tdb, { userId: 1, username: 'alice', projectId: null })
+    for (const id of ['proj-b', 'proj-c']) {
+      await tdb.pg.query(`INSERT INTO projects (id, name, created_by) VALUES ($1, $2, 99)`, [id, `Project ${id}`])
+      await tdb.pg.query(`INSERT INTO project_members (project_id, user_id, role_level) VALUES ($1, 1, 400)`, [id])
+    }
+    const call = async (args: Record<string, unknown>) => {
+      const res = await rpc(env, token, {
+        jsonrpc: '2.0', id: 7, method: 'tools/call',
+        params: { name: 'list_projects', arguments: args },
+      })
+      return toolPayload(((await res.json()) as any).result).payload as {
+        projects: { id: string }[]; total: number; nextCursor: string | null
+      }
+    }
+
+    const page1 = await call({ limit: 2 })
+    expect(page1.total).toBe(3)
+    expect(page1.projects).toHaveLength(2)
+    expect(page1.nextCursor).not.toBeNull()
+
+    const page2 = await call({ limit: 2, cursor: page1.nextCursor })
+    expect(page2.total).toBe(3)
+    expect(page2.nextCursor).toBeNull()
+    const ids = [...page1.projects, ...page2.projects].map((p) => p.id).sort()
+    expect(ids).toEqual(['proj-a', 'proj-b', 'proj-c'])
+
+    const pastEnd = await call({ limit: 2, cursor: encodeCursor(10) })
+    expect(pastEnd.projects).toEqual([])
+    expect(pastEnd.total).toBe(3)
+    expect(pastEnd.nextCursor).toBeNull()
   })
 
   // AQU-1229: the memory tools are thin MCP mirrors of the REST reads (whose
@@ -847,6 +892,40 @@ describe('MCP tools/call — settings + command discovery', () => {
     // Field-scoped like patch_settings: the sibling key is untouched.
     expect(stored.systemPrompt).toBe('keep')
     vi.unstubAllGlobals()
+  })
+
+  it('an OAuth connection can confirm the brief it staged through its own declared tool', async () => {
+    // prepare_set_brief is on the OAuth tool list, but the OAuth confirm gate
+    // kept a separate list of reviewed kinds that never gained SetBrief — so a
+    // claude.ai or ChatGPT connection could stage a brief and then be told the
+    // changeset "contains an operation unavailable on this connection".
+    await promoteToMaintainer()
+    await seedSettings({ systemPrompt: 'keep' }, 1)
+    const { env } = envWithRenderer('Plain-register translation for rural youth.')
+    const token = await credToken(tdb)
+    await tdb.pg.query(
+      'UPDATE api_credentials SET oauth_resource = $1 WHERE id = $2',
+      ['https://w/api/v1/external/mcp', CRED_1],
+    )
+
+    const stageRes = await rpc(env, token, {
+      jsonrpc: '2.0', id: 66, method: 'tools/call',
+      params: {
+        name: 'prepare_set_brief',
+        arguments: { projectId: PROJECT, parameters: { audience: 'Rural youth, 15-25' } },
+      },
+    })
+    const staged = toolPayload(((await stageRes.json()) as any).result)
+    expect(staged.isError, JSON.stringify(staged.payload)).toBe(false)
+    const { changesetId, digest } = staged.payload as { changesetId: string; digest: string }
+
+    const commitRes = await rpc(env, token, {
+      jsonrpc: '2.0', id: 67, method: 'tools/call',
+      params: { name: 'confirm_changeset', arguments: { projectId: PROJECT, changesetId, digest } },
+    })
+    const committed = toolPayload(((await commitRes.json()) as any).result)
+    expect(committed.isError, JSON.stringify(committed.payload)).toBe(false)
+    expect((await storedSettings())[BRIEF_KEY].parameters.audience).toBe('Rural youth, 15-25')
   })
 
   it('prepare_set_brief pins the live settings version when ifMatchVersion is omitted, and honours one that is passed', async () => {
@@ -1439,6 +1518,18 @@ describe('resource-bound OAuth uses the same engine through reviewable tools', (
     }
   }
 
+  // AQU-2647: these tests are about marshalling and OAuth binding, as a
+  // project lead on a floor that still admits one. The product default is
+  // Maintainer, covered in source-text-floor.test.ts.
+  async function asProjectLeadWhoMayEditSource() {
+    await tdb.pg.query('UPDATE project_members SET role_level = 500 WHERE project_id = $1', [PROJECT])
+    await tdb.pg.query(
+      `INSERT INTO project_settings (project_id, settings, version, updated_at)
+       VALUES ($1, $2, 1, CURRENT_TIMESTAMP)`,
+      [PROJECT, JSON.stringify({ sourceTextFloor: 'project_lead' })],
+    )
+  }
+
   it('lists individual operations and refuses undeclared or generic commands', async () => {
     const token = await oauthToken()
     const list = await rpc(makeEnv(tdb.db), token, { jsonrpc: '2.0', id: 1, method: 'tools/list' })
@@ -1453,6 +1544,17 @@ describe('resource-bound OAuth uses the same engine through reviewable tools', (
     })
     expect(toolPayload(injected.result!).payload).toMatchObject({ error: { code: 'validation_failed' } })
     expect(await tdb.rows('changesets')).toEqual([])
+  })
+
+  it('tells an OAuth connection which file formats the server imports', async () => {
+    // An agent on this connection told a user Aquilla cannot import .docx:
+    // capabilities carried no format list, so it read a stale tool hint.
+    const token = await oauthToken()
+    const caps = toolPayload((await invoke(token, 'get_capabilities', {})).result!).payload as {
+      importing: { serverParseableFormats: string[]; clientOnlyFormats: string[] }
+    }
+    expect(caps.importing.serverParseableFormats).toContain('docx')
+    expect(caps.importing.clientOnlyFormats).toContain('pptx')
   })
 
   it('stages translations, commits through events, and reads actual saved content', async () => {
@@ -1483,7 +1585,7 @@ describe('resource-bound OAuth uses the same engine through reviewable tools', (
 
   it('marshals a fixed operation through the real command validator', async () => {
     const token = await oauthToken()
-    await tdb.pg.query('UPDATE project_members SET role_level = 500 WHERE project_id = $1', [PROJECT])
+    await asProjectLeadWhoMayEditSource()
     const staged = await invoke(token, 'prepare_hide_cells', {
       projectId: PROJECT, updates: [{ fileId: FILE, cellId: 'cell-1' }],
     })
@@ -1521,7 +1623,7 @@ describe('resource-bound OAuth uses the same engine through reviewable tools', (
 
   it('refuses a stored legacy operation after the credential becomes OAuth-bound', async () => {
     const token = await credToken(tdb)
-    await tdb.pg.query('UPDATE project_members SET role_level = 500 WHERE project_id = $1', [PROJECT])
+    await asProjectLeadWhoMayEditSource()
     const response = await invoke(token, 'prepare_translations', {
       projectId: PROJECT,
       commands: [{ kind: 'SetSource', fileId: FILE, cellId: 'cell-1', value: 'Changed source' }],

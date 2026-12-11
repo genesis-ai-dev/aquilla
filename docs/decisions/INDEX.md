@@ -66,6 +66,16 @@ pinned symbol gets renamed and the check goes red.
 | 0010 | [USFM target layout](0010-usfm-target-layout.md) | a translation keeps the paragraph lines after its verse; breaks and headings the translator adds ride the next verse's value; one serializer for export and preview |
 | 0011 | [In-flight statement cap](0011-in-flight-statement-cap.md) | a request handle never gives the driver more statements at once than its pool has connections |
 | 0012 | [A desktop release is a draft until it is verified](0012-desktop-release-is-a-draft-until-verified.md) | the shell release line cuts itself, and installed apps are offered a build only after its signed files pass verification |
+| 0013 | [An interaction costs commits × rendered tree × work in render](0013-interaction-cost-is-commits-times-tree.md) | what makes a click slow in this app, the patterns that are not allowed, and the benchmark that enforces them |
+| 0014 | [Direct dev commits on the release line](0014-direct-dev-commits-on-the-release-line.md) | a commit pushed to `dev` with no PR is picked when it only touches locale catalogs, and held as "not a PR" until a person picks it otherwise |
+| 0015 | [A release hold is a gate to build, not a label to add](0015-a-release-hold-is-a-gate-to-build.md) | what may keep a merged PR out of production, how an area gets a gate, and what watches a release nobody walked |
+| 0016 | [Smart edits are project-wide, on by default, and cheap per reader](0016-smart-edits-are-project-wide-and-on.md) | where the switch lives, why a project is mined once a minute after the response, and why the editor asks only about cells it has no answer for |
+| 0017 | [Search matches words, or text, by script](0017-search-matches-words-or-text-by-script.md) | Chinese, Japanese, Thai, Burmese, Korean and similar queries are matched as text and ranked by occurrences; every other script stays on the word index |
+| 0018 | [Example retrieval and confidence compare text by character n-grams](0018-retrieval-covers-text-by-character-ngrams.md) | the branching search covers a verse by character trigrams (bigrams in Han, Kana and Hangul), so it works the same in scripts with no spaces |
+| 0019 | [A settings collection moves to rows, and the key never leaves the API](0019-settings-collections-move-to-rows.md) | how a large `project_settings` key leaves the multi-MB blob without any reader being able to tell |
+| 0020 | [What the app can do and an agent cannot is written down as data](0020-agent-app-parity-tables.md) | every file type, event kind and command has a row saying whether an agent can do it; a new one fails the build until it has a row |
+| 0021 | [Translations are filled after the merge, not checked on the pull request](0021-translations-are-filled-after-the-merge.md) | a pull request adds English only; a workflow translates on `dev` and lands a catalog-only pull request; `pnpm i18n:coverage` is the ratchet, and no pull request check reads it |
+| 0022 | [An organization rescues only the accounts it created](0022-an-org-rescues-only-the-accounts-it-created.md) | a Maintainer or Owner creates a password-less account and the member sets the password from a mailed link; only that organization can later mint a new link for it, and the copyable link is withheld once the account has standing elsewhere |
 
 ## Adding a record
 

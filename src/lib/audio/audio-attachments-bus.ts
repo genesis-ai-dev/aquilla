@@ -113,7 +113,80 @@ export type OptimisticShadow = ShadowCore &
     /** The slot is left with nothing selected (2026-09-28). The takes stay;
      *  only the slot's selection empties. */
     | { kind: "deselect"; slot: AudioSlot }
+    /** AQU-2654: the WORDS on a take changed (speech recognition answered, a
+     *  transcript was corrected, cleaned up or cleared). A patch over the
+     *  clip the read already holds: it adds no clip and chooses none, the way
+     *  the `wordsOnly` re-attach it stands for does. */
+    | { kind: "words"; audioId: string; words: AudioWordsPatch }
+    /** AQU-2733: one person's vote on a take changed — given, withdrawn, made
+     *  their own from the automatic one, or (an Undo) put back automatic. A
+     *  patch over the clip the read already holds, like `words`. */
+    | { kind: "vote"; audioId: string; username: string; vote: AudioVote }
   )
+
+/** A person's vote on a take, as the vote overlay states it. */
+export type AudioVote = "none" | "auto" | "mine"
+
+/** The take's votes with `username`'s set to `vote` — what the projection of
+ *  that vote event makes true. Everyone else's votes are left alone. */
+export function withAudioVote<T extends {
+  validators?: string[]
+  validatorCount?: number
+  autoValidators?: string[]
+}>(att: T, username: string, vote: AudioVote): T {
+  const validators = att.validators ?? []
+  const had = validators.includes(username)
+  const others = validators.filter((n) => n !== username)
+  const nextValidators = vote === "none" ? others : had ? validators : [...validators, username]
+  const count = Math.max(att.validatorCount ?? 0, validators.length)
+  const nextCount = Math.max(0, count + (vote === "none" ? (had ? -1 : 0) : had ? 0 : 1))
+  const autoOthers = (att.autoValidators ?? []).filter((n) => n !== username)
+  const nextAuto = vote === "auto" ? [...autoOthers, username] : autoOthers
+  const { autoValidators: _auto, ...rest } = att
+  return {
+    ...(rest as T),
+    validators: nextValidators,
+    validatorCount: nextCount,
+    ...(nextAuto.length > 0 ? { autoValidators: nextAuto } : {}),
+  }
+}
+
+/** `username`'s vote on a take as a read holds it. */
+export function audioVoteOf(
+  att: { validators?: readonly string[] | null; autoValidators?: readonly string[] | null } | null | undefined,
+  username: string,
+): AudioVote {
+  if (!att || !(att.validators ?? []).includes(username)) return "none"
+  return (att.autoValidators ?? []).includes(username) ? "auto" : "mine"
+}
+
+/**
+ * What a words-only re-attach changes on a take. A field left out is a field
+ * the write leaves alone (the server keeps `asr_text` through an attach with no
+ * `asr`); `timings` and `transcriptAi` are always written by such an attach, so
+ * every caller states them.
+ */
+export interface AudioWordsPatch {
+  /** The transcript's word timings, as sent. `[]` clears the transcript. */
+  timings: readonly AudioWordTiming[]
+  /** What ASR heard. `""` is a clear. */
+  asrText?: string
+  asrModel?: string
+  /** The AI-cleanup mark; `null` when this write removes it. */
+  transcriptAi: { model: string; at: number; changes: number } | null
+  /** AQU-2733: whose words these are (a person's save true, any other words
+   *  false), as the projection will store them. */
+  transcriptByPerson?: boolean
+}
+
+/** A word timing as the read hands it back (`CellAudioEntry.audioTimings`). */
+export interface AudioWordTiming {
+  word: string
+  start: number
+  end: number
+  t0: number
+  t1: number
+}
 
 /** How long an overlay outlives its event's departure from the outbox. */
 export const SETTLED_GRACE_MS = 12_000
@@ -349,6 +422,17 @@ export function injectOptimisticAudioTrim(
       ...live.att,
       trimStartMs: attachment.trimStartMs,
       trimEndMs: attachment.trimEndMs,
+      // AQU-2664: and a reading measured just after the take was made, so it
+      // plays evened out at once (only when this overlay carries one).
+      ...(attachment.evenTargetLufs !== undefined ? { evenTargetLufs: attachment.evenTargetLufs } : {}),
+      ...(attachment.loudnessLufs != null
+        ? {
+            loudnessLufs: attachment.loudnessLufs,
+            truePeakDb: attachment.truePeakDb,
+            loudnessFromMs: attachment.loudnessFromMs,
+            loudnessToMs: attachment.loudnessToMs,
+          }
+        : {}),
     }
     attachEventBinding(fileId, live, eventId)
     broadcast(fileId, cellId, live)
@@ -481,6 +565,81 @@ export function injectOptimisticAudioDeselect(
     slot,
   }
   byCell.set(cellId, [...kept, shadow])
+  attachEventBinding(fileId, shadow, eventId)
+  broadcast(fileId, cellId, shadow)
+}
+
+/**
+ * AQU-2654: optimistically put a take's new words on screen — what the
+ * words-only `cell.audio.attach` just queued will make true. Readers patch the
+ * one cell they already hold, so a transcript save does not wait on the flush
+ * and a re-read of the whole file to be seen.
+ *
+ * It claims no selection and paints no "saving" badge on the take: the take
+ * itself is saved, only words about it are in flight. A newer write to the
+ * same take supersedes an older one but keeps what the older one stated and
+ * the newer one leaves alone (a cleanup queued behind the transcription it
+ * cleans up must not un-hear the take while both are still queued).
+ */
+export function injectOptimisticAudioWords(
+  fileId: string,
+  cellId: string,
+  audioId: string,
+  words: AudioWordsPatch,
+  eventId?: string | Promise<string>,
+): void {
+  const byCell = cellMap(fileId)
+  const list = byCell.get(cellId) ?? []
+  // A take this device is deleting gets no words painted back onto it.
+  if (list.some((s) => s.kind === "remove" && s.audioId === audioId)) return
+  const older = list.find((s) => s.kind === "words" && s.audioId === audioId)
+  const shadow: OptimisticShadow = {
+    key: nextShadowKey++,
+    eventId: null,
+    phase: "binding",
+    graceStartedAt: Date.now(),
+    kind: "words",
+    audioId,
+    words: older?.kind === "words" ? { ...older.words, ...words } : words,
+  }
+  byCell.set(cellId, [...list.filter((s) => s !== older), shadow])
+  attachEventBinding(fileId, shadow, eventId)
+  broadcast(fileId, cellId, shadow)
+}
+
+/**
+ * AQU-2733: optimistically show a vote on a take — what the queued
+ * `cell.audio.validate` / `cell.audio.unvalidate` will make true. "N words
+ * differ", the row's dot and the Recording tab's dot read the take's votes off
+ * this store, so a person's approve has to silence them the moment it is
+ * pressed, not when the server answers (offline: whenever that is). A newer
+ * vote by the same person on the same take supersedes the older one.
+ */
+export function injectOptimisticAudioVote(
+  fileId: string,
+  cellId: string,
+  audioId: string,
+  username: string,
+  vote: AudioVote,
+  eventId?: string | Promise<string>,
+): void {
+  const byCell = cellMap(fileId)
+  const list = byCell.get(cellId) ?? []
+  if (list.some((s) => s.kind === "remove" && s.audioId === audioId)) return
+  const shadow: OptimisticShadow = {
+    key: nextShadowKey++,
+    eventId: null,
+    phase: "binding",
+    graceStartedAt: Date.now(),
+    kind: "vote",
+    audioId,
+    username,
+    vote,
+  }
+  byCell.set(cellId, [
+    ...list.filter((s) => !(s.kind === "vote" && s.audioId === audioId && s.username === username)),
+    shadow,
+  ])
   attachEventBinding(fileId, shadow, eventId)
   broadcast(fileId, cellId, shadow)
 }
@@ -711,6 +870,15 @@ export async function rehydrateShadowsFromOutbox(projectId: string, fileId: stri
       const pieceAudioId = payload.pieceAudioId
       if (typeof pieceAudioId !== "string" || record.status !== "pending") continue
       injectOptimisticAudioRemove(fileId, cellId, pieceAudioId, "recording", record.id)
+    } else if (event.kind === "cell.audio.validate" || event.kind === "cell.audio.unvalidate") {
+      // AQU-2733: a vote queued offline still shows after a reload (pending
+      // only: a stuck vote is one the server never took).
+      const audioId = payload.audioId
+      if (typeof audioId !== "string" || record.status !== "pending") continue
+      const username = typeof payload.targetUsername === "string" ? payload.targetUsername : event.author
+      if (typeof username !== "string" || username === "") continue
+      const vote: AudioVote = event.kind === "cell.audio.unvalidate" ? "none" : payload.auto === true ? "auto" : "mine"
+      injectOptimisticAudioVote(fileId, cellId, audioId, username, vote, record.id)
     } else if (event.kind === "cell.audio.select" && payload.audioId === null) {
       // A queued "nothing selected" (2026-09-28) — pending only, like removes:
       // a stuck one asserts nothing the server holds.

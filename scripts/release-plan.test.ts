@@ -7,13 +7,17 @@ import {
   classifyFiles,
   holdReason,
   isDocsOrTestOnly,
+  isLocaleCatalogOnly,
   planRelease,
   prHolds,
   prNumberFromSubject,
   releasedMarks,
   splitReleased,
   unreleasedPrs,
+  walkHolds,
+  walkPolicy,
 } from "./release-plan.mjs"
+import { holdNudge } from "./release-hold-nudge.mjs"
 
 const pr = (
   number: number,
@@ -28,6 +32,19 @@ const exportPr = (number: number, mergedAt: string) => pr(number, mergedAt, { ar
 
 const NOW = "2026-09-24T12:00:00Z"
 const recent = "2026-09-24T10:00:00Z"
+
+// A commit pushed straight to dev: no PR number, its subject in place of a title.
+const direct = (sha: string, subject: string, files: string[], areas: string[] = []) => ({
+  sha,
+  subject,
+  direct: true,
+  mergedAt: recent,
+  files,
+  areas,
+  pathHolds: false,
+  walk: "unknown",
+})
+const CATALOGS = ["src/lib/i18n/messages/fr.ts", "src/lib/i18n/messages/zh-Hans.ts", "src/lib/i18n/source-hashes.json"]
 
 // One release in QA at a time keeps QA from re-testing a moving target. The
 // next slice cuts the instant that one closes, at whatever's ready in dev.
@@ -85,33 +102,65 @@ describe("planRelease", () => {
   })
 
   it("does not cut when every unreleased PR is held", () => {
-    const plan = planRelease({ openReleases: [], prs: [migration(1, recent), pr(2, recent, { walk: "fail" })], now: NOW })
+    const plan = planRelease({ openReleases: [], prs: [migration(1, recent), pr(2, recent, { walk: "fail" })], now: NOW, policy: "fail-only" })
     expect(plan.cut).toBe(false)
     expect(plan.reason).toBe("2 PR(s) waiting on a person, none ready")
     expect(plan.held.map((p) => p.why)).toEqual(["touches migration", "walk fail"])
   })
 
-  it("holds on a FAIL or unknown walk the same way a path hold does", () => {
-    const failed = planRelease({ openReleases: [], prs: [pr(1, recent, { walk: "fail" }), pr(2, recent)], now: NOW })
+  it("holds on a failed walk the same way a path hold does, under the fail-only policy", () => {
+    const failed = planRelease({ openReleases: [], prs: [pr(1, recent, { walk: "fail" }), pr(2, recent)], now: NOW, policy: "fail-only" })
     expect(failed.prs.map((p) => p.number)).toEqual([2])
     expect(failed.held.map((p) => p.number)).toEqual([1])
-
-    const unknown = planRelease({ openReleases: [], prs: [pr(1, recent, { walk: "unknown" }), pr(2, recent)], now: NOW })
-    expect(unknown.held.map((p) => p.number)).toEqual([1])
   })
 
-  it("holds on a partial walk (a PASS at test level only) and says so", () => {
-    const plan = planRelease({ openReleases: [], prs: [pr(1, recent, { walk: "partial" }), pr(2, recent)], now: NOW })
-    expect(plan.prs.map((p) => p.number)).toEqual([2])
-    expect(plan.held.map((p) => p.why)).toEqual(["walk partial"])
-  })
+  // 2026-11-19: 36 of 47 waiting PRs were held for having no walk or a
+  // test-level one, and none of those is an outcome that cannot be fixed
+  // forward. The default policy ships them; `strict` is the rule as it was.
+  // 2026-11-27: no walk verdict holds by default (the walk is advisory).
+  it("ships every walk verdict by default, and holds by policy under fail-only and strict", () => {
+    const prs = [pr(1, recent, { walk: "unknown" }), pr(2, recent, { walk: "partial" }), pr(3, recent, { walk: "fail" })]
+    const advisory = planRelease({ openReleases: [], prs, now: NOW })
+    expect(advisory.prs.map((p) => p.number)).toEqual([1, 2, 3])
+    expect(advisory.held).toEqual([])
+    expect(advisory.walkPolicy).toBe("advisory")
 
-  it("a person's release:approved label puts a held PR back on the line", () => {
-    const prs = [{ ...migration(1, recent), approved: true }, { ...pr(2, recent, { walk: "fail" }), approved: true }]
-    const plan = planRelease({ openReleases: [], prs, now: NOW })
+    const plan = planRelease({ openReleases: [], prs, now: NOW, policy: "fail-only" })
     expect(plan.prs.map((p) => p.number)).toEqual([1, 2])
-    expect(plan.held).toEqual([])
-    expect(plan.areas).toEqual(["migration"])
+    expect(plan.held.map((p) => p.why)).toEqual(["walk fail"])
+    expect(plan.walkPolicy).toBe("fail-only")
+
+    const strict = planRelease({ openReleases: [], prs, now: NOW, policy: "strict" })
+    expect(strict.cut).toBe(false)
+    expect(strict.held.map((p) => p.why)).toEqual(["walk unknown", "walk partial", "walk fail"])
+  })
+
+  it("still lists the held PRs while a release is in flight", () => {
+    const plan = planRelease({ openReleases: ["release/2026/09/23-01"], prs: [migration(1, recent), pr(2, recent)], now: NOW })
+    expect(plan.cut).toBe(false)
+    expect(plan.held.map((p) => [p.number, p.why])).toEqual([[1, "touches migration"]])
+  })
+
+  it("a person's release:approved label clears risk holds only, never a walk hold under strict", () => {
+    const prs = [
+      { ...migration(1, recent), approved: true },
+      { ...pr(2, recent, { walk: "fail" }), approved: true },
+      { ...migration(3, recent), walk: "unknown", approved: true },
+    ]
+    // Under advisory (default), walks never hold, so all three ship.
+    const advisory = planRelease({ openReleases: [], prs, now: NOW })
+    expect(advisory.prs.map((p) => p.number)).toEqual([1, 2, 3])
+    expect(advisory.held).toEqual([])
+    expect(advisory.areas).toEqual(["migration"])
+
+    // Under strict, release:approved clears migration on #1 (which has PASS),
+    // but #2 (walk fail) and #3 (migration approved, walk unknown) still hold.
+    const strict = planRelease({ openReleases: [], prs, now: NOW, policy: "strict" })
+    expect(strict.prs.map((p) => p.number)).toEqual([1])
+    expect(strict.held.map((p) => [p.number, p.why])).toEqual([
+      [2, "walk fail"],
+      [3, "walk unknown"],
+    ])
   })
 
   it("does not hold on export or sync alone, but still notes the areas", () => {
@@ -137,6 +186,25 @@ describe("planRelease", () => {
     expect(plan.prs[0].files).toEqual(["src/a.ts"])
     expect(plan.held[0].files).toEqual(["db/postgres/migrations/0199_x.sql"])
   })
+
+  // Until 2026-11-20 the planner skipped every commit with no PR number. Six
+  // daily localization pushes never reached the release line, and each PR
+  // that appended locale keys after them conflicted on every hourly cut.
+  it("plans a direct commit in its dev position: catalog-only is ready, anything else is held as not a PR", () => {
+    const catalogs = direct("c0ffee0001", "chore(i18n): localize labels", CATALOGS)
+    // Neither a label nor a walk can clear it: there is no PR to carry either.
+    const bump = { ...direct("b0b0b0b0b0", "chore(desktop): bump shell", ["src-tauri/tauri.conf.json"]), approved: true, walk: "PASS" }
+    const plan = planRelease({ openReleases: [], prs: [pr(1, recent), catalogs, bump, pr(2, recent)], now: NOW })
+    expect(plan.prs.map((p) => p.number ?? p.sha)).toEqual([1, "c0ffee0001", 2])
+    expect(plan.held).toEqual([expect.objectContaining({ sha: "b0b0b0b0b0", subject: "chore(desktop): bump shell", why: "not a PR" })])
+    expect(plan.reason).toBe("2 ready PR(s) and 1 direct commit(s), 1 held, no release in flight")
+    expect([plan.prCount, plan.directCount]).toEqual([2, 2])
+
+    const waiting = planRelease({ openReleases: [], prs: [bump], now: NOW })
+    expect(waiting.cut).toBe(false)
+    expect(waiting.reason).toBe("0 PR(s) and 1 direct commit(s) waiting on a person, none ready")
+    expect(waiting.held.map((p) => p.sha)).toEqual(["b0b0b0b0b0"])
+  })
 })
 
 describe("prHolds", () => {
@@ -149,8 +217,14 @@ describe("prHolds", () => {
     expect(prHolds({ areas: [], walk: "none" })).toBe(false)
   })
 
-  it("never holds an approved PR: the label is the manual path's sign-off", () => {
-    expect(prHolds({ areas: ["auth"], walk: "fail", approved: true })).toBe(false)
+  it("release:approved clears risk holds only and never waives a walk hold", () => {
+    expect(prHolds({ areas: ["auth"], walk: "PASS", approved: true }, "strict")).toBe(false)
+    expect(prHolds({ areas: ["auth"], walk: "none", approved: true }, "strict")).toBe(false)
+    expect(prHolds({ areas: ["auth"], walk: "unknown", approved: true }, "strict")).toBe(true)
+    expect(prHolds({ areas: ["auth"], walk: "fail", approved: true }, "strict")).toBe(true)
+    expect(prHolds({ areas: ["auth"], walk: "fail", approved: true }, "fail-only")).toBe(true)
+    expect(prHolds({ areas: ["auth"], walk: "fail", approved: true }, "advisory")).toBe(false)
+    expect(holdReason({ areas: ["auth"], walk: "unknown", approved: true })).toBe("walk unknown")
   })
 
   // The point of a gate: an events PR whose replay-gate check passed is
@@ -161,8 +235,94 @@ describe("prHolds", () => {
     expect(holdReason({ areas: ["events", "migration"], walk: "PASS", gates: ["events"] })).toBe("touches migration")
   })
 
-  it("a passed gate does not excuse a failed walk", () => {
-    expect(prHolds({ areas: ["events"], walk: "fail", gates: ["events"] })).toBe(true)
+  it("a passed gate does not excuse a failed walk, where the policy lets a walk hold", () => {
+    expect(prHolds({ areas: ["events"], walk: "fail", gates: ["events"] }, "fail-only")).toBe(true)
+    expect(prHolds({ areas: ["events"], walk: "fail", gates: ["events"] })).toBe(false)
+  })
+
+  it("a missing walk does not excuse an ungated holding area", () => {
+    expect(prHolds({ areas: ["auth"], walk: "unknown" })).toBe(true)
+    expect(prHolds({ areas: ["auth"], walk: "unknown", gates: ["auth"] })).toBe(false)
+  })
+
+  it("decides a direct commit from its files alone, and names its holding areas in the reason", () => {
+    expect(prHolds(direct("a", "chore(i18n): localize", CATALOGS))).toBe(false)
+    expect(prHolds(direct("b", "docs: fix a typo", ["docs/SEO.md"]))).toBe(true)
+    expect(prHolds({ direct: true, areas: [], walk: "none" })).toBe(true)
+    expect(holdReason(direct("c", "chore: bump", ["package.json"]))).toBe("not a PR")
+    expect(holdReason(direct("d", "add a column", ["db/postgres/migrations/0199_x.sql"], ["migration"]))).toBe("not a PR; touches migration")
+  })
+})
+
+// The one kind of direct commit the line picks by itself: the generated
+// catalogs and their sidecar, nothing a person wrote.
+describe("isLocaleCatalogOnly", () => {
+  it.each([
+    [CATALOGS, true],
+    [["src/lib/i18n/source-hashes.json"], true],
+    // AQU-2740: an import prunes the translation baseline beside the catalogs.
+    [[...CATALOGS, "src/lib/i18n/translation-baseline.json"], true],
+    [[], false],
+    // The English source, the registries a new locale edits, and tests are code.
+    [["src/lib/i18n/messages/fr.ts", "src/lib/i18n/messages/en.ts"], false],
+    [["src/lib/i18n/messages/fr.ts", "src/lib/i18n/messages/index.ts"], false],
+    [["src/lib/i18n/messages/all.ts"], false],
+    [["src/lib/i18n/messages/index.test.ts"], false],
+    [["src/lib/i18n/messages/fr.ts", "src/lib/i18n/namespaces/org.ts"], false],
+    [["src/lib/i18n/messages/nested/fr.ts"], false],
+    [["docs/src/lib/i18n/source-hashes.json"], false],
+  ])("%j is %s", (files, expected) => {
+    expect(isLocaleCatalogOnly(files)).toBe(expected)
+  })
+})
+
+describe("walk policy", () => {
+  it.each([
+    ["PASS", false, false],
+    ["none", false, false],
+    ["unknown", false, true],
+    ["partial", false, true],
+    ["fail", true, true],
+  ])("%s: never holds under advisory; holds under fail-only %s, under strict %s", (walk, failOnly, strict) => {
+    expect(walkHolds(walk, "advisory")).toBe(false)
+    expect(walkHolds(walk)).toBe(false)
+    expect(walkHolds(walk, "fail-only")).toBe(failOnly)
+    expect(walkHolds(walk, "strict")).toBe(strict)
+  })
+
+  it("reads WALK_POLICY, and anything else is the default", () => {
+    expect(walkPolicy({ WALK_POLICY: "strict" })).toBe("strict")
+    expect(walkPolicy({ WALK_POLICY: "fail-only" })).toBe("fail-only")
+    expect(walkPolicy({ WALK_POLICY: "Strict" })).toBe("advisory")
+    expect(walkPolicy({})).toBe("advisory")
+  })
+})
+
+// One line per PR, in the hour its wait crosses the limit: on 2026-11-19 the
+// line had 47 PRs behind it for two days and nothing said so.
+describe("holdNudge", () => {
+  const held = (number: number, mergedAt: string, why = "touches infra") => ({ number, mergedAt, why })
+  const plan = {
+    held: [
+      held(1, "2026-11-17T09:30:00Z"),
+      held(2, "2026-11-19T07:40:00Z", "touches migration"),
+      held(3, "2026-11-19T10:30:00Z", "walk fail"),
+    ],
+  }
+
+  it("names the PR that crossed the limit this hour, with the count and the oldest", () => {
+    expect(holdNudge(plan, "2026-11-19T12:05:00Z")).toBe(
+      "⏳ Held 4 h, not in production: #2 (touches migration). 2 merged changes have now waited that long; the oldest is #1, 2 d. A green gate or the `release:approved` label puts a PR on the next cut; a direct commit waits for a person to pick it.",
+    )
+  })
+
+  it("says nothing in an hour no PR crossed it, however many are waiting", () => {
+    expect(holdNudge(plan, "2026-11-19T13:05:00Z")).toBeNull()
+    expect(holdNudge({ held: [] }, "2026-11-19T12:05:00Z")).toBeNull()
+  })
+
+  it("reads merge times across UTC offsets as instants", () => {
+    expect(holdNudge({ held: [held(9, "2026-11-19T02:10:00-06:00")] }, "2026-11-19T12:15:00Z")).toContain("#9 (touches infra)")
   })
 })
 
@@ -357,10 +517,23 @@ describe("unreleasedPrs against a scratch repo", () => {
     git("update-ref", "refs/remotes/origin/dev", "dev")
     return git("rev-parse", "HEAD")
   }
-  // A release branch cut at `at`, built the documented way, then tagged.
-  const release = (at: string, picks: { sha: string; x?: boolean }[], tag: string) => {
+  // A commit pushed straight to dev: no PR branch, no merge, any subject.
+  const directCommit = (subject: string, files: Record<string, string>) => {
+    git("checkout", "-q", "dev")
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+      writeFileSync(path.join(root, file), text)
+    }
+    git("add", "-A")
+    git("commit", "-qm", subject)
+    git("update-ref", "refs/remotes/origin/dev", "dev")
+    return git("rev-parse", "HEAD")
+  }
+  // A release branch cut at `at`, built the documented way, then tagged. A
+  // direct commit has one parent, so its pick takes no -m 1.
+  const release = (at: string, picks: { sha: string; x?: boolean; merge?: boolean }[], tag: string) => {
     git("checkout", "-q", "-b", `release/${tag.slice(0, 10).replaceAll(".", "/")}-01`, at)
-    for (const { sha, x = true } of picks) git("cherry-pick", ...(x ? ["-x"] : []), "-m", "1", sha)
+    for (const { sha, x = true, merge = true } of picks) git("cherry-pick", ...(x ? ["-x"] : []), ...(merge ? ["-m", "1"] : []), sha)
     git("tag", tag)
     git("checkout", "-q", "dev")
   }
@@ -421,5 +594,60 @@ describe("unreleasedPrs against a scratch repo", () => {
     expect(plan.prs.map((p) => p.number)).toEqual([5])
     expect(plan.held.map((p) => p.number)).toEqual([3])
     expect(plan.base).toBe(git("rev-parse", "2026.09.28.02^{commit}"))
+  })
+
+  it("lists direct commits between the PRs, in dev order, and leaves out only a merge that changed no file", () => {
+    const m1 = mergePr(1, "src/app.ts")
+    git("tag", "2026.09.28.01", m1)
+    const catalogs = directCommit("chore(i18n): localize labels", {
+      "src/lib/i18n/messages/fr.ts": "fr\n",
+      "src/lib/i18n/source-hashes.json": "{}\n",
+    })
+    mergePr(2, "docs/two.md")
+    const bump = directCommit("chore(desktop): bump shell", { "src-tauri/tauri.conf.json": "0.2.3\n" })
+    // Nobody reviewed it, so a rename's old path counts: this one moves app
+    // code onto a catalog path, and is not a catalog-only commit.
+    git("mv", "src/app.ts", "src/lib/i18n/messages/de.ts")
+    git("commit", "-qm", "chore(i18n): add de")
+    const rename = git("rev-parse", "HEAD")
+    // A branch merged back with nothing dev lacked: there is nothing to pick.
+    git("checkout", "-q", "-b", "backmerge", m1)
+    git("commit", "-q", "--allow-empty", "-m", "marker")
+    git("checkout", "-q", "dev")
+    git("merge", "-q", "--no-ff", "-m", "Merge branch 'main' into dev", "backmerge")
+    git("update-ref", "refs/remotes/origin/dev", "dev")
+
+    const { prs, base } = unreleasedPrs({ cwd: root })
+    expect(prs.map((p) => [p.number ?? p.subject, p.sha, p.direct ?? false, p.walk])).toEqual([
+      ["chore(i18n): localize labels", catalogs, true, "none"],
+      [2, expect.any(String), false, "none"],
+      ["chore(desktop): bump shell", bump, true, "unknown"],
+      ["chore(i18n): add de", rename, true, "unknown"],
+    ])
+    expect(prs[0].files).toEqual(["src/lib/i18n/messages/fr.ts", "src/lib/i18n/source-hashes.json"])
+    expect(prs[3].files).toEqual(["src/app.ts", "src/lib/i18n/messages/de.ts"])
+
+    const plan = planRelease({ openReleases: [], prs, now: NOW, base })
+    expect(plan.prs.map((p) => p.number ?? p.sha)).toEqual([catalogs, 2])
+    expect(plan.held.map((p) => [p.sha, p.why])).toEqual([[bump, "not a PR"], [rename, "not a PR"]])
+  })
+
+  // How a person releases a held direct commit: a pick by hand onto the
+  // release branch. Only -x proves it; a direct commit has no PR number in
+  // its subject to fall back on. #2 sits between the cut point and the
+  // commit, so the pick is ahead of its dev order, like a hotfix.
+  it.each([
+    { x: true, waiting: [2, 3], floorIsBump: true },
+    { x: false, waiting: [2, "chore(desktop): bump shell", 3], floorIsBump: false },
+  ])("a direct commit picked by hand is released, and moves the floor, only with -x ($x)", ({ x, waiting, floorIsBump }) => {
+    const m1 = mergePr(1, "docs/one.md")
+    mergePr(2, "docs/two.md")
+    const bump = directCommit("chore(desktop): bump shell", { "src-tauri/tauri.conf.json": "0.2.3\n" })
+    mergePr(3, "docs/three.md")
+    release(m1, [{ sha: bump, x, merge: false }], "2026.09.28.01")
+    const { prs, floor } = unreleasedPrs({ cwd: root })
+    expect(prs.map((p) => p.number ?? p.subject)).toEqual(waiting)
+    expect(prs[0].behindFloor).toBe(floorIsBump)
+    expect(floor).toBe(floorIsBump ? bump : m1)
   })
 })

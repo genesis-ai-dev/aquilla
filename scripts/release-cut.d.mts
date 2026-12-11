@@ -1,4 +1,4 @@
-import type { HeldPr, ReleasePlan, UnreleasedPr } from "./release-plan.mjs"
+import type { HeldPr, LeftOut, ReleasePlan, UnreleasedPr } from "./release-plan.mjs"
 
 /**
  * The slice of a release plan the notes are rendered from. Narrower than
@@ -6,7 +6,7 @@ import type { HeldPr, ReleasePlan, UnreleasedPr } from "./release-plan.mjs"
  */
 export type ReleaseNotesPlan = Pick<ReleasePlan, "branch" | "areas"> & {
   prs: (Pick<UnreleasedPr, "walk" | "areas"> & EntryName)[]
-  held?: (Pick<HeldPr, "why"> & EntryName)[]
+  held?: (Pick<HeldPr, "why"> & Partial<Pick<HeldPr, "leftOut">> & EntryName)[]
   /** Empty picks committed as the record that production already carries the entry. */
   recorded?: EntryName[]
 }
@@ -20,6 +20,9 @@ export type EntryName = Partial<Pick<UnreleasedPr, "number" | "direct" | "sha" |
 /** The sentence the notes add when a direct commit is held as "not a PR": pick it by hand with -x. */
 export const DIRECT_HELD_NOTE: string
 
+/** The sentence the notes add when an entry is listed with catalog keys left out: they follow the PR they need. */
+export const CATALOG_WAIT_NOTE: string
+
 // RELEASE-CUT.md "Release notes template". titles maps PR number to title; a
 // missing title prints as "(title unavailable)" rather than failing the cut.
 // A direct commit's row is its short sha and its own subject.
@@ -27,7 +30,7 @@ export function releaseNotes(plan: ReleaseNotesPlan, titles?: Partial<Record<num
 
 /** What the cut needs of a PR or a direct commit: to pick it, and to explain a pick that did not land. */
 export type PickCandidate = Pick<UnreleasedPr, "sha"> &
-  Partial<Pick<UnreleasedPr, "number" | "direct" | "subject" | "mergedAt" | "files">>
+  Partial<Pick<UnreleasedPr, "number" | "direct" | "subject" | "mergedAt" | "files" | "leftOut">>
 
 /** A ready PR this cut could not pick, filed as held with why. */
 export type UnpickedPr<T> = T & {
@@ -62,10 +65,20 @@ export function provablyInBase(pr: PickCandidate, candidates: PickCandidate[]): 
 export type RecordedPr<T> = T & { kind: "recorded"; why: string }
 
 /**
+ * A catalog-only entry on the branch less the catalog keys that have no
+ * English source there: `leftOut` is what it still owes, `why` the held-line
+ * reason naming the keys and the held entries they need.
+ */
+export type PartialPick<T> = T & { kind: "partial"; leftOut: LeftOut; why: string }
+
+/**
  * Picks each PR onto a new branch at base. A conflicting pick is aborted and
  * an empty one skipped (both reported as unpicked, never fatal), except an
  * empty pick the plan proves is in the base, which is committed empty and
- * reported as recorded.
+ * reported as recorded. A catalog-only pick that added catalog keys with no
+ * English source on the branch is amended to leave them out and reported as
+ * partial; an entry the plan lists with `leftOut` is not picked again, the
+ * keys whose English source has arrived are put back instead.
  */
 export function buildReleaseBranch<T extends PickCandidate>(input: {
   branch: string
@@ -75,16 +88,27 @@ export function buildReleaseBranch<T extends PickCandidate>(input: {
   held?: PickCandidate[]
   /** Repo to run git in; the process cwd by default. */
   cwd?: string
-}): { sha: string; picked: T[]; unpicked: UnpickedPr<T>[]; recorded: RecordedPr<T>[] }
+}): { sha: string; picked: T[]; unpicked: UnpickedPr<T>[]; recorded: RecordedPr<T>[]; partial: PartialPick<T>[] }
 
 /** One `- #N: <why>` line per unpicked PR; a direct commit is `- <short sha> "<subject>": <why>`. */
 export function unpickedReport(unpicked: (EntryName & { why: string })[]): string
 
-/** The run summary of a plan that cuts nothing: the reason, then every direct commit the plan holds. */
-export function noCutSummary(plan: Pick<ReleasePlan, "reason"> & { held?: (EntryName & { why: string })[] }): string
+/**
+ * The run summary of a plan that cuts nothing: the reason, then every direct
+ * commit the plan holds for a person, then every entry waiting with catalog
+ * keys left out.
+ */
+export function noCutSummary(
+  plan: Pick<ReleasePlan, "reason"> & { held?: (EntryName & { why: string; leftOut?: LeftOut })[] },
+): string
 
-/** The run summary's opening: what the cut landed and, per unpicked PR, why it did not. */
+/** The run summary's opening: what the cut landed and, per unpicked or partly picked entry, why. */
 export function cutSummary(
   plan: { branch?: string; base?: string; prs: EntryName[] },
-  built: { sha: string; picked: unknown[]; unpicked: (EntryName & { why: string })[] },
+  built: {
+    sha: string
+    picked: unknown[]
+    unpicked: (EntryName & { why: string })[]
+    partial?: (EntryName & { why: string })[]
+  },
 ): string

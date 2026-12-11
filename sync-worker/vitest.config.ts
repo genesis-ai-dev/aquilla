@@ -1,5 +1,15 @@
+import fs from "node:fs"
 import path from "node:path"
 import { defineConfig } from "vitest/config"
+
+const partnerIdmlNormalizersPath = path.resolve(
+  import.meta.dirname,
+  "../src/partner-integrations/worker-idml-normalizers.ts",
+)
+const emptyPartnerIdmlNormalizersPath = path.resolve(
+  import.meta.dirname,
+  "./src/events/empty-partner-idml-normalizers.ts",
+)
 
 export default defineConfig({
   resolve: {
@@ -9,6 +19,9 @@ export default defineConfig({
         import.meta.dirname,
         "../packages/idml-roundtrip/src/index.ts",
       ),
+      "@partner-idml-normalizers": fs.existsSync(partnerIdmlNormalizersPath)
+        ? partnerIdmlNormalizersPath
+        : emptyPartnerIdmlNormalizersPath,
     },
   },
   test: {

@@ -13,7 +13,11 @@
     "types": ["@cloudflare/workers-types", "node", "vite/client"],
     "paths": {
       "@/*": ["../src/*"],
-      "@aquilla/idml-roundtrip": ["../packages/idml-roundtrip/src/index.ts"]
+      "@aquilla/idml-roundtrip": ["../packages/idml-roundtrip/src/index.ts"],
+      "@partner-idml-normalizers": [
+        "../src/partner-integrations/worker-idml-normalizers.ts",
+        "./src/events/empty-partner-idml-normalizers.ts"
+      ]
     },
     "lib": ["ES2022"]
   },

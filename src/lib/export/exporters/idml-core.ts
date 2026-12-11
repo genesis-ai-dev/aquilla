@@ -57,13 +57,15 @@ export interface IdmlExportExecutor {
   ): Promise<readonly IdmlDiagnostic[]>
 }
 
+export type IdmlTargetHtmlNormalizer = (
+  metadata: Record<string, unknown> | null | undefined,
+  originalHtml: string,
+  targetHtml: string,
+  formatMetadata: IdmlFormatMetadataV2,
+) => string
+
 export interface ExportIdmlBytesOptions {
-  normalizeTargetHtml?: (
-    metadata: Record<string, unknown> | undefined,
-    originalHtml: string,
-    targetHtml: string,
-    formatMetadata: IdmlFormatMetadataV2,
-  ) => string
+  normalizeTargetHtml?: IdmlTargetHtmlNormalizer
 }
 
 /**

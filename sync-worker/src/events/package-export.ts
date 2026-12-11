@@ -14,11 +14,14 @@ import {
   exportIdml as exportIdmlPackage,
   parseIdml as parseIdmlPackage,
   validateExport as validateIdmlExport,
+  type IdmlFormatMetadataV2,
 } from '@aquilla/idml-roundtrip'
+import { workerPartnerIdmlNormalizers } from '@partner-idml-normalizers'
 import type { AquillaDb } from '../../../db/shim/postgres'
 import { cellMetadataWireSql } from '../../../db/shared/cell-metadata-sql'
 import { loadVirtualSourceFile, type ManifestR2Bucket } from '../../../db/shared/virtual-source-store'
 import { decodeHtmlEntities } from '../../../src/lib/html-entities'
+import { laneLanguageCode } from '../../../src/lib/lanes/lane-display'
 import type { RoundTripCell } from '../../../src/lib/export/roundtrip-cell'
 import { hiddenRoundTripRemovals, scopeRoundTripCells } from '../../../src/lib/export/validation-scope'
 import { exportDocxBytes } from '../../../src/lib/export/exporters/docx'
@@ -83,21 +86,37 @@ async function resolveTargetLanguage(
   try {
     const row = await db
       .prepare(
-        `SELECT language FROM public.lanes
+        `SELECT language, name, lang_code, legacy_tag FROM public.lanes
           WHERE project_id = ? AND role = 'target' AND legacy_tag = ?
           LIMIT 1`,
       )
       .bind(projectId, lane)
-      .first<{ language: string | null }>()
-    if (row?.language) return row.language
-    const proj = await db
-      .prepare(`SELECT target_language FROM projects WHERE id = ? LIMIT 1`)
-      .bind(projectId)
-      .first<{ target_language: string | null }>()
-    return proj?.target_language ?? null
+      .first<{
+        language: string | null
+        name: string | null
+        lang_code: string | null
+        legacy_tag: string | null
+      }>()
+    if (!row) return null
+    return laneLanguageCode(
+      { role: 'target', language: row.language, name: row.name, langCode: row.lang_code },
+      { role: 'target', legacyTag: row.legacy_tag ?? lane },
+    )
   } catch {
     return null
   }
+}
+
+function normalizeWorkerIdmlTargetHtml(
+  cellMetadata: Record<string, unknown> | null | undefined,
+  sourceHtml: string,
+  targetHtml: string,
+  metadata: IdmlFormatMetadataV2,
+): string {
+  return workerPartnerIdmlNormalizers.reduce(
+    (html, normalize) => normalize(cellMetadata, sourceHtml, html, metadata),
+    targetHtml,
+  )
 }
 
 async function loadRoundTripCells(
@@ -254,6 +273,7 @@ export async function buildIdmlExport(
     exactArrayBuffer(rawBytes),
     scopedCells,
     directIdmlExecutor,
+    { normalizeTargetHtml: normalizeWorkerIdmlTargetHtml },
   )
   if (result.untouched) {
     return { bytes: rawBytes, untouched: true }

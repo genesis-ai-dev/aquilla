@@ -23,7 +23,7 @@
 
 import { verifyTokenForProject } from "../auth"
 import { visibleLanesForRead } from "./lane-read-wall"
-import { sameFileSql } from "./cell-lookup-sql"
+import { sameFileSql } from "../../../db/shared/cell-lookup-sql"
 import { makeVerifiedProjectId, queryFileSourceNeighbors } from "./scoped-search"
 import { lexicalConfidence } from "../lib/confidence/lexical-confidence"
 import { propagateHealth, type PropNode, type PropEdges, type PropEdge } from "../lib/confidence/propagate-health"

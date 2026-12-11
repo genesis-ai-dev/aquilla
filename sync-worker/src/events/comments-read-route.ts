@@ -23,7 +23,7 @@
 // token for project A cannot read comments from project B.
 
 import { verifyTokenForProject } from '../auth'
-import { sameFileSql } from './cell-lookup-sql'
+import { sameFileSql } from '../../../db/shared/cell-lookup-sql'
 import { loadProjectVirtualSourceFiles } from '../../../db/shared/virtual-source-store'
 
 export interface CommentsReadEnv {

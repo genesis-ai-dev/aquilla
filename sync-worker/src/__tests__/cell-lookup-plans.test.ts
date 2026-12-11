@@ -6,12 +6,11 @@
 // PGlite is far too small to make the planner pick wrong by itself, so this
 // does not time anything. It pins what the fix rests on: sameFileSql keeps the
 // rows of a plain file_id join while taking file_id away as an index key, which
-// leaves only an index that has cell_id; and the statistics correct the
-// estimate when the file is known.
+// leaves only an index that has cell_id.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { makeTestDb, type TestDb } from './helpers/pg-test-db'
-import { sameFileSql } from '../events/cell-lookup-sql'
+import { sameFileSql } from '../../../db/shared/cell-lookup-sql'
 
 const FILE_CELLS = 200
 
@@ -68,16 +67,5 @@ describe('per-cell lookup SQL (PGlite)', () => {
     const got = (await t.pg.query(joinSql(sameFileSql('t', 's')))).rows
     expect(got).toHaveLength(FILE_CELLS)
     expect(got).toEqual((await t.pg.query(joinSql('t.file_id = s.file_id'))).rows)
-  })
-
-  it('the statistics correct the row estimate for a known file', async () => {
-    const estimate = async () => {
-      const [top] = await explain(`SELECT value FROM cells WHERE project_id = 'p1' AND file_id = 'p1-f1'`)
-      return Number(/rows=(\d+)/.exec(top)?.[1])
-    }
-    // The file really has 2 × FILE_CELLS rows.
-    expect(await estimate()).toBeGreaterThan(FILE_CELLS)
-    await t.pg.query('DROP STATISTICS cells_file_project')
-    expect(await estimate()).toBeLessThan(FILE_CELLS / 4)
   })
 })

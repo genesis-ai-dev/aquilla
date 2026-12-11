@@ -310,6 +310,8 @@ export const ru: Catalog = {
   "nav.fileList.resetOrderConfirm": "Сбросить порядок",
   "nav.outbox.popoverAriaLabel": "Ожидающие изменения",
   "nav.outbox.title": "Ожидающие изменения",
+  "nav.outbox.waiting": "Ожидание подтверждения администратора",
+  "nav.outbox.verifyToSync": "Подтвердить для синхронизации",
   "nav.outbox.allSynced": "Всё синхронизировано",
   "nav.outbox.pendingCount": "{count} в ожидании",
   "nav.outbox.failedCount": "{count} с ошибкой",

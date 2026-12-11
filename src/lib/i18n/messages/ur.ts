@@ -309,6 +309,8 @@ export const ur: Catalog = {
   "nav.fileList.resetOrderConfirm": "ترتیب ری سیٹ کریں",
   "nav.outbox.popoverAriaLabel": "زیر التوا تبدیلیاں",
   "nav.outbox.title": "زیرِ التوا تبدیلیاں",
+  "nav.outbox.waiting": "منتظم کی تصدیق کا انتظار ہے",
+  "nav.outbox.verifyToSync": "ہم وقت سازی کے لیے تصدیق کریں",
   "nav.outbox.allSynced": "سب ہم آہنگ",
   "nav.outbox.pendingCount": "{count} زیر التوا",
   "nav.outbox.failedCount": "{count} ناکام",

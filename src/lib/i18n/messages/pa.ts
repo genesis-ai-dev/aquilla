@@ -309,6 +309,8 @@ export const pa: Catalog = {
   "nav.fileList.resetOrderConfirm": "ਕ੍ਰਮ ਰੀਸੈੱਟ ਕਰੋ",
   "nav.outbox.popoverAriaLabel": "ਬਕਾਇਆ ਬਦਲਾਅ",
   "nav.outbox.title": "ਬਕਾਇਆ ਬਦਲਾਅ",
+  "nav.outbox.waiting": "ਪ੍ਰਬੰਧਕ ਦੀ ਪੁਸ਼ਟੀ ਦੀ ਉਡੀਕ ਹੈ",
+  "nav.outbox.verifyToSync": "ਸਿੰਕ ਕਰਨ ਲਈ ਪੁਸ਼ਟੀ ਕਰੋ",
   "nav.outbox.allSynced": "ਸਭ ਸਿੰਕ ਹੋ ਗਿਆ",
   "nav.outbox.pendingCount": "{count} ਬਕਾਇਆ",
   "nav.outbox.failedCount": "{count} ਫੇਲ੍ਹ",

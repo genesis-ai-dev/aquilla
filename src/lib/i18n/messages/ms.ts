@@ -308,6 +308,8 @@ export const ms: Catalog = {
   "nav.fileList.resetOrderConfirm": "Tetapkan semula susunan",
   "nav.outbox.popoverAriaLabel": "Perubahan tertunda",
   "nav.outbox.title": "Peti Keluar",
+  "nav.outbox.waiting": "Menunggu pengesahan pentadbir",
+  "nav.outbox.verifyToSync": "Sahkan untuk menyegerakkan",
   "nav.outbox.allSynced": "Semua disegerakkan",
   "nav.outbox.pendingCount": "{count} tertunda",
   "nav.outbox.failedCount": "{count} gagal",

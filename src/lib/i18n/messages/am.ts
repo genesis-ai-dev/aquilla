@@ -309,6 +309,8 @@ export const am: Catalog = {
   "nav.fileList.resetOrderConfirm": "ቅደም ተከተል ዳግም ጀምሩ",
   "nav.outbox.popoverAriaLabel": "በመጠባበቅ ላይ ያሉ ለውጦች",
   "nav.outbox.title": "በመጠባበቅ ላይ ያሉ ለውጦች",
+  "nav.outbox.waiting": "የአስተዳዳሪ ማረጋገጫን በመጠባበቅ ላይ",
+  "nav.outbox.verifyToSync": "ለማመሳሰል ያረጋግጡ",
   "nav.outbox.allSynced": "ሁሉም ተመሳስሏል",
   "nav.outbox.pendingCount": "{count} በመጠባበቅ",
   "nav.outbox.failedCount": "{count} ያልተሳካ",

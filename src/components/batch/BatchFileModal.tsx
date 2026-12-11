@@ -277,7 +277,7 @@ export function BatchFileModal({
                   variant="outline"
                   pressed={wholeBook}
                   onPressedChange={setWholeBook}
-                  className="aria-pressed:border-primary aria-pressed:bg-primary/15 aria-pressed:text-primary"
+                  className="aria-pressed:border-primary aria-pressed:bg-primary/20"
                 >
                   {wholeBook && <Check data-icon="inline-start" aria-hidden />}
                   {t("editor.batchFile.wholeBook")}

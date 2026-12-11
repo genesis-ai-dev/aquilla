@@ -132,7 +132,7 @@ describe("ReferencesPanel", () => {
     expect(screen.getByTestId("references-status").textContent).toContain(String(lastYear.getFullYear()))
   })
 
-  it("announces drift in plain words: changed since the pull (Pull again) and lines not paired (Re-pair)", () => {
+  it("announces drift in plain words: changed since the pull (Pull again) and lines that can be paired (Re-pair)", () => {
     const onPullAgain = vi.fn()
     const onRepair = vi.fn()
     render(<ReferencesPanel refersTo={[out({
@@ -140,7 +140,7 @@ describe("ReferencesPanel", () => {
       unpaired: { count: 1, disabled: false, onRepair },
     })]} referredBy={[]} add={null} />)
     expect(screen.getByTestId("references-changed-s").textContent).toContain("3 lines changed in 207 · Subtitles since your pull")
-    expect(screen.getByTestId("references-unpaired-s").textContent).toContain("1 line not paired")
+    expect(screen.getByTestId("references-unpaired-s").textContent).toContain("1 line can be paired")
     fireEvent.click(screen.getByTestId("references-pull-again-s"))
     fireEvent.click(screen.getByTestId("references-repair-s"))
     expect(onPullAgain).toHaveBeenCalled()

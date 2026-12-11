@@ -59,7 +59,7 @@ export interface OutgoingReference {
    *  {file} since your pull" → Pull again). Absent when none changed. */
   changedSincePull?: { count: number; disabled: boolean; onPullAgain(): void }
   /** …and since the pairing: lines the auto-pairing would pair that have no
-   *  pair now ("N lines not paired" → Re-pair). Absent when none. */
+   *  pair now ("N lines can be paired" → Re-pair). Absent when none. */
   unpaired?: { count: number; disabled: boolean; onRepair(): void }
 }
 

@@ -5,7 +5,7 @@
 //     whose pulled text is no longer what their reference lines say (the
 //     per-line "subtitle changed" rule, `subtitleChangedSincePull`), counting
 //     only those still untouched, since those are what Pull again refills;
-//   - "N lines not paired" → Re-pair: pairings the auto-pairing would make
+//   - "N lines can be paired" → Re-pair: pairings the auto-pairing would make
 //     between lines that both have no pair now (a line the reference gained,
 //     or one whose partner it lost). Re-pair from the card writes exactly these, so the
 //     count and the action never disagree, and it never unpairs anything.

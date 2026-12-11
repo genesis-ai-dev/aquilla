@@ -1149,7 +1149,7 @@ export const editor = defineNamespace({
       one: "{count} line changed in {file} since your pull",
       other: "{count} lines changed in {file} since your pull",
     }),
-    "editor.references.notPaired": plural({ one: "{count} line not paired", other: "{count} lines not paired" }),
+    "editor.references.notPaired": plural({ one: "{count} line can be paired", other: "{count} lines can be paired" }),
     "editor.references.repair": "Re-pair",
     "editor.references.pullAgainDone": plural({
       one: "Pulled {count} line again from {file}.",

@@ -15953,7 +15953,7 @@ export function ProjectWorkspace() {
   const [removeReferenceAsk, setRemoveReferenceAsk] = useState<{ fileId: string; refId: string; name: string } | null>(null)
   const canLineUp = canPerform("cell.link.set", project?.syncRole?.level ?? null)
   // Sam, Dec 11: lines the auto-pairing would pair that have no pair now (the
-  // reference gained or lost lines): "N lines not paired" on its card, and
+  // reference gained or lost lines): "N lines can be paired" on its card, and
   // exactly what the card's Re-pair writes. Worked out only while the cards
   // are open (it runs the matcher; weak hardware), on the lines as they are.
   const dubUnpairedNew = useMemo(() => {

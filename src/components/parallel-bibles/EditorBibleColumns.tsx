@@ -79,6 +79,7 @@ interface BibleColumnsValue {
   retry: (key: string) => void
   pins: PinnedVersions
   catalogue: HelloaoCatalogue
+  setPickerOpen: (open: boolean) => void
   config: EditorParallelBiblesConfig
 }
 
@@ -121,7 +122,8 @@ export function useEditorBibleColumns(args: {
   const pins = usePinnedVersions(config?.projectId, config?.projectDefaults)
   const active = enabled && !!config
   const pinned = active ? pins.pinned : []
-  const catalogue = useHelloaoCatalogue(active && pinned.length > 0)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const catalogue = useHelloaoCatalogue(active && (pickerOpen || pinned.length > 0))
   const [retryNonce, setRetryNonce] = useState(0)
   const width = useElementWidth(widthRef)
 
@@ -168,6 +170,7 @@ export function useEditorBibleColumns(args: {
       },
       pins,
       catalogue,
+      setPickerOpen,
       config,
     }
   }, [active, config, pinned, pins, catalogue, chapterData, forget, width, gutterPx, extraTracks])
@@ -194,7 +197,7 @@ export function AddBibleMenu() {
     setStatus(ok ? "saved" : "failed")
   }
   return (
-    <Popover>
+    <Popover onOpenChange={ctx.setPickerOpen}>
       <PopoverTrigger
         render={
           <Button type="button" variant="ghost" size="sm" className="h-6 gap-1 px-1.5 text-xs font-normal text-muted-foreground">

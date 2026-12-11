@@ -23,6 +23,7 @@ import { Fragment, type Node as ProseMirrorNode, type ResolvedPos } from "@tipta
 import { TextSelection } from "@tiptap/pm/state"
 import type { EditorView } from "@tiptap/pm/view"
 import StarterKit from "@tiptap/starter-kit"
+import { HighlightMark } from "@/lib/richtext/highlight-mark"
 import { Sparkles } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { forwardRef, useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type MutableRefObject, type RefObject } from "react"
@@ -1064,6 +1065,8 @@ export const TranslatedEditor = forwardRef<TranslatedEditorHandle, TranslatedEdi
         codeBlock: false,
         horizontalRule: false,
       }),
+      // A Word line's highlighting, kept through editing.
+      HighlightMark,
       // Footnotes are atomic inline nodes (selectable as one unit, like Word).
       UsfmFootnote,
       // The callback is invoked by the PM plugin, not during React render —

@@ -1116,10 +1116,10 @@ export const editor = defineNamespace({
     // view's dock. One-way: a file shows the files it refers to.
     "editor.references.title": "References",
     "editor.references.statusReading": "Reading…",
-    "editor.references.statusRead": "Read {time}",
+    "editor.references.statusUpdated": "Updated {time}",
     "editor.references.statusError": "Couldn't read it",
-    "editor.references.readAgain": "Read again",
-    "editor.references.statusRefreshFailed": "Couldn't read again · read {time}",
+    "editor.references.refresh": "Refresh",
+    "editor.references.statusRefreshFailed": "Couldn't refresh · updated {time}",
     "editor.references.lineUp": "Link lines",
     "editor.references.check": "Check",
     "editor.references.empty": "No references.",
@@ -8740,28 +8740,28 @@ export const editor = defineNamespace({
         description: "Small status beside the other file's name in the References panel while its lines are being read.",
         maxLength: 20,
       },
-      "editor.references.statusRead": {
+      "editor.references.statusUpdated": {
         description:
-          "Small green status beside the other file's name in the References panel: its lines were read at this " +
-          "time of day. They are not re-read by themselves; 'Read again' does that.",
+          "Small green status beside the other file's name in the References panel: its lines were last brought " +
+          "up to date at this time of day. They update by themselves when that file changes; 'Refresh' does it by hand.",
         placeholders: { time: "A time of day, e.g. '14:02'." },
         maxLength: 24,
       },
       "editor.references.statusError": {
         description:
           "Small amber status beside the other file's name in the References panel: its lines could not be read " +
-          "(usually offline). The Read again button beside it tries again.",
+          "(usually offline). The Refresh button beside it tries again.",
         maxLength: 24,
       },
       "editor.references.statusRefreshFailed": {
         description:
-          "Small amber status beside the other file's name in the References panel: 'Read again' failed (usually " +
-          "offline), so what is shown is still the last read, made at this time.",
+          "Small amber status beside the other file's name in the References panel: bringing its lines up to date " +
+          "failed (usually offline), so what is shown is still from this time.",
         placeholders: { time: "A time of day, e.g. '14:02', or a date and time when not today." },
         maxLength: 40,
       },
-      "editor.references.readAgain": {
-        description: "Tooltip and screen-reader name of the small refresh button that reads the other file's lines again.",
+      "editor.references.refresh": {
+        description: "Tooltip and screen-reader name of the small refresh button that brings the other file's lines up to date by hand (they also update by themselves while online).",
         maxLength: 24,
       },
       "editor.references.check": { description: "Small button on a reference's card in the References panel. It opens a menu of checks between the open file and that referenced file: Line up (how their lines are paired) and Check characters." },

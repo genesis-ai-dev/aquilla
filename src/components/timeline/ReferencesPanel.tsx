@@ -8,8 +8,8 @@
 // this is.
 //
 // What it shows, top to bottom:
-//   - a card per file this one refers to: its name, how fresh the read is (with
-//     Read again), what the reference does, Remove, and Line up (with what is
+//   - a card per file this one refers to: its name, when its lines were last
+//     updated (they update by themselves; Refresh by hand), what the reference does, Remove, and Line up (with what is
 //     left to review on the one lined up);
 //   - "Add a reference": a plain menu of the project's other files;
 //   - the files that refer to this one, as a plain list.
@@ -36,11 +36,11 @@ export interface OutgoingReference {
   status: ReferenceReadStatus
   /** When the last good read landed (ms). */
   readAt: number | null
-  /** Read again is in flight; the last good read is still in use. */
+  /** A refresh is in flight; the last good read is still in use. */
   refreshing: boolean
-  /** Read again failed; the last good read is still in use. */
+  /** A refresh failed; the last good read is still in use. */
   refreshFailed: boolean
-  onReadAgain(): void
+  onRefresh(): void
   /** Remove it (for someone who may). */
   onRemove?: () => void
   /** Line up with it and open the Pairings. `toReview` on the one lined up
@@ -87,8 +87,8 @@ function CardHead({ name, status }: { name: string; status?: React.ReactNode }) 
 
 const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString()
 
-/** "Read 14:02" (with the date when not today), kept as of the last good read;
- *  a failed Read again says so and keeps that time. */
+/** "Updated 14:02" (with the date when not today), kept as of the last good
+ *  read; a failed refresh says so and keeps that time. */
 function ReadStatus({ reference: r }: { reference: OutgoingReference }) {
   const t = useT()
   const fmt = useFormat()
@@ -110,7 +110,7 @@ function ReadStatus({ reference: r }: { reference: OutgoingReference }) {
         : r.status === "ready" && when !== null
           ? r.refreshFailed
             ? t("editor.references.statusRefreshFailed", { time: when })
-            : t("editor.references.statusRead", { time: when })
+            : t("editor.references.statusUpdated", { time: when })
           : null
   return (
     <span className="flex shrink-0 items-center gap-0.5">
@@ -125,16 +125,16 @@ function ReadStatus({ reference: r }: { reference: OutgoingReference }) {
           {words}
         </span>
       )}
-      <AppTooltip content={t("editor.references.readAgain")}>
+      <AppTooltip content={t("editor.references.refresh")}>
         <Button
           type="button"
           variant="ghost"
           size="icon-xs"
           className="text-muted-foreground hover:text-foreground"
-          aria-label={t("editor.references.readAgain")}
+          aria-label={t("editor.references.refresh")}
           data-testid="references-read-again"
           disabled={tone === "busy"}
-          onClick={r.onReadAgain}
+          onClick={r.onRefresh}
         >
           <RefreshCw />
         </Button>

@@ -1,4 +1,4 @@
-// COMEANDSEE batch 3 (review item 1): Read again offline keeps the last good
+// COMEANDSEE batch 3 (review item 1): Refresh offline keeps the last good
 // read. Nothing drawn from it (the reference row, the Line up count, the
 // Pairings) may vanish because a re-read failed.
 import { act, renderHook, waitFor } from "@testing-library/react"
@@ -24,7 +24,7 @@ const row = (cellId: string, side: "source" | "target", value: string, startMs?:
 
 const args = { projectId: "p", dubFileId: "dub", subtitlesFileId: "subs", lane: "", enabled: true, getToken: async () => "tok" }
 
-describe("useDubLinkedText: a failed Read again", () => {
+describe("useDubLinkedText: a failed Refresh", () => {
   beforeEach(() => {
     links.error = undefined
     fetchAllFileCells.mockReset()
@@ -47,7 +47,7 @@ describe("useDubLinkedText: a failed Read again", () => {
     expect(result.current.subtitles.get("s1")?.translated).toBe("Hola")
     expect(result.current.readAt).toBe(firstReadAt)
 
-    // Back online: the next Read again clears it.
+    // Back online: the next Refresh clears it.
     fetchAllFileCells.mockImplementation(async (_p: string, fileId: string) =>
       fileId === "subs" ? [row("s1", "source", "Hello", 1000), row("s1", "target", "Hola!")] : [])
     await act(async () => { await result.current.reload() })

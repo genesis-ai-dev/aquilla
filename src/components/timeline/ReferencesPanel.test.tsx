@@ -14,23 +14,24 @@ const out = (over: Partial<OutgoingReference> = {}): OutgoingReference => ({
   readAt: Date.now(),
   refreshing: false,
   refreshFailed: false,
-  onReadAgain: vi.fn(),
+  onRefresh: vi.fn(),
   ...over,
 })
 
 describe("ReferencesPanel", () => {
-  it("a reference card: the other file, Read again, and its Check menu (Line up, Check characters); no both-ways checkbox", async () => {
+  it("a reference card: the other file, Refresh, and its Check menu (Line up, Check characters); no both-ways checkbox", async () => {
     const onOpen = vi.fn()
     const onCharacters = vi.fn()
     const ref = out({ lineUp: { toReview: 4, onOpen }, checkCharacters: { open: 2, onOpen: onCharacters } })
     render(<ReferencesPanel refersTo={[ref, out({ id: "x", name: "Script", lineUp: { toReview: null, onOpen: vi.fn() } })]} referredBy={[]} add={null} />)
     expect(screen.getByTestId("references-card-s").textContent).toContain("207 · Subtitles")
     const card = within(screen.getByTestId("references-card-s"))
-    expect(card.getByTestId("references-status").textContent).toMatch(/^Read /)
+    expect(card.getByTestId("references-status").textContent).toMatch(/^Updated /)
     expect(screen.queryByRole("checkbox")).toBeNull()
     expect(screen.queryByTestId("references-remove-s")).toBeNull()
+    expect(card.getByTestId("references-read-again").getAttribute("aria-label")).toBe("Refresh")
     fireEvent.click(card.getByTestId("references-read-again"))
-    expect(ref.onReadAgain).toHaveBeenCalled()
+    expect(ref.onRefresh).toHaveBeenCalled()
     // Only the one lined up has a count; every card has the Check menu
     // (question 267: the checks live on the reference).
     expect(screen.getAllByTestId("references-line-up-count").map((e) => e.textContent)).toEqual(["4 to review"])
@@ -121,9 +122,9 @@ describe("ReferencesPanel", () => {
     expect(screen.queryByTestId("references-add")).toBeNull()
   })
 
-  it("a failed Read again keeps the last read's time and says it failed; the date shows when not today", () => {
+  it("a failed Refresh keeps the last read's time and says it failed; the date shows when not today", () => {
     const { rerender } = render(<ReferencesPanel refersTo={[out({ refreshFailed: true })]} referredBy={[]} add={null} />)
-    expect(screen.getByTestId("references-status").textContent).toMatch(/^Couldn't read again · read /)
+    expect(screen.getByTestId("references-status").textContent).toMatch(/^Couldn't refresh · updated /)
     rerender(<ReferencesPanel refersTo={[out({ refreshing: true })]} referredBy={[]} add={null} />)
     expect(screen.getByTestId("references-status").textContent).toBe("Reading…")
     const lastYear = new Date(Date.now() - 400 * 86_400_000)

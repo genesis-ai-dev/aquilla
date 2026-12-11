@@ -21967,7 +21967,7 @@ export function ProjectWorkspace() {
         readAt: read?.readAt ?? null,
         refreshing: read?.refreshing ?? false,
         refreshFailed: read?.refreshFailed ?? false,
-        onReadAgain: paired
+        onRefresh: paired
           ? () => {
               void dubLinked.reload()
               dubLinked.refreshLinks()

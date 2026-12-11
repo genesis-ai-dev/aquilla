@@ -2,7 +2,7 @@
 // their read-only rows on the open file's timeline. The same read the
 // import-made reference uses (useDubLinkedText): each file's rows, both sides
 // in the open language, one-shot after the editor's first paint, again on
-// "Read again". A failed read again keeps the last good read (weak networks:
+// Refresh, and by themselves when the file changes. A failed refresh keeps the last good read (weak networks:
 // going offline must not wipe a row that was there).
 
 import { useCallback, useEffect, useRef, useState } from "react"

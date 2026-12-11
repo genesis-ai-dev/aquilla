@@ -65,9 +65,9 @@ export interface UseDubLinkedTextResult {
   subtitles: ReadonlyMap<string, DubSubtitleLine>
   status: DubLinkedStatus
   /** When the last read of the subtitles landed (ms), for the References
-   *  panel's "Read 14:02" (batch 3). Null before the first. */
+   *  panel's "Updated 14:02" (batch 3). Null before the first. */
   readAt: number | null
-  /** A re-read (Read again) is in flight. The last good read stays in use:
+  /** A re-read (Refresh) is in flight. The last good read stays in use:
    *  `status` stays "ready" and nothing drawn from it goes away. */
   refreshing: boolean
   /** The last re-read of the subtitles or the pairings failed (offline). The
@@ -113,7 +113,7 @@ export function useDubLinkedText({
   const [subtitlesRefreshFailed, setSubtitlesRefreshFailed] = useState(false)
   // Which file and language the subtitles in state were read for: a read of
   // the same pair again is a REFRESH, and a failed refresh keeps what it had
-  // (weak networks: Read again offline must not wipe the reference row).
+  // (weak networks: Refresh offline must not wipe the reference row).
   const loadedKeyRef = useRef<string | null>(null)
   const generationRef = useRef(0)
   // The caller builds `getToken` inline; key the read on the ids alone.

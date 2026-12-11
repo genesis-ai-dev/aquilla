@@ -1,0 +1,185 @@
+import { makeInMemoryAdapter } from "@livestore/adapter-web"
+import { createStorePromise, type Store } from "@livestore/livestore"
+import { beforeEach, describe, expect, it } from "vitest"
+import { events, schema } from "./schema"
+import { searchOfflineProject } from "./offline-search"
+
+let store: Store<typeof schema>
+let seq = 0
+
+beforeEach(async () => {
+  store = await createStorePromise({ schema, storeId: `search-${++seq}`, adapter: makeInMemoryAdapter() })
+})
+
+function seed(args: {
+  fileId?: string
+  cellId: string
+  side: "source" | "target"
+  value: string
+  sequenceIndex: number
+  projectId?: string
+  canonicalRef?: string | null
+  hidden?: boolean
+  targetLang?: string
+}) {
+  store.commit(
+    events.cellSynced({
+      projectId: args.projectId ?? "p1",
+      fileId: args.fileId ?? "f1",
+      cellId: args.cellId,
+      side: args.side,
+      targetLang: args.targetLang ?? "",
+      laneId: null,
+      value: args.value,
+      valueHtml: null,
+      eventId: `${args.cellId}-${args.side}`,
+      sourceEventId: null,
+      validated: false,
+      aiDrafted: false,
+      sequenceIndex: args.sequenceIndex,
+      canonicalRef: args.canonicalRef ?? null,
+      hidden: args.hidden,
+    }),
+  )
+}
+
+/** A source + target pair at one place. */
+function pair(cellId: string, i: number, source: string, target: string, extra: { hidden?: boolean; ref?: string } = {}) {
+  seed({ cellId, side: "source", value: source, sequenceIndex: i, hidden: extra.hidden, canonicalRef: extra.ref ?? null })
+  seed({ cellId, side: "target", value: target, sequenceIndex: i })
+}
+
+const ids = (page: ReturnType<typeof searchOfflineProject>) => page.results.map((r) => `${r.cellId}:${r.side}`)
+
+describe("searchOfflineProject", () => {
+  it("finds target text by whole word, case-insensitively, with the server's result fields", () => {
+    pair("c1", 0, "In the beginning", "In den beginne schiep God", { ref: "GEN 1:1" })
+    pair("c2", 1, "and the earth", "En de aarde was woest")
+    const page = searchOfflineProject(store, "p1", "god", { side: "target" })
+    expect(page.total).toBe(1)
+    expect(page.totalIsLowerBound).toBe(false)
+    expect(page.results[0]).toMatchObject({
+      cellId: "c1",
+      fileId: "f1",
+      side: "target",
+      value: "In den beginne schiep God",
+      snippet: "In den beginne schiep <mark>God</mark>",
+      pairedValue: "In the beginning",
+      canonicalRef: "GEN 1:1",
+      position: 1,
+    })
+  })
+
+  it("needs every word of a default search, each as a whole word", () => {
+    pair("c1", 0, "s", "de aarde was woest")
+    pair("c2", 1, "s", "de aarde was")
+    pair("c3", 2, "s", "aardewerk woest")
+    expect(ids(searchOfflineProject(store, "p1", "aarde woest"))).toEqual(["c1:target"])
+  })
+
+  it("matches words in a script without spaces as text", () => {
+    pair("c1", 0, "s", "起初神创造天地")
+    expect(ids(searchOfflineProject(store, "p1", "创造"))).toEqual(["c1:target"])
+  })
+
+  it("uses the shared matcher for match case, whole word and regexp", () => {
+    pair("c1", 0, "s", "God said")
+    pair("c2", 1, "s", "the god of")
+    pair("c3", 2, "s", "godly men")
+    expect(ids(searchOfflineProject(store, "p1", "God", { matchCase: true }))).toEqual(["c1:target"])
+    expect(ids(searchOfflineProject(store, "p1", "god", { matchCase: false, useRegexp: true }))).toEqual([
+      "c1:target", "c2:target", "c3:target",
+    ])
+    expect(ids(searchOfflineProject(store, "p1", "go+d\\w+", { useRegexp: true }))).toEqual(["c3:target"])
+  })
+
+  it("returns nothing for an invalid regexp or an all-punctuation query", () => {
+    pair("c1", 0, "s", "light")
+    expect(searchOfflineProject(store, "p1", "(", { useRegexp: true }).results).toEqual([])
+    expect(searchOfflineProject(store, "p1", "?!").results).toEqual([])
+  })
+
+  it("leaves parked cells out on both sides, and numbers places among visible sources", () => {
+    pair("c1", 0, "light one", "licht")
+    pair("c2", 1, "light two", "licht", { hidden: true })
+    pair("c3", 2, "light three", "licht")
+    const page = searchOfflineProject(store, "p1", "light")
+    expect(ids(page)).toEqual(["c1:source", "c3:source"])
+    expect(page.results.map((r) => r.position)).toEqual([1, 2])
+    expect(ids(searchOfflineProject(store, "p1", "licht"))).toEqual(["c1:target", "c3:target"])
+  })
+
+  it("narrows to a side, a file and a project", () => {
+    pair("c1", 0, "light", "light")
+    seed({ fileId: "f2", cellId: "c9", side: "target", value: "light", sequenceIndex: 0 })
+    seed({ projectId: "p2", cellId: "x1", side: "target", value: "light", sequenceIndex: 0 })
+    expect(ids(searchOfflineProject(store, "p1", "light", { side: "source" }))).toEqual(["c1:source"])
+    expect(searchOfflineProject(store, "p1", "light", { fileId: "f2" }).results.map((r) => r.cellId)).toEqual(["c9"])
+    expect(searchOfflineProject(store, "p1", "light").total).toBe(3)
+  })
+
+  it("cuts the page at the limit and still counts every hit", () => {
+    for (let i = 0; i < 7; i++) pair(`c${i}`, i, "s", "word")
+    const page = searchOfflineProject(store, "p1", "word", { limit: 3 })
+    expect(page.results.map((r) => r.cellId)).toEqual(["c0", "c1", "c2"])
+    expect(page.total).toBe(7)
+  })
+
+  it("puts cells with more hits first in a default search", () => {
+    pair("c1", 0, "s", "light")
+    pair("c2", 1, "s", "light and more light")
+    expect(searchOfflineProject(store, "p1", "light").results.map((r) => r.cellId)).toEqual(["c2", "c1"])
+  })
+
+  describe("edits waiting in the offline queue", () => {
+    let n = 0
+    function queue(kind: string, cellId: string, payload: Record<string, unknown>, at: number, status?: "failed") {
+      const id = `q${++n}`
+      store.commit(
+        events.eventQueued({
+          id, projectId: "p1", fileId: "f1", cellId, kind, payload, parentId: null,
+          author: "me", schemaVersion: 1, clientTs: new Date(at), createdAt: new Date(at),
+        }),
+      )
+      if (status) store.commit(events.eventQueueStatusSet({ id, status }))
+    }
+
+    it("are searched by their new text, not the stored one, and the latest wins", () => {
+      pair("c1", 0, "s", "bulk eedit 2")
+      queue("target.cell.commit", "c1", { value: "bulk edit 2" }, 1)
+      queue("target.cell.commit", "c1", { value: "bulk edit two" }, 2)
+      expect(searchOfflineProject(store, "p1", "eedit").results).toEqual([])
+      expect(searchOfflineProject(store, "p1", "two").results.map((r) => r.value)).toEqual(["bulk edit two"])
+    })
+
+    it("find a translation first written offline, with its source as the pair", () => {
+      seed({ cellId: "c1", side: "source", value: "Daar zij licht", sequenceIndex: 4, canonicalRef: "GEN 1:3" })
+      queue("target.cell.create", "c1", { value: "Let there be light" }, 1)
+      expect(searchOfflineProject(store, "p1", "light").results[0]).toMatchObject({
+        cellId: "c1", side: "target", pairedValue: "Daar zij licht", canonicalRef: "GEN 1:3", position: 1,
+      })
+    })
+
+    it("drop a translation the queue deletes, and ignore refused edits", () => {
+      pair("c1", 0, "s", "light")
+      pair("c2", 1, "s", "light")
+      queue("target.cell.delete", "c1", {}, 1)
+      queue("target.cell.commit", "c2", { value: "dark" }, 2, "failed")
+      expect(ids(searchOfflineProject(store, "p1", "light", { side: "target" }))).toEqual(["c2:target"])
+    })
+
+    it("only change the lane they were written in", () => {
+      pair("c1", 0, "s", "old")
+      seed({ cellId: "c1", side: "target", value: "old", sequenceIndex: 0, targetLang: "fr" })
+      queue("target.cell.commit", "c1", { value: "new", targetLang: "fr" }, 1)
+      const values = searchOfflineProject(store, "p1", "old", { side: "target" }).results.map((r) => r.value)
+      expect(values).toEqual(["old"])
+    })
+  })
+
+  it("matches a phrase as one run of words", () => {
+    pair("c1", 0, "s", "let there be light")
+    pair("c2", 1, "s", "light there be")
+    expect(ids(searchOfflineProject(store, "p1", "there be light", { phrase: true }))).toEqual(["c1:target"])
+  })
+})

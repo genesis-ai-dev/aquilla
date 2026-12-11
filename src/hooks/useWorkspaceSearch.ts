@@ -12,6 +12,11 @@ import { fetchProjectSearch, fetchParallelPassages } from "@/lib/sync/search-rea
 import type { ParallelPassageResult, SearchResult } from "@/lib/sync/search-read-types"
 import type { MatchField } from "@/lib/search/workspace-index"
 import { isHiddenTimelineFile, type FileReference } from "@/lib/parsers/types"
+import type { SearchPage } from "@/lib/sync/search-read-types"
+import { useOfflineStore } from "@/context/OfflineStoreContext"
+import { resolveOfflineStore } from "@/lib/offline/offline-reads"
+import { desktopConnectivity } from "@/lib/offline/connectivity"
+import { searchOfflineProject, type OfflineSearchOptions } from "@/lib/offline/offline-search"
 
 export type { WorkspaceSearchResult } from "@/lib/search/workspace-index"
 import type { WorkspaceSearchResult } from "@/lib/search/workspace-index"
@@ -213,6 +218,8 @@ export function useWorkspaceSearchController(
   const { projectId, getToken, files, enabled = true } = options
 
   const [store] = useState(createSearchStore)
+  const { store: offlineStore } = useOfflineStore()
+  const offlineStoreRef = useRef(offlineStore)
 
   const projectRef = useRef(projectId)
   const filesRef = useRef(files)
@@ -229,7 +236,20 @@ export function useWorkspaceSearchController(
     filesRef.current = files
     tokenFetcherRef.current = getToken
     enabledRef.current = enabled
-  }, [projectId, files, getToken, enabled])
+    offlineStoreRef.current = offlineStore
+  }, [projectId, files, getToken, enabled, offlineStore])
+
+  /**
+   * Desktop app: a project with a downloaded copy can be searched without the
+   * server. Returns a runner when it can, else null. Online the server stays
+   * the answer (its ranking, virtual source files); the local copy is used
+   * when the app knows it is offline, or when the server could not be asked.
+   */
+  const localSearch = useCallback((pid: string) => {
+    const local = resolveOfflineStore(offlineStoreRef.current, pid)
+    if (!local) return null
+    return (q: string, opts: OfflineSearchOptions): SearchPage => searchOfflineProject(local, pid, q, opts)
+  }, [])
 
   // Reset ready when the project changes — switching projects requires a
   // fresh first-search to mark ready again. A layout effect, so the previous
@@ -253,33 +273,54 @@ export function useWorkspaceSearchController(
     }
     const gen = ++generationRef.current
     store.set({ loading: true })
+    const sideParam = opts.side === "both" ? undefined : opts.side
+    const local = localSearch(pid)
+    const runLocal = () => local?.(cleaned, {
+      side: sideParam,
+      fileId: opts.fileId,
+      limit: opts.limit,
+      matchCase: opts.caseSensitive,
+      wholeWord: opts.matchWord,
+      useRegexp: opts.useRegexp,
+    }) ?? null
     try {
-      // The project-scope sync-token is minted per file; pick any file in
-      // the project as the scope target. When `files` is empty we fall
-      // back to a sentinel — identity mints project-scoped tokens off
-      // the projectId; the fileId in the token is unused on these reads.
-      const scopeFile = opts.fileId ?? filesRef.current?.[0]?.id ?? "any"
-      const token = fetchToken ? await fetchToken(scopeFile) : null
-      if (!token) {
-        if (generationRef.current !== gen) return
+      let page: SearchPage | null = null
+      if (local && desktopConnectivity.current() === false) {
+        page = runLocal()
+      } else {
+        try {
+          // The project-scope sync-token is minted per file; pick any file in
+          // the project as the scope target. When `files` is empty we fall
+          // back to a sentinel — identity mints project-scoped tokens off
+          // the projectId; the fileId in the token is unused on these reads.
+          const scopeFile = opts.fileId ?? filesRef.current?.[0]?.id ?? "any"
+          const token = fetchToken ? await fetchToken(scopeFile) : null
+          if (token) {
+            page = await fetchProjectSearch(
+              pid,
+              cleaned,
+              {
+                side: sideParam,
+                fileId: opts.fileId,
+                limit: opts.limit,
+                matchCase: opts.caseSensitive,
+                wholeWord: opts.matchWord,
+                useRegexp: opts.useRegexp,
+              },
+              token,
+            )
+          }
+        } catch (err) {
+          if (!local) throw err
+          console.warn("[useWorkspaceSearch] server search failed; searching the offline copy:", err)
+        }
+        page ??= runLocal()
+      }
+      if (generationRef.current !== gen) return
+      if (!page) {
         store.set({ ...EMPTY, loading: false })
         return
       }
-      const sideParam = opts.side === "both" ? undefined : opts.side
-      const page = await fetchProjectSearch(
-        pid,
-        cleaned,
-        {
-          side: sideParam,
-          fileId: opts.fileId,
-          limit: opts.limit,
-          matchCase: opts.caseSensitive,
-          wholeWord: opts.matchWord,
-          useRegexp: opts.useRegexp,
-        },
-        token,
-      )
-      if (generationRef.current !== gen) return
       const hidden = audioCueFileIds(filesRef.current)
       const mapped = page.results
         .filter((r) => !hidden.has(r.fileId))
@@ -301,7 +342,7 @@ export function useWorkspaceSearchController(
       console.warn("[useWorkspaceSearch] search failed:", err)
       store.set({ ...EMPTY, loading: false })
     }
-  }, [store])
+  }, [store, localSearch])
 
   const searchParallelPassages = useCallback(
     async (
@@ -325,6 +366,27 @@ export function useWorkspaceSearchController(
 
       const gen = ++generationRef.current
       store.set({ loading: true })
+      // Offline, only this project's downloaded copy can answer; other
+      // projects in the list are skipped rather than waited on.
+      const local = localSearch(pid)
+      if (local && desktopConnectivity.current() === false) {
+        const page = projectIds.includes(pid)
+          ? local(cleaned, { side: opts.side, limit: opts.limit, phrase: true })
+          : { results: [], total: 0, totalIsLowerBound: false }
+        if (generationRef.current !== gen) return
+        const hidden = audioCueFileIds(filesRef.current)
+        const mapped = page.results
+          .filter((r) => !hidden.has(r.fileId))
+          .map((r) => makeResult(r, filesRef.current))
+        store.set({
+          results: mapped,
+          total: totalAfterDrops(page.total, page.results.length, mapped.length),
+          totalIsLowerBound: page.totalIsLowerBound,
+          ready: true,
+          loading: false,
+        })
+        return
+      }
       try {
         // Build a token getter that uses the first file in the project as the
         // scope target (consistent with `search()`). For multi-project use,
@@ -368,7 +430,7 @@ export function useWorkspaceSearchController(
         store.set({ ...EMPTY, loading: false })
       }
     },
-    [store],
+    [store, localSearch],
   )
 
   // Clearing also retires any search still in flight, so a slow answer to an

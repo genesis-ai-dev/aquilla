@@ -34,6 +34,7 @@ import type {
 } from "./core-types"
 import { checkUsfmStructure, type UsfmStructureFinding } from "./usfm-structure-check"
 import { detectFramesAsHundredths } from "./frame-timecode"
+import { isKnownBookCode } from "../file-labeling/bible-book-names"
 
 /** DOM-free file types handled by this module (and therefore the parse worker). */
 export type TextParseFileType = "txt" | "md" | "json" | "po" | "properties" | "obs" | "vtt" | "srt" | "sbv" | "csv" | "tsv" | "usfm"
@@ -241,9 +242,11 @@ export function parseTextFormat(req: TextParseRequest): ParsedTextFileResult[] {
         // nowhere else. They are now `verse-duplicate` findings alongside the
         // rest of the chapter/verse and marker checks, carried to the import
         // preview so a broken file is reported before anyone translates it.
+        const normalizedBookCode = isKnownBookCode(bookId) ? bookId.toUpperCase() : undefined
         return {
           name: name === bookId ? bookId : sections.length > 1 ? bookId : name,
           strings,
+          ...(normalizedBookCode ? { bookCode: normalizedBookCode } : {}),
           rawSource: section,
           rawSourceFormat: "usfm",
           ...(structureFindings.length > 0 ? { structureFindings } : {}),

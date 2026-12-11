@@ -2,7 +2,7 @@
 // show it. An import's link is not a reference (Sam, Dec 8).
 import { describe, expect, it } from "vitest"
 
-import { addableReferences, fileReferences, withoutReference, withReference } from "./file-references"
+import { addableReferences, fileReferences, shouldLinkOnAdd, withoutReference, withReference } from "./file-references"
 
 type F = { id: string; role: string; anchorFileId?: string; references?: string[] }
 const subs: F = { id: "0001", role: "source" }
@@ -52,5 +52,16 @@ describe("adding and removing", () => {
     expect(withReference({ references: ["a"] }, "a")).toEqual(["a"])
     expect(withoutReference({ references: ["a", "b"] }, "a")).toEqual(["b"])
     expect(withoutReference({}, "a")).toEqual([])
+  })
+})
+
+describe("shouldLinkOnAdd (Sam, Dec 11: Add a reference links like Link with a reference file)", () => {
+  it("links when the file added is the first reference, for someone who may pair", () => {
+    expect(shouldLinkOnAdd({ referenceCount: 0, mayLink: true, hasCueSibling: false })).toBe(true)
+  })
+  it("only adds a second reference, without permission to pair, or beside a cue sibling", () => {
+    expect(shouldLinkOnAdd({ referenceCount: 1, mayLink: true, hasCueSibling: false })).toBe(false)
+    expect(shouldLinkOnAdd({ referenceCount: 0, mayLink: false, hasCueSibling: false })).toBe(false)
+    expect(shouldLinkOnAdd({ referenceCount: 0, mayLink: true, hasCueSibling: true })).toBe(false)
   })
 })

@@ -67,3 +67,18 @@ export function withReference(file: Pick<RefFile, "references">, id: string): st
 export function withoutReference(file: Pick<RefFile, "references">, id: string): string[] {
   return (file.references ?? []).filter((x) => x !== id)
 }
+
+/**
+ * Sam, Dec 11: "Add a reference" runs the link step ("Link with a reference
+ * file…": timings checked and corrected, then paired) when the file added
+ * becomes the one lined up with — the first reference, for someone who may
+ * pair lines, on a file without an "Import Source cues" sibling (that file
+ * keeps its sibling's pairings). Otherwise it only adds.
+ */
+export function shouldLinkOnAdd({ referenceCount, mayLink, hasCueSibling }: {
+  referenceCount: number
+  mayLink: boolean
+  hasCueSibling: boolean
+}): boolean {
+  return referenceCount === 0 && mayLink && !hasCueSibling
+}

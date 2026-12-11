@@ -4,7 +4,7 @@ import { useMilestoneWindowStart } from "@/hooks/useMilestoneWindowStart"
 import { useValidatedEvidenceVersion } from "@/hooks/useValidatedEvidenceVersion"
 import { authorNameFor, useLocalAuthorName } from "@/lib/store/local-author-name"
 import { fileDisplayName } from "@/lib/file-display-name"
-import { addableReferences, fileReferences, withoutReference, withReference } from "@/lib/files/file-references"
+import { addableReferences, fileReferences, shouldLinkOnAdd, withoutReference, withReference } from "@/lib/files/file-references"
 import { useReferencedFileLines } from "@/hooks/useReferencedFileLines"
 import { useShowExtensionDataFiles } from "@/lib/tools/show-data-files"
 import { recordModelCall, type RecordModelCall } from "@/lib/ai-interventions/client"
@@ -22097,7 +22097,17 @@ export function ProjectWorkspace() {
     referredBy: fileRefs.referredBy.map((f) => ({ id: f.id, name: fileDisplayName(f) })),
     add: canEditReferences && activeFileId ? {
       files: addableReferences(activeReferenceFile, referenceFiles).map((f) => ({ id: f.id, name: fileDisplayName(f) })),
-      onAdd: (id) => void changeReferences(activeFileId, "add", id),
+      // Sam, Dec 11: the first reference is the one lined up with, so adding
+      // it runs the same link step as "Link with a reference file…" (timings
+      // checked and corrected, then paired). Later ones are only added.
+      onAdd: (id) => {
+        if (shouldLinkOnAdd({ referenceCount: fileRefs.refersTo.length, mayLink: canLineUp, hasCueSibling: Boolean(audioCueSibling) })) {
+          setReferencesMenu(CLOSED_FILE_REFERENCES_MENU)
+          void startLineUp(id)
+        } else {
+          void changeReferences(activeFileId, "add", id)
+        }
+      },
     } : null,
   }
   const openReferencesFor = (fileId: string, anchor: Element) => {

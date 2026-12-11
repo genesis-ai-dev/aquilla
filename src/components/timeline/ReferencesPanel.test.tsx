@@ -131,4 +131,25 @@ describe("ReferencesPanel", () => {
     rerender(<ReferencesPanel refersTo={[out({ readAt: lastYear.getTime() })]} referredBy={[]} add={null} />)
     expect(screen.getByTestId("references-status").textContent).toContain(String(lastYear.getFullYear()))
   })
+
+  it("announces drift in plain words: changed since the pull (Pull again) and lines not paired (Re-pair)", () => {
+    const onPullAgain = vi.fn()
+    const onRepair = vi.fn()
+    render(<ReferencesPanel refersTo={[out({
+      changedSincePull: { count: 3, disabled: false, onPullAgain },
+      unpaired: { count: 1, disabled: false, onRepair },
+    })]} referredBy={[]} add={null} />)
+    expect(screen.getByTestId("references-changed-s").textContent).toContain("3 lines changed in 207 · Subtitles since your pull")
+    expect(screen.getByTestId("references-unpaired-s").textContent).toContain("1 line not paired")
+    fireEvent.click(screen.getByTestId("references-pull-again-s"))
+    fireEvent.click(screen.getByTestId("references-repair-s"))
+    expect(onPullAgain).toHaveBeenCalled()
+    expect(onRepair).toHaveBeenCalled()
+  })
+
+  it("says nothing about drift when there is none", () => {
+    render(<ReferencesPanel refersTo={[out()]} referredBy={[]} add={null} />)
+    expect(screen.queryByTestId("references-changed-s")).toBeNull()
+    expect(screen.queryByTestId("references-unpaired-s")).toBeNull()
+  })
 })

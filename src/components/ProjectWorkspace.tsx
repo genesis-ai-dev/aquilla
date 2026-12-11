@@ -196,6 +196,8 @@ const FILE_REFERENCES_STEP = "file.references"
 const FILE_DELIVERS_STEP = "file.delivers"
 interface FileDeliversStepData { fileId: string; before: LaneDelivers | null; after: LaneDelivers | null }
 const NO_CUE_LINKS: CueLink[] = []
+const NO_CHANGED_LINES: string[] = []
+const NO_NEW_PAIRS: CueLinkPlan[] = []
 const NO_CUE_REJECTIONS: CueLinkRejection[] = []
 const NO_PAIRED_IDS: ReadonlySet<string> = new Set()
 interface FileReferencesStepData { fileId: string; before: string[]; after: string[] }
@@ -398,7 +400,8 @@ import {
   buildProjectAwareMinter,
 } from "@/lib/sync/cqrs-bridge"
 import { canHarmonize, emitCastAssign, emitCellLabelSet, emitSourceCellCommit, emitCellHarmonize, emitSourceCellVisibilitySet, emitTargetCellCommit, emitTargetCellCommits, emitCellBacktranslationSet, emitCellGlossSet, emitFileRename, emitFileCorpusSet, emitFileReorder, emitFileDelete, emitFileRestore, emitCellValidate, emitCellAudioValidate, emitCellUnvalidate, emitCellAudioUnvalidate, emitCellAudioSelect, emitCellAudioDeselect, emitSourceCellRestore, emitCellRetime, emitCellLaneRetime, emitCellAudioTrim, emitCellAudioGain, emitCellAudioEven, emitCellAudioMeasure, emitCellAudioPlace, emitCellAudioCut, emitCellAudioUncut, emitCellAudioRemove, emitCellAudioRename, emitCellLinkSet, emitFileVideoSet, emitFileDeliversSet, emitFileReferencesSet, emitFileTimebaseSet, emitFileTimingSet, emitFileTrackSet, emitFileMilestoneSet, emitFileMilestoneRemove, emitTermCreate, emitTermUpdate, enqueueEvents } from "@/lib/sync/events-emit"
-import { pairedLineCounts } from "@/lib/timeline/cue-links"
+import { pairedLineCounts, type CueLinkPlan } from "@/lib/timeline/cue-links"
+import { linesChangedSincePull, newPairsForUnpaired } from "@/lib/dub/reference-drift"
 import type { CharacterAssignmentPlan } from "@/lib/import/character-sheet"
 import { postSplitCastCopies, resolveCellEditingFloor, resolveTimingLocked } from "@/lib/sync/project-settings"
 import { buildCastRemovals, carriesCharacterSheetData } from "@/lib/import/cast-from-speakers"
@@ -12741,6 +12744,44 @@ export function ProjectWorkspace() {
     await runDubPull([{ cellId: ask.cellId, text: ask.theirs }], "again")
     setPullAgainAsk(null)
   }, [pullAgainAsk, runDubPull, getActiveCell, t])
+  // Sam, Dec 11: the reference card says how many pulled lines the
+  // reference has changed under ("N lines changed in … since your pull").
+  const dubChangedSincePull = useMemo(() => {
+    if (!dubPullReady || dubLinked.pulled.size === 0) return NO_CHANGED_LINES
+    return readAtVersion(cellStoreVersion, () => linesChangedSincePull({
+      lines: [...dubLinked.pulled.keys()].map((id) => ({ id, translated: cellStore.getCellView(id)?.translated ?? "" })),
+      pulled: dubLinked.pulled,
+      textForCue: dubLinked.links.textForCue,
+      subtitles: dubLinked.subtitles,
+    }))
+  }, [dubPullReady, dubLinked.pulled, dubLinked.links, dubLinked.subtitles, cellStore, cellStoreVersion])
+  /** The card's Pull again: every untouched changed line at once (one Undo
+   *  step); a line edited since its pull keeps its words and its own Pull
+   *  again, which asks first. */
+  const pullAgainChangedLines = useCallback(async () => {
+    if (!pairedReference) return
+    const fills: PullFill[] = []
+    let edited = 0
+    for (const cellId of dubChangedSincePull) {
+      const cell = getActiveCell(cellId)
+      if (!cell) continue
+      if (pullAgainKind({ text: cell.translated ?? "", pulled: dubPulledRef.current.get(cellId) }) !== "untouched") {
+        edited++
+        continue
+      }
+      const text = linkedTextFor(cellId, dubLinked.links.textForCue, dubLinked.subtitles)
+      if (text.trim()) fills.push({ cellId, text })
+    }
+    const done = fills.length > 0 ? await runDubPull(fills, "again") : 0
+    const file = fileDisplayName(pairedReference)
+    if (done > 0 || edited > 0) {
+      toast.add({
+        type: done > 0 ? "success" : "info",
+        title: done > 0 ? t("editor.references.pullAgainDone", { count: done, file }) : t("editor.references.pullAgainEditedKept", { count: edited }),
+        ...(done > 0 && edited > 0 ? { description: t("editor.references.pullAgainEditedKept", { count: edited }) } : {}),
+      })
+    }
+  }, [pairedReference, dubChangedSincePull, getActiveCell, dubLinked.links, dubLinked.subtitles, runDubPull, toast, t])
   const dubPulled = dubLinked.pulled
   const pullLinkedTextActions = useMemo<PullLinkedTextActions | undefined>(() => {
     if (!pairedReference || !dubPullReady) return undefined
@@ -15763,7 +15804,7 @@ export function ProjectWorkspace() {
    * rather than re-stated (~650 events otherwise), and the ones it no longer
    * wants are unlinked out loud, because silence would leave them standing.
    */
-  const handleRepairAllCueLinks = useCallback(async () => {
+  const handleRepairAllCueLinks = useCallback(async (scope: "all" | "unpaired" = "all") => {
     // COMEANDSEE batch 1 (D4): from either file of the pair. On a Dub, its
     // own lines are the heard lines and the read subtitles the text.
     const textCells = pairedReference ? dubSubtitleCells : null
@@ -15772,16 +15813,23 @@ export function ProjectWorkspace() {
     setCueLinksPending(true)
     try {
       // AQU-1147: fresh read at call time, no version dependency (see handleResolveCharacter).
-      const diff = diffCueLinks({
-        current: pairLinks.index,
-        // Sam, Dec 11: with the near-certain review rows, and never a pair a
-        // person said is not one (autoPairs).
-        wanted: autoPairs({
-          textCells: textCells ?? cellStore.getAllSummaries(),
-          audioCues: heard,
-          rejected: pairLinks.rejected,
-        }),
+      // Sam, Dec 11: with the near-certain review rows, and never a pair a
+      // person said is not one (autoPairs).
+      const wanted = autoPairs({
+        textCells: textCells ?? cellStore.getAllSummaries(),
+        audioCues: heard,
+        rejected: pairLinks.rejected,
       })
+      // "unpaired" (a reference card's Re-pair): only lines with no pair now
+      // get one; nothing is unpaired, so no hand correction is undone.
+      const diff = scope === "unpaired"
+        ? {
+            link: newPairsForUnpaired(wanted, pairLinks.rows)
+              .map((p) => ({ textCellId: p.textCellId, cueCellId: p.cueCellId, confidence: p.confidence })),
+            unlink: [] as { textCellId: string; cueCellId: string; confidence: number | null }[],
+            unchanged: 0,
+          }
+        : diffCueLinks({ current: pairLinks.index, wanted })
       for (const e of [
         ...diff.link.map((l) => ({ ...l, linked: true })),
         ...diff.unlink.map((l) => ({ ...l, linked: false })),
@@ -15905,6 +15953,18 @@ export function ProjectWorkspace() {
   // step), then opens the Pairings list. Never moves a time (Q96).
   const [lineUpOpen, setLineUpOpen] = useState(false)
   const canLineUp = canPerform("cell.link.set", project?.syncRole?.level ?? null)
+  // Sam, Dec 11: lines the auto-pairing would pair that have no pair now (the
+  // reference gained or lost lines): "N lines not paired" on its card, and
+  // exactly what the card's Re-pair writes.
+  const dubUnpairedNew = useMemo(() => {
+    if (!canLineUp || !pairedReference || dubLineCount === 0) return NO_NEW_PAIRS
+    if (dubLinked.status !== "ready" || !dubLinked.linksLoaded || dubLinked.linksError) return NO_NEW_PAIRS
+    return newPairsForUnpaired(
+      autoPairs({ textCells: dubSubtitleCells, audioCues: cellStore.getAllSummaries(), rejected: dubLinked.rejected }),
+      dubLinked.linkRows,
+    )
+  }, [canLineUp, pairedReference, dubLineCount, dubLinked.status, dubLinked.linksLoaded, dubLinked.linksError,
+    dubSubtitleCells, dubLinked.linkRows, dubLinked.rejected, cellStore])
   // The line-up to finish once that reference's pairings are read. Cleared as
   // soon as another file opens, so it never fires later.
   const pendingLineUpRef = useRef<{ target: string; ref: string } | null>(null)
@@ -22023,6 +22083,12 @@ export function ProjectWorkspace() {
           : {}),
         // Sam, Dec 11: the pull is offered here too until a first one is done
         // (same window, same rule as the file menu's).
+        ...(paired && dubChangedSincePull.length > 0
+          ? { changedSincePull: { count: dubChangedSincePull.length, disabled: laneWriteFrozen || cellsLoading || !canPerform("target.cell.commit", project?.syncRole?.level ?? null), onPullAgain: () => void pullAgainChangedLines() } }
+          : {}),
+        ...(paired && !audioCueSibling && dubUnpairedNew.length > 0
+          ? { unpaired: { count: dubUnpairedNew.length, disabled: cueLinksPending, onRepair: () => void handleRepairAllCueLinks("unpaired") } }
+          : {}),
         ...(paired && dubLinked.pulled.size === 0
           ? { pull: { disabled: laneWriteFrozen || cellsLoading || !dubPullReady || !canPerform("target.cell.commit", project?.syncRole?.level ?? null), onOpen: () => { setReferencesMenu(CLOSED_FILE_REFERENCES_MENU); void openDubPullWindow() } } }
           : {}),

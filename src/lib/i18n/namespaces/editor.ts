@@ -1143,6 +1143,22 @@ export const editor = defineNamespace({
     "editor.references.timebaseDriftEarly": "Left alone, its lines would have been about {seconds} seconds early by the end. Undo puts them back.",
     "editor.references.timebaseDriftLate": "Left alone, its lines would have been about {seconds} seconds late by the end. Undo puts them back.",
     "editor.history.stepTimebase": "Correct line timings",
+    // Sam, Dec 11: a reference's card says when it moved on since the pull
+    // or the pairing. Pulling and pairing stay a person's click.
+    "editor.references.changedSincePull": plural({
+      one: "{count} line changed in {file} since your pull",
+      other: "{count} lines changed in {file} since your pull",
+    }),
+    "editor.references.notPaired": plural({ one: "{count} line not paired", other: "{count} lines not paired" }),
+    "editor.references.repair": "Re-pair",
+    "editor.references.pullAgainDone": plural({
+      one: "Pulled {count} line again from {file}.",
+      other: "Pulled {count} lines again from {file}.",
+    }),
+    "editor.references.pullAgainEditedKept": plural({
+      one: "{count} line you edited since the pull keeps your words. It shows Pull again on the line.",
+      other: "{count} lines you edited since the pull keep your words. Each shows Pull again on the line.",
+    }),
     "editor.timeline.laneUntimed": "Untimed",
     "editor.timeline.laneUntimedSub": "no timecode yet",
     // AQU-2252 (Sam, Oct 29): an added track made a layer — music, sound
@@ -8873,6 +8889,32 @@ export const editor = defineNamespace({
         placeholders: {
           seconds: "How far off the last lines would have been, in seconds, with one decimal, such as 0.9.",
         },
+      },
+      "editor.references.changedSincePull": {
+        description:
+          "Plain note on a reference's card in the References panel: this many lines of the open file were pulled " +
+          "from the reference file, and the reference's text for them has changed since. A 'Pull again' button follows.",
+        placeholders: { count: "How many lines.", file: "The reference file's name (user content)." },
+      },
+      "editor.references.notPaired": {
+        description:
+          "Plain note on a reference's card in the References panel: this many lines could be paired with the " +
+          "reference's lines but have no pair now (the reference gained or lost lines). A 'Re-pair' button follows.",
+        placeholders: { count: "How many lines." },
+      },
+      "editor.references.repair": {
+        description: "Small button after editor.references.notPaired: pair those lines now. Same verb as 'Re-pair everything'.",
+        maxLength: 20,
+      },
+      "editor.references.pullAgainDone": {
+        description: "Toast after 'Pull again' on a reference's card refilled lines with the reference's new text.",
+        placeholders: { count: "How many lines.", file: "The reference file's name (user content)." },
+      },
+      "editor.references.pullAgainEditedKept": {
+        description:
+          "Toast text after 'Pull again' on a reference's card: lines someone edited since the pull were not " +
+          "replaced; each such line has its own 'Pull again' button (which asks first).",
+        placeholders: { count: "How many lines." },
       },
       "editor.history.stepTimebase": {
         description:

@@ -11,6 +11,8 @@
 //   - a card per file this one refers to: its name, when its lines were last
 //     updated (they update by themselves; Refresh by hand), what the reference does, Remove, and Line up (with what is
 //     left to review on the one lined up);
+//   - when the reference moved on since the pull or the pairing, a plain line
+//     saying so, with Pull again / Re-pair (Sam, Dec 11);
 //   - "Add a reference": a plain menu of the project's other files;
 //   - the files that refer to this one, as a plain list.
 //
@@ -53,6 +55,12 @@ export interface OutgoingReference {
   /** Sam, Dec 11: "Pull linked text into empty lines" on the reference linked
    *  with, until a first pull is done (the file menu keeps it after). */
   pull?: { disabled: boolean; onOpen(): void }
+  /** Sam, Dec 11: the reference moved on since the pull ("N lines changed in
+   *  {file} since your pull" → Pull again). Absent when none changed. */
+  changedSincePull?: { count: number; disabled: boolean; onPullAgain(): void }
+  /** …and since the pairing: lines the auto-pairing would pair that have no
+   *  pair now ("N lines not paired" → Re-pair). Absent when none. */
+  unpaired?: { count: number; disabled: boolean; onRepair(): void }
 }
 
 export interface ReferringFile {
@@ -176,6 +184,28 @@ export function ReferencesPanel({ refersTo, referredBy, add }: ReferencesPanelPr
             }
           />
           <p className="text-muted-foreground">{t("editor.references.addedHint")}</p>
+          {r.changedSincePull && (
+            <div data-testid={`references-changed-${r.id}`} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="text-orange-700 dark:text-orange-400">
+                {t("editor.references.changedSincePull", { count: r.changedSincePull.count, file: r.name })}
+              </span>
+              <Button type="button" size="xs" variant="outline" className="ms-auto" disabled={r.changedSincePull.disabled} onClick={r.changedSincePull.onPullAgain} data-testid={`references-pull-again-${r.id}`}>
+                <ArrowDownToLine />
+                {t("editor.dub.pullAgain")}
+              </Button>
+            </div>
+          )}
+          {r.unpaired && (
+            <div data-testid={`references-unpaired-${r.id}`} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="text-orange-700 dark:text-orange-400">
+                {t("editor.references.notPaired", { count: r.unpaired.count })}
+              </span>
+              <Button type="button" size="xs" variant="outline" className="ms-auto" disabled={r.unpaired.disabled} onClick={r.unpaired.onRepair} data-testid={`references-repair-${r.id}`}>
+                <Link2 />
+                {t("editor.references.repair")}
+              </Button>
+            </div>
+          )}
           {r.lineUp && (
             <div data-testid={`references-line-up-${r.id}`} className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {r.lineUp.toReview !== null && (

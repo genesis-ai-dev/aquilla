@@ -58,6 +58,7 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         let help = Submenu::with_id_and_items(app, HELP_SUBMENU_ID, "Help", true, &[&about])?;
         menu.append(&help)?;
     }
+    crate::zoom::add_to_menu(app, &menu)?;
     Ok(menu)
 }
 

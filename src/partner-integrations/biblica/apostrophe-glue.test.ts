@@ -284,4 +284,43 @@ describe("hostile cell HTML", () => {
       spy.restore()
     }
   })
+
+  it("normalizes glue and reflow cleanly when globalThis.document is absent (Worker runtime)", async () => {
+    const { strings } = await importCells(BOOK_VOLUME_STORY)
+    const note = strings.find((entry) => entry.original.includes("Israel"))!
+    const drafted = draftFrom(
+      note.originalHtml!,
+      (text) => (text === GLUE ? GLUE : text.toUpperCase()),
+    )
+    const savedDocument = globalThis.document
+    Object.defineProperty(globalThis, "document", {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    })
+    try {
+      const cleaned = clearBiblicaApostropheGlue(
+        note.metadata,
+        note.originalHtml!,
+        drafted,
+        idmlMetadataOf(note),
+      )
+      expect(cleaned).not.toContain(GLUE)
+      expect(cleaned).toContain('data-idml-slot="1"')
+
+      const reflowed = applyBiblicaProtectedHtmlReflow(
+        note.metadata,
+        note.originalHtml!,
+        drafted,
+        idmlMetadataOf(note),
+      )
+      expect(reflowed).not.toContain(GLUE)
+    } finally {
+      Object.defineProperty(globalThis, "document", {
+        value: savedDocument,
+        configurable: true,
+        writable: true,
+      })
+    }
+  })
 })

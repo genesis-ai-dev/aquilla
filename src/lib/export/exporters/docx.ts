@@ -67,17 +67,17 @@
 // text box are rendered in place inside the run that holds the box.
 
 import JSZip from "jszip"
-import type { CellData } from "@/hooks/useCells"
+import type { RoundTripCell } from "@/lib/export/roundtrip-cell"
 import {
   directRprChild,
-  htmlToSpans,
+  htmlToSpansLite,
   rPrWithLanguage,
   rPrWithMarks,
   setRprChild,
   textRunXml,
   type Mark,
   type Span,
-} from "./docx-runs"
+} from "./docx-runs-core"
 import { frenchSpacing, isFrenchLanguage } from "./french-spacing"
 import { anchorCounts, isPairedMark, rebuildParagraphInner, type RebuildIo, type RebuildResult } from "./docx-rebuild"
 import { extractUsfmFootnotes } from "@/lib/footnotes/extract"
@@ -201,7 +201,13 @@ interface LegacyGroup {
  * Exported so the added-line guard below can be tested directly; the positional
  * path is otherwise only reachable through a whole .docx package.
  */
-export function buildLegacyGroups(cells: CellData[], removed: readonly RemovedCellLocatorSource[] = []): {
+export interface DocxBytesExportResult extends Omit<DocxExportResult, "blob"> {
+  bytes: Uint8Array
+  /** True when nothing changed so `bytes` holds the original package verbatim. */
+  packageUntouched: boolean
+}
+
+export function buildLegacyGroups(cells: RoundTripCell[], removed: readonly RemovedCellLocatorSource[] = []): {
   groups: string[]
   groupToData: Map<string, LegacyGroup>
 } {
@@ -253,9 +259,22 @@ function hasAnyText(xml: string, span: DocxParagraphSpan): boolean {
 
 export async function exportDocx(
   rawDocxBytes: ArrayBuffer,
-  cells: CellData[],
+  cells: RoundTripCell[],
   options: DocxExportOptions = {},
 ): Promise<DocxExportResult> {
+  const { bytes, packageUntouched: _packageUntouched, ...rest } = await exportDocxBytes(rawDocxBytes, cells, options)
+  const exact = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+  return {
+    blob: new Blob([exact], { type: DOCX_MIME }),
+    ...rest,
+  }
+}
+
+export async function exportDocxBytes(
+  rawDocxBytes: ArrayBuffer,
+  cells: RoundTripCell[],
+  options: DocxExportOptions = {},
+): Promise<DocxBytesExportResult> {
   // createFolders: false — JSZip otherwise adds a "word/" folder entry the
   // client's package never had (AQU-2539: the export had one part too many).
   const zip = await JSZip.loadAsync(rawDocxBytes, { createFolders: false })
@@ -636,7 +655,8 @@ export async function exportDocx(
   // final here, so the result still reports the walk honestly.
   if (rebuilt === xml && rebuiltFootnotes === null) {
     return {
-      blob: new Blob([rawDocxBytes], { type: DOCX_MIME }),
+      bytes: new Uint8Array(rawDocxBytes),
+      packageUntouched: true,
       injected,
       untouched,
       removed,
@@ -681,13 +701,12 @@ export async function exportDocx(
   // stores every part uncompressed balloons an ~10KB Word document to ~200KB
   // for a two-line edit — the delta was never the problem, the packaging was.
   // Level 6 matches the convention in `src/lib/import/file-entries.ts`.
-  const blob = await zip.generateAsync({
-    type: "blob",
-    mimeType: DOCX_MIME,
+  const bytes = await zip.generateAsync({
+    type: "uint8array",
     compression: "DEFLATE",
     compressionOptions: { level: 6 },
   })
-  return { blob, injected, untouched, removed, inserted, warnings: reimportWarnings, lostLooks, fidelity }
+  return { bytes, packageUntouched: false, injected, untouched, removed, inserted, warnings: reimportWarnings, lostLooks, fidelity }
 }
 
 /** A paragraph's first words, to name it in a warning. */
@@ -881,7 +900,14 @@ function rebuildParagraphIn(
     const lastLine = layout!.stretches.length - 1
     const whereLost = (offset: number): number | undefined => {
       for (const s of layout!.lost) {
-        const before = layout!.stretches.findLastIndex((r) => r !== null && r.end <= s.start)
+        let before = -1
+        for (let idx = layout!.stretches.length - 1; idx >= 0; idx--) {
+          const r = layout!.stretches[idx]
+          if (r !== null && r.end <= s.start) {
+            before = idx
+            break
+          }
+        }
         const after = layout!.stretches.findIndex((r) => r !== null && r.start >= s.end)
         const from = before === -1 ? -Infinity : layout!.stretches[before]!.end
         const to = after === -1 ? Infinity : layout!.stretches[after]!.start
@@ -1101,7 +1127,7 @@ function translationSpans(
     // two, the gap is the one before them; theirs went with them.
     const gap = at && previous ? /^\s*/.exec(lineText.slice(previous.end, at.start))![0] : null
     previous = at
-    const spans = part.html ? htmlToSpans(part.html) : []
+    const spans = part.html ? htmlToSpansLite(part.html) : []
     // A line with no translation is its source, as it sits in the line.
     const segment = part.untranslated
       ? plainSpans(at ? lineText.slice(at.start, at.end) : part.plain).map((span) => ({ ...span, fromLine: at ? at.start : -1 }))
@@ -1161,7 +1187,7 @@ function lineLocator(metadata: Record<string, unknown> | null | undefined): { ke
  * a piece reads as hiding it. A removed record that is a hidden cell's own
  * (the dialog hands both), or that shares a segment with a cell, adds none.
  */
-function paragraphLines(cells: readonly CellData[], removed: readonly RemovedCellLocatorSource[]): Map<string, ParagraphLine[]> {
+function paragraphLines(cells: readonly RoundTripCell[], removed: readonly RemovedCellLocatorSource[]): Map<string, ParagraphLine[]> {
   // AQU-2552 (review r7, N1): the split chain goes on through the server's
   // records of deleted rows, as the shared splitPieceRoot does: a piece whose
   // line was deleted is still a line of that line's paragraph.

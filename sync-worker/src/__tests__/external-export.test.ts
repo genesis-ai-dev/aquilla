@@ -418,9 +418,10 @@ describe('export_file (MCP)', () => {
   })
 
   it('refuses a binary export and names the REST URL instead', async () => {
-    // A docx file keeps its side-car bytes; the internal route serves them raw.
-    await bucket.put('blob/docx', new TextEncoder().encode('PKbinary'))
-    await seedUsfmFile({ format: 'docx', rawSource: null, r2Key: 'blob/docx' })
+    // A pptx file keeps its side-car bytes; the internal route serves them raw
+    // (docx and idml now perform server-side injection when translated).
+    await bucket.put('blob/pptx', new TextEncoder().encode('PK\x03\x04binary'))
+    await seedUsfmFile({ format: 'pptx', rawSource: null, r2Key: 'blob/pptx' })
     const token = await credToken({
       credentialId: CRED_MAINTAINER,
       userId: 1,
@@ -458,7 +459,7 @@ describe('export_file (MCP)', () => {
     expect(large.isError).toBe(true)
     expect(large.payload.error).toMatchObject({ code: 'validation_failed', message: expect.stringContaining('export from the app') })
     await bucket.put('blob/binary', new TextEncoder().encode('PKbinary'))
-    await tdb.pg.query(`UPDATE file_source_blobs SET format = 'docx', raw_source = NULL, r2_key = 'blob/binary' WHERE file_id = $1`, [FILE])
+    await tdb.pg.query(`UPDATE file_source_blobs SET format = 'pptx', raw_source = NULL, r2_key = 'blob/binary' WHERE file_id = $1`, [FILE])
     const binary = await callMcpTool(token, 'export_file', { projectId: PROJECT, fileId: FILE, lane: 'deflane1' })
     expect(binary.isError).toBe(true)
     expect(binary.payload.error).toMatchObject({ code: 'validation_failed', message: expect.stringContaining('export from the app') })

@@ -765,6 +765,7 @@ import { useStableValue, mapsEqual, shallowEqualObjects } from "@/hooks/useStabl
 import { ChapterNavTrailingContext, CHAPTER_NAV_TRAILING_OUTLET, ChapterNavLeadingContext, CHAPTER_NAV_LEADING_OUTLET } from "@/components/ChapterNavTrailingSlot"
 import { ReferencesButton, ReferencesMenuContext, CLOSED_FILE_REFERENCES_MENU, referencesMenuFor, type FileReferencesMenuState } from "@/components/timeline/ReferencesMenu"
 import type { ReferencesPanelProps } from "@/components/timeline/ReferencesPanel"
+import { RemoveReferenceDialog } from "@/components/timeline/RemoveReferenceDialog"
 import { showBulkValidateToast, useRepetitionValidation, type BulkRepetitionOutcome, type UseRepetitionValidation } from "@/hooks/useRepetitionValidation"
 import {
   batchValidateChunkSize,
@@ -15952,6 +15953,7 @@ export function ProjectWorkspace() {
   // there are none yet it pairs them by time first (today's re-pair, one Undo
   // step), then opens the Pairings list. Never moves a time (Q96).
   const [lineUpOpen, setLineUpOpen] = useState(false)
+  const [removeReferenceAsk, setRemoveReferenceAsk] = useState<{ fileId: string; refId: string; name: string } | null>(null)
   const canLineUp = canPerform("cell.link.set", project?.syncRole?.level ?? null)
   // Sam, Dec 11: lines the auto-pairing would pair that have no pair now (the
   // reference gained or lost lines): "N lines not paired" on its card, and
@@ -22069,7 +22071,7 @@ export function ProjectWorkspace() {
             }
           : () => referencedLines.reload(file.id),
         ...(canEditReferences && activeFileId
-          ? { onRemove: () => void changeReferences(activeFileId, "remove", file.id) }
+          ? { onRemove: () => { setReferencesMenu(CLOSED_FILE_REFERENCES_MENU); setRemoveReferenceAsk({ fileId: activeFileId, refId: file.id, name: fileDisplayName(file) }) } }
           : {}),
         ...(canLineUp && !audioCueSibling
           ? { lineUp: { toReview: paired ? dubReview?.actionable ?? null : null, onOpen: () => { setReferencesMenu(CLOSED_FILE_REFERENCES_MENU); void startLineUp(file.id) } } }
@@ -24860,6 +24862,16 @@ export function ProjectWorkspace() {
       {/* COMEANDSEE slice 1 (board 80 D2): the whole-file pull says what it
           will do before it does it. */}
       {/* COMEANDSEE slice 2 (board 79 B): the line-up chooser. */}
+      {/* Sam, Dec 11: removing a reference asks first. */}
+      <RemoveReferenceDialog
+        fileName={removeReferenceAsk?.name ?? null}
+        onCancel={() => setRemoveReferenceAsk(null)}
+        onConfirm={() => {
+          const ask = removeReferenceAsk
+          setRemoveReferenceAsk(null)
+          if (ask) void changeReferences(ask.fileId, "remove", ask.refId)
+        }}
+      />
       {lineUpOpen && activeFile && (
         <LineUpDialog
           open

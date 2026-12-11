@@ -1128,6 +1128,8 @@ export const editor = defineNamespace({
     "editor.references.addNone": "No other files to add",
     "editor.references.remove": "Remove",
     "editor.references.removeNamed": "Remove {file}",
+    "editor.references.removeConfirmTitle": "Remove {file} as a reference?",
+    "editor.references.removeConfirmBody": "Its row leaves this file's timeline. The pairings between the two files are kept, and come back if you add it again. Lines you pulled from it keep their text.",
     "editor.references.referredByHeading": "Referred to by",
     "editor.references.laneSub": "reference",
     "editor.references.writeFailed": "Couldn't change this file's references. Try again when you're back online.",
@@ -8812,6 +8814,16 @@ export const editor = defineNamespace({
       "editor.references.removeNamed": {
         description: "Screen-reader name of the same × button.",
         placeholders: { file: "The referenced file's name, e.g. '207 · Subtitles'." },
+      },
+      "editor.references.removeConfirmTitle": {
+        description: "Title of the confirmation asked before a reference is removed from the open file (the × on its card in the References panel).",
+        placeholders: { file: "The reference file's name (user content)." },
+      },
+      "editor.references.removeConfirmBody": {
+        description:
+          "Body of that confirmation: the reference's read-only row leaves the open file's timeline; the line " +
+          "pairings between the two files are not deleted and return if the file is added again; lines whose text " +
+          "was pulled from it keep that text. Buttons: Remove (editor.references.remove) and Cancel.",
       },
       "editor.references.referredByHeading": {
         description: "Small heading in the References panel above the names of the files that show this file as a reference.",

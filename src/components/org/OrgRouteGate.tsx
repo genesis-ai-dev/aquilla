@@ -47,6 +47,9 @@ export function OrgRouteGate() {
   // drops mid-session it stays mounted — the offline redirect below would
   // unmount it and throw away whatever the user had typed — and only
   // navigating to another server-only page leaves for the offline view.
+  // Forgotten once the user leaves it: coming back (Back, a link) remounts the
+  // page, so what it had loaded and what was typed are gone either way, and
+  // its requests would fail — the offline view is the better landing then.
   const [onlinePath, setOnlinePath] = useState<string | null>(null)
   if (!offline && !isLoading && !error && jwt && onlinePath !== location.pathname) {
     setOnlinePath(location.pathname)

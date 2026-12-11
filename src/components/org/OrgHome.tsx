@@ -14,6 +14,7 @@ import { ALL_ORGS_PARAM, orgHomePath, parseOrgPath } from "@/lib/navigation/org-
 import { resolveAllOrgsLanding } from "@/lib/navigation/all-orgs-landing"
 import type { OrgSummary } from "@/lib/frontier/orgs"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
+import { useHoldOnlineWhileOpen, useOfflineViewHold } from "@/hooks/useOfflineViewHold"
 import { getPortfolioAggregates, deadlineStatus, type PortfolioAggregates, type PortfolioProject } from "@/lib/frontier/portfolio"
 import { emptyPortfolioAggregate } from "@/lib/frontier/portfolio-metrics"
 import { portfolioActivityStatus, portfolioAttentionReasons } from "@/lib/project-status"
@@ -174,18 +175,21 @@ function useOrgSummaryColumns(): ColumnDef<OrgPortfolioSummary>[] {
 export function OrgHome() {
   const orgContext = useActiveOrg()
   const sessionState = useFrontierSession()
-  // Desktop, offline: the dashboard's rollups are server-only.
-  if (orgContext.offline) return <OfflineProjectsPage orgId={null} />
+  // Desktop, offline: the dashboard's rollups are server-only. An open
+  // New organization dialog holds the swap until it closes (useOfflineViewHold).
+  const { showOffline, holdOnline } = useOfflineViewHold()
+  if (showOffline) return <OfflineProjectsPage orgId={null} />
   // A directory page, its cursor and pending invitations belong to one
   // authenticated scope. Drop them together before painting another scope.
   const memberIds = orgContext.orgs.map(org => org.id).sort((a, b) => a - b)
   const scope = JSON.stringify([sessionState.session?.jwt, memberIds])
-  return <OrgHomeDashboard key={scope} orgContext={orgContext} sessionState={sessionState} />
+  return <OrgHomeDashboard key={scope} orgContext={orgContext} sessionState={sessionState} holdOnline={holdOnline} />
 }
 
-function OrgHomeDashboard({ orgContext, sessionState }: {
+function OrgHomeDashboard({ orgContext, sessionState, holdOnline }: {
   orgContext: ReturnType<typeof useActiveOrg>
   sessionState: ReturnType<typeof useFrontierSession>
+  holdOnline: (held: boolean) => void
 }) {
   const { t } = useI18n()
   const { isAdmin, loading: adminLoading } = usePlatformAdmin()
@@ -244,6 +248,7 @@ function OrgHomeDashboard({ orgContext, sessionState }: {
   // AQU-864: the no-organization empty state needs a working action; without a
   // real org there is nothing to create a project in, so the offer is the org.
   const [orgCreateOpen, setOrgCreateOpen] = useState(false)
+  useHoldOnlineWhileOpen(orgCreateOpen, holdOnline)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
   const [originFilter, setOriginFilter] = useState<"all" | "member" | "shared">("all")
   const [projectQuery, setProjectQuery] = useState("")

@@ -1,6 +1,6 @@
 // Desktop: keeps OrgContext's cached org lists current — saves the last good
 // online answer, and retries the server while the cached copy is showing.
-import { useEffect } from "react"
+import { useEffect, useRef } from "react"
 import type { OrgSummary } from "@/lib/frontier/orgs"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { desktopConnectivity } from "@/lib/offline/connectivity"
@@ -54,21 +54,44 @@ export function useOfflineOrgSync({
   // pull the view back each time a retry leaves it. And only a lasting one:
   // the reading must hold for OFFLINE_CONFIRM_MS, so a blip doesn't swap the
   // view out from under the user.
+  //
+  // When the probe first read offline is kept across re-runs of the effect:
+  // its inputs change while the timer runs (a revalidation flips
+  // `settledOnline`, the guest list is rebuilt), and the subscription only
+  // reports changes — a re-run that dropped the timer would never hear
+  // "offline" again. It is cleared on a reading of online, and once the
+  // offline view is showing, so leaving that view still waits for a change.
+  const offlineSinceRef = useRef<number | null>(null)
   useEffect(() => {
+    if (offline) offlineSinceRef.current = null
     if (!isTauriRuntime() || !jwt || jwtExpired || offline || !settledOnline) return
     let confirm: ReturnType<typeof setTimeout> | null = null
     const cancel = () => {
       if (confirm != null) clearTimeout(confirm)
       confirm = null
     }
-    const unsubscribe = desktopConnectivity.subscribe((online) => {
-      if (online !== false) return cancel()
-      if (confirm != null) return
+    const arm = () => {
+      const since = offlineSinceRef.current ?? Date.now()
+      offlineSinceRef.current = since
       confirm = setTimeout(() => {
         confirm = null
-        if (desktopConnectivity.current() === false) enterOfflineView(guestOrgs)
-      }, OFFLINE_CONFIRM_MS)
+        if (desktopConnectivity.current() !== false) return
+        offlineSinceRef.current = null
+        enterOfflineView(guestOrgs)
+      }, Math.max(0, since + OFFLINE_CONFIRM_MS - Date.now()))
+    }
+    const unsubscribe = desktopConnectivity.subscribe((online) => {
+      if (online !== false) {
+        offlineSinceRef.current = null
+        return cancel()
+      }
+      if (confirm == null) arm()
     })
+    // A reading of offline that started before this run: pick its timer up.
+    if (offlineSinceRef.current != null && confirm == null) {
+      if (desktopConnectivity.current() === false) arm()
+      else offlineSinceRef.current = null
+    }
     return () => {
       unsubscribe()
       cancel()

@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest"
 import {
   createCloudProject,
+  DIRECTORY_MAX_WAIT_FACTOR,
   fetchAccessibleProjects,
   fetchAccessibleProjectsResult,
   fetchOrgDeletedFiles,
@@ -139,6 +140,51 @@ describe("fetchAccessibleProjects", () => {
       expect(settled).toBe(false)
       reachable = false
       await vi.advanceTimersByTimeAsync(10_000)
+      expect(await pending).toEqual({ ok: false, reason: "unreachable" })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("gives up at maxWaitMs even while keepWaiting still says reachable", async () => {
+    // The probe counts any HTTP answer (an edge error page, a captive portal)
+    // as reachable; a server that never answers must not hold the request for good.
+    vi.useFakeTimers()
+    try {
+      global.fetch = vi.fn((_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
+        }),
+      ) as unknown as typeof fetch
+      let settled = false
+      const pending = fetchAccessibleProjectsResult("jwt", undefined, API, undefined, {
+        timeoutMs: 15_000,
+        keepWaiting: () => true,
+        maxWaitMs: 40_000,
+      })
+      void pending.then(() => { settled = true })
+      await vi.advanceTimersByTimeAsync(39_000)
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(await pending).toEqual({ ok: false, reason: "unreachable" })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("caps the wait at DIRECTORY_MAX_WAIT_FACTOR timeouts by default", async () => {
+    vi.useFakeTimers()
+    try {
+      global.fetch = vi.fn((_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
+        }),
+      ) as unknown as typeof fetch
+      const pending = fetchAccessibleProjectsResult("jwt", undefined, API, undefined, {
+        timeoutMs: 15_000,
+        keepWaiting: () => true,
+      })
+      await vi.advanceTimersByTimeAsync(15_000 * DIRECTORY_MAX_WAIT_FACTOR)
       expect(await pending).toEqual({ ok: false, reason: "unreachable" })
     } finally {
       vi.useRealTimers()

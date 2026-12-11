@@ -42,26 +42,42 @@ export function useOfflineProjectList(
   store: Store<typeof schema> | null,
   owner: string | null,
 ): OfflineProjectListItem[] {
-  // useSyncExternalStore wants the same array back until something changed.
-  const last = useRef<{ key: string; items: OfflineProjectListItem[] }>({ key: "[]", items: NONE })
+  // useSyncExternalStore calls getSnapshot on every render and wants the same
+  // array back until something changed. Listing reads every ready project's
+  // row and snapshot, so it runs once per store change — `version` counts
+  // those — not once per render; an unchanged list keeps the previous array.
+  const version = useRef(0)
+  const last = useRef<{ version: number; store: typeof store; owner: string | null; key: string; items: OfflineProjectListItem[] }>({
+    version: -1, store: null, owner: null, key: "[]", items: NONE,
+  })
   // Both tables feed the list: `offline_projects` for which are ready,
   // `projects` for names, org and the owner's snapshot (written after the
-  // download when the owner wasn't known yet).
+  // download when the owner wasn't known yet) — so `projects` is watched whole,
+  // snapshot column included.
   const subscribe = useCallback(
     (onChange: () => void) => {
       if (!store) return () => {}
+      // React re-reads the snapshot right after subscribing; a change between
+      // the first render and now must not be answered from the cache.
+      version.current += 1
+      const changed = () => {
+        version.current += 1
+        onChange()
+      }
       const unsubscribes = [
-        store.subscribe(tables.offlineProjects.select(), onChange),
-        store.subscribe(tables.projects.select(), onChange),
+        store.subscribe(tables.offlineProjects.select(), changed),
+        store.subscribe(tables.projects.select(), changed),
       ]
       return () => { for (const unsubscribe of unsubscribes) unsubscribe() }
     },
     [store],
   )
   const getSnapshot = useCallback(() => {
+    const prev = last.current
+    if (prev.version === version.current && prev.store === store && prev.owner === owner) return prev.items
     const items = store && owner ? listOfflineProjects(store, owner) : NONE
     const key = JSON.stringify(items)
-    if (key !== last.current.key) last.current = { key, items }
+    last.current = { version: version.current, store, owner, key, items: key === prev.key ? prev.items : items }
     return last.current.items
   }, [store, owner])
   return useSyncExternalStore(subscribe, getSnapshot)

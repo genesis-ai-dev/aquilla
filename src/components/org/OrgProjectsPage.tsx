@@ -6,6 +6,7 @@ import { OrgSidebar } from "./OrgSidebar"
 import { OrgBreadcrumb } from "./OrgBreadcrumb"
 import { useActiveOrg } from "@/context/OrgContext"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
+import { useHoldOnlineWhileOpen, useOfflineViewHold } from "@/hooks/useOfflineViewHold"
 import { ProjectCreateDialog } from "@/components/ProjectCreateDialog"
 import { OrgProjectsDataTable } from "./OrgProjectsDataTable"
 import { OfflineProjectsPage } from "./OfflineProjectsPage"
@@ -62,16 +63,18 @@ import { orgKeyFromParam } from "@/lib/navigation/org-paths"
  * directory instead.
  */
 export function OrgProjectsPage() {
-  const { offline } = useActiveOrg()
+  // Desktop: offline swaps to the downloaded projects — unless New project is
+  // open, which would take what the user typed with it (useOfflineViewHold).
+  const { showOffline, holdOnline } = useOfflineViewHold()
   // The org comes from the route, not `activeOrgId`: that is set from the path
   // in an effect, so the first render after moving between orgs still carries
   // the previous id (or none) and would list another org's projects.
   const orgKey = orgKeyFromParam(useParams<{ orgId: string }>().orgId)
   const orgId = typeof orgKey === "number" ? orgKey : null
-  return offline ? <OfflineProjectsPage orgId={orgId} /> : <OrgProjectsOnline />
+  return showOffline ? <OfflineProjectsPage orgId={orgId} /> : <OrgProjectsOnline holdOnline={holdOnline} />
 }
 
-function OrgProjectsOnline() {
+function OrgProjectsOnline({ holdOnline }: { holdOnline: (held: boolean) => void }) {
   const { t } = useI18n()
   const {
     activeOrg,
@@ -114,6 +117,8 @@ function OrgProjectsOnline() {
     rows: [],
   })
   const [directoryTick, setDirectoryTick] = useState(0)
+  const [createOpen, setCreateOpen] = useState(false)
+  useHoldOnlineWhileOpen(createOpen, holdOnline)
   // AQU-2654: ONE function for the life of the page. The table's rows are
   // drawn through callbacks that close over this, so when it was rebuilt on
   // every render (it closed over `portfolio`, a new object each time) every
@@ -364,6 +369,7 @@ function OrgProjectsOnline() {
                       <ProjectCreateDialog
                         orgId={activeOrgId}
                         onCreated={handleCreated}
+                        onOpenChange={setCreateOpen}
                         linkableProjects={accessibleProjects}
                       />
                     </div>

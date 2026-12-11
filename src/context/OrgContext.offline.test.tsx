@@ -87,9 +87,13 @@ const memberOrg = { id: 1, name: "Acme", role: { level: 300, name: "translator" 
 const guestProject = { id: "p9", name: "Shared", gitlabProjectId: null, orgId: 9, orgName: "Guesthouse" }
 
 function Probe() {
-  const { orgs, guestOrgs, error, accessibleProjectsError, offline, isLoading, accessibleProjectsLoading } = useActiveOrg()
+  const {
+    orgs, guestOrgs, error, accessibleProjectsError, offline, isLoading, accessibleProjectsLoading,
+    refreshAccessibleProjects,
+  } = useActiveOrg()
   return (
     <div>
+      <button data-testid="refresh-projects" onClick={() => { void refreshAccessibleProjects() }} />
       <span data-testid="orgs">{orgs.map((o) => o.name).join(",")}</span>
       <span data-testid="guests">{guestOrgs.map((o) => o.name).join(",")}</span>
       <span data-testid="error">{error ?? "none"}</span>
@@ -223,6 +227,32 @@ describe("OrgProvider offline fallback (desktop)", () => {
     reportConnectivity(true)
     await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("no"))
     expect(screen.getByTestId("guests").textContent).toBe("Guesthouse")
+  })
+
+  it("keeps counting toward the switch when the lists reload during the confirm window", async () => {
+    // A reload in the window re-runs the watcher; the probe only reports
+    // changes, so a watcher that dropped its timer then would never hear
+    // "offline" again and the session would stay on failing online pages.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    listMyOrgs.mockResolvedValue([memberOrg])
+    fetchAccessibleProjects.mockResolvedValue({ ok: true, projects: [guestProject] })
+    reportConnectivity(true)
+    renderProvider()
+    await waitFor(() => expect(readOrgDirectory("anna")).not.toBeNull())
+
+    reportConnectivity(false)
+    await act(async () => { await vi.advanceTimersByTimeAsync(OFFLINE_CONFIRM_MS / 2) })
+    let resolveReload: (value: unknown) => void = () => {}
+    fetchAccessibleProjects.mockReturnValueOnce(new Promise((resolve) => { resolveReload = resolve }))
+    act(() => { screen.getByTestId("refresh-projects").click() })
+    await waitFor(() => expect(screen.getByTestId("settled").textContent).toBe("no"))
+    await act(async () => { resolveReload({ ok: true, projects: [guestProject] }) })
+    await waitFor(() => expect(screen.getByTestId("settled").textContent).toBe("yes"))
+    expect(screen.getByTestId("offline").textContent).toBe("no")
+
+    // The switch lands when the first reading's window ends, not a full window later.
+    await act(async () => { await vi.advanceTimersByTimeAsync(OFFLINE_CONFIRM_MS / 2) })
+    await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("yes"))
   })
 
   it("ignores a probe blip that recovers before the switch is confirmed", async () => {
@@ -429,6 +459,20 @@ describe("OrgProvider offline fallback (desktop)", () => {
       reportConnectivity(true)
       await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("no"))
       expect(screen.getByTestId("orgs").textContent).toBe("")
+    })
+
+    it("follows the probe while the expiry flag still lags the token", async () => {
+      // A launch with a token already expired: the fetches see it expired (the
+      // clock) before `useJwtExpired` does. They wait for the probe, and must
+      // re-run when it reports — not only at the flag's next tick.
+      jwtExpiredOverride.value = false
+      renderProvider()
+      await new Promise((r) => setTimeout(r, 20))
+      expect(screen.getByTestId("settled").textContent).toBe("no")
+
+      reportConnectivity(false)
+      await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("yes"))
+      expect(screen.getByTestId("orgs").textContent).toBe("Acme")
     })
 
     it("stops waiting once the first probe is overdue", async () => {

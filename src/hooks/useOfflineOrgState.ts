@@ -8,6 +8,7 @@ import { useConnectivityWaitOver } from "@/lib/offline/connectivity-wait"
 import { readOrgDirectory, type CachedGuestOrg, type OrgDirectoryCache } from "@/lib/offline/org-directory-cache"
 import { expiredCacheMode, type ExpiredCacheMode } from "@/lib/offline/org-directory-fallback"
 import { useJwtExpired } from "@/hooks/useJwtExpired"
+import { isJwtExpired } from "@/lib/frontier/auth"
 
 export interface OfflineOrgState {
   /** The org list showing is this account's cached copy. */
@@ -58,7 +59,16 @@ export function useOfflineOrgState({ jwt, username }: { jwt: string | null; user
   // Re-renders when the token's `exp` passes, so the fetches re-run and pick
   // the cached view (or sign-in) then, not on some later unrelated render.
   const jwtExpired = useJwtExpired(jwt)
-  const expiredCache = expiredCacheMode(jwtExpired, useDesktopConnectivity(), useConnectivityWaitOver())
+  // The fetches decide with the live clock (`isJwtExpired`), and `jwtExpired`
+  // can lag it — a launch with a token that is already expired renders once
+  // before the flag catches up. Deciding the dependency from the flag alone
+  // left it at "skip" through that gap: a fetch that waited for the probe was
+  // never re-run when the probe then reported offline. The clock is read only
+  // here, alongside the probe, so it re-decides whenever the probe moves.
+  const online = useDesktopConnectivity()
+  const waitOver = useConnectivityWaitOver()
+  const expired = jwtExpired || (jwt != null && isJwtExpired(jwt))
+  const expiredCache = expiredCacheMode(expired, online, waitOver)
 
   return {
     orgsFromCache: cacheOwner != null && cacheOwner === username,

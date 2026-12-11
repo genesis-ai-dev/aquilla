@@ -104,7 +104,13 @@ function ConfirmedExpiredRedirect({
   pathname: string
   next: string
 }) {
-  const [confirmed, setConfirmed] = useState(false)
+  // Set once the expiry is confirmed, with whether this account has org lists
+  // cached for offline. The cache is read there, in the effect, not during
+  // render: it is localStorage, outside React, so a render-time read is one
+  // the compiler can memoize on `username` and keep stale. Nothing writes it
+  // while the session is expired (useOfflineOrgSync), so reading it when the
+  // expiry is confirmed is reading it when it matters.
+  const [confirmed, setConfirmed] = useState<{ hasCache: boolean } | null>(null)
   // Null outside the desktop app and before its first probe. On desktop with
   // cached org lists, only a measured "online" lets the redirect through.
   // Unknown is held only for a bounded time: a probe that never reports must
@@ -116,11 +122,14 @@ function ConfirmedExpiredRedirect({
     isTauriRuntime() &&
     offlineView != null &&
     (online === false || (online == null && !waitOver)) &&
-    username != null &&
-    readOrgDirectory(username) != null
+    confirmed?.hasCache === true
 
   useEffect(() => {
     let cancelled = false
+    const confirm = () => {
+      if (cancelled) return
+      setConfirmed({ hasCache: isTauriRuntime() && username != null && readOrgDirectory(username) != null })
+    }
     void loadActiveSession().then(async (stored) => {
       if (cancelled || stored?.jwt !== jwt || !isJwtExpired(stored.jwt)) return
       // If the launch reopens the last project, this gate unmounts as the
@@ -128,12 +137,10 @@ function ConfirmedExpiredRedirect({
       // Only the launch itself waits: once it has decided, this is just a visit.
       const pending = isLaunchLandingPath(pathname) ? pendingOfflineLaunchResume() : null
       if (pending && (await within(pending, OFFLINE_RESUME_WAIT_MS))) return
-      if (!cancelled) setConfirmed(true)
-    }).catch(() => {
-      if (!cancelled) setConfirmed(true)
-    })
+      confirm()
+    }).catch(confirm)
     return () => { cancelled = true }
-  }, [jwt, pathname])
+  }, [jwt, username, pathname])
 
   if (!confirmed) return null
   if (holdForConnectivity) {

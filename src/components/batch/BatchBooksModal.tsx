@@ -111,26 +111,18 @@ export function BatchBooksModal({
     void Promise.all([readBooks(), readBooks()])
     return () => { cancelled = true }
   }, [open, request, bookIds])
-  // Reading another book should not reclassify all earlier books. Changing
-  // any validation option invalidates the cached previews together.
-  const summarize = useMemo(() => {
-    const cache = new WeakMap<BookValidationInput, ReturnType<typeof previewBookValidation>>()
-    return (input: BookValidationInput) => {
-      const previous = cache.get(input)
-      if (previous) return previous
-      const result = previewBookValidation(input, {
+  const previews = useMemo(() => {
+    const results = new Map<string, ReturnType<typeof previewBookValidation>>()
+    for (const [id, input] of Object.entries(inputs)) {
+      if (input) results.set(id, previewBookValidation(input, {
         includeReadyCells: includeReady,
         includeSignedByOthers: includeSigned,
         includeUntouchedAiDrafts: canIncludeUntouchedAi && includeAi,
         includeFlaggedCells: includeFlagged,
-      })
-      cache.set(input, result)
-      return result
+      }))
     }
-  }, [includeReady, includeSigned, canIncludeUntouchedAi, includeAi, includeFlagged])
-  const previews = useMemo(() => new Map(Object.entries(inputs).flatMap(([id, input]) =>
-    input ? [[id, summarize(input)] as const] : [],
-  )), [inputs, summarize])
+    return results
+  }, [inputs, includeReady, includeSigned, canIncludeUntouchedAi, includeAi, includeFlagged])
   const hasPreview = request === "validate" && Boolean(loadPreview)
   const rowHeight = hasPreview ? 76 : BOOK_ROW_PX
   const selectedCount = [...checked].reduce((count, id) => count + (previews.get(id)?.eligible.size ?? 0), 0)

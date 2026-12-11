@@ -14581,28 +14581,19 @@ export function ProjectWorkspace() {
     [cellSummaries, activeFileId],
   )
   const batchBooks = useMemo(() => listBatchBooks(project?.files ?? []), [project?.files])
-  const [importedBooks, setImportedBooks] = useState<{ projectId: string; lane: string; ids: string[] } | null>(
-    () => location.state?.importedBooks ?? null,
-  )
   const canValidateBooks = agentCaps.canValidate && !lanesPending && activeLaneDelivers !== "audio"
-  useEffect(() => {
-    if (!importedBooks || importOpen || !project || !canValidateBooks) return
-    if (importedBooks.projectId !== project.id || importedBooks.lane !== activeLane) return
-    if (!batchBooks.some(book => importedBooks.ids.includes(book.id))) return
-    let cancelled = false
-    void holdBatchForSync({ flushNow: outboxFlushNow, onWaiting: () => {} }).then(outcome => {
-      if (cancelled) return
-      if (outcome === "timeout") showBatchSyncTimeoutToast(t("editor.batch.syncTimedOutValidate"), null)
-      else booksDialogRef.current?.open("validate", importedBooks.ids)
-      setImportedBooks(null)
-      if (location.state?.importedBooks) {
-        const rest = { ...location.state }
-        delete rest.importedBooks
-        navigate(location.pathname + location.search, { replace: true, state: rest })
-      }
-    })
-    return () => { cancelled = true }
-  }, [importedBooks, importOpen, project, canValidateBooks, activeLane, batchBooks, location, navigate, outboxFlushNow, t])
+  const prepareImportedBooks = useCallback(async () => {
+    const outcome = await holdBatchForSync({ flushNow: outboxFlushNow, onWaiting: () => {} })
+    if (outcome !== "timeout") return true
+    showBatchSyncTimeoutToast(t("editor.batch.syncTimedOutValidate"), null)
+    return false
+  }, [outboxFlushNow, t])
+  const clearImportedBookRoute = useCallback(() => {
+    if (!location.state?.importedBooks) return
+    const rest = { ...location.state }
+    delete rest.importedBooks
+    navigate(location.pathname + location.search, { replace: true, state: rest })
+  }, [location, navigate])
 
   const readBook = useCallback(async (fileId: string) => {
     if (!project) throw new Error(fileId)
@@ -20775,7 +20766,7 @@ export function ProjectWorkspace() {
     }
     const importedBookIds = importedBookIdsForValidation(refs)
     if (importedBookIds.length && canValidateBooks) {
-      setImportedBooks({ projectId: project.id, lane: importedLaneTag, ids: importedBookIds })
+      booksDialogRef.current?.afterImport({ projectId: project.id, lane: importedLaneTag, ids: importedBookIds })
     }
     optimisticFileIdsRef.current = new Set([
       ...optimisticFileIdsRef.current,
@@ -23085,7 +23076,7 @@ export function ProjectWorkspace() {
           alignReimportedIdml={alignReimportedIdml}
           onImported={handleImported}
           onTargetBooksImported={ids => {
-            if (canValidateBooks) setImportedBooks({ projectId: project.id, lane: activeLane, ids })
+            if (canValidateBooks) booksDialogRef.current?.afterImport({ projectId: project.id, lane: activeLane, ids })
           }}
           sourceCells={importSourceCells}
           ttsSettings={tts.settings}
@@ -23434,6 +23425,12 @@ export function ProjectWorkspace() {
       {project && (
         <BatchBooksDialog
           key={JSON.stringify([project.id, activeLane, currentUsername, canValidateBooks])}
+          projectId={project.id}
+          lane={activeLane}
+          canPromptAfterImport={canValidateBooks && !importOpen}
+          routeImport={location.state?.importedBooks}
+          clearRouteImport={clearImportedBookRoute}
+          prepareImportedBooks={prepareImportedBooks}
           loadPreview={readBookPreview}
           onJump={jumpToBookCell}
           ref={booksDialogRef}

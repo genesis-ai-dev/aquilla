@@ -96,6 +96,7 @@ describe("BatchBooksModal", () => {
     const onJump = vi.fn()
     const user = userEvent.setup()
     render(<I18nProvider><BatchBooksDialog ref={ref} books={books} initialFileId="exo"
+      projectId="p" lane="fr" canPromptAfterImport prepareImportedBooks={async () => true}
       canIncludeUntouchedAi onConfirm={vi.fn()} onJump={onJump} loadPreview={async fileId => ({
         cells: [
           { fileId, id: "translated", translated: "Bonjour", targetEventId: "edit" },
@@ -103,7 +104,7 @@ describe("BatchBooksModal", () => {
         ],
         options: { username: "reviewer", activeLane: "fr", myScopes: [] },
       })} /></I18nProvider>)
-    act(() => ref.current?.open("validate", ["exo"]))
+    await act(async () => ref.current?.afterImport({ projectId: "p", lane: "fr", ids: ["exo"] }))
     expect(screen.getByRole("dialog", { name: "Validate imported books" })).toBeVisible()
     expect(screen.queryByText("Genesis")).toBeNull()
     await screen.findByText("1/2 translated · 1 eligible")

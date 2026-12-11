@@ -323,7 +323,14 @@ function BookCheckRow({
   )
 }
 
+interface ImportedBooks {
+  projectId: string
+  lane: string
+  ids: string[]
+}
+
 export interface BatchBooksDialogHandle {
+  afterImport: (receipt: ImportedBooks) => void
   open: (request: BatchBooksRequest, importedIds?: string[]) => void
 }
 
@@ -332,18 +339,44 @@ export interface BatchBooksDialogHandle {
  * opening the dialog does not add state to ProjectWorkspace.
  */
 export const BatchBooksDialog = forwardRef<BatchBooksDialogHandle, PreviewProps & {
+  projectId?: string
+  lane?: string
+  canPromptAfterImport?: boolean
+  routeImport?: ImportedBooks
+  clearRouteImport?: () => void
+  prepareImportedBooks?: () => Promise<boolean>
   books: readonly BatchBook[]
   initialFileId: string | null
   validationCount?: number
   canIncludeUntouchedAi: boolean
   onConfirm: (request: BatchBooksRequest, choices: BatchBooksChoices) => void
-}>(function BatchBooksDialog({ books, initialFileId, validationCount, canIncludeUntouchedAi, onConfirm, ...previewProps }, ref) {
+}>(function BatchBooksDialog({
+  books, initialFileId, validationCount, canIncludeUntouchedAi, onConfirm, projectId, lane,
+  canPromptAfterImport, routeImport, clearRouteImport, prepareImportedBooks, ...previewProps
+}, ref) {
   const [request, setRequest] = useState<BatchBooksRequest | null>(null)
   const [ids, setIds] = useState<string[]>()
-  useImperativeHandle(ref, () => ({ open: (kind, imported) => {
+  const [pendingImport, setPendingImport] = useState<ImportedBooks>()
+  const openDialog = useCallback((kind: BatchBooksRequest, imported?: string[]) => {
     setIds(imported)
     setRequest(kind)
-  } }), [])
+  }, [])
+  useImperativeHandle(ref, () => ({ open: openDialog, afterImport: setPendingImport }), [openDialog])
+
+  const receipt = pendingImport ?? routeImport
+  const ready = canPromptAfterImport && receipt && receipt.projectId === projectId && receipt.lane === lane
+    && books.some(book => receipt.ids.includes(book.id))
+  useEffect(() => {
+    if (!ready || !receipt || !prepareImportedBooks) return
+    let cancelled = false
+    void prepareImportedBooks().then(synced => {
+      if (cancelled) return
+      if (synced) openDialog("validate", receipt.ids)
+      setPendingImport(undefined)
+      if (receipt === routeImport) clearRouteImport?.()
+    })
+    return () => { cancelled = true }
+  }, [ready, receipt, prepareImportedBooks, routeImport, clearRouteImport, openDialog])
   if (!request) return null
   return (
     <BatchBooksModal

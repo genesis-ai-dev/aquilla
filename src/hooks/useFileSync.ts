@@ -60,6 +60,7 @@ export interface SyncSignals {
   pendingCount: number
   /** Consecutive outbox drain cycles that accepted nothing. */
   failureStreak: number
+  verificationHeld?: boolean
 }
 
 /**
@@ -72,6 +73,7 @@ export interface SyncSignals {
 export function deriveSyncStatus(s: SyncSignals): SyncStatus {
   if (!s.enabled) return "disabled"
   if (!s.online) return "offline"
+  if (s.verificationHeld) return "waitingForVerification"
   if (s.pendingCount > 0 && s.failureStreak >= 1) return "retrying"
   if (!s.socketOpen) return "reconnecting"
   if (s.pendingCount > 0) return "syncing"
@@ -97,6 +99,7 @@ interface UseFileSyncOptions {
   /** Outbox signals from OutboxContext. Omitted → treated as empty/healthy. */
   pendingCount?: number
   failureStreak?: number
+  verificationHeld?: boolean
 }
 
 export function useFileSync(options: UseFileSyncOptions): {
@@ -141,7 +144,7 @@ export function useFileSync(options: UseFileSyncOptions): {
     () => false,
   )
 
-  const status = deriveSyncStatus({ enabled, online, socketOpen, pendingCount, failureStreak })
+  const status = deriveSyncStatus({ enabled, online, socketOpen, pendingCount, failureStreak, verificationHeld: options.verificationHeld })
   return {
     peers: [],
     connected: enabled && online && socketOpen,

@@ -307,6 +307,8 @@ export const es: Catalog = {
   "nav.fileList.resetOrderConfirm": "Restablecer orden",
   "nav.outbox.popoverAriaLabel": "Cambios pendientes",
   "nav.outbox.title": "Cambios pendientes",
+  "nav.outbox.waiting": "Esperando la verificación del administrador",
+  "nav.outbox.verifyToSync": "Verificar para sincronizar",
   "nav.outbox.allSynced": "Todo sincronizado",
   "nav.outbox.pendingCount": "{count} en espera",
   "nav.outbox.failedCount": "{count} con error",

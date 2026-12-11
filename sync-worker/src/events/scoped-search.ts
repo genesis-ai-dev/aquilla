@@ -18,7 +18,7 @@
 import { targetVisibilityClause } from "./lane-read-wall"
 import type { SyncTokenClaims } from "../auth"
 import { targetLaneDualReadBinds, targetLaneDualReadSql } from "./lane-id-sql"
-import { sameFileSql } from "./cell-lookup-sql"
+import { sameFileSql } from "../../../db/shared/cell-lookup-sql"
 import { notHiddenSql, visibleSourceSql } from "./hidden-cells-scope"
 import { inCountedFileSql } from "../../../db/shared/counted-files"
 import { wireLegacyTagSql } from "../../../db/shared/lane-sql"

@@ -12,6 +12,10 @@
  * the lookup goes through idx_cells_pair_lookup (project, cell, side)
  * (AQU-2917: 308 ms → 5 ms on a 1,149-line file).
  *
+ * Extended statistics on (project_id, file_id) are not a substitute: they
+ * cannot help when the file comes from another table's row, and on a
+ * 69,000-line project they made the confidence query read the whole lane.
+ *
  * For per-row lookups only. A query that wants a whole file must keep a plain
  * `file_id = ?`.
  */

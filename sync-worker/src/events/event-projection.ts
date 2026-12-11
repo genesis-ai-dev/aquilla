@@ -5098,7 +5098,9 @@ export function buildFileTimebaseSetStmt(
 ): AquillaStatement {
   const NOW = "(extract(epoch from now()) * 1000)::bigint"
   const clean = cleanFileTimebase(timebase)
-  const META = "COALESCE(NULLIF(meta, ''), '{}')::jsonb"
+  // meta that is valid JSON but not an object (null, a list) starts afresh.
+  const RAW = "COALESCE(NULLIF(meta, ''), '{}')::jsonb"
+  const META = `(CASE WHEN jsonb_typeof(${RAW}) = 'object' THEN ${RAW} ELSE '{}'::jsonb END)`
   if (clean == null) {
     return db
       .prepare(

@@ -15935,37 +15935,48 @@ export function ProjectWorkspace() {
     },
     // Ordinary line retimes (`cell.retime`), so what hangs on each line stays
     // on it, exactly as when one line's time is dragged.
+    // Every event is flushed until settled (several hundred lines are several
+    // batches), so a refusal is known per line; the lines are re-read only
+    // once all have landed, or a re-read would snap the unsent ones back.
+    // Offline they stay queued (durable) and count as moved.
     retime: async (fileId, moves) => {
-      if (!project?.id || fileId !== activeFileId) return false
+      if (!project?.id || fileId !== activeFileId) return null
+      const ids = new Map<string, string>()
       try {
         for (const m of moves) {
           applyOptimisticCellTiming(m.cellId, { startMs: m.startMs, endMs: m.endMs })
-          await emitCellRetime({ projectId: project.id, fileId, cellId: m.cellId, startMs: m.startMs, endMs: m.endMs, author: currentUsername })
+          ids.set(await emitCellRetime({ projectId: project.id, fileId, cellId: m.cellId, startMs: m.startMs, endMs: m.endMs, author: currentUsername }), m.cellId)
         }
-        let refused = false
-        await flushOutboxBatch({
-          getTokenForFile: getTokenForProjectFile,
-          onRejected: (entries) => { refused ||= entries.some((r) => r.kind === "cell.retime" && r.fileId === fileId) },
-        })
-        revalidateCells()
-        return !refused
       } catch (e) {
         console.warn("[timebase] retime failed", e)
         revalidateCells()
-        return false
+        return ids.size === 0 ? null : new Set(moves.map((m) => m.cellId).filter((c) => ![...ids.values()].includes(c)))
       }
+      const refused = new Set<string>()
+      const claim = (entries: ReadonlyArray<{ id: string }>) => {
+        const mine = entries.filter((r) => ids.has(r.id)).map((r) => r.id)
+        for (const id of mine) refused.add(ids.get(id)!)
+        return mine
+      }
+      const result = await flushOutboxUntilSettled([...ids.keys()], {
+        getTokenForFile: getTokenForProjectFile,
+        onRejected: claim,
+        onForbidden: (entries) => { claim(entries) },
+      }, { maxRounds: Math.ceil(ids.size / 100) + 4 })
+      if (result.settled) revalidateCells()
+      return refused
     },
     writeTimebase: async (fileId, timebase) => {
       if (!project?.id) return
-      await emitFileTimebaseSet({ projectId: project.id, fileId, timebase, author: currentUsername })
-      await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
-      refresh()
+      const id = await emitFileTimebaseSet({ projectId: project.id, fileId, timebase, author: currentUsername })
+      const result = await flushOutboxUntilSettled([id], { getTokenForFile: getTokenForProjectFile })
+      if (result.settled) refresh()
     },
   }
   useEffect(() => registerStepKinds(timebaseStepHandlers({
     mayMoveTimes: () => timebaseCtxRef.current?.mayMoveTimes() ?? false,
     readTiming: (cellId) => timebaseCtxRef.current?.readTiming(cellId) ?? null,
-    retime: (fileId, moves) => timebaseCtxRef.current?.retime(fileId, moves) ?? Promise.resolve(false),
+    retime: (fileId, moves) => timebaseCtxRef.current?.retime(fileId, moves) ?? Promise.resolve(null),
     writeTimebase: (fileId, tb) => timebaseCtxRef.current?.writeTimebase(fileId, tb) ?? Promise.resolve(),
   })), [])
   /** The old import window's words: the two rates, and the drift at the end. */

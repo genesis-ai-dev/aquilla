@@ -29,14 +29,14 @@ const aligned = (): TimebaseLine[] => reference.map((s, i) => ({ ...s, id: `h${i
 /** A file in memory: its lines' times (ms), its record, and who may move them. */
 function fakeFile(lines: TimebaseLine[], opts: { may?: boolean; recorded?: RecordedTimebase | null } = {}) {
   const times = new Map<string, LineTiming>(lines.map((l) => [l.id, { startMs: Math.round(l.startTime! * 1000), endMs: Math.round(l.endTime! * 1000) }]))
-  const state = { recorded: opts.recorded ?? null, retimes: 0, may: opts.may ?? true }
+  const state = { recorded: opts.recorded ?? null, retimes: 0, may: opts.may ?? true, refuse: new Set<string>() }
   const ctx: TimebaseStepContext = {
     mayMoveTimes: () => state.may,
     readTiming: (id) => times.get(id) ?? null,
     retime: async (_fileId, moves) => {
       state.retimes += 1
-      for (const m of moves) times.set(m.cellId, { startMs: m.startMs, endMs: m.endMs })
-      return true
+      for (const m of moves) if (!state.refuse.has(m.cellId)) times.set(m.cellId, { startMs: m.startMs, endMs: m.endMs })
+      return new Set([...state.refuse].filter((id) => moves.some((m) => m.cellId === id)))
     },
     writeTimebase: async (_fileId, tb) => { state.recorded = tb },
   }
@@ -98,6 +98,25 @@ describe("timebase correction on linking", () => {
     expect(f.times.get("h3")).toEqual({ startMs: 1, endMs: 2 })
     expect(f.times.get("h4")!.startMs).toBe(Math.round(lines[4].startTime! * 1000))
     off()
+  })
+
+  it("a refusal part-way keeps the lines that moved as one Undo step, and records no correction", async () => {
+    const lines = wrongSpeed()
+    const f = fakeFile(lines)
+    const off = registerStepKinds(timebaseStepHandlers(f.ctx))
+    f.state.refuse = new Set(["h7"])
+    expect(await correctTimebaseOnLink({ fileId: "dub", lines, referenceLines: reference, recorded: null }, f.ctx)).toBeNull()
+    expect(f.state.recorded).toBeNull()
+    expect(historyView().undoSteps).toHaveLength(1)
+    f.state.refuse = new Set()
+    expect((await undoLast())?.outcome.kind).toBe("done")
+    for (const l of lines) expect(f.times.get(l.id)!.startMs).toBe(Math.round(l.startTime! * 1000))
+    off()
+  })
+
+  it("leaves a file of media lines alone", async () => {
+    const lines = wrongSpeed().map((l) => ({ ...l, medium: "media", transcription: l.original }))
+    expect(planLinkTimebase({ lines, referenceLines: reference, recorded: null })).toBeNull()
   })
 
   it("leaves an aligned file untouched", async () => {

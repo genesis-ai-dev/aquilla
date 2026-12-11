@@ -94,6 +94,15 @@ describe('file.timebase.set', () => {
     expect(await metaOf()).toEqual({ aquillaImport: { audioVtt: { timebase: { scale: 1.001 } } } })
   })
 
+  it('starts afresh on meta that is not an object', async () => {
+    await t.pg.query(`UPDATE files SET meta = 'null' WHERE id = 'dub'`)
+    await send(null)
+    expect(await metaOf()).toEqual({})
+    await t.pg.query(`UPDATE files SET meta = '[]' WHERE id = 'dub'`)
+    await send(TB)
+    expect(await metaOf()).toEqual({ aquillaImport: { audioVtt: { timebase: TB } } })
+  })
+
   it('replays to what the live path wrote, and never throws on a bad value', async () => {
     await replay(TB)
     expect(await timebaseOf()).toEqual(TB)

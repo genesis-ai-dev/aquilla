@@ -86,6 +86,10 @@ export function planLinkTimebase({
   recorded: RecordedTimebase | null | undefined
 }): LinkTimebasePlan | null {
   if (recorded) return null
+  // A line of an imported recording or film keeps its source cut; its
+  // visible span is a separate subtitle span (applyRetimeSubtitle). Such a
+  // file is not what this corrects, so it is left alone.
+  if (lines.some((l) => l.medium === "media")) return null
   const mine = lines.filter(timed)
   const theirs = referenceLines.filter(timed)
   if (mine.length === 0 || theirs.length === 0) return null
@@ -125,8 +129,10 @@ export interface TimebaseStepContext {
   mayMoveTimes(): boolean
   /** A line's own start and end (ms), or null when it is gone or untimed. */
   readTiming(cellId: string): LineTiming | null
-  /** Move these lines, as ordinary line retimes. False when refused. */
-  retime(fileId: string, moves: ReadonlyArray<{ cellId: string } & LineTiming>): Promise<boolean>
+  /** Move these lines, as ordinary line retimes. Resolves the lines the
+   *  server refused (empty when all landed or are still queued offline), or
+   *  null when nothing could be sent at all. */
+  retime(fileId: string, moves: ReadonlyArray<{ cellId: string } & LineTiming>): Promise<ReadonlySet<string> | null>
   /** Record (or, with null, remove) the file's correction. */
   writeTimebase(fileId: string, timebase: RecordedTimebase | null): Promise<void>
 }
@@ -151,18 +157,23 @@ export async function correctTimebaseOnLink(
   if (!ctx.mayMoveTimes()) return null
   const plan = planLinkTimebase(args)
   if (!plan) return null
-  const ok = await ctx.retime(args.fileId, plan.moves.map((m) => ({ cellId: m.cellId, ...m.after })))
-  if (!ok) return null
-  // The step first: the times have moved, so Undo must reach them even if
-  // the record below fails to save (the check then reads aligned anyway).
+  const refused = await ctx.retime(args.fileId, plan.moves.map((m) => ({ cellId: m.cellId, ...m.after })))
+  if (refused == null) return null
+  // The lines that did move are one step whatever happened to the rest, so
+  // Undo always reaches them. Recorded first, so a failed record below
+  // cannot strand them.
+  const landed = plan.moves.filter((m) => !refused.has(m.cellId))
+  if (landed.length === 0) return null
   recordStep<LinesTimebaseData>({
     kind: LINES_TIMEBASE_STEP,
-    data: { fileId: args.fileId, before: args.recorded ?? null, after: plan.timebase, moves: plan.moves },
+    data: { fileId: args.fileId, before: args.recorded ?? null, after: plan.timebase, moves: landed },
     labelKey: "editor.history.stepTimebase",
     fileId: args.fileId,
     fileName: args.fileName ?? null,
     lane: null,
   })
+  // A file only part-corrected is not recorded as corrected.
+  if (landed.length < plan.moves.length) return null
   try {
     await ctx.writeTimebase(args.fileId, plan.timebase)
   } catch (e) {
@@ -189,10 +200,12 @@ export function timebaseStepHandlers(ctx: TimebaseStepContext): Record<string, S
       else if (same(now, from)) writes.push({ cellId: m.cellId, ...to })
     }
     if (writes.length === 0) return { kind: "skipped", reason: gone === d.moves.length ? "gone" : "changed" }
-    if (!(await ctx.retime(d.fileId, writes))) return { kind: "failed", error: new Error("retime refused") }
+    const refused = await ctx.retime(d.fileId, writes)
+    if (refused == null || refused.size >= writes.length) return { kind: "failed", error: new Error("retime refused") }
     await ctx.writeTimebase(d.fileId, which === "undo" ? d.before : d.after)
-    return writes.length < d.moves.length
-      ? { kind: "done", partial: { skipped: d.moves.length - writes.length } }
+    const moved = writes.length - refused.size
+    return moved < d.moves.length
+      ? { kind: "done", partial: { skipped: d.moves.length - moved } }
       : { kind: "done" }
   }
   return {

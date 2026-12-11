@@ -28,7 +28,7 @@ beforeEach(async () => {
 afterEach(() => {
   delete env.ADMIN_TOTP_KEY
 })
-async function enroll() {
+async function enroll(stepOffset = 0) {
   expect(
     (await call("security/password-proof", { password: "correct password" }))
       .status,
@@ -38,7 +38,7 @@ async function enroll() {
   const s = (await r.json()) as { secret: string; generation: string }
   const confirm = await call("security/confirm", {
     generation: s.generation,
-    code: await totp(s.secret, Math.floor(Date.now() / 30000)),
+    code: await totp(s.secret, Math.floor(Date.now() / 30000) + stepOffset),
   })
   expect(confirm.status).toBe(200)
   const codes = (await confirm.json()) as { recoveryCodes: string[] }
@@ -53,6 +53,83 @@ async function enroll() {
   return { ...s, ...codes }
 }
 describe("account security", () => {
+  it("approves the existing authenticator once and revokes its admin grants on rotation", async () => {
+    const originalAdmins = env.ADMIN_EMAILS
+    env.ADMIN_EMAILS = "alice@example.com"
+    const admin = (path: string, body?: object, token = jwt) =>
+      app.request(
+        `/api/v2/admin/${path}`,
+        {
+          method: body ? "POST" : "GET",
+          headers: authHeader(token),
+          ...(body && { body: JSON.stringify(body) }),
+        },
+        env,
+      )
+    try {
+      const account = await enroll(-1)
+      expect(await (await admin("totp")).json()).toMatchObject({
+        availableAccountGeneration: account.generation,
+      })
+      const { devCode } = (await (
+        await admin("elevation/request", {})
+      ).json()) as { devCode: string }
+      const step = Math.floor(Date.now() / 30000)
+      const code = await totp(account.secret, step)
+      expect((await admin("totp/account", { code })).status).toBe(403)
+      expect(
+        (
+          await admin("elevation/approve-account", {
+            code: devCode,
+            approveAccount: { generation: account.generation, code },
+          })
+        ).status,
+      ).toBe(200)
+      expect(await (await admin("me")).json()).toMatchObject({ elevated: true })
+      const other = await jwtFor("alice", Math.floor(Date.now() / 1000) - 60)
+      expect(await (await admin("me", undefined, other)).json()).toMatchObject({
+        elevated: false,
+      })
+      expect((await admin("elevation/request", {})).status).toBe(409)
+      expect((await admin("totp/account", { code }, other)).status).toBe(400)
+      expect(
+        (await admin("totp/account", { code: account.recoveryCodes[0] }, other))
+          .ok,
+      ).toBe(false)
+      expect(
+        (
+          await admin(
+            "totp/account",
+            { code: await totp(account.secret, step + 1) },
+            other,
+          )
+        ).status,
+      ).toBe(200)
+      expect(await (await admin("me", undefined, other)).json()).toMatchObject({
+        elevated: true,
+      })
+      expect(
+        (
+          await call("security/verify", {
+            code: account.recoveryCodes[0],
+            recovery: true,
+            regenerate: true,
+          })
+        ).status,
+      ).toBe(200)
+      expect(await (await admin("totp")).json()).toMatchObject({
+        enabled: false,
+        accountLinked: false,
+      })
+      expect(
+        await env.AQUILLA_PG.prepare(
+          "SELECT 1 FROM admin_elevations WHERE user_id=1",
+        ).first(),
+      ).toBeNull()
+    } finally {
+      env.ADMIN_EMAILS = originalAdmins
+    }
+  })
   it("requires primary proof for setup and protects settings without blocking normal login", async () => {
     expect((await call("security/setup", {})).status).toBe(403)
     const s = await enroll()

@@ -54,8 +54,12 @@ function ElevationGate({
   compact?: boolean
 }) {
   const [method, setMethod] = useState<
-    "loading" | "email" | "totp" | "recovery" | "error"
+    "loading" | "account" | "email" | "totp" | "recovery" | "error"
   >("loading")
+  const [accountGeneration, setAccountGeneration] = useState<string | null>(
+    null,
+  )
+  const [approvalEmailCode, setApprovalEmailCode] = useState("")
   const [phase, setPhase] = useState<"request" | "verify">("request")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -66,10 +70,11 @@ function ElevationGate({
   useEffect(() => {
     alive.current = true
     let active = true
-    void adminTotp<{ enabled: boolean }>(jwt)
+    void adminTotp<{ enabled: boolean; accountLinked?: boolean; availableAccountGeneration?: string }>(jwt)
       .then((s) => {
         if (active) {
-          setMethod(s.enabled ? "totp" : "email")
+          setAccountGeneration(s.availableAccountGeneration ?? null)
+          setMethod(s.accountLinked ? "account" : s.enabled ? "totp" : "email")
           if (s.enabled) setPhase("verify")
         }
       })
@@ -114,7 +119,22 @@ function ElevationGate({
       setBusy(true)
       setError(null)
       try {
-        if (method === "email") await verifyAdminElevation(jwt, nextCode)
+        if (method === "email" && accountGeneration) {
+          setApprovalEmailCode(nextCode)
+          setMethod("account")
+          setCode("")
+          setNotice(null)
+          setDevelopmentCode(null)
+          return
+        }
+        if (method === "account" && accountGeneration) {
+          await verifyAdminElevation(jwt, approvalEmailCode, {
+            generation: accountGeneration,
+            code: nextCode,
+          })
+        } else if (method === "account")
+          await adminTotp(jwt, "account", { code: nextCode })
+        else if (method === "email") await verifyAdminElevation(jwt, nextCode)
         else
           await adminTotp(jwt, "verify", {
             code: nextCode,
@@ -128,7 +148,7 @@ function ElevationGate({
         setBusy(false)
       }
     },
-    [jwt, onElevated, method],
+    [jwt, onElevated, method, accountGeneration, approvalEmailCode],
   )
 
   return (
@@ -150,9 +170,15 @@ function ElevationGate({
         Admin verification required
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        {method === "totp" || method === "recovery"
-          ? "Verify with your authenticator or a single-use recovery code."
-          : description}
+        {method === "account"
+          ? "Enter the 6-digit code from your account authenticator."
+          : accountGeneration && method === "email"
+            ? "Approve your existing authenticator for admin actions. Confirm your email once, then enter your authenticator code."
+            : method === "totp" || method === "recovery"
+              ? "Verify with your authenticator or a single-use recovery code."
+              : method === "email"
+                ? description
+                : null}
       </p>
       {method === "loading" && <p>Loading verification options…</p>}
       {method === "error" && (
@@ -233,7 +259,23 @@ function ElevationGate({
             )}
           </div>
           {error && <p className="text-xs text-destructive">{error}</p>}
-          {method !== "email" ? (
+          {method === "account" ? (
+            accountGeneration && (
+              <Button
+                variant="ghost"
+                disabled={busy}
+                onClick={() => {
+                  setMethod("email")
+                  setCode("")
+                  setError(null)
+                  setPhase("request")
+                  setApprovalEmailCode("")
+                }}
+              >
+                Start again with email
+              </Button>
+            )
+          ) : method !== "email" ? (
             <Button
               variant="ghost"
               disabled={busy}

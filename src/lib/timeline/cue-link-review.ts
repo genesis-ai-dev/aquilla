@@ -37,7 +37,7 @@
 // bracketing, since the analysis already did that work and discarding it would
 // be lossy. On episode 101 this holds back 2 of 655 pairings.
 
-import { cueSimilarity, dominantScript, planCueLinks, type LinkableCue } from "./cue-links"
+import { autoLinkable, cueSimilarity, dominantScript, planCueLinks, type CueLinkPlan, type LinkableCue } from "./cue-links"
 import type { CueLink } from "@/lib/sync/cell-links-read"
 
 /** Above this, identical-enough wording makes the pairing near-certain. */
@@ -251,4 +251,46 @@ export function reviewCueLinks({
       lowConfidence.length +
       crossScript.length,
   }
+}
+
+// ── Pairing without asking (Sam, Dec 11: "these should be autopaired too") ──
+//
+// What every auto-pairing path writes: the matcher's safe pairings
+// (`autoLinkable`), plus the review's "Almost certainly the same line" rows —
+// identical-enough wording, the only candidate in a hole the alignment left.
+// Those rows are found against the pairings, so each round's new pairs can
+// close another hole; it runs until nothing new turns up (a few rounds at
+// most). A pair a person said is not a pair is never written again. A person
+// can still unpair any of them afterwards.
+
+export interface AutoPairsArgs {
+  /** In document order. */
+  textCells: readonly LinkableCue[]
+  /** In document order. */
+  audioCues: readonly LinkableCue[]
+  /** Pairs a person has said are NOT pairs (subtitle side first). */
+  rejected?: readonly { fromCellId: string; toCellId: string }[]
+}
+
+const AUTO_PAIR_ROUNDS = 4
+
+export function autoPairs({ textCells, audioCues, rejected }: AutoPairsArgs): CueLinkPlan[] {
+  const declined = new Set((rejected ?? []).map((r) => key(r.fromCellId, r.toCellId)))
+  const out = autoLinkable(planCueLinks({ textCells, audioCues }))
+    .filter((p) => !declined.has(key(p.textCellId, p.cueCellId)))
+  const have = new Set(out.map((p) => key(p.textCellId, p.cueCellId)))
+  for (let round = 0; round < AUTO_PAIR_ROUNDS; round++) {
+    const links: CueLink[] = out.map((p) => ({
+      kind: "auto", fromFileId: "", fromCellId: p.textCellId, toFileId: "", toCellId: p.cueCellId,
+      origin: "auto", confidence: p.confidence,
+    }))
+    const fresh = reviewCueLinks({ textCells, audioCues, links, rejected }).confident
+      .filter((r) => !have.has(key(r.textCellId, r.cueCellId)) && !declined.has(key(r.textCellId, r.cueCellId)))
+    if (fresh.length === 0) break
+    for (const r of fresh) {
+      have.add(key(r.textCellId, r.cueCellId))
+      out.push({ textCellId: r.textCellId, cueCellId: r.cueCellId, confidence: r.similarity, basis: "words" })
+    }
+  }
+  return out
 }

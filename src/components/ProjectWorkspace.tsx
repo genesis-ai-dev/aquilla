@@ -398,7 +398,7 @@ import {
   buildProjectAwareMinter,
 } from "@/lib/sync/cqrs-bridge"
 import { canHarmonize, emitCastAssign, emitCellLabelSet, emitSourceCellCommit, emitCellHarmonize, emitSourceCellVisibilitySet, emitTargetCellCommit, emitTargetCellCommits, emitCellBacktranslationSet, emitCellGlossSet, emitFileRename, emitFileCorpusSet, emitFileReorder, emitFileDelete, emitFileRestore, emitCellValidate, emitCellAudioValidate, emitCellUnvalidate, emitCellAudioUnvalidate, emitCellAudioSelect, emitCellAudioDeselect, emitSourceCellRestore, emitCellRetime, emitCellLaneRetime, emitCellAudioTrim, emitCellAudioGain, emitCellAudioEven, emitCellAudioMeasure, emitCellAudioPlace, emitCellAudioCut, emitCellAudioUncut, emitCellAudioRemove, emitCellAudioRename, emitCellLinkSet, emitFileVideoSet, emitFileDeliversSet, emitFileReferencesSet, emitFileTimebaseSet, emitFileTimingSet, emitFileTrackSet, emitFileMilestoneSet, emitFileMilestoneRemove, emitTermCreate, emitTermUpdate, enqueueEvents } from "@/lib/sync/events-emit"
-import { autoLinkable, pairedLineCounts, planCueLinks } from "@/lib/timeline/cue-links"
+import { pairedLineCounts } from "@/lib/timeline/cue-links"
 import type { CharacterAssignmentPlan } from "@/lib/import/character-sheet"
 import { postSplitCastCopies, resolveCellEditingFloor, resolveTimingLocked } from "@/lib/sync/project-settings"
 import { buildCastRemovals, carriesCharacterSheetData } from "@/lib/import/cast-from-speakers"
@@ -407,7 +407,7 @@ import type { ResolveChoice } from "./timeline/CharacterCheckDrawer"
 import type { CueReconcilePlan } from "@/lib/import/cue-reconcile"
 import { diffCueLinks } from "@/lib/timeline/cue-link-diff"
 import { useFileCellLinks } from "@/hooks/useFileCellLinks"
-import { reviewCueLinks } from "@/lib/timeline/cue-link-review"
+import { autoPairs, reviewCueLinks } from "@/lib/timeline/cue-link-review"
 import { compareCharacterSources, resolutionKey, type ComparableCell } from "@/lib/timeline/character-agreement"
 import type { CharacterAgreement } from "@/lib/timeline/character-agreement"
 import type { CameraState } from "@/lib/sync/cells-read-types"
@@ -7170,10 +7170,11 @@ export function ProjectWorkspace() {
       try {
         toast.update(importToastId, { type: "loading", title: t("editor.timeline.audioCuesPairing") })
         // AQU-1147: fresh read at call time, no version dependency (see handleResolveCharacter).
-        const plans = autoLinkable(planCueLinks({
+        // Sam, Dec 11: with the near-certain review rows (autoPairs).
+        const plans = autoPairs({
           textCells: cellStore.getAllSummaries(),
           audioCues: uploaded.cues,
-        }))
+        })
         for (const plan of plans) {
           await emitCellLinkSet({
             projectId: project.id,
@@ -7405,12 +7406,12 @@ export function ProjectWorkspace() {
             // weak-wording match is surfaced in the review drawer instead —
             // nothing verified what those two lines say.
             // AQU-1147: fresh read at call time, no version dependency (see handleResolveCharacter).
-            wanted: autoLinkable(
-              planCueLinks({
-                textCells: cellStore.getAllSummaries(),
-                audioCues: cuesAfter,
-              }),
-            ),
+            // Sam, Dec 11: with the near-certain review rows (autoPairs).
+            wanted: autoPairs({
+              textCells: cellStore.getAllSummaries(),
+              audioCues: cuesAfter,
+              rejected: cueLinkRejections,
+            }),
             onlyCues: newCueIds,
           })
           const linkEdits = [
@@ -7464,7 +7465,7 @@ export function ProjectWorkspace() {
                   : "") })
     },
     [
-      project?.id, activeFile, audioCueSibling, audioCues, cueLinks, currentUsername,
+      project?.id, activeFile, audioCueSibling, audioCues, cueLinks, cueLinkRejections, currentUsername,
       getTokenForProjectFile, refreshAudioCues, refreshCueLinks, cellStore,
     ],
   )
@@ -15773,12 +15774,13 @@ export function ProjectWorkspace() {
       // AQU-1147: fresh read at call time, no version dependency (see handleResolveCharacter).
       const diff = diffCueLinks({
         current: pairLinks.index,
-        wanted: autoLinkable(
-          planCueLinks({
-            textCells: textCells ?? cellStore.getAllSummaries(),
-            audioCues: heard,
-          }),
-        ),
+        // Sam, Dec 11: with the near-certain review rows, and never a pair a
+        // person said is not one (autoPairs).
+        wanted: autoPairs({
+          textCells: textCells ?? cellStore.getAllSummaries(),
+          audioCues: heard,
+          rejected: pairLinks.rejected,
+        }),
       })
       for (const e of [
         ...diff.link.map((l) => ({ ...l, linked: true })),
@@ -15834,7 +15836,7 @@ export function ProjectWorkspace() {
     }
   }, [
     project?.id, activeFile, pairedReference, dubSubtitleCells, audioCues, pairSubtitlesId, pairDubId, pairLinkEnds,
-    pairLinks.index, pairLinks.rows, pairLinks.refresh, currentUsername, getTokenForProjectFile, cellStore,
+    pairLinks.index, pairLinks.rows, pairLinks.rejected, pairLinks.refresh, currentUsername, getTokenForProjectFile, cellStore,
   ])
 
   const referencesNowRef = useRef<(fileId: string) => string[] | undefined>(() => undefined)

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
+  DESKTOP_HOLD_REASON,
   catalogWaitHolds,
   classifyFiles,
   holdReason,
@@ -135,6 +136,20 @@ describe("planRelease", () => {
     const strict = planRelease({ openReleases: [], prs, now: NOW, policy: "strict" })
     expect(strict.cut).toBe(false)
     expect(strict.held.map((p) => p.why)).toEqual(["walk unknown", "walk partial", "walk fail"])
+  })
+
+  // 2026-12-11: a walk that left a claim for the real desktop app waits for
+  // a person. No bot walk can clear it and neither does the label, so the
+  // reason says who does.
+  it("holds a walk that needs the desktop app until a person's PASS, label or not", () => {
+    const prs = [pr(1, recent, { walk: "desktop" }), { ...pr(2, recent, { walk: "desktop" }), approved: true }, pr(3, recent, { walk: "PASS" })]
+    for (const policy of ["fail-only", "strict"] as const) {
+      const plan = planRelease({ openReleases: [], prs, now: NOW, policy })
+      expect(plan.prs.map((p) => p.number)).toEqual([3])
+      expect(plan.held.map((p) => [p.number, p.why])).toEqual([[1, DESKTOP_HOLD_REASON], [2, DESKTOP_HOLD_REASON]])
+    }
+    expect(planRelease({ openReleases: [], prs, now: NOW }).held).toEqual([])
+    expect(DESKTOP_HOLD_REASON).toBe("walk desktop, waits for a person to check the desktop app")
   })
 
   it("still lists the held PRs while a release is in flight", () => {
@@ -329,6 +344,7 @@ describe("walk policy", () => {
     ["unknown", false, true],
     ["partial", false, true],
     ["fail", true, true],
+    ["desktop", true, true],
   ])("%s: never holds under advisory; holds under fail-only %s, under strict %s", (walk, failOnly, strict) => {
     expect(walkHolds(walk, "advisory")).toBe(false)
     expect(walkHolds(walk)).toBe(false)

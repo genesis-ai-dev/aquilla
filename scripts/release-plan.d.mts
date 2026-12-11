@@ -56,7 +56,11 @@ export interface UnreleasedPr extends FileClassification {
   leftOut?: LeftOut
 }
 
-/** How a walk verdict is read: `advisory` (the default) holds on none, `fail-only` holds only a failed walk, `strict` anything but PASS or none. */
+/**
+ * How a walk verdict is read: `advisory` (the default) holds on none,
+ * `fail-only` holds a failed walk and a `desktop` one (a claim left for the
+ * real desktop app, which waits for a person), `strict` anything but PASS or none.
+ */
 export type WalkPolicy = "advisory" | "fail-only" | "strict"
 export const WALK_POLICIES: WalkPolicy[]
 export const DEFAULT_WALK_POLICY: WalkPolicy
@@ -78,8 +82,12 @@ export function prHolds(pr: Pick<UnreleasedPr, "areas" | "walk" | "approved" | "
 /** The hold reason of a direct commit the line does not pick by itself. */
 export const NOT_A_PR: string
 
+/** The hold reason of a `desktop` walk: it names who clears it, since no bot walk can. */
+export const DESKTOP_HOLD_REASON: string
+
 /**
- * Why a held PR is held, for the notes: "touches <areas>" or "walk <verdict>".
+ * Why a held PR is held, for the notes: "touches <areas>", "walk <verdict>",
+ * or DESKTOP_HOLD_REASON for a `desktop` walk.
  * A direct commit: "not a PR", with "; touches <areas>" when it has holding areas.
  */
 export function holdReason(pr: Pick<UnreleasedPr, "walk" | "areas" | "gates" | "direct" | "approved">): string

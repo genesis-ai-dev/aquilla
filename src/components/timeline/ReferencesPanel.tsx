@@ -18,7 +18,7 @@
 // this file there.
 
 import { useState } from "react"
-import { ClipboardCheck, Link2, Plus, RefreshCw, Users, X } from "lucide-react"
+import { ArrowDownToLine, ClipboardCheck, Link2, Plus, RefreshCw, Users, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -50,6 +50,9 @@ export interface OutgoingReference {
    *  pairings disagree (null while one of the two files has no characters).
    *  Only on the reference lined up with, for someone who may. */
   checkCharacters?: { open: number | null; onOpen(): void }
+  /** Sam, Dec 11: "Pull linked text into empty lines" on the reference linked
+   *  with, until a first pull is done (the file menu keeps it after). */
+  pull?: { disabled: boolean; onOpen(): void }
 }
 
 export interface ReferringFile {
@@ -188,10 +191,16 @@ export function ReferencesPanel({ refersTo, referredBy, add }: ReferencesPanelPr
               {/* Question 267 (Sam, Dec 9): the checks live on the reference,
                   in one small menu: how the lines are lined up, and the
                   characters across the pairings. */}
+              {r.pull && (
+                <Button type="button" size="xs" variant="outline" className="ms-auto" disabled={r.pull.disabled} onClick={r.pull.onOpen} data-testid={`references-pull-${r.id}`}>
+                  <ArrowDownToLine />
+                  {t("editor.dub.pullLinked")}
+                </Button>
+              )}
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
-                    <Button type="button" size="xs" variant="outline" className="relative ms-auto" data-testid={`references-check-${r.id}`}>
+                    <Button type="button" size="xs" variant="outline" className={cn("relative", !r.pull && "ms-auto")} data-testid={`references-check-${r.id}`}>
                       <ClipboardCheck />
                       {t("editor.references.check")}
                       {(r.checkCharacters?.open ?? 0) > 0 && (

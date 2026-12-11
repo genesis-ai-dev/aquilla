@@ -21890,6 +21890,11 @@ export function ProjectWorkspace() {
         ...(paired && !audioCueSibling && (project?.syncRole?.level ?? 0) >= ROLE.PROJECT_LEAD
           ? { checkCharacters: { open: characterAgreement ? characterAgreement.open.length : null, onOpen: () => { setReferencesMenu(CLOSED_FILE_REFERENCES_MENU); openCharacterCheck() } } }
           : {}),
+        // Sam, Dec 11: the pull is offered here too until a first one is done
+        // (same window, same rule as the file menu's).
+        ...(paired && dubLinked.pulled.size === 0
+          ? { pull: { disabled: laneWriteFrozen || cellsLoading || !dubPullReady || !canPerform("target.cell.commit", project?.syncRole?.level ?? null), onOpen: () => { setReferencesMenu(CLOSED_FILE_REFERENCES_MENU); void openDubPullWindow() } } }
+          : {}),
       }
     }),
     referredBy: fileRefs.referredBy.map((f) => ({ id: f.id, name: fileDisplayName(f) })),

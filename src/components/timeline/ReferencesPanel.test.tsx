@@ -49,6 +49,24 @@ describe("ReferencesPanel", () => {
     expect(screen.queryByTestId("references-check-characters-x")).toBeNull()
   })
 
+  // Sam, Dec 11: until a first pull, the reference linked with offers it.
+  it("the reference linked with offers Pull linked text when asked to; others don't", () => {
+    const onPull = vi.fn()
+    render(<ReferencesPanel refersTo={[
+      out({ lineUp: { toReview: 0, onOpen: vi.fn() }, pull: { disabled: false, onOpen: onPull } }),
+      out({ id: "x", name: "Script", lineUp: { toReview: null, onOpen: vi.fn() } }),
+    ]} referredBy={[]} add={null} />)
+    fireEvent.click(screen.getByTestId("references-pull-s"))
+    expect(onPull).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId("references-pull-s").textContent).toBe("Pull linked text")
+    expect(screen.queryByTestId("references-pull-x")).toBeNull()
+  })
+
+  it("a pull that can't run yet is shown greyed", () => {
+    render(<ReferencesPanel refersTo={[out({ lineUp: { toReview: 0, onOpen: vi.fn() }, pull: { disabled: true, onOpen: vi.fn() } })]} referredBy={[]} add={null} />)
+    expect((screen.getByTestId("references-pull-s") as HTMLButtonElement).disabled).toBe(true)
+  })
+
   it("says when the other file could not be read", () => {
     render(<ReferencesPanel refersTo={[out({ status: "error" })]} referredBy={[]} add={null} />)
     expect(screen.getByTestId("references-status").textContent).toBe("Couldn't read it")

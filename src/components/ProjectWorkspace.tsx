@@ -165,6 +165,7 @@ import { consumeMediaImportSeed, type MediaImportSeed } from "@/lib/audio/auto-t
 import { warmFileDubs } from "@/lib/audio/warm-dubs"
 import { effectiveSourceText, projectedSourceValue, sourceCommitFields } from "@/lib/cell-text"
 import {
+  editorCellHref,
   focusedCommentFromSearchParams,
   openCommentsCellFromSearchParams,
   resolveDeepLinkLaneSelection,
@@ -486,7 +487,7 @@ import { NotSplitNoticeClip } from "@/components/timeline/NotSplitNotice"
 import { fmtCueClock } from "@/components/timeline/format"
 import type { TranscribeChoiceInfo } from "@/components/import/recording-choice-context"
 import { RecordingImportChoiceDialog } from "@/components/import/RecordingImportChoiceDialog"
-import { measureByDecodingMs, probeMediaDurationMs } from "@/lib/import"
+import { importedBookIdsForValidation, measureByDecodingMs, probeMediaDurationMs } from "@/lib/import"
 import { needsSplitNotice, sourceRecordingLine, uploadedFilmName } from "@/lib/timeline/recording-line"
 import { piecesFromCuts, planLineSplit, splitRecordingLine, splitStepData, untilSplitShows, writeLineWindow, writeLineWords, writeSplitLineWords, type LineHeard, type LinePiece, type RecordingLine } from "@/lib/timeline/split-recording-line"
 import { cutsFromWords, loadLinePcm, pauseCuts, type LineAudio } from "@/lib/audio/recording-split"
@@ -739,6 +740,7 @@ import {
   type ValidateRunChoices,
 } from "@/lib/review/batch-file-options"
 import { BatchFileModal, type BatchFileModalRequest } from "@/components/batch/BatchFileModal"
+import { limitToPreviewedTargets, previewBookValidation } from "@/lib/review/book-validation-preview"
 import { BatchBooksDialog, type BatchBooksChoices, type BatchBooksDialogHandle, type BatchBooksRequest } from "@/components/batch/BatchBooksModal"
 import { listBatchBooks } from "@/lib/review/batch-books"
 import { WHOLE_BOOK, applyChapterScope, initialChapterScope } from "@/lib/review/batch-scope"
@@ -14156,7 +14158,7 @@ export function ProjectWorkspace() {
   /** AQU-2673: a header run across books hands the loop a summary it already
    *  built from files the cell store does not hold. Null on the open-file path. */
   const batchValidateOverrideRef = useRef<BatchValidateSummary | null>(null)
-  const batchBooksHistoryRef = useRef<{ fileId: string | null; fileName: string | null } | null>(null)
+  const batchBooksHistoryRef = useRef<{ fileId: string | null; fileName: string | null; onComplete?: () => void } | null>(null)
   const draftChoicesRef = useRef<DraftRunChoices>({
     includeEmpty: true,
     refreshAiDrafts: false,
@@ -14233,6 +14235,7 @@ export function ProjectWorkspace() {
       const projectId = project?.id
       if (summary.validatable.length === 0 || !projectId) {
         reportBatchValidate(summary, "workspace-action")
+        history?.onComplete?.()
         return
       }
       const chunks = chunksOf(summary.validatable, batchValidateChunk)
@@ -14320,6 +14323,7 @@ export function ProjectWorkspace() {
             chunkSize: batchValidateChunk,
             includedFlagged: batchValidateChoicesRef.current.includeFlaggedCells,
           })
+          history?.onComplete?.()
         } catch {
           // A throw part-way leaves SOME cells queued, so the message says the
           // run may be partial rather than inviting a blind retry.
@@ -14577,6 +14581,45 @@ export function ProjectWorkspace() {
     [cellSummaries, activeFileId],
   )
   const batchBooks = useMemo(() => listBatchBooks(project?.files ?? []), [project?.files])
+  const canValidateBooks = agentCaps.canValidate && !lanesPending && activeLaneDelivers !== "audio"
+  const prepareImportedBooks = useCallback(async () => {
+    const outcome = await holdBatchForSync({ flushNow: outboxFlushNow, onWaiting: () => {} })
+    if (outcome !== "timeout") return true
+    showBatchSyncTimeoutToast(t("editor.batch.syncTimedOutValidate"), null)
+    return false
+  }, [outboxFlushNow, t])
+  const clearImportedBookRoute = useCallback(() => {
+    if (!location.state?.importedBooks) return
+    const rest = { ...location.state }
+    delete rest.importedBooks
+    navigate(location.pathname + location.search, { replace: true, state: rest })
+  }, [location, navigate])
+
+  const readBook = useCallback(async (fileId: string) => {
+    if (!project) throw new Error(fileId)
+    const mint = await getTokenForProjectFile(project.id, fileId)
+    if (!mint.token) throw new Error(fileId)
+    return loadBookCells({ projectId: project.id, fileId, jwt: mint.token, lane: activeLane,
+      username: currentUsername, requiredValidations: validationCount })
+  }, [project, getTokenForProjectFile, activeLane, currentUsername, validationCount])
+
+  const readBookPreview = useCallback(async (fileId: string) => {
+    const cells = await readBook(fileId)
+    const flags = await openFlagsInBook({
+      cells, username: currentUsername, myScopes, activeLane, allowSelfValidation: project?.allowSelfValidation,
+      includeReadyCells: true, includeSignedByOthers: true, validationCount,
+      includeUntouchedAiDrafts: canIncludeUntouchedAiDrafts(project?.syncRole?.level ?? null),
+      projectRules: rules, rulesForCell: libraryLint.rulesForCell, libraryMayLint: libraryLint.signature !== "",
+    })
+    return { cells, options: {
+      ...workspaceBatchValidateOptions({ project, activeFileId: fileId, username: currentUsername, myScopes, activeLane }),
+      hasOpenFlags: (id: string) => flags.has(id),
+    } }
+  }, [readBook, currentUsername, myScopes, activeLane, project, validationCount, rules, libraryLint])
+
+  const jumpToBookCell = useCallback((fileId: string, cellId: string) => {
+    if (projectId) navigate(editorCellHref(projectId, fileId, cellId, activeLane, true))
+  }, [projectId, activeLane, navigate])
   const runAcrossBooks = useCallback((request: BatchBooksRequest, choices: BatchBooksChoices) => {
     if (!project) return
     const names = new Map(batchBooks.map((book) => [book.id, book.name]))
@@ -14616,54 +14659,26 @@ export function ProjectWorkspace() {
           })
         }
         const byFile = new Map<string, Awaited<ReturnType<typeof loadBookCells>>>()
-        // Unresolved checks are collected per book after the dialog has closed,
-        // while this loading toast is still up. The open book already has its
-        // flags. With the box on, no book is checked.
-        const leaveFlaggedOut = request === "validate" && !choices.includeFlaggedCells
-        const flagged = leaveFlaggedOut ? new Set<string>() : null
+        let remainingCell: { fileId: string; cellId: string } | undefined
+        const flagged = new Set<string>()
         for (const fileId of choices.fileIds) {
           toast.update(readingId, {
             type: "loading",
             title: t("editor.batchBooks.reading", { name: names.get(fileId) ?? "" }),
           })
-          let cells
-          // After a wait the open book's store can still show the signature
-          // that just synced away, until the next render. Read the server.
-          if (fileId === activeFileId && outcome !== "synced") {
-            cells = getActiveCells().filter((cell) => cell.fileId === fileId)
-            if (flagged) {
-              for (const id of flaggedCellIds()) flagged.add(id)
+          if (request === "validate") {
+            const { cells, options } = await readBookPreview(fileId)
+            const remaining = previewBookValidation({ cells, options }, choices, choices.expectedTargets).firstRemaining
+            if (remaining && !remainingCell) remainingCell = { fileId, cellId: remaining }
+            byFile.set(fileId, cells)
+            for (const cell of cells) {
+              if (options.hasOpenFlags(cell.id)) flagged.add(cell.id)
             }
           } else {
-            const mint = await getTokenForProjectFile(project.id, fileId)
-            if (!mint.token) throw new Error(names.get(fileId) ?? fileId)
-            cells = await loadBookCells({
-              projectId: project.id,
-              fileId,
-              jwt: mint.token,
-              lane: activeLane,
-              username: currentUsername,
-              requiredValidations: validationCount,
-            })
-            if (flagged) {
-              const found = await openFlagsInBook({
-                cells,
-                username: currentUsername,
-                myScopes,
-                activeLane,
-                allowSelfValidation: project.allowSelfValidation,
-                includeReadyCells: choices.includeReadyCells,
-                includeSignedByOthers: choices.includeSignedByOthers,
-                validationCount,
-                includeUntouchedAiDrafts: choices.includeUntouchedAiDrafts,
-                projectRules: rules,
-                rulesForCell: libraryLint.rulesForCell,
-                libraryMayLint: libraryLint.signature !== "",
-              })
-              for (const id of found) flagged.add(id)
-            }
+            byFile.set(fileId, fileId === activeFileId && outcome !== "synced"
+              ? getActiveCells().filter(cell => cell.fileId === fileId)
+              : await readBook(fileId))
           }
-          byFile.set(fileId, cells)
         }
         if (readingId) toast.close(readingId)
         if (request === "draft") {
@@ -14699,9 +14714,7 @@ export function ProjectWorkspace() {
               activeLane,
             }),
             hasTarget: true,
-            ...(flagged
-              ? { hasOpenFlags: (cellId: string) => flagged.has(cellId) }
-              : {}),
+            hasOpenFlags: (id: string) => flagged.has(id),
             includeReadyCells: choices.includeReadyCells,
             includeSignedByOthers: choices.includeSignedByOthers,
             includeUntouchedAiDrafts: choices.includeUntouchedAiDrafts,
@@ -14715,11 +14728,18 @@ export function ProjectWorkspace() {
           includeFlaggedCells: choices.includeFlaggedCells,
           chapter: WHOLE_BOOK,
         }
-        batchValidateOverrideRef.current = summary
+        batchValidateOverrideRef.current = limitToPreviewedTargets(summary, choices.expectedTargets)
         const firstId = choices.fileIds[0] ?? null
         batchBooksHistoryRef.current = choices.fileIds.length > 1
           ? { fileId: firstId, fileName: t("editor.batchBooks.historyName", { count: choices.fileIds.length }) }
           : { fileId: firstId, fileName: names.get(firstId ?? "") ?? null }
+        if (remainingCell) {
+          const { fileId, cellId } = remainingCell
+          batchBooksHistoryRef.current.onComplete = () => {
+            toast.add({ title: t("editor.batchBooks.workInBook", { name: names.get(fileId) ?? fileId }),
+              actionProps: { children: t("editor.batchBooks.goToCell"), onClick: () => jumpToBookCell(fileId, cellId) } })
+          }
+        }
         workspaceActions.find((action) => action.id === "batch-validate")?.run(actionCtx, actionArgs)
       } catch (err) {
         if (readingId) toast.close(readingId)
@@ -14730,7 +14750,7 @@ export function ProjectWorkspace() {
         })
       }
     })()
-  }, [project, batchBooks, activeFileId, getActiveCells, getTokenForProjectFile, activeLane, currentUsername, validationCount, completeBatch, myScopes, flaggedCellIds, rules, libraryLint, actionCtx, actionArgs, outboxFlushNow, t])
+  }, [project, batchBooks, activeFileId, getActiveCells, readBook, readBookPreview, jumpToBookCell, activeLane, currentUsername, completeBatch, myScopes, actionCtx, actionArgs, outboxFlushNow, t])
   /**
    * Batch validate text and Draft AI text. Same wait as the book runs: the
    * confirm button has been pressed, and a pending edit must land before the
@@ -14858,12 +14878,12 @@ export function ProjectWorkspace() {
     })()
   }, [project, activeFileId, outboxFlushNow, getTokenForProjectFile, activeLane, currentUsername, validationCount, completeBatch, myScopes, rules, libraryLint, actionCtx, actionArgs, t])
   const booksMenuItems = useMemo((): OverflowMenuItem[] => {
-    if (!project || batchBooks.length < 2 || activeLaneDelivers === "audio") return []
+    if (!project || batchBooks.length === 0 || activeLaneDelivers === "audio") return []
     const level = project.syncRole?.level ?? null
     const items: OverflowMenuItem[] = [
       { id: "books-section", type: "label", label: t("editor.batchBooks.section") },
     ]
-    if (canPerform("cell.validate", level)) {
+    if (canValidateBooks) {
       items.push({
         id: "validate-books",
         label: t("editor.batchBooks.menuValidate"),
@@ -14871,7 +14891,7 @@ export function ProjectWorkspace() {
         onClick: () => booksDialogRef.current?.open("validate"),
       })
     }
-    if (canPerform("target.cell.commit", level)) {
+    if (batchBooks.length > 1 && canPerform("target.cell.commit", level)) {
       items.push({
         id: "draft-books",
         label: t("editor.batchBooks.menuDraft"),
@@ -14880,7 +14900,7 @@ export function ProjectWorkspace() {
       })
     }
     return items.length > 1 ? items : []
-  }, [project, batchBooks.length, activeLaneDelivers, t])
+  }, [project, batchBooks.length, activeLaneDelivers, canValidateBooks, t])
   /**
    * AQU-2507: the open-check-flag predicate the batch modal renders its
    * "Also validate N cells with open check flags" box from — the SAME question
@@ -20744,6 +20764,10 @@ export function ProjectWorkspace() {
         }
       }
     }
+    const importedBookIds = importedBookIdsForValidation(refs)
+    if (importedBookIds.length && canValidateBooks) {
+      booksDialogRef.current?.afterImport({ projectId: project.id, lane: importedLaneTag, ids: importedBookIds })
+    }
     optimisticFileIdsRef.current = new Set([
       ...optimisticFileIdsRef.current,
       ...refs.map((ref) => ref.id),
@@ -23051,6 +23075,9 @@ export function ProjectWorkspace() {
           identityToken={frontierSession?.jwt}
           alignReimportedIdml={alignReimportedIdml}
           onImported={handleImported}
+          onTargetBooksImported={ids => {
+            if (canValidateBooks) booksDialogRef.current?.afterImport({ projectId: project.id, lane: activeLane, ids })
+          }}
           sourceCells={importSourceCells}
           ttsSettings={tts.settings}
           onCastUpdated={(patch) => tts.saveTts(patch)}
@@ -23397,6 +23424,15 @@ export function ProjectWorkspace() {
       )}
       {project && (
         <BatchBooksDialog
+          key={JSON.stringify([project.id, activeLane, currentUsername, canValidateBooks])}
+          projectId={project.id}
+          lane={activeLane}
+          canPromptAfterImport={canValidateBooks && !importOpen}
+          routeImport={location.state?.importedBooks}
+          clearRouteImport={clearImportedBookRoute}
+          prepareImportedBooks={prepareImportedBooks}
+          loadPreview={readBookPreview}
+          onJump={jumpToBookCell}
           ref={booksDialogRef}
           books={batchBooks}
           initialFileId={activeFileId}

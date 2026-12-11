@@ -52,12 +52,10 @@ describe("createReferenceLiveRefresher", () => {
 })
 
 describe("changesReferenceRead", () => {
-  it("any change to the file re-reads, except the echo of a pairing written here", () => {
-    expect(changesReferenceRead({ kind: "target.cell.commit", file: "s", ownWrite: false })).toBe(true)
-    expect(changesReferenceRead({ kind: "target.cell.commit", file: "s", ownWrite: true })).toBe(true)
-    expect(changesReferenceRead({ kind: "cell.retime", file: "s", ownWrite: false })).toBe(true)
-    expect(changesReferenceRead({ kind: "cell.link.set", file: "s", ownWrite: true })).toBe(false)
-    expect(changesReferenceRead({ kind: "cell.link.set", file: "s", ownWrite: false })).toBe(true)
-    expect(changesReferenceRead({ kind: "target.cell.commit", ownWrite: false })).toBe(false)
+  it("any change to a file re-reads it, the same person's on another device too", () => {
+    expect(changesReferenceRead({ kind: "target.cell.commit", file: "s" })).toBe(true)
+    expect(changesReferenceRead({ kind: "cell.retime", file: "s" })).toBe(true)
+    expect(changesReferenceRead({ kind: "cell.link.set", file: "s" })).toBe(true)
+    expect(changesReferenceRead({ kind: "target.cell.commit" })).toBe(false)
   })
 })

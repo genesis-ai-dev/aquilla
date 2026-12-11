@@ -3,7 +3,8 @@
 // the card only announces the drift and offers the existing action:
 //   - "N lines changed in {file} since your pull" → Pull again: the lines
 //     whose pulled text is no longer what their reference lines say (the
-//     per-line "subtitle changed" rule, `subtitleChangedSincePull`);
+//     per-line "subtitle changed" rule, `subtitleChangedSincePull`), counting
+//     only those still untouched, since those are what Pull again refills;
 //   - "N lines not paired" → Re-pair: pairings the auto-pairing would make
 //     where a line has no pair now (a line the reference gained, or one whose
 //     partner it lost). Re-pair from the card writes exactly these, so the
@@ -11,7 +12,7 @@
 //
 // Pure.
 
-import { linkedTextFor, subtitleChangedSincePull, type PullDubLine, type PullSubtitleLine } from "./pull-linked-text"
+import { linkedTextFor, pullAgainKind, subtitleChangedSincePull, type PullDubLine, type PullSubtitleLine } from "./pull-linked-text"
 import type { CueLinkPlan } from "@/lib/timeline/cue-links"
 
 export interface ChangedSincePullArgs {
@@ -20,12 +21,16 @@ export interface ChangedSincePullArgs {
   pulled: ReadonlyMap<string, string>
   textForCue: ReadonlyMap<string, readonly string[]>
   subtitles: ReadonlyMap<string, PullSubtitleLine>
+  /** Only lines that still hold exactly what was pulled (what a card's Pull
+   *  again refills without asking). */
+  untouchedOnly?: boolean
 }
 
 /** The lines whose reference text changed since they were pulled, in order. */
-export function linesChangedSincePull({ lines, pulled, textForCue, subtitles }: ChangedSincePullArgs): string[] {
+export function linesChangedSincePull({ lines, pulled, textForCue, subtitles, untouchedOnly }: ChangedSincePullArgs): string[] {
   const out: string[] = []
   for (const line of lines) {
+    if (untouchedOnly && pullAgainKind({ text: line.translated, pulled: pulled.get(line.id) }) !== "untouched") continue
     if (subtitleChangedSincePull({
       text: line.translated,
       pulled: pulled.get(line.id),

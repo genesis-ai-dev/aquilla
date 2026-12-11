@@ -20,6 +20,12 @@ describe("linesChangedSincePull", () => {
     expect(linesChangedSincePull({ lines, pulled, textForCue, subtitles })).toEqual(["d1", "d3"])
   })
 
+  it("untouchedOnly: only lines still holding what was pulled (what the card's Pull again refills)", () => {
+    const pulled = new Map([["d1", "Hola"], ["d3", "Vámonos"]])
+    const lines = [{ id: "d1", translated: "Hola" }, { id: "d3", translated: "Vámonos ya" }]
+    expect(linesChangedSincePull({ lines, pulled, textForCue, subtitles, untouchedOnly: true })).toEqual(["d1"])
+  })
+
   it("a line never pulled, or emptied since, never counts", () => {
     const lines = [{ id: "d1", translated: "Hola" }, { id: "d3", translated: "" }]
     expect(linesChangedSincePull({ lines, pulled: new Map([["d3", "Vámonos"]]), textForCue, subtitles })).toEqual([])

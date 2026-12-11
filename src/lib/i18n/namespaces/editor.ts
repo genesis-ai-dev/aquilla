@@ -1155,10 +1155,6 @@ export const editor = defineNamespace({
       one: "Pulled {count} line again from {file}.",
       other: "Pulled {count} lines again from {file}.",
     }),
-    "editor.references.pullAgainEditedKept": plural({
-      one: "{count} line you edited since the pull keeps your words. It shows Pull again on the line.",
-      other: "{count} lines you edited since the pull keep your words. Each shows Pull again on the line.",
-    }),
     "editor.timeline.laneUntimed": "Untimed",
     "editor.timeline.laneUntimedSub": "no timecode yet",
     // AQU-2252 (Sam, Oct 29): an added track made a layer — music, sound
@@ -8893,12 +8889,6 @@ export const editor = defineNamespace({
       "editor.references.pullAgainDone": {
         description: "Toast after 'Pull again' on a reference's card refilled lines with the reference's new text.",
         placeholders: { count: "How many lines.", file: "The reference file's name (user content)." },
-      },
-      "editor.references.pullAgainEditedKept": {
-        description:
-          "Toast text after 'Pull again' on a reference's card: lines someone edited since the pull were not " +
-          "replaced; each such line has its own 'Pull again' button (which asks first).",
-        placeholders: { count: "How many lines." },
       },
       "editor.history.stepTimebase": {
         description:

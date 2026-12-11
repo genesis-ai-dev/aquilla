@@ -14,20 +14,16 @@
 export interface AppliedFrameLike {
   kind?: string
   file?: string
-  /** Set by the server when the write came from this person's own outbox. */
-  ownWrite: boolean
 }
 
 /**
- * Whether an applied event on `fileId` changes what a reference read holds.
- * Everything touching the file does, except the echo of a pairing written
- * here (that pairing was painted locally already; re-reading 500 lines for it
- * would be waste). A pairing someone else wrote still re-reads.
+ * Whether an applied event changes what a reference read holds: anything
+ * touching a file does. (No own-echo exception: the server knows the person,
+ * not the device, so skipping "own" writes would also skip what the same
+ * person did on their other device. The debounce keeps it to one re-read.)
  */
 export function changesReferenceRead(frame: AppliedFrameLike): boolean {
-  if (!frame.file) return false
-  if (frame.ownWrite && frame.kind === "cell.link.set") return false
-  return true
+  return Boolean(frame.file)
 }
 
 export interface ReferenceLiveRefresherOptions {

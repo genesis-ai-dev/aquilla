@@ -10828,7 +10828,7 @@ export function ProjectWorkspace() {
               if (msg.project === pid && msg.file && msg.cell) {
                 timelineTextRefreshRef.current(msg.file)
               }
-              if (msg.project === pid && changesReferenceRead({ kind: msg.kind, file: msg.file, ownWrite: isOwnWriteEcho(msg, currentUsername) })) {
+              if (msg.project === pid && changesReferenceRead({ kind: msg.kind, file: msg.file })) {
                 referenceChangedRef.current(msg.file!)
               }
               if (msg.file && msg.project === pid && (
@@ -12747,6 +12747,9 @@ export function ProjectWorkspace() {
   }, [pullAgainAsk, runDubPull, getActiveCell, t])
   // Sam, Dec 11: the reference card says how many pulled lines the
   // reference has changed under ("N lines changed in … since your pull").
+  // Only lines still holding what was pulled: those are what the card's Pull
+  // again refills. A line edited since keeps its own "subtitle changed ·
+  // Pull again" mark, which asks first.
   const dubChangedSincePull = useMemo(() => {
     if (!dubPullReady || dubLinked.pulled.size === 0) return NO_CHANGED_LINES
     return readAtVersion(cellStoreVersion, () => linesChangedSincePull({
@@ -12754,34 +12757,22 @@ export function ProjectWorkspace() {
       pulled: dubLinked.pulled,
       textForCue: dubLinked.links.textForCue,
       subtitles: dubLinked.subtitles,
+      untouchedOnly: true,
     }))
   }, [dubPullReady, dubLinked.pulled, dubLinked.links, dubLinked.subtitles, cellStore, cellStoreVersion])
-  /** The card's Pull again: every untouched changed line at once (one Undo
-   *  step); a line edited since its pull keeps its words and its own Pull
-   *  again, which asks first. */
+  /** The card's Pull again: those lines at once, as one Undo step. */
   const pullAgainChangedLines = useCallback(async () => {
     if (!pairedReference) return
     const fills: PullFill[] = []
-    let edited = 0
     for (const cellId of dubChangedSincePull) {
       const cell = getActiveCell(cellId)
-      if (!cell) continue
-      if (pullAgainKind({ text: cell.translated ?? "", pulled: dubPulledRef.current.get(cellId) }) !== "untouched") {
-        edited++
-        continue
-      }
+      // Edited in the meantime: it keeps its words (and its own mark).
+      if (!cell || pullAgainKind({ text: cell.translated ?? "", pulled: dubPulledRef.current.get(cellId) }) !== "untouched") continue
       const text = linkedTextFor(cellId, dubLinked.links.textForCue, dubLinked.subtitles)
       if (text.trim()) fills.push({ cellId, text })
     }
     const done = fills.length > 0 ? await runDubPull(fills, "again") : 0
-    const file = fileDisplayName(pairedReference)
-    if (done > 0 || edited > 0) {
-      toast.add({
-        type: done > 0 ? "success" : "info",
-        title: done > 0 ? t("editor.references.pullAgainDone", { count: done, file }) : t("editor.references.pullAgainEditedKept", { count: edited }),
-        ...(done > 0 && edited > 0 ? { description: t("editor.references.pullAgainEditedKept", { count: edited }) } : {}),
-      })
-    }
+    if (done > 0) toast.add({ type: "success", title: t("editor.references.pullAgainDone", { count: done, file: fileDisplayName(pairedReference) }) })
   }, [pairedReference, dubChangedSincePull, getActiveCell, dubLinked.links, dubLinked.subtitles, runDubPull, toast, t])
   const dubPulled = dubLinked.pulled
   const pullLinkedTextActions = useMemo<PullLinkedTextActions | undefined>(() => {
@@ -15953,20 +15944,22 @@ export function ProjectWorkspace() {
   // there are none yet it pairs them by time first (today's re-pair, one Undo
   // step), then opens the Pairings list. Never moves a time (Q96).
   const [lineUpOpen, setLineUpOpen] = useState(false)
+  const linkingAddRef = useRef<string | null>(null)
   const [removeReferenceAsk, setRemoveReferenceAsk] = useState<{ fileId: string; refId: string; name: string } | null>(null)
   const canLineUp = canPerform("cell.link.set", project?.syncRole?.level ?? null)
   // Sam, Dec 11: lines the auto-pairing would pair that have no pair now (the
   // reference gained or lost lines): "N lines not paired" on its card, and
-  // exactly what the card's Re-pair writes.
+  // exactly what the card's Re-pair writes. Worked out only while the cards
+  // are open (it runs the matcher; weak hardware), on the lines as they are.
   const dubUnpairedNew = useMemo(() => {
-    if (!canLineUp || !pairedReference || dubLineCount === 0) return NO_NEW_PAIRS
+    if (!referencesMenu.open || !canLineUp || !pairedReference || dubLineCount === 0) return NO_NEW_PAIRS
     if (dubLinked.status !== "ready" || !dubLinked.linksLoaded || dubLinked.linksError) return NO_NEW_PAIRS
-    return newPairsForUnpaired(
+    return readAtVersion(cellStoreVersion, () => newPairsForUnpaired(
       autoPairs({ textCells: dubSubtitleCells, audioCues: cellStore.getAllSummaries(), rejected: dubLinked.rejected }),
       dubLinked.linkRows,
-    )
-  }, [canLineUp, pairedReference, dubLineCount, dubLinked.status, dubLinked.linksLoaded, dubLinked.linksError,
-    dubSubtitleCells, dubLinked.linkRows, dubLinked.rejected, cellStore])
+    ))
+  }, [referencesMenu.open, canLineUp, pairedReference, dubLineCount, dubLinked.status, dubLinked.linksLoaded, dubLinked.linksError,
+    dubSubtitleCells, dubLinked.linkRows, dubLinked.rejected, cellStore, cellStoreVersion])
   // The line-up to finish once that reference's pairings are read. Cleared as
   // soon as another file opens, so it never fires later.
   const pendingLineUpRef = useRef<{ target: string; ref: string } | null>(null)
@@ -22100,9 +22093,13 @@ export function ProjectWorkspace() {
       // it runs the same link step as "Link with a reference file…" (timings
       // checked and corrected, then paired). Later ones are only added.
       onAdd: (id) => {
-        if (shouldLinkOnAdd({ referenceCount: fileRefs.refersTo.length, mayLink: canLineUp, hasCueSibling: Boolean(audioCueSibling) })) {
+        // A second add before the first has landed counts the first too, so
+        // only one of them links.
+        const count = Math.max(fileRefs.refersTo.length, linkingAddRef.current === activeFileId ? 1 : 0)
+        if (shouldLinkOnAdd({ referenceCount: count, mayLink: canLineUp, hasCueSibling: Boolean(audioCueSibling) })) {
           setReferencesMenu(CLOSED_FILE_REFERENCES_MENU)
-          void startLineUp(id)
+          linkingAddRef.current = activeFileId
+          void startLineUp(id).finally(() => { if (linkingAddRef.current === activeFileId) linkingAddRef.current = null })
         } else {
           void changeReferences(activeFileId, "add", id)
         }

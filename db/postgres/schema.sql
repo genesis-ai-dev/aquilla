@@ -1621,6 +1621,9 @@ CREATE INDEX idx_cells_validated ON cells(project_id, file_id, side, validated);
 CREATE INDEX idx_cells_upstream_event ON cells(upstream_event_id) WHERE upstream_event_id IS NOT NULL;
 -- FTS replacement: GIN over the generated tsvector.
 CREATE INDEX idx_cells_value_tsv ON cells USING GIN (value_tsv);
+-- AQU-2917 (0222): a file belongs to one project. Without this the planner
+-- expects about one line per file and picks nested loops over whole files.
+CREATE STATISTICS cells_file_project (dependencies) ON project_id, file_id FROM cells;
 CREATE INDEX idx_checkpoints_file ON checkpoints(file_id, created_at);
 CREATE INDEX idx_checkpoints_project ON checkpoints(project_id, created_at);
 CREATE INDEX comments_project_scope ON comments(project_id, scope_kind, file_id, cell_id);

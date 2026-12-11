@@ -521,8 +521,9 @@ UI chrome that used to be one smoke file per click is covered under
 - Caption tracks becoming a linked video's rows (AQU-1566, Sam's option b). The
   attach-as-rows journey itself is smoke row 31 above. What is RTL/unit only: the
   rows-mode decision (`lib/editor/linked-video-empty-state.test.ts`: only once the
-  rows have loaded cleanly), the dialog's rows mode and the destinations it stops
-  offering once the file has rows (`import/ImportTimelineTextDialog.test.tsx`, `lib/import/caption-destinations.test.ts`), the
+  rows have loaded cleanly), the dialog's rows mode and its reference mode (a file
+  with rows takes a caption file as a reference, Sam Dec 11;
+  `import/ImportTimelineTextDialog.test.tsx`), the
   empty state's Attach captions and one "Use (track) as this file's rows" button per
   source caption track for maintainers, and a Viewer keeping only Open Media view
   (`EditorTable.mediaEmptyState.test.tsx`), the track menu's "Use as this file's rows"

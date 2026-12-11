@@ -215,7 +215,7 @@ interface DubPullStepData {
 }
 import { useTimelineTextCells } from "@/hooks/useTimelineTextCells"
 import {
-  createCaptionRowsImporter, createTrackRowsPromoter, importTimelineTextTrack,
+  createCaptionRowsImporter, createTrackRowsPromoter,
   isRowsAlreadyThereRefusal,
 } from "@/lib/import/timeline-text"
 import { sourceClipAudioForCell } from "@/lib/audio/track-audio"
@@ -525,7 +525,7 @@ import { NotSplitNoticeClip } from "@/components/timeline/NotSplitNotice"
 import { fmtCueClock } from "@/components/timeline/format"
 import type { TranscribeChoiceInfo } from "@/components/import/recording-choice-context"
 import { RecordingImportChoiceDialog } from "@/components/import/RecordingImportChoiceDialog"
-import { measureByDecodingMs, probeMediaDurationMs } from "@/lib/import"
+import { importFile, measureByDecodingMs, probeMediaDurationMs } from "@/lib/import"
 import { needsSplitNotice, sourceRecordingLine, uploadedFilmName } from "@/lib/timeline/recording-line"
 import { piecesFromCuts, planLineSplit, splitRecordingLine, splitStepData, untilSplitShows, writeLineWindow, writeLineWords, writeSplitLineWords, type LineHeard, type LinePiece, type RecordingLine } from "@/lib/timeline/split-recording-line"
 import { cutsFromWords, loadLinePcm, pauseCuts, type LineAudio } from "@/lib/audio/recording-split"
@@ -597,7 +597,6 @@ import { ConfirmActionDialog as ConfirmActionDialogImpl } from "./ConfirmActionD
 import { LinkVideoTimingDialog as LinkVideoTimingDialogImpl } from "./timeline/LinkVideoTimingDialog"
 import { LinkVideoUrlDialog as LinkVideoUrlDialogImpl } from "./timeline/LinkVideoUrlDialog"
 import { ImportAudioVttDialog as ImportAudioVttDialogImpl } from "./timeline/ImportAudioVttDialog"
-import { captionTrackDestinations } from "@/lib/import/caption-destinations"
 import { UseTrackAsRowsDialog } from "./timeline/UseTrackAsRowsDialog"
 import type { MediaTextSource } from "@/lib/import/media-cues"
 import { ImportSubtitlesDialog as ImportSubtitlesDialogImpl } from "./timeline/ImportSubtitlesDialog"
@@ -6082,11 +6081,11 @@ export function ProjectWorkspace() {
    *  looks like the matcher did nothing. */
   const [cueLinksPending, setCueLinksPending] = useState(false)
   const [importAudioVttOpen, setImportAudioVttOpen] = useState(false)
-  const [captionDialogFileId, setCaptionDialogFileId] = useState<string | null>(null)
-  /** AQU-1566: whether that dialog adds the captions as the file's rows. Fixed
-   *  when it opens, so the rows that a successful save brings in cannot flip
-   *  the dialog to track mode under the person's cursor. */
-  const [captionDialogRows, setCaptionDialogRows] = useState(false)
+  /** The caption dialog, for the file it was opened on. "rows" (AQU-1566): the
+   *  captions become an empty linked video's own rows. "reference" (Sam,
+   *  Dec 11; Attach captions retired): they come in as their own file and are
+   *  linked to this one as a reference. Fixed when it opens. */
+  const [captionDialog, setCaptionDialog] = useState<{ fileId: string; mode: "rows" | "reference" } | null>(null)
   const captionRowsImportersRef = useRef(
     new WeakMap<MediaTextSource, ReturnType<typeof createCaptionRowsImporter>>())
   /** AQU-1566: the caption track awaiting "Use as this file's rows"
@@ -6111,7 +6110,7 @@ export function ProjectWorkspace() {
   useEffect(() => {
     closeCueLinkDrawer()
     setCharacterCheckOpen(false)
-    setCaptionDialogFileId(null)
+    setCaptionDialog(null)
     setPendingTrackRows(null)
   }, [activeFileId, closeCueLinkDrawer])
   /** ONE DRAWER AT A TIME. They share a single 80-wide slot, and one of them is
@@ -16122,6 +16121,22 @@ export function ProjectWorkspace() {
   }, [activeFileId, cellsLoading, editorFirstPaint, cellSummaries, pairedReference, dubLinked.status,
     dubLinked.linksLoaded, dubLinked.linksError, dubLinked.linkRows.length, handleRepairAllCueLinks,
     canLineUp, lineUpNonce, cellStore, dubSubtitleCells, activeFile?.audioVttTimebase, announceTimebase])
+  // Add captions as a reference (Sam, Dec 11): once the caption file is in,
+  // it is added exactly as "Add a reference" adds a file: the first reference,
+  // for someone who may pair lines, runs the link step (timings checked and
+  // corrected, then paired); otherwise it is only added. Read through a ref,
+  // because the import awaited the server and the file may have changed.
+  const addCaptionReferenceRef = useRef<(fileId: string, refId: string) => void>(() => {})
+  addCaptionReferenceRef.current = (fileId, refId) => {
+    const count = Math.max(fileRefs.refersTo.length, linkingAddRef.current === fileId ? 1 : 0)
+    if (fileId === activeFileId
+      && shouldLinkOnAdd({ referenceCount: count, mayLink: canLineUp, hasCueSibling: Boolean(audioCueSibling) })) {
+      linkingAddRef.current = fileId
+      void startLineUp(refId).finally(() => { if (linkingAddRef.current === fileId) linkingAddRef.current = null })
+    } else {
+      void changeReferences(fileId, "add", refId)
+    }
+  }
   // COMEANDSEE batch 1 (M1/D2, board 9): the row of the reference lined up
   // with — its lines, read-only and silent, the selected line's pairs ringed,
   // and the readout "Line 19 · 85". Absent until its lines are read (offline:
@@ -17449,9 +17464,10 @@ export function ProjectWorkspace() {
   const captionRowsMode = captionsBecomeRows(linkedVideoEmptyState, {
     loading: cellsLoading, failed: Boolean(cellsError),
   })
+  // Only an empty linked video takes captions as its rows; a caption file for
+  // any other file is added as a reference (the ⋯ menu's own item).
   const openCaptionDialog = useCallback((fileId: string) => {
-    setCaptionDialogRows(captionRowsMode)
-    setCaptionDialogFileId(fileId)
+    if (captionRowsMode) setCaptionDialog({ fileId, mode: "rows" })
   }, [captionRowsMode])
   const handleAttachCaptionsAsRows = useCallback(() => {
     if (activeFileId) openCaptionDialog(activeFileId)
@@ -17822,8 +17838,8 @@ export function ProjectWorkspace() {
    * govern. It needs Project Lead on EVERY empty media file, not only a
    * linked video's, because the clip is stored as the file's source audio.
    */
-  const { offerCaptionRows, canImportCaptions, canUploadSourceMedia, offerVideoSoundRows, sourceMediaNote: sourceMediaNoteKind } = mediaEmptyGates({
-    roleLevel: project?.syncRole?.level, captionRowsMode, canEditTracks,
+  const { offerCaptionRows, canUploadSourceMedia, offerVideoSoundRows, sourceMediaNote: sourceMediaNoteKind } = mediaEmptyGates({
+    roleLevel: project?.syncRole?.level, captionRowsMode,
     linkedVideoUrl: activeFile?.coreMediaUrl,
     coversEveryLanguage: sourceAudioCoversEveryLanguage,
   })
@@ -21312,22 +21328,27 @@ export function ProjectWorkspace() {
         onClick: () => setImportCharactersOpen(true),
       })
     }
-    // Question 281 (Sam, Dec 10): Attach captions, Align script and Subtitles
-    // left the film's menu for here, under the character sheet, so they are
-    // reachable before a film is linked. Same gates as they had there: the
-    // project's "film and sources" setting, the Maintainer floor, and Align
-    // script and Subtitles only once the file has its recording / clip.
+    // Sam, Dec 11: Attach captions (a timeline-only caption track) is retired
+    // for References. In its place, the caption file comes in as its own file
+    // beside this one and is linked to it, as "Add a reference" links (the
+    // first reference runs the link step). Offered to whoever may both import
+    // a file and change references, on a file that can have references.
+    if (activeFile && activeReferenceFile && isListedFile(activeReferenceFile) && canEditReferences && canImportSource) {
+      fileRuns.push({
+        id: "add-captions-reference",
+        label: t("importExport.captionReference.menu"),
+        icon: Link2,
+        testId: "file-menu-add-captions-reference",
+        onClick: () => setCaptionDialog({ fileId: activeFile.id, mode: "reference" }),
+      })
+    }
+    // Question 281 (Sam, Dec 10): Align script and Subtitles left the film's
+    // menu for here, under the character sheet, so they are reachable before
+    // a film is linked. Same gates as they had there: the project's "film and
+    // sources" setting, the Maintainer floor, and only once the file has its
+    // recording / clip.
     if (activeFile && canManageSources && filmAndSourcesOn) {
       const trackEditingOff = t("editor.timeline.trackEditingOffHint")
-      fileRuns.push({
-        id: "attach-captions",
-        label: t("importExport.captionTrack.attach"),
-        icon: ClipboardCheck,
-        disabled: !canImportCaptions,
-        disabledReason: trackEditingOff,
-        testId: "file-menu-attach-captions",
-        onClick: () => openCaptionDialog(activeFile.id),
-      })
       if (alignmentClipUrl) {
         fileRuns.push({
           id: "align-script",
@@ -21514,11 +21535,12 @@ export function ProjectWorkspace() {
     return items
   }, [
     actionCtx,
-    // Question 281: the three rows that left the film's menu.
+    // Question 281: the rows that left the film's menu.
     filmAndSourcesOn,
-    canImportCaptions,
-    openCaptionDialog,
     alignmentClipUrl,
+    // Add captions as a reference.
+    canEditReferences,
+    canImportSource,
     canEditTracks,
     canExtractSubtitlesFromClip,
     timelineTextCellCount,
@@ -21828,6 +21850,9 @@ export function ProjectWorkspace() {
   async function handleImported(
     refs: FileReference[],
     inferredLanguages?: { sourceLanguage?: string; targetLanguage?: string; explicit?: boolean },
+    /** `open: false` keeps the open file open (a caption file added as its
+     *  reference). */
+    options?: { open?: boolean },
   ) {
     if (!project) return
     // The lane the rows were imported into, captured before the await: the
@@ -21981,7 +22006,7 @@ export function ProjectWorkspace() {
       optimisticFileIdsRef.current = new Set(next.map((file) => file.id))
       return next
     })
-    if (refs.length > 0) {
+    if (refs.length > 0 && options?.open !== false) {
       workspaceTabs.openFile(refs[0].id)
       // AQU (mp3 "unusable" report): a media import has no text cells, so the
       // Text lens greets the user with "No text segments in this file" — which
@@ -23220,7 +23245,7 @@ export function ProjectWorkspace() {
                       ? () => openCaptionDialog(activeFile.id) : undefined}
                     // AQU-1566: on a linked video with no rows the captions
                     // become its rows, which needs no track-editing switch.
-                    canImportCaptions={canImportCaptions}
+                    canImportCaptions={offerCaptionRows}
                     // Sam's D3: that same file, once its rows have loaded and
                     // there are none — the Source text lane says so with Attach
                     // captions inline, and the Source audio placeholder says it
@@ -24993,16 +25018,16 @@ export function ProjectWorkspace() {
           void handleImportAudioVtt(parsed, sourceFileName, timebase)
         }}
       />
-      {captionDialogFileId && activeFile?.id === captionDialogFileId && project && (
-        captionDialogRows ? (
+      {captionDialog && activeFile?.id === captionDialog.fileId && project && (
+        captionDialog.mode === "rows" ? (
           // AQU-1566 (Sam's option b): the captions become this linked video's
           // own rows. One staged file and one receipt per reviewed preview,
           // so pressing again after a failure never writes twice.
           <Suspense fallback={null}>
-          <ImportTimelineTextDialog key={`${captionDialogFileId}:rows`} mode="rows"
+          <ImportTimelineTextDialog key={`${captionDialog.fileId}:rows`} mode="rows"
             projectId={project.id} mediaName={activeFile.name} durationMs={captionMediaDurationMs}
             filmUrl={activeFile.coreMediaUrl}
-            onCancel={() => setCaptionDialogFileId(null)}
+            onCancel={() => setCaptionDialog(null)}
             onConfirm={async input => {
               if (!canManageSources) throw new Error(t("importExport.captionTrack.saveFailed"))
               // Keyed on the reviewed captions themselves: pressing again
@@ -25012,7 +25037,7 @@ export function ProjectWorkspace() {
               // The signal goes with each press, not with the cached importer,
               // so Cancel during a retry stops the retry.
               const importer = importers.get(input.source) ?? createCaptionRowsImporter({
-                projectId: project.id, fileId: captionDialogFileId, source: input.source,
+                projectId: project.id, fileId: captionDialog.fileId, source: input.source,
                 getToken: getTokenForFile,
               })
               importers.set(input.source, importer)
@@ -25034,29 +25059,35 @@ export function ProjectWorkspace() {
           />
           </Suspense>
         ) : (
+          // Sam, Dec 11 (Attach captions retired): the caption file comes in
+          // by today's import of one file, in the open file's folder, and is
+          // then linked to it as "Add a reference" links. The import is
+          // staged and published whole, so a failure leaves nothing behind
+          // and the review stays open to try again.
           <Suspense fallback={null}>
-          <ImportTimelineTextDialog key={captionDialogFileId}
+          <ImportTimelineTextDialog key={`${captionDialog.fileId}:reference`} mode="reference"
             projectId={project.id} mediaName={activeFile.name} durationMs={captionMediaDurationMs}
             filmUrl={activeFile.coreMediaUrl}
-            // AQU-1566: once the file has rows, its own Source text and Target
-            // text rows are not something a caption file may replace.
-            tracks={captionTrackDestinations(serverTimelineTracks.filter(track =>
-              track.kind === "source-subtitles" || track.kind === "target-subtitles",
-            ), cellSummaries.length > 0).map(track => ({
-              id: track.id, name: track.name, contentFileId: track.contentFileId,
-              segmentCount: track.contentFileId
-                ? timelineText.isLoading || timelineText.errors[track.contentFileId]
-                  ? null : timelineText.cellsByFile[track.contentFileId]?.length ?? null
-                : cellsLoading ? null : cellSummaries.length,
-            }))}
-            onCancel={() => setCaptionDialogFileId(null)}
-            onConfirm={async input => {
-              if (!canEditTracks) throw new Error(t("importExport.captionTrack.enableTracks"))
-              await importTimelineTextTrack({
-                ...input, projectId: project.id, anchorFileId: captionDialogFileId,
-                durationMs: captionMediaDurationMs, getToken: getTokenForFile,
-              })
-              await refresh()
+            onCancel={() => setCaptionDialog(null)}
+            onConfirm={async ({ file, prepared, signal }) => {
+              const targetId = captionDialog.fileId
+              const folder = activeFile.corpusMarker?.trim() || undefined
+              let refs: FileReference[]
+              try {
+                ({ refs } = await importFile(file, {
+                  projectId: project.id, author: currentUsername,
+                  sourceLanguage: activeSourceLanguage ?? "", targetLanguage: activeLaneTargetLanguage ?? "",
+                  targetLang: activeLane, getToken: getTokenForFile, signal,
+                }, { ...prepared, results: prepared.results.map((result) => ({ ...result, corpusMarker: folder })) }))
+              } catch (cause) {
+                if (signal.aborted) throw cause
+                console.warn("[caption-reference] import failed:", cause)
+                throw new Error(t("importExport.captionReference.failed"), { cause })
+              }
+              const ref = refs[0]
+              if (!ref) throw new Error(t("importExport.captionReference.failed"))
+              await handleImported(refs, undefined, { open: false })
+              addCaptionReferenceRef.current(targetId, ref.id)
             }}
           />
           </Suspense>

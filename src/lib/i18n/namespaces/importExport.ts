@@ -12,20 +12,8 @@ export const importExport = defineNamespace({
     "importExport.mediaPreview.embedded": "Embedded captions {number}",
     "importExport.mediaPreview.embeddedLanguage": "Embedded captions {number} ({language})",
     "importExport.captionTrack.attach": "Attach captions",
-    "importExport.captionTrack.enableTracks": "Enable track editing in Project settings",
     "importExport.captionTrack.title": "Attach captions to {name}",
-    "importExport.captionTrack.description": "Add captions as a new text track, or replace the content in an existing track.",
     "importExport.captionTrack.file": "Caption file",
-    "importExport.captionTrack.destination": "Destination track",
-    "importExport.captionTrack.new": "New caption track",
-    "importExport.captionTrack.name": "Track name",
-    "importExport.captionTrack.overwrite": plural({
-      one: "{count} segment in this track will be overwritten.",
-      other: "{count} segments in this track will be overwritten.",
-    }),
-    "importExport.captionTrack.consent": "Overwrite the existing content in this track",
-    "importExport.captionTrack.add": "Add caption track",
-    "importExport.captionTrack.replace": "Overwrite caption track",
     "importExport.captionTrack.invalidFile": "Choose a VTT, SRT, or SBV caption file.",
     "importExport.captionTrack.saveFailed": "Couldn't save this caption track.",
     // AQU-1566: on a linked video with no rows the same dialog adds the
@@ -36,6 +24,15 @@ export const importExport = defineNamespace({
     "importExport.captionTrack.addAsRows": "Add captions as rows",
     "importExport.captionTrack.rowsExist": "Someone already added rows to this file. They're showing now.",
     "importExport.captionTrack.rowsFailed": "Couldn't add these captions as rows. Try again.",
+    // Sam, Dec 11: Attach captions (a timeline-only caption track) is retired
+    // for References. A caption file comes in as its own file, beside the open
+    // one, and is linked to it as a reference.
+    "importExport.captionReference.menu": "Add captions as a reference…",
+    "importExport.captionReference.title": "Add captions as a reference to {name}",
+    "importExport.captionReference.description":
+      "The caption file comes in as its own file, in the same folder as {name}, and is linked to it as a reference.",
+    "importExport.captionReference.add": "Add as a reference",
+    "importExport.captionReference.failed": "Couldn't add these captions as a reference. Try again.",
     "importExport.mediaPreview.title": "Import {name}",
     "importExport.mediaPreview.description": "Review wording and timing before importing. Your original files are preserved.",
     "importExport.mediaPreview.textSource": "Text source",
@@ -2119,8 +2116,7 @@ export const importExport = defineNamespace({
       },
       "importExport.captionTrack.addAsRows": {
         description:
-          "Confirm button of that dialog in the same case. Replaces " +
-          "importExport.captionTrack.add.",
+          "Confirm button of that dialog in the same case.",
         maxLength: 32,
       },
       "importExport.captionTrack.rowsExist": {
@@ -2135,13 +2131,36 @@ export const importExport = defineNamespace({
           "other reason (the connection, or the file changed). Pressing the button " +
           "again retries without adding anything twice.",
       },
-      "importExport.captionTrack.overwrite": {
+      "importExport.captionReference.menu": {
         description:
-          "Warning above the overwrite-consent checkbox, shown once the chosen destination is an existing caption track, stating how much content replacing it would discard. Count-governed.",
+          "Item in the open file's ⋯ menu: choose a caption file (VTT, SRT or SBV); it is imported as its own " +
+          "file in the project and linked to the open file as a reference (shown read-only beside its lines). " +
+          "The ellipsis means a dialog follows.",
+        maxLength: 40,
+      },
+      "importExport.captionReference.title": {
+        description:
+          "Heading of the dialog opened by that menu item, naming the open file the captions will be linked to.",
         placeholders: {
-          count:
-            "Number of segments already in the destination track; also governs the plural form.",
+          name: "The open file's name — literal data, not translated.",
         },
+      },
+      "importExport.captionReference.description": {
+        description:
+          "Subtitle of that dialog: what happens to the chosen caption file.",
+        placeholders: {
+          name: "The open file's name — literal data, not translated.",
+        },
+      },
+      "importExport.captionReference.add": {
+        description:
+          "Confirm button at the end of that dialog's review of the captions' wording and timing.",
+        maxLength: 32,
+      },
+      "importExport.captionReference.failed": {
+        description:
+          "Error in that dialog when the caption file could not be imported. The reviewed captions stay in the " +
+          "dialog so the person can press the button again.",
       },
       "importExport.scriptAlignment.title": {
         description:

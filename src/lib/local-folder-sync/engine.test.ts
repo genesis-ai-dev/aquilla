@@ -234,4 +234,74 @@ describe("runLocalFolderSyncPass", () => {
     expect(res.stats.errors.join("\n")).toContain("books/genesis.usfm")
     expect(new TextDecoder().decode(files.get("books/genesis.usfm")!.bytes)).toBe(source)
   })
+
+  it("re-exports only the revised file when writeBackRevisedOnly is set with skipWriteBack", async () => {
+    const { adapter, files } = createMemoryAdapter({
+      "books/a.usfm": { content: "\\id GEN\n\\v 1 Old layout", mtimeMs: 100 },
+      "books/b.usfm": { content: "\\id EXO\n\\v 1 Untouched", mtimeMs: 100 },
+    })
+    let persistedLink = makeLink({
+      fileMappings: {
+        "books/a.usfm": {
+          fileId: "file-a",
+          fileName: "a.usfm",
+          sourceExt: ".usfm",
+          lastSourceSha256: "old-sha-a",
+          lastSourceMtimeMs: 100,
+          lastSourceSize: 20,
+          lastExportHashByLang: { fr: "old-export-a" },
+          writtenOutputPaths: ["translations/a_fr.usfm"],
+          lastSyncedAt: "2026-12-01T00:00:00.000Z",
+        },
+        "books/b.usfm": {
+          fileId: "file-b",
+          fileName: "b.usfm",
+          sourceExt: ".usfm",
+          lastSourceSha256: "old-sha-b",
+          lastSourceMtimeMs: 100,
+          lastSourceSize: 21,
+          lastExportHashByLang: { fr: "old-export-b" },
+          writtenOutputPaths: ["translations/b_fr.usfm"],
+          lastSyncedAt: "2026-12-01T00:00:00.000Z",
+        },
+      },
+    })
+
+    // Layout changed in books/a.usfm; books/b.usfm is unchanged.
+    files.set("books/a.usfm", {
+      bytes: new TextEncoder().encode("\\id GEN\n\\s1 New Heading\n\\v 1 Old layout"),
+      mtimeMs: 200,
+    })
+
+    const exportedIds: string[] = []
+    const res = await runLocalFolderSyncPass(
+      persistedLink,
+      adapter,
+      {
+        importOrReviseSource: async ({ existingFileId }) => [
+          { fileId: existingFileId ?? "file-a", fileName: "a.usfm", revised: true },
+        ],
+        exportTranslation: async ({ fileId }) => {
+          exportedIds.push(fileId)
+          return {
+            bytes: new TextEncoder().encode("\\id GEN\n\\s1 New Heading\n\\v 1 Traduit"),
+            ext: ".usfm",
+          }
+        },
+        saveLink: async (next) => { persistedLink = next },
+      },
+      {
+        onlySourcePaths: ["books/a.usfm"],
+        skipWriteBack: true,
+        writeBackRevisedOnly: true,
+        projectTargetLanes: [{ lang: "fr", laneParam: "" }],
+      },
+    )
+
+    expect(res.stats.sourcesRevised).toBe(1)
+    expect(res.stats.translationsWritten).toBe(1)
+    expect(exportedIds).toEqual(["file-a"])
+    expect(new TextDecoder().decode(files.get("translations/a_fr.usfm")!.bytes)).toContain("\\s1 New Heading")
+    expect(files.has("translations/b_fr.usfm")).toBe(false)
+  })
 })

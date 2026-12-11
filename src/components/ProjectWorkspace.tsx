@@ -2411,6 +2411,7 @@ export function ProjectWorkspace() {
     [project?.files],
   )
 
+  const refetchStaleSourceRef = useRef<(() => void) | null>(null)
   const localFolderSync = useLocalFolderSync({
     projectId: project?.id ?? null,
     projectName: project?.name,
@@ -2421,8 +2422,11 @@ export function ProjectWorkspace() {
     existingFiles: localFolderExistingFiles,
     requiredValidations: validationCount,
     getToken: getTokenForFile,
-    onSourcesSynced: () => {
+    onSourcesSynced: (stats) => {
       refresh()
+      if (stats.sourcesRevised > 0) {
+        refetchStaleSourceRef.current?.()
+      }
     },
     runWatcher: true,
   })
@@ -3020,6 +3024,7 @@ export function ProjectWorkspace() {
     onEnvelopesRepaired: () => revalidateCellsRef.current(),
     onMirrorSynced: (change) => onMirrorSyncedRef.current(change),
   })
+  refetchStaleSourceRef.current = refetchStaleSource
   // The outbox warning is an immediate, provisional signal from the write
   // response. Clear it once the authoritative content-aware read for this
   // exact file says no cells are stale. Previously the count only increased,

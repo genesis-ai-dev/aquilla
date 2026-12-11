@@ -108,4 +108,48 @@ describe("useLocalFolderSync cross-instance serialization", () => {
     // Regression: previously both hooks raced and imported sample.usfm twice!
     expect(importFileMock).toHaveBeenCalledTimes(1)
   })
+
+  it("retries once on a transient Failed to fetch error and lands in watching state", async () => {
+    let attempts = 0
+    importFileMock.mockImplementation(async (file: File) => {
+      attempts += 1
+      if (attempts === 1) {
+        throw new TypeError("Failed to fetch")
+      }
+      return {
+        refs: [{ id: "file-retry-ok", name: file.name }],
+        speakerPairs: [],
+      }
+    })
+
+    const { result } = renderHook(() =>
+      useLocalFolderSync({
+        projectId: "proj-retry-fetch",
+        projectName: "Retry Project",
+        username: "qa-bot",
+        sourceLanguage: "en",
+        targetLanguage: "fr",
+        getToken: async () => "tok",
+        runWatcher: false,
+      }),
+    )
+
+    await waitFor(() => {
+      expect(result.current.loading).toBe(false)
+    })
+
+    await act(async () => {
+      await result.current.linkFolder()
+    })
+
+    await waitFor(
+      () => {
+        expect(result.current.link?.fileMappings["books/sample.usfm"]?.fileId).toBe("file-retry-ok")
+        expect(result.current.state.status).toBe("watching")
+        expect(result.current.state.lastError).toBeNull()
+      },
+      { timeout: 3000 },
+    )
+    expect(attempts).toBe(2)
+  })
 })

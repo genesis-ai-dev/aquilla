@@ -68,8 +68,11 @@ export interface SyncPassOptions {
   skipSources?: boolean
   /** Only write back translations for these Aquilla fileIds. */
   onlyExportFileIds?: ReadonlySet<string>
-  /** Skip the Aquilla->local write-back pass. */
+  /** Skip the Aquilla->local write-back pass unless `writeBackRevisedOnly` is set. */
   skipWriteBack?: boolean
+  /** When `skipWriteBack` is true, still write back translations for any source file
+   *  that revised in this pass (so layout edits immediately refresh `./translations/`). */
+  writeBackRevisedOnly?: boolean
   /** Target lanes to write back when `link.targetLangs` is empty. */
   projectTargetLanes: readonly SyncTargetLane[]
 }
@@ -160,6 +163,7 @@ export async function runLocalFolderSyncPass(
     }
   }
   const writtenOutputs = collectWrittenOutputPaths(link)
+  const revisedFileIds = new Set<string>()
   let dirty = false
 
   const isIgnored = (relPath: string) =>
@@ -238,6 +242,7 @@ export async function runLocalFolderSyncPass(
           dirty = true
           if (primary.revised || existingCursor) {
             stats.sourcesRevised++
+            for (const r of results) revisedFileIds.add(r.fileId)
           } else {
             stats.sourcesImported++
           }
@@ -250,7 +255,10 @@ export async function runLocalFolderSyncPass(
   }
 
   // ── 2. Aquilla translations → local output subfolder ───────────────────────
-  if (!opts.skipWriteBack && link.writeBackEnabled) {
+  const shouldWriteBack =
+    link.writeBackEnabled &&
+    (!opts.skipWriteBack || (opts.writeBackRevisedOnly === true && revisedFileIds.size > 0))
+  if (shouldWriteBack) {
     const trackedSources = new Set(Object.keys(nextMappings))
     const templateCheck = validateOutputTemplate(link.outputTemplate, {
       sourceRelPaths: [...trackedSources],
@@ -259,8 +267,13 @@ export async function runLocalFolderSyncPass(
       stats.errors.push(`Invalid output path template: ${templateCheck.error}`)
     } else {
       const lanes = resolveLanesForWriteBack(link, opts.projectTargetLanes)
+      const exportFileFilter: ReadonlySet<string> | null = opts.skipWriteBack
+        ? opts.onlyExportFileIds
+          ? new Set([...revisedFileIds].filter((id) => opts.onlyExportFileIds!.has(id)))
+          : revisedFileIds
+        : opts.onlyExportFileIds ?? null
       for (const [relPath, cursor] of Object.entries(nextMappings)) {
-        if (opts.onlyExportFileIds && !opts.onlyExportFileIds.has(cursor.fileId)) {
+        if (exportFileFilter && !exportFileFilter.has(cursor.fileId)) {
           continue
         }
         for (const lane of lanes) {

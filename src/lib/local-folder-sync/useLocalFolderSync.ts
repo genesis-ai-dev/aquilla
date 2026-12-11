@@ -33,6 +33,21 @@ import type {
 
 const WRITE_BACK_DEBOUNCE_MS = 3_500
 
+async function withTransientFetchRetry<T>(
+  fn: () => Promise<T>,
+  delayMs = 600,
+): Promise<T> {
+  try {
+    return await fn()
+  } catch (err) {
+    if (err instanceof TypeError && /fetch|network/i.test(err.message)) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs))
+      return await fn()
+    }
+    throw err
+  }
+}
+
 /**
  * Module-level per-link serialization lock.
  *
@@ -202,6 +217,7 @@ export function useLocalFolderSync(opts: UseLocalFolderSyncOptions): UseLocalFol
         skipSources?: boolean
         onlyExportFileIds?: Set<string>
         skipWriteBack?: boolean
+        writeBackRevisedOnly?: boolean
         requestPermission?: boolean
       } = {},
     ): Promise<LocalFolderSyncStats | null> => {
@@ -286,14 +302,16 @@ export function useLocalFolderSync(opts: UseLocalFolderSyncOptions): UseLocalFol
                   }
                   reimportFileIds.set(base.toLowerCase(), existingFileId)
                 }
-                const res = await importFile(file, {
-                  projectId: latestOpts.projectId!,
-                  author: latestOpts.username,
-                  sourceLanguage: latestOpts.sourceLanguage,
-                  targetLanguage: latestOpts.targetLanguage,
-                  getToken: latestOpts.getToken,
-                  reimportFileIds: reimportFileIds.size > 0 ? reimportFileIds : undefined,
-                })
+                const res = await withTransientFetchRetry(() =>
+                  importFile(file, {
+                    projectId: latestOpts.projectId!,
+                    author: latestOpts.username,
+                    sourceLanguage: latestOpts.sourceLanguage,
+                    targetLanguage: latestOpts.targetLanguage,
+                    getToken: latestOpts.getToken,
+                    reimportFileIds: reimportFileIds.size > 0 ? reimportFileIds : undefined,
+                  }),
+                )
                 return res.refs.map((ref) => ({
                   fileId: ref.id,
                   fileName: ref.name,
@@ -301,25 +319,28 @@ export function useLocalFolderSync(opts: UseLocalFolderSyncOptions): UseLocalFol
                 }))
               },
               exportTranslation: async ({ fileId, fileName, sourceExt, lane, validatedOnly }) =>
-                exportFileForLocalSync({
-                  projectId: latestOpts.projectId!,
-                  fileId,
-                  fileName,
-                  sourceExt,
-                  sourceLanguage: latestOpts.sourceLanguage,
-                  targetLanguage: lane.lang,
-                  laneParam: lane.laneParam,
-                  validatedOnly,
-                  requiredValidations: latestOpts.requiredValidations,
-                  username: latestOpts.username,
-                  getToken: latestOpts.getToken,
-                }),
+                withTransientFetchRetry(() =>
+                  exportFileForLocalSync({
+                    projectId: latestOpts.projectId!,
+                    fileId,
+                    fileName,
+                    sourceExt,
+                    sourceLanguage: latestOpts.sourceLanguage,
+                    targetLanguage: lane.lang,
+                    laneParam: lane.laneParam,
+                    validatedOnly,
+                    requiredValidations: latestOpts.requiredValidations,
+                    username: latestOpts.username,
+                    getToken: latestOpts.getToken,
+                  }),
+                ),
             },
             {
               onlySourcePaths: passOpts.onlySourcePaths,
               skipSources: passOpts.skipSources,
               onlyExportFileIds: passOpts.onlyExportFileIds,
               skipWriteBack: passOpts.skipWriteBack,
+              writeBackRevisedOnly: passOpts.writeBackRevisedOnly,
               projectTargetLanes: latestOpts.resolvedTargetLanes,
             },
           )
@@ -359,7 +380,7 @@ export function useLocalFolderSync(opts: UseLocalFolderSyncOptions): UseLocalFol
         if (full) {
           void runPass({})
         } else if (nextSources && nextSources.size > 0) {
-          void runPass({ onlySourcePaths: [...nextSources], skipWriteBack: true })
+          void runPass({ onlySourcePaths: [...nextSources], skipWriteBack: true, writeBackRevisedOnly: true })
         } else if (nextExports && nextExports.size > 0) {
           void runPass({ skipSources: true, onlyExportFileIds: nextExports })
         }
@@ -412,7 +433,7 @@ export function useLocalFolderSync(opts: UseLocalFolderSyncOptions): UseLocalFol
               : undefined,
           }),
         onChange: (changedRelPaths) => {
-          void runPass({ onlySourcePaths: changedRelPaths, skipWriteBack: true })
+          void runPass({ onlySourcePaths: changedRelPaths, skipWriteBack: true, writeBackRevisedOnly: true })
         },
       })
 

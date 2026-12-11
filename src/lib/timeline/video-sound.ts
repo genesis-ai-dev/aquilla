@@ -217,7 +217,7 @@ export async function describeVideoSound(
     url: trimmed,
     master,
     tracks,
-    defaultTrackId: picked ? String(picked.id) : tracks[0]!.id,
+    defaultTrackId: picked ? String(picked.id) : tracks[0].id,
   }
 }
 
@@ -254,7 +254,7 @@ const EXT_FOR_TYPE: Record<string, string> = {
 
 function extensionOf(name: string): string | null {
   const m = /\.([a-z0-9]{2,5})$/i.exec(name)
-  return m ? m[1]!.toLowerCase() : null
+  return m ? m[1].toLowerCase() : null
 }
 
 async function downloadVideoFile(url: string, args: ExtractVideoSoundArgs): Promise<ExtractedVideoSound> {
@@ -268,7 +268,7 @@ async function downloadVideoFile(url: string, args: ExtractVideoSoundArgs): Prom
     // the browser reports it as a network failure and says nothing more.
     throw videoSoundError("editor.media.videoSound.fileUnreadable", undefined, err)
   }
-  const type = (res.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase()
+  const type = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase()
   const declared = Number(res.headers.get("content-length"))
   const total = Number.isFinite(declared) && declared > 0 ? declared : null
   if (total !== null && total > MAX_AUDIO_OBJECT_BYTES) throw videoSoundError("editor.media.videoSound.tooLarge")
@@ -310,7 +310,7 @@ async function mapPool<T, R>(items: readonly T[], limit: number, fn: (item: T) =
   const worker = async () => {
     while (next < items.length) {
       const i = next++
-      out[i] = await fn(items[i]!)
+      out[i] = await fn(items[i])
     }
   }
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
@@ -415,13 +415,13 @@ async function extractStreamSound(
   const fetchChunk = (chunk: HlsSegment[]) =>
     mapPool(chunk, FETCH_CONCURRENCY, (seg) => fetchBytes(seg.url, seg.byteRange, signal, args))
 
-  let pending = fetchChunk(chunks[0]!)
+  let pending = fetchChunk(chunks[0])
   const first = await pending
   if (source.master && rendition) {
     const offset = await soundOffsetFromPicture(
       source.master,
       rendition,
-      fragmentStartSec(init, first[0]!, "soun"),
+      fragmentStartSec(init, first[0], "soun"),
       signal,
       args,
     )
@@ -451,12 +451,12 @@ async function extractStreamSound(
     // Fetch the next minute while this one decodes. A cancel or a failure
     // abandons it; never leave its rejection unhandled.
     if (k + 1 < chunks.length) {
-      pending = fetchChunk(chunks[k + 1]!)
+      pending = fetchChunk(chunks[k + 1])
       pending.catch(() => {})
     }
     signal?.throwIfAborted()
 
-    for (const [i, bytes] of parts.entries()) soundSec += fragmentSeconds(bytes, chunks[k]![i]!, soundTrack, tracks)
+    for (const [i, bytes] of parts.entries()) soundSec += fragmentSeconds(bytes, chunks[k][i], soundTrack, tracks)
     // Cut each minute to the length its fragments declare, measured from the
     // start of the film rather than chunk by chunk, so rounding cannot
     // accumulate either.

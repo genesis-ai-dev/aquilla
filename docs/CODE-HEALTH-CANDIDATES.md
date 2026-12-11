@@ -5849,3 +5849,196 @@ followed here because the smoke stack takes ~12 minutes a pass and the isolation
 judged the stronger evidence for two *harness* errors. For comparison the 2026-12-07 entry
 recorded 109/109 green, so these two specs did fail where that run's did not — on a `dev` that
 has moved by ~10 merges since. **A future run should still take the baseline.**
+
+## 2026-12-11 — type-tightening run: the `timeline`/`video` media-timing slice the 2026-11-30 run queued
+
+**Theme**: type tightening (theme 3). **Shipped**: 20 redundant index non-null assertions
+deleted across 5 files, 18 changed lines — the slice the 2026-11-30 entry named as "the
+obvious next one" (`src/lib/timeline/*`, 11) plus the "smaller alternative" it named beside it
+(`src/lib/video/*`), taken together because both are the same media-timing family and the two
+together still fit one budget:
+
+| File | Assertions removed |
+| --- | --- |
+| `src/lib/timeline/video-sound.ts` | 8 |
+| `src/lib/timeline/split-recording-line.ts` | 6 |
+| `src/lib/video/film-frame-rate.ts` | 3 |
+| `src/lib/video/hls-playlist.ts` | 2 |
+| `src/lib/video/hls-levels.ts` | 1 |
+
+### Why this is a no-op, stated mechanically
+
+`noUncheckedIndexedAccess` is **not set** in `tsconfig.app.json` (verified by reading it, not
+assumed), so `arr[i]` already has type `T` rather than `T | undefined` and a `]!` on it asserts
+something the checker had already concluded. A non-null assertion is *erased* — it has no
+runtime form at all — so deleting a redundant one cannot change emitted code.
+
+That is not an appeal to plausibility, because the run measured it: `dist/` was hashed before
+and after (`find dist -type f | sort | xargs sha256sum`), and the two manifests are
+**byte-identical across all 497 files**. This is the proof the 2026-11-30 entry's bundle-hash
+technique was for, and it is strictly stronger than green tests — it shows the shipped artifact
+did not move by a byte, so no test *could* have observed a difference.
+
+### The two guard-rails, re-applied
+
+Both of the 2026-11-30 entry's rules were followed and both earned their keep:
+
+- **Substitute only `]!`, never the bare `!`.** The five files contain genuine property
+  narrowings nowhere near this slice, and the sibling `src/lib/timeline` files are full of them
+  (`derive.ts:84` `target.startTime!`, `take-place.ts:174` `cell.startTime!`,
+  `character-agreement.ts:280` `text!.cameraState!`, `lane-timing.ts:235`, `programme.ts:1496`
+  `first!.audioId`, `layout.ts:403` `l.window!`). Those narrow `T | undefined` through control
+  flow TS cannot re-derive locally. None were read, let alone touched.
+- **Check for `]!=` first.** Verified absent in all five target files *before* the
+  substitution. It is one grep and it is still not optional: a naive `s/\]!/]/g` would eat the
+  `!` of a `]!==`.
+
+### A better enumeration than the one 2026-11-30 documented
+
+That entry's grep (`\w+\[[a-zA-Z0-9_+ .-]+\]!`) **undercounts**, because its character class
+cannot describe a nested index or a bracket containing punctuation. It missed, in this slice
+alone, `hls-levels.ts:31`'s `url.split("#")[0]!.split("?")[0]!` (the `#`/`?` are not in the
+class) and both halves of `split-recording-line.ts:195`'s
+`tokens[starts[i]!]!` / `tokens[starts[i + 1]! - 1]!` (nested). It reported 7 sites in
+`video-sound.ts` where there are 8, and 4 in `split-recording-line.ts` where there are 6.
+
+Use this instead — simpler, and it does not need the character class to be right:
+
+```
+grep -rn ']!' src auth-worker/src sync-worker/src agent-worker/src worker \
+  --include=*.ts --include=*.tsx | grep -v "\.test\.\|\.spec\.\|__tests__" | grep -v ']!='
+```
+
+One caveat a future run should check rather than inherit: this form would also match a `]!`
+inside a string or a regex literal. None of the 18 lines in this slice was one (each was read
+in context before the substitution), but at 125 remaining sites that is no longer a free
+assumption — read the lines, do not trust the count.
+
+### What is left on this axis — 125 sites, and the next slice is a judgement call
+
+By file, biggest first:
+
+- **`src/partner-integrations/biblica/codex-migration/` — 40 across 5 files**
+  (`place-target.ts` 16, `plan-file.ts` 15, `pair-cells.ts` 7, `codex-cells.ts` 2,
+  `align.ts` 1), plus `biblica/study-notes.ts` (3) = **44 in `src/partner-integrations`**.
+  This is now by far the largest concentration left and would nearly close the axis for the
+  SPA in one run. It is **not a frozen path** and the bundle-hash proof applies to it
+  (it is SPA code), but the 2026-11-30 entry's caution stands: it is partner-owned under
+  AQU-1286, so `scripts/make-public-copy.ts` and the seam rules apply. Deleting a `]!`
+  cannot touch either (the filter looks for copyright notices, the seam for imports), so the
+  honest reason to hesitate is only the density — 16 and 15 in single files is exactly the
+  "dense assertion cluster" the 2026-08-24 entry warned about transcribing by hand. With a
+  `sed` substitution plus a byte-identical `dist/` check it is mechanical. **Recommended next.**
+- **`src/lib` — 38**, now spread thin: `audio/transcribe-chunked.ts` (6),
+  `pericope/sections.ts` (5), `sync/bulk-import.ts` (3), `lanes/*` (9 across 6 files),
+  `sync/assignment-lane.ts` (2), `export/exporters/docx.ts` (2),
+  `audio/line-words-run.ts` (2), then a tail of 1 each. `src/lib/lanes/*` is the one
+  remaining coherent subsystem slice; the rest no longer group.
+- **`sync-worker/src` — 16** and **`auth-worker/src` — 16**. Still the separate-test-universe
+  caution: each needs that package's own `npm test` baselined and re-run, **and the
+  bundle-hash proof does not transfer** (no `vite build` for the workers), so a worker slice
+  on this axis is strictly weaker-proved than an SPA one. Prefer finishing the SPA first.
+- **`src/components` — 10** (`overflow-menu-sections.ts` 3, `org/AssignWork.tsx` 3, then 1
+  each) and **`src/hooks` — 1**.
+
+### Baseline and final gate — 2026-12-11 (`origin/dev` `07baa598`)
+
+One gate at a time, per the 2026-11-25 note. Nothing was OOM-killed.
+
+| Gate | Baseline | Final |
+| --- | --- | --- |
+| `pnpm lint` | exit 0 — 1114 problems (0 errors, 1114 warnings) | exit 0 — 1116 problems (0 errors, 1116 warnings); the +2 are build artifacts, see below |
+| `pnpm build` | exit 0 | exit 0 — **`dist/` byte-identical, 497/497 files** |
+| `pnpm test` | **exit 1** — 1 failed / 2746 passed / 2 skipped files; 1 failed / 32949 passed / 1 expected-fail / 23 skipped tests | exit 1 — same single pre-existing failure, same counts |
+| `pnpm test:e2e:smoke` | not taken (see below) | see below |
+
+No worker package was touched, so no worker suite was baselined or run.
+
+**The lint problem count has moved a lot and nobody has been watching it.** Entries through
+2026-11-30 record a 780-problem baseline; this run measured **1114**, all warnings, 0 errors.
+Nothing in this run's diff touches lint (its output is byte-identical before and after), so the
+drift is ~330 warnings accumulated on `dev` over the intervening merges. `pnpm lint` passes
+because the repo's warnings are not errors, which means the count can grow without any gate
+noticing. **Issue-worthy for a human**: either `--max-warnings` the number so it can only go
+down, or stop recording it as if it were a fixed baseline.
+
+### The pre-existing `pnpm test` failure is an artifact of the sandbox, not a regression
+
+`scripts/release-cut.test.ts > buildReleaseBranch against a scratch repo > fails loud when the
+pick cannot commit, and leaves nothing in progress` fails at `:420` with
+`expected [Function] to throw an error`. The test injects a commit failure by setting
+`commit.gpgsign=true` and pointing `gpg.program` at a file that does not exist, then asserts
+`buildReleaseBranch` throws.
+
+**That injection does not work on this image**, and the run verified it directly rather than
+guessing, in a throwaway repo outside the tree:
+
+```
+git -c commit.gpgsign=true -c gpg.program=/nonexistent/no-such-gpg commit -m test
+→ [master (root-commit) b77e0a4] test   1 file changed, 1 insertion(+)
+```
+
+git 2.43.0 here commits *successfully* with an unresolvable signing program, so nothing throws
+and the assertion fails. The code under test is fine; the test's failure-injection mechanism is
+environment-dependent. **Not filed as an issue** — it is a test file (frozen for this routine)
+and the finding is about the sandbox, not about `release-cut.ts`. A human who wants it robust
+would make the injection something git cannot shrug off. Worth knowing because it will fail the
+`pnpm test` gate of **every** code-health run on this image until then, and a future run should
+not mistake it for its own damage.
+
+### The nested-`packages/*/dist` lint candidate reproduced exactly, and it explains the +2
+
+The open candidate "ESLint `globalIgnores(['dist', '.claude'])` doesn't reach nested
+`packages/*/dist`" (filed by the 2026-08-26 run) was reproduced by this run **without trying
+to**, and the reproduction is worth recording because it pins the cause to ordering rather
+than to anything in a diff:
+
+- Baseline `pnpm lint` ran on a **fresh checkout where `packages/idml-roundtrip/dist/` did not
+  exist yet** → 1114 problems.
+- `pnpm build` then ran (`tsc -b` compiles that package as a project reference, creating the
+  `dist/`).
+- Final `pnpm lint` ran **after** it → 1116 problems, and `diff` of the two outputs shows the
+  delta is *exactly* two blocks and nothing else:
+  `packages/idml-roundtrip/dist/engine.js:1840:55` and
+  `packages/idml-roundtrip/dist/legacy.js:83:5`, both
+  `Unused eslint-disable directive (no problems were reported from 'no-control-regex')`.
+
+Every other line of 10,800+ lines of lint output is identical, and none of the five files this
+run touched appears in either. So the +2 is build-artifact non-determinism in the checkout,
+not a lint change from the diff — and the 2026-08-26 entry's description of the mechanism is
+confirmed verbatim. **The entry stays open**; this run did not have the budget to change
+`eslint.config.js` (config is not one of the rotation themes).
+
+**For future runs, the practical lesson is about gate ordering**: run `pnpm lint` on both sides
+in the *same* build state, or the comparison carries two phantom warnings. The cheapest way is
+to take the lint baseline *after* a build rather than before, which is the opposite of what
+this run did.
+
+### Smoke 2026-12-11: 115/115, all three shards, exit 0, booted first try — the standing red set is EMPTY
+
+`pnpm test:e2e:smoke` passed **115/115** (shard 1: 47, shard 2: 32, shard 3: 36) in 9.3m
+wall, exit 0, on the first attempt. The recipe above held verbatim and no `pkill`/retry cycle
+was needed.
+
+This is notable against the recent record: the **2026-11-30** entry had a standing red set of
+3, and **2026-12-09** saw 2 failures (`collab/commit-chain-linear.smoke.spec.ts:373`'s
+`clock.pauseAt` race and `terminology/wildcard-term-chip.smoke.spec.ts:32`'s detachment
+race). **Both passed here** — `commit-chain-linear:373` passed three times over, as its three
+parameterised cases (`delayed delivery`, `lost acknowledgement and retry`,
+`correction only in editor buffer`) at 30.5s / 17.9s / 33.4s.
+
+That does **not** retire the 2026-12-09 diagnosis of the `pauseAt` TOCTOU race — that entry
+read the spec and found a real 100ms margin between a `Date.now()` read off an installed fake
+clock and the `pauseAt` that consumes it, which is a genuine defect that fires under load.
+This run was simply not loaded (the gates ran serially, nothing else competing). **The race is
+still worth a human fixing**; a green run is evidence about this machine's timing, not about
+the spec.
+
+**No smoke baseline was taken on clean `dev`, and for this run that is not the gap it was for
+2026-12-09.** That run flagged the missing baseline as its one gate weakness, correctly,
+because a dead-code deletion changes the bundle. Here the artifact under test is **provably
+the same bytes**: `dist/` hashed identically across all 497 files, and `e2e-up.ts` serves the
+app through `vite preview` from that build output (`[boot 7/8] building app for test mode` →
+`[boot 8/8] starting Vite preview server`). The smoke suite therefore exercised a byte-for-byte
+identical application, so a baseline could not have differed except by flake. **A future run
+on a theme that does move the bundle should still take one.**

@@ -91,6 +91,26 @@ describe("BatchBooksModal", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
   })
 
+  it("limits the post-import prompt to imported books and opens the first unfinished cell", async () => {
+    const ref = createRef<BatchBooksDialogHandle>()
+    const onJump = vi.fn()
+    const user = userEvent.setup()
+    render(<I18nProvider><BatchBooksDialog ref={ref} books={books} initialFileId="exo"
+      canIncludeUntouchedAi onConfirm={vi.fn()} onJump={onJump} loadPreview={async fileId => ({
+        cells: [
+          { fileId, id: "translated", translated: "Bonjour", targetEventId: "edit" },
+          { fileId, id: "empty", translated: " " },
+        ],
+        options: { username: "reviewer", activeLane: "fr", myScopes: [] },
+      })} /></I18nProvider>)
+    act(() => ref.current?.open("validate", ["exo"]))
+    expect(screen.getByRole("dialog", { name: "Validate imported books" })).toBeVisible()
+    expect(screen.queryByText("Genesis")).toBeNull()
+    await screen.findByText("1/2 translated · 1 eligible")
+    await user.click(screen.getByRole("button", { name: /Still need work/ }))
+    expect(onJump).toHaveBeenCalledWith("exo", "empty")
+  })
+
   it("describes what each choice does instead of quoting book counts", () => {
     const { rerender } = render(
       <I18nProvider>

@@ -737,6 +737,14 @@ function manifestWithOrigin(
   return origin ? { ...manifest, origin } : manifest
 }
 
+// A receipt for this import only. Keep it off persisted project file metadata.
+const importedWithTargetText = new WeakSet<FileReference>()
+
+export function importedBookIdsForValidation(refs: readonly FileReference[]): string[] {
+  const books = refs.filter(ref => ref.bookCode)
+  return books.some(ref => importedWithTargetText.has(ref)) ? books.map(ref => ref.id) : []
+}
+
 /**
  * Import a single user-supplied file. Each `ImportResult` (one per book for
  * USFM, one overall for single-blob formats) becomes one Aquilla File with
@@ -2050,31 +2058,30 @@ export async function emitParsedFile(
     }
   }
 
-  return {
-    ref: {
-      id: fileId,
-      name: displayName,
-      type: fileType,
-      createdAt: new Date().toISOString(),
-      cellCount: cells.length,
-      orderedBy,
-      ...(normalized.units.some((unit) => (
-        unit.address?.scheme === "scripture" || unit.address?.scheme === "scripture-structure"
-      ))
-        ? { hasScriptureContent: true }
-        : {}),
-      ...(ctx.sourceLanguage ? { sourceLanguage: ctx.sourceLanguage } : {}),
-      ...(ctx.targetLanguage ? { targetLanguage: ctx.targetLanguage } : {}),
-      ...(ctx.sourceTextDirection ? { sourceTextDirection: ctx.sourceTextDirection } : {}),
-      ...(ctx.targetTextDirection ? { targetTextDirection: ctx.targetTextDirection } : {}),
-      ...(result.corpusMarker ? { corpusMarker: result.corpusMarker } : {}),
-      ...(normalized.profileId ? { importProfile: normalized.profileId } : {}),
-      ...(result.originalName ? { originalName: result.originalName } : {}),
-      ...(result.bookCode ? { bookCode: result.bookCode } : {}),
-      ...(result.rawBytes || result.rawSource ? { hasOriginalSource: true as const } : {}),
-    },
-    speakerPairs,
+  const ref: FileReference = {
+    id: fileId,
+    name: displayName,
+    type: fileType,
+    createdAt: new Date().toISOString(),
+    cellCount: cells.length,
+    orderedBy,
+    ...(normalized.units.some((unit) => (
+      unit.address?.scheme === "scripture" || unit.address?.scheme === "scripture-structure"
+    ))
+      ? { hasScriptureContent: true }
+      : {}),
+    ...(ctx.sourceLanguage ? { sourceLanguage: ctx.sourceLanguage } : {}),
+    ...(ctx.targetLanguage ? { targetLanguage: ctx.targetLanguage } : {}),
+    ...(ctx.sourceTextDirection ? { sourceTextDirection: ctx.sourceTextDirection } : {}),
+    ...(ctx.targetTextDirection ? { targetTextDirection: ctx.targetTextDirection } : {}),
+    ...(result.corpusMarker ? { corpusMarker: result.corpusMarker } : {}),
+    ...(normalized.profileId ? { importProfile: normalized.profileId } : {}),
+    ...(result.originalName ? { originalName: result.originalName } : {}),
+    ...(result.bookCode ? { bookCode: result.bookCode } : {}),
+    ...(result.rawBytes || result.rawSource ? { hasOriginalSource: true as const } : {}),
   }
+  if (ref.bookCode && targets.some(target => target.value.trim())) importedWithTargetText.add(ref)
+  return { ref, speakerPairs }
 }
 
 /** Subtitle + media formats are time-ordered (the timeline is the spine);
@@ -2889,6 +2896,7 @@ export async function importParatextAsTarget(
           ...(bookPlan.corpusMarker ? { corpusMarker: bookPlan.corpusMarker } : {}),
           bookCode: bookPlan.bookId,
         }
+        if (targets.some(target => target.value.trim())) importedWithTargetText.add(ref)
         bookResults[idx] = {
           ref,
           binding: {

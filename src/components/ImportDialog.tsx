@@ -386,6 +386,7 @@ export interface ImportDialogProps {
   identityToken?: string
   /** Mints a sync-token scoped to (projectId, fileId) for the bulk upload. */
   getToken: (fileId: string) => Promise<string | null>
+  onTargetBooksImported?: (fileIds: string[]) => void
   onImported: (refs: FileReference[], inferredLanguages?: { sourceLanguage?: string; targetLanguage?: string; explicit?: boolean }) => void | Promise<void>
   /** Optional: current project TTS settings. When provided alongside
    *  `onCastUpdated`, VTT/SRT imports with `<v Name>` tags will create cast
@@ -499,7 +500,7 @@ export function ImportDialog({
   targetLang,
   identityToken,
   getToken,
-  onImported,
+  onImported, onTargetBooksImported,
   ttsSettings,
   onCastUpdated,
   sourceCells,
@@ -1611,7 +1612,8 @@ export function ImportDialog({
             onImported={async (refs, inferredLanguages) => {
               await handleChildImported(refs, inferredLanguages)
             }}
-            onTargetImported={() => {
+            onTargetImported={ids => {
+              onTargetBooksImported?.(ids)
               onOpenChange(false)
             }}
           />
@@ -1794,7 +1796,8 @@ export function ImportDialog({
             targetLang={targetLang}
             sourceCells={sourceCells}
             getToken={getToken}
-            onImported={(committedCount) => {
+            onImported={(committedCount, ids) => {
+              if (committedCount) onTargetBooksImported?.(ids)
               analytics.capture(IMPORT_SUCCEEDED, { file_count: committedCount, project_id: projectId })
               onOpenChange(false)
             }}
@@ -1834,7 +1837,8 @@ export function ImportDialog({
             getToken={getToken}
             sourceCells={translation.activeFileCells}
             onImported={handleChildImported}
-            onTargetImported={() => {
+            onTargetImported={ids => {
+              onTargetBooksImported?.(ids)
               analytics.capture(IMPORT_SUCCEEDED, {
                 import_type: TRANSLATION_IMPORT_TYPE.ebible,
                 entry: translationRun.entry,
@@ -1852,7 +1856,8 @@ export function ImportDialog({
             targetLang={targetLang}
             sourceCells={translation.activeFileCells}
             getToken={getToken}
-            onImported={(committedCount) => {
+            onImported={(committedCount, ids) => {
+              if (committedCount) onTargetBooksImported?.(ids)
               analytics.capture(IMPORT_SUCCEEDED, {
                 import_type: TRANSLATION_IMPORT_TYPE.paired,
                 entry: translationRun.entry,
@@ -2024,6 +2029,7 @@ export function ImportDialog({
                 onOpenChange(false)
               }}
               onImported={(committedCount) => {
+                if (committedCount && translation.activeFileCells[0]) onTargetBooksImported?.([translation.activeFileCells[0].fileId])
                 analytics.capture(IMPORT_SUCCEEDED, {
                   import_type: "file-target",
                   entry: translationRun.entry,
@@ -3805,7 +3811,7 @@ interface EBiblePanelProps {
   /** When provided, enables the "into target" mode toggle (AQU-191). */
   sourceCells?: SourceCellRef[]
   /** Called after a successful target-column import (no new FileReference). */
-  onTargetImported?: () => void
+  onTargetImported?: (fileIds: string[]) => void
   /**
    * AQU-1365: fixes the mode and hides the "New source file / Into target
    * column" tabs, because the Import dialog's "What are you importing?" has
@@ -3821,6 +3827,7 @@ function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targ
   const t = useT()
   const [chosenMode, setMode] = useState<EBiblePanelMode>("source")
   const mode = fixedMode ?? chosenMode
+  const [importedTargetIds, setImportedTargetIds] = useState<string[]>([])
   const [targetStep, setTargetStep] = useState<EBibleTargetStep>("pick")
   const [matchResult, setMatchResult] = useState<EBibleMatchResult | null>(null)
   const [targetProgress, setTargetProgress] = useState<EBibleTargetProgress | null>(null)
@@ -3939,6 +3946,7 @@ function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targ
         { projectId, author: username, getToken, targetLang },
         setTargetProgress,
       )
+      setImportedTargetIds([...new Set(matchResult.matched.filter(cell => selectedCellIds.has(cell.cellId)).map(cell => cell.fileId))])
       setTargetStep("done")
     } catch (err) {
       setTargetErr(err instanceof Error ? err.message : t("importExport.ebible.applyFailed"))
@@ -3980,7 +3988,7 @@ function EBiblePanel({ projectId, username, sourceLanguage, targetLanguage, targ
         <p className="text-xs text-muted-foreground">
           {t("importExport.ebible.targetCommittedHint")}
         </p>
-        <Button onClick={() => onTargetImported?.()}>{t("common.close")}</Button>
+        <Button onClick={() => onTargetImported?.(importedTargetIds)}>{t("common.close")}</Button>
       </div>
     )
   }

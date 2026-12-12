@@ -88,6 +88,8 @@ export function buildReleaseBranch<T extends PickCandidate>(input: {
   held?: PickCandidate[]
   /** Repo to run git in; the process cwd by default. */
   cwd?: string
+  /** Environment for every git call; the process environment by default. */
+  env?: NodeJS.ProcessEnv
 }): { sha: string; picked: T[]; unpicked: UnpickedPr<T>[]; recorded: RecordedPr<T>[]; partial: PartialPick<T>[] }
 
 /** One `- #N: <why>` line per unpicked PR; a direct commit is `- <short sha> "<subject>": <why>`. */

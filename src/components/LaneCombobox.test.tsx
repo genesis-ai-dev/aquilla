@@ -3,6 +3,7 @@
 // explicit client request; these tests pin the search + archived (AQU-601)
 // semantics so no surface quietly regresses to an unsearchable or
 // archive-blind picker.
+import { forwardRef, type ComponentProps } from "react"
 import { describe, it, expect, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -157,5 +158,28 @@ describe("LaneCombobox", () => {
     await user.click(await screen.findByTestId("edit-target-language"))
     expect(onEdit).toHaveBeenCalled()
     expect(onValueChange).not.toHaveBeenCalled()
+  })
+
+  it("an equal option rebuilt by the caller does not re-render the trigger a second time (PERF-BACKLOG item 41)", () => {
+    // Base UI copies `value` into its store in a layout effect keyed on
+    // identity; a new-but-equal selected option used to cost the trigger an
+    // extra commit on every caller render.
+    let triggerRenders = 0
+    const CountingTrigger = forwardRef<HTMLButtonElement, ComponentProps<"button">>((props, ref) => {
+      triggerRenders += 1
+      return <button ref={ref} type="button" aria-label="Lane" {...props}>Lane</button>
+    })
+    const props = {
+      value: "fr",
+      onValueChange: vi.fn(),
+      searchPlaceholder: "Search lanes…",
+      searchAriaLabel: "Search lanes",
+      emptyText: "No lanes found.",
+      trigger: <CountingTrigger />,
+    }
+    const { rerender } = render(<LaneCombobox {...props} options={OPTIONS.map((o) => ({ ...o }))} />)
+    triggerRenders = 0
+    rerender(<LaneCombobox {...props} options={OPTIONS.map((o) => ({ ...o }))} />)
+    expect(triggerRenders).toBe(1)
   })
 })

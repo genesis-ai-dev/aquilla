@@ -1,3 +1,4 @@
+import { Profiler } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import {
@@ -58,6 +59,22 @@ function pickerSearch(vocabulary = "chapter") {
 }
 
 describe("MilestoneNavigator", () => {
+  it("a progress count moving is one commit, not a second one for the picker's value (PERF-BACKLOG item 41)", () => {
+    // Base UI copies `value` into its store in a layout effect keyed on
+    // identity; a rebuilt-but-equal active row used to cost one more commit
+    // every time the editor recomputed its milestone progress.
+    let commits = 0
+    const navigator = (items: MilestoneNavigationItem[]) => (
+      <Profiler id="nav" onRender={() => { commits += 1 }}>
+        <MilestoneNavigator items={items} activeKey="scripture:MAT:2" onSelect={() => {}} />
+      </Profiler>
+    )
+    const { rerender } = render(navigator(chapters))
+    commits = 0
+    rerender(navigator(chapters.map((chapter) => ({ ...chapter, translated: chapter.translated + 1 }))))
+    expect(commits).toBe(1)
+  })
+
   it("gives AI sections the section vocabulary, not the generic milestone wording", () => {
     // AQU-1387: an ai-section is a section a translator navigates the same way;
     // only its provenance differs. Falling through to VOCABULARIES.milestone

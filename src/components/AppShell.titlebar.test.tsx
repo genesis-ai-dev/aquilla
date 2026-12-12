@@ -93,7 +93,8 @@ describe("AppShell macOS overlay title bar", () => {
   it.each([
     // [layout, lgUp, railCollapsed, inset, header padding, sidebar row padding, rail top padding, logo shown]
     ["expanded sidebar", true, false, true, "", "76px", "", false],
-    ["collapsed rail", true, true, true, "28px", "", "40px", true],
+    // The strip's Expand drops below the lights; the overlay's row clears them.
+    ["collapsed strip", true, true, true, "28px", "76px", "", false],
     ["narrow window, sidebar in sheet", false, false, true, "76px", null, null, null],
     ["native fullscreen (lights hidden)", true, false, false, "", "", "", true],
   ] as const)("keeps the traffic-light corner clear: %s", (_, lgUp, railCollapsed, inset, headerPad, rowPad, railTop, logoShown) => {
@@ -111,6 +112,10 @@ describe("AppShell macOS overlay title bar", () => {
     expect(row!.style.paddingLeft).toBe(rowPad)
     expect(row!.style.paddingTop).toBe(railTop)
     expect(screen.queryByTestId("logo") !== null).toBe(logoShown)
+    if (railCollapsed && lgUp) {
+      const expand = screen.getByRole("button", { name: "Expand sidebar" })
+      expect(expand.parentElement!.style.marginTop).toBe(inset ? "40px" : "")
+    }
   })
 
   // RTL flips the in-flow sidebar to the right edge, but the lights stay at
@@ -118,7 +123,7 @@ describe("AppShell macOS overlay title bar", () => {
   it.each([
     // [layout, railCollapsed, header padding, rail top padding]
     ["expanded sidebar", false, "76px", ""],
-    ["collapsed rail", true, "76px", ""],
+    ["collapsed strip", true, "76px", ""],
   ] as const)("keeps the traffic-light corner clear in an RTL locale: %s", (_, railCollapsed, headerPad, railTop) => {
     stubLgUp(true)
     titlebar.value = { overlay: true, inset: true }

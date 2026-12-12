@@ -1,17 +1,19 @@
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react"
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Link, useLocation } from "react-router-dom"
 import { usePanelRef } from "react-resizable-panels"
-import { PanelLeft } from "lucide-react"
+import { PanelLeft, PanelLeftOpen } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { BrandContext } from "@/branding/use-brand"
 import { useI18nOptional } from "@/lib/i18n/I18nProvider"
 import { LanguageSwitcher } from "@/lib/i18n/LanguageSwitcher"
 import { HelpMenu } from "./HelpMenu"
-import { VersionTag } from "./VersionBadge"
+import { EnvironmentDot, VersionTag } from "./VersionBadge"
 import { BetaBadge } from "./BetaBadge"
 import { ConnectivityStatusChip } from "./ConnectivityStatusChip"
 import { NavHistoryControls } from "./NavHistoryControls"
 import { ErrorBoundary } from "./ErrorBoundary"
+import { DockStripContext, type DockStripValue } from "./dock-strip-context"
+import { useNavHistory } from "@/context/NavHistoryContext"
 import { AppTooltip } from "@/components/ui/tooltip"
 import { Button } from "@/components/ui/button"
 import {
@@ -28,6 +30,7 @@ import {
 import { useIsLgUp } from "@/hooks/useIsLgUp"
 import { useAppFrame } from "@/hooks/useAppFrame"
 import { useAppShellTitlebar } from "@/hooks/useAppShellTitlebar"
+import { TRAFFIC_LIGHTS_HEIGHT, useMacTitlebarOverlay, useTitlebarDrag } from "@/hooks/useMacTitlebarOverlay"
 
 export { useIsLgUp } from "@/hooks/useIsLgUp"
 
@@ -51,10 +54,21 @@ const DOCK_MAX_WIDTH = 520
 const DOCK_DEFAULT_WIDTH = 256
 /** Collapsed rail (40) + aside `ps-2` inset (8) when railCollapsed. */
 const DOCK_COLLAPSED_WIDTH = 48
+/** q284 addition 1: how long the pointer rests on the strip before the
+ *  overlay slides out, and how long after leaving it before it goes back. */
+const PEEK_OPEN_DELAY_MS = 250
+const PEEK_CLOSE_DELAY_MS = 250
+/** The overlay's slide (duration-150) plus a frame. Until then it takes no
+ *  pointer events, so its tooltips wait for the slide to finish. */
+const PEEK_SETTLE_MS = 160
 
 const VIDEO_STORAGE_KEY = "aquilla:video-height"
 const VIDEO_DEFAULT_HEIGHT = 320
 const VIDEO_MIN_HEIGHT = 120
+
+function prefersReducedMotion(): boolean {
+  return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false
+}
 
 function readStoredDockWidth(storageKey: string | undefined, fallback = DOCK_DEFAULT_WIDTH): number {
   if (!storageKey) return fallback
@@ -211,6 +225,17 @@ export function AppShell({
   // open from a PanelLeft control beside the breadcrumbs.
   const mobileNav = Boolean(dockContent) && !lgUp
   const chromeCollapsed = Boolean(railCollapsed) && !mobileNav
+  // q262 / q284 (Sam, Dec 10 and 12): a collapsed project dock on lg+ is only
+  // the Expand strip; the sidebar itself slides out over the page on hover.
+  // Org pages' fixed sidebar and the below-lg sheet are untouched.
+  const stripMode = chromeCollapsed && useDockResize
+  // The project dock on lg+ (pinned or strip): its history cluster sits in
+  // the top bar beside the breadcrumbs instead of the logo row.
+  const dockChrome = useDockResize && !mobileNav
+  // The old 40px icon-rail layout of the sidebar chrome. Only an org aside
+  // passed `railCollapsed` can still reach it.
+  const narrowRail = chromeCollapsed && !stripMode
+  const nav = useNavHistory()
   const [navOpen, setNavOpen] = useState(false)
   useEffect(() => {
     if (dockOpenRequest > 0 && mobileNav) setNavOpen(true)
@@ -218,14 +243,105 @@ export function AppShell({
   const openSidebarLabel = i18n?.t("nav.shell.openSidebar") ?? "Open sidebar"
   const navigationLabel = i18n?.t("nav.shell.navigation") ?? "Navigation"
   // macOS desktop: the top strip doubles as the window's title bar.
+  const rtl = i18n?.dir === "rtl"
   const { insetSidebarRow, sidebarChromeProps, headerProps } = useAppShellTitlebar({
     mobileNav,
-    rtl: i18n?.dir === "rtl",
-    chromeCollapsed,
-    railIsNarrow: chromeCollapsed && useDockResize,
+    rtl,
+    // In strip mode the sidebar chrome is only ever seen full width, in the
+    // overlay; the strip itself clears the traffic lights below.
+    chromeCollapsed: narrowRail,
+    railIsNarrow: stripMode,
     collapsedRailWidth: DOCK_COLLAPSED_WIDTH,
   })
+  const titlebar = useMacTitlebarOverlay()
+  const stripDrag = useTitlebarDrag(titlebar.inset)
+  const stripClearsLights = titlebar.inset && !rtl
   const resolvedLogo = insetSidebarRow ? null : brandLogo
+
+  // ---- strip overlay -------------------------------------------------------
+  const [peekWanted, setPeekWanted] = useState(false)
+  if (!stripMode && peekWanted) setPeekWanted(false)
+  const peeking = stripMode && peekWanted
+  const [peekSettled, setPeekSettled] = useState(false)
+  const peekTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pinRef = useRef<(() => void) | null>(null)
+  /** Set by a press inside the strip or overlay (React tree, so portalled
+   *  menus opened from the overlay count as inside); read by the document. */
+  const pressInsideRef = useRef(false)
+  const clearPeekTimer = useCallback(() => {
+    if (peekTimer.current) clearTimeout(peekTimer.current)
+    peekTimer.current = null
+  }, [])
+  const schedulePeek = useCallback((open: boolean, delay: number) => {
+    clearPeekTimer()
+    if (delay <= 0) {
+      setPeekWanted(open)
+      return
+    }
+    peekTimer.current = setTimeout(() => {
+      peekTimer.current = null
+      setPeekWanted(open)
+    }, delay)
+  }, [clearPeekTimer])
+  useEffect(() => clearPeekTimer, [clearPeekTimer])
+  useEffect(() => {
+    if (!stripMode) clearPeekTimer()
+  }, [stripMode, clearPeekTimer])
+  // Each slide-out waits for its slide before taking the pointer (no slide
+  // under reduced motion, so no wait).
+  useEffect(() => {
+    if (!peeking) return
+    const timer = setTimeout(() => setPeekSettled(true), PEEK_SETTLE_MS)
+    return () => {
+      clearTimeout(timer)
+      setPeekSettled(false)
+    }
+  }, [peeking])
+  const peekTakesPointer = peeking && (peekSettled || prefersReducedMotion())
+  // Escape, or a press anywhere outside the strip and the overlay (a tap on
+  // touch screens), puts the overlay back at once.
+  useEffect(() => {
+    if (!peeking) return
+    // The tap that opened the overlay marked itself inside; start clean.
+    pressInsideRef.current = false
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) schedulePeek(false, 0)
+    }
+    // Listen in the capture phase, so a press the page stops from bubbling
+    // (the editor does, under touch) still counts, and decide once the press
+    // has gone through React, which marks presses inside (portalled menus
+    // opened from the overlay included).
+    let decide: ReturnType<typeof setTimeout> | null = null
+    const onPointerDown = () => {
+      if (decide) clearTimeout(decide)
+      decide = setTimeout(() => {
+        decide = null
+        const inside = pressInsideRef.current
+        pressInsideRef.current = false
+        if (!inside) schedulePeek(false, 0)
+      }, 0)
+    }
+    document.addEventListener("keydown", onKeyDown)
+    document.addEventListener("pointerdown", onPointerDown, true)
+    return () => {
+      if (decide) clearTimeout(decide)
+      document.removeEventListener("keydown", onKeyDown)
+      document.removeEventListener("pointerdown", onPointerDown, true)
+    }
+  }, [peeking, schedulePeek])
+  const markPressInside = useCallback(() => {
+    pressInsideRef.current = true
+  }, [])
+  const pinDock = useCallback(() => {
+    clearPeekTimer()
+    if (pinRef.current) pinRef.current()
+    else onDockSnap?.(false)
+  }, [clearPeekTimer, onDockSnap])
+  const dockStripValue = useMemo<DockStripValue>(() => ({
+    strip: stripMode,
+    peeking,
+    setPin: (pin) => { pinRef.current = pin },
+  }), [stripMode, peeking])
 
   // A pick inside the sheet can navigate by query alone — choosing an Agent
   // conversation while already on /agent only changes ?conversation=. The
@@ -234,6 +350,8 @@ export function AppShell({
   // `<Routes location=…>` reports every navigation below it as POP.)
   useEffect(() => {
     setNavOpen(false)
+    // Picking a file (or anything that navigates) in the overlay closes it.
+    setPeekWanted(false)
   }, [pathname, search])
 
   // `html[data-app-frame]` while on screen: no document scroll, no title-bar band.
@@ -311,6 +429,78 @@ export function AppShell({
     </>
   )
 
+  const expandLabel = i18n?.t("nav.dock.expandSidebar") ?? "Expand sidebar"
+  const keepOpenLabel = i18n?.t("nav.dock.keepOpen") ?? "Keep sidebar open"
+  // In the overlay, at the strip's Expand spot: pins the sidebar open.
+  const keepOpenButton = (
+    <AppTooltip content={keepOpenLabel} side="bottom">
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        aria-label={keepOpenLabel}
+        className="shrink-0 text-muted-foreground hover:text-foreground"
+        onClick={pinDock}
+      >
+        <PanelLeftOpen className="size-4" />
+      </Button>
+    </AppTooltip>
+  )
+
+  // The collapsed strip: Expand at the top, the not-production dot at the
+  // foot, nothing else. Resting on any of it slides the overlay out after a
+  // short pause; a tap (touch) or click on it opens the overlay at once.
+  const stripEl = (
+    <div
+      data-slot="app-shell-dock-strip"
+      className="flex h-full w-full min-w-0 flex-col items-center overflow-hidden ps-2"
+      onPointerDownCapture={markPressInside}
+      onPointerEnter={(event) => {
+        if (event.pointerType !== "touch") schedulePeek(true, PEEK_OPEN_DELAY_MS)
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType !== "touch") schedulePeek(false, PEEK_CLOSE_DELAY_MS)
+      }}
+      onClick={() => schedulePeek(true, 0)}
+    >
+      <div
+        {...stripDrag}
+        className="flex h-9 w-10 shrink-0 items-center justify-center mt-2"
+        style={stripClearsLights ? { marginTop: TRAFFIC_LIGHTS_HEIGHT } : undefined}
+      >
+        <AppTooltip content={expandLabel} side="right">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={expandLabel}
+            className="text-muted-foreground hover:text-foreground"
+            onClick={(event) => {
+              event.stopPropagation()
+              pinDock()
+            }}
+          >
+            <PanelLeftOpen className="size-4" />
+          </Button>
+        </AppTooltip>
+      </div>
+      <div className="min-h-0 flex-1" />
+      {/* Hovering the dot itself holds the overlay back, so its tooltip can
+          be read; leaving it for the rest of the strip opens as usual. */}
+      <div
+        className="mb-3 flex size-6 shrink-0 items-center justify-center"
+        onPointerEnter={(event) => {
+          if (event.pointerType !== "touch") clearPeekTimer()
+        }}
+        onPointerLeave={(event) => {
+          if (event.pointerType !== "touch") schedulePeek(true, PEEK_OPEN_DELAY_MS)
+        }}
+      >
+        <EnvironmentDot />
+      </div>
+    </div>
+  )
+
   const asideEl = (
     <aside
       className={cn(
@@ -323,10 +513,10 @@ export function AppShell({
         // Collapsed rail: mirror the floating main card's 8px left inset (m-2
         // below) so the centered icon column reads as centered in the visible
         // chrome band instead of being pulled toward the screen edge.
-        chromeCollapsed && "ps-2",
+        narrowRail && "ps-2",
       )}
     >
-      {(brandLogo || logoAccessory) && (
+      {(brandLogo || logoAccessory || dockChrome) && (
         <div
           data-slot="app-shell-sidebar-chrome"
           {...sidebarChromeProps}
@@ -337,26 +527,32 @@ export function AppShell({
             // Collapsed rail is 40px after the aside's ps-2. Extra px-2 here
             // squeezed the clock + arrows to ~24px and overflow-hidden clipped
             // them. Match LeftDock's w-10 icon column instead.
-            chromeCollapsed
+            narrowRail
               ? "w-10 flex-col items-center gap-1"
-              : "justify-between px-2",
+              : dockChrome
+                // The open/close button leads the row at x 28 — the strip's
+                // Expand spot — so it never moves between the three states.
+                ? "justify-between ps-3 pe-2"
+                : "justify-between px-2",
           )}
         >
           <div className="flex items-center">
+            {dockChrome && (stripMode ? keepOpenButton : logoAccessory)}
             {resolvedLogo}
           </div>
           {/* History cluster, then sidebar collapse on the far right. */}
           <div
             className={cn(
               "flex min-w-0 items-center gap-1.5",
-              chromeCollapsed && "flex-col gap-1",
+              narrowRail && "flex-col gap-1",
             )}
           >
             {/* Text chip — hide in the 40px icon rail so it can't clip, and
                 beside the traffic lights so the row fits a 200px dock. */}
-            {!chromeCollapsed && !insetSidebarRow && <BetaBadge />}
-            <NavHistoryControls orientation={chromeCollapsed ? "vertical" : "horizontal"} />
-            {logoAccessory && !mobileNav ? (
+            {!narrowRail && !insetSidebarRow && <BetaBadge />}
+            {/* The project dock's history lives in the top bar (q284). */}
+            {!dockChrome && <NavHistoryControls orientation={narrowRail ? "vertical" : "horizontal"} />}
+            {logoAccessory && !mobileNav && !dockChrome ? (
               <div className="flex shrink-0 items-center">{logoAccessory}</div>
             ) : null}
           </div>
@@ -380,7 +576,7 @@ export function AppShell({
           "flex shrink-0 flex-col gap-1 px-2 pb-2",
           // Collapsed rail is 40px after the aside's ps-2 — pin to the same
           // icon column the chrome header above uses so nothing spills.
-          chromeCollapsed && "w-10 items-center",
+          narrowRail && "w-10 items-center",
         )}
       >
         {/* The build label gets a line to itself. Nothing else can share it:
@@ -391,7 +587,7 @@ export function AppShell({
             exactly that, with the label fitted to 13px ("v0"). */}
         <div
           data-slot="app-shell-sidebar-release-row"
-          className={cn("flex min-w-0 max-w-full items-center", chromeCollapsed && "w-full")}
+          className={cn("flex min-w-0 max-w-full items-center", narrowRail && "w-full")}
         >
           <VersionTag />
         </div>
@@ -399,7 +595,7 @@ export function AppShell({
           data-slot="app-shell-sidebar-utility-row"
           className={cn(
             "flex items-center gap-2",
-            chromeCollapsed ? "w-full flex-col gap-1" : "justify-between",
+            narrowRail ? "w-full flex-col gap-1" : "justify-between",
           )}
         >
           {/* Always-present left child: the chip renders null off the Tauri
@@ -408,13 +604,13 @@ export function AppShell({
               edge instead of holding them at the end. Hidden in the 40px rail
               for the same reason as BetaBadge above — no room for a text chip. */}
           <div className="flex min-w-0 items-center">
-            {!chromeCollapsed && <ConnectivityStatusChip />}
+            {!narrowRail && <ConnectivityStatusChip />}
           </div>
           <div
             className={cn(
               "flex shrink-0 items-center gap-1",
               // Two 32px controls do not fit side by side in the 40px rail.
-              chromeCollapsed && "flex-col",
+              narrowRail && "flex-col",
             )}
           >
             <HelpMenu compact showTour={!useDockResize} />
@@ -454,6 +650,12 @@ export function AppShell({
             </AppTooltip>
           </div>
         ) : null}
+        {dockChrome && nav ? (
+          <div data-slot="app-shell-header-history" className="flex shrink-0 items-center gap-1 ps-3">
+            <NavHistoryControls orientation="horizontal" />
+            <div aria-hidden className="ms-2 h-4 w-px bg-border" />
+          </div>
+        ) : null}
         {/* Org breadcrumbs keep `px-3` as the desktop header inset. When the
             sheet trigger owns that inset, pull most of it back so the title
             sits with the button — leave 4px (`-ml-2` vs `px-3`) so they
@@ -491,6 +693,7 @@ export function AppShell({
   // card's main column (alongside any right aside) so they stay aligned with
   // the editor shell on both edges.
   return (
+    <DockStripContext.Provider value={dockStripValue}>
     <div className="flex h-screen min-w-0 overflow-hidden bg-sidebar">
       {useDockResize && !mobileNav ? (
         <ResizablePanelGroup orientation="horizontal" className="h-full w-full">
@@ -520,7 +723,35 @@ export function AppShell({
               }
             }}
           >
-            {asideEl}
+            {stripMode ? stripEl : null}
+            {/* One sidebar, mounted once: pinned it fills the panel; in strip
+                mode the same element is the fixed overlay over the page. */}
+            <div
+              data-slot="app-shell-dock-sidebar"
+              data-peek={stripMode ? (peeking ? "open" : "closed") : undefined}
+              inert={stripMode && !peeking ? true : undefined}
+              onPointerDownCapture={stripMode ? markPressInside : undefined}
+              onPointerEnter={stripMode ? (event) => {
+                if (event.pointerType !== "touch") clearPeekTimer()
+              } : undefined}
+              onPointerLeave={stripMode ? (event) => {
+                if (event.pointerType !== "touch") schedulePeek(false, PEEK_CLOSE_DELAY_MS)
+              } : undefined}
+              className={cn(
+                stripMode
+                  ? cn(
+                      "fixed inset-y-0 start-0 z-40 border-e border-border bg-sidebar",
+                      "shadow-[10px_0_28px_-6px_rgba(0,0,0,0.22)] dark:shadow-[16px_0_40px_rgba(0,0,0,0.85)]",
+                      "transition-[translate,visibility] duration-150 ease-out motion-reduce:transition-none",
+                      peeking ? "visible translate-x-0" : "invisible -translate-x-full rtl:translate-x-full",
+                      !peekTakesPointer && "pointer-events-none",
+                    )
+                  : "h-full w-full",
+              )}
+              style={stripMode ? { width: readStoredDockWidth(dockStorageKey, dockDefaultWidth) } : undefined}
+            >
+              {asideEl}
+            </div>
           </ResizablePanel>
           <ResizableHandle />
           <ResizablePanel id="shell-workspace" minSize="40%">
@@ -553,5 +784,6 @@ export function AppShell({
         </>
       )}
     </div>
+    </DockStripContext.Provider>
   )
 }

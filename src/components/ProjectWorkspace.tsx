@@ -21068,14 +21068,16 @@ export function ProjectWorkspace() {
         logoAccessory={
           dockTab !== null && lgUp ? (
             <AppTooltip content={t("nav.dock.hidePanel")} side="bottom">
+              {/* Same size and spot as the strip's Expand (q284). */}
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-sm"
+                size="icon"
                 aria-label={t("nav.dock.hidePanel")}
+                className="shrink-0 text-muted-foreground hover:text-foreground"
                 onClick={() => setDockTab(null)}
               >
-                <PanelLeftClose className="h-3.5 w-3.5" />
+                <PanelLeftClose className="size-4" />
               </Button>
             </AppTooltip>
           ) : null

@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { devNull, tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { buildReleaseBranch, CATALOG_WAIT_NOTE, cutSummary, dependencyHint, DIRECT_HELD_NOTE, noCutSummary, releaseNotes, unpickedReport } from "./release-cut.mjs"
@@ -224,9 +224,19 @@ describe("dependencyHint", () => {
 // act on, not a failed run and not a bare "pick conflict".
 describe("buildReleaseBranch against a scratch repo", () => {
   let root: string
+  // AQU-2374: git here reads the scratch repo's config and nothing else. A
+  // host's signing setup (`gpg.format=ssh` or `x509`, `commit.gpgsign`),
+  // global or passed through `GIT_CONFIG_COUNT`/`GIT_CONFIG_PARAMETERS`
+  // (which outrank the repo's own), otherwise decides whether a pick commits.
+  // Vitest's `process.env` is a copy a child sees only when passed as `env`.
+  const gitEnv: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" }
+  for (const key of Object.keys(gitEnv)) {
+    if (/^GIT_CONFIG_(PARAMETERS|COUNT|KEY_\d+|VALUE_\d+|SYSTEM)$/.test(key)) delete gitEnv[key]
+  }
   const git = (...args: string[]) =>
     execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args], {
       cwd: root,
+      env: gitEnv,
       encoding: "utf8",
     }).trim()
   const write = (file: string, text: string) => {
@@ -282,7 +292,7 @@ describe("buildReleaseBranch against a scratch repo", () => {
     const base = git("rev-parse", "2026.09.28.01")
     const m1 = mergePr(1, "docs/one.md")
     const s2 = squashPr(2, "docs/two.md")
-    const built = buildReleaseBranch({ branch: "release/2026/09/29-01", base, prs: [{ number: 1, sha: m1 }, { number: 2, sha: s2 }], cwd: root })
+    const built = buildReleaseBranch({ branch: "release/2026/09/29-01", base, prs: [{ number: 1, sha: m1 }, { number: 2, sha: s2 }], cwd: root, env: gitEnv })
     expect(built.unpicked).toEqual([])
     expect(built.picked.map((p) => p.number)).toEqual([1, 2])
     expect(git("rev-parse", "release/2026/09/29-01")).toBe(built.sha)
@@ -302,6 +312,7 @@ describe("buildReleaseBranch against a scratch repo", () => {
       base,
       prs: [{ number: 2, sha: dependent }, { number: 3, sha: independent }],
       cwd: root,
+      env: gitEnv,
     })
     expect(built.picked.map((p) => p.number)).toEqual([3])
     // No held list handed in: the paths are known, the PR behind them is not.
@@ -327,6 +338,7 @@ describe("buildReleaseBranch against a scratch repo", () => {
       ],
       held: [{ number: 1, sha: held, mergedAt: at(1), files: ["README.md"] }],
       cwd: root,
+      env: gitEnv,
     })
     expect(built.picked.map((p) => p.number)).toEqual([4])
     expect(built.unpicked.map((p) => [p.number, p.kind, p.paths, p.needs, p.why])).toEqual([
@@ -356,6 +368,7 @@ describe("buildReleaseBranch against a scratch repo", () => {
       ],
       held: [{ number: 1, sha: held, mergedAt: at(1), files: ["README.md"] }],
       cwd: root,
+      env: gitEnv,
     })
     expect(built.picked.map((p) => p.number)).toEqual([3])
     expect(built.unpicked).toEqual([
@@ -390,6 +403,7 @@ describe("buildReleaseBranch against a scratch repo", () => {
       prs: [{ number: 1, sha: twin, mergedAt: at(1), files: ["docs/hot.md"] }, { number: 2, sha: other, mergedAt: at(2), files: ["docs/other.md"] }],
       held: [{ number: 7, sha: "x", mergedAt: at(0), files: ["src/unrelated.ts"] }],
       cwd: root,
+      env: gitEnv,
     })
     expect(built.picked.map((p) => p.number)).toEqual([2])
     expect(built.unpicked).toEqual([])
@@ -412,6 +426,7 @@ describe("buildReleaseBranch against a scratch repo", () => {
       prs: [{ number: 1, sha: twin, mergedAt: at(1), ...(files ? { files } : {}) }],
       held,
       cwd: root,
+      env: gitEnv,
     })
     expect(built.picked).toEqual([])
     expect(built.recorded).toEqual([])
@@ -423,30 +438,26 @@ describe("buildReleaseBranch against a scratch repo", () => {
   it("fails loud on a bad sha instead of filing it as the PR's", () => {
     const base = git("rev-parse", "2026.09.28.01")
     const bad = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
-    expect(() => buildReleaseBranch({ branch: "release/2026/09/29-01", base, prs: [{ number: 9, sha: bad }], cwd: root })).toThrow(/bad object/)
+    expect(() => buildReleaseBranch({ branch: "release/2026/09/29-01", base, prs: [{ number: 9, sha: bad }], cwd: root, env: gitEnv })).toThrow(/bad object/)
     nothingInProgress()
   })
 
   // A pick that staged its change and then could not commit (the CI
   // runner with no git identity) is not an empty pick, even though it too
-  // has no unmerged paths. The identity cannot be taken away from here
-  // (vitest's process.env never reaches git), so a repo-local signing
-  // setup that cannot run stands in: the pick applies, then the commit fails.
-  // AQU-2374: `gpg.program` applies only when `gpg.format` is openpgp. Pin the
-  // format, both signer programs, and the signing key in this scratch repo so
-  // a host gitconfig of `gpg.format=ssh` cannot make the commit succeed.
-  // The other scratch-repo tests pass `-c commit.gpgsign=false`, which already
-  // overrides ambient signing.
+  // has no unmerged paths. The identity cannot be taken away from here, so a
+  // repo-local signing setup that cannot run stands in: the pick applies,
+  // then the commit fails. A plain commit has to fail first, or the stand-in
+  // is not in place and the cut's result says nothing.
   it("fails loud when the pick cannot commit, and leaves nothing in progress", () => {
     const base = git("rev-parse", "2026.09.28.01")
     const m1 = mergePr(1, "docs/one.md")
-    const missing = path.join(root, "no-such-gpg")
     git("config", "commit.gpgsign", "true")
-    git("config", "gpg.format", "openpgp")
-    git("config", "gpg.program", missing)
-    git("config", "gpg.ssh.program", missing)
-    git("config", "user.signingkey", "")
-    expect(() => buildReleaseBranch({ branch: "release/2026/09/29-01", base, prs: [{ number: 1, sha: m1 }], cwd: root })).toThrow(/gpg/)
+    git("config", "gpg.program", path.join(root, "no-such-gpg"))
+    expect(
+      () => execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "signing probe"], { cwd: root, env: gitEnv, stdio: "pipe" }),
+      "this repo can still sign a commit, so the stand-in for a failed commit is not in place",
+    ).toThrow(/gpg/)
+    expect(() => buildReleaseBranch({ branch: "release/2026/09/29-01", base, prs: [{ number: 1, sha: m1 }], cwd: root, env: gitEnv })).toThrow(/gpg/)
     nothingInProgress()
     expect(git("rev-parse", "release/2026/09/29-01")).toBe(base)
   })
@@ -471,7 +482,7 @@ describe("buildReleaseBranch against a scratch repo", () => {
     expect(planned.held.map((p) => [p.sha, p.why])).toEqual([[bump, "not a PR"]])
 
     const base = planned.base as string
-    const built = buildReleaseBranch({ branch: planned.branch as string, base, prs: planned.prs, held: planned.held, cwd: root })
+    const built = buildReleaseBranch({ branch: planned.branch as string, base, prs: planned.prs, held: planned.held, cwd: root, env: gitEnv })
     // #2 appends below the direct commit's line. It lands because the commit
     // was picked first, in dev order, as is (one parent, so no -m 1).
     expect(built.picked.map((p) => p.number ?? p.sha)).toEqual([1, catalogs, 2])
@@ -561,7 +572,7 @@ describe("buildReleaseBranch against a scratch repo", () => {
       return planRelease({ openReleases: [], prs, now, base: unreleased.base, policy: "strict" })
     }
     const cut = (plan: ReturnType<typeof planned>) =>
-      buildReleaseBranch({ branch: plan.branch as string, base: plan.base as string, prs: plan.prs, held: plan.held, cwd: root })
+      buildReleaseBranch({ branch: plan.branch as string, base: plan.base as string, prs: plan.prs, held: plan.held, cwd: root, env: gitEnv })
 
     const SUBJECT = "chore(i18n): translate sync verification status and action"
 
@@ -799,6 +810,7 @@ describe("buildReleaseBranch against a scratch repo", () => {
         prs: [{ direct: true, sha: catalogs, subject: SUBJECT, files: [FR, HASHES], leftOut: { keys: [WAITING], needs: [] } }],
         held: [{ number: 1, sha: git("rev-parse", "dev~1"), files: [NAV] }],
         cwd: root,
+        env: gitEnv,
       })
       expect(built.sha).toBe(base)
       expect(built.picked).toEqual([])

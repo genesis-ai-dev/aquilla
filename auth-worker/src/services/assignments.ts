@@ -37,6 +37,7 @@
 // that table is now the audit record of what the scope resolved to at
 // creation.
 
+import { sameFileSql } from "../../../db/shared/cell-lookup-sql"
 import { loadVirtualSourceFile } from "../../../db/shared/virtual-source-store"
 import { ASSIGNMENT_MEMBER_CELLS_SQL } from "../../../db/shared/assignment-member-cells-sql"
 import type { Env } from "../types"
@@ -153,7 +154,7 @@ const CELLS_TOTAL_SUBQUERY = byStructuralPolicy(
  */
 const TEXT_VALIDATED_SQL = `EXISTS (
      SELECT 1 FROM cells c
-      WHERE c.project_id = ac.project_id AND c.file_id = ac.file_id
+      WHERE c.project_id = ac.project_id AND ${sameFileSql("c", "ac")}
         AND c.cell_id = ac.cell_id AND c.side = 'target'
         AND c.lane_id = a.lane_id AND c.validated = 1)`
 

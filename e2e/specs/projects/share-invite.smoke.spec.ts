@@ -3,7 +3,7 @@ import { Client } from "pg"
 import { test, expect } from "../../helpers/multi-user"
 import { expectSelectValue, pickSelectOption } from "../../helpers/base-ui"
 import { ensureAuthState } from "../../helpers/auth"
-import { capturedEmailTexts } from "../../helpers/captured-email"
+import { capturableEmail, capturedEmailTexts } from "../../helpers/captured-email"
 import {
   addOrgMember,
   createOrg,
@@ -52,6 +52,9 @@ test("org invitation survives password recovery in a fresh browser session", asy
   await resetBackend()
   // Recover an existing, verified account. The shared seed intentionally has
   // unverified email addresses, which cannot accept email-bound invitations.
+  // It also has bob on example.test, a reserved domain the workers never mail,
+  // so the reset email would be dropped. Give him a mailbox that is captured.
+  const bobEmail = capturableEmail("bob")
   const database = new URL(process.env.E2E_DATABASE_URL ?? "")
   if (!["localhost", "127.0.0.1", "[::1]"].includes(database.hostname)
     || !/^\/aquilla_e2e(?:_s\d+)?$/.test(database.pathname)) {
@@ -60,22 +63,25 @@ test("org invitation survives password recovery in a fresh browser session", asy
   const db = new Client({ connectionString: database.toString() })
   await db.connect()
   try {
-    const verified = await db.query("UPDATE users SET email_verified_at = now() WHERE username = 'bob'")
+    const verified = await db.query(
+      "UPDATE users SET email = $1, email_verified_at = now() WHERE username = 'bob'",
+      [bobEmail],
+    )
     expect(verified.rowCount).toBe(1)
   } finally { await db.end() }
   const alice = await ensureAuthState("alice")
   const org = await createOrg(alice.jwt, "Recovery invitation workspace")
-  const invite = await createOrgInvite(alice.jwt, org.id, { email: "bob@example.test", role: ROLE.VIEWER })
+  const invite = await createOrgInvite(alice.jwt, org.id, { email: bobEmail, role: ROLE.VIEWER })
   const returnTo = `/join-org/${invite.token}`
   await page.goto(returnTo)
   await page.getByRole("button", { name: /forgot password/i }).click()
   await expect(page.getByText(org.name!, { exact: true })).toBeVisible()
-  await page.getByLabel("Email", { exact: true }).fill("bob@example.test")
+  await page.getByLabel("Email", { exact: true }).fill(bobEmail)
   const resetRequested = page.waitForResponse(r => r.url().endsWith("/password-reset/request") && r.request().method() === "POST")
   await page.getByRole("button", { name: /send reset link/i }).click()
   const response = await resetRequested
   expect(response.status()).toBe(200)
-  expect(response.request().postDataJSON()).toEqual({ email: "bob@example.test", return_to: returnTo })
+  expect(response.request().postDataJSON()).toEqual({ email: bobEmail, return_to: returnTo })
 
   // Miniflare captures outbound mail locally. Consume the actual handler's
   // email (including its reset token and returnTo), without sending real mail

@@ -150,3 +150,53 @@ it("copies the current development code, reports clipboard failure, and refreshe
   expect(writeText).toHaveBeenLastCalledWith("654321")
   expect(mockVerify).not.toHaveBeenCalled()
 })
+
+it("collects one-time approval then asks only for the linked authenticator on a new session", async () => {
+  const { adminTotp } = await import("@/lib/frontier/admin")
+  vi.mocked(adminTotp).mockResolvedValueOnce({
+    enabled: false,
+    availableAccountGeneration: "generation",
+  })
+  mockVerify.mockResolvedValue({ elevatedUntil: "2026-12-11T12:00:00Z" })
+  mockRequest.mockResolvedValue({ sent: true })
+  const done = vi.fn()
+  const gate = render(
+    <AdminElevationGate jwt="initial" email={null} onElevated={done} />,
+  )
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Email me a code" }),
+  )
+  fireEvent.input(await screen.findByLabelText("Verification code"), {
+    target: { value: "012345" },
+  })
+  await screen.findByText(
+    "Enter the 6-digit code from your account authenticator.",
+  )
+  expect(done).not.toHaveBeenCalled()
+  fireEvent.input(screen.getByLabelText("Verification code"), {
+    target: { value: "234567" },
+  })
+  await waitFor(() =>
+    expect(mockVerify).toHaveBeenCalledWith("initial", "012345", {
+      generation: "generation",
+      code: "234567",
+    }),
+  )
+  await waitFor(() => expect(done).toHaveBeenCalledTimes(1))
+  vi.mocked(adminTotp).mockResolvedValueOnce({
+    enabled: true,
+    accountLinked: true,
+  })
+  gate.rerender(
+    <AdminElevationGate jwt="next" email={null} onElevated={done} />,
+  )
+  fireEvent.input(await screen.findByLabelText("Verification code"), {
+    target: { value: "456789" },
+  })
+  await waitFor(() =>
+    expect(adminTotp).toHaveBeenCalledWith("next", "account", {
+      code: "456789",
+    }),
+  )
+  expect(mockRequest).toHaveBeenCalledTimes(1)
+})

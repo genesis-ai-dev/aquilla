@@ -1129,3 +1129,5 @@ export interface VersionChanges {
    *  the same step, and keeps its name. Absent: saved as a new version. */
   over?: boolean
 }
+
+export const ELEVATION_HOLD_REASON = "waiting for admin verification"

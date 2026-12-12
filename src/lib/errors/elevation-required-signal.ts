@@ -36,6 +36,10 @@ let syncTokenWaiting = false
 // them, so a later step-up still reloads those projects' pages.
 const refusedSyncTokenProjects = new Set<string>()
 
+export function rememberProjectAwaitingElevation(projectId: string): void {
+  refusedSyncTokenProjects.add(projectId)
+}
+
 /**
  * Call from a fetch helper on a 403 whose body says "elevation required".
  * Defaults to an `action`. A raise while latched opens nothing new, but it

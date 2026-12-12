@@ -3,8 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { buildReleaseBranch, cutSummary, dependencyHint, DIRECT_HELD_NOTE, noCutSummary, releaseNotes, unpickedReport } from "./release-cut.mjs"
+import { buildReleaseBranch, CATALOG_WAIT_NOTE, cutSummary, dependencyHint, DIRECT_HELD_NOTE, noCutSummary, releaseNotes, unpickedReport } from "./release-cut.mjs"
 import { planRelease, unreleasedPrs } from "./release-plan.mjs"
+import { holdNudge } from "./release-hold-nudge.mjs"
+import { catalogKeysIn, englishKeysIn, partialPickLine } from "./release-catalog-keys.mjs"
+import { catalogFileIssue, catalogModuleText } from "./locale-catalog-shape.mjs"
 
 const plan = {
   cut: true,
@@ -116,6 +119,23 @@ describe("cutSummary", () => {
       "Not picked by this cut:",
       "- #1744: pick conflict in src/lib/i18n/namespaces/org.ts; needs #1743",
       "- #1752: empty pick: already in base, or needs #1750",
+    ].join("\n"))
+  })
+
+  // A catalog pick that landed less some keys is neither: its commit is on
+  // the branch, and its reason names the PR the keys wait for.
+  it("counts a catalog pick made in part apart from the picks and the misses", () => {
+    const partial = [{ direct: true, sha: "07baa59874f4", subject: "chore(i18n): translate", why: "1 catalog key(s) left out until their English source is on the release line (nav.outbox.waiting); needs #2360" }]
+    expect(cutSummary(plan, { sha: "c0ffee", picked: [{}, {}], unpicked: [], partial })).toBe([
+      "Cut `release/2026/09/24-02` at `c0ffee` (2 picked onto `b45e`, 1 picked in part).",
+      "",
+      "Picked in part:",
+      '- 07baa5987 "chore(i18n): translate": 1 catalog key(s) left out until their English source is on the release line (nav.outbox.waiting); needs #2360',
+    ].join("\n"))
+    // With no whole pick there is no release, and the entry is still named.
+    expect(cutSummary({ ...plan, prs: [{ direct: true }] }, { sha: "b45e", picked: [], unpicked: [], partial })).toBe([
+      "No cut: none of the 0 ready PR(s) and 1 direct commit(s) could be picked onto `b45e`:",
+      '- 07baa5987 "chore(i18n): translate": 1 catalog key(s) left out until their English source is on the release line (nav.outbox.waiting); needs #2360',
     ].join("\n"))
   })
 
@@ -463,5 +483,320 @@ describe("buildReleaseBranch against a scratch repo", () => {
     const next = unreleasedPrs({ cwd: root })
     expect(next.prs.map((p) => p.number ?? p.sha)).toEqual([bump, 3])
     expect(next.floor).toBe(m2)
+  })
+
+  // English arrives in a PR and its translations in a later catalog-only
+  // commit (decision 0021). The catalogs are typed against the English keys,
+  // so a catalog key picked without its English source fails the build in
+  // every locale. Fixtures are the shapes the generators write: a namespace
+  // module, catalogs from the importer's own template, the hash sidecar.
+  describe("catalog keys whose English source is not on the release line", () => {
+    const NAV = "src/lib/i18n/namespaces/nav.ts"
+    const COMMON = "src/lib/i18n/namespaces/common.ts"
+    const FR = "src/lib/i18n/messages/fr.ts"
+    const ES = "src/lib/i18n/messages/es.ts"
+    const HASHES = "src/lib/i18n/source-hashes.json"
+    const WAITING = "nav.outbox.waiting"
+    const VERIFY = "nav.outbox.verifyToSync"
+
+    const namespace = (name: string, keys: string[]) =>
+      [
+        'import { defineNamespace } from "./types"',
+        "",
+        `export const ${name} = defineNamespace({`,
+        "  keys: {",
+        ...keys.map((key) => `    ${JSON.stringify(key)}: ${JSON.stringify(`English for ${key}`)},`),
+        "  },",
+        "  context: {",
+        `    _context: { description: "The ${name} strings." },`,
+        "    keys: {",
+        ...keys.map((key) => `      ${JSON.stringify(key)}: { description: "A label." },`),
+        "    },",
+        "  },",
+        "  surfaces: [],",
+        "})",
+        "",
+      ].join("\n")
+    const catalog = (locale: string, keys: string[]) =>
+      catalogModuleText(locale, keys.map((key) => `  ${JSON.stringify(key)}: ${JSON.stringify(`${locale} for ${key}`)},`))
+    const hashes = (keys: string[]) =>
+      `${JSON.stringify(Object.fromEntries(["fr", "es"].map((locale) => [locale, Object.fromEntries(keys.map((key) => [key, "08f0c226561aae3a"]))])), null, 2)}\n`
+    const commit = (subject: string, files: Record<string, string>) => {
+      for (const [file, text] of Object.entries(files)) write(file, text)
+      git("add", "-A")
+      git("commit", "-qm", subject)
+    }
+    const mergedPr = (number: number, files: Record<string, string>) => {
+      git("checkout", "-q", "-b", `pr-${number}`, "dev")
+      commit(`AQU-${number}: change`, files)
+      git("checkout", "-q", "dev")
+      git("merge", "-q", "--no-ff", "-m", `Merge pull request #${number} from genesis-ai-dev/agent/AQU-${number}`, `pr-${number}`)
+      return git("rev-parse", "HEAD")
+    }
+    const pushed = (subject: string, files: Record<string, string>) => {
+      git("checkout", "-q", "dev")
+      commit(subject, files)
+      return git("rev-parse", "HEAD")
+    }
+    const show = (rev: string, file: string) => `${git("show", `${rev}:${file}`)}\n`
+    // Every catalog key on `rev` that the English source on `rev` does not define.
+    const keysWithoutEnglish = (rev: string) => {
+      const english = new Set([NAV, COMMON].flatMap((file) => englishKeysIn(show(rev, file))))
+      return [FR, ES].flatMap((file) => catalogKeysIn(show(rev, file)).filter((key) => !english.has(key)).map((key) => `${file}: ${key}`))
+    }
+    // The planner's GitHub half, stood in for: `failed` PRs got a FAIL walk, the rest a PASS.
+    const planned = (failed: number[], now = "2026-09-29T12:00:00Z") => {
+      git("update-ref", "refs/remotes/origin/dev", "dev")
+      const unreleased = unreleasedPrs({ cwd: root })
+      const prs = unreleased.prs.map((entry) => (entry.direct ? entry : { ...entry, walk: failed.includes(entry.number as number) ? "FAIL" : "PASS" }))
+      return planRelease({ openReleases: [], prs, now, base: unreleased.base, policy: "strict" })
+    }
+    const cut = (plan: ReturnType<typeof planned>) =>
+      buildReleaseBranch({ branch: plan.branch as string, base: plan.base as string, prs: plan.prs, held: plan.held, cwd: root })
+
+    const SUBJECT = "chore(i18n): translate sync verification status and action"
+
+    beforeEach(() => {
+      commit("i18n base", {
+        [NAV]: namespace("nav", ["nav.outbox.title", "nav.outbox.allSynced"]),
+        [COMMON]: namespace("common", ["common.save"]),
+        [FR]: catalog("fr", ["common.save", "nav.outbox.title", "nav.outbox.allSynced"]),
+        [ES]: catalog("es", ["common.save", "nav.outbox.title", "nav.outbox.allSynced"]),
+        [HASHES]: hashes(["common.save", "nav.outbox.title", "nav.outbox.allSynced"]),
+      })
+      git("tag", "-f", "2026.09.28.01")
+    })
+
+    // 2026-12-11: #2360 added the two English strings and was held on its
+    // walk; 07baa5987 translated them into all 18 catalogs and was picked,
+    // and release/2026/12/11-09 failed `tsc -b` with TS2353 in every locale.
+    // Here: #1 is the held PR, #2 a ready one whose string the same commit
+    // translates, #3 a later PR that appends its own locale key and hash.
+    const incident = () => {
+      const english = mergedPr(1, { [NAV]: namespace("nav", ["nav.outbox.title", WAITING, VERIFY, "nav.outbox.allSynced"]) })
+      const retry = mergedPr(2, { [COMMON]: namespace("common", ["common.save", "common.retry"]) })
+      const dev1 = ["common.save", "common.retry", "nav.outbox.title", WAITING, VERIFY, "nav.outbox.allSynced"]
+      const catalogs = pushed(SUBJECT, {
+        [FR]: catalog("fr", dev1),
+        [ES]: catalog("es", dev1),
+        [HASHES]: hashes(["common.save", "nav.outbox.title", "nav.outbox.allSynced", WAITING, VERIFY, "common.retry"]),
+      })
+      const dev2 = ["common.save", "common.retry", "common.undo", "nav.outbox.title", WAITING, VERIFY, "nav.outbox.allSynced"]
+      const undo = mergedPr(3, {
+        [COMMON]: namespace("common", ["common.save", "common.retry", "common.undo"]),
+        [FR]: catalog("fr", dev2),
+        [ES]: catalog("es", dev2),
+        [HASHES]: hashes(["common.save", "nav.outbox.title", "nav.outbox.allSynced", WAITING, VERIFY, "common.retry", "common.undo"]),
+      })
+      return { english, retry, catalogs, undo }
+    }
+    const WHY = `2 catalog key(s) left out until their English source is on the release line (${WAITING}, ${VERIFY}); needs #1`
+
+    it("leaves the keys of a held PR out of the catalog pick, so the branch has no catalog key without an English source", () => {
+      const { catalogs } = incident()
+      const plan = planned([1])
+      expect(plan.prs.map((p) => p.number ?? p.sha)).toEqual([2, catalogs, 3])
+      expect(plan.held.map((p) => [p.number, p.why])).toEqual([[1, "walk FAIL"]])
+
+      const built = cut(plan)
+      expect(keysWithoutEnglish(built.sha)).toEqual([])
+      // Dev at the same point has the two keys in both catalogs: without the
+      // check, so would the branch.
+      expect(catalogKeysIn(show("dev", FR))).toEqual(expect.arrayContaining([WAITING, VERIFY]))
+
+      // The rest of the commit is in: the translation of #2's string, and a
+      // catalog that is still exactly what the importer writes.
+      const rest = ["common.save", "common.retry", "common.undo", "nav.outbox.title", "nav.outbox.allSynced"]
+      expect(show(built.sha, FR)).toBe(catalog("fr", rest))
+      expect(show(built.sha, ES)).toBe(catalog("es", rest))
+      expect(catalogFileIssue(FR, show(built.sha, FR))).toBeNull()
+      // #3 appended below the commit's lines in the hash sidecar and landed
+      // (the conflict of 2026-11-20 is what a held catalog commit costs):
+      // the sidecar is the pick's, untouched.
+      expect(built.picked.map((p) => p.number)).toEqual([2, 3])
+      expect(built.unpicked).toEqual([])
+      expect(show(built.sha, HASHES)).toBe(show("dev", HASHES))
+      nothingInProgress()
+
+      expect(built.partial.map((p) => [p.sha, p.kind, p.leftOut, p.why])).toEqual([[catalogs, "partial", { keys: [WAITING, VERIFY], needs: ["#1"] }, WHY]])
+      // Not released: the marker stands where -x's line would, so the next
+      // plan still lists the commit.
+      const bodies = git("log", "--format=%B", `${plan.base}..${built.sha}`)
+      expect(bodies).toContain(partialPickLine(catalogs, [WAITING, VERIFY], ["#1"]))
+      expect(bodies).not.toContain(`(cherry picked from commit ${catalogs})`)
+
+      const short = catalogs.slice(0, 9)
+      const notes = releaseNotes({ ...plan, prs: built.picked, held: [...plan.held, ...built.unpicked, ...built.partial] })
+      expect(notes).toContain(`**Held, not in this release:** #1 (walk FAIL), ${short} "${SUBJECT}" (${WHY}).`)
+      expect(notes).toContain(CATALOG_WAIT_NOTE)
+      expect(notes).not.toContain(DIRECT_HELD_NOTE)
+      expect(notes).not.toContain(`| ${short} |`)
+      expect(cutSummary(plan, built)).toBe([
+        `Cut \`${plan.branch}\` at \`${built.sha}\` (2 picked onto \`${plan.base}\`, 1 picked in part).`,
+        "",
+        "Picked in part:",
+        `- ${short} "${SUBJECT}": ${WHY}`,
+      ].join("\n"))
+    })
+
+    it("keeps the commit in the plan, held on the PR it names, and puts the keys back when that PR ships", () => {
+      const { english, catalogs } = incident()
+      const first = planned([1])
+      git("tag", "2026.09.29.01", cut(first).sha)
+
+      // While #1 is held the commit is held with it, and the hourly nudge
+      // names the PR in the hour the commit has waited four.
+      const waiting = planned([1])
+      expect(waiting.cut).toBe(false)
+      expect(waiting.held.map((p) => [p.number ?? p.sha, p.why])).toEqual([[1, "walk FAIL"], [catalogs, WHY]])
+      const mergedAt = waiting.held[1].mergedAt
+      const fourHoursOn = new Date(Date.parse(mergedAt) + 4.5 * 3_600_000).toISOString()
+      const nudge = holdNudge({ held: waiting.held.filter((p) => p.sha === catalogs) }, fourHoursOn)
+      expect(nudge).toContain(`${catalogs.slice(0, 9)} (${WHY})`)
+      expect(nudge).toContain("Catalog keys left out follow the PR they need; nobody picks them.")
+      expect(noCutSummary(waiting)).toBe([
+        "No cut: 1 PR(s) and 1 direct commit(s) waiting on a person, none ready.",
+        "",
+        "Catalog keys waiting for their English source:",
+        `- ${catalogs.slice(0, 9)} "${SUBJECT}": ${WHY}`,
+        "",
+        CATALOG_WAIT_NOTE,
+      ].join("\n"))
+
+      // #1 passes its walk: it is ready, and so is the commit behind it.
+      const second = planned([])
+      expect(second.prs.map((p) => p.number ?? p.sha)).toEqual([1, catalogs])
+      const built = cut(second)
+      expect(built.picked.map((p) => p.number ?? p.sha)).toEqual([1, catalogs])
+      expect(built.partial).toEqual([])
+      expect(keysWithoutEnglish(built.sha)).toEqual([])
+      // The branch now carries everything dev does, each key in its place.
+      for (const file of [NAV, COMMON, FR, ES, HASHES]) expect([file, show(built.sha, file)]).toEqual([file, show("dev", file)])
+      nothingInProgress()
+      // One commit puts them back, under the dev commit's own subject and
+      // author, and its -x line is what releases the commit.
+      expect(git("log", "-1", "--format=%s%n%an%n%b", built.sha)).toBe(`${SUBJECT}\nt\n(cherry picked from commit ${catalogs})`)
+      expect(git("diff", "--name-only", `${built.sha}^`, built.sha).split("\n")).toEqual([ES, FR])
+
+      git("tag", "2026.09.29.02", built.sha)
+      git("update-ref", "refs/remotes/origin/dev", "dev")
+      expect(unreleasedPrs({ cwd: root }).prs).toEqual([])
+      expect(english).not.toBe(built.sha)
+    })
+
+    it("picks an ordinary catalog-only commit exactly as before: one -x pick, nothing amended", () => {
+      mergedPr(1, { [NAV]: namespace("nav", ["nav.outbox.title", WAITING, VERIFY, "nav.outbox.allSynced"]) })
+      const keys = ["common.save", "nav.outbox.title", WAITING, VERIFY, "nav.outbox.allSynced"]
+      const catalogs = pushed(SUBJECT, {
+        [FR]: catalog("fr", keys),
+        [ES]: catalog("es", keys),
+        [HASHES]: hashes(["common.save", "nav.outbox.title", "nav.outbox.allSynced", WAITING, VERIFY]),
+      })
+      const plan = planned([])
+      const built = cut(plan)
+      expect(built.picked.map((p) => p.number ?? p.sha)).toEqual([1, catalogs])
+      expect(built.partial).toEqual([])
+      expect(built.unpicked).toEqual([])
+      // The tip is git's own pick of the commit: its message with the -x
+      // line, its patch, and the author and date it had on dev.
+      expect(git("log", "-1", "--format=%B", built.sha)).toBe(`${SUBJECT}\n\n(cherry picked from commit ${catalogs})`)
+      expect(git("diff", `${built.sha}^`, built.sha)).toBe(git("diff", `${catalogs}^`, catalogs))
+      expect(git("log", "-1", "--format=%an %ae %aI", built.sha)).toBe(git("log", "-1", "--format=%an %ae %aI", catalogs))
+      expect(git("rev-list", "--count", `${plan.base}..${built.sha}`)).toBe("2")
+      expect(keysWithoutEnglish(built.sha)).toEqual([])
+      const notes = releaseNotes({ ...plan, prs: built.picked, held: [...plan.held, ...built.partial] })
+      expect(notes).toContain(`| ${catalogs.slice(0, 9)} | ${SUBJECT} | none (locale catalogs, no PR) | — |`)
+      expect(notes).not.toContain("Held, not in this release")
+    })
+
+    // The fill job lands its catalogs as a pull request (decision 0021). The
+    // pick of a PR keeps the "Merge pull request #N" subject, which alone
+    // would read as released: the partial mark has to outrank it.
+    it("does the same for a catalog-only pull request, which its number does not release while keys are owed", () => {
+      mergedPr(1, { [NAV]: namespace("nav", ["nav.outbox.title", WAITING, "nav.outbox.allSynced"]) })
+      const keys = ["common.save", "nav.outbox.title", WAITING, "nav.outbox.allSynced"]
+      const fill = mergedPr(2, { [FR]: catalog("fr", keys), [HASHES]: hashes(["common.save", "nav.outbox.title", "nav.outbox.allSynced", WAITING]) })
+      const first = planned([1])
+      expect(first.prs.map((p) => p.number)).toEqual([2])
+      const built = cut(first)
+      expect(keysWithoutEnglish(built.sha)).toEqual([])
+      expect(built.partial.map((p) => [p.number, p.leftOut])).toEqual([[2, { keys: [WAITING], needs: ["#1"] }]])
+      // A branch of nothing but a partial pick is not a release.
+      expect(built.picked).toEqual([])
+      expect(git("log", "-1", "--format=%s", built.sha)).toBe("Merge pull request #2 from genesis-ai-dev/agent/AQU-2")
+
+      // Had it shipped with another pick, the next plan would still list #2.
+      git("tag", "2026.09.29.01", built.sha)
+      const waiting = planned([1])
+      expect(waiting.held.map((p) => [p.number, p.why])).toEqual([
+        [1, "walk FAIL"],
+        [2, `1 catalog key(s) left out until their English source is on the release line (${WAITING}); needs #1`],
+      ])
+      const finished = cut(planned([]))
+      expect(finished.picked.map((p) => p.number)).toEqual([1, 2])
+      expect(show(finished.sha, FR)).toBe(show("dev", FR))
+      git("tag", "2026.09.29.02", finished.sha)
+      expect(planned([]).prs).toEqual([])
+      expect(fill).not.toBe(finished.sha)
+    })
+
+    it("puts back only the keys whose English has arrived, and re-marks the commit with what is still owed", () => {
+      mergedPr(1, { [NAV]: namespace("nav", ["nav.outbox.title", WAITING, "nav.outbox.allSynced"]) })
+      mergedPr(2, { [COMMON]: namespace("common", ["common.save", "common.retry"]) })
+      const keys = ["common.save", "common.retry", "nav.outbox.title", WAITING, "nav.outbox.allSynced"]
+      const catalogs = pushed(SUBJECT, { [FR]: catalog("fr", keys), [HASHES]: hashes(["common.save", "nav.outbox.title", "nav.outbox.allSynced", WAITING, "common.retry"]) })
+      const other = mergedPr(3, { "docs/three.md": "3\n" })
+
+      const first = planned([1, 2])
+      const built = cut(first)
+      expect(built.picked.map((p) => p.number)).toEqual([3])
+      // Oldest first: the order a person would release them in.
+      expect(built.partial.map((p) => p.leftOut)).toEqual([{ keys: ["common.retry", WAITING], needs: ["#1", "#2"] }])
+      expect(show(built.sha, FR)).toBe(catalog("fr", ["common.save", "nav.outbox.title", "nav.outbox.allSynced"]))
+      git("tag", "2026.09.29.01", built.sha)
+
+      // #2 ships, #1 is still held: one key back, one still owed to #1 alone.
+      const second = planned([1])
+      expect(second.prs.map((p) => p.number ?? p.sha)).toEqual([2, catalogs])
+      const half = cut(second)
+      expect(half.picked.map((p) => p.number)).toEqual([2])
+      expect(half.partial.map((p) => [p.sha, p.leftOut])).toEqual([[catalogs, { keys: [WAITING], needs: ["#1"] }]])
+      expect(show(half.sha, FR)).toBe(catalog("fr", ["common.save", "common.retry", "nav.outbox.title", "nav.outbox.allSynced"]))
+      expect(keysWithoutEnglish(half.sha)).toEqual([])
+      expect(git("log", "-1", "--format=%b", half.sha)).toBe(partialPickLine(catalogs, [WAITING], ["#1"]))
+      git("tag", "2026.09.29.02", half.sha)
+
+      // The newer marker is the one the plan reads: held again, on #1 only.
+      const third = planned([1])
+      expect(third.cut).toBe(false)
+      expect(third.held.map((p) => [p.number ?? p.sha, p.leftOut])).toEqual([[1, undefined], [catalogs, { keys: [WAITING], needs: ["#1"] }]])
+
+      const last = cut(planned([]))
+      expect(last.picked.map((p) => p.number ?? p.sha)).toEqual([1, catalogs])
+      expect(show(last.sha, FR)).toBe(show("dev", FR))
+      expect(other).not.toBe(last.sha)
+    })
+
+    it("commits nothing for an entry whose English is still not there, and says what it waits for", () => {
+      mergedPr(1, { [NAV]: namespace("nav", ["nav.outbox.title", WAITING, "nav.outbox.allSynced"]) })
+      const keys = ["common.save", "nav.outbox.title", WAITING, "nav.outbox.allSynced"]
+      const catalogs = pushed(SUBJECT, { [FR]: catalog("fr", keys), [HASHES]: hashes(["common.save", "nav.outbox.title", "nav.outbox.allSynced", WAITING]) })
+      const base = git("rev-parse", "2026.09.28.01")
+      // A plan made by hand, or one whose marker named nothing: the entry is
+      // ready with keys owed, and #1 is still off the branch.
+      const built = buildReleaseBranch({
+        branch: "release/2026/09/29-01",
+        base,
+        prs: [{ direct: true, sha: catalogs, subject: SUBJECT, files: [FR, HASHES], leftOut: { keys: [WAITING], needs: [] } }],
+        held: [{ number: 1, sha: git("rev-parse", "dev~1"), files: [NAV] }],
+        cwd: root,
+      })
+      expect(built.sha).toBe(base)
+      expect(built.picked).toEqual([])
+      expect(built.partial.map((p) => [p.kind, p.leftOut, p.why])).toEqual([
+        ["partial", { keys: [WAITING], needs: ["#1"] }, `1 catalog key(s) left out until their English source is on the release line (${WAITING}); needs #1`],
+      ])
+      nothingInProgress()
+    })
   })
 })

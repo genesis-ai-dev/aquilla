@@ -23,7 +23,8 @@ interface Options {
   enabled: boolean
   /** The flusher's own counts. They are the fallback while disabled, and a
    *  change in them that this hook has not seen (another tab drained the
-   *  queue, which sends no in-process notification) asks for a re-read. */
+   *  queue, in a browser with no BroadcastChannel to announce it on) asks
+   *  for a re-read. */
   flusherPendingCount: number
   flusherFailedCount: number
 }

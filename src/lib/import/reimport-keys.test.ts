@@ -1,18 +1,19 @@
 /**
  * AQU-1365 review: the "Is this a translation?" check and its "Update
  * Jonah's source text" answer read an upload's books and re-import keys from
- * the REAL parse. A parsed USFM upload has no `bookCode`, so both have to come
- * from what the parse does carry.
+ * the REAL parse, whether `bookCode` is carried directly or derived off the
+ * parsed lines.
  */
 import { describe, expect, it } from "vitest"
 import { parseTextFormat } from "@/lib/parsers/parse-text-formats"
 import { parsedResultBooks, reimportKeysFor } from "./reimport-keys"
 
 describe("parsedResultBooks", () => {
-  it("reads a USFM upload's book off its lines, since the parse sets no bookCode", () => {
+  it("reads a USFM upload's book from its emitted bookCode and falls back to its lines when absent", () => {
     const [result] = parseTextFormat({ fileType: "usfm", name: "RUT-tatar.usfm", text: "\\id RUT\n\\c 1\n\\v 1 Руфь бер\n" })
-    expect(Object.keys(result)).not.toContain("bookCode")
+    expect(result.bookCode).toBe("RUT")
     expect(parsedResultBooks("usfm", result)).toEqual(["RUT"])
+    expect(parsedResultBooks("usfm", { ...result, bookCode: undefined })).toEqual(["RUT"])
   })
 
   it("prefers a stored book code", () => {

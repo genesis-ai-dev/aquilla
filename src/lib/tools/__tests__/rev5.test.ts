@@ -63,6 +63,8 @@ describe("apiRev 5 host derivations (the built-in's own rules)", () => {
     }
     expect(healthSpansForCell({ enabled: false, cell, t })).toBeNull()
     expect(healthSpansForCell({ enabled: true, cell: { ...cell, aiDrafted: false }, t })).toBeNull()
+    // One validation of several required already counts as human review.
+    expect(healthSpansForCell({ enabled: true, cell: { ...cell, activeValidators: ["ana"] }, t })).toBeNull()
     const spans = healthSpansForCell({ enabled: true, cell, t })!
     expect(spans[0]).toMatchObject({ start: 0, end: "Jesús nació".length, kind: "supported" })
     expect(spans[0].title).toContain("editor.health.citedExample")

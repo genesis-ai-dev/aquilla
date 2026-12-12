@@ -46,7 +46,7 @@ export interface PairedImportPanelProps {
   targetLang?: string
   sourceCells: SourceCellRef[]
   getToken: (fileId: string) => Promise<string | null>
-  onImported: (committedCount: number) => void
+  onImported: (committedCount: number, fileIds: string[]) => void
   onCancel: () => void
 }
 
@@ -145,7 +145,7 @@ export function PairedImportPanel({
           },
         },
       )
-      onImported(committedCount)
+      onImported(committedCount, [...new Set(matchResult.matched.filter(cell => selectedCellIds.has(cell.cellId)).map(cell => cell.fileId))])
     } catch (err) {
       setError(err instanceof Error ? err.message : t("importExport.errors.importFailed"))
       setStep("review")

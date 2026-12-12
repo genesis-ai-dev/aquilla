@@ -5,6 +5,7 @@
 // picks — so every cell carries the verse reference the bridge maps back to
 // its unit. The link (GUID → project, book → file) lives in the bridge store.
 
+import { importedBookIdsForValidation } from "@/lib/import"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { ArrowLeft } from "lucide-react"
@@ -166,7 +167,11 @@ export function ParatextOpenPage() {
     })
     clearPendingImport(project.stateId)
     const first = project.books.map((b) => books[b.code]?.fileId).find(Boolean)
-    navigate(editorPathForLink(phase.projectId, first), { replace: true })
+    const ids = importedBookIdsForValidation(refs)
+    navigate(editorPathForLink(phase.projectId, first), {
+      replace: true,
+      ...(ids.length ? { state: { importedBooks: { projectId: phase.projectId, lane: phase.targetLang, ids } } } : {}),
+    })
   }
 
   const title = project?.settings.fullName ?? ""

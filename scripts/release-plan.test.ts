@@ -4,6 +4,8 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
+  DESKTOP_HOLD_REASON,
+  catalogWaitHolds,
   classifyFiles,
   holdReason,
   isDocsOrTestOnly,
@@ -18,6 +20,7 @@ import {
   walkPolicy,
 } from "./release-plan.mjs"
 import { holdNudge } from "./release-hold-nudge.mjs"
+import { partialPickLine } from "./release-catalog-keys.mjs"
 
 const pr = (
   number: number,
@@ -135,6 +138,20 @@ describe("planRelease", () => {
     expect(strict.held.map((p) => p.why)).toEqual(["walk unknown", "walk partial", "walk fail"])
   })
 
+  // 2026-12-11: a walk that left a claim for the real desktop app waits for
+  // a person. No bot walk can clear it and neither does the label, so the
+  // reason says who does.
+  it("holds a walk that needs the desktop app until a person's PASS, label or not", () => {
+    const prs = [pr(1, recent, { walk: "desktop" }), { ...pr(2, recent, { walk: "desktop" }), approved: true }, pr(3, recent, { walk: "PASS" })]
+    for (const policy of ["fail-only", "strict"] as const) {
+      const plan = planRelease({ openReleases: [], prs, now: NOW, policy })
+      expect(plan.prs.map((p) => p.number)).toEqual([3])
+      expect(plan.held.map((p) => [p.number, p.why])).toEqual([[1, DESKTOP_HOLD_REASON], [2, DESKTOP_HOLD_REASON]])
+    }
+    expect(planRelease({ openReleases: [], prs, now: NOW }).held).toEqual([])
+    expect(DESKTOP_HOLD_REASON).toBe("walk desktop, waits for a person to check the desktop app")
+  })
+
   it("still lists the held PRs while a release is in flight", () => {
     const plan = planRelease({ openReleases: ["release/2026/09/23-01"], prs: [migration(1, recent), pr(2, recent)], now: NOW })
     expect(plan.cut).toBe(false)
@@ -204,6 +221,50 @@ describe("planRelease", () => {
     expect(waiting.cut).toBe(false)
     expect(waiting.reason).toBe("0 PR(s) and 1 direct commit(s) waiting on a person, none ready")
     expect(waiting.held.map((p) => p.sha)).toEqual(["b0b0b0b0b0"])
+  })
+
+  // 2026-12-11: 07baa5987 translated a string whose English was in the held
+  // #2360. The cut now picks such a commit less those keys and leaves a
+  // marker; the plan reads it back as `leftOut` and holds the commit for as
+  // long as the cut could add nothing.
+  describe("a catalog commit an earlier cut picked in part", () => {
+    const owed = { keys: ["nav.outbox.waiting", "nav.outbox.verifyToSync"], needs: ["#2360"] }
+    const catalogs = { ...direct("07baa59874", "chore(i18n): translate sync verification", CATALOGS), leftOut: owed }
+    const WHY = "2 catalog key(s) left out until their English source is on the release line (nav.outbox.waiting, nav.outbox.verifyToSync); needs #2360"
+
+    it("is held with the PR its keys need, and the reason names that PR", () => {
+      const plan = planRelease({ openReleases: [], prs: [pr(2360, recent, { walk: "FAIL" }), catalogs, pr(2367, recent)], now: NOW, policy: "strict" })
+      expect(plan.prs.map((p) => p.number)).toEqual([2367])
+      expect(plan.held.map((p) => [p.number ?? p.sha, p.why])).toEqual([[2360, "walk FAIL"], ["07baa59874", WHY]])
+      expect(plan.held[1].leftOut).toEqual(owed)
+    })
+
+    it("is ready the moment that PR is, and once the PR has shipped and left the plan", () => {
+      const together = planRelease({ openReleases: [], prs: [pr(2360, recent), catalogs], now: NOW, policy: "strict" })
+      expect(together.prs.map((p) => p.number ?? p.sha)).toEqual([2360, "07baa59874"])
+      expect(together.prs[1].leftOut).toEqual(owed)
+      const after = planRelease({ openReleases: [], prs: [catalogs], now: NOW })
+      expect(after.prs.map((p) => p.sha)).toEqual(["07baa59874"])
+      expect(after.held).toEqual([])
+    })
+
+    it("is ready when any one of several is, and always when the marker named none", () => {
+      const two = { ...catalogs, leftOut: { keys: ["a.b", "c.d"], needs: ["#1", "#2"] } }
+      const held = [pr(1, recent, { walk: "FAIL" }), pr(2, recent, { walk: "FAIL" })]
+      expect(catalogWaitHolds(two, held)).toBe(true)
+      expect(catalogWaitHolds(two, [held[0]])).toBe(false)
+      expect(catalogWaitHolds({ leftOut: { keys: ["a.b"], needs: [] } }, held)).toBe(false)
+      expect(catalogWaitHolds({}, held)).toBe(false)
+      // A held direct commit is named by its short sha.
+      const shell = direct("0ddba1100dd0", "chore(desktop): bump shell", ["src-tauri/tauri.conf.json"])
+      expect(catalogWaitHolds({ leftOut: { keys: ["a.b"], needs: ["0ddba1100"] } }, [shell])).toBe(true)
+    })
+
+    it("keeps a commit that is not catalog-only held as not a PR, whatever it carries", () => {
+      const shell = { ...direct("b0b0b0b0b0", "chore(desktop): bump shell", ["src-tauri/tauri.conf.json"]), leftOut: owed }
+      const plan = planRelease({ openReleases: [], prs: [pr(2360, recent, { walk: "FAIL" }), shell], now: NOW, policy: "strict" })
+      expect(plan.held.map((p) => p.why)).toEqual(["walk FAIL", "not a PR"])
+    })
   })
 })
 
@@ -283,6 +344,7 @@ describe("walk policy", () => {
     ["unknown", false, true],
     ["partial", false, true],
     ["fail", true, true],
+    ["desktop", true, true],
   ])("%s: never holds under advisory; holds under fail-only %s, under strict %s", (walk, failOnly, strict) => {
     expect(walkHolds(walk, "advisory")).toBe(false)
     expect(walkHolds(walk)).toBe(false)
@@ -323,6 +385,16 @@ describe("holdNudge", () => {
 
   it("reads merge times across UTC offsets as instants", () => {
     expect(holdNudge({ held: [held(9, "2026-11-19T02:10:00-06:00")] }, "2026-11-19T12:15:00Z")).toContain("#9 (touches infra)")
+  })
+
+  // A commit named for catalog keys left out is already on the line: what
+  // it waits for is the PR in its reason, and the line has to say so.
+  it("names the PR a partly picked catalog commit waits for, and that nobody picks it", () => {
+    const why = "1 catalog key(s) left out until their English source is on the release line (nav.outbox.waiting); needs #2360"
+    const waiting = { direct: true, sha: "07baa59874f4", mergedAt: "2026-12-11T14:06:20Z", why, leftOut: { keys: ["nav.outbox.waiting"], needs: ["#2360"] } }
+    expect(holdNudge({ held: [waiting] }, "2026-12-11T18:10:00Z")).toBe(
+      `⏳ Held 4 h, not in production: 07baa5987 (${why}). A green gate or the \`release:approved\` label puts a PR on the next cut; a direct commit waits for a person to pick it. Catalog keys left out follow the PR they need; nobody picks them.`,
+    )
   })
 })
 
@@ -455,6 +527,32 @@ describe("releasedMarks", () => {
   it("ignores commits that are neither", () => {
     const marks = releasedMarks([{ subject: "chore: bump version", body: "" }])
     expect(marks.shas.size + marks.numbers.size).toBe(0)
+    expect(marks.partial.size).toBe(0)
+  })
+
+  // The cut writes this line where -x would have written its own when it
+  // leaves catalog keys out of a pick (release-catalog-keys.mjs).
+  describe("a pick made in part", () => {
+    const sha = "07baa59874f49838144bc686a0f9c5dc36ffe976"
+    const part = (keys: string[], needs: string[]) => ({ subject: "chore(i18n): translate", body: partialPickLine(sha, keys, needs) })
+
+    it("is not a released sha, and says what is owed", () => {
+      const marks = releasedMarks([part(["nav.outbox.waiting"], ["#2360"])])
+      expect(marks.shas.has(sha)).toBe(false)
+      expect(marks.partial).toEqual(new Map([[sha, { keys: ["nav.outbox.waiting"], needs: ["#2360"] }]]))
+    })
+
+    it("reads the newest marker of a sha, the log being newest first", () => {
+      const marks = releasedMarks([part(["c.d"], ["#2"]), part(["a.b", "c.d"], ["#1", "#2"])])
+      expect(marks.partial.get(sha)).toEqual({ keys: ["c.d"], needs: ["#2"] })
+    })
+
+    it("is finished by a later commit that carries the -x line", () => {
+      const done = { subject: "chore(i18n): translate", body: `(cherry picked from commit ${sha})` }
+      const marks = releasedMarks([done, part(["a.b"], ["#1"])])
+      expect(marks.shas.has(sha)).toBe(true)
+      expect(marks.partial.size).toBe(0)
+    })
   })
 })
 
@@ -490,6 +588,20 @@ describe("splitReleased", () => {
       [devSha(920), false],
     ])
     expect(floor).toBe(devSha(912))
+  })
+
+  // A catalog-only PR picked in part keeps "Merge pull request #N" as its
+  // subject. The number says a pick of it exists, not that all of it is in.
+  it("does not release a PR by its number while its pick is marked partial", () => {
+    const devEntries = [devMerge(2360), devMerge(2362), devMerge(2367)]
+    const partly = { subject: devMerge(2362).subject, body: partialPickLine(devSha(2362), ["nav.outbox.waiting"], ["#2360"]) }
+    const marks = releasedMarks([pickOf(2367), partly])
+    const { unreleased, floor } = splitReleased({ devEntries, marks, cutPoint: devSha(2300) })
+    expect(unreleased.map((e) => e.sha)).toEqual([devSha(2360), devSha(2362)])
+    expect(floor).toBe(devSha(2367))
+    // Finished by a later cut, the same PR is released like any pick.
+    const finished = releasedMarks([pickOf(2362), pickOf(2367), partly])
+    expect(splitReleased({ devEntries, marks: finished, cutPoint: devSha(2300) }).unreleased.map((e) => e.sha)).toEqual([devSha(2360)])
   })
 })
 

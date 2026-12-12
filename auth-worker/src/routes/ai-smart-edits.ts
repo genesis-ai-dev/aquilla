@@ -72,6 +72,7 @@ import { admitPaidCall } from "../lib/billing/paid-call"
 import { getPlatformSettingsCached } from "../lib/platform-settings"
 import { openRouterExtras } from "../lib/llm-vendor"
 import { DEFAULT_LLM_MODEL_ID } from "../lib/model-defaults"
+import { projectChatModel } from "../lib/project-models"
 import type { Observation } from "../../../src/lib/smart-edits/suggest"
 import {
   logVendorTimeout,
@@ -318,7 +319,11 @@ aiSmartEdits.post("/llm", authMiddleware, zValidator("json", llmSchema), async (
 
   const db = c.env.AQUILLA_PG
   const settings = await getPlatformSettingsCached(c.env)
-  const model = settings.defaultLlmModel || c.env.DEFAULT_LLM_MODEL || DEFAULT_LLM_MODEL_ID
+  const model =
+    projectChatModel(settings, input.projectId) ||
+    settings.defaultLlmModel ||
+    c.env.DEFAULT_LLM_MODEL ||
+    DEFAULT_LLM_MODEL_ID
   const aiGuard = await runAiGuard(model, user.id, db, c.env)
   if (!aiGuard.ok) return c.json(aiGuard.body, aiGuard.status)
 

@@ -18,7 +18,7 @@ import { finalizeSession } from "@/lib/frontier/auth"
 import { clearSignupAnalyticsChoice, readSignupAnalyticsChoice } from "@/lib/signup-analytics-choice"
 import { confirmNewAccountAnalytics } from "@/lib/analytics-account"
 import { toast } from "@/components/ui/toast"
-import { loginPath } from "@/lib/navigation/login-path"
+import { loginPath, navigateAfterAuth } from "@/lib/navigation/login-path"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 
 /**
@@ -62,7 +62,10 @@ function GoogleSignInReturn() {
       catch { toast.add({ type: "error", title: t("onboarding.privacy.saveFailed") }) }
     }
     clearSignupAnalyticsChoice(); clearGoogleAttempt()
-    navigate(result.created ? "/preferences/login-methods?backup=1" : attempt?.next ?? "/app", { replace: true })
+    navigateAfterAuth(
+      navigate,
+      result.created ? "/preferences/login-methods?backup=1" : attempt?.next ?? "/app",
+    )
   }
   useEffect(() => {
     if (started.current) return

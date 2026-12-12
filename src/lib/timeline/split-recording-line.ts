@@ -129,7 +129,7 @@ export function textsForPieces(
     const mid = lo + ((w.start + w.end) / 2) * 1000
     let i = pieces.findIndex((p) => mid >= p.trimStartMs && mid < p.trimEndMs)
     if (i < 0) i = mid < (pieces[0]?.trimStartMs ?? 0) ? 0 : pieces.length - 1
-    groups[i]!.push(w)
+    groups[i].push(w)
   }
   return groups.map((g) => joinWords(g))
 }
@@ -187,12 +187,12 @@ export function shareTextByWordTimes(
   const mids = words.map((w) => lo + ((w.start + w.end) / 2) * 1000)
   const starts = [0]
   for (let i = 1; i < pieces.length; i++) {
-    const first = mids.findIndex((mid) => mid >= pieces[i]!.trimStartMs)
-    starts.push(Math.max(starts[i - 1]!, tokenOf(first < 0 ? m : first)))
+    const first = mids.findIndex((mid) => mid >= pieces[i].trimStartMs)
+    starts.push(Math.max(starts[i - 1], tokenOf(first < 0 ? m : first)))
   }
   starts.push(n)
   return pieces.map((_, i) =>
-    starts[i]! < starts[i + 1]! ? text.slice(tokens[starts[i]!]!.start, tokens[starts[i + 1]! - 1]!.end) : "")
+    starts[i] < starts[i + 1] ? text.slice(tokens[starts[i]].start, tokens[starts[i + 1] - 1].end) : "")
 }
 
 /**

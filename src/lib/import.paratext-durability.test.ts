@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   commitParatextProject,
   importParatextAsTarget,
+  importedBookIdsForValidation,
   type ParatextPlan,
 } from "./import"
 
@@ -110,7 +111,7 @@ describe("Paratext target import durability", () => {
       [{ ref: "GEN 1:1", text: "In the beginning." }],
       { projectId: "p1", author: "alice", targetLang: "fr", getToken: async () => "tok" },
     )],
-  ])("reports an unreadable archive member alongside a successful %s import", async (_mode, run) => {
+  ])("reports an unreadable archive member alongside a successful %s import", async (mode, run) => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       if (url.includes("/source")) {
         return new Response(JSON.stringify({ artifactId: "a", key: "k", sha256: "f".repeat(64) }), { status: 200 })
@@ -124,6 +125,7 @@ describe("Paratext target import durability", () => {
     }]
 
     const result = await run(plan)
+    expect(importedBookIdsForValidation(result.refs)).toEqual(mode === "target" ? result.refs.map(ref => ref.id) : [])
 
     expect(result.refs).toHaveLength(1)
     expect(result.skipped).toEqual([{

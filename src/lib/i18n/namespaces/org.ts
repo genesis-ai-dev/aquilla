@@ -951,6 +951,8 @@ export const org = defineNamespace({
     // that read like the project's roster, while the card only ever lists
     // open assignments. The roster is the Members card below it.
     "org.projectOverview.teamAssignmentsTitle": "Team assignments",
+    // A failed read must not look like an empty list. Paired with common.retry.
+    "org.projectOverview.teamAssignmentsLoadError": "Couldn't load team assignments.",
     "org.projectOverview.noOpenAssignments": "No open assignments in this project yet.",
     // AQU-2479: under that empty state, so "no assignments" is never read as
     // "no team". Opens the Members card, which is the actual roster.

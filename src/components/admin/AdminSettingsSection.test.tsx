@@ -4,7 +4,7 @@
  * defaults marked), and PATCHes with the optimistic version on save.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { render, screen, fireEvent, waitFor } from "@testing-library/react"
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react"
 import { AdminSettingsSection } from "./AdminSettingsSection"
 import type { PlatformSettingsResponse } from "@/lib/frontier/admin"
 
@@ -13,7 +13,12 @@ vi.mock("@/lib/frontier/admin", () => ({
   updatePlatformSettings: vi.fn(),
   getAbResults: vi.fn(async () => ({ days: 30, results: [] })),
 }))
+vi.mock("@/lib/frontier/admin-project-models", () => ({
+  getAdminProjectModels: vi.fn(async () => ({ version: 3, projects: [] })),
+  setAdminProjectModel: vi.fn(),
+}))
 import { getPlatformSettings, updatePlatformSettings } from "@/lib/frontier/admin"
+import { getAdminProjectModels, setAdminProjectModel } from "@/lib/frontier/admin-project-models"
 const mockGet = vi.mocked(getPlatformSettings)
 const mockUpdate = vi.mocked(updatePlatformSettings)
 
@@ -45,6 +50,36 @@ async function pickSelectOption(triggerLabel: string, optionName: RegExp) {
 }
 
 describe("AdminSettingsSection", () => {
+  it("a project pin saved mid-edit does not make the form's own save a 409", async () => {
+    // Pins live in the same platform_settings row and bump its version. The
+    // form must send that NEW version, and must not lose its unsaved edits.
+    mockGet.mockResolvedValue(RESPONSE)
+    mockUpdate.mockResolvedValue({ settings: {}, version: 5 })
+    vi.mocked(getAdminProjectModels).mockResolvedValueOnce({
+      version: 3,
+      projects: [
+        { id: "p1", name: "Luke", orgName: null, archived: false, chatModel: "anthropic/claude-haiku-4-5", agentModel: null },
+      ],
+    })
+    vi.mocked(setAdminProjectModel).mockResolvedValue({
+      projectId: "p1", chatModel: "anthropic/claude-sonnet-4.5", agentModel: null, version: 4,
+    })
+    render(<AdminSettingsSection jwt="jwt" />)
+    await screen.findByText("Luke")
+
+    fireEvent.change(screen.getByLabelText(/add a model id/i), { target: { value: "openai/gpt-5" } })
+    fireEvent.click(screen.getByRole("button", { name: /^add$/i }))
+    const chat = screen.getByRole("group", { name: "Chat model for Luke" })
+    fireEvent.click(within(chat).getByRole("button", { name: "claude-sonnet-4.5" }))
+    await waitFor(() => expect(setAdminProjectModel).toHaveBeenCalled())
+
+    fireEvent.click(screen.getByRole("button", { name: /save settings/i }))
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalled())
+    const [, patch] = mockUpdate.mock.calls[0]
+    expect(patch.ifMatchVersion).toBe(4)
+    expect(patch.allowedModels).toContain("openai/gpt-5")
+  })
+
   it("hydrates the optional tiers from the STORED value, not the effective one", async () => {
     // Seeding from `effective` would render an unset tier as pinned, and the
     // next save would silently write a value the admin never chose.

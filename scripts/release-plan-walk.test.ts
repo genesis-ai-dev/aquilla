@@ -3,7 +3,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { parse as parseYaml } from "yaml"
-import { fillWalks, isTrustedWalkAuthor, lookupPr, lookupWalk, normalizeVerdict, parseWalkComment, walkFromComments, walkOf, walkTrustedLogins } from "./release-plan-walk.mjs"
+import { NEEDS_DESKTOP, fillWalks, isTrustedWalkAuthor, lookupPr, lookupWalk, normalizeVerdict, parseWalkComment, walkFromComments, walkOf, walkTrustedLogins } from "./release-plan-walk.mjs"
 import { pendingMigrations, walkStatus } from "./release-walk-status.mjs"
 
 const HEAD_SHA = "a".repeat(40)
@@ -123,6 +123,16 @@ describe("parseWalkComment, qualified PASS", () => {
   it("still does not read a qualified verdict other than PASS", () => {
     expect(parseWalkComment(`## Bot walk — PR 1 @ ${HEAD_SHA}\n\n**NOT CHECKED (scripts only)** · no UI`)).toBeNull()
     expect(parseWalkComment(`## Bot walk — PR 1 @ ${HEAD_SHA}\n\n**FAIL (claim 2)** · 1/2`)).toBeNull()
+    expect(parseWalkComment(`## Bot walk — PR 1 @ ${HEAD_SHA}\n\n**FAIL (${NEEDS_DESKTOP})** · 1/2`)).toBeNull()
+  })
+
+  // The one qualifier NOT CHECKED takes: every claim was left for the real
+  // desktop app. Written after the bold it is not a qualifier, as before.
+  it("reads the needs-the-desktop-app qualifier on PASS and on NOT CHECKED", () => {
+    const line = (status: string) => `<!-- aquilla-qa-walk ${HEAD_SHA} -->\n## QA walk — #2283 @ ${HEAD_SHA}\n\n${status} · claim walks 4/5 · replays: none`
+    expect(parseWalkComment(line(`**PASS (${NEEDS_DESKTOP})**`))).toEqual({ prNumber: 2283, sha: HEAD_SHA, verdict: "PASS", qualifier: NEEDS_DESKTOP })
+    expect(parseWalkComment(line(`**NOT CHECKED (${NEEDS_DESKTOP})**`))).toEqual({ prNumber: 2283, sha: HEAD_SHA, verdict: "NOT CHECKED", qualifier: NEEDS_DESKTOP })
+    expect(parseWalkComment(line(`**NOT CHECKED** (${NEEDS_DESKTOP})`))).toEqual({ prNumber: 2283, sha: HEAD_SHA, verdict: "NOT CHECKED" })
   })
 })
 
@@ -132,6 +142,12 @@ describe("walkOf", () => {
     expect(walkOf({ prNumber: 1, sha: HEAD_SHA, verdict: "PASS" })).toBe("PASS")
     expect(walkOf({ prNumber: null, sha: HEAD_SHA, verdict: "BLOCKED" })).toBe("fail")
     expect(walkOf({ prNumber: null, sha: HEAD_SHA, verdict: "NOT CHECKED" })).toBe("none")
+  })
+
+  it("is desktop when the walk left a claim for the desktop app, whatever the walked claims said", () => {
+    expect(walkOf({ prNumber: 1, sha: HEAD_SHA, verdict: "PASS", qualifier: NEEDS_DESKTOP })).toBe("desktop")
+    expect(walkOf({ prNumber: 1, sha: HEAD_SHA, verdict: "NOT CHECKED", qualifier: NEEDS_DESKTOP })).toBe("desktop")
+    expect(walkOf({ prNumber: 1, sha: HEAD_SHA, verdict: "PASS", qualifier: "Needs the desktop app" })).toBe("desktop")
   })
 })
 
@@ -287,6 +303,26 @@ describe("lookupWalk", () => {
       [[{ body: walkComment(771, HEAD_SHA, "FAIL") }, qualified], "fail"],
       [[qualified, { body: walkComment(771, HEAD_SHA, "PASS") }], "PASS"],
       [[qualified, { body: walkComment(771, HEAD_SHA, "FAIL") }], "fail"],
+    ]
+    for (const [comments, walk] of cases) {
+      const { fetchImpl } = fakeGitHub({ associatedPrs: [{ number: 771, head: { sha: HEAD_SHA }, merge_commit_sha: MERGE_SHA }], comments })
+      expect(await lookupWalk({ mergeSha: MERGE_SHA, token: "t", fetchImpl })).toBe(walk)
+    }
+  })
+
+  // A `desktop` walk waits for a person. Their sign-off is a plain PASS walk
+  // at the same head, and it has the last word: the bot walking that head
+  // again cannot put the hold back. A new head is a new walk.
+  it("lets a person's plain PASS at the head clear a needs-the-desktop-app walk, in either order", async () => {
+    const bot = (status: string, sha = HEAD_SHA) => ({ body: `<!-- aquilla-qa-walk ${sha} -->\n## QA walk — #771 @ ${sha}\n\n**${status} (${NEEDS_DESKTOP})** · claim walks 0/1` })
+    const person = { body: `## QA walk — #771 @ ${HEAD_SHA}\n\n**PASS** · checked in the desktop app by a person` }
+    const cases: Array<[FakeComment[], string]> = [
+      [[bot("NOT CHECKED")], "desktop"],
+      [[bot("PASS")], "desktop"],
+      [[bot("NOT CHECKED"), person], "PASS"],
+      [[person, bot("PASS")], "PASS"],
+      [[{ body: walkComment(771, HEAD_SHA, "FAIL") }, bot("PASS")], "fail"],
+      [[{ body: `## QA walk — #771 @ ${"9".repeat(40)}\n\n**PASS** · an older head` }, bot("NOT CHECKED")], "desktop"],
     ]
     for (const [comments, walk] of cases) {
       const { fetchImpl } = fakeGitHub({ associatedPrs: [{ number: 771, head: { sha: HEAD_SHA }, merge_commit_sha: MERGE_SHA }], comments })
@@ -475,6 +511,8 @@ describe("the qa-walk status", () => {
     ["a PASS in a browser", [member("<!-- aquilla-qa-walk 0ba1c726 -->\n## QA walk — #2070 @ 0ba1c726\n\n**PASS**")], "PASS", "success"],
     ["a FAIL", [member("## QA walk — #2070 @ 0ba1c726\n\n**FAIL**")], "fail", "failure"],
     ["NOT CHECKED: no UI claim", [member("## QA walk — #2070 @ 0ba1c726\n\n**NOT CHECKED**")], "none", "success"],
+    ["every claim left for the desktop app", [member("## QA walk — #2070 @ 0ba1c726\n\n**NOT CHECKED (needs the desktop app)** · claim walks 0/1")], "desktop", "pending"],
+    ["walked claims pass, one left for the desktop app", [member("## QA walk — #2070 @ 0ba1c726\n\n**PASS (needs the desktop app)** · claim walks 4/5")], "desktop", "pending"],
     ["a stranger's PASS", [{ ...member("## QA walk — #2070 @ 0ba1c726\n\n**PASS**"), author_association: "NONE" }], "unknown", "pending"],
   ])("%s", (_name, comments, walk, state) => {
     expect(walkAt(comments)).toBe(walk)

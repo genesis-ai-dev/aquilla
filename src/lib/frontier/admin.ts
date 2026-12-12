@@ -257,11 +257,12 @@ export async function requestAdminElevation(jwt: string): Promise<{ sent: boolea
 }
 
 /** Exchange a code for a ~6h elevated session. Throws UserError(400) on a bad code. */
-export async function verifyAdminElevation(jwt: string, code: string): Promise<{ elevatedUntil: string }> {
-  const res = await fetchWithTimeout(`${FRONTIER_BASE}/api/v2/admin/elevation/verify`, {
+export async function verifyAdminElevation(jwt: string, code: string, approveAccount?: {generation: string; code: string}): Promise<{ elevatedUntil: string }> {
+  const path = approveAccount ? "approve-account" : "verify"
+  const res = await fetchWithTimeout(`${FRONTIER_BASE}/api/v2/admin/elevation/${path}`, {
     method: "POST",
     headers: { ...authHeaders(jwt), "Content-Type": "application/json" },
-    body: JSON.stringify({ code }),
+    body: JSON.stringify({ code, approveAccount }),
   })
   if (!res.ok) throw new UserError(res.status, await readError(res))
   const body = (await res.json()) as { elevatedUntil: string }
@@ -1019,6 +1020,6 @@ export async function adminTotp<T>(jwt: string, path = "", body?: object): Promi
   })
   if (!res.ok) throw new UserError(res.status, await readError(res))
   const result = await res.json() as T
-  if (path === "verify" && !(body as {disable?: boolean})?.disable) notifyElevationGranted()
+  if ((path === "account" || path === "verify") && !(body as {disable?: boolean})?.disable) notifyElevationGranted()
   return result
 }

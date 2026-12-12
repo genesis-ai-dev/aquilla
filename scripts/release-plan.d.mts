@@ -5,8 +5,9 @@ export const HOLD_NUDGE_HOURS: number
 export function isReleaseBranch(name: string): boolean
 
 import type { FileClassification } from "./release-risk.mjs"
+import type { LeftOut } from "./release-catalog-keys.mjs"
 
-export type { FileClassification }
+export type { FileClassification, LeftOut }
 /** Re-exported from release-risk.mjs, where the file map lives. */
 export function classifyFiles(files: Iterable<string>): FileClassification
 
@@ -47,9 +48,19 @@ export interface UnreleasedPr extends FileClassification {
    * not land was built on; absent only in a hand-built plan.
    */
   files?: string[]
+  /**
+   * Set on a catalog-only entry an earlier cut picked in part: the catalog
+   * keys still owed and the held entries their English source is in. The
+   * cut puts back what it can instead of picking the commit again.
+   */
+  leftOut?: LeftOut
 }
 
-/** How a walk verdict is read: `advisory` (the default) holds on none, `fail-only` holds only a failed walk, `strict` anything but PASS or none. */
+/**
+ * How a walk verdict is read: `advisory` (the default) holds on none,
+ * `fail-only` holds a failed walk and a `desktop` one (a claim left for the
+ * real desktop app, which waits for a person), `strict` anything but PASS or none.
+ */
 export type WalkPolicy = "advisory" | "fail-only" | "strict"
 export const WALK_POLICIES: WalkPolicy[]
 export const DEFAULT_WALK_POLICY: WalkPolicy
@@ -71,11 +82,26 @@ export function prHolds(pr: Pick<UnreleasedPr, "areas" | "walk" | "approved" | "
 /** The hold reason of a direct commit the line does not pick by itself. */
 export const NOT_A_PR: string
 
+/** The hold reason of a `desktop` walk: it names who clears it, since no bot walk can. */
+export const DESKTOP_HOLD_REASON: string
+
 /**
- * Why a held PR is held, for the notes: "touches <areas>" or "walk <verdict>".
+ * Why a held PR is held, for the notes: "touches <areas>", "walk <verdict>",
+ * or DESKTOP_HOLD_REASON for a `desktop` walk.
  * A direct commit: "not a PR", with "; touches <areas>" when it has holding areas.
  */
 export function holdReason(pr: Pick<UnreleasedPr, "walk" | "areas" | "gates" | "direct" | "approved">): string
+
+/**
+ * Whether an entry picked in part still waits: every entry its left-out keys
+ * need is in `held` (the entries prHolds keeps off the line). False when it
+ * has no `leftOut`, names nothing it needs, or one of them is ready or gone
+ * from the plan.
+ */
+export function catalogWaitHolds(
+  pr: Pick<UnreleasedPr, "leftOut">,
+  held: (Pick<UnreleasedPr, "number" | "direct"> & { sha?: string })[],
+): boolean
 
 // A PR whose diff touches only docs, only test/journey files, or only
 // allowlisted tooling scripts (release-plan*, qa/, smart-test*, e2e-*) has no
@@ -117,6 +143,11 @@ export interface ReleasedMarks {
   shas: Set<string>
   /** PR numbers from the tip's own `Merge pull request #N` / `(#N)` subjects. */
   numbers: Set<number>
+  /**
+   * Dev shas picked in part and not finished since, with what each still
+   * owes, from the newest `(partially picked from commit <sha>; …)` line.
+   */
+  partial: Map<string, LeftOut>
 }
 
 /** Reads the marks off the tip's first-parent commits that are not on dev (`origin/dev..<tag>`). */
@@ -129,7 +160,8 @@ export function releasedMarks(tagEntries: Pick<LogEntry, "subject" | "body">[]):
  */
 export function splitReleased<T extends Pick<LogEntry, "sha" | "subject">>(input: {
   devEntries: T[]
-  marks: ReleasedMarks
+  /** `partial` may be left out of marks built by hand. */
+  marks: Pick<ReleasedMarks, "shas" | "numbers"> & Partial<Pick<ReleasedMarks, "partial">>
   /** merge-base of the tagged tip and origin/dev. */
   cutPoint: string
 }): { unreleased: (T & { behindFloor: boolean })[]; floor: string }
@@ -166,7 +198,8 @@ export interface ReleasePlan {
   /**
    * Entries off the line, with why, on every plan (cut or not). A PR waits
    * for a gate or `release:approved`; a direct commit waits for a person to
-   * pick it onto a release branch.
+   * pick it onto a release branch; an entry with `leftOut` waits for the
+   * held entries its reason names.
    */
   held: HeldPr[]
   /** The walk policy the plan was made under. */

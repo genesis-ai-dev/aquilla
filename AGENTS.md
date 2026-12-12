@@ -119,7 +119,10 @@ Smoke tests are production guardrails for the ~25 cross-layer journeys in `e2e/J
   `@wdio/tauri-service` embedded provider, not Playwright/tauri-driver — see
   `docs/superpowers/plans/2026-04-30-e2e-framework-and-smoke.md` "Plan 3" for why). Runs in
   `tauri-release.yml` (release gate) and `tauri-build.yml` (PRs touching `src-tauri/**`), not a
-  push gate.
+  push gate. A browser walk reaches the desktop-only screens through the emulated shell,
+  `e2e/desktop-shell/desktop-shell.js` (`e2e/journeys/PR-BOT.md`, "A desktop-only claim…"). A new
+  Tauri command must be listed there as answered or native-only, or
+  `src/lib/offline/desktop-shell.test.ts` fails.
 
 ## Project-level conventions
 

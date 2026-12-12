@@ -25,8 +25,9 @@ describe("parseTextFormat (worker-safe DOM-free parse core)", () => {
     const results = parseTextFormat({ fileType: "usfm", text: usfm, name: "books.usfm" })
 
     expect(results).toHaveLength(2)
-    // Each book becomes its own result named by its \id book code.
+    // Each book becomes its own result named by its \id book code and carrying bookCode.
     expect(results.map((r) => r.name)).toEqual(["GEN", "EXO"])
+    expect(results.map((r) => r.bookCode)).toEqual(["GEN", "EXO"])
     // Round-trip side-car: each result keeps its own raw USFM section.
     expect(results[0].rawSourceFormat).toBe("usfm")
     expect(results[0].rawSource).toContain("\\id GEN")
@@ -46,6 +47,7 @@ describe("parseTextFormat (worker-safe DOM-free parse core)", () => {
       "\\v 29 And Levi made him a great feast.\n"
     const [book] = parseTextFormat({ fileType: "usfm", text: usfm, name: "luk.usfm" })
 
+    expect(book.bookCode).toBe("LUK")
     expect(book.strings.map((str) => str.group)).toEqual(["LUK 5:26", "LUK 5:27-28", "LUK 5:29"])
     const bridge = book.strings.find((str) => str.group === "LUK 5:27-28")
     expect(bridge?.original).toBe("And he saw a publican, and he left all, and followed him.")
@@ -215,5 +217,14 @@ describe("USFM import is content-only (AQU-2743)", () => {
     expect(byRef(USFM_MARKER_SHAPES_CRLF, "MAT 1:s1:1").original).toBe(
       "The Genealogy of Jesus the Messiah",
     )
+  })
+
+  it("omits bookCode when a USFM file has no known \\id book code", () => {
+    const [unknown] = parseTextFormat({
+      fileType: "usfm",
+      name: "notes.usfm",
+      text: "\\id XXA\n\\c 1\n\\v 1 Extra material.\n",
+    })
+    expect(unknown.bookCode).toBeUndefined()
   })
 })

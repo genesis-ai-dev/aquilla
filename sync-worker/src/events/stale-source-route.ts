@@ -44,6 +44,7 @@
 import { verifyTokenForProject } from "../auth"
 import { isUndefinedColumn, laneRelevantHeadSeq } from "./link-sync"
 import { computeUpstreamStaleCellIds, resolveConsumedTargetLane } from "./inherited-staleness"
+import { sameFileSql } from "../../../db/shared/cell-lookup-sql"
 import { loadVirtualSourceFile, virtualSourcePinHash } from "../../../db/shared/virtual-source-store"
 
 export interface StaleSourceEnv {
@@ -237,7 +238,7 @@ export async function handleStaleSourceRequest(
       FROM cells t
       JOIN cells s
         ON s.project_id = t.project_id
-       AND s.file_id    = t.file_id
+       AND ${sameFileSql("s", "t")}
        AND s.cell_id    = t.cell_id
        AND s.side       = 'source'
       LEFT JOIN events pinned

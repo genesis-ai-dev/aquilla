@@ -11,6 +11,7 @@ import { readDirectoryPageSeed, rememberDirectoryPage } from "@/lib/frontier/por
 export const PROJECT_DIRECTORY_SEARCH_DEBOUNCE_MS = 200
 
 export type DirectoryProject = PortfolioProject & {
+  orgName?: string
   orgId?: number
 }
 
@@ -23,6 +24,7 @@ export function useProjectDirectory(opts: {
   enabled: boolean
   query: string
   orgIds: number[]
+  adminSearch?: boolean
   /** Wait for the current server read before showing rows on this surface. */
   requireFreshPage?: boolean
   refreshKey?: number
@@ -46,7 +48,8 @@ export function useProjectDirectory(opts: {
     [orgKey],
   )
   const debouncedQuery = useDebouncedValue(query, PROJECT_DIRECTORY_SEARCH_DEBOUNCE_MS)
-  const fetchKey = `${enabled}:${jwt}:${orgKey}:${debouncedQuery}:${refreshKey}`
+  const adminSearch = Boolean(opts.adminSearch && debouncedQuery.trim())
+  const fetchKey = `${enabled}:${adminSearch}:${jwt}:${orgKey}:${debouncedQuery}:${refreshKey}`
   // The unfiltered first page this tab last saw for these orgs: coming back
   // from a project paints the list at once and replaces it when the read lands.
   const seedKey = enabled && jwt && orgKey && debouncedQuery.trim() === "" ? `${jwt}:${orgKey}` : null
@@ -62,11 +65,11 @@ export function useProjectDirectory(opts: {
   const nextCursorRef = useRef<string | null>(null)
   const loadingMoreRef = useRef(false)
   nextCursorRef.current = nextCursor
-  const needsFetch = Boolean(enabled && jwt && scopedIds.length > 0)
+  const needsFetch = Boolean(enabled && jwt && (scopedIds.length > 0 || adminSearch))
   const loading = needsFetch && settledKey !== fetchKey
 
   useLayoutEffect(() => {
-    if (!enabled || !jwt || scopedIds.length === 0) {
+    if (!enabled || !jwt || (!adminSearch && scopedIds.length === 0)) {
       setProjects([])
       setNextCursor(null)
       setError(null)
@@ -94,6 +97,7 @@ export function useProjectDirectory(opts: {
     void (async () => {
       try {
         const page = await fetchDirectoryPage(jwt, scopedIds, {
+          adminSearch,
           q: debouncedQuery,
           signal: controller.signal,
         })
@@ -115,10 +119,10 @@ export function useProjectDirectory(opts: {
     return () => {
       controller.abort()
     }
-  }, [enabled, jwt, scopedIds, debouncedQuery, refreshKey, fetchKey, seedKey, orgKey, requireFreshPage])
+  }, [adminSearch, enabled, jwt, scopedIds, debouncedQuery, refreshKey, fetchKey, seedKey, orgKey, requireFreshPage])
 
   const loadMore = useCallback(() => {
-    if (!enabled || !jwt || scopedIds.length === 0) return
+    if (!enabled || !jwt || (!adminSearch && scopedIds.length === 0)) return
     const cursor = nextCursorRef.current
     if (!cursor || loadingMoreRef.current) return
     loadingMoreRef.current = true
@@ -127,6 +131,7 @@ export function useProjectDirectory(opts: {
     void (async () => {
       try {
         const page = await fetchDirectoryPage(jwt, scopedIds, {
+          adminSearch,
           q: debouncedQuery,
           cursor,
         })
@@ -143,7 +148,7 @@ export function useProjectDirectory(opts: {
         }
       }
     })()
-  }, [enabled, jwt, scopedIds, debouncedQuery])
+  }, [adminSearch, enabled, jwt, scopedIds, debouncedQuery])
 
   return {
     projects,
@@ -159,15 +164,16 @@ export function useProjectDirectory(opts: {
 function fetchDirectoryPage(
   jwt: string,
   orgIds: number[],
-  opts: { q: string; cursor?: string | null; signal?: AbortSignal },
+  opts: { adminSearch: boolean; q: string; cursor?: string | null; signal?: AbortSignal },
 ) {
   const pageOpts = {
+    ...(opts.adminSearch ? { adminSearch: true } : {}),
     q: opts.q,
     limit: PORTFOLIO_PAGE_SIZE,
     cursor: opts.cursor,
     signal: opts.signal,
   }
-  if (orgIds.length === 1) {
+  if (!opts.adminSearch && orgIds.length === 1) {
     return getPortfolioPage(jwt, orgIds[0], pageOpts)
   }
   return getPortfoliosPage(jwt, orgIds, pageOpts)

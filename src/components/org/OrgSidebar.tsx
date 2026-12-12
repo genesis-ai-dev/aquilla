@@ -50,14 +50,14 @@ function OrgNavLink(props: ComponentProps<typeof NavLink>) {
 }
 
 /**
- * Memoized (AQU-2654). It takes no props: everything it shows comes from the
+ * Memoized (AQU-2654). Its navigation entries come from the
  * org context, the router and its own permission reads. Every org page hands
  * `<OrgSidebar />` to its AppShell from its own render, so without this each
  * state change of the PAGE — a portfolio landing, a plan read, a letter typed
  * in a filter — re-rendered the switcher and every nav link too (7 times to
  * open a project overview). Context and router updates still reach it.
  */
-export const OrgSidebar = memo(function OrgSidebar() {
+export const OrgSidebar = memo(function OrgSidebar({ loading = false }: { loading?: boolean }) {
   const t = useT()
   const {
     activeOrg,
@@ -139,7 +139,7 @@ export const OrgSidebar = memo(function OrgSidebar() {
       <div data-tour="org-switcher">
         <OrgSwitcher />
       </div>
-      <nav className="mt-2 flex flex-1 flex-col gap-0.5" data-reveal={reveal ? "" : undefined}>
+      <nav inert={loading} className="mt-2 flex flex-1 flex-col gap-0.5" data-reveal={reveal ? "" : undefined}>
         {/* Guest org: Projects table only. Member: Overview + Projects. */}
         {isGuestOrg && activeOrgId != null ? (
           <OrgNavLink
@@ -265,7 +265,7 @@ export const OrgSidebar = memo(function OrgSidebar() {
           </div>
         )}
       </nav>
-      <div className="mt-auto pt-2" data-tour="account-switcher">
+      <div inert={loading} className="mt-auto pt-2" data-tour="account-switcher">
         <div className="min-w-0">
           <AccountSwitcher variant="sidebar" />
         </div>

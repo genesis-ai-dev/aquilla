@@ -32,12 +32,11 @@ export function reimportKeysFor(result: ReimportKeyed): string[] {
 /**
  * The books one parsed result holds, uppercased, in order.
  *
- * AQU-1365 review: an uploaded USFM file's parse carries no `bookCode` (only
- * the eBible/Hello AO split sets one), so reading `result.bookCode` alone made
- * the "Is this a translation?" book check blind to every real USFM upload.
- * The book is read the way the per-book split reads it, off each line's
- * section or reference ("JON 1" → JON), and only for scripture parses, so a
- * spreadsheet row whose context happens to be "Job" is not a book.
+ * Uses `result.bookCode` when present, and still falls back to reading each
+ * line's section or reference ("JON 1" → JON) for scripture parses without a
+ * stored code (e.g. multi-book blobs or files without a known `\id`), while
+ * skipping non-scripture parses so a spreadsheet row whose context happens to
+ * be "Job" is not treated as a book.
  */
 export function parsedResultBooks(
   fileType: FileType,

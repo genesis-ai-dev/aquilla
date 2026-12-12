@@ -118,6 +118,8 @@ export interface Env {
   /** ID of the "Frontier R&D Newsletter" segment in that Resend account. */
   NEWSLETTER_RESEND_SEGMENT_ID?: string
   BASE_URL?: string
+  /** Optional: public help site read by the docs tool's help topic. Unset = https://help.aquilla.app. */
+  HELP_SITE_URL?: string
 
   /** Public invite link to the community (Discord). When set, the welcome
    *  email includes a "join the community" CTA; when absent the email simply
@@ -501,6 +503,7 @@ export interface UserRow {
   id: number
   username: string
   email: string
+  display_name?: string | null
   password_hash: string | null
   preferences: string
   created_at: string
@@ -515,6 +518,7 @@ export interface AuthUser {
   id: number
   username: string
   email: string
+  display_name?: string | null
   password_hash: string | null
   preferences: Record<string, unknown>
   created_at: string
@@ -527,6 +531,7 @@ export interface UserResponse {
   id: number
   username: string
   email: string
+  display_name: string | null
   preferences: Record<string, unknown>
 }
 

@@ -107,12 +107,19 @@ afterEach(() => {
 })
 
 describe("a participant's description", () => {
+  // The participant row can paint while the description is still the previous
+  // pack's English. Wait for the description's own text (AQU-2424).
+  async function descriptionReading(text: string): Promise<HTMLElement> {
+    const row = await participant(ISRAEL)
+    return within(row).findByText(text)
+  }
+
   it("falls back to English, marked as English, when the interface language has none", async () => {
     // Pack 1.1.0's descriptions are English only.
     renderPanel("fr")
-    const description = within(await participant(ISRAEL)).getByTestId("entity-description")
-    expect(description.textContent).toBe(JACOB_ENGLISH)
-    expect(description.getAttribute("lang")).toBe("en")
+    const description = await descriptionReading(JACOB_ENGLISH ?? "")
+    expect(description).toHaveAttribute("data-testid", "entity-description")
+    expect(description).toHaveAttribute("lang", "en")
   })
 
   it("reads in the interface language when the pack has it", async () => {
@@ -120,9 +127,9 @@ describe("a participant's description", () => {
     withFrench.entities[ISRAEL].descriptions = { ...withFrench.entities[ISRAEL].descriptions, fra: "Appelé d'abord Jacob." }
     people = JSON.stringify(withFrench)
     renderPanel("fr")
-    const description = within(await participant(ISRAEL)).getByTestId("entity-description")
-    expect(description.textContent).toBe("Appelé d'abord Jacob.")
-    expect(description.getAttribute("lang")).toBe("fr")
+    const description = await descriptionReading("Appelé d'abord Jacob.")
+    expect(description).toHaveAttribute("data-testid", "entity-description")
+    expect(description).toHaveAttribute("lang", "fr")
   })
 })
 

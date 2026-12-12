@@ -476,6 +476,8 @@ export function ProjectOverview() {
   // AQU-1969: each open validate assignment, with its assignee's own approvals.
   const [validations, setValidations] = useState<ValidationAssignment[]>([])
   const [workloadRefused, setWorkloadRefused] = useState(false)
+  // Any other failure (a timeout, a 5xx): the card says so and offers a retry.
+  const [workloadFailed, setWorkloadFailed] = useState(false)
 
   // AQU-538 §3.3: the lane filter tab selection. `null` = "All" — today's
   // cross-lane behavior, byte-identical (StatTiles read the PortfolioProject
@@ -703,7 +705,8 @@ export function ProjectOverview() {
   //
   // AQU-1771: a refusal (403) hides the Team card outright. Read as an empty
   // list it showed "No open assignments in this project yet." to someone the
-  // server would not tell, which is a claim, not an absence.
+  // server would not tell, which is a claim, not an absence. The same goes for
+  // a read that failed: it is not an empty list either.
   const loadWorkload = useCallback(async () => {
     if (!jwt || !id) return
     try {
@@ -711,10 +714,13 @@ export function ProjectOverview() {
       setWorkload(team.roster)
       setValidations(team.validations)
       setWorkloadRefused(false)
+      setWorkloadFailed(false)
     } catch (err) {
+      const refused = err instanceof UserError && err.status === 403
       setWorkload([])
       setValidations([])
-      setWorkloadRefused(err instanceof UserError && err.status === 403)
+      setWorkloadRefused(refused)
+      setWorkloadFailed(!refused)
     }
   }, [jwt, id])
 
@@ -2915,7 +2921,14 @@ export function ProjectOverview() {
                     )}
                     {teamOpen && (
                       <div id="overview-team-panel">
-                        {workload.length === 0 && validations.length === 0 ? (
+                        {workloadFailed ? (
+                          <div className="flex flex-wrap items-center gap-2" role="alert" data-testid="overview-team-error">
+                            <p className="text-sm text-muted-foreground">{t("org.projectOverview.teamAssignmentsLoadError")}</p>
+                            <Button type="button" variant="outline" size="sm" onClick={() => void loadWorkload()}>
+                              {t("common.retry")}
+                            </Button>
+                          </div>
+                        ) : workload.length === 0 && validations.length === 0 ? (
                           /* AQU-2479: an empty assignment list must not read as
                              "this project has no team" — access can come from an
                              attached team with nothing assigned yet. So point at

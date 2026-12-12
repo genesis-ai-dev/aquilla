@@ -24,9 +24,22 @@ const WALK_HEADING = /^## (?:Bot|QA) walk — (?:PR )?#?(\d+) @ `?([0-9a-f]{7,40
 // A PASS can carry a qualifier, inside the bold or right after it:
 // "**PASS (test level only)**", "**PASS** (test level only)". That is the
 // bot saying it passed what it ran without walking a live preview. It is
-// captured, never read as a plain PASS (see `walkOf`). The other verdicts
-// take no qualifier: one written with a qualifier stays unread, as before.
-const VERDICT_LINE = /^\*\*(FAIL|FLAKY|BLOCKED|NOT CHECKED)\*\*|^\*\*PASS(?: \(([^)*\n]+)\))?\*\*(?: \(([^)\n]+)\))?/
+// captured, never read as a plain PASS (see `walkOf`).
+//
+// One qualifier has a meaning of its own, NEEDS_DESKTOP: the walk left a
+// claim that only the real desktop app can show (e2e/journeys/PR-BOT.md, "A
+// desktop-only claim…"). "**PASS (needs the desktop app)**" when the claims
+// it could walk passed, "**NOT CHECKED (needs the desktop app)**" when every
+// claim was such a one. Either reads as `desktop`, which waits for a person
+// (see `walkOf`). Before 2026-12-11 the second was a plain NOT CHECKED, so a
+// PR whose every claim was native-only shipped with nobody having looked.
+//
+// No other verdict takes a qualifier, and NOT CHECKED takes only that one,
+// inside the bold: anything else written with a qualifier stays unread, as
+// before.
+export const NEEDS_DESKTOP = "needs the desktop app"
+const VERDICT_LINE = /^\*\*(PASS|FAIL|FLAKY|BLOCKED|NOT CHECKED)(?: \(([^)*\n]+)\))?\*\*(?: \(([^)\n]+)\))?/
+const isNeedsDesktop = (qualifier) => typeof qualifier === "string" && qualifier.trim().toLowerCase() === NEEDS_DESKTOP
 
 // FLAKY and BLOCKED both mean the bot could not prove the outcome; the
 // release planner holds on either exactly like a FAIL. NOT CHECKED means the
@@ -44,7 +57,15 @@ export function normalizeVerdict(verdict) {
 // "partial": the PR had a UI claim and nobody saw it in a browser, so it
 // holds (prHolds passes only PASS and none) with a reason that says why,
 // instead of "unknown", which reads as "the bot never came".
+//
+// The NEEDS_DESKTOP qualifier is "desktop": a claim was left for the real
+// desktop app, which no browser walk can open. It holds under `fail-only`
+// and `strict` until a person who checked the desktop app posts a plain
+// PASS walk for the same head (walkFromComments: a plain verdict always
+// outranks a qualified one). `release:approved` does not clear it, like
+// every other walk hold.
 export function walkOf(parsed) {
+  if (isNeedsDesktop(parsed.qualifier)) return "desktop"
   return parsed.qualifier ? "partial" : normalizeVerdict(parsed.verdict)
 }
 
@@ -85,10 +106,16 @@ export function parseWalkComment(body) {
     lines = nonBlankLinesAfter(body, heading)
   }
   if (!sha) return null
-  const verdict = lines.length ? VERDICT_LINE.exec(lines[0]) : null
-  if (!verdict) return null
-  const qualifier = verdict[2] ?? verdict[3]
-  return { prNumber, sha, verdict: verdict[1] ?? "PASS", ...(qualifier ? { qualifier } : {}) }
+  const match = lines.length ? VERDICT_LINE.exec(lines[0]) : null
+  if (!match) return null
+  const [, verdict, inside, after] = match
+  let qualifier
+  if (verdict === "PASS") qualifier = inside ?? after
+  else if (inside !== undefined) {
+    if (verdict !== "NOT CHECKED" || !isNeedsDesktop(inside)) return null
+    qualifier = inside
+  }
+  return { prNumber, sha, verdict, ...(qualifier ? { qualifier } : {}) }
 }
 
 // Who may post a walk the planner believes. Anyone with a GitHub account can
@@ -143,7 +170,9 @@ async function listComments(prNumber, opts) {
 // after a fixture change, say), the newest one wins. Only a trusted author's
 // comments are walks at all (isTrustedWalkAuthor). `partial` is a PASS the
 // bot qualified ("test level only") with no plain verdict on that head; it
-// holds like `unknown`. `approved` is the
+// holds like `unknown`. `desktop` is a walk that left a claim for the real
+// desktop app, again with no plain verdict on that head; it waits for a
+// person (walkOf). `approved` is the
 // `release:approved` label (release-risk.mjs): the manual QA path's
 // sign-off, read off the same /pulls response so it costs no extra call.
 export async function lookupPr({ mergeSha, repo = REPO, token, fetchImpl = fetch, trustedLogins = walkTrustedLogins() }) {
@@ -175,9 +204,12 @@ export function walkFromComments(comments, { number, headSha, trustedLogins = []
     const parsed = parseWalkComment(comment.body)
     if (!parsed || !headSha.startsWith(parsed.sha)) continue
     if (parsed.prNumber !== null && parsed.prNumber !== number) continue
-    // A qualified PASS saw no browser, so it says nothing a plain verdict on
-    // the same head did not: a later test-only pass never undoes a live
-    // PASS, and never softens a FAIL.
+    // A qualified verdict left something unseen (no browser at all, or a
+    // claim for the desktop app), so it says nothing a plain verdict on the
+    // same head did not: a later one never undoes a live PASS, and never
+    // softens a FAIL. That is also what gives a person the last word on a
+    // `desktop` walk: their plain PASS stands, even if the bot walks the
+    // head again.
     if (parsed.qualifier && latest && !latest.qualifier) continue
     latest = parsed
   }

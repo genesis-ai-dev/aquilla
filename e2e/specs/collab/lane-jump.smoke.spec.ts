@@ -17,7 +17,11 @@ test("jump to Bob switches lane and briefly highlights his exact target", async 
   const target = `[data-cell-id="${cellId}"] [data-showcase="editor.target"]`
   await new Workspace(bob).activateTargetCell(1)
   await expect.poll(() => bob.locator(target).evaluate(el => el.contains(document.activeElement))).toBe(true)
-  await alice.getByRole("button", { name: /bob/i }).first().click()
+  const collaborator = alice.getByRole("button", { name: /bob.*German/i })
+  await expect(collaborator).toBeVisible()
+  const rowBadge = alice.locator(`[data-cell-id="${cellId}"] [data-cell-presence]`)
+  await expect(rowBadge).toHaveCount(0)
+  await collaborator.click()
   await alice.getByLabel("1 online").getByRole("button", { name: /German.*editing/i }).click()
   await expect(alice.locator(target)).toHaveAttribute("data-row-flash", "")
   await expect(alice.locator(target)).toBeInViewport()
@@ -25,4 +29,5 @@ test("jump to Bob switches lane and briefly highlights his exact target", async 
   await expect(alice.getByTestId("lane-switcher")).toHaveAttribute("data-active-lane", germanTag)
   await expect(alice.locator(target)).not.toHaveAttribute("data-row-flash", "", { timeout: 4000 })
   await expect(alice.locator(target)).toHaveCSS("animation-name", "none")
+  await expect(rowBadge).toBeVisible()
 })

@@ -23,6 +23,7 @@
 
 import { verifyTokenForProject } from "../auth"
 import { visibleLanesForRead } from "./lane-read-wall"
+import { sameFileSql } from "../../../db/shared/cell-lookup-sql"
 import { makeVerifiedProjectId, queryFileSourceNeighbors } from "./scoped-search"
 import { lexicalConfidence } from "../lib/confidence/lexical-confidence"
 import { propagateHealth, type PropNode, type PropEdges, type PropEdge } from "../lib/confidence/propagate-health"
@@ -122,7 +123,7 @@ async function loadFileCellsForRollup(
     "COALESCE(t.value, '') AS target_text, COALESCE(t.validated, 0) AS validated " +
     "FROM cells s " +
     "LEFT JOIN cells t " +
-    "  ON t.project_id = s.project_id AND t.file_id = s.file_id " +
+    "  ON t.project_id = s.project_id AND " + sameFileSql("t", "s") + " " +
     "  AND t.cell_id = s.cell_id AND t.side = 'target' AND t.lane_id = (SELECT id FROM public.lanes WHERE project_id = t.project_id AND role = 'target' AND legacy_tag = ?) " +
     "WHERE s.project_id = ? AND s.file_id = ? AND s.side = 'source' " +
     "LIMIT ?"

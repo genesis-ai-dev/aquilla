@@ -40,6 +40,7 @@ import { findUsfmChapter, serializeUsfmChapter } from "../lib/usfm-chapter"
 import { buildUsfmExportPlan } from "./usfm-export-plan"
 import { buildPlainTextExport } from "./plaintext-export"
 import { buildSrtExport } from "./subtitle-export"
+import { buildDocxExport, buildIdmlExport } from "./package-export"
 import { readOriginalSourceBytes } from "./original-source"
 import { detectTextFidelity } from "../../../src/lib/export/text-fidelity"
 
@@ -84,6 +85,10 @@ export async function handleExportSourceRequest(
   // below only where it means something, so a caller that sends it for another
   // format gets that format's whole file rather than an error.
   const chapterParam = url.searchParams.get("chapter")
+  // ?inject=1 — run server-side translation injection for DOCX/IDML (used by
+  // external Agent API and server-side cloud folder write-back). Omitted keeps
+  // `X-Export-Mode: raw-sidecar` so SPA callers can inject client-side.
+  const inject = url.searchParams.get("inject") === "1"
   const db = env.AQUILLA_PG
 
   const authHeader = request.headers.get("Authorization") ?? ""
@@ -182,6 +187,28 @@ export async function handleExportSourceRequest(
         new Response("no source bytes recorded — re-import to enable export", { status: 404 }),
         request,
       )
+    }
+
+    if (inject && !rawMode && (blob.format === "docx" || blob.format === "idml")) {
+      try {
+        const out = blob.format === "docx"
+          ? await buildDocxExport(db, env.SNAPSHOTS, projectId, fileId, lane, binary, { validatedOnly })
+          : await buildIdmlExport(db, env.SNAPSHOTS, projectId, fileId, lane, binary, { validatedOnly })
+        return withCors(
+          new Response(out.bytes, {
+            status: 200,
+            headers: {
+              "Content-Type": mimeType,
+              "Content-Disposition": attachmentDisposition(downloadName),
+              "X-Export-Mode": out.untouched ? "raw-sidecar" : "server-injected",
+            },
+          }),
+          request,
+        )
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        return withCors(new Response(message, { status: 422 }), request)
+      }
     }
 
     return withCors(

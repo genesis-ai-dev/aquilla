@@ -28,7 +28,7 @@ export function isHlsSource(url: string | null | undefined): boolean {
   if (!url) return false
   // Strip the query and fragment before looking at the extension: a signed CDN
   // URL carries both, and `?token=…` is not part of the filename.
-  const path = url.split("#")[0]!.split("?")[0]!
+  const path = url.split("#")[0].split("?")[0]
   return /\.m3u8?$/i.test(path)
 }
 

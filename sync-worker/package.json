@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "hono": "^4.13.16",
+    "jszip": "^3.10.2",
     "partyserver": "^0.5.10",
     "postgres": "4.0.0"
   },

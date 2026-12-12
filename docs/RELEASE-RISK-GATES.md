@@ -34,7 +34,7 @@ Four more repository variables are the switches of the 2026-11-19 changes
 
 | Variable | Unset | Set |
 | --- | --- | --- |
-| `WALK_POLICY` | No walk verdict holds a PR (`advisory`, §7). | `fail-only`: a failed walk holds. `strict`: anything but a PASS walk holds, as before 2026-11-19. |
+| `WALK_POLICY` | No walk verdict holds a PR (`advisory`, §7). | `fail-only`: a failed walk holds, and so does one that left a claim for the desktop app (`desktop`, §3 *Plan*). `strict`: anything but a PASS walk holds, as before 2026-11-19. |
 | `AUTO_ROLLBACK` | The rollback watch reports what it would do. | Not read since 2026-11-27: `release-deploy.yml` passes `off` (§7). |
 | `AUTO_MIGRATE` | A migration holds for a person; the deploy stops at a pending one. | `on`: a green `migration-gate` lifts the hold, and the deploy applies additive pending migrations itself. |
 | `ROLLBACK_WATCH_MINUTES` | 10 | How long the watch runs after a deploy. |
@@ -160,6 +160,26 @@ change), `risk-label.yml` reports a **`neutral`** Check Run ("Needs a person")
 instead of turning red — so a red check always means something to fix, while
 `passedGates` keeps the hold on until `release:approved` is added.
 
+Who may post a gate's verdict (pen test 2026-12-11). A `success` check run
+from `github-actions` is what lifts a hold, so the token that can post one
+never meets PR code:
+
+- The gate jobs in `risk-label.yml` run the PR's install scripts, tests and
+  planner. They get a read-only token and `persist-credentials: false`.
+  `post-gates` posts every verdict. It runs nothing from the PR, and it
+  diffs the goldens itself from the PR's merge commit. A step later in the
+  same job is not safe either, because PR code can reach it through
+  `$GITHUB_PATH` / `$GITHUB_ENV`.
+- The R2 corpora are fetched with `CLOUDFLARE_API_TOKEN` by the base
+  commit's script and packages, before any PR code runs in that job. That
+  token deploys production.
+- A PR that edits any workflow (`ci` or `infra`) gets no gate credit at all
+  (`GATE_FORGING_AREAS` in `scripts/release-risk.mjs`). GitHub runs a
+  same-repo PR's `pull_request` workflows from the PR's own copy, so such a
+  PR could have posted its own green check.
+- `plan-diff` is still decided by running the PR's own scripts, so it can
+  only ever vouch for `release-tooling`.
+
 Everything else (UI, copy, agent harness, audio, comments, search, …) has
 no area and ships on the next cut unless its walk failed (§3, *Plan*).
 
@@ -199,7 +219,17 @@ repository: an organization member, the owner or a collaborator
 `WALK_TRUSTED_LOGINS` repository variable. Anyone can comment on a PR in a
 public repository, so a stranger's `**PASS**` or `**FAIL**` is not a walk. A PASS the bot qualified, such as `**PASS (test level
 only)**`, is `partial`: it ran tests and never opened a preview; it holds
-only under the strict policy. A walk may be
+only under the strict policy. One qualifier is its own value: `**PASS
+(needs the desktop app)**` or `**NOT CHECKED (needs the desktop app)**` is
+`desktop`, a walk that left a claim only the real desktop app can show
+(`e2e/journeys/PR-BOT.md`, *A desktop-only claim…*). It holds under
+`fail-only` and `strict`, and the held list says `walk desktop, waits for
+a person to check the desktop app`. Neither a later bot walk nor
+`release:approved` clears it: a person with standing in the repository
+checks the claim in the desktop app at that head and posts a plain
+`**PASS**` walk comment for it, which outranks the qualified one. Until
+2026-12-11 a PR whose every claim was native-only read as `none` and
+shipped unseen. A walk may be
 posted after the merge: the planner takes the newest walk that names the
 PR's head sha, which is how a dev re-walk (`e2e/journeys/PR-BOT.md`,
 *Re-walk on dev after merge*, for a PR whose preview walk a pending
@@ -223,6 +253,13 @@ said nothing: six localization commits pushed between 2026-11-14 and
 appended locale keys after them, were listed as `pick conflict in
 src/lib/i18n/source-hashes.json` on every hourly cut. The record is
 `docs/decisions/0014-direct-dev-commits-on-the-release-line.md`.
+
+A catalog-only entry can be on the line in part. The cut leaves out of its
+pick the catalog keys whose English string is not on the branch (Cut,
+below), and the plan then lists the entry as held, with the keys and the
+held PR that brings their English, for as long as that PR is held
+(`release-plan.mjs`, `catalogWaitHolds`). It needs no pick and no label:
+releasing the PR its reason names is what puts the keys back.
 
 **Gates: how a high-risk area becomes low-risk by test.** A gate is a
 required check on the PR's head sha, named in `release-risk.mjs`
@@ -399,6 +436,29 @@ and the cut continues with the rest:
   held PR it needs ships. (Before 2026-11-19 every empty pick was skipped,
   and #1968, #2046, #2047 and #2051 sat on every cut for days waiting for
   a person to "record it by hand" with no stated way to do so.)
+- `N catalog key(s) left out until their English source is on the release
+  line (<keys>); needs #N`: the pick landed, and it was catalog-only (a
+  localization commit, or the fill's pull request). The locale catalogs
+  are typed against the English keys under `src/lib/i18n/namespaces/`, so
+  a catalog key whose English string is in a PR the cut left behind fails
+  `pnpm run build` in every locale. That is what stopped
+  release/2026/12/11-09: 07baa5987 translated `nav.outbox.waiting`, which
+  the held #2360 adds. After such a pick the cut compares the keys it
+  added to each catalog with the English keys on the branch
+  (`release-cut.mjs`, `buildReleaseBranch`; the text work is in
+  `release-catalog-keys.mjs`). It takes the lines of a key with no English
+  source out of the catalogs and amends the pick. The rest of the commit
+  stays, with the hash sidecar as picked, so later commits that append
+  locale keys still apply. `needs #N` is every held entry whose own diff
+  adds one of those keys, read from the commits. The amended pick carries
+  `(partially picked from commit <sha>; left out: <keys>; needs #N)` where
+  `-x` wrote its line, so the planner does not count the commit as
+  released. On the cut that picks #N, the commit is not picked again: the
+  keys whose English has arrived are put back from the dev commit's
+  catalogs, in one commit that ends with the `-x` line once nothing is
+  owed. Such an entry is counted as "picked in part" in the run summary
+  and listed in the held line, never in the picked table, and a branch
+  that would hold nothing else is not cut.
 
 **Releasing a held direct commit.** A direct commit held as `not a PR`
 is listed on every cut, in the held line, as `<short sha> "<subject>" (not

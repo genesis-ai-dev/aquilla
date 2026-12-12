@@ -1,4 +1,5 @@
 import accountSecurityRoutes from "./routes/account-security"
+import coursesRoutes from "./routes/courses"
 // aquilla-identity (Phase D) — full identity worker for the codex-web frontend.
 //
 // Promoted from stub auth surface to the complete identity + project surface.
@@ -294,6 +295,7 @@ app.get("/", (c) =>
     name: "aquilla-identity",
     routes: [
       "/api/v2/auth/*",
+      "/api/v2/courses/*",
       "/api/v2/sync-token",
       "/api/v2/users/*",
       "/api/v2/orgs/*",
@@ -327,6 +329,8 @@ app.route("/api/v2/auth/email-change", emailChangeRoutes)
 app.route("/api/v2/auth/security", accountSecurityRoutes)
 app.route("/api/v2/auth/oauth/google", googleLoginRoutes)
 app.route("/api/v2/auth", authRoutes)
+// Aquilla Courseware progress and official Frontier R&D certificates (migration 0225).
+app.route("/api/v2/courses", coursesRoutes)
 // Legacy alias: old clients (and frontier-server-era tokens) still hit
 // /api/v1/auth/* — keep the auth surface mounted there too.
 app.route("/api/v1/auth", authRoutes)

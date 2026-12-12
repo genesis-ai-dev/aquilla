@@ -669,6 +669,7 @@ auth.get("/me", authMiddleware, async (c) => {
     id: user.id,
     username: user.username,
     email: user.email,
+    display_name: user.display_name ?? null,
     preferences: user.preferences,
   })
 })

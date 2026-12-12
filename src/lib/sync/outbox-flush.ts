@@ -2,7 +2,7 @@
  * POST batches to /events; groups by fileId for per-file sync JWT scope.
  */
 
-import type { CqrsRawEvent } from "./outbox-types"
+import { ELEVATION_HOLD_REASON, type CqrsRawEvent } from "./outbox-types"
 import {
   markOutboxAttempt,
   getActiveOutboxOwnerVersion,
@@ -26,7 +26,6 @@ import { timeoutSignal } from "./fetch-timeout"
 import { observedSyncFetch, readSyncJson } from "./connection-activity"
 import posthog from "@/lib/posthog"
 import { ROLE } from "@/lib/frontier/roles"
-import { notifyElevationRequired } from "@/lib/errors/elevation-required-signal"
 import { OUTBOX_QUARANTINED } from "@/lib/event-names"
 import { mint403QuarantineReason } from "./lost-project-access"
 
@@ -224,12 +223,10 @@ function forbiddenEntriesFor(
  * away writes a step-up would have saved. Instead the flusher skips these
  * projects' rows, which stay `pending` in IndexedDB, and carries on with
  * everything else. Held in memory only: a reload starts clean, and the first
- * flush mints once more, re-raising the prompt if the session is still not
+ * flush mints once more, holding the edits again if the session is still not
  * elevated.
  */
 const elevationHolds = new Set<string>()
-
-export const ELEVATION_HOLD_REASON = "waiting for admin verification"
 
 function elevationHoldKey(record: OutboxRecord): string {
   return `${record.ownerKey ?? ""}\u0000${record.event.projectId}`
@@ -539,7 +536,7 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
     // original wedge: any null token was treated as a transient auth blip,
     // retried forever, and the queue never advanced past the oldest event).
     if (mint.status === 403 && mint.elevationRequired) {
-      // OPS-44: the minter has already raised the step-up prompt. Keep the
+      // OPS-44: the indicator offers verification for this hold. Keep the
       // events pending with no budget burn and no onForbidden (which rolls back
       // optimistic state), hold the project so later peeks skip it, and flush
       // the next batch now so other projects do not wait a tick behind it.
@@ -603,7 +600,7 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
   // read-only Viewer token (source "platform") instead of OPS-44's 403. No
   // queued event can pass a Viewer token, and posting it would quarantine the
   // admin's edits as forbidden. Treat it as the same step-up hold the 403 was:
-  // keep the events pending and raise the prompt. A cached token may predate
+  // keep the events pending until the user chooses to verify. A cached token may predate
   // the grant, so mint once more past the cache before holding.
   if (isPlatformViewToken(mint)) {
     mint = await deps.getTokenForFile(projectId, tokenFileId, { forceRefresh: true })
@@ -612,7 +609,6 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
     }
     if (!mint.token) return handleMintFailure(mint)
     if (isPlatformViewToken(mint)) {
-      notifyElevationRequired({ kind: "sync-token", projectId })
       return handleMintFailure({ token: null, status: 403, elevationRequired: true })
     }
   }

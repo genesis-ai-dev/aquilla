@@ -1,7 +1,9 @@
+import { Button } from "@/components/ui/button"
+import { notifyElevationRequired } from "@/lib/errors/elevation-required-signal"
 import { forwardRef } from "react"
 import { cn } from "@/lib/utils"
 import { OutboxInspectorPopover } from "./OutboxInspectorPopover"
-import type { OutboxRecord } from "@/lib/sync/outbox"
+import { isAdminVerificationHold, type OutboxRecord } from "@/lib/sync/outbox"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { useLeaderStalled } from "@/lib/offline/leader-watchdog"
 import { useOfflineQueueCounts } from "@/lib/offline/queue-counts"
@@ -126,13 +128,31 @@ export function OutboxSyncIndicator({
 
   if (!records) return trigger
 
+  const heldProjects = new Set(records
+    .filter(isAdminVerificationHold)
+    .map((record) => record.event.projectId))
+
   return (
-    <OutboxInspectorPopover
-      trigger={trigger}
-      records={records}
-      pendingCount={pendingCount}
-      onRetryNow={onRetryNow}
-    />
+    <>
+      <OutboxInspectorPopover
+        trigger={trigger}
+        records={records}
+        pendingCount={pendingCount}
+        onRetryNow={onRetryNow}
+      />
+      {heldProjects.size > 0 && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 px-2 text-xs"
+          onClick={() => {
+            for (const id of heldProjects) notifyElevationRequired({ kind: "sync-token", projectId: id })
+          }}
+        >
+          {t("nav.outbox.verifyToSync")}
+        </Button>
+      )}
+    </>
   )
 }
 

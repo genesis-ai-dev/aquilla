@@ -86,11 +86,11 @@ describe("textValidationBlock", () => {
     expect(textValidationBlock({ lastEditor: "ana" }, project, policy())).toBe("self")
   })
 
-  it("names a project rule first, whatever the line", () => {
+  it("names which project rule applies, whatever the line", () => {
     const strict = { ...project, validationRoleFloor: "project_lead" as const }
-    expect(textValidationBlock({ lastEditor: "ana" }, strict, policy())).toBe("policy")
-    expect(textValidationBlock({ lastEditor: "bo" }, strict, policy())).toBe("policy")
-    expect(textValidationBlock({ lastEditor: "bo" }, { validationNamedUsers: ["bo"] }, policy())).toBe("policy")
+    expect(textValidationBlock({ lastEditor: "ana" }, strict, policy())).toBe("role")
+    expect(textValidationBlock({ lastEditor: "bo" }, strict, policy())).toBe("role")
+    expect(textValidationBlock({ lastEditor: "bo" }, { validationNamedUsers: ["bo"] }, policy())).toBe("allowlist")
   })
 })
 
@@ -114,11 +114,11 @@ describe("textVoteGate", () => {
       .toEqual({ canValidate: true, block: null })
   })
 
-  it("blocks a reader the minimum role or named list excludes as 'policy'", () => {
+  it("blocks a reader the minimum role or named list excludes, and names which rule", () => {
     expect(textVoteGate(line(), project({ validationRoleFloor: "project_lead" }), viewer()))
-      .toEqual({ canValidate: false, block: "policy" })
+      .toEqual({ canValidate: false, block: "role" })
     expect(textVoteGate(line(), project({ validationNamedUsers: ["bob"] }), viewer()))
-      .toEqual({ canValidate: false, block: "policy" })
+      .toEqual({ canValidate: false, block: "allowlist" })
   })
 
   it("refuses a role that cannot validate, or a line outside the reader's lanes, with no policy reason", () => {

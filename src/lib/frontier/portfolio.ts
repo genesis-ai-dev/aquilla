@@ -235,6 +235,7 @@ export function languagePairLabel(p: {
 }
 
 export interface OrgPortfolio {
+  orgName?: string
   orgId: number
   projects: PortfolioProject[]
 }
@@ -317,20 +318,22 @@ export async function getPortfoliosPage(
   jwt: string,
   orgIds: number[],
   opts: {
+    adminSearch?: boolean
     q?: string
     limit?: number
     cursor?: string | null
     signal?: AbortSignal
   } = {},
-): Promise<{ projects: Array<PortfolioProject & { orgId: number }>; nextCursor: string | null }> {
+): Promise<{ projects: Array<PortfolioProject & { orgId: number; orgName?: string }>; nextCursor: string | null }> {
   const uniqueOrgIds = [...new Set(orgIds)].filter((id) => Number.isInteger(id) && id > 0)
-  if (uniqueOrgIds.length === 0) return { projects: [], nextCursor: null }
+  if (uniqueOrgIds.length === 0 && !opts.adminSearch) return { projects: [], nextCursor: null }
   const res = await fetchWithTimeout(`${FRONTIER_BASE}/api/v2/orgs/portfolio`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${jwt}` },
     signal: opts.signal,
     body: JSON.stringify({
       orgIds: uniqueOrgIds,
+      adminSearch: opts.adminSearch || undefined,
       q: opts.q?.trim() || undefined,
       limit: opts.limit ?? PORTFOLIO_PAGE_SIZE,
       cursor: opts.cursor || undefined,
@@ -342,7 +345,7 @@ export async function getPortfoliosPage(
     nextCursor?: string | null
   }
   const projects = (body.portfolios ?? []).flatMap((portfolio) =>
-    portfolio.projects.map((project) => ({ ...project, orgId: portfolio.orgId })),
+    portfolio.projects.map((project) => ({ ...project, orgId: portfolio.orgId, ...(portfolio.orgName ? { orgName: portfolio.orgName } : {}) })),
   )
   rememberPortfolioRows(jwt, projects)
   return { projects, nextCursor: body.nextCursor ?? null }

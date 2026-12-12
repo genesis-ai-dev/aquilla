@@ -48,6 +48,7 @@ export const nav = defineNamespace({
     "nav.help.menuLabel": "Help & community",
     "nav.help.tour": "Take the tour",
     "nav.help.docs": "Help",
+    "nav.help.courses": "Courses",
     "nav.help.discord": "Discord server",
     "nav.help.contactSupport": "Contact support",
 
@@ -422,6 +423,8 @@ export const nav = defineNamespace({
     // -- OutboxInspectorPopover --
     "nav.outbox.popoverAriaLabel": "Pending changes",
     "nav.outbox.title": "Pending changes",
+    "nav.outbox.waiting": "Waiting for admin verification",
+    "nav.outbox.verifyToSync": "Verify to sync",
     "nav.outbox.allSynced": "All synced",
     "nav.outbox.pendingCount": "{count} pending",
     "nav.outbox.failedCount": "{count} failed",
@@ -701,6 +704,9 @@ export const nav = defineNamespace({
       },
       "nav.help.docs": {
         description: "Dropdown item linking out to the external help/documentation site.",
+      },
+      "nav.help.courses": {
+        description: "Dropdown item linking to the same-origin Aquilla Courseware training hub (/courses/).",
       },
       "nav.help.discord": {
         description: "Dropdown item linking out to the community Discord server.",
@@ -1753,6 +1759,8 @@ export const nav = defineNamespace({
       "nav.outbox.popoverAriaLabel": {
         description: "Accessible label for the whole outbox popover panel.",
       },
+      "nav.outbox.waiting": { description: "Sync status while queued edits need an admin code to send." },
+      "nav.outbox.verifyToSync": { description: "Button beside the queue status for an admin to verify and send held edits." },
       "nav.outbox.title": {
         description: "Heading at the top of the outbox popover.",
       },

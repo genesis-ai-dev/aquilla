@@ -132,10 +132,55 @@ function parseWranglerJson(stdout, command) {
   }
 }
 
+// Cloudflare's read of a Worker version lags its own upload. `versions upload`
+// hands back an id, and for a while afterwards a read of that id is answered
+// "The requested Worker version could not be found [code: 100146]" by some
+// requests and found by others. On 2026-12-11 that failed three production
+// deploys in a row: a version was still missing on a third of its reads 77 s
+// after the upload, and read cleanly from two minutes on. So this one answer
+// means "ask again", every ten seconds for three minutes. Any other failure
+// still fails on its first answer.
+const VERSION_NOT_FOUND = /\[code: 100146\]/
+const VERSION_READ_ATTEMPTS = 19
+const VERSION_READ_DELAY_MS = 10_000
+
+export function isVersionNotFound(error) {
+  if (!(error instanceof Error)) return false
+  if (VERSION_NOT_FOUND.test(error.message)) return true
+  // A command whose output went straight to the log carries what it said on
+  // stderr here instead of in its message.
+  return typeof error.stderr === "string" && VERSION_NOT_FOUND.test(error.stderr)
+}
+
+export async function retryWhileVersionNotFound(action, {
+  versionId,
+  attempts = VERSION_READ_ATTEMPTS,
+  delayMs = VERSION_READ_DELAY_MS,
+  poll = (delay) => new Promise((resolve) => setTimeout(resolve, delay)),
+  log = console.log,
+} = {}) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await action()
+    } catch (error) {
+      if (!isVersionNotFound(error) || attempt >= attempts) throw error
+      log(
+        `[verify-worker-deployment] Cloudflare cannot find version ${versionId} yet `
+        + `(attempt ${attempt} of ${attempts}); a version uploaded a moment ago can read as `
+        + `missing for a minute or two. Asking again in ${delayMs / 1000} s`,
+      )
+      await poll(delayMs)
+    }
+  }
+}
+
 export async function verifyWorkerVersion(surface, environment, versionId, {
   workerName,
   run = runCommand,
   log = console.log,
+  attempts,
+  delayMs,
+  poll,
 } = {}) {
   const expectation = deploymentExpectation(surface, environment)
   const targetWorker = workerName ?? expectation.worker
@@ -148,7 +193,10 @@ export async function verifyWorkerVersion(surface, environment, versionId, {
     `--name=${targetWorker}`,
     "--json",
   ]
-  const output = await run("pnpm", args, { cwd: expectation.directory })
+  const output = await retryWhileVersionNotFound(
+    () => run("pnpm", args, { cwd: expectation.directory }),
+    { versionId, attempts, delayMs, poll, log },
+  )
   const version = parseWranglerJson(output, `wrangler versions view ${versionId} --json`)
   validateWorkerVersion(version, expectation, versionId)
   log(`[verify-worker-deployment] ${targetWorker} ${versionId} has verified ${environment} bindings`)
@@ -178,10 +226,13 @@ export async function verifyActiveDeployment(surface, environment, versionId, {
     const deployment = parseWranglerJson(output, "wrangler deployments status --json")
     try {
       validateActiveDeployment(deployment, versionId, expectation)
-      await verifyWorkerVersion(surface, environment, versionId, { workerName: targetWorker, run, log })
+      await verifyWorkerVersion(surface, environment, versionId, { workerName: targetWorker, run, log, poll })
       log(`[verify-worker-deployment] ${targetWorker} ${versionId} has 100% traffic`)
       return versionId
     } catch (error) {
+      // The version read has already waited out its own three minutes; going
+      // round this loop again would only wait them out four more times.
+      if (isVersionNotFound(error)) throw error
       lastError = error
       if (attempt < attempts) await poll(500)
     }

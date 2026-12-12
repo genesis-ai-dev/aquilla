@@ -90,6 +90,7 @@ export const decryptSeed = (c: Context<AuthHonoEnv>, seed: string) =>
     seed,
   )
 export interface Factor {
+  account_generation: string | null
   generation: string
   secret_enc: string
   enabled: boolean

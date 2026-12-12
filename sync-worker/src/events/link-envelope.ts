@@ -121,7 +121,7 @@ function missingEnvelopeSql(pairCount: number): string {
            JOIN cells d
              ON d.project_id = ? AND d.file_id = pair.downstream_file_id AND d.side = 'source'
            JOIN cells u
-             ON u.project_id = ? AND u.file_id = pair.upstream_file_id
+             ON u.project_id = ? AND u.file_id || '' = pair.upstream_file_id -- see sameFileSql
             AND u.cell_id = d.cell_id AND u.side = 'source'
           WHERE d.metadata IS NULL AND d.tombstoned_at IS NULL
             AND jsonb_typeof(u.metadata) IN ('object', 'string') AND u.tombstoned_at IS NULL

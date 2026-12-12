@@ -24,6 +24,9 @@ import { T } from '../../ui/T'
 import { filePeaks, player } from '../../native/audio'
 import { FilmPanel } from './FilmPanel'
 import { ClipsList } from './ClipsList'
+
+// Dec 12 (Sam): hide the Clips view for now (not deleted); see the .seg comment below.
+const SHOW_CLIPS = false
 import { trackNames, type TrackId } from './trackSheets'
 import { useRecorder, type Recorded } from './useRecorder'
 import { usePressHold } from '../../ui/gestures'
@@ -380,8 +383,9 @@ export function MediaScreen() {
         <RoundButton icon="ellipsis" onPress={() => nav.navigate('MediaMenu', { chapterId })} />
       </View>
 
-      {/* .seg — Clips | Timeline; it opens on the Timeline (q210) */}
-      <Segmented
+      {/* .seg — Clips | Timeline; it opens on the Timeline (q210). Hidden Dec 12 (Sam): Clips has no laptop
+          counterpart; he'll raise removing it with the other devs. Flip SHOW_CLIPS to bring it back. */}
+      {SHOW_CLIPS && <Segmented
         options={[
           { key: 'clips', label: 'Clips' },
           { key: 'timeline', label: 'Timeline' },
@@ -393,9 +397,9 @@ export function MediaScreen() {
           setView(v)
         }}
         layout={{ marginHorizontal: 12, marginBottom: 12 }}
-      />
+      />}
 
-      {view === 'clips' ? (
+      {SHOW_CLIPS && view === 'clips' ? (
         <ClipsList chapterId={chapterId} lines={lines} />
       ) : (
         <>

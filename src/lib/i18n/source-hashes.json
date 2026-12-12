@@ -9786,7 +9786,12 @@
     "documentPreview.error": "5c9f36a4c776f5e1",
     "documentPreview.renderError": "cd76e61d09f3f874",
     "editor.validation.roleFloorTooltip": "5d721dd9984093e6",
-    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4"
+    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4",
+    "nav.outbox.waiting": "08f0c226561aae3a",
+    "nav.outbox.verifyToSync": "0a2f47d5f1f7f593",
+    "editor.history.currentBadge": "e0d1b68224bf0b31",
+    "editor.history.justNow": "66f53417d3b7797a",
+    "editor.history.yesterday": "566181254b293aa6"
   },
   "my": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -19552,7 +19557,12 @@
     "documentPreview.error": "5c9f36a4c776f5e1",
     "documentPreview.renderError": "cd76e61d09f3f874",
     "editor.validation.roleFloorTooltip": "5d721dd9984093e6",
-    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4"
+    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4",
+    "nav.outbox.waiting": "08f0c226561aae3a",
+    "nav.outbox.verifyToSync": "0a2f47d5f1f7f593",
+    "editor.history.currentBadge": "e0d1b68224bf0b31",
+    "editor.history.justNow": "66f53417d3b7797a",
+    "editor.history.yesterday": "566181254b293aa6"
   },
   "ms": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -29300,7 +29310,12 @@
     "documentPreview.error": "5c9f36a4c776f5e1",
     "documentPreview.renderError": "cd76e61d09f3f874",
     "editor.validation.roleFloorTooltip": "5d721dd9984093e6",
-    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4"
+    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4",
+    "nav.outbox.waiting": "08f0c226561aae3a",
+    "nav.outbox.verifyToSync": "0a2f47d5f1f7f593",
+    "editor.history.currentBadge": "e0d1b68224bf0b31",
+    "editor.history.justNow": "66f53417d3b7797a",
+    "editor.history.yesterday": "566181254b293aa6"
   },
   "ar": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -39096,7 +39111,12 @@
     "documentPreview.error": "5c9f36a4c776f5e1",
     "documentPreview.renderError": "cd76e61d09f3f874",
     "editor.validation.roleFloorTooltip": "5d721dd9984093e6",
-    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4"
+    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4",
+    "nav.outbox.waiting": "08f0c226561aae3a",
+    "nav.outbox.verifyToSync": "0a2f47d5f1f7f593",
+    "editor.history.currentBadge": "e0d1b68224bf0b31",
+    "editor.history.justNow": "66f53417d3b7797a",
+    "editor.history.yesterday": "566181254b293aa6"
   },
   "zh-Hans": {
     "common.save": "1509f561f2416598",
@@ -50177,7 +50197,12 @@
     "documentPreview.error": "5c9f36a4c776f5e1",
     "documentPreview.renderError": "cd76e61d09f3f874",
     "editor.validation.roleFloorTooltip": "5d721dd9984093e6",
-    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4"
+    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4",
+    "nav.outbox.waiting": "08f0c226561aae3a",
+    "nav.outbox.verifyToSync": "0a2f47d5f1f7f593",
+    "editor.history.currentBadge": "e0d1b68224bf0b31",
+    "editor.history.justNow": "66f53417d3b7797a",
+    "editor.history.yesterday": "566181254b293aa6"
   },
   "zh-Hant": {
     "common.save": "1509f561f2416598",
@@ -61258,7 +61283,12 @@
     "documentPreview.error": "5c9f36a4c776f5e1",
     "documentPreview.renderError": "cd76e61d09f3f874",
     "editor.validation.roleFloorTooltip": "5d721dd9984093e6",
-    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4"
+    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4",
+    "nav.outbox.waiting": "08f0c226561aae3a",
+    "nav.outbox.verifyToSync": "0a2f47d5f1f7f593",
+    "editor.history.currentBadge": "e0d1b68224bf0b31",
+    "editor.history.justNow": "66f53417d3b7797a",
+    "editor.history.yesterday": "566181254b293aa6"
   },
   "id": {
     "common.save": "1509f561f2416598",
@@ -72238,7 +72268,12 @@
     "documentPreview.error": "5c9f36a4c776f5e1",
     "documentPreview.renderError": "cd76e61d09f3f874",
     "editor.validation.roleFloorTooltip": "5d721dd9984093e6",
-    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4"
+    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4",
+    "nav.outbox.waiting": "08f0c226561aae3a",
+    "nav.outbox.verifyToSync": "0a2f47d5f1f7f593",
+    "editor.history.currentBadge": "e0d1b68224bf0b31",
+    "editor.history.justNow": "66f53417d3b7797a",
+    "editor.history.yesterday": "566181254b293aa6"
   },
   "ru": {
     "common.save": "1509f561f2416598",
@@ -83287,7 +83322,12 @@
     "documentPreview.error": "5c9f36a4c776f5e1",
     "documentPreview.renderError": "cd76e61d09f3f874",
     "editor.validation.roleFloorTooltip": "5d721dd9984093e6",
-    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4"
+    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4",
+    "nav.outbox.waiting": "08f0c226561aae3a",
+    "nav.outbox.verifyToSync": "0a2f47d5f1f7f593",
+    "editor.history.currentBadge": "e0d1b68224bf0b31",
+    "editor.history.justNow": "66f53417d3b7797a",
+    "editor.history.yesterday": "566181254b293aa6"
   },
   "fr": {
     "common.save": "1509f561f2416598",
@@ -94212,7 +94252,12 @@
     "documentPreview.error": "5c9f36a4c776f5e1",
     "documentPreview.renderError": "cd76e61d09f3f874",
     "editor.validation.roleFloorTooltip": "5d721dd9984093e6",
-    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4"
+    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4",
+    "nav.outbox.waiting": "08f0c226561aae3a",
+    "nav.outbox.verifyToSync": "0a2f47d5f1f7f593",
+    "editor.history.currentBadge": "e0d1b68224bf0b31",
+    "editor.history.justNow": "66f53417d3b7797a",
+    "editor.history.yesterday": "566181254b293aa6"
   },
   "es": {
     "common.save": "1509f561f2416598",
@@ -105189,7 +105234,12 @@
     "documentPreview.error": "5c9f36a4c776f5e1",
     "documentPreview.renderError": "cd76e61d09f3f874",
     "editor.validation.roleFloorTooltip": "5d721dd9984093e6",
-    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4"
+    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4",
+    "nav.outbox.waiting": "08f0c226561aae3a",
+    "nav.outbox.verifyToSync": "0a2f47d5f1f7f593",
+    "editor.history.currentBadge": "e0d1b68224bf0b31",
+    "editor.history.justNow": "66f53417d3b7797a",
+    "editor.history.yesterday": "566181254b293aa6"
   },
   "pt": {
     "common.save": "1509f561f2416598",
@@ -116168,7 +116218,12 @@
     "documentPreview.error": "5c9f36a4c776f5e1",
     "documentPreview.renderError": "cd76e61d09f3f874",
     "editor.validation.roleFloorTooltip": "5d721dd9984093e6",
-    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4"
+    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4",
+    "nav.outbox.waiting": "08f0c226561aae3a",
+    "nav.outbox.verifyToSync": "0a2f47d5f1f7f593",
+    "editor.history.currentBadge": "e0d1b68224bf0b31",
+    "editor.history.justNow": "66f53417d3b7797a",
+    "editor.history.yesterday": "566181254b293aa6"
   },
   "sw": {
     "common.save": "1509f561f2416598",
@@ -127207,7 +127262,12 @@
     "documentPreview.error": "5c9f36a4c776f5e1",
     "documentPreview.renderError": "cd76e61d09f3f874",
     "editor.validation.roleFloorTooltip": "5d721dd9984093e6",
-    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4"
+    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4",
+    "nav.outbox.waiting": "08f0c226561aae3a",
+    "nav.outbox.verifyToSync": "0a2f47d5f1f7f593",
+    "editor.history.currentBadge": "e0d1b68224bf0b31",
+    "editor.history.justNow": "66f53417d3b7797a",
+    "editor.history.yesterday": "566181254b293aa6"
   },
   "hi": {
     "common.save": "1509f561f2416598",
@@ -138258,7 +138318,12 @@
     "documentPreview.error": "5c9f36a4c776f5e1",
     "documentPreview.renderError": "cd76e61d09f3f874",
     "editor.validation.roleFloorTooltip": "5d721dd9984093e6",
-    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4"
+    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4",
+    "nav.outbox.waiting": "08f0c226561aae3a",
+    "nav.outbox.verifyToSync": "0a2f47d5f1f7f593",
+    "editor.history.currentBadge": "e0d1b68224bf0b31",
+    "editor.history.justNow": "66f53417d3b7797a",
+    "editor.history.yesterday": "566181254b293aa6"
   },
   "ha": {
     "common.save": "1509f561f2416598",
@@ -149320,7 +149385,12 @@
     "documentPreview.error": "5c9f36a4c776f5e1",
     "documentPreview.renderError": "cd76e61d09f3f874",
     "editor.validation.roleFloorTooltip": "5d721dd9984093e6",
-    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4"
+    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4",
+    "nav.outbox.waiting": "08f0c226561aae3a",
+    "nav.outbox.verifyToSync": "0a2f47d5f1f7f593",
+    "editor.history.currentBadge": "e0d1b68224bf0b31",
+    "editor.history.justNow": "66f53417d3b7797a",
+    "editor.history.yesterday": "566181254b293aa6"
   },
   "ur": {
     "common.save": "1509f561f2416598",
@@ -160387,7 +160457,12 @@
     "documentPreview.error": "5c9f36a4c776f5e1",
     "documentPreview.renderError": "cd76e61d09f3f874",
     "editor.validation.roleFloorTooltip": "5d721dd9984093e6",
-    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4"
+    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4",
+    "nav.outbox.waiting": "08f0c226561aae3a",
+    "nav.outbox.verifyToSync": "0a2f47d5f1f7f593",
+    "editor.history.currentBadge": "e0d1b68224bf0b31",
+    "editor.history.justNow": "66f53417d3b7797a",
+    "editor.history.yesterday": "566181254b293aa6"
   },
   "bn": {
     "common.save": "1509f561f2416598",
@@ -171467,7 +171542,12 @@
     "documentPreview.error": "5c9f36a4c776f5e1",
     "documentPreview.renderError": "cd76e61d09f3f874",
     "editor.validation.roleFloorTooltip": "5d721dd9984093e6",
-    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4"
+    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4",
+    "nav.outbox.waiting": "08f0c226561aae3a",
+    "nav.outbox.verifyToSync": "0a2f47d5f1f7f593",
+    "editor.history.currentBadge": "e0d1b68224bf0b31",
+    "editor.history.justNow": "66f53417d3b7797a",
+    "editor.history.yesterday": "566181254b293aa6"
   },
   "am": {
     "common.save": "1509f561f2416598",
@@ -182548,7 +182628,12 @@
     "documentPreview.error": "5c9f36a4c776f5e1",
     "documentPreview.renderError": "cd76e61d09f3f874",
     "editor.validation.roleFloorTooltip": "5d721dd9984093e6",
-    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4"
+    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4",
+    "nav.outbox.waiting": "08f0c226561aae3a",
+    "nav.outbox.verifyToSync": "0a2f47d5f1f7f593",
+    "editor.history.currentBadge": "e0d1b68224bf0b31",
+    "editor.history.justNow": "66f53417d3b7797a",
+    "editor.history.yesterday": "566181254b293aa6"
   },
   "pa": {
     "common.save": "1509f561f2416598",
@@ -193616,6 +193701,11 @@
     "documentPreview.error": "5c9f36a4c776f5e1",
     "documentPreview.renderError": "cd76e61d09f3f874",
     "editor.validation.roleFloorTooltip": "5d721dd9984093e6",
-    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4"
+    "editor.validation.namedValidatorsOnlyTooltip": "ae1018a4975b72f4",
+    "nav.outbox.waiting": "08f0c226561aae3a",
+    "nav.outbox.verifyToSync": "0a2f47d5f1f7f593",
+    "editor.history.currentBadge": "e0d1b68224bf0b31",
+    "editor.history.justNow": "66f53417d3b7797a",
+    "editor.history.yesterday": "566181254b293aa6"
   }
 }

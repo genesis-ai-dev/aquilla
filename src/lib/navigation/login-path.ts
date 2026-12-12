@@ -1,6 +1,39 @@
+import type { NavigateFunction } from "react-router-dom"
+
 const APP_FALLBACK = "/app"
 
-/** Accept only same-origin SPA destinations and never recurse into login. */
+/**
+ * Same-origin path prefixes served by sibling Cloudflare Workers on aquilla.app
+ * (e.g. aquilla-courses) rather than React Router inside aquilla-web.
+ * Post-auth redirects to these paths must use a full-page browser navigation
+ * so Cloudflare routes the request to the owning Worker instead of trapping
+ * the user inside the SPA router.
+ */
+const EXTERNAL_WORKER_PREFIX = /^\/courses(?:\/|$)/
+
+export function isExternalWorkerPath(path: string): boolean {
+  try {
+    const parsed = new URL(path, "https://aquilla.invalid")
+    return EXTERNAL_WORKER_PREFIX.test(parsed.pathname)
+  } catch {
+    return false
+  }
+}
+
+export function navigateAfterAuth(
+  navigate: NavigateFunction,
+  destination: string,
+  hardNavigate: (url: string) => void = (url) => window.location.replace(url),
+): void {
+  const safe = safeLoginNext(destination)
+  if (isExternalWorkerPath(safe)) {
+    hardNavigate(safe)
+    return
+  }
+  navigate(safe, { replace: true })
+}
+
+/** Accept only same-origin destinations and never recurse into login. */
 export function safeLoginNext(raw: string | null | undefined, fallback = APP_FALLBACK): string {
   if (!raw || raw === "/" || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) {
     return fallback

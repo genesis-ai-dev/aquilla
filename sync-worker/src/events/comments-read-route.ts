@@ -23,6 +23,7 @@
 // token for project A cannot read comments from project B.
 
 import { verifyTokenForProject } from '../auth'
+import { sameFileSql } from '../../../db/shared/cell-lookup-sql'
 import { loadProjectVirtualSourceFiles } from '../../../db/shared/virtual-source-store'
 
 export interface CommentsReadEnv {
@@ -178,7 +179,7 @@ export async function handleCommentsReadRequest(
   // AQU-599: LEFT JOIN the source-side cell to surface its canonical reference
   // (verse address) so the comments panel can label each comment with the cell
   // it targets. Keyed on the cells primary key (project_id, file_id, cell_id,
-  // side) so it's an index seek per comment; LEFT keeps comments whose cell was
+  // side) so it's an index seek per comment (see sameFileSql); LEFT keeps comments whose cell was
   // deleted or has no canonical ref (cell_ref → null).
   const parts: string[] = [
     'SELECT',
@@ -189,7 +190,7 @@ export async function handleCommentsReadRequest(
     'FROM comments cm',
     'LEFT JOIN cells c',
     '  ON c.project_id = cm.project_id',
-    '  AND c.file_id = cm.file_id',
+    `  AND ${sameFileSql('c', 'cm')}`,
     '  AND c.cell_id = cm.cell_id',
     "  AND c.side = 'source'",
     'WHERE cm.project_id = ?',

@@ -110,6 +110,7 @@ import { HighlightedText, buildHighlightsFromExamples, type HealthDisplaySpan } 
 import { highlightedSlice } from "./highlighted-slice"
 import {
   buildDraftHealthSpans,
+  isUnvalidatedAiDraft,
   clipDraftHealthExcerpt,
   resolveDraftHealthExamples,
 } from "@/lib/completion/draft-health-spans"
@@ -7348,16 +7349,17 @@ function EditorRow({
     }
     return out
   }, [cellInfractions, waivedInfractions, waivedKeys, ruleSeverity])
+  const showsHealthSpans = isUnvalidatedAiDraft(cell)
   const healthDisplaySpans = useMemo<HealthDisplaySpan[]>(() => {
+    if (!showsHealthSpans) return []
     if (
       fastIsoSpans
       && fastIsoSpans.length > 0
-      && cell.status !== "validated"
       && (liveTargetText == null || liveTargetText === visibleTranslated)
     ) {
       return [...fastIsoSpans]
     }
-    if (!healthScoreColorCoding || !cell.aiDrafted) return []
+    if (!healthScoreColorCoding) return []
     const draftText = liveTargetText ?? visibleTranslated
     if (!draftText?.trim()) return []
     const examples = resolveDraftHealthExamples({
@@ -7380,10 +7382,9 @@ function EditorRow({
         : undefined,
     }))
   }, [
+    showsHealthSpans,
     fastIsoSpans,
-    cell.status,
     healthScoreColorCoding,
-    cell.aiDrafted,
     cell.aiDraft?.exampleIds,
     cell.aiDraft?.exampleTexts,
     cellExamples,
@@ -8296,9 +8297,9 @@ function EditorRow({
   }, [cell.id, onAckRemoteChange, onCellCommitted])
 
   // Detect formatting loss: source has inline style marks that the target doesn't.
-  const sourceHasFormatting = Boolean(cell.originalHtml && /<(b|strong|i|em|u|s|strike|del|code)\b/i.test(cell.originalHtml))
+  const sourceHasFormatting = hasMeaningfulRichText(cell.originalHtml)
   const targetHtml = visibleTranslatedHtml ?? ""
-  const targetHasFormatting = /<(b|strong|i|em|u|s|strike|del|code)\b/i.test(targetHtml)
+  const targetHasFormatting = hasMeaningfulRichText(targetHtml)
   const showFormattingLossWarning =
     sourceHasFormatting && !targetHasFormatting && visibleTranslated.trim().length > 0
 

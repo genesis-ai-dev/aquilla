@@ -1,7 +1,13 @@
 // AQU-1391 — the wiring the pure engine can't cover: per-cell AD-2 parents,
 // per-cell AD-9 source pins, and the undo snapshot.
 
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, beforeAll } from "vitest"
+import { validateIdmlTranslation } from "@aquilla/idml-roundtrip"
+import {
+  parseRepeatedParagraphUnits,
+  repeatedParagraphTargetHtml,
+  type RepeatedParagraphUnits,
+} from "@/lib/idml/__fixtures__/repeated-paragraphs"
 import {
   planRepetitionPropagation,
   buildRepetitionCounts,
@@ -27,7 +33,7 @@ describe("planRepetitionPropagation", () => {
   })
 
   it("pins every commit to its OWN target head and source event, not the confirmed cell's", () => {
-    const commits = planRepetitionPropagation({
+    const { commits } = planRepetitionPropagation({
       confirmedCellId: "c1",
       cells: [
         confirmed,
@@ -48,7 +54,7 @@ describe("planRepetitionPropagation", () => {
   })
 
   it("prefers the workspace resolver's head (a pending outbox commit) over the lagging projection head", () => {
-    const commits = planRepetitionPropagation({
+    const { commits } = planRepetitionPropagation({
       confirmedCellId: "c1",
       cells: [confirmed, cell({ id: "c2", status: "unvalidated", targetEventId: "t2", sourceEventId: "s2" })],
       resolveParentId: (c) => (c.id === "c2" ? "pending-2" : null),
@@ -57,7 +63,7 @@ describe("planRepetitionPropagation", () => {
   })
 
   it("carries the confirmed cell's value and rich text to each receiver", () => {
-    const [commit] = planRepetitionPropagation({
+    const { commits: [commit] } = planRepetitionPropagation({
       confirmedCellId: "c1",
       cells: [confirmed, cell({ id: "c2", status: "unvalidated", sourceEventId: "s2" })],
     })
@@ -66,7 +72,7 @@ describe("planRepetitionPropagation", () => {
   })
 
   it("snapshots the pre-propagation value so Undo can restore it", () => {
-    const [commit] = planRepetitionPropagation({
+    const { commits: [commit] } = planRepetitionPropagation({
       confirmedCellId: "c1",
       cells: [
         confirmed,
@@ -84,7 +90,7 @@ describe("planRepetitionPropagation", () => {
   })
 
   it("skips validated cells, the confirmed cell, and cells already carrying the text", () => {
-    const commits = planRepetitionPropagation({
+    const { commits } = planRepetitionPropagation({
       confirmedCellId: "c1",
       cells: [
         confirmed,
@@ -97,7 +103,7 @@ describe("planRepetitionPropagation", () => {
   })
 
   it("matches on normalized source (case and whitespace) but not on different text", () => {
-    const commits = planRepetitionPropagation({
+    const { commits } = planRepetitionPropagation({
       confirmedCellId: "c1",
       cells: [
         confirmed,
@@ -109,7 +115,7 @@ describe("planRepetitionPropagation", () => {
   })
 
   it("never writes across files", () => {
-    const commits = planRepetitionPropagation({
+    const { commits } = planRepetitionPropagation({
       confirmedCellId: "c1",
       cells: [confirmed, cell({ id: "other-file", fileId: "f2", status: "empty", sourceEventId: "s2" })],
     })
@@ -120,7 +126,7 @@ describe("planRepetitionPropagation", () => {
   // not work. The store still hands hidden cells to the planner, so the planner
   // is where they have to be dropped.
   it("never writes into a hidden cell", () => {
-    const commits = planRepetitionPropagation({
+    const { commits } = planRepetitionPropagation({
       confirmedCellId: "c1",
       cells: [
         confirmed,
@@ -132,7 +138,7 @@ describe("planRepetitionPropagation", () => {
   })
 
   it("does not propagate out of a hidden cell", () => {
-    const commits = planRepetitionPropagation({
+    const { commits } = planRepetitionPropagation({
       confirmedCellId: "c1",
       cells: [{ ...confirmed, hidden: true }, cell({ id: "c2", status: "empty", sourceEventId: "s2" })],
     })
@@ -140,18 +146,18 @@ describe("planRepetitionPropagation", () => {
   })
 
   it("returns nothing for an unknown cell, an empty source, or an empty translation", () => {
-    expect(planRepetitionPropagation({ confirmedCellId: "nope", cells: [confirmed] })).toEqual([])
+    expect(planRepetitionPropagation({ confirmedCellId: "nope", cells: [confirmed] }).commits).toEqual([])
     expect(
       planRepetitionPropagation({
         confirmedCellId: "c1",
         cells: [{ ...confirmed, original: "   " }, cell({ id: "c2", original: "   ", status: "empty" })],
-      }),
+      }).commits,
     ).toEqual([])
     expect(
       planRepetitionPropagation({
         confirmedCellId: "c1",
         cells: [{ ...confirmed, translated: "" }, cell({ id: "c2", status: "empty" })],
-      }),
+      }).commits,
     ).toEqual([])
   })
 })
@@ -214,7 +220,7 @@ describe("planRepetitionPropagation on rows made from a recording", () => {
   it("fills only rows whose transcript repeats, not every row of the recording", () => {
     const fromRecording = (over: Partial<RepetitionCell> & { id: string }) =>
       cell({ original: "speech.webm", medium: "media", ...over })
-    const commits = planRepetitionPropagation({
+    const { commits } = planRepetitionPropagation({
       confirmedCellId: "m1",
       cells: [
         fromRecording({ id: "m1", transcription: "Amen.", translated: "Amina.", status: "validated" }),
@@ -227,7 +233,7 @@ describe("planRepetitionPropagation on rows made from a recording", () => {
   })
 
   it("never fills from a row with no transcript yet", () => {
-    const commits = planRepetitionPropagation({
+    const { commits } = planRepetitionPropagation({
       confirmedCellId: "m1",
       cells: [
         cell({ id: "m1", original: "speech.webm", medium: "media", translated: "Amina.", status: "validated" }),
@@ -235,5 +241,97 @@ describe("planRepetitionPropagation on rows made from a recording", () => {
       ],
     })
     expect(commits).toEqual([])
+  })
+})
+
+// AQU-2923 — two rows read the same and are built differently. Propagation
+// must rebuild each receiving row's rich text on that row's own IDML
+// contract; handing it the confirmed row's HTML drops protected anchors,
+// which blocks Find & replace and the IDML export for the whole file.
+describe("planRepetitionPropagation into protected IDML rows", () => {
+  let units: RepeatedParagraphUnits
+  let idmlConfirmed: RepetitionCell
+
+  beforeAll(async () => {
+    units = await parseRepeatedParagraphUnits()
+    idmlConfirmed = cell({
+      id: "p-plain",
+      original: units.plain.sourceText,
+      translated: "Objetivos",
+      translatedHtml: repeatedParagraphTargetHtml(units.plain, "Objetivos"),
+      originalHtml: units.plain.sourceHtml,
+      metadata: { idml: units.plain.metadata },
+      status: "validated",
+      sourceEventId: "s1",
+    })
+  })
+
+  it("rebuilds the receiving row's HTML instead of copying the confirmed row's", () => {
+    const { commits, skipped } = planRepetitionPropagation({
+      confirmedCellId: "p-plain",
+      cells: [
+        idmlConfirmed,
+        cell({
+          id: "p-break",
+          original: units.withBreak.sourceText,
+          originalHtml: units.withBreak.sourceHtml,
+          metadata: { idml: units.withBreak.metadata },
+          sourceEventId: "s2",
+        }),
+      ],
+    })
+
+    expect(skipped).toEqual([])
+    expect(commits).toHaveLength(1)
+    expect(commits[0].cellId).toBe("p-break")
+    // Never the confirmed row's shell: that one carries no <br> token, and the
+    // receiving row's source requires one.
+    expect(commits[0].valueHtml).not.toBe(idmlConfirmed.translatedHtml)
+    expect(commits[0].valueHtml).toContain('data-idml-token="0"')
+    expect(commits[0].valueHtml).toContain("Objetivos")
+    expect(
+      validateIdmlTranslation(
+        units.withBreak.sourceHtml,
+        commits[0].valueHtml!,
+        units.withBreak.metadata,
+      ).valid,
+    ).toBe(true)
+  })
+
+  it("reports a row whose structure cannot take the text, and writes nothing to it", () => {
+    const { commits, skipped } = planRepetitionPropagation({
+      confirmedCellId: "p-plain",
+      cells: [
+        idmlConfirmed,
+        cell({
+          id: "p-two-slots",
+          original: units.twoSlots.sourceText,
+          originalHtml: units.twoSlots.sourceHtml,
+          metadata: { idml: units.twoSlots.metadata },
+          sourceEventId: "s3",
+        }),
+      ],
+    })
+
+    expect(commits).toEqual([])
+    expect(skipped).toEqual([
+      { cellId: "p-two-slots", fileId: "f1", reason: "slot-boundaries-differ" },
+    ])
+  })
+
+  it("leaves rows with no IDML contract on the old path — the confirmed row's rich text", () => {
+    const plainConfirmed = cell({
+      id: "c1",
+      translated: "Cliquez sur Enregistrer.",
+      translatedHtml: "<p>Cliquez sur Enregistrer.</p>",
+      status: "validated",
+      sourceEventId: "s1",
+    })
+    const { commits, skipped } = planRepetitionPropagation({
+      confirmedCellId: "c1",
+      cells: [plainConfirmed, cell({ id: "c2", sourceEventId: "s2" })],
+    })
+    expect(skipped).toEqual([])
+    expect(commits[0].valueHtml).toBe("<p>Cliquez sur Enregistrer.</p>")
   })
 })

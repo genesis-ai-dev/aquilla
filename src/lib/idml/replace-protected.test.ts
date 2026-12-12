@@ -1,0 +1,78 @@
+import { describe, expect, it } from "vitest"
+import { validateIdmlTranslation } from "@aquilla/idml-roundtrip"
+import {
+  parseRepeatedParagraphUnits,
+  repeatedParagraphTargetHtml,
+} from "./__fixtures__/repeated-paragraphs"
+import { replaceInIdmlCell, type ReplaceableIdmlCell } from "./replace-protected"
+
+// AQU-2923 — Joel's reproduction: two rows read "Objectives", repetition
+// auto-fill wrote the first row's shell into the second, and Find & replace
+// then refused the whole file. The replacement has to go through on both.
+describe("replaceInIdmlCell (AQU-2923)", () => {
+  it("repairs a cell an earlier propagation corrupted, then replaces in it", async () => {
+    const units = await parseRepeatedParagraphUnits()
+    const corrupted: ReplaceableIdmlCell = {
+      id: units.withBreak.id,
+      originalHtml: units.withBreak.sourceHtml,
+      // The other paragraph's target: no <br> token, and its slot identity
+      // does not satisfy this paragraph's contract.
+      translatedHtml: repeatedParagraphTargetHtml(units.plain, "Objectives"),
+      translated: "Objectives",
+      metadata: { idml: units.withBreak.metadata },
+    }
+    // The state the ticket describes: unusable as it stands.
+    expect(
+      validateIdmlTranslation(
+        units.withBreak.sourceHtml,
+        corrupted.translatedHtml!,
+        units.withBreak.metadata,
+      ).valid,
+    ).toBe(false)
+
+    const snapshot = replaceInIdmlCell(corrupted, "Objectives", "Objective", "Objective")
+
+    expect(snapshot).toBeDefined()
+    expect(snapshot!.value.replace(/\n+$/, "")).toBe("Objective")
+    expect(snapshot!.valueHtml).toContain("Objective")
+    expect(snapshot!.valueHtml).toContain('data-idml-token="0"')
+    expect(
+      validateIdmlTranslation(
+        units.withBreak.sourceHtml,
+        snapshot!.valueHtml,
+        units.withBreak.metadata,
+      ).valid,
+    ).toBe(true)
+  })
+
+  it("replaces in a healthy cell without touching anything else", async () => {
+    const units = await parseRepeatedParagraphUnits()
+    const healthy: ReplaceableIdmlCell = {
+      id: units.withBreak.id,
+      originalHtml: units.withBreak.sourceHtml,
+      translatedHtml: repeatedParagraphTargetHtml(units.withBreak, "Objectives"),
+      translated: "Objectives\n",
+      metadata: { idml: units.withBreak.metadata },
+    }
+
+    const snapshot = replaceInIdmlCell(healthy, "Objectives", "Objective", "Objective\n")
+
+    expect(snapshot).toBeDefined()
+    expect(snapshot!.valueHtml).toContain("Objective")
+    expect(snapshot!.valueHtml).toContain('data-idml-token="0"')
+  })
+
+  it("returns undefined, rather than throwing, for a cell it cannot repair", async () => {
+    const units = await parseRepeatedParagraphUnits()
+    const unrepairable: ReplaceableIdmlCell = {
+      id: units.twoSlots.id,
+      originalHtml: units.twoSlots.sourceHtml,
+      // A shell from a paragraph with a different slot decomposition.
+      translatedHtml: repeatedParagraphTargetHtml(units.plain, "Objectives"),
+      translated: "Objectives",
+      metadata: { idml: units.twoSlots.metadata },
+    }
+
+    expect(replaceInIdmlCell(unrepairable, "Objectives", "Objective", "Objective")).toBeUndefined()
+  })
+})

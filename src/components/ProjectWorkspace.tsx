@@ -222,7 +222,7 @@ import {
 import type { PaintGate } from "./project-workspace-helpers"
 import { useWorkspaceSearchController } from "@/hooks/useWorkspaceSearch"
 import { WorkspaceSearchState } from "./search/WorkspaceSearchState"
-import { ParallelPassagesPanel as ParallelPassagesPanelImpl, type ParallelPanelMode, type ParallelPanelScope, type ReplaceAllPayload } from "./ParallelPassagesPanel"
+import { ParallelPassagesPanel as ParallelPassagesPanelImpl, type ParallelPanelMode, type ParallelPanelScope, type ReplaceAllOutcome, type ReplaceAllPayload } from "./ParallelPassagesPanel"
 import type { FindToggles } from "@/lib/search/workspace-index"
 import type { EditorTableHandle } from "./EditorTable"
 import type { WorkspaceSearchResult } from "@/hooks/useWorkspaceSearch"
@@ -686,7 +686,8 @@ import {
   normalizeProtectedCompletion,
   type NormalizedCompletion,
 } from "@/lib/idml/completion"
-import { hasIdmlMetadata, replaceProtectedIdmlText } from "@/lib/idml/protected-html"
+import { hasIdmlMetadata } from "@/lib/idml/protected-html"
+import { replaceInIdmlCell } from "@/lib/idml/replace-protected"
 import {
   hasIdmlCellMetadata,
   resolveIdmlEditorConfiguration,
@@ -13256,35 +13257,31 @@ export function ProjectWorkspace() {
   // FRO-177 (orchestrator glue): apply Replace-mode diffs through the standard
   // target-commit path — optimistic patch first for visible rows (write-clock
   // keeps own writes authoritative), then one outbox flush for the batch.
-  const handleReplaceAll = useCallback(async (payload: ReplaceAllPayload) => {
-    if (!project?.id || laneWriteFrozen) return
+  const handleReplaceAll = useCallback(async (payload: ReplaceAllPayload): Promise<ReplaceAllOutcome> => {
+    if (!project?.id || laneWriteFrozen) return { blocked: [] }
     const prepared: Array<{
       cell: CellData
       value: string
       valueHtml?: string
     }> = []
-    // Preflight every IDML replacement before emitting any event so one
-    // cross-slot or stale-anchor failure cannot leave a partially changed
-    // selection.
-    try {
-      for (const diff of payload.diffs) {
-        const cell = getActiveCell(diff.cellId)
-        if (!cell) continue
-        if (hasIdmlMetadata(cell)) {
-          const snapshot = replaceProtectedIdmlText(
-            cell,
-            payload.findQuery,
-            payload.replaceQuery,
-            diff.after,
-          )
-          prepared.push({ cell, ...snapshot })
-        } else {
-          prepared.push({ cell, value: diff.after })
-        }
+    // AQU-2923: preflight each IDML replacement on its own. One cell whose
+    // stored layout no longer matches its source used to abort the whole
+    // batch behind a browser alert() quoting an internal cell path — and one
+    // corrupted repetition fill was enough to block every replacement in the
+    // file. A cell is still all-or-nothing in itself (`replaceProtectedIdmlText`
+    // validates the rebuilt paragraph before returning it), so refusing it
+    // alone cannot half-apply anything; the dialog names the rows it refused.
+    const blocked: string[] = []
+    for (const diff of payload.diffs) {
+      const cell = getActiveCell(diff.cellId)
+      if (!cell) continue
+      if (!hasIdmlMetadata(cell)) {
+        prepared.push({ cell, value: diff.after })
+        continue
       }
-    } catch (error) {
-      alert(error instanceof Error ? error.message : t("workspace.idml.replacementBlocked"))
-      return
+      const snapshot = replaceInIdmlCell(cell, payload.findQuery, payload.replaceQuery, diff.after)
+      if (snapshot) prepared.push({ cell, ...snapshot })
+      else blocked.push(cell.id)
     }
     const touched: string[] = []
     for (const replacement of prepared) {
@@ -13313,7 +13310,7 @@ export function ProjectWorkspace() {
       rememberPendingTargetCommit(cell.id, eventId, parentId)
       touched.push(cell.id)
     }
-    if (touched.length === 0) return
+    if (touched.length === 0) return { blocked }
     await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
     await refreshOutboxPending()
     revalidateAuditStats()
@@ -13321,6 +13318,7 @@ export function ProjectWorkspace() {
       if (getActiveCell(id)?.fileId === activeFileId) revalidateCell(id)
     }
     rebuildSearchIndex()
+    return { blocked }
   }, [project?.id, laneWriteFrozen, getActiveCell, activeFileId, applyOptimisticTargetEdit, activeLane, resolveTargetCommitParentId, rememberPendingTargetCommit, currentUsername, getTokenForProjectFile, refreshOutboxPending, revalidateAuditStats, revalidateCell, rebuildSearchIndex])
 
   /**
@@ -13342,30 +13340,40 @@ export function ProjectWorkspace() {
     ruleId: string,
   ) => {
     if (!project?.id || laneWriteFrozen) return
-    // Preflight every IDML cell before emitting anything, so one protected-run
-    // failure cannot leave the sweep half-applied (AQU-742: a fix that rewrites
-    // a protected run drops the anchors InDesign needs).
+    // AQU-742: a fix that rewrites a protected run drops the anchors InDesign
+    // needs, so each IDML cell is preflighted before anything is emitted — a
+    // cell is all-or-nothing in itself. AQU-2923: one such cell no longer
+    // takes the rest of the sweep down with it, and what it could not do is
+    // said in a toast rather than a browser alert() quoting a cell path.
     const prepared: Array<{ cell: CellData; value: string; valueHtml?: string }> = []
-    try {
-      for (const preview of previews) {
-        const cell = getActiveCell(preview.cellId)
-        if (!cell) continue
+    let blockedFixes = 0
+    for (const preview of previews) {
+      const cell = getActiveCell(preview.cellId)
+      if (!cell) continue
+      try {
         switch (ruleFixPreflight(hasIdmlMetadata(cell), preview)) {
           case "refuse":
-            throw new Error(t("workspace.idml.replacementBlocked"))
-          case "protected":
-            prepared.push({
-              cell,
-              ...replaceProtectedIdmlText(cell, preview.find!, preview.replace!, preview.after),
-            })
+            blockedFixes += 1
             break
+          case "protected": {
+            const snapshot = replaceInIdmlCell(cell, preview.find!, preview.replace!, preview.after)
+            if (snapshot) prepared.push({ cell, ...snapshot })
+            else blockedFixes += 1
+            break
+          }
           default:
             prepared.push({ cell, value: preview.after })
         }
+      } catch (error) {
+        console.warn("[idml] rule fix blocked for", cell.id, error)
+        blockedFixes += 1
       }
-    } catch (error) {
-      alert(error instanceof Error ? error.message : t("workspace.idml.replacementBlocked"))
-      return
+    }
+    if (blockedFixes > 0) {
+      toast.add({
+        type: "error",
+        title: t("search.replace.blockedNotice", { count: blockedFixes }),
+      })
     }
 
     const touched: string[] = []

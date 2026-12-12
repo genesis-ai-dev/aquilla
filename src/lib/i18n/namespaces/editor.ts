@@ -3209,6 +3209,13 @@ export const editor = defineNamespace({
       one: "{count} repeated row has this text but isn't validated",
       other: "{count} repeated rows have this text but aren't validated",
     }, "count"),
+    // AQU-2923 — an InDesign paragraph can read the same as another and still
+    // be built differently. Auto-fill rebuilds the translation on each row's
+    // own layout; where it cannot, the row keeps what it had.
+    "editor.repetition.protectedSkipped": plural({
+      one: "Left {count} repeated row as it was: its InDesign layout can't hold this translation.",
+      other: "Left {count} repeated rows as they were: their InDesign layout can't hold this translation.",
+    }, "count"),
     "editor.repetition.validateAll": "Validate all",
     "editor.repetition.askEachTime": "Ask me each time",
     "editor.repetition.validateFailed": "Couldn't validate the repeated rows.",
@@ -3414,6 +3421,18 @@ export const editor = defineNamespace({
           "reference or timecode, so keep it very short.",
         placeholders: {
           number: "The row's number in the file, already formatted. Never empty.",
+        },
+      },
+      "editor.repetition.protectedSkipped": {
+        description:
+          "Toast after repetition auto-fill, naming rows it deliberately did " +
+          "not fill. The rows repeat the same sentence, but their InDesign " +
+          "(IDML) paragraph is put together differently — a line break or a " +
+          "locked run the other row has not — so the translation could not be " +
+          "placed without breaking the layout, and the row was left unchanged. " +
+          "'InDesign' is Adobe's product name: keep it as is.",
+        placeholders: {
+          count: "How many repeated rows were left unchanged. Always 1 or more.",
         },
       },
       "editor.repetition.unvalidatedRepeats": {

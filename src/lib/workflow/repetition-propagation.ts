@@ -10,6 +10,13 @@
 //
 // This module does that per-cell resolution, and returns the pre-propagation
 // value alongside so the toast's Undo can commit it back.
+//
+// AQU-2923: it also owns what RICH TEXT a receiving cell gets. For a plain
+// cell that is the confirmed cell's own HTML, as before. For an IDML cell it
+// is rebuilt on the receiving cell's source contract, because two paragraphs
+// that read the same can still be built differently — see
+// `@/lib/idml/repetition-fill`. A cell whose structure cannot take the text
+// safely is reported in `skipped` and left untouched.
 
 import {
   propagateTranslation,
@@ -17,6 +24,10 @@ import {
   type PropagationSegment,
 } from "./autopropagation"
 import { isVisibleCell } from "@/lib/cells/hidden"
+import {
+  planIdmlRepetitionFill,
+  type IdmlRepetitionRefusal,
+} from "@/lib/idml/repetition-fill"
 import type { SegmentMedium } from "@/lib/sync/cells-read-types"
 import { resolveTargetCommitParent } from "@/lib/sync/target-commit-parent"
 
@@ -31,6 +42,10 @@ export interface RepetitionCell {
   original: string
   translated: string
   translatedHtml?: string
+  /** The source side's rich text. An IDML cell's protected contract. */
+  originalHtml?: string
+  /** Per-cell metadata bucket; `metadata.idml` marks a protected IDML cell. */
+  metadata?: Record<string, unknown> | null
   status: "empty" | "unvalidated" | "validated"
   /** AD-2 chain head for this cell's target row. */
   targetEventId?: string
@@ -93,6 +108,20 @@ export interface RepetitionCommit {
   previousValueHtml?: string
 }
 
+/** A repeated cell that was NOT written, and why — reported to the user. */
+export interface RepetitionSkip {
+  cellId: string
+  fileId: string
+  /** The refusal from the IDML fill planner. */
+  reason: IdmlRepetitionRefusal
+}
+
+/** What a propagation writes, and what it deliberately left alone. */
+export interface RepetitionPropagationPlan {
+  commits: RepetitionCommit[]
+  skipped: RepetitionSkip[]
+}
+
 export interface PlanRepetitionPropagationInput {
   /** The cell the user just validated. */
   confirmedCellId: string
@@ -130,18 +159,18 @@ function parentIdFor(
  * Plan the commits that carry a newly validated cell's translation to every
  * repeated source segment in the same file.
  *
- * Returns `[]` when nothing should move — unknown or hidden cell, empty source,
- * empty translation, or no eligible repetitions. Callers emit nothing and show no
- * toast in that case.
+ * Returns an empty plan when nothing should move — unknown or hidden cell,
+ * empty source, empty translation, or no eligible repetitions. Callers emit
+ * nothing and show no toast in that case.
  */
 export function planRepetitionPropagation({
   confirmedCellId,
   cells,
   resolveParentId,
-}: PlanRepetitionPropagationInput): RepetitionCommit[] {
+}: PlanRepetitionPropagationInput): RepetitionPropagationPlan {
   const visible = repetitionSet(cells)
   const confirmed = visible.find((c) => c.id === confirmedCellId)
-  if (!confirmed) return []
+  if (!confirmed) return emptyPlan()
 
   // Same file only. The store holds the active file, but a caller that hands
   // us a wider set must not silently write across files in v1.
@@ -160,15 +189,72 @@ export function planRepetitionPropagation({
     segments,
   )
 
-  const commits: RepetitionCommit[] = []
+  const plan = emptyPlan()
   for (const update of updates) {
     const cell = byId.get(update.id)
     if (!cell) continue
-    // The confirmed cell's rich text travels with its plain text: the
-    // receiving cells are, by definition, the same string.
-    commits.push(repetitionCommitFor(cell, update.translated, confirmed.translatedHtml, resolveParentId))
+    addToPlan(plan, planRepetitionCommit({
+      cell,
+      value: update.translated,
+      valueHtml: confirmed.translatedHtml,
+      origin: confirmed,
+      resolveParentId,
+    }))
   }
-  return commits
+  return plan
+}
+
+export function emptyPlan(): RepetitionPropagationPlan {
+  return { commits: [], skipped: [] }
+}
+
+/** Collect one planned cell into a plan, whichever way it went. */
+export function addToPlan(
+  plan: RepetitionPropagationPlan,
+  planned: PlannedRepetitionCell,
+): void {
+  if (planned.commit) plan.commits.push(planned.commit)
+  else if (planned.skip) plan.skipped.push(planned.skip)
+}
+
+export interface PlannedRepetitionCell {
+  commit?: RepetitionCommit
+  skip?: RepetitionSkip
+}
+
+/**
+ * One receiving cell: the commit to emit, or the skip to report.
+ *
+ * `valueHtml` is the rich text the text came with (the confirmed cell's, or a
+ * bulk run's chosen candidate). It is used verbatim only for a cell with no
+ * IDML contract. An IDML cell's HTML is rebuilt on its own source shell from
+ * `origin`'s translated slots — copying the shell is the AQU-2923 corruption.
+ */
+export function planRepetitionCommit({
+  cell,
+  value,
+  valueHtml,
+  origin,
+  resolveParentId,
+}: {
+  cell: RepetitionCell
+  value: string
+  valueHtml?: string
+  /** The cell the translation came from, for IDML slot mapping. */
+  origin?: RepetitionCell
+  resolveParentId?: PlanRepetitionPropagationInput["resolveParentId"]
+}): PlannedRepetitionCell {
+  const fill = planIdmlRepetitionFill(cell, value, origin)
+  if (fill.kind === "refused") {
+    return { skip: { cellId: cell.id, fileId: cell.fileId, reason: fill.reason } }
+  }
+  return {
+    commit: fill.kind === "rebuilt"
+      ? repetitionCommitFor(cell, fill.value, fill.valueHtml, resolveParentId)
+      // The confirmed cell's rich text travels with its plain text: the
+      // receiving cells are, by definition, the same string.
+      : repetitionCommitFor(cell, value, valueHtml, resolveParentId),
+  }
 }
 
 /**

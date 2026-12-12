@@ -71,6 +71,8 @@
     paratext_is_running: () => discovery().paratextRunning,
     paratext_watch: () => null,
     paratext_unwatch: () => null,
+    local_folder_watch: () => null,
+    local_folder_unwatch: () => null,
     titlebar_double_click: () => null,
   }
 
@@ -84,6 +86,7 @@
     "confirm_offline_shutdown", "restart_app", "install_app_update",
     "paratext_add_root", "paratext_remove_root",
     "paratext_read_file", "paratext_hash_file", "paratext_write_book", "paratext_write_notes",
+    "local_folder_list", "local_folder_read", "local_folder_write",
   ]
 
   const calls = []

@@ -2223,6 +2223,28 @@ describe("ProjectOverview Team card when the server refuses the read (AQU-1771)"
     expect(screen.queryByText("No open assignments in this project yet.")).not.toBeInTheDocument()
   })
 
+  // A timed-out read showed "No open assignments" to an owner whose project had
+  // six, and he reported that he had lost access to the card.
+  it("says the assignments could not be loaded when the read fails, and retries", async () => {
+    const { getProjectTeamProgress } = await import("@/lib/sync/assignments")
+    vi.mocked(getProjectTeamProgress).mockRejectedValue(new Error("Request timed out after 15s"))
+    useProject.mockReturnValue({
+      project: projectRecord({ level: 700, files: [{ id: "f1", name: "GEN", type: "usfm", createdAt: "x", cellCount: 10 }] }),
+      status: "ready",
+      refresh,
+    })
+    renderOverview()
+
+    const error = await screen.findByTestId("overview-team-error")
+    expect(error).toHaveTextContent("Couldn't load team assignments.")
+    expect(screen.queryByText("No open assignments in this project yet.")).not.toBeInTheDocument()
+
+    vi.mocked(getProjectTeamProgress).mockResolvedValue({ roster: [], validations: [] })
+    fireEvent.click(within(error).getByRole("button", { name: "Retry" }))
+    expect(await screen.findByText("No open assignments in this project yet.")).toBeInTheDocument()
+    expect(screen.queryByTestId("overview-team-error")).not.toBeInTheDocument()
+  })
+
   it("still says there are no open assignments when the read succeeds empty", async () => {
     useProject.mockReturnValue({
       project: projectRecord({ level: 700, files: [{ id: "f1", name: "GEN", type: "usfm", createdAt: "x", cellCount: 10 }] }),

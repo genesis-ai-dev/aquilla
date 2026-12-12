@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { act, render, screen } from "@testing-library/react"
+import { render, screen } from "@testing-library/react"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { OrgRouteGate } from "./OrgRouteGate"
 
@@ -235,33 +235,16 @@ describe("OrgRouteGate (platform-admin catalog orgs)", () => {
   })
 })
 
-// The desktop app starts on an org route. Its local workspace reads files on
-// this machine, so a slow or absent connection must not hold it behind the
-// organization list: the loader has to offer a way straight to it.
-describe("OrgRouteGate (desktop: This computer while orgs load)", () => {
-  it("offers This computer from the org loader and goes there without waiting for orgs", async () => {
-    tauri.on = true
-    orgContext.isLoading = true
-    renderGate("/orgs/7")
-    expect(screen.getByRole("status", { name: "Loading organization" })).toBeInTheDocument()
-
-    await act(async () => { screen.getByRole("button", { name: "This computer" }).click() })
-
-    expect(screen.getByTestId("location")).toHaveTextContent("/this-computer")
-    expect(screen.getByText("THIS COMPUTER")).toBeInTheDocument()
-    expect(orgContext.isLoading).toBe(true)
-  })
-
-  it("offers it while a possible guest org waits on the project directory", () => {
-    tauri.on = true
-    orgContext.accessibleProjectsLoading = true
-    renderGate("/orgs/2")
-    expect(screen.getByRole("button", { name: "This computer" })).toBeInTheDocument()
-  })
-
-  it("is absent in the web app, which has no local workspace", () => {
-    orgContext.isLoading = true
-    renderGate("/orgs/7")
-    expect(screen.queryByRole("button", { name: "This computer" })).not.toBeInTheDocument()
-  })
+describe("desktop organization loading", () => {
+  it.each(["isLoading", "accessibleProjectsLoading"] as const)(
+    "keeps sidebar navigation outside the loading boundary during %s",
+    (pending) => {
+      tauri.on = true
+      orgContext[pending] = true
+      renderGate("/orgs/7")
+      expect(screen.getByRole("status", { name: "Loading organization" })).toBeVisible()
+      expect(screen.getByTestId("org-sidebar").closest("[inert]")).toBeNull()
+      expect(screen.queryByText("This computer")).not.toBeInTheDocument()
+    },
+  )
 })

@@ -244,6 +244,23 @@ routes.post(
       await requireCurrentSecuritySession(c, db)
       const input = c.req.valid("json")
       await consumeFactor(c, db, input.code, !!input.recovery)
+      if (input.disable || input.regenerate) {
+        // Each Worker approves independently. Invalidate every approval for
+        // this enrollment and the sessions those approvals established.
+        await db
+          .prepare(
+            `WITH removed AS (DELETE FROM admin_totp WHERE user_id=? AND account_generation=(
+             SELECT generation FROM account_security WHERE user_id=? AND deployment=?) RETURNING generation)
+           DELETE FROM admin_elevations WHERE user_id=? AND factor_generation IN (SELECT generation FROM removed)`,
+          )
+          .bind(
+            c.get("user").id,
+            c.get("user").id,
+            deployment(c),
+            c.get("user").id,
+          )
+          .run()
+      }
       if (input.disable) {
         await db
           .prepare(

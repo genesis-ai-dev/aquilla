@@ -63,9 +63,13 @@ show one); a pick with nothing to commit is skipped and listed as
 `empty pick: already in base, or needs #N`, unless the plan proves
 production already carries it (no PR still off the branch touches its
 files), in which case it is committed empty as the record and listed
-under **Recorded, no change**. None of these is a failed run and none is
-dropped: when nothing could be picked, the run summary lists each PR with
-its reason.
+under **Recorded, no change**. A catalog-only pick that added catalog keys
+whose English string is not on the branch lands without those keys and is
+listed as `N catalog key(s) left out until their English source is on the
+release line (<keys>); needs #N`; the cut that picks #N puts them back
+(`docs/RELEASE-RISK-GATES.md`, section 3, *Cut*). None of these is a failed
+run and none is dropped: when nothing could be picked, the run summary
+lists each PR with its reason.
 
 **Not a hard stop either:** a commit pushed straight to `dev` with no PR.
 The plan carries it in its dev position. One that touches only the
@@ -179,6 +183,12 @@ A direct commit has no PR to label: it stays held until a person picks it onto a
   names a held direct commit the pick was built on. When any entry is
   held as `not a PR`, the line is followed by the fixed sentence about
   picking it by hand.
+- An entry picked in part is in the **Held** line and not in the table,
+  with `why` as `N catalog key(s) left out until their English source is
+  on the release line (<first three keys>); needs #N`. It is there on the
+  cut that left the keys out and on every cut after it until they are in.
+  When any entry is held that way, the line is followed by the fixed
+  sentence that the keys follow the PR they need and nobody picks them.
 
 ## Say only what the plan measured
 

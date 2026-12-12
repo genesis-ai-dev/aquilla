@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { detectSuggestions } from "./detect"
+import { detectSuggestions, freeName } from "./detect"
 import type { ProjectRecord, FileReference } from "@/lib/parsers/types"
 
 function mkFile(overrides: Partial<FileReference>): FileReference {
@@ -202,5 +202,13 @@ describe("detectSuggestions — an episode's Dub and Subtitles", () => {
       mkFile({ id: "a", name: "show_501_audio_subs.vtt", type: "vtt" }),
       mkFile({ id: "b", name: "show_501.vtt", type: "vtt" }),
     ])).toEqual({ a: "Season 5 · Episode 1", b: "Season 5 · Episode 1 (1)" })
+  })
+})
+
+describe("freeName", () => {
+  it("keeps a free name and numbers a taken one past every taken number", () => {
+    expect(freeName("Episode 207", new Set(["Other"]))).toBe("Episode 207")
+    expect(freeName("Episode 207", new Set(["Episode 207"]))).toBe("Episode 207 (1)")
+    expect(freeName("Episode 207", new Set(["Episode 207", "Episode 207 (1)"]))).toBe("Episode 207 (2)")
   })
 })

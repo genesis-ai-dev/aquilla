@@ -185,11 +185,18 @@ function nameEpisodeKinds(episodes: RenameSuggestion[], files: readonly FileRefe
   const order = new Map(episodes.map((s, n) => [s.fileId, n]))
   named.sort((a, b) => order.get(a.fileId)! - order.get(b.fileId)!)
   return named.map((s) => {
-    let name = s.suggestedName
-    for (let n = 1; taken.has(name); n++) name = `${s.suggestedName} (${n})`
+    const name = freeName(s.suggestedName, taken)
     taken.add(name)
     return name === s.suggestedName ? s : { ...s, suggestedName: name }
   })
+}
+
+/** The app's one rule for alike names: the name itself when free, else the
+ *  first of "name (1)", "name (2)", … that no file in `taken` has. */
+export function freeName(name: string, taken: ReadonlySet<string>): string {
+  let free = name
+  for (let n = 1; taken.has(free); n++) free = `${name} (${n})`
+  return free
 }
 
 export function detectSuggestions(project: ProjectRecord): RenameSuggestion[] {

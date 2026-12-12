@@ -651,7 +651,7 @@ import { EditorActionsProvider } from "@/context/EditorActionsContext"
 import { ForecastProvider } from "@/context/ForecastContext"
 import { useForecastCorpus } from "@/hooks/useForecastCorpus"
 import { useGhostTextEnabled } from "@/lib/store/ghost-text-pref"
-import { detectSuggestions, type RenameSuggestion } from "@/lib/file-labeling/detect"
+import { detectSuggestions, freeName, type RenameSuggestion } from "@/lib/file-labeling/detect"
 import { downloadImportedOriginal } from "@/lib/file-original-download"
 import { useOriginalSourceFlags } from "@/hooks/useOriginalSourceFlags"
 import { useSourceAudioAccess } from "@/hooks/useSourceAudioAccess"
@@ -25083,7 +25083,12 @@ export function ProjectWorkspace() {
                   projectId: project.id, author: currentUsername,
                   sourceLanguage: activeSourceLanguage ?? "", targetLanguage: activeLaneTargetLanguage ?? "",
                   targetLang: activeLane, getToken: getTokenForFile, signal,
-                }, { ...prepared, results: prepared.results.map((result) => ({ ...result, corpusMarker: folder })) }))
+                }, { ...prepared, results: prepared.results.map((result) => ({
+                  ...result, corpusMarker: folder,
+                  // A file of that name is already here: "(1)", "(2)", as
+                  // alike names are everywhere else.
+                  name: freeName(result.name, new Set(project.files.map((f) => f.name))),
+                })) }))
               } catch (cause) {
                 if (signal.aborted) throw cause
                 console.warn("[caption-reference] import failed:", cause)

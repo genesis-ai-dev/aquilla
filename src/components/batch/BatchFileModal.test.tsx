@@ -227,6 +227,25 @@ describe("BatchFileModal — drafting", () => {
     })
   })
 
+  it("drafts the whole book in one click from the chapter in view", async () => {
+    const user = userEvent.setup()
+    const { onConfirmDraft } = renderModal({
+      request: { kind: "draft", scope: "all" },
+      chapters: ["GEN 1", "GEN 2"],
+      initialChapter: "GEN 1",
+      draftCells: [
+        { translated: "", original: "In the beginning", group: "GEN 1:1" },
+        { translated: "", original: "Thus the heavens", group: "GEN 2:1" },
+        { translated: "", original: "And on the seventh day", group: "GEN 2:2" },
+      ],
+    })
+    expect(screen.getByText(/This drafts 1 cell/)).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Whole book" }))
+    expect(screen.getByText(/This drafts 3 cells/)).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Draft" }))
+    expect(onConfirmDraft).toHaveBeenCalledWith(expect.objectContaining({ chapter: WHOLE_BOOK }))
+  })
+
   it("opens a next-package run on the next scope", () => {
     renderModal({
       request: { kind: "draft", scope: "next" },
@@ -406,8 +425,7 @@ describe("BatchFileModal — chapter of the open book", () => {
     expect(screen.getByRole("listitem")).toHaveTextContent("RUT 1:1")
     expect(screen.queryByText("RUT 2:4")).toBeNull()
 
-    await user.click(screen.getByRole("combobox", { name: "Chapter" }))
-    await user.click(await screen.findByRole("option", { name: "Whole book" }))
+    await user.click(screen.getByRole("button", { name: "Whole book" }))
     expect(screen.getByText("1 cell nobody has validated.")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Show 2 flagged cells" })).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Validate text cells" }))
@@ -420,7 +438,7 @@ describe("BatchFileModal — chapter of the open book", () => {
     })
   })
 
-  it("opens on the chapter in view and can widen to the whole book", async () => {
+  it("opens on the chapter in view and widens to the whole book in one click", async () => {
     const user = userEvent.setup()
     const { onConfirmValidate } = renderModal({
       bookName: "Genesis",
@@ -434,13 +452,67 @@ describe("BatchFileModal — chapter of the open book", () => {
     })
     expect(screen.getByText("Genesis")).toBeInTheDocument()
     expect(screen.getByRole("combobox", { name: "Chapter" })).toHaveTextContent("GEN 2")
+    const whole = screen.getByRole("button", { name: "Whole book" })
+    expect(whole).toHaveAttribute("aria-pressed", "false")
     expect(screen.getByText("2 cells nobody has validated.")).toBeInTheDocument()
-    await user.click(screen.getByRole("combobox", { name: "Chapter" }))
-    await user.click(await screen.findByRole("option", { name: "Whole book" }))
-    expect(screen.getByRole("combobox", { name: "Chapter" })).toHaveTextContent("Whole book")
+    await user.click(whole)
+    expect(whole).toHaveAttribute("aria-pressed", "true")
+    // The list no longer names a chapter the run is not held to.
+    expect(screen.getByRole("combobox", { name: "Chapter" })).not.toHaveTextContent("GEN 2")
     expect(screen.getByText("3 cells nobody has validated.")).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Validate text cells" }))
     expect(onConfirmValidate).toHaveBeenCalledWith(expect.objectContaining({ chapter: WHOLE_BOOK }))
+  })
+
+  it("returns to the chapter it was on when Whole book is turned off", async () => {
+    const user = userEvent.setup()
+    const { onConfirmValidate } = renderModal({
+      chapters: ["GEN 1", "GEN 2"],
+      initialChapter: "GEN 2",
+      validateCandidates: [
+        cell({ id: "a", group: "GEN 1:1" }),
+        cell({ id: "b", group: "GEN 2:1" }),
+        cell({ id: "c", group: "GEN 2:2" }),
+      ],
+    })
+    const whole = screen.getByRole("button", { name: "Whole book" })
+    await user.click(whole)
+    await user.click(whole)
+    expect(whole).toHaveAttribute("aria-pressed", "false")
+    expect(screen.getByRole("combobox", { name: "Chapter" })).toHaveTextContent("GEN 2")
+    expect(screen.getByText("2 cells nobody has validated.")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Validate text cells" }))
+    expect(onConfirmValidate).toHaveBeenCalledWith(expect.objectContaining({ chapter: "GEN 2" }))
+  })
+
+  it("narrows from the whole book to a chapter chosen from the list", async () => {
+    const user = userEvent.setup()
+    const { onConfirmValidate } = renderModal({
+      chapters: ["GEN 1", "GEN 2"],
+      initialChapter: "GEN 2",
+      validateCandidates: [
+        cell({ id: "a", group: "GEN 1:1" }),
+        cell({ id: "b", group: "GEN 2:1" }),
+        cell({ id: "c", group: "GEN 2:2" }),
+      ],
+    })
+    const whole = screen.getByRole("button", { name: "Whole book" })
+    await user.click(whole)
+    await user.click(screen.getByRole("combobox", { name: "Chapter" }))
+    // The whole book is the button; the list is chapters only.
+    expect(screen.queryByRole("option", { name: "Whole book" })).toBeNull()
+    await user.click(await screen.findByRole("option", { name: "GEN 1" }))
+    expect(whole).toHaveAttribute("aria-pressed", "false")
+    expect(screen.getByRole("combobox", { name: "Chapter" })).toHaveTextContent("GEN 1")
+    expect(screen.getByText("1 cell nobody has validated.")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Validate text cells" }))
+    expect(onConfirmValidate).toHaveBeenCalledWith(expect.objectContaining({ chapter: "GEN 1" }))
+  })
+
+  it("offers no Whole book button on a file with no chapters", () => {
+    renderModal()
+    expect(screen.queryByRole("button", { name: "Whole book" })).toBeNull()
+    expect(screen.queryByRole("combobox", { name: "Chapter" })).toBeNull()
   })
 
   it("mounts a window of a whole-Bible chapter list", async () => {

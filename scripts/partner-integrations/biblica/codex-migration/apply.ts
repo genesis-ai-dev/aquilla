@@ -77,6 +77,12 @@ export interface ApplyArgs {
   readonly audio: boolean
 }
 
+/** Whether `target` (already resolved) lies inside `dir`, not beside or above it. */
+export function isInside(dir: string, target: string): boolean {
+  const relative = path.relative(path.resolve(dir), target)
+  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative)
+}
+
 function isLocal(base: string): boolean {
   try {
     return ["127.0.0.1", "localhost", "[::1]"].includes(new URL(base).hostname)
@@ -201,7 +207,13 @@ async function applyAudio(
     for (const cell of plan.pair.target?.cells ?? []) {
       if (!migrated.has(cell.metadata.id)) continue
       for (const clip of collectCellAudio(cell)) {
-        const absolute = path.join(project.dir, clip.diskRelPath)
+        const absolute = path.resolve(project.dir, clip.diskRelPath)
+        // The path comes from the notebook JSON: a `../` in it would read and
+        // upload a file of the operator's from outside the project folder.
+        if (!isInside(project.dir, absolute)) {
+          missing += 1
+          continue
+        }
         // A file this small is a Git LFS pointer, not the recording.
         if (!fs.existsSync(absolute) || fs.statSync(absolute).size < 1024) {
           missing += 1

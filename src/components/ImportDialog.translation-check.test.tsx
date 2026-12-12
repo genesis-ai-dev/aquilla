@@ -256,11 +256,15 @@ describe("AQU-1365: Is this a translation?", () => {
     expect(importFile).toHaveBeenCalledTimes(1)
     const ctx = vi.mocked(importFile).mock.calls[0][1]
     // Resolved the way `emitParsedFile` resolves it, from the parsed result
-    // the import commits (which has no book code, only its name).
+    // the import commits (both with the emitted bookCode and by name alone).
     const [result] = parseTextFormat({ fileType: "usfm", name: "JON-tatar.usfm", text: JON_TATAR })
-    expect(Object.keys(result)).not.toContain("bookCode")
+    expect(result.bookCode).toBe("JON")
     const resolved = reimportKeysFor(result).map((key) => ctx.reimportFileIds?.get(key)).find(Boolean)
     expect(resolved).toBe("jonah")
+    const resolvedByName = reimportKeysFor({ ...result, bookCode: undefined })
+      .map((key) => ctx.reimportFileIds?.get(key))
+      .find(Boolean)
+    expect(resolvedByName).toBe("jonah")
     expect(lastCheckEvent()).toMatchObject({ choice: "update" })
   })
 

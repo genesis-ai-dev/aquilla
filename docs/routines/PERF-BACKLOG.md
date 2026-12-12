@@ -63,7 +63,8 @@ Measured after the pass: one cell commit is 8 workspace renders (target 3); one 
    *Done (2026-11-19):* the corpus is a `useDebouncedSource` — read on demand, with a signal
    that an open Back-translation tab follows. The other `useDebouncedValue` callers are small
    components and were left alone.
-5. **Activation is 8 React commits (target 6).** The table's part no longer reproduces: since
+5. **Activation is 8 React commits (target 6).** *(2026-12-12: it had drifted to 10; the two
+   extra were the comboboxes' value syncs in item 41, now fixed. 8 again.)* The table's part no longer reproduces: since
    `EditorTable` compiles (item 8), clicking from one cell into another renders the table 3
    times — the old editor deactivates on `focusout`, the rail pin moves on `focusin`, the new
    editor activates on `click` — and the chapter label does not change (traced 2026-11-20).
@@ -229,10 +230,15 @@ From `scripts/perf/surfaces-probe.ts` (4× throttle, 2 files / 400 cells unless 
     (the `POST /events`). Either load the corpus in a phase of its own, or exclude it from the
     commit's count, before the commit request budget is next lowered (traced 2026-11-21).
 41. **Container commits after every whole-file store wake-up.** About 40 ms after each
-    workspace render that a store emit started, a separate React commit renders two
-    `ComboboxTrigger`s and every mounted Legend List `Container` (237, 49 and 227 components in
-    one commit, about a quarter of the commit's renders). Item 12 is the per-row part. Which two
-    comboboxes subscribe on their own is not traced yet (2026-11-21).
+    workspace render that a store emit started, a separate React commit renders every mounted
+    Legend List `Container` (163, 50, 50 and 153 components in one `plain.commit`, about a
+    fifth of the commit's renders). *Traced 2026-12-12:* each `Container`'s `useArr$` read of
+    the list's own store changes, which is item 12's whole-file store version in `extraData`,
+    so the fix is item 12's. The two `ComboboxTrigger`s that shared the commit
+    (`MilestoneNavigator`, `LaneCombobox`) were a separate cause and are fixed: they were
+    handed a new-but-equal value on every render, and Base UI copies `value` into its store in
+    a layout effect keyed on identity. Both now keep the previous value while it is equal
+    (`useStableValue`), which took `activate.reactCommits` from 10 to 8.
 
 ## Needs a person, not the routine
 

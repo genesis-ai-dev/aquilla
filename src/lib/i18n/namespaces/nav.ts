@@ -63,6 +63,7 @@ export const nav = defineNamespace({
     "nav.dock.agentUnread": "{count} unread",
     "nav.dock.expandSidebar": "Expand sidebar",
     "nav.dock.hidePanel": "Hide sidebar panel",
+    "nav.dock.keepOpen": "Keep sidebar open",
     "nav.shell.openSidebar": "Open sidebar",
     "nav.shell.navigation": "Navigation",
 
@@ -314,6 +315,7 @@ export const nav = defineNamespace({
     "nav.environment.unknown": "Unknown backend",
     "nav.environment.tooltip":
       "Not production. This app is reading and writing {host}, so nothing you see here is production data.",
+    "nav.environment.dotTooltip": "{label}: this is not the real site",
 
     // -- TabStrip: open-file tabs above the editor --
     "nav.tabStrip.openFiles": "Open files",
@@ -743,11 +745,20 @@ export const nav = defineNamespace({
       },
       "nav.dock.expandSidebar": {
         description:
-          "Tooltip and accessible name for the button on the collapsed 40px icon rail " +
-          "that restores the last open dock panel (or the first available one).",
+          "Tooltip and accessible name for the Expand button, the only button on the " +
+          "collapsed sidebar strip. Clicking it pins the sidebar open on the last panel " +
+          "used (or the first available one) and moves the page over.",
       },
       "nav.dock.hidePanel": {
-        description: "Hide the sidebar's content panel while keeping its icon rail and the current main view.",
+        description:
+          "Tooltip and accessible name for the button at the top of the pinned-open " +
+          "sidebar that collapses it back to the narrow Expand strip.",
+      },
+      "nav.dock.keepOpen": {
+        description:
+          "Tooltip and accessible name for the button at the top of the sidebar while it " +
+          "has slid out over the page because the pointer rests on the collapsed strip. " +
+          "Clicking it keeps the sidebar open (pinned) and moves the page over.",
       },
       "nav.shell.openSidebar": {
         description:
@@ -1253,6 +1264,14 @@ export const nav = defineNamespace({
           "Same warning chip when the backend host isn't one we recognize — treated as " +
           "non-production on purpose. Short.",
         maxLength: 16,
+      },
+      "nav.environment.dotTooltip": {
+        description:
+          "Tooltip and accessible name for the small amber dot at the foot of the " +
+          "collapsed sidebar strip, shown only when the app is not on production. " +
+          "{label} is the warning chip's own text (e.g. 'Local data', 'Preview data'). " +
+          "'the real site' means the production app people use.",
+        placeholders: { label: "The environment chip's text, e.g. 'Local data'." },
       },
       "nav.environment.tooltip": {
         description:

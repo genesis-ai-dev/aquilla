@@ -341,13 +341,15 @@ export function Field({
 }
 
 /** .tin — a field with a border on its own line, with a label above (.flabel). */
-export function LabeledField(props: { label: string; value: string; onChange: (v: string) => void; placeholder?: string; secure?: boolean; keyboard?: 'email' | 'number'; onSubmit?: () => void; autoFocus?: boolean }) {
+/** `compact` is the tighter one for pages that should fit on one screen (sign-in). */
+export function LabeledField(props: { label: string; value: string; onChange: (v: string) => void; placeholder?: string; secure?: boolean; keyboard?: 'email' | 'number'; onSubmit?: () => void; autoFocus?: boolean; compact?: boolean }) {
   const p = usePalette()
+  const c = props.compact
   return (
     <View>
-      <T t="section" color={p.quiet} layout={{ marginTop: 14, marginBottom: 6, marginHorizontal: 4 }}>{props.label}</T>
-      <View style={{ background: p.paper, borderColor: p.line, cornerRadius: 16 }} layout={{ minHeight: 52, borderWidth: 1.5, paddingHorizontal: 14, justifyContent: 'center' }}>
-        <Field value={props.value} onChange={props.onChange} placeholder={props.placeholder} secure={props.secure} keyboard={props.keyboard} onSubmit={props.onSubmit} autoFocus={props.autoFocus} layout={{ minHeight: 48 }} />
+      <T t="section" color={p.quiet} layout={{ marginTop: c ? 8 : 14, marginBottom: c ? 4 : 6, marginHorizontal: 4 }}>{props.label}</T>
+      <View style={{ background: p.paper, borderColor: p.line, cornerRadius: c ? 14 : 16 }} layout={{ minHeight: c ? 46 : 52, borderWidth: 1.5, paddingHorizontal: 14, justifyContent: 'center' }}>
+        <Field value={props.value} onChange={props.onChange} placeholder={props.placeholder} secure={props.secure} keyboard={props.keyboard} onSubmit={props.onSubmit} autoFocus={props.autoFocus} layout={{ minHeight: c ? 42 : 48 }} />
       </View>
     </View>
   )

@@ -8,6 +8,7 @@ import type { KeyValueStorage } from './storage'
 import type { AudioPushResult, AudioTransport, RemoteTakes } from './transport'
 import { onNamedList, roleRank } from './permissions'
 import type { Role } from './types'
+import { peaksCache, type PeaksClip, type PeaksSources } from './peaks'
 
 export type TakeFormat = 'm4a' | 'wav'
 
@@ -423,6 +424,37 @@ export class AudioStore {
       }
     })
     if (this.outbox.length > 0) this.scheduleSync(SYNC_DELAY_MS)
+    // a waveform worked out in the background redraws the screens that show it
+    this.unPeaks = peaksCache().subscribe(() => this.bump())
+  }
+
+  private unPeaks: (() => void) | undefined
+  /** Where waveforms come from for this project: the server's stored copy beside each recording, and its stream. */
+  private get peaksSources(): PeaksSources {
+    const t = this.transport
+    return {
+      online: () => t.isOnline,
+      fetchStored: t.fetchPeaks ? (clip) => t.fetchPeaks!(clip) : undefined,
+      putStored: t.putPeaks && this.canRecord ? (clip, body) => t.putPeaks!(clip, body) : undefined,
+      // a take's stream needs its line's file token; a Library recording without a line streams as it is
+      streamUrl: (clip) => {
+        const take = clip as Partial<Take>
+        if (!clip.url) return undefined
+        return t.playable && take.lineId ? t.playable(take as Take) : clip.url.startsWith('frontier-audio://') ? undefined : clip.url
+      },
+    }
+  }
+
+  /**
+   * A recording's FULL waveform for drawing (Sam, Dec 12): worked out once and kept on this phone (data/peaks.ts),
+   * from its file, the server's stored copy, or, when allowed, the recording itself. Until it lands, the take's own
+   * small saved levels; the screens redraw when it does.
+   */
+  waveform(rec: PeaksClip & { peaks?: number[] }): number[] {
+    const cache = peaksCache()
+    const have = cache.get(rec)
+    void cache.load(rec, this.peaksSources)
+    return have ?? rec.peaks ?? []
   }
 
   private now: () => number = () => Date.now()
@@ -437,6 +469,8 @@ export class AudioStore {
     closedStorage.add(this.storage)
     this.unConnectivity?.()
     this.unConnectivity = undefined
+    this.unPeaks?.()
+    this.unPeaks = undefined
     if (this.syncTimer !== undefined) clearTimeout(this.syncTimer)
     this.syncTimer = undefined
     this.transport.dispose?.()
@@ -1227,6 +1261,7 @@ export class AudioStore {
     const take = this.take(takeId)
     if (!take || peaks.length === 0) return
     take.peaks = peaks
+    peaksCache().put(take, peaks)
     this.persist()
     this.bump()
   }

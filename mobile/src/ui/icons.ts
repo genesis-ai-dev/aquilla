@@ -115,6 +115,7 @@ import i_log_out from '../assets/icons/lucide/log-out.svg'
 import i_magnet from '../assets/icons/lucide/magnet.svg'
 import i_mail from '../assets/icons/lucide/mail.svg'
 import i_map_pin from '../assets/icons/lucide/map-pin.svg'
+import i_maximize_2 from '../assets/icons/lucide/maximize-2.svg'
 import i_message_circle_question_mark from '../assets/icons/lucide/message-circle-question-mark.svg'
 import i_message_square from '../assets/icons/lucide/message-square.svg'
 import i_message_square_plus from '../assets/icons/lucide/message-square-plus.svg'
@@ -122,6 +123,7 @@ import i_message_square_text from '../assets/icons/lucide/message-square-text.sv
 import i_mic from '../assets/icons/lucide/mic.svg'
 import i_mic_off from '../assets/icons/lucide/mic-off.svg'
 import i_milestone from '../assets/icons/lucide/milestone.svg'
+import i_minimize_2 from '../assets/icons/lucide/minimize-2.svg'
 import i_minus from '../assets/icons/lucide/minus.svg'
 import i_monitor from '../assets/icons/lucide/monitor.svg'
 import i_moon from '../assets/icons/lucide/moon.svg'
@@ -320,6 +322,7 @@ export const icons = {
   'magnet': i_magnet,
   'mail': i_mail,
   'map-pin': i_map_pin,
+  'maximize-2': i_maximize_2,
   'message-circle-question-mark': i_message_circle_question_mark,
   'message-square': i_message_square,
   'message-square-plus': i_message_square_plus,
@@ -327,6 +330,7 @@ export const icons = {
   'mic': i_mic,
   'mic-off': i_mic_off,
   'milestone': i_milestone,
+  'minimize-2': i_minimize_2,
   'minus': i_minus,
   'monitor': i_monitor,
   'moon': i_moon,

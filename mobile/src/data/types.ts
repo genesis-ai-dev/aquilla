@@ -90,6 +90,8 @@ export type Line = {
   history: Version[]
   isHidden: boolean
   label?: string
+  /** Who speaks it (the cell's cast name, as the laptop's timeline chips and recorder show it), when the file has one. */
+  speaker?: string
   backTranslation?: string
   /** Someone else changed this line since you last opened it; cleared when you open it in the editor. */
   remoteChange?: { by: string; at: number }

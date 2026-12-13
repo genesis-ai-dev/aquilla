@@ -22,6 +22,17 @@ export type CellRow = {
   aiDrafted?: boolean
   sequenceIndex?: number | null
   hidden?: boolean
+  /** The cell's extra fields; `cast_name` is who speaks it. */
+  metadata?: Record<string, unknown> | null
+}
+
+/** A cell's speaker (metadata.cast_name), from either side. */
+export function castName(...rows: (CellRow | undefined)[]): string | undefined {
+  for (const r of rows) {
+    const v = r?.metadata?.cast_name
+    if (typeof v === 'string' && v.trim()) return v.trim()
+  }
+  return undefined
 }
 
 export type CommentRecord = {
@@ -175,6 +186,7 @@ export function fileFromRows(meta: FileMeta, rows: CellRow[], comments: CommentR
       commentsResolved: lineComments.some((c) => !c.parentId && !c.deleted) && lineComments.filter((c) => !c.parentId && !c.deleted).every((c) => c.resolved),
       history: text ? [{ id: target!.eventId, text, author: target?.aiDrafted ? 'ai' : editor, at: target!.lastEditAt }] : [],
       isHidden: !!source?.hidden,
+      ...(castName(source, target) ? { speaker: castName(source, target) } : {}),
       rev: 1,
     }
     chapter.lineIds.push(id)

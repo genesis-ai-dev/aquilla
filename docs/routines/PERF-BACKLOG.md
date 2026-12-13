@@ -240,6 +240,17 @@ From `scripts/perf/surfaces-probe.ts` (4× throttle, 2 files / 400 cells unless 
     a layout effect keyed on identity. Both now keep the previous value while it is equal
     (`useStableValue`), which took `activate.reactCommits` from 10 to 8.
 
+42. **A tab return still renders the workspace once for a delta that changed nothing.** Since
+    2026-12-13 a delta that re-delivers rows the store already holds bumps no cell, but
+    `replaceRows` still emits to list and all subscribers, because the file progress snapshot's
+    `revision` follows the new watermark and the workspace passes it to `setLocalFileProgress`
+    (`src/components/ProjectWorkspace.tsx`). That is `ProjectWorkspace` 98 + `EditorTable` 43 +
+    `Container2` 50 per tab return. Skipping the emit when only the revision moved needs a
+    decision on whether the local progress record may lag the watermark. The audit-stats
+    refetch on the same return also re-emits the cells this tab committed, because the server's
+    `validatorDecidedTs` stamps differ from the locally derived ones by about 0.6 s
+    (`auditStatsEqual` in `src/hooks/useActiveCellStore.ts`).
+
 ## Needs a person, not the routine
 
 - **Batch drafting dies with the tab.** It is now honest and resumable, but a closed laptop stops

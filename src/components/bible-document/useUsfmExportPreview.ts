@@ -10,8 +10,10 @@ import { SourceExportError, fetchRawOriginalSource, fetchRemovedCells } from "@/
 
 export type ExportPreviewState =
   | { status: "idle" | "loading" }
-  /** "forbidden": this person's role may not export. "unsupported": the stored
-   *  original is not USFM text this preview can read. */
+  /** "forbidden": this person may not read this file in this lane (AQU-2930 —
+   *  NOT "may not export": the preview is not gated on the export floor).
+   *  "unsupported": the stored original is not USFM text this preview can
+   *  read. */
   | { status: "forbidden" | "unsupported" | "error" }
   | { status: "ready"; preview: UsfmPreview }
 
@@ -41,7 +43,9 @@ export function useUsfmExportPreview(args: {
     void (async () => {
       try {
         const [source, removed] = await Promise.all([
-          fetchRawOriginalSource({ projectId, fileId, getToken, ...(lane ? { targetLang: lane } : {}) }),
+          // AQU-2930: the preview path — read access to the file in this lane,
+          // not the export floor, decides whether the preview may be drawn.
+          fetchRawOriginalSource({ projectId, fileId, getToken, preview: true, ...(lane ? { targetLang: lane } : {}) }),
           fetchRemovedCells({ projectId, fileId, getToken }),
         ])
         if (cancelled) return

@@ -5,13 +5,14 @@
 // Parts the work screen and the reading view share: the floating dock, the selection bar, the toast, and the
 // chapter switching they both use.
 
+import { useState } from 'react'
 import { useSafeAreaInsets, View } from 'nitro-ui-renderer'
 import { metrics, usePalette, useShadows } from '../design/aquilla'
 import { lineState, type Line } from '../data/types'
 import { passageText } from '../data/export'
 import { copyText } from '../native/phone'
 import type { ProjectStore } from '../data/store'
-import { useApp, useProject, useUi, type UiStore } from '../app/state'
+import { useApp, useProject, useSession, useUi, type UiStore } from '../app/state'
 import { useNav } from '../app/routes'
 import { Icon, type IconName } from '../ui/Icon'
 import { Dot, Pressable } from '../ui/parts'
@@ -205,4 +206,28 @@ export function copyLines(ui: UiStore, lines: Line[], half: 'source' | 'target')
   const copied = lines.filter((l) => l[half].trim() !== '').length
   if (!copyText(text)) ui.toast("Couldn't reach the phone's clipboard.")
   else ui.toast(copied === 1 ? 'Copied' : `Copied ${copied} lines`)
+}
+
+/**
+ * Pull to refresh and Sync now, for real (Sam, Dec 12: "not just the animation"): session.refreshNow() asks the
+ * server, sends what waits and reads every change; the spinner stays until that work is done and then says how it
+ * went. A failure is shown, never swallowed.
+ */
+export function useRealRefresh() {
+  const session = useSession()
+  const { ui } = useApp()
+  const [refreshing, setRefreshing] = useState(false)
+  const refresh = async () => {
+    if (refreshing) return
+    setRefreshing(true)
+    try {
+      const r = await session.refreshNow()
+      ui.toast(r.ok ? 'Up to date.' : r.reason)
+    } catch (e) {
+      ui.toast(e instanceof Error ? `Couldn’t refresh: ${e.message}` : 'Couldn’t refresh.')
+    } finally {
+      setRefreshing(false)
+    }
+  }
+  return { refreshing, refresh }
 }

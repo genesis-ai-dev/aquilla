@@ -66,8 +66,8 @@ export function OfflineStrip() {
   return (
     <View layout={{ paddingTop: insets.top }}>
       <View style={{ background: p.amber }} layout={{ height: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-        <Icon name="cloud-off" size={15} color="#FFFFFF" />
-        <T t="strip" color="#FFFFFF">{waiting > 0 ? `Offline: ${waiting} change${waiting === 1 ? '' : 's'} waiting to send` : 'Offline: your work is saved on this phone'}</T>
+        <Icon name="cloud-off" size={15} color={p.onAmber} />
+        <T t="strip" color={p.onAmber}>{waiting > 0 ? `Offline: ${waiting} change${waiting === 1 ? '' : 's'} waiting to send` : 'Offline: your work is saved on this phone'}</T>
       </View>
     </View>
   )

@@ -115,8 +115,35 @@ function reached(ok: boolean) {
 // ---- Reachability: once a request finds no server, a small probe asks again on its own with a growing wait, so one
 // dropped request never leaves the app offline until a restart (nothing else asks while the app thinks it's offline).
 
-/** Waits between probes while offline: quick at first, then once a minute. */
-export const PROBE_DELAYS_MS = [2000, 4000, 8000, 15000, 30000, 60000]
+/**
+ * Waits between probes while offline: quick at first, then every 10 s for as long as it takes, like the desktop app's
+ * own check (src-tauri/src/connectivity.rs asks every 10 s). It used to grow to once a minute, so after a few
+ * minutes offline the app could still say Offline for up to a minute after the signal came back (Sam, Dec 12).
+ */
+export const PROBE_DELAYS_MS = [1000, 2000, 4000, 8000, 10000]
+/** A probe that hasn't answered by then counts as no answer, even if the request itself never settles. */
+export const PROBE_TIMEOUT_MS = 8000
+
+/**
+ * Settles with the request or rejects after `ms`, whichever comes first. The request is also aborted, but a phone's
+ * network stack can leave a request hanging after the signal drops; this never waits on it.
+ */
+export function within<T>(work: Promise<T>, ms: number, controller?: AbortController): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller?.abort()
+      reject(new Error('No answer in time'))
+    }, ms)
+    ;(timer as { unref?: () => void }).unref?.()
+  })
+  return Promise.race([work, late]).finally(() => clearTimeout(timer))
+}
+
+/** Whether the probe is set up (a signed-in server; the sample has none). */
+export function canProbe() {
+  return probeUrl !== undefined
+}
 let probeUrl: string | undefined
 let probeTimer: ReturnType<typeof setTimeout> | undefined
 let probeAttempt = 0
@@ -155,14 +182,12 @@ export function checkConnection(): Promise<boolean> {
   const url = probeUrl
   probing = (async () => {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined
-    const timer = setTimeout(() => controller?.abort(), 8000)
     try {
-      await fetcher(url, { method: 'GET', headers: { Accept: 'application/json' }, signal: controller?.signal })
-      clearTimeout(timer)
+      // Ask for a fresh answer: a cached /health must never say the server is there
+      await within(fetcher(url, { method: 'GET', headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' }, signal: controller?.signal }), PROBE_TIMEOUT_MS, controller)
       reached(true)
       return true
     } catch {
-      clearTimeout(timer)
       if (probeTimer !== undefined) clearTimeout(probeTimer)
       probeTimer = undefined
       reached(false)
@@ -188,10 +213,11 @@ export async function request<T>(url: string, o: RequestOptions = {}): Promise<{
   for (let attempt = 0; attempt <= retries; attempt++) {
     if (attempt > 0) await pause(600 * 2 ** (attempt - 1))
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined
-    const timer = setTimeout(() => controller?.abort(), o.timeoutMs ?? 20_000)
+    const limit = o.timeoutMs ?? 20_000
+    const timer = setTimeout(() => controller?.abort(), limit)
     try {
-      const res = await fetcher(url, { method, headers, body, signal: controller?.signal })
-      const text = await res.text()
+      const res = await within(fetcher(url, { method, headers, body, signal: controller?.signal }), limit, controller)
+      const text = await within(res.text(), limit, controller)
       clearTimeout(timer)
       reached(true)
       if (res.status === 304) return { status: 304, data: undefined as T, etag: res.headers.get('etag') }

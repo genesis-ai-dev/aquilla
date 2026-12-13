@@ -20,7 +20,8 @@ function palette(scheme: ColorScheme) {
     blue: c.accent, // actions, verse numbers, links
     onBlue: c.accentForeground,
     leaf: c.success, // validated
-    amber: c.warning, // translated, not validated yet
+    amber: c.warning, // translated, not validated yet; offline
+    onAmber: c.warningForeground, // words on an amber fill: white in light, near-black in dark (white on the dark theme's light amber can't be read)
     violet: c.ai, // AI drafts
     plum: c.audio, // audio and chapter progress
     red: c.danger, // remove, delete

@@ -4,7 +4,7 @@
 // them when the server answers.
 
 import { HttpServer } from '../data/httpServer'
-import { onReach, setProbeUrl } from '../data/net'
+import { canProbe, checkConnection, onReach, setProbeUrl } from '../data/net'
 import { SampleServer, SAMPLE_PROJECT_ID } from '../data/sampleServer'
 import { ServerError, type AppServer, type Assignment, type FileSummary, type Invitation, type NewSourceFile, type Notice, type OrgSummary, type Place, type ProjectSummary, type Session } from '../data/server'
 import type { KeyValueStorage } from '../data/storage'
@@ -493,6 +493,40 @@ export class SessionStore {
     void this.refreshRules(projectId, store, audio)
     this.emit()
     return store
+  }
+
+  /**
+   * A real refresh (pull to refresh, Sync now): asks the server whether it answers right now, then sends everything
+   * waiting on this phone (text and recordings), reads every change since the last pull for the open project (its
+   * lines, comments, takes and rules) and the project lists. There is no socket to reconnect: the phone asks on each
+   * round (httpServer.ts), so a fresh round is the reconnect. Resolves when all of that has finished, with the
+   * failure if there was one; nothing here stops on a timer.
+   */
+  async refreshNow(): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (this.pretendOffline) return { ok: false, reason: '“Pretend to be offline” is on. Turn it off to refresh.' }
+    if (canProbe() && !(await checkConnection())) {
+      this.emit()
+      return { ok: false, reason: 'No connection: the server didn’t answer. Your work is saved on this phone and sends when it’s back.' }
+    }
+    const store = this.project
+    const audio = this.audio
+    const projectId = this.open.kind === 'open' ? this.open.projectId : undefined
+    const [text] = await Promise.all([
+      store ? store.refreshNow() : Promise.resolve({ ok: true as const }),
+      audio ? audio.sync().then(() => audio.pull()) : Promise.resolve(),
+      store && audio && projectId ? this.refreshRules(projectId, store, audio) : Promise.resolve(),
+      this.p.session ? this.refreshLists() : Promise.resolve(),
+    ])
+    this.emit()
+    if (!text.ok) return text
+    if (this.listError) return { ok: false, reason: this.listError }
+    return { ok: true }
+  }
+
+  /** The lists' refresh, waiting for one already on the way instead of skipping it. */
+  private async refreshLists() {
+    while (this.isRefreshing) await new Promise<void>((resolve) => { const off = this.subscribe(() => { if (!this.isRefreshing) { off(); resolve() } }) })
+    await this.refresh()
   }
 
   /**

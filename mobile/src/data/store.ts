@@ -988,8 +988,33 @@ export class ProjectStore {
     }, delay)
   }
 
+  private round: Promise<void> | undefined
+
+  /**
+   * Pull to refresh (and Sync now): waits for a round already on the way, then runs a fresh one, which re-asks the
+   * server if the phone thinks it's offline, sends what is waiting and reads every change since the last pull. It
+   * resolves when that work is done, with what went wrong if anything did, so a spinner ends with the real outcome.
+   */
+  async refreshNow(): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (this.disposed) return { ok: false, reason: 'This project is closed.' }
+    while (this.round) await this.round
+    await this.syncNow()
+    if (!this.transport.isOnline) return { ok: false, reason: 'No connection: the server didn’t answer. Your work is saved on this phone and sends when it’s back.' }
+    if (this.failure) return { ok: false, reason: `Couldn’t refresh: ${this.failure}` }
+    return { ok: true }
+  }
+
   /** Sends what is waiting and brings in others' changes. Safe to call any time; never throws. */
-  async syncNow(): Promise<void> {
+  syncNow(): Promise<void> {
+    if (this.round) return this.round
+    const round = this.syncRound().finally(() => {
+      if (this.round === round) this.round = undefined
+    })
+    this.round = round
+    return round
+  }
+
+  private async syncRound(): Promise<void> {
     if (this.isSyncing || this.disposed) return
     if (!this.transport.isOnline) {
       this.emit()

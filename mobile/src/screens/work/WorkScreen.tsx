@@ -26,7 +26,7 @@ import { BigButton, HeaderButton, Pressable, RoundButton } from '../../ui/parts'
 import { OfflineStrip } from '../../ui/frame'
 import { T } from '../../ui/T'
 import { MiniPlayer } from '../audio/listenSheets'
-import { copyLines, Dock, SelectionBar, ToastView, useChapterStep } from '../common'
+import { copyLines, Dock, SelectionBar, ToastView, useChapterStep, useRealRefresh } from '../common'
 import { CardActionsContext, LineCard, type CardActions, type CardData } from './LineCard'
 
 type HeroData = { title: string; meter: LineState[]; validated: number; total: number; toCheck: number; ai: number; empty: number }
@@ -69,7 +69,7 @@ export function WorkScreen() {
   const file = store.file(ui.fileId)
   const settings = store.settings
   const isViewer = store.me.role === 'viewer'
-  const [refreshing, setRefreshing] = useState(false)
+  const real = useRealRefresh()
 
   // Leaving Select with the system back gesture, as with Done
   useLayoutEffect(() => {
@@ -282,14 +282,7 @@ export function WorkScreen() {
           estimatedItemSize={260}
           anchorItem={reveal ? (reveal.lineId === '__top' ? { type: 'hero', key: chapter.id } : { type: 'line', key: reveal.lineId, alignment: 0.1 }) : undefined}
           contentPadding={{ left: metrics.gutter, right: metrics.gutter, top: 4, bottom: insets.bottom + metrics.dockBottom + metrics.dockHeight + 24 }}
-          refreshControl={{
-            refreshing,
-            tintColor: p.blue,
-            onRefresh: () => {
-              setRefreshing(true)
-              void store.syncNow().finally(() => setRefreshing(false))
-            },
-          }}
+          refreshControl={{ refreshing: real.refreshing, tintColor: p.blue, onRefresh: () => void real.refresh() }}
           layout={{ flex: 1 }}
         />
         {selecting ? null : <MiniPlayer />}

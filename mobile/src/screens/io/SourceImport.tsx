@@ -98,7 +98,7 @@ export function SourceImport({ projectId, onBack }: { projectId: string; onBack:
         <ScrollViewContent layout={{ paddingHorizontal: 12, paddingTop: 6, paddingBottom: 24 }}>
           {step === 1 ? (
             <>
-              <T t="agentTitle" color={p.ink} layout={{ marginHorizontal: 10, marginTop: 6, marginBottom: 12 }}>Where is it?</T>
+              <T t="agentTitle" color={p.ink} layout={{ marginHorizontal: 10, marginTop: 6, marginBottom: 12 }}>Upload files</T>
               <Panel inset={56}>
                 <Row icon="smartphone" label="This phone" sub="Files, Google Drive, Downloads" rightIcon="chevron-right" onPress={() => void choose()} />
                 <Row icon="copy" label="Paste the text" sub="For when the file is in a message or email" rightIcon="chevron-right" onPress={() => openTextEdit(nav, { title: 'Paste the source text', value: '', label: 'Text', placeholder: '\\id MRK …', hint: 'USFM, or one verse per line like “1:1 words”.' }, (t) => t && took('Pasted text', t))} />

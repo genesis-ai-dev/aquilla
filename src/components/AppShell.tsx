@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Link, useLocation } from "react-router-dom"
 import { usePanelRef } from "react-resizable-panels"
 import { PanelLeft, PanelLeftOpen } from "lucide-react"
@@ -58,17 +58,15 @@ const DOCK_COLLAPSED_WIDTH = 48
  *  overlay slides out, and how long after leaving it before it goes back. */
 const PEEK_OPEN_DELAY_MS = 250
 const PEEK_CLOSE_DELAY_MS = 250
-/** The overlay's slide (duration-150) plus a frame. Until then it takes no
- *  pointer events, so its tooltips wait for the slide to finish. */
-const PEEK_SETTLE_MS = 160
+/** The overlay's slide (duration-150) plus a frame: its panel content stays
+ *  mounted this long after it goes back, so it does not empty mid-slide.
+ *  (Its tooltips need no wait: the app-wide tooltip delay, 600 ms, already
+ *  outlasts the slide.) */
+const PEEK_UNMOUNT_MS = 200
 
 const VIDEO_STORAGE_KEY = "aquilla:video-height"
 const VIDEO_DEFAULT_HEIGHT = 320
 const VIDEO_MIN_HEIGHT = 120
-
-function prefersReducedMotion(): boolean {
-  return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false
-}
 
 function readStoredDockWidth(storageKey: string | undefined, fallback = DOCK_DEFAULT_WIDTH): number {
   if (!storageKey) return fallback
@@ -165,6 +163,10 @@ interface Props {
    *  panel"): below lg the dock lives in a sheet, so a tab change alone shows
    *  nothing. */
   dockOpenRequest?: number
+  /** Collapsed strip: the width key and default for the tab the overlay is
+   *  showing (the pinned dock's own come from `dockStorageKey` /
+   *  `dockDefaultWidth`, which follow the pinned tab). */
+  overlayDockSize?: (tab: string | null) => { storageKey?: string; defaultWidth?: number }
 }
 
 export function AppShell({
@@ -185,6 +187,7 @@ export function AppShell({
   onDockSnap,
   railCollapsed,
   dockOpenRequest = 0,
+  overlayDockSize,
 }: Props) {
   const dockContent = leftDock ?? sidebar
   const useDockResize = Boolean(leftDock)
@@ -262,7 +265,21 @@ export function AppShell({
   const [peekWanted, setPeekWanted] = useState(false)
   if (!stripMode && peekWanted) setPeekWanted(false)
   const peeking = stripMode && peekWanted
-  const [peekSettled, setPeekSettled] = useState(false)
+  // The overlay's panel content is mounted while it is out and for the slide
+  // back, then dropped, so a collapsed dock costs nothing while unseen.
+  const [peekContent, setPeekContent] = useState(false)
+  if (peeking && !peekContent) setPeekContent(true)
+  if (!stripMode && peekContent) setPeekContent(false)
+  useEffect(() => {
+    if (peeking || !peekContent) return
+    const timer = setTimeout(() => setPeekContent(false), PEEK_UNMOUNT_MS)
+    return () => clearTimeout(timer)
+  }, [peeking, peekContent])
+  const overlayRef = useRef<HTMLDivElement | null>(null)
+  const expandRef = useRef<HTMLButtonElement | null>(null)
+  // The tab LeftDock shows in the overlay, for the width the pinned dock
+  // would open at on that tab (Voices keeps its own).
+  const [overlayTab, setOverlayTab] = useState<string | null>(null)
   const peekTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pinRef = useRef<(() => void) | null>(null)
   /** Set by a press inside the strip or overlay (React tree, so portalled
@@ -287,17 +304,20 @@ export function AppShell({
   useEffect(() => {
     if (!stripMode) clearPeekTimer()
   }, [stripMode, clearPeekTimer])
-  // Each slide-out waits for its slide before taking the pointer (no slide
-  // under reduced motion, so no wait).
-  useEffect(() => {
-    if (!peeking) return
-    const timer = setTimeout(() => setPeekSettled(true), PEEK_SETTLE_MS)
-    return () => {
-      clearTimeout(timer)
-      setPeekSettled(false)
-    }
-  }, [peeking])
-  const peekTakesPointer = peeking && (peekSettled || prefersReducedMotion())
+  // Going back with focus inside (Escape, a press outside) would drop focus
+  // to the page once the overlay is inert; hand it to Expand instead.
+  // (Layout effect: before the browser's own focus fix-up for inert.)
+  useLayoutEffect(() => {
+    if (peeking || !stripMode) return
+    if (overlayRef.current?.contains(document.activeElement)) expandRef.current?.focus()
+  }, [peeking, stripMode])
+  /** Leaving the overlay waits while someone is typing in it (the file
+   *  filter), so a stray mouse does not snatch the text box away. */
+  const typingInOverlay = () => {
+    const el = document.activeElement as HTMLElement | null
+    if (!el || !overlayRef.current?.contains(el)) return false
+    return el.isContentEditable || el.tagName === "INPUT" || el.tagName === "TEXTAREA"
+  }
   // Escape, or a press anywhere outside the strip and the overlay (a tap on
   // touch screens), puts the overlay back at once.
   useEffect(() => {
@@ -340,8 +360,15 @@ export function AppShell({
   const dockStripValue = useMemo<DockStripValue>(() => ({
     strip: stripMode,
     peeking,
+    contentShown: stripMode && peekContent,
     setPin: (pin) => { pinRef.current = pin },
-  }), [stripMode, peeking])
+    setShownTab: setOverlayTab,
+  }), [stripMode, peeking, peekContent])
+  const overlaySize = stripMode ? overlayDockSize?.(overlayTab) : undefined
+  const overlayWidth = readStoredDockWidth(
+    overlaySize?.storageKey ?? dockStorageKey,
+    overlaySize?.defaultWidth ?? dockDefaultWidth,
+  )
 
   // A pick inside the sheet can navigate by query alone — choosing an Agent
   // conversation while already on /agent only changes ?conversation=. The
@@ -453,7 +480,7 @@ export function AppShell({
   const stripEl = (
     <div
       data-slot="app-shell-dock-strip"
-      className="flex h-full w-full min-w-0 flex-col items-center overflow-hidden ps-2"
+      className="flex h-full w-full min-w-0 flex-col overflow-hidden"
       onPointerDownCapture={markPressInside}
       onPointerEnter={(event) => {
         if (event.pointerType !== "touch") schedulePeek(true, PEEK_OPEN_DELAY_MS)
@@ -463,13 +490,19 @@ export function AppShell({
       }}
       onClick={() => schedulePeek(true, 0)}
     >
+      {/* Full-width top band: on the macOS desktop app it is the strip's
+          share of the title bar (draggable) and drops Expand below the
+          traffic lights. */}
       <div
         {...stripDrag}
-        className="flex h-9 w-10 shrink-0 items-center justify-center mt-2"
-        style={stripClearsLights ? { marginTop: TRAFFIC_LIGHTS_HEIGHT } : undefined}
+        className="flex w-full shrink-0 ps-2 pt-2"
+        style={stripClearsLights ? { paddingTop: TRAFFIC_LIGHTS_HEIGHT } : undefined}
       >
+      {/* The 40px column after the 8px inset: Expand is centred at x 28. */}
+      <div className="flex h-9 w-10 shrink-0 items-center justify-center">
         <AppTooltip content={expandLabel} side="right">
           <Button
+            ref={expandRef}
             type="button"
             variant="ghost"
             size="icon"
@@ -484,11 +517,12 @@ export function AppShell({
           </Button>
         </AppTooltip>
       </div>
+      </div>
       <div className="min-h-0 flex-1" />
       {/* Hovering the dot itself holds the overlay back, so its tooltip can
           be read; leaving it for the rest of the strip opens as usual. */}
       <div
-        className="mb-3 flex size-6 shrink-0 items-center justify-center"
+        className="ms-4 mb-3 flex size-6 shrink-0 items-center justify-center"
         onPointerEnter={(event) => {
           if (event.pointerType !== "touch") clearPeekTimer()
         }}
@@ -653,7 +687,7 @@ export function AppShell({
         {dockChrome && nav ? (
           <div data-slot="app-shell-header-history" className="flex shrink-0 items-center gap-1 ps-3">
             <NavHistoryControls orientation="horizontal" />
-            <div aria-hidden className="ms-2 h-4 w-px bg-border" />
+            <div aria-hidden className="ms-1 h-4 w-px bg-border" />
           </div>
         ) : null}
         {/* Org breadcrumbs keep `px-3` as the desktop header inset. When the
@@ -728,6 +762,7 @@ export function AppShell({
                 mode the same element is the fixed overlay over the page. */}
             <div
               data-slot="app-shell-dock-sidebar"
+              ref={overlayRef}
               data-peek={stripMode ? (peeking ? "open" : "closed") : undefined}
               inert={stripMode && !peeking ? true : undefined}
               onPointerDownCapture={stripMode ? markPressInside : undefined}
@@ -735,25 +770,29 @@ export function AppShell({
                 if (event.pointerType !== "touch") clearPeekTimer()
               } : undefined}
               onPointerLeave={stripMode ? (event) => {
-                if (event.pointerType !== "touch") schedulePeek(false, PEEK_CLOSE_DELAY_MS)
+                if (event.pointerType !== "touch" && !typingInOverlay()) schedulePeek(false, PEEK_CLOSE_DELAY_MS)
               } : undefined}
               className={cn(
                 stripMode
                   ? cn(
                       "fixed inset-y-0 start-0 z-40 border-e border-border bg-sidebar",
                       "shadow-[10px_0_28px_-6px_rgba(0,0,0,0.22)] dark:shadow-[16px_0_40px_rgba(0,0,0,0.85)]",
+                      // RTL: the overlay is on the right, so its shadow falls left.
+                      "rtl:shadow-[-10px_0_28px_-6px_rgba(0,0,0,0.22)] rtl:dark:shadow-[-16px_0_40px_rgba(0,0,0,0.85)]",
                       "transition-[translate,visibility] duration-150 ease-out motion-reduce:transition-none",
                       peeking ? "visible translate-x-0" : "invisible -translate-x-full rtl:translate-x-full",
-                      !peekTakesPointer && "pointer-events-none",
                     )
                   : "h-full w-full",
               )}
-              style={stripMode ? { width: readStoredDockWidth(dockStorageKey, dockDefaultWidth) } : undefined}
+              style={stripMode ? { width: overlayWidth } : undefined}
             >
               {asideEl}
             </div>
           </ResizablePanel>
-          <ResizableHandle />
+          {/* The library finds its handle by pointer position over the whole
+              group, overlay included: off while the overlay is out, or a press
+              on the overlay near x 48 would start a resize. */}
+          <ResizableHandle disabled={peeking} />
           <ResizablePanel id="shell-workspace" minSize="40%">
             {workspaceColumn}
           </ResizablePanel>

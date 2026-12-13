@@ -20541,6 +20541,14 @@ export function ProjectWorkspace() {
     [agentTabOpen, projectId, t, centerSurface, openOverlay, closeAgentTab],
   )
   const handleDockSurfaceTabToggle = useStableCallback(() => closeAgentTab())
+  // The collapsed strip's overlay opens at the width the pinned dock would
+  // have on the tab it shows (Voices keeps its own wider width).
+  const overlayDockSize = useCallback(
+    (tab: string | null) => tab === "voices"
+      ? { storageKey: `${projectId}:voices`, defaultWidth: VOICES_DOCK_DEFAULT_WIDTH }
+      : { storageKey: projectId },
+    [projectId],
+  )
   const handleDockActiveTabChange = useStableCallback((tab: Parameters<typeof setDockTab>[0]) => {
     // The Agent rail opens the conversations panel everywhere (v2.2):
     // beside the workbench it is the conversation list, so no
@@ -21065,6 +21073,7 @@ export function ProjectWorkspace() {
         onDockSnap={(closed) => setDockTab(closed ? null : lastDockTab ?? "files")}
         dockStorageKey={dockTab === "voices" ? `${projectId}:voices` : projectId}
         dockDefaultWidth={dockTab === "voices" ? VOICES_DOCK_DEFAULT_WIDTH : undefined}
+        overlayDockSize={overlayDockSize}
         logoAccessory={
           dockTab !== null && lgUp ? (
             <AppTooltip content={t("nav.dock.hidePanel")} side="bottom">

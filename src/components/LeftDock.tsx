@@ -245,27 +245,26 @@ export function LeftDock({
   // On lg+ a collapsed dock is AppShell's Expand strip, and this dock is only
   // seen in the overlay that slides out over the page, so it renders open
   // there on the last-used tab. A tab picked in the overlay is shown without
-  // pinning; Keep open pins the tab on show. The panel mounts on the first
-  // slide-out and stays mounted while the strip lasts, so it does not empty
-  // mid-slide when the overlay goes back.
+  // pinning (for the rest of this collapse); Keep open pins the tab on show.
+  // The panel is mounted only while the overlay is out or sliding back.
   const dockStrip = useDockStrip()
   const stripMode = Boolean(dockStrip?.strip) && activeTab === null
   const [peekTab, setPeekTab] = useState<DockTab | null>(null)
-  const [peekMounted, setPeekMounted] = useState(false)
-  if (stripMode && dockStrip?.peeking && !peekMounted) setPeekMounted(true)
-  if (!stripMode && (peekMounted || peekTab !== null)) {
-    setPeekMounted(false)
-    setPeekTab(null)
-  }
+  if (!stripMode && peekTab !== null) setPeekTab(null)
   const peekShownTab = peekTab != null && panels[peekTab] != null ? peekTab : tabToRestore ?? null
-  const shownTab: DockTab | null = activeTab ?? (stripMode && peekMounted ? peekShownTab : null)
+  const shownTab: DockTab | null = activeTab ?? (stripMode && dockStrip?.contentShown ? peekShownTab : null)
   const pinTab = activeTab ?? peekShownTab
   const setStripPin = dockStrip?.setPin
+  const reportShownTab = dockStrip?.setShownTab
   useLayoutEffect(() => {
     if (!setStripPin) return
     setStripPin(() => { if (pinTab) setActiveTab(pinTab) })
     return () => setStripPin(null)
   }, [setStripPin, pinTab, setActiveTab])
+  useLayoutEffect(() => {
+    if (!reportShownTab) return
+    reportShownTab(stripMode ? peekShownTab : null)
+  }, [reportShownTab, stripMode, peekShownTab])
 
   const isOpen = shownTab !== null
 
@@ -335,7 +334,8 @@ export function LeftDock({
           // Left-rail (always), or top-rail collapsed: vertical 40px icon strip + optional panel
           <>
             <div className="flex h-full w-10 shrink-0 flex-col items-center">
-              {!isOpen && expandButton}
+              {/* In strip mode AppShell's strip owns Expand. */}
+              {!isOpen && !stripMode && expandButton}
               <TabRail
                 tabs={visibleTabs}
                 activeTab={shownTab}

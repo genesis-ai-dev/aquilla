@@ -16,8 +16,14 @@ export interface DockStripValue {
   strip: boolean
   /** The overlay is out. */
   peeking: boolean
+  /** The overlay's panel content should be mounted: while it is out and
+   *  during its slide back. */
+  contentShown: boolean
   /** LeftDock registers how to pin the dock open (`null` on unmount). */
   setPin: (pin: (() => void) | null) => void
+  /** LeftDock reports the tab the overlay shows, so AppShell can size the
+   *  overlay as the pinned dock would be on that tab. */
+  setShownTab: (tab: string | null) => void
 }
 
 export const DockStripContext = createContext<DockStripValue | null>(null)

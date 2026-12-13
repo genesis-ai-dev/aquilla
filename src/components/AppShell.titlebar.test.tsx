@@ -114,7 +114,10 @@ describe("AppShell macOS overlay title bar", () => {
     expect(screen.queryByTestId("logo") !== null).toBe(logoShown)
     if (railCollapsed && lgUp) {
       const expand = screen.getByRole("button", { name: "Expand sidebar" })
-      expect(expand.parentElement!.style.marginTop).toBe(inset ? "40px" : "")
+      // The strip's full-width top band is its share of the title bar.
+      const band = expand.parentElement!.parentElement!
+      expect(band.style.paddingTop).toBe(inset ? "40px" : "")
+      expect(band).toHaveClass("w-full")
     }
   })
 

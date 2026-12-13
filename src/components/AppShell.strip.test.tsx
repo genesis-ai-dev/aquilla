@@ -8,6 +8,7 @@
 
 import { act, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { createPortal } from "react-dom"
 import { MemoryRouter, useNavigate } from "react-router-dom"
 import { AppShell } from "./AppShell"
 import { LeftDock } from "./LeftDock"
@@ -35,7 +36,11 @@ function NavigateButton() {
   return <button type="button" onClick={() => navigate("/project/p1/editor/file/f2")}>Open another file</button>
 }
 
-function renderStrip(props: { onDockSnap?: (closed: boolean) => void; leftDock?: React.ReactNode } = {}) {
+function renderStrip(props: {
+  onDockSnap?: (closed: boolean) => void
+  leftDock?: React.ReactNode
+  overlayDockSize?: (tab: string | null) => { storageKey?: string; defaultWidth?: number }
+} = {}) {
   return render(
     <MemoryRouter initialEntries={["/project/p1/editor"]}>
       <NavigateButton />
@@ -46,6 +51,8 @@ function renderStrip(props: { onDockSnap?: (closed: boolean) => void; leftDock?:
         leftDock={props.leftDock ?? <div>dock</div>}
         railCollapsed
         onDockSnap={props.onDockSnap}
+        dockStorageKey="p1"
+        overlayDockSize={props.overlayDockSize}
         main={<div data-testid="page">page</div>}
       />
     </MemoryRouter>,
@@ -184,6 +191,113 @@ describe("AppShell collapsed strip overlay", () => {
     // …and Keep open pins the tab on show.
     fireEvent.click(screen.getByRole("button", { name: "Keep sidebar open" }))
     expect(onActiveTabChange).toHaveBeenCalledWith("search")
+  })
+
+  it("keeps the overlay inert while back, and the resize handle off while it is out", () => {
+    renderStrip()
+    const handle = document.querySelector('[data-slot="resizable-handle"]')!
+    expect(sidebar()).toHaveAttribute("inert")
+    expect(handle).not.toHaveAttribute("aria-disabled")
+    enter(strip())
+    act(() => { vi.advanceTimersByTime(260) })
+    // The library hit-tests its handle across the whole group, overlay included.
+    expect(handle).toHaveAttribute("aria-disabled", "true")
+  })
+
+  it("counts a press in a menu portalled out of the overlay as inside", () => {
+    function PortalMenu() {
+      return createPortal(<button type="button">Menu item</button>, document.body)
+    }
+    renderStrip({ leftDock: <div>dock<PortalMenu /></div> })
+    enter(strip())
+    act(() => { vi.advanceTimersByTime(260) })
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Menu item" }))
+    act(() => { vi.advanceTimersByTime(10) })
+    expect(peek()).toBe("open")
+  })
+
+  it("leaves an Escape someone else handled alone, and hands focus back to Expand", () => {
+    renderStrip({ leftDock: <input aria-label="Filter files" /> })
+    enter(strip())
+    act(() => { vi.advanceTimersByTime(260) })
+    const handled = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+    handled.preventDefault()
+    act(() => { document.dispatchEvent(handled) })
+    expect(peek()).toBe("open")
+    screen.getByRole("textbox", { name: "Filter files" }).focus()
+    fireEvent.keyDown(document, { key: "Escape" })
+    expect(peek()).toBe("closed")
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Expand sidebar" }))
+  })
+
+  it("does not close on pointer leave while someone types in the overlay", () => {
+    renderStrip({ leftDock: <input aria-label="Filter files" /> })
+    enter(strip())
+    act(() => { vi.advanceTimersByTime(260) })
+    screen.getByRole("textbox", { name: "Filter files" }).focus()
+    leave(sidebar())
+    act(() => { vi.advanceTimersByTime(500) })
+    expect(peek()).toBe("open")
+  })
+
+  it("pins from a touch tap on Expand", () => {
+    const onDockSnap = vi.fn()
+    renderStrip({ onDockSnap })
+    const expand = screen.getByRole("button", { name: "Expand sidebar" })
+    fireEvent.pointerDown(expand, { pointerType: "touch" })
+    fireEvent.click(expand)
+    expect(onDockSnap).toHaveBeenCalledWith(false)
+    expect(peek()).toBe("closed")
+  })
+
+  it("opens at the width the pinned dock would have on the tab it shows", () => {
+    localStorage.setItem("left-dock-width:p1", "300")
+    localStorage.setItem("left-dock-width:p1:voices", "420")
+    try {
+      renderStrip({
+        overlayDockSize: (tab) => (tab === "voices" ? { storageKey: "p1:voices", defaultWidth: 380 } : { storageKey: "p1" }),
+        leftDock: (
+          <LeftDock
+            activeTab={null}
+            restoreTab="files"
+            filesPanel={<div>Files panel</div>}
+            agentPanel={<div>Conversations panel</div>}
+            searchPanel={<div>Search panel</div>}
+            voicesPanel={<div>Voices panel</div>}
+          />
+        ),
+      })
+      expect(sidebar().style.width).toBe("300px")
+      enter(strip())
+      act(() => { vi.advanceTimersByTime(260) })
+      fireEvent.click(screen.getByRole("button", { name: "Voices" }))
+      expect(sidebar().style.width).toBe("420px")
+    } finally {
+      localStorage.removeItem("left-dock-width:p1")
+      localStorage.removeItem("left-dock-width:p1:voices")
+    }
+  })
+
+  it("drops the overlay's panel once it has slid back", () => {
+    renderStrip({
+      leftDock: (
+        <LeftDock
+          activeTab={null}
+          restoreTab="files"
+          filesPanel={<div>Files panel</div>}
+          agentPanel={<div>Conversations panel</div>}
+          searchPanel={<div>Search panel</div>}
+        />
+      ),
+    })
+    enter(strip())
+    act(() => { vi.advanceTimersByTime(260) })
+    expect(screen.getByText("Files panel")).toBeInTheDocument()
+    fireEvent.keyDown(document, { key: "Escape" })
+    // Still there for the slide back…
+    expect(screen.getByText("Files panel")).toBeInTheDocument()
+    act(() => { vi.advanceTimersByTime(250) })
+    expect(screen.queryByText("Files panel")).toBeNull()
   })
 
   it("leaves the below-lg sheet as it was: no strip, no top-bar history slot", () => {

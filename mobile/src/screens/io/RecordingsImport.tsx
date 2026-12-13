@@ -219,7 +219,7 @@ export function RecordingsImport({ projectId, fileId: startFile, onBack }: { pro
                         <T t="lineTarget" color={p.ink} numberOfLines={1}>{labelOf(a.lineId)}</T>
                         <T t="rowStrong" color={p.plum} numberOfLines={1}>{several ? `${take?.name ?? 'Take'}${playsHere ? ', plays' : ''}` : 'To approve'}</T>
                       </View>
-                      <Wave levels={take?.peaks ?? []} bars={36} height={36} layout={{ flex: 1 }} />
+                      <Wave levels={take ? audio.waveform(take) : []} height={36} layout={{ flex: 1 }} />
                     </View>
                   )
                 })}

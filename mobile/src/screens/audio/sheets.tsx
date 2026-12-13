@@ -174,7 +174,7 @@ export function TakeMenuSheet() {
     <SheetScreen title={take.name} sub={`${who} · ${shortDate(take.at)} · ${playedLength(take).toFixed(1)} s`} onClose={() => nav.goBack()}>
       <View style={{ background: p.paper, cornerRadius: 20 }} layout={{ marginHorizontal: 14, marginBottom: 4, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <PlayCircle soft size={46} isPlaying={play.isPlaying} onPress={play.toggle} />
-        <Wave levels={take.peaks} bars={44} height={38} progress={play.progress} layout={{ flex: 1 }} />
+        <Wave levels={audio.waveform(take)} height={38} progress={play.progress} layout={{ flex: 1 }} />
       </View>
       <Group>
         <Row tint={p.plum} icon="mic" label={`Recorded by ${who}`} sub={`${shortDate(take.at)} · version ${take.version ?? 1}`} />

@@ -394,7 +394,7 @@ function PlayerPanel({ line, lines, onAskUnheard }: { line: Line; lines: Line[];
         <T t="meta" color={p.slate} layout={{ width: 52 }}>{clock(elapsed)}</T>
         {take ? (
           <View layout={{ flex: 1, height: 44, justifyContent: 'center' }}>
-            <Wave levels={take.peaks} bars={40} height={34} progress={mine ? elapsed / Math.max(0.01, length) : 0} rest={p.track} />
+            <Wave levels={audio.waveform(take)} height={34} progress={mine ? elapsed / Math.max(0.01, length) : 0} />
             <View layout={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, flexDirection: 'row' }}>
               {Array.from({ length: 20 }, (_, i) => (
                 <Pressable key={i} pressedScale={1} onPress={() => listen.seekTo((i + 0.5) / 20)} layout={{ flex: 1 }} />

@@ -3,56 +3,102 @@
 // (.wave), the live waveform while recording (.rc-live), the big record button (.rc-big), the side buttons beside
 // it (.rc-side), the timed-line bar (.rc-win), the round plum play (.pl) and the error card (.rc-err).
 //
-// Waveforms are rows of thin bars drawn as plain views from a take's saved levels (about 100), never from the
-// sound itself, so drawing costs the same for a 3-second line and a 30-minute reading.
+// Waveforms are the recording's full shape (never bars), drawn natively from levels worked out once and kept on
+// the phone (data/peaks.ts), never from the sound itself, so drawing costs the same for a 3-second line and a
+// 30-minute reading.
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { AnimationCurve, View, type ViewProps, type ViewRef } from 'nitro-ui-renderer'
+import { AnimationCurve, Text, View, type ViewProps, type ViewRef } from 'nitro-ui-renderer'
+import { fonts } from '../../design/type'
 import { usePalette } from '../../design/aquilla'
-import { resample } from '../../data/audio'
 import { Icon, type IconName } from '../../ui/Icon'
 import { Pressable } from '../../ui/parts'
 import { T } from '../../ui/T'
 import { usePan } from '../../ui/gestures'
+import { Waveform } from 'app-medianative'
+
+/**
+ * The laptop's colours for the pieces copied from it (the recorder, the timeline): _scratch-keep/phone-notes-1212/
+ * desktop/README.md §1–2 and the approved mock-ups. A take is drawn in its track's hue, green by default.
+ */
+export const DESK = {
+  primary: '#92BDE2',
+  primaryInk: '#192A3C',
+  text: '#1D2430',
+  sub: '#6B7280',
+  faint: '#A2A8B1',
+  line: '#E3E6EA',
+  muted: '#EFF0F1',
+  take: '#23C179',
+  takeInk: '#169A5C',
+  takeWash: '#DFF5EA',
+  takeEdge: '#B9E8CF',
+  takeRowWash: '#EFFAF4',
+  takeRowEdge: '#9FE0BF',
+  takeThumb: '#C9EFDB',
+  durTrack: '#E6E9ED',
+  red: '#E53935',
+  redText: '#D93025',
+  recDot: '#F28B82',
+  stopWash: '#FBE9E9',
+  stopInk: '#C0392B',
+  emerald: '#00BC7D',
+  ai: '#8E51FF',
+  aiWash: '#F1EAFF',
+  amber: '#D97706',
+} as const
 
 type Layout = ViewProps['layout']
 
-/** .wave — bars from levels; bars before `progress` (0–1) are full plum, the rest pale. */
-export function Wave({ levels, bars = 56, height = 44, progress = -1, color, rest, dim, layout }: { levels: number[]; bars?: number; height?: number; progress?: number; color?: string; /** Not-yet-played bars in their own colour (Listen's pale bars) instead of faded plum. */ rest?: string; dim?: [number, number]; layout?: Layout }) {
+/**
+ * .wave — a recording's FULL waveform (Sam, Dec 12: never bars): one filled shape mirrored about the middle, drawn
+ * natively (MediaNative WaveformView) from levels worked out once and kept (data/peaks.ts; screens pass
+ * `audio.waveform(take)`). Before `progress` (0–1) it is full colour, after it faded; outside `dim` it is faded.
+ */
+export function Wave({ levels, height = 44, progress = -1, color, dim, layout }: { levels: number[]; height?: number; progress?: number; color?: string; dim?: [number, number]; layout?: Layout }) {
   const p = usePalette()
-  const ink = color ?? p.plum
-  const values = resample(levels, bars)
   return (
-    <View layout={{ height, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', ...layout }}>
-      {values.map((v, i) => {
-        const at = (i + 0.5) / bars
-        const outside = dim ? at < dim[0] || at > dim[1] : false
-        const played = progress >= 0 && at <= progress
-        return (
-          <View
-            key={i}
-            style={{ background: rest && !played ? rest : ink, cornerRadius: 1.5, opacity: outside ? 0.22 : rest || progress < 0 || played ? 1 : 0.42 }}
-            layout={{ width: 3, height: Math.max(3, Math.min(1, v * 1.15) * height) }}
-          />
-        )
-      })}
-    </View>
+    <Waveform
+      peaks={levels}
+      color={color ?? (p.plum as string)}
+      progress={progress}
+      dimFrom={dim ? dim[0] : 0}
+      dimTo={dim ? dim[1] : 1}
+      layout={{ height, ...layout }}
+    />
   )
 }
 
-/** .rc-live — the live waveform: newest on the right, older bars fading out to the left. */
-export function LiveWave({ levels, height = 70 }: { levels: number[]; height?: number }) {
-  const p = usePalette()
-  const n = 52
-  const shown = levels.slice(-n)
-  const pad = new Array(Math.max(0, n - shown.length)).fill(0)
-  const all = [...pad, ...shown]
+/**
+ * The live waveform while recording: every level so far (ten a second), the whole take from its first second,
+ * across a box `spanSec` long (the line's window, or longer once the take outgrows it), with a red head where it is.
+ */
+export function LiveWave({ levels, height = 56, elapsed, spanSec, color, layout }: { levels: number[]; height?: number; elapsed: number; spanSec?: number; color?: string; layout?: Layout }) {
+  const span = Math.max(4, spanSec ?? 0, elapsed * 1.15)
+  const extent = Math.min(1, elapsed / span)
+  return <Waveform peaks={levels.length ? levels : [0]} color={color ?? DESK.takeInk} extent={Math.max(0.002, extent)} head={extent} headColor={DESK.red} layout={{ height, ...layout }} />
+}
+
+/**
+ * Text in the laptop's sizes, for the pieces copied from it (the recorder): the app's own sans face at the weight the
+ * laptop renders (its "semibold" draws at 500), or the system face for the laptop's monospaced counters and clocks.
+ */
+export function DT({ size, weight = 'regular', color, mono, upper, numberOfLines, align, lineHeight, layout, children }: { size: number; weight?: 'regular' | 'medium' | 'bold'; color: string; mono?: boolean; upper?: boolean; numberOfLines?: number; align?: 'start' | 'center' | 'end'; lineHeight?: number; layout?: Layout; children?: string | string[] }) {
+  const text = Array.isArray(children) ? children.join('') : (children ?? '')
   return (
-    <View layout={{ height, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginHorizontal: 4 }}>
-      {all.map((v, i) => (
-        <View key={i} style={{ background: p.plum, cornerRadius: 2, opacity: 0.35 + (i / n) * 0.65 }} layout={{ width: 4, height: Math.max(4, Math.min(1, Math.sqrt(v) * 1.1) * height) }} />
-      ))}
-    </View>
+    <Text
+      font={mono ? undefined : weight === 'bold' ? fonts.grotBold : weight === 'medium' ? fonts.grotSemi : fonts.grot}
+      fontWeight={mono ? (weight === 'regular' ? 'regular' : 'medium') : undefined}
+      fontSize={size}
+      lineHeight={lineHeight ?? Math.round(size * 1.3 * 10) / 10}
+      color={color}
+      textAlign={align}
+      numberOfLines={numberOfLines}
+      ellipsizeMode={numberOfLines ? 'tail' : undefined}
+      layout={layout}
+    >
+      {upper ? text.toUpperCase() : text}
+    </Text>
   )
 }
 
@@ -175,7 +221,7 @@ export function AudioButton({ label, icon, tone = 'plain', onPress, isDisabled, 
  * and a handle that moves under the finger measures nothing, so the drags sit on two still halves of the wave:
  * dragging on the left half moves Start, on the right half moves End. Arrows beside Start and End do the same.
  */
-export function TrimWave({ levels, duration, trim, onTrim, progress, height = 56, width }: { levels: number[]; duration: number; trim: [number, number]; onTrim: (t: [number, number]) => void; progress?: number; height?: number; width: number }) {
+export function TrimWave({ levels, duration, trim, onTrim, progress, height = 56, width, color, lineColor }: { levels: number[]; duration: number; trim: [number, number]; onTrim: (t: [number, number]) => void; progress?: number; height?: number; width: number; color?: string; lineColor?: string }) {
   const p = usePalette()
   const a = duration > 0 ? trim[0] / duration : 0
   const b = duration > 0 ? trim[1] / duration : 1
@@ -199,11 +245,11 @@ export function TrimWave({ levels, duration, trim, onTrim, progress, height = 56
   const hit = { background: 'rgba(255,255,255,0.01)' }
   return (
     <View layout={{ height: height + 24, justifyContent: 'center' }}>
-      <Wave levels={levels} bars={Math.max(20, Math.floor(width / 6))} height={height} progress={progress} dim={[a, b]} />
+      <Wave levels={levels} height={height} progress={progress} dim={[a, b]} color={color} />
       {[a, b].map((x, i) => (
         <View key={i} layout={{ position: 'absolute', left: x * width - 10, top: 0, bottom: 0, width: 20, alignItems: 'center' }}>
-          <View style={{ background: p.plum }} layout={{ width: 3, flex: 1 }} />
-          <View style={{ background: p.plum, cornerRadius: 10 }} layout={{ position: 'absolute', bottom: 0, left: 0, width: 20, height: 20 }} />
+          <View style={{ background: lineColor ?? p.plum }} layout={{ width: 3, flex: 1 }} />
+          <View style={{ background: lineColor ?? p.plum, cornerRadius: 10 }} layout={{ position: 'absolute', bottom: 0, left: 0, width: 20, height: 20 }} />
         </View>
       ))}
       <View gestureRecognizers={[left]} style={hit} layout={{ position: 'absolute', left: -12, top: 0, bottom: 0, width: width / 2 + 12 }} />

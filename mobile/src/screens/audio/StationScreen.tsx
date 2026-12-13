@@ -7,7 +7,7 @@
 import { useRef, useState } from 'react'
 import { useSafeAreaInsets, View } from 'nitro-ui-renderer'
 import { usePalette } from '../../design/aquilla'
-import { describeEdits, loudness, playEdits, playedLength, resample, type Take, type TakeEdits } from '../../data/audio'
+import { describeEdits, loudness, playEdits, playedLength, type Take, type TakeEdits } from '../../data/audio'
 import { lineRef } from '../../data/types'
 import { useApp, useAudio, useProject } from '../../app/state'
 import { useNav, useParams } from '../../app/routes'
@@ -87,8 +87,10 @@ export function StationSheet() {
   const span = dur / zoom
   const w0 = Math.max(0, Math.min(dur - span, head - span / 2))
   const toX = (s: number) => ((s - w0) / span) * width
-  const perLevel = take.peaks.length / Math.max(0.01, dur)
-  const levels = zoom === 1 ? take.peaks : resample(take.peaks.slice(Math.floor(w0 * perLevel), Math.ceil((w0 + span) * perLevel)), 60)
+  // the full waveform, worked out once (data/peaks.ts); zoomed in, the part of it in view
+  const full = audio.waveform(take)
+  const perLevel = full.length / Math.max(0.01, dur)
+  const levels = zoom === 1 ? full : full.slice(Math.floor(w0 * perLevel), Math.ceil((w0 + span) * perLevel))
 
   const key = `station|${take.id}`
   const isPlaying = playback.key === key && playback.isPlaying
@@ -171,7 +173,7 @@ export function StationSheet() {
         {/* The wave: tap for the playhead; drag on its left or right half to move the nearer handle */}
         <View style={{ background: p.paper, cornerRadius: 20 }} layout={{ marginHorizontal: 14, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 10 }}>
           <View ref={box} layout={{ height: 120, justifyContent: 'center' }}>
-            <Wave levels={levels} bars={Math.max(24, Math.floor(width / 6))} height={96} color={p.plum} />
+            <Wave levels={levels} height={96} color={p.plum} />
             {/* Outside the kept part (or inside the part to delete) is faded */}
             {mode === 'keep' ? (
               <>

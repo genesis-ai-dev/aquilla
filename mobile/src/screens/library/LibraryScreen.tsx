@@ -222,7 +222,7 @@ function RecordingCard({ r, byName }: { r: LibraryRecording; byName: string }) {
           <Icon name="ellipsis" size={22} color={p.quiet} />
         </Pressable>
       </View>
-      <Wave levels={r.peaks} bars={64} height={40} progress={progress} layout={{ marginTop: 8, marginHorizontal: 2 }} />
+      <Wave levels={audio.waveform(r)} height={40} progress={progress} layout={{ marginTop: 8, marginHorizontal: 2 }} />
       <View layout={{ flexDirection: 'row', alignItems: 'center', minHeight: 44 }}>
         <T t={used ? 'metaStrong' : 'meta'} color={used ? p.plum : p.quiet} numberOfLines={1} layout={{ flex: 1 }}>{used ? `On ${used}` : 'Not on a line yet'}</T>
         <Pressable

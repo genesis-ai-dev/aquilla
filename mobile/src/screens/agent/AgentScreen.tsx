@@ -1,14 +1,15 @@
 'use no memo'
-// Area 7, the agent: a chat for the project (starters when empty; each step listed while it works; Stop ends it and
-// nothing changes), Drafts to check (one card per AI draft, grouped by chapter, "1 of 2", what the phone found, Throw
-// away · change · Keep), and Memory (proposals a project lead accepts or turns down; a person's note is marked and
-// the agent can't change it). The ⋯ holds chats, the next passage, what it does by itself and where the AI comes from.
+// Area 7, the agent, with the laptop's three tabs (Dec 12): Conversation (suggested prompts as text chips while it is
+// empty; each step listed while it works; Stop ends it and nothing changes; AI drafts arrive as cards in it with
+// Accept, Edit and Reject, as on the laptop), Document (on the computer for now) and Knowledge (the old Memory:
+// proposals a project lead accepts or turns down). Opened from a chapter's switcher it is that chapter's Agent view.
+// The ⋯ holds chats, the next passage, what it does by itself and where the AI comes from.
 
 import { useEffect, useState } from 'react'
 import { ScrollView, ScrollViewContent, useSafeAreaInsets, View } from 'nitro-ui-renderer'
 import { usePalette, useShadows } from '../../design/aquilla'
 import { useApp, useProject, useSession, useUi } from '../../app/state'
-import { useNav } from '../../app/routes'
+import { useNav, useParams } from '../../app/routes'
 import { atLeast, ROLE_NAME } from '../../data/server'
 import { finding, MODE_LINE, MODE_NAME, type AgentMsg, type AgentMode } from '../../data/agent'
 import { lineState, shortRef, type Line } from '../../data/types'
@@ -20,11 +21,12 @@ import { Field, Header, Page } from '../../ui/frame'
 import { Group, GroupLabel, Hint, Row, SheetScreen, SwitchRow } from '../../ui/sheet'
 import { openChoice } from '../../ui/choice'
 import { ToastView } from '../common'
+import { ChapterTop } from '../chapterTop'
 import { showChapter } from '../getin/open'
 import { nameOf } from '../comments/Thread'
 import { agentFor, useAgent } from './agentState'
 
-type Tab = 'chat' | 'review' | 'memory'
+type Tab = 'chat' | 'document' | 'memory'
 
 // Which tab is open survives a trip to the editor and back
 let lastTab: Tab = 'chat'
@@ -50,6 +52,7 @@ export function AgentScreen() {
   const [ui, uiStore] = useUi()
   const nav = useNav()
   const agent = useAgent(store)
+  const inFile = useParams('Agent')?.inFile === true
   const [tab, setTabState] = useState<Tab>(lastTab)
   const [text, setText] = useState('')
   const setTab = (t: Tab) => {
@@ -64,7 +67,6 @@ export function AgentScreen() {
   }, [offline, hasWaiting, agent, ui.chapterId])
 
   const drafts = Object.values(store.project.files).flatMap((f) => f.chapterIds.flatMap((c) => store.chapterLines(c).filter((l) => lineState(l) === 'ai')))
-  const flagged = drafts.filter((l) => finding(l)).length
   const send = (q?: string) => {
     const body = (q ?? text).trim()
     if (!body) return
@@ -86,30 +88,30 @@ export function AgentScreen() {
 
   return (
     <Page>
-      <Header title="Agent" sub={store.project.name} onBack={() => nav.goBack()} right={<RoundButton icon="ellipsis" onPress={() => nav.navigate('AgentMenu')} />} />
+      {inFile ? (
+        <ChapterTop view="agent" right={<RoundButton icon="ellipsis" onPress={() => nav.navigate('AgentMenu')} />} />
+      ) : (
+        <Header title="Agent" sub={store.project.name} onBack={() => nav.goBack()} right={<RoundButton icon="ellipsis" onPress={() => nav.navigate('AgentMenu')} />} />
+      )}
       <View layout={{ paddingHorizontal: 12, paddingBottom: 4 }}>
         <Segmented
           value={tab}
           onChange={setTab}
           options={[
-            { key: 'chat', label: 'Chat', flex: 0.8 },
-            { key: 'review', label: `Drafts to check${drafts.length ? ` (${drafts.length})` : ''}`, flex: 1.5 },
-            { key: 'memory', label: 'Memory' },
+            { key: 'chat', label: 'Conversation', flex: 1.3 },
+            { key: 'document', label: 'Document' },
+            { key: 'memory', label: 'Knowledge' },
           ]}
         />
       </View>
-      {flagged > 0 ? (
-        <Pressable onPress={() => setTab('review')} layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 20, height: 44 }}>
-          <View style={{ background: p.quiet, cornerRadius: 4 }} layout={{ width: 8, height: 8 }} />
-          <T t="rowSub" color={p.quiet}>Waiting for you ·</T>
-          <T t="rowRightStrong" color={p.amber} layout={{ flex: 1 }}>{`${flagged} flagged`}</T>
-          <Icon name="chevron-right" size={18} color={p.quiet} />
-        </Pressable>
-      ) : null}
       {tab === 'chat' ? (
-        <ChatTab starters={starters} onAsk={send} />
-      ) : tab === 'review' ? (
-        <ReviewTab drafts={drafts} />
+        <ChatTab starters={starters} drafts={drafts} onAsk={send} />
+      ) : tab === 'document' ? (
+        <ScrollView layout={{ flex: 1 }}>
+          <ScrollViewContent layout={{ paddingHorizontal: 12, paddingTop: 8 }}>
+            <Hint icon="file-text">The agent’s working document (its plan and notes for this project) opens on the computer for now.</Hint>
+          </ScrollViewContent>
+        </ScrollView>
       ) : (
         <MemoryTab />
       )}
@@ -137,7 +139,7 @@ export function AgentScreen() {
   )
 }
 
-function ChatTab({ starters, onAsk }: { starters: string[]; onAsk: (q: string) => void }) {
+function ChatTab({ starters, drafts, onAsk }: { starters: string[]; drafts: Line[]; onAsk: (q: string) => void }) {
   const p = usePalette()
   const shadows = useShadows()
   const store = useProject()
@@ -157,13 +159,11 @@ function ChatTab({ starters, onAsk }: { starters: string[]; onAsk: (q: string) =
               <T t="listSub" color={p.quiet}>It suggests; you decide.</T>
               <Info text="The agent reads the project and suggests. Nothing changes until someone taps Apply, it never writes over a person’s words, and anything it does can be undone." />
             </View>
-            <View style={{ background: p.paper, cornerRadius: 24, boxShadow: shadows.card }} layout={{ overflow: 'hidden' }}>
-              {starters.map((s, i) => (
-                <Pressable key={s} onPress={() => onAsk(s)} layout={{ minHeight: 54, paddingVertical: 10, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-                  {i ? <View style={{ background: p.line }} layout={{ position: 'absolute', top: 0, left: 52, right: 0, height: 1 }} /> : null}
-                  <Icon name="sparkles" size={22} color={p.violet} />
-                  <T t="row" color={p.ink} layout={{ flex: 1 }}>{s}</T>
-                  <Icon name="chevron-right" size={18} color={p.quiet} />
+            {/* Suggested prompts, as plain text chips, only while the conversation is empty */}
+            <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {starters.map((s) => (
+                <Pressable key={s} onPress={() => onAsk(s)} pressedScale={0.97} style={{ background: p.paper, borderColor: p.line, cornerRadius: 12 }} layout={{ borderWidth: 1, paddingVertical: 8, paddingHorizontal: 12, maxWidth: '100%' }}>
+                  <T t="body" color={p.ink}>{s}</T>
                 </Pressable>
               ))}
             </View>
@@ -199,6 +199,7 @@ function ChatTab({ starters, onAsk }: { starters: string[]; onAsk: (q: string) =
             ))}
           </View>
         ) : null}
+        {drafts.length > 0 ? <DraftCards drafts={drafts} /> : null}
       </ScrollViewContent>
     </ScrollView>
   )
@@ -345,24 +346,23 @@ function WordingCard({ msgId }: { msgId: string }) {
   )
 }
 
-function ReviewTab({ drafts }: { drafts: Line[] }) {
+/**
+ * The AI drafts waiting for a person, as cards in the conversation (the laptop's proposal cards): the line, the
+ * draft, what the phone found, then Accept (keeps it; it still needs validating), Edit and Reject. The first few show;
+ * the rest open with "Show more".
+ */
+function DraftCards({ drafts }: { drafts: Line[] }) {
   const p = usePalette()
   const shadows = useShadows()
   const store = useProject()
   const session = useSession()
   const { ui } = useApp()
   const nav = useNav()
-  const clean = drafts.filter((l) => !finding(l))
-  const byChapter: { chapterId: string; lines: Line[] }[] = []
-  for (const l of drafts) {
-    const g = byChapter.find((x) => x.chapterId === l.chapterId)
-    if (g) g.lines.push(l)
-    else byChapter.push({ chapterId: l.chapterId, lines: [l] })
-  }
-  const keep = (ids: string[]) => {
+  const [shown, setShown] = useState(5)
+  const accept = (ids: string[]) => {
     const r = store.keepDrafts(ids)
     if (!r.ok) return ui.toast(r.reason)
-    ui.toast(`Kept ${r.count === 1 ? 'it' : `${r.count} drafts`}. ${r.count === 1 ? 'It' : 'Each'} still needs validating.`, { label: 'Undo', run: () => store.undo() })
+    ui.toast(`Accepted ${r.count === 1 ? 'it' : `${r.count} drafts`}. ${r.count === 1 ? 'It' : 'Each'} still needs validating.`, { label: 'Undo', run: () => store.undo() })
   }
   const edit = (l: Line) => {
     const ch = store.chapter(l.chapterId)
@@ -370,84 +370,62 @@ function ReviewTab({ drafts }: { drafts: Line[] }) {
     nav.navigate('Work')
     nav.navigate('Editor', { lineId: l.id })
   }
-  let index = 0
   return (
-    <ScrollView layout={{ flex: 1 }}>
-      <ScrollViewContent layout={{ paddingHorizontal: 12, paddingTop: 4, paddingBottom: 120 }}>
-        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8, minHeight: 44 }}>
-          <T t="rowSub" color={p.quiet}>Keeping isn’t validating.</T>
-          <Info text="Keep takes the AI’s words as a person’s choice. The line then shows “Not validated yet” until someone validates it." />
-          <View layout={{ flex: 1 }} />
-          <Pressable onPress={() => { void store.syncNow(); ui.toast('Up to date.') }} layout={{ height: 44, justifyContent: 'center' }}>
-            <T t="rowRightStrong" color={p.blue}>Refresh</T>
-          </Pressable>
-        </View>
-        {drafts.length === 0 ? <Hint icon="check-check">No AI drafts are waiting. Drafts the agent writes show up here, one card each.</Hint> : null}
-        {clean.length > 0 && clean.length < drafts.length ? (
-          <Pressable onPress={() => keep(clean.map((l) => l.id))} style={{ background: p.paper, cornerRadius: 20 }} layout={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, paddingHorizontal: 16, marginBottom: 8 }}>
-            <Icon name="check" size={22} color={p.blue} />
-            <View layout={{ flex: 1, minWidth: 0 }}>
-              <T t="rowStrong" color={p.blue}>{`Keep the ${clean.length} with no problems found`}</T>
-              <T t="rowSub" color={p.quiet}>Each still needs validating</T>
+    <View layout={{ gap: 10, marginTop: 4 }}>
+      <View style={{ background: p.paper, cornerRadius: 20, boxShadow: shadows.card }} layout={{ alignSelf: 'flex-start', maxWidth: '86%', paddingVertical: 11, paddingHorizontal: 15 }}>
+        <T t="body" color={p.ink}>{`${drafts.length} AI draft${drafts.length === 1 ? ' is' : 's are'} waiting. Check each one before it goes in.`}</T>
+      </View>
+      {drafts.slice(0, shown).map((l) => {
+        const f = finding(l)
+        const ch = store.chapter(l.chapterId)
+        return (
+          <View key={l.id} style={{ background: p.paper, cornerRadius: 18, boxShadow: shadows.card }} layout={{ padding: 14, gap: 6 }}>
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Icon name="sparkles" size={15} color={p.violet} />
+              <T t="metaStrong" color={p.violet} numberOfLines={1} layout={{ flex: 1 }}>{`Draft · ${shortRef(ch, l)}`}</T>
             </View>
+            <T t="rowSub" color={p.slate} numberOfLines={2}>{l.source}</T>
+            <T t="body" color={p.ink}>{l.target}</T>
+            {f ? (
+              <View layout={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+                <Icon name="circle-alert" size={15} color={p.amber} />
+                <T t="rowSub" color={p.amber} layout={{ flex: 1 }}>{f}</T>
+              </View>
+            ) : null}
+            <View layout={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+              <Pressable onPress={() => accept([l.id])} style={{ background: p.blue, cornerRadius: 12 }} layout={{ height: 40, paddingHorizontal: 16, justifyContent: 'center' }}>
+                <T t="buttonSmall" color={p.onBlue}>Accept</T>
+              </Pressable>
+              <Pressable onPress={() => edit(l)} style={{ background: p.chip, cornerRadius: 12 }} layout={{ height: 40, paddingHorizontal: 16, justifyContent: 'center' }}>
+                <T t="buttonSmall" color={p.ink}>Edit</T>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  const r = store.throwAwayDraft(l.id)
+                  ui.toast(r.ok ? 'Rejected.' : r.reason, r.ok ? { label: 'Undo', run: () => store.undo() } : undefined)
+                }}
+                style={{ background: p.chip, cornerRadius: 12 }}
+                layout={{ height: 40, paddingHorizontal: 16, justifyContent: 'center' }}
+              >
+                <T t="buttonSmall" color={p.ink}>Reject</T>
+              </Pressable>
+            </View>
+          </View>
+        )
+      })}
+      <View layout={{ flexDirection: 'row', gap: 16, paddingHorizontal: 6, flexWrap: 'wrap' }}>
+        {drafts.length > shown ? (
+          <Pressable onPress={() => setShown(shown + 10)} layout={{ height: 44, justifyContent: 'center' }}>
+            <T t="rowRightStrong" color={p.blue}>{`Show more (${drafts.length - shown})`}</T>
           </Pressable>
         ) : null}
         {drafts.length > 1 ? (
-          <Pressable onPress={() => keep(drafts.map((l) => l.id))} style={{ background: p.paper, cornerRadius: 20 }} layout={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, paddingHorizontal: 16, marginBottom: 8 }}>
-            <Icon name="check" size={22} color={p.blue} />
-            <View layout={{ flex: 1, minWidth: 0 }}>
-              <T t="rowStrong" color={p.blue}>{`Keep all ${drafts.length} remaining`}</T>
-              <T t="rowSub" color={p.quiet}>Only after reading them; each still needs validating</T>
-            </View>
+          <Pressable onPress={() => accept(drafts.filter((l) => !finding(l)).map((l) => l.id))} layout={{ height: 44, justifyContent: 'center' }}>
+            <T t="rowRightStrong" color={p.blue}>{`Accept the ${drafts.filter((l) => !finding(l)).length} with no problems`}</T>
           </Pressable>
         ) : null}
-        {byChapter.map(({ chapterId, lines }) => (
-          <View key={chapterId}>
-            <View layout={{ flexDirection: 'row', paddingHorizontal: 8, paddingTop: 16, paddingBottom: 8 }}>
-              <T t="section" color={p.quiet} layout={{ flex: 1 }}>{store.chapter(chapterId).title}</T>
-              <T t="section" color={p.quiet}>{`${lines.length} draft${lines.length === 1 ? '' : 's'}`}</T>
-            </View>
-            {lines.map((l) => {
-              index += 1
-              const f = finding(l)
-              const ch = store.chapter(l.chapterId)
-              return (
-                <View key={l.id} style={{ background: p.paper, cornerRadius: 22, boxShadow: shadows.card }} layout={{ marginBottom: 12, overflow: 'hidden' }}>
-                  <View style={{ background: p.wash }} layout={{ paddingTop: 12, paddingBottom: 12, paddingHorizontal: 16 }}>
-                    <T t="small" color={p.quiet}>{`${index} of ${drafts.length}`}</T>
-                    <View layout={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
-                      <T t="resultRef" color={p.blue}>{shortRef(ch, l)}</T>
-                      <T t="source" color={p.slate} layout={{ flex: 1 }}>{l.source}</T>
-                    </View>
-                  </View>
-                  <View layout={{ paddingTop: 12, paddingHorizontal: 16, paddingBottom: 12, gap: 6 }}>
-                    <T t="target" color={p.ink}>{l.target}</T>
-                    <View layout={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-                      <Icon name="sparkles" size={17} color={p.violet} />
-                      <T t="state" color={p.violet}>AI draft</T>
-                    </View>
-                    <View layout={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-                      <Icon name={f ? 'circle-alert' : 'circle-check'} size={16} color={f ? p.amber : p.quiet} />
-                      <T t="rowSub" color={f ? p.amber : p.quiet} layout={{ flex: 1 }}>{f ?? 'No problems found.'}</T>
-                    </View>
-                    <View layout={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
-                      <BigButton label="Throw away" icon="x" small onPress={() => {
-                        const r = store.throwAwayDraft(l.id)
-                        ui.toast(r.ok ? 'Thrown away.' : r.reason, r.ok ? { label: 'Undo', run: () => store.undo() } : undefined)
-                      }} />
-                      <Pressable onPress={() => edit(l)} style={{ background: p.chip, cornerRadius: 18 }} layout={{ width: 54, height: 50, alignItems: 'center', justifyContent: 'center' }}>
-                        <Icon name="pencil" size={20} color={p.ink} />
-                      </Pressable>
-                      <BigButton label="Keep" icon="check" tone="primary" small onPress={() => keep([l.id])} />
-                    </View>
-                  </View>
-                </View>
-              )
-            })}
-          </View>
-        ))}
-      </ScrollViewContent>
-    </ScrollView>
+      </View>
+    </View>
   )
 }
 

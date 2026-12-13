@@ -33,7 +33,7 @@ export const bibleDocument = defineNamespace({
       other: "{count} verses replace notes or styles in the source",
     }),
     "bibleDocument.preview.hint": "Preview of the exported USFM file. Marked lines carry your translation.",
-    "bibleDocument.preview.forbidden": "Your role cannot export this project, so there is no export preview.",
+    "bibleDocument.preview.forbidden": "You do not have access to this file in this language, so there is no export preview.",
     "bibleDocument.preview.unsupported": "There is no export preview for this file.",
     "bibleDocument.preview.error": "The export preview could not load.",
     "bibleDocument.preview.modeLabel": "Preview format",

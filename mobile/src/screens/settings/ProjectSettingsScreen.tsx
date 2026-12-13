@@ -71,6 +71,8 @@ export function ProjectSettingsScreen() {
 
   const sections: Record<SectionName, { label: string; row: ReactNode }[]> = {
     General: [
+      // Dec 12: People live here, as the laptop's Members tab
+      { label: 'Members', row: <SettingRow icon="users" label="Members" sub="Roles and invitations" chevron onPress={() => nav.navigate('People', { projectId })} /> },
       { label: 'Name', row: <SettingRow icon="pencil" label="Name" sub={name} chevron locked={locked} onPress={() => openTextEdit(nav, { title: 'Project name', value: name, label: 'Name' }, async (t) => { if (!t) return; const err = await admin.rename(projectId, t); uiStore.toast(err ?? 'Renamed.') })} /> },
       { label: 'Smart quotes', row: <SettingRow icon="quote" label="Smart quotes" sub="“Curly” quotes as you type" locked={locked} value={get('smartQuotes', true)} onChange={(v) => set('smartQuotes', v, v ? 'Smart quotes on.' : 'Smart quotes off.')} /> },
       { label: 'Headings count as lines', row: <SettingRow icon="a-large-small" label="Headings count as lines" sub="They show in progress" locked={locked} value={get('countStructuralCells', false)} onChange={(v) => set('countStructuralCells', v, v ? 'Headings count now.' : 'Headings don’t count now.')} /> },
@@ -112,7 +114,7 @@ export function ProjectSettingsScreen() {
           </SettingRow>
         ),
       },
-      { label: 'Validate your own text', row: <SettingRow icon="shield-check" label="Validate your own text" sub={get('allowSelfValidation', false) ? 'Allowed' : 'Someone else must check it'} locked={locked} value={get('allowSelfValidation', false)} onChange={(v) => set('allowSelfValidation', v, v ? 'People can validate their own text now.' : 'Someone else checks each line now.')} /> },
+      { label: 'Validate your own text', row: <SettingRow icon="shield-check" label="Validate your own text" sub={get('allowSelfValidation', true) ? 'Allowed' : 'Someone else must check it'} locked={locked} value={get('allowSelfValidation', true)} onChange={(v) => set('allowSelfValidation', v, v ? 'People can validate their own text now.' : 'Someone else checks each line now.')} /> },
       { label: 'Only these people validate', row: <SettingRow icon="users" label="Only these people validate" sub={named.length ? named.join(', ') : 'Anyone with the role'} info="Choosing named people is done on a computer for now." computer /> },
       {
         label: 'Approvals per recording',

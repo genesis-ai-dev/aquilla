@@ -164,7 +164,7 @@ export class SampleAdmin implements AdminApi {
     { userId: '4', username: 'vera', email: 'vera@example.org', role: 'viewer' },
   ]
   private links: InviteLink[] = [{ token: 'sample-invite-1', role: 'contributor', createdAt: new Date(Date.now() - 3 * 86_400_000).toISOString(), expiresAt: new Date(Date.now() + 27 * 86_400_000).toISOString(), email: null }]
-  private store: ProjectSettings = { settings: { validationCount: 1, validationCountAudio: 1, allowSelfValidation: false, commentCreateMinRole: 200, commentResolveMinRole: 400 }, version: 1 }
+  private store: ProjectSettings = { settings: { validationCount: 1, validationCountAudio: 1, commentCreateMinRole: 200, commentResolveMinRole: 400 }, version: 1 }
   private prefs: Record<string, unknown> = { 'recorder.countdown': 'normal', 'recorder.countdownBeep': true, 'recorder.moveOnAfterSaving.v2': false, 'recorder.format': 'wav', 'timeline.snap': true, 'timeline.followPlayhead': true }
   private wait = () => new Promise<void>((r) => setTimeout(r, 250))
 

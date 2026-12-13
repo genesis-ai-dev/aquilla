@@ -272,11 +272,29 @@ export function RecordSettingsSheet() {
           onChange={(v) => (locked ? ui.toast('Keep or retake the take first.') : set({ wav: v }))}
         />
       </Group>
-      <GroupLabel>Set by the project</GroupLabel>
+      {/* Dec 12 (Sam's note #7): one line each, worded like the laptop, under a heading that says why it's locked.
+          Absent means allowed, as on the server (allowSelf, not selfApprove: that one is the auto-approve on keep). */}
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingTop: 14, paddingBottom: 7, paddingHorizontal: 22 }}>
+        <Icon name="lock" size={14} color={p.quiet} />
+        <T t="groupLabel" color={p.quiet} layout={{ flexShrink: 1 }}>Project rules · a lead changes these</T>
+      </View>
       <Group>
-        <Row tint={p.plum} icon="check-check" label="My own takes count as approved" sub={audio.policy.selfApprove ? 'Yes, if I can approve' : 'No, someone else approves'} right="Set by a project lead" />
+        <RuleRow tint={p.plum} label="Approve your own recordings" on={audio.policy.allowSelf !== false} />
+        <RuleRow tint={p.blue} label="Validate your own text" on={session.project?.project.policy?.allowSelfValidation !== false} />
       </Group>
     </SheetScreen>
+  )
+}
+
+/** A locked project rule on one line: the laptop's words, and Allowed or No on the right. */
+function RuleRow({ tint, label, on }: { tint: string; label: string; on: boolean }) {
+  const p = usePalette()
+  return (
+    <View layout={{ minHeight: 52, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+      <Icon name="check-check" size={20} color={tint} />
+      <T t="menuItem" color={p.ink} numberOfLines={1} layout={{ flex: 1, minWidth: 0 }}>{label}</T>
+      <T t="menuRight" color={p.quiet} numberOfLines={1}>{on ? 'Allowed' : 'No'}</T>
+    </View>
   )
 }
 

@@ -14,7 +14,7 @@ import { inviteUrl, pinLinkUrl, type Member } from '../../data/admin'
 import type { Role } from '../../data/types'
 import { copyText, shareText } from '../../native/phone'
 import { Icon } from '../../ui/Icon'
-import { Avatar, BigButton, HeaderButton, Pressable } from '../../ui/parts'
+import { Avatar, BigButton, HeaderButton, Pressable, RoundButton } from '../../ui/parts'
 import { T } from '../../ui/T'
 import { EmptyNote, Field, Header, LabeledField, Page, Panel, SearchField, Section } from '../../ui/frame'
 import { Group, GroupLabel, Hint, InfoCard, Row, SheetScreen } from '../../ui/sheet'
@@ -72,11 +72,12 @@ export function PeopleScreen() {
   const notLead = `Project leads and above. You are ${ROLE_NAME[mine].toLowerCase()} here.`
   return (
     <Page>
+      {/* Dec 12: People is Project settings → Members, as on the laptop */}
       <Header
-        title="People"
-        sub={project?.name ?? session.project?.project.name}
+        title="Members"
+        sub="Project settings"
         onBack={() => nav.goBack()}
-        right={lead ? <HeaderButton label="Add" icon="user-plus" soft onPress={() => nav.navigate('AddPeople', { projectId })} /> : undefined}
+        right={lead ? <RoundButton icon="user-plus" onPress={() => nav.navigate('AddPeople', { projectId })} /> : undefined}
       />
       <ScrollView layout={{ flex: 1 }}>
         <ScrollViewContent layout={{ paddingHorizontal: 12, paddingTop: 4, paddingBottom: insets.bottom + 40 }}>
@@ -98,19 +99,7 @@ export function PeopleScreen() {
           {members.length > 0 ? (
             <View style={{ background: p.paper, cornerRadius: 24, boxShadow: shadows.card }} layout={{ overflow: 'hidden', marginTop: 4 }}>
               {members.map((m, i) => (
-                <Pressable key={m.userId} onPress={() => nav.navigate('Member', { projectId, userId: m.userId })} layout={{ minHeight: 66, paddingVertical: 10, paddingLeft: 16, paddingRight: 12, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-                  {i ? <View style={{ background: p.line }} layout={{ position: 'absolute', top: 0, left: 70, right: 0, height: 1 }} /> : null}
-                  <Avatar name={m.username} large />
-                  <View layout={{ flex: 1, minWidth: 0 }}>
-                    <T t="listTitle" color={p.ink} numberOfLines={1}>{`${displayName(m.username)}${m.isMe ? ' (you)' : ''}`}</T>
-                    <View layout={{ flexDirection: 'row', gap: 4, marginTop: 2 }}>
-                      <T t="rowRightStrong" color={p.blue}>{ROLE_NAME[m.role]}</T>
-                      {project?.managerName === m.username ? <T t="rowSub" color={p.quiet}>· Manager</T> : null}
-                      {m.source && m.source !== 'direct' && m.source !== 'override' ? <T t="rowSub" color={p.quiet} numberOfLines={1}>{`· through the ${m.source === 'org' ? 'organization' : m.source}`}</T> : null}
-                    </View>
-                  </View>
-                  <Icon name="chevron-right" size={20} color={p.quiet} />
-                </Pressable>
+                <MemberRow key={m.userId} m={m} first={i === 0} projectId={projectId} isManager={project?.managerName === m.username} />
               ))}
             </View>
           ) : null}
@@ -157,6 +146,43 @@ export function PeopleScreen() {
 }
 
 /** A member: their role (with what it allows), and removal with Undo. */
+/**
+ * A member (Dec 12, Sam's note #10): the name, and under it how they came in ("Via organization", "Direct invite",
+ * the laptop's words); the role on the right with a ⌄, as on the laptop's Members table, so nothing runs under it.
+ * The role opens the role choice when you may change it; the row opens the member.
+ */
+function MemberRow({ m, first, projectId, isManager }: { m: Member; first: boolean; projectId: string; isManager: boolean }) {
+  const p = usePalette()
+  const nav = useNav()
+  const admin = useAdmin()
+  const { ui } = useApp()
+  const mine = useMyRole(projectId)
+  const canChange = atLeast(mine, 'project_lead') && !m.isMe && ROLE_ORDER.indexOf(m.role) < ROLE_ORDER.indexOf(mine)
+  const how = m.source === 'org' ? 'Via organization' : m.source && m.source !== 'direct' && m.source !== 'override' ? `Via ${m.source}` : 'Direct invite'
+  const changeRole = () =>
+    chooseRole(nav, mine, m.role, `Role for ${displayName(m.username)}`, async (r) => {
+      if (r === m.role) return
+      const was = m.role
+      const err = await admin.setRole(projectId, m, r)
+      if (err) return ui.toast(err)
+      ui.toast(`${displayName(m.username)} is ${ROLE_NAME[r].toLowerCase()} now.`, { label: 'Undo', run: () => void admin.setRole(projectId, { ...m, role: r }, was) })
+    })
+  return (
+    <Pressable onPress={() => nav.navigate('Member', { projectId, userId: m.userId })} layout={{ minHeight: 66, paddingVertical: 10, paddingLeft: 16, paddingRight: 8, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+      {first ? null : <View style={{ background: p.line }} layout={{ position: 'absolute', top: 0, left: 70, right: 0, height: 1 }} />}
+      <Avatar name={m.username} large />
+      <View layout={{ flex: 1, minWidth: 0 }}>
+        <T t="listTitle" color={p.ink} numberOfLines={1}>{`${displayName(m.username)}${m.isMe ? ' (you)' : ''}`}</T>
+        <T t="rowSub" color={p.quiet} numberOfLines={1} layout={{ marginTop: 2 }}>{`${how}${isManager ? ' · Manager' : ''}`}</T>
+      </View>
+      <Pressable onPress={canChange ? changeRole : () => nav.navigate('Member', { projectId, userId: m.userId })} layout={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 8, flexShrink: 0 }}>
+        <T t="rowRightStrong" color={canChange ? p.blue : p.slate} numberOfLines={1}>{ROLE_NAME[m.role]}</T>
+        {canChange ? <Icon name="chevron-down" size={16} color={p.blue} /> : null}
+      </Pressable>
+    </Pressable>
+  )
+}
+
 export function MemberSheet() {
   const { projectId, userId } = useParams('Member')
   const admin = useAdmin()

@@ -1,4 +1,5 @@
 // GET /api/v1/projects/:projectId/files/:fileId/source
+// GET /api/v1/projects/:projectId/files/:fileId/preview-source
 //
 // Reconstructs the source file (USFM, plain text, SRT) by:
 //   1. Reading the imported raw bytes from `file_source_blobs`
@@ -26,6 +27,14 @@
 // CONTRIBUTOR) via org settings — see AQU-253. Current behavior (maintainer)
 // is preserved when no exportMinRole is set.
 //
+// AQU-2930: `…/preview-source` is the SAME bytes for an on-screen preview, and
+// is NOT an export — it is gated by read access to the file in the requested
+// lane (preview-access.ts) instead of by the export floor, so everyone who can
+// open the file in the editor can see what it looks like. It serves no
+// deliverable the plain route would not, refuses `?inject=1`, and the export
+// floor on `…/source` — Export, Download original, the originals bundle and
+// the Agent API's export, which builds that path itself — is untouched.
+//
 // Returns null if the URL doesn't match (chainable in the fetch dispatcher).
 
 import { attachmentDisposition } from "./content-disposition"
@@ -34,6 +43,7 @@ import { canReadRequestedLane, visibleLanesForRead } from "./lane-read-wall"
 import { withCors } from "../cors"
 import { ROLE } from "./role-policy"
 import { resolveExportFloor } from "./export-floor"
+import { previewReadRefusal } from "./preview-access"
 import { parseUsfmLossless } from "../lib/usfm-lossless"
 import { countLossyVersesWithLayout, serializeUsfmWithLayout } from "../../../db/shared/usfm-layout"
 import { findUsfmChapter, serializeUsfmChapter } from "../lib/usfm-chapter"
@@ -52,7 +62,7 @@ export interface ExportRouteEnv {
   SNAPSHOTS: R2Bucket
 }
 
-const PATH_RE = /^\/api\/v1\/projects\/([^/]+)\/files\/([^/]+)\/source$/
+const PATH_RE = /^\/api\/v1\/projects\/([^/]+)\/files\/([^/]+)\/(source|preview-source)$/
 
 export async function handleExportSourceRequest(
   request: Request,
@@ -72,6 +82,8 @@ export async function handleExportSourceRequest(
   }
   const projectId = decodeURIComponent(match[1])
   const fileId = decodeURIComponent(match[2])
+  // AQU-2930: the on-screen preview's read path. Same bytes, read-access gate.
+  const previewMode = match[3] === "preview-source"
   // AQU-538: exports are lane-specific. An omitted lane preserves the legacy
   // single-target contract by selecting the default lane (`target_lang = ''`).
   const lane = url.searchParams.get("lane") ?? ""
@@ -97,21 +109,42 @@ export async function handleExportSourceRequest(
   if (!auth.ok) {
     return withCors(new Response(auth.reason, { status: auth.status }), request)
   }
-  // AQU-253: resolve the org-level export floor. Default = MAINTAINER (600).
-  // The org may raise it (e.g., OWNER) or lower it (e.g., CONTRIBUTOR).
-  const exportFloor = await resolveExportFloor(db, projectId)
-  if (auth.claims.role < exportFloor) {
-    const floorName = exportFloor === ROLE.MAINTAINER ? "maintainer" : `role level ${exportFloor}`
-    return withCors(
-      new Response(`${floorName} role required to export`, { status: 403 }),
-      request,
-    )
-  }
+  if (previewMode) {
+    // AQU-2930: a preview is a read, not an export. Read access to the file in
+    // this lane decides it; the export floor says nothing here. Server-side
+    // injection belongs to the export path only — the preview injects in the
+    // browser, so a preview asking for it is a caller mistake, not a format.
+    if (inject) {
+      return withCors(new Response("inject is not available on the preview path", { status: 400 }), request)
+    }
+    const refusal = await previewReadRefusal({
+      db,
+      laneReadWall: env.LANE_READ_WALL,
+      claims: auth.claims,
+      projectId,
+      fileId,
+      lane,
+    })
+    if (refusal) {
+      return withCors(new Response(refusal.reason, { status: refusal.status }), request)
+    }
+  } else {
+    // AQU-253: resolve the org-level export floor. Default = MAINTAINER (600).
+    // The org may raise it (e.g., OWNER) or lower it (e.g., CONTRIBUTOR).
+    const exportFloor = await resolveExportFloor(db, projectId)
+    if (auth.claims.role < exportFloor) {
+      const floorName = exportFloor === ROLE.MAINTAINER ? "maintainer" : `role level ${exportFloor}`
+      return withCors(
+        new Response(`${floorName} role required to export`, { status: 403 }),
+        request,
+      )
+    }
 
-  // AQU-730 read wall: an org may lower the export floor below Maintainer, and
-  // the export overlays `lane`'s translation, which is the caller's choice.
-  if (!rawMode && !(await canReadRequestedLane(db, projectId, visibleLanesForRead(env.LANE_READ_WALL, auth.claims), lane))) {
-    return withCors(new Response("lane not readable", { status: 403 }), request)
+    // AQU-730 read wall: an org may lower the export floor below Maintainer, and
+    // the export overlays `lane`'s translation, which is the caller's choice.
+    if (!rawMode && !(await canReadRequestedLane(db, projectId, visibleLanesForRead(env.LANE_READ_WALL, auth.claims), lane))) {
+      return withCors(new Response("lane not readable", { status: 403 }), request)
+    }
   }
 
   const blob = await db

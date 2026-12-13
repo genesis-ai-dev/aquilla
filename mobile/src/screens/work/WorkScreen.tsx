@@ -22,7 +22,8 @@ import { lineState, type LineState } from '../../data/types'
 import { useApp, useAudio, useProject, useUi } from '../../app/state'
 import { useNav } from '../../app/routes'
 import { Icon } from '../../ui/Icon'
-import { BigButton, HeaderButton, Pressable, RoundButton } from '../../ui/parts'
+import { BigButton, HeaderButton, Pressable } from '../../ui/parts'
+import { ChapterTop } from '../chapterTop'
 import { OfflineStrip } from '../../ui/frame'
 import { T } from '../../ui/T'
 import { MiniPlayer } from '../audio/listenSheets'
@@ -258,22 +259,20 @@ export function WorkScreen() {
     <CardActionsContext.Provider value={actions}>
       <View style={{ background: p.mist }} layout={{ flex: 1 }}>
         <OfflineStrip />
-        {/* .hd */}
-        <View layout={{ height: metrics.headerHeight, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 12, paddingRight: 14 }}>
-          {selecting ? null : <RoundButton icon="chevron-left" onPress={() => (nav.canGoBack() ? nav.goBack() : nav.reset({ index: 0, routes: [{ name: 'Tabs' }] }))} />}
-          <Pressable onPress={() => uiStore.reveal('__top')} layout={{ flex: 1, minWidth: 0, paddingLeft: selecting ? 6 : 0 }}>
-            <T t="headerTitle" color={p.ink} numberOfLines={1}>{selecting ? `${ui.selection?.size ?? 0} selected` : file.book}</T>
-            <T t="headerSub" color={p.quiet} numberOfLines={1} layout={{ marginTop: 2 }}>{selecting ? chapter.title : store.project.name}</T>
-          </Pressable>
-          {selecting ? (
+        {selecting ? (
+          // Selecting: the count and Done, as before
+          <View layout={{ height: metrics.headerHeight, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 18, paddingRight: 14 }}>
+            <View layout={{ flex: 1, minWidth: 0 }}>
+              <T t="headerTitle" color={p.ink} numberOfLines={1}>{`${ui.selection?.size ?? 0} selected`}</T>
+              <T t="headerSub" color={p.quiet} numberOfLines={1} layout={{ marginTop: 2 }}>{chapter.title}</T>
+            </View>
             <HeaderButton label="Done" onPress={() => uiStore.stopSelecting()} />
-          ) : (
-            <>
-              <HeaderButton label="Read" icon="book-open" soft onPress={() => nav.navigate('Read')} />
-              <HeaderButton label="Select" onPress={() => uiStore.startSelecting()} />
-            </>
-          )}
-        </View>
+          </View>
+        ) : (
+          // Dec 12: the laptop's bar (History, then Text · Media · Transcribe · Agent); Select stays at the top right
+          // (the laptop's checkbox column), the reading view moved to File options → View & navigate
+          <ChapterTop view="text" right={<HeaderButton label="Select" onPress={() => uiStore.startSelecting()} />} />
+        )}
         {isViewer ? <ViewerNote /> : null}
         <List
           dataSource={dataSource}

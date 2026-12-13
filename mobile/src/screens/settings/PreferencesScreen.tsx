@@ -15,6 +15,8 @@ import { Hint } from '../../ui/sheet'
 import { SettingGroup, SettingRow, Stepper } from '../../ui/settingRows'
 import { T } from '../../ui/T'
 import { ToastView } from '../common'
+import { setSaveData } from '../connection'
+import { plural } from '../../ui/format'
 
 /** The recorder's countdown, as the website stores it (off, fast, normal, slow). */
 const COUNTDOWN: { key: string; label: string }[] = [
@@ -33,6 +35,8 @@ export function PreferencesScreen() {
   const nav = useNav()
   const [q, setQ] = useState('')
   const prefs = session.prefs
+  const keptBytes = Object.values(session.kept).reduce((n, k) => n + k.bytes, 0)
+  const spaceUsed = keptBytes < 1e6 ? `${Math.max(1, Math.round(keptBytes / 1e3))} KB` : `${(keptBytes / 1e6).toFixed(1)} MB`
   useEffect(() => {
     void admin.loadPrefs()
   }, [admin])
@@ -115,7 +119,16 @@ export function PreferencesScreen() {
       name: 'This phone',
       rows: [
         { label: 'Use less memory', row: <SettingRow icon="brain" label="Use less memory" sub="For older phones: fewer chapters kept ready" value={prefs.lowMemory} onChange={(v) => session.setPrefs({ lowMemory: v })} /> },
-        { label: 'Save mobile data', row: <SettingRow icon="wifi" label="Save mobile data" sub="Recordings wait for Wi-Fi" value={prefs.saveMobileData} onChange={(v) => session.setPrefs({ saveMobileData: v })} /> },
+      ],
+    },
+    {
+      // Dec 12: Save data, as on the laptop (Preferences → Save data); the Live chip's popup has a shortcut switch
+      name: 'Save data',
+      rows: [
+        { label: 'Save mobile data', row: <SettingRow icon="wifi" label="Save mobile data" sub="Recordings and films wait for Wi-Fi" value={prefs.saveMobileData} onChange={(v) => setSaveData(session, v)} /> },
+        { label: 'Space used by Aquilla', row: <SettingRow icon="smartphone" label="Space used by Aquilla" right={spaceUsed} /> },
+        { label: 'Kept on this phone', row: <SettingRow icon="hard-drive" label="Kept on this phone" sub={plural(Object.keys(session.kept).length, 'project', 'projects')} chevron onPress={() => nav.navigate('Data')} /> },
+        { label: 'Pretend there is no signal', row: <SettingRow icon="wifi-off" label="Pretend there is no signal" sub="To try working offline" value={session.pretendOffline} onChange={(v) => session.setPretendOffline(v)} /> },
       ],
     },
   ]

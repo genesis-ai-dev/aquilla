@@ -40,9 +40,9 @@ export type Routes = {
   Chapters: undefined
   ViewOptions: undefined
   FileMenu: undefined
+  FileMore: undefined
   Export: undefined
   EditorSettings: undefined
-  Connection: undefined
   Comments: { lineId: string }
   History: { lineId: string }
   UndoHistory: undefined
@@ -54,7 +54,8 @@ export type Routes = {
   CommentsPage: { projectId: string }
   CommentsMenu: { count: number; filters: string; q: string }
   CommentMenu: { lineId: string; commentId: string; isHead: boolean }
-  Agent: undefined
+  /** inFile: opened from a chapter's view switcher (it shows the switcher); else from the project screen. */
+  Agent: { inFile?: boolean } | undefined
   AgentMenu: undefined
   // Area 8: people, settings, overview, preferences
   People: { projectId: string }

@@ -367,7 +367,7 @@ function YouPage() {
       <Section>Yours</Section>
       <Panel inset={52}>
         {row('settings', 'Preferences', 'Theme, text size, recording, language', () => nav.navigate('Prefs'), { chevron: true })}
-        {row('wifi', 'Connection and data', session.canReach ? 'Synced, saving mobile data' : `Offline, ${waiting} waiting`, () => nav.navigate('Data'), { chevron: true })}
+        {row('wifi', 'Save data', session.canReach ? (waiting ? `${waiting} waiting to send` : 'Synced') : `Offline, ${waiting} waiting`, () => nav.navigate('Prefs'), { chevron: true })}
         {row('clipboard-list', 'Assigned to me', undefined, () => nav.navigate('AssignedSheet'), { chevron: true })}
       </Panel>
       {session.org ? (

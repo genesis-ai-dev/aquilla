@@ -228,6 +228,29 @@ export function lineRef(chapter: Chapter, line: Line): string {
   return line.kind === 'heading' ? `${chapter.title}, heading` : `${chapter.title}:${line.verse}`
 }
 
+/**
+ * A chapter's short name for tight spots (the dock): "Mark 1" stays as it is; a long name keeps the numbers of its
+ * parts ("Season 1 · Episode 7" → "S1 · E7"); anything else stays whole and the caller lets it shrink.
+ */
+export function shortChapterName(title: string): string {
+  if (title.length <= 14) return title
+  const parts = title.split(/\s*[·•|,–—-]\s*/).filter(Boolean)
+  const short = parts.map((part) => {
+    const m = /^([^\d\s]+)\s*(\d+)$/u.exec(part.trim())
+    return m ? `${m[1]!.slice(0, 1).toUpperCase()}${m[2]}` : undefined
+  })
+  return short.every((x) => x !== undefined) && short.length > 0 ? short.join(' · ') : title
+}
+
+/**
+ * A line's reference for a title bar: "Mark 1:4" when the chapter's name is short, else "Line 4" (a sermon or an
+ * episode, whose single chapter is the whole file).
+ */
+export function titleRef(chapter: Chapter, line: Line): string {
+  if (line.kind === 'heading') return 'Heading'
+  return chapter.title.length <= 14 ? `${chapter.title}:${line.verse}` : `Line ${line.verse}`
+}
+
 /** "1:2" */
 export function shortRef(chapter: Chapter, line: Line): string {
   return line.kind === 'heading' ? 'heading' : `${chapter.number}:${line.verse}`

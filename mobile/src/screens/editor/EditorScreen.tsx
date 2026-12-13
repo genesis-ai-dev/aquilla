@@ -13,7 +13,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useKeyboardInset, useSafeAreaInsets, View, type TextInputChange, type TextInputEdit, type TextInputRef } from 'nitro-ui-renderer'
 import { usePalette } from '../../design/aquilla'
-import { lineState, shortRef } from '../../data/types'
+import { lineState, shortRef, titleRef } from '../../data/types'
 import { continuation, suggestNextWords } from '../../data/orrin'
 import { useApp, useProject } from '../../app/state'
 import { useNav, useParams } from '../../app/routes'
@@ -22,7 +22,7 @@ import { Pressable } from '../../ui/parts'
 import { T } from '../../ui/T'
 import { Input } from '../../ui/Input'
 import { ghostTextAvailable, setCaret } from '../../native/phone'
-import { usePan, useTap } from '../../ui/gestures'
+import { useLongPress, usePan, useTap } from '../../ui/gestures'
 import { ToastView } from '../common'
 import { useUi } from '../../app/state'
 
@@ -193,7 +193,7 @@ export function EditorScreen() {
   if (!line || !chapter || !file) return null
   const state = lineState(line)
   const isValidated = state === 'validated'
-  const ref = `${chapter.title}:${line.verse ?? 'heading'}`
+  const ref = titleRef(chapter, line)
 
   const validate = () => {
     flush()
@@ -233,34 +233,20 @@ export function EditorScreen() {
     <View style={{ background: p.paper }} layout={{ flex: 1, paddingTop: insets.top }}>
       {/* .edh */}
       <View gestureRecognizers={[dragHeader]} layout={{ height: 60, flexDirection: 'row', alignItems: 'center', paddingLeft: 18, paddingRight: 12, gap: 6 }}>
-        <Pressable onPress={done} layout={{ width: 64, height: 44, justifyContent: 'center' }}>
+        <Pressable onPress={done} layout={{ width: 58, height: 44, justifyContent: 'center', flexShrink: 0 }}>
           <T t="editorDone" color={p.blue}>Done</T>
         </Pressable>
-        <View layout={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2 }}>
-          <Pressable onPress={() => go(-1)} isDisabled={at <= 0} style={{ opacity: at <= 0 ? 0.35 : 1 }} layout={{ width: 34, height: 42, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="chevron-left" size={24} color={p.quiet} />
+        {/* Dec 12: just the line's reference, centred between its own ‹ and › (not "Season 1 · Ep…") */}
+        <View layout={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+          <Pressable onPress={() => go(-1)} isDisabled={at <= 0} style={{ opacity: at <= 0 ? 0.35 : 1 }} layout={{ width: 40, height: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Icon name="chevron-left" size={22} color={p.quiet} />
           </Pressable>
-          <T t="editorRef" color={p.ink} numberOfLines={1}>{ref}</T>
-          <Pressable onPress={() => go(1)} isDisabled={at >= lines.length - 1} style={{ opacity: at >= lines.length - 1 ? 0.35 : 1 }} layout={{ width: 34, height: 42, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="chevron-right" size={24} color={p.quiet} />
+          <T t="editorRef" color={p.ink} numberOfLines={1} align="center" layout={{ flexShrink: 1 }}>{ref}</T>
+          <Pressable onPress={() => go(1)} isDisabled={at >= lines.length - 1} style={{ opacity: at >= lines.length - 1 ? 0.35 : 1 }} layout={{ width: 40, height: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Icon name="chevron-right" size={22} color={p.quiet} />
           </Pressable>
         </View>
-        {isValidated ? (
-          <Pressable onPress={validate} layout={{ height: 44, paddingHorizontal: 6, flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-            <Icon name="check-check" size={20} color={p.leaf} />
-            <T t="buttonSmall" color={p.leaf}>Validated</T>
-          </Pressable>
-        ) : (
-          <Pressable
-            onPress={validate}
-            isDisabled={!canValidate || text.trim() === ''}
-            style={{ background: p.blue, cornerRadius: 15, opacity: !canValidate || text.trim() === '' ? 0.45 : 1 }}
-            layout={{ height: 44, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}
-          >
-            <Icon name="check-check" size={19} color={p.onBlue} />
-            <T t="buttonSmall" color={p.onBlue}>Validate</T>
-          </Pressable>
-        )}
+        <ValidateRound isValidated={isValidated} isDisabled={!isValidated && (!canValidate || text.trim() === '')} onPress={validate} />
       </View>
 
       {/* .epane — the source */}
@@ -392,5 +378,41 @@ function Key({ icon, label, onPress, on, tone }: { icon?: IconName; label?: stri
       {icon ? <Icon name={icon} size={label ? 17 : 20} color={ink} /> : null}
       {label ? <T t="key" color={ink}>{label}</T> : null}
     </Pressable>
+  )
+}
+
+/**
+ * The round Validate (Dec 12): the laptop's double tick on blue to validate, on pale green once validated. No words
+ * beside it; a long press says "Validate" or "Validated" beside it (inside the bar, which the panes below would cover).
+ */
+function ValidateRound({ isValidated, isDisabled, onPress }: { isValidated: boolean; isDisabled: boolean; onPress: () => void }) {
+  const p = usePalette()
+  const [isLabelShown, setLabelShown] = useState(false)
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const tap = useTap(isDisabled ? undefined : onPress)
+  const hold = useLongPress(() => {
+    setLabelShown(true)
+    if (hideTimer.current !== undefined) clearTimeout(hideTimer.current)
+    hideTimer.current = setTimeout(() => setLabelShown(false), 1600)
+  })
+  useEffect(() => () => clearTimeout(hideTimer.current), [])
+  // The label is the bar's own child (absolute, left of the button): a child of the 48-point button would be clipped
+  return (
+    <>
+      {isLabelShown ? (
+        <View style={{ background: p.inverse, cornerRadius: 10 }} layout={{ position: 'absolute', top: 10, right: 66, paddingHorizontal: 10, paddingVertical: 6 }}>
+          <T t="label" color={p.onInverse} numberOfLines={1}>{isValidated ? 'Validated' : 'Validate'}</T>
+        </View>
+      ) : null}
+      <View layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        <View
+          gestureRecognizers={[tap, hold]}
+          style={{ background: isValidated ? p.leafWash : p.blue, cornerRadius: 22, opacity: isDisabled ? 0.45 : 1 }}
+          layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+        >
+          <Icon name="check-check" size={21} color={isValidated ? p.leaf : p.onBlue} />
+        </View>
+      </View>
+    </>
   )
 }

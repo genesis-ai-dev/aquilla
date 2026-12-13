@@ -57,10 +57,10 @@ import { CommentsSheet, HistorySheet, LabelSheet, LineMenuSheet, OtherBiblesShee
 import {
   ChaptersSheet,
   ConfirmDeleteSheet,
-  ConnectionSheet,
   EditorSettingsSheet,
   ExportSheet,
   FileMenuSheet,
+  FileMoreSheet,
   ReadingTextSheet,
   SelectionMoreSheet,
   UndoHistorySheet,
@@ -143,9 +143,9 @@ export function App() {
           <Stack.Screen name="Chapters" component={ChaptersSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="ViewOptions" component={ViewOptionsSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="FileMenu" component={FileMenuSheet} options={sheet(sheetHeights.tall)} />
+          <Stack.Screen name="FileMore" component={FileMoreSheet} options={sheet(sheetHeights.half)} />
           <Stack.Screen name="Export" component={ExportSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="EditorSettings" component={EditorSettingsSheet} options={sheet(sheetHeights.tall)} />
-          <Stack.Screen name="Connection" component={ConnectionSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="UndoHistory" component={UndoHistorySheet} options={sheet(sheetHeights.half)} />
           <Stack.Screen name="SelectionMore" component={SelectionMoreSheet} options={sheet(sheetHeights.half)} />
           <Stack.Screen name="ReadingText" component={ReadingTextSheet} options={sheet(sheetHeights.short)} />

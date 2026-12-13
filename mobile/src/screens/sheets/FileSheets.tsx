@@ -9,13 +9,15 @@
 import { useState } from 'react'
 import { View } from 'nitro-ui-renderer'
 import { usePalette } from '../../design/aquilla'
-import { lineState, lineRef } from '../../data/types'
+import { lineState, lineRef, shortRef } from '../../data/types'
 import type { ProjectStore } from '../../data/store'
-import { useApp, useProject, useUi } from '../../app/state'
+import { useApp, useProject, useSession, useUi } from '../../app/state'
 import { useNav, type Nav } from '../../app/routes'
 import { Icon } from '../../ui/Icon'
 import { Avatar, BigButton, Dot, Pressable, Segmented } from '../../ui/parts'
-import { Group, GroupLabel, Hint, InfoCard, Row, SheetScreen, SwitchRow } from '../../ui/sheet'
+import { Group, GroupLabel, Hint, InfoCard, Row, SheetScreen, SheetSwitch, SwitchRow } from '../../ui/sheet'
+import { MenuItem, MenuSection, MenuSheet } from '../../ui/menu'
+import { ConnectionChipsInline } from '../connection'
 import { T } from '../../ui/T'
 import { copyLines } from '../common'
 import { byteSize, exportFile, type ExportFormat } from '../../data/export'
@@ -61,6 +63,10 @@ export function ChaptersSheet() {
       onClose={() => nav.goBack()}
       pinned={<BigButton icon="milestone" label="New milestone…" onPress={() => elsewhere(nav, 'New milestone', 'Milestones split a book into parts people can be assigned. Designed with project management (area 7).')} />}
     >
+      {/* Dec 12: the Live and Synced chips, as on the project screen */}
+      <View layout={{ marginHorizontal: 14, marginBottom: 10 }}>
+        <ConnectionChipsInline />
+      </View>
       {/* .stat — validated, translated, health */}
       <View layout={{ flexDirection: 'row', gap: 10, marginHorizontal: 14, marginBottom: 6 }}>
         {[
@@ -147,22 +153,8 @@ export function ViewOptionsSheet() {
   const file = store.file(ui.fileId)
   const hidden = store.chapterStats(ui.chapterId).hidden
   return (
+    // Opened from Editor settings (the laptop folds View options into it); the views are the bar's switcher now
     <SheetScreen title="View options" sub="How this file looks on this phone" onClose={() => nav.goBack()}>
-      <GroupLabel>Show</GroupLabel>
-      <Segmented
-        options={[
-          { key: 'text', label: 'Text' },
-          { key: 'media', label: 'Media' },
-          { key: 'transcribe', label: 'Transcribe' },
-          { key: 'agent', label: 'Agent' },
-        ]}
-        value={s.lens}
-        onChange={(lens) => {
-          if (lens !== 'text') uiStore.toast(`The ${lens === 'media' ? 'Media' : lens === 'transcribe' ? 'Transcribe' : 'Agent'} view is designed in ${lens === 'agent' ? 'area 9' : 'area 6'}.`)
-          else store.updateSettings({ lens })
-        }}
-        layout={{ marginHorizontal: 14 }}
-      />
       <GroupLabel>Languages</GroupLabel>
       <Group>
         <Row icon="languages" label="Translation" right={file.targetLanguage} rightIcon="chevron-right" onPress={() => elsewhere(nav, 'Change target language', `Project settings. ${store.can('assignWork') ? 'You can change this as a Maintainer.' : 'Only Maintainers can change these settings.'} Designed with settings.`)} />
@@ -223,10 +215,14 @@ export function ReadingTextSheet() {
 
 // ------------------------------------------------------------------ More (the file's menu)
 
+/**
+ * File options (Dec 12, Sam's note #5): the laptop's ⋯ File options, with its sections, order, names and icons —
+ * Editor tools, Run on this file, View & navigate, This file — as a compact menu, one line per item. Listen, Media,
+ * Library and Record the chapter live in the Media view now (the switcher's Media, then its ⋯), Undo history is the
+ * History button in the bar, and the rarer file actions sit behind "More file actions…".
+ */
 export function FileMenuSheet() {
   const store = useProject()
-  const audioCanRecord = useApp().audio.canRecord
-  const pal = usePalette()
   const [ui, uiStore] = useUi()
   const nav = useNav()
   const file = store.file(ui.fileId)
@@ -243,37 +239,24 @@ export function FileMenuSheet() {
       if (r.ok) uiStore.toast(`AI drafted ${plural(r.count ?? 0, 'line', 'lines')}. Review each one.`, { label: 'Undo', run: () => store.undo() })
       else uiStore.toast(r.reason)
     })
+  const noDraft = why(store, 'draftAI') ?? (emptyInFile.length === 0 ? 'Every line already has a translation.' : undefined)
   return (
-    <SheetScreen title={file.book} sub={store.project.name} onClose={() => nav.goBack()}>
-      <GroupLabel>View</GroupLabel>
-      <Group>
-        <Row tint={pal.plum} icon="headphones" label="Listen" sub="Play the chapter's recordings and approve them" onPress={() => close(() => nav.navigate('Listen', { lineId: store.chapterLines(ui.chapterId)[0]?.id ?? '' }))} />
-        <Row tint={pal.plum} icon="film" label="Media" sub="The chapter's recordings on a timeline, with its film" onPress={() => close(() => nav.navigate('Media', { chapterId: ui.chapterId }))} />
-        <Row tint={pal.plum} icon="book-marked" label="Library" sub="Voices and recordings for every project" onPress={() => close(() => nav.navigate('Library'))} />
-        <Row tint={pal.plum} icon="mic" label="Record the chapter" sub="Read it straight through in one take" disabledWhy={audioCanRecord ? undefined : 'Recording is for Contributors and up.'} onPress={() => close(() => nav.navigate('ReadThrough', { chapterId: ui.chapterId }))} />
-        <Row icon="sliders-horizontal" label="View options" onPress={() => close(() => nav.navigate('ViewOptions'))} />
-        <Row icon="history" label="Undo history" onPress={() => close(() => nav.navigate('UndoHistory'))} />
-        <Row icon="square-check" label="Select lines" onPress={() => close(() => uiStore.startSelecting())} />
-      </Group>
-      <GroupLabel>Editor tools</GroupLabel>
-      <Group>
-        <SwitchRow icon="wand-sparkles" label="Draft as you read" sub="AI drafts the next lines ahead of you" value={s.draftAsYouRead} onChange={(v) => store.updateSettings({ draftAsYouRead: v })} info="When you open a line, AI drafts the next few empty lines so they are ready. It needs a connection; offline it waits." />
-        <Row icon="list-checks" label="Check file" onPress={() => elsewhere(nav, 'Check file', 'A half sheet of flags (empty lines, numbers that differ from the source, repeated words); tapping a flag jumps to its line. Not built in this step.')} />
-        <Row icon="sliders-horizontal" label="Editor settings" onPress={() => close(() => nav.navigate('EditorSettings'))} />
-      </Group>
-      <GroupLabel>Run on this file</GroupLabel>
-      <Group>
-        <Row icon="sparkles" label="Draft next batch" right={plural(Math.min(10, emptyInFile.length), 'line', 'lines')} disabledWhy={why(store, 'draftAI') ?? (emptyInFile.length === 0 ? 'Every line already has a translation.' : undefined)} onPress={() => draft(emptyInFile.slice(0, 10).map((l) => l.id))} />
-        <Row icon="sparkles" label="Draft all" sub="You review every line after" disabledWhy={why(store, 'draftAI') ?? (emptyInFile.length === 0 ? 'Every line already has a translation.' : undefined)} onPress={() => draft(emptyInFile.map((l) => l.id))} />
-        <Row icon="square-check" label="Batch validate text…" disabledWhy={why(store, 'validate')} onPress={() => elsewhere(nav, 'Batch validate text', 'A full-height sheet: choose the chapter and which lines (all translated, only AI-checked, only yours). Not built in this step; Select lines → Validate works now.')} />
-      </Group>
-      <GroupLabel>Go to</GroupLabel>
-      <Group>
-        <Row
+    <MenuSheet>
+      <MenuSection title="Editor tools">
+        <MenuItem icon="wand-sparkles" label="Draft as you read" trailing={<SheetSwitch value={s.draftAsYouRead} onChange={(v) => store.updateSettings({ draftAsYouRead: v })} />} onPress={() => store.updateSettings({ draftAsYouRead: !s.draftAsYouRead })} />
+        <MenuItem icon="list-checks" label="Check file" onPress={() => elsewhere(nav, 'Check file', 'A half sheet of flags (empty lines, numbers that differ from the source, repeated words); tapping a flag jumps to its line. Not built in this step.')} />
+      </MenuSection>
+      <MenuSection title="Run on this file">
+        <MenuItem icon="sparkles" label="Draft next batch" right={plural(Math.min(10, emptyInFile.length), 'line', 'lines')} disabledWhy={noDraft} onPress={() => draft(emptyInFile.slice(0, 10).map((l) => l.id))} />
+        <MenuItem icon="sparkles" label="Draft all (review required)" disabledWhy={noDraft} onPress={() => draft(emptyInFile.map((l) => l.id))} />
+        <MenuItem icon="square-check" label="Batch validate text…" disabledWhy={why(store, 'validate')} onPress={() => elsewhere(nav, 'Batch validate text', 'A full-height sheet: choose the chapter and which lines (all translated, only AI-checked, only yours). Not built in this step; Select lines → Validate works now.')} />
+      </MenuSection>
+      <MenuSection title="View & navigate">
+        <MenuItem icon="settings" label="Editor settings" onPress={() => close(() => nav.navigate('EditorSettings'))} />
+        <MenuItem
           icon="arrow-right"
           label="Next unfinished"
-          right={nextLine ? lineRef(store.chapter(nextLine.chapterId), nextLine) : 'All validated'}
-          rightStrong
+          right={nextLine ? shortRef(store.chapter(nextLine.chapterId), nextLine) : 'All validated'}
           onPress={() =>
             close(() => {
               if (!nextLine) return
@@ -282,31 +265,61 @@ export function FileMenuSheet() {
             })
           }
         />
-      </Group>
-      <GroupLabel>This file</GroupLabel>
-      <Group>
-        <Row icon="info" label="File details" onPress={() => elsewhere(nav, 'File details', 'Who made the file, when, its source, size and history. Designed with the file list (area 1).')} />
-        <Row icon="pencil" label="Rename" disabledWhy={why(store, 'assignWork')} onPress={() => elsewhere(nav, 'Rename', 'A small sheet with the name field. Designed with the file list (area 1).')} />
-        <Row icon="layers" label="Move to corpus…" disabledWhy={why(store, 'assignWork')} onPress={() => elsewhere(nav, 'Move to corpus', 'Designed with the file list (area 1).')} />
-        <Row icon="users" label="Assign work" disabledWhy={why(store, 'assignWork')} onPress={() => elsewhere(nav, 'Assign work', "Task, scope, member, deadline and a note, with the phone's own date picker. Designed with project management (area 7).")} />
-        <Row icon="split" label="Segmentation…" disabledWhy={why(store, 'assignWork')} onPress={() => elsewhere(nav, 'Segmentation', 'How the source is cut into lines. Designed with import (area 2).')} />
-        <Row icon="list" label="Analyze word counts" onPress={() => elsewhere(nav, 'Analyze word counts', 'Word counts per chapter, with Export CSV that states its size and opens the share sheet. Not built in this step.')} />
-        <Row icon="refresh-cw" label="Refresh from source" disabledWhy={why(store, 'assignWork')} onPress={() => elsewhere(nav, 'Refresh from source', 'Brings in changes from the original file. Designed with import (area 2).')} />
-        <Row icon="download" label="Download original" right="1.1 MB" onPress={() => elsewhere(nav, 'Download original', 'Saves the original file you imported (1.1 MB) through the share sheet. Not built in this step.')} />
-        <Row
+        <MenuItem icon="book-open" label="Reading view" onPress={() => close(() => nav.navigate('Read'))} />
+      </MenuSection>
+      <MenuSection title="This file">
+        <MenuItem icon="info" label="File details" onPress={() => elsewhere(nav, 'File details', 'Who made the file, when, its source, size and history. Designed with the file list (area 1).')} />
+        <MenuItem
           icon="hard-drive-download"
-          label="Keep this file on this device"
+          label="Keep on this phone"
           right={s.keepFileOnDevice ? 'Kept' : size(file.sizeBytes)}
-          rightStrong={!s.keepFileOnDevice}
           onPress={() => {
             store.updateSettings({ keepFileOnDevice: !s.keepFileOnDevice })
             close(() => uiStore.toast(s.keepFileOnDevice ? 'This file will no longer be kept for offline use.' : 'Kept on this phone: it opens with no signal.'))
           }}
         />
-        <Row icon="file-output" label="Export…" onPress={() => close(() => nav.navigate('Export'))} />
-        <Row icon="trash-2" label="Delete" tone="danger" disabledWhy={why(store, 'deleteFile')} onPress={() => close(() => nav.navigate('ConfirmDelete'))} />
-      </Group>
-    </SheetScreen>
+        <MenuItem icon="download" label="Export" onPress={() => close(() => nav.navigate('Export'))} />
+        <MenuItem icon="ellipsis" label="More file actions…" onPress={() => close(() => nav.navigate('FileMore'))} />
+      </MenuSection>
+    </MenuSheet>
+  )
+}
+
+/** "More file actions…": the rest of the laptop's This file section, so File options fits on one screen. */
+export function FileMoreSheet() {
+  const store = useProject()
+  const session = useSession()
+  const [ui, uiStore] = useUi()
+  // The sample's three people, to see what a Contributor or Viewer sees (was in Connection and data)
+  const nextPerson = () => {
+    const order = ['alice', 'bob', 'vera']
+    store.actAs(order[(order.indexOf(store.me.id) + 1) % order.length]!)
+    uiStore.stopSelecting()
+  }
+  const nav = useNav()
+  const file = store.file(ui.fileId)
+  const close = (then?: () => void) => {
+    nav.goBack()
+    then?.()
+  }
+  return (
+    <MenuSheet title={file.book}>
+      <MenuSection title="This file">
+        <MenuItem icon="pencil" label="Rename" disabledWhy={why(store, 'assignWork')} onPress={() => elsewhere(nav, 'Rename', 'A small sheet with the name field. Designed with the file list (area 1).')} />
+        <MenuItem icon="layers" label="Move to corpus…" disabledWhy={why(store, 'assignWork')} onPress={() => elsewhere(nav, 'Move to corpus', 'Designed with the file list (area 1).')} />
+        <MenuItem icon="users" label="Assign work" disabledWhy={why(store, 'assignWork')} onPress={() => elsewhere(nav, 'Assign work', "Task, scope, member, deadline and a note, with the phone's own date picker. Designed with project management (area 7).")} />
+        <MenuItem icon="split" label="Segmentation…" disabledWhy={why(store, 'assignWork')} onPress={() => elsewhere(nav, 'Segmentation', 'How the source is cut into lines. Designed with import (area 2).')} />
+        <MenuItem icon="list" label="Analyze word counts" onPress={() => elsewhere(nav, 'Analyze word counts', 'Word counts per chapter, with Export CSV that states its size and opens the share sheet. Not built in this step.')} />
+        <MenuItem icon="refresh-cw" label="Refresh from source" disabledWhy={why(store, 'assignWork')} onPress={() => elsewhere(nav, 'Refresh from source', 'Brings in changes from the original file. Designed with import (area 2).')} />
+        <MenuItem icon="file-down" label="Download original" onPress={() => elsewhere(nav, 'Download original', 'Saves the original file you imported through the share sheet. Not built in this step.')} />
+        <MenuItem icon="trash-2" label="Delete" tone="danger" disabledWhy={why(store, 'deleteFile')} onPress={() => close(() => nav.navigate('ConfirmDelete'))} />
+      </MenuSection>
+      {session.server.kind === 'sample' ? (
+        <MenuSection title="Sample project only">
+          <MenuItem icon="user" label="Act as" right={store.me.name} onPress={nextPerson} />
+        </MenuSection>
+      ) : null}
+    </MenuSheet>
   )
 }
 
@@ -395,6 +408,9 @@ export function EditorSettingsSheet() {
   ]
   return (
     <SheetScreen title="Editor settings" sub="This file, on this phone" onClose={() => nav.goBack()}>
+      <Group>
+        <Row icon="sliders-horizontal" label="Languages, text size and more" rightIcon="chevron-right" onPress={() => nav.navigate('ViewOptions')} />
+      </Group>
       <GroupLabel>Show</GroupLabel>
       <Group>
         {switches.map(([key, label]) => (
@@ -429,71 +445,6 @@ function LowMemoryRow() {
 }
 
 // ------------------------------------------------------------------ connection and data
-
-export function ConnectionSheet() {
-  const p = usePalette()
-  const store = useProject()
-  const { session, isOnDisk } = useApp()
-  const [ui, uiStore] = useUi()
-  const nav = useNav()
-  const s = store.settings
-  const status = store.status
-  const file = store.file(ui.fileId)
-  const people = store.project.people
-  const headline =
-    status.kind === 'synced'
-      ? `Synced ${ago(status.at)}`
-      : status.kind === 'saving'
-        ? 'Saving…'
-        : status.kind === 'offline'
-          ? status.waiting === 0
-            ? 'Offline'
-            : `Offline, ${plural(status.waiting, 'change', 'changes')} waiting`
-          : "Couldn't send"
-  const dot = status.kind === 'synced' ? p.leaf : status.kind === 'saving' ? p.quiet : status.kind === 'offline' ? p.amber : p.red
-  const nextPerson = () => {
-    const order = ['alice', 'bob', 'vera']
-    const next = order[(order.indexOf(store.me.id) + 1) % order.length]!
-    store.actAs(next)
-    uiStore.stopSelecting()
-  }
-  const roleName = (r: string) => r[0]!.toUpperCase() + r.slice(1).replace(/_/g, ' ')
-  return (
-    <SheetScreen title="Connection and data" sub={`${file.book}, ${store.project.name}`} onClose={() => nav.goBack()}>
-      <InfoCard>
-        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Dot color={dot} size={10} />
-          <T t="bodyStrong" color={p.ink} layout={{ flex: 1 }}>{headline}</T>
-          <Pressable onPress={() => void store.syncNow()} layout={{ height: 36, justifyContent: 'center', paddingLeft: 8 }}>
-            <T t="bodyStrong" color={store.isOnline ? p.blue : p.quiet}>Sync now</T>
-          </Pressable>
-        </View>
-        <T t="hint" color={p.quiet}>Typing, validating and comments work offline and send later.</T>
-        {isOnDisk ? null : (
-          <T t="hint" color={p.red}>This phone's storage couldn't open, so your work stays only until the app closes. Stay online so it can send.</T>
-        )}
-      </InfoCard>
-      <GroupLabel>Mobile data</GroupLabel>
-      <Group>
-        <SwitchRow icon="signal" label="Save mobile data" sub="Other Bibles, pictures and audio load only when you ask" value={s.saveMobileData} onChange={(v) => store.updateSettings({ saveMobileData: v })} />
-        <Row icon="volume-2" label="Audio" sub="Only the part around what is playing" />
-      </Group>
-      <GroupLabel>On this phone</GroupLabel>
-      <Group>
-        <Row icon="hard-drive-download" label="Keep this file on this device" sub="Opens with no signal" right={s.keepFileOnDevice ? 'Kept' : size(file.sizeBytes)} rightStrong={!s.keepFileOnDevice} onPress={() => store.updateSettings({ keepFileOnDevice: !s.keepFileOnDevice })} />
-        <Row icon="smartphone" label="Space used by Aquilla" right={size(file.sizeBytes + 600_000)} />
-      </Group>
-      <Hint>An iPhone can’t tell Wi-Fi from mobile data, so Save mobile data stays on until you turn it off.</Hint>
-      <GroupLabel>{session.server.kind === 'sample' ? 'Sample project only' : 'Testing'}</GroupLabel>
-      <Group>
-        <SwitchRow icon="wifi-off" label="Pretend there is no signal" sub="To try working offline" value={session.pretendOffline} onChange={(v) => session.setPretendOffline(v)} />
-        {session.server.kind === 'sample' ? <Row icon="user" label="Act as" sub="See what a Contributor or Viewer sees" right={`${store.me.name} (${roleName(people.find((x) => x.id === store.me.id)?.role ?? '')})`} onPress={nextPerson} /> : null}
-      </Group>
-    </SheetScreen>
-  )
-}
-
-// ------------------------------------------------------------------ undo history, selection More, delete
 
 export function UndoHistorySheet() {
   const p = usePalette()

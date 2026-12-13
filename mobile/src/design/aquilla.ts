@@ -51,6 +51,9 @@ function palette(scheme: ColorScheme) {
     key: isDark ? '#5C5F66' : '#FFFFFF',
     leafWash: isDark ? 'rgba(79,199,138,0.14)' : 'rgba(17,128,74,0.12)',
     selection: isDark ? 'rgba(146,189,226,0.22)' : 'rgba(14,110,172,0.22)',
+    // The laptop's text progress colours (src/index.css --progress-text-validated / -translated): the dock's bar
+    progressValidated: isDark ? '#78C6FF' : '#3689DD',
+    progressTranslated: isDark ? '#346D9F' : '#9BC6EC',
     avatarC: '#C2577A',
     avatarA: '#3E7C6B',
     avatarV: '#7656C9',

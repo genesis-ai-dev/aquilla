@@ -509,25 +509,9 @@ export function DataSheet() {
   const kept = Object.entries(session.kept)
   const mb = (b: number) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : `${(b / 1e6).toFixed(1)} MB`)
   return (
-    <SheetScreen title="Connection and data" sub={session.server.label} onClose={() => nav.goBack()}>
-      <Group>
-        <Row
-          icon={session.canReach ? 'wifi' : 'cloud-off'}
-          label={session.canReach ? (waiting ? `Online, ${waiting} sending` : 'Online and up to date') : waiting ? `Offline, ${waiting} change${waiting === 1 ? '' : 's'} waiting` : 'Offline'}
-          sub={session.listsAt ? `Lists refreshed ${ago(session.listsAt)}` : undefined}
-          right={session.canReach ? 'Refresh' : undefined}
-          rightStrong
-          onPress={() => {
-            if (!session.canReach) return
-            void session.refresh()
-            void store?.syncNow()
-            ui.toast('Checking for changes…')
-          }}
-        />
-        <SwitchRow icon="cloud-off" label="Pretend to be offline" sub="Work keeps saving on the phone and sends when you turn this off" value={session.pretendOffline} onChange={(v) => session.setPretendOffline(v)} />
-        <SwitchRow icon="wifi" label="Save mobile data" sub="Recordings and films download on Wi-Fi only" value={session.prefs.saveMobileData} onChange={(v) => session.setPrefs({ saveMobileData: v })} />
-      </Group>
-      <GroupLabel>Kept on this phone</GroupLabel>
+    // Dec 12: the connection lives in the Live and Synced chips, Save mobile data in Preferences → Save data; this is
+    // the list of projects kept on this phone, opened from there
+    <SheetScreen title="Kept on this phone" sub={session.server.label} onClose={() => nav.goBack()}>
       <Group>
         {kept.map(([id, k]) => (
           <Row

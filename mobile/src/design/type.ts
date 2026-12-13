@@ -132,7 +132,18 @@ export const type = {
   mediaLink: t(fonts.grotBold, 17, 1.3), // .tl-hid ("1 hidden track")
   filmWords: t(fonts.litText, 21, 1.38), // .film-cap (words under the film)
   bigLine: t(fonts.litText, 25, 1.4), // .tl-big (the verse under the playhead, no film)
-  toolLabel: t(fonts.grotSemi, 14.5, 1.2), // .tl-dock b, .tl-tools b
+  toolLabel: t(fonts.grotSemi, 14.5, 1.2),
+  // Dec 12 (Sam's S23 notes): compact, laptop-shaped menus and bars — one short label per space
+  dockShort: t(fonts.litSemibold, 17, 1.15), // the dock's short chapter name ("Mark 1")
+  menuItem: t(fonts.grot, 16, 1.25), // File options: one line per item, no sub-lines
+  menuSection: t(fonts.grot, 13.5, 1.25), // File options' small section names
+  menuRight: t(fonts.grot, 14, 1.25),
+  switcher: t(fonts.grotSemi, 15, 1.2), // the view switcher's open view
+  cardTitle: t(fonts.grotSemi, 16, 1.25), // Import's radio cards and tiles
+  cardSub: t(fonts.grot, 13.5, 1.3),
+  chip: t(fonts.grotSemi, 14, 1.2), // Live / Synced chips
+  popTitle: t(fonts.grotBold, 16, 1.25), // the chips' popups
+ // .tl-dock b, .tl-tools b
 } satisfies Record<string, TypeStyle>
 
 export type TypeName = keyof typeof type

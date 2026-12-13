@@ -8,7 +8,7 @@
 import { useState } from 'react'
 import { useSafeAreaInsets, View } from 'nitro-ui-renderer'
 import { metrics, usePalette, useShadows } from '../design/aquilla'
-import { lineState, type Line } from '../data/types'
+import { lineState, shortChapterName, type Line } from '../data/types'
 import { passageText } from '../data/export'
 import { copyText } from '../native/phone'
 import type { ProjectStore } from '../data/store'
@@ -51,7 +51,20 @@ export function statusWords(store: ProjectStore, chapterId: string, p: ReturnTyp
   return { dot: p.red, words: "Couldn't send. Retry" }
 }
 
-/** .dock — Search, ‹ the chapter ›, More, floating at the bottom. The chapter name also says the save state. */
+/** The dock's chapter name: short ("Mark 1", "S1 · E7"); a long name the header already shows becomes its place. */
+export function dockName(store: ProjectStore, chapterId: string): string {
+  const chapter = store.chapter(chapterId)
+  const short = shortChapterName(chapter.title)
+  if (short.length <= 14) return short
+  const file = store.file(chapter.fileId)
+  return file.chapterIds.length > 1 ? `Part ${file.chapterIds.indexOf(chapterId) + 1}` : `All ${store.chapterLines(chapterId).filter((l) => l.kind === 'verse').length} lines`
+}
+
+/**
+ * .dock (Dec 12, Sam's note #9) — Search, ‹, the chapter's short name with its ⌄, ›, ⋯. Under the name a thin bar
+ * instead of words: validated in the laptop's dark blue, translated in its light blue (the full numbers are in the
+ * chapter list). Sync state lives in the Live and Synced chips; only a failed send shows here, as a red dot.
+ */
 export function Dock() {
   const p = usePalette()
   const shadows = useShadows()
@@ -60,8 +73,10 @@ export function Dock() {
   const [ui] = useUi()
   const nav = useNav()
   const step = useChapterStep()
-  const chapter = store.chapter(ui.chapterId)
-  const status = statusWords(store, ui.chapterId, p)
+  const stats = store.chapterStats(ui.chapterId)
+  const validated = stats.total ? stats.validated / stats.total : 0
+  const translated = stats.total ? (stats.translated + stats.ai) / stats.total : 0
+  const failed = store.status.kind === 'failed'
   // Swipe on the chapter name: left = next chapter, right = previous
   const swipe = usePan('x', {
     onEnd(dx, _dy, vx, _vy, _v, cancelled) {
@@ -73,22 +88,29 @@ export function Dock() {
   return (
     <View
       style={{ background: p.dock, cornerRadius: metrics.dockRadius, boxShadow: shadows.float }}
-      layout={{ position: 'absolute', left: 12, right: 12, bottom: insets.bottom + metrics.dockBottom, height: metrics.dockHeight, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 9, gap: 2 }}
+      layout={{ position: 'absolute', left: 12, right: 12, bottom: insets.bottom + metrics.dockBottom, height: metrics.dockHeight, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, gap: 4 }}
     >
       <DockButton icon="search" onPress={() => nav.navigate('Search', {})} />
       <DockButton icon="chevron-left" narrow onPress={step.prev} />
-      <View gestureRecognizers={[swipe]} layout={{ flex: 1, minWidth: 0, alignItems: 'center' }}>
-        <Pressable onPress={() => nav.navigate('Chapters')} layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-          <T t="dockChapter" color={p.ink} numberOfLines={1}>{chapter.title}</T>
-          <Icon name="chevron-down" size={17} color={p.quiet} />
+      <View gestureRecognizers={[swipe]} layout={{ flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center' }}>
+        <Pressable onPress={() => nav.navigate('Chapters')} layout={{ alignItems: 'center', paddingHorizontal: 6, paddingVertical: 6 }}>
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+            <T t="dockShort" color={p.ink} numberOfLines={1} layout={{ flexShrink: 1 }}>{dockName(store, ui.chapterId)}</T>
+            <Icon name="chevron-down" size={15} color={p.quiet} />
+          </View>
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 6 }}>
+            <View style={{ background: p.track, cornerRadius: 2 }} layout={{ width: 86, height: 4, flexDirection: 'row', overflow: 'hidden' }}>
+              <View style={{ background: p.progressValidated }} layout={{ width: `${validated * 100}%` }} />
+              <View style={{ background: p.progressTranslated }} layout={{ width: `${translated * 100}%` }} />
+            </View>
+          </View>
         </Pressable>
-        <Pressable
-          onPress={() => (store.status.kind === 'failed' ? void store.syncNow() : nav.navigate('Connection'))}
-          layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 3 }}
-        >
-          <Dot color={status.dot} />
-          <T t="dockSub" color={p.quiet} numberOfLines={1}>{status.words}</T>
-        </Pressable>
+        {failed ? (
+          // Sending failed: a red dot on the bar; tapping it tries again (the Synced chip says what went wrong)
+          <Pressable onPress={() => void store.syncNow()} layout={{ position: 'absolute', right: 0, top: 6, width: 24, height: 24, alignItems: 'center', justifyContent: 'center' }}>
+            <Dot color={p.red} size={9} />
+          </Pressable>
+        ) : null}
       </View>
       <DockButton icon="chevron-right" narrow onPress={step.next} />
       <DockButton icon="ellipsis" onPress={() => nav.navigate('FileMenu')} />
@@ -99,8 +121,8 @@ export function Dock() {
 function DockButton({ icon, onPress, narrow }: { icon: IconName; onPress?: () => void; narrow?: boolean }) {
   const p = usePalette()
   return (
-    <Pressable onPress={onPress} isDisabled={!onPress} pressedScale={0.9} style={{ cornerRadius: 18, opacity: onPress ? 1 : 0.35 }} layout={{ width: narrow ? 40 : 48, height: 48, alignItems: 'center', justifyContent: 'center' }}>
-      <Icon name={icon} size={24} color={narrow ? p.quiet : p.ink} />
+    <Pressable onPress={onPress} isDisabled={!onPress} pressedScale={0.9} style={{ cornerRadius: 18, opacity: onPress ? 1 : 0.35 }} layout={{ width: narrow ? 42 : 46, height: 48, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+      <Icon name={icon} size={narrow ? 22 : 23} color={narrow ? p.quiet : p.ink} />
     </Pressable>
   )
 }

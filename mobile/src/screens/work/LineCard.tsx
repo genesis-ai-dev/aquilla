@@ -3,7 +3,7 @@
 //   tap → the full-screen editor (⋯ → Edit translation)
 //   long-press a half → that half's ⋯ sheet (the ⋯ buttons)
 //   swipe right → validate / remove my validation (the state words in the footer)
-//   swipe left → Comment and More (the comment count and the ⋯)
+//   swipe left → Comment (Dec 12: only Comment; each half already has its own ⋯)
 
 import { createContext, useContext, useEffect, useRef, useSyncExternalStore } from 'react'
 import { AnimationCurve, View, type ViewRef } from 'nitro-ui-renderer'
@@ -58,7 +58,8 @@ function useActions() {
 }
 
 const SWIPE_VALIDATE = 110
-const SWIPE_OPEN = 184
+/** Comment's width (84) and its gap. */
+const SWIPE_OPEN = 92
 
 const STATE_WORDS: Record<LineState, { icon: IconName; words: string }> = {
   validated: { icon: 'check-check', words: 'Validated' },
@@ -132,17 +133,13 @@ export function LineCard({ d }: { d: CardData }) {
           <Icon name="message-square-plus" size={24} color={p.onBlue} />
           <T t="state" color={p.onBlue}>Comment</T>
         </Pressable>
-        <Pressable onPress={() => a.menu(id, 'target')} style={{ background: p.slate, cornerRadius: metrics.cardRadius }} layout={{ width: 84, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-          <Icon name="ellipsis" size={24} color={p.paper} />
-          <T t="state" color={p.paper}>More</T>
-        </Pressable>
       </View>
 
       {/* The card */}
       <View
         ref={card}
-        style={{ background: p.paper, cornerRadius: metrics.cardRadius, boxShadow: shadows.card, borderColor: ring ? p.blue : undefined }}
-        layout={{ overflow: 'hidden', borderWidth: ring ? 2.5 : 0 }}
+        style={{ background: p.paper, cornerRadius: metrics.cardRadius, boxShadow: shadows.card }}
+        layout={{ overflow: 'hidden' }}
       >
         {/* Source half */}
         <View gestureRecognizers={[tapSource, holdSource]} style={{ background: sourceFill }} layout={{ paddingTop: 14, paddingBottom: 14, paddingLeft: 18, paddingRight: 6 }}>
@@ -228,6 +225,9 @@ export function LineCard({ d }: { d: CardData }) {
             </View>
           )}
         </View>
+        {/* The selected ring (Dec 12, note #4): drawn last, on top of both halves and following the card's rounded
+            corners. As the card's own border it sat under the filled halves, whose square corners cut it off. */}
+        {ring ? <View style={{ borderColor: p.blue, cornerRadius: metrics.cardRadius }} layout={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, borderWidth: 2.5 }} /> : null}
       </View>
     </View>
   )

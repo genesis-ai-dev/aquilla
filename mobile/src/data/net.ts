@@ -199,6 +199,24 @@ export function checkConnection(): Promise<boolean> {
   return probing
 }
 
+/**
+ * The Live chip's Ping: how long the sync server's /health takes to answer now, in ms; undefined with no server (the
+ * sample) or no answer. A real answer also counts as being back online.
+ */
+export async function measurePing(): Promise<number | undefined> {
+  if (!probeUrl) return undefined
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined
+  const started = Date.now()
+  try {
+    await within(fetcher(probeUrl, { method: 'GET', headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' }, signal: controller?.signal }), PROBE_TIMEOUT_MS, controller)
+    reached(true)
+    return Date.now() - started
+  } catch {
+    reached(false)
+    return undefined
+  }
+}
+
 export async function request<T>(url: string, o: RequestOptions = {}): Promise<{ status: number; data: T; etag?: string | null }> {
   const method = o.method ?? 'GET'
   const retries = o.retries ?? (method === 'GET' ? 2 : 0)

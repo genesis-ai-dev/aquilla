@@ -41,6 +41,14 @@ export function MediaMenuSheet() {
       ) : (
         <Hint>{`This chapter has no film or timed original, so each line lasts as long as its recording (${total('recordings')} in all).`}</Hint>
       )}
+      {/* Dec 12 (lane A): what the chapter ⋯ used to hold for audio lives in Media now, as on the laptop. Lane B may
+          move these into the Media screen itself (the play bar, Panels → Library, recording). */}
+      <GroupLabel>Listen and record</GroupLabel>
+      <Group>
+        <Row tint={p.plum} icon="headphones" label="Listen" sub="Play the chapter's recordings and approve them" onPress={() => { nav.goBack(); nav.navigate('Listen', { lineId: lines[0]?.id ?? '' }) }} />
+        <Row tint={p.plum} icon="mic" label="Record the chapter" sub="Read it straight through in one take" disabledWhy={audio.canRecord ? undefined : 'Recording is for Contributors and up.'} onPress={() => { nav.goBack(); nav.navigate('ReadThrough', { chapterId }) }} />
+        <Row tint={p.plum} icon="library" label="Library" sub="Voices and recordings for every project" onPress={() => { nav.goBack(); nav.navigate('Library') }} />
+      </Group>
       <GroupLabel>Film and sources</GroupLabel>
       <Group>
         {film ? <Row icon="film" label={film.name} sub={`Playback only · ${sizeWords(film.sizeBytes)} · ${fmtClock(film.durationSec)}`} /> : <Row icon="film" label="No film" sub="This chapter has no film" />}

@@ -1031,6 +1031,8 @@ export const pt: Catalog = {
   "editor.batchFile.confirmDraft": "Criar rascunho",
   "editor.batchBooks.section": "Livros",
   "editor.batchBooks.goToCell": "Ir para a célula",
+  "editor.batchBooks.workInBook": "{name} ainda precisa de trabalho",
+  "editor.batchBooks.afterImport": "Validar livros importados",
   "editor.batchBooks.validateTitle": "Validar livros",
   "editor.batchBooks.draftTitle": "Redigir livros",
   "editor.batchBooks.description": "Cada livro marcado entra por inteiro. Para limitar um livro a um capítulo, abra esse livro e use o menu do arquivo.",

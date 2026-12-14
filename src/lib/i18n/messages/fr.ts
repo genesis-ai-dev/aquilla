@@ -1020,6 +1020,8 @@ export const fr: Catalog = {
   "editor.batchFile.confirmDraft": "Rédiger",
   "editor.batchBooks.section": "Livres",
   "editor.batchBooks.goToCell": "Aller à la cellule",
+  "editor.batchBooks.workInBook": "{name} nécessite encore du travail",
+  "editor.batchBooks.afterImport": "Valider les livres importés",
   "editor.batchBooks.validateTitle": "Valider des livres",
   "editor.batchBooks.draftTitle": "Rédiger des livres",
   "editor.batchBooks.description": "Chaque livre coché est inclus en entier. Pour limiter un livre à un chapitre, ouvrez ce livre et utilisez son menu de fichier.",

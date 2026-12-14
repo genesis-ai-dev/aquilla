@@ -1035,6 +1035,8 @@ export const sw: Catalog = {
   "editor.batchFile.confirmDraft": "Andika rasimu",
   "editor.batchBooks.section": "Vitabu",
   "editor.batchBooks.goToCell": "Nenda kwenye seli",
+  "editor.batchBooks.workInBook": "{name} bado inahitaji kazi",
+  "editor.batchBooks.afterImport": "Thibitisha vitabu vilivyoingizwa",
   "editor.batchBooks.validateTitle": "Thibitisha vitabu",
   "editor.batchBooks.draftTitle": "Andaa rasimu za vitabu",
   "editor.batchBooks.description": "Kila kitabu unachochagua kinajumuishwa kizima. Ili kuweka kitabu kimoja kwenye sura moja, fungua kitabu hicho utumie menyu yake ya faili.",

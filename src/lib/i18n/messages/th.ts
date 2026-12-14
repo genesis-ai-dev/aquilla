@@ -1034,6 +1034,8 @@ export const th: Catalog = {
   "editor.batchFile.confirmDraft": "ร่าง",
   "editor.batchBooks.section": "หนังสือ",
   "editor.batchBooks.goToCell": "ไปที่เซลล์",
+  "editor.batchBooks.workInBook": "{name} ยังต้องดำเนินการต่อ",
+  "editor.batchBooks.afterImport": "ตรวจรับรองพระธรรมที่นำเข้า",
   "editor.batchBooks.validateTitle": "ตรวจสอบยืนยันหนังสือ",
   "editor.batchBooks.draftTitle": "ร่างหนังสือ",
   "editor.batchBooks.description": "หนังสือที่เลือกจะถูกรวมทั้งเล่ม หากต้องการจำกัดเล่มหนึ่งไว้แค่บทเดียว ให้เปิดเล่มนั้นแล้วใช้เมนูไฟล์",

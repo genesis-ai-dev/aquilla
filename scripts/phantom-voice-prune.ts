@@ -125,14 +125,29 @@ export function settingsBackupPath(dir: string, projectId: string, version: numb
 export const CANDIDATE_NAME_PATTERN =
   '^[[:space:]]*([1-3]{0,1}[A-Za-z]{2,3} +[0-9]+:[0-9]+|[0-9]{1,3}[A-Za-z]{0,1}[[:space:]]*([-–][[:space:]]*[0-9]{1,3}[A-Za-z]{0,1}){0,1}[[:space:]]*$)'
 
+// AQU-2940: a project's voices are rows once it has moved, so the pre-filter
+// reads both places. Only this query reads storage directly; the plan and the
+// write go through `loadProjectSettings` / `patchProjectSettingsShared`, which
+// see one library wherever it is stored. The pattern is bound once, as `pat`.
 export const CANDIDATE_SQL = `SELECT ps.project_id, p.name AS project_name
     FROM project_settings ps
     LEFT JOIN projects p ON p.id = ps.project_id
-   WHERE jsonb_typeof(ps.settings::jsonb -> 'ttsSettings' -> 'voices') = 'array'
-     AND EXISTS (
-       SELECT 1
-         FROM jsonb_array_elements(ps.settings::jsonb -> 'ttsSettings' -> 'voices') v
-        WHERE v ->> 'name' ~ ?
+    CROSS JOIN (SELECT ?::text AS pattern) pat
+   WHERE (
+       EXISTS (
+         SELECT 1
+           FROM jsonb_array_elements(
+                  CASE WHEN jsonb_typeof(ps.settings::jsonb -> 'ttsSettings' -> 'voices') = 'array'
+                       THEN ps.settings::jsonb -> 'ttsSettings' -> 'voices'
+                       ELSE '[]'::jsonb END
+                ) v
+          WHERE v ->> 'name' ~ pat.pattern
+       )
+       OR EXISTS (
+         SELECT 1
+           FROM project_tts_voices tv
+          WHERE tv.project_id = ps.project_id AND tv.voice ->> 'name' ~ pat.pattern
+       )
      )`
 
 export interface CandidateRow {

@@ -17,6 +17,7 @@
 // cleanup deletes and the copy never restores.
 
 import type { AquillaDb } from "../shim/postgres"
+import { isUndefinedTableError } from "./tts-settings-rows"
 
 export type GcNamespace = "audio" | "voice" | "artifact"
 
@@ -209,6 +210,26 @@ export async function loadVoiceRefs(db: AquillaDb, projectId: string): Promise<S
     .bind(projectId)
     .all<{ ref: string }>()
   for (const r of voices.results ?? []) if (r.ref) refs.add(r.ref)
+
+  // AQU-2940: a project's voices are rows once it has moved, and the document
+  // then holds only the voices that could not be rows. Both are read: a clip
+  // missed here is a clip the sweep deletes.
+  try {
+    const rowVoices = await db
+      .prepare(
+        `SELECT DISTINCT r.ref
+           FROM project_tts_voices v,
+                LATERAL (VALUES (v.voice->>'designPreviewAudioId'), (v.voice->>'referenceAudioId')) AS r(ref)
+          WHERE v.project_id = ? AND r.ref IS NOT NULL`,
+      )
+      .bind(projectId)
+      .all<{ ref: string }>()
+    for (const r of rowVoices.results ?? []) if (r.ref) refs.add(r.ref)
+  } catch (err) {
+    // The table is not there yet (worker deployed before migration 0226): no
+    // project has rows, so the document above is the whole library.
+    if (!isUndefinedTableError(err)) throw err
+  }
 
   // And any take that records the voices/ clip it was made from, so "revert
   // to source" keeps working.

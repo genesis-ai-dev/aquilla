@@ -3,7 +3,7 @@
 // a field keeps NitroUI's plain look, and Copy or Share says it couldn't, rather than crashing the screen.
 
 import { PhoneNative, type TextInputStyle } from 'app-phonenative'
-import type { TextInputRef } from 'nitro-ui-renderer'
+import type { TextInputRef, ViewRef } from 'nitro-ui-renderer'
 import { restrictWord, type PhoneData } from '../data/dataSaver'
 
 let native: PhoneNative | null | undefined
@@ -104,10 +104,22 @@ export function shareText(text: string, title?: string): boolean {
   }
 }
 
-/** Password, email or number field (NitroUI's field has no such props). False = it stays a plain text field. */
-export function setInputKind(input: TextInputRef, kind: 'password' | 'email' | 'number' | 'text'): boolean {
+/**
+ * Password, email or number field (NitroUI's field has no such props). 'password-shown' is a password field showing
+ * its letters (the eye button). False = it stays a plain text field.
+ */
+export function setInputKind(input: TextInputRef, kind: 'password' | 'password-shown' | 'email' | 'number' | 'text'): boolean {
   try {
     return phone()?.setInputKind(input, kind) ?? false
+  } catch {
+    return false
+  }
+}
+
+/** What a screen reader says for a view, such as an icon-only button. False = it couldn't. */
+export function setViewLabel(view: ViewRef, label: string): boolean {
+  try {
+    return phone()?.setViewLabel(view, label) ?? false
   } catch {
     return false
   }

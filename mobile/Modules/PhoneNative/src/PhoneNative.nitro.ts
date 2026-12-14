@@ -1,5 +1,5 @@
 import { Android, iOS, type HybridObject } from 'nitro-core'
-import type { TextInput } from 'nitro-ui-renderer/hybrids'
+import type { TextInput, View } from 'nitro-ui-renderer/hybrids'
 
 export * from '#nitro/PhoneNative'
 
@@ -69,8 +69,12 @@ export declare class PhoneNative extends HybridObject {
   /**
    * What a mounted TextInput is for: 'password' hides the letters, 'email' and 'number' bring up the matching
    * keyboard, 'text' is the plain field. NitroUI 0.3.0's TextInput has no such props (sign-in, the PIN fallback).
+   * 'password-shown' is a password field showing its letters (the eye button); switching between the two keeps
+   * the keyboard and the caret where they are.
    */
   setInputKind(input: TextInput, kind: string): boolean
+  /** What a screen reader says for a mounted view (an icon-only button). NitroUI 0.3.0 has no accessibility props. */
+  setViewLabel(view: View, label: string): boolean
   /** Puts plain text on the system clipboard. */
   copyText(text: string): void
   /** Opens the system share sheet with plain text. */

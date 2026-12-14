@@ -14,12 +14,29 @@ final class HybridPhoneNative: HybridPhoneNativeSpec {
   // Sign-in fields and the PIN fallback: NitroUI 0.3.0's TextInput has no secure or keyboard props
   func setInputKind(input: (any HybridTextInputSpec), kind: String) throws -> Bool {
     guard let field = input.view as? UITextField else { return false }
-    field.isSecureTextEntry = kind == "password"
+    if kind == "password" || kind == "password-shown" {
+      // Show/hide keeps the keyboard and the caret where they are
+      let caret = field.selectedTextRange
+      field.isSecureTextEntry = kind == "password"
+      field.keyboardType = .default
+      field.selectedTextRange = caret
+      return true
+    }
+    field.isSecureTextEntry = false
     switch kind {
     case "email": field.keyboardType = .emailAddress; field.autocapitalizationType = .none
     case "number": field.keyboardType = .numberPad
     default: field.keyboardType = .default
     }
+    return true
+  }
+
+  func setViewLabel(view: (any HybridViewSpec), label: String) throws -> Bool {
+    guard let owner = view as? any NitroUIRenderer.View else { return false }
+    let target: UIView = owner.view
+    target.isAccessibilityElement = true
+    target.accessibilityLabel = label
+    target.accessibilityTraits = .button
     return true
   }
 

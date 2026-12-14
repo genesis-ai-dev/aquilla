@@ -21,6 +21,7 @@ import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.os.Build
 import android.text.InputType
+import android.text.method.PasswordTransformationMethod
 import android.util.TypedValue
 import android.widget.EditText
 import android.net.Uri
@@ -34,6 +35,7 @@ import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.AssetFonts
 import com.margelo.nitro.renderer.HybridTextInputSpec
+import com.margelo.nitro.renderer.HybridViewSpec
 import com.margelo.nitro.renderer.NativeView
 import java.io.File
 import java.net.HttpURLConnection
@@ -92,6 +94,19 @@ class HybridPhoneNative : HybridPhoneNativeSpec() {
     val native = input as? NativeView ?: return false
     val view = native.nativeState.view as? EditText ?: return false
     val typeface = view.typeface
+    if (kind == "password" || kind == "password-shown") {
+      // Show/hide swaps only how the letters are drawn: the input type (and so the keyboard) and the caret stay put
+      val start = view.selectionStart
+      val end = view.selectionEnd
+      val password = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+      if (view.inputType != password) view.inputType = password
+      view.transformationMethod = if (kind == "password") PasswordTransformationMethod.getInstance() else null
+      view.typeface = typeface
+      val length = view.text?.length ?: 0
+      if (start >= 0 && end >= 0) view.setSelection(start.coerceIn(0, length), end.coerceIn(0, length))
+      native.nativeState.layoutNode.markDirty()
+      return true
+    }
     view.inputType = when (kind) {
       "password" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
       "email" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
@@ -101,6 +116,14 @@ class HybridPhoneNative : HybridPhoneNativeSpec() {
     // Changing the input type resets the face on some versions; keep the app's font
     view.typeface = typeface
     native.nativeState.layoutNode.markDirty()
+    return true
+  }
+
+  override fun setViewLabel(view: HybridViewSpec, label: String): Boolean {
+    val native = view as? NativeView ?: return false
+    val target = native.nativeState.view
+    target.contentDescription = label
+    target.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
     return true
   }
 

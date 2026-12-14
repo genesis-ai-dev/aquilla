@@ -4,13 +4,14 @@
 // list parts Home and a project's page share (.sec, .panel, .lrow, the progress bars). Each is named after the
 // mock-up's CSS class.
 
-import { Children, Fragment, useLayoutEffect, useRef, type ReactNode } from 'react'
-import { ScrollView, ScrollViewContent, type TextInputRef, type ViewProps, useKeyboardInset, useSafeAreaInsets, View, type ColorValue } from 'nitro-ui-renderer'
+import { Children, Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { ScrollView, ScrollViewContent, type TextInputRef, type ViewProps, type ViewRef, useKeyboardInset, useSafeAreaInsets, View, type ColorValue } from 'nitro-ui-renderer'
 import { metrics, usePalette, useShadows } from '../design/aquilla'
 import { useApp, useSession, useUpdates } from '../app/state'
 import { Icon, type IconName } from './Icon'
 import { Input } from './Input'
-import { setCaret, setInputKind } from '../native/phone'
+import { setCaret, setInputKind, setViewLabel } from '../native/phone'
+import { reveal } from './reveal'
 import { Pressable, RoundButton } from './parts'
 import { T } from './T'
 
@@ -277,7 +278,8 @@ export function useToaster() {
 
 /**
  * A one-line field that follows `value` (NitroUI's field keeps its own text; this sets it when the value changes
- * from outside, such as Clear). `secure` hides the letters (passwords).
+ * from outside, such as Clear). `secure` hides the letters (passwords); `shown` shows a secure field's letters again
+ * (the eye button), keeping the keyboard and the caret where they are.
  */
 export function Field({
   value,
@@ -285,6 +287,7 @@ export function Field({
   placeholder,
   layout,
   secure,
+  shown,
   keyboard,
   onSubmit,
   autoFocus,
@@ -294,6 +297,7 @@ export function Field({
   placeholder?: string
   layout?: ViewProps['layout']
   secure?: boolean
+  shown?: boolean
   keyboard?: 'email' | 'number'
   onSubmit?: () => void
   autoFocus?: boolean
@@ -311,9 +315,11 @@ export function Field({
     else setCaret(input, value.length)
   }, [value])
   useLayoutEffect(() => {
-    if (ref.current && (secure || keyboard)) setInputKind(ref.current, secure ? 'password' : (keyboard ?? 'text'))
+    if (ref.current && (secure || keyboard)) setInputKind(ref.current, secure ? reveal(!!shown).kind : (keyboard ?? 'text'))
+  }, [secure, shown, keyboard])
+  useLayoutEffect(() => {
     if (autoFocus) setTimeout(() => ref.current?.focus(), 250)
-  }, [autoFocus, secure, keyboard])
+  }, [autoFocus])
   void onSubmit
   return (
     <Input
@@ -344,15 +350,35 @@ export function Field({
 
 /** .tin — a field with a border on its own line, with a label above (.flabel). */
 /** `compact` is the tighter one for pages that should fit on one screen (sign-in). */
+/** A `secure` field has the eye button at its right end: hidden by default, a tap shows the letters. */
 export function LabeledField(props: { label: string; value: string; onChange: (v: string) => void; placeholder?: string; secure?: boolean; keyboard?: 'email' | 'number'; onSubmit?: () => void; autoFocus?: boolean; compact?: boolean }) {
   const p = usePalette()
   const c = props.compact
+  const [shown, setShown] = useState(false)
   return (
     <View>
       <T t="section" color={p.quiet} layout={{ marginTop: c ? 8 : 14, marginBottom: c ? 4 : 6, marginHorizontal: 4 }}>{props.label}</T>
-      <View style={{ background: p.paper, borderColor: p.line, cornerRadius: c ? 14 : 16 }} layout={{ minHeight: c ? 46 : 52, borderWidth: 1.5, paddingHorizontal: 14, justifyContent: 'center' }}>
-        <Field value={props.value} onChange={props.onChange} placeholder={props.placeholder} secure={props.secure} keyboard={props.keyboard} onSubmit={props.onSubmit} autoFocus={props.autoFocus} layout={{ minHeight: c ? 42 : 48 }} />
+      <View style={{ background: p.paper, borderColor: p.line, cornerRadius: c ? 14 : 16 }} layout={{ minHeight: c ? 46 : 52, borderWidth: 1.5, paddingLeft: 14, paddingRight: props.secure ? 2 : 14, flexDirection: 'row', alignItems: 'center' }}>
+        <Field value={props.value} onChange={props.onChange} placeholder={props.placeholder} secure={props.secure} shown={shown} keyboard={props.keyboard} onSubmit={props.onSubmit} autoFocus={props.autoFocus} layout={{ flex: 1, minWidth: 0, minHeight: c ? 42 : 48 }} />
+        {props.secure ? <RevealButton shown={shown} onPress={() => setShown(!shown)} size={c ? 42 : 48} /> : null}
       </View>
+    </View>
+  )
+}
+
+/** The eye at the end of a password field: "Show password" / "Hide password" for screen readers, as on the laptop. */
+function RevealButton({ shown, onPress, size }: { shown: boolean; onPress: () => void; size: number }) {
+  const p = usePalette()
+  const r = reveal(shown)
+  const ref = useRef<ViewRef | null>(null)
+  useLayoutEffect(() => {
+    if (ref.current) setViewLabel(ref.current, r.label)
+  }, [r.label])
+  return (
+    <View ref={ref} layout={{ width: size, height: size, flexShrink: 0 }}>
+      <Pressable onPress={onPress} pressedScale={0.9} layout={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+        <Icon name={r.icon} size={20} color={p.quiet} />
+      </Pressable>
     </View>
   )
 }

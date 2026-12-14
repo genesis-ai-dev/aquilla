@@ -14,6 +14,7 @@ import { withCors } from "../cors"
 import { r2KeyPrefix, type AudioEnv } from "../audio"
 import { verifyTokenForDoc, verifyTokenForProject, type SyncTokenClaims } from "../auth"
 import { ROLE } from "./role-policy"
+import { liveWriteGrantRefusal } from "./membership"
 import { artifactBindingConflictColumn, laneIdResolveBindingBinds, laneIdResolveBindingSql } from "./lane-id-sql"
 import {
   MAX_BUFFERED_SOURCE_ARTIFACT_BYTES,
@@ -158,6 +159,10 @@ async function handleSourceBindingRequest(
     return roleTooLowResponse(request, 'role too low for artifact binding', auth.claims)
   }
 
+  // [Pen test 2026-12-14] Still a member NOW, not only at mint time.
+  const revoked = await liveWriteGrantRefusal(env.AQUILLA_PG, auth.claims, ROLE.PROJECT_LEAD)
+  if (revoked) return withCors(new Response(revoked, { status: 403 }), request)
+
   let body: Record<string, unknown>
   try {
     const parsed = await request.json() as unknown
@@ -240,6 +245,10 @@ async function handleBatchSourceBindingRequest(
   if (auth.claims.role < ROLE.PROJECT_LEAD) {
     return roleTooLowResponse(request, 'role too low for artifact binding', auth.claims)
   }
+
+  // [Pen test 2026-12-14] Still a member NOW, not only at mint time.
+  const revoked = await liveWriteGrantRefusal(env.AQUILLA_PG, auth.claims, ROLE.PROJECT_LEAD)
+  if (revoked) return withCors(new Response(revoked, { status: 403 }), request)
 
   let body: Record<string, unknown>
   try {
@@ -390,6 +399,10 @@ export async function handleSourceUploadRequest(
   if (auth.claims.role < ROLE.PROJECT_LEAD) {
     return roleTooLowResponse(request, "role too low for source upload", auth.claims)
   }
+
+  // [Pen test 2026-12-14] Still a member NOW, not only at mint time.
+  const revoked = await liveWriteGrantRefusal(env.AQUILLA_PG, auth.claims, ROLE.PROJECT_LEAD)
+  if (revoked) return withCors(new Response(revoked, { status: 403 }), request)
 
   const format = request.headers.get("X-Source-Format")?.trim().toLowerCase() ?? ""
   if (!/^[a-z0-9][a-z0-9+._-]{0,63}$/.test(format)) {

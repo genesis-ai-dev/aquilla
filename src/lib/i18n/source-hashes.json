@@ -9795,7 +9795,11 @@
     "editor.station.tooQuiet": "31000b7f826a59e6",
     "editor.station.tooQuietWhyLabel": "bfb503e0831a2f56",
     "editor.station.tooQuietWhy": "eda6a526dc4dad99",
-    "editor.evenOut.shortNote": "75b1b9c1f98e9962"
+    "editor.evenOut.shortNote": "75b1b9c1f98e9962",
+    "nav.help.courses": "aaad9d92e6b47727",
+    "editor.batchBooks.goToCell": "0face2a902c1aedb",
+    "editor.batchBooks.workInBook": "2790878731fbb670",
+    "editor.batchBooks.afterImport": "fcab2c642a1038c5"
   },
   "my": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -19570,7 +19574,11 @@
     "editor.station.tooQuiet": "31000b7f826a59e6",
     "editor.station.tooQuietWhyLabel": "bfb503e0831a2f56",
     "editor.station.tooQuietWhy": "eda6a526dc4dad99",
-    "editor.evenOut.shortNote": "75b1b9c1f98e9962"
+    "editor.evenOut.shortNote": "75b1b9c1f98e9962",
+    "nav.help.courses": "aaad9d92e6b47727",
+    "editor.batchBooks.goToCell": "0face2a902c1aedb",
+    "editor.batchBooks.workInBook": "2790878731fbb670",
+    "editor.batchBooks.afterImport": "fcab2c642a1038c5"
   },
   "ms": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -29327,7 +29335,11 @@
     "editor.station.tooQuiet": "31000b7f826a59e6",
     "editor.station.tooQuietWhyLabel": "bfb503e0831a2f56",
     "editor.station.tooQuietWhy": "eda6a526dc4dad99",
-    "editor.evenOut.shortNote": "75b1b9c1f98e9962"
+    "editor.evenOut.shortNote": "75b1b9c1f98e9962",
+    "nav.help.courses": "aaad9d92e6b47727",
+    "editor.batchBooks.goToCell": "0face2a902c1aedb",
+    "editor.batchBooks.workInBook": "2790878731fbb670",
+    "editor.batchBooks.afterImport": "fcab2c642a1038c5"
   },
   "ar": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -39132,7 +39144,11 @@
     "editor.station.tooQuiet": "31000b7f826a59e6",
     "editor.station.tooQuietWhyLabel": "bfb503e0831a2f56",
     "editor.station.tooQuietWhy": "eda6a526dc4dad99",
-    "editor.evenOut.shortNote": "75b1b9c1f98e9962"
+    "editor.evenOut.shortNote": "75b1b9c1f98e9962",
+    "nav.help.courses": "aaad9d92e6b47727",
+    "editor.batchBooks.goToCell": "0face2a902c1aedb",
+    "editor.batchBooks.workInBook": "2790878731fbb670",
+    "editor.batchBooks.afterImport": "fcab2c642a1038c5"
   },
   "zh-Hans": {
     "common.save": "1509f561f2416598",
@@ -50222,7 +50238,11 @@
     "editor.station.tooQuiet": "31000b7f826a59e6",
     "editor.station.tooQuietWhyLabel": "bfb503e0831a2f56",
     "editor.station.tooQuietWhy": "eda6a526dc4dad99",
-    "editor.evenOut.shortNote": "75b1b9c1f98e9962"
+    "editor.evenOut.shortNote": "75b1b9c1f98e9962",
+    "nav.help.courses": "aaad9d92e6b47727",
+    "editor.batchBooks.goToCell": "0face2a902c1aedb",
+    "editor.batchBooks.workInBook": "2790878731fbb670",
+    "editor.batchBooks.afterImport": "fcab2c642a1038c5"
   },
   "zh-Hant": {
     "common.save": "1509f561f2416598",
@@ -61312,7 +61332,11 @@
     "editor.station.tooQuiet": "31000b7f826a59e6",
     "editor.station.tooQuietWhyLabel": "bfb503e0831a2f56",
     "editor.station.tooQuietWhy": "eda6a526dc4dad99",
-    "editor.evenOut.shortNote": "75b1b9c1f98e9962"
+    "editor.evenOut.shortNote": "75b1b9c1f98e9962",
+    "nav.help.courses": "aaad9d92e6b47727",
+    "editor.batchBooks.goToCell": "0face2a902c1aedb",
+    "editor.batchBooks.workInBook": "2790878731fbb670",
+    "editor.batchBooks.afterImport": "fcab2c642a1038c5"
   },
   "id": {
     "common.save": "1509f561f2416598",
@@ -72301,7 +72325,11 @@
     "editor.station.tooQuiet": "31000b7f826a59e6",
     "editor.station.tooQuietWhyLabel": "bfb503e0831a2f56",
     "editor.station.tooQuietWhy": "eda6a526dc4dad99",
-    "editor.evenOut.shortNote": "75b1b9c1f98e9962"
+    "editor.evenOut.shortNote": "75b1b9c1f98e9962",
+    "nav.help.courses": "aaad9d92e6b47727",
+    "editor.batchBooks.goToCell": "0face2a902c1aedb",
+    "editor.batchBooks.workInBook": "2790878731fbb670",
+    "editor.batchBooks.afterImport": "fcab2c642a1038c5"
   },
   "ru": {
     "common.save": "1509f561f2416598",
@@ -83359,7 +83387,11 @@
     "editor.station.tooQuiet": "31000b7f826a59e6",
     "editor.station.tooQuietWhyLabel": "bfb503e0831a2f56",
     "editor.station.tooQuietWhy": "eda6a526dc4dad99",
-    "editor.evenOut.shortNote": "75b1b9c1f98e9962"
+    "editor.evenOut.shortNote": "75b1b9c1f98e9962",
+    "nav.help.courses": "aaad9d92e6b47727",
+    "editor.batchBooks.goToCell": "0face2a902c1aedb",
+    "editor.batchBooks.workInBook": "2790878731fbb670",
+    "editor.batchBooks.afterImport": "fcab2c642a1038c5"
   },
   "fr": {
     "common.save": "1509f561f2416598",
@@ -94293,7 +94325,11 @@
     "editor.station.tooQuiet": "31000b7f826a59e6",
     "editor.station.tooQuietWhyLabel": "bfb503e0831a2f56",
     "editor.station.tooQuietWhy": "eda6a526dc4dad99",
-    "editor.evenOut.shortNote": "75b1b9c1f98e9962"
+    "editor.evenOut.shortNote": "75b1b9c1f98e9962",
+    "nav.help.courses": "aaad9d92e6b47727",
+    "editor.batchBooks.goToCell": "0face2a902c1aedb",
+    "editor.batchBooks.workInBook": "2790878731fbb670",
+    "editor.batchBooks.afterImport": "fcab2c642a1038c5"
   },
   "es": {
     "common.save": "1509f561f2416598",
@@ -105279,7 +105315,11 @@
     "editor.station.tooQuiet": "31000b7f826a59e6",
     "editor.station.tooQuietWhyLabel": "bfb503e0831a2f56",
     "editor.station.tooQuietWhy": "eda6a526dc4dad99",
-    "editor.evenOut.shortNote": "75b1b9c1f98e9962"
+    "editor.evenOut.shortNote": "75b1b9c1f98e9962",
+    "nav.help.courses": "aaad9d92e6b47727",
+    "editor.batchBooks.goToCell": "0face2a902c1aedb",
+    "editor.batchBooks.workInBook": "2790878731fbb670",
+    "editor.batchBooks.afterImport": "fcab2c642a1038c5"
   },
   "pt": {
     "common.save": "1509f561f2416598",
@@ -116267,7 +116307,11 @@
     "editor.station.tooQuiet": "31000b7f826a59e6",
     "editor.station.tooQuietWhyLabel": "bfb503e0831a2f56",
     "editor.station.tooQuietWhy": "eda6a526dc4dad99",
-    "editor.evenOut.shortNote": "75b1b9c1f98e9962"
+    "editor.evenOut.shortNote": "75b1b9c1f98e9962",
+    "nav.help.courses": "aaad9d92e6b47727",
+    "editor.batchBooks.goToCell": "0face2a902c1aedb",
+    "editor.batchBooks.workInBook": "2790878731fbb670",
+    "editor.batchBooks.afterImport": "fcab2c642a1038c5"
   },
   "sw": {
     "common.save": "1509f561f2416598",
@@ -127315,7 +127359,11 @@
     "editor.station.tooQuiet": "31000b7f826a59e6",
     "editor.station.tooQuietWhyLabel": "bfb503e0831a2f56",
     "editor.station.tooQuietWhy": "eda6a526dc4dad99",
-    "editor.evenOut.shortNote": "75b1b9c1f98e9962"
+    "editor.evenOut.shortNote": "75b1b9c1f98e9962",
+    "nav.help.courses": "aaad9d92e6b47727",
+    "editor.batchBooks.goToCell": "0face2a902c1aedb",
+    "editor.batchBooks.workInBook": "2790878731fbb670",
+    "editor.batchBooks.afterImport": "fcab2c642a1038c5"
   },
   "hi": {
     "common.save": "1509f561f2416598",
@@ -138375,7 +138423,11 @@
     "editor.station.tooQuiet": "31000b7f826a59e6",
     "editor.station.tooQuietWhyLabel": "bfb503e0831a2f56",
     "editor.station.tooQuietWhy": "eda6a526dc4dad99",
-    "editor.evenOut.shortNote": "75b1b9c1f98e9962"
+    "editor.evenOut.shortNote": "75b1b9c1f98e9962",
+    "nav.help.courses": "aaad9d92e6b47727",
+    "editor.batchBooks.goToCell": "0face2a902c1aedb",
+    "editor.batchBooks.workInBook": "2790878731fbb670",
+    "editor.batchBooks.afterImport": "fcab2c642a1038c5"
   },
   "ha": {
     "common.save": "1509f561f2416598",
@@ -149446,7 +149498,11 @@
     "editor.station.tooQuiet": "31000b7f826a59e6",
     "editor.station.tooQuietWhyLabel": "bfb503e0831a2f56",
     "editor.station.tooQuietWhy": "eda6a526dc4dad99",
-    "editor.evenOut.shortNote": "75b1b9c1f98e9962"
+    "editor.evenOut.shortNote": "75b1b9c1f98e9962",
+    "nav.help.courses": "aaad9d92e6b47727",
+    "editor.batchBooks.goToCell": "0face2a902c1aedb",
+    "editor.batchBooks.workInBook": "2790878731fbb670",
+    "editor.batchBooks.afterImport": "fcab2c642a1038c5"
   },
   "ur": {
     "common.save": "1509f561f2416598",
@@ -160522,7 +160578,11 @@
     "editor.station.tooQuiet": "31000b7f826a59e6",
     "editor.station.tooQuietWhyLabel": "bfb503e0831a2f56",
     "editor.station.tooQuietWhy": "eda6a526dc4dad99",
-    "editor.evenOut.shortNote": "75b1b9c1f98e9962"
+    "editor.evenOut.shortNote": "75b1b9c1f98e9962",
+    "nav.help.courses": "aaad9d92e6b47727",
+    "editor.batchBooks.goToCell": "0face2a902c1aedb",
+    "editor.batchBooks.workInBook": "2790878731fbb670",
+    "editor.batchBooks.afterImport": "fcab2c642a1038c5"
   },
   "bn": {
     "common.save": "1509f561f2416598",
@@ -171611,7 +171671,11 @@
     "editor.station.tooQuiet": "31000b7f826a59e6",
     "editor.station.tooQuietWhyLabel": "bfb503e0831a2f56",
     "editor.station.tooQuietWhy": "eda6a526dc4dad99",
-    "editor.evenOut.shortNote": "75b1b9c1f98e9962"
+    "editor.evenOut.shortNote": "75b1b9c1f98e9962",
+    "nav.help.courses": "aaad9d92e6b47727",
+    "editor.batchBooks.goToCell": "0face2a902c1aedb",
+    "editor.batchBooks.workInBook": "2790878731fbb670",
+    "editor.batchBooks.afterImport": "fcab2c642a1038c5"
   },
   "am": {
     "common.save": "1509f561f2416598",
@@ -182701,7 +182765,11 @@
     "editor.station.tooQuiet": "31000b7f826a59e6",
     "editor.station.tooQuietWhyLabel": "bfb503e0831a2f56",
     "editor.station.tooQuietWhy": "eda6a526dc4dad99",
-    "editor.evenOut.shortNote": "75b1b9c1f98e9962"
+    "editor.evenOut.shortNote": "75b1b9c1f98e9962",
+    "nav.help.courses": "aaad9d92e6b47727",
+    "editor.batchBooks.goToCell": "0face2a902c1aedb",
+    "editor.batchBooks.workInBook": "2790878731fbb670",
+    "editor.batchBooks.afterImport": "fcab2c642a1038c5"
   },
   "pa": {
     "common.save": "1509f561f2416598",
@@ -193778,6 +193846,10 @@
     "editor.station.tooQuiet": "31000b7f826a59e6",
     "editor.station.tooQuietWhyLabel": "bfb503e0831a2f56",
     "editor.station.tooQuietWhy": "eda6a526dc4dad99",
-    "editor.evenOut.shortNote": "75b1b9c1f98e9962"
+    "editor.evenOut.shortNote": "75b1b9c1f98e9962",
+    "nav.help.courses": "aaad9d92e6b47727",
+    "editor.batchBooks.goToCell": "0face2a902c1aedb",
+    "editor.batchBooks.workInBook": "2790878731fbb670",
+    "editor.batchBooks.afterImport": "fcab2c642a1038c5"
   }
 }

@@ -804,8 +804,8 @@ async function doProjectAudioFast(p: CodexProjectMatch, args: Args) {
   // 1) Flatten the whole project to a stream of independent copy units. Each
   //    carries its source LFS key + destination app key; per-cell we remember
   //    the active take so we can pin it once its bytes land.
-  interface Unit { cellId: string; take: AudioImport; srcKey: string; destKey: string }
-  interface CellInfo { fileId: string; cellId: string; selected: string | null }
+  interface Unit { landed: AudioImport[]; take: AudioImport; srcKey: string; destKey: string }
+  interface CellInfo { landed: AudioImport[]; fileId: string; cellId: string; selected: string | null }
   const units: Unit[] = []
   const cells: CellInfo[] = []
   let noOid = 0
@@ -816,10 +816,11 @@ async function doProjectAudioFast(p: CodexProjectMatch, args: Args) {
       const plan = planCellAudio(cell, oidIndex)
       noOid += plan.missingOid.length
       if (plan.copies.length === 0 && !plan.selectedAquillaAudioId) continue
-      cells.push({ fileId, cellId: cell.metadata.id, selected: plan.selectedAquillaAudioId })
+      const landed: AudioImport[] = []
+      cells.push({ landed, fileId, cellId: cell.metadata.id, selected: plan.selectedAquillaAudioId })
       for (const c of plan.copies) {
         units.push({
-          cellId: cell.metadata.id,
+          landed,
           take: c.take,
           srcKey: gitlabLfsKey(c.oid),
           destKey: audioDestKey(projectId, fileId, c.take.aquillaAudioId),
@@ -838,7 +839,6 @@ async function doProjectAudioFast(p: CodexProjectMatch, args: Args) {
   let copied = 0
   let lfsMiss = 0
   let failed = 0
-  const landedByCell = new Map<string, AudioImport[]>()
   const tCopy = Date.now()
   await Promise.all(
     units.map((u) =>
@@ -846,9 +846,7 @@ async function doProjectAudioFast(p: CodexProjectMatch, args: Args) {
         const r = await copyAsset(u.srcKey, u.destKey)
         if (r === "copied") {
           copied++
-          const arr = landedByCell.get(u.cellId) ?? []
-          arr.push(u.take)
-          landedByCell.set(u.cellId, arr)
+          u.landed.push(u.take)
           if (copied % 100 === 0) process.stdout.write(`\r    copied ${copied}/${units.length}`)
         } else if (r === "lfs-miss") {
           lfsMiss++
@@ -875,7 +873,7 @@ async function doProjectAudioFast(p: CodexProjectMatch, args: Args) {
   const events: IngestEvent[] = []
   const fallbackTs = Date.now()
   for (const ci of cells) {
-    const landed = landedByCell.get(ci.cellId) ?? []
+    const landed = ci.landed
     if (landed.length === 0) continue
     events.push(
       ...buildCellAudioEvents(ci.cellId, landed, ci.selected, {
@@ -901,14 +899,14 @@ async function doProjectAudioFast(p: CodexProjectMatch, args: Args) {
     }
     console.log(`  ⏱ ingest ${secs(tIngest, Date.now())}`)
   }
-  console.log(`  ✓ audio-fast`)
-  // Only mark complete when nothing transient failed (lfs-miss / copy failures
-  // retry next run; no-oid is a permanent data gap and doesn't block).
-  if (lfsMiss === 0 && failed === 0) {
+
+  // Only checkpoint a revision when all referenced recordings landed.
+  if (lfsMiss === 0 && failed === 0 && noOid === 0) {
+    console.log(`  ✓ audio-fast`)
     STATE[String(p.id)] = { ...STATE[String(p.id)], audioFastSha: sha ?? undefined }
     saveState()
   } else {
-    console.log(`  ⚠ not marking complete (${lfsMiss} lfs-miss, ${failed} failed) — will retry next run`)
+    throw new Error(`audio incomplete: ${noOid} missing pointers, ${lfsMiss} missing objects, ${failed} failed copies`)
   }
 }
 
@@ -1058,6 +1056,7 @@ async function run(args: Args) {
     }
   })
   console.log(`\n${args.apply ? "Applied" : "Planned"} ${done}/${projects.length} projects.`)
+  if (done !== projects.length) process.exitCode = 1
 }
 
 main().catch((e) => {

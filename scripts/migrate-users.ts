@@ -20,6 +20,7 @@ import {
   type PgExecutor,
 } from "../db/shim/postgres"
 import {
+  FRONTIER_D1_SOURCE,
   listAllLegacyUsers,
   type FrontierD1Config,
   type LegacyUserRow,
@@ -126,6 +127,7 @@ async function main(): Promise<void> {
   const counts = {
     source: 0,
     alreadyPresent: 0,
+    needsIdentityProof: 0,
     conflicted: 0,
     unsupportedHash: 0,
     unresolved: 0,
@@ -139,8 +141,10 @@ async function main(): Promise<void> {
     const [source, existingRows] = await Promise.all([
       listAllLegacyUsers(d1),
       db.prepare(
-        "SELECT id, username, email FROM users ORDER BY id",
-      ).all<ExistingUser & { id: number }>(),
+        `SELECT u.id, u.username, u.email, l.source_user_id AS "sourceId", l.gitlab_user_id AS "gitlabId"
+           FROM users u LEFT JOIN legacy_identity_links l ON l.neon_user_id = u.id AND l.source = ?
+          ORDER BY u.id`,
+      ).bind(FRONTIER_D1_SOURCE).all<ExistingUser & { id: number }>(),
     ])
     counts.source = source.length
     const identityPlan = planUserImport(
@@ -148,6 +152,7 @@ async function main(): Promise<void> {
       existingRows.results,
     )
     counts.alreadyPresent = identityPlan.alreadyPresent
+    counts.needsIdentityProof = identityPlan.needsIdentityProof
     counts.conflicted = identityPlan.conflicts.length
 
     let candidates = sourceForPlan(identityPlan.toInsert, source)

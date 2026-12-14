@@ -1,3 +1,5 @@
+import { syncGroupsToNeon } from "../../src/lib/migrate/group-sync"
+import type { GitLabCredentials } from "../../src/lib/migrate/gitlab/auth"
 // Retrying fetch + thin HTTP clients for the sync-worker /migrate/* surface
 // and the GitLab API. No chunking/backpressure logic here — that belongs to
 // the daemon's push loop (Task 6); this module is pure transport.
@@ -133,6 +135,10 @@ export class SyncClient {
       after = page.lastCellId
     }
   }
+  async provisionSubgroup(creds: GitLabCredentials, namespace: string): Promise<void> {
+    await syncGroupsToNeon(creds, { syncBase: this.base, headers: this.headers() }, { namespace, apply: true })
+  }
+
   // Mirrors scripts/migrate-all.ts fetchOrgTeamMaps() — same endpoint, same
   // key derivation. The response is keyed by legacy_uuid: `orgs[]` for orgs,
   // `groups[]` for GitLab groups (teams).

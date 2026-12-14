@@ -10,6 +10,7 @@ import { INBOX_PAGE, type GitLabClient, type GitLabProjectLite, type SyncClient 
 import { CONTENT_LOGIC_VERSION } from "./materialize"
 
 export interface PlacementIndex {
+  provisionMissingTeam?(namespace: string): Promise<void>
   resolve(namespace: string): { orgId: number; ownerUserId: number; teamId: number | null } | undefined
 }
 
@@ -41,6 +42,7 @@ export async function buildPlacementIndex(
   creds: GitLabCredentials,
   sync: Pick<SyncClient, "orgTeamMaps">,
   log: (m: string) => void = () => {},
+  provision?: (namespace: string) => Promise<void>,
 ): Promise<PlacementIndex> {
   const placeIdx = new Map<string, { orgLegacyUuid: string; teamLegacyUuid: string | null }>()
   for (const top of await listTopLevelGroups(creds)) {
@@ -51,6 +53,14 @@ export async function buildPlacementIndex(
   }
   const { orgMap, teamMap } = await sync.orgTeamMaps()
   return {
+    async provisionMissingTeam(namespace) {
+      const place = placeIdx.get(namespace)
+      if (!provision || !place?.teamLegacyUuid || !orgMap.has(place.orgLegacyUuid) || teamMap.has(place.teamLegacyUuid)) return
+      await provision(namespace)
+      const refreshed = await sync.orgTeamMaps()
+      const id = refreshed.teamMap.get(place.teamLegacyUuid)
+      if (id !== undefined) teamMap.set(place.teamLegacyUuid, id)
+    },
     resolve(namespace: string) {
       const place = placeIdx.get(namespace)
       if (!place) {
@@ -63,6 +73,7 @@ export async function buildPlacementIndex(
         return undefined
       }
       const teamId = place.teamLegacyUuid ? (teamMap.get(place.teamLegacyUuid) ?? null) : null
+      if (place.teamLegacyUuid && teamId === null) return undefined
       return { orgId: org.id, ownerUserId: org.ownerUserId, teamId }
     },
   }
@@ -84,7 +95,15 @@ export async function registerProject(
   const probe = deps.probe ?? ((proj: GitLabProjectLite) => detectCodexProject(deps.creds, toGitLabProject(proj)).then((m) => m !== null))
   if (!(await probe(p))) return "not-codex"
 
-  const place = deps.placement.resolve(p.namespace)
+  const previous = deps.db.getProject(p.id)
+  let place = deps.placement.resolve(p.namespace)
+  if (previous?.project_upserted && (!place || place.orgId !== previous.org_id || place.teamId !== previous.team_id)) {
+    throw new Error(`Project ${p.id}: destination placement changed; review before importing`)
+  }
+  if (!place && deps.placement.provisionMissingTeam) {
+    await deps.placement.provisionMissingTeam(p.namespace)
+    place = deps.placement.resolve(p.namespace)
+  }
   const aquillaId = projectIdFor(String(p.id), "gitlab")
   if (!place) {
     deps.db.upsertProject({

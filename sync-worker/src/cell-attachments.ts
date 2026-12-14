@@ -24,6 +24,7 @@
 // projects/{pid}/files/{fid}/, so wiping a file wipes its attachments too.
 
 import { verifyTokenForFile, WRITE_ROLE_LEVEL } from "./auth"
+import { liveWriteGrantRefusal } from "./events/membership"
 import { adminBearerMatches } from "./lib/admin-secret"
 import { r2KeyPrefix } from "./audio"
 
@@ -33,6 +34,8 @@ export interface CellAttachmentsEnv {
   ADMIN_SECRET?: string
   SYNC_SECRET_KEY?: string
   R2_KEY_PREFIX?: string
+  /** [Pen test 2026-12-14] Live membership re-check on writes. */
+  AQUILLA_PG?: AquillaDb
 }
 
 /** Build the R2 key for one cell attachment object. `objectName` is the full
@@ -156,6 +159,9 @@ export async function handleCellAttachmentRequest(
     if (verified.claims.role < WRITE_ROLE_LEVEL) {
       return withAttachmentCors(new Response("insufficient role", { status: 403 }))
     }
+    // [Pen test 2026-12-14] Still a member NOW, not only at mint time.
+    const revokedDelete = await liveWriteGrantRefusal(env.AQUILLA_PG, verified.claims, WRITE_ROLE_LEVEL)
+    if (revokedDelete) return withAttachmentCors(new Response(revokedDelete, { status: 403 }))
     await env.SNAPSHOTS.delete(key)
     return withAttachmentCors(Response.json({ ok: true }))
   }
@@ -187,6 +193,9 @@ export async function handleCellAttachmentRequest(
     if (verified.claims.role < WRITE_ROLE_LEVEL) {
       return withAttachmentCors(new Response("insufficient role", { status: 403 }))
     }
+    // [Pen test 2026-12-14] Still a member NOW, not only at mint time.
+    const revoked = await liveWriteGrantRefusal(env.AQUILLA_PG, verified.claims, WRITE_ROLE_LEVEL)
+    if (revoked) return withAttachmentCors(new Response(revoked, { status: 403 }))
     const contentType = normalizeAttachmentContentType(request.headers.get("Content-Type"))
     if (!ALLOWED_ATTACHMENT_CONTENT_TYPES.has(contentType)) {
       return withAttachmentCors(

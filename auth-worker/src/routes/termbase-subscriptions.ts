@@ -70,6 +70,12 @@
 //    legacy settings.terminology blob only while the table has none. Autopilot
 //    reads subscribed termbases through the same function, and applies the
 //    same published / unarchived / same-org gate as canReadTermbase (AQU-1721).
+//    A concept's `pronunciation` (a phonetic spelling and/or a clip's name)
+//    comes back too (AQU-2825): a voice actor downstream has to say the Greek
+//    term as correctly as one in the termbase's own project. The clip's BYTES
+//    stay under the termbase project — sync-worker's term-audio route serves
+//    them to a subscriber under the same subscription rule
+//    (db/shared/termbase-subscription.ts).
 //    Renderings come back stamped with the SUBSCRIBER's lane ids: each one is
 //    mapped from the lane it has in the termbase to the subscriber lane of the
 //    same language (mapSubscribedConceptLanes, AQU-1777), so the editor's lane

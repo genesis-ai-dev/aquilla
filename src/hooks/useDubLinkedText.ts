@@ -111,6 +111,13 @@ export function useDubLinkedText({
   const [readAt, setReadAt] = useState<number | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [subtitlesRefreshFailed, setSubtitlesRefreshFailed] = useState(false)
+  // Which file and language `subtitles`/`status` describe (Evidence 9j, Dec
+  // 14). When the caller switches to another reference, the render that makes
+  // the switch still holds the previous reference's lines and "ready" until
+  // the new read starts; reported as is, the link step paired the new
+  // reference against the OLD one's lines. So what is returned is only what
+  // was read for the reference asked for now: otherwise "loading", no lines.
+  const [readFor, setReadFor] = useState<string | null>(null)
   // Which file and language the subtitles in state were read for: a read of
   // the same pair again is a REFRESH, and a failed refresh keeps what it had
   // (weak networks: Refresh offline must not wipe the reference row).
@@ -125,6 +132,7 @@ export function useDubLinkedText({
     if (!active || !projectId || !subtitlesFileId) {
       loadedKeyRef.current = null
       setSubtitles(EMPTY)
+      setReadFor(null)
       setStatus("idle")
       setRefreshing(false)
       setSubtitlesRefreshFailed(false)
@@ -146,6 +154,7 @@ export function useDubLinkedText({
       const byId = subtitleLinesFromRows(rows, lane)
       loadedKeyRef.current = key
       setSubtitles(byId)
+      setReadFor(key)
       setStatus("ready")
       setReadAt(Date.now())
       setRefreshing(false)
@@ -156,7 +165,10 @@ export function useDubLinkedText({
       console.warn("[dub] couldn't read the linked subtitles", cause)
       setRefreshing(false)
       if (isRefresh) setSubtitlesRefreshFailed(true)
-      else setStatus("error")
+      else {
+        setReadFor(key)
+        setStatus("error")
+      }
       return null
     }
   }, [active, projectId, subtitlesFileId, lane])
@@ -164,6 +176,11 @@ export function useDubLinkedText({
   useEffect(() => {
     void read()
   }, [read])
+
+  const currentKey = active && subtitlesFileId ? `${subtitlesFileId}|${lane}` : null
+  const isCurrent = currentKey !== null && readFor === currentKey
+  const currentSubtitles = isCurrent ? subtitles : EMPTY
+  const currentStatus: DubLinkedStatus = currentKey === null ? "idle" : isCurrent ? status : "loading"
 
   // ── 80 I: the Dub's own pull records ──
   const [serverPulled, setServerPulled] = useState<ReadonlyMap<string, string>>(NO_PULLS)
@@ -217,10 +234,10 @@ export function useDubLinkedText({
     () => dubFileId && subtitlesFileId
       ? pairingView({
           rows: allLinkRows, rejected: allRejected, openFileId: dubFileId, referenceFileId: subtitlesFileId,
-          referenceCellIds: new Set(subtitles.keys()),
+          referenceCellIds: new Set(currentSubtitles.keys()),
         })
       : { rows: [], rejected: [], storedFromReference: true },
-    [allLinkRows, allRejected, dubFileId, subtitlesFileId, subtitles],
+    [allLinkRows, allRejected, dubFileId, subtitlesFileId, currentSubtitles],
   )
   const linkRows = view.rows
   const rejected = view.rejected
@@ -235,8 +252,9 @@ export function useDubLinkedText({
   return {
     storedFromReference,
     links, linksLoaded, linksError: Boolean(linksReadError) && !linksHadGoodRead, linkRows, rejected, setLinkLocally, refreshLinks,
-    subtitles, status, readAt, refreshing,
-    refreshFailed: subtitlesRefreshFailed || (Boolean(linksReadError) && linksHadGoodRead),
+    subtitles: currentSubtitles, status: currentStatus, readAt: isCurrent ? readAt : null,
+    refreshing: isCurrent && refreshing,
+    refreshFailed: (isCurrent && subtitlesRefreshFailed) || (Boolean(linksReadError) && linksHadGoodRead),
     reload: read, pulled, patchPulled,
   }
 }

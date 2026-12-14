@@ -9,7 +9,7 @@ export function TabPage({ title, right, children }: { title: string; right?: Rea
   return (
     <View className="flex-1 bg-background" style={{ paddingTop: insets.top }}>
       <View className="flex-row items-center px-4 pt-3 pb-2 gap-3">
-        <Text className="flex-1 font-sans text-3xl font-semibold text-foreground" numberOfLines={1}>
+        <Text className="flex-1 font-sans text-2xl font-semibold text-foreground" numberOfLines={1}>
           {title}
         </Text>
         {right}

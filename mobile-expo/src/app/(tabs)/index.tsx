@@ -4,7 +4,7 @@
 
 import { LegendList } from '@legendapp/list/react-native'
 import { useRouter } from 'expo-router'
-import { BottomSheet, Button, Card, ListGroup, Radio, RadioGroup, SearchField, type BottomSheetRef } from 'heroui-native'
+import { BottomSheet, Button, Card, ListGroup, RadioGroup, SearchField, type BottomSheetRef } from 'heroui-native'
 import { ChevronDown, CircleAlert, Search } from 'lucide-react-native'
 import { useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'

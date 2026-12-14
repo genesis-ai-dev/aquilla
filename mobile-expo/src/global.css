@@ -9,8 +9,10 @@
  * mapped onto HeroUI's role names. Website name → HeroUI name:
  *   --background → background, --foreground → foreground, --surface/--card → surface, --popover → overlay,
  *   --muted-foreground → muted (HeroUI's muted is a text colour), --accent (neutral hover) → default,
- *   --primary → accent (the brand blue, with its own dark text), --destructive → danger, --border → border,
- *   --ring → focus.
+ *   --primary → accent, --destructive → danger, --border → border, --ring → focus.
+ * Light accent is the website's --primary-solid (its pale --primary deepened, white text): HeroUI also draws
+ * secondary and ghost button text in the accent colour, and the pale blue was unreadable there. Dark keeps the
+ * website's --primary as it is. (Open question q241: desktop pale vs phone solid main button.)
  * The website has no success or warning token of its own; those come from the progress palette (validated blue
  * stays the brand's) and the phone app's validated green and pending amber.
  * Font: Geist, the website's font (--font-sans: 'Geist Variable'); linked natively by the expo-font plugin.
@@ -43,8 +45,8 @@
       --default: oklch(0.94 0.003 264);
       --default-foreground: oklch(0.27 0.008 264);
 
-      --accent: oklch(0.78 0.07 245);
-      --accent-foreground: oklch(0.28 0.04 250);
+      --accent: oklch(0.52 0.126 245);
+      --accent-foreground: oklch(0.99 0 0);
 
       --field-background: oklch(1 0 0);
       --field-foreground: oklch(0.27 0.008 264);

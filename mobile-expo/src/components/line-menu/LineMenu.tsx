@@ -82,8 +82,8 @@ export function LineMenu({ onClose, scrollRef, onStep }: Props) {
           </Button>
         }
       >
-        <ListGroup className="p-4">
-          <RadioGroup value={label} onValueChange={setLabel} className="gap-0">
+        <ListGroup>
+          <RadioGroup value={label} onValueChange={setLabel} className="gap-0 px-4 py-3">
             {LABELS.map((l, i) => (
               <View key={l}>
                 {i > 0 ? <Separator className="my-3" /> : null}

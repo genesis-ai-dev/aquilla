@@ -5,6 +5,7 @@ import '../global.css'
 
 import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router'
 import { Stack } from 'expo-router/stack'
+import { StatusBar } from 'expo-status-bar'
 import { HeroUINativeProvider } from 'heroui-native'
 import { useState } from 'react'
 import { useColorScheme } from 'react-native'
@@ -32,6 +33,7 @@ function Routes() {
   const base = scheme === 'dark' ? DarkTheme : DefaultTheme
   return (
     <ThemeProvider value={{ ...base, colors: { ...base.colors, ...nav } }}>
+      <StatusBar style="auto" />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: nav.background } }}>
         <Stack.Protected guard={session.isSignedIn}>
           <Stack.Screen name="(tabs)" />

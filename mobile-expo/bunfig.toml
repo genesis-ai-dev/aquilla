@@ -1,0 +1,3 @@
+[test]
+# The data layer's tests run in bun, without a phone (same as the NitroUI app's tests).
+root = "./tests"

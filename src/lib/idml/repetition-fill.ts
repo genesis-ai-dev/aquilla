@@ -169,9 +169,11 @@ type OriginRead =
 
 /**
  * How much of the origin cell can be trusted. An IDML origin whose own target
- * is unreadable (absent, or already corrupted) is `text` only when its source
- * locks nothing — then its plain translation is its editable text; otherwise
- * the plain text carries the publisher's words too and must not be re-placed.
+ * is unreadable (absent, already corrupted, or still an unplaced preview whose
+ * editable slots are empty — what the editor writes when a translator types
+ * into an untranslated cell) is `text` only when its source locks nothing —
+ * then its plain translation is its editable text; otherwise the plain text
+ * may carry the publisher's words too and must not be re-placed.
  */
 function readOrigin(origin: IdmlRepetitionCell | undefined): OriginRead {
   if (!origin || !hasIdmlMetadata(origin)) return { kind: "text" }
@@ -182,10 +184,26 @@ function readOrigin(origin: IdmlRepetitionCell | undefined): OriginRead {
   const targetSlots = origin.translatedHtml
     ? slotTextsOf(origin.originalHtml, origin.translatedHtml, metadata)
     : undefined
-  if (targetSlots) return { kind: "slots", metadata, sourceSlots, targetSlots }
+  // A valid empty-slot preview shell (`emptyIdmlEditableHtml`) passes
+  // `validateIdmlTranslation` with "" in every editable slot while the plain
+  // `value` holds the typed translation. Treating those empty slots as placed
+  // wording would try to stitch "" into the receiving cell and refuse every
+  // repeat; fall through to the plain text when the source locks no words.
+  if (targetSlots && hasEditableSlotText(targetSlots, metadata.editableSlotIndexes)) {
+    return { kind: "slots", metadata, sourceSlots, targetSlots }
+  }
   return lockedSlotsAreBlank(sourceSlots, metadata.editableSlotIndexes)
     ? { kind: "text" }
     : { kind: "opaque" }
+}
+
+function hasEditableSlotText(
+  slots: readonly string[],
+  editable: readonly number[],
+): boolean {
+  return editable.some(
+    (index) => (slots[index] ?? "").replace(/\u200b/g, "").trim().length > 0,
+  )
 }
 
 /** Slot texts of a validating source/target pair; undefined when invalid. */

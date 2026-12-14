@@ -380,8 +380,16 @@ function useCellReplaceDraft({
   const { t } = useI18n()
   const [replaceValue, setReplaceValue] = useState("")
   const [applying, setApplying] = useState(false)
-  /** AQU-2923: rows the last apply refused, named under the fields. */
-  const [blocked, setBlocked] = useState<readonly string[]>([])
+  /** AQU-2923: rows the last apply refused, named under the fields. Keyed to
+   *  the search/replace inputs so changing the query or flags clears them
+   *  without a cascading effect, while a partial apply shrinking `diffs.length`
+   *  keeps the refused rows and their jump targets intact. */
+  const replaceInputKey = `${query}\u0000${replaceValue}\u0000${options.matchCase ? 1 : 0}${options.wholeWord ? 1 : 0}${options.useRegexp ? 1 : 0}`
+  const [blockedState, setBlockedState] = useState<{
+    key: string
+    rows: readonly WorkspaceSearchResult[]
+  }>({ key: "", rows: [] })
+  const blocked = blockedState.key === replaceInputKey ? blockedState.rows : []
 
   const candidates = results
     .filter((r) => !r.original)
@@ -403,7 +411,6 @@ function useCellReplaceDraft({
 
   useEffect(() => {
     setSelected(new Set(diffs.map((d) => d.cellId)))
-    setBlocked([])
   }, [diffs.length, query, replaceValue, options.matchCase, options.wholeWord, options.useRegexp]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function toggleCell(cellId: string) {
@@ -432,20 +439,28 @@ function useCellReplaceDraft({
     try {
       const outcome = await onAfterReplace?.(payload)
       const refused = new Set(outcome?.blocked ?? [])
-      setBlocked([...refused])
+      const refusedRows: WorkspaceSearchResult[] = []
+      for (const cellId of refused) {
+        const row = results.find((r) => !r.original && r.cellId === cellId)
+          ?? results.find((r) => r.cellId === cellId)
+        if (row) refusedRows.push(row)
+      }
+      setBlockedState({ key: replaceInputKey, rows: refusedRows })
       const replaced = selectedDiffs
         .filter((d) => !refused.has(d.cellId))
         .reduce((n, d) => n + d.matchCount, 0)
-      toast.add({
-        type: "success",
-        title:
-          totalSkipped > 0
-            ? t("search.replace.appliedResultWithSkipped", {
-                count: replaced,
-                skipped: totalSkipped,
-              })
-            : t("search.replace.appliedResult", { count: replaced }),
-      })
+      if (replaced > 0 || refused.size === 0) {
+        toast.add({
+          type: "success",
+          title:
+            totalSkipped > 0
+              ? t("search.replace.appliedResultWithSkipped", {
+                  count: replaced,
+                  skipped: totalSkipped,
+                })
+              : t("search.replace.appliedResult", { count: replaced }),
+        })
+      }
     } finally {
       setApplying(false)
     }
@@ -742,10 +757,11 @@ export function ParallelPassagesPanel(props: ParallelPassagesPanelProps) {
     options: replaceOptions,
     isReadOnly: isReadOnly as boolean,
     onAfterReplace: async (payload) => {
-      await replaceHandler?.(payload)
+      const outcome = await replaceHandler?.(payload)
       // The list is still the pre-replace search. Run it again so rows that
       // no longer match drop out instead of inviting another replace.
       await triggerSearch(query, scope, mode, side, find)
+      return outcome
     },
   })
   const allAffectedSelected =
@@ -907,8 +923,7 @@ export function ParallelPassagesPanel(props: ParallelPassagesPanelProps) {
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {replaceDraft.blocked
-                    .map((cellId) => results.find((r) => r.cellId === cellId))
-                    .filter((row): row is WorkspaceSearchResult => row !== undefined && row.position != null)
+                    .filter((row) => row.position != null)
                     .map((row) => {
                       const number = formatCount(row.position ?? 0, locale)
                       return (
@@ -917,7 +932,10 @@ export function ParallelPassagesPanel(props: ParallelPassagesPanelProps) {
                           variant="outline"
                           size="sm"
                           aria-label={t("search.replace.blockedRowAria", { number })}
-                          onClick={() => { void onSelect?.(row, query) }}
+                          onClick={() => {
+                            void onSelect?.(row, query)
+                            onOpenChange(false)
+                          }}
                         >
                           {t("search.replace.blockedRow", { number })}
                         </Button>

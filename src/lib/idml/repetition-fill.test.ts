@@ -6,6 +6,7 @@ import {
   type RepeatedParagraphUnits,
 } from "./__fixtures__/repeated-paragraphs"
 import { planIdmlRepetitionFill, type IdmlRepetitionCell } from "./repetition-fill"
+import { emptyIdmlEditableHtml } from "./preview-segment"
 import { idmlTargetHoldsTranslation } from "./protected-html"
 
 describe("planIdmlRepetitionFill (AQU-2923)", () => {
@@ -87,6 +88,40 @@ describe("planIdmlRepetitionFill (AQU-2923)", () => {
     if (fill.kind !== "rebuilt") return
     expect(fill.valueHtml).toContain("Objetivos")
     expect(fill.valueHtml).toContain('data-idml-token="0"')
+  })
+
+  it("rebuilds a one-slot receiver when the IDML origin is still an unplaced preview (empty editable slot)", async () => {
+    const { receiver, units } = await fixture()
+    // Exact shape `EditorTable.commitTranslated` writes when a user types into
+    // an untranslated IDML cell and leaves it: plain text in `value`, empty
+    // editable slot in `translatedHtml`.
+    const previewOrigin: IdmlRepetitionCell = {
+      id: units.plain.id,
+      originalHtml: units.plain.sourceHtml,
+      translatedHtml: emptyIdmlEditableHtml(units.plain.sourceHtml, units.plain.metadata),
+      metadata: { idml: units.plain.metadata },
+    }
+
+    const fill = planIdmlRepetitionFill(receiver, "Objectifs", previewOrigin)
+
+    expect(fill.kind).toBe("rebuilt")
+    if (fill.kind !== "rebuilt") return
+    expect(
+      validateIdmlTranslation(units.withBreak.sourceHtml, fill.valueHtml, units.withBreak.metadata).valid,
+    ).toBe(true)
+    expect(fill.valueHtml).toContain("Objectifs")
+    expect(fill.valueHtml).toContain('data-idml-token="0"')
+    expect(fill.value.replace(/\n+$/, "")).toBe("Objectifs")
+
+    const twoSlotsReceiver: IdmlRepetitionCell = {
+      id: units.twoSlots.id,
+      originalHtml: units.twoSlots.sourceHtml,
+      metadata: { idml: units.twoSlots.metadata },
+    }
+    expect(planIdmlRepetitionFill(twoSlotsReceiver, "Objectifs", previewOrigin)).toEqual({
+      kind: "refused",
+      reason: "slot-boundaries-differ",
+    })
   })
 })
 

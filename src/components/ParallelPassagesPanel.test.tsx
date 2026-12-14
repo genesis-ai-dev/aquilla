@@ -880,3 +880,52 @@ describe("ParallelPassagesPanel — a cut list says so (AQU-2732)", () => {
     expect(screen.getByText("2 results")).toBeInTheDocument()
   })
 })
+
+describe("ParallelPassagesPanel — blocked IDML rows stay visible after partial replace (AQU-2923)", () => {
+  it("keeps the blocked-row notice and jump button after results shrink for replaced rows", async () => {
+    const onSelect = vi.fn()
+    const onOpenChange = vi.fn()
+    const initial = [
+      makeResult({ cellId: "c1", position: 1, translated: "Objectifs", snippet: "Objectifs" }),
+      makeResult({ cellId: "c2", position: 2, translated: "Objectifs", snippet: "Objectifs" }),
+      makeResult({ cellId: "c3", position: 3, translated: "Objectifs", snippet: "Objectifs" }),
+    ]
+
+    function Harness() {
+      const [results, setResults] = useState(initial)
+      return (
+        <ParallelPassagesPanel
+          {...baseProps({
+            scope: "file",
+            activeFileId: "file-1",
+            activeFileName: "Genesis",
+            results,
+            onSelect,
+            onOpenChange,
+            onReplaceAll: async () => {
+              // Simulate handleReplaceAll rebuilding the search index after replacing c1 & c2.
+              setResults([initial[2]])
+              return { blocked: ["c3"] }
+            },
+          })}
+        />
+      )
+    }
+
+    render(<Harness />)
+    fireEvent.change(screen.getByPlaceholderText(/find in/i), { target: { value: "Objectifs" } })
+    fireEvent.change(screen.getByRole("textbox", { name: /replacement text/i }), {
+      target: { value: "Buts" },
+    })
+
+    fireEvent.click(getApplyButton())
+
+    const rowButton = await screen.findByRole("button", {
+      name: /go to row 3, which could not be replaced/i,
+    })
+    expect(screen.getByRole("status")).toHaveTextContent(/1 cell could not be replaced/i)
+    fireEvent.click(rowButton)
+    expect(onSelect).toHaveBeenCalledWith(initial[2], "Objectifs")
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+})

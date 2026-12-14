@@ -5,6 +5,7 @@ import {
   repeatedParagraphTargetHtml,
 } from "./__fixtures__/repeated-paragraphs"
 import { replaceInIdmlCell, type ReplaceableIdmlCell } from "./replace-protected"
+import { emptyIdmlEditableHtml } from "./preview-segment"
 
 // AQU-2923 — Joel's reproduction: two rows read "Objectives", repetition
 // auto-fill wrote the first row's shell into the second, and Find & replace
@@ -74,5 +75,32 @@ describe("replaceInIdmlCell (AQU-2923)", () => {
     }
 
     expect(replaceInIdmlCell(unrepairable, "Objectives", "Objective", "Objective")).toBeUndefined()
+  })
+
+  it("rebuilds and replaces a single-slot preview cell, and refuses a multi-slot preview cell without wiping it", async () => {
+    const units = await parseRepeatedParagraphUnits()
+    const singlePreview: ReplaceableIdmlCell = {
+      id: units.plain.id,
+      originalHtml: units.plain.sourceHtml,
+      translatedHtml: emptyIdmlEditableHtml(units.plain.sourceHtml, units.plain.metadata),
+      translated: "Objectifs",
+      metadata: { idml: units.plain.metadata },
+    }
+    const snapshot = replaceInIdmlCell(singlePreview, "Objectifs", "Buts")
+    expect(snapshot).toBeDefined()
+    expect(snapshot!.value).toBe("Buts")
+    expect(snapshot!.valueHtml).toContain("Buts")
+    expect(
+      validateIdmlTranslation(units.plain.sourceHtml, snapshot!.valueHtml, units.plain.metadata).valid,
+    ).toBe(true)
+
+    const multiPreview: ReplaceableIdmlCell = {
+      id: units.twoSlots.id,
+      originalHtml: units.twoSlots.sourceHtml,
+      translatedHtml: emptyIdmlEditableHtml(units.twoSlots.sourceHtml, units.twoSlots.metadata),
+      translated: "Objectifs",
+      metadata: { idml: units.twoSlots.metadata },
+    }
+    expect(replaceInIdmlCell(multiPreview, "Objectifs", "Buts")).toBeUndefined()
   })
 })

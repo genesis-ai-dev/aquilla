@@ -16,6 +16,7 @@ import {
   replaceProtectedIdmlText,
   type ProtectedIdmlSnapshot,
 } from "./protected-html"
+import { idmlTargetIsPreview } from "./preview-segment"
 import { rebuiltIdmlTargetHtml } from "./repetition-fill"
 
 export interface ReplaceableIdmlCell {
@@ -38,33 +39,53 @@ export function replaceInIdmlCell(
   replacement: string,
   expectedPlain?: string,
 ): ProtectedIdmlSnapshot | undefined {
-  try {
-    return replaceProtectedIdmlText(cell, find, replacement, expectedPlain)
-  } catch (error) {
-    const repaired = rebuiltIdmlTargetHtml(cell, cell.translated)
-    if (!repaired || repaired === cell.translatedHtml) {
-      console.warn("[idml] replacement blocked for", cell.id, error)
-      return undefined
-    }
+  // An unplaced preview carries an empty-slot shell while `cell.translated`
+  // holds the words. Running `replaceProtectedIdmlText` directly on that empty
+  // shell would replace against "" and wipe `value` when `expectedPlain` is
+  // absent; rebuild on the cell's own contract first.
+  const isUnplacedPreview =
+    cell.translated.trim().length > 0
+    && idmlTargetIsPreview(cell.translatedHtml, cell.metadata)
+  if (!isUnplacedPreview) {
     try {
-      // `expectedPlain` was computed from the plain text the corrupted cell
-      // held, which has no newline for a protected token the rebuilt
-      // paragraph restores. So the cross-boundary guard is applied here
-      // instead, with the app's own equality rule for IDML plain text
-      // (`idmlPlainMatchesTranslation`), which ignores trailing newlines.
-      const snapshot = replaceProtectedIdmlText(
-        { ...cell, translatedHtml: repaired },
-        find,
-        replacement,
-      )
-      if (expectedPlain !== undefined && !idmlPlainMatchesTranslation(snapshot.value, expectedPlain)) {
-        console.warn("[idml] repaired replacement crossed a boundary for", cell.id)
-        return undefined
-      }
-      return snapshot
-    } catch (retryError) {
-      console.warn("[idml] replacement blocked after repair for", cell.id, retryError)
+      return replaceProtectedIdmlText(cell, find, replacement, expectedPlain)
+    } catch (error) {
+      return replaceAfterRebuild(cell, find, replacement, expectedPlain, error)
+    }
+  }
+  return replaceAfterRebuild(cell, find, replacement, expectedPlain)
+}
+
+function replaceAfterRebuild(
+  cell: ReplaceableIdmlCell,
+  find: string,
+  replacement: string,
+  expectedPlain: string | undefined,
+  initialError?: unknown,
+): ProtectedIdmlSnapshot | undefined {
+  const repaired = rebuiltIdmlTargetHtml(cell, cell.translated)
+  if (!repaired || repaired === cell.translatedHtml) {
+    console.warn("[idml] replacement blocked for", cell.id, initialError ?? "unplaced preview cannot be rebuilt")
+    return undefined
+  }
+  try {
+    // `expectedPlain` was computed from the plain text the corrupted or
+    // unplaced cell held, which has no newline for a protected token the
+    // rebuilt paragraph restores. So the cross-boundary guard is applied here
+    // instead, with the app's own equality rule for IDML plain text
+    // (`idmlPlainMatchesTranslation`), which ignores trailing newlines.
+    const snapshot = replaceProtectedIdmlText(
+      { ...cell, translatedHtml: repaired },
+      find,
+      replacement,
+    )
+    if (expectedPlain !== undefined && !idmlPlainMatchesTranslation(snapshot.value, expectedPlain)) {
+      console.warn("[idml] repaired replacement crossed a boundary for", cell.id)
       return undefined
     }
+    return snapshot
+  } catch (retryError) {
+    console.warn("[idml] replacement blocked after repair for", cell.id, retryError)
+    return undefined
   }
 }

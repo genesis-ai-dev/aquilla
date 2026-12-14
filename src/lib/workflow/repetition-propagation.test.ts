@@ -3,6 +3,7 @@
 
 import { describe, it, expect, beforeAll } from "vitest"
 import { validateIdmlTranslation } from "@aquilla/idml-roundtrip"
+import { emptyIdmlEditableHtml } from "@/lib/idml/preview-segment"
 import {
   parseRepeatedParagraphUnits,
   repeatedParagraphTargetHtml,
@@ -314,6 +315,56 @@ describe("planRepetitionPropagation into protected IDML rows", () => {
     })
 
     expect(commits).toEqual([])
+    expect(skipped).toEqual([
+      { cellId: "p-two-slots", fileId: "f1", reason: "slot-boundaries-differ" },
+    ])
+  })
+
+  it("fills withBreak and skips only twoSlots when the confirmed cell was typed in IDML preview mode", () => {
+    const previewConfirmed = cell({
+      id: "p-plain-preview",
+      original: units.plain.sourceText,
+      translated: "Objectifs",
+      translatedHtml: emptyIdmlEditableHtml(units.plain.sourceHtml, units.plain.metadata),
+      originalHtml: units.plain.sourceHtml,
+      metadata: { idml: units.plain.metadata },
+      status: "validated",
+      sourceEventId: "s1",
+    })
+    const { commits, skipped } = planRepetitionPropagation({
+      confirmedCellId: "p-plain-preview",
+      cells: [
+        previewConfirmed,
+        cell({
+          id: "p-break",
+          original: units.withBreak.sourceText,
+          originalHtml: units.withBreak.sourceHtml,
+          translatedHtml: emptyIdmlEditableHtml(units.withBreak.sourceHtml, units.withBreak.metadata),
+          metadata: { idml: units.withBreak.metadata },
+          sourceEventId: "s2",
+        }),
+        cell({
+          id: "p-two-slots",
+          original: units.twoSlots.sourceText,
+          originalHtml: units.twoSlots.sourceHtml,
+          translatedHtml: emptyIdmlEditableHtml(units.twoSlots.sourceHtml, units.twoSlots.metadata),
+          metadata: { idml: units.twoSlots.metadata },
+          sourceEventId: "s3",
+        }),
+      ],
+    })
+
+    expect(commits).toHaveLength(1)
+    expect(commits[0].cellId).toBe("p-break")
+    expect(commits[0].valueHtml).toContain("Objectifs")
+    expect(commits[0].valueHtml).toContain('data-idml-token="0"')
+    expect(
+      validateIdmlTranslation(
+        units.withBreak.sourceHtml,
+        commits[0].valueHtml!,
+        units.withBreak.metadata,
+      ).valid,
+    ).toBe(true)
     expect(skipped).toEqual([
       { cellId: "p-two-slots", fileId: "f1", reason: "slot-boundaries-differ" },
     ])

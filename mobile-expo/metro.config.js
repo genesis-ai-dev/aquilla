@@ -9,8 +9,5 @@ const { withUniwindConfig } = require('uniwind/metro')
 const root = path.resolve(__dirname, '..')
 const config = getDefaultConfig(__dirname)
 config.watchFolders = [path.join(root, 'src'), path.join(root, 'db', 'shared')]
-// Shared files resolve packages from this app's node_modules only (the repo root has its own pnpm install, if any).
-config.resolver.nodeModulesPaths = [path.join(__dirname, 'node_modules')]
-config.resolver.disableHierarchicalLookup = true
 
 module.exports = withUniwindConfig(config, { cssEntryFile: './src/global.css', dtsFile: './src/uniwind-types.d.ts' })

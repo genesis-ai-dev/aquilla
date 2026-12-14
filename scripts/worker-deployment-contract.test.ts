@@ -723,6 +723,18 @@ describe("worker deployment environment contract", () => {
         .toBeLessThan(command.indexOf("cloudflare-version-deploy.mjs"))
     }
 
+    // AQU-2940: the sync worker goes out before the identity worker, and the
+    // chain stops if it fails. Identity is what moves a project's voices into
+    // rows, and the nightly R2 sweep in the sync worker decides which voice
+    // clips are still in use. A sweep from before the rows existed would see
+    // none for a moved project and delete its clips (docs/decisions/0023).
+    for (const script of ["deploy:aquilla:api", "deploy:aquilla:dev:api"] as const) {
+      const steps = scripts[script].split(" && ")
+      expect(steps).toHaveLength(2)
+      expect(steps[0]).toMatch(/^npm run deploy:aquilla(:dev)?:sync$/)
+      expect(steps[1]).toMatch(/^npm run deploy:aquilla(:dev)?:auth$/)
+    }
+
     for (const brand of ["codex", "honeycomb", "context"]) {
       const command = scripts[`deploy:${brand}`]
       expect(command).toContain("pnpm run prepare:pages-deployment-artifacts")

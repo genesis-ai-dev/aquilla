@@ -414,6 +414,7 @@ const LEDGER: Record<string, LedgerState> = {
   "orgs.ts": "decides",
   "project-members.ts": "decides", // AQU-1322's original eleven
   "project-settings.ts": "decides", // OPS-62 (SEVEN writes, not OPS-48's "1": the settings blob, five lane-row writes, and the split-cast copy)
+  "project-tts-settings.ts": "decides", // AQU-2940 (one voice or cast item per write; roleWithoutUnelevatedAdmin before the same gates the settings PATCH applies to ttsSettings)
   "projects.ts": "decides", // AQU-1322
   "scene-briefs.ts": "decides", // AQU-2885 (brief writes via resolveProjectWriteRole)
   "source-linking.ts": "decides", // OPS-51 (the hard delete, and the link)
@@ -841,8 +842,11 @@ describe("the platform-elevation census is an assertion, not a document (OPS-52)
     // project's org) and ai-transcript-cleanup.ts, which was a line-for-line
     // copy of that paid preamble. The grep that found the second matched five
     // more modules, recorded as the class finding in the queue block; 37 of 60.
+    // 12-14: AQU-2940 adds project-tts-settings.ts, deciding on arrival: it
+    // writes one voice or cast item at a time, and takes the de-escalated role
+    // before the gates the settings PATCH applies to ttsSettings; 38 of 61.
     expect({ decides: tally("decides"), delegates: tally("delegates"), undecided: tally("undecided") })
-      .toEqual({ decides: 29, delegates: 8, undecided: 23 })
+      .toEqual({ decides: 30, delegates: 8, undecided: 23 })
     expect(tally("decides") + tally("delegates") + tally("undecided")).toBe(
       Object.keys(LEDGER).length,
     )

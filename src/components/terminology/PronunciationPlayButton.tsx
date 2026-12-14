@@ -4,6 +4,11 @@
  * The clip is fetched on the first press, not when the button draws: the term
  * popover and the glossary would otherwise fetch audio nobody asked to hear.
  * Renders nothing without a `TermAudioContext` provider above it.
+ *
+ * A concept from a subscribed org termbase (AQU-2825) stores its clip under the
+ * TERMBASE's project, which the listener is usually no member of. Pass that
+ * project as `termbaseProjectId` and the read names it in the path while still
+ * sending this project's token; the subscription licenses it server-side.
  */
 
 import { useEffect, useRef, useState } from "react"
@@ -17,11 +22,14 @@ interface Props {
   audioId: string
   /** The term the clip says, for the button's accessible name. */
   term: string
+  /** Set when the concept came from a subscribed termbase: the project that
+   *  stores the clip. Omitted for this project's own concepts. */
+  termbaseProjectId?: string
 }
 
 type Phase = "idle" | "loading" | "playing" | "failed"
 
-export function PronunciationPlayButton({ audioId, term }: Props) {
+export function PronunciationPlayButton({ audioId, term, termbaseProjectId }: Props) {
   const t = useT()
   const access = useTermAudio()
   const [phase, setPhase] = useState<Phase>("idle")
@@ -55,7 +63,15 @@ export function PronunciationPlayButton({ audioId, term }: Props) {
         setPhase("loading")
         const token = await access.getToken("any")
         if (!token) throw new Error("no token")
-        const blob = await fetchPronunciationAudio(access.projectId, audioId, token)
+        // A subscribed clip lives under the termbase; this project's token
+        // still signs the read, with the subscription named alongside it.
+        const subscribed = Boolean(termbaseProjectId) && termbaseProjectId !== access.projectId
+        const blob = await fetchPronunciationAudio(
+          subscribed ? (termbaseProjectId as string) : access.projectId,
+          audioId,
+          token,
+          subscribed ? { subscriberProjectId: access.projectId } : undefined,
+        )
         if (press !== pressRef.current) return
         urlRef.current = URL.createObjectURL(blob)
       }

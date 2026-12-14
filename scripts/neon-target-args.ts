@@ -34,6 +34,7 @@ export const NEON_TARGET_COMMANDS = [
   "repair-cell-metadata",
   "prune-phantom-voices",
   "fold-cast-by-character",
+  "move-tts-to-rows",
   "verify-lanes",
   "seed-extract",
   "scrub-integrations",
@@ -67,6 +68,8 @@ export function scriptFor(command: NeonTargetCommand): string {
   if (command === "prune-phantom-voices") return "scripts/neon-prune-phantom-voices.ts"
   // AQU-2125: fold line-by-line voice casting into one entry per character.
   if (command === "fold-cast-by-character") return "scripts/neon-fold-cast-by-character.ts"
+  // AQU-2940: move voices and cast out of the settings document into rows.
+  if (command === "move-tts-to-rows") return "scripts/neon-move-tts-to-rows.ts"
   if (command === "verify-lanes") return "scripts/neon-verify-lanes.ts"
   // AQU-1953: the dev-DB seed extract runs under neon-target so the source
   // branch is explicit and recorded (AQUILLA_NEON_TARGET) in seed.meta.json.
@@ -99,6 +102,7 @@ export function childArgs(command: NeonTargetCommand, passthrough: readonly stri
     command === "repair-cell-metadata" ||
     command === "prune-phantom-voices" ||
     command === "fold-cast-by-character" ||
+    command === "move-tts-to-rows" ||
     command === "seed-extract" ||
     command === "scrub-integrations" ||
     command === "copy-dev-audio" ||

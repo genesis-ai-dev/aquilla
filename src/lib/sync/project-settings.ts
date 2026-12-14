@@ -23,6 +23,7 @@ import type { LaneDelivers } from "@/lib/lanes/lane-delivers"
 import type { DraftingSettings } from "../../../db/shared/drafting-settings"
 import { milestoneFloorLevel } from "../../../db/shared/milestone-floor"
 import type { SourceTextTier } from "../../../db/shared/source-text-floor"
+import type { TtsOp } from "../../../db/shared/tts-ops"
 
 export type { SourceTextTier }
 
@@ -1152,6 +1153,80 @@ async function sendProjectSettingsPatch(
  * `refused` — the server rejected the body or the role. Same: leave local alone.
  */
 export type SplitCastCopyStatus = "saved" | "unsaved" | "refused"
+
+/** What the per-item voice route made of an edit (AQU-2940). */
+export type TtsOpsResult =
+  | { kind: "ok"; version: number; changed: boolean }
+  /**
+   * The server cannot take per-item edits: an older worker without the route,
+   * or one whose voice tables are not there yet. Save the whole value instead.
+   */
+  | { kind: "unsupported" }
+  | { kind: "forbidden"; required: number; role: number }
+  | { kind: "error"; status: number; message: string }
+
+const TTS_OPS_ATTEMPTS = 2
+
+/**
+ * AQU-2940: send one voice or cast edit as the ops it amounts to. The server
+ * writes only the rows the ops name, so a rename costs one voice however
+ * large the cast is, and two people casting different lines both keep their
+ * change. No version is sent: each op is a set, not a delta.
+ */
+export async function postProjectTtsOps(
+  jwt: string,
+  projectId: string,
+  ops: readonly TtsOp[],
+  apiUrl: string = FRONTIER_API_URL,
+): Promise<TtsOpsResult> {
+  // Before the request and after it, as for the whole-document save: a read in
+  // flight across this write may hold the row from before it.
+  noteProjectSettingsWrite(projectId)
+  try {
+    let last: TtsOpsResult = { kind: "error", status: 0, message: "" }
+    for (let attempt = 0; attempt < TTS_OPS_ATTEMPTS; attempt++) {
+      last = await sendProjectTtsOps(jwt, projectId, ops, apiUrl)
+      // 409 is "the settings changed while this was being written". The ops
+      // are still what the person meant, so they are sent once more as they are.
+      if (last.kind !== "error" || last.status !== 409) return last
+    }
+    return last
+  } finally {
+    noteProjectSettingsWrite(projectId)
+  }
+}
+
+async function sendProjectTtsOps(
+  jwt: string,
+  projectId: string,
+  ops: readonly TtsOp[],
+  apiUrl: string,
+): Promise<TtsOpsResult> {
+  let res: Response
+  try {
+    res = await fetch(
+      `${apiUrl}/api/v2/projects/${encodeURIComponent(projectId)}/settings/tts`,
+      { method: "POST", headers: authHeaders(jwt), body: JSON.stringify({ ops }) },
+    )
+  } catch (e) {
+    return { kind: "error", status: 0, message: e instanceof Error ? e.message : String(e) }
+  }
+  if (res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { version?: unknown; changed?: unknown }
+    return {
+      kind: "ok",
+      version: typeof body.version === "number" ? body.version : 0,
+      changed: body.changed !== false,
+    }
+  }
+  if (res.status === 404 || res.status === 405 || res.status === 501) return { kind: "unsupported" }
+  if (res.status === 403) {
+    const body = (await res.json().catch(() => ({}))) as { required?: number; role?: number }
+    return { kind: "forbidden", required: body.required ?? 500, role: body.role ?? 0 }
+  }
+  const text = await res.text().catch(() => "")
+  return { kind: "error", status: res.status, message: errorMessageFrom(text) }
+}
 
 const SPLIT_CAST_ATTEMPTS = 3
 

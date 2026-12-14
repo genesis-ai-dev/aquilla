@@ -10,6 +10,7 @@ import { resolveLanguageEditFloor } from "@/lib/sync/role-policy"
 import {
   fetchProjectSettingsResult,
   patchProjectSettings,
+  postProjectTtsOps,
   type PatchResult,
   type ProjectWideSettings,
   type ProjectSettingsResponse,
@@ -32,6 +33,7 @@ import { useDraftingSettingsUpload } from "./useDraftingSettingsUpload"
 import { registerSettingsAccessor } from "@/lib/history/settings-access"
 import type { CompletionSettings, ProjectRecord } from "@/lib/parsers/types"
 import type { MediaDefaults } from "../../db/shared/media-setting-defaults"
+import { MAX_TTS_OPS_PER_REQUEST, applyTtsOps, type TtsOp } from "../../db/shared/tts-ops"
 import { readSettingAt } from "@/lib/settings/setting-at"
 
 /** AQU-1768: one stable empty value, so an org with no media defaults never re-renders. */
@@ -454,6 +456,14 @@ export interface PatchOptions {
   /** Keys whose object value is merged into the server's object (one field
    *  of the drafting settings) rather than replacing it. */
   mergeKeys?: string[]
+  /**
+   * AQU-2940: for a patch of `ttsSettings` alone, the edit as ops ("put this
+   * voice", "cast this line"). They are sent instead of the whole value, so
+   * the server writes only what the edit names. The patch's own value is
+   * still what is shown while the write is on its way, and it is what gets
+   * saved, whole, when the server cannot take ops.
+   */
+  ttsOps?: readonly TtsOp[]
 }
 
 export interface SettingExpectation {
@@ -473,6 +483,67 @@ export function unmetExpectation(
     if (!sameSettingValue(readSettingAt(settings, e.key, e.field), e.value)) return e
   }
   return null
+}
+
+/**
+ * AQU-2940: send one voice or cast edit as ops, and work out the settings row
+ * the server now holds without reading it back.
+ *
+ * `held` is the row this client last saw. Each accepted request reports the
+ * version it left; when that is the one after `held`, nobody else wrote in
+ * between and applying the same ops to `held` gives the server's row. When it
+ * is not, the row is read once. That read is the only time a voice edit costs
+ * more than its own ops.
+ *
+ * Null when the server cannot take ops at all: the caller saves the whole
+ * value, as every client did before.
+ */
+async function sendTtsOps(
+  jwt: string,
+  projectId: string,
+  ops: readonly TtsOp[],
+  held: ProjectSettingsResponse | null,
+  partial: ProjectWideSettings,
+): Promise<PatchResult | null> {
+  let row = held
+  let inStep = held != null
+  let version = held?.version ?? 0
+  for (let at = 0; at < ops.length; at += MAX_TTS_OPS_PER_REQUEST) {
+    const chunk = ops.slice(at, at + MAX_TTS_OPS_PER_REQUEST)
+    const res = await postProjectTtsOps(jwt, projectId, chunk)
+    if (res.kind === "unsupported") {
+      if (at === 0) return null
+      return { kind: "error", status: 501, message: "voice edits were only partly saved" }
+    }
+    if (res.kind !== "ok") return res
+    if (row && inStep && res.version === row.version + (res.changed ? 1 : 0)) {
+      row = {
+        ...row,
+        version: res.version,
+        settings: {
+          ...row.settings,
+          ttsSettings: applyTtsOps(row.settings.ttsSettings, chunk) as ProjectWideSettings["ttsSettings"],
+        },
+      }
+    } else {
+      inStep = false
+    }
+    version = res.version
+  }
+  if (row && inStep) return { kind: "ok", value: row }
+  const probe = await fetchProjectSettingsResult(jwt, projectId)
+  if (probe.ok && probe.value) return { kind: "ok", value: probe.value }
+  // The write is stored; only the read-back failed. Show the value that was
+  // saved. The next focus or reconnect read brings the rest of the row.
+  return {
+    kind: "ok",
+    value: {
+      version,
+      updatedAt: held?.updatedAt ?? new Date().toISOString(),
+      updatedBy: held?.updatedBy ?? null,
+      settings: { ...(held?.settings ?? {}), ...partial },
+    },
+  }
 }
 
 /** `partial` laid over `base`, merging the objects under `mergeKeys`. */
@@ -1182,6 +1253,15 @@ export function useProjectSettings(
     // serialized callback means we always see the version bumped by the
     // writer ahead of us in the queue.
     const result: PatchResult = await runSerialized(async () => {
+      // AQU-2940: a voice or cast edit goes as its ops when it can. Null means
+      // the server cannot take them, and the whole-value save below runs.
+      if (opts?.ttsOps && isTtsSettingsOnlyPatch(partial)) {
+        const sent = await sendTtsOps(jwt, projectId, opts.ttsOps, serverRef.current, partial)
+        if (sent) {
+          if (sent.kind === "ok") writeServerConfirmed(sent.value)
+          return sent
+        }
+      }
       // Fetch the latest server snapshot right before the write. This is the
       // belt-and-suspenders fix for the persistent 409s: even with our write
       // queue and live `serverRef`, the cached version can drift from the

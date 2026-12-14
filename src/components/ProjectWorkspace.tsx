@@ -3131,13 +3131,24 @@ export function ProjectWorkspace() {
     // A 422 means this value is never going to be stored, so say so where the
     // person who just created the voice is looking, and report the refusal so
     // the durable local copy is rolled back instead of silently diverging.
-    async (profiles) => {
-      const outcome = await patchSettings({ ttsSettings: profiles })
+    //
+    // AQU-2940: the edit goes as its ops ("put this voice", "cast this line"),
+    // so the server writes only what changed. `profiles` is still handed over:
+    // it is what shows while the write is on its way, and what is saved whole
+    // when the server cannot take ops, or when the edit cannot be said as
+    // ops (`ops` is then null). With nothing to send (a Gemini key change,
+    // which never leaves this device) no request is made.
+    async (profiles, ops) => {
+      if (ops !== null && ops.length === 0) return { rejected: false, sent: true }
+      const outcome = await patchSettings(
+        { ttsSettings: profiles },
+        ops === null ? undefined : { ttsOps: ops },
+      )
       if (outcome.kind === "error" && outcome.status === 422) {
         toast.add({ type: "error", title: outcome.message })
         return { rejected: true }
       }
-      return { rejected: false }
+      return { rejected: false, sent: outcome.kind === "ok" }
     },
     resolveActiveTargetLanguage(
       activeLane,

@@ -19,7 +19,7 @@
 import { env } from "cloudflare:test"
 import { describe, it, expect, afterEach } from "vitest"
 import app from "../index"
-import { seedUser, jwtFor, authHeader } from "./helpers/db"
+import { seedUser, jwtFor, authHeader, storedProjectSettings } from "./helpers/db"
 import { RETIRED_LANE_SETTINGS_KEYS } from "../../../db/shared/retired-lane-settings"
 
 /** French is the default lane. German is archived. dan and carla are granted
@@ -86,12 +86,9 @@ interface SettingsBody {
   lanes?: Array<{ id: string; role: string }>
 }
 
-async function storedSettings(): Promise<Record<string, unknown>> {
-  const row = await env.AQUILLA_PG.prepare(
-    "SELECT settings FROM project_settings WHERE project_id = 'p1'",
-  ).first<{ settings: string }>()
-  return JSON.parse(row?.settings ?? "{}") as Record<string, unknown>
-}
+// AQU-2940: voices and cast are rows, so `ttsSettings` is read back through
+// the reader (see `storedProjectSettings`). Every other key is the document's.
+const storedSettings = (): Promise<Record<string, unknown>> => storedProjectSettings("p1")
 
 async function getSettings(username: string): Promise<SettingsBody> {
   const res = await app.request(

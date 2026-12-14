@@ -1,0 +1,20 @@
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/NitroViewGroup.kt b/android/src/main/java/com/margelo/nitro/renderer/NitroViewGroup.kt
+index dc34866dda9292ce0d34ed378fd5894057ae7f17..3ce12900a000e12f868d9925b570dd9e1d8dbb06 100644
+--- a/android/src/main/java/com/margelo/nitro/renderer/NitroViewGroup.kt
++++ b/android/src/main/java/com/margelo/nitro/renderer/NitroViewGroup.kt
+@@ -152,6 +152,15 @@ open class NitroViewGroup(context: Context) : ViewGroup(context), GestureHost {
+     for (index in 0 until childCount) {
+       val child = getChildAt(index)
+       val state = child.tag as ViewState
++      // ViewState.setFrame lays a group out without measuring its children, and View.layout() clears a child's
++      // layout request without running its onLayout. Measure a child that asked for layout first; otherwise its
++      // subtree keeps the request forever, later requests stop at it, and NitroActivity's splash screen (which waits
++      // until no layout is pending) never goes away.
++      if (child.isLayoutRequested) {
++        val width = (state.layoutFrame.width * state.density).roundToInt().coerceAtLeast(0)
++        val height = (state.layoutFrame.height * state.density).roundToInt().coerceAtLeast(0)
++        child.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
++      }
+       val x = (state.layoutFrame.x * state.density).roundToInt()
+       val y = (state.layoutFrame.y * state.density).roundToInt()
+       child.layout(x, y, x + child.measuredWidth, y + child.measuredHeight)

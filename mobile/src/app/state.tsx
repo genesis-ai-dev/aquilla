@@ -269,10 +269,12 @@ export function useUpdates(): UpdateStore {
   return updates
 }
 
-/** Data saver as it stands (data/dataSaver.ts), from the app's switch and the phone; re-renders when the phone's changes. */
+/** Data saver as it stands (data/dataSaver.ts), from the app's switch and the phone; re-renders when the phone's changes.
+ *  The phone's value comes from the hook, not phoneData.get() in the body: the React Compiler memoizes this hook on its
+ *  inputs, and a module read is not one, so an open screen kept the old answer. */
 export function useDataSaver(appOn: boolean): DataSaver {
-  useSyncExternalStore(phoneData.subscribe, phoneData.getRevision)
-  return combineDataSaver(appOn, phoneData.get())
+  const phone = useSyncExternalStore(phoneData.subscribe, phoneData.get)
+  return combineDataSaver(appOn, phone)
 }
 
 /** The open project's store; the component re-renders whenever the project changes. */

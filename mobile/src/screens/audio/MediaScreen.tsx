@@ -28,7 +28,7 @@ import { Icon, type IconName } from '../../ui/Icon'
 import { Dot, Pressable, RoundButton, Segmented } from '../../ui/parts'
 import { T } from '../../ui/T'
 import { player } from '../../native/audio'
-import { DT } from './parts'
+import { DT, useDesk, type Desk } from './parts'
 import { FilmPanel } from './FilmPanel'
 import { ClipsList } from './ClipsList'
 import { ChapterBar } from '../chapterTop'
@@ -55,6 +55,7 @@ class History {
 
 export function MediaScreen() {
   const p = usePalette()
+  const D = useDesk()
   const insets = useSafeAreaInsets()
   const nav = useNav()
   const { chapterId } = useParams('Media')
@@ -145,12 +146,12 @@ export function MediaScreen() {
           hidden: modelHidden,
           muted: (['dub', 'src'] as const).filter((k) => mixes[k].mute || mixes[k].volume === 0 || ((mixes.dub.solo || mixes.src.solo) && !mixes[k].solo)),
           snap: audio.settings.snap ?? true,
-          colors: modelColors(p),
+          colors: modelColors(p, D),
           fonts: { plain: resolveFont(fonts.grot, systemFont), bold: resolveFont(fonts.grotBold, systemFont), serif: resolveFont(fonts.lit, systemFont) },
         }),
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [L, p, film, audio.getRevision(), sourceLane, systemFont],
+    [L, p, D, film, audio.getRevision(), sourceLane, systemFont],
   )
   useEffect(() => {
     tl.current?.setModel(model)
@@ -411,9 +412,11 @@ export const mediaModes = (() => {
   }
 })()
 
-function modelColors(p: Palette): Record<string, string> {
+/** The canvas's colours: the app's, plus the laptop's timeline colours in the scheme in use (dark: parts.tsx DESK_DARK). */
+function modelColors(p: Palette, D: Desk): Record<string, string> {
   const c = (v: unknown) => (typeof v === 'string' ? v : '#000000')
-  return { plum: c(p.plum), paper: c(p.paper), ink: c(p.ink), quiet: c(p.quiet), slate: c(p.slate), blue: c(p.blue), blueWash: c(p.tint), line: c(p.line), amber: c(p.amber), violet: c(p.violet), mist: c(p.mist), red: c(p.red) }
+  const k = { kPanel: D.panel, kRule: D.line, kSub: D.sub, kText: D.text, kChipEdge: D.chipEdge, kChipSub: D.chipSub, kSelected: D.link, kTake: D.take, kTakeBody: D.takeBody, kTakeEdge: D.takeEdgeTl, kTakeStrip: D.takeStrip, kTakeWave: D.takeInk, kAiBody: D.aiBody, kAiEdge: D.aiEdgeTl, kAiStrip: D.aiStrip, kAiWave: D.aiWave, kSrcBody: D.srcBody, kSrcEdge: D.srcEdge, kSrcWave: D.srcWave, kLinesDot: D.linesDot, kFilmDot: D.filmDot, kEmpty: D.empty, kHead: D.head }
+  return { ...k, plum: c(p.plum), paper: c(p.paper), ink: c(p.ink), quiet: c(p.quiet), slate: c(p.slate), blue: c(p.blue), blueWash: c(p.tint), line: c(p.line), amber: c(p.amber), violet: c(p.violet), mist: c(p.mist), red: c(p.red) }
 }
 
 /** Re-renders on every clock tick: only the small pieces that show the time. */
@@ -487,6 +490,7 @@ function TimeRow({ clock, L, picked, hidden, onHidden }: { clock: MediaClock; L:
  */
 function TimelineDock({ clock, L, onJump, onTiming, onRecord }: { clock: MediaClock; L: Layout; onJump: (d: -1 | 1) => void; mode: TimingMode; onTiming: () => void; onRecord: () => void }) {
   const p = usePalette()
+  const D = useDesk()
   const shadows = useShadows()
   const audio = useAudio()
   const [t, playing] = useClock(clock)
@@ -501,8 +505,8 @@ function TimelineDock({ clock, L, onJump, onTiming, onRecord }: { clock: MediaCl
     <View style={{ background: p.dock, cornerRadius: 30, boxShadow: shadows.float }} layout={{ marginHorizontal: 12, height: 62, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4 }}>
       {item('chevron-left', 'Previous', () => onJump(-1))}
       {item('mic', 'Record', onRecord, !audio.canRecord || !lineAt)}
-      <Pressable onPress={() => clock.toggle()} pressedScale={0.94} style={{ background: '#1C2433', cornerRadius: 23 }} layout={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center', marginHorizontal: 4 }}>
-        <Icon name={playing ? 'pause' : 'play'} size={22} color="#FFFFFF" />
+      <Pressable onPress={() => clock.toggle()} pressedScale={0.94} style={{ background: D.head, cornerRadius: 23 }} layout={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center', marginHorizontal: 4 }}>
+        <Icon name={playing ? 'pause' : 'play'} size={22} color={D.onHead} />
       </Pressable>
       {item('timer', 'Timing', onTiming)}
       {item('chevron-right', 'Next', () => onJump(1))}

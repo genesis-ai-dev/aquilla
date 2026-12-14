@@ -6,6 +6,8 @@ import { openDeviceStorage, openPeaksStorage } from '../data/deviceStorage'
 import { PeaksCache, peaksCache, setPeaksCache } from '../data/peaks'
 import { combineDataSaver, phoneData, type DataSaver } from '../data/dataSaver'
 import { fontMode } from '../design/type'
+import { themeMode } from '../design/colors'
+import { Appearance } from 'nitro-ui-renderer'
 import { appVersionCode, canSelfUpdate, downloadUpdate, installUpdate, updateProgress, watchForeground, watchPhoneData } from '../native/phone'
 import { UpdateStore } from '../data/selfUpdate'
 import type { ProjectStore } from '../data/store'
@@ -142,6 +144,22 @@ export function createApp(): App {
   const applyFont = () => fontMode.set(!!session.prefs.systemFont)
   applyFont()
   session.subscribe(applyFont)
+  // Preferences → Theme, from the first screen and live: the app's colours (design/colors.ts useScheme), and the
+  // phone's own parts (status bar icons, sheets, keyboard) through NitroUI's Appearance
+  const applyTheme = () => {
+    const choice = session.prefs.theme
+    if (choice === themeMode.get() && themeApplied) return
+    themeApplied = true
+    themeMode.set(choice)
+    try {
+      Appearance.setColorScheme(choice === 'system' ? 'auto' : choice)
+    } catch {
+      // the app's own colours still follow the choice
+    }
+  }
+  let themeApplied = false
+  applyTheme()
+  session.subscribe(applyTheme)
   // Recordings a killed app left behind come back in their project when it opens
   session.collectOrphans(orphanRecording, clearOrphanRecording)
   // A long stream whose 15-minute token ran out carries on from where it stopped, with a new token

@@ -4,10 +4,13 @@
 // state colours, plus surfaces, text and lines from the phone prototype (_scratch-keep/phone-app/src/app.css).
 // "Soft" fills that Aquilla has no swatch for are the strong colour at low alpha, as HeroUI does it.
 
-import { createContext, useContext } from 'react'
+import { createContext, useContext, useSyncExternalStore } from 'react'
+import { resolveScheme, themeMode } from './theme'
 import { Application, useColorScheme, type BoxShadow } from 'nitro-ui-renderer'
 
-export type ColorScheme = 'light' | 'dark'
+export type { ColorScheme } from './theme'
+import type { ColorScheme } from './theme'
+export { resolveScheme, themeMode, type ThemeChoice } from './theme'
 
 const light = {
   // Page and text
@@ -170,10 +173,15 @@ export function shadows(scheme: ColorScheme) {
  */
 export const ColorSchemeOverride = createContext<ColorScheme | undefined>(undefined)
 
-/** The colour scheme in use: an override from ColorSchemeOverride, else the system's (NitroUI's useColorScheme). */
+// ------------------------------------------------------------------ Theme in Preferences (Dec 14)
+// Preferences → Theme (Follow the phone, Light, Dark) was stored but nothing read it, so "Dark" changed nothing.
+// The choice is set here from the preference (app/state.tsx) and every colour goes through useScheme.
+
+/** The colour scheme in use: an override from ColorSchemeOverride, else the app's Theme choice, else the phone's. */
 export function useScheme(): ColorScheme {
   const system = useColorScheme()
-  return useContext(ColorSchemeOverride) ?? system
+  const choice = useSyncExternalStore(themeMode.subscribe, themeMode.get)
+  return useContext(ColorSchemeOverride) ?? resolveScheme(choice, system)
 }
 
 /** The current theme's colours. */

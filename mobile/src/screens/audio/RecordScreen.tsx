@@ -26,7 +26,7 @@ import { usePan } from '../../ui/gestures'
 import { ToastView } from '../common'
 import { useUi } from '../../app/state'
 import { audio, freeSpace, player, usePlayback } from '../../native/audio'
-import { AudioButton, DESK, DT, LiveWave, ProblemCard, TrimWave, useMeasuredWidth } from './parts'
+import { AudioButton, DT, greyA, inkA, useDesk, LiveWave, ProblemCard, TrimWave, useMeasuredWidth } from './parts'
 import { useRecorder, type Recorded } from './useRecorder'
 
 /** The laptop fits the line into a five-line budget (26–33 px): long lines get smaller, never cut. */
@@ -46,6 +46,7 @@ function tenths(s: number) {
 }
 
 export function RecordScreen() {
+  const D = useDesk()
   const p = usePalette()
   const insets = useSafeAreaInsets()
   const nav = useNav()
@@ -123,7 +124,7 @@ export function RecordScreen() {
 
   if (!line || !chapter || !file) {
     return (
-      <View style={{ background: '#FFFFFF' }} layout={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 30 }}>
+      <View style={{ background: D.panel }} layout={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 30 }}>
         <T t="body" color={p.quiet}>This line isn’t here any more.</T>
       </View>
     )
@@ -200,10 +201,10 @@ export function RecordScreen() {
     meter = (
       <View layout={{ gap: 8 }}>
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <Icon name="check" size={14} color={DESK.emerald} />
-          <DT size={12} color={DESK.sub}>Captured — review, then keep or retake.</DT>
+          <Icon name="check" size={14} color={D.emerald} />
+          <DT size={12} color={D.sub}>Captured — review, then keep or retake.</DT>
         </View>
-        <View ref={waveBox} style={{ background: DESK.takeWash, borderColor: DESK.takeEdge, cornerRadius: 6 }} layout={{ borderWidth: 1, paddingHorizontal: 6, overflow: 'hidden' }}>
+        <View ref={waveBox} style={{ background: D.takeWash, borderColor: D.takeEdge, cornerRadius: 6 }} layout={{ borderWidth: 1, paddingHorizontal: 6, overflow: 'hidden' }}>
           <TrimWave
             levels={got.wave ?? got.peaks}
             duration={got.durationSec}
@@ -211,22 +212,22 @@ export function RecordScreen() {
             onTrim={setTrim}
             width={Math.max(40, waveWidth - 14)}
             height={filmShown ? 40 : 56}
-            color={DESK.takeInk}
-            lineColor={DESK.text}
+            color={D.takeInk}
+            lineColor={D.text}
             progress={playback.key === reviewKey ? playback.position / Math.max(0.01, got.durationSec) : -1}
           />
-          <Pressable onPress={listenBack} style={{ background: '#FFFFFF', cornerRadius: 4, borderColor: DESK.line }} layout={{ position: 'absolute', left: 6, top: 6, width: 26, height: 26, borderWidth: 1, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name={reviewing ? 'pause' : 'play'} size={13} color={DESK.text} />
+          <Pressable onPress={listenBack} style={{ background: D.panel, cornerRadius: 4, borderColor: D.line }} layout={{ position: 'absolute', left: 6, top: 6, width: 26, height: 26, borderWidth: 1, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name={reviewing ? 'pause' : 'play'} size={13} color={D.text} />
           </Pressable>
         </View>
         <View layout={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <DT size={11} mono color={DESK.sub}>{`${tenths(trim[0])} – ${tenths(trim[1])} · ${tenths(keptLen)}`}</DT>
+          <DT size={11} mono color={D.sub}>{`${tenths(trim[0])} – ${tenths(trim[1])} · ${tenths(keptLen)}`}</DT>
           {trim[0] > 0.01 || trim[1] < got.durationSec - 0.01 ? (
             <Pressable onPress={() => setTrim([0, got.durationSec])} layout={{ height: 28, justifyContent: 'center' }}>
-              <DT size={11} color={DESK.link}>Reset trim</DT>
+              <DT size={11} color={D.link}>Reset trim</DT>
             </Pressable>
           ) : (
-            <DT size={11} color={DESK.sub}>drag a line to trim</DT>
+            <DT size={11} color={D.sub}>drag a line to trim</DT>
           )}
         </View>
         {win ? <DurationBar used={keptLen} target={winLen} /> : null}
@@ -235,35 +236,35 @@ export function RecordScreen() {
   } else if (R.phase === 'count') {
     meter = (
       <View layout={{ gap: 8 }}>
-        <DT size={24} weight="medium" color="rgba(29,36,48,0.8)" align="center">{String(R.count)}</DT>
-        <View style={{ background: DESK.takeWash, borderColor: DESK.takeEdge, cornerRadius: 6 }} layout={{ borderWidth: 1, height: filmShown ? 40 : 56 }} />
+        <DT size={24} weight="medium" color={inkA(D, 0.8)} align="center">{String(R.count)}</DT>
+        <View style={{ background: D.takeWash, borderColor: D.takeEdge, cornerRadius: 6 }} layout={{ borderWidth: 1, height: filmShown ? 40 : 56 }} />
       </View>
     )
   } else if (R.phase === 'rec') {
     meter = (
       <View layout={{ gap: 8 }}>
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <View style={{ background: DESK.recDot, cornerRadius: 4 }} layout={{ width: 8, height: 8 }} />
-          <DT size={12} weight="medium" color={DESK.redText}>REC</DT>
-          <DT size={18} mono color={DESK.text}>{tenths(R.elapsed)}</DT>
+          <View style={{ background: D.recDot, cornerRadius: 4 }} layout={{ width: 8, height: 8 }} />
+          <DT size={12} weight="medium" color={D.redText}>REC</DT>
+          <DT size={18} mono color={D.text}>{tenths(R.elapsed)}</DT>
           <View layout={{ flex: 1 }} />
-          <DT size={10} mono color={R.nearLimit ? DESK.amber : DESK.sub}>{`max ${Math.floor(R.limit / 60)}m`}</DT>
+          <DT size={10} mono color={R.nearLimit ? D.amber : D.sub}>{`max ${Math.floor(R.limit / 60)}m`}</DT>
         </View>
-        <View style={{ background: DESK.takeWash, borderColor: DESK.takeEdge, cornerRadius: 6 }} layout={{ borderWidth: 1, paddingHorizontal: 6, overflow: 'hidden' }}>
+        <View style={{ background: D.takeWash, borderColor: D.takeEdge, cornerRadius: 6 }} layout={{ borderWidth: 1, paddingHorizontal: 6, overflow: 'hidden' }}>
           <LiveWave levels={R.levels.current} elapsed={R.elapsed} spanSec={winLen || undefined} height={filmShown ? 40 : 56} />
         </View>
         {win ? <DurationBar used={R.elapsed} target={winLen} /> : null}
-        {R.nearLimit ? <DT size={12} weight="medium" color={DESK.amber}>{`Stops by itself at ${Math.floor(R.limit / 60)}:00.`}</DT> : null}
+        {R.nearLimit ? <DT size={12} weight="medium" color={D.amber}>{`Stops by itself at ${Math.floor(R.limit / 60)}:00.`}</DT> : null}
       </View>
     )
   } else if (R.phase === 'saving') {
-    meter = <DT size={12} color={DESK.sub}>Saving on this phone…</DT>
+    meter = <DT size={12} color={D.sub}>Saving on this phone…</DT>
   } else if (playingTake) {
     // ready: the line's take, drawn as its timeline chip, then the timing bar against the target
     const len = playedLength(playingTake)
     meter = (
       <View layout={{ gap: 6 }}>
-        <DT size={12} color={DESK.sub}>{`${playingTake.name} · ${len.toFixed(1)}s`}</DT>
+        <DT size={12} color={D.sub}>{`${playingTake.name} · ${len.toFixed(1)}s`}</DT>
         <TakeChip take={playingTake} height={filmShown ? 40 : 44} />
         {win ? <DurationBar used={len} target={winLen} /> : null}
       </View>
@@ -333,7 +334,7 @@ export function RecordScreen() {
   const readSize = Math.round((filmShown ? 19 : 24) * Math.max(0.78, readScale(text)) * (store.settings.textScale ?? 1))
 
   return (
-    <View style={{ background: '#FFFFFF' }} layout={{ flex: 1, paddingTop: filmShown ? 0 : insets.top }}>
+    <View style={{ background: D.panel }} layout={{ flex: 1, paddingTop: filmShown ? 0 : insets.top }}>
       {/* the film, full width at the top, with "Hide film" (playback only; a still until loaded) */}
       {filmShown ? (
         <View style={{ background: '#000000' }} layout={{ paddingTop: insets.top }}>
@@ -344,36 +345,36 @@ export function RecordScreen() {
       {/* header: the line's name and ×; ‹ 3 / 45 · window 4.80s › (swipe it to change line) */}
       <View gestureRecognizers={[swipe]} layout={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8 }}>
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32 }}>
-          <DT size={15} weight="medium" color={DESK.text} numberOfLines={1} layout={{ flex: 1 }}>{ref}</DT>
+          <DT size={15} weight="medium" color={D.text} numberOfLines={1} layout={{ flex: 1 }}>{ref}</DT>
           {film && win && !settings.showFilm ? (
             <Pressable onPress={() => audioStore.setSettings({ showFilm: true })} layout={{ height: 32, paddingHorizontal: 6, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-              <Icon name="maximize-2" size={14} color="rgba(107,114,128,0.7)" />
-              <DT size={12} color="rgba(107,114,128,0.8)">Show film</DT>
+              <Icon name="maximize-2" size={14} color={greyA(D, 0.7)} />
+              <DT size={12} color={greyA(D, 0.8)}>Show film</DT>
             </Pressable>
           ) : null}
           <Pressable onPress={close} isDisabled={R.phase === 'rec' || R.phase === 'count'} layout={{ width: 40, height: 36, alignItems: 'center', justifyContent: 'center', marginRight: -8 }}>
-            <Icon name="x" size={20} color="rgba(107,114,128,0.6)" />
+            <Icon name="x" size={20} color={greyA(D, 0.6)} />
           </Pressable>
         </View>
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 2, marginLeft: -10 }}>
           <Pressable onPress={at > 0 && !busy ? () => goLine(-1) : undefined} style={{ opacity: at > 0 ? 1 : 0.35 }} layout={{ width: 36, height: 30, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="chevron-left" size={16} color="rgba(107,114,128,0.7)" />
+            <Icon name="chevron-left" size={16} color={greyA(D, 0.7)} />
           </Pressable>
-          <DT size={11} mono color={win && winLen < 1.5 ? DESK.amber : DESK.sub}>{counter}</DT>
+          <DT size={11} mono color={win && winLen < 1.5 ? D.amber : D.sub}>{counter}</DT>
           <Pressable onPress={at < lines.length - 1 && !busy ? () => goLine(1) : undefined} style={{ opacity: at < lines.length - 1 ? 1 : 0.35 }} layout={{ width: 36, height: 30, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="chevron-right" size={16} color="rgba(107,114,128,0.7)" />
+            <Icon name="chevron-right" size={16} color={greyA(D, 0.7)} />
           </Pressable>
         </View>
       </View>
 
-      <View style={{ background: DESK.line }} layout={{ height: 1 }} />
+      <View style={{ background: D.line }} layout={{ height: 1 }} />
       <ScrollView layout={{ flex: 1 }}>
         <ScrollViewContent layout={{ paddingBottom: insets.bottom + 12 }}>
           {/* SOURCE (folded away while the film shows; READ ALOUD brings it back) */}
           {showSource ? (
             <View layout={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 10 }}>
-              <DT size={11} weight="medium" upper color={DESK.faint}>Source</DT>
-              <DT size={13} lineHeight={18} color={DESK.sub} numberOfLines={5} layout={{ marginTop: 2 }}>{line.source || '—'}</DT>
+              <DT size={11} weight="medium" upper color={D.faint}>Source</DT>
+              <DT size={13} lineHeight={18} color={D.sub} numberOfLines={5} layout={{ marginTop: 2 }}>{line.source || '—'}</DT>
             </View>
           ) : null}
 
@@ -381,26 +382,26 @@ export function RecordScreen() {
           <View layout={{ paddingHorizontal: 16, paddingTop: showSource ? 0 : 12 }}>
             <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 32 }}>
               <Pressable onPress={filmShown ? () => setSourceWithFilm(!sourceWithFilm) : undefined} layout={{ height: 32, justifyContent: 'center' }}>
-                <DT size={11} weight="medium" upper color={DESK.faint}>Read aloud</DT>
+                <DT size={11} weight="medium" upper color={D.faint}>Read aloud</DT>
               </Pressable>
               {store.can('editTranslation') && hasTarget ? (
                 <Pressable onPress={() => !busy && guard(() => nav.navigate('Editor', { lineId: line.id }))} layout={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' }}>
-                  <Icon name="pencil" size={14} color="rgba(107,114,128,0.6)" />
+                  <Icon name="pencil" size={14} color={greyA(D, 0.6)} />
                 </Pressable>
               ) : null}
               <View layout={{ flex: 1 }} />
-              {line.speaker ? <DT size={13} weight="medium" color={DESK.text} numberOfLines={1} layout={{ flexShrink: 1 }}>{line.speaker}</DT> : null}
+              {line.speaker ? <DT size={13} weight="medium" color={D.text} numberOfLines={1} layout={{ flexShrink: 1 }}>{line.speaker}</DT> : null}
             </View>
             {hasTarget ? (
-              <DT size={readSize} weight="medium" lineHeight={Math.round(readSize * 1.25)} color={DESK.text} layout={{ marginTop: 4, marginBottom: 12 }}>
+              <DT size={readSize} weight="medium" lineHeight={Math.round(readSize * 1.25)} color={D.text} layout={{ marginTop: 4, marginBottom: 12 }}>
                 {text}
               </DT>
             ) : (
               <View layout={{ marginTop: 4, marginBottom: 12, gap: 6 }}>
-                <DT size={16} color={DESK.sub}>Not translated</DT>
+                <DT size={16} color={D.sub}>Not translated</DT>
                 {store.can('editTranslation') ? (
                   <Pressable onPress={() => !busy && guard(() => nav.navigate('Editor', { lineId: line.id }))} layout={{ height: 32, justifyContent: 'center', alignSelf: 'flex-start' }}>
-                    <DT size={13} weight="medium" color={DESK.link}>Write the translation</DT>
+                    <DT size={13} weight="medium" color={D.link}>Write the translation</DT>
                   </Pressable>
                 ) : null}
               </View>
@@ -414,34 +415,34 @@ export function RecordScreen() {
           </View>
 
           {/* Takes N · format · settings, then the takes */}
-          <View style={{ background: DESK.line }} layout={{ height: 1 }} />
-          <View style={{ background: '#FAFAFB' }} layout={{ paddingHorizontal: 16, height: 46, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <DT size={13} weight="medium" color={DESK.text}>Takes</DT>
-            <DT size={13} mono color={DESK.sub}>{String(takes.length)}</DT>
+          <View style={{ background: D.line }} layout={{ height: 1 }} />
+          <View style={{ background: D.band }} layout={{ paddingHorizontal: 16, height: 46, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <DT size={13} weight="medium" color={D.text}>Takes</DT>
+            <DT size={13} mono color={D.sub}>{String(takes.length)}</DT>
             <View layout={{ flex: 1 }} />
             {/* every take of the line, with adding one from the Library */}
             <Pressable onPress={() => !busy && guard(() => nav.navigate('Takes', { lineId: line.id }))} layout={{ width: 36, height: 40, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name="layers" size={16} color={DESK.sub} />
+              <Icon name="layers" size={16} color={D.sub} />
             </Pressable>
             {audioStore.tracks.length > 1 && canRecord ? (
               <Pressable onPress={() => nav.navigate('RecordTrack', { lineId: line.id })} layout={{ height: 36, paddingHorizontal: 6, flexDirection: 'row', alignItems: 'center', gap: 3 }}>
-                <DT size={11} color={DESK.sub} numberOfLines={1}>{track === 'main' ? 'Main track' : (audioStore.tracks.find((t) => t.id === track)?.name ?? track)}</DT>
-                <Icon name="chevron-down" size={12} color={DESK.sub} />
+                <DT size={11} color={D.sub} numberOfLines={1}>{track === 'main' ? 'Main track' : (audioStore.tracks.find((t) => t.id === track)?.name ?? track)}</DT>
+                <Icon name="chevron-down" size={12} color={D.sub} />
               </Pressable>
             ) : null}
             <View layout={{ height: 36, paddingHorizontal: 6, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              {got ? <Icon name="lock" size={11} color="rgba(107,114,128,0.7)" /> : null}
-              <DT size={10} mono color="rgba(107,114,128,0.75)">{settings.wav ? 'WAV' : 'COMPRESSED'}</DT>
+              {got ? <Icon name="lock" size={11} color={greyA(D, 0.7)} /> : null}
+              <DT size={10} mono color={greyA(D, 0.75)}>{settings.wav ? 'WAV' : 'COMPRESSED'}</DT>
             </View>
             {canRecord ? (
               <Pressable onPress={() => nav.navigate('RecordSettings', { locked: !!got })} layout={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginRight: -10 }}>
-                <Icon name="sliders-horizontal" size={16} color={DESK.sub} />
+                <Icon name="sliders-horizontal" size={16} color={D.sub} />
               </Pressable>
             ) : null}
           </View>
-          <View style={{ background: '#FAFAFB' }} layout={{ paddingHorizontal: 16, paddingBottom: 12, gap: 8, minHeight: 80 }}>
+          <View style={{ background: D.band }} layout={{ paddingHorizontal: 16, paddingBottom: 12, gap: 8, minHeight: 80 }}>
             {takes.length === 0 ? (
-              <DT size={12} color={DESK.sub} layout={{ paddingTop: 8 }}>No takes yet — record one and it lands here.</DT>
+              <DT size={12} color={D.sub} layout={{ paddingTop: 8 }}>No takes yet — record one and it lands here.</DT>
             ) : (
               takes.map((t) => <TakeRow key={t.id} take={t} plays={playingTake?.id === t.id} />)
             )}
@@ -457,14 +458,15 @@ export function RecordScreen() {
 
 /** The anchor button, always 52 high and full width: pale-blue primary, outline, or the pale-red Stop. */
 function BigButton({ kind, label, icon, onPress, isDisabled, inRow }: { kind: 'primary' | 'outline' | 'stop'; label: string; icon?: IconName; onPress: () => void; isDisabled?: boolean; /** Shares a row with another button. */ inRow?: boolean }) {
-  const fill = kind === 'primary' ? DESK.primary : kind === 'stop' ? DESK.stopWash : '#FFFFFF'
-  const ink = kind === 'primary' ? DESK.primaryInk : kind === 'stop' ? DESK.stopInk : DESK.text
+  const D = useDesk()
+  const fill = kind === 'primary' ? D.primary : kind === 'stop' ? D.stopWash : D.panel
+  const ink = kind === 'primary' ? D.primaryInk : kind === 'stop' ? D.stopInk : D.text
   return (
     <Pressable
       onPress={onPress}
       isDisabled={isDisabled}
       pressedScale={0.98}
-      style={{ background: fill, borderColor: kind === 'outline' ? DESK.line : fill, cornerRadius: 8, opacity: isDisabled ? 0.5 : 1 }}
+      style={{ background: fill, borderColor: kind === 'outline' ? D.line : fill, cornerRadius: 8, opacity: isDisabled ? 0.5 : 1 }}
       layout={{ ...(inRow ? { flex: 1 } : {}), height: 52, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}
     >
       {icon ? <Icon name={icon} size={17} color={ink} /> : null}
@@ -475,10 +477,11 @@ function BigButton({ kind, label, icon, onPress, isDisabled, inRow }: { kind: 'p
 
 /** "Generate voice" and Upload: two equal outline buttons under Record (idle only). */
 function Alternatives({ showGenerate, onGenerate, onUpload }: { showGenerate: boolean; onGenerate: () => void; onUpload: () => void }) {
+  const D = useDesk()
   const b = (icon: IconName, label: string, onPress: () => void) => (
-    <Pressable onPress={onPress} style={{ background: 'rgba(239,240,241,0.3)', borderColor: DESK.line, cornerRadius: 8 }} layout={{ flex: 1, height: 40, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-      <Icon name={icon} size={14} color={DESK.sub} />
-      <DT size={13} color={DESK.sub}>{label}</DT>
+    <Pressable onPress={onPress} style={{ background: D.outlineFill, borderColor: D.line, cornerRadius: 8 }} layout={{ flex: 1, height: 40, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+      <Icon name={icon} size={14} color={D.sub} />
+      <DT size={13} color={D.sub}>{label}</DT>
     </Pressable>
   )
   return (
@@ -494,21 +497,22 @@ function Alternatives({ showGenerate, onGenerate, onUpload }: { showGenerate: bo
  * runs over ("+1.0s"), with the target's mark; the clock under it.
  */
 export function DurationBar({ used, target }: { used: number; target: number }) {
+  const D = useDesk()
   const over = used - target
   const r = target > 0 ? used / Math.max(used, target) : 0
   const mark = target > 0 ? target / Math.max(used, target) : 1
   const isOver = over > 0.05
   return (
     <View>
-      <View style={{ background: DESK.durTrack, cornerRadius: 4 }} layout={{ height: 8, overflow: 'hidden' }}>
-        <View style={{ background: isOver ? DESK.red : DESK.take, cornerRadius: 4 }} layout={{ height: 8, width: `${Math.min(100, Math.max(0, r * 100))}%` }} />
-        <View style={{ background: 'rgba(29,36,48,0.35)' }} layout={{ position: 'absolute', top: 0, bottom: 0, width: 1, left: `${Math.min(99.7, mark * 100)}%` }} />
+      <View style={{ background: D.durTrack, cornerRadius: 4 }} layout={{ height: 8, overflow: 'hidden' }}>
+        <View style={{ background: isOver ? D.red : D.take, cornerRadius: 4 }} layout={{ height: 8, width: `${Math.min(100, Math.max(0, r * 100))}%` }} />
+        <View style={{ background: inkA(D, 0.35) }} layout={{ position: 'absolute', top: 0, bottom: 0, width: 1, left: `${Math.min(99.7, mark * 100)}%` }} />
       </View>
       <View layout={{ flexDirection: 'row', alignItems: 'center', marginTop: 4, gap: 6 }}>
-        <DT size={12} color={isOver ? DESK.red : DESK.sub}>{tenths(used)}</DT>
+        <DT size={12} color={isOver ? D.red : D.sub}>{tenths(used)}</DT>
         <View layout={{ flex: 1 }} />
-        {isOver ? <DT size={12} color={DESK.red}>{`+${over.toFixed(1)}s`}</DT> : null}
-        <DT size={12} color={DESK.sub}>{`target ${tenths(target)}`}</DT>
+        {isOver ? <DT size={12} color={D.red}>{`+${over.toFixed(1)}s`}</DT> : null}
+        <DT size={12} color={D.sub}>{`target ${tenths(target)}`}</DT>
       </View>
     </View>
   )
@@ -516,13 +520,14 @@ export function DurationBar({ used, target }: { used: number; target: number }) 
 
 /** A take drawn as its timeline chip: the track's green wash, the full waveform, ✓✓ when approved (violet for AI). */
 function TakeChip({ take, height }: { take: Take; height: number }) {
+  const D = useDesk()
   const audio = useAudio()
   const ai = take.by === 'ai'
   const approved = audio.isApproved(take)
   return (
-    <View style={{ background: ai ? DESK.aiWash : DESK.takeWash, borderColor: ai ? '#D8C6FF' : DESK.takeEdge, cornerRadius: 6 }} layout={{ borderWidth: 1, height, paddingHorizontal: 6, paddingVertical: 3, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-      <Waveform peaks={audio.waveform(take)} color={ai ? DESK.ai : DESK.takeInk} layout={{ flex: 1, height: height - 8 }} />
-      {approved ? <Icon name="check-check" size={14} color={DESK.takeInk} /> : null}
+    <View style={{ background: ai ? D.aiWash : D.takeWash, borderColor: ai ? D.aiEdge : D.takeEdge, cornerRadius: 6 }} layout={{ borderWidth: 1, height, paddingHorizontal: 6, paddingVertical: 3, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+      <Waveform peaks={audio.waveform(take)} color={ai ? D.ai : D.takeInk} layout={{ flex: 1, height: height - 8 }} />
+      {approved ? <Icon name="check-check" size={14} color={D.takeInk} /> : null}
     </View>
   )
 }
@@ -533,6 +538,7 @@ function TakeChip({ take, height }: { take: Take; height: number }) {
  * take's menu (rename, the Station, everything else).
  */
 function TakeRow({ take, plays }: { take: Take; plays: boolean }) {
+  const D = useDesk()
   const audio = useAudio()
   const nav = useNav()
   const { ui } = useApp()
@@ -555,33 +561,33 @@ function TakeRow({ take, plays }: { take: Take; plays: boolean }) {
     audio.setApproved(take.id, !mine)
     ui.toast(mine ? 'Your approval is taken back.' : `${take.name} approved.`)
   }
-  const ring = plays ? (ai ? 'rgba(142,81,255,0.6)' : 'rgba(0,188,125,0.6)') : '#E4E4E6'
-  const wash = plays ? (ai ? 'rgba(142,81,255,0.1)' : 'rgba(0,188,125,0.1)') : 'rgba(239,240,241,0.3)'
+  const ring = plays ? (ai ? 'rgba(142,81,255,0.6)' : 'rgba(0,188,125,0.6)') : D.ring
+  const wash = plays ? (ai ? 'rgba(142,81,255,0.1)' : 'rgba(0,188,125,0.1)') : D.outlineFill
   const send = audio.sendState(take.id)
   return (
     <View style={{ background: wash, borderColor: ring, cornerRadius: 6 }} layout={{ borderWidth: 1, height: 44, paddingLeft: 2, paddingRight: 2, flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 8 }}>
       <Pressable onPress={toggle} layout={{ width: 36, height: 40, alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name={isPlaying ? 'pause' : 'play'} size={15} color={DESK.text} />
+        <Icon name={isPlaying ? 'pause' : 'play'} size={15} color={D.text} />
       </Pressable>
-      <View style={{ background: ai ? '#E6DAFF' : DESK.takeThumb, cornerRadius: 4 }} layout={{ width: 56, height: 22, paddingHorizontal: 3, paddingVertical: 1 }}>
-        <Waveform peaks={audio.waveform(take)} color={ai ? DESK.ai : DESK.takeInk} progress={isPlaying || playback.key === key ? (playback.position - take.trim[0]) / Math.max(0.01, take.trim[1] - take.trim[0]) : -1} layout={{ flex: 1 }} />
+      <View style={{ background: ai ? D.aiThumb : D.takeThumb, cornerRadius: 4 }} layout={{ width: 56, height: 22, paddingHorizontal: 3, paddingVertical: 1 }}>
+        <Waveform peaks={audio.waveform(take)} color={ai ? D.ai : D.takeInk} progress={isPlaying || playback.key === key ? (playback.position - take.trim[0]) / Math.max(0.01, take.trim[1] - take.trim[0]) : -1} layout={{ flex: 1 }} />
       </View>
       <Pressable onPress={() => nav.navigate('TakeMenu', { takeId: take.id })} layout={{ flex: 1, minWidth: 0, height: 40, flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 4 }}>
-        <DT size={13} weight="medium" color={DESK.text} numberOfLines={1} layout={{ flexShrink: 1 }}>{take.name}</DT>
-        <DT size={12} color="rgba(107,114,128,0.7)">{`${playedLength(take).toFixed(1)}s`}</DT>
-        {send === 'refused' ? <Icon name="circle-alert" size={13} color={DESK.red} /> : send !== 'sent' ? <Icon name="cloud" size={13} color="rgba(107,114,128,0.45)" /> : null}
+        <DT size={13} weight="medium" color={D.text} numberOfLines={1} layout={{ flexShrink: 1 }}>{take.name}</DT>
+        <DT size={12} color={greyA(D, 0.7)}>{`${playedLength(take).toFixed(1)}s`}</DT>
+        {send === 'refused' ? <Icon name="circle-alert" size={13} color={D.red} /> : send !== 'sent' ? <Icon name="cloud" size={13} color={greyA(D, 0.45)} /> : null}
       </Pressable>
       <Pressable onPress={validate} layout={{ width: 34, height: 40, alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name="check-check" size={16} color={approved ? DESK.takeInk : 'rgba(107,114,128,0.45)'} />
+        <Icon name="check-check" size={16} color={approved ? D.takeInk : greyA(D, 0.45)} />
       </Pressable>
       {!plays && audio.canRecord ? (
         <Pressable onPress={() => { const u = audio.choose(take.id); if (u) ui.toast(`${take.name} plays for the line now.`, { label: 'Undo', run: () => u.run() }) }} layout={{ width: 34, height: 40, alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name="check" size={16} color="rgba(107,114,128,0.6)" />
+          <Icon name="check" size={16} color={greyA(D, 0.6)} />
         </Pressable>
       ) : null}
       {audio.canRecord ? (
         <Pressable onPress={() => { const u = audio.remove(take.id); if (u) ui.toast(`${take.name} deleted.`, { label: 'Undo', run: () => u.run() }) }} layout={{ width: 34, height: 40, alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name="trash-2" size={15} color="rgba(107,114,128,0.6)" />
+          <Icon name="trash-2" size={15} color={greyA(D, 0.6)} />
         </Pressable>
       ) : null}
     </View>
@@ -590,15 +596,16 @@ function TakeRow({ take, plays }: { take: Take; plays: boolean }) {
 
 /** The laptop's "unsaved take" dialog: asked before leaving or changing line with a take not saved yet. */
 function UnsavedTake({ reference, seconds, onKeep, onThrow, onCancel }: { reference: string; seconds: number; onKeep: () => void; onThrow: () => void; onCancel: () => void }) {
+  const D = useDesk()
   const p = usePalette()
   const insets = useSafeAreaInsets()
   const down = usePan('y', { onEnd: (_dx, dy) => (dy > 60 ? onCancel() : undefined) })
   return (
     <View layout={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, justifyContent: 'flex-end' }}>
       <Pressable onPress={onCancel} pressedScale={1} style={{ background: p.scrim }} layout={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }} />
-      <View gestureRecognizers={[down]} style={{ background: '#FFFFFF', cornerRadius: 16 }} layout={{ paddingTop: 16, paddingHorizontal: 16, paddingBottom: insets.bottom + 16, gap: 6 }}>
-        <DT size={16} weight="medium" color={DESK.text}>Unsaved take</DT>
-        <DT size={13} color={DESK.sub}>{`${reference}, ${seconds.toFixed(1)} s, not saved yet. Discarding it can’t be undone.`}</DT>
+      <View gestureRecognizers={[down]} style={{ background: D.panel, cornerRadius: 16 }} layout={{ paddingTop: 16, paddingHorizontal: 16, paddingBottom: insets.bottom + 16, gap: 6 }}>
+        <DT size={16} weight="medium" color={D.text}>Unsaved take</DT>
+        <DT size={13} color={D.sub}>{`${reference}, ${seconds.toFixed(1)} s, not saved yet. Discarding it can’t be undone.`}</DT>
         <View layout={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
           <BigButton kind="outline" label="Discard" onPress={onThrow} inRow />
           <BigButton kind="primary" label="Save take" onPress={onKeep} inRow />

@@ -11,6 +11,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AnimationCurve, Text, View, type ViewProps, type ViewRef } from 'nitro-ui-renderer'
 import { fonts, useFace } from '../../design/type'
 import { usePalette } from '../../design/aquilla'
+import { useScheme, type ColorScheme } from '../../design/colors'
 import { Icon, type IconName } from '../../ui/Icon'
 import { Pressable } from '../../ui/parts'
 import { T } from '../../ui/T'
@@ -21,8 +22,10 @@ import { liveShape } from '../../data/liveWave'
 /**
  * The laptop's colours for the pieces copied from it (the recorder, the timeline): _scratch-keep/phone-notes-1212/
  * desktop/README.md §1–2 and the approved mock-ups. A take is drawn in its track's hue, green by default.
+ * Dark (Dec 14): grown from the app's dark tokens (design/colors.ts: paper #161D28, line #283245, ink #E8EDF5,
+ * quiet #8C98AE) and the laptop's dark theme (primary #86BEEE on #0B1C2C); takes stay green, generated voice violet.
  */
-export const DESK = {
+const DESK_LIGHT = {
   primary: '#92BDE2',
   primaryInk: '#192A3C',
   link: '#1D9BE6',
@@ -47,8 +50,105 @@ export const DESK = {
   emerald: '#00BC7D',
   ai: '#8E51FF',
   aiWash: '#F1EAFF',
+  aiEdge: '#D8C6FF',
+  aiThumb: '#E6DAFF',
   amber: '#D97706',
-} as const
+  // surfaces
+  panel: '#FFFFFF',
+  band: '#FAFAFB',
+  ring: '#E4E4E6',
+  outlineFill: 'rgba(239,240,241,0.3)',
+  /** the grey of icons and small words at the given strength */
+  greyRgb: '107,114,128',
+  inkRgb: '29,36,48',
+  head: '#1C2433',
+  onHead: '#FFFFFF',
+  // the timeline canvas's own (MediaNative TimelineCanvas)
+  chipEdge: '#DFE3E8',
+  chipSub: '#8A929C',
+  takeBody: '#C2ECD6',
+  takeEdgeTl: '#61CF98',
+  takeStrip: '#5CC98F',
+  aiBody: '#E4D8FF',
+  aiEdgeTl: '#B79BFF',
+  aiStrip: '#9F7AFF',
+  aiWave: '#6E3FE0',
+  srcBody: '#CFE7F7',
+  srcEdge: '#7DB8E3',
+  srcWave: '#0E9BD6',
+  linesDot: '#8EC3EA',
+  filmDot: '#43464E',
+  empty: '#B8BFC8',
+}
+
+export type Desk = typeof DESK_LIGHT
+
+const DESK_DARK: Desk = {
+  primary: '#86BEEE',
+  primaryInk: '#0B1C2C',
+  link: '#78C6FF',
+  text: '#E8EDF5',
+  sub: '#8C98AE',
+  faint: '#5E6A80',
+  line: '#283245',
+  muted: '#1B2432',
+  take: '#23C179',
+  takeInk: '#4FC78A',
+  takeWash: '#16301F',
+  takeEdge: '#2C6A49',
+  takeRowWash: '#14261C',
+  takeRowEdge: '#2C6A49',
+  takeThumb: '#1F4A33',
+  durTrack: '#2A3446',
+  red: '#EF5350',
+  redText: '#F28B82',
+  recDot: '#F28B82',
+  stopWash: '#3D1F22',
+  stopInk: '#F28B82',
+  emerald: '#34D399',
+  ai: '#AE97FF',
+  aiWash: '#251E3D',
+  aiEdge: '#4B3D80',
+  aiThumb: '#332A57',
+  amber: '#F0A93B',
+  panel: '#161D28',
+  band: '#1B2432',
+  ring: '#283245',
+  outlineFill: 'rgba(27,36,50,0.6)',
+  greyRgb: '140,152,174',
+  inkRgb: '232,237,245',
+  head: '#E8EDF5',
+  onHead: '#0C1118',
+  chipEdge: '#2A3446',
+  chipSub: '#8C98AE',
+  takeBody: '#1F4A33',
+  takeEdgeTl: '#2F8A5C',
+  takeStrip: '#2C7A52',
+  aiBody: '#332A57',
+  aiEdgeTl: '#6A55B8',
+  aiStrip: '#5C47A8',
+  aiWave: '#C7B6FF',
+  srcBody: '#173248',
+  srcEdge: '#2F6A99',
+  srcWave: '#78C6FF',
+  linesDot: '#4F86B5',
+  filmDot: '#8C98AE',
+  empty: '#4A5568',
+}
+
+/** The laptop's colours for this scheme. */
+export function deskFor(scheme: ColorScheme): Desk {
+  return scheme === 'dark' ? DESK_DARK : DESK_LIGHT
+}
+
+/** The laptop's colours in the scheme in use (follows Appearance in Preferences and the phone). */
+export function useDesk(): Desk {
+  return deskFor(useScheme())
+}
+
+/** Grey (or ink) at a strength, as rgba, for either scheme. */
+export const greyA = (D: Desk, a: number) => `rgba(${D.greyRgb},${a})`
+export const inkA = (D: Desk, a: number) => `rgba(${D.inkRgb},${a})`
 
 type Layout = ViewProps['layout']
 
@@ -77,6 +177,7 @@ export function Wave({ levels, height = 44, progress = -1, color, dim, layout }:
  * longer once the take outgrows it), with a red head where it is.
  */
 export function LiveWave({ levels, height = 56, elapsed, spanSec, color, layout }: { levels: number[]; height?: number; elapsed: number; spanSec?: number; color?: string; layout?: Layout }) {
+  const DESK = useDesk()
   const span = Math.max(4, spanSec ?? 0, elapsed * 1.15)
   const extent = Math.min(1, elapsed / span)
   // a fresh, thinned copy each tick: the recorder grows one list in place (the renderer skips an unchanged prop),

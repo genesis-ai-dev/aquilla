@@ -31,6 +31,7 @@ import { player } from '../../native/audio'
 import { DT } from './parts'
 import { FilmPanel } from './FilmPanel'
 import { ClipsList } from './ClipsList'
+import { ChapterBar } from '../chapterTop'
 
 // Dec 12 (Sam): hide the Clips view for now (not deleted); see the .seg comment below.
 const SHOW_CLIPS = false
@@ -278,9 +279,10 @@ export function MediaScreen() {
             <T t="headerSub" color={p.quiet} numberOfLines={1}>{`${statusWords} · ${file.book} · ${file.targetLanguage}`}</T>
           </View>
         </View>
-        <RoundButton icon="history" plain onPress={() => setHistoryOpen((o) => !o)} />
         <RoundButton icon="ellipsis" onPress={() => nav.navigate('MediaMenu', { chapterId })} />
       </View>
+      {/* The chapter's editor bar, as on Text: History (this timeline's own list) and the switcher on Media */}
+      <ChapterBar view="media" onHistory={() => setHistoryOpen((o) => !o)} />
       {historyOpen ? <HistoryCard history={history} onUndo={undoLast} onRedo={redoLast} onClose={() => setHistoryOpen(false)} /> : null}
 
       {/* .seg — Clips | Timeline; it opens on the Timeline (q210). Hidden Dec 12 (Sam): Clips has no laptop

@@ -85,12 +85,24 @@ export function ChapterTop({ view, right, onBack }: { view: ChapterView; right?:
         </View>
         {right}
       </View>
-      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingBottom: 8 }}>
-        <Pressable onPress={() => nav.navigate('UndoHistory')} pressedScale={0.92} style={{ background: p.chip, cornerRadius: 14 }} layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-          <Icon name="history" size={20} color={p.ink} />
-        </Pressable>
-        <ViewSwitcher view={view} />
-      </View>
+      <ChapterBar view={view} />
+    </View>
+  )
+}
+
+/**
+ * The laptop's editor bar: History at the far left, then the switcher. History opens the app's undo history unless
+ * the view keeps its own (Media: the timeline's Undo, Redo and recent changes, in a card under the bar).
+ */
+export function ChapterBar({ view, onHistory }: { view: ChapterView; onHistory?: () => void }) {
+  const p = usePalette()
+  const nav = useNav()
+  return (
+    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingBottom: 8 }}>
+      <Pressable onPress={onHistory ?? (() => nav.navigate('UndoHistory'))} pressedScale={0.92} style={{ background: p.chip, cornerRadius: 14 }} layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        <Icon name="history" size={20} color={p.ink} />
+      </Pressable>
+      <ViewSwitcher view={view} />
     </View>
   )
 }

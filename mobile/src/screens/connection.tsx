@@ -1,13 +1,13 @@
 'use no memo'
 // The Live and Synced chips and their small popups (Dec 12, as on the laptop: SyncStatusIndicator.tsx and
-// OutboxInspectorPopover.tsx). Live opens "Connection" (upload, download, ping, and a Save mobile data shortcut);
+// OutboxInspectorPopover.tsx). Live opens "Connection" (upload, download, ping, and a Data saver shortcut);
 // Synced opens "Pending changes" (all synced, or what is waiting) with Sync now, a real refresh. The chips sit on the
-// project screen and in the chapter list. Save mobile data and the space used live in Preferences → Save data.
+// project screen and in the chapter list. Data saver and the space used live in Preferences → Save data.
 
 import { useEffect, useState } from 'react'
 import { View } from 'nitro-ui-renderer'
 import { usePalette, useShadows } from '../design/aquilla'
-import { useSession } from '../app/state'
+import { useDataSaver, useSession } from '../app/state'
 import { useNav } from '../app/routes'
 import { measurePing } from '../data/net'
 import type { SessionStore } from '../app/session'
@@ -19,7 +19,12 @@ import { plural } from '../ui/format'
 
 export type ChipKind = 'live' | 'synced'
 
-/** Turns Save mobile data on or off everywhere it is read: the app's preference and the open project's setting. */
+/** The switch's line under it, wherever it shows. */
+export const DATA_SAVER_SUB = 'Uses less mobile data: no waveform downloads or auto-downloads on mobile data.'
+/** Shown when the phone's own Data Saver turns it on (data/dataSaver.ts). */
+export const DATA_SAVER_BY_PHONE = 'On because your phone\u2019s Data Saver is on'
+
+/** Turns the app's Data saver switch on or off everywhere it is read: the app's preference and the open project's setting. */
 export function setSaveData(session: SessionStore, on: boolean) {
   session.setPrefs({ saveMobileData: on })
   session.project?.updateSettings({ saveMobileData: on })
@@ -125,6 +130,7 @@ function LiveBody() {
     }
   }, [session, online])
   const sample = session.server.kind === 'sample'
+  const saver = useDataSaver(session.prefs.saveMobileData)
   return (
     <>
       <View>
@@ -138,8 +144,11 @@ function LiveBody() {
       <KV icon="signal" label="Ping" value={sample ? 'No server' : ping === 'asking' ? '…' : ping === undefined ? 'No answer' : `${ping} ms`} color={ping === undefined && !sample ? p.amber : undefined} />
       <View style={{ background: p.line }} layout={{ height: 1 }} />
       <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <T t="body" color={p.ink} layout={{ flex: 1 }}>Save mobile data</T>
-        <SheetSwitch value={session.prefs.saveMobileData} onChange={(v) => setSaveData(session, v)} />
+        <View layout={{ flex: 1 }}>
+          <T t="body" color={p.ink}>Data saver</T>
+          {saver.byPhone ? <T t="rowSub" color={p.quiet} layout={{ marginTop: 2 }}>{DATA_SAVER_BY_PHONE}</T> : null}
+        </View>
+        <SheetSwitch value={saver.on} onChange={(v) => setSaveData(session, v)} isDisabled={saver.byPhone} />
       </View>
       <Pressable onPress={() => nav.navigate('Prefs')} layout={{ paddingVertical: 2 }}>
         <T t="rowSub" color={p.blue}>Changes there: Preferences → Save data</T>

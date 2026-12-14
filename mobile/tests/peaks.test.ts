@@ -116,7 +116,7 @@ describe('worked out once, read from the cache after', () => {
     expect(calls.decode.length).toBe(1)
   })
 
-  test('Save mobile data (or offline): the recording is never fetched only to draw it, and it is not asked again', async () => {
+  test('Data saver (or offline): the recording is never fetched only to draw it, and it is not asked again', async () => {
     const { s, calls } = sources({ stored: null, mayDownload: () => false })
     const cache = new PeaksCache(new MemoryStorage(), s)
     const clip = { url: 'frontier-audio://audio-3-z.m4a', durationSec: 8 }

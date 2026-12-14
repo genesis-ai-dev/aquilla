@@ -6,7 +6,7 @@ export * from '#nitro/FilmView'
 /**
  * The film, playback only (area 5 recorder, area 6 media). It never plays by itself: the app's one clock tells it
  * where to be with sync(), and it follows between calls. Until `loaded` is true it shows only the still (`poster`),
- * so nothing of the film is downloaded while "Save mobile data" is on (q214). A URL streams around what plays (q142).
+ * so nothing of the film is downloaded while Data saver holds downloads back (q214). A URL streams around what plays (q142).
  */
 @Android({ language: 'kotlin', implementation: { className: 'HybridFilmView' } })
 @iOS({ language: 'swift', implementation: { className: 'HybridFilmView' } })

@@ -8,7 +8,7 @@
 //   - the order is the laptop's (src/lib/audio/peaks-loader.ts): what this phone already has, then the recording's
 //     file on the phone, then the server's stored copy, and only then the recording itself, streamed and decoded.
 // On a weak or metered network the stored copy is a few hundred bytes instead of the whole recording, and with
-// "Save mobile data" on the recording itself is never fetched just to draw it.
+// Data saver on a metered network the recording itself is never fetched just to draw it.
 
 import type { KeyValueStorage } from './storage'
 
@@ -136,7 +136,7 @@ export type PeaksSources = {
   putStored?(clip: PeaksClip, body: Uint8Array): Promise<'stored' | 'refused' | 'skipped'>
   /** A URL the player could stream the recording from (has a token); undefined when there is none. */
   streamUrl?(clip: PeaksClip): string | undefined
-  /** False on "Save mobile data" or offline: the recording itself is never fetched only to draw it. */
+  /** False while Data saver holds downloads back (metered network) or offline: the recording itself is never fetched only to draw it. */
   mayDownload?(): boolean
   /** Whether the server can be asked at all (offline: no). */
   online?(): boolean
@@ -223,7 +223,7 @@ export class PeaksCache {
     this.emit()
   }
 
-  /** Forget that a recording had nothing to give (the phone is back online, or Save mobile data was turned off). */
+  /** Forget that a recording had nothing to give (the phone is back online, or Data saver let go). */
   retry() {
     this.missing.clear()
     // the screens ask again for what they show

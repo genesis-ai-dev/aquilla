@@ -31,6 +31,17 @@ export interface PickedFile {
   uri: string
 }
 
+/** The phone's network as the app's Data saver sees it (Android: ConnectivityManager). */
+export interface PhoneDataState {
+  /** The network in use is charged by the byte (mobile data, a metered hotspot). True when there is no network. */
+  metered: boolean
+  /**
+   * The phone's own Data Saver for this app: 'enabled' (Data Saver on and the app is held back), 'whitelisted'
+   * (Data Saver on, but the app is on the phone's "Unrestricted data" list) or 'disabled' (Data Saver off).
+   */
+  restrictBackground: string
+}
+
 /** The app's small native helpers: text field styling, the clipboard, and the system share sheet. */
 @iOS({ language: 'swift', implementation: { className: 'HybridPhoneNative' } })
 @Android({ language: 'kotlin', implementation: { className: 'HybridPhoneNative' } })
@@ -72,6 +83,15 @@ export declare class PhoneNative extends HybridObject {
   canSeal(): boolean
   /** Encrypts text with the storage key (AES-GCM); the result is plain ASCII. Throws when canSeal() is false. */
   sealText(text: string): string
+  /** The network and the phone's Data Saver, now. */
+  phoneDataState(): PhoneDataState
+  /**
+   * Calls onChange with the new state whenever the network changes or the phone's Data Saver is turned on or off, or
+   * the app is put on or taken off its "Unrestricted data" list. A second call replaces the first one's onChange.
+   */
+  watchPhoneData(onChange: (state: PhoneDataState) => void): void
+  /** Opens the phone's mobile-data page for this app (falls back to the app's details page). False when it can't. */
+  openDataSettings(): boolean
   /** Reverses sealText. Throws when the text wasn't sealed with this phone's key (or was changed). */
   openText(sealed: string): string
 }

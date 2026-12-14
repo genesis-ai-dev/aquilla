@@ -6,7 +6,7 @@ import { View } from 'nitro-ui-renderer'
 import { usePalette } from '../../design/aquilla'
 import { sizeWords } from '../../data/audio'
 import { fmtClock, layout, type TLine } from '../../data/timeline'
-import { useAudio, useProject, useUi } from '../../app/state'
+import { useAudio, useDataSaver, useProject, useUi } from '../../app/state'
 import { useNav, useParams } from '../../app/routes'
 import { Group, GroupLabel, Hint, Row, SheetScreen, SwitchRow } from '../../ui/sheet'
 import { AudioButton } from './parts'
@@ -20,6 +20,7 @@ export function MediaMenuSheet() {
   const nav = useNav()
   const { chapterId } = useParams('MediaMenu')
   const store = useProject()
+  const saver = useDataSaver(store.settings.saveMobileData)
   const audio = useAudio()
   const chapter = store.chapter(chapterId)
   const film = audio.film(chapterId)
@@ -61,7 +62,7 @@ export function MediaMenuSheet() {
         <SwitchRow tint={p.plum} icon="volume-2" label="The film's sound" value={audio.settings.filmSound} onChange={(v) => audio.setSettings({ filmSound: v })} />
         <SwitchRow tint={p.plum} icon="arrow-left-right" label="Snap to edges" sub="A moved or trimmed clip snaps to line edges, the playhead and other clips" value={audio.settings.snap} onChange={(v) => audio.setSettings({ snap: v })} info="Snapping happens within a tenth of a second. Sliding your finger up while dragging makes the steps finer, and fine steps never snap." />
       </Group>
-      <Hint>{store.settings.saveMobileData ? 'Save mobile data is on: the film shows a still until you load it.' : 'Save mobile data is off: the film loads when the screen opens.'}</Hint>
+      <Hint>{saver.holdBack ? 'Data saver is on: the film shows a still until you load it.' : saver.on ? 'Data saver is on, but this is Wi-Fi: the film loads when the screen opens.' : 'Data saver is off: the film loads when the screen opens.'}</Hint>
     </SheetScreen>
   )
 }

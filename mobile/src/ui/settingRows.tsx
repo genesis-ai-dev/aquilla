@@ -22,6 +22,7 @@ export function SettingRow({
   locked,
   computer,
   value,
+  switchDisabled,
   onChange,
   onPress,
   chevron,
@@ -41,6 +42,8 @@ export function SettingRow({
   computer?: boolean
   /** A switch on the right. */
   value?: boolean
+  /** The switch alone is greyed and fixed (something else decides it; the row says what). */
+  switchDisabled?: boolean
   onChange?: (v: boolean) => void
   onPress?: () => void
   chevron?: boolean
@@ -77,7 +80,7 @@ export function SettingRow({
         </View>
       ) : onChange ? (
         <View layout={{ marginTop: 2 }}>
-          <SheetSwitch value={!!value} onChange={onChange} isDisabled={dim} />
+          <SheetSwitch value={!!value} onChange={onChange} isDisabled={dim || switchDisabled} />
         </View>
       ) : right ? (
         <T t="rowRight" color={p.quiet} layout={{ marginTop: 2 }}>{right}</T>

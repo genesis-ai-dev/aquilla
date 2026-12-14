@@ -4,7 +4,7 @@
 // Clips is one tap away (q210). The playhead stays still in the middle and the tracks slide; pinch zooms (q211).
 // Track names float above each track and open its sheet (q212). A picked clip has big grips with a magnifier and
 // finer steps when the finger slides up; Trim… opens the trim sheet (q213). The film shows a still until it is
-// asked for while Save mobile data is on (q214).
+// asked for while Data saver is on (q214).
 //
 // Dec 12 (Sam, the approved "in between" mock-up, phone-notes-1212 #tl): closer to the laptop. The current line's
 // card on top (reference · speaker, two lines), the big time readout with "Line 2 of 45", then one white panel with

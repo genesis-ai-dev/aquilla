@@ -4,6 +4,8 @@
 import { createContext, useContext, useSyncExternalStore, type ReactNode } from 'react'
 import { openDeviceStorage, openPeaksStorage } from '../data/deviceStorage'
 import { PeaksCache, peaksCache, setPeaksCache } from '../data/peaks'
+import { combineDataSaver, phoneData, type DataSaver } from '../data/dataSaver'
+import { watchPhoneData } from '../native/phone'
 import type { ProjectStore } from '../data/store'
 import type { AudioStore } from '../data/audio'
 import { ListenQueue, type ListenState } from '../data/listen'
@@ -118,10 +120,14 @@ export function createApp(): App {
   setPeaksCache(
     new PeaksCache(openPeaksStorage(), {
       decode: (source, bins) => filePeaks(source, bins),
-      // "Save mobile data" never fetches a recording just to draw it (the server's stored copy is still read)
-      mayDownload: () => !session.project?.settings.saveMobileData,
+      // Data saver never fetches a recording just to draw it on a metered network (the server's stored copy is
+      // still read); on Wi-Fi it does
+      mayDownload: () => !holdingBack(),
     }),
   )
+  const holdingBack = () => combineDataSaver(session.project?.settings.saveMobileData ?? session.prefs.saveMobileData, phoneData.get()).holdBack
+  // The phone's own Data Saver and network, live (Android ConnectivityManager)
+  phoneData.set(watchPhoneData((state) => phoneData.set(state)))
   // Takes' files go up through the phone's own streamed upload (Modules/AudioNative)
   setFileUploader(uploadFile)
   // Long takes go up in resumable parts; the real size of a file decides (a take's recorded size can be stale)
@@ -132,6 +138,15 @@ export function createApp(): App {
   session.collectOrphans(orphanRecording, clearOrphanRecording)
   // A long stream whose 15-minute token ran out carries on from where it stopped, with a new token
   player.setRefresher((source) => session.audio?.refreshSource(source) ?? Promise.resolve(undefined))
+  // Data saver lets go (Wi-Fi, the phone's Data Saver off, the switch off): waveforms that waited are asked for again
+  let held = holdingBack()
+  const recheckDataSaver = () => {
+    const now = holdingBack()
+    if (held && !now) peaksCache().retry()
+    held = now
+  }
+  session.subscribe(recheckDataSaver)
+  phoneData.subscribe(recheckDataSaver)
   const ui = new UiStore({ fileId: '', chapterId: '' })
   const admin = new AdminState(storage, () => session.server, () => session.canReach, () => session.me?.username ?? '')
   let wasOnline = session.canReach
@@ -221,6 +236,12 @@ export function useSession(): SessionStore {
   const { session } = useApp()
   useSyncExternalStore(session.subscribe, session.getRevision)
   return session
+}
+
+/** Data saver as it stands (data/dataSaver.ts), from the app's switch and the phone; re-renders when the phone's changes. */
+export function useDataSaver(appOn: boolean): DataSaver {
+  useSyncExternalStore(phoneData.subscribe, phoneData.getRevision)
+  return combineDataSaver(appOn, phoneData.get())
 }
 
 /** The open project's store; the component re-renders whenever the project changes. */

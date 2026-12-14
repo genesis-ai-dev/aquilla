@@ -4,6 +4,7 @@
 
 import { PhoneNative, type TextInputStyle } from 'app-phonenative'
 import type { TextInputRef } from 'nitro-ui-renderer'
+import { restrictWord, type PhoneData } from '../data/dataSaver'
 
 let native: PhoneNative | null | undefined
 
@@ -122,5 +123,30 @@ export async function pickFiles(mimeTypes: string[], multiple: boolean, maxTextB
     return await p.pickFiles(mimeTypes, multiple, maxTextBytes)
   } catch {
     return undefined
+  }
+}
+
+/**
+ * Follows the phone's network and Data Saver (data/dataSaver.ts): calls onChange on every change and returns the
+ * state now. Undefined when this phone can't say (no module), so the app falls back to its own switch.
+ */
+export function watchPhoneData(onChange: (state: PhoneData) => void): PhoneData | undefined {
+  try {
+    const p = phone()
+    if (!p) return undefined
+    const read = (s: { metered: boolean; restrictBackground: string }): PhoneData => ({ metered: s.metered, restrictBackground: restrictWord(s.restrictBackground) })
+    p.watchPhoneData((s) => onChange(read(s)))
+    return read(p.phoneDataState())
+  } catch {
+    return undefined
+  }
+}
+
+/** Opens the phone's mobile-data page for this app (Unrestricted data). False = it couldn't. */
+export function openPhoneDataSettings(): boolean {
+  try {
+    return phone()?.openDataSettings() ?? false
+  } catch {
+    return false
   }
 }

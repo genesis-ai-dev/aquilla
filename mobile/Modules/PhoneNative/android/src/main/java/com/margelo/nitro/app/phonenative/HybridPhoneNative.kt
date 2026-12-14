@@ -1,9 +1,18 @@
 package com.margelo.nitro.app.phonenative
 
+import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.os.Build
@@ -187,6 +196,69 @@ class HybridPhoneNative : HybridPhoneNativeSpec() {
   }
 
   // Finding 13: what the app keeps on the phone is sealed with a Keystore-wrapped key (Sealer.kt)
+  // Data saver (Sam, Dec 14): the app follows the phone's own Data Saver. Android holds the app back when Data Saver
+  // is on and the app isn't on the "Unrestricted data" list (RESTRICT_BACKGROUND_STATUS_ENABLED).
+  private fun connectivity(): ConnectivityManager =
+    AndroidHost.context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+
+  private fun restrictWord(cm: ConnectivityManager): String = when (cm.restrictBackgroundStatus) {
+    ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED -> "enabled"
+    ConnectivityManager.RESTRICT_BACKGROUND_STATUS_WHITELISTED -> "whitelisted"
+    else -> "disabled"
+  }
+
+  override fun phoneDataState(): PhoneDataState {
+    val cm = connectivity()
+    return PhoneDataState(cm.isActiveNetworkMetered, restrictWord(cm))
+  }
+
+  private var dataChange: Callback<(PhoneDataState) -> Unit>? = null
+  private var isWatchingData = false
+
+  override fun watchPhoneData(onChange: Callback<(PhoneDataState) -> Unit>) {
+    dataChange = onChange
+    if (isWatchingData) return
+    isWatchingData = true
+    val context = AndroidHost.context.applicationContext
+    val cm = connectivity()
+    val main = Handler(Looper.getMainLooper())
+    // metered comes from the new network's own capabilities when they are given (isActiveNetworkMetered can lag)
+    val send = { metered: Boolean? ->
+      main.post { dataChange?.callAndForget(PhoneDataState(metered ?: cm.isActiveNetworkMetered, restrictWord(cm))) }
+      Unit
+    }
+    val receiver = object : BroadcastReceiver() {
+      override fun onReceive(c: Context, intent: Intent) { send(null) }
+    }
+    val filter = IntentFilter(ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED)
+    // A system broadcast: it still arrives with RECEIVER_NOT_EXPORTED
+    if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+    else context.registerReceiver(receiver, filter)
+    cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+      override fun onAvailable(network: Network) { send(null) }
+      override fun onLost(network: Network) { send(null) }
+      override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+        val free = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
+          (Build.VERSION.SDK_INT >= 30 && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_TEMPORARILY_NOT_METERED))
+        send(!free)
+      }
+    })
+  }
+
+  // The phone's "Mobile data usage" page for this app (where Unrestricted data is), else the app's details page
+  override fun openDataSettings(): Boolean {
+    val activity = AndroidHost.activity
+    val app = Uri.parse("package:${activity.packageName}")
+    for (action in listOf(Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS, Settings.ACTION_APPLICATION_DETAILS_SETTINGS)) {
+      try {
+        activity.startActivity(Intent(action, app))
+        return true
+      } catch (_: ActivityNotFoundException) {
+      }
+    }
+    return false
+  }
+
   override fun canSeal(): Boolean = Sealer.key() != null
 
   override fun sealText(text: String): String = Sealer.seal(text)

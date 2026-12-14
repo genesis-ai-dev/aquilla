@@ -1,6 +1,6 @@
 'use no memo'
 // The film, playback only (area 6 m-tl-sermon / -trimming / m-clips-sermon; area 5 m-record-film, -film-idle).
-// q214: while "Save mobile data" is on (the default) it shows a still and loads the film only when "Load the film ·
+// q214: while Data saver holds downloads back (on, and on mobile data) it shows a still and loads the film only when "Load the film ·
 // 0.6 MB" is tapped; with it off, the film loads straight away. Once loaded it stays loaded for this session.
 // The film never runs its own clock: the media clock (or, in the recorder, the recording) says where it is.
 
@@ -10,7 +10,7 @@ import { Film, type FilmView } from 'app-medianative'
 import { usePalette } from '../../design/aquilla'
 import { sizeWords, type FilmInfo } from '../../data/audio'
 import { filmAt, stretchAt, type Layout, type MediaClock, type TimingMode } from '../../data/timeline'
-import { useAudio, useProject } from '../../app/state'
+import { useAudio, useDataSaver, useProject } from '../../app/state'
 import { Icon, type IconName } from '../../ui/Icon'
 import { Pressable } from '../../ui/parts'
 import { T } from '../../ui/T'
@@ -22,9 +22,10 @@ const loadedFilms = new Set<string>()
 
 export function useFilmLoaded(film: FilmInfo | undefined): [boolean, () => void] {
   const store = useProject()
+  const saver = useDataSaver(store.settings.saveMobileData)
   const [, bump] = useState(0)
   if (!film) return [false, () => {}]
-  const loaded = !store.settings.saveMobileData || loadedFilms.has(film.name)
+  const loaded = !saver.holdBack || loadedFilms.has(film.name)
   return [
     loaded,
     () => {

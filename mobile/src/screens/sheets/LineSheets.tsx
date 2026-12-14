@@ -11,7 +11,7 @@ import { View } from 'nitro-ui-renderer'
 import { usePalette } from '../../design/aquilla'
 import { lineState, shortRef, type Line } from '../../data/types'
 import type { ProjectStore } from '../../data/store'
-import { useApp, useProject, type UiStore } from '../../app/state'
+import { useApp, useDataSaver, useProject, type UiStore } from '../../app/state'
 import { useNav, useParams, type Nav } from '../../app/routes'
 import { Icon } from '../../ui/Icon'
 import { Avatar, BigButton, Pressable } from '../../ui/parts'
@@ -209,7 +209,7 @@ function SourceMenu({ line }: { line: Line }) {
         <Row icon="copy" label="Copy source text" onPress={() => close(() => copyLines(ui, [line], 'source'))} />
         <Row icon="pencil" label="Edit source text" disabledWhy={why('editSource')} onPress={() => close(() => nav.navigate('Editor', { lineId: line.id, editSource: true }))} />
         <Row icon="book-open" label="Other Bibles for this verse" right={String(bibles)} onPress={() => close(() => nav.navigate('OtherBibles', { lineId: line.id }))} />
-        <Row icon="book-text" label="Helps for this verse" onPress={() => elsewhere(nav, 'Helps for this verse', 'Verse resources (notes, pictures, word studies) open here as a half sheet. With Save mobile data on, pictures say their size and load only when asked. Not built in this step.')} />
+        <Row icon="book-text" label="Helps for this verse" onPress={() => elsewhere(nav, 'Helps for this verse', 'Verse resources (notes, pictures, word studies) open here as a half sheet. With Data saver on, pictures say their size and load only when asked. Not built in this step.')} />
         <Row icon="users" label="People and places in this verse" onPress={() => elsewhere(nav, 'People and places', "Who's Who for this verse: the people and places it names, each with a short note. Not built in this step.")} />
       </Group>
 
@@ -309,10 +309,11 @@ export function OtherBiblesSheet() {
   const nav = useNav()
   useFocusOutline(lineId, 'source')
   const line = store.line(lineId)
-  // With Save mobile data off, open Bibles load by themselves
+  // Unless Data saver holds downloads back, open Bibles load by themselves
+  const saver = useDataSaver(store.settings.saveMobileData)
   useEffect(() => {
-    if (!store.settings.saveMobileData) for (const b of store.otherBibles()) if (!b.verses) store.loadBible(b.id)
-  }, [store])
+    if (!saver.holdBack) for (const b of store.otherBibles()) if (!b.verses) store.loadBible(b.id)
+  }, [store, saver.holdBack])
   if (!line) return null
   const chapter = store.chapter(line.chapterId)
   const walk = lineWalk(store, line, nav, ui, 'source')
@@ -343,7 +344,7 @@ export function OtherBiblesSheet() {
             {b.verses ? (
               <T t="version" color={text ? p.ink : p.quiet} layout={{ marginTop: 6 }}>{text ?? 'This verse is not in this sample of the Bible.'}</T>
             ) : (
-              <T t="hint" color={p.quiet} layout={{ marginTop: 6 }}>{store.settings.saveMobileData ? 'Not loaded, because Save mobile data is on.' : 'Not loaded yet.'}</T>
+              <T t="hint" color={p.quiet} layout={{ marginTop: 6 }}>{saver.holdBack ? 'Not loaded, because Data saver is on.' : 'Not loaded yet.'}</T>
             )}
           </View>
         )

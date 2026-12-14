@@ -285,8 +285,8 @@ export function RecordScreen() {
   } else if (got) {
     anchor = (
       <View layout={{ flexDirection: 'row', gap: 10 }}>
-        <BigButton kind="outline" icon="refresh-cw" label="Retake" onPress={retake} />
-        <BigButton kind="primary" label="Save" onPress={keep} />
+        <BigButton kind="outline" icon="refresh-cw" label="Retake" onPress={retake} inRow />
+        <BigButton kind="primary" label="Save" onPress={keep} inRow />
       </View>
     )
   } else if (R.problem) {
@@ -310,11 +310,11 @@ export function RecordScreen() {
     anchor = (
       <View layout={{ gap: 8 }}>
         {R.phase === 'rec' ? (
-          <BigButton kind="stop" icon="square" label="Stop" onPress={() => void R.stop()} />
+          <BigButton key="stop" kind="stop" icon="square" label="Stop" onPress={() => void R.stop()} />
         ) : R.phase === 'count' ? (
-          <BigButton kind="outline" label="Cancel" onPress={R.cancelCount} />
+          <BigButton key="cancel" kind="outline" label="Cancel" onPress={R.cancelCount} />
         ) : (
-          <BigButton kind="primary" icon="mic" label="Record" isDisabled={R.phase === 'saving'} onPress={() => void R.start()} />
+          <BigButton key="record" kind="primary" icon="mic" label="Record" isDisabled={R.phase === 'saving'} onPress={() => void R.start()} />
         )}
         {R.phase === 'idle' ? <Alternatives showGenerate={hasTarget} onGenerate={generate} onUpload={upload} /> : null}
       </View>
@@ -445,7 +445,7 @@ export function RecordScreen() {
 }
 
 /** The anchor button, always 52 high and full width: pale-blue primary, outline, or the pale-red Stop. */
-function BigButton({ kind, label, icon, onPress, isDisabled }: { kind: 'primary' | 'outline' | 'stop'; label: string; icon?: IconName; onPress: () => void; isDisabled?: boolean }) {
+function BigButton({ kind, label, icon, onPress, isDisabled, inRow }: { kind: 'primary' | 'outline' | 'stop'; label: string; icon?: IconName; onPress: () => void; isDisabled?: boolean; /** Shares a row with another button. */ inRow?: boolean }) {
   const fill = kind === 'primary' ? DESK.primary : kind === 'stop' ? DESK.stopWash : '#FFFFFF'
   const ink = kind === 'primary' ? DESK.primaryInk : kind === 'stop' ? DESK.stopInk : DESK.text
   return (
@@ -454,7 +454,7 @@ function BigButton({ kind, label, icon, onPress, isDisabled }: { kind: 'primary'
       isDisabled={isDisabled}
       pressedScale={0.98}
       style={{ background: fill, borderColor: kind === 'outline' ? DESK.line : fill, cornerRadius: 8, opacity: isDisabled ? 0.5 : 1 }}
-      layout={{ flex: 1, height: 52, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+      layout={{ ...(inRow ? { flex: 1 } : {}), height: 52, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}
     >
       {icon ? <Icon name={icon} size={17} color={ink} /> : null}
       <DT size={15} weight="medium" color={ink}>{label}</DT>
@@ -589,8 +589,8 @@ function UnsavedTake({ reference, seconds, onKeep, onThrow, onCancel }: { refere
         <DT size={16} weight="medium" color={DESK.text}>Unsaved take</DT>
         <DT size={13} color={DESK.sub}>{`${reference}, ${seconds.toFixed(1)} s, not saved yet. Discarding it can’t be undone.`}</DT>
         <View layout={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
-          <BigButton kind="outline" label="Discard" onPress={onThrow} />
-          <BigButton kind="primary" label="Save take" onPress={onKeep} />
+          <BigButton kind="outline" label="Discard" onPress={onThrow} inRow />
+          <BigButton kind="primary" label="Save take" onPress={onKeep} inRow />
         </View>
       </View>
     </View>

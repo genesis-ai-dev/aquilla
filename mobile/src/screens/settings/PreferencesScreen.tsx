@@ -229,10 +229,10 @@ function UpdateRows({ updates }: { updates: UpdateStore }) {
   }
   const version = appVersionName()
   const checkSub =
-    s.kind === 'checking' ? 'Checking…' : s.kind === 'current' ? `Up to date${version ? ` (build ${version})` : ''}` : s.kind === 'failed' && !s.latest ? s.message : version ? `This is build ${version}` : 'Test builds'
+    s.kind === 'checking' ? 'Checking…' : s.kind === 'current' ? `Up to date${version ? ` (build ${version})` : ''}` : s.kind === 'failed' && !s.latest ? s.message : version ? `This is build ${version}` : 'Checks this build’s download page'
   return (
     <View>
-      <T t="section" color={p.quiet} layout={{ marginTop: 14, marginBottom: 8, marginHorizontal: 22 }}>Test build</T>
+      <T t="section" color={p.quiet} layout={{ marginTop: 14, marginBottom: 8, marginHorizontal: 22 }}>Updates</T>
       <SettingGroup>
         {top}
         <SettingRow icon="refresh-cw" label="Check for updates" sub={checkSub} onPress={() => void updates.check()} />

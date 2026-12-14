@@ -30,11 +30,14 @@ import kotlin.math.roundToInt
 
 /**
  * The phone timeline, drawn on one Canvas. Weak phones: nothing is allocated while drawing, only what is on screen
- * is drawn (bars are computed per visible pixel column from the clip's peaks, which arrive in chunks of
- * `perSec` levels a second), and playback moves the picture on the Choreographer, not through JavaScript.
+ * is drawn (a clip's full waveform is one filled shape built per visible pixel column from its peaks, which arrive
+ * as `perSec` levels a second), and playback moves the picture on the Choreographer, not through JavaScript.
  *
- * Layout from the top: the time ruler, then each row as a thin strip with its floating name (q212) and the row's
- * body. The playhead is a still line in the middle (q211); the clock time sits under it.
+ * The laptop's look (Sam, Dec 12: "closer to the laptop"; the approved "in between" mock-up): one white panel with
+ * the laptop's ruler, then each lane with its small name and coloured dot above it (q212); line chips are white with
+ * a thin grey edge, the line's words and the speaker under them, edge to edge, the current one outlined in bright
+ * blue; takes are the laptop's green clips with a "Take 1 ✓✓" strip over the full waveform; a line with no take is a
+ * dashed "Record" slot. The dark playhead stays still in the middle (q211).
  */
 internal class TimelineCanvas(context: Context) : View(context) {
   interface Events {
@@ -67,9 +70,11 @@ internal class TimelineCanvas(context: Context) : View(context) {
     val style: String,
     val long: Boolean,
     val lineId: String,
+    /** 0 none, 1 some approvals, 2 approved (the laptop's ✓ / ✓✓). */
+    val ticks: Int,
   )
 
-  private class LineBox(val id: String, val at: Double, val len: Double, val label: String, val text: String)
+  private class LineBox(val id: String, val at: Double, val len: Double, val label: String, val text: String, val speaker: String)
 
   private val d = resources.displayMetrics.density
   private var rows = emptyList<Row>()
@@ -147,8 +152,35 @@ internal class TimelineCanvas(context: Context) : View(context) {
   private val dst = RectF()
   private val path = Path()
 
-  private val rulerH = 26 * d
-  private val stripH = 18 * d
+  private val rulerH = 24 * d
+  private val stripH = 22 * d
+  private val mono: Typeface = Typeface.MONOSPACE
+  private val radius = 7 * d
+
+  // the laptop's colours (_scratch-keep/phone-notes-1212/desktop/README.md §2 and the approved mock-up)
+  private val kPanel = Color.WHITE
+  private val kRule = Color.parseColor("#E3E6EA")
+  private val kSub = Color.parseColor("#6B7280")
+  private val kText = Color.parseColor("#1D2430")
+  private val kChipEdge = Color.parseColor("#DFE3E8")
+  private val kChipSub = Color.parseColor("#8A929C")
+  private val kSelected = Color.parseColor("#1D9BE6")
+  private val kTake = Color.parseColor("#23C179")
+  private val kTakeBody = Color.parseColor("#C2ECD6")
+  private val kTakeEdge = Color.parseColor("#61CF98")
+  private val kTakeStrip = Color.parseColor("#5CC98F")
+  private val kTakeWave = Color.parseColor("#169A5C")
+  private val kAiBody = Color.parseColor("#E4D8FF")
+  private val kAiEdge = Color.parseColor("#B79BFF")
+  private val kAiStrip = Color.parseColor("#9F7AFF")
+  private val kAiWave = Color.parseColor("#6E3FE0")
+  private val kSrcBody = Color.parseColor("#CFE7F7")
+  private val kSrcEdge = Color.parseColor("#7DB8E3")
+  private val kSrcWave = Color.parseColor("#0E9BD6")
+  private val kLinesDot = Color.parseColor("#8EC3EA")
+  private val kFilmDot = Color.parseColor("#43464E")
+  private val kEmpty = Color.parseColor("#B8BFC8")
+  private val kHead = Color.parseColor("#1C2433")
   private val gripW = 22 * d
 
   // ---------------------------------------------------------------- model
@@ -195,13 +227,13 @@ internal class TimelineCanvas(context: Context) : View(context) {
       Clip(
         o.getString("id"), o.getString("row"), o.getDouble("at"), o.getDouble("len"), o.optDouble("from", 0.0),
         o.optDouble("fileDur", o.getDouble("len")), peaks, o.optDouble("perSec", 10.0), o.optString("label"),
-        o.optString("style", "recorded"), o.optBoolean("long", false), o.optString("lineId"),
+        o.optString("style", "recorded"), o.optBoolean("long", false), o.optString("lineId"), o.optInt("ticks", 0),
       )
     }
     val ls = m.optJSONArray("lines")
     lines = (0 until (ls?.length() ?: 0)).map { i ->
       val o = ls!!.getJSONObject(i)
-      LineBox(o.getString("id"), o.getDouble("at"), o.getDouble("len"), o.optString("label"), o.optString("text"))
+      LineBox(o.getString("id"), o.getDouble("at"), o.getDouble("len"), o.optString("label"), o.optString("text"), o.optString("speaker"))
     }
     val film = m.optJSONObject("film")
     val tp = film?.optString("thumbs") ?: ""
@@ -270,23 +302,21 @@ internal class TimelineCanvas(context: Context) : View(context) {
     layoutRows()
   }
 
-  /** Fixed rows keep their height; rows that grow share what is left (the tracks fill the phone). */
+  /**
+   * Each lane: its name above, then its body at the model's height (the screen sizes the panel to fit them). A short
+   * phone squeezes every lane by the same share, down to 55 %, so the last one is never cut off.
+   */
   private fun layoutRows() {
-    val strips = rows.size * (stripH + 2 * d)
+    val strips = rows.size * (stripH + 4 * d)
     val fixedSum = rows.sumOf { it.fixed.toDouble() }.toFloat()
-    val grow = rows.sumOf { it.weight.toDouble() }.toFloat()
     val room = height - rulerH - strips - 6 * d
-    // a short phone (or four tracks): every track gives up the same share of its height, down to 55 %, so the
-    // last track is never drawn under the bottom bar
     val squeeze = if (height > 0 && room < fixedSum) max(0.55f, room / fixedSum) else 1f
-    val spare = max(0f, room - fixedSum * squeeze)
     var y = rulerH
     for (row in rows) {
       row.top = y
       row.body = y + stripH
-      val h = row.fixed * squeeze + if (grow > 0) spare * row.weight / grow else 0f
-      row.bottom = row.body + h
-      y = row.bottom + 2 * d
+      row.bottom = row.body + row.fixed * squeeze
+      y = row.bottom + 4 * d
     }
     // the system's back swipe would steal a grip dragged at the screen's edge: keep the recordings row's edges
     // for the timeline (Android allows 200 dp a side)
@@ -319,7 +349,12 @@ internal class TimelineCanvas(context: Context) : View(context) {
   }
 
   override fun onDraw(canvas: Canvas) {
-    canvas.clipRect(0, 0, width, height)
+    // the one white panel, rounded, holding the ruler and the lanes
+    r.set(0f, 0f, width.toFloat(), height.toFloat())
+    path.reset()
+    path.addRoundRect(r, 14 * d, 14 * d, Path.Direction.CW)
+    canvas.clipPath(path)
+    canvas.drawColor(kPanel)
     val w = width.toFloat()
     val left = secOf(0f)
     val right = secOf(w)
@@ -332,31 +367,31 @@ internal class TimelineCanvas(context: Context) : View(context) {
         else -> drawClips(canvas, row, left, right)
       }
     }
-    // the still playhead
+    // the still playhead: the laptop's dark line with a round head at the ruler's foot
     val x = w / 2f
-    fill.color = if (liveRow.isNotEmpty()) cRed else cInk
-    val bottom = rows.lastOrNull()?.bottom ?: height.toFloat()
-    canvas.drawRect(x - 1.25f * d, rulerH - 6 * d, x + 1.25f * d, bottom + 4 * d, fill)
-    canvas.drawCircle(x, rulerH - 6 * d, 6 * d, fill)
+    fill.color = if (liveRow.isNotEmpty()) cRed else kHead
+    canvas.drawRect(x - 1f * d, rulerH - 2 * d, x + 1f * d, height.toFloat(), fill)
+    canvas.drawCircle(x, rulerH, 6 * d, fill)
     if (drag in 2..4) drawMagnifier(canvas)
   }
 
+  /** The laptop's ruler: a tick down from near the top at each step, the time just right of it in small mono. */
   private fun drawRuler(canvas: Canvas, left: Double, right: Double) {
     val steps = doubleArrayOf(0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0)
-    val step = steps.firstOrNull { it * pps >= 150 } ?: 600.0
-    text.typeface = plain
-    text.textSize = 13 * d
-    text.color = cQuiet
-    text.textAlign = Paint.Align.CENTER
-    fill.color = cLine
-    var s = floor(max(0.0, left) / step) * step
+    val step = steps.firstOrNull { it * pps >= 80 } ?: 600.0
+    text.typeface = mono
+    text.textSize = 11 * d
+    text.color = kSub
+    text.textAlign = Paint.Align.LEFT
+    fill.color = kRule
+    canvas.drawRect(0f, rulerH - 1 * d, width.toFloat(), rulerH, fill)
+    var s = floor(max(0.0, left - step) / step) * step
     while (s <= min(dur, right + step)) {
       val x = xOf(s)
-      canvas.drawText(clock(s, step < 1), x, 17 * d, text)
-      canvas.drawRect(x - 0.5f * d, 20 * d, x + 0.5f * d, 24 * d, fill)
+      canvas.drawRect(x, 5 * d, x + 1 * d, rulerH, fill)
+      canvas.drawText(clock(s, step < 1), x + 4 * d, 16 * d, text)
       s += step
     }
-    text.textAlign = Paint.Align.LEFT
   }
 
   private fun clock(s: Double, tenths: Boolean): String {
@@ -365,72 +400,51 @@ internal class TimelineCanvas(context: Context) : View(context) {
     return if (tenths) "$m:${String.format(java.util.Locale.ROOT, "%04.1f", sec)}" else "$m:${String.format(java.util.Locale.ROOT, "%02d", sec.roundToInt())}"
   }
 
+  /** A lane's small name above it, after a dot in its colour (the laptop's track header, phone sized). */
   private fun drawName(canvas: Canvas, row: Row) {
     text.typeface = bold
-    text.textSize = 14 * d
-    text.color = cQuiet
-    var x = 14 * d
-    val base = row.body - 4 * d
-    if (row.kind == "audio") {
-      // a small speaker
-      stroke.color = cQuiet
-      stroke.strokeWidth = 1.5f * d
-      path.reset()
-      path.moveTo(x, base - 7 * d); path.lineTo(x + 3 * d, base - 7 * d); path.lineTo(x + 7 * d, base - 10 * d)
-      path.lineTo(x + 7 * d, base + 1 * d); path.lineTo(x + 3 * d, base - 2 * d); path.lineTo(x, base - 2 * d); path.close()
-      canvas.drawPath(path, stroke)
-      r.set(x + 6 * d, base - 9 * d, x + 12 * d, base)
-      if (row.id in muted) {
-        // muted: a cross instead of the sound waves
-        canvas.drawLine(x + 9 * d, base - 7 * d, x + 14 * d, base - 2 * d, stroke)
-        canvas.drawLine(x + 14 * d, base - 7 * d, x + 9 * d, base - 2 * d, stroke)
-      } else canvas.drawArc(r, -60f, 120f, false, stroke)
-      x += 20 * d
-    } else if (row.kind == "film") {
-      stroke.color = cQuiet
-      stroke.strokeWidth = 1.5f * d
-      r.set(x, base - 11 * d, x + 13 * d, base + 1 * d)
-      canvas.drawRoundRect(r, 2 * d, 2 * d, stroke)
-      canvas.drawLine(x + 3.5f * d, base - 11 * d, x + 3.5f * d, base + 1 * d, stroke)
-      canvas.drawLine(x + 9.5f * d, base - 11 * d, x + 9.5f * d, base + 1 * d, stroke)
-      x += 20 * d
-    }
-    canvas.drawText(row.name, x, base, text)
-    row.nameRect.set(0f, row.top, x + text.measureText(row.name) + 14 * d, row.body)
+    text.textSize = 12.5f * d
+    text.color = if (row.id in muted) kChipSub else kSub
+    val x = 12 * d
+    val base = row.body - 6 * d
+    fill.color = when (row.kind) { "lines" -> kLinesDot; "film" -> kFilmDot; else -> if (row.id == "src") kSrcWave else kTake }
+    canvas.drawCircle(x + 3.5f * d, base - 4.5f * d, 3.5f * d, fill)
+    val words = if (row.id in muted) "${row.name} · muted" else row.name
+    canvas.drawText(words, x + 12 * d, base, text)
+    row.nameRect.set(0f, row.top, x + 12 * d + text.measureText(words) + 14 * d, row.body)
   }
 
+  /** Line chips, the laptop's: white with a thin grey edge, edge to edge; the words, the speaker small under them. */
   private fun drawLines(canvas: Canvas, row: Row, left: Double, right: Double) {
     val cur = lines.firstOrNull { t >= it.at && t < it.at + it.len }
     for (l in lines) {
       if (l.at + l.len < left || l.at > right) continue
-      val x0 = xOf(l.at) + 1 * d
-      val x1 = xOf(l.at + l.len) - 1 * d
-      r.set(x0, row.body + 2 * d, x1, row.bottom - 2 * d)
+      val x0 = xOf(l.at)
+      val x1 = xOf(l.at + l.len)
+      r.set(x0 + 0.5f * d, row.body + 1 * d, x1 - 0.5f * d, row.bottom - 1 * d)
       val on = l === cur
-      fill.color = if (on) cBlueWash else cPaper
-      canvas.drawRoundRect(r, 12 * d, 12 * d, fill)
-      stroke.color = if (on) cBlue else cLine
+      fill.color = kPanel
+      canvas.drawRoundRect(r, radius, radius, fill)
+      stroke.color = if (on) kSelected else kChipEdge
       stroke.strokeWidth = (if (on) 2f else 1f) * d
-      canvas.drawRoundRect(r, 12 * d, 12 * d, stroke)
-      // the words start at the left of the screen when the line began off screen
-      val tx = max(x0, 0f) + 12 * d
-      val room = x1 - tx - 10 * d
-      if (room < 12 * d) continue
-      // the words fit the row: 18 pt at most, smaller in a short row
-      val size = min(18 * d, (r.bottom - r.top) * 0.56f)
-      val y = (r.top + r.bottom) / 2 + size * 0.34f
-      text.typeface = bold
-      text.textSize = size * 0.95f
-      text.color = cBlue
-      var used = 0f
-      if (l.label.isNotEmpty()) {
-        canvas.drawText(l.label, tx, y, text)
-        used = text.measureText(l.label) + 6 * d
+      if (on) r.inset(1 * d, 1 * d)
+      canvas.drawRoundRect(r, radius, radius, stroke)
+      // the words start at the screen's left when the line began off screen
+      val tx = max(r.left, 0f) + 9 * d
+      val room = r.right - tx - 8 * d
+      if (room < 10 * d) continue
+      val h = r.bottom - r.top
+      val hasSpeaker = l.speaker.isNotEmpty() && h > 34 * d
+      text.typeface = plain
+      text.textSize = 13 * d
+      text.color = kText
+      val y = if (hasSpeaker) r.top + h / 2 - 1 * d else (r.top + r.bottom) / 2 + 4.5f * d
+      drawFitted(canvas, l.text, tx, y, room)
+      if (hasSpeaker) {
+        text.textSize = 11 * d
+        text.color = kChipSub
+        drawFitted(canvas, l.speaker, tx, y + 15 * d, room)
       }
-      text.typeface = serif
-      text.textSize = size
-      text.color = cInk
-      drawFitted(canvas, l.text, tx + used, y, room - used)
     }
   }
 
@@ -467,6 +481,11 @@ internal class TimelineCanvas(context: Context) : View(context) {
     }
   }
 
+  /**
+   * Take clips, the laptop's: the track's green (violet for an AI voice, blue for the source recording) with a strip
+   * across the top holding "Take 1" and its ✓ / ✓✓, and the full waveform under it. A line with no take is a dashed
+   * "Record" slot.
+   */
   private fun drawClips(canvas: Canvas, row: Row, left: Double, right: Double) {
     for (c in clips) {
       if (c.row != row.id) continue
@@ -476,48 +495,97 @@ internal class TimelineCanvas(context: Context) : View(context) {
       if (at + len < left || at > right) continue
       val x0 = xOf(at)
       val x1 = xOf(at + len)
-      r.set(x0 + 1 * d, row.body + 2 * d, x1 - 1 * d, row.bottom - 2 * d)
-      val rad = 14 * d
-      var bar = cPlum
+      r.set(x0 + 0.5f * d, row.body + 1 * d, x1 - 0.5f * d, row.bottom - 1 * d)
+      if (c.style == "empty") {
+        dashed.color = kEmpty; dashed.strokeWidth = 1.2f * d
+        canvas.drawRoundRect(r, radius, radius, dashed)
+        text.typeface = bold; text.textSize = 13 * d; text.color = kSub
+        drawFitted(canvas, c.label, max(r.left, 0f) + 10 * d, (r.top + r.bottom) / 2 + 4.5f * d, r.right - max(r.left, 0f) - 16 * d)
+        continue
+      }
+      val body: Int
+      val edge: Int
+      val strip: Int
+      val ink: Int
       when (c.style) {
-        "approved" -> { fill.color = cPlum; canvas.drawRoundRect(r, rad, rad, fill); bar = Color.WHITE }
-        "ai" -> { fill.color = cViolet; canvas.drawRoundRect(r, rad, rad, fill); bar = Color.WHITE }
-        "source" -> {
-          fill.color = cPaper; canvas.drawRoundRect(r, rad, rad, fill)
-          stroke.color = cLine; stroke.strokeWidth = 1 * d; canvas.drawRoundRect(r, rad, rad, stroke); bar = cSlate
-        }
-        "free" -> {
-          fill.color = cPaper; canvas.drawRoundRect(r, rad, rad, fill)
-          dashed.color = cPlum; dashed.strokeWidth = 2 * d; canvas.drawRoundRect(r, rad, rad, dashed)
-        }
-        "empty" -> {
-          dashed.color = cQuiet; dashed.strokeWidth = 1.5f * d; canvas.drawRoundRect(r, rad, rad, dashed)
-          text.typeface = bold; text.textSize = 15 * d; text.color = cQuiet
-          drawFitted(canvas, c.label, max(r.left, 0f) + 14 * d, (r.top + r.bottom) / 2 + 5 * d, r.right - max(r.left, 0f) - 20 * d)
-          continue
-        }
-        else -> {
-          fill.color = cPaper; canvas.drawRoundRect(r, rad, rad, fill)
-          stroke.color = cPlum; stroke.strokeWidth = 2 * d; canvas.drawRoundRect(r, rad, rad, stroke)
-        }
+        "ai" -> { body = kAiBody; edge = kAiEdge; strip = kAiStrip; ink = kAiWave }
+        "source" -> { body = kSrcBody; edge = kSrcEdge; strip = kSrcEdge; ink = kSrcWave }
+        else -> { body = kTakeBody; edge = kTakeEdge; strip = kTakeStrip; ink = kTakeWave }
+      }
+      fill.color = body
+      canvas.drawRoundRect(r, radius, radius, fill)
+      val hasStrip = c.style != "source"
+      val stripB = r.top + 17 * d
+      if (hasStrip) {
+        canvas.save()
+        canvas.clipRect(r.left, r.top, r.right, stripB)
+        fill.color = strip
+        canvas.drawRoundRect(r, radius, radius, fill)
+        canvas.restore()
+      }
+      if (c.style == "free") {
+        dashed.color = kTakeWave; dashed.strokeWidth = 1.5f * d
+        canvas.drawRoundRect(r, radius, radius, dashed)
+      } else {
+        stroke.color = edge; stroke.strokeWidth = 1 * d
+        canvas.drawRoundRect(r, radius, radius, stroke)
       }
       if (c.long) {
-        stroke.color = cAmber; stroke.strokeWidth = 3 * d
-        canvas.drawRoundRect(r, rad, rad, stroke)
+        stroke.color = cAmber; stroke.strokeWidth = 2.5f * d
+        canvas.drawRoundRect(r, radius, radius, stroke)
       }
-      val top = if (c.label.isNotEmpty() || c.long) r.top + 22 * d else r.top + 8 * d
-      drawBars(canvas, c, v, top, r.bottom - 8 * d, bar)
-      // its label at its left (or at the screen's left when it began off screen)
-      val words = if (c.long) (if (c.label.isEmpty()) "runs long" else "${c.label} · runs long") else c.label
-      if (words.isNotEmpty()) {
-        text.typeface = bold; text.textSize = 14 * d
-        text.color = if (c.style == "approved" || c.style == "ai") Color.WHITE else cPlum
-        drawFitted(canvas, words, max(r.left, 0f) + 12 * d, r.top + 18 * d, r.right - max(r.left, 0f) - 18 * d)
+      drawWave(canvas, c.peaks, c.perSec, v[2], at, len, if (hasStrip) stripB + 3 * d else r.top + 4 * d, r.bottom - 4 * d, ink)
+      if (hasStrip) {
+        // "Take 1" at its left (or at the screen's left when it began off screen), ✓ / ✓✓ at its right
+        val ticks = when (c.ticks) { 2 -> "✓✓"; 1 -> "✓"; else -> "" }
+        text.typeface = bold; text.textSize = 11.5f * d; text.color = Color.WHITE
+        val tw = if (ticks.isEmpty()) 0f else text.measureText(ticks)
+        val words = if (c.long) (if (c.label.isEmpty()) "runs long" else "${c.label} · runs long") else c.label
+        val lx = max(r.left, 0f) + 6 * d
+        drawFitted(canvas, words, lx, stripB - 4.5f * d, min(r.right, width.toFloat()) - lx - tw - 12 * d)
+        if (ticks.isNotEmpty() && r.right - r.left > tw + 16 * d) canvas.drawText(ticks, min(r.right, width.toFloat()) - tw - 6 * d, stripB - 4.5f * d, text)
       }
       if (c.id == selected) drawPicked(canvas)
     }
     if (liveRow == row.id) drawLive(canvas, row)
   }
+
+  /**
+   * A clip's FULL waveform (never bars): one filled shape mirrored about the middle, built over the visible pixel
+   * columns from the peaks (`perSec` a second, from `from` seconds into the file), clipped to the clip.
+   */
+  private fun drawWave(canvas: Canvas, p: FloatArray, perSec: Double, from: Double, at: Double, len: Double, top: Float, bottom: Float, color: Int) {
+    if (p.isEmpty() || bottom <= top) return
+    val mid = (top + bottom) / 2
+    val half = (bottom - top) / 2 * 0.94f
+    val start = xOf(at) + 1 * d
+    val x1 = min(xOf(at + len) - 1 * d, width.toFloat())
+    val step = 1.5f * d
+    // columns stay fixed to the clip, not the screen, so a clip entering from the left doesn't shimmer as it moves
+    val x0 = if (start >= 0f) start else start + kotlin.math.ceil(-start / step) * step
+    if (x1 <= x0) return
+    val n = ((x1 - x0) / step).toInt() + 1
+    if (waveTop.size < n + 1) waveTop = FloatArray(n + 1)
+    for (k in 0..n) {
+      val x = min(x1, x0 + k * step)
+      val s0 = secOf(x) - at + from
+      val s1 = secOf(x + step) - at + from
+      val i0 = max(0, (s0 * perSec).toInt())
+      val i1 = min(p.size, max(i0 + 1, (s1 * perSec).toInt()))
+      var m = 0f
+      for (i in i0 until i1) if (p[i] > m) m = p[i]
+      waveTop[k] = max(0.6f * d, min(1f, m) * half)
+    }
+    path.reset()
+    path.moveTo(x0, mid - waveTop[0])
+    for (k in 1..n) path.lineTo(min(x1, x0 + k * step), mid - waveTop[k])
+    for (k in n downTo 0) path.lineTo(min(x1, x0 + k * step), mid + waveTop[k])
+    path.close()
+    fill.color = color
+    canvas.drawPath(path, fill)
+  }
+
+  private var waveTop = FloatArray(0)
 
   /** The recording being made: a plum wash from where it started to the playhead, its levels, and its length. */
   private fun drawLive(canvas: Canvas, row: Row) {
@@ -532,26 +600,7 @@ internal class TimelineCanvas(context: Context) : View(context) {
     canvas.drawRoundRect(r, rad, rad, fill)
     stroke.color = cPlum; stroke.strokeWidth = 2 * d
     canvas.drawRoundRect(r, rad, rad, stroke)
-    val p = livePeaks
-    val top = r.top + 24 * d
-    val bottom = r.bottom - 8 * d
-    val mid = (top + bottom) / 2
-    val half = (bottom - top) / 2
-    fill.color = cPlum
-    val pitch = 5 * d
-    var x = max(r.left + 8 * d, 0f)
-    while (x < min(r.right - 6 * d, width.toFloat())) {
-      val s = secOf(x) - liveAt
-      val i = (s * livePerSec).toInt()
-      val m = if (i in p.indices) min(1f, p[i] * 1.4f) else 0f
-      if (m < 0.06f) canvas.drawCircle(x + 1.3f * d, mid, 1.3f * d, fill)
-      else {
-        val h = max(3 * d, m * half)
-        r2.set(x, mid - h, x + 2.6f * d, mid + h)
-        canvas.drawRoundRect(r2, 1.3f * d, 1.3f * d, fill)
-      }
-      x += pitch
-    }
+    drawWave(canvas, livePeaks, livePerSec, 0.0, liveAt, len, r.top + 24 * d, r.bottom - 8 * d, cPlum)
     fill.color = cRed
     val lx = max(r.left, 0f) + 14 * d
     canvas.drawCircle(lx, r.top + 14 * d, 4 * d, fill)
@@ -559,48 +608,12 @@ internal class TimelineCanvas(context: Context) : View(context) {
     canvas.drawText(String.format(java.util.Locale.ROOT, "%.1f s", len), lx + 9 * d, r.top + 19 * d, text)
   }
 
-  private fun drawBars(canvas: Canvas, c: Clip, v: DoubleArray, top: Float, bottom: Float, color: Int) {
-    val p = c.peaks
-    if (p.isEmpty() || bottom <= top) return
-    val at = v[0]
-    val len = v[1]
-    val from = v[2]
-    val pitch = 5 * d
-    val bw = 2.6f * d
-    val mid = (top + bottom) / 2
-    val half = (bottom - top) / 2
-    fill.color = color
-    val x0 = max(xOf(at) + 8 * d, 0f)
-    val x1 = min(xOf(at + len) - 8 * d, width.toFloat())
-    // columns sit on the clock, so bars don't shimmer while the tracks slide
-    val first = floor((x0 - xOf(0.0)) / pitch).toInt()
-    var k = first
-    while (true) {
-      val x = xOf(0.0) + k * pitch
-      if (x > x1) break
-      k++
-      if (x < x0) continue
-      val s0 = secOf(x) - at + from
-      val s1 = secOf(x + pitch) - at + from
-      val i0 = max(0, (s0 * c.perSec).toInt())
-      val i1 = min(p.size, max(i0 + 1, (s1 * c.perSec).toInt()))
-      var m = 0f
-      for (i in i0 until i1) if (p[i] > m) m = p[i]
-      if (m < 0.06f) canvas.drawCircle(x + bw / 2, mid, 1.3f * d, fill)
-      else {
-        val h = max(3 * d, m * half)
-        r2.set(x, mid - h, x + bw, mid + h)
-        canvas.drawRoundRect(r2, bw / 2, bw / 2, fill)
-      }
-    }
-  }
-
   /** The picked clip: a blue frame and a big grip on each edge (q213). */
   private fun drawPicked(canvas: Canvas) {
-    stroke.color = cBlue
-    stroke.strokeWidth = 3 * d
-    canvas.drawRoundRect(r, 14 * d, 14 * d, stroke)
-    fill.color = cBlue
+    stroke.color = kSelected
+    stroke.strokeWidth = 2 * d
+    canvas.drawRoundRect(r, radius, radius, stroke)
+    fill.color = kSelected
     r2.set(r.left - gripW + 4 * d, r.top, r.left + 4 * d, r.bottom)
     canvas.drawRoundRect(r2, 8 * d, 8 * d, fill)
     r2.set(r.right - 4 * d, r.top, r.right + gripW - 4 * d, r.bottom)
@@ -636,24 +649,18 @@ internal class TimelineCanvas(context: Context) : View(context) {
     val wr = r.right - 18 * d
     val mid = r.top + 52 * d
     val half = 38 * d
-    val p = c.peaks
-    val pitch = 5 * d
-    var x = wl
-    while (x < wr) {
-      val s = edgeFile + ((x - (wl + wr) / 2) / (wr - wl)) * span
-      val i0 = max(0, (s * c.perSec).toInt())
-      val i1 = min(p.size, i0 + max(1, (c.perSec * span * pitch / (wr - wl)).toInt()))
-      var m = 0f
-      for (i in i0 until i1) if (p[i] > m) m = p[i]
-      val kept = if (drag == 3) s <= edgeFile else if (drag == 2) s >= edgeFile else true
-      fill.color = if (kept) cPlum else cQuiet
-      if (s < 0 || s > c.fileDur || m < 0.06f || !kept) canvas.drawCircle(x + 1.3f * d, mid, 1.3f * d, fill)
-      else {
-        val h = max(3 * d, m * half)
-        r2.set(x, mid - h, x + 2.6f * d, mid + h)
-        canvas.drawRoundRect(r2, 1.3f * d, 1.3f * d, fill)
-      }
-      x += pitch
+    // the full waveform around the edge: the kept side in green, the part cut away in grey
+    val lenSec = span
+    val fromSec = edgeFile - span / 2
+    canvas.save()
+    if (drag == 3) canvas.clipRect(wl, r.top, (wl + wr) / 2, r.bottom) else if (drag == 2) canvas.clipRect((wl + wr) / 2, r.top, wr, r.bottom)
+    drawMagWave(canvas, c, fromSec, lenSec, wl, wr, mid, half, kTakeWave)
+    canvas.restore()
+    if (drag == 2 || drag == 3) {
+      canvas.save()
+      if (drag == 3) canvas.clipRect((wl + wr) / 2, r.top, wr, r.bottom) else canvas.clipRect(wl, r.top, (wl + wr) / 2, r.bottom)
+      drawMagWave(canvas, c, fromSec, lenSec, wl, wr, mid, half, kEmpty)
+      canvas.restore()
     }
     fill.color = cInk
     val ex = (wl + wr) / 2
@@ -670,6 +677,33 @@ internal class TimelineCanvas(context: Context) : View(context) {
     val fine = fineFactor(lastY) < 1.0
     canvas.drawText(if (fine) "Finer steps: ${stepFor(fineFactor(lastY))} s" else "Slide up for finer steps", (r.left + r.right) / 2, r.top + 156 * d, text)
     text.textAlign = Paint.Align.LEFT
+  }
+
+  /** The magnifier's waveform: `lenSec` of the file from `fromSec`, across [wl, wr], as one filled shape. */
+  private fun drawMagWave(canvas: Canvas, c: Clip, fromSec: Double, lenSec: Double, wl: Float, wr: Float, mid: Float, half: Float, color: Int) {
+    val p = c.peaks
+    if (p.isEmpty()) return
+    val step = 1.5f * d
+    val n = ((wr - wl) / step).toInt() + 1
+    if (waveTop.size < n + 1) waveTop = FloatArray(n + 1)
+    for (k in 0..n) {
+      val s0 = fromSec + (k * step) / (wr - wl) * lenSec
+      val s1 = fromSec + ((k + 1) * step) / (wr - wl) * lenSec
+      var m = 0f
+      if (s1 > 0 && s0 < c.fileDur) {
+        val i0 = max(0, (s0 * c.perSec).toInt())
+        val i1 = min(p.size, max(i0 + 1, (s1 * c.perSec).toInt()))
+        for (i in i0 until i1) if (p[i] > m) m = p[i]
+      }
+      waveTop[k] = max(0.6f * d, min(1f, m) * half)
+    }
+    path.reset()
+    path.moveTo(wl, mid - waveTop[0])
+    for (k in 1..n) path.lineTo(min(wr, wl + k * step), mid - waveTop[k])
+    for (k in n downTo 0) path.lineTo(min(wr, wl + k * step), mid + waveTop[k])
+    path.close()
+    fill.color = color
+    canvas.drawPath(path, fill)
   }
 
   // ---------------------------------------------------------------- touch
@@ -918,7 +952,7 @@ internal class TimelineCanvas(context: Context) : View(context) {
       if (c == null) { ev.tap("none", row.id); return }
       when (c.style) {
         "empty" -> ev.tap("empty", c.lineId)
-        "source" -> ev.tap("line", c.lineId)
+        "source" -> ev.tap("source", c.lineId)
         else -> ev.tap("clip", c.id)
       }
       return

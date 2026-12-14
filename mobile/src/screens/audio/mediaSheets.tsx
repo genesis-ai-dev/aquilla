@@ -57,6 +57,7 @@ export function MediaMenuSheet() {
       </Group>
       <GroupLabel>Playing</GroupLabel>
       <Group>
+        <SwitchRow tint={p.plum} icon="audio-lines" label="Source audio lane" sub="Shows the source recording under the takes" value={audio.settings.sourceLane} onChange={(v) => audio.setSettings({ sourceLane: v })} />
         <SwitchRow tint={p.plum} icon="volume-2" label="The film's sound" value={audio.settings.filmSound} onChange={(v) => audio.setSettings({ filmSound: v })} />
         <SwitchRow tint={p.plum} icon="arrow-left-right" label="Snap to edges" sub="A moved or trimmed clip snaps to line edges, the playhead and other clips" value={audio.settings.snap} onChange={(v) => audio.setSettings({ snap: v })} info="Snapping happens within a tenth of a second. Sliding your finger up while dragging makes the steps finer, and fine steps never snap." />
       </Group>

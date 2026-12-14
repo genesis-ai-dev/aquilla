@@ -3,6 +3,7 @@
 import { registerView, viewPropsSetters, type SharedViewProps } from 'nitro-ui-renderer'
 import { FilmView as FilmViewHybrid } from './FilmView.nitro'
 import { TimelineView as TimelineViewHybrid } from './TimelineView.nitro'
+import { WaveformView as WaveformViewHybrid } from './WaveformView.nitro'
 
 export type FilmViewProps = Omit<SharedViewProps, 'children'> & {
   source: string
@@ -21,8 +22,20 @@ export type TimelineViewProps = Omit<SharedViewProps, 'children'> & {
   onZoom?: (pointsPerSecond: number) => void
 }
 
+export type WaveformViewProps = Omit<SharedViewProps, 'children'> & {
+  peaks: number[]
+  color: string
+  extent?: number
+  progress?: number
+  dimFrom?: number
+  dimTo?: number
+  head?: number
+  headColor?: string
+}
+
 declare module 'nitro-ui-renderer' {
   interface ViewDefinitionMap {
+    AquillaWaveformView: { view: WaveformViewHybrid; props: WaveformViewProps }
     AquillaFilmView: { view: FilmViewHybrid; props: FilmViewProps }
     AquillaTimelineView: { view: TimelineViewHybrid; props: TimelineViewProps }
   }
@@ -45,4 +58,16 @@ export const Timeline = registerView('AquillaTimelineView', () => new TimelineVi
   onTap: (v, x) => { v.onTap = x },
   onEdit: (v, x) => { v.onEdit = x },
   onZoom: (v, x) => { v.onZoom = x },
+})
+
+export const Waveform = registerView('AquillaWaveformView', () => new WaveformViewHybrid(), {
+  ...viewPropsSetters,
+  peaks: (v, x) => { v.peaks = x },
+  color: (v, x) => { v.color = x },
+  extent: (v, x) => { v.extent = x ?? 1 },
+  progress: (v, x) => { v.progress = x ?? -1 },
+  dimFrom: (v, x) => { v.dimFrom = x ?? 0 },
+  dimTo: (v, x) => { v.dimTo = x ?? 1 },
+  head: (v, x) => { v.head = x ?? -1 },
+  headColor: (v, x) => { v.headColor = x ?? '#E53935' },
 })

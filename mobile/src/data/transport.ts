@@ -197,6 +197,10 @@ export interface AudioTransport {
   dispose?(): void
   /** Asks the server now whether it answers (Retry while offline); resolves to whether it's online now. */
   recheck?(): Promise<boolean>
+  /** The waveform the server keeps beside a sent recording (the laptop's "AQPK" sidecar), or null. Never throws. */
+  fetchPeaks?(clip: { url?: string }): Promise<Uint8Array | null>
+  /** Keeps a waveform beside a sent recording for everyone else; 'refused' stands, 'skipped' may be tried later. */
+  putPeaks?(clip: { url?: string }, body: Uint8Array): Promise<'stored' | 'refused' | 'skipped'>
 }
 
 /** The sample's pretend audio server: it answers after a delay, and nothing is sent while offline. */

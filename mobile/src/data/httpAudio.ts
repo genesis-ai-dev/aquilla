@@ -22,6 +22,13 @@ import { FADE_SEC } from './audio'
 import type { AudioPushResult, AudioTransport, RemoteTakes } from './transport'
 
 const STATE_KEY = 'aquilla.audioserver.v1'
+
+/** Requests whose body or answer is bytes (the stored waveforms); the app's request() speaks JSON. Tests swap it. */
+type BinaryFetch = (url: string, init: { method: string; headers: Record<string, string>; body?: ArrayBuffer }) => Promise<{ ok: boolean; status: number; arrayBuffer(): Promise<ArrayBuffer> }>
+let binaryFetch: BinaryFetch = (url, init) => (globalThis as unknown as { fetch: BinaryFetch }).fetch(url, init)
+export function setBinaryFetch(f: BinaryFetch) {
+  binaryFetch = f
+}
 const RECORDING_SLOT = 'recording'
 
 /** What the server has for one take, as last sent or read. */
@@ -492,6 +499,44 @@ export class HttpAudioTransport implements AudioTransport {
     this.host.forgetSyncToken(this.projectId, fileId)
     const token = await this.host.syncToken(this.projectId, fileId)
     return `${prefix}${fileEnc}/${rest.split('?')[0]}?t=${encodeURIComponent(token)}`
+  }
+
+  /** The stored waveform's address beside a sent take (src/lib/audio/peaks-sidecar.ts: `<object>.peaks`), with its file. */
+  private peaksAddress(clip: { url?: string; lineId?: string }): { url: string; fileId: string } | undefined {
+    if (!clip.url?.startsWith('frontier-audio://') || !clip.lineId) return undefined
+    const object = clip.url.slice('frontier-audio://'.length)
+    const { fileId } = splitLineId(clip.lineId)
+    if (!object || !fileId) return undefined
+    return { fileId, url: `${this.host.syncBase}/audio/${encodeURIComponent(this.projectId)}/${encodeURIComponent(fileId)}/${encodeURIComponent(`${object}.peaks`)}` }
+  }
+
+  /** The waveform the website (or another phone) stored beside a take: a few hundred bytes instead of the recording. */
+  async fetchPeaks(clip: { url?: string; lineId?: string }): Promise<Uint8Array | null> {
+    const at = this.peaksAddress(clip)
+    if (!at || !this.isOnline) return null
+    try {
+      const token = await this.host.syncToken(this.projectId, at.fileId)
+      const res = await binaryFetch(at.url, { method: 'GET', headers: { Authorization: `Bearer ${token}` } })
+      if (!res.ok) return null
+      return new Uint8Array(await res.arrayBuffer())
+    } catch {
+      return null
+    }
+  }
+
+  /** Stores a take's waveform beside it, as the website does after decoding one; a viewer is refused, which is fine. */
+  async putPeaks(clip: { url?: string; lineId?: string }, body: Uint8Array): Promise<'stored' | 'refused' | 'skipped'> {
+    const at = this.peaksAddress(clip)
+    if (!at) return 'refused'
+    if (!this.isOnline) return 'skipped'
+    try {
+      const token = await this.host.syncToken(this.projectId, at.fileId)
+      const buf = body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) as ArrayBuffer
+      const res = await binaryFetch(at.url, { method: 'PUT', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream' }, body: buf })
+      return res.ok ? 'stored' : 'refused'
+    } catch {
+      return 'skipped'
+    }
   }
 
   /** Where the player streams a sent take from: the file's audio route with its token (?t=, as <audio> does). */

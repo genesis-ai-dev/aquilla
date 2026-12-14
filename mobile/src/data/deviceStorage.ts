@@ -97,3 +97,16 @@ export function openDeviceStorage(): { storage: KeyValueStorage; isOnDisk: boole
   }
   return { storage: new MMKVStorage(clear), isOnDisk: true }
 }
+
+/**
+ * Where waveforms are kept (data/peaks.ts): their own MMKV store, in the clear (a waveform is a few hundred levels
+ * of loudness, nothing anyone could read back), so thousands of small writes never go through sealing. Memory when
+ * MMKV can't open: waveforms then last until the app closes.
+ */
+export function openPeaksStorage(): KeyValueStorage {
+  try {
+    return new MMKVStorage(new MMKV({ id: 'aquilla.peaks' }))
+  } catch {
+    return new MemoryStorage()
+  }
+}

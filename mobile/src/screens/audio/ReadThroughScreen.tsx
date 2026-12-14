@@ -200,7 +200,7 @@ export function ReadThroughScreen() {
         <ScrollViewContent layout={{ paddingHorizontal: 12, paddingBottom: 20 }}>
           <View style={{ background: p.paper, cornerRadius: 22 }} layout={{ padding: 12, gap: 10 }}>
             <View style={{ background: p.wash, cornerRadius: 14 }} layout={{ height: 76, paddingHorizontal: 6, justifyContent: 'center' }}>
-              <Wave levels={shownLevels} bars={64} height={56} color={p.plum} />
+              <Wave levels={shownLevels} height={56} color={p.plum} />
               {bounds.slice(1, -1).map((b, k) => {
                 const x = (b - w0) / span
                 if (x < 0 || x > 1) return null
@@ -278,7 +278,7 @@ export function ReadThroughScreen() {
     const last = at >= reading.length - 1
     bottom = (
       <View>
-        <LiveWave levels={R.live} height={56} />
+        <LiveWave levels={R.levels.current} elapsed={R.elapsed} color={p.plum as string} height={56} />
         <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 6, marginBottom: 12 }}>
           <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
             <View style={{ background: p.red, cornerRadius: 4 }} layout={{ width: 8, height: 8 }} />

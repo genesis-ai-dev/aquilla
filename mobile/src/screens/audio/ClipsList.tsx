@@ -142,7 +142,7 @@ function ClipCard({ line }: { line: TLine }) {
         <>
           <Pressable onPress={toggle} style={{ background: p.paper, borderColor: p.plum, cornerRadius: 18 }} layout={{ borderWidth: 1.5, marginHorizontal: 12, marginTop: 10, height: 60, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 7 }}>
             <PlayCircle isPlaying={isPlaying} onPress={toggle} size={46} />
-            <Wave levels={take.peaks} bars={40} height={40} progress={progress} layout={{ flex: 1 }} />
+            <Wave levels={audio.waveform(take)} height={40} progress={progress} layout={{ flex: 1 }} />
             <T t="meta" color={p.slate}>{progress >= 0 ? `${(progress * len).toFixed(1)} of ${len.toFixed(1)} s` : `${len.toFixed(1)} s`}</T>
           </Pressable>
           <View layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, paddingVertical: 4 }}>

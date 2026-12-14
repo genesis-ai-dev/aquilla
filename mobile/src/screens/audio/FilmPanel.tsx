@@ -15,6 +15,7 @@ import { Icon, type IconName } from '../../ui/Icon'
 import { Pressable } from '../../ui/parts'
 import { T } from '../../ui/T'
 import { player } from '../../native/audio'
+import { DT } from './parts'
 
 /** Films loaded this session (by name), so the still doesn't come back on every screen. */
 const loadedFilms = new Set<string>()
@@ -106,7 +107,7 @@ export function FilmPanel({ clock, L, film, mode, height, recording }: { clock: 
  * shows the line's scene: the start of the line's window while idle, it plays along while recording (from the
  * moment recording started), and follows a take as it is played back.
  */
-export function RecorderFilm({ lineId, recordingSince, reviewTake }: { lineId: string; recordingSince?: number; reviewTake?: { key: string; trimStart: number } }) {
+export function RecorderFilm({ lineId, recordingSince, reviewTake, onHide }: { lineId: string; recordingSince?: number; reviewTake?: { key: string; trimStart: number }; /** The laptop's "Hide film" button at the top right. */ onHide?: () => void }) {
   const audio = useAudio()
   const store = useProject()
   const line = store.line(lineId)
@@ -139,6 +140,13 @@ export function RecorderFilm({ lineId, recordingSince, reviewTake }: { lineId: s
       <View layout={{ position: 'absolute', right: 12, bottom: 12 }}>
         <FilmButton icon={sound && recordingSince === undefined ? 'volume-2' : 'volume-x'} onPress={() => audio.setSettings({ filmSound: !sound })} />
       </View>
+      {onHide ? (
+        // the laptop's: Minimize2 and "Hide film" on a dark glass chip, top right
+        <Pressable onPress={onHide} style={{ background: 'rgba(0,0,0,0.65)', cornerRadius: 5 }} layout={{ position: 'absolute', right: 10, top: 10, height: 30, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Icon name="minimize-2" size={14} color="rgba(255,255,255,0.8)" />
+          <DT size={12} color="rgba(255,255,255,0.85)">Hide film</DT>
+        </Pressable>
+      ) : null}
       {!loaded ? (
         <View layout={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }}>
           <LoadButton film={film} onPress={load} />

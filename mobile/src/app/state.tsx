@@ -2,11 +2,12 @@
 // open chapter, the ticked lines, the card half a sheet was opened from, and the message at the bottom (toast).
 
 import { createContext, useContext, useSyncExternalStore, type ReactNode } from 'react'
-import { openDeviceStorage } from '../data/deviceStorage'
+import { openDeviceStorage, openPeaksStorage } from '../data/deviceStorage'
+import { PeaksCache, peaksCache, setPeaksCache } from '../data/peaks'
 import type { ProjectStore } from '../data/store'
 import type { AudioStore } from '../data/audio'
 import { ListenQueue, type ListenState } from '../data/listen'
-import { audio as nativeAudio, clearOrphanRecording, deleteFile, orphanRecording, player, recordingsDir, uploadFile, uploadFilePart } from '../native/audio'
+import { audio as nativeAudio, clearOrphanRecording, deleteFile, filePeaks, orphanRecording, player, recordingsDir, uploadFile, uploadFilePart } from '../native/audio'
 import { setFilePartUploader, setFileSizer, setFileUploader } from '../data/net'
 import { SessionStore } from './session'
 import { linkAudioPrefs } from './audioPrefs'
@@ -113,6 +114,14 @@ const PRETEND_OFFLINE_KEY = 'aquilla.pretendOffline'
 /** The whole app: the signed-in session (real server or the sample) and the open project. */
 export function createApp(): App {
   const { storage, isOnDisk } = openDeviceStorage()
+  // Waveforms: worked out once and kept on the phone (data/peaks.ts); decoded natively, a few kilobytes at a time
+  setPeaksCache(
+    new PeaksCache(openPeaksStorage(), {
+      decode: (source, bins) => filePeaks(source, bins),
+      // "Save mobile data" never fetches a recording just to draw it (the server's stored copy is still read)
+      mayDownload: () => !session.project?.settings.saveMobileData,
+    }),
+  )
   // Takes' files go up through the phone's own streamed upload (Modules/AudioNative)
   setFileUploader(uploadFile)
   // Long takes go up in resumable parts; the real size of a file decides (a take's recorded size can be stale)
@@ -142,6 +151,8 @@ export function createApp(): App {
     if (session.canReach !== wasOnline) {
       wasOnline = session.canReach
       if (wasOnline) void admin.flushAll()
+      // back online: waveforms that had nothing to give offline are asked for again
+      if (wasOnline) peaksCache().retry()
     }
     if (!session.isSignedIn && admin.waitingCount === 0) admin.clear()
     if (!session.project && wired) {

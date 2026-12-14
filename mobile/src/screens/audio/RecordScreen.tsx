@@ -1,29 +1,35 @@
 'use no memo'
-// Area 5: the recorder (mock-ups m-record, -count, -rec, -review, -trim, -kept, -leave, -offline, -blocked,
-// -reviewer, -savefail, -limit). A full page in the spirit of LangQuest: × and ‹ the reference › on top, the source
-// folded on its pale blue panel, the words to read set large, and one big plum button in thumb reach. Tap to start
-// (after a 3-2-1, q207), tap to stop, listen back, trim with two handles, then Keep (and go to the next line, q208)
-// or Retake. Every take is a file on the phone first and uploads later, so recording works offline.
+// The recorder (Sam, Dec 12: "the computer's modal is pretty much phone form factor already, so just copy it").
+// A straight copy of the laptop's recording modal (src/components/AudioRecorder/AudioRecordingModal.tsx, TakesStrip,
+// DurationBar; _scratch-keep/phone-notes-1212/desktop/README.md §1), as a full-screen sheet over the chapter, top to
+// bottom: the film when the line has one (with "Hide film"); the line's name and ×, then ‹ 3 / 45 · window 4.80s ›;
+// SOURCE; READ ALOUD with the pencil and the speaker, the line set large; the take's full waveform and the timing bar
+// against the target; the big pale-blue Record (the pale-red Stop while recording; Retake and Save after a take);
+// "Generate voice" and Upload; then "Takes N" and the takes. The laptop's keyboard hints are left out.
+// With a film, SOURCE folds away to make room; tapping READ ALOUD shows it again.
+//
+// Every take is a file on the phone first and uploads later, so recording works offline.
 
 import { RecorderFilm } from './FilmPanel'
 import { useEffect, useRef, useState } from 'react'
 import { ScrollView, ScrollViewContent, useSafeAreaInsets, View } from 'nitro-ui-renderer'
+import { Waveform } from 'app-medianative'
 import { usePalette } from '../../design/aquilla'
-import { clock, sizeWords } from '../../data/audio'
+import { playedLength, playEdits, type Take } from '../../data/audio'
 import { lineRef } from '../../data/types'
 import { useApp, useAudio, useProject } from '../../app/state'
 import { useNav, useParams } from '../../app/routes'
-import { Icon } from '../../ui/Icon'
-import { Pressable, RoundButton } from '../../ui/parts'
+import { Icon, type IconName } from '../../ui/Icon'
+import { Pressable } from '../../ui/parts'
 import { T } from '../../ui/T'
 import { usePan } from '../../ui/gestures'
 import { ToastView } from '../common'
 import { useUi } from '../../app/state'
 import { audio, freeSpace, player, usePlayback } from '../../native/audio'
-import { AudioButton, BigRecordButton, LiveWave, PlayCircle, ProblemCard, SideButton, TimeBar, TrimWave, useMeasuredWidth } from './parts'
+import { AudioButton, DESK, DT, LiveWave, ProblemCard, TrimWave, useMeasuredWidth } from './parts'
 import { useRecorder, type Recorded } from './useRecorder'
 
-/** Literata 31 for short lines, smaller for long ones (27, 24, 21), so a verse fits without scrolling. */
+/** The laptop fits the line into a five-line budget (26–33 px): long lines get smaller, never cut. */
 export function readScale(text: string) {
   const n = text.length
   return (n > 220 ? 21 : n > 150 ? 24 : n > 90 ? 27 : 31) / 31
@@ -32,8 +38,12 @@ export function readScale(text: string) {
 const MIC_STEPS =
   'Android: open Settings → Apps → Aquilla → Permissions → Microphone → Allow, then come back and tap Try again.'
 
-/** The kept message lives across the move to the next line (the screen is replaced, not kept). */
-let lastKept: { text: string; undo: () => void; at: number } | undefined
+/** "1:04.6" / "0:04.6", the laptop's clock with tenths. */
+function tenths(s: number) {
+  const v = Math.max(0, s)
+  const m = Math.floor(v / 60)
+  return `${m}:${(v - m * 60).toFixed(1).padStart(4, '0')}`
+}
 
 export function RecordScreen() {
   const p = usePalette()
@@ -54,24 +64,18 @@ export function RecordScreen() {
 
   const [got, setGot] = useState<Recorded | undefined>()
   const [trim, setTrim] = useState<[number, number]>([0, 0])
-  const [sourceOpen, setSourceOpen] = useState(true)
+  /** With a film, SOURCE is folded until READ ALOUD is tapped (the approved pick). */
+  const [sourceWithFilm, setSourceWithFilm] = useState(false)
   const [leaving, setLeaving] = useState<(() => void) | undefined>()
-  const [kept, setKept] = useState(lastKept && Date.now() - lastKept.at < 6000 ? lastKept : undefined)
   const [keepProblem, setKeepProblem] = useState<'space' | undefined>()
-  const [waveBox, waveWidth] = useMeasuredWidth(260)
+  const [waveBox, waveWidth] = useMeasuredWidth(320)
 
-  useEffect(() => {
-    if (!kept) return
-    const t = setTimeout(() => {
-      lastKept = undefined
-      setKept(undefined)
-    }, 6000)
-    return () => clearTimeout(t)
-  }, [kept])
-
+  /** Takes already saved or thrown away: the recorder's later, sharper report of them is ignored. */
+  const settled = useRef(new Set<string>())
   const R = useRecorder(
     settings,
     (r) => {
+      if (settled.current.has(r.file)) return
       setGot((old) => {
         // The sharper waveform read from the file arrives second: keep the trim the person may have set already
         if (!old || old.file !== r.file) setTrim([0, r.durationSec])
@@ -83,7 +87,7 @@ export function RecordScreen() {
     () => lineId,
   )
 
-  // Leaving or changing line: a take not kept yet asks first (m-record-leave)
+  // Leaving or changing line: a take not saved yet asks first (the laptop's "unsaved take" dialog)
   const guard = (go: () => void) => {
     if (got) setLeaving(() => go)
     else go()
@@ -96,11 +100,13 @@ export function RecordScreen() {
       nav.replace('Record', { lineId: next.id })
     })
   }
-  const close = () =>
+  const close = () => {
+    if (R.phase === 'rec' || R.phase === 'count') return
     guard(() => {
       player.stop()
       nav.goBack()
     })
+  }
   const swipe = usePan('x', {
     onEnd: (dx, _dy, vx) => {
       if (dx < -60 || vx < -600) goLine(1)
@@ -108,9 +114,16 @@ export function RecordScreen() {
     },
   })
 
+  const recSince = useRef<number | undefined>(undefined)
+  if (R.phase === 'rec' && recSince.current === undefined) recSince.current = Date.now()
+  if (R.phase !== 'rec') recSince.current = undefined
+
+  // the film's still can't follow a line that changed under it
+  useEffect(() => setSourceWithFilm(false), [lineId])
+
   if (!line || !chapter || !file) {
     return (
-      <View style={{ background: p.paper }} layout={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 30 }}>
+      <View style={{ background: '#FFFFFF' }} layout={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 30 }}>
         <T t="body" color={p.quiet}>This line isn’t here any more.</T>
       </View>
     )
@@ -120,20 +133,19 @@ export function RecordScreen() {
   const canRecord = audioStore.canRecord
   const ref = line.kind === 'heading' ? `${chapter.title}, heading` : lineRef(chapter, line)
   const hasTarget = line.target.trim() !== ''
-  const text = hasTarget ? line.target : line.source
+  const text = hasTarget ? line.target : ''
   const track = audioStore.recordTrack
-  const trackName = track === 'main' ? 'main track' : (audioStore.tracks.find((t) => t.id === track)?.name ?? track).toLowerCase()
   const reviewKey = got ? `review|${got.file}` : ''
-  // The film plays along from the moment recording starts (m-record-film)
-  const filmShown = !!audioStore.film(line.chapterId) && !!audioStore.window(line.id) && settings.showFilm
-  const recSince = useRef<number | undefined>(undefined)
-  if (R.phase === 'rec' && recSince.current === undefined) recSince.current = Date.now()
-  if (R.phase !== 'rec') recSince.current = undefined
-  const reviewing = playback.key === reviewKey && playback.isPlaying
-  const advance = settings.nextAfterKeep && at < lines.length - 1
-  // A timed line (m-record-film-idle, -film, -film-amber, -film-over): the take should fit its window in the film
+  const film = audioStore.film(line.chapterId)
   const win = audioStore.window(line.id)
-  const winLen = win ? Math.round((win[1] - win[0]) * 10) / 10 : 0
+  const winLen = win ? win[1] - win[0] : 0
+  // The film plays along from the moment recording starts; "Hide film" turns it off (shown again from the header)
+  const filmShown = !!film && !!win && settings.showFilm
+  // a line with nothing to read aloud yet keeps its source showing
+  const showSource = !filmShown || sourceWithFilm || !hasTarget
+  const reviewing = playback.key === reviewKey && playback.isPlaying
+  const playingTake = audioStore.playing(line.id)
+  const busy = R.phase === 'rec' || R.phase === 'count' || R.phase === 'saving'
 
   const keep = () => {
     if (!got) return
@@ -142,16 +154,19 @@ export function RecordScreen() {
       return
     }
     player.stop()
-    const { take, approvedByMe, undo } = audioStore.keep(line.id, got, { trim, track, text })
-    const message = `${take.name} kept for ${ref}${approvedByMe ? ', approved by you' : ''}.`
-    lastKept = { text: message, undo: undo.run, at: Date.now() }
-    setKept(lastKept)
+    settled.current.add(got.file)
+    // the full waveform is read from the take's file the first time it is drawn, kept, and stored on the server
+    const { take, approvedByMe, undo } = audioStore.keep(line.id, got, { trim, track, text: line.target })
+    ui.toast(`${take.name} saved for ${ref}${approvedByMe ? ', approved by you' : ''}.`, { label: 'Undo', run: () => undo.run() })
     setGot(undefined)
     const next = lines[at + 1]
     if (settings.nextAfterKeep && next) setTimeout(() => nav.replace('Record', { lineId: next.id }), 350)
   }
   const retake = () => {
-    if (got) audioStore.discard(got.file)
+    if (got) {
+      settled.current.add(got.file)
+      audioStore.discard(got.file)
+    }
     player.stop()
     setGot(undefined)
     setKeepProblem(undefined)
@@ -162,14 +177,15 @@ export function RecordScreen() {
       if (!path) return
       const a = audio()!
       const duration = await a.duration(path)
-      const peaks = (await a.peaks(path, 120).catch(() => undefined)) ?? new Array(120).fill(0.3)
+      const peaks = (await a.peaks(path, 320).catch(() => undefined)) ?? new Array(120).fill(0.3)
       setGot({ file: path, format: path.endsWith('.wav') ? 'wav' : 'm4a', durationSec: duration, sizeBytes: a.fileSize(path), peaks, levels: peaks })
       setTrim([0, duration])
-      ui.toast('The file is ready. Listen, trim, then Keep.')
+      ui.toast('The file is ready. Listen, trim, then Save.')
     } catch {
       ui.toast('That file couldn’t be read as audio.')
     }
   }
+  const generate = () => nav.navigate('Elsewhere', { title: 'AI voice take', text: 'Making an AI voice take (voice, delivery, tags) is part of the Voices and Library area. It opens here when that area is built.' })
   const listenBack = () => {
     if (!got) return
     if (reviewing) player.pause()
@@ -177,75 +193,107 @@ export function RecordScreen() {
     else void player.play({ key: reviewKey, source: got.file, from: trim[0], to: trim[1], label: 'Your new take' })
   }
 
-  // ---- The bottom: one of the button row, the new take, or a card in place of the button
-  let bottom
+  // ---- The instruments: only the middle changes from phase to phase (the laptop's order)
+  let meter
+  if (got) {
+    const keptLen = trim[1] - trim[0]
+    meter = (
+      <View layout={{ gap: 8 }}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Icon name="check" size={14} color={DESK.emerald} />
+          <DT size={12} color={DESK.sub}>Captured — review, then keep or retake.</DT>
+        </View>
+        <View ref={waveBox} style={{ background: DESK.takeWash, borderColor: DESK.takeEdge, cornerRadius: 6 }} layout={{ borderWidth: 1, paddingHorizontal: 6, overflow: 'hidden' }}>
+          <TrimWave
+            levels={got.peaks}
+            duration={got.durationSec}
+            trim={trim}
+            onTrim={setTrim}
+            width={Math.max(40, waveWidth - 14)}
+            height={filmShown ? 40 : 56}
+            color={DESK.takeInk}
+            lineColor={DESK.text}
+            progress={playback.key === reviewKey ? playback.position / Math.max(0.01, got.durationSec) : -1}
+          />
+          <Pressable onPress={listenBack} style={{ background: '#FFFFFF', cornerRadius: 4, borderColor: DESK.line }} layout={{ position: 'absolute', left: 6, top: 6, width: 26, height: 26, borderWidth: 1, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name={reviewing ? 'pause' : 'play'} size={13} color={DESK.text} />
+          </Pressable>
+        </View>
+        <View layout={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <DT size={11} mono color={DESK.sub}>{`${tenths(trim[0])} – ${tenths(trim[1])} · ${tenths(keptLen)}`}</DT>
+          {trim[0] > 0.01 || trim[1] < got.durationSec - 0.01 ? (
+            <Pressable onPress={() => setTrim([0, got.durationSec])} layout={{ height: 28, justifyContent: 'center' }}>
+              <DT size={11} color={DESK.link}>Reset trim</DT>
+            </Pressable>
+          ) : (
+            <DT size={11} color={DESK.sub}>drag a line to trim</DT>
+          )}
+        </View>
+        {win ? <DurationBar used={keptLen} target={winLen} /> : null}
+      </View>
+    )
+  } else if (R.phase === 'count') {
+    meter = (
+      <View layout={{ gap: 8 }}>
+        <DT size={24} weight="medium" color="rgba(29,36,48,0.8)" align="center">{String(R.count)}</DT>
+        <View style={{ background: DESK.takeWash, borderColor: DESK.takeEdge, cornerRadius: 6 }} layout={{ borderWidth: 1, height: filmShown ? 40 : 56 }} />
+      </View>
+    )
+  } else if (R.phase === 'rec') {
+    meter = (
+      <View layout={{ gap: 8 }}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <View style={{ background: DESK.recDot, cornerRadius: 4 }} layout={{ width: 8, height: 8 }} />
+          <DT size={12} weight="medium" color={DESK.redText}>REC</DT>
+          <DT size={18} mono color={DESK.text}>{tenths(R.elapsed)}</DT>
+          <View layout={{ flex: 1 }} />
+          <DT size={10} mono color={R.nearLimit ? DESK.amber : DESK.sub}>{`max ${Math.floor(R.limit / 60)}m`}</DT>
+        </View>
+        <View style={{ background: DESK.takeWash, borderColor: DESK.takeEdge, cornerRadius: 6 }} layout={{ borderWidth: 1, paddingHorizontal: 6, overflow: 'hidden' }}>
+          <LiveWave levels={R.levels.current} elapsed={R.elapsed} spanSec={winLen || undefined} height={filmShown ? 40 : 56} />
+        </View>
+        {win ? <DurationBar used={R.elapsed} target={winLen} /> : null}
+        {R.nearLimit ? <DT size={12} weight="medium" color={DESK.amber}>{`Stops by itself at ${Math.floor(R.limit / 60)}:00.`}</DT> : null}
+      </View>
+    )
+  } else if (R.phase === 'saving') {
+    meter = <DT size={12} color={DESK.sub}>Saving on this phone…</DT>
+  } else if (playingTake) {
+    // ready: the line's take, drawn as its timeline chip, then the timing bar against the target
+    const len = playedLength(playingTake)
+    meter = (
+      <View layout={{ gap: 6 }}>
+        <DT size={12} color={DESK.sub}>{`${playingTake.name} · ${len.toFixed(1)}s`}</DT>
+        <TakeChip take={playingTake} height={filmShown ? 40 : 44} />
+        {win ? <DurationBar used={len} target={winLen} /> : null}
+      </View>
+    )
+  }
+
+  // ---- The anchor button (and the alternatives below it), or a card in its place
+  let anchor
   if (!canRecord) {
-    bottom = (
+    anchor = (
       <ProblemCard icon="info" iconColor={p.quiet} title="You can listen, not record">
         <T t="small" color={p.slate}>Recording is for people who translate or record in this project, and it is off while a language is archived. Ask a project lead.</T>
-        {takes.length > 0 ? <AudioButton small icon="layers" label={`Listen to the ${takes.length} take${takes.length > 1 ? 's' : ''}`} onPress={() => nav.navigate('Takes', { lineId: line.id })} layout={{ flex: 0, marginTop: 8 }} /> : null}
       </ProblemCard>
     )
   } else if (got && keepProblem === 'space') {
-    bottom = (
+    anchor = (
       <ProblemCard icon="circle-alert" iconColor={p.red} title="Not saved: this phone is out of space" actions={
         <>
-          <PlayCircle soft size={46} isPlaying={reviewing} onPress={listenBack} />
           <AudioButton small label="Throw away" onPress={retake} layout={{ flex: 0, paddingHorizontal: 16 }} />
-          <AudioButton small tone="plum" icon="rotate-ccw" label="Try again" onPress={keep} />
+          <AudioButton small tone="blue" icon="rotate-ccw" label="Try again" onPress={keep} />
         </>
       }>
         <T t="small" color={p.slate}>The take is still here, not lost. Free some space on the phone, then try again.</T>
       </ProblemCard>
     )
   } else if (got) {
-    const changed = trim[0] > 0.01 || trim[1] < got.durationSec - 0.01
-    const keptLen = trim[1] - trim[0]
-    const over = win ? keptLen - winLen : 0
-    bottom = (
-      <View>
-        {win ? (
-          <View>
-            <View layout={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-              <T t="meta" color={p.quiet}>{`${keptLen.toFixed(1)} s of ${winLen.toFixed(1)} s`}</T>
-              {over > 0.05 ? <T t="metaStrong" color={p.amber}>{`${over.toFixed(1)} s too long`}</T> : <T t="metaStrong" color={p.plum}>Fits the film</T>}
-            </View>
-            <TimeBar used={keptLen} window={winLen} />
-          </View>
-        ) : null}
-        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-          <PlayCircle isPlaying={reviewing} onPress={listenBack} />
-          <View ref={waveBox} layout={{ flex: 1, marginHorizontal: 10 }}>
-            <TrimWave
-              levels={got.peaks}
-              duration={got.durationSec}
-              trim={trim}
-              onTrim={setTrim}
-              width={waveWidth}
-              progress={playback.key === reviewKey ? playback.position / Math.max(0.01, got.durationSec) : -1}
-            />
-          </View>
-        </View>
-        <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2, marginBottom: 10, minHeight: 30 }}>
-          <T t="meta" color={p.quiet}>{`Keeps ${trim[0].toFixed(1)}–${trim[1].toFixed(1)} s (${(trim[1] - trim[0]).toFixed(1)} s)`}</T>
-          {changed ? (
-            <Pressable onPress={() => setTrim([0, got.durationSec])} layout={{ height: 30, justifyContent: 'center' }}>
-              <T t="metaStrong" color={p.blue}>Reset trim</T>
-            </Pressable>
-          ) : null}
-        </View>
-        <View layout={{ flexDirection: 'row', gap: 10 }}>
-          <AudioButton icon="rotate-ccw" label="Retake" onPress={retake} />
-          <AudioButton tone="plum" icon="check" label={advance ? 'Keep, next line' : 'Keep'} onPress={keep} layout={{ flex: 1.6 }} />
-        </View>
-        <View layout={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginTop: 12 }}>
-          <T t="small" color={p.quiet} layout={{ flex: 1 }}>
-            {`${sizeWords(got.sizeBytes)} · ${audioStore.status.online ? 'saved on this phone, then sent' : 'saved on this phone; sends when back online'}`}
-          </T>
-          <Pressable onPress={() => nav.navigate('Takes', { lineId: line.id })}>
-            <T t="metaStrong" color={p.blue}>{`Takes on this line · ${takes.length}`}</T>
-          </Pressable>
-        </View>
+    anchor = (
+      <View layout={{ flexDirection: 'row', gap: 10 }}>
+        <BigButton kind="outline" icon="refresh-cw" label="Retake" onPress={retake} inRow />
+        <BigButton kind="primary" label="Save" onPress={keep} inRow />
       </View>
     )
   } else if (R.problem) {
@@ -257,176 +305,306 @@ export function RecordScreen() {
       space: { title: 'This phone is nearly full', text: 'Free some space (about 40 MB), then try again. Nothing was recorded.', retry: true },
     } as const
     const c = cards[R.problem]
-    bottom = (
-      <ProblemCard icon="mic-off" iconColor={p.red} title={c.title} actions={
-        <>
-          {c.retry ? <AudioButton small tone="plum" icon="mic" label="Try again" onPress={() => { R.setProblem(undefined); void R.start() }} /> : null}
-          <AudioButton small icon="upload" label="Upload a file" onPress={upload} />
-        </>
-      }>
-        <T t="small" color={p.slate}>{c.text}</T>
-      </ProblemCard>
+    anchor = (
+      <View layout={{ gap: 8 }}>
+        <ProblemCard icon="mic-off" iconColor={p.red} title={c.title} actions={c.retry ? <AudioButton small tone="blue" icon="mic" label="Try again" onPress={() => { R.setProblem(undefined); void R.start() }} /> : undefined}>
+          <T t="small" color={p.slate}>{c.text}</T>
+        </ProblemCard>
+        <Alternatives showGenerate={hasTarget} onGenerate={generate} onUpload={upload} />
+      </View>
     )
   } else {
-    const idleWords = R.phase === 'saving' ? 'Saving on this phone…' : takes.length ? `This line has ${takes.length} take${takes.length > 1 ? 's' : ''}. A new one becomes the one that plays.` : 'Tap the button and read the words above.'
-    bottom = (
-      <View>
+    anchor = (
+      <View layout={{ gap: 8 }}>
         {R.phase === 'rec' ? (
-          <View>
-            <LiveWave levels={R.live} />
-            <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 6, marginBottom: 16 }}>
-              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                <View style={{ background: p.red, cornerRadius: 4 }} layout={{ width: 8, height: 8 }} />
-                <T t="metaStrong" color={p.red}>Recording</T>
-              </View>
-              <T t="meta" color={R.nearLimit ? p.amber : p.quiet}>
-                {`${R.nearLimit ? `Stops at ${Math.floor(R.limit / 60)}:00 · ` : ''}${clock(R.elapsed)}${win ? ` of ${clock(winLen)}` : ''}`}
-              </T>
-            </View>
-            {win ? <TimeBar used={R.elapsed} window={winLen} /> : null}
-          </View>
+          <BigButton key="stop" kind="stop" icon="square" label="Stop" onPress={() => void R.stop()} />
+        ) : R.phase === 'count' ? (
+          <BigButton key="cancel" kind="outline" label="Cancel" onPress={R.cancelCount} />
         ) : (
-          <View layout={{ alignItems: 'center', gap: 6, marginBottom: 14, minHeight: 70, justifyContent: 'flex-end' }}>
-            {kept ? (
-              <Pressable
-                onPress={() => {
-                  kept.undo()
-                  lastKept = undefined
-                  setKept(undefined)
-                }}
-                style={{ background: p.plumSoft, cornerRadius: 16 }}
-                layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, paddingHorizontal: 14, alignSelf: 'stretch' }}
-              >
-                <Icon name="check" size={18} color={p.plum} />
-                <T t="small" color={p.ink} layout={{ flex: 1 }}>{kept.text}</T>
-                <T t="metaStrong" color={p.blue}>Undo</T>
-              </Pressable>
-            ) : (
-              <T t="meta" color={p.quiet} align="center">{win ? `This line lasts ${winLen.toFixed(1)} s in the film.\n${idleWords}` : idleWords}</T>
-            )}
-            {R.phase === 'idle' && hasTarget ? (
-              <Pressable onPress={() => nav.navigate('Elsewhere', { title: 'AI voice take', text: 'Making an AI voice take (voice, delivery, tags) is part of the Voices and Library area. It opens here when that area is built.' })} layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 34 }}>
-                <Icon name="sparkles" size={16} color={p.violet} />
-                <T t="metaStrong" color={p.violet}>Or make an AI voice take</T>
-              </Pressable>
-            ) : null}
-          </View>
+          <BigButton key="record" kind="primary" icon="mic" label="Record" isDisabled={R.phase === 'saving'} onPress={() => void R.start()} />
         )}
-        <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <SideButton icon="upload" label="Upload" isDisabled={R.phase === 'rec' || R.phase === 'saving'} onPress={upload} />
-          <BigRecordButton
-            mode={R.phase === 'rec' ? 'stop' : R.phase === 'count' ? 'count' : 'record'}
-            count={R.count}
-            isDisabled={R.phase === 'saving'}
-            onPress={() => (R.phase === 'rec' ? void R.stop() : R.phase === 'idle' ? void R.start() : undefined)}
-          />
-          {R.phase === 'count' ? (
-            <SideButton icon="x" label="Cancel" onPress={R.cancelCount} />
-          ) : (
-            <SideButton icon="layers" label={`Takes · ${takes.length}`} isDisabled={R.phase === 'rec'} onPress={() => nav.navigate('Takes', { lineId: line.id })} />
-          )}
-        </View>
+        {R.phase === 'idle' ? <Alternatives showGenerate={hasTarget} onGenerate={generate} onUpload={upload} /> : null}
       </View>
     )
   }
 
+  const counter = `${at + 1} / ${lines.length}${win ? ` · window ${winLen.toFixed(2)}s` : ''}`
+  // the line set large, smaller for long lines so a verse fits (the laptop fits it into five lines)
+  const readSize = Math.round((filmShown ? 19 : 24) * Math.max(0.78, readScale(text)) * (store.settings.textScale ?? 1))
+
   return (
-    <View style={{ background: p.paper }} layout={{ flex: 1, paddingTop: insets.top }}>
-      {/* .hd — × · ‹ the reference, "9 of 11 · main track ▾" › · settings */}
-      <View gestureRecognizers={[swipe]} layout={{ height: 64, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, gap: 6 }}>
-        <RoundButton icon="x" onPress={close} />
-        <View layout={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2, minWidth: 0 }}>
-          <RoundButton icon="chevron-left" plain size={38} onPress={at > 0 ? () => goLine(-1) : undefined} />
-          <Pressable onPress={canRecord ? () => nav.navigate('RecordTrack', { lineId: line.id }) : undefined} layout={{ alignItems: 'center', minWidth: 0, flexShrink: 1 }}>
-            <T t="editorRef" color={p.ink} numberOfLines={1}>{ref}</T>
-            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
-              <T t="dockSub" color={p.quiet} numberOfLines={1}>{`${at + 1} of ${lines.length} · ${trackName}`}</T>
-              {canRecord ? <Icon name="chevron-down" size={13} color={p.quiet} /> : null}
-            </View>
-          </Pressable>
-          <RoundButton icon="chevron-right" plain size={38} onPress={at < lines.length - 1 ? () => goLine(1) : undefined} />
+    <View style={{ background: '#FFFFFF' }} layout={{ flex: 1, paddingTop: filmShown ? 0 : insets.top }}>
+      {/* the film, full width at the top, with "Hide film" (playback only; a still until loaded) */}
+      {filmShown ? (
+        <View style={{ background: '#000000' }} layout={{ paddingTop: insets.top }}>
+          <RecorderFilm lineId={line.id} recordingSince={recSince.current} reviewTake={got ? { key: reviewKey, trimStart: trim[0] } : undefined} onHide={() => audioStore.setSettings({ showFilm: false })} />
         </View>
-        {canRecord ? <RoundButton icon="settings-2" onPress={() => nav.navigate('RecordSettings', { locked: !!got })} /> : <View layout={{ width: 42 }} />}
-      </View>
+      ) : null}
 
-      {/* .rc-film — the line's scene in the film, playback only (q214: a still until it is loaded) */}
-      <RecorderFilm lineId={line.id} recordingSince={recSince.current} reviewTake={got ? { key: reviewKey, trimStart: trim[0] } : undefined} />
-      <View layout={{ height: 12 }} />
-      {/* .rc-src — the source on its pale blue panel, with its play and the fold */}
-      <View style={{ background: p.wash, cornerRadius: 22 }} layout={{ marginHorizontal: 12, paddingTop: 4, paddingBottom: sourceOpen ? 14 : 4, paddingLeft: 18, paddingRight: 8 }}>
-        <View layout={{ flexDirection: 'row', alignItems: 'center', height: 40, gap: 8 }}>
-          <T t="label" color={p.quiet}>{hasTarget ? sourceName(file.sourceLanguage) : 'Reference'}</T>
-          <Icon name="volume-2" size={18} color={p.quiet} />
-          <View layout={{ flex: 1 }} />
-          <RoundButton icon={sourceOpen ? 'chevron-up' : 'chevron-down'} plain size={38} onPress={() => setSourceOpen(!sourceOpen)} />
-        </View>
-        {sourceOpen ? (
-          <T t="source" color={p.slate} numberOfLines={line.source.length > 150 ? 3 : undefined} layout={{ paddingRight: 10 }}>{line.source}</T>
-        ) : null}
-      </View>
-
-      {/* .rc-read — "Read aloud in Orrin" · Edit text, then the words, large */}
-      <View layout={{ flex: 1, paddingTop: 12, paddingHorizontal: 24, minHeight: 0, overflow: 'hidden' }}>
-        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 40 }}>
-          <Icon name="mic" size={16} color={p.plum} />
-          <T t="label" color={p.quiet} layout={{ flex: 1 }} numberOfLines={1}>
-            {hasTarget ? `Read aloud in ${file.targetLanguage}` : `No ${file.targetLanguage} text yet: reading the source`}
-          </T>
-          {store.can('editTranslation') ? (
-            <Pressable onPress={() => guard(() => nav.navigate('Editor', { lineId: line.id }))} layout={{ flexDirection: 'row', alignItems: 'center', gap: 5, height: 40 }}>
-              <Icon name="pencil" size={15} color={p.blue} />
-              <T t="metaStrong" color={p.blue}>Edit text</T>
+      {/* header: the line's name and ×; ‹ 3 / 45 · window 4.80s › (swipe it to change line) */}
+      <View gestureRecognizers={[swipe]} layout={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8 }}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32 }}>
+          <DT size={15} weight="medium" color={DESK.text} numberOfLines={1} layout={{ flex: 1 }}>{ref}</DT>
+          {film && win && !settings.showFilm ? (
+            <Pressable onPress={() => audioStore.setSettings({ showFilm: true })} layout={{ height: 32, paddingHorizontal: 6, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+              <Icon name="maximize-2" size={14} color="rgba(107,114,128,0.7)" />
+              <DT size={12} color="rgba(107,114,128,0.8)">Show film</DT>
             </Pressable>
           ) : null}
+          <Pressable onPress={close} isDisabled={R.phase === 'rec' || R.phase === 'count'} layout={{ width: 40, height: 36, alignItems: 'center', justifyContent: 'center', marginRight: -8 }}>
+            <Icon name="x" size={20} color="rgba(107,114,128,0.6)" />
+          </Pressable>
         </View>
-        {filmShown ? (
-          // with the film above, a long line scrolls rather than being cut off
-          <ScrollView layout={{ flex: 1 }}>
-            <ScrollViewContent>
-              <T t="readAloud" scale={readScale(text) * (store.settings.textScale ?? 1) * 0.8} color={p.ink} layout={{ marginTop: 6 }}>{text}</T>
-            </ScrollViewContent>
-          </ScrollView>
-        ) : (
-          <T t="readAloud" scale={readScale(text) * (store.settings.textScale ?? 1)} color={p.ink} layout={{ marginTop: 6 }}>{text}</T>
-        )}
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 2, marginLeft: -10 }}>
+          <Pressable onPress={at > 0 && !busy ? () => goLine(-1) : undefined} style={{ opacity: at > 0 ? 1 : 0.35 }} layout={{ width: 36, height: 30, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="chevron-left" size={16} color="rgba(107,114,128,0.7)" />
+          </Pressable>
+          <DT size={11} mono color={win && winLen < 1.5 ? DESK.amber : DESK.sub}>{counter}</DT>
+          <Pressable onPress={at < lines.length - 1 && !busy ? () => goLine(1) : undefined} style={{ opacity: at < lines.length - 1 ? 1 : 0.35 }} layout={{ width: 36, height: 30, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="chevron-right" size={16} color="rgba(107,114,128,0.7)" />
+          </Pressable>
+        </View>
       </View>
 
-      <View layout={{ paddingHorizontal: 16, paddingBottom: insets.bottom + 18, paddingTop: 8 }}>{bottom}</View>
+      <View style={{ background: DESK.line }} layout={{ height: 1 }} />
+      <ScrollView layout={{ flex: 1 }}>
+        <ScrollViewContent layout={{ paddingBottom: insets.bottom + 12 }}>
+          {/* SOURCE (folded away while the film shows; READ ALOUD brings it back) */}
+          {showSource ? (
+            <View layout={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 10 }}>
+              <DT size={11} weight="medium" upper color={DESK.faint}>Source</DT>
+              <DT size={13} lineHeight={18} color={DESK.sub} numberOfLines={5} layout={{ marginTop: 2 }}>{line.source || '—'}</DT>
+            </View>
+          ) : null}
 
-      {leaving ? <KeepThisTake reference={ref} seconds={trim[1] - trim[0]} onKeep={() => { const go = leaving; setLeaving(undefined); keep(); setTimeout(go, 60) }} onThrow={() => { const go = leaving; setLeaving(undefined); retake(); go() }} onCancel={() => setLeaving(undefined)} /> : null}
+          {/* READ ALOUD · pencil · the speaker; the line, large */}
+          <View layout={{ paddingHorizontal: 16, paddingTop: showSource ? 0 : 12 }}>
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 32 }}>
+              <Pressable onPress={filmShown ? () => setSourceWithFilm(!sourceWithFilm) : undefined} layout={{ height: 32, justifyContent: 'center' }}>
+                <DT size={11} weight="medium" upper color={DESK.faint}>Read aloud</DT>
+              </Pressable>
+              {store.can('editTranslation') && hasTarget ? (
+                <Pressable onPress={() => !busy && guard(() => nav.navigate('Editor', { lineId: line.id }))} layout={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' }}>
+                  <Icon name="pencil" size={14} color="rgba(107,114,128,0.6)" />
+                </Pressable>
+              ) : null}
+              <View layout={{ flex: 1 }} />
+              {line.speaker ? <DT size={13} weight="medium" color={DESK.text} numberOfLines={1} layout={{ flexShrink: 1 }}>{line.speaker}</DT> : null}
+            </View>
+            {hasTarget ? (
+              <DT size={readSize} weight="medium" lineHeight={Math.round(readSize * 1.25)} color={DESK.text} layout={{ marginTop: 4, marginBottom: 12 }}>
+                {text}
+              </DT>
+            ) : (
+              <View layout={{ marginTop: 4, marginBottom: 12, gap: 6 }}>
+                <DT size={16} color={DESK.sub}>Not translated</DT>
+                {store.can('editTranslation') ? (
+                  <Pressable onPress={() => !busy && guard(() => nav.navigate('Editor', { lineId: line.id }))} layout={{ height: 32, justifyContent: 'center', alignSelf: 'flex-start' }}>
+                    <DT size={13} weight="medium" color={DESK.link}>Write the translation</DT>
+                  </Pressable>
+                ) : null}
+              </View>
+            )}
+          </View>
+
+          {/* the instruments */}
+          <View layout={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 16, gap: 12 }}>
+            {meter}
+            {anchor}
+          </View>
+
+          {/* Takes N · format · settings, then the takes */}
+          <View style={{ background: DESK.line }} layout={{ height: 1 }} />
+          <View style={{ background: '#FAFAFB' }} layout={{ paddingHorizontal: 16, height: 46, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <DT size={13} weight="medium" color={DESK.text}>Takes</DT>
+            <DT size={13} mono color={DESK.sub}>{String(takes.length)}</DT>
+            <View layout={{ flex: 1 }} />
+            {/* every take of the line, with adding one from the Library */}
+            <Pressable onPress={() => !busy && guard(() => nav.navigate('Takes', { lineId: line.id }))} layout={{ width: 36, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="layers" size={16} color={DESK.sub} />
+            </Pressable>
+            {audioStore.tracks.length > 1 && canRecord ? (
+              <Pressable onPress={() => nav.navigate('RecordTrack', { lineId: line.id })} layout={{ height: 36, paddingHorizontal: 6, flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                <DT size={11} color={DESK.sub} numberOfLines={1}>{track === 'main' ? 'Main track' : (audioStore.tracks.find((t) => t.id === track)?.name ?? track)}</DT>
+                <Icon name="chevron-down" size={12} color={DESK.sub} />
+              </Pressable>
+            ) : null}
+            <View layout={{ height: 36, paddingHorizontal: 6, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              {got ? <Icon name="lock" size={11} color="rgba(107,114,128,0.7)" /> : null}
+              <DT size={10} mono color="rgba(107,114,128,0.75)">{settings.wav ? 'WAV' : 'COMPRESSED'}</DT>
+            </View>
+            {canRecord ? (
+              <Pressable onPress={() => nav.navigate('RecordSettings', { locked: !!got })} layout={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginRight: -10 }}>
+                <Icon name="sliders-horizontal" size={16} color={DESK.sub} />
+              </Pressable>
+            ) : null}
+          </View>
+          <View style={{ background: '#FAFAFB' }} layout={{ paddingHorizontal: 16, paddingBottom: 12, gap: 8, minHeight: 80 }}>
+            {takes.length === 0 ? (
+              <DT size={12} color={DESK.sub} layout={{ paddingTop: 8 }}>No takes yet — record one and it lands here.</DT>
+            ) : (
+              takes.map((t) => <TakeRow key={t.id} take={t} plays={playingTake?.id === t.id} />)
+            )}
+          </View>
+        </ScrollViewContent>
+      </ScrollView>
+
+      {leaving ? <UnsavedTake reference={ref} seconds={trim[1] - trim[0]} onKeep={() => { const go = leaving; setLeaving(undefined); keep(); setTimeout(go, 60) }} onThrow={() => { const go = leaving; setLeaving(undefined); retake(); go() }} onCancel={() => setLeaving(undefined)} /> : null}
       <ToastView ui={uiState} uiStore={ui} />
     </View>
   )
 }
 
-/** "English (WEB)" → "English". */
-function sourceName(language: string) {
-  return language.replace(/\s*\(.*\)$/, '')
+/** The anchor button, always 52 high and full width: pale-blue primary, outline, or the pale-red Stop. */
+function BigButton({ kind, label, icon, onPress, isDisabled, inRow }: { kind: 'primary' | 'outline' | 'stop'; label: string; icon?: IconName; onPress: () => void; isDisabled?: boolean; /** Shares a row with another button. */ inRow?: boolean }) {
+  const fill = kind === 'primary' ? DESK.primary : kind === 'stop' ? DESK.stopWash : '#FFFFFF'
+  const ink = kind === 'primary' ? DESK.primaryInk : kind === 'stop' ? DESK.stopInk : DESK.text
+  return (
+    <Pressable
+      onPress={onPress}
+      isDisabled={isDisabled}
+      pressedScale={0.98}
+      style={{ background: fill, borderColor: kind === 'outline' ? DESK.line : fill, cornerRadius: 8, opacity: isDisabled ? 0.5 : 1 }}
+      layout={{ ...(inRow ? { flex: 1 } : {}), height: 52, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+    >
+      {icon ? <Icon name={icon} size={17} color={ink} /> : null}
+      <DT size={15} weight="medium" color={ink}>{label}</DT>
+    </Pressable>
+  )
 }
 
-/** "Keep this take?" (m-record-leave): asked before leaving or changing line with a take not kept yet. */
-function KeepThisTake({ reference, seconds, onKeep, onThrow, onCancel }: { reference: string; seconds: number; onKeep: () => void; onThrow: () => void; onCancel: () => void }) {
+/** "Generate voice" and Upload: two equal outline buttons under Record (idle only). */
+function Alternatives({ showGenerate, onGenerate, onUpload }: { showGenerate: boolean; onGenerate: () => void; onUpload: () => void }) {
+  const b = (icon: IconName, label: string, onPress: () => void) => (
+    <Pressable onPress={onPress} style={{ background: 'rgba(239,240,241,0.3)', borderColor: DESK.line, cornerRadius: 8 }} layout={{ flex: 1, height: 40, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+      <Icon name={icon} size={14} color={DESK.sub} />
+      <DT size={13} color={DESK.sub}>{label}</DT>
+    </Pressable>
+  )
+  return (
+    <View layout={{ flexDirection: 'row', gap: 8 }}>
+      {showGenerate ? b('sparkles', 'Generate voice', onGenerate) : null}
+      {b('upload', 'Upload', onUpload)}
+    </View>
+  )
+}
+
+/**
+ * The laptop's DurationBar: what is kept against the line's window in the film. Green while it fits, red once it
+ * runs over ("+1.0s"), with the target's mark; the clock under it.
+ */
+export function DurationBar({ used, target }: { used: number; target: number }) {
+  const over = used - target
+  const r = target > 0 ? used / Math.max(used, target) : 0
+  const mark = target > 0 ? target / Math.max(used, target) : 1
+  const isOver = over > 0.05
+  return (
+    <View>
+      <View style={{ background: DESK.durTrack, cornerRadius: 4 }} layout={{ height: 8, overflow: 'hidden' }}>
+        <View style={{ background: isOver ? DESK.red : DESK.take, cornerRadius: 4 }} layout={{ height: 8, width: `${Math.min(100, Math.max(0, r * 100))}%` }} />
+        <View style={{ background: 'rgba(29,36,48,0.35)' }} layout={{ position: 'absolute', top: 0, bottom: 0, width: 1, left: `${Math.min(99.7, mark * 100)}%` }} />
+      </View>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', marginTop: 4, gap: 6 }}>
+        <DT size={12} color={isOver ? DESK.red : DESK.sub}>{tenths(used)}</DT>
+        <View layout={{ flex: 1 }} />
+        {isOver ? <DT size={12} color={DESK.red}>{`+${over.toFixed(1)}s`}</DT> : null}
+        <DT size={12} color={DESK.sub}>{`target ${tenths(target)}`}</DT>
+      </View>
+    </View>
+  )
+}
+
+/** A take drawn as its timeline chip: the track's green wash, the full waveform, ✓✓ when approved (violet for AI). */
+function TakeChip({ take, height }: { take: Take; height: number }) {
+  const audio = useAudio()
+  const ai = take.by === 'ai'
+  const approved = audio.isApproved(take)
+  return (
+    <View style={{ background: ai ? DESK.aiWash : DESK.takeWash, borderColor: ai ? '#D8C6FF' : DESK.takeEdge, cornerRadius: 6 }} layout={{ borderWidth: 1, height, paddingHorizontal: 6, paddingVertical: 3, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+      <Waveform peaks={audio.waveform(take)} color={ai ? DESK.ai : DESK.takeInk} layout={{ flex: 1, height: height - 8 }} />
+      {approved ? <Icon name="check-check" size={14} color={DESK.takeInk} /> : null}
+    </View>
+  )
+}
+
+/**
+ * A take row (TakesStrip): play, a small full waveform, the name, its length, the validate ticks, use this take, and
+ * delete. The take that plays for the line is circled in green (violet for an AI voice). Tapping the name opens the
+ * take's menu (rename, the Station, everything else).
+ */
+function TakeRow({ take, plays }: { take: Take; plays: boolean }) {
+  const audio = useAudio()
+  const nav = useNav()
+  const { ui } = useApp()
+  const playback = usePlayback()
+  const key = `take|${take.id}`
+  const isPlaying = playback.key === key && playback.isPlaying
+  const ai = take.by === 'ai'
+  const approved = audio.isApproved(take)
+  const mine = audio.approvedByMe(take)
+  const toggle = () => {
+    const source = audio.source(take)
+    if (isPlaying) player.pause()
+    else if (source) void player.play({ key, source, from: take.trim[0], to: take.trim[1], label: take.name, edits: playEdits(take) })
+    else ui.toast('This take can’t play until the phone is back online.')
+  }
+  const validate = () => {
+    if (!audio.canApprove) return ui.toast('Approving is for Reviewers and up.')
+    const why = mine ? undefined : audio.whyNotApprove(take)
+    if (why) return ui.toast(why)
+    audio.setApproved(take.id, !mine)
+    ui.toast(mine ? 'Your approval is taken back.' : `${take.name} approved.`)
+  }
+  const ring = plays ? (ai ? 'rgba(142,81,255,0.6)' : 'rgba(0,188,125,0.6)') : '#E4E4E6'
+  const wash = plays ? (ai ? 'rgba(142,81,255,0.1)' : 'rgba(0,188,125,0.1)') : 'rgba(239,240,241,0.3)'
+  const send = audio.sendState(take.id)
+  return (
+    <View style={{ background: wash, borderColor: ring, cornerRadius: 6 }} layout={{ borderWidth: 1, height: 44, paddingLeft: 2, paddingRight: 2, flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 8 }}>
+      <Pressable onPress={toggle} layout={{ width: 36, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+        <Icon name={isPlaying ? 'pause' : 'play'} size={15} color={DESK.text} />
+      </Pressable>
+      <View style={{ background: ai ? '#E6DAFF' : DESK.takeThumb, cornerRadius: 4 }} layout={{ width: 56, height: 22, paddingHorizontal: 3, paddingVertical: 1 }}>
+        <Waveform peaks={audio.waveform(take)} color={ai ? DESK.ai : DESK.takeInk} progress={isPlaying || playback.key === key ? (playback.position - take.trim[0]) / Math.max(0.01, take.trim[1] - take.trim[0]) : -1} layout={{ flex: 1 }} />
+      </View>
+      <Pressable onPress={() => nav.navigate('TakeMenu', { takeId: take.id })} layout={{ flex: 1, minWidth: 0, height: 40, flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 4 }}>
+        <DT size={13} weight="medium" color={DESK.text} numberOfLines={1} layout={{ flexShrink: 1 }}>{take.name}</DT>
+        <DT size={12} color="rgba(107,114,128,0.7)">{`${playedLength(take).toFixed(1)}s`}</DT>
+        {send === 'refused' ? <Icon name="circle-alert" size={13} color={DESK.red} /> : send !== 'sent' ? <Icon name="cloud" size={13} color="rgba(107,114,128,0.45)" /> : null}
+      </Pressable>
+      <Pressable onPress={validate} layout={{ width: 34, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+        <Icon name="check-check" size={16} color={approved ? DESK.takeInk : 'rgba(107,114,128,0.45)'} />
+      </Pressable>
+      {!plays && audio.canRecord ? (
+        <Pressable onPress={() => { const u = audio.choose(take.id); if (u) ui.toast(`${take.name} plays for the line now.`, { label: 'Undo', run: () => u.run() }) }} layout={{ width: 34, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="check" size={16} color="rgba(107,114,128,0.6)" />
+        </Pressable>
+      ) : null}
+      {audio.canRecord ? (
+        <Pressable onPress={() => { const u = audio.remove(take.id); if (u) ui.toast(`${take.name} deleted.`, { label: 'Undo', run: () => u.run() }) }} layout={{ width: 34, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="trash-2" size={15} color="rgba(107,114,128,0.6)" />
+        </Pressable>
+      ) : null}
+    </View>
+  )
+}
+
+/** The laptop's "unsaved take" dialog: asked before leaving or changing line with a take not saved yet. */
+function UnsavedTake({ reference, seconds, onKeep, onThrow, onCancel }: { reference: string; seconds: number; onKeep: () => void; onThrow: () => void; onCancel: () => void }) {
   const p = usePalette()
   const insets = useSafeAreaInsets()
   const down = usePan('y', { onEnd: (_dx, dy) => (dy > 60 ? onCancel() : undefined) })
   return (
     <View layout={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, justifyContent: 'flex-end' }}>
       <Pressable onPress={onCancel} pressedScale={1} style={{ background: p.scrim }} layout={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }} />
-      <View gestureRecognizers={[down]} style={{ background: p.sheet, cornerRadius: 30 }} layout={{ paddingTop: 10, paddingHorizontal: 16, paddingBottom: insets.bottom + 16 }}>
-        <View style={{ background: p.track, cornerRadius: 3 }} layout={{ width: 40, height: 5, alignSelf: 'center', marginBottom: 12 }} />
-        <View layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6 }}>
-          <View layout={{ flex: 1 }}>
-            <T t="sheetTitle" color={p.ink}>Keep this take?</T>
-            <T t="sheetSub" color={p.quiet} layout={{ marginTop: 3 }}>{`${reference}, ${seconds.toFixed(1)} s, not kept yet`}</T>
-          </View>
-          <RoundButton icon="x" size={36} iconSize={19} onPress={onCancel} />
-        </View>
-        <T t="hint" color={p.quiet} layout={{ paddingHorizontal: 6, paddingTop: 12, paddingBottom: 16 }}>Throwing it away can’t be undone.</T>
-        <View layout={{ flexDirection: 'row', gap: 10 }}>
-          <AudioButton label="Throw it away" onPress={onThrow} />
-          <AudioButton tone="plum" label="Keep it" onPress={onKeep} />
+      <View gestureRecognizers={[down]} style={{ background: '#FFFFFF', cornerRadius: 16 }} layout={{ paddingTop: 16, paddingHorizontal: 16, paddingBottom: insets.bottom + 16, gap: 6 }}>
+        <DT size={16} weight="medium" color={DESK.text}>Unsaved take</DT>
+        <DT size={13} color={DESK.sub}>{`${reference}, ${seconds.toFixed(1)} s, not saved yet. Discarding it can’t be undone.`}</DT>
+        <View layout={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
+          <BigButton kind="outline" label="Discard" onPress={onThrow} inRow />
+          <BigButton kind="primary" label="Save take" onPress={onKeep} inRow />
         </View>
       </View>
     </View>
   )
 }
+

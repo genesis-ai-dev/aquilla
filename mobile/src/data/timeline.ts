@@ -9,7 +9,7 @@ import { volumeDb, type Take, type TrackMix } from './audio'
 export type TimingMode = 'original' | 'recordings'
 
 /** What layout needs from a line. */
-export type TLine = { id: string; label: string; text: string; source: string }
+export type TLine = { id: string; label: string; text: string; source: string; speaker?: string }
 
 /** What layout needs from the audio store. */
 export type TAudio = {
@@ -142,7 +142,7 @@ export function fmtClock(s: number): string {
 /** The style of a recording on the timeline: solid plum approved, outlined not yet, violet AI. */
 export type ClipStyle = 'approved' | 'recorded' | 'ai' | 'free' | 'empty' | 'source'
 
-export type ModelClip = { id: string; row: string; at: number; len: number; from: number; fileDur: number; peaks: number[]; perSec: number; label: string; style: ClipStyle; long: boolean; lineId: string }
+export type ModelClip = { id: string; row: string; at: number; len: number; from: number; fileDur: number; peaks: number[]; perSec: number; label: string; style: ClipStyle; long: boolean; lineId: string; /** 0 none, 1 some approvals, 2 approved: the laptop's ✓ / ✓✓. */ ticks?: number }
 /** The app's own fonts, by their bundled names (a FontAsset); the native view loads them and falls back to the system's. */
 export type ModelFonts = { plain: string; bold: string; serif: string }
 /** A recording being made on the timeline: it grows from `at` to the playhead, drawn from the levels so far. */
@@ -156,7 +156,7 @@ export type TimelineModel = {
   /** Tracks whose name shows the muted speaker. */
   muted?: string[]
   rows: { id: string; kind: 'lines' | 'audio' | 'film'; name: string; h: number; grow?: number }[]
-  lines: { id: string; at: number; len: number; label: string; text: string }[]
+  lines: { id: string; at: number; len: number; label: string; text: string; speaker?: string }[]
   clips: ModelClip[]
   film?: { thumbs: string; every: number; count: number }
 }
@@ -180,10 +180,10 @@ export function buildModel(
 ): TimelineModel {
   const hasSrc = L.st.some((s) => !!s.src)
   const rows: TimelineModel['rows'] = []
-  // heights from the mock-up (m-tl-sermon, in points); the audio tracks share what is left over, the recordings most
-  if (!opts.hidden.includes('lines')) rows.push({ id: 'lines', kind: 'lines', name: 'Lines', h: 34 })
-  if (!opts.hidden.includes('dub')) rows.push({ id: 'dub', kind: 'audio', name: opts.targetName, h: 58, grow: 2 })
-  if (hasSrc && !opts.hidden.includes('src')) rows.push({ id: 'src', kind: 'audio', name: opts.sourceName ?? 'Original', h: 42, grow: 1 })
+  // heights from the approved "in between" mock-up (phone-notes-1212, #tl), in points: each lane keeps its height
+  if (!opts.hidden.includes('lines')) rows.push({ id: 'lines', kind: 'lines', name: 'Lines', h: 42 })
+  if (!opts.hidden.includes('dub')) rows.push({ id: 'dub', kind: 'audio', name: opts.targetName, h: 64 })
+  if (hasSrc && !opts.hidden.includes('src')) rows.push({ id: 'src', kind: 'audio', name: opts.sourceName ?? 'Original', h: 44 })
   if (opts.film && !opts.hidden.includes('film')) rows.push({ id: 'film', kind: 'film', name: 'Film pictures', h: 32 })
   const clips: ModelClip[] = []
   const peaked = (t: Take) => opts.peaksFor(t)
@@ -195,7 +195,7 @@ export function buildModel(
   for (const s of L.st) {
     if (s.clips.length === 0) {
       if (opts.live?.lineId === s.line.id) continue // being recorded: the live clip takes its place
-      clips.push({ id: `empty-${s.line.id}`, row: 'dub', at: s.start, len: s.len, from: 0, fileDur: s.len, peaks: [], perSec: 1, label: `Record ${s.line.label}`, style: 'empty', long: false, lineId: s.line.id })
+      clips.push({ id: `empty-${s.line.id}`, row: 'dub', at: s.start, len: s.len, from: 0, fileDur: s.len, peaks: [], perSec: 1, label: 'Record', style: 'empty', long: false, lineId: s.line.id })
       continue
     }
     s.clips.forEach((c, k) => {
@@ -210,7 +210,9 @@ export function buildModel(
         fileDur: c.take.durationSec,
         peaks,
         perSec,
-        label: k === 0 ? `${s.line.label}${ok ? ' ✓' : ''}` : ok ? '✓' : '',
+        // the laptop's strip: "Take 1" and its ticks (✓✓ approved, ✓ some approvals so far)
+        label: k === 0 ? c.take.name : '',
+        ticks: ok ? 2 : c.take.approvals.length > 0 ? 1 : 0,
         style: c.take.by === 'ai' ? 'ai' : ok ? 'approved' : 'recorded',
         long: s.long && k === s.clips.length - 1,
         lineId: s.line.id,
@@ -230,7 +232,7 @@ export function buildModel(
     live: opts.live,
     muted: opts.muted,
     rows,
-    lines: L.st.map((s) => ({ id: s.line.id, at: s.start, len: s.len, label: s.line.label, text: s.line.text || s.line.source })),
+    lines: L.st.map((s) => ({ id: s.line.id, at: s.start, len: s.len, label: s.line.label, text: s.line.text || s.line.source, speaker: s.line.speaker })),
     clips,
     film: opts.film?.thumbs ? { thumbs: opts.film.thumbs, every: opts.film.thumbEvery, count: opts.film.thumbCount } : undefined,
   }

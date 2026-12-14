@@ -1,3 +1,4 @@
 export { FilmView } from './FilmView.nitro'
 export { TimelineView } from './TimelineView.nitro'
-export { Film, Timeline, type FilmViewProps, type TimelineViewProps } from './views'
+export { WaveformView } from './WaveformView.nitro'
+export { Film, Timeline, Waveform, type FilmViewProps, type TimelineViewProps, type WaveformViewProps } from './views'

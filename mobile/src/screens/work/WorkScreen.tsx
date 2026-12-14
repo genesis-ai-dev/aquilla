@@ -19,6 +19,7 @@ import {
 } from 'nitro-ui-renderer'
 import { metrics, usePalette, useShadows } from '../../design/aquilla'
 import { lineState, type LineState } from '../../data/types'
+import { splitLineId } from '../../data/cells'
 import { useApp, useAudio, useProject, useUi } from '../../app/state'
 import { useNav } from '../../app/routes'
 import { Icon } from '../../ui/Icon'
@@ -61,7 +62,7 @@ function meterOf(states: LineState[]): LineState[] {
 export function WorkScreen() {
   const p = usePalette()
   const insets = useSafeAreaInsets()
-  const { store, audio: audioStore, listen } = useApp()
+  const { store, audio: audioStore, listen, session } = useApp()
   useProject()
   const [ui, uiStore] = useUi()
   const nav = useNav()
@@ -71,6 +72,11 @@ export function WorkScreen() {
   const settings = store.settings
   const isViewer = store.me.role === 'viewer'
   const real = useRealRefresh()
+
+  // Live: the others see which file the phone has open (data/live.ts)
+  useEffect(() => {
+    if (ui.fileId) session.live?.setPresence({ fileId: ui.fileId })
+  }, [session, ui.fileId])
 
   // Leaving Select with the system back gesture, as with Done
   useLayoutEffect(() => {
@@ -202,6 +208,7 @@ export function WorkScreen() {
           showBackTranslation: settings.showBackTranslation,
           highlightComments: settings.highlightOpenComments,
           remoteBy: line.remoteChange?.by,
+          editingBy: store.othersEditing[splitLineId(line.id).cellId],
           canValidate: store.can('validate'),
           isMineValidated: line.validations.some((v) => v.by === store.me.id),
         },

@@ -129,6 +129,8 @@ final class HybridPhoneNative: HybridPhoneNativeSpec {
     return AppVersion(code: Double(info?["CFBundleVersion"] as? String ?? "") ?? 0, name: info?["CFBundleShortVersionString"] as? String ?? "")
   }
   func watchForeground(onForeground: any Callback<(), Void>) throws {}
+  // iPhone: not wired yet (the Live socket stays open in the background there until iOS suspends the app)
+  func watchAppState(onChange: any Callback<(Bool), Void>) throws {}
   func canSelfUpdate() throws -> Bool { false }
   func downloadUpdate(url: String, fileName: String) throws -> any Promise<String> { throw RuntimeError("Updates come from TestFlight on iPhone.") }
   func updateProgress() throws -> Double { -1 }

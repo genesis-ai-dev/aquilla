@@ -14,6 +14,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useKeyboardInset, useSafeAreaInsets, View, type TextInputChange, type TextInputEdit, type TextInputRef } from 'nitro-ui-renderer'
 import { usePalette } from '../../design/aquilla'
 import { lineState, shortRef, titleRef } from '../../data/types'
+import { splitLineId } from '../../data/cells'
 import { continuation, suggestNextWords } from '../../data/orrin'
 import { useApp, useProject } from '../../app/state'
 import { useNav, useParams } from '../../app/routes'
@@ -33,7 +34,7 @@ export function EditorScreen() {
   const insets = useSafeAreaInsets()
   const keyboard = useKeyboardInset()
   const { lineId, editSource } = useParams('Editor')
-  const { ui, isOnDisk } = useApp()
+  const { ui, isOnDisk, session } = useApp()
   const [uiState] = useUi()
   const store = useProject()
   const nav = useNav()
@@ -95,6 +96,20 @@ export function EditorScreen() {
   }, [lineId, editSource])
   // Leaving by any route (Done, back gesture, drag down) saves
   useEffect(() => () => flush(), [])
+  // Live: the others see this line as being edited from the phone (as the website holds a line while its editor is
+  // open), and its file and line as where the phone is; let go on the next line or on leaving
+  const cellId = splitLineId(lineId).cellId
+  const fileOfLine = splitLineId(lineId).fileId
+  useEffect(() => {
+    const live = session.live
+    live?.setPresence({ fileId: fileOfLine, cellId })
+    if (canEdit) live?.claim(cellId)
+    return () => {
+      live?.release()
+      live?.setPresence({ fileId: fileOfLine })
+    }
+  }, [session, cellId, fileOfLine, canEdit])
+  const editingBy = store.othersEditing[cellId]
 
   const go = (delta: number) => {
     const next = lines[at + delta]
@@ -283,7 +298,11 @@ export function EditorScreen() {
       <View layout={{ flex: 1, paddingTop: 10, paddingRight: 12, paddingLeft: 30 }}>
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 40 }}>
           <T t="editorHead" color={p.quiet}>{`${file.targetLanguage} translation`}</T>
-          <T t="editorHead" color={canEdit && isOnDisk ? p.leaf : p.quiet}>{!canEdit ? 'Read only' : isOnDisk ? 'Saved' : 'Kept until the app closes'}</T>
+          {editingBy ? (
+            <T t="editorHead" color={p.amber} numberOfLines={1} layout={{ flexShrink: 1 }}>{`${editingBy} is editing this line`}</T>
+          ) : (
+            <T t="editorHead" color={canEdit && isOnDisk ? p.leaf : p.quiet}>{!canEdit ? 'Read only' : isOnDisk ? 'Saved' : 'Kept until the app closes'}</T>
+          )}
           <View layout={{ flex: 1 }} />
           <HeadIcon icon="play" size={20} onPress={() => ui.toast('Playing a line is designed with listening (area 5).')} />
           <HeadIcon icon="mic" size={20} onPress={() => ui.toast('Recording is designed with listening (area 5).')} />

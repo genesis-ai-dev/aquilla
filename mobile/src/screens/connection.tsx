@@ -57,7 +57,9 @@ function syncState(session: SessionStore) {
 export function ConnectionChips({ onOpen, open }: { onOpen: (k: ChipKind | undefined) => void; open?: ChipKind }) {
   const p = usePalette()
   const session = useSession()
-  const online = session.canReach
+  // "Live" only while the project's socket is open (others' changes arrive as they happen); "Connecting…" while the
+  // server answers but the socket isn't open yet (changes still arrive, every 30 s)
+  const live = session.liveState
   const s = syncState(session)
   const syncedWord = s.failure ? 'Not sent' : s.waiting > 0 ? `${s.waiting} waiting` : s.sending ? 'Saving…' : 'Synced'
   const chip = (k: ChipKind, dot: string | undefined, word: string, ink: string) => (
@@ -73,7 +75,7 @@ export function ConnectionChips({ onOpen, open }: { onOpen: (k: ChipKind | undef
   )
   return (
     <View layout={{ flexDirection: 'row', gap: 8 }}>
-      {chip('live', online ? p.leaf : p.amber, online ? 'Live' : 'Offline', online ? p.ink : p.amber)}
+      {chip('live', live === 'live' ? p.leaf : live === 'connecting' ? p.line : p.amber, live === 'live' ? 'Live' : live === 'connecting' ? 'Connecting…' : 'Offline', live === 'offline' ? p.amber : p.ink)}
       {chip('synced', s.failure ? p.red : undefined, syncedWord, s.failure ? p.red : p.ink)}
     </View>
   )
@@ -148,7 +150,13 @@ function LiveBody() {
       <View>
         <T t="popTitle" color={p.ink}>Connection</T>
         <T t="rowSub" color={online ? p.quiet : p.amber} layout={{ marginTop: 2 }}>
-          {session.pretendOffline ? 'Pretending there is no signal' : online ? 'Online: changes send as you make them' : 'Offline: work is saved on this phone'}
+          {session.pretendOffline
+            ? 'Pretending there is no signal'
+            : !online
+              ? 'Offline: work is saved on this phone'
+              : session.liveState === 'live'
+                ? 'Live: others’ changes show as they happen'
+                : 'Online: others’ changes come every 30 seconds'}
         </T>
       </View>
       <KV icon="arrow-up" label="Upload" value={s.sending ? 'Sending…' : s.waiting ? plural(s.waiting, 'change', 'changes') : 'Idle'} />

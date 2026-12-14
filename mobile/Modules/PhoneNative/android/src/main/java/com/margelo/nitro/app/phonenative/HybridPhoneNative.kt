@@ -320,6 +320,34 @@ class HybridPhoneNative : HybridPhoneNativeSpec() {
     })
   }
 
+  private var appState: Callback<(Boolean) -> Unit>? = null
+  private var isWatchingAppState = false
+  private var startedActivities = 0
+
+  // The Live socket closes in the background and opens again at the front (data/live.ts). Counted, so moving between
+  // two of the app's own Activities never reads as "background"
+  override fun watchAppState(onChange: Callback<(Boolean) -> Unit>) {
+    appState = onChange
+    if (isWatchingAppState) return
+    isWatchingAppState = true
+    val app = AndroidHost.context.applicationContext as Application
+    app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+      override fun onActivityStarted(activity: Activity) {
+        startedActivities++
+        if (startedActivities == 1) appState?.callAndForget(true)
+      }
+      override fun onActivityStopped(activity: Activity) {
+        startedActivities = maxOf(0, startedActivities - 1)
+        if (startedActivities == 0) appState?.callAndForget(false)
+      }
+      override fun onActivityCreated(activity: Activity, state: Bundle?) {}
+      override fun onActivityResumed(activity: Activity) {}
+      override fun onActivityPaused(activity: Activity) {}
+      override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
+      override fun onActivityDestroyed(activity: Activity) {}
+    })
+  }
+
   // ---- Self-update, TEST BUILDS ONLY (Sam, Dec 14). Google Play restricts REQUEST_INSTALL_PACKAGES, so the committed
   // manifest never asks for it; the test-build patch adds it. Without it every call here refuses, and the app's
   // Update rows stay hidden.

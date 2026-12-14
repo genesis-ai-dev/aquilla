@@ -210,6 +210,15 @@ export function installUpdate(path: string): string {
   return phone()?.installUpdate(path) ?? 'unavailable'
 }
 
+/** Calls onChange(false) when the app goes to the background and onChange(true) when it comes back to the front. */
+export function watchAppState(onChange: (isFront: boolean) => void) {
+  try {
+    phone()?.watchAppState(onChange)
+  } catch {
+    // no module (or an older build of it): the Live socket just stays open in the background
+  }
+}
+
 /** Calls onForeground whenever the app comes back to the front. */
 export function watchForeground(onForeground: () => void) {
   try {

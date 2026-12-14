@@ -35,8 +35,11 @@ export type FileLines = { file: FileInfo; chapters: Record<string, Chapter>; lin
 export interface SyncTransport {
   /** False when there is no connection; the store then keeps changes in its outbox. */
   readonly isOnline: boolean
-  /** Sends waiting changes and brings back what others changed. Rejects on a failed request. */
-  push(entries: OutboxEntry[]): Promise<PushResult>
+  /**
+   * Sends waiting changes and brings back what others changed (`onlyFiles`: just those files' changes, when Live
+   * said which). Rejects on a failed request.
+   */
+  push(entries: OutboxEntry[], onlyFiles?: string[]): Promise<PushResult>
   /** Downloads an extra Bible's verses (Other Bibles → Load). */
   downloadBible(id: string): Promise<Record<string, string>>
   /**

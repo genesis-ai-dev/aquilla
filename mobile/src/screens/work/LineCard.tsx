@@ -32,6 +32,8 @@ export type CardData = {
   showBackTranslation: boolean
   highlightComments: boolean
   remoteBy?: string
+  /** Someone else has this line open in their editor right now (Live). */
+  editingBy?: string
   canValidate: boolean
   /** I validated it, so a swipe right removes my validation. */
   isMineValidated: boolean
@@ -212,7 +214,12 @@ export function LineCard({ d }: { d: CardData }) {
                   <T t="state" color={p.blue}>{String(line.comments.length)}</T>
                 </Pressable>
               ) : null}
-              {d.remoteBy ? (
+              {d.editingBy ? (
+                <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 5, height: 44, flexShrink: 1 }}>
+                  <Icon name="pencil" size={17} color={p.amber} />
+                  <T t="state" color={p.amber} numberOfLines={1}>{`${d.editingBy} is editing`}</T>
+                </View>
+              ) : d.remoteBy ? (
                 <Pressable onPress={() => a.history(id)} layout={{ flexDirection: 'row', alignItems: 'center', gap: 5, height: 44, flexShrink: 1 }}>
                   <Icon name="users" size={17} color={p.blue} />
                   <T t="state" color={p.blue} numberOfLines={1}>{`${d.remoteBy} changed this`}</T>

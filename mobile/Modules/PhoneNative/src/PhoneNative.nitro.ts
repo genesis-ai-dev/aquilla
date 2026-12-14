@@ -107,6 +107,11 @@ export declare class PhoneNative extends HybridObject {
   /** Calls onForeground whenever the app comes back to the front (an Activity starts). */
   watchForeground(onForeground: () => void): void
   /**
+   * Calls onChange(true) when the app comes to the front and onChange(false) when it goes to the background (its
+   * Activity starts and stops). A second call replaces the first one's onChange. The Live socket closes with it.
+   */
+  watchAppState(onChange: (isFront: boolean) => void): void
+  /**
    * Test builds only: true when the manifest asks for REQUEST_INSTALL_PACKAGES, which only the test-build patch adds
    * (Google Play restricts that permission). False in a Play Store build, where every self-update call below refuses.
    */

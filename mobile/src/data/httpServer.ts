@@ -719,7 +719,15 @@ export class HttpSyncTransport implements SyncTransport {
     return this.sendBatch(fileId, events)
   }
 
-  async push(entries: OutboxEntry[]): Promise<PushResult> {
+  /** Events this phone sent lately: their echo on the Live socket needs no pull (live.ts). */
+  private readonly sentIds = new Set<string>()
+
+  sentByMe(eventId: string): boolean {
+    return this.sentIds.has(eventId)
+  }
+
+  /** `onlyFiles`: read just these files' changes (Live said someone changed them); else every file. */
+  async push(entries: OutboxEntry[], onlyFiles?: string[]): Promise<PushResult> {
     if (!this.isOnline) throw new Error('No connection')
     const me = this.server.me
     const accepted: Record<string, number> = {}
@@ -798,7 +806,7 @@ export class HttpSyncTransport implements SyncTransport {
     // read, so a failure part way (a dropped connection) leaves the cursors where they were and the next round reads
     // the same changes again instead of skipping them for good.
     const next: PullScratch = { cells: { ...this.state.cells }, cursors: { ...this.state.cursors }, commentsSeen: this.state.commentsSeen, commentsResync: this.commentsResync }
-    for (const fileId of this.state.files) {
+    for (const fileId of onlyFiles ? this.state.files.filter((f) => onlyFiles.includes(f)) : this.state.files) {
       try {
         remote.push(...(await this.pullFile(fileId, me, next)))
       } catch (e) {
@@ -822,6 +830,9 @@ export class HttpSyncTransport implements SyncTransport {
   private async sendBatch(fileId: string, events: Record<string, unknown>[], retried = false): Promise<{ rejected: { id: string; status: number; reason: string }[]; stale: { id: string }[] }> {
     const token = await this.server.syncToken(this.projectId, fileId)
     const body = { events: events.map(({ localCommentId: _drop, ...e }) => e) }
+    for (const e of body.events) if (typeof e.id === 'string') this.sentIds.add(e.id)
+    // Kept small: only the last few thousand matter (an echo comes back within a second)
+    if (this.sentIds.size > 5000) for (const id of [...this.sentIds].slice(0, this.sentIds.size - 4000)) this.sentIds.delete(id)
     try {
       const r = await request<{ accepted?: { id: string }[]; rejected?: { id: string; status: number; reason: string }[]; stale?: { id: string }[] }>(`${this.server.syncBase}/events`, {
         method: 'POST',

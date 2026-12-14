@@ -3,7 +3,8 @@
 // as last seen, so Home opens at once and still shows something with no signal (weak networks); a refresh replaces
 // them when the server answers.
 
-import { HttpServer } from '../data/httpServer'
+import { HttpServer, HttpSyncTransport } from '../data/httpServer'
+import { LiveConnection, socketOpener } from '../data/live'
 import { canProbe, checkConnection, onReach, setProbeUrl, within } from '../data/net'
 import { SampleServer, SAMPLE_PROJECT_ID } from '../data/sampleServer'
 import { ServerError, type AppServer, type Assignment, type FileSummary, type Invitation, type NewSourceFile, type Notice, type OrgSummary, type Place, type ProjectSummary, type Session } from '../data/server'
@@ -132,6 +133,10 @@ export class SessionStore {
   audio: AudioStore | undefined
   private projectUnsub: (() => void) | undefined
   private pollTimer: ReturnType<typeof setInterval> | undefined
+  /** The open project's Live socket (data/live.ts); none for the sample or without a socket on this platform. */
+  live: LiveConnection | undefined
+  /** In the background the socket is closed (and opens again on coming back). */
+  private inBackground = false
 
   constructor(
     private readonly storage: KeyValueStorage,
@@ -164,6 +169,7 @@ export class SessionStore {
     onReach((ok) => {
       if (ok !== this.isOnline) {
         this.isOnline = ok
+        this.live?.setAllowed(this.canReach)
         this.emit()
         // Back online: Home's lists ("Lists as of 19 min ago") are read again now, not on the next tab change
         if (ok && this.p.session && !this.pretendOffline) {
@@ -425,6 +431,7 @@ export class SessionStore {
     this.pretendOffline = on
     const t = this.project?.transportRef as { setOnline?: (v: boolean) => void } | undefined
     t?.setOnline?.(!on)
+    this.live?.setAllowed(this.canReach)
     this.emit()
     if (!on) void this.refresh()
   }
@@ -534,14 +541,18 @@ export class SessionStore {
     this.project = store
     this.open = { kind: 'open', projectId }
     this.projectUnsub = store.subscribe(() => this.emit())
-    // Others' changes: ask every 30 s while it's open (cheap: an unchanged file answers with nothing)
+    // Others' changes: Live tells the phone the moment someone changes a line (data/live.ts); asking every 30 s still
+    // runs underneath (cheap: an unchanged file answers with nothing), every 2 minutes while the socket is open
+    let lastPoll = Date.now()
     this.pollTimer = setInterval(() => {
-      if (transport.isOnline) {
-        void store.syncNow()
-        void audio.pull()
-        void this.refreshRules(projectId, store, audio)
-      }
+      if (!transport.isOnline) return
+      if (this.live?.isOpen && Date.now() - lastPoll < SessionStore.LIVE_POLL_MS - 1_000) return
+      lastPoll = Date.now()
+      void store.syncNow()
+      void audio.pull()
+      void this.refreshRules(projectId, store, audio)
     }, 30_000)
+    this.startLive(projectId, store, audio, transport)
     void store.syncNow().then(() => audio.pull())
     void this.refreshRules(projectId, store, audio)
     // Each file's lines, one at a time, while the list is already on screen (a tapped file goes first)
@@ -659,6 +670,55 @@ export class SessionStore {
     return mine.length
   }
 
+  static LIVE_POLL_MS = 120_000
+
+  private startLive(projectId: string, store: ProjectStore, audio: AudioStore, transport: unknown) {
+    const server = this.server
+    if (!(server instanceof HttpServer) || !(transport instanceof HttpSyncTransport) || !socketOpener()) return
+    const TOKEN_FILE = '__offline_download__'
+    const live: LiveConnection = new LiveConnection({
+      syncBase: server.syncBase,
+      projectId,
+      username: server.me,
+      token: () => server.syncToken(projectId, TOKEN_FILE),
+      freshToken: () => {
+        server.forgetSyncToken(projectId, TOKEN_FILE)
+        return server.syncToken(projectId, TOKEN_FILE)
+      },
+      isMine: (id) => transport.sentByMe(id),
+      pull: (files, withAudio) => {
+        if (files.length > 0) void store.pullFiles(files)
+        if (withAudio) void audio.pull()
+      },
+      syncNow: () => {
+        void store.syncNow().then(() => audio.pull())
+      },
+      onChange: () => {
+        if (this.live !== live) return
+        store.setOthersEditing(live.editing())
+        this.emit()
+      },
+    })
+    this.live = live
+    live.setAllowed(this.canReach)
+    if (!this.inBackground) live.start()
+  }
+
+  /** The app went to the background (true) or came back to the front: the Live socket closes and opens with it. */
+  setInBackground(on: boolean) {
+    if (on === this.inBackground) return
+    this.inBackground = on
+    if (on) this.live?.stop()
+    else this.live?.start()
+  }
+
+  /** The Live chip: "Live" only while the socket is open; the sample has no server to be live with. */
+  get liveState(): 'live' | 'connecting' | 'offline' {
+    if (!this.canReach) return 'offline'
+    if (this.server.kind === 'sample' || !socketOpener()) return 'live'
+    return this.live?.isOpen ? 'live' : 'connecting'
+  }
+
   /** How many recordings came back when the open project opened (the app says so once). */
   recovered = 0
 
@@ -671,6 +731,8 @@ export class SessionStore {
     this.projectUnsub = undefined
     if (this.pollTimer !== undefined) clearInterval(this.pollTimer)
     this.pollTimer = undefined
+    this.live?.stop()
+    this.live = undefined
     this.project = undefined
     this.audio = undefined
     this.open = { kind: 'none' }

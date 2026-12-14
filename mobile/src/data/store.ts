@@ -1120,7 +1120,31 @@ export class ProjectStore {
     return round
   }
 
-  private async syncRound(): Promise<void> {
+  /**
+   * Live (data/live.ts): someone else changed these files. After any round already on the way, one round that sends
+   * what is waiting and reads just these files' changes (and comments).
+   */
+  async pullFiles(fileIds: string[]): Promise<void> {
+    while (this.round) await this.round
+    if (this.disposed) return
+    const round = this.syncRound(fileIds).finally(() => {
+      if (this.round === round) this.round = undefined
+    })
+    this.round = round
+    return round
+  }
+
+  /** Lines someone else is editing right now (cell id → who), from Live; the line shows it. */
+  othersEditing: Record<string, string> = {}
+
+  setOthersEditing(map: Record<string, string>) {
+    const a = Object.entries(this.othersEditing)
+    if (a.length === Object.keys(map).length && a.every(([k, v]) => map[k] === v)) return
+    this.othersEditing = map
+    this.emit()
+  }
+
+  private async syncRound(onlyFiles?: string[]): Promise<void> {
     if (this.isSyncing || this.disposed) return
     if (!this.transport.isOnline) {
       this.emit()
@@ -1131,7 +1155,7 @@ export class ProjectStore {
     this.emit()
     const sending = [...this.outbox]
     try {
-      const result = await this.transport.push(sending)
+      const result = await this.transport.push(sending, onlyFiles)
       // Drop what was sent, unless it changed again while sending
       this.outbox = this.outbox.filter((e) => !sending.some((s) => s.lineId === e.lineId && s.queuedAt === e.queuedAt))
       for (const { lineId, reason, textSaved } of result.refused ?? []) {

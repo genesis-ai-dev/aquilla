@@ -8,7 +8,9 @@ import { combineDataSaver, phoneData, type DataSaver } from '../data/dataSaver'
 import { fontMode } from '../design/type'
 import { themeMode } from '../design/colors'
 import { Appearance } from 'nitro-ui-renderer'
-import { appVersionCode, canSelfUpdate, downloadUpdate, installUpdate, updateProgress, watchForeground, watchPhoneData } from '../native/phone'
+import { appVersionCode, canSelfUpdate, downloadUpdate, installUpdate, updateProgress, watchAppState, watchForeground, watchPhoneData } from '../native/phone'
+import { setSocketOpener } from '../data/live'
+import { openNitroSocket } from '../native/liveSocket'
 import { UpdateStore } from '../data/selfUpdate'
 import type { ProjectStore } from '../data/store'
 import type { AudioStore } from '../data/audio'
@@ -137,7 +139,10 @@ export function createApp(): App {
   // Long takes go up in resumable parts; the real size of a file decides (a take's recorded size can be stale)
   setFilePartUploader(nativeAudio() ? (o) => uploadFilePart(o.url, o.method, o.path, o.offset, o.length, o.contentType, o.authorization) : undefined)
   setFileSizer((path) => nativeAudio()?.fileSize(path) ?? 0)
+  // Live: the open project's socket to the sync server (data/live.ts), closed in the background
+  setSocketOpener(openNitroSocket)
   const session = new SessionStore(storage, { recordingsDir, deleteFile })
+  watchAppState((isFront) => session.setInBackground(!isFront))
   // "Use phone's font" applies from the first screen (sign-in too) and live when it changes
   const applyFont = () => fontMode.set(!!session.prefs.systemFont)
   applyFont()

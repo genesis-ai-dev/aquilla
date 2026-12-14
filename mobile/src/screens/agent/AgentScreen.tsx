@@ -12,7 +12,7 @@ import { useApp, useProject, useSession, useUi } from '../../app/state'
 import { useNav, useParams } from '../../app/routes'
 import { atLeast, ROLE_NAME } from '../../data/server'
 import { finding, MODE_LINE, MODE_NAME, type AgentMsg, type AgentMode } from '../../data/agent'
-import { lineState, shortRef, type Line } from '../../data/types'
+import { lineState, shortRef, titleRef, type Line } from '../../data/types'
 import { copyText } from '../../native/phone'
 import { Icon } from '../../ui/Icon'
 import { BigButton, Pressable, RoundButton, Segmented } from '../../ui/parts'
@@ -359,6 +359,7 @@ function DraftCards({ drafts }: { drafts: Line[] }) {
   const { ui } = useApp()
   const nav = useNav()
   const [shown, setShown] = useState(5)
+  const clean = drafts.filter((l) => !finding(l))
   const accept = (ids: string[]) => {
     const r = store.keepDrafts(ids)
     if (!r.ok) return ui.toast(r.reason)
@@ -367,7 +368,9 @@ function DraftCards({ drafts }: { drafts: Line[] }) {
   const edit = (l: Line) => {
     const ch = store.chapter(l.chapterId)
     showChapter(session, ui, store, ch.fileId, ch.id, l.id)
-    nav.navigate('Work')
+    // Back to the chapter's Text view if it is below (opened from the switcher), else open it, then the line
+    if (nav.getState().routes.some((r) => r.name === 'Work')) nav.popTo('Work')
+    else nav.navigate('Work')
     nav.navigate('Editor', { lineId: l.id })
   }
   return (
@@ -382,7 +385,7 @@ function DraftCards({ drafts }: { drafts: Line[] }) {
           <View key={l.id} style={{ background: p.paper, cornerRadius: 18, boxShadow: shadows.card }} layout={{ padding: 14, gap: 6 }}>
             <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Icon name="sparkles" size={15} color={p.violet} />
-              <T t="metaStrong" color={p.violet} numberOfLines={1} layout={{ flex: 1 }}>{`Draft · ${shortRef(ch, l)}`}</T>
+              <T t="metaStrong" color={p.violet} numberOfLines={1} layout={{ flex: 1 }}>{`Draft · ${titleRef(ch, l)}`}</T>
             </View>
             <T t="rowSub" color={p.slate} numberOfLines={2}>{l.source}</T>
             <T t="body" color={p.ink}>{l.target}</T>
@@ -419,9 +422,9 @@ function DraftCards({ drafts }: { drafts: Line[] }) {
             <T t="rowRightStrong" color={p.blue}>{`Show more (${drafts.length - shown})`}</T>
           </Pressable>
         ) : null}
-        {drafts.length > 1 ? (
-          <Pressable onPress={() => accept(drafts.filter((l) => !finding(l)).map((l) => l.id))} layout={{ height: 44, justifyContent: 'center' }}>
-            <T t="rowRightStrong" color={p.blue}>{`Accept the ${drafts.filter((l) => !finding(l)).length} with no problems`}</T>
+        {clean.length > 1 ? (
+          <Pressable onPress={() => accept(clean.map((l) => l.id))} layout={{ height: 44, justifyContent: 'center' }}>
+            <T t="rowRightStrong" color={p.blue}>{clean.length === drafts.length ? `Accept all ${clean.length}` : `Accept the ${clean.length} with no problems`}</T>
           </Pressable>
         ) : null}
       </View>

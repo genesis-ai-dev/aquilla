@@ -27,8 +27,8 @@ export const VIEWS: { key: ChapterView; label: string; icon: IconName }[] = [
 const ON_PHONE: Record<ChapterView, boolean> = { text: true, media: true, transcribe: false, agent: true }
 
 /**
- * Moves between the views of one chapter. Text is the chapter's work screen, which stays at the bottom of these:
- * going back to Text pops to it, and Media and Agent replace each other, so ‹ always leaves the chapter.
+ * Moves between the views of one chapter. Text is the chapter's work screen, which stays underneath: going to Text
+ * pops back to it, and Media and Agent replace each other on top of it, so ‹ from either goes back to Text.
  */
 export function goToView(nav: Nav, ui: UiStore, from: ChapterView, to: ChapterView, chapterId: string) {
   if (to === from) return

@@ -7,7 +7,7 @@
 import { useLayoutEffect, useMemo, useEffect, useState } from 'react'
 import { createListDataSource, List, useSafeAreaInsets, View, type ListItem } from 'nitro-ui-renderer'
 import { metrics, usePalette } from '../../design/aquilla'
-import { useApp, useSession } from '../../app/state'
+import { useSession } from '../../app/state'
 import { useNav, useParams } from '../../app/routes'
 import { DELIVERS_NAME, ROLE_NAME } from '../../data/server'
 import { openThreads } from '../../data/types'
@@ -231,52 +231,6 @@ function ProjectBody({ projectId }: { projectId: string }) {
         </Pressable>
       </Panel>
     </View>
-  )
-}
-
-export function ProjectMenu() {
-  const { projectId } = useParams('ProjectMenu')
-  const session = useSession()
-  const { ui } = useApp()
-  const nav = useNav()
-  const x = session.projectById(projectId)
-  const kept = session.isKept(projectId)
-  const pal = usePalette()
-  return (
-    <SheetScreen title={x?.name ?? 'Project'} sub={x ? `${x.targetLanguage} · ${DELIVERS_NAME[x.delivers]}` : undefined} onClose={() => nav.goBack()}>
-      <Group>
-        <Row icon="refresh-cw" label="Bring in others’ changes" sub={session.canReach ? 'Checks the server now' : 'Waits until you’re back online'} onPress={() => {
-          nav.goBack()
-          void session.project?.syncNow()
-          ui.toast(session.canReach ? 'Up to date.' : 'Offline: it checks when you’re back.')
-        }} />
-        <Row icon="wifi" label="Connection and data" rightIcon="chevron-right" onPress={() => {
-          nav.goBack()
-          nav.navigate('Data')
-        }} />
-        <Row icon="hard-drive" label="Kept on this phone" right={kept ? 'Yes' : 'No'} />
-      </Group>
-      <Group>
-        <Row icon="folder-input" label="Import" rightIcon="chevron-right" onPress={() => {
-          nav.goBack()
-          nav.navigate('Import', { projectId })
-        }} />
-        <Row icon="share" label="Export" rightIcon="chevron-right" onPress={() => {
-          nav.goBack()
-          nav.navigate('ProjectExport', { projectId })
-        }} />
-        <Row icon="settings" label="Project settings" rightIcon="chevron-right" onPress={() => {
-          nav.goBack()
-          nav.navigate('ProjectSettings', { projectId })
-        }} />
-      </Group>
-      <Group>
-        <Row tint={pal.plum} icon="book-marked" label="Library" sub="Voices and recordings to place on lines" rightIcon="chevron-right" disabledWhy={session.project?.project.id === projectId ? undefined : 'Opens once this project is on the phone.'} onPress={() => {
-          nav.goBack()
-          nav.navigate('Library')
-        }} />
-      </Group>
-    </SheetScreen>
   )
 }
 

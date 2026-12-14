@@ -116,7 +116,14 @@ export function ImportScreen() {
     { key: 'translation', title: 'A translation', sub: 'Target text for a file already in this project.', why: canEdit ? undefined : store.whyNot('editTranslation') },
     { key: 'recordings', title: 'Recordings', sub: 'Audio for lines here, matched by file name.', why: session.audio?.canRecord ? undefined : 'Adding recordings needs Contributor or above.' },
   ]
-  const upload = () => (kind === 'source' ? setSource(true) : kind === 'recordings' ? setRecordings(true) : setStep(1))
+  // A choice someone can't use is never the one Upload opens: the first allowed one is picked to start with
+  const chosen = kinds.find((k) => k.key === kind && !k.why) ?? kinds.find((k) => !k.why)
+  const upload = () => {
+    if (!chosen) return uiStore.toast(kinds[1]!.why ?? 'You can’t import into this project.')
+    if (chosen.key === 'source') setSource(true)
+    else if (chosen.key === 'recordings') setRecordings(true)
+    else setStep(1)
+  }
   const back = () => (step === 0 || step === 4 || (startFile && step === 1) ? nav.goBack() : setStep(step === 3 && startFile ? 1 : step - 1))
 
   const target = into ? store.project.files[into] : undefined
@@ -136,12 +143,12 @@ export function ImportScreen() {
               <T t="sheetTitle" color={p.ink} layout={{ marginHorizontal: 8, marginTop: 6, marginBottom: 10 }}>What are you importing?</T>
               <View layout={{ gap: 8 }}>
                 {kinds.map((k) => (
-                  <RadioCard key={k.key} on={kind === k.key} title={k.title} sub={k.sub} tint={k.key === 'recordings' ? p.plum : undefined} dimmedWhy={k.why} onPress={() => (k.why ? uiStore.toast(k.why) : setKind(k.key))} />
+                  <RadioCard key={k.key} on={chosen?.key === k.key} title={k.title} sub={k.sub} tint={k.key === 'recordings' ? p.plum : undefined} dimmedWhy={k.why} onPress={() => (k.why ? uiStore.toast(k.why) : setKind(k.key))} />
                 ))}
               </View>
               <T t="sheetTitle" color={p.ink} layout={{ marginHorizontal: 8, marginTop: 20, marginBottom: 10 }}>Most popular</T>
               <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                <Tile icon="upload" title="Upload files" sub={kind === 'recordings' ? 'MP3, WAV, M4A…' : 'USFM, TXT…'} onPress={upload} />
+                <Tile icon="upload" title="Upload files" sub={chosen?.key === 'recordings' ? 'MP3, WAV, M4A…' : 'USFM, TXT…'} onPress={upload} />
                 <Tile icon="cloud-download" title="Google Drive" beta sub={COMPUTER} />
                 <Tile icon="library" title="eBible corpus" sub={COMPUTER} />
                 <Tile icon="globe" title="Bible API" sub={COMPUTER} />

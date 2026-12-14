@@ -8,7 +8,7 @@
 import { useState } from 'react'
 import { useSafeAreaInsets, View } from 'nitro-ui-renderer'
 import { metrics, usePalette, useShadows } from '../design/aquilla'
-import { lineState, shortChapterName, type Line } from '../data/types'
+import { isScriptureTitle, lineState, shortChapterName, type Line } from '../data/types'
 import { passageText } from '../data/export'
 import { copyText } from '../native/phone'
 import type { ProjectStore } from '../data/store'
@@ -55,7 +55,8 @@ export function statusWords(store: ProjectStore, chapterId: string, p: ReturnTyp
 export function dockName(store: ProjectStore, chapterId: string): string {
   const chapter = store.chapter(chapterId)
   const short = shortChapterName(chapter.title)
-  if (short.length <= 14) return short
+  // A book and chapter stays whole ("1 Thessalonians 3"): the name shrinks to fit before it loses the book
+  if (short.length <= 14 || short === chapter.title && isScriptureTitle(short)) return short
   const file = store.file(chapter.fileId)
   return file.chapterIds.length > 1 ? `Part ${file.chapterIds.indexOf(chapterId) + 1}` : `All ${store.chapterLines(chapterId).filter((l) => l.kind === 'verse').length} lines`
 }

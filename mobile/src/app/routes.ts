@@ -18,7 +18,6 @@ export type Routes = {
   AssignedSheet: undefined
   HomeFilterSheet: undefined
   ProjectRowMenu: { projectId: string }
-  ProjectMenu: { projectId: string }
   FileRowMenu: { projectId: string; fileId: string }
   NoticeMenu: { id: string }
   InboxMenu: undefined

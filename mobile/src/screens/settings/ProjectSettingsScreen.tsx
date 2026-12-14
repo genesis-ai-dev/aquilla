@@ -124,7 +124,7 @@ export function ProjectSettingsScreen() {
           </SettingRow>
         ),
       },
-      { label: 'Approve your own takes', row: <SettingRow icon="mic" iconColor={p.plum} label="Approve your own takes" sub={get('allowSelfValidationAudio', true) ? 'Allowed' : 'Someone else must approve'} locked={locked} value={get('allowSelfValidationAudio', true)} onChange={(v) => set('allowSelfValidationAudio', v, v ? 'People can approve their own takes now.' : 'Someone else approves each take now.')} /> },
+      { label: 'Approve your own recordings', row: <SettingRow icon="mic" iconColor={p.plum} label="Approve your own recordings" sub={get('allowSelfValidationAudio', true) ? 'Allowed' : 'Someone else must approve'} locked={locked} value={get('allowSelfValidationAudio', true)} onChange={(v) => set('allowSelfValidationAudio', v, v ? 'People can approve their own takes now.' : 'Someone else approves each take now.')} /> },
       { label: 'Only these people approve', row: <SettingRow icon="users" label="Only these people approve" sub={namedAudio.length ? namedAudio.join(', ') : 'Anyone with the role'} info="Choosing named people is done on a computer for now." computer /> },
     ],
     AI: [

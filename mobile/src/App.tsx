@@ -7,7 +7,7 @@ import { NavigationContainer, createStackNavigator } from 'nitro-ui-navigation'
 import { AppProvider, createApp } from './app/state'
 import { TabsScreen } from './screens/frame/TabsScreen'
 import { SignInScreen, PinLinkScreen } from './screens/getin/SignInScreen'
-import { ProjectScreen, ProjectMenu, FileRowMenu } from './screens/project/ProjectScreen'
+import { ProjectScreen, FileRowMenu } from './screens/project/ProjectScreen'
 import {
   AccountsSheet,
   AppLanguageSheet,
@@ -94,7 +94,6 @@ export function App() {
           <Stack.Screen name="AssignedSheet" component={AssignedSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="HomeFilterSheet" component={HomeFilterSheet} options={sheet(sheetHeights.tall)} />
           <Stack.Screen name="ProjectRowMenu" component={ProjectRowMenu} options={sheet(sheetHeights.half)} />
-          <Stack.Screen name="ProjectMenu" component={ProjectMenu} options={sheet(sheetHeights.half)} />
           <Stack.Screen name="FileRowMenu" component={FileRowMenu} options={sheet(sheetHeights.half)} />
           <Stack.Screen name="NoticeMenu" component={NoticeMenu} options={sheet(sheetHeights.short)} />
           <Stack.Screen name="InboxMenu" component={InboxMenu} options={sheet(sheetHeights.half)} />

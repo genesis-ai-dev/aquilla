@@ -511,16 +511,28 @@ export class SessionStore {
     const store = this.project
     const audio = this.audio
     const projectId = this.open.kind === 'open' ? this.open.projectId : undefined
-    const [text] = await Promise.all([
+    const [text, audioFailure] = await Promise.all([
       store ? store.refreshNow() : Promise.resolve({ ok: true as const }),
-      audio ? audio.sync().then(() => audio.pull()) : Promise.resolve(),
+      audio ? this.syncAudio(audio) : Promise.resolve(undefined),
       store && audio && projectId ? this.refreshRules(projectId, store, audio) : Promise.resolve(),
       this.p.session ? this.refreshLists() : Promise.resolve(),
     ])
     this.emit()
     if (!text.ok) return text
+    if (audioFailure) return { ok: false, reason: `Recordings didn’t send: ${audioFailure}` }
     if (this.listError) return { ok: false, reason: this.listError }
     return { ok: true }
+  }
+
+  /**
+   * The recordings' part of a refresh: waits for an upload round already on the way (sync() skips while one runs),
+   * runs a fresh one, reads others' takes, and returns what went wrong, if anything.
+   */
+  private async syncAudio(audio: AudioStore): Promise<string | undefined> {
+    while (audio.status.sending) await new Promise<void>((resolve) => { const off = audio.subscribe(() => { if (!audio.status.sending) { off(); resolve() } }) })
+    await audio.sync()
+    await audio.pull()
+    return audio.status.failure
   }
 
   /** The lists' refresh, waiting for one already on the way instead of skipping it. */

@@ -18,6 +18,10 @@ describe('short names (the dock and the editor bar)', () => {
   test('a long name with no numbered parts stays whole (the caller lets it shrink)', () => {
     expect(shortChapterName('I Will Not Worry - Psalm 23')).toBe('I Will Not Worry - Psalm 23')
   })
+  test('a long book name keeps its reference', () => {
+    expect(titleRef(chapter('1 Thessalonians 3'), verse(4))).toBe('1 Thessalonians 3:4')
+    expect(shortChapterName('Song of Solomon 2')).toBe('Song of Solomon 2')
+  })
   test('a long chapter name gives the line its number, not "Season 1 · Ep…:4"', () => {
     expect(titleRef(chapter('Season 1 · Episode 1'), verse(4))).toBe('Line 4')
   })

@@ -1034,6 +1034,8 @@ export const pa: Catalog = {
   "editor.batchFile.confirmDraft": "ਖਰੜਾ ਬਣਾਓ",
   "editor.batchBooks.section": "ਕਿਤਾਬਾਂ",
   "editor.batchBooks.goToCell": "ਸੈੱਲ ਉੱਤੇ ਜਾਓ",
+  "editor.batchBooks.workInBook": "{name} ਉੱਤੇ ਅਜੇ ਹੋਰ ਕੰਮ ਦੀ ਲੋੜ ਹੈ",
+  "editor.batchBooks.afterImport": "ਇੰਪੋਰਟ ਕੀਤੀਆਂ ਕਿਤਾਬਾਂ ਦੀ ਪੁਸ਼ਟੀ ਕਰੋ",
   "editor.batchBooks.validateTitle": "ਕਿਤਾਬਾਂ ਦੀ ਤਸਦੀਕ",
   "editor.batchBooks.draftTitle": "ਕਿਤਾਬਾਂ ਦੇ ਖਰੜੇ",
   "editor.batchBooks.description": "ਜੋ ਕਿਤਾਬ ਤੁਸੀਂ ਚੁਣਦੇ ਹੋ ਉਹ ਪੂਰੀ ਸ਼ਾਮਲ ਹੁੰਦੀ ਹੈ। ਇੱਕ ਕਿਤਾਬ ਨੂੰ ਇੱਕ ਅਧਿਆਇ ਤੱਕ ਰੱਖਣ ਲਈ ਉਹ ਕਿਤਾਬ ਖੋਲ੍ਹੋ ਅਤੇ ਉਸਦਾ ਫ਼ਾਈਲ ਮੀਨੂ ਵਰਤੋ।",

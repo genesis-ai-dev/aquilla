@@ -1034,6 +1034,8 @@ export const bn: Catalog = {
   "editor.batchFile.confirmDraft": "খসড়া করুন",
   "editor.batchBooks.section": "বই",
   "editor.batchBooks.goToCell": "সেলে যান",
+  "editor.batchBooks.workInBook": "{name}-এ এখনো কাজ বাকি আছে",
+  "editor.batchBooks.afterImport": "আমদানি করা বইগুলো যাচাই করুন",
   "editor.batchBooks.validateTitle": "বই যাচাই",
   "editor.batchBooks.draftTitle": "বইয়ের খসড়া",
   "editor.batchBooks.description": "আপনি যে বই টিক দেবেন সেটি পুরোটাই অন্তর্ভুক্ত হবে। একটি বইকে একটি অধ্যায়ে সীমাবদ্ধ করতে সেই বই খুলে তার ফাইল মেনু ব্যবহার করুন।",

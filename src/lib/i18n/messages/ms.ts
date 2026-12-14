@@ -1032,6 +1032,8 @@ export const ms: Catalog = {
   "editor.batchFile.confirmDraft": "Draf",
   "editor.batchBooks.section": "Kitab",
   "editor.batchBooks.goToCell": "Pergi ke sel",
+  "editor.batchBooks.workInBook": "{name} masih memerlukan kerja",
+  "editor.batchBooks.afterImport": "Sahkan kitab yang diimport",
   "editor.batchBooks.validateTitle": "Sahkan kitab",
   "editor.batchBooks.draftTitle": "Drafkan kitab",
   "editor.batchBooks.description": "Setiap kitab yang ditanda disertakan sepenuhnya. Untuk mengehadkan satu kitab kepada satu bab, buka kitab itu dan guna menu failnya.",

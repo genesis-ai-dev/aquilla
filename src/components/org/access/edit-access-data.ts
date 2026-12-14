@@ -135,7 +135,16 @@ function removeOne(jwt: string, orgId: number, userId: number, grant: GrantRef):
   return removeProjectMember(jwt, grant.id, userId)
 }
 
-/** invite:org:<token> or invite:project:<projectId>:<token> (the People-lens row id). */
+/**
+ * Cancel a pending invite named by its People-lens row id:
+ * `invite:org:<ref>` or `invite:project:<projectId>:<ref>`.
+ *
+ * The tail is the invite **ref** — a 24-hex SHA-256 prefix of the token
+ * (auth-worker/src/services/invite-ref.ts) — not the token itself: AQU-2318 took
+ * tokens out of the access tree, so the SPA never sees one here. Forward the tail
+ * verbatim; the revoke routes resolve a ref or a token (`resolveInviteToken`).
+ * Do not try to decode, hash or validate it as a token (AQU-2776).
+ */
 async function cancelInvite(jwt: string, orgId: number, inviteId: string): Promise<void> {
   const org = /^invite:org:(.+)$/.exec(inviteId)
   if (org) return revokeOrgInvite(jwt, orgId, org[1])

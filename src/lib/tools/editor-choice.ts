@@ -66,12 +66,6 @@ export function resolveEditor(
 
 const NO_FAILURES: ReadonlySet<string> = new Set()
 
-/** "Use the original Aquilla editor": the native editor for every file of
- *  this project, for this user — a local choice no role or permission gates. */
-export function chooseOriginalEditor(): EditorChoiceState {
-  return { project: STANDARD_EDITOR, files: {} }
-}
-
 /** Choose an editor for one file, or (wholeProject) as the project default. */
 export function chooseEditor(state: EditorChoiceState, fileId: string, editorId: string, wholeProject: boolean): EditorChoiceState {
   if (wholeProject) {

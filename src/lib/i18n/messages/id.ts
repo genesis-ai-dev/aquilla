@@ -1025,6 +1025,8 @@ export const id: Catalog = {
   "editor.batchFile.confirmDraft": "Buat draf",
   "editor.batchBooks.section": "Kitab",
   "editor.batchBooks.goToCell": "Buka sel",
+  "editor.batchBooks.workInBook": "{name} masih perlu dikerjakan",
+  "editor.batchBooks.afterImport": "Validasi kitab yang diimpor",
   "editor.batchBooks.validateTitle": "Validasi kitab",
   "editor.batchBooks.draftTitle": "Buat draf kitab",
   "editor.batchBooks.description": "Setiap kitab yang dicentang ikut seluruhnya. Untuk membatasi satu kitab ke satu pasal, buka kitab itu dan gunakan menu berkasnya.",

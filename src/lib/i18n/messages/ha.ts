@@ -1035,6 +1035,8 @@ export const ha: Catalog = {
   "editor.batchFile.confirmDraft": "Ku yi daftari",
   "editor.batchBooks.section": "Littattafai",
   "editor.batchBooks.goToCell": "Je zuwa ƙwaya",
+  "editor.batchBooks.workInBook": "{name} har yanzu yana buƙatar aiki",
+  "editor.batchBooks.afterImport": "Tabbatar da littattafan da aka shigo da su",
   "editor.batchBooks.validateTitle": "Ku tabbatar da littattafai",
   "editor.batchBooks.draftTitle": "Ku yi dandalin littattafai",
   "editor.batchBooks.description": "Kowane littafin da kuka zaɓa yana shiga gaba ɗaya. Don iyakance littafi zuwa babi ɗaya, ku buɗe littafin ku yi amfani da menu na fayil ɗinsa.",

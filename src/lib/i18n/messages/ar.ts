@@ -1035,6 +1035,8 @@ export const ar: Catalog = {
   "editor.batchFile.confirmDraft": "صياغة",
   "editor.batchBooks.section": "الأسفار",
   "editor.batchBooks.goToCell": "الانتقال إلى الخلية",
+  "editor.batchBooks.workInBook": "{name} لا يزال يحتاج إلى عمل",
+  "editor.batchBooks.afterImport": "التحقّق من الأسفار المستوردة",
   "editor.batchBooks.validateTitle": "التحقق من الأسفار",
   "editor.batchBooks.draftTitle": "مسودة الأسفار",
   "editor.batchBooks.description": "كل سفر تحدده يُدرَج كاملًا. لقصر سفر على أصحاح واحد، افتح ذلك السفر واستخدم قائمة ملفه.",

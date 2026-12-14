@@ -1034,6 +1034,8 @@ export const am: Catalog = {
   "editor.batchFile.confirmDraft": "ረቂቅ ያዘጋጁ",
   "editor.batchBooks.section": "መጻሕፍት",
   "editor.batchBooks.goToCell": "ወደ ሕዋስ ይሂዱ",
+  "editor.batchBooks.workInBook": "{name} አሁንም ሥራ ያስፈልገዋል",
+  "editor.batchBooks.afterImport": "ከውጭ የገቡ መጻሕፍትን ያረጋግጡ",
   "editor.batchBooks.validateTitle": "መጻሕፍትን ያረጋግጡ",
   "editor.batchBooks.draftTitle": "የመጻሕፍት ረቂቅ",
   "editor.batchBooks.description": "የመረጡት እያንዳንዱ መጽሐፍ በሙሉ ይገባል። አንድ መጽሐፍን ወደ አንድ ምዕራፍ ለመገደብ ያንን መጽሐፍ ከፍተው የፋይሉን ምናሌ ይጠቀሙ።",

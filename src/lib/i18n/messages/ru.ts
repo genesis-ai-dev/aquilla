@@ -1035,6 +1035,8 @@ export const ru: Catalog = {
   "editor.batchFile.confirmDraft": "Создать",
   "editor.batchBooks.section": "Книги",
   "editor.batchBooks.goToCell": "Перейти к ячейке",
+  "editor.batchBooks.workInBook": "{name} ещё требует доработки",
+  "editor.batchBooks.afterImport": "Подтвердить импортированные книги",
   "editor.batchBooks.validateTitle": "Подтвердить книги",
   "editor.batchBooks.draftTitle": "Черновики книг",
   "editor.batchBooks.description": "Каждая отмеченная книга входит целиком. Чтобы ограничить книгу одной главой, откройте её и воспользуйтесь меню файла.",

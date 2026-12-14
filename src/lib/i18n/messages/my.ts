@@ -1033,6 +1033,8 @@ export const my: Catalog = {
   "editor.batchFile.confirmDraft": "မူကြမ်းဆွဲရန်",
   "editor.batchBooks.section": "ကျမ်းများ",
   "editor.batchBooks.goToCell": "ဆဲလ်သို့ သွားပါ",
+  "editor.batchBooks.workInBook": "{name} တွင် လုပ်ဆောင်ရန် ကျန်နေသေးသည်",
+  "editor.batchBooks.afterImport": "တင်သွင်းထားသော ကျမ်းများကို အတည်ပြုပါ",
   "editor.batchBooks.validateTitle": "ကျမ်းများ အတည်ပြုရန်",
   "editor.batchBooks.draftTitle": "ကျမ်းများ မူကြမ်းရေးရန်",
   "editor.batchBooks.description": "ရွေးထားသော ကျမ်းတိုင်းကို တစ်အုပ်လုံး ထည့်သည်။ ကျမ်းတစ်အုပ်ကို အခန်းကြီးတစ်ခုတည်းသို့ ကန့်သတ်လိုလျှင် ထိုကျမ်းကို ဖွင့်ပြီး ဖိုင်မီနူးကို သုံးပါ။",

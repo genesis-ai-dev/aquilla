@@ -12,12 +12,14 @@ import type { PlaceGrantability } from "./grant-rules"
 const org = { type: "org" as const, id: "1", name: "Org" }
 const project = { type: "project" as const, id: "p1", name: "P" }
 const lane = { type: "lane" as const, id: "fr", name: "French" }
+const REF = "3f1c9a20b7e4d6f8a1c2b3d4"
 const leadOnP1: Record<string, PlaceGrantability> = { "project:p1": { ok: true, cap: 500 }, "lane:fr": { ok: true, cap: 500 }, "org:1": { ok: false, denial: "owner_only" } }
 
 describe("edit-access", () => {
   it("names an invite row by its People-lens id", () => {
-    expect(inviteRowId(org, [org], "invite:tok")).toBe("invite:org:tok")
-    expect(inviteRowId(lane, [org, project, lane], "invite:tok")).toBe("invite:project:p1:tok")
+    // A ref, as the Places tree writes it — 24 hex, not a token (AQU-2776).
+    expect(inviteRowId(org, [org], `invite:${REF}`)).toBe(`invite:org:${REF}`)
+    expect(inviteRowId(lane, [org, project, lane], `invite:${REF}`)).toBe(`invite:project:p1:${REF}`)
     expect(inviteRowId(project, [org, project], "42")).toBeNull()
   })
 

@@ -19,17 +19,18 @@
  * or a highlight nothing has wired a click to, passes there and fails here.
  */
 
-import { describe, it, expect, vi } from "vitest"
-import { fireEvent, render, screen } from "@testing-library/react"
+import { afterEach, describe, it, expect, vi } from "vitest"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { ReactNode } from "react"
 import { EditorTable } from "./EditorTable"
-import { Toaster } from "@/components/ui/toast"
+import { Toaster, toast } from "@/components/ui/toast"
+import { resetRuleCardForTests } from "@/lib/rules/open-rule-card"
 import { EditorActionsProvider } from "@/context/EditorActionsContext"
 import { CellStore } from "@/hooks/useActiveCellStore"
 import type { CellData } from "@/hooks/useCells"
 import type { CellRow } from "@/lib/sync/cells-read-types"
-import type { ProjectRecord } from "@/lib/parsers/types"
+import type { ProjectRecord, RuleInfraction, TranslationRule } from "@/lib/parsers/types"
 import type { Concept } from "@/lib/terminology/types"
 
 vi.mock("@/hooks/useDcsUpstreamCursor", () => ({
@@ -130,7 +131,33 @@ const PROJECT: ProjectRecord = {
   terminology: [SPIRIT],
 }
 
-function renderTable(valueHtml: string | null) {
+const RULE_ID = "term:concept-1:approved"
+
+/** The finding a translation without "Ruach" raises on "Spirit" (AQU-2659). */
+const FINDING = {
+  infractions: new Map<string, RuleInfraction[]>([
+    ["cell-1", [{
+      ruleId: RULE_ID,
+      cellId: "cell-1",
+      fileId: "file-1",
+      reason: "source-requires-target",
+      spans: [{ side: "source", start: 4, end: 10, matchedText: "Spirit" }],
+    }]],
+  ]),
+  rules: [{
+    id: RULE_ID,
+    name: "Term: Spirit",
+    description: "Use an approved rendering",
+    severity: "major",
+    source: "user",
+    scope: "project",
+    check: { type: "source-requires-target", sourcePattern: "Spirit", targetPattern: "Ruach" },
+    enabled: true,
+    createdAt: "2026-01-01T00:00:00Z",
+  }] satisfies TranslationRule[],
+}
+
+function renderTable(valueHtml: string | null, finding?: typeof FINDING) {
   const store = new CellStore()
   store.setRuntime({
     projectId: PROJECT.id, fileId: "file-1", username: "lead",
@@ -159,6 +186,8 @@ function renderTable(valueHtml: string | null) {
           cellLabelsEnabled={false}
           sourceTextDirection="ltr"
           targetTextDirection="ltr"
+          infractions={finding?.infractions}
+          rules={finding?.rules}
         />
       </EditorActionsProvider>
     </QueryClientProvider>,
@@ -170,6 +199,11 @@ function sourceTermHosts(): HTMLElement[] {
   const source = document.querySelector('[data-editor-cell-surface="source"]')
   return [...(source?.querySelectorAll<HTMLElement>("[data-source-term]") ?? [])]
 }
+
+afterEach(() => {
+  toast.close()
+  resetRuleCardForTests()
+})
 
 describe("EditorTable — key terms in a formatted source cell (AQU-1135)", () => {
   it("highlights the managed term in a source cell that carries inline markup", async () => {
@@ -207,6 +241,24 @@ describe("EditorTable — key terms in a formatted source cell (AQU-1135)", () =
     fireEvent.keyDown(host, { key: "Enter" })
 
     expect(await screen.findByText("Ruach")).toBeInTheDocument()
+  })
+
+  it("opens the lookup AND the rule card on a click of a term that has a finding (AQU-2659)", async () => {
+    // The finding's underline sits inside the term's highlight. It used to stop
+    // the click, so only the rule card opened — and the card says a rendering
+    // is missing, not which one.
+    renderTable(SOURCE_HTML, FINDING)
+    await screen.findByText(/came\./)
+    const underline = await waitFor(() => {
+      const found = sourceTermHosts()[0]?.querySelector<HTMLElement>(`[data-rule-id="${RULE_ID}"]`)
+      expect(found).toBeTruthy()
+      return found!
+    })
+
+    fireEvent.click(underline)
+
+    expect(await screen.findByText("Ruach")).toBeInTheDocument()
+    expect(await screen.findAllByRole("button", { name: /waive/i })).toHaveLength(1)
   })
 
   it("still highlights the term when the source cell is plain text", async () => {

@@ -1034,6 +1034,8 @@ export const ur: Catalog = {
   "editor.batchFile.confirmDraft": "مسودہ بنائیں",
   "editor.batchBooks.section": "کتابیں",
   "editor.batchBooks.goToCell": "خانے پر جائیں",
+  "editor.batchBooks.workInBook": "{name} پر ابھی مزید کام کی ضرورت ہے",
+  "editor.batchBooks.afterImport": "درآمد شدہ کتابوں کی توثیق کریں",
   "editor.batchBooks.validateTitle": "کتابوں کی تصدیق",
   "editor.batchBooks.draftTitle": "کتابوں کے مسودے",
   "editor.batchBooks.description": "جو کتاب آپ منتخب کرتے ہیں وہ پوری شامل ہوتی ہے۔ ایک کتاب کو ایک باب تک رکھنے کے لیے وہ کتاب کھولیں اور اس کے فائل مینو کا استعمال کریں۔",

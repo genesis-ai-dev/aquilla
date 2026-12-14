@@ -462,12 +462,6 @@ export function useQueueProgress(): QueueProgress {
   return useSyncExternalStore(subscribeProgress, () => progress, () => progress)
 }
 
-/** One value read off the progress. A select that returns a primitive
- *  re-renders only when that value changes, not on every tick. */
-export function useQueueProgressValue<T>(select: (progress: QueueProgress) => T): T {
-  return useSyncExternalStore(subscribeProgress, () => select(progress), () => select(progress))
-}
-
 export function getQueueProgress(): QueueProgress { return progress }
 
 /** Subscribe to the whole transport, scoped to one file's cells. The scoping

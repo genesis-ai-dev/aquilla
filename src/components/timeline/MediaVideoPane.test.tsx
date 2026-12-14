@@ -1270,12 +1270,20 @@ describe("MediaVideoPane", () => {
   // Import map D#14: the card printed the address the film was fetched from,
   // signed token and all. An imported film's card gives a reason, never it.
   it("never shows an imported film's signed address when it will not load", async () => {
-    render(<MediaVideoPane
-      src="frontier-audio://imported.mp4"
-      projectId="p1" fileId="f1" cells={[]}
-      session={{ username: "dev", jwt: "identity" } as FrontierSession}
-    />)
+    const pane = (
+      <MediaVideoPane
+        src="frontier-audio://imported.mp4"
+        projectId="p1" fileId="f1" cells={[]}
+        session={{ username: "dev", jwt: "identity" } as FrontierSession}
+      />
+    )
+    const view = render(pane)
     await waitFor(() => expect(screen.getByTestId("video-pane-media").getAttribute("src")).toContain("picture-token"))
+    // waitFor can see the signed address before the pane's new-film reset
+    // (which clears `failed`) has run. An error fired then is wiped when that
+    // reset lands, and the card never shows: a CI-only flake. A render runs
+    // the pending reset first, so the error below is the last word.
+    view.rerender(pane)
     fireEvent.error(screen.getByTestId("video-pane-media"))
     expect(screen.getByTestId("video-pane-error-reason")).toBeInTheDocument()
     expect(screen.getByTestId("tl-video-pane").textContent).not.toMatch(/picture-token|frontier-audio|\/audio\//)

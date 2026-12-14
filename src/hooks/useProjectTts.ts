@@ -11,7 +11,14 @@ import { useAccountAnalytics } from "@/hooks/useAccountAnalytics"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { patchProject } from "@/lib/store/project-index"
-import { clearProjectTts, loadProjectTts, saveProjectTts } from "@/lib/store/project-tts-store"
+import {
+  clearProjectTts,
+  loadProjectTts,
+  queueUnsentTtsOps,
+  saveProjectTts,
+  settleUnsentTtsOps,
+} from "@/lib/store/project-tts-store"
+import { diffTtsSettings, ttsOpsCover, type TtsOp } from "../../db/shared/tts-ops"
 import {
   assignedCastVoiceId, getVoiceLibrary, resolveVoice,
 } from "@/lib/audio/voices"
@@ -45,6 +52,12 @@ import { isHiddenCell } from "@/lib/cells/hidden"
  */
 export interface TtsSyncOutcome {
   rejected: boolean
+  /**
+   * AQU-2940: false when the edit did not reach the server (offline, a role
+   * that may not save voices, a failed request). Its ops then stay queued on
+   * this device and ride along with the next edit. Absent counts as delivered.
+   */
+  sent?: boolean
 }
 
 export interface ProjectTtsApi {
@@ -126,11 +139,16 @@ export function useProjectTts(
   projectId: string | null | undefined,
   serverSettings: ProjectTtsSettings | undefined,
   cells: readonly CellSummary[],
-  /** Persist voice profiles (minus apiKey) to the server settings blob so they
-   *  sync across devices. Fire-and-forget; localStorage stays the durable
-   *  client-owned source. */
+  /** Persist voice profiles (minus apiKey) to the server so they sync across
+   *  devices. Fire-and-forget; localStorage stays the durable client-owned
+   *  source. AQU-2940: `ops` is the same edit as the ops it amounts to, with
+   *  any earlier edit the server has not taken yet in front. A caller that can
+   *  send ops sends those and not the whole value: a rename is then one voice
+   *  on the wire, however large the cast is. `null` means the edit cannot be
+   *  said as ops, and the whole value has to be saved. */
   onSyncTts?: (
     tts: Omit<ProjectTtsSettings, "apiKey">,
+    ops: TtsOp[] | null,
   ) => void | Promise<TtsSyncOutcome | void>,
   /** Project target-language lane — fills OmniVoice voices that stored no tag. */
   targetLanguage?: string,
@@ -191,8 +209,12 @@ export function useProjectTts(
   // The durable write. Takes the WHOLE project-wide blob, already migrated —
   // `saveTts` builds that from a patch, and the OmniVoice migration below hands
   // over its rewritten copy without going through the patch rules.
+  //
+  // `syncOps` is for a write whose server-side change is not the difference
+  // between this device's previous copy and `next` (the OmniVoice migration,
+  // when it is the server's copy that needs rewriting).
   const writeSettings = useCallback(
-    async (next: ProjectTtsSettings) => {
+    async (next: ProjectTtsSettings, syncOps?: TtsOp[]) => {
       if (!projectId) return
       const previous = pendingRef.current ?? localTts ?? serverSettings
       const seq = ++writeSeqRef.current
@@ -214,8 +236,27 @@ export function useProjectTts(
         // the voice the server just refused and re-send it forever. Still not
         // awaited: saveTts resolves on the local write as it always has, and
         // the rollback lands when the answer does.
-        void Promise.resolve(onSyncTts(profiles))
+        //
+        // AQU-2940: the edit is also handed over as ops, what changed between
+        // the copy this write started from and `next`. They join whatever this
+        // device still owes the server, and are taken off that list when they
+        // are delivered, or when the server refuses the value: a refused op
+        // sent again with every later edit would refuse every later edit.
+        //
+        // An edit is sent as ops only when the ops say all of it. One that no
+        // op can name (a voice with no id, an entry that is not a voice id)
+        // is owed as the whole value instead, so nothing is sent as less than
+        // it was. `syncOps` is the server's own rewrite, not this device's
+        // before and after, and is taken as given.
+        const edit = syncOps ?? diffTtsSettings(previous, profiles)
+        const covered = syncOps !== undefined || ttsOpsCover(previous, profiles, edit)
+        const toSend = queueUnsentTtsOps(projectId, covered ? edit : null)
+        void Promise.resolve(onSyncTts(profiles, toSend))
           .then((outcome) => {
+            if (outcome?.rejected || outcome?.sent !== false) settleUnsentTtsOps(projectId, toSend)
+            // A whole value that did not arrive is still owed. A later one
+            // that did arrive may have settled it in the meantime.
+            else if (toSend === null) queueUnsentTtsOps(projectId, null)
             if (!outcome?.rejected) return
             if (writeSeqRef.current !== seq) return
             pendingRef.current = previous
@@ -301,7 +342,16 @@ export function useProjectTts(
     // tags, and going through `saveTts` would route its `defaultVoiceId` to one
     // lane's star (AQU-2038) — every voice in it is already stored, so there is
     // nothing for the lane stamping to do either (AQU-2037).
-    void writeSettings(settings)
+    //
+    // AQU-2940: when it is the SERVER's copy that still holds the old tags,
+    // the ops to send are the server's own rewrite. This device's copy may
+    // already be migrated, and then its own before/after says nothing changed.
+    void writeSettings(
+      settings,
+      serverNeedsWrite
+        ? diffTtsSettings(serverSettings, migrateOmnivoiceTtsSettings(serverSettings, { targetLanguage }))
+        : undefined,
+    )
   }, [projectId, rawSettings, serverSettings, settings, targetLanguage, writeSettings, analytics])
 
   const assignCells = useCallback(

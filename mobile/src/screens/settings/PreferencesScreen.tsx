@@ -138,7 +138,10 @@ export function PreferencesScreen() {
         },
         { label: 'Space used by Aquilla', row: <SettingRow icon="smartphone" label="Space used by Aquilla" right={spaceUsed} /> },
         { label: 'Kept on this phone', row: <SettingRow icon="hard-drive" label="Kept on this phone" sub={plural(Object.keys(session.kept).length, 'project', 'projects')} chevron onPress={() => nav.navigate('Data')} /> },
-        { label: 'Pretend there is no signal', row: <SettingRow icon="wifi-off" label="Pretend there is no signal" sub="To try working offline" value={session.pretendOffline} onChange={(v) => session.setPretendOffline(v)} /> },
+        // Test builds only (app/testBuild.ts): in a build for other people it can't be turned on by a mis-tap
+        ...(session.pretendAllowed
+          ? [{ label: 'Pretend there is no signal', row: <SettingRow icon="wifi-off" label="Pretend there is no signal" sub="To try working offline" value={session.pretendOffline} onChange={(v) => session.setPretendOffline(v)} /> }]
+          : []),
       ],
     },
   ]

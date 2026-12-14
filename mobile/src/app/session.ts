@@ -12,6 +12,7 @@ import { OUTBOX_KEY, PROJECT_KEY, ProjectStore, SETTINGS_KEY } from '../data/sto
 import type { ProjectData } from '../data/types'
 import { AUDIO_KEY, AUDIO_OUTBOX_KEY, AUDIO_SETTINGS_KEY, AudioStore, emptyAudio } from '../data/audio'
 import { makeSampleAudio } from '../data/sampleAudio'
+import { PRETEND_OFFLINE_SWITCH } from './testBuild'
 import { SampleAudioTransport } from '../data/transport'
 
 /** What the audio store needs from the phone (native/audio.ts); tests pass nothing. */
@@ -77,6 +78,8 @@ type Persisted = {
 }
 
 const KEY = 'aquilla.session.v1'
+/** Where "Pretend there is no signal" is kept across a restart (app/state.tsx writes it). */
+export const PRETEND_OFFLINE_KEY = 'aquilla.pretendOffline'
 /** Recordings in progress (path → where), and ones a killed app left behind, waiting for their project to open. */
 const RECORDING_KEY = 'aquilla.recordings.v1'
 export type Orphan = { path: string; format: 'wav' | 'compressed'; startedAt: number; sizeBytes: number }
@@ -114,8 +117,12 @@ export class SessionStore {
   server: AppServer
   /** False while the last request found no server. */
   isOnline = true
-  /** "Pretend there is no signal" (You → Demo and Connection and data). */
+  /** "Pretend there is no signal" (You → Testing, Preferences → Data). Only test builds can turn it on. */
   pretendOffline = false
+  /** Whether this build shows the pretend switches (app/testBuild.ts); tests turn it on. */
+  pretendAllowed = PRETEND_OFFLINE_SWITCH
+  /** The connection came back while the lists were already being read: read them again when that round ends. */
+  private refreshAgain = false
   isRefreshing = false
   listError: string | undefined
   progress: Record<string, FileSummary[]> = {}
@@ -158,6 +165,11 @@ export class SessionStore {
       if (ok !== this.isOnline) {
         this.isOnline = ok
         this.emit()
+        // Back online: Home's lists ("Lists as of 19 min ago") are read again now, not on the next tab change
+        if (ok && this.p.session && !this.pretendOffline) {
+          if (this.isRefreshing) this.refreshAgain = true
+          else void this.refresh()
+        }
       }
     })
   }
@@ -349,6 +361,10 @@ export class SessionStore {
     } finally {
       this.isRefreshing = false
       this.emit()
+      if (this.refreshAgain) {
+        this.refreshAgain = false
+        if (this.canReach) void this.refresh()
+      }
     }
   }
 
@@ -404,11 +420,25 @@ export class SessionStore {
   }
 
   setPretendOffline(on: boolean) {
+    // A build for other people has no such switch: nothing turns it on there
+    if (on && !this.pretendAllowed) return
     this.pretendOffline = on
     const t = this.project?.transportRef as { setOnline?: (v: boolean) => void } | undefined
     t?.setOnline?.(!on)
     this.emit()
     if (!on) void this.refresh()
+  }
+
+  /**
+   * At start: "Pretend there is no signal" lasts across a restart in a test build, so waiting edits stay waiting
+   * until it is switched off. A build without the switch drops a stored "on" (an older build's), whatever it says.
+   */
+  restorePretendOffline() {
+    if (!this.pretendAllowed) {
+      this.storage.remove(PRETEND_OFFLINE_KEY)
+      return
+    }
+    if (this.storage.get(PRETEND_OFFLINE_KEY) === '1') this.setPretendOffline(true)
   }
 
   // ---------------------------------------------------------------- the open project

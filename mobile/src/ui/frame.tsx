@@ -56,6 +56,9 @@ export function TabDock({ tab, onTab }: { tab: Tab | undefined; onTab: (t: Tab) 
   )
 }
 
+/** The strip while a test build pretends to be offline: what it says, then the tap's action. */
+export const PRETEND_STRIP_WORDS = ['Pretending to be offline ·', 'Turn off'] as const
+
 /**
  * The amber strip under the status bar while offline (q200). It takes its own height, so the screen moves down
  * rather than hiding under it. Says how many changes wait when a project is open.
@@ -64,7 +67,24 @@ export function OfflineStrip() {
   const p = usePalette()
   const session = useSession()
   const insets = useSafeAreaInsets()
-  if (session.canReach || !session.isSignedIn) return <View layout={{ height: insets.top }} />
+  if (!session.isSignedIn) return <View layout={{ height: insets.top }} />
+  // A test build's "Pretend to be offline": its own look (ink, not the real offline amber), and a tap turns it off
+  if (session.pretendOffline) {
+    return (
+      <View layout={{ paddingTop: insets.top }}>
+        <Pressable
+          onPress={() => session.setPretendOffline(false)}
+          style={{ background: p.inverse }}
+          layout={{ height: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+        >
+          <Icon name="flask-conical" size={15} color={p.onInverse} />
+          <T t="strip" color={p.onInverse}>{PRETEND_STRIP_WORDS[0]}</T>
+          <T t="strip" color={p.inverseLink}>{PRETEND_STRIP_WORDS[1]}</T>
+        </Pressable>
+      </View>
+    )
+  }
+  if (session.canReach) return <View layout={{ height: insets.top }} />
   const waiting = session.project?.waitingCount ?? 0
   return (
     <View layout={{ paddingTop: insets.top }}>

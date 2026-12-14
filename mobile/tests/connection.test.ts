@@ -198,7 +198,8 @@ describe('a real refresh', () => {
     const r = await session.refreshNow()
     expect(r.ok).toBe(false)
     expect(refetched).toBe(1)
-    // "Pretend to be offline" is reported, not hidden behind a spinner
+    // "Pretend to be offline" (test builds only) is reported, not hidden behind a spinner
+    session.pretendAllowed = true
     session.setPretendOffline(true)
     expect((await session.refreshNow()).ok).toBe(false)
     session.closeProject()

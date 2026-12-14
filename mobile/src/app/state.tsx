@@ -15,7 +15,7 @@ import type { AudioStore } from '../data/audio'
 import { ListenQueue, type ListenState } from '../data/listen'
 import { audio as nativeAudio, clearOrphanRecording, deleteFile, filePeaks, orphanRecording, player, recordingsDir, uploadFile, uploadFilePart } from '../native/audio'
 import { setFilePartUploader, setFileSizer, setFileUploader } from '../data/net'
-import { SessionStore, TEST_UPDATE_URL } from './session'
+import { PRETEND_OFFLINE_KEY, SessionStore, TEST_UPDATE_URL } from './session'
 import { linkAudioPrefs } from './audioPrefs'
 import { AdminState, useAdminState } from './admin'
 
@@ -117,8 +117,6 @@ export type App = {
   readonly store: ProjectStore
 }
 
-const PRETEND_OFFLINE_KEY = 'aquilla.pretendOffline'
-
 /** The whole app: the signed-in session (real server or the sample) and the open project. */
 export function createApp(): App {
   const { storage, isOnDisk } = openDeviceStorage()
@@ -196,8 +194,8 @@ export function createApp(): App {
   }
   const admin = new AdminState(storage, () => session.server, () => session.canReach, () => session.me?.username ?? '')
   let wasOnline = session.canReach
-  // "Pretend there is no signal" lasts across a restart, so waiting edits stay waiting until it is switched off
-  if (storage.get(PRETEND_OFFLINE_KEY) === '1') session.setPretendOffline(true)
+  // "Pretend there is no signal" lasts across a restart in a test build; a build for other people drops it
+  session.restorePretendOffline()
   let pretend = session.pretendOffline
   let wired: ProjectStore | undefined
   let listen: ListenQueue | undefined

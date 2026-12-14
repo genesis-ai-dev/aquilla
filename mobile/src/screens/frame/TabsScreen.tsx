@@ -391,7 +391,7 @@ function YouPage() {
       </Panel>
       <Section>Testing</Section>
       <Panel inset={52}>
-        {row('cloud-off', 'Pretend to be offline', 'Work keeps saving on the phone', () => session.setPretendOffline(!session.pretendOffline), { right: session.pretendOffline ? 'On' : 'Off' })}
+        {session.pretendAllowed ? row('cloud-off', 'Pretend to be offline', 'Work keeps saving on the phone', () => session.setPretendOffline(!session.pretendOffline), { right: session.pretendOffline ? 'On' : 'Off' }) : null}
         {row('bell', 'Show an example message', 'Every banner and prompt the app can show', () => nav.navigate('Messages'), { chevron: true })}
       </Panel>
       <View layout={{ marginTop: 14 }}>

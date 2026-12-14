@@ -12,6 +12,10 @@
 //     from the DB at mint — see resolveProjectRole).
 //   - Writes (POST /events): refused immediately by THIS check — the removed
 //     user's next flush 403s even with a still-valid token.
+//   - Writes that bypass POST /events (bulk import, batch publish, source
+//     upload + artifact bindings, audio and cell-attachment uploads/deletes):
+//     refused immediately too, through liveWriteGrantRefusal below
+//     ([Pen test 2026-12-14]).
 //   - Reads: bounded by the 15-minute token TTL (no per-read DB round-trip;
 //     matches the AQU-285 frozen-project reasoning in sync-token.ts).
 //   - Live WS session: ejected by the ProjectSync DO on the member-removed
@@ -41,6 +45,7 @@
 // user's membership rows say", exactly as before.
 
 import { resolveProjectRoleIncludingArchivedShared } from "../../../db/shared/project-roles"
+import type { SyncTokenClaims } from "../auth"
 
 export type MembershipCheck = "ok" | "revoked"
 
@@ -126,4 +131,48 @@ export async function checkProjectMembershipDetailed(
     )
     return { status: "ok", roleLevel: null }
   }
+}
+
+/**
+ * [Pen test 2026-12-14] The live membership re-check for every write route
+ * OTHER than POST /events.
+ *
+ * The contract at the top of this file says a removed member's writes are
+ * refused immediately. Until this helper only POST /events (events/route.ts)
+ * and the plan route kept that promise. The routes that write without going
+ * through POST /events — bulk import and batch publish (import-route.ts), the
+ * source upload and its artifact bindings (source-upload-route.ts), audio
+ * uploads (audio.ts, audio-multipart.ts) and cell attachments
+ * (cell-attachments.ts) — checked the token alone, so a Project Lead removed
+ * from a project could keep importing, re-binding and publishing files on it
+ * for the rest of the token's 15 minutes.
+ *
+ * Returns the refusal reason, or null when the write may proceed:
+ *   - `src: "platform"` and `support: true` tokens are exempt, as on
+ *     POST /events (see SyncTokenClaims; neither has membership rows).
+ *   - "membership revoked" when no grant path is left.
+ *   - "role downgraded since token was issued" when the LIVE role is below
+ *     `minRole`, the floor of the route asking. Deliberately the route's floor
+ *     and not the token's claimed role: a Project Lead lowered to Contributor
+ *     can still upload audio (floor 400), so refusing them until their token
+ *     expires would be friction with no security gain.
+ *   - Fails open (null) on a query error, like checkProjectMembershipDetailed.
+ *
+ * One indexed read per write request.
+ */
+export async function liveWriteGrantRefusal(
+  db: AquillaDb | undefined,
+  claims: Pick<SyncTokenClaims, "projectId" | "userId" | "src" | "support">,
+  minRole: number,
+): Promise<string | null> {
+  // No binding: unit fixtures only. Every deployed worker fails fast without
+  // HYPERDRIVE, so production always has a db here.
+  if (!db) return null
+  if (claims.src === "platform" || claims.support === true) return null
+  const membership = await checkProjectMembershipDetailed(db, claims.projectId, claims.userId)
+  if (membership.status === "revoked") return "membership revoked"
+  if (membership.roleLevel !== null && membership.roleLevel < minRole) {
+    return "role downgraded since token was issued"
+  }
+  return null
 }

@@ -5,6 +5,11 @@
 // upload never leaves a concept naming bytes that do not exist. A clip is read
 // with the token in a header and played from the fetched bytes, so no token
 // travels in a URL.
+//
+// A SUBSCRIBED term's clip (AQU-2825) lives under the termbase project, which
+// the reader is usually no member of. The read then names the termbase in the
+// path and the subscriber in `subscriberProjectId`, and sends the subscriber's
+// own token: the subscription is what licenses it, server-side.
 
 import { v7 as uuidv7 } from "uuid"
 import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
@@ -43,10 +48,11 @@ export function isPronunciationAudio(blob: Blob): boolean {
   return baseType(blob.type).startsWith("audio/")
 }
 
-function clipUrl(projectId: string, audioId: string): string {
+function clipUrl(projectId: string, audioId: string, subscriberProjectId?: string): string {
   return (
     `${syncWorkerHttpOrigin()}/api/v1/projects/${encodeURIComponent(projectId)}` +
-    `/term-audio/${encodeURIComponent(audioId)}`
+    `/term-audio/${encodeURIComponent(audioId)}` +
+    (subscriberProjectId ? `?subscriberProjectId=${encodeURIComponent(subscriberProjectId)}` : "")
   )
 }
 
@@ -68,9 +74,22 @@ export async function uploadPronunciationAudio(projectId: string, blob: Blob, jw
   return audioId
 }
 
-/** The clip's bytes. */
-export async function fetchPronunciationAudio(projectId: string, audioId: string, jwt: string): Promise<Blob> {
-  const res = await fetch(clipUrl(projectId, audioId), { headers: { Authorization: `Bearer ${jwt}` } })
+/**
+ * The clip's bytes.
+ *
+ * `projectId` is the project the clip is STORED under — the termbase's, for a
+ * subscribed term. Pass the reader's own project as `subscriberProjectId`
+ * then, and `jwt` stays the token for that project (AQU-2825).
+ */
+export async function fetchPronunciationAudio(
+  projectId: string,
+  audioId: string,
+  jwt: string,
+  options?: { subscriberProjectId?: string },
+): Promise<Blob> {
+  const res = await fetch(clipUrl(projectId, audioId, options?.subscriberProjectId), {
+    headers: { Authorization: `Bearer ${jwt}` },
+  })
   if (!res.ok) {
     throw new PronunciationAudioError(res.status, `pronunciation read failed: HTTP ${res.status}`)
   }

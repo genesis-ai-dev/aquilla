@@ -29,6 +29,7 @@ import { verifyDocScope, verifySyncToken, verifyTokenForProject, type SyncTokenC
 import type { EventKind, RawEvent } from './types'
 import { youTubeVideoId } from '../../../src/lib/video/youtube'
 import { ROLE, requiredRoleFor } from './role-policy'
+import { liveWriteGrantRefusal } from './membership'
 import { audioEventRefusal, STORED_TAKE_COLUMNS, type StoredTake } from './audio-event-rules'
 import { loadTargetLanes } from './lane-read-wall'
 import { laneReadWallEnabled } from '../../../src/lib/lanes/write-wall'
@@ -383,6 +384,9 @@ async function handleBatchPublishRequest(
   if (auth.claims.role < ROLE.PROJECT_LEAD) {
     return withCors(new Response('role too low for batch publish', { status: 403 }), request)
   }
+  // [Pen test 2026-12-14] Still a member NOW, not only at mint time.
+  const revoked = await liveWriteGrantRefusal(db, auth.claims, ROLE.PROJECT_LEAD)
+  if (revoked) return withCors(new Response(revoked, { status: 403 }), request)
 
   let body: { files?: unknown; clientTs?: unknown }
   try {
@@ -569,6 +573,15 @@ export async function handleBulkImportRequest(
       return withCors(new Response('role too low for source import', { status: 403 }), request)
     }
   }
+  // [Pen test 2026-12-14] Still a member NOW, not only at mint time. The floor
+  // is the one this request actually cleared above: Project Lead, or
+  // Contributor on the extension-data path.
+  const revoked = await liveWriteGrantRefusal(
+    db,
+    auth.claims,
+    auth.claims.role >= ROLE.PROJECT_LEAD ? ROLE.PROJECT_LEAD : ROLE.CONTRIBUTOR,
+  )
+  if (revoked) return withCors(new Response(revoked, { status: 403 }), request)
   if (body.video !== undefined) {
     const video = body.video
     const videoId = typeof video.coreMediaUrl === 'string' ? youTubeVideoId(video.coreMediaUrl) : null

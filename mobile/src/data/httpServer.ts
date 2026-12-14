@@ -9,8 +9,8 @@
 //     server says so. No websocket yet: the phone asks when it syncs (on every change, and every 30 s while a
 //     project is open), which suits weak networks better than holding a socket open.
 
-import { commentFromRecord, commentSig, fromWireMentions, mentionsUser, eventsFor, fileFromRows, lineIdOf, plain, splitLineId, type CellRow, type CommentRecord, type ServerCell } from './cells'
-import { checkConnection, hash53, jwtClaims, onReach, request, stableId, uuidv7 } from './net'
+import { commentFromRecord, commentSig, fromWireMentions, mentionsUser, eventsFor, fileFromRows, lineIdOf, plain, splitLineId, type CellRow, type CommentRecord, type FileMeta, type ServerCell } from './cells'
+import { checkConnection, hash53, jwtClaims, onReach, request, stableId, uuidv7, within } from './net'
 import { HttpAdmin } from './admin'
 import { HttpOrg } from './org'
 import { ServerAgent } from './agentApi'
@@ -31,9 +31,9 @@ import {
   type Session,
 } from './server'
 import type { KeyValueStorage } from './storage'
-import type { AudioTransport, PushResult, SyncTransport } from './transport'
+import type { AudioTransport, FileLines, PushResult, SyncTransport } from './transport'
 import { HttpAudioTransport } from './httpAudio'
-import type { Line, OutboxEntry, Person, ProjectData, ProjectPolicy } from './types'
+import type { FileInfo, Line, OutboxEntry, Person, ProjectData, ProjectPolicy } from './types'
 
 const SERVER_STATE_KEY = 'aquilla.serverstate.v1'
 /** Unfinished source imports, so a retry carries on into the same file (importSource). */
@@ -424,65 +424,46 @@ export class HttpServer implements AppServer {
 
   // ---------------------------------------------------------------- download
 
-  /** Files finished in a download that was cut off, so trying again carries on instead of starting over. */
-  private partial = new Map<string, Map<string, ReturnType<typeof fileFromRows> & { seq: number; epoch: string | number }>>()
-
+  /**
+   * Opens a project from the server: its record and its file list, nothing more. The files' lines come after, one
+   * file at a time (HttpSyncTransport.loadFile), so the list shows as soon as the server has said what is in the
+   * project and a tapped file opens without waiting for the rest. It used to read every line of every file before
+   * showing anything; on a big project or a slow server the screen sat on "Getting the file list" (Sam, Dec 14, on
+   * the dev server).
+   */
   async downloadProject(projectId: string, onProgress?: (p: DownloadProgress) => void, storage?: KeyValueStorage): Promise<DownloadedProject> {
-    const rec = await request<WireProject & { commentCreateMinRole?: number; commentResolveMinRole?: number }>(`${this.identityBase}/api/v2/projects/${encodeURIComponent(projectId)}`, { token: this.token })
-    const files = await this.listFiles(projectId)
-    const done = this.partial.get(projectId) ?? new Map()
-    this.partial.set(projectId, done)
-    let comments: CommentRecord[] = []
-    try {
-      comments = await this.comments(projectId)
-    } catch {
-      // Comments come in on the next sync; the text matters more
-    }
-    let i = 0
-    for (const f of files) {
-      onProgress?.({ done: i, total: files.length, what: f.name })
-      if (!done.has(f.fileId)) {
-        const { rows, seq, epoch } = await this.fileCells(projectId, f.fileId)
-        const meta = { fileId: f.fileId, name: f.name, sourceLanguage: f.declaredSourceLanguage ?? '', targetLanguage: f.declaredTargetLanguage ?? '' }
-        done.set(f.fileId, { ...fileFromRows(meta, rows, comments), seq, epoch })
-      }
-      i += 1
-    }
-    onProgress?.({ done: files.length, total: files.length, what: '' })
+    onProgress?.({ done: 0, total: 1, what: '' })
+    const [rec, files] = await Promise.all([
+      request<WireProject & { commentCreateMinRole?: number; commentResolveMinRole?: number }>(`${this.identityBase}/api/v2/projects/${encodeURIComponent(projectId)}`, { token: this.token }),
+      this.listFiles(projectId),
+    ])
     const data: ProjectData = { id: projectId, name: rec.data.name, people: [], files: {}, chapters: {}, lines: {}, otherBibles: [] }
-    const state: ServerState = { cells: {}, cursors: {}, files: [], commentsSeen: comments.map((c) => c.commentId) }
+    for (const f of files) data.files[f.fileId] = placeholderFile(f)
     const people = new Map<string, Person>()
-    const myRole = roleFromWire(rec.data.role?.name, rec.data.role?.level)
-    people.set(this.username, { id: this.username, name: this.username, role: myRole })
-    for (const f of files) {
-      const part = done.get(f.fileId)
-      if (!part) continue
-      data.files[f.fileId] = part.file
-      Object.assign(data.chapters, part.chapters)
-      Object.assign(data.lines, part.lines)
-      Object.assign(state.cells, part.server)
-      state.cursors[f.fileId] = { seq: part.seq, epoch: part.epoch }
-      state.files.push(f.fileId)
-      for (const l of Object.values(part.lines) as Line[]) {
-        for (const v of [...l.validations.map((x) => x.by), ...l.history.map((h) => h.author), ...l.comments.map((c) => c.author)]) {
-          if (v !== 'ai' && v !== 'someone' && !people.has(v)) people.set(v, { id: v, name: v, role: 'contributor' })
-        }
-      }
-    }
-    // Everyone in the project with their real roles (for @mentions and names), when this person may see the list
-    try {
-      for (const m of await this.admin.members(projectId)) {
-        if (m.username === this.username) continue
-        people.set(m.username, { id: m.username, name: m.username, role: m.role })
-      }
-    } catch {
-      // Below the role that sees the member list: names come from who wrote and checked lines
-    }
+    people.set(this.username, { id: this.username, name: this.username, role: roleFromWire(rec.data.role?.name, rec.data.role?.level) })
+    // Everyone in the project with their real roles (for @mentions and names), when this person may see the list;
+    // and the project's rules. Neither holds the list up for long: either can come in on the next sync.
+    const [members, settings] = await Promise.all([
+      within(this.admin.members(projectId), 15_000).catch(() => []),
+      within(this.admin.settings(projectId), 15_000).then((r) => r.settings).catch(() => undefined),
+    ])
+    for (const m of members) if (m.username !== this.username) people.set(m.username, { id: m.username, name: m.username, role: m.role })
     data.people = [...people.values()]
-    data.policy = rulesFrom(rec.data, await this.admin.settings(projectId).then((r) => r.settings).catch(() => undefined)).policy
+    data.policy = rulesFrom(rec.data, settings).policy
+    const state: ServerState = { cells: {}, cursors: {}, files: [], commentsSeen: [] }
     storage?.set(SERVER_STATE_KEY, JSON.stringify(state))
-    this.partial.delete(projectId)
+    onProgress?.({ done: 1, total: 1, what: '' })
     return { data, meId: this.username }
+  }
+
+  /** One file's lines and their comments, read from the server (HttpSyncTransport.loadFile keeps them). */
+  async downloadFile(projectId: string, meta: FileMeta) {
+    const [cells, comments] = await Promise.all([
+      this.fileCells(projectId, meta.fileId),
+      // Comments come in on the next sync if they don't now; the text matters more
+      this.comments(projectId, meta.fileId).catch(() => [] as CommentRecord[]),
+    ])
+    return { ...fileFromRows(meta, cells.rows, comments), seq: cells.seq, epoch: cells.epoch, commentIds: comments.map((c) => c.commentId) }
   }
 
   async projectRules(projectId: string): Promise<ProjectRules> {
@@ -553,6 +534,19 @@ export function rulesFrom(rec: { role?: { level: number; name: string }; comment
     ...(typeof s.validationCountAudio === 'number' && s.validationCountAudio > 0 ? { approvalsNeeded: s.validationCountAudio } : {}),
   }
   return { role: roleFromWire(rec.role?.name, rec.role?.level), policy, audio }
+}
+
+/** A file in the list before its lines are on the phone: its name and languages, no chapters yet. */
+export function placeholderFile(f: WireFile): FileInfo {
+  return {
+    id: f.fileId,
+    book: f.name.replace(/\.[a-z0-9]{1,5}$/i, ''),
+    targetBook: f.name.replace(/\.[a-z0-9]{1,5}$/i, ''),
+    sourceLanguage: f.declaredSourceLanguage || 'Source',
+    targetLanguage: f.declaredTargetLanguage || 'Translation',
+    chapterIds: [],
+    sizeBytes: 0,
+  }
 }
 
 function projectFromWire(p: WireProject): ProjectSummary {
@@ -694,6 +688,28 @@ export class HttpSyncTransport implements SyncTransport {
     return this.state.files
   }
 
+  /** Files in the project's list whose lines aren't on this phone yet (they come in one at a time: loadFile). */
+  pendingFiles(data: ProjectData): string[] {
+    const have = new Set(this.state.files)
+    return Object.keys(data.files).filter((id) => !have.has(id))
+  }
+
+  /**
+   * Reads one file's lines (and their comments) from the server and keeps the server's copy of them, so its lines
+   * sync from now on. Resolves to the lines for the store (ProjectStore.addFileLines).
+   */
+  async loadFile(fileId: string, info: FileInfo): Promise<FileLines> {
+    const meta: FileMeta = { fileId, name: info.targetBook || info.book, sourceLanguage: info.sourceLanguage === 'Source' ? '' : info.sourceLanguage, targetLanguage: info.targetLanguage === 'Translation' ? '' : info.targetLanguage }
+    const part = await this.server.downloadFile(this.projectId, meta)
+    if (!this.unReach) throw new Error('The project was closed.')
+    Object.assign(this.state.cells, part.server)
+    this.state.cursors[fileId] = { seq: part.seq, epoch: part.epoch }
+    if (!this.state.files.includes(fileId)) this.state.files.push(fileId)
+    this.state.commentsSeen = [...new Set([...(this.state.commentsSeen ?? []), ...part.commentIds])]
+    this.save()
+    return { file: part.file, chapters: part.chapters, lines: part.lines }
+  }
+
   lineIdsOf(fileId: string): string[] {
     return Object.keys(this.state.cells).filter((id) => this.state.cells[id]!.fileId === fileId)
   }
@@ -794,9 +810,10 @@ export class HttpSyncTransport implements SyncTransport {
     } catch (e) {
       if (e instanceof ServerError && e.kind === 'offline') throw e
     }
-    this.state.cells = next.cells
-    this.state.cursors = next.cursors
-    this.state.commentsSeen = next.commentsSeen
+    // Kept over what is here now: a file whose lines came in while this round ran (loadFile) stays
+    this.state.cells = { ...this.state.cells, ...next.cells }
+    this.state.cursors = { ...this.state.cursors, ...next.cursors }
+    this.state.commentsSeen = [...new Set([...(this.state.commentsSeen ?? []), ...(next.commentsSeen ?? [])])]
     this.commentsResync = next.commentsResync
     this.save()
     return { accepted, remote, refused }

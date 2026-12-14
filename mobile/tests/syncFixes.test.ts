@@ -60,6 +60,8 @@ describe('pull cursor (finding 1)', () => {
       if (url.includes('/sync-token')) return { status: 200, body: { token: 'tok', expiresIn: 900 } }
       if (url.includes('/cells?paired=1&since=10')) return { status: 200, body: { cells: [{ cellId: 'GEN 1:1', side: 'target', value: 'alice’s words', eventId: 'ev-alice', lastEditor: 'alice', lastEditAt: 5, validated: false, type: null, canonicalRef: null, sourceEventId: 's1' }], changedCellIds: ['GEN 1:1'], maxServerSeq: 12, projectEpoch: 'e' } }
       if (url.includes('/comments')) return commentsDrop ? 'drop' : { status: 200, body: { comments: [] } }
+      // The signal is gone, so the server's /health doesn't answer either (a dropped request alone isn't offline)
+      if (url.endsWith('/health') && commentsDrop) return 'drop'
       return { status: 404, body: 'no' }
     })
     const { t, storage } = transport()

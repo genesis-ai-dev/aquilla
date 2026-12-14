@@ -64,7 +64,7 @@ export function canUploadParts() {
 export async function uploadFilePartTo(url: string, path: string, offset: number, length: number, contentType: string, token: string): Promise<unknown> {
   if (!filePartUploader) throw new ServerError('Sending a file in parts isn’t set up here.', 'refused', 0)
   const r = await filePartUploader({ url, method: 'PUT', path, offset, length, contentType, authorization: `Bearer ${token}` })
-  answerOf(r)
+  await answerOf(r)
   try {
     return JSON.parse(r.body)
   } catch {
@@ -82,10 +82,11 @@ export async function uploadFileTo(url: string, path: string, contentType: strin
 }
 
 /** A native upload's answer as the app's rules: -1 = the file isn't on the phone (refused, not offline). */
-function answerOf(r: { status: number; body: string }): void {
+async function answerOf(r: { status: number; body: string }): Promise<void> {
   if (r.status < 0) throw new ServerError(r.body || 'The recording’s file is missing on this phone.', 'refused', 0)
   if (r.status === 0) {
-    reached(false)
+    await noAnswer()
+    if (isOnlineNow()) throw new ServerError('The server didn’t answer in time.', 'failed')
     throw new ServerError('No connection to the server.', 'offline')
   }
   reached(true)
@@ -110,6 +111,23 @@ function reached(ok: boolean) {
   if (ok) stopProbing()
   else startProbing()
   for (const l of [...reachListeners]) l(ok)
+}
+
+/**
+ * A request got no answer (the network failed, or it ran out of time). That alone doesn't make the phone offline: a
+ * slow or broken route on a server that is otherwise up used to flip the app offline, and the probe's /health then
+ * flipped it straight back, so the offline strip flickered while a project opened (Sam, Dec 14, on the dev server).
+ * Offline is only when the server's /health doesn't answer either. With no /health to ask (the sample, tests that set
+ * none) the failed request is the only sign there is.
+ */
+async function noAnswer(): Promise<void> {
+  if (!probeUrl) {
+    reached(false)
+    return
+  }
+  // Already offline: the probe is asking on its own schedule; asking again here would only push its next try back
+  if (!lastReach) return
+  await checkConnection()
 }
 
 // ---- Reachability: once a request finds no server, a small probe asks again on its own with a growing wait, so one
@@ -138,6 +156,15 @@ export function within<T>(work: Promise<T>, ms: number, controller?: AbortContro
     ;(timer as { unref?: () => void }).unref?.()
   })
   return Promise.race([work, late]).finally(() => clearTimeout(timer))
+}
+
+let lastReach = true
+onReach((ok) => {
+  lastReach = ok
+})
+/** Whether the last word from the network was that the server answers. */
+function isOnlineNow() {
+  return lastReach
 }
 
 /** Whether the probe is set up (a signed-in server; the sample has none). */
@@ -262,8 +289,10 @@ export async function request<T>(url: string, o: RequestOptions = {}): Promise<{
         }
         throw e
       }
-      reached(false)
-      last = new ServerError('No connection to the server.', 'offline')
+      // No answer: offline only if the server's /health doesn't answer either. When it does, this one request is
+      // slow or broken (worth another try), not the connection.
+      await noAnswer()
+      last = isOnlineNow() ? new ServerError('The server didn’t answer in time.', 'failed') : new ServerError('No connection to the server.', 'offline')
     }
   }
   throw last ?? new ServerError('No connection to the server.', 'offline')

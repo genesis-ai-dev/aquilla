@@ -39,8 +39,17 @@ export async function openPlace(nav: Nav, session: SessionStore, ui: UiStore, pl
   if (!place.fileId && !place.chapterId && !place.lineId) return
   const store = await session.openProject(place.projectId)
   if (!store) return
-  let fileId = place.fileId
+  let fileId = place.fileId ?? (place.lineId?.includes('|') ? place.lineId.slice(0, place.lineId.indexOf('|')) : undefined)
   let chapterId = place.chapterId
+  // Its lines may not be on the phone yet (a real project opens with its file list first): read them now
+  if (fileId && store.project.files[fileId] && store.fileState(fileId).kind !== 'ready') {
+    ui.toast('Getting this file’s lines…')
+    const r = await store.loadFile(fileId)
+    if (!r.ok) {
+      ui.toast(r.reason)
+      return
+    }
+  }
   if (place.lineId) {
     const line = store.line(place.lineId)
     if (line) {

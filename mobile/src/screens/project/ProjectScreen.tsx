@@ -105,8 +105,16 @@ function ProjectBody({ projectId }: { projectId: string }) {
   const later = (what: string) => uiStore.toast(`The project is still downloading; ${what} once it’s here.`)
   const me = session.me
 
-  const openFile = (fileId: string, chapterId?: string) => {
+  const openFile = async (fileId: string, chapterId?: string) => {
     if (!store) return
+    // A file whose lines aren't on the phone yet: read them now (ahead of the rest), then open it
+    const st = store.fileState(fileId)
+    if (st.kind !== 'ready') {
+      if (st.kind !== 'loading') uiStore.toast('Getting this file’s lines…')
+      const r = await store.loadFile(fileId)
+      if (!r.ok) return uiStore.toast(r.reason)
+      if (session.project !== store) return
+    }
     const ch = chapterId ?? firstOpenChapter(store, fileId)
     if (!ch) return uiStore.toast('This file has no lines yet.')
     showChapter(session, uiStore, store, fileId, ch)
@@ -168,14 +176,23 @@ function ProjectBody({ projectId }: { projectId: string }) {
                       }
                       const expanded = openFiles[f.id]
                       const many = f.chapterIds.length > 1
+                      const st = store.fileState(f.id)
+                      const sub =
+                        st.kind === 'loading'
+                          ? 'Downloading its lines…'
+                          : st.kind === 'waiting'
+                            ? 'Lines come next · tap to get them now'
+                            : st.kind === 'failed'
+                              ? `${st.message} Tap to try again.`
+                              : `${many ? `${f.chapterIds.length} chapters · ` : ''}${n ? Math.round((v / n) * 100) : 0}% validated`
                       return (
                         <View key={f.id}>
                           <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
-                            <Pressable onPress={() => openFile(f.id)} layout={{ flex: 1, minWidth: 0, paddingVertical: 12, paddingLeft: 16, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+                            <Pressable onPress={() => void openFile(f.id)} layout={{ flex: 1, minWidth: 0, paddingVertical: 12, paddingLeft: 16, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
                               <Icon name="file-text" size={22} color={p.blue} />
                               <View layout={{ flex: 1, minWidth: 0 }}>
                                 <T t="fileTitle" color={p.ink} numberOfLines={1}>{f.targetBook || f.book}</T>
-                                <T t="listSub" color={p.quiet} numberOfLines={1} layout={{ marginTop: 2 }}>{`${many ? `${f.chapterIds.length} chapters · ` : ''}${n ? Math.round((v / n) * 100) : 0}% validated`}</T>
+                                <T t="listSub" color={st.kind === 'failed' ? p.amber : p.quiet} numberOfLines={2} layout={{ marginTop: 2 }}>{sub}</T>
                               </View>
                             </Pressable>
                             {/* Its chapters open in place; ⋯ holds the file's details */}
@@ -192,7 +209,7 @@ function ProjectBody({ projectId }: { projectId: string }) {
                             ? f.chapterIds.map((c) => {
                                 const st = store.chapterStats(c)
                                 return (
-                                  <Pressable key={c} onPress={() => openFile(f.id, c)} layout={{ minHeight: 48, paddingLeft: 52, paddingRight: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                                  <Pressable key={c} onPress={() => void openFile(f.id, c)} layout={{ minHeight: 48, paddingLeft: 52, paddingRight: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                                     <T t="row" color={p.ink} numberOfLines={1} layout={{ flex: 1, minWidth: 0 }}>{store.chapter(c).targetTitle || store.chapter(c).title}</T>
                                     <T t="rowSub" color={st.validated === st.total && st.total ? p.leaf : p.quiet}>{`${st.validated}/${st.total}`}</T>
                                     <ProgressBar done={st.validated} waiting={0} total={st.total} width={60} />

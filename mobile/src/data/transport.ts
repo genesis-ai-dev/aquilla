@@ -9,7 +9,7 @@
 // reason. Keep new members optional and keep push() the one place waiting changes are sent.
 
 import type { AudioOutboxEntry, Take } from './audio'
-import type { Line, OutboxEntry, ProjectData } from './types'
+import type { Chapter, FileInfo, Line, OutboxEntry, ProjectData } from './types'
 import type { AgentBackend } from './agentApi'
 import { toOrrin } from './orrin'
 
@@ -28,6 +28,9 @@ export type PushResult = {
    */
   refused?: { lineId: string; reason: string; textSaved?: boolean }[]
 }
+
+/** One file's lines, read from the server after the project opened (SyncTransport.loadFile). */
+export type FileLines = { file: FileInfo; chapters: Record<string, Chapter>; lines: Record<string, Line> }
 
 export interface SyncTransport {
   /** False when there is no connection; the store then keeps changes in its outbox. */
@@ -52,6 +55,13 @@ export interface SyncTransport {
   recheck?(): Promise<boolean>
   /** The project was closed: stop listening to the network (a closed project must never sync again). */
   dispose?(): void
+  /**
+   * Files in the list whose lines aren't on the phone yet. Optional: a transport without it (the sample) has every
+   * line from the start.
+   */
+  pendingFiles?(data: ProjectData): string[]
+  /** Reads one of those files' lines from the server (ProjectStore.loadFile). */
+  loadFile?(fileId: string, info: FileInfo): Promise<FileLines>
 }
 
 /**

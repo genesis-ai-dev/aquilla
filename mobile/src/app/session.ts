@@ -4,7 +4,7 @@
 // them when the server answers.
 
 import { HttpServer } from '../data/httpServer'
-import { canProbe, checkConnection, onReach, setProbeUrl } from '../data/net'
+import { canProbe, checkConnection, onReach, setProbeUrl, within } from '../data/net'
 import { SampleServer, SAMPLE_PROJECT_ID } from '../data/sampleServer'
 import { ServerError, type AppServer, type Assignment, type FileSummary, type Invitation, type NewSourceFile, type Notice, type OrgSummary, type Place, type ProjectSummary, type Session } from '../data/server'
 import type { KeyValueStorage } from '../data/storage'
@@ -106,6 +106,8 @@ export type OpenState =
   | { kind: 'open'; projectId: string }
 
 export class SessionStore {
+  /** How long opening a project (its record and file list) may take before the page says so and offers Try again. */
+  static OPEN_LIMIT_MS = 60_000
   private p: Persisted
   private listeners = new Set<() => void>()
   private revision = 0
@@ -449,19 +451,38 @@ export class SessionStore {
       this.open = { kind: 'downloading', projectId, done: 0, total: 1, what: '' }
       this.emit()
       try {
-        const d = await this.server.downloadProject(
-          projectId,
-          (pr) => {
-            this.open = { kind: 'downloading', projectId, done: pr.done, total: pr.total, what: pr.what }
-            this.emit()
-          },
-          storage,
+        // The record and the file list only (each file's lines come after, loadAllFiles below), under one time
+        // limit: the page never waits on a server that doesn't answer
+        const d = await within(
+          this.server.downloadProject(
+            projectId,
+            (pr) => {
+              if (this.open.kind !== 'downloading' || this.open.projectId !== projectId) return
+              this.open = { kind: 'downloading', projectId, done: pr.done, total: pr.total, what: pr.what }
+              this.emit()
+            },
+            storage,
+          ),
+          SessionStore.OPEN_LIMIT_MS,
         )
         data = d.data
         meId = d.meId
       } catch (e) {
-        const offline = e instanceof ServerError && e.kind === 'offline'
-        this.open = { kind: 'failed', projectId, message: offline ? 'The connection dropped while downloading. Try again; it carries on where it stopped.' : e instanceof Error ? e.message : 'The project didn’t download.', isOffline: offline }
+        if (this.open.kind !== 'downloading' || this.open.projectId !== projectId) return undefined
+        const offline = (e instanceof ServerError && e.kind === 'offline') || !this.canReach
+        const late = !(e instanceof ServerError) && e instanceof Error && e.message === 'No answer in time'
+        this.open = {
+          kind: 'failed',
+          projectId,
+          message: offline
+            ? 'The connection dropped while opening this project. Try again when you have signal.'
+            : late || (e instanceof ServerError && e.kind === 'failed')
+              ? 'The server didn’t send this project’s file list in time. Try again.'
+              : e instanceof Error && e.message
+                ? `This project didn’t open: ${e.message}`
+                : 'This project didn’t open. Try again.',
+          isOffline: offline,
+        }
         this.emit()
         return undefined
       }
@@ -493,6 +514,8 @@ export class SessionStore {
     }, 30_000)
     void store.syncNow().then(() => audio.pull())
     void this.refreshRules(projectId, store, audio)
+    // Each file's lines, one at a time, while the list is already on screen (a tapped file goes first)
+    void store.loadAllFiles()
     this.emit()
     return store
   }

@@ -5,7 +5,7 @@
 import { can, whyNot, type Action } from './permissions'
 import type { KeyValueStorage } from './storage'
 import { atLeast } from './server'
-import { uuidv7 } from './net'
+import { uuidv7, within } from './net'
 import type { SyncTransport } from './transport'
 import {
   defaultSettings,
@@ -160,7 +160,11 @@ export class ProjectStore {
     this.lastSyncedAt = this.now()
     this.unConnectivity = transport.onConnectivityChange((isOnline) => {
       this.emit()
-      if (isOnline) this.scheduleSync(0)
+      if (isOnline) {
+        this.scheduleSync(0)
+        // Files whose lines hadn't come in yet carry on
+        void this.loadAllFiles()
+      }
     })
   }
 
@@ -393,6 +397,108 @@ export class ProjectStore {
     }
     const pct = (n: number) => (total === 0 ? 0 : Math.round((n / total) * 100))
     return { total, validatedPct: pct(validated), translatedPct: pct(translated), health: total === 0 ? 0 : Math.round(health / total), untranslated: total - translated }
+  }
+
+  // ---------------------------------------------------------------- files whose lines come after the list
+
+  private fileLoads = new Map<string, Promise<Result>>()
+  private fileFailures = new Map<string, string>()
+  private loadingAll = false
+
+  /**
+   * Whether a file's lines are on the phone: 'ready', 'waiting' (in the list, not read yet), 'loading', or 'failed'
+   * with why. A real project opens with its file list only and reads each file's lines after (loadAllFiles), so the
+   * list never waits for every line of every file.
+   */
+  fileState(fileId: string): { kind: 'ready' } | { kind: 'waiting' } | { kind: 'loading' } | { kind: 'failed'; message: string } {
+    if (this.fileLoads.has(fileId)) return { kind: 'loading' }
+    const failed = this.fileFailures.get(fileId)
+    if (failed) return { kind: 'failed', message: failed }
+    return this.pendingFiles().includes(fileId) ? { kind: 'waiting' } : { kind: 'ready' }
+  }
+
+  /** Files in the list whose lines aren't on the phone yet. */
+  pendingFiles(): string[] {
+    return this.transport.pendingFiles?.(this.data) ?? []
+  }
+
+  /** How long one file may take to come in before it counts as failed (each page of it has its own limit too). */
+  static FILE_LOAD_LIMIT_MS = 180_000
+
+  /**
+   * Reads one file's lines now (a tapped file goes ahead of the rest). Resolves when they are on the phone, or with
+   * why not; a second call while it is on the way waits for the same read.
+   */
+  loadFile(fileId: string): Promise<Result> {
+    const going = this.fileLoads.get(fileId)
+    if (going) return going
+    const info = this.data.files[fileId]
+    if (!info || !this.transport.loadFile || !this.pendingFiles().includes(fileId)) return Promise.resolve({ ok: true })
+    if (!this.transport.isOnline) return Promise.resolve({ ok: false, reason: 'This file’s lines aren’t on this phone yet. They come in when you’re back online.' })
+    this.fileFailures.delete(fileId)
+    const run = (async (): Promise<Result> => {
+      try {
+        const part = await within(this.transport.loadFile!(fileId, info), ProjectStore.FILE_LOAD_LIMIT_MS)
+        if (this.disposed) return { ok: false, reason: 'The project was closed.' }
+        this.addFileLines(part)
+        return { ok: true }
+      } catch (e) {
+        const reason = !this.transport.isOnline
+          ? 'The connection dropped. It carries on when you’re back online.'
+          : e instanceof Error && e.message && e.message !== 'No answer in time'
+            ? e.message
+            : 'The server didn’t send this file in time.'
+        this.fileFailures.set(fileId, reason)
+        return { ok: false, reason }
+      } finally {
+        this.fileLoads.delete(fileId)
+        if (!this.disposed) this.emit()
+      }
+    })()
+    this.fileLoads.set(fileId, run)
+    this.emit()
+    return run
+  }
+
+  /** Reads every file still waiting, one at a time, in list order. Stops while offline; safe to call again. */
+  async loadAllFiles(): Promise<void> {
+    if (this.loadingAll) return
+    this.loadingAll = true
+    try {
+      for (;;) {
+        if (this.disposed || !this.transport.isOnline) return
+        const next = this.pendingFiles().find((id) => !this.fileFailures.has(id))
+        if (!next) return
+        await this.loadFile(next)
+      }
+    } finally {
+      this.loadingAll = false
+    }
+  }
+
+  /** Try again on the files that failed, then the rest. */
+  retryFiles() {
+    this.fileFailures.clear()
+    this.emit()
+    void this.loadAllFiles()
+  }
+
+  /** A file's lines, in: kept on the phone with the rest of the project. */
+  private addFileLines(part: { file: FileInfo; chapters: Record<string, Chapter>; lines: Record<string, Line> }) {
+    this.data.files[part.file.id] = part.file
+    Object.assign(this.data.chapters, part.chapters)
+    const waiting = new Set(this.outbox.map((e) => e.lineId))
+    for (const [id, l] of Object.entries(part.lines)) if (!waiting.has(id)) this.data.lines[id] = l
+    const known = new Set(this.data.people.map((p) => p.id))
+    for (const l of Object.values(part.lines)) {
+      for (const v of [...l.validations.map((x) => x.by), ...l.history.map((h) => h.author), ...l.comments.map((c) => c.author)]) {
+        if (v !== 'ai' && v !== 'someone' && !known.has(v)) {
+          known.add(v)
+          this.data.people.push({ id: v, name: v, role: 'contributor' })
+        }
+      }
+    }
+    this.flush()
   }
 
   /** The first line after `from` (in file order) that isn't validated. */

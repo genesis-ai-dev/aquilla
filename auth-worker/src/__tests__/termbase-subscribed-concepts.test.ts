@@ -56,6 +56,7 @@ async function seedConcept(
     notes?: string
     caseSensitive?: boolean
     match?: unknown
+    pronunciation?: unknown
     createdBy?: string
     createdAt?: number
     updatedAt?: number
@@ -65,8 +66,9 @@ async function seedConcept(
   await db
     .prepare(
       `INSERT INTO concepts (concept_id, project_id, source_term, renderings, notes, status,
-                             case_sensitive, match_options, created_by, created_at, updated_at, deleted_at)
-       VALUES (?, ?, ?, ?::text::jsonb, ?, ?, ?, ?::text::jsonb, ?, ?, ?, ?)`,
+                             case_sensitive, match_options, pronunciation, created_by, created_at,
+                             updated_at, deleted_at)
+       VALUES (?, ?, ?, ?::text::jsonb, ?, ?, ?, ?::text::jsonb, ?::text::jsonb, ?, ?, ?, ?)`,
     )
     .bind(
       row.id,
@@ -77,6 +79,7 @@ async function seedConcept(
       row.status ?? "active",
       row.caseSensitive ? 1 : 0,
       row.match === undefined ? null : JSON.stringify(row.match),
+      row.pronunciation === undefined ? null : JSON.stringify(row.pronunciation),
       row.createdBy ?? null,
       row.createdAt ?? 1,
       row.updatedAt ?? row.createdAt ?? 1,
@@ -196,6 +199,46 @@ describe("subscribed termbase concepts (AQU-1715)", () => {
         match: { forms: ["LORD's"] },
       },
     ])
+  })
+
+  it("carries a subscribed term's pronunciation to the subscriber (AQU-2825)", async () => {
+    // BibleProject's voice actors read a translation project and have to say
+    // the Greek term correctly. The term lives in the org termbase, so the
+    // spelling and the clip's name have to survive THIS read or the subscriber
+    // shows no pronunciation at all — which is the bug.
+    await seedSubscription()
+    await seedConcept("tb", {
+      id: "pneuma",
+      sourceTerm: "πνεῦμα",
+      renderings: [{ rendering: "espíritu", status: "preferred" }],
+      pronunciation: { phonetic: "PNYOO-mah", audioId: "0198abc1-2345-7def-89ab-0123456789ab.wav" },
+      createdAt: 1,
+    })
+    // `{}` is how a clear is stored, and a malformed value must read as none:
+    // either one has to come back WITHOUT the key, not as an empty control.
+    await seedConcept("tb", {
+      id: "cleared",
+      sourceTerm: "λόγος",
+      renderings: [{ rendering: "palabra", status: "preferred" }],
+      pronunciation: {},
+      createdAt: 2,
+    })
+    await seedConcept("tb", {
+      id: "malformed",
+      sourceTerm: "χάρις",
+      renderings: [{ rendering: "gracia", status: "preferred" }],
+      // An audioId that could act as a path never becomes part of an R2 key.
+      pronunciation: { audioId: "../../etc/passwd" },
+      createdAt: 3,
+    })
+
+    const byId = new Map((await readViaRoute()).map((c) => [c.id, c]))
+    expect(byId.get("pneuma")?.pronunciation).toEqual({
+      phonetic: "PNYOO-mah",
+      audioId: "0198abc1-2345-7def-89ab-0123456789ab.wav",
+    })
+    expect(byId.get("cleared")).not.toHaveProperty("pronunciation")
+    expect(byId.get("malformed")).not.toHaveProperty("pronunciation")
   })
 
   it("leaves out draft, deprecated and deleted concepts on both paths", async () => {

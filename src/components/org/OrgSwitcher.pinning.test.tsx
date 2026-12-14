@@ -7,6 +7,7 @@
  */
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest"
 import { render, screen, within, waitFor, act, fireEvent } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router-dom"
 import { OrgProvider } from "@/context/OrgContext"
 import { OrgSwitcher } from "./OrgSwitcher"
@@ -160,6 +161,39 @@ describe("OrgSwitcher pinning (AQU-2886)", () => {
     // The press belongs to the pin, not to the row: the active scope stays the
     // all-organizations default the provider set, never the pinned org.
     expect(localStorage.getItem("org:active")).toBe("all")
+  })
+
+  // The QA walk's finding on #2380: Base UI hands focus back to the search box
+  // whenever something inside the list takes it, so Tab reached the first pin
+  // control and bounced — no pin by keyboard, and no "Create" either.
+  it("reaches the pin control by keyboard, and the next Tab still reaches Create", async () => {
+    const user = userEvent.setup()
+    await renderSwitcher()
+    const search = screen.getByRole("combobox", { name: /find an organization/i })
+    await waitFor(() => expect(search).toHaveFocus())
+
+    // Arrow to a row, Tab to its pin: All organizations → Anna’s → Alpha → Beta.
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}")
+    await user.tab()
+    expect(screen.getByRole("button", { name: "Pin Beta Works to the top" })).toHaveFocus()
+
+    // Enter pins without switching organizations, and focus follows the row
+    // into the pinned section so the next Enter would undo it.
+    await user.keyboard("{Enter}")
+    expect(within(screen.getByTestId("pinned-orgs")).getByText("Beta Works")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Unpin Beta Works" })).toHaveFocus()
+    expect(localStorage.getItem("org:active")).toBe("all")
+
+    // From a pin control the arrow keys go back to walking the list…
+    await user.keyboard("{ArrowDown}")
+    expect(search).toHaveFocus()
+
+    // …and the pin controls share one tab stop, so "Create" is two Tabs from
+    // the search box however many organizations are listed.
+    await user.tab()
+    expect(screen.getAllByRole("button", { name: /^(pin|unpin) /i })).toContain(document.activeElement)
+    await user.tab()
+    expect(screen.getByRole("button", { name: "Create" })).toHaveFocus()
   })
 
   it("keeps the pinned rows in pin order and the rest alphabetical", async () => {

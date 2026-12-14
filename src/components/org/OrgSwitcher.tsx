@@ -1,5 +1,5 @@
 import { getExpiredSessionJwt, onSessionExpired } from "@/lib/errors/session-expired-signal"
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox"
 import { AlertTriangle, Building2, Check, Home, Laptop, Pin, PinOff, Plus, SearchIcon } from "lucide-react"
@@ -94,6 +94,20 @@ type PinnableItem = Extract<OrgSwitcherItem, { kind: "member" | "guest" }>
 function isPinnableItem(item: OrgSwitcherItem): item is PinnableItem {
   if (item.kind === "member") return !item.personal && !item.viaPlatformAdmin
   return item.kind === "guest"
+}
+
+/**
+ * AQU-2886: marks a row's pin control. Base UI's popup hands focus back to the
+ * search box whenever anything inside the list takes it — right for an option,
+ * which is only ever highlighted, and wrong for a real button: Tab landed on
+ * the first pin control and was sent straight back, so no pin was reachable by
+ * keyboard and neither was "Create" below the list. The popup reads this mark
+ * to leave a pin control the focus it was given.
+ */
+const PIN_CONTROL_SLOT = "org-pin-toggle"
+
+function isPinControl(target: EventTarget): boolean {
+  return target instanceof HTMLElement && target.dataset.slot === PIN_CONTROL_SLOT
 }
 
 /** Where `item` sits in the pinned section, or `null` when it is not pinned. */
@@ -238,6 +252,8 @@ function OrgSwitcherList({
   pinnedOrgIds,
   canPin,
   onTogglePin,
+  highlightedKey,
+  onReturnToSearch,
 }: {
   searching: boolean
   guestSelected: boolean
@@ -255,9 +271,35 @@ function OrgSwitcherList({
   /** Pins are per account, so a caller with no username cannot hold any. */
   canPin: boolean
   onTogglePin: (orgId: number) => void
+  /** The row the arrow keys are on, which decides whose pin control Tab reaches. */
+  highlightedKey: OrgSwitcherItem["key"] | null
+  /** Arrow keys walk the list from the search box, so a pin control hands them back. */
+  onReturnToSearch: () => void
 }) {
   const { t } = useI18n()
   const filtered = ComboboxPrimitive.useFilteredItems<OrgSwitcherItem>()
+  // AQU-2886: the pin controls share one tab stop, so Tab from the search box
+  // reaches a pin and the next Tab still reaches "Create" however many
+  // organizations are listed. The stop is the control that holds focus, else
+  // the highlighted row's (arrow to a row, Tab to its pin), else the first one
+  // drawn — `filtered` is in draw order.
+  const [focusedPinOrgId, setFocusedPinOrgId] = useState<number | null>(null)
+  const pinControls = canPin ? filtered.filter(isPinnableItem) : []
+  const pinTabStopOrgId = (
+    pinControls.find((item) => item.id === focusedPinOrgId) ??
+    pinControls.find((item) => item.key === highlightedKey) ??
+    pinControls[0]
+  )?.id
+  // Pinning moves the row into another section, which takes its focused
+  // control out of the page and leaves focus on nothing. Put it back on the
+  // same organization's control, where the next Enter undoes the pin.
+  useLayoutEffect(() => {
+    if (focusedPinOrgId == null) return
+    const control = document.querySelector<HTMLElement>(
+      `[data-slot="${PIN_CONTROL_SLOT}"][data-org-id="${focusedPinOrgId}"]`,
+    )
+    if (control && document.activeElement !== control) control.focus()
+  }, [focusedPinOrgId, pinnedOrgIds])
   // The tenancy (a platform operator's catalog) arrives late and a page at a
   // time, so it goes last: nothing the caller already sees sits below it.
   // A search draws one ranked list, so it is not split.
@@ -300,6 +342,9 @@ function OrgSwitcherList({
       pinned={pinRankOf(item, pinnedOrgIds) !== null}
       pinnable={canPin && isPinnableItem(item)}
       onTogglePin={onTogglePin}
+      pinTabStop={isPinnableItem(item) && item.id === pinTabStopOrgId}
+      onPinFocusChange={setFocusedPinOrgId}
+      onReturnToSearch={onReturnToSearch}
     />
   )
 
@@ -450,6 +495,9 @@ function OrgSwitcherOption({
   pinned = false,
   pinnable = false,
   onTogglePin,
+  pinTabStop = false,
+  onPinFocusChange,
+  onReturnToSearch,
 }: {
   item: OrgSwitcherItem
   selected: boolean
@@ -458,6 +506,11 @@ function OrgSwitcherOption({
   /** The row may be pinned/unpinned — fixed rows and tenancy rows may not. */
   pinnable?: boolean
   onTogglePin?: (orgId: number) => void
+  /** This row's pin control is the one Tab reaches (see `OrgSwitcherList`). */
+  pinTabStop?: boolean
+  /** The org whose pin control took focus, or `null` when it gave focus up. */
+  onPinFocusChange?: (orgId: number | null) => void
+  onReturnToSearch?: () => void
 }) {
   const { t } = useI18n()
   const orgId = isPinnableItem(item) ? item.id : null
@@ -492,11 +545,17 @@ function OrgSwitcherOption({
             revealed on hover/focus, and always shown on a pinned row. The
             press must not reach the option, or picking the pin would switch
             organizations; `preventDefault` on pointerdown also keeps the menu
-            open (same reason as the guest-orgs retry button above). */}
+            open (same reason as the guest-orgs retry button above). Only one
+            row's control is in the tab order at a time (`pinTabStop`). */}
         {pinnable && orgId != null && (
           <button
             type="button"
+            data-slot={PIN_CONTROL_SLOT}
+            data-org-id={orgId}
             data-testid={`org-pin-toggle-${orgId}`}
+            tabIndex={pinTabStop ? 0 : -1}
+            onFocus={() => onPinFocusChange?.(orgId)}
+            onBlur={() => onPinFocusChange?.(null)}
             aria-pressed={pinned}
             aria-label={
               pinned
@@ -518,6 +577,9 @@ function OrgSwitcherOption({
               // Enter/Space belong to the button; the combobox would otherwise
               // also read them as "select the highlighted organization".
               if (e.key === "Enter" || e.key === " ") e.stopPropagation()
+              // The arrow keys still walk the rows, which is done from the
+              // search box: go back there and let the press carry on.
+              else if (e.key === "ArrowDown" || e.key === "ArrowUp") onReturnToSearch?.()
             }}
           >
             {pinned ? (
@@ -610,6 +672,10 @@ export function OrgSwitcher() {
   const [open, setOpen] = useState(false)
   const [inputValue, setInputValue] = useState("")
   const [createDialogOpen, setCreateDialogOpen] = useState(false)
+  // AQU-2886: the row the arrow keys are on — its pin control is the one Tab
+  // reaches from the search box.
+  const [highlightedKey, setHighlightedKey] = useState<OrgSwitcherItem["key"] | null>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
   const catalogEnabled = open && isPlatformAdmin && !platformAdminLoading
   const catalog = useOrgSwitcherCatalog({
     jwt,
@@ -912,6 +978,7 @@ export function OrgSwitcher() {
         onOpenChange={handleOpenChange}
         inputValue={inputValue}
         onInputValueChange={setInputValue}
+        onItemHighlighted={(item) => setHighlightedKey(item?.key ?? null)}
         autoHighlight
         itemToStringValue={(item: OrgSwitcherItem) => item.key}
         itemToStringLabel={(item: OrgSwitcherItem) => item.label}
@@ -946,8 +1013,13 @@ export function OrgSwitcher() {
           align="start"
           side="bottom"
           sideOffset={4}
+          // A pin control keeps the focus Tab gave it (see `PIN_CONTROL_SLOT`).
+          onFocus={(event) => {
+            if (isPinControl(event.target)) event.preventBaseUIHandler()
+          }}
         >
           <ComboboxInput
+            ref={searchInputRef}
             showTrigger={false}
             showSearchIcon
             loading={catalogEnabled && catalog.searching}
@@ -993,6 +1065,8 @@ export function OrgSwitcher() {
               pinnedOrgIds={pinnedOrgIds}
               canPin={username != null}
               onTogglePin={handleTogglePin}
+              highlightedKey={highlightedKey}
+              onReturnToSearch={() => searchInputRef.current?.focus()}
             />
           </ComboboxList>
           <ComboboxSeparator className="mx-0 my-0" />

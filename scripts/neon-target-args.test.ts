@@ -58,6 +58,10 @@ describe("neon-target hands the backfill its flags", () => {
       .toEqual(["scripts/neon-prune-phantom-voices.ts", "--apply", "--production", "--only", "p1"])
     expect(childArgs("fold-cast-by-character", ["--apply", "--production", "--only", "p1"]))
       .toEqual(["scripts/neon-fold-cast-by-character.ts", "--apply", "--production", "--only", "p1"])
+    // AQU-2940: the same write gate. Without --apply reaching it the move
+    // would stay a dry run, and without --only it would cover every project.
+    expect(childArgs("move-tts-to-rows", ["--apply", "--production", "--only", "p1"]))
+      .toEqual(["scripts/neon-move-tts-to-rows.ts", "--apply", "--production", "--only", "p1"])
     // AQU-1953: the seed extract reads --no-upload itself (one-off hand-off, no R2 put).
     expect(childArgs("seed-extract", ["--no-upload"]))
       .toEqual(["scripts/seed-extract.ts", "--no-upload"])

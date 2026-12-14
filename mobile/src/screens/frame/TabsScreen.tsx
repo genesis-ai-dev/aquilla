@@ -17,6 +17,7 @@ import { Segmented } from '../../ui/parts'
 import { ToastView } from '../common'
 import { openPlace } from '../getin/open'
 import { ago } from '../../ui/format'
+import { DataSaverRow } from '../connection'
 
 export function TabsScreen() {
   const params = useParams('Tabs')
@@ -369,7 +370,8 @@ function YouPage() {
       <Section>Yours</Section>
       <Panel inset={52}>
         {row('settings', 'Preferences', updates.hasUpdate ? 'Update available' : 'Theme, text size, recording, language', () => nav.navigate('Prefs'), { chevron: true, dot: updates.hasUpdate })}
-        {row('wifi', 'Save data', session.canReach ? (waiting ? `${waiting} waiting to send` : 'Synced') : `Offline, ${waiting} waiting`, () => nav.navigate('Prefs'), { chevron: true })}
+        {/* Dec 14: a real switch here (it used to open Preferences), the same one Preferences shows */}
+        <DataSaverRow session={session} />
         {row('clipboard-list', 'Assigned to me', undefined, () => nav.navigate('AssignedSheet'), { chevron: true })}
       </Panel>
       {session.org ? (

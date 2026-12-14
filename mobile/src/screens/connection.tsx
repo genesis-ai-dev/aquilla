@@ -2,7 +2,7 @@
 // The Live and Synced chips and their small popups (Dec 12, as on the laptop: SyncStatusIndicator.tsx and
 // OutboxInspectorPopover.tsx). Live opens "Connection" (upload, download, ping, and a Data saver shortcut);
 // Synced opens "Pending changes" (all synced, or what is waiting) with Sync now, a real refresh. The chips sit on the
-// project screen and in the chapter list. Data saver and the space used live in Preferences → Save data.
+// project screen and in the chapter list. Data saver is also a switch on the You tab and in Preferences → Data.
 
 import { useEffect, useState } from 'react'
 import { View } from 'nitro-ui-renderer'
@@ -11,6 +11,9 @@ import { useDataSaver, useSession } from '../app/state'
 import { useNav } from '../app/routes'
 import { measurePing } from '../data/net'
 import type { SessionStore } from '../app/session'
+import { DATA_SAVER_BY_PHONE, dataSaverRow, setDataSaver, type DataSaver } from '../data/dataSaver'
+import { SettingRow } from '../ui/settingRows'
+import { openPhoneDataSettings } from '../native/phone'
 import { Icon, type IconName } from '../ui/Icon'
 import { Dot, Pressable } from '../ui/parts'
 import { SheetSwitch } from '../ui/sheet'
@@ -19,15 +22,24 @@ import { plural } from '../ui/format'
 
 export type ChipKind = 'live' | 'synced'
 
-/** The switch's line under it, wherever it shows. */
-export const DATA_SAVER_SUB = 'Uses less mobile data: no waveform downloads or auto-downloads on mobile data.'
-/** Shown when the phone's own Data Saver turns it on (data/dataSaver.ts). */
-export const DATA_SAVER_BY_PHONE = 'On because your phone\u2019s Data Saver is on'
-
-/** Turns the app's Data saver switch on or off everywhere it is read: the app's preference and the open project's setting. */
-export function setSaveData(session: SessionStore, on: boolean) {
-  session.setPrefs({ saveMobileData: on })
-  session.project?.updateSettings({ saveMobileData: on })
+/**
+ * The Data saver switch as a settings row (Preferences, the You tab): the app's existing SettingRow, bound to the
+ * app's preference and combined with the phone's Data Saver (on and greyed, with the reason, when the phone turns it
+ * on). withPhoneLink adds "Open phone settings" under the reason.
+ */
+export function DataSaverRow({ session, withPhoneLink, onPhoneLinkFailed }: { session: SessionStore; withPhoneLink?: boolean; onPhoneLinkFailed?: () => void }) {
+  const p = usePalette()
+  const saver: DataSaver = useDataSaver(session.prefs.saveMobileData)
+  const row = dataSaverRow(saver)
+  return (
+    <SettingRow icon="wifi" {...row} onChange={saver.byPhone ? () => {} : (v) => setDataSaver(session, v)}>
+      {saver.byPhone && withPhoneLink ? (
+        <Pressable onPress={() => openPhoneDataSettings() || onPhoneLinkFailed?.()} layout={{ paddingVertical: 6 }}>
+          <T t="rowSub" color={p.blue}>Open phone settings</T>
+        </Pressable>
+      ) : null}
+    </SettingRow>
+  )
 }
 
 function syncState(session: SessionStore) {
@@ -148,10 +160,10 @@ function LiveBody() {
           <T t="body" color={p.ink}>Data saver</T>
           {saver.byPhone ? <T t="rowSub" color={p.quiet} layout={{ marginTop: 2 }}>{DATA_SAVER_BY_PHONE}</T> : null}
         </View>
-        <SheetSwitch value={saver.on} onChange={(v) => setSaveData(session, v)} isDisabled={saver.byPhone} />
+        <SheetSwitch value={saver.on} onChange={(v) => setDataSaver(session, v)} isDisabled={saver.byPhone} />
       </View>
       <Pressable onPress={() => nav.navigate('Prefs')} layout={{ paddingVertical: 2 }}>
-        <T t="rowSub" color={p.blue}>Changes there: Preferences → Save data</T>
+        <T t="rowSub" color={p.blue}>More in Preferences → Data</T>
       </Pressable>
     </>
   )

@@ -7,7 +7,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ScrollView, ScrollViewContent, useSafeAreaInsets, View } from 'nitro-ui-renderer'
 import { usePalette } from '../../design/aquilla'
-import { useAdmin, useDataSaver, useSession, useUi, useUpdates } from '../../app/state'
+import { useAdmin, useSession, useUi, useUpdates } from '../../app/state'
 import { useNav } from '../../app/routes'
 import { Header, Page, SearchField } from '../../ui/frame'
 import { Pressable, Segmented } from '../../ui/parts'
@@ -16,8 +16,8 @@ import { SettingGroup, SettingRow, Stepper } from '../../ui/settingRows'
 import { T } from '../../ui/T'
 import { Icon } from '../../ui/Icon'
 import { ToastView } from '../common'
-import { DATA_SAVER_BY_PHONE, DATA_SAVER_SUB, setSaveData } from '../connection'
-import { appVersionName, openPhoneDataSettings } from '../../native/phone'
+import { DataSaverRow } from '../connection'
+import { appVersionName } from '../../native/phone'
 import type { UpdateStore } from '../../data/selfUpdate'
 import { plural } from '../../ui/format'
 
@@ -38,7 +38,6 @@ export function PreferencesScreen() {
   const nav = useNav()
   const [q, setQ] = useState('')
   const prefs = session.prefs
-  const saver = useDataSaver(prefs.saveMobileData)
   const updates = useUpdates()
   const keptBytes = Object.values(session.kept).reduce((n, k) => n + k.bytes, 0)
   const spaceUsed = keptBytes < 1e6 ? `${Math.max(1, Math.round(keptBytes / 1e3))} KB` : `${(keptBytes / 1e6).toFixed(1)} MB`
@@ -127,25 +126,14 @@ export function PreferencesScreen() {
       ],
     },
     {
-      // Dec 12: Save data, as on the laptop (Preferences → Save data); the Live chip's popup has a shortcut switch
-      name: 'Save data',
+      // Dec 12, as on the laptop; Dec 14: the switch is also on the You tab and in the Live chip's popup
+      name: 'Data',
       rows: [
         {
           label: 'Data saver',
-          row: (
-            // On a metered network the phone's own Data Saver turns it on: shown on and greyed, with the reason and a
-            // way to the phone's Unrestricted data page
-            <SettingRow icon="wifi" label="Data saver" sub={DATA_SAVER_SUB} value={saver.on} onChange={saver.byPhone ? () => {} : (v) => setSaveData(session, v)} switchDisabled={saver.byPhone}>
-              {saver.byPhone ? (
-                <View>
-                  <T t="rowSub" color={p.ink}>{DATA_SAVER_BY_PHONE}</T>
-                  <Pressable onPress={() => openPhoneDataSettings() || uiStore.toast('The phone\u2019s settings couldn\u2019t open.')} layout={{ paddingVertical: 6 }}>
-                    <T t="rowSub" color={p.blue}>Open phone settings</T>
-                  </Pressable>
-                </View>
-              ) : null}
-            </SettingRow>
-          ),
+          // On a metered network the phone's own Data Saver turns it on: shown on and greyed, with the reason and a
+          // way to the phone's Unrestricted data page
+          row: <DataSaverRow session={session} withPhoneLink onPhoneLinkFailed={() => uiStore.toast('The phone\u2019s settings couldn\u2019t open.')} />,
         },
         { label: 'Space used by Aquilla', row: <SettingRow icon="smartphone" label="Space used by Aquilla" right={spaceUsed} /> },
         { label: 'Kept on this phone', row: <SettingRow icon="hard-drive" label="Kept on this phone" sub={plural(Object.keys(session.kept).length, 'project', 'projects')} chevron onPress={() => nav.navigate('Data')} /> },

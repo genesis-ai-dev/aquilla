@@ -53,3 +53,25 @@ export class PhoneDataStore {
 }
 
 export const phoneData = new PhoneDataStore()
+
+// ------------------------------------------------------------------ the switch, wherever it shows (Dec 14)
+// Every entry (Preferences, the You tab, the Live chip's popup) is a real switch named "Data saver" with one short
+// line at most, bound to the same stored setting. The rest is behind the (i).
+
+/** The switch's one short line. */
+export const DATA_SAVER_SUB = 'Uses less mobile data'
+/** Behind the (i). */
+export const DATA_SAVER_INFO = 'On mobile data, waveforms, films and other Bibles download only when you ask. On Wi-Fi everything downloads as usual.'
+/** Replaces the short line when the phone's own Data Saver turns it on. */
+export const DATA_SAVER_BY_PHONE = 'On because your phone’s Data Saver is on'
+
+/** What a Data saver row shows: on and greyed with the reason when the phone turns it on. */
+export function dataSaverRow(saver: DataSaver) {
+  return { label: 'Data saver', sub: saver.byPhone ? DATA_SAVER_BY_PHONE : DATA_SAVER_SUB, info: DATA_SAVER_INFO, value: saver.on, switchDisabled: saver.byPhone }
+}
+
+/** Turns the app's Data saver switch on or off everywhere it is read: the app's preference and the open project's setting. */
+export function setDataSaver(session: { setPrefs(p: { saveMobileData: boolean }): void; project?: { updateSettings(s: { saveMobileData: boolean }): void } | null }, on: boolean) {
+  session.setPrefs({ saveMobileData: on })
+  session.project?.updateSettings({ saveMobileData: on })
+}

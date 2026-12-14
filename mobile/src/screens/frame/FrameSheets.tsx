@@ -509,7 +509,7 @@ export function DataSheet() {
   const kept = Object.entries(session.kept)
   const mb = (b: number) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : `${(b / 1e6).toFixed(1)} MB`)
   return (
-    // Dec 12: the connection lives in the Live and Synced chips, Data saver in Preferences → Save data; this is
+    // Dec 12: the connection lives in the Live and Synced chips, Data saver in Preferences → Data; this is
     // the list of projects kept on this phone, opened from there
     <SheetScreen title="Kept on this phone" sub={session.server.label} onClose={() => nav.goBack()}>
       <Group>

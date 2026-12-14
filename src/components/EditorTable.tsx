@@ -5786,7 +5786,9 @@ export function SourceWithTermLookup({
         onViewConcept={onViewConcept}
       >
         <span className="terminology-highlight">
-          {highlightedSlice("term", matchedText, clipRangesToTextSlice(ranges, start, end), undefined, onRangeClick)}
+          {/* AQU-2659: a finding on this term takes the click for its rule
+              card and then lets it reach the trigger, so the lookup opens too. */}
+          {highlightedSlice("term", matchedText, clipRangesToTextSlice(ranges, start, end), undefined, onRangeClick, true)}
         </span>
       </TermLookupPopover>,
     )

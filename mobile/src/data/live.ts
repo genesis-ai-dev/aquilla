@@ -178,6 +178,7 @@ export class LiveConnection {
     this.leaseTimer = undefined
     if (!this.claimed) return
     this.send({ t: 'focus.release', cellId: this.claimed })
+    if (this.people.delete(`lock:${this.claimed}`)) this.o.onChange()
     this.claimed = undefined
   }
 
@@ -372,6 +373,8 @@ export class LiveConnection {
         const cellId = m.cellId
         const by = (m.by ?? {}) as { userId?: unknown }
         if (typeof cellId !== 'string' || typeof by.userId !== 'string') return
+        // My own hold on the line my editor has open comes back to me too: that one isn't someone else editing
+        if (m.t === 'lock.claimed' && cellId === this.claimed && by.userId === this.o.username) return
         if (m.t === 'lock.claimed') this.people.set(`lock:${cellId}`, { userId: by.userId, focusedCell: cellId })
         else {
           this.people.delete(`lock:${cellId}`)

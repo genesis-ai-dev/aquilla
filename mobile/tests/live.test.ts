@@ -273,6 +273,9 @@ describe('Live: frames → pulls', () => {
     await flush()
     expect(sent()).toContainEqual({ t: 'presence.update', currentFileId: 'f1', viewingCell: 'c1' })
     expect(sent()).toContainEqual({ t: 'focus.claim', cellId: 'c1', leaseMs: 30_000 })
+    // My own hold, broadcast back to me, is not "someone else is editing"
+    h.frame({ t: 'lock.claimed', cellId: 'c1', by: { userId: 'dev', ts: 9 } })
+    expect(h.live.editing()).toEqual({})
     h.live.release()
     expect(sent()).toContainEqual({ t: 'focus.release', cellId: 'c1' })
   })

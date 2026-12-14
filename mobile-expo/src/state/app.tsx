@@ -1,0 +1,38 @@
+// App-wide state for the Expo app: the session (state/session.ts: who is signed in, the lists, the open project),
+// kept in the phone's encrypted storage, with the Live socket wired in. Screens read it through useSession(), which
+// re-renders on every change the session announces.
+
+import { createContext, useContext, useSyncExternalStore, type ReactNode } from 'react'
+import { setSocketOpener } from '../data/live'
+import { openDeviceStorage } from '../platform/storage'
+import { openSocket } from '../platform/liveSocket'
+import { SessionStore } from './session'
+
+export type App = { session: SessionStore; storageKept: boolean }
+
+export function createApp(): App {
+  setSocketOpener(openSocket)
+  const { storage, kept } = openDeviceStorage()
+  const session = new SessionStore(storage)
+  session.restorePretendOffline()
+  return { session, storageKept: kept }
+}
+
+const AppContext = createContext<App | undefined>(undefined)
+
+export function AppProvider({ app, children }: { app: App; children: ReactNode }) {
+  return <AppContext.Provider value={app}>{children}</AppContext.Provider>
+}
+
+export function useApp(): App {
+  const app = useContext(AppContext)
+  if (!app) throw new Error('useApp outside AppProvider')
+  return app
+}
+
+/** The session, re-rendering whenever it changes (sign-in, lists, the open project's download). */
+export function useSession(): SessionStore {
+  const { session } = useApp()
+  useSyncExternalStore(session.subscribe, session.getRevision)
+  return session
+}

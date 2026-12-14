@@ -1,0 +1,23 @@
+// A project's bar (q201): blue for text, plum for recordings (the website's progress palette, AQU-1764). The solid
+// part is validated (or approved), the faint part is done and waiting for a check.
+
+import { View } from 'react-native'
+
+export function ProgressBar({ done, waiting, total, audio }: { done: number; waiting: number; total: number; audio?: boolean }) {
+  const pct = (n: number) => `${Math.max(0, Math.min(100, (n / Math.max(1, total)) * 100))}%` as const
+  return (
+    <View className="h-1.5 flex-row overflow-hidden rounded-full bg-surface-tertiary">
+      <View className={audio ? 'bg-progress-audio-validated' : 'bg-progress-text-validated'} style={{ width: pct(done) }} />
+      <View className={audio ? 'bg-progress-audio-recorded' : 'bg-progress-text-translated'} style={{ width: pct(waiting) }} />
+    </View>
+  )
+}
+
+export function projectNumbers(files: { lines: number; validated: number; translated: number; recorded?: number; approved?: number }[]) {
+  const n = files.reduce((a, f) => a + f.lines, 0)
+  const v = files.reduce((a, f) => a + f.validated, 0)
+  const t = files.reduce((a, f) => a + f.translated, 0)
+  const rec = files.reduce((a, f) => a + (f.recorded ?? 0), 0)
+  const aok = files.reduce((a, f) => a + (f.approved ?? 0), 0)
+  return { n, v, t, rec, aok }
+}

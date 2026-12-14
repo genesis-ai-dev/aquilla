@@ -14,6 +14,7 @@ export function highlightedSlice(
   ranges: RangeHighlight[],
   healthSpans: HealthDisplaySpan[] | undefined,
   onRangeClick: ComponentProps<typeof HighlightedText>["onRangeClick"],
+  rangeClickBubbles = false,
 ): ReactNode {
   if (ranges.length === 0 && (healthSpans === undefined || healthSpans.length === 0)) {
     return <span key={key}>{text}</span>
@@ -25,6 +26,7 @@ export function highlightedSlice(
       ranges={ranges}
       healthSpans={healthSpans}
       onRangeClick={onRangeClick}
+      rangeClickBubbles={rangeClickBubbles}
     />
   )
 }

@@ -186,7 +186,33 @@ the caller never supplied. Both are recorded below rather than patched.
    `permission_denied`**; redeem the step-up code and the same POST should
    write its row. Nothing here crosses the sync→auth seam, so the preview
    limitation in `docs/DEPLOYMENT-ENVIRONMENTS.md` does not apply.
-6. **OPS-55 is not re-assessed here.** Unchanged from 11-23 through 12-07: the
+6. **The QA walk cannot check a platform-admin claim at all, and the failure
+   mode is silent green.** [FACT] The walk of this PR came back **NOT CHECKED**
+   on all three security claims, for one reason: `AQUILLA_QA_ADMIN_PASSWORD` is
+   unset in the walker container, and `qa-bot` is not a platform admin, so there
+   is no walkable path to an un-elevated-operator claim. That secret is a
+   documented requirement of the routine (`docs/routines/WALK-PRS.md`, "Secrets
+   the session needs"; the fixture's three setup steps are in
+   `e2e/journeys/README.md`), so this is a gap in the walker's configuration
+   rather than anything in this diff. What makes it worth a residual instead of
+   a shrug is where it lands: **every finding this arc has produced for ten
+   weeks is a platform-admin claim**, so this is not an unlucky week — it is the
+   whole class of change this series emits meeting the one class the walker
+   cannot exercise. And it fails *open*: `release-plan-walk.mjs` maps
+   `NOT CHECKED` to the walk value `"none"`, `walkStatus` turns `"none"` into a
+   **success** status reading "No UI claim to walk", and `walkHolds("none")` is
+   `false` — so an admin-facing change nobody checked in a browser presents as a
+   green gate and rides the automatic release line, indistinguishable from a
+   docs-only diff that genuinely had no UI claim. The automated side of this
+   pass is unaffected (the nine cases ran in `auth-worker-tests`, three of them
+   failing pre-fix), and Residual 5 above gives the manual path for a person
+   with the fixture. **Setting the secret is outside this repo** — it lives in
+   the routine's Claude account — so this is reported, not patched.
+   **[JUDGMENT** that "cannot check" reporting as "nothing to check" is the
+   defect here, not the missing password: a walker that said BLOCKED, the way
+   `docs/security/preview-access.md` says a sign-in hard stop does, would have
+   been correct.**]**
+7. **OPS-55 is not re-assessed here.** Unchanged from 11-23 through 12-07: the
    order is "restore the provider, then tighten", and this pass adds no new
    evidence.
 

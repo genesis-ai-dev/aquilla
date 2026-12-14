@@ -1034,6 +1034,8 @@ export const hi: Catalog = {
   "editor.batchFile.confirmDraft": "मसौदा बनाएँ",
   "editor.batchBooks.section": "पुस्तकें",
   "editor.batchBooks.goToCell": "कक्ष पर जाएँ",
+  "editor.batchBooks.workInBook": "{name} पर अभी और काम करना है",
+  "editor.batchBooks.afterImport": "आयातित पुस्तकों को सत्यापित करें",
   "editor.batchBooks.validateTitle": "पुस्तकें जाँचें",
   "editor.batchBooks.draftTitle": "पुस्तकों का मसौदा",
   "editor.batchBooks.description": "आप जो पुस्तक चुनते हैं वह पूरी शामिल होती है। एक पुस्तक को एक अध्याय तक रखना हो तो उस पुस्तक को खोलें और उसकी फ़ाइल मेनू का उपयोग करें।",

@@ -101,11 +101,12 @@ final class HybridPhoneNative: HybridPhoneNativeSpec {
     throw RuntimeError("Picking files isn't on iPhone yet.")
   }
 
-  // No storage sealing on iPhone yet: the app stores in the clear there, as before
   // Data saver follows Android's Data Saver; iPhone has no per-app equivalent here yet, so it counts as mobile data
   func phoneDataState() throws -> PhoneDataState { PhoneDataState(metered: true, restrictBackground: "disabled") }
   func watchPhoneData(onChange: any Callback<(PhoneDataState), Void>) throws {}
   func openDataSettings() throws -> Bool { false }
+
+  // No storage sealing on iPhone yet: the app stores in the clear there, as before
   func canSeal() throws -> Bool { false }
   func sealText(text: String) throws -> String { throw RuntimeError("Sealing isn't on iPhone yet.") }
   func openText(sealed: String) throws -> String { throw RuntimeError("Sealing isn't on iPhone yet.") }

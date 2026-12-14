@@ -227,8 +227,14 @@ class HybridPhoneNative : HybridPhoneNativeSpec() {
       main.post { dataChange?.callAndForget(PhoneDataState(metered ?: cm.isActiveNetworkMetered, restrictWord(cm))) }
       Unit
     }
+    // The broadcast comes before Android has updated this app's status (it read one change behind), so it is read
+    // again a moment later; the JS side drops repeats
     val receiver = object : BroadcastReceiver() {
-      override fun onReceive(c: Context, intent: Intent) { send(null) }
+      override fun onReceive(c: Context, intent: Intent) {
+        send(null)
+        main.postDelayed({ send(null) }, 500)
+        main.postDelayed({ send(null) }, 2000)
+      }
     }
     val filter = IntentFilter(ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED)
     // A system broadcast: it still arrives with RECEIVER_NOT_EXPORTED

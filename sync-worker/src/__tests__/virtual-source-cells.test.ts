@@ -490,6 +490,8 @@ describe('AQU-2459 Phase B: pure virtual source cells', () => {
   it('batch artifact binding and batch publish handle multi-book Paratext projects in one request each', async () => {
     const { db, rows } = await makeTestDb({
       projects: [{ id: PROJECT, name: 'Paratext Batch', created_by: 1 }],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: PROJECT, user_id: 1, role_level: 600, granted_by: 1 }],
       files: [
         { id: FILE_GEN, project_id: PROJECT, name: 'Genesis', event_id: 'ev-1', deleted_at: 1000 },
         { id: FILE_EXO, project_id: PROJECT, name: 'Exodus', event_id: 'ev-2', deleted_at: 1000 },

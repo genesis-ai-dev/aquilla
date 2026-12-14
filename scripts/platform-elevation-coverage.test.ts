@@ -121,6 +121,14 @@ const EXEMPTIONS: Record<string, number> = {
   "sync-worker/src/audio-write-guard.ts": 1,
   "sync-worker/src/events/source-audio-access.ts": 1,
   "sync-worker/src/events/source-audio-access-route.ts": 1,
+  // AQU-2935: liveWriteGrantRefusal, the live membership re-check for the
+  // write routes outside POST /events (bulk import, batch publish, source
+  // upload + artifact bindings, audio and cell-attachment uploads/deletes).
+  // A copy of the events route's skip above, no new reach: those routes made
+  // no live re-check at all before, so a platform token passes exactly as it
+  // did, and every call site sits behind a role floor of Contributor or
+  // higher, which the AQU-2003 platform view token (Viewer) never clears.
+  "sync-worker/src/events/membership.ts": 1,
 }
 
 describe("platform-source sync tokens are minted only behind elevation", () => {

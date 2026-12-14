@@ -34,6 +34,7 @@
 // assembled, so a wrong declared length is always caught.
 
 import { verifyTokenForFile, WRITE_ROLE_LEVEL } from "./auth"
+import { liveWriteGrantRefusal } from "./events/membership"
 import { loadAudioArtifactConflict, writeAudioArtifactRows } from "./audio-artifact"
 import { safeAudioContentType } from "./audio-content-type"
 import { fileScopeRefusal, firstWriteRefusal, isDerivedSidecar, siblingOwner, siblingRefusal } from "./audio-write-guard"
@@ -117,6 +118,9 @@ export async function handleAudioMultipart(args: AudioMultipartArgs): Promise<Re
   if (verified.claims.role < WRITE_ROLE_LEVEL) {
     return new Response("insufficient role", { status: 403 })
   }
+  // [Pen test 2026-12-14] Still a member NOW, not only at mint time.
+  const revoked = await liveWriteGrantRefusal(env.AQUILLA_PG, verified.claims, WRITE_ROLE_LEVEL)
+  if (revoked) return new Response(revoked, { status: 403 })
   // AQU-2682: within the caller's files.
   const outOfScope = await fileScopeRefusal(env.AQUILLA_PG, verified.claims, projectId, fileId)
   if (outOfScope) return new Response(outOfScope, { status: 403 })

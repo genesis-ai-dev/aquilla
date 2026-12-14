@@ -42,6 +42,12 @@ export interface PhoneDataState {
   restrictBackground: string
 }
 
+/** This build's own version (Android versionCode / versionName). */
+export interface AppVersion {
+  code: number
+  name: string
+}
+
 /** The app's small native helpers: text field styling, the clipboard, and the system share sheet. */
 @iOS({ language: 'swift', implementation: { className: 'HybridPhoneNative' } })
 @Android({ language: 'kotlin', implementation: { className: 'HybridPhoneNative' } })
@@ -92,6 +98,25 @@ export declare class PhoneNative extends HybridObject {
   watchPhoneData(onChange: (state: PhoneDataState) => void): void
   /** Opens the phone's mobile-data page for this app (falls back to the app's details page). False when it can't. */
   openDataSettings(): boolean
+  /** This build's versionCode and versionName. */
+  appVersion(): AppVersion
+  /** Calls onForeground whenever the app comes back to the front (an Activity starts). */
+  watchForeground(onForeground: () => void): void
+  /**
+   * Test builds only: true when the manifest asks for REQUEST_INSTALL_PACKAGES, which only the test-build patch adds
+   * (Google Play restricts that permission). False in a Play Store build, where every self-update call below refuses.
+   */
+  canSelfUpdate(): boolean
+  /** Test builds: downloads a new build's APK into the app's cache; resolves with its path. One at a time. */
+  downloadUpdate(url: string, fileName: string): Promise<string>
+  /** How far the download is: 0 to 1, or -1 when the size isn't known. */
+  updateProgress(): number
+  /**
+   * Test builds: hands a downloaded APK to Android's installer. 'installing' when the installer opened,
+   * 'needs-permission' when Android first needs "Allow from this source" (its settings page was opened instead),
+   * 'unavailable' when this build can't update itself.
+   */
+  installUpdate(path: string): string
   /** Reverses sealText. Throws when the text wasn't sealed with this phone's key (or was changed). */
   openText(sealed: string): string
 }

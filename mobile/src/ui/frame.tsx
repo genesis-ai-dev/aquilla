@@ -7,7 +7,7 @@
 import { Children, Fragment, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { ScrollView, ScrollViewContent, type TextInputRef, type ViewProps, useKeyboardInset, useSafeAreaInsets, View, type ColorValue } from 'nitro-ui-renderer'
 import { metrics, usePalette, useShadows } from '../design/aquilla'
-import { useApp, useSession } from '../app/state'
+import { useApp, useSession, useUpdates } from '../app/state'
 import { Icon, type IconName } from './Icon'
 import { Input } from './Input'
 import { setCaret, setInputKind } from '../native/phone'
@@ -23,10 +23,12 @@ export function TabDock({ tab, onTab }: { tab: Tab | undefined; onTab: (t: Tab) 
   const insets = useSafeAreaInsets()
   const session = useSession()
   const unread = session.unreadCount
+  // test builds: a newer build waits (data/selfUpdate.ts)
+  const updates = useUpdates()
   const tabs: [Tab, string, IconName, number][] = [
     ['home', 'Home', 'house', 0],
     ['inbox', 'Inbox', 'inbox', unread],
-    ['you', 'You', 'circle-user', 0],
+    ['you', 'You', 'circle-user', updates.hasUpdate ? 1 : 0],
   ]
   return (
     <View

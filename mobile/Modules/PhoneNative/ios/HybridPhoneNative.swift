@@ -106,6 +106,17 @@ final class HybridPhoneNative: HybridPhoneNativeSpec {
   func watchPhoneData(onChange: any Callback<(PhoneDataState), Void>) throws {}
   func openDataSettings() throws -> Bool { false }
 
+  // Self-update is Android test builds only (TestFlight would do this job on iPhone)
+  func appVersion() throws -> AppVersion {
+    let info = Bundle.main.infoDictionary
+    return AppVersion(code: Double(info?["CFBundleVersion"] as? String ?? "") ?? 0, name: info?["CFBundleShortVersionString"] as? String ?? "")
+  }
+  func watchForeground(onForeground: any Callback<(), Void>) throws {}
+  func canSelfUpdate() throws -> Bool { false }
+  func downloadUpdate(url: String, fileName: String) throws -> any Promise<String> { throw RuntimeError("Updates come from TestFlight on iPhone.") }
+  func updateProgress() throws -> Double { -1 }
+  func installUpdate(path: String) throws -> String { "unavailable" }
+
   // No storage sealing on iPhone yet: the app stores in the clear there, as before
   func canSeal() throws -> Bool { false }
   func sealText(text: String) throws -> String { throw RuntimeError("Sealing isn't on iPhone yet.") }

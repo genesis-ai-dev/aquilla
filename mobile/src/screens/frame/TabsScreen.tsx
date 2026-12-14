@@ -6,11 +6,11 @@
 import { useLayoutEffect, useState } from 'react'
 import { View } from 'nitro-ui-renderer'
 import { usePalette } from '../../design/aquilla'
-import { useApp, useSession, useUi } from '../../app/state'
+import { useApp, useSession, useUi, useUpdates } from '../../app/state'
 import { useNav, useParams } from '../../app/routes'
 import { aRole, DELIVERS_NAME, type NoticeKind, type ProjectSummary } from '../../data/server'
 import { Icon, type IconName } from '../../ui/Icon'
-import { BigButton, Pressable, RoundButton } from '../../ui/parts'
+import { BigButton, Dot, Pressable, RoundButton } from '../../ui/parts'
 import { T } from '../../ui/T'
 import { LineMarks, BigTitle, EmptyNote, ListRow, Page, Panel, ProgressBar, Scroll, SearchField, Section, TabDock, type Tab } from '../../ui/frame'
 import { Segmented } from '../../ui/parts'
@@ -338,7 +338,8 @@ function YouPage() {
   const nav = useNav()
   const me = session.me
   const waiting = session.project?.waitingCount ?? 0
-  const row = (icon: IconName, label: string, sub: string | undefined, onPress: () => void, opts: { danger?: boolean; right?: string; chevron?: boolean } = {}) => (
+  const updates = useUpdates()
+  const row = (icon: IconName, label: string, sub: string | undefined, onPress: () => void, opts: { danger?: boolean; right?: string; chevron?: boolean; dot?: boolean } = {}) => (
     <Pressable onPress={onPress} pressedScale={0.99} layout={{ minHeight: 54, paddingVertical: 8, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
       <Icon name={icon} size={22} color={opts.danger ? p.red : p.blue} />
       <View layout={{ flex: 1, minWidth: 0 }}>
@@ -346,6 +347,7 @@ function YouPage() {
         {sub ? <T t="rowSub" color={p.quiet} layout={{ marginTop: 2 }}>{sub}</T> : null}
       </View>
       {opts.right ? <T t="rowRight" color={p.quiet} numberOfLines={1} layout={{ flexShrink: 0 }}>{opts.right}</T> : null}
+      {opts.dot ? <Dot color={p.blue} size={9} /> : null}
       {opts.chevron ? <Icon name="chevron-right" size={18} color={p.quiet} /> : null}
     </Pressable>
   )
@@ -366,7 +368,7 @@ function YouPage() {
       </Panel>
       <Section>Yours</Section>
       <Panel inset={52}>
-        {row('settings', 'Preferences', 'Theme, text size, recording, language', () => nav.navigate('Prefs'), { chevron: true })}
+        {row('settings', 'Preferences', updates.hasUpdate ? 'Update available' : 'Theme, text size, recording, language', () => nav.navigate('Prefs'), { chevron: true, dot: updates.hasUpdate })}
         {row('wifi', 'Save data', session.canReach ? (waiting ? `${waiting} waiting to send` : 'Synced') : `Offline, ${waiting} waiting`, () => nav.navigate('Prefs'), { chevron: true })}
         {row('clipboard-list', 'Assigned to me', undefined, () => nav.navigate('AssignedSheet'), { chevron: true })}
       </Panel>

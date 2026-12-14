@@ -5,13 +5,14 @@ import { createContext, useContext, useSyncExternalStore, type ReactNode } from 
 import { openDeviceStorage, openPeaksStorage } from '../data/deviceStorage'
 import { PeaksCache, peaksCache, setPeaksCache } from '../data/peaks'
 import { combineDataSaver, phoneData, type DataSaver } from '../data/dataSaver'
-import { watchPhoneData } from '../native/phone'
+import { appVersionCode, canSelfUpdate, downloadUpdate, installUpdate, updateProgress, watchForeground, watchPhoneData } from '../native/phone'
+import { UpdateStore } from '../data/selfUpdate'
 import type { ProjectStore } from '../data/store'
 import type { AudioStore } from '../data/audio'
 import { ListenQueue, type ListenState } from '../data/listen'
 import { audio as nativeAudio, clearOrphanRecording, deleteFile, filePeaks, orphanRecording, player, recordingsDir, uploadFile, uploadFilePart } from '../native/audio'
 import { setFilePartUploader, setFileSizer, setFileUploader } from '../data/net'
-import { SessionStore } from './session'
+import { SessionStore, TEST_UPDATE_URL } from './session'
 import { linkAudioPrefs } from './audioPrefs'
 import { AdminState, useAdminState } from './admin'
 
@@ -105,6 +106,8 @@ export type App = {
   readonly audio: AudioStore
   /** What Listen and the slim player play in the open project (data/listen.ts). Throws when none is open. */
   readonly listen: ListenQueue
+  /** Test builds' self-update (data/selfUpdate.ts); isEnabled is false everywhere else. */
+  updates: UpdateStore
   /** False when the phone's storage couldn't open: work then lasts only until the app closes. */
   isOnDisk: boolean
   /** The open project's store (one project at a time, q199). Throws when none is open. */
@@ -148,6 +151,26 @@ export function createApp(): App {
   session.subscribe(recheckDataSaver)
   phoneData.subscribe(recheckDataSaver)
   const ui = new UiStore({ fileId: '', chapterId: '' })
+  // Test builds only: a newer build on the test page shows as "Update available" in Preferences (data/selfUpdate.ts)
+  const updates = new UpdateStore({
+    url: TEST_UPDATE_URL,
+    canSelfUpdate,
+    currentVersion: appVersionCode,
+    fetchJson: (url) => fetch(`${url}?t=${Date.now()}`).then((r) => r.json()),
+    download: downloadUpdate,
+    progress: updateProgress,
+    install: installUpdate,
+    holdsBack: holdingBack,
+  })
+  if (updates.isEnabled) {
+    void updates.maybeCheck()
+    watchForeground(() => {
+      // back from Android's "Allow from this source": carry on installing
+      const s = updates.get()
+      if (s.kind === 'ready' && s.waitingForPermission) updates.install()
+      else void updates.maybeCheck()
+    })
+  }
   const admin = new AdminState(storage, () => session.server, () => session.canReach, () => session.me?.username ?? '')
   let wasOnline = session.canReach
   // "Pretend there is no signal" lasts across a restart, so waiting edits stay waiting until it is switched off
@@ -203,6 +226,7 @@ export function createApp(): App {
     session,
     ui,
     admin,
+    updates,
     isOnDisk,
     get store() {
       if (!session.project) throw new Error('No project is open')
@@ -236,6 +260,13 @@ export function useSession(): SessionStore {
   const { session } = useApp()
   useSyncExternalStore(session.subscribe, session.getRevision)
   return session
+}
+
+/** Test builds' update state; re-renders when it changes. */
+export function useUpdates(): UpdateStore {
+  const { updates } = useApp()
+  useSyncExternalStore(updates.subscribe, updates.getRevision)
+  return updates
 }
 
 /** Data saver as it stands (data/dataSaver.ts), from the app's switch and the phone; re-renders when the phone's changes. */

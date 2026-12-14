@@ -150,3 +150,59 @@ export function openPhoneDataSettings(): boolean {
     return false
   }
 }
+
+// ---- Test builds' self-update (data/selfUpdate.ts). Each refuses quietly where the module or the permission is missing.
+
+/** This build's versionCode; 0 when unknown. */
+export function appVersionCode(): number {
+  try {
+    return phone()?.appVersion().code ?? 0
+  } catch {
+    return 0
+  }
+}
+
+/** This build's versionName; empty when unknown. */
+export function appVersionName(): string {
+  try {
+    return phone()?.appVersion().name ?? ''
+  } catch {
+    return ''
+  }
+}
+
+/** True only in a test build whose manifest asks for REQUEST_INSTALL_PACKAGES. */
+export function canSelfUpdate(): boolean {
+  try {
+    return phone()?.canSelfUpdate() ?? false
+  } catch {
+    return false
+  }
+}
+
+export function downloadUpdate(url: string, fileName: string): Promise<string> {
+  const p = phone()
+  if (!p) return Promise.reject(new Error('No updates on this phone.'))
+  return p.downloadUpdate(url, fileName)
+}
+
+export function updateProgress(): number {
+  try {
+    return phone()?.updateProgress() ?? -1
+  } catch {
+    return -1
+  }
+}
+
+export function installUpdate(path: string): string {
+  return phone()?.installUpdate(path) ?? 'unavailable'
+}
+
+/** Calls onForeground whenever the app comes back to the front. */
+export function watchForeground(onForeground: () => void) {
+  try {
+    phone()?.watchForeground(onForeground)
+  } catch {
+    // no module: the hourly check on start still runs
+  }
+}

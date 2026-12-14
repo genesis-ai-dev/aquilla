@@ -643,3 +643,9 @@ export class SessionStore {
     this.emit()
   }
 }
+
+/**
+ * Test builds' update check: the test page's latest.json (data/selfUpdate.ts). Empty here, which hides the feature;
+ * the phone-test build patch sets it, next to its test server URLs. Play Store builds never set it.
+ */
+export const TEST_UPDATE_URL: string = ''

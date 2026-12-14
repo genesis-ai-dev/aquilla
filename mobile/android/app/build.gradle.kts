@@ -12,8 +12,10 @@ android {
     applicationId = "com.frontierrnd.aquilla"
     minSdk = 26
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    // Test builds pass -PaquillaVersionCode=<yyDDDHHmm> (and -PaquillaVersionName) so each build is newer than the
+    // last and the app's Update row can tell (see _scratch-keep/phone-test/README.md, Rebuild)
+    versionCode = (project.findProperty("aquillaVersionCode") as String?)?.toInt() ?: 1
+    versionName = (project.findProperty("aquillaVersionName") as String?) ?: "1.0"
   }
   signingConfigs {
     getByName("debug") {

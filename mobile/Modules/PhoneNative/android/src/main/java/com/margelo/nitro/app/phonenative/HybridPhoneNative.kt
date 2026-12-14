@@ -10,6 +10,10 @@ import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.app.Activity
+import android.app.Application
+import android.content.pm.PackageManager
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -32,6 +36,8 @@ import com.margelo.nitro.renderer.AssetFonts
 import com.margelo.nitro.renderer.HybridTextInputSpec
 import com.margelo.nitro.renderer.NativeView
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlin.math.roundToInt
 
 // The app's small native helpers (q268, q270). Every call arrives on the main Looper.
@@ -263,6 +269,126 @@ class HybridPhoneNative : HybridPhoneNativeSpec() {
       }
     }
     return false
+  }
+
+  override fun appVersion(): AppVersion {
+    val context = AndroidHost.context
+    val info = context.packageManager.getPackageInfo(context.packageName, 0)
+    val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+    return AppVersion(code.toDouble(), info.versionName ?: "")
+  }
+
+  private var foreground: Callback<() -> Unit>? = null
+  private var isWatchingForeground = false
+
+  override fun watchForeground(onForeground: Callback<() -> Unit>) {
+    foreground = onForeground
+    if (isWatchingForeground) return
+    isWatchingForeground = true
+    val app = AndroidHost.context.applicationContext as Application
+    app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+      override fun onActivityStarted(activity: Activity) { foreground?.callAndForget() }
+      override fun onActivityCreated(activity: Activity, state: Bundle?) {}
+      override fun onActivityResumed(activity: Activity) {}
+      override fun onActivityPaused(activity: Activity) {}
+      override fun onActivityStopped(activity: Activity) {}
+      override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
+      override fun onActivityDestroyed(activity: Activity) {}
+    })
+  }
+
+  // ---- Self-update, TEST BUILDS ONLY (Sam, Dec 14). Google Play restricts REQUEST_INSTALL_PACKAGES, so the committed
+  // manifest never asks for it; the test-build patch adds it. Without it every call here refuses, and the app's
+  // Update rows stay hidden.
+  //
+  // PLAY STORE BUILD: this is where Google's In-App Updates API would go instead (com.google.android.play:app-update,
+  // AppUpdateManagerFactory.create(context).appUpdateInfo, then startUpdateFlowForResult with an IMMEDIATE or
+  // FLEXIBLE AppUpdateOptions). Not added yet: no Play Core dependency until there is a Play Store build.
+
+  override fun canSelfUpdate(): Boolean {
+    val context = AndroidHost.context
+    val asked = runCatching {
+      context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions
+    }.getOrNull() ?: return false
+    return asked.contains("android.permission.REQUEST_INSTALL_PACKAGES")
+  }
+
+  @Volatile private var downloaded = 0L
+  @Volatile private var downloadSize = -1L
+  @Volatile private var isDownloading = false
+
+  override fun updateProgress(): Double =
+    if (downloadSize <= 0) -1.0 else (downloaded.toDouble() / downloadSize).coerceIn(0.0, 1.0)
+
+  override fun downloadUpdate(url: String, fileName: String): Promise<String> {
+    val promise = Promise<String>()
+    if (!canSelfUpdate()) {
+      promise.reject(Error("This build can't update itself."))
+      return promise
+    }
+    if (isDownloading) {
+      promise.reject(Error("A download is already running."))
+      return promise
+    }
+    isDownloading = true
+    downloaded = 0
+    downloadSize = -1
+    val directory = File(AndroidHost.context.cacheDir, "updates").apply { mkdirs() }
+    Thread {
+      try {
+        // Only the newest build is kept
+        directory.listFiles()?.forEach { it.delete() }
+        val target = File(directory, File(fileName).name)
+        val part = File(directory, target.name + ".part")
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.connectTimeout = 15_000
+        connection.readTimeout = 30_000
+        try {
+          if (connection.responseCode !in 200..299) throw Error("The test page answered ${connection.responseCode}.")
+          downloadSize = connection.contentLengthLong
+          connection.inputStream.use { input ->
+            part.outputStream().use { output ->
+              val buffer = ByteArray(64 * 1024)
+              while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                output.write(buffer, 0, n)
+                downloaded += n
+              }
+            }
+          }
+        } finally {
+          connection.disconnect()
+        }
+        if (downloadSize > 0 && part.length() != downloadSize) throw Error("The download stopped early.")
+        if (!part.renameTo(target)) throw Error("The download couldn't be saved.")
+        promise.resolve(target.absolutePath)
+      } catch (e: Throwable) {
+        promise.reject(e)
+      } finally {
+        isDownloading = false
+      }
+    }.start()
+    return promise
+  }
+
+  override fun installUpdate(path: String): String {
+    if (!canSelfUpdate()) return "unavailable"
+    val activity = AndroidHost.activity
+    val pkg = Uri.parse("package:${activity.packageName}")
+    // The first time, Android needs "Allow from this source" for this app; the person comes back and taps Install again
+    if (!activity.packageManager.canRequestPackageInstalls()) {
+      activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, pkg))
+      return "needs-permission"
+    }
+    val file = File(path)
+    val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.phonenative.files", file)
+    val install = Intent(Intent.ACTION_VIEW).apply {
+      setDataAndType(uri, "application/vnd.android.package-archive")
+      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    activity.startActivity(install)
+    return "installing"
   }
 
   override fun canSeal(): Boolean = Sealer.key() != null

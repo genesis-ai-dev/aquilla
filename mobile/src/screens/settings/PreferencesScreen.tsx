@@ -7,16 +7,18 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ScrollView, ScrollViewContent, useSafeAreaInsets, View } from 'nitro-ui-renderer'
 import { usePalette } from '../../design/aquilla'
-import { useAdmin, useDataSaver, useSession, useUi } from '../../app/state'
+import { useAdmin, useDataSaver, useSession, useUi, useUpdates } from '../../app/state'
 import { useNav } from '../../app/routes'
 import { Header, Page, SearchField } from '../../ui/frame'
 import { Pressable, Segmented } from '../../ui/parts'
 import { Hint } from '../../ui/sheet'
 import { SettingGroup, SettingRow, Stepper } from '../../ui/settingRows'
 import { T } from '../../ui/T'
+import { Icon } from '../../ui/Icon'
 import { ToastView } from '../common'
 import { DATA_SAVER_BY_PHONE, DATA_SAVER_SUB, setSaveData } from '../connection'
-import { openPhoneDataSettings } from '../../native/phone'
+import { appVersionName, openPhoneDataSettings } from '../../native/phone'
+import type { UpdateStore } from '../../data/selfUpdate'
 import { plural } from '../../ui/format'
 
 /** The recorder's countdown, as the website stores it (off, fast, normal, slow). */
@@ -37,6 +39,7 @@ export function PreferencesScreen() {
   const [q, setQ] = useState('')
   const prefs = session.prefs
   const saver = useDataSaver(prefs.saveMobileData)
+  const updates = useUpdates()
   const keptBytes = Object.values(session.kept).reduce((n, k) => n + k.bytes, 0)
   const spaceUsed = keptBytes < 1e6 ? `${Math.max(1, Math.round(keptBytes / 1e3))} KB` : `${(keptBytes / 1e6).toFixed(1)} MB`
   useEffect(() => {
@@ -160,6 +163,7 @@ export function PreferencesScreen() {
           <View layout={{ paddingHorizontal: 12 }}>
             <SearchField value={q} onChange={setQ} placeholder="Find a preference" />
           </View>
+          {updates.isEnabled && !words ? <UpdateRows updates={updates} /> : null}
           {shown.map((g) => (
             <View key={g.name}>
               <T t="section" color={p.quiet} layout={{ marginTop: 14, marginBottom: 8, marginHorizontal: 22 }}>{g.name}</T>
@@ -172,5 +176,67 @@ export function PreferencesScreen() {
       </ScrollView>
       <ToastView ui={ui} uiStore={uiStore} />
     </Page>
+  )
+}
+
+/**
+ * Test builds only (data/selfUpdate.ts): "Update available" with Update and a progress bar, and "Check for updates".
+ * Nothing downloads until Update is tapped; a failure says what happened and offers to try again.
+ */
+function UpdateRows({ updates }: { updates: UpdateStore }) {
+  const p = usePalette()
+  const s = updates.get()
+  const mb = (bytes: number) => (bytes > 0 ? ` · ${(bytes / 1024 / 1024).toFixed(0)} MB` : '')
+  const button = (label: string, onPress: () => void) => (
+    <Pressable onPress={onPress} style={{ background: p.blue, cornerRadius: 12 }} layout={{ height: 40, paddingHorizontal: 16, justifyContent: 'center', flexShrink: 0 }}>
+      <T t="bodyStrong" color="#FFFFFF">{label}</T>
+    </Pressable>
+  )
+  let top: ReactNode = null
+  if (s.kind === 'available' || s.kind === 'downloading' || s.kind === 'ready' || (s.kind === 'failed' && s.latest)) {
+    const latest = s.latest!
+    const sub =
+      s.kind === 'downloading'
+        ? s.progress > 0
+          ? `Downloading… ${Math.round(s.progress * 100)}%`
+          : 'Downloading…'
+        : s.kind === 'ready'
+          ? s.waitingForPermission
+            ? 'Allow installs from Aquilla in the page that opened, then come back.'
+            : 'Downloaded. Android\u2019s installer opens to finish.'
+          : s.kind === 'failed'
+            ? s.message
+            : `Build ${latest.versionName}${mb(latest.sizeBytes)}${latest.notes ? ` · ${latest.notes}` : ''}`
+    top = (
+      <View layout={{ paddingVertical: 12, paddingHorizontal: 16, gap: 10 }}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+          <Icon name="download" size={22} color={p.blue} />
+          <View layout={{ flex: 1, minWidth: 0 }}>
+            <T t="row" color={p.ink}>Update available</T>
+            <T t="rowSub" color={s.kind === 'failed' ? p.red : p.quiet} layout={{ marginTop: 2 }}>{sub}</T>
+          </View>
+          {s.kind === 'available' ? button('Update', () => void updates.update()) : null}
+          {s.kind === 'failed' ? button('Try again', () => void updates.update()) : null}
+          {s.kind === 'ready' ? button('Install', () => updates.install()) : null}
+        </View>
+        {s.kind === 'downloading' ? (
+          <View style={{ background: p.track, cornerRadius: 3 }} layout={{ height: 6, overflow: 'hidden' }}>
+            <View style={{ background: p.blue, cornerRadius: 3 }} layout={{ height: 6, width: `${Math.round(Math.max(0.02, s.progress) * 100)}%` }} />
+          </View>
+        ) : null}
+      </View>
+    )
+  }
+  const version = appVersionName()
+  const checkSub =
+    s.kind === 'checking' ? 'Checking…' : s.kind === 'current' ? `Up to date${version ? ` (build ${version})` : ''}` : s.kind === 'failed' && !s.latest ? s.message : version ? `This is build ${version}` : 'Test builds'
+  return (
+    <View>
+      <T t="section" color={p.quiet} layout={{ marginTop: 14, marginBottom: 8, marginHorizontal: 22 }}>Test build</T>
+      <SettingGroup>
+        {top}
+        <SettingRow icon="refresh-cw" label="Check for updates" sub={checkSub} onPress={() => void updates.check()} />
+      </SettingGroup>
+    </View>
   )
 }

@@ -16,6 +16,7 @@ import { Pressable } from '../../ui/parts'
 import { T } from '../../ui/T'
 import { usePan } from '../../ui/gestures'
 import { Waveform } from 'app-medianative'
+import { liveShape } from '../../data/liveWave'
 
 /**
  * The laptop's colours for the pieces copied from it (the recorder, the timeline): _scratch-keep/phone-notes-1212/
@@ -71,29 +72,17 @@ export function Wave({ levels, height = 44, progress = -1, color, dim, layout }:
 }
 
 /**
- * The live waveform while recording: every level so far (ten a second), the whole take from its first second,
- * across a box `spanSec` long (the line's window, or longer once the take outgrows it), with a red head where it is.
+ * The live waveform while recording: every level so far (fifty a second, data/liveWave.ts), the whole take from its
+ * first second, scaled to its loudest moment as on the laptop, across a box `spanSec` long (the line's window, or
+ * longer once the take outgrows it), with a red head where it is.
  */
 export function LiveWave({ levels, height = 56, elapsed, spanSec, color, layout }: { levels: number[]; height?: number; elapsed: number; spanSec?: number; color?: string; layout?: Layout }) {
   const span = Math.max(4, spanSec ?? 0, elapsed * 1.15)
   const extent = Math.min(1, elapsed / span)
   // a fresh, thinned copy each tick: the recorder grows one list in place (the renderer skips an unchanged prop),
-  // and a long take would otherwise send thousands of levels ten times a second
-  const shown = thinMax(levels, 400)
+  // and a long take would otherwise send tens of thousands of levels ten times a second
+  const shown = liveShape(levels)
   return <Waveform peaks={shown.length ? shown : [0]} color={color ?? DESK.takeInk} extent={Math.max(0.002, extent)} head={extent} headColor={DESK.red} layout={{ height, ...layout }} />
-}
-
-/** At most `n` levels, each the loudest of its stretch (a new array every call). */
-function thinMax(levels: number[], n: number): number[] {
-  if (levels.length <= n) return levels.slice()
-  const out = new Array<number>(n)
-  const per = levels.length / n
-  for (let i = 0; i < n; i++) {
-    let m = 0
-    for (let j = Math.floor(i * per); j < Math.floor((i + 1) * per); j++) if (levels[j]! > m) m = levels[j]!
-    out[i] = m
-  }
-  return out
 }
 
 /**

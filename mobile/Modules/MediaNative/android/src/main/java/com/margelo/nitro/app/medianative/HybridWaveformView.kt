@@ -76,18 +76,9 @@ internal class WaveCanvas(context: Context) : View(context) {
     val half = h / 2 * 0.94f
     val cols = max(1, (w * extent.coerceIn(0f, 1f)).toInt())
     if (top.size < cols + 1) top = FloatArray(cols + 1)
-    val p = peaks
-    // each pixel column takes the loudest level it covers (or the nearest one when there are fewer levels than pixels)
-    for (x in 0..cols) {
-      var m = 0f
-      if (p.isNotEmpty()) {
-        val i0 = (x.toFloat() / cols * p.size).toInt().coerceIn(0, p.size - 1)
-        val i1 = ((x + 1).toFloat() / cols * p.size).toInt().coerceIn(i0 + 1, p.size)
-        for (i in i0 until i1) if (p[i] > m) m = p[i]
-      }
-      // never thinner than a hairline, so silence still reads as a line through the middle
-      top[x] = max(0.6f * d, min(1f, m) * half)
-    }
+    waveColumns(peaks, cols, top)
+    // never thinner than a hairline, so silence still reads as a line through the middle
+    for (x in 0..cols) top[x] = max(0.6f * d, min(1f, top[x]) * half)
     path.reset()
     path.moveTo(0f, mid - top[0])
     for (x in 1..cols) path.lineTo(x.toFloat(), mid - top[x])

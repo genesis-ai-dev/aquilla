@@ -62,12 +62,19 @@ final class WaveLayerView: UIView {
     let mid = h / 2, half = h / 2 * 0.94
     let cols = max(1, Int(w * CGFloat(min(1, max(0, extent)))))
     var top = [CGFloat](repeating: 0, count: cols + 1)
+    // as WaveColumns.kt: the loudest level per column, or straight lines between level centres when there are fewer
+    // levels than columns (nearest-level drew stair steps)
+    let n = peaks.count
     for x in 0...cols {
       var m = 0.0
-      if !peaks.isEmpty {
-        let i0 = min(peaks.count - 1, max(0, Int(Double(x) / Double(cols) * Double(peaks.count))))
-        let i1 = min(peaks.count, max(i0 + 1, Int(Double(x + 1) / Double(cols) * Double(peaks.count))))
+      if n >= cols {
+        let i0 = min(n - 1, max(0, Int(Double(x) / Double(cols) * Double(n))))
+        let i1 = min(n, max(i0 + 1, Int(Double(x + 1) / Double(cols) * Double(n))))
         for i in i0..<i1 where peaks[i] > m { m = peaks[i] }
+      } else if n > 0 {
+        let pos = min(Double(n - 1), max(0, (Double(x) + 0.5) / Double(cols) * Double(n) - 0.5))
+        let j = Int(pos.rounded(.down)), k = min(n - 1, j + 1)
+        m = peaks[j] + (peaks[k] - peaks[j]) * (pos - Double(j))
       }
       top[x] = max(0.6, CGFloat(min(1, m)) * half)
     }

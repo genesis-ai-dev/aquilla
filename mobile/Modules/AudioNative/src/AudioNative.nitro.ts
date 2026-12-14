@@ -24,6 +24,11 @@ export declare class AudioNative extends HybridObject {
   startRecording(path: string, format: RecordFormat): Promise<void>
   /** The loudest level since the last call, 0–1. Cheap; call it a few times a second for the live waveform. */
   recordingLevel(): number
+  /**
+   * Every level measured since the last call, 0–1, LEVELS_PER_SEC of them a second of recording (the loudest of each
+   * 20 ms): the live waveform's shape. Drains what it returns; call it a few times a second.
+   */
+  recordingLevels(): number[]
   /** Seconds recorded so far (0 when not recording). */
   recordingElapsed(): number
   /** Stops and finishes the file. */

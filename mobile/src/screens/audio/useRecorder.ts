@@ -6,6 +6,8 @@ import { useApp } from '../../app/state'
 import { useEffect, useRef, useState } from 'react'
 import { countdownStep, lengthLimitSec, resample, type AudioSettings, type NewRecording } from '../../data/audio'
 import { audio, filePeaks, freeSpace, MicAccess, micAccess, RecordFormat, recordingsDir } from '../../native/audio'
+import { binsFor, normalizePeaks } from '../../data/peaks'
+import { scaleToLoudest } from '../../data/liveWave'
 
 export type RecPhase = 'idle' | 'count' | 'rec' | 'saving'
 
@@ -13,8 +15,13 @@ export type RecPhase = 'idle' | 'count' | 'rec' | 'saving'
 export type RecProblem = 'blocked' | 'denied' | 'unsupported' | 'failed' | 'space'
 
 export type Recorded = NewRecording & {
-  /** Every level measured while recording, ten a second: Record the chapter snaps its marks to these. */
+  /** Every level measured while recording, LEVELS_PER_SEC a second (data/liveWave.ts): Record the chapter snaps its marks to these. */
   levels: number[]
+  /**
+   * The take's full waveform for the review after Stop: the live levels at first, then the file's own shape read at
+   * the timeline's detail (20 a second, data/peaks.ts binsFor), both scaled to the loudest point as on the laptop.
+   */
+  wave?: number[]
 }
 
 const TICK_MS = 100
@@ -51,6 +58,8 @@ export function useRecorder(settings: AudioSettings, onDone: (r: Recorded) => vo
     clear()
     setPhase('saving')
     try {
+      // the last tick's worth, measured after the screen last asked
+      for (const v of a.recordingLevels()) levels.current.push(v)
       const r = await a.stopRecording()
       session.recordingEnded(r.path)
       const measured = levels.current
@@ -62,11 +71,12 @@ export function useRecorder(settings: AudioSettings, onDone: (r: Recorded) => vo
         // The phone's own measurements first; a sharper shape read from the file replaces them when it can
         peaks: resample(measured, PEAKS),
         levels: measured,
+        wave: scaleToLoudest(measured.length ? measured : [0]),
       }
       setPhase('idle')
       latest.current.onDone(rec)
-      const sharper = await filePeaks(r.path, PEAKS)
-      if (sharper && sharper.some((v) => v > 0)) latest.current.onDone({ ...rec, peaks: sharper })
+      const sharper = await filePeaks(r.path, binsFor(r.durationSec))
+      if (sharper && sharper.some((v) => v > 0)) latest.current.onDone({ ...rec, peaks: resample(sharper, PEAKS), wave: normalizePeaks(sharper) })
     } catch {
       setPhase('idle')
       setProblem('failed')
@@ -97,9 +107,12 @@ export function useRecorder(settings: AudioSettings, onDone: (r: Recorded) => vo
     setElapsed(0)
     setPhase('rec')
     timer.current = setInterval(() => {
-      const level = a.recordingLevel()
+      // every 20 ms level the microphone measured since the last tick (five a tick), not one sample of it
+      const got = a.recordingLevels()
       const el = a.recordingElapsed()
-      levels.current.push(level)
+      for (const v of got) levels.current.push(v)
+      let level = 0
+      for (const v of got) if (v > level) level = v
       setLive((l) => (l.length >= 60 ? [...l.slice(-59), level] : [...l, level]))
       setElapsed(el)
     }, TICK_MS)

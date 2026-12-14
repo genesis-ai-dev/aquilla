@@ -205,7 +205,7 @@ export function RecordScreen() {
         </View>
         <View ref={waveBox} style={{ background: DESK.takeWash, borderColor: DESK.takeEdge, cornerRadius: 6 }} layout={{ borderWidth: 1, paddingHorizontal: 6, overflow: 'hidden' }}>
           <TrimWave
-            levels={got.peaks}
+            levels={got.wave ?? got.peaks}
             duration={got.durationSec}
             trim={trim}
             onTrim={setTrim}

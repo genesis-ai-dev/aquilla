@@ -79,6 +79,8 @@ class HybridAudioNative : HybridAudioNativeSpec() {
 
   override fun recordingLevel(): Double = recorder?.takeLevel() ?: 0.0
 
+  override fun recordingLevels(): DoubleArray = recorder?.takeLevels() ?: DoubleArray(0)
+
   override fun recordingElapsed(): Double = recorder?.elapsedSec() ?: 0.0
 
   override fun stopRecording(): Promise<RecordingResult> {

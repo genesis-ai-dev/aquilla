@@ -12,6 +12,7 @@ final class HybridAudioNative: HybridAudioNativeSpec {
   func requestMicAccess() throws -> any Promise<MicAccess> { .resolved(with: .unavailable) }
   func startRecording(path: String, format: RecordFormat) throws -> any Promise<Void> { .rejected(with: Self.notYet) }
   func recordingLevel() throws -> Double { 0 }
+  func recordingLevels() throws -> [Double] { [] }
   func recordingElapsed() throws -> Double { 0 }
   func stopRecording() throws -> any Promise<RecordingResult> { .rejected(with: Self.notYet) }
   func cancelRecording() throws {}

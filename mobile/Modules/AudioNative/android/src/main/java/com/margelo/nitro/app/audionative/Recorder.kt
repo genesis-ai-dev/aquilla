@@ -16,6 +16,8 @@ internal interface Recorder {
   val file: File
   /** Loudest level since the last call, 0–1. */
   fun takeLevel(): Double
+  /** Every 20 ms level since the last call (LevelWindows.LEVELS_PER_SEC a second): the live waveform's shape. */
+  fun takeLevels(): DoubleArray
   fun elapsedSec(): Double
   /** Finishes the file. */
   fun stop()
@@ -30,6 +32,9 @@ internal interface Recorder {
 internal class CompressedRecorder(override val file: File) : Recorder {
   private val recorder: MediaRecorder = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(com.margelo.nitro.renderer.AndroidHost.context) else @Suppress("DEPRECATION") MediaRecorder()
   private var startedAt = 0L
+  private val windows = LevelWindows(LevelWindows.LEVELS_PER_SEC)
+  @Volatile private var metering = false
+  private var meter: Thread? = null
 
   fun start() {
     try {
@@ -50,13 +55,35 @@ internal class CompressedRecorder(override val file: File) : Recorder {
       throw e
     }
     startedAt = SystemClock.elapsedRealtime()
+    // MediaRecorder only says "the loudest since you last asked", so it is asked every 20 ms, on time, here rather
+    // than from the screen's slower and less regular tick
+    metering = true
+    meter = Thread({
+      var next = SystemClock.elapsedRealtime()
+      while (metering) {
+        next += 1000L / LevelWindows.LEVELS_PER_SEC
+        val wait = next - SystemClock.elapsedRealtime()
+        if (wait > 0) runCatching { Thread.sleep(wait) }
+        if (!metering) break
+        windows.push(runCatching { recorder.maxAmplitude / 32767.0 }.getOrDefault(0.0))
+      }
+    }, "aquilla-meter").apply { start() }
   }
 
-  override fun takeLevel(): Double = runCatching { recorder.maxAmplitude / 32767.0 }.getOrDefault(0.0).coerceIn(0.0, 1.0)
+  private fun stopMeter() {
+    metering = false
+    meter?.join(200)
+    meter = null
+  }
+
+  override fun takeLevel(): Double = windows.drain().maxOrNull() ?: 0.0
+
+  override fun takeLevels(): DoubleArray = windows.drain()
 
   override fun elapsedSec(): Double = if (startedAt == 0L) 0.0 else (SystemClock.elapsedRealtime() - startedAt) / 1000.0
 
   override fun stop() {
+    stopMeter()
     try {
       recorder.stop()
     } finally {
@@ -65,6 +92,7 @@ internal class CompressedRecorder(override val file: File) : Recorder {
   }
 
   override fun cancel() {
+    stopMeter()
     runCatching { recorder.stop() }
     recorder.release()
     file.delete()
@@ -83,6 +111,7 @@ internal class WavRecorder(override val file: File) : Recorder {
   private val record = AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufferBytes * 2)
   @Volatile private var running = false
   @Volatile private var level = 0
+  private val windows = LevelWindows(rate)
   @Volatile private var bytesWritten = 0L
   private var thread: Thread? = null
   @Volatile private var failure: Throwable? = null
@@ -129,6 +158,7 @@ internal class WavRecorder(override val file: File) : Recorder {
             bytes[i * 2 + 1] = ((s shr 8) and 0xff).toByte()
           }
           if (peak > level) level = peak
+          windows.add(buffer, n)
           raf.write(bytes, 0, n * 2)
           bytesWritten += n * 2
           // About once a second: the header says how much is there, so the file is whole if the app is killed
@@ -153,6 +183,8 @@ internal class WavRecorder(override val file: File) : Recorder {
     level = 0
     return (l / 32767.0).coerceIn(0.0, 1.0)
   }
+
+  override fun takeLevels(): DoubleArray = windows.drain()
 
   override fun elapsedSec(): Double = bytesWritten / 2.0 / rate
 

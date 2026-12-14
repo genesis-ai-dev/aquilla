@@ -60,10 +60,10 @@ describe('the stored format (the laptop sidecar, "AQPK" version 2)', () => {
     }
   })
 
-  test('a long recording gets 20 levels a second, at least 320, at most 4096', () => {
+  test('a long recording gets 20 levels a second, at least 320, at most 4000', () => {
     expect(binsFor(4)).toBe(SIDECAR_BINS)
     expect(binsFor(60)).toBe(1200)
-    expect(binsFor(3600)).toBe(4096)
+    expect(binsFor(3600)).toBe(4000)
   })
 })
 
@@ -173,5 +173,13 @@ describe('the audio store draws from the cache', () => {
     store.waveform(take)
     expect(calls.decode).toEqual(['/takes/full.wav'])
     store.dispose()
+  })
+})
+
+describe('waveform heights', () => {
+  test('a decoded shape is scaled so its loudest point reaches the top, as on the laptop', async () => {
+    const { normalizePeaks } = await import('../src/data/peaks')
+    expect(normalizePeaks([0.1, 0.25, 0.5])).toEqual([0.2, 0.5, 1])
+    expect(normalizePeaks([0, 0])).toEqual([0, 0])
   })
 })

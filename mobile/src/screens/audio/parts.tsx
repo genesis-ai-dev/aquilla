@@ -24,6 +24,7 @@ import { Waveform } from 'app-medianative'
 export const DESK = {
   primary: '#92BDE2',
   primaryInk: '#192A3C',
+  link: '#1D9BE6',
   text: '#1D2430',
   sub: '#6B7280',
   faint: '#A2A8B1',
@@ -76,7 +77,23 @@ export function Wave({ levels, height = 44, progress = -1, color, dim, layout }:
 export function LiveWave({ levels, height = 56, elapsed, spanSec, color, layout }: { levels: number[]; height?: number; elapsed: number; spanSec?: number; color?: string; layout?: Layout }) {
   const span = Math.max(4, spanSec ?? 0, elapsed * 1.15)
   const extent = Math.min(1, elapsed / span)
-  return <Waveform peaks={levels.length ? levels : [0]} color={color ?? DESK.takeInk} extent={Math.max(0.002, extent)} head={extent} headColor={DESK.red} layout={{ height, ...layout }} />
+  // a fresh, thinned copy each tick: the recorder grows one list in place (the renderer skips an unchanged prop),
+  // and a long take would otherwise send thousands of levels ten times a second
+  const shown = thinMax(levels, 400)
+  return <Waveform peaks={shown.length ? shown : [0]} color={color ?? DESK.takeInk} extent={Math.max(0.002, extent)} head={extent} headColor={DESK.red} layout={{ height, ...layout }} />
+}
+
+/** At most `n` levels, each the loudest of its stretch (a new array every call). */
+function thinMax(levels: number[], n: number): number[] {
+  if (levels.length <= n) return levels.slice()
+  const out = new Array<number>(n)
+  const per = levels.length / n
+  for (let i = 0; i < n; i++) {
+    let m = 0
+    for (let j = Math.floor(i * per); j < Math.floor((i + 1) * per); j++) if (levels[j]! > m) m = levels[j]!
+    out[i] = m
+  }
+  return out
 }
 
 /**

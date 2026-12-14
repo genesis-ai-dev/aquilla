@@ -38,7 +38,19 @@ import { trackNames, type TrackId } from './trackSheets'
 
 /** The lanes' heights in the native view (data/timeline buildModel plus each name's strip and the ruler), in points. */
 const RULER_H = 24
-const NAME_H = 26
+const NAME_H = 22
+
+type Change = { label: string; undo: () => void; redo: () => void }
+
+/** The timeline's undo history (the header's History button, as on the laptop): each change undoes and redoes itself. */
+class History {
+  done: Change[] = []
+  undone: Change[] = []
+  push(c: Change) {
+    this.done.push(c)
+    this.undone = []
+  }
+}
 
 export function MediaScreen() {
   const p = usePalette()
@@ -55,6 +67,8 @@ export function MediaScreen() {
   const [mode, setMode] = useState<TimingMode>('original')
   const [, bump] = useState(0)
   const [selected, setSelected] = useState('')
+  const history = useMemo(() => new History(), [])
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [pps, setPps] = useState(90)
   const tl = useRef<TimelineView | null>(null)
 
@@ -81,10 +95,11 @@ export function MediaScreen() {
   clock.relayout(L)
   const names = file ? trackNames(file) : undefined
   const mixes = { lines: audio.mix('lines'), dub: audio.mix('dub'), src: audio.mix('src'), film: audio.mix('film') }
-  clock.setMix({ dub: mixes.dub, src: mixes.src })
   const hasSrc = L.st.some((s) => !!s.src)
-  // the Source audio lane is off on a phone until it's turned on in ⋯ (then a track's own Hide applies as before)
+  // the Source audio lane is off on a phone until it's turned on in ⋯ (then a track's own Hide applies as before);
+  // a hidden lane is never heard
   const sourceLane = audio.settings.sourceLane
+  clock.setMix({ dub: mixes.dub, src: sourceLane ? mixes.src : { ...mixes.src, hidden: true } })
   const hiddenTracks = (Object.keys(mixes) as TrackId[]).filter((k) => mixes[k].hidden && (k !== 'src' || (hasSrc && sourceLane)) && (k !== 'film' || !!film))
   const modelHidden: string[] = sourceLane ? hiddenTracks : [...hiddenTracks, 'src']
 
@@ -156,17 +171,41 @@ export function MediaScreen() {
   const pickedTake = selected ? audio.take(selected) : undefined
   const pickedStretch = pickedTake && !pickedTake.free ? L.st.find((s) => s.line.id === pickedTake.lineId) : undefined
 
-  // ---- changes, each with Undo in its message (the screen's undo and redo buttons are gone, Dec 12)
-  const record = (label: string, undo: AudioUndo | undefined, _redo: () => AudioUndo | undefined, message?: string) => {
+  // ---- changes: each goes in the History button's list (undo and redo, as on the laptop) and its message has Undo
+  const record = (label: string, undo: AudioUndo | undefined, redo: () => AudioUndo | undefined, message?: string) => {
     if (!undo) return
+    let current = undo
+    const change: Change = {
+      label,
+      undo: () => current.run(),
+      redo: () => {
+        const u = redo()
+        if (u) current = u
+      },
+    }
+    history.push(change)
     bump((n) => n + 1)
     uiStore.toast(message ?? label, {
       label: 'Undo',
       run: () => {
-        undo.run()
-        bump((n) => n + 1)
+        // only while it's still the latest change; otherwise the History list is the way back
+        if (history.done[history.done.length - 1] === change) undoLast()
       },
     })
+  }
+  const undoLast = () => {
+    const c = history.done.pop()
+    if (!c) return
+    c.undo()
+    history.undone.push(c)
+    bump((n) => n + 1)
+  }
+  const redoLast = () => {
+    const c = history.undone.pop()
+    if (!c) return
+    c.redo()
+    history.done.push(c)
+    bump((n) => n + 1)
   }
 
   const onEdit = (id: string, kind: string, value: number, done: boolean) => {
@@ -239,8 +278,10 @@ export function MediaScreen() {
             <T t="headerSub" color={p.quiet} numberOfLines={1}>{`${statusWords} · ${file.book} · ${file.targetLanguage}`}</T>
           </View>
         </View>
+        <RoundButton icon="history" plain onPress={() => setHistoryOpen((o) => !o)} />
         <RoundButton icon="ellipsis" onPress={() => nav.navigate('MediaMenu', { chapterId })} />
       </View>
+      {historyOpen ? <HistoryCard history={history} onUndo={undoLast} onRedo={redoLast} onClose={() => setHistoryOpen(false)} /> : null}
 
       {/* .seg — Clips | Timeline; it opens on the Timeline (q210). Hidden Dec 12 (Sam): Clips has no laptop
           counterpart; he'll raise removing it with the other devs. Flip SHOW_CLIPS to bring it back. */}
@@ -284,7 +325,7 @@ export function MediaScreen() {
             onZoom={(v) => setPps(v)}
             layout={{ height: panelH, marginHorizontal: 10 }}
           />
-          <View layout={{ flex: 1 }}>
+          <View layout={{ flex: 1, overflow: 'hidden' }}>
             {!pickedTake ? <DT size={12} color={p.quiet as string} layout={{ marginTop: 8, marginHorizontal: 14 }}>Pinch to zoom · drag to move through the chapter</DT> : null}
           </View>
           {pickedTake ? (
@@ -543,6 +584,38 @@ function ClipTools({ take, clock, L, onDone, record, onDeleted }: { take: Take; 
         }, { color: '#F08A80', isDisabled: !audio.canRecord })}
         {tool('x', 'Done', onDone, { color: p.inverseLink })}
       </View>
+    </View>
+  )
+}
+
+/** The History button's list: this visit's timeline changes, newest first, with Undo and Redo. */
+function HistoryCard({ history, onUndo, onRedo, onClose }: { history: History; onUndo: () => void; onRedo: () => void; onClose: () => void }) {
+  const p = usePalette()
+  const shadows = useShadows()
+  const recent = history.done.slice(-6).reverse()
+  const btn = (icon: IconName, label: string, on: boolean, run: () => void) => (
+    <Pressable onPress={on ? run : undefined} layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 36, paddingLeft: 10, paddingRight: 10 }}>
+      <Icon name={icon} size={16} color={on ? p.ink : p.quiet} />
+      <DT size={13} weight="medium" color={on ? (p.ink as string) : (p.quiet as string)}>{label}</DT>
+    </Pressable>
+  )
+  return (
+    <View style={{ background: p.paper, cornerRadius: 14, ...shadows.card }} layout={{ marginLeft: 12, marginRight: 12, marginBottom: 8, paddingTop: 6, paddingBottom: 8, paddingLeft: 6, paddingRight: 6 }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
+        {btn('undo-2', 'Undo', history.done.length > 0, onUndo)}
+        {btn('redo-2', 'Redo', history.undone.length > 0, onRedo)}
+        <View layout={{ flex: 1 }} />
+        <Pressable onPress={onClose} layout={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="x" size={16} color={p.quiet} />
+        </Pressable>
+      </View>
+      {recent.length === 0 ? (
+        <DT size={12} color={p.quiet as string} layout={{ marginLeft: 10, marginTop: 2 }}>No timeline changes yet.</DT>
+      ) : (
+        recent.map((c, i) => (
+          <DT key={i} size={12} color={(i === 0 ? p.ink : p.quiet) as string} numberOfLines={1} layout={{ marginLeft: 10, marginTop: 4 }}>{c.label}</DT>
+        ))
+      )}
     </View>
   )
 }

@@ -15,11 +15,20 @@ import type { KeyValueStorage } from './storage'
 /** The one count the server's copy is written at (src/lib/audio/peaks-sidecar.ts SIDECAR_BINS). */
 export const SIDECAR_BINS = 320
 const MAGIC = [0x41, 0x51, 0x50, 0x4b] // "AQPK"
-const MAX_BINS = 4096
+/** The native decoder's own ceiling (Modules/AudioNative Peaks.kt). */
+const MAX_BINS = 4000
 /** Levels a second worked out from a file this phone decodes itself (the timeline's sharp waveform). */
 export const PEAKS_PER_SEC = 20
 
-/** How many levels to work out for a recording of this length: at least the shared 320, 20 a second, at most 4096. */
+/** How many levels to work out for a recording of this length: at least the shared 320, 20 a second, at most 4000. */
+/** Scales a shape so its loudest point reaches the top, as the laptop does (src/lib/audio/peaks.ts). */
+export function normalizePeaks(peaks: number[]): number[] {
+  let max = 0
+  for (const v of peaks) if (v > max) max = v
+  if (max <= 0 || max >= 0.999) return peaks
+  return peaks.map((v) => Math.min(1, v / max))
+}
+
 export function binsFor(durationSec: number): number {
   if (!Number.isFinite(durationSec) || durationSec <= 0) return SIDECAR_BINS
   return Math.max(SIDECAR_BINS, Math.min(MAX_BINS, Math.round(durationSec * PEAKS_PER_SEC)))
@@ -206,7 +215,8 @@ export class PeaksCache {
 
   /** Keep levels worked out elsewhere (the recorder reads a new take's file as soon as it stops). */
   put(clip: PeaksClip, peaks: number[]) {
-    if (peaks.length === 0) return
+    // only a full-detail shape counts as the file's (a handful of live meter levels would stop the real read)
+    if (peaks.length === 0 || peaks.length < binsFor(clip.durationSec) * 0.9) return
     const keys = peaksKeys(clip)
     if (keys.length === 0) return
     this.write(keys, { peaks, from: 'file' })
@@ -216,6 +226,8 @@ export class PeaksCache {
   /** Forget that a recording had nothing to give (the phone is back online, or Save mobile data was turned off). */
   retry() {
     this.missing.clear()
+    // the screens ask again for what they show
+    this.emit()
   }
 
   /**
@@ -243,7 +255,8 @@ export class PeaksCache {
     const bins = binsFor(clip.durationSec)
     // 1. the file on this phone: costs no data
     if (clip.file && s.decode) {
-      const pk = await s.decode(clip.file, bins).catch(() => undefined)
+      const raw = await s.decode(clip.file, bins).catch(() => undefined)
+      const pk = raw ? normalizePeaks(raw) : undefined
       if (pk && pk.length > 0 && pk.some((v) => v > 0)) {
         this.counts.decoded++
         this.write(keys, { peaks: pk, from: 'file' })
@@ -272,7 +285,11 @@ export class PeaksCache {
     // 3. the recording itself, streamed and decoded, then stored beside it for everyone else
     const url = online && (s.mayDownload?.() ?? true) ? s.streamUrl?.(clip) : undefined
     if (url && s.decode) {
-      const pk = await s.decode(url, bins).catch(() => undefined)
+      // at most two recordings download at once, so a screen full of takes never floods a weak connection or the
+      // phone's one decoding thread
+      await this.slot()
+      const raw = await s.decode(url, bins).catch(() => undefined).finally(() => this.release())
+      const pk = raw ? normalizePeaks(raw) : undefined
       if (pk && pk.length > 0 && pk.some((v) => v > 0)) {
         this.counts.decoded++
         this.write(keys, { peaks: pk, from: 'file' })
@@ -283,6 +300,21 @@ export class PeaksCache {
     }
     this.missing.add(keys[0]!)
     return undefined
+  }
+
+  private running = 0
+  private waiting: (() => void)[] = []
+  private slot(): Promise<void> {
+    if (this.running < 2) {
+      this.running++
+      return Promise.resolve()
+    }
+    return new Promise((go) => this.waiting.push(go))
+  }
+  private release() {
+    const next = this.waiting.shift()
+    if (next) next()
+    else this.running--
   }
 
   /** Stores the shape beside the recording at the shared count, once per recording per session; best effort. */

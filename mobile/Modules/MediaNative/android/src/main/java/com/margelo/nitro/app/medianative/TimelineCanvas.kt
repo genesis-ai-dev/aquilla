@@ -558,10 +558,12 @@ internal class TimelineCanvas(context: Context) : View(context) {
     if (p.isEmpty() || bottom <= top) return
     val mid = (top + bottom) / 2
     val half = (bottom - top) / 2 * 0.94f
-    val x0 = max(xOf(at) + 1 * d, 0f)
+    val start = xOf(at) + 1 * d
     val x1 = min(xOf(at + len) - 1 * d, width.toFloat())
-    if (x1 <= x0) return
     val step = 1.5f * d
+    // columns stay fixed to the clip, not the screen, so a clip entering from the left doesn't shimmer as it moves
+    val x0 = if (start >= 0f) start else start + kotlin.math.ceil(-start / step) * step
+    if (x1 <= x0) return
     val n = ((x1 - x0) / step).toInt() + 1
     if (waveTop.size < n + 1) waveTop = FloatArray(n + 1)
     for (k in 0..n) {
@@ -950,7 +952,7 @@ internal class TimelineCanvas(context: Context) : View(context) {
       if (c == null) { ev.tap("none", row.id); return }
       when (c.style) {
         "empty" -> ev.tap("empty", c.lineId)
-        "source" -> ev.tap("line", c.lineId)
+        "source" -> ev.tap("source", c.lineId)
         else -> ev.tap("clip", c.id)
       }
       return

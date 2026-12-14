@@ -70,9 +70,12 @@ export function RecordScreen() {
   const [keepProblem, setKeepProblem] = useState<'space' | undefined>()
   const [waveBox, waveWidth] = useMeasuredWidth(320)
 
+  /** Takes already saved or thrown away: the recorder's later, sharper report of them is ignored. */
+  const settled = useRef(new Set<string>())
   const R = useRecorder(
     settings,
     (r) => {
+      if (settled.current.has(r.file)) return
       setGot((old) => {
         // The sharper waveform read from the file arrives second: keep the trim the person may have set already
         if (!old || old.file !== r.file) setTrim([0, r.durationSec])
@@ -138,7 +141,8 @@ export function RecordScreen() {
   const winLen = win ? win[1] - win[0] : 0
   // The film plays along from the moment recording starts; "Hide film" turns it off (shown again from the header)
   const filmShown = !!film && !!win && settings.showFilm
-  const showSource = !filmShown || sourceWithFilm
+  // a line with nothing to read aloud yet keeps its source showing
+  const showSource = !filmShown || sourceWithFilm || !hasTarget
   const reviewing = playback.key === reviewKey && playback.isPlaying
   const playingTake = audioStore.playing(line.id)
   const busy = R.phase === 'rec' || R.phase === 'count' || R.phase === 'saving'
@@ -150,16 +154,19 @@ export function RecordScreen() {
       return
     }
     player.stop()
+    settled.current.add(got.file)
+    // the full waveform is read from the take's file the first time it is drawn, kept, and stored on the server
     const { take, approvedByMe, undo } = audioStore.keep(line.id, got, { trim, track, text: line.target })
-    // the full waveform from the file, kept for every later draw (data/peaks.ts)
-    if (got.peaks.length) audioStore.setPeaks(take.id, got.peaks)
     ui.toast(`${take.name} saved for ${ref}${approvedByMe ? ', approved by you' : ''}.`, { label: 'Undo', run: () => undo.run() })
     setGot(undefined)
     const next = lines[at + 1]
     if (settings.nextAfterKeep && next) setTimeout(() => nav.replace('Record', { lineId: next.id }), 350)
   }
   const retake = () => {
-    if (got) audioStore.discard(got.file)
+    if (got) {
+      settled.current.add(got.file)
+      audioStore.discard(got.file)
+    }
     player.stop()
     setGot(undefined)
     setKeepProblem(undefined)
@@ -216,7 +223,7 @@ export function RecordScreen() {
           <DT size={11} mono color={DESK.sub}>{`${tenths(trim[0])} – ${tenths(trim[1])} · ${tenths(keptLen)}`}</DT>
           {trim[0] > 0.01 || trim[1] < got.durationSec - 0.01 ? (
             <Pressable onPress={() => setTrim([0, got.durationSec])} layout={{ height: 28, justifyContent: 'center' }}>
-              <DT size={11} color={p.blue as string}>Reset trim</DT>
+              <DT size={11} color={DESK.link}>Reset trim</DT>
             </Pressable>
           ) : (
             <DT size={11} color={DESK.sub}>drag a line to trim</DT>
@@ -393,7 +400,7 @@ export function RecordScreen() {
                 <DT size={16} color={DESK.sub}>Not translated</DT>
                 {store.can('editTranslation') ? (
                   <Pressable onPress={() => !busy && guard(() => nav.navigate('Editor', { lineId: line.id }))} layout={{ height: 32, justifyContent: 'center', alignSelf: 'flex-start' }}>
-                    <DT size={13} weight="medium" color={p.blue as string}>Write the translation</DT>
+                    <DT size={13} weight="medium" color={DESK.link}>Write the translation</DT>
                   </Pressable>
                 ) : null}
               </View>
@@ -412,6 +419,10 @@ export function RecordScreen() {
             <DT size={13} weight="medium" color={DESK.text}>Takes</DT>
             <DT size={13} mono color={DESK.sub}>{String(takes.length)}</DT>
             <View layout={{ flex: 1 }} />
+            {/* every take of the line, with adding one from the Library */}
+            <Pressable onPress={() => !busy && guard(() => nav.navigate('Takes', { lineId: line.id }))} layout={{ width: 36, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="layers" size={16} color={DESK.sub} />
+            </Pressable>
             {audioStore.tracks.length > 1 && canRecord ? (
               <Pressable onPress={() => nav.navigate('RecordTrack', { lineId: line.id })} layout={{ height: 36, paddingHorizontal: 6, flexDirection: 'row', alignItems: 'center', gap: 3 }}>
                 <DT size={11} color={DESK.sub} numberOfLines={1}>{track === 'main' ? 'Main track' : (audioStore.tracks.find((t) => t.id === track)?.name ?? track)}</DT>

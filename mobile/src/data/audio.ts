@@ -213,6 +213,8 @@ export type AudioSettings = {
   snap: boolean
   /** Each timeline track's mute, solo, volume and hidden ('dub', 'src', 'lines', 'film'), on this phone. */
   mix: Record<string, TrackMix>
+  /** The timeline's Source audio lane: off on a phone until turned on in the Media menu (Sam, Dec 12). */
+  sourceLane: boolean
 }
 
 export const defaultAudioSettings: AudioSettings = {
@@ -231,6 +233,7 @@ export const defaultAudioSettings: AudioSettings = {
   fullQuality: false,
   snap: true,
   mix: {},
+  sourceLane: false,
 }
 
 export type AudioPolicy = {

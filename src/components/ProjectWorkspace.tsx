@@ -187,8 +187,6 @@ import {
 } from "@/lib/dub/reference-lane"
 import { filmOwnerId, filmStoredUnder, formatFilmLength, lineUpCandidates, withDubDefaults } from "@/lib/dub/dub-link"
 import { fileDelivers, ownDelivers, ownDeliversFileProgress, pairFileProgress } from "@/lib/lanes/file-delivers"
-import type { DubEpisodeImport } from "@/lib/dub/dub-episode-import"
-import { finishDubEpisodeImport, startDubEpisodeImport, type DubEpisodeJob } from "./dub/run-dub-episode-import"
 import { holdsLinkedText, linkedTextFor, planPull, pullAgainKind, subtitleChangedSincePull, type PullFill, type PullPlan, type PullSubtitleLine } from "@/lib/dub/pull-linked-text"
 import type { PullLinkedTextActions } from "@/context/EditorActionsContext"
 /** References panel: adding or removing a reference, one Undo step. */
@@ -6741,10 +6739,7 @@ export function ProjectWorkspace() {
    * lines have just been given their names, so the name finds the voice.
    */
   const handleImportCharacters = useCallback(
-    // COMEANDSEE slice 2 (board 78): `episode` runs this inside the dubbing-
-    // episode import, reporting in its one toast; that import says when it is
-    // done, so the success message here is left to it.
-    async (plan: CharacterAssignmentPlan, episode?: { toastId: string }) => {
+    async (plan: CharacterAssignmentPlan) => {
       if (!project?.id || !activeFileId) return
       if (characterWriteBusy.current) return
       if (!navigator.onLine) {
@@ -6753,7 +6748,7 @@ export function ProjectWorkspace() {
       }
       // The dialog has already closed — deliberately, so toasts are not hidden
       // behind a modal — which used to leave several seconds of silence.
-      const toastId = episode?.toastId ?? toast.add({ type: "loading", title: `Assigning ${plan.assignments.length} characters…`, timeout: 0 })
+      const toastId = toast.add({ type: "loading", title: `Assigning ${plan.assignments.length} characters…`, timeout: 0 })
       characterWriteBusy.current = true
       frozenAgreement.current = characterAgreement
       setCharacterWrite({ done: 0, total: plan.assignments.length, phase: "writing" })
@@ -6789,10 +6784,7 @@ export function ProjectWorkspace() {
         await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
       } catch (e) {
         const failed = e instanceof Error ? `Couldn't import the characters: ${e.message}` : "Couldn't import the characters."
-        // Inside an episode import the run carries on (the Dub is next), so
-        // the failure gets its own toast rather than ending the shared one.
-        if (episode) toast.add({ type: "error", title: failed })
-        else toast.update(toastId, { type: "error", title: failed })
+        toast.update(toastId, { type: "error", title: failed })
         characterWriteBusy.current = false
         setCharacterWrite(null)
         return
@@ -6824,7 +6816,6 @@ export function ProjectWorkspace() {
       setCharacterWrite(null)
       revalidateCells()
       recordCastStep(step, plan.assignments.length)
-      if (episode) return
       toast.update(toastId, { type: "success", title: `${plan.assignments.length} lines now carry a character — ${plan.distinctCharacters} people` +
           (newVoices > 0 ? `, ${newVoices} added to the cast` : "") +
           (plan.blankRows > 0 ? `. ${plan.blankRows} rows skipped as unspoken text.` : ".") })
@@ -7272,43 +7263,6 @@ export function ProjectWorkspace() {
     },
     [project?.id, activeFile, audioCueSiblings, currentUsername, getTokenForFile, getTokenForProjectFile, refresh, refreshCueLinks, cellStore, t],
   )
-
-  // COMEANDSEE slice 2 (board 78): the episode import, waiting for its new
-  // Subtitles file to open with its lines loaded — the subtitle sheet is that
-  // file's. See dub/run-dub-episode-import.ts. The Dub's camera and each
-  // file's film are written to each file by its id. If the file cannot load,
-  // the sheet is left off and the rest goes on.
-  const [dubEpisodeJob, setDubEpisodeJob] = useState<DubEpisodeJob | null>(null)
-  const setEpisodeCameras = useCallback(
-    async (fileId: string, lines: ReadonlyMap<string, { castName: string; cameraState: CameraState }>) => {
-      if (!project?.id) return
-      for (const [cellId, { castName, cameraState }] of lines) {
-        await emitCastAssign({ projectId: project.id, fileId, cellId, castName, cameraState, author: currentUsername })
-      }
-      await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
-    },
-    [project?.id, currentUsername, getTokenForProjectFile],
-  )
-  useEffect(() => {
-    const job = dubEpisodeJob
-    if (!job || !project?.id || activeFile?.id !== job.fileId) return
-    const loaded = !cellsError
-    if (loaded) {
-      if (cellsLoading || cellsRefreshing || cellLoadProgress != null || cellSummaries.length === 0) return
-      // The first render after the switch still holds the previous file's lines.
-      if (!cellSummaries.every((c) => c.fileId === job.fileId)) return
-    }
-    setDubEpisodeJob(null)
-    void finishDubEpisodeImport(job, {
-      projectId: project.id,
-      cells: loaded ? cellSummaries : [],
-      importCharacters: handleImportCharacters,
-      setCameras: setEpisodeCameras,
-      linkFilm: applyLinkVideo,
-      getToken: getTokenForFile,
-    })
-  }, [dubEpisodeJob, project?.id, activeFile?.id, cellsError, cellsLoading, cellsRefreshing, cellLoadProgress, cellSummaries,
-    handleImportCharacters, setEpisodeCameras, applyLinkVideo, getTokenForFile])
 
   /**
    * The same cue set, re-timed in place. (AQU-646 stage 4, 2026-08-14)
@@ -21917,14 +21871,6 @@ export function ProjectWorkspace() {
     )
   }
 
-  // COMEANDSEE slice 2 (board 78): "Import 2 files" on the dubbing-episode
-  // preview. The Subtitles file is made and opened here; the effect beside
-  // handleImportAudioVtt finishes the run once its lines have loaded.
-  async function handleDubEpisodeImport(episode: DubEpisodeImport) {
-    const job = await startDubEpisodeImport(episode, (refs) => handleImported(refs))
-    if (job) setDubEpisodeJob(job)
-  }
-
   async function handleImported(
     refs: FileReference[],
     inferredLanguages?: { sourceLanguage?: string; targetLanguage?: string; explicit?: boolean },
@@ -24462,7 +24408,6 @@ export function ProjectWorkspace() {
           identityToken={frontierSession?.jwt}
           alignReimportedIdml={alignReimportedIdml}
           onImported={handleImported}
-          onDubEpisodeImport={(episode) => { void handleDubEpisodeImport(episode) }}
           onTargetBooksImported={ids => {
             if (canValidateBooks) booksDialogRef.current?.afterImport({ projectId: project.id, lane: activeLane, ids })
           }}

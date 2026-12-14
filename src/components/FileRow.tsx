@@ -374,10 +374,9 @@ export function FileRow(props: FileRowProps) {
  * COMEANDSEE slice 1 (board 77, Q87): the small mark after a linked file's
  * name. The link icon and an arrow, in the app's sky (the colour the timeline
  * already uses for the source side); no pill. → on the Subtitles file (it links
- * to the Dub), ← on the Dub (linked from the Subtitles file). Exported for the
- * dubbing-episode import preview (board 78), which shows the same mark.
+ * to the Dub), ← on the Dub (linked from the Subtitles file).
  */
-export function FileLinkMark({ direction, otherName, onOpen }: {
+function FileLinkMark({ direction, otherName, onOpen }: {
   direction: "to" | "from"
   otherName: string
   /** Question 279: the mark opens the References dropdown, at the mark. */

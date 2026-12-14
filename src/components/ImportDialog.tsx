@@ -76,9 +76,6 @@ import { RecordingImportChoiceDialog, type RecordingChoiceFile } from "@/compone
 import { mediaOverLimitMessage } from "@/lib/audio/media-limit"
 import { localTranscribeChoice, TranscribeChoiceContext, type PrepareTranscribeChoice, type TranscribeChoiceInfo } from "@/components/import/recording-choice-context"
 import { reviewMediaCompanions } from "@/lib/import/media-companion-batch"
-import { DubEpisodeImportPreview } from "@/components/dub/DubEpisodeImportPreview"
-import { dubEpisodeImportFrom, readDubEpisodeDrop, type DubEpisodeDrop } from "@/components/dub/read-dub-episode-drop"
-import type { DubEpisodeImport } from "@/lib/dub/dub-episode-import"
 import { embeddedCaptionsUnread, mayCarryEmbeddedCaptions, prepareEmbeddedSubtitleSources } from "@/lib/import/embedded-subtitle-sources"
 import type { MediaTextSource, MediaTextSourceOption } from "@/lib/import/media-cues"
 import { SdbhPanel } from "@/components/import/SdbhPanel"
@@ -486,13 +483,6 @@ export interface ImportDialogProps {
    * before anything is read or uploaded; text files import as before.
    */
   mediaDisabledReason?: string | null
-  /**
-   * COMEANDSEE slice 2 (board 78): "Import 2 files" on the dubbing-episode
-   * preview. The dialog closes and the host makes "<episode> · Subtitles" and
-   * "<episode> · Dub". Absent, a dubbing episode's files import one by one, as
-   * before.
-   */
-  onDubEpisodeImport?: (episode: DubEpisodeImport) => void
 }
 
 /** localStorage key used to persist the per-project "skip direction prompt" choice. */
@@ -527,7 +517,6 @@ export function ImportDialog({
   alignReimportedIdml,
   recordings,
   mediaDisabledReason = null,
-  onDubEpisodeImport,
 }: ImportDialogProps) {
   const analytics = useAccountAnalytics()
   const t = useT()
@@ -1551,10 +1540,6 @@ export function ImportDialog({
             reimportTarget={reimportTarget}
             onTranslationCheck={translationCheckFor("upload")}
             mediaDisabledReason={mediaDisabledReason}
-            onDubEpisode={onDubEpisodeImport ? (episode) => {
-              onOpenChange(false)
-              onDubEpisodeImport(episode)
-            } : undefined}
           />
           </TranscribeChoiceContext.Provider>
         )}
@@ -1610,10 +1595,6 @@ export function ImportDialog({
             reimportTarget={reimportTarget}
             onTranslationCheck={translationCheckFor("gdrive")}
             mediaDisabledReason={mediaDisabledReason}
-            onDubEpisode={onDubEpisodeImport ? (episode) => {
-              onOpenChange(false)
-              onDubEpisodeImport(episode)
-            } : undefined}
           />
           </TranscribeChoiceContext.Provider>
         )}
@@ -2502,8 +2483,6 @@ interface UploadPanelProps {
   alignReimportedIdml?: IdmlReimportAlignHost
   /** AQU-2682: see ImportDialogProps.mediaDisabledReason. */
   mediaDisabledReason?: string | null
-  /** COMEANDSEE slice 2: see ImportDialogProps.onDubEpisodeImport. */
-  onDubEpisode?: (episode: DubEpisodeImport) => void
 }
 
 /** AQU-1365: one parsed text upload, as the translation check sees it. */
@@ -2614,7 +2593,7 @@ function idmlParsePhase(
   })
 }
 
-function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targetLang, identityToken, getToken, onImported, ttsSettings, onCastUpdated, existingFiles, onCollision, onPreview, onCommitPhase, onCommitProgress, onCommitError, onSpreadsheetFile, onJsonFile, excludeFrontMatter, cellUnit, variant = "upload", onTranslationCheck, alignReimportedIdml, reimportTarget: reimportTargetProp = null, mediaDisabledReason = null, onDubEpisode }: UploadPanelProps) {
+function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targetLang, identityToken, getToken, onImported, ttsSettings, onCastUpdated, existingFiles, onCollision, onPreview, onCommitPhase, onCommitProgress, onCommitError, onSpreadsheetFile, onJsonFile, excludeFrontMatter, cellUnit, variant = "upload", onTranslationCheck, alignReimportedIdml, reimportTarget: reimportTargetProp = null, mediaDisabledReason = null }: UploadPanelProps) {
   const analytics = useAccountAnalytics()
   const t = useT()
   // A recording or film can't replace a document's contents. Re-import says so
@@ -2690,10 +2669,6 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
     recordingChoiceResolver.current?.(null)
     recordingChoiceResolver.current = null
   }, [])
-  // COMEANDSEE slice 2 (board 78): a drop read as one dubbing episode, shown
-  // as its own preview instead of today's file-by-file one.
-  const [dubEpisode, setDubEpisode] = useState<(DubEpisodeDrop & { id: string }) | null>(null)
-  const dubEpisodesOn = Boolean(onDubEpisode)
   // Set when a dropped/selected set is a Paratext project — we pause to ask
   // whether it's a source text or a translation-in-progress (target) before
   // importing.
@@ -2741,27 +2716,6 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
         return
       }
 
-      // COMEANDSEE slice 2 (board 78): a subtitle file and a VTT with a speaker
-      // on every cue (plus, optionally, a character sheet and the film) are one
-      // dubbing episode. Read locally, once; anything else carries on below.
-      if (!reimportTarget && dubEpisodesOn && !(mediaDisabledReason && list.some(isMediaUpload))) {
-        setImporting(true)
-        const drop = await readDubEpisodeDrop(list, {
-          prepare: (file) => prepareImportFile(file, {
-            projectId, identityToken, sourceLanguage, targetLanguage, excludeFrontMatter, cellUnit,
-          }),
-          measureMs: (file) => probeMediaDurationMs(file),
-          onReading: (file) => setPhase(t("importExport.upload.readingFile", { fileName: file.name })),
-        }).finally(() => {
-          setImporting(false)
-          setPhase("")
-        })
-        if (drop) {
-          setDubEpisode({ ...drop, id: uuidv7() })
-          return
-        }
-      }
-
       // AQU-287: single-file collision check before parsing/uploading.
       // A sidebar re-import already named its file, so a different upload name
       // still updates that file and this panel is skipped.
@@ -2790,7 +2744,7 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
       await doImportFiles(list)
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [projectId, username, sourceLanguage, targetLanguage, targetLang, identityToken, getToken, onImported, ttsSettings, onCastUpdated, existingFiles, onCollision, t, reimportTarget, dubEpisodesOn, mediaDisabledReason, excludeFrontMatter, cellUnit]
+    [projectId, username, sourceLanguage, targetLanguage, targetLang, identityToken, getToken, onImported, ttsSettings, onCastUpdated, existingFiles, onCollision, t, reimportTarget, mediaDisabledReason, excludeFrontMatter, cellUnit]
   )
   // Runs after the render that cleared the re-import target, so this is the
   // ordinary import: no target file, every usual step.
@@ -3316,23 +3270,6 @@ function UploadPanel({ projectId, username, sourceLanguage, targetLanguage, targ
       mediaName={mediaReview.mediaName} sources={mediaReview.sources}
       durationMs={mediaReview.durationMs} allowAutomatic={false} frameCheck={{ filmFile: mediaReview.media }}
       onConfirm={source => finishReview(source)} onCancel={() => finishReview(null)} />
-  }
-  if (dubEpisode && onDubEpisode) {
-    return <DubEpisodeImportPreview key={dubEpisode.id} inputs={dubEpisode.inputs} initialRoles={dubEpisode.roles}
-      onCancel={() => setDubEpisode(null)}
-      onImport={(plan, roles) => {
-        setDubEpisode(null)
-        // Today's subtitle import of that one file, with this panel's own
-        // context (what doCommit passes), renamed by the preview.
-        onDubEpisode(dubEpisodeImportFrom(dubEpisode, plan, roles, async (file, prepared, onProgress) => {
-          const { refs } = await importFile(file, {
-            projectId, author: username, sourceLanguage, targetLanguage, targetLang, identityToken, getToken,
-            ...(onProgress ? { onCellEnqueued: onProgress } : {}),
-          }, prepared)
-          if (!refs[0]) throw new Error(t("importExport.errors.importFailed"))
-          return refs[0]
-        }))
-      }} />
   }
   if (recordingChoice) {
     const finishChoice = (mode: "whole" | "transcribe" | null) => {

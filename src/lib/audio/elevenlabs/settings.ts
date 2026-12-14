@@ -44,9 +44,6 @@ export const ELEVENLABS_CLONE_MIN_SECONDS = 10
 export const ELEVENLABS_CLONE_RECOMMENDED_SECONDS = 60
 export const ELEVENLABS_CLONE_MAX_CLIPS = 25
 
-/** The sample line Preview speaks. Short on purpose: it spends the user's characters. */
-export const ELEVENLABS_PREVIEW_TEXT_MAX = 300
-
 /** Conversion fingerprint key — mirrors `elevenLabsVoiceKey` in sync-worker/src/elevenlabs.ts. */
 export function elevenLabsConversionKey(voiceId: string): string {
   return `elevenlabs:${voiceId}`

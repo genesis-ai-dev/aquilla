@@ -1034,6 +1034,8 @@ export const zh_Hant: Catalog = {
   "editor.batchFile.confirmDraft": "草擬",
   "editor.batchBooks.section": "書卷",
   "editor.batchBooks.goToCell": "前往單元格",
+  "editor.batchBooks.workInBook": "{name}仍需處理",
+  "editor.batchBooks.afterImport": "驗證匯入的書卷",
   "editor.batchBooks.validateTitle": "驗證書卷",
   "editor.batchBooks.draftTitle": "起草書卷",
   "editor.batchBooks.description": "每個勾選的書卷都會整卷納入。若只要其中一章，請打開該書並使用它的檔案選單。",

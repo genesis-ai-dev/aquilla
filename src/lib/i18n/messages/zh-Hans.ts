@@ -1034,6 +1034,8 @@ export const zh_Hans: Catalog = {
   "editor.batchFile.confirmDraft": "起草",
   "editor.batchBooks.section": "书卷",
   "editor.batchBooks.goToCell": "转到单元格",
+  "editor.batchBooks.workInBook": "{name}仍需处理",
+  "editor.batchBooks.afterImport": "验证导入的书卷",
   "editor.batchBooks.validateTitle": "验证书卷",
   "editor.batchBooks.draftTitle": "起草书卷",
   "editor.batchBooks.description": "勾选的每一卷都会整卷纳入。若只要某一章，请打开该书并使用它的文件菜单。",

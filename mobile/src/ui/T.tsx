@@ -2,7 +2,7 @@
 // piece of text a colour name (ink, slate, quiet, blue…).
 
 import { Text, type ColorValue, type TextProps } from 'nitro-ui-renderer'
-import { type as styles, type TypeName } from '../design/type'
+import { type as styles, useFace, type TypeName } from '../design/type'
 
 export type TProps = {
   t: TypeName
@@ -19,9 +19,10 @@ export type TProps = {
 
 export function T({ t, color, scale = 1, align, numberOfLines, layout, style, gestureRecognizers, children }: TProps) {
   const s = styles[t]
+  const face = useFace()
   return (
     <Text
-      font={s.font}
+      font={face(s.font)}
       fontSize={s.size * scale}
       lineHeight={s.lineHeight * scale}
       color={color}

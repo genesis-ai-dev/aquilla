@@ -21,7 +21,7 @@ import { Timeline, type TimelineView } from 'app-medianative'
 import { usePalette, useShadows, type Palette } from '../../design/aquilla'
 import { playEdits, type AudioUndo, type Take } from '../../data/audio'
 import { buildModel, fmtClock, layout, MediaClock, stretchAt, type Layout, type TimingMode, type TLine } from '../../data/timeline'
-import { fonts } from '../../design/type'
+import { fontMode, fonts, resolveFont } from '../../design/type'
 import { useAudio, useProject, useUi } from '../../app/state'
 import { useNav, useParams } from '../../app/routes'
 import { Icon, type IconName } from '../../ui/Icon'
@@ -127,6 +127,8 @@ export function MediaScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // "Use phone's font": the timeline's words follow it too (the canvas falls back to the phone's faces)
+  const systemFont = useSyncExternalStore(fontMode.subscribe, fontMode.get)
   const model = useMemo(
     () =>
       JSON.stringify(
@@ -144,11 +146,11 @@ export function MediaScreen() {
           muted: (['dub', 'src'] as const).filter((k) => mixes[k].mute || mixes[k].volume === 0 || ((mixes.dub.solo || mixes.src.solo) && !mixes[k].solo)),
           snap: audio.settings.snap ?? true,
           colors: modelColors(p),
-          fonts: { plain: fonts.grot, bold: fonts.grotBold, serif: fonts.lit },
+          fonts: { plain: resolveFont(fonts.grot, systemFont), bold: resolveFont(fonts.grotBold, systemFont), serif: resolveFont(fonts.lit, systemFont) },
         }),
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [L, p, film, audio.getRevision(), sourceLane],
+    [L, p, film, audio.getRevision(), sourceLane, systemFont],
   )
   useEffect(() => {
     tl.current?.setModel(model)

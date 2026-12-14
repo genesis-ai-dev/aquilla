@@ -18,3 +18,35 @@ index dc34866dda9292ce0d34ed378fd5894057ae7f17..3ce12900a000e12f868d9925b570dd9e
        val x = (state.layoutFrame.x * state.density).roundToInt()
        val y = (state.layoutFrame.y * state.density).roundToInt()
        child.layout(x, y, x + child.measuredWidth, y + child.measuredHeight)
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/AssetFonts.kt b/android/src/main/java/com/margelo/nitro/renderer/AssetFonts.kt
+index 00167f1..76dcad6 100644
+--- a/android/src/main/java/com/margelo/nitro/renderer/AssetFonts.kt
++++ b/android/src/main/java/com/margelo/nitro/renderer/AssetFonts.kt
+@@ -19,10 +19,27 @@ internal object AssetFonts {
+ 
+   fun load(name: String): Typeface {
+     registered[name]?.let { return it }
++    system(name)?.let { return it }
+     val context = AndroidHost.context
+     val resources = context.resources
+     val id = resources.getIdentifier(name, "font", context.packageName)
+     require(id != 0) { "Font asset $name is missing from the app's resources. Import the font file and rebuild the app." }
+     return resources.getFont(id)
+   }
++
++  // The app's "Use phone's font" (aquilla): "system_<sans|serif>_<weight>[_italic]" is the phone's own face at that
++  // weight and slant, so text keeps its weights and italics without the bundled files.
++  private fun system(name: String): Typeface? {
++    if (!name.startsWith("system_")) return null
++    val parts = name.split("_")
++    val family = if (parts.getOrNull(1) == "serif") Typeface.SERIF else Typeface.SANS_SERIF
++    val weight = parts.getOrNull(2)?.toIntOrNull() ?: 400
++    val italic = parts.getOrNull(3) == "italic"
++    return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
++      Typeface.create(family, weight, italic)
++    } else {
++      val bold = weight >= 600
++      Typeface.create(family, if (bold && italic) Typeface.BOLD_ITALIC else if (bold) Typeface.BOLD else if (italic) Typeface.ITALIC else Typeface.NORMAL)
++    }
++  }
+ }

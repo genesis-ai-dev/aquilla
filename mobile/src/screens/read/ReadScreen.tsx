@@ -13,7 +13,7 @@
 import { useEffect, useMemo } from 'react'
 import { createListDataSource, List, Text, useSafeAreaInsets, View, type ListItem } from 'nitro-ui-renderer'
 import { metrics, usePalette } from '../../design/aquilla'
-import { type as styles } from '../../design/type'
+import { type as styles, useFace } from '../../design/type'
 import { lineState } from '../../data/types'
 import { useApp, useProject, useUi } from '../../app/state'
 import { useNav } from '../../app/routes'
@@ -152,11 +152,12 @@ function Verse({ d }: { d: VerseData }) {
   })
   const t = d.isUntranslated ? 'readingUntranslated' : 'reading'
   const color = d.isUntranslated ? p.quiet : p.ink
+  const face = useFace()
   if (d.isFirst) {
     const drop = styles.dropCap
     return (
       <View gestureRecognizers={[tap, hold]} layout={{ flexDirection: 'row', gap: 12, marginBottom: 2 }}>
-        <Text font={drop.font} fontSize={drop.size * d.scale} lineHeight={drop.lineHeight * d.scale} color={p.blue} layout={{ marginTop: 4 }}>
+        <Text font={face(drop.font)} fontSize={drop.size * d.scale} lineHeight={drop.lineHeight * d.scale} color={p.blue} layout={{ marginTop: 4 }}>
           {d.number}
         </Text>
         <T t={t} color={color} scale={d.scale} layout={{ flex: 1 }}>{d.text}</T>

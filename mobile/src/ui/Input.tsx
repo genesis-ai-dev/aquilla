@@ -4,7 +4,7 @@
 
 import { useCallback, useLayoutEffect, useRef, type Ref } from 'react'
 import { processColor, TextInput, type ColorValue, type TextInputProps, type TextInputRef } from 'nitro-ui-renderer'
-import { type as styles, type TypeName } from '../design/type'
+import { type as styles, useFace, type TypeName } from '../design/type'
 import { setGhostText, styleTextInput } from '../native/phone'
 
 export type InputProps = TextInputProps & {
@@ -39,8 +39,9 @@ export function Input({
 }: InputProps) {
   const own = useRef<TextInputRef | null>(null)
   const s = styles[t]
+  const face = useFace()
   const look = {
-    font: s.font as string,
+    font: face(s.font) as string,
     fontSize: s.size * scale,
     // A one-line field keeps its own line height, so its text stays centred
     lineHeight: props.multiline ? s.lineHeight * scale : undefined,

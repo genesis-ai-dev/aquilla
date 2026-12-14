@@ -51,6 +51,8 @@ export type Prefs = {
   notifyEmail: boolean
   audioLoad: 'tap' | 'around' | 'all'
   saveMobileData: boolean
+  /** "Use phone's font": the phone's own font instead of Aquilla's (design/type.ts). Kept on this phone. */
+  systemFont?: boolean
   /** Organizations whose Getting started card was closed with its ×. */
   hiddenGettingStarted?: string[]
 }

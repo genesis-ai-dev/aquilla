@@ -122,6 +122,7 @@ export function PreferencesScreen() {
     {
       name: 'This phone',
       rows: [
+        { label: 'Use phone\u2019s font', row: <SettingRow icon="a-large-small" label={'Use phone\u2019s font'} sub={'Shows text in your phone\u2019s own font instead of Aquilla\u2019s.'} value={!!prefs.systemFont} onChange={(v) => session.setPrefs({ systemFont: v })} /> },
         { label: 'Use less memory', row: <SettingRow icon="brain" label="Use less memory" sub="For older phones: fewer chapters kept ready" value={prefs.lowMemory} onChange={(v) => session.setPrefs({ lowMemory: v })} /> },
       ],
     },

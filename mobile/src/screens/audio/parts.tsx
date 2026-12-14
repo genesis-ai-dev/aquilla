@@ -9,7 +9,7 @@
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AnimationCurve, Text, View, type ViewProps, type ViewRef } from 'nitro-ui-renderer'
-import { fonts } from '../../design/type'
+import { fonts, useFace } from '../../design/type'
 import { usePalette } from '../../design/aquilla'
 import { Icon, type IconName } from '../../ui/Icon'
 import { Pressable } from '../../ui/parts'
@@ -91,9 +91,10 @@ export function LiveWave({ levels, height = 56, elapsed, spanSec, color, layout 
  */
 export function DT({ size, weight = 'regular', color, mono, upper, numberOfLines, align, lineHeight, layout, children }: { size: number; weight?: 'regular' | 'medium' | 'bold'; color: string; mono?: boolean; upper?: boolean; numberOfLines?: number; align?: 'start' | 'center' | 'end'; lineHeight?: number; layout?: Layout; children?: string | string[] }) {
   const text = Array.isArray(children) ? children.join('') : (children ?? '')
+  const face = useFace()
   return (
     <Text
-      font={mono ? undefined : weight === 'bold' ? fonts.grotBold : weight === 'medium' ? fonts.grotSemi : fonts.grot}
+      font={mono ? undefined : face(weight === 'bold' ? fonts.grotBold : weight === 'medium' ? fonts.grotSemi : fonts.grot)}
       fontWeight={mono ? (weight === 'regular' ? 'regular' : 'medium') : undefined}
       fontSize={size}
       lineHeight={lineHeight ?? Math.round(size * 1.3 * 10) / 10}

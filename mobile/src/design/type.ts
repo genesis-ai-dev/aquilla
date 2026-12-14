@@ -2,6 +2,7 @@
 // Grotesk. Sizes and line heights are the mock-up's CSS in points. Fonts are bundled, so they work offline; if a
 // face ever fails to load, NitroUI falls back to the system font at the same size and line height.
 
+import { useSyncExternalStore } from 'react'
 import type { FontAsset } from 'nitro-ui-renderer'
 import literataRegular from '../assets/fonts/Literata-Regular.ttf'
 import literataText from '../assets/fonts/Literata-Text.ttf'
@@ -20,6 +21,53 @@ export const fonts = {
   grotSemi: grotSemiBold,
   grotBold: grotBold,
 } satisfies Record<string, FontAsset>
+
+// ------------------------------------------------------------------ "Use phone's font" (Sam, Dec 14)
+// The one place fonts are chosen. Off (the default), text is in the bundled faces above. On, every face becomes the
+// phone's own at the same weight and slant: Literata → the system serif, Schibsted Grotesk → the system sans. The
+// renderer reads "system_<family>_<weight>[_italic]" (patches/nitro-ui-renderer: AssetFonts.load). Sizes and line
+// heights don't change. The laptop's monospaced counters already use the system mono and aren't touched.
+
+const SYSTEM_FACE: Record<keyof typeof fonts, string> = {
+  lit: 'system_serif_400',
+  litText: 'system_serif_400',
+  litSemibold: 'system_serif_600',
+  litItalic: 'system_serif_400_italic',
+  grot: 'system_sans_400',
+  grotSemi: 'system_sans_600',
+  grotBold: 'system_sans_700',
+}
+const toSystem = new Map<string, FontAsset>(Object.entries(fonts).map(([k, f]) => [f as string, SYSTEM_FACE[k as keyof typeof fonts] as FontAsset]))
+
+/** A face in the given mode: the bundled one, or the phone's own at the same weight and slant. */
+export function resolveFont(font: FontAsset, systemFont: boolean): FontAsset {
+  return systemFont ? (toSystem.get(font as string) ?? font) : font
+}
+
+/** Whether "Use phone's font" is on: set from the preference (app/state.tsx), read by every piece of text. */
+class FontMode {
+  private on = false
+  private listeners = new Set<() => void>()
+  get = () => this.on
+  set(on: boolean) {
+    if (on === this.on) return
+    this.on = on
+    for (const l of [...this.listeners]) l()
+  }
+  subscribe = (l: () => void) => {
+    this.listeners.add(l)
+    return () => {
+      this.listeners.delete(l)
+    }
+  }
+}
+export const fontMode = new FontMode()
+
+/** The face to draw a font in now; re-renders the text when the preference changes (live, no restart). */
+export function useFace(): (font: FontAsset) => FontAsset {
+  const on = useSyncExternalStore(fontMode.subscribe, fontMode.get)
+  return (font) => resolveFont(font, on)
+}
 
 export type TypeStyle = { font: FontAsset; size: number; lineHeight: number }
 

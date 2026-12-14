@@ -5,6 +5,7 @@ import { createContext, useContext, useSyncExternalStore, type ReactNode } from 
 import { openDeviceStorage, openPeaksStorage } from '../data/deviceStorage'
 import { PeaksCache, peaksCache, setPeaksCache } from '../data/peaks'
 import { combineDataSaver, phoneData, type DataSaver } from '../data/dataSaver'
+import { fontMode } from '../design/type'
 import { appVersionCode, canSelfUpdate, downloadUpdate, installUpdate, updateProgress, watchForeground, watchPhoneData } from '../native/phone'
 import { UpdateStore } from '../data/selfUpdate'
 import type { ProjectStore } from '../data/store'
@@ -137,6 +138,10 @@ export function createApp(): App {
   setFilePartUploader(nativeAudio() ? (o) => uploadFilePart(o.url, o.method, o.path, o.offset, o.length, o.contentType, o.authorization) : undefined)
   setFileSizer((path) => nativeAudio()?.fileSize(path) ?? 0)
   const session = new SessionStore(storage, { recordingsDir, deleteFile })
+  // "Use phone's font" applies from the first screen (sign-in too) and live when it changes
+  const applyFont = () => fontMode.set(!!session.prefs.systemFont)
+  applyFont()
+  session.subscribe(applyFont)
   // Recordings a killed app left behind come back in their project when it opens
   session.collectOrphans(orphanRecording, clearOrphanRecording)
   // A long stream whose 15-minute token ran out carries on from where it stopped, with a new token

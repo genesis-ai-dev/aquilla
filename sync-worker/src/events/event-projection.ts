@@ -4652,7 +4652,10 @@ case 'cell.audio.attach': {
               kind = COALESCE(files.kind, excluded.kind),
               book_code = COALESCE(files.book_code, excluded.book_code),
               event_id = excluded.event_id,
-              updated_at = (extract(epoch from now()) * 1000)::bigint`,
+              updated_at = (extract(epoch from now()) * 1000)::bigint
+            -- Same guard as file.create: a file id that already belongs to
+            -- another project is never rewritten from this one.
+            WHERE files.project_id = excluded.project_id`,
           )
           .bind(
             event.fileId,

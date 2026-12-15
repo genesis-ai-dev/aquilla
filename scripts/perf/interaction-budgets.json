@@ -42,7 +42,7 @@
     "plain.editTab.requestsPerEdit": 3,
     "plain.tabReturn.longTaskTotalMs": 218,
     "plain.tabReturn.longestTaskMs": 114,
-    "plain.tabReturn.reactCommits": 25,
+    "plain.tabReturn.reactCommits": 15,
     "plain.tabReturn.componentRenders": 1228,
     "plain.tabReturn.requests": 14,
     "plain.tabReturn.blankFrames": 2,
@@ -75,7 +75,7 @@
     "glossary.editTab.requestsPerEdit": 3,
     "glossary.tabReturn.longTaskTotalMs": 394,
     "glossary.tabReturn.longestTaskMs": 230,
-    "glossary.tabReturn.reactCommits": 25,
+    "glossary.tabReturn.reactCommits": 17,
     "glossary.tabReturn.componentRenders": 1459,
     "glossary.tabReturn.requests": 14,
     "glossary.tabReturn.blankFrames": 2

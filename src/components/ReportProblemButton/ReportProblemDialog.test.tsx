@@ -44,7 +44,7 @@ vi.mock("@/lib/frontier/session-store", () => ({
 }))
 
 vi.mock("@/hooks/useAnalyticsConsent", () => ({
-  useAnalyticsConsent: () => ({ enabled: analyticsEnabled.value }),
+  useAnalyticsEnabled: () => analyticsEnabled.value,
 }))
 
 function renderDialog() {

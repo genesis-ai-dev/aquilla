@@ -39,7 +39,7 @@ import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { useAnalyticsConsent } from "@/hooks/useAnalyticsConsent"
+import { useAnalyticsEnabled } from "@/hooks/useAnalyticsConsent"
 import { loadActiveSession } from "@/lib/frontier/session-store"
 import {
   captureReportProblem,
@@ -73,7 +73,7 @@ export function ReportProblemDialog({ open, onOpenChange }: Props) {
   const { pathname } = useLocation()
   // Route-level params — may be undefined on non-project pages
   const params = useParams<{ id?: string; fileId?: string }>()
-  const { enabled: analyticsEnabled } = useAnalyticsConsent()
+  const analyticsEnabled = useAnalyticsEnabled()
 
   const [whatHappened, setWhatHappened] = useState("")
   const [tryingTo, setTryingTo] = useState("")

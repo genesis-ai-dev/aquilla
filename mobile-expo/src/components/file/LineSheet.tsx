@@ -1,0 +1,486 @@
+'use no memo'
+// A line's sheet (option B, components/Sheet.tsx): the translation's ⋯ or the source's ⋯ (status first, then every
+// action in words), with nested steps inside the same sheet — Label (pick → name → Save), Comments, Edit history and
+// Other Bibles — so Back steps back and the step's buttons ride above the keyboard. The card stays outlined while
+// the sheet is open. Rows and wording as the NitroUI app's LineSheets.tsx.
+//
+// Edit history is ONE view (meeting Dec 14: it had shown the line split across views): every version of the
+// translation and every validation, newest first, in a single timeline.
+
+import { Button, Input, Radio, RadioGroup, Separator, TextField, type BottomSheetRef } from 'heroui-native'
+import {
+  ArrowDown,
+  ArrowUp,
+  BookOpen,
+  BookText,
+  CheckCheck,
+  ChevronLeft,
+  ChevronRight,
+  Circle,
+  Clock,
+  Copy,
+  Download,
+  EyeOff,
+  Flag,
+  Headphones,
+  History,
+  Layers,
+  MessageSquare,
+  Mic,
+  Milestone,
+  Paperclip,
+  Pencil,
+  Scissors,
+  Sparkles,
+  Split,
+  SquareCheck,
+  Tag,
+  Trash2,
+  Users,
+  WandSparkles,
+} from 'lucide-react-native'
+import { forwardRef, useImperativeHandle, useRef, useState, type ReactNode } from 'react'
+import { Pressable, Text, View } from 'react-native'
+import { useRouter } from 'expo-router'
+import type { ProjectStore } from '../../data/store'
+import { lineState, shortRef, type Line } from '../../data/types'
+import { useApp, useDataSaver, useProject } from '../../state/app'
+import { CommentComposer, LineCommentsBody } from '../comments/LineComments'
+import { Icon } from '../Icon'
+import { Group, Hint, Row } from '../rows'
+import { Sheet, SheetText, useSteps } from '../Sheet'
+import { report } from '../toast'
+import { copyLines, plural } from './copy'
+
+export type LineSheetStep = 'target' | 'source' | 'label' | 'labelName' | 'comments' | 'history' | 'bibles'
+export type LineSheetHandle = { open(lineId: string, step: LineSheetStep): void }
+
+const LABELS = ['Poetry', 'Narrator', 'Speaker 1', 'Speaker 2', 'Quotation', 'Song', 'Prayer', 'Prophecy', 'Genealogy', 'List', 'Letter']
+const AUDIO_LATER = 'Recording and listening come with the audio work, next.'
+const COMPUTER = 'On a computer for now.'
+
+function day(at: number) {
+  const d = new Date(at)
+  const today = new Date()
+  if (d.toDateString() === today.toDateString()) return `today ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+  return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' })
+}
+
+function quoteStart(text: string) {
+  const t = text.replace(/\s+/g, ' ').trim()
+  return t.length > 48 ? `${t.slice(0, 48)}…` : t
+}
+
+export const LineSheet = forwardRef<LineSheetHandle>(function LineSheet(_, ref) {
+  const sheet = useRef<BottomSheetRef>(null)
+  const { ui } = useApp()
+  const store = useProject()
+  const [lineId, setLineId] = useState<string | undefined>(undefined)
+  const steps = useSteps<LineSheetStep>('target')
+  const [label, setLabel] = useState('')
+  const [labelName, setLabelName] = useState('')
+  const [reply, setReply] = useState<string | undefined>(undefined)
+
+  useImperativeHandle(ref, () => ({
+    open(id, step) {
+      setLineId(id)
+      steps.reset(step)
+      setReply(undefined)
+      ui.set({ focus: { lineId: id, half: step === 'source' || step === 'bibles' ? 'source' : 'target' } })
+      ui.reveal(id)
+      void sheet.current?.present()
+    },
+  }))
+
+  const line = lineId ? store.line(lineId) : undefined
+  const close = (then?: () => void) => {
+    void sheet.current?.dismiss()
+    then?.()
+  }
+  const onDismissed = () => {
+    if (ui.get().focus?.lineId === lineId) ui.set({ focus: undefined })
+  }
+  const walk = (delta: number) => {
+    if (!line) return
+    const lines = store.chapterLines(line.chapterId)
+    const next = lines[lines.findIndex((l) => l.id === line.id) + delta]
+    if (!next) return
+    setLineId(next.id)
+    ui.set({ focus: { lineId: next.id, half: steps.step === 'bibles' ? 'source' : 'target' } })
+    ui.reveal(next.id)
+  }
+
+  if (!line) {
+    return (
+      <Sheet sheetRef={sheet} title="Line" onDismissed={onDismissed}>
+        <Hint>This line isn’t in the file any more.</Hint>
+      </Sheet>
+    )
+  }
+  const chapter = store.chapter(line.chapterId)
+  const file = store.file(chapter.fileId)
+  const ref_ = shortRef(chapter, line)
+  const back = steps.isRoot ? undefined : steps.back
+
+  let title = ''
+  let sub: string | undefined
+  let body: ReactNode = null
+  let footer: ReactNode = undefined
+  let detents: (number | 'auto')[] = ['auto', 1]
+  switch (steps.step) {
+    case 'target':
+      title = `Translation of ${ref_}`
+      sub = line.target ? `${file.targetLanguage}: ${quoteStart(line.target)}` : file.targetLanguage
+      detents = [0.6, 1]
+      body = (
+        <TargetMenu
+          line={line}
+          close={close}
+          go={(s) => {
+            if (s === 'label') {
+              const current = line.label ?? ''
+              setLabel(LABELS.includes(current) ? current : current ? 'other' : LABELS[0]!)
+              setLabelName(current || LABELS[0]!)
+            }
+            steps.go(s)
+          }}
+        />
+      )
+      break
+    case 'source':
+      title = `Source of ${ref_}`
+      sub = `${file.sourceLanguage}: ${quoteStart(line.source)}`
+      detents = [0.6, 1]
+      body = <SourceMenu line={line} close={close} go={steps.go} />
+      break
+    case 'label':
+      title = 'Label'
+      sub = `What kind of line ${ref_} is`
+      detents = [0.6, 1]
+      body = (
+        <Group>
+          <RadioGroup value={label} onValueChange={setLabel} className="gap-0 px-4 py-3">
+            {[...LABELS, 'other'].map((l, i) => (
+              <View key={l}>
+                {i > 0 ? <Separator className="my-3" /> : null}
+                <RadioGroup.Item value={l}>
+                  <Text className="flex-1 font-sans text-base leading-6 text-foreground">{l === 'other' ? 'Something else…' : l}</Text>
+                  <Radio />
+                </RadioGroup.Item>
+              </View>
+            ))}
+          </RadioGroup>
+        </Group>
+      )
+      footer = (
+        <>
+          {line.label ? (
+            <Button variant="secondary" className="flex-1" onPress={() => close(() => report(store.setLabel(line.id, ''), 'Label removed'))}>
+              Remove
+            </Button>
+          ) : null}
+          <Button
+            className="flex-1"
+            onPress={() => {
+              setLabelName(label === 'other' ? (LABELS.includes(line.label ?? '') ? '' : (line.label ?? '')) : label)
+              steps.go('labelName')
+            }}
+          >
+            Next
+          </Button>
+        </>
+      )
+      break
+    case 'labelName':
+      title = `Label for ${ref_}`
+      sub = 'Shown above the translation'
+      body = (
+        <TextField>
+          <Input value={labelName} onChangeText={setLabelName} placeholder="e.g. Poetry, Speaker 2" autoFocus returnKeyType="done" />
+        </TextField>
+      )
+      footer = (
+        <Button className="flex-1" isDisabled={!labelName.trim()} onPress={() => close(() => report(store.setLabel(line.id, labelName.trim()), `Labelled ${ref_} “${labelName.trim()}”`))}>
+          Save
+        </Button>
+      )
+      break
+    case 'comments':
+      title = `Comments on ${ref_}`
+      sub = line.target ? quoteStart(line.target) : undefined
+      detents = [0.6, 1]
+      body = (
+        <>
+          <LineWalk store={store} line={line} onWalk={walk} />
+          <LineCommentsBody lineId={line.id} />
+        </>
+      )
+      footer = <CommentComposer lineId={line.id} parentId={reply} onSent={() => setReply(undefined)} />
+      break
+    case 'history':
+      title = `Edit history of ${ref_}`
+      sub = plural(line.history.length, 'version', 'versions')
+      detents = [0.6, 1]
+      body = (
+        <>
+          <LineWalk store={store} line={line} onWalk={walk} />
+          <HistoryTimeline line={line} />
+        </>
+      )
+      break
+    case 'bibles':
+      title = 'Other Bibles'
+      sub = ref_
+      detents = [0.6, 1]
+      body = (
+        <>
+          <LineWalk store={store} line={line} onWalk={walk} />
+          <OtherBibles line={line} />
+        </>
+      )
+      break
+  }
+
+  return (
+    <Sheet sheetRef={sheet} title={title} sub={sub} onBack={back} footer={footer} detents={detents} onDismissed={onDismissed}>
+      {body}
+    </Sheet>
+  )
+})
+
+type MenuProps = { line: Line; close: (then?: () => void) => void; go: (s: LineSheetStep) => void }
+
+function TargetMenu({ line, close, go }: MenuProps) {
+  const store = useProject()
+  const { ui } = useApp()
+  const router = useRouter()
+  const chapter = store.chapter(line.chapterId)
+  const state = lineState(line)
+  const mine = line.validations.some((v) => v.by === store.me.id)
+  const why = (a: Parameters<ProjectStore['can']>[0]) => (store.can(a) ? undefined : store.whyNot(a))
+  const emptyLater = store.chapterLines(chapter.id).filter((l) => lineState(l) === 'empty')
+  const latest = line.validations[line.validations.length - 1]
+  const health = state === 'validated' ? 'Health 100%, checked by a person.' : state === 'translated' ? 'Health 60%: translated, not checked yet.' : state === 'ai' ? 'Health 40%: an AI draft no one has checked.' : 'Health 0%: not translated yet.'
+  const ref_ = shortRef(chapter, line)
+  return (
+    <>
+      <Pressable accessibilityRole="button" onPress={() => go('history')} className="gap-1 rounded-2xl bg-surface-secondary px-4 py-3 active:opacity-70">
+        <View className="flex-row items-center gap-2">
+          <Icon icon={state === 'validated' ? CheckCheck : state === 'translated' ? Circle : Sparkles} tone={state === 'validated' ? 'success' : state === 'translated' ? 'warning' : 'accent'} />
+          <Text className="flex-1 font-sans text-base font-medium leading-6 text-foreground">
+            {state === 'validated' && latest
+              ? `Validated by ${store.person(latest.by)?.name ?? latest.by}${line.validations.length > 1 ? ` and ${line.validations.length - 1} more` : ''}, ${day(latest.at)}`
+              : state === 'translated'
+                ? 'Not validated yet'
+                : state === 'ai'
+                  ? 'AI draft, not checked yet'
+                  : 'Not translated yet'}
+          </Text>
+          <Icon icon={ChevronRight} size={18} />
+        </View>
+        <Text className="font-sans text-sm leading-5 text-muted">{health}</Text>
+        {line.remoteChange ? <Text className="font-sans text-sm leading-5 text-accent">{`${line.remoteChange.by} changed this line.`}</Text> : null}
+      </Pressable>
+
+      <Group label="This line">
+        <Row
+          icon={CheckCheck}
+          title={mine ? 'Remove my validation' : 'Validate'}
+          disabledWhy={mine ? undefined : (why('validate') ?? (state === 'empty' ? 'Write the translation first.' : undefined))}
+          onPress={() =>
+            close(() => {
+              const r = store.toggleValidation(line.id)
+              report(r, r.ok && r.validated ? `Validated ${ref_}` : 'Removed my validation', () => store.undo())
+            })
+          }
+        />
+        <Row icon={Pencil} title="Edit translation" disabledWhy={why('editTranslation')} onPress={() => close(() => router.push({ pathname: '/editor/[lineId]', params: { lineId: line.id } }))} />
+        <Row icon={Copy} title="Copy translation" onPress={() => close(() => copyLines([line], 'target'))} />
+        <Row
+          icon={Sparkles}
+          title={state === 'empty' ? 'Draft with AI' : 'Another AI version'}
+          disabledWhy={why('draftAI')}
+          onPress={() => close(() => report(store.draftWithAI([line.id], state === 'empty' ? 'empty-only' : 'replace'), 'New AI version. Your earlier words are in Edit history.', () => store.undo()))}
+        />
+        <Row
+          icon={WandSparkles}
+          title="Draft the paragraph"
+          right={plural(emptyLater.length, 'line', 'lines')}
+          disabledWhy={why('draftAI') ?? (emptyLater.length === 0 ? 'Every line in this chapter already has a translation.' : undefined)}
+          onPress={() =>
+            close(() => {
+              const r = store.draftWithAI(
+                emptyLater.map((l) => l.id),
+                'empty-only',
+              )
+              report(r, `AI drafted ${plural(r.ok ? (r.count ?? 0) : 0, 'line', 'lines')}`, () => store.undo())
+            })
+          }
+        />
+      </Group>
+
+      <Group label="Add">
+        <Row icon={MessageSquare} title="Comments" right={line.comments.length > 0 ? String(line.comments.length) : undefined} next onPress={() => go('comments')} />
+        <Row icon={Tag} title="Label" right={line.label} next disabledWhy={why('setLabel')} onPress={() => go('label')} />
+        <Row icon={Flag} title="Footnote" disabledWhy={`Footnotes need rich text. ${COMPUTER}`} />
+        <Row icon={Paperclip} title="Attach a file" disabledWhy={`Attaching files. ${COMPUTER}`} />
+      </Group>
+
+      <Group label="Look closer">
+        <Row icon={History} title="Edit history" sub="Every version and validation" next onPress={() => go('history')} />
+        <Row icon={Layers} title="Details" sub="Context, health, back-translation, issues" disabledWhy={`Line details. ${COMPUTER}`} />
+      </Group>
+
+      <Group label="Audio">
+        <Row icon={Headphones} title="Listen" disabledWhy={AUDIO_LATER} />
+        <Row icon={Mic} title="Record audio" disabledWhy={AUDIO_LATER} />
+        <Row icon={Layers} title="Takes" disabledWhy={AUDIO_LATER} />
+      </Group>
+
+      <Group label="Select">
+        <Row icon={SquareCheck} title="Select this line" onPress={() => close(() => ui.startSelecting(line.id))} />
+      </Group>
+    </>
+  )
+}
+
+function SourceMenu({ line, close, go }: MenuProps) {
+  const store = useProject()
+  const { ui } = useApp()
+  const router = useRouter()
+  const why = (a: Parameters<ProjectStore['can']>[0]) => (store.can(a) ? undefined : store.whyNot(a))
+  const bibles = store.otherBibles().length
+  const linesWhy = why('changeLines')
+  const run = (r: { ok: true } | { ok: false; reason: string }, done: string) => report(r, done, () => store.undo())
+  return (
+    <>
+      <Group label="This verse">
+        <Row icon={Copy} title="Copy source text" onPress={() => close(() => copyLines([line], 'source'))} />
+        <Row icon={Pencil} title="Edit source text" disabledWhy={why('editSource')} onPress={() => close(() => router.push({ pathname: '/editor/[lineId]', params: { lineId: line.id, editSource: '1' } }))} />
+        <Row icon={BookOpen} title="Other Bibles for this verse" right={String(bibles)} next onPress={() => go('bibles')} />
+        <Row icon={BookText} title="Helps for this verse" disabledWhy={`Verse resources. ${COMPUTER}`} />
+        <Row icon={Users} title="People and places in this verse" disabledWhy={`Who’s Who for this verse. ${COMPUTER}`} />
+      </Group>
+
+      <Group label="Lines">
+        <Row icon={ArrowUp} title="Insert a line above" disabledWhy={linesWhy} onPress={() => close(() => run(store.insertLine(line.id, 'above'), 'Inserted a line above'))} />
+        <Row icon={ArrowDown} title="Insert a line below" disabledWhy={linesWhy} onPress={() => close(() => run(store.insertLine(line.id, 'below'), 'Inserted a line below'))} />
+        <Row icon={Split} title="Split at quotes" disabledWhy={linesWhy} onPress={() => close(() => run(store.splitAtQuotes(line.id), 'Split at the quotation'))} />
+        <Row icon={Scissors} title="Split into lines…" disabledWhy={linesWhy ?? `Choosing each break. ${COMPUTER} Split at quotes works here.`} />
+        <Row icon={EyeOff} title="Hide this line" disabledWhy={why('hideLine')} onPress={() => close(() => run(store.setHidden(line.id, true), 'Hid the line'))} />
+        <Row icon={Trash2} title="Remove this line" tone="danger" disabledWhy={linesWhy} onPress={() => close(() => run(store.removeLine(line.id), 'Removed the line'))} />
+      </Group>
+
+      <Group label="Marks">
+        <Row icon={Milestone} title="Set a new milestone…" disabledWhy={why('setMilestone') ?? `Milestones. ${COMPUTER}`} />
+        <Row icon={Clock} title="Edit timestamps" disabledWhy="Subtitle files only." />
+      </Group>
+
+      <Group label="Select">
+        <Row icon={SquareCheck} title="Select this line" onPress={() => close(() => ui.startSelecting(line.id))} />
+      </Group>
+      {linesWhy ? <Hint>{linesWhy}</Hint> : null}
+    </>
+  )
+}
+
+/** ‹ the line before · the line after › inside a line's step, as the NitroUI sheets' walk. */
+function LineWalk({ store, line, onWalk }: { store: ProjectStore; line: Line; onWalk: (delta: number) => void }) {
+  const lines = store.chapterLines(line.chapterId)
+  const at = lines.findIndex((l) => l.id === line.id)
+  const chapter = store.chapter(line.chapterId)
+  const prev = lines[at - 1]
+  const next = lines[at + 1]
+  return (
+    <View className="flex-row items-center justify-between">
+      <Button variant="ghost" size="sm" isDisabled={!prev} onPress={() => onWalk(-1)}>
+        <Icon icon={ChevronLeft} size={18} tone={prev ? 'accent' : 'muted'} />
+        <Button.Label>{prev ? shortRef(chapter, prev) : 'First line'}</Button.Label>
+      </Button>
+      <Button variant="ghost" size="sm" isDisabled={!next} onPress={() => onWalk(1)}>
+        <Button.Label>{next ? shortRef(chapter, next) : 'Last line'}</Button.Label>
+        <Icon icon={ChevronRight} size={18} tone={next ? 'accent' : 'muted'} />
+      </Button>
+    </View>
+  )
+}
+
+/** Every version and every validation of the line, newest first, in one list. */
+function HistoryTimeline({ line }: { line: Line }) {
+  const store = useProject()
+  const canRestore = store.can('editTranslation')
+  type Entry = { at: number; key: string; kind: 'version'; version: Line['history'][number]; isCurrent: boolean } | { at: number; key: string; kind: 'validated'; by: string }
+  const entries: Entry[] = [
+    ...line.history.map((v, i) => ({ at: v.at, key: `v${v.id}`, kind: 'version' as const, version: v, isCurrent: i === 0 })),
+    ...line.validations.map((v) => ({ at: v.at, key: `ok${v.by}${v.at}`, kind: 'validated' as const, by: v.by })),
+  ].sort((a, b) => b.at - a.at)
+  if (entries.length === 0) return <Hint>Nothing written on this line yet.</Hint>
+  return (
+    <View className="gap-2">
+      {entries.map((e) => {
+        if (e.kind === 'validated')
+          return (
+            <View key={e.key} className="flex-row items-center gap-2 px-2 py-1">
+              <Icon icon={CheckCheck} size={18} tone="success" />
+              <Text className="flex-1 font-sans text-sm leading-5 text-foreground">{`Validated by ${store.person(e.by)?.name ?? e.by}`}</Text>
+              <Text className="font-sans text-sm leading-5 text-muted">{day(e.at)}</Text>
+            </View>
+          )
+        const v = e.version
+        const isAi = v.author === 'ai'
+        const name = isAi ? 'AI draft' : (store.person(v.author)?.name ?? v.author)
+        return (
+          <View key={e.key} className="gap-1.5 rounded-2xl bg-surface-secondary px-4 py-3">
+            <View className="flex-row items-center gap-2">
+              {isAi ? <Icon icon={Sparkles} size={18} tone="accent" /> : null}
+              <Text className="font-sans text-base font-medium leading-6 text-foreground">{name}</Text>
+              <Text className="flex-1 font-sans text-sm leading-5 text-muted">{e.isCurrent ? `${day(v.at)} · current` : day(v.at)}</Text>
+              {!e.isCurrent && canRestore ? (
+                <Button size="sm" variant="ghost" onPress={() => report(store.restoreVersion(line.id, v.id), 'Restored. The version it replaced is kept here.', () => store.undo())}>
+                  Restore
+                </Button>
+              ) : null}
+            </View>
+            <Text className="font-sans text-base leading-6 text-foreground">{v.text || '(empty)'}</Text>
+          </View>
+        )
+      })}
+    </View>
+  )
+}
+
+function OtherBibles({ line }: { line: Line }) {
+  const store = useProject()
+  const saver = useDataSaver(store.settings.saveMobileData)
+  const list = store.otherBibles()
+  if (list.length === 0) return <SheetText>No other Bibles in this project yet.</SheetText>
+  return (
+    <View className="gap-2">
+      {list.map((b) => {
+        const text = b.verses?.[line.id]
+        const loading = store.isBibleLoading(b.id)
+        return (
+          <View key={b.id} className="gap-1.5 rounded-2xl bg-surface-secondary px-4 py-3">
+            <View className="flex-row items-center gap-2">
+              <Text className="shrink font-sans text-base font-medium leading-6 text-foreground" numberOfLines={1}>
+                {b.name}
+              </Text>
+              <Text className="flex-1 font-sans text-sm leading-5 text-muted">{b.language}</Text>
+              {!b.verses ? (
+                <Button size="sm" variant="ghost" isDisabled={loading} onPress={() => report(store.loadBible(b.id), 'Loading…')}>
+                  {loading ? null : <Icon icon={Download} size={16} tone="accent" />}
+                  <Button.Label>{loading ? 'Loading…' : `Load ${(b.sizeBytes / 1_000_000).toFixed(1)} MB`}</Button.Label>
+                </Button>
+              ) : null}
+            </View>
+            {b.verses ? (
+              <Text className={`font-sans text-base leading-6 ${text ? 'text-foreground' : 'text-muted'}`}>{text ?? 'This verse isn’t in this Bible.'}</Text>
+            ) : (
+              <Text className="font-sans text-sm leading-5 text-muted">{saver.holdBack ? 'Not loaded, because Data saver is on.' : 'Not loaded yet.'}</Text>
+            )}
+          </View>
+        )
+      })}
+    </View>
+  )
+}

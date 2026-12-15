@@ -39,6 +39,7 @@ import { notify } from '../../components/toast'
 import { UpdateBanner } from '../../components/UpdateBanner'
 import { aRole, atLeast, DELIVERS_NAME, ROLE_NAME, type Assignment, type Place, type ProjectSummary } from '../../data/server'
 import { useApp, useSession } from '../../state/app'
+import { removeProjectRecordings } from '../../platform/audio'
 import { openPlace } from '../../state/open'
 import type { Prefs } from '../../state/session'
 
@@ -571,6 +572,7 @@ function ProjectMenu({ sheetRef, projectId }: { sheetRef: RefObject<BottomSheetR
                 void session.openProject(x.id).then((s) => s && notify(`${x.name} is kept on this phone.`))
               } else {
                 const r = session.removeKept(x.id)
+                if (r.ok) removeProjectRecordings(x.id)
                 notify(r.ok ? 'Removed from this phone. It downloads again when you open it.' : (r.reason ?? ''))
               }
             }}

@@ -10,12 +10,13 @@ import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router'
 import { Stack } from 'expo-router/stack'
 import { StatusBar } from 'expo-status-bar'
 import { HeroUINativeProvider } from 'heroui-native'
-import { useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { useUniwind } from 'uniwind'
 import { ToastBridge } from '../components/toast'
 import { AppProvider, createApp, useSession } from '../state/app'
 import { useNavTheme } from '../components/theme'
+import { sweepProjectRecordings } from '../platform/audio'
 
 export default function RootLayout() {
   const [app] = useState(createApp)
@@ -42,6 +43,13 @@ export default function RootLayout() {
 
 function Routes() {
   const session = useSession()
+  // A project opened: the recorder's files in its folder that nothing uses go (a take thrown away just before the
+  // app was killed). Once per opening, after its left-behind recordings were adopted.
+  const openedAudio = session.audio
+  const openedId = session.open.kind === 'open' ? session.open.projectId : undefined
+  useEffect(() => {
+    if (openedAudio && openedId) sweepProjectRecordings(openedId, openedAudio)
+  }, [openedAudio, openedId])
   const { theme } = useUniwind()
   const nav = useNavTheme()
   const base = theme === 'dark' ? DarkTheme : DefaultTheme

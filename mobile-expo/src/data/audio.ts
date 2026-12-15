@@ -387,6 +387,29 @@ export type AudioStatus = { waiting: number; sending: boolean; failure?: string;
 export type AudioUndo = { label: string; run: () => void }
 
 const SYNC_DELAY_MS = 600
+/**
+ * How long a thrown-away recording's file stays on the phone after its take goes (Undo on Keep, Delete): long enough
+ * for the toast's Undo to bring it back; then the file is deleted if nothing uses it any more. A file left by an app
+ * killed inside the window is swept the next time the project opens (sweepFiles).
+ */
+export const FILE_UNDO_WINDOW_MS = 60_000
+
+/** Every file path a value mentions (a take's `file`, a Library recording's, a source's, a voice's `sample`). */
+function collectFiles(value: unknown, into: Set<string>) {
+  if (Array.isArray(value)) {
+    for (const v of value) collectFiles(v, into)
+  } else if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) {
+      if ((k === 'file' || k === 'sample') && typeof v === 'string' && v) into.add(v)
+      else if (v && typeof v === 'object') collectFiles(v, into)
+    }
+  }
+}
+
+/** The recorder's own files (rec-<time>.wav|aac); the only ones a sweep may delete. */
+export function isRecorderFile(path: string) {
+  return /(^|\/)rec-[0-9a-z]+\.(wav|aac|m4a)$/.test(path)
+}
 const RETRY_MS = [2000, 5000, 15000, 30000, 60000]
 
 export class AudioStore {
@@ -411,9 +434,10 @@ export class AudioStore {
     private role: () => Role,
     private readonly transport: AudioTransport,
     private readonly storage: KeyValueStorage,
-    options: { deleteFile?: (path: string) => void; now?: () => number } = {},
+    options: { deleteFile?: (path: string) => void; now?: () => number; fileUndoWindowMs?: number } = {},
   ) {
     this.deleteFile = options.deleteFile ?? (() => {})
+    this.fileUndoWindowMs = options.fileUndoWindowMs ?? FILE_UNDO_WINDOW_MS
     if (options.now) this.now = options.now
     this.data = read<AudioData>(storage, AUDIO_KEY) ?? clone(initial)
     const outbox = read<AudioOutboxEntry[]>(storage, AUDIO_OUTBOX_KEY)
@@ -467,6 +491,8 @@ export class AudioStore {
   /** The project was closed: its takes stay on disk as they are, and it never sends, reads or writes again. */
   dispose() {
     if (this.disposed) return
+    // the Undo toasts go with the project: files waiting out their window go now (if still unused)
+    this.deleteUnusedNow()
     this.persist()
     this.disposed = true
     closedStorage.add(this.storage)
@@ -680,6 +706,8 @@ export class AudioStore {
         if (waiting?.needsUpload && this.sendingId !== take.id) this.outbox = this.outbox.filter((e) => e !== waiting)
         else this.queue(take, { deleted: true, plays: before })
         this.commit()
+        // nothing brings this take back: its file goes once an upload reading it has had time to stop
+        if (take.file) this.deleteLater(take.file)
       },
     }
     return { take, approvedByMe: autoApprove, undo }
@@ -828,6 +856,8 @@ export class AudioStore {
     if (waiting?.needsUpload && this.sendingId !== take.id) this.outbox = this.outbox.filter((e) => e !== waiting)
     else this.queue(take, { deleted: true, plays: wasPlaying ? next ?? '' : undefined })
     this.commit()
+    // kept through the Undo window, then deleted unless Undo brought the take (or a piece sharing it) back
+    if (take.file) this.deleteLater(take.file)
     return {
       label: 'Undo',
       run: () => {
@@ -1299,6 +1329,58 @@ export class AudioStore {
   /** A take thrown away before it was kept (Retake): only its file goes. */
   discard(file: string) {
     this.deleteFile(file)
+  }
+
+  // ---- Files on the phone
+
+  private readonly fileUndoWindowMs: number
+  private deleting = new Map<string, ReturnType<typeof setTimeout>>()
+
+  /** Every file this project's takes, Library, sources and waiting changes still use. */
+  filesInUse(): Set<string> {
+    const used = new Set<string>()
+    collectFiles(this.data, used)
+    collectFiles(this.outbox, used)
+    return used
+  }
+
+  /** Deletes the file after the Undo window, if nothing uses it then. */
+  private deleteLater(file: string) {
+    const old = this.deleting.get(file)
+    if (old !== undefined) clearTimeout(old)
+    this.deleting.set(
+      file,
+      setTimeout(() => {
+        this.deleting.delete(file)
+        if (!this.filesInUse().has(file)) this.deleteFile(file)
+      }, this.fileUndoWindowMs),
+    )
+  }
+
+  private deleteUnusedNow() {
+    if (this.deleting.size === 0) return
+    const used = this.filesInUse()
+    for (const [file, timer] of this.deleting) {
+      clearTimeout(timer)
+      if (!used.has(file)) this.deleteFile(file)
+    }
+    this.deleting.clear()
+  }
+
+  /**
+   * When the project opens: the recorder's files in this project's folder that nothing uses (a take thrown away just
+   * before the app was killed, a Retake whose delete didn't run) are deleted. Only the recorder's own files
+   * (isRecorderFile), never one waiting out its Undo window. Returns how many went.
+   */
+  sweepFiles(files: string[]): number {
+    const used = this.filesInUse()
+    let n = 0
+    for (const f of files) {
+      if (!isRecorderFile(f) || used.has(f) || this.deleting.has(f)) continue
+      this.deleteFile(f)
+      n++
+    }
+    return n
   }
 
   setSettings(patch: Partial<AudioSettings>) {

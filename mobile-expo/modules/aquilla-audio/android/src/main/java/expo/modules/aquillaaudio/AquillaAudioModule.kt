@@ -173,6 +173,7 @@ class AquillaAudioModule : Module() {
 
     Function("fileSize") { path: String -> File(path).length().toDouble() }
     Function("deleteFile") { path: String -> File(path).delete() }
+    Function("listFiles") { dir: String -> File(dir).listFiles()?.filter { it.isFile }?.map { it.absolutePath } ?: emptyList() }
     Function("freeSpace") { File(recordingsDir()).usableSpace.toDouble() }
 
     AsyncFunction("pickAudioFile") { promise: Promise ->

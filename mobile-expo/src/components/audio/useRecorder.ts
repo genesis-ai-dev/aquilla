@@ -5,7 +5,7 @@
 import { useApp } from '../../state/app'
 import { useEffect, useRef, useState } from 'react'
 import { countdownStep, lengthLimitSec, resample, type AudioSettings, type NewRecording } from '../../data/audio'
-import { audio, filePeaks, freeSpace, micAccess, recordingsDir, type MicAccess } from '../../platform/audio'
+import { audio, filePeaks, freeSpace, micAccess, projectRecordingsDir, type MicAccess } from '../../platform/audio'
 import { binsFor } from '../../data/peaks'
 import { scaleToLoudest } from '../../data/liveWave'
 
@@ -92,7 +92,8 @@ export function useRecorder(settings: AudioSettings, onDone: (r: Recorded) => vo
     }
     // Compressed takes are AAC in ADTS frames (.aac): unlike an .m4a, the file stays playable if the app is killed mid-take
     const ext = latest.current.settings.wav ? 'wav' : 'aac'
-    path.current = `${recordingsDir()}/rec-${Date.now().toString(36)}.${ext}`
+    // in the project's own folder (platform/audio.ts), so its unused files can be swept without touching another's
+    path.current = `${projectRecordingsDir(session.open.kind === 'open' ? session.open.projectId : undefined)}/rec-${Date.now().toString(36)}.${ext}`
     try {
       await a.startRecording(path.current, latest.current.settings.wav ? 'wav' : 'compressed')
       // Where it is for, in case the app is killed mid-take (it comes back as a recovered take there)

@@ -44,6 +44,7 @@ import { DELIVERS_NAME, ROLE_NAME } from '../../data/server'
 import type { ProjectStore } from '../../data/store'
 import { openThreads } from '../../data/types'
 import { useApp, useSession } from '../../state/app'
+import { removeProjectRecordings } from '../../platform/audio'
 import { openFile } from '../../state/open'
 
 type Item = { kind: 'group'; key: string; name: string; count: number; closed: boolean } | { kind: 'file'; key: string; fileId: string } | { kind: 'chapter'; key: string; fileId: string; chapterId: string }
@@ -137,6 +138,7 @@ export default function Project() {
             if (v) void session.openProject(id)
             else {
               const r = session.removeKept(id)
+              if (r.ok) removeProjectRecordings(id)
               if (!r.ok) notify(r.reason ?? 'It couldn’t be removed.')
               else router.back()
             }

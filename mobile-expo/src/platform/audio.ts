@@ -36,6 +36,41 @@ export function deleteFile(path: string) {
   }
 }
 
+/**
+ * Each project's recordings go in their own folder (takes/<project>/), so a sweep or a removal of one project's
+ * files can never touch another project's unsent take.
+ */
+export function projectRecordingsDir(projectId: string | undefined): string {
+  const root = recordingsDir()
+  if (!projectId) return root
+  return `${root}/${projectId.replace(/[^A-Za-z0-9._-]/g, '_')}`
+}
+
+function listFiles(dir: string): string[] {
+  try {
+    return (AquillaAudio as unknown as { listFiles?: (d: string) => string[] } | null)?.listFiles?.(dir) ?? []
+  } catch {
+    return []
+  }
+}
+
+/** The project opened: the recorder's files in its folder that nothing uses go (AudioStore.sweepFiles). */
+export function sweepProjectRecordings(projectId: string, audio: { sweepFiles(files: string[]): number }): number {
+  if (!recordingsDir()) return 0
+  return audio.sweepFiles(listFiles(projectRecordingsDir(projectId)))
+}
+
+/**
+ * Keep on this phone → off (after the copy was removed, which is refused while anything waits to send): the project's
+ * recordings folder goes with it.
+ */
+export function removeProjectRecordings(projectId: string) {
+  if (!recordingsDir()) return
+  const dir = projectRecordingsDir(projectId)
+  for (const f of listFiles(dir)) deleteFile(f)
+  deleteFile(dir)
+}
+
 export function freeSpace(): number {
   try {
     return AquillaAudio?.freeSpace() ?? Number.POSITIVE_INFINITY

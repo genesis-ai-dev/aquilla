@@ -61,6 +61,8 @@ export declare class AquillaAudioModule extends NativeModule<Events> {
   duration(path: string): Promise<number>
   fileSize(path: string): number
   deleteFile(path: string): boolean
+  /** The files (not folders) directly in `dir`, as full paths; [] when it doesn't exist. */
+  listFiles(dir: string): string[]
   /** Free bytes where takes are kept. */
   freeSpace(): number
   /** Lets the person choose an audio file; copied into the recordings folder. '' when cancelled. */

@@ -12,7 +12,8 @@
       "icon": "./assets/images/icon.png",
       "supportsTablet": true,
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "Aquilla records your voice when you record a line or a chapter."
+        "NSMicrophoneUsageDescription": "Aquilla records your voice when you record a line or a chapter.",
+        "UIBackgroundModes": ["audio"]
       }
     },
     "android": {

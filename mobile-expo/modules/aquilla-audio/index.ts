@@ -1,6 +1,7 @@
-// The phone's audio, as a local Expo module (modules/aquilla-audio, Android): the NitroUI app's Modules/AudioNative
-// and Modules/MediaNative ported. `AquillaAudio` is null where the module isn't built in (iOS for now, web), and the
-// views draw an empty box there, so screens never crash on a phone without it.
+// The phone's audio, as a local Expo module (modules/aquilla-audio: android/ in Kotlin, ios/ in Swift): the NitroUI
+// app's Modules/AudioNative and Modules/MediaNative ported. `AquillaAudio` is null where the module isn't built in
+// (web), and a view that isn't built draws an empty box (the timeline on iOS for now), so screens never crash on a
+// phone without it.
 //
 // The timeline and the film follow `clock`: pass a new object only when the clock changes (keep it in state or a
 // memo), since every new object is sent across and re-syncs the view.
@@ -77,7 +78,7 @@ export declare class AquillaAudioModule extends NativeModule<Events> {
   uploadFilePart(url: string, method: string, path: string, offset: number, length: number, contentType: string, authorization: string, headersJson: string): Promise<UploadResult>
 }
 
-export const AquillaAudio: AquillaAudioModule | null = Platform.OS === 'android' ? requireOptionalNativeModule<AquillaAudioModule>('AquillaAudio') : null
+export const AquillaAudio: AquillaAudioModule | null = Platform.OS === 'android' || Platform.OS === 'ios' ? requireOptionalNativeModule<AquillaAudioModule>('AquillaAudio') : null
 
 /** Called when playback reaches its end or `toSec`, or fails. Returns the remover. */
 export function onPlaybackEnded(cb: (failed: boolean) => void): () => void {

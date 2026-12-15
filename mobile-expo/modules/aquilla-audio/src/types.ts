@@ -6,7 +6,8 @@
 export type RecordFormat = 'compressed' | 'wav'
 
 /** Whether the app may use the microphone. 'blocked' = the person said no and the phone won't ask again;
- *  'unavailable' = the phone has no microphone (or no audio module: iOS for now). */
+ *  'unavailable' = the phone has no microphone (or no audio module). On iOS a refusal is always 'blocked': iOS
+ *  never shows its dialog a second time. */
 export type MicAccess = 'granted' | 'notAsked' | 'denied' | 'blocked' | 'unavailable'
 
 /** A finished recording, already on disk in the app's own folder. */

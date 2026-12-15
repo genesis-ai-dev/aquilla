@@ -72,6 +72,26 @@ function Routes() {
           <Stack.Screen name="file" />
           <Stack.Screen name="editor/[lineId]" />
           <Stack.Screen name="sheet-lab" options={{ headerShown: true, title: 'Sheet comparison' }} />
+          <Stack.Screen name="import/[projectId]" />
+          <Stack.Screen name="export/[projectId]" />
+          <Stack.Screen name="library" />
+          <Stack.Screen name="read-through/[chapterId]" />
+          {/* Every signed-in page is listed here: a page left out stays reachable after Log out (the Agent page then
+              reopened the project for ever, Dec 14) */}
+          <Stack.Screen name="agent" />
+          <Stack.Screen name="comments/[projectId]" />
+          <Stack.Screen name="listen" />
+          <Stack.Screen name="search" />
+          <Stack.Screen name="preferences" />
+          <Stack.Screen name="overview/[projectId]" />
+          <Stack.Screen name="record/[lineId]" />
+          <Stack.Screen name="station/[takeId]" />
+          <Stack.Screen name="org/[orgId]/index" />
+          <Stack.Screen name="org/[orgId]/people" />
+          <Stack.Screen name="org/[orgId]/settings" />
+          <Stack.Screen name="org/[orgId]/teams" />
+          <Stack.Screen name="project-settings/[projectId]/index" />
+          <Stack.Screen name="project-settings/[projectId]/members" />
           <Stack.Screen
             name="line-menu-sheet"
             options={{

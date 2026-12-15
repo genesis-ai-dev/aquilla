@@ -18,8 +18,8 @@ export default function AgentPage() {
   const open = session.open
   const store = open.kind === 'open' && (!projectId || open.projectId === projectId) ? session.project : undefined
   useEffect(() => {
-    if (projectId && !store) void session.openProject(projectId)
-  }, [session, projectId, store])
+    if (projectId && !store && session.isSignedIn && open.kind !== 'failed') void session.openProject(projectId)
+  }, [session, projectId, store, open.kind])
 
   return (
     <View className="flex-1 bg-background">

@@ -498,6 +498,8 @@ export class SessionStore {
   static LOCAL_COPY_WAIT_MS = 60_000
 
   openProject(projectId: string): Promise<ProjectStore | undefined> {
+    // Signed out (Log out while a page that opens projects was still on screen): nothing opens
+    if (!this.p.session) return Promise.resolve(undefined)
     if (this.open.kind === 'open' && this.open.projectId === projectId && this.project) return Promise.resolve(this.project)
     if (this.opening?.projectId === projectId) return this.opening.promise
     const ticket = ++this.openTicket

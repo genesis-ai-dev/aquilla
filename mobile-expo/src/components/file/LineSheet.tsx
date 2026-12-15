@@ -71,7 +71,11 @@ function quoteStart(text: string) {
   return t.length > 48 ? `${t.slice(0, 48)}…` : t
 }
 
-export const LineSheet = forwardRef<LineSheetHandle>(function LineSheet(_, ref) {
+/**
+ * `inEditor`: the line editor's own ⋯. No Validate there (meeting Dec 14: validation lives on the line card, Done stays
+ * in the editor) and no Edit translation (it is already open).
+ */
+export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(function LineSheet({ inEditor }, ref) {
   const sheet = useRef<BottomSheetRef>(null)
   const { ui } = useApp()
   const store = useProject()
@@ -135,6 +139,7 @@ export const LineSheet = forwardRef<LineSheetHandle>(function LineSheet(_, ref) 
       body = (
         <TargetMenu
           line={line}
+          inEditor={inEditor}
           close={close}
           go={(s) => {
             if (s === 'label') {
@@ -248,9 +253,9 @@ export const LineSheet = forwardRef<LineSheetHandle>(function LineSheet(_, ref) 
   )
 })
 
-type MenuProps = { line: Line; close: (then?: () => void) => void; go: (s: LineSheetStep) => void }
+type MenuProps = { line: Line; close: (then?: () => void) => void; go: (s: LineSheetStep) => void; inEditor?: boolean }
 
-function TargetMenu({ line, close, go }: MenuProps) {
+function TargetMenu({ line, close, go, inEditor }: MenuProps) {
   const store = useProject()
   const { ui } = useApp()
   const router = useRouter()
@@ -262,6 +267,8 @@ function TargetMenu({ line, close, go }: MenuProps) {
   const latest = line.validations[line.validations.length - 1]
   const health = state === 'validated' ? 'Health 100%, checked by a person.' : state === 'translated' ? 'Health 60%: translated, not checked yet.' : state === 'ai' ? 'Health 40%: an AI draft no one has checked.' : 'Health 0%: not translated yet.'
   const ref_ = shortRef(chapter, line)
+  // Someone else holding the line: nothing here may change its words
+  const heldBy = store.editingBy(line.id)
   return (
     <>
       <Pressable accessibilityRole="button" onPress={() => go('history')} className="gap-1 rounded-2xl bg-surface-secondary px-4 py-3 active:opacity-70">
@@ -283,6 +290,7 @@ function TargetMenu({ line, close, go }: MenuProps) {
       </Pressable>
 
       <Group label="This line">
+        {inEditor ? null : (
         <Row
           icon={CheckCheck}
           title={mine ? 'Remove my validation' : 'Validate'}
@@ -294,12 +302,13 @@ function TargetMenu({ line, close, go }: MenuProps) {
             })
           }
         />
-        <Row icon={Pencil} title="Edit translation" disabledWhy={why('editTranslation')} onPress={() => close(() => router.push({ pathname: '/editor/[lineId]', params: { lineId: line.id } }))} />
+        )}
+        {inEditor ? null : <Row icon={Pencil} title="Edit translation" disabledWhy={why('editTranslation')} onPress={() => close(() => router.push({ pathname: '/editor/[lineId]', params: { lineId: line.id } }))} />}
         <Row icon={Copy} title="Copy translation" onPress={() => close(() => copyLines([line], 'target'))} />
         <Row
           icon={Sparkles}
           title={state === 'empty' ? 'Draft with AI' : 'Another AI version'}
-          disabledWhy={why('draftAI')}
+          disabledWhy={heldBy ? `${heldBy} is editing this line.` : why('draftAI')}
           onPress={() => close(() => report(store.draftWithAI([line.id], state === 'empty' ? 'empty-only' : 'replace'), 'New AI version. Your earlier words are in Edit history.', () => store.undo()))}
         />
         <Row
@@ -408,7 +417,7 @@ function LineWalk({ store, line, onWalk }: { store: ProjectStore; line: Line; on
 /** Every version and every validation of the line, newest first, in one list. */
 function HistoryTimeline({ line }: { line: Line }) {
   const store = useProject()
-  const canRestore = store.can('editTranslation')
+  const canRestore = store.can('editTranslation') && !store.editingBy(line.id)
   type Entry = { at: number; key: string; kind: 'version'; version: Line['history'][number]; isCurrent: boolean } | { at: number; key: string; kind: 'validated'; by: string }
   const entries: Entry[] = [
     ...line.history.map((v, i) => ({ at: v.at, key: `v${v.id}`, kind: 'version' as const, version: v, isCurrent: i === 0 })),

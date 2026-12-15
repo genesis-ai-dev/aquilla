@@ -8,14 +8,16 @@
 //     the system gesture all just close it.
 //   - Grey words that fit the source continue the line; tap them to accept (q188).
 //   - The bar above the keyboard: Undo, Words that fit, Draft, Line break. Return goes to the next line.
-// Live: the others see this line as being edited from the phone while it is open.
+// Live: the others see this line as being edited from the phone while it is open. Someone else holding it locks every
+// way of changing the words until they let go; then this editor holds it (components/editor/lineEditor.ts).
 
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Button, useThemeColor } from 'heroui-native'
 import { ChevronLeft, ChevronRight, CornerDownLeft, Ellipsis, Sparkles, Undo2 } from 'lucide-react-native'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react'
 import { Keyboard, KeyboardAvoidingView, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { LineEditor } from '../../components/editor/lineEditor'
 import { ConflictNote } from '../../components/file/ConflictNote'
 import { LineSheet, type LineSheetHandle } from '../../components/file/LineSheet'
 import { Icon } from '../../components/Icon'
@@ -23,8 +25,6 @@ import { notify } from '../../components/toast'
 import { continuation, suggestNextWords } from '../../data/orrin'
 import { titleRef } from '../../data/types'
 import { useApp, useSession } from '../../state/app'
-
-const SAVE_DELAY_MS = 400
 
 export default function Editor() {
   const session = useSession()
@@ -54,18 +54,20 @@ function EditorBody() {
   const file = chapter ? store.file(chapter.fileId) : undefined
   const lines = chapter ? store.chapterLines(chapter.id) : []
   const at = lines.findIndex((l) => l.id === lineId)
-  const canEdit = store.can('editTranslation')
   const isSource = editSource === '1'
   const lineSheet = useRef<LineSheetHandle>(null)
 
   const input = useRef<ComponentRef<typeof TextInput>>(null)
-  const [text, setText] = useState(line?.target ?? '')
-  const [sourceText, setSourceText] = useState(line?.source ?? '')
+  // The editor's rules (components/editor/lineEditor.ts): saving, outside changes, and the lock, all in one place
+  const model = useRef<LineEditor | null>(null)
+  if (!model.current) model.current = new LineEditor(store, lineId, isSource)
+  const ed = model.current
+  const [, bump] = useReducer((x: number) => x + 1, 0)
+  const revision = useSyncExternalStore(store.subscribe, store.getRevision)
+  const text = ed.text
+  const sourceText = ed.sourceText
   const [showWords, setShowWords] = useState(false)
   const selection = useRef({ start: 0, end: 0 })
-  const pending = useRef<{ lineId: string; text: string } | undefined>(undefined)
-  const pendingSource = useRef<{ lineId: string; text: string } | undefined>(undefined)
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   /**
    * This line's own undo steps, a word at a time (Dec 14: Undo "stepped back oddly"). The store's undo is the whole
    * project's: typing within a few seconds is one step, so Undo took away a whole sentence, or reached a different
@@ -75,55 +77,54 @@ function EditorBody() {
   if (steps.current.lineId !== lineId) steps.current = { lineId, texts: [] }
   const lastText = useRef(text)
 
-  const flush = () => {
-    if (timer.current !== undefined) clearTimeout(timer.current)
-    timer.current = undefined
-    const t = pending.current
-    const s = pendingSource.current
-    pending.current = undefined
-    pendingSource.current = undefined
-    if (s) store.editSource(s.lineId, s.text)
-    if (t) store.editTarget(t.lineId, t.text)
-  }
-  const scheduleSave = () => {
-    if (timer.current !== undefined) clearTimeout(timer.current)
-    timer.current = setTimeout(flush, SAVE_DELAY_MS)
-  }
-
-  // A new line: show its text and clear "someone else changed this"
-  useLayoutEffect(() => {
-    const l = store.line(lineId)
-    setText(l?.target ?? '')
-    lastText.current = l?.target ?? ''
-    setSourceText(l?.source ?? '')
-    store.markSeen(lineId)
-  }, [lineId, store])
-  // Leaving by any route (Done, Back, the gesture) saves
-  useEffect(() => () => flush(), [])
-  // Live: hold the line while it is open (store.beginEdit: presence, the hold, and the words it opened on, so an edit
-  // saved after someone else's becomes a visible conflict). Someone else holding it opens it read-only.
-  const [heldBy, setHeldBy] = useState<string | undefined>()
+  // Live: hold the line while it is open (store.beginEdit: presence, the hold, and the words it opened on). Leaving by
+  // any route (Done, Back, the gesture) saves and lets go.
   useEffect(() => {
-    setHeldBy(store.beginEdit(lineId).heldBy)
-    return () => store.endEdit(lineId)
-  }, [store, lineId])
-  const editingBy = heldBy ?? store.editingBy(lineId)
-  const locked = heldBy !== undefined
+    ed.open()
+    return () => ed.close()
+  }, [ed])
+  // Another line (‹ ›, Return): save the one left, hold this one, show its words, clear "someone else changed this"
+  useLayoutEffect(() => {
+    if (ed.lineId !== lineId) ed.moveTo(lineId, isSource)
+    lastText.current = ed.text
+    store.markSeen(lineId)
+    bump()
+  }, [ed, lineId, isSource, store])
+  // The store changed: words changed from outside the editor (a restore, a live change), or the lock lifted
+  useLayoutEffect(() => {
+    if (ed.refresh()) {
+      lastText.current = ed.text
+      bump()
+    }
+  }, [ed, revision])
+  // Someone else holding the line is read fresh on every render, so the lock lifts when they let go
+  const editingBy = ed.lockedBy
+  const locked = ed.locked
+  const canEdit = ed.canEdit
   const go = (delta: number) => {
     const next = lines[at + delta]
     if (!next) return
-    flush()
+    ed.flush()
     ui.reveal(next.id)
     router.setParams({ lineId: next.id, editSource: undefined })
   }
   const done = () => {
-    flush()
+    ed.flush()
     ui.reveal(lineId)
     router.back()
+  }
+  const openMenu = (step: 'target' | 'source') => {
+    // the held words save first, so a change made in the sheet isn't wiped by a save landing after it
+    ed.beforeMenu()
+    lineSheet.current?.open(lineId, step)
   }
 
   const change = (value: string, isUndo = false) => {
     const before = lastText.current
+    if (!ed.change(value)) {
+      bump()
+      return
+    }
     if (!isUndo && value !== before) {
       // a new step when a word ends, on a deletion, or when more than a letter arrives at once (a paste, a suggestion)
       const endsWord = /[\s.,;:!?”"')\]]$/.test(value) && !/[\s.,;:!?”"')\]]$/.test(before)
@@ -134,11 +135,9 @@ function EditorBody() {
       }
     }
     lastText.current = value
-    setText(value)
-    pending.current = { lineId, text: value }
-    scheduleSave()
+    bump()
   }
-  const suggestion = line && store.settings.suggestNextWords && canEdit && !isSource ? suggestNextWords(line.source, text) : ''
+  const suggestion = line && store.settings.suggestNextWords && canEdit ? suggestNextWords(line.source, text) : ''
   const rest = suggestion && line ? continuation(line.source, text) : ''
   const accept = () => {
     if (!rest) return
@@ -158,35 +157,40 @@ function EditorBody() {
   const ref = titleRef(chapter, line)
 
   const draft = () => {
-    flush()
+    if (!ed.canDraft) return
+    ed.flush()
     steps.current.texts.push(text)
     const r = store.draftWithAI([line.id], text.trim() === '' ? 'empty-only' : 'replace')
     if (r.ok) {
-      lastText.current = store.line(line.id)?.target ?? ''
-      setText(lastText.current)
+      ed.refresh()
+      lastText.current = ed.text
+      bump()
       notify('AI draft in place. Your words are in Edit history.', { label: 'Undo', run: () => undo() })
     } else notify(r.reason)
   }
   const undo = () => {
+    if (!canEdit) return
     const stack = steps.current.texts
     // the last step that differs from what is shown now
     while (stack.length > 0 && stack[stack.length - 1] === text) stack.pop()
     const prev = stack.pop()
     if (prev !== undefined) {
       change(prev, true)
-      flush()
+      ed.flush()
       return
     }
     // nothing typed here this time: the store's last change, only when it was this line's
-    flush()
+    ed.flush()
     const top = store.undoEntries[0]
     if (top && Object.keys(top.before).length === 1 && line.id in top.before) {
       store.undo()
-      lastText.current = store.line(line.id)?.target ?? ''
-      setText(lastText.current)
+      ed.refresh()
+      lastText.current = ed.text
+      bump()
     } else notify('Nothing more to undo on this line.')
   }
   const lineBreak = () => {
+    if (!canEdit) return
     const { start, end } = selection.current
     const value = `${text.slice(0, start)}\n${text.slice(end)}`
     change(value)
@@ -215,7 +219,7 @@ function EditorBody() {
             <Icon icon={ChevronRight} size={22} />
           </Pressable>
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Line menu" onPress={() => lineSheet.current?.open(line.id, 'target')} className="h-11 w-14 items-center justify-center">
+        <Pressable accessibilityRole="button" accessibilityLabel="Line menu" onPress={() => openMenu('target')} className="h-11 w-14 items-center justify-center">
           <Icon icon={Ellipsis} size={22} tone="foreground" />
         </Pressable>
       </View>
@@ -224,7 +228,7 @@ function EditorBody() {
       <View className="mx-3 rounded-2xl bg-surface-secondary">
         <View className="flex-row items-center px-4 pt-2">
           <Text className="flex-1 font-sans text-sm font-medium leading-5 text-muted">{line.kind === 'heading' ? `${file.sourceLanguage} heading` : `${file.sourceLanguage.replace(/ \(.*\)$/, '')} source`}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Source menu" onPress={() => lineSheet.current?.open(line.id, 'source')} className="h-9 w-10 items-center justify-center">
+          <Pressable accessibilityRole="button" accessibilityLabel="Source menu" onPress={() => openMenu('source')} className="h-9 w-10 items-center justify-center">
             <Icon icon={Ellipsis} size={20} />
           </Pressable>
         </View>
@@ -232,10 +236,10 @@ function EditorBody() {
           <TextInput
             value={sourceText}
             onChangeText={(v) => {
-              setSourceText(v)
-              pendingSource.current = { lineId: line.id, text: v }
-              scheduleSave()
+              ed.changeSource(v)
+              bump()
             }}
+            editable={ed.canEditSource}
             multiline
             autoFocus
             // The phone's spell check knows the phone's language, not the one being translated
@@ -263,10 +267,10 @@ function EditorBody() {
           {editingBy ? (
             <Text className="shrink font-sans text-sm leading-5 text-warning" numberOfLines={1}>{`${editingBy} is editing this line`}</Text>
           ) : (
-            <Text className={`font-sans text-sm leading-5 ${canEdit && storageKept ? 'text-success' : 'text-muted'}`}>{!canEdit ? 'Read only' : storageKept ? 'Saved' : 'Kept until the app closes'}</Text>
+            <Text className={`font-sans text-sm leading-5 ${store.can('editTranslation') && storageKept ? 'text-success' : 'text-muted'}`}>{!store.can('editTranslation') ? 'Read only' : storageKept ? 'Saved' : 'Kept until the app closes'}</Text>
           )}
         </View>
-        {line.conflict ? <ConflictNote lineId={line.id} onResolved={() => { const t = store.line(line.id)?.target ?? ''; lastText.current = t; setText(t) }} /> : null}
+        {line.conflict ? <ConflictNote lineId={line.id} onResolved={() => { ed.refresh(); lastText.current = ed.text; bump() }} /> : null}
         <TextInput
           ref={input}
           value={text}
@@ -274,7 +278,7 @@ function EditorBody() {
           onSelectionChange={(e) => {
             selection.current = e.nativeEvent.selection
           }}
-          editable={canEdit && !isSource && !locked}
+          editable={canEdit}
           multiline
           autoFocus={!isSource && !locked}
           spellCheck={false}
@@ -282,7 +286,7 @@ function EditorBody() {
           submitBehavior="submit"
           returnKeyType="next"
           onSubmitEditing={() => go(1)}
-          placeholder={canEdit ? 'Write the translation' : 'Viewers can read this line'}
+          placeholder={store.can('editTranslation') ? 'Write the translation' : 'Viewers can read this line'}
           placeholderTextColor={placeholder}
           cursorColor={accent}
           selectionColor={accent}
@@ -290,7 +294,7 @@ function EditorBody() {
           style={{ fontSize: 20 * store.settings.textScale, lineHeight: Math.round(20 * store.settings.textScale * 1.5), textAlignVertical: 'top', maxHeight: '100%' }}
         />
         {rest ? (
-          <Pressable accessibilityRole="button" accessibilityLabel="Accept the suggested words" onPress={accept} className="px-3 py-2 active:opacity-60">
+          <Pressable accessibilityRole="button" accessibilityLabel="Accept the suggested words" disabled={!canEdit} onPress={accept} className="px-3 py-2 active:opacity-60">
             <Text className="font-sans text-muted" style={{ fontSize: 18 * store.settings.textScale, lineHeight: Math.round(18 * store.settings.textScale * 1.5) }} numberOfLines={2}>
               {`…${rest.trimStart()}`}
             </Text>
@@ -299,33 +303,33 @@ function EditorBody() {
       </View>
 
       {/* Words that fit, then the bar above the keyboard */}
-      {showWords ? (
+      {showWords && canEdit ? (
         <View className="flex-row flex-wrap gap-2 border-t border-border bg-surface px-2 pt-2">
           {words.length === 0 ? <Text className="p-2 font-sans text-sm leading-5 text-muted">No words to suggest here.</Text> : null}
           {words.map((w) => (
-            <Button key={w} size="sm" variant="secondary" onPress={() => change(`${text.replace(/\s+$/, '')} ${w}`)}>
+            <Button key={w} size="sm" variant="secondary" isDisabled={!canEdit} onPress={() => change(`${text.replace(/\s+$/, '')} ${w}`)}>
               {w}
             </Button>
           ))}
         </View>
       ) : null}
-      <View className={`flex-row items-center gap-2 bg-surface px-2 py-2 ${showWords ? '' : 'border-t border-border'}`} style={{ paddingBottom: 8 + (keyboardUp ? 0 : insets.bottom) }}>
-        <Button size="sm" variant="secondary" isIconOnly accessibilityLabel="Undo" onPress={undo}>
+      <View className={`flex-row items-center gap-2 bg-surface px-2 py-2 ${showWords && canEdit ? '' : 'border-t border-border'}`} style={{ paddingBottom: 8 + (keyboardUp ? 0 : insets.bottom) }}>
+        <Button size="sm" variant="secondary" isIconOnly accessibilityLabel="Undo" isDisabled={!canEdit} onPress={undo}>
           <Icon icon={Undo2} size={18} tone="foreground" />
         </Button>
-        <Button size="sm" variant={showWords ? 'primary' : 'secondary'} onPress={() => setShowWords((s) => !s)}>
+        <Button size="sm" variant={showWords ? 'primary' : 'secondary'} isDisabled={!canEdit} onPress={() => setShowWords((s) => !s)}>
           Words that fit
         </Button>
-        <Button size="sm" variant="secondary" isDisabled={!store.can('draftAI') || isSource} onPress={draft}>
+        <Button size="sm" variant="secondary" isDisabled={!ed.canDraft} onPress={draft}>
           <Icon icon={Sparkles} size={16} tone="accent" />
           <Button.Label>Draft</Button.Label>
         </Button>
         <View className="flex-1" />
-        <Button size="sm" variant="secondary" isIconOnly accessibilityLabel="Line break" isDisabled={isSource} onPress={lineBreak}>
+        <Button size="sm" variant="secondary" isIconOnly accessibilityLabel="Line break" isDisabled={!canEdit} onPress={lineBreak}>
           <Icon icon={CornerDownLeft} size={18} tone="foreground" />
         </Button>
       </View>
-      <LineSheet ref={lineSheet} />
+      <LineSheet ref={lineSheet} inEditor />
     </KeyboardAvoidingView>
   )
 }

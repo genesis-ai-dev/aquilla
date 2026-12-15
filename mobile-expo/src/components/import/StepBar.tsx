@@ -28,7 +28,7 @@ export function ImportHeader({ title, sub, onBack, right }: { title: string; sub
         <View className="w-3" />
       )}
       <View className="min-w-0 flex-1 py-1">
-        <Text className="font-serif-strong text-[21px] leading-7 text-foreground" numberOfLines={1}>
+        <Text className="font-serif-strong text-[21px] leading-[30px] text-foreground" numberOfLines={1}>
           {title}
         </Text>
         {sub ? (

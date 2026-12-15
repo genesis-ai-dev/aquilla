@@ -14,7 +14,7 @@ import { LegendList, type LegendListRef } from '@legendapp/list/react-native'
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { Button, Spinner, Tabs } from 'heroui-native'
 import { AudioWaveform, Bot, Captions, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, EyeOff, History, Pencil, Search, Sparkles } from 'lucide-react-native'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { BackHandler, Pressable, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AgentView } from '../components/agent/AgentView'
@@ -374,7 +374,7 @@ function Hero({ store, chapterId }: { store: ProjectStore; chapterId: string }) 
   if (d.empty > 0 && d.empty < d.total) rest.push(`${d.empty} empty`)
   return (
     <View className="px-5 pb-4 pt-1">
-      <Text className="font-serif-strong text-[36px] leading-[46px] text-foreground">{c.title}</Text>
+      <Text className="font-serif-strong text-[36px] leading-[51px] text-foreground">{c.title}</Text>
       <View className="mb-1.5 mt-2 h-2 flex-row gap-[3px]">
         {meter.map((s, i) => (
           <View key={i} className={`flex-1 rounded-full ${colour[s]}`} />
@@ -394,27 +394,31 @@ function Hero({ store, chapterId }: { store: ProjectStore; chapterId: string }) 
   )
 }
 
-/** The chapter's recordings: one plum segment per line (approved, to check, not recorded) and the counts in words. */
+/**
+ * The chapter's recordings: plum segments (approved, to check, not recorded) grouped like the text meter, and the
+ * counts in words. It listens to the recordings itself (the page re-renders on text changes only), so approving in
+ * Listen or recording a line shows here straight away.
+ */
 function RecordingMeter({ store, chapterId, part }: { store: ProjectStore; chapterId: string; part: 'bars' | 'words' }) {
   const session = useSession()
   const audio = session.audio
+  useSyncExternalStore(audio?.subscribe ?? noSubscribe, audio?.getRevision ?? noRevision)
   if (!audio) return null
   const takes = store
     .chapterLines(chapterId, true)
     .filter((l) => !l.isHidden && l.kind === 'verse')
     .map((l) => audio.playing(l.id))
   if (!takes.some((t) => t)) return null
-  const seg = (t: (typeof takes)[number]) => (!t ? 'none' : audio.isApproved(t) ? 'approved' : 'check')
-  const approved = takes.filter((t) => seg(t) === 'approved').length
-  const toCheck = takes.filter((t) => seg(t) === 'check').length
-  const toRecord = takes.length - approved - toCheck
+  const states: RecState[] = takes.map((t) => (!t ? 'none' : audio.isApproved(t) ? 'approved' : 'check'))
+  const approved = states.filter((x) => x === 'approved').length
+  const toCheck = states.filter((x) => x === 'check').length
+  const toRecord = states.length - approved - toCheck
   if (part === 'bars') {
-    const shown = takes.length > METER_MAX ? takes.filter((_, i) => i % Math.ceil(takes.length / METER_MAX) === 0) : takes
-    const colour = { approved: 'bg-audio', check: 'bg-progress-audio-recorded', none: 'bg-surface-tertiary' }
+    const colour: Record<RecState, string> = { approved: 'bg-audio', check: 'bg-progress-audio-recorded', none: 'bg-surface-tertiary' }
     return (
       <View className="mb-2 h-2 flex-row gap-[3px]">
-        {shown.map((t, i) => (
-          <View key={i} className={`flex-1 rounded-full ${colour[seg(t)]}`} />
+        {groupWorst(states, REC_ORDER).map((x, i) => (
+          <View key={i} className={`flex-1 rounded-full ${colour[x]}`} />
         ))}
       </View>
     )
@@ -428,17 +432,25 @@ function RecordingMeter({ store, chapterId, part }: { store: ProjectStore; chapt
   )
 }
 
+type RecState = 'none' | 'check' | 'approved'
+const REC_ORDER: RecState[] = ['none', 'check', 'approved']
+const noSubscribe = () => () => undefined
+const noRevision = () => 0
+
 const METER_MAX = 30
-function meterOf(states: LineState[]): LineState[] {
+/** Up to 30 segments; a long chapter's lines are grouped, each group showing its worst state (worst first in order). */
+function groupWorst<T>(states: T[], order: T[]): T[] {
   if (states.length <= METER_MAX) return states
-  const out: LineState[] = []
+  const out: T[] = []
   const per = states.length / METER_MAX
-  const order: LineState[] = ['empty', 'ai', 'translated', 'validated']
   for (let i = 0; i < METER_MAX; i++) {
     const group = states.slice(Math.floor(i * per), Math.floor((i + 1) * per))
-    out.push(order.find((s) => group.includes(s)) ?? 'empty')
+    out.push(order.find((s) => group.includes(s)) ?? order[0]!)
   }
   return out
+}
+function meterOf(states: LineState[]): LineState[] {
+  return groupWorst(states, ['empty', 'ai', 'translated', 'validated'])
 }
 
 /** An untranslated chapter says so once, with Start and Draft. */
@@ -451,7 +463,7 @@ function StartCard({ store, chapterTitle, firstRef, onStart, chapterId }: { stor
   return (
     <View className="mx-3 mb-3 gap-3 rounded-3xl bg-surface p-4 shadow-surface">
       <View className="gap-1">
-        <Text className="font-serif-strong text-[21px] leading-7 text-foreground">{`Nothing in ${chapterTitle} is translated yet`}</Text>
+        <Text className="font-serif-strong text-[21px] leading-[30px] text-foreground">{`Nothing in ${chapterTitle} is translated yet`}</Text>
         <Text className="font-sans text-sm leading-5 text-muted">Write the first line yourself, or let AI draft the chapter for you to check.</Text>
       </View>
       <View className="flex-row gap-2">
@@ -563,23 +575,23 @@ function SelectionBar({ onMore }: { onMore: () => void }) {
     if (r.ok) uiStore.stopSelecting()
   }
   return (
-    <View className="absolute left-3 right-3 flex-row gap-2 rounded-3xl bg-foreground p-2 shadow-md" style={{ bottom: insets.bottom + 12 }}>
+    <View className="absolute left-3 right-3 flex-row gap-2 rounded-3xl bg-bar p-2 shadow-md" style={{ bottom: insets.bottom + 12 }}>
       <Button className="flex-1" isDisabled={none || allEmpty || !store.can('validate')} onPress={validate}>
         <Icon icon={CheckCheck} size={18} tone="accent-foreground" />
         <Button.Label>Validate</Button.Label>
       </Button>
       {allEmpty ? (
-        <Button className="flex-1 bg-background/15" variant="secondary" onPress={translate}>
-          <Icon icon={Sparkles} size={18} tone="ai" />
-          <Button.Label className="text-background">Translate</Button.Label>
+        <Button className="flex-1 bg-bar-button" variant="secondary" onPress={translate}>
+          <Icon icon={Sparkles} size={18} tone="bar-ai" />
+          <Button.Label className="text-bar-foreground">Translate</Button.Label>
         </Button>
       ) : (
-        <Button className="flex-1 bg-background/15" variant="secondary" isDisabled={none} onPress={() => copyLines(store.chapterLines(ui.chapterId).filter((l) => ui.selection?.has(l.id)), 'target')}>
-          <Button.Label className="text-background">Copy</Button.Label>
+        <Button className="flex-1 bg-bar-button" variant="secondary" isDisabled={none} onPress={() => copyLines(store.chapterLines(ui.chapterId).filter((l) => ui.selection?.has(l.id)), 'target')}>
+          <Button.Label className="text-bar-foreground">Copy</Button.Label>
         </Button>
       )}
-      <Button className="flex-1 bg-background/15" variant="secondary" onPress={onMore}>
-        <Button.Label className="text-background">More</Button.Label>
+      <Button className="flex-1 bg-bar-button" variant="secondary" onPress={onMore}>
+        <Button.Label className="text-bar-foreground">More</Button.Label>
       </Button>
     </View>
   )

@@ -9,7 +9,7 @@
 // an (i) sits on the right, and tapping it says why.
 
 import { ListGroup, Separator, Switch } from 'heroui-native'
-import { Info, type LucideIcon } from 'lucide-react-native'
+import { Info, Sparkles, WandSparkles, type LucideIcon } from 'lucide-react-native'
 import { Children, isValidElement, type ReactNode } from 'react'
 import { Text, View } from 'react-native'
 import { Icon, IconBadge } from './Icon'
@@ -62,7 +62,7 @@ export function Row({ icon, badge, title, sub, right, trailing, next, tone, disa
     <ListGroup.Item onPress={off ? () => notify(disabledWhy) : onPress} disabled={!onPress && !off}>
       {icon ? (
         <ListGroup.ItemPrefix>
-          {badge ? <IconBadge icon={icon} tone={badge} /> : <Icon icon={icon} tone={off ? 'muted' : (tone ?? 'accent')} />}
+          {badge ? <IconBadge icon={icon} tone={badge} /> : <Icon icon={icon} tone={off ? 'muted' : (tone ?? toneOf(icon))} />}
         </ListGroup.ItemPrefix>
       ) : null}
       <ListGroup.ItemContent>
@@ -88,7 +88,7 @@ export function SwitchRow({ icon, title, sub, value, onChange, disabledWhy }: { 
     <ListGroup.Item onPress={() => (off ? notify(disabledWhy) : onChange(!value))} accessibilityRole="switch" accessibilityState={{ checked: value, disabled: off }}>
       {icon ? (
         <ListGroup.ItemPrefix>
-          <Icon icon={icon} tone={off ? 'muted' : 'accent'} />
+          <Icon icon={icon} tone={off ? 'muted' : toneOf(icon)} />
         </ListGroup.ItemPrefix>
       ) : null}
       <ListGroup.ItemContent>
@@ -113,4 +113,9 @@ export function Hint({ children, icon }: { children: ReactNode; icon?: LucideIco
 /** A centred message for an empty list or a page with nothing yet. */
 export function Empty({ children }: { children: ReactNode }) {
   return <Text className="p-8 text-center font-sans text-base leading-6 text-muted">{children}</Text>
+}
+
+/** Row icons are Aquilla blue, except AI's sparkles, which are violet wherever they appear (one rule, no per-row tones). */
+function toneOf(icon: LucideIcon): 'accent' | 'ai' {
+  return icon === Sparkles || icon === WandSparkles ? 'ai' : 'accent'
 }

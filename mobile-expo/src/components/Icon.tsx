@@ -18,6 +18,8 @@ export type Tone =
   | 'success-foreground'
   | 'danger-foreground'
   | 'audio-foreground'
+  | 'bar-foreground'
+  | 'bar-ai'
 
 export function Icon({ icon: Glyph, size = 20, tone = 'muted', strokeWidth = 1.75 }: { icon: LucideIcon; size?: number; tone?: Tone; strokeWidth?: number }) {
   // 'ai' and 'audio' are Aquilla's own roles (global.css); useThemeColor reads any --color-* variable

@@ -215,7 +215,7 @@ function Header({ sub, onBack }: { sub?: string; onBack: () => void }) {
         <Icon icon={ChevronLeft} size={26} tone="foreground" />
       </Pressable>
       <View className="min-w-0 flex-1">
-        <Text className="font-serif-strong text-[21px] leading-7 text-foreground">Export</Text>
+        <Text className="font-serif-strong text-[21px] leading-[30px] text-foreground">Export</Text>
         {sub ? (
           <Text className="font-sans text-sm leading-5 text-muted" numberOfLines={1}>
             {sub}

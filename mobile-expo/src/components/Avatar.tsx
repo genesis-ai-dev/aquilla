@@ -19,8 +19,20 @@ export function PersonAvatar({ name, size = 'sm' }: { name: string; size?: keyof
   return (
     <View accessibilityElementsHidden importantForAccessibility="no" className="items-center justify-center rounded-full" style={{ width: px, height: px, backgroundColor: personColor(name) }}>
       <Text className="font-sans font-semibold text-white" style={{ fontSize: Math.round(px * 0.42), lineHeight: Math.round(px * 0.6) }}>
-        {(name.trim()[0] ?? '?').toUpperCase()}
+        {initial(name)}
       </Text>
     </View>
   )
+}
+
+/** The first letter as a person sees it: a whole character (not half of a surrogate pair), with its accents. */
+export function initial(name: string): string {
+  const chars = Array.from(name.trim())
+  if (!chars.length) return '?'
+  let first = chars[0]!
+  for (const c of chars.slice(1)) {
+    if (/[\u0300-\u036F\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\uFE20-\uFE2F\u200D\uFE0F]/.test(c)) first += c
+    else break
+  }
+  return first.toUpperCase()
 }

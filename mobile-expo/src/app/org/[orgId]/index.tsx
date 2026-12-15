@@ -54,12 +54,12 @@ export default function Organization() {
         <Row icon={Settings} title="Organization settings" sub="Who can do what, new projects" next onPress={() => router.push({ pathname: '/org/[orgId]/settings', params: { orgId: id } })} />
         <Row icon={Layers} title="Teams" sub="Folders that group projects" next onPress={() => router.push({ pathname: '/org/[orgId]/teams', params: { orgId: id } })} />
       </Group>
-      <Tabs value={tab} onValueChange={(v) => setTab(v as OrgTab)} variant="primary">
+      <Tabs value={tab} onValueChange={(v) => setTab(v as OrgTab)} variant="secondary">
         <Tabs.List>
           <Tabs.Indicator />
           {(['overview', 'comments', 'mine', 'archived'] as const).map((t) => (
             <Tabs.Trigger key={t} value={t} className="flex-1 px-1">
-              <Tabs.Label numberOfLines={1} adjustsFontSizeToFit className="text-sm">{t === 'overview' ? 'Overview' : t === 'comments' ? 'Comments' : t === 'mine' ? 'Mine' : 'Archived'}</Tabs.Label>
+              <Tabs.Label numberOfLines={1} adjustsFontSizeToFit className="text-[15px]">{t === 'overview' ? 'Overview' : t === 'comments' ? 'Comments' : t === 'mine' ? 'Mine' : 'Archived'}</Tabs.Label>
             </Tabs.Trigger>
           ))}
         </Tabs.List>
@@ -75,7 +75,7 @@ export default function Organization() {
 function Big({ value, label, tone }: { value: string; label: string; tone?: 'text' | 'audio' }) {
   return (
     <Card className="min-h-20 flex-1 gap-0.5 px-4 py-3">
-      <Text className={`font-serif-strong text-[28px] leading-9 ${tone === 'audio' ? 'text-progress-audio-validated' : tone === 'text' ? 'text-progress-text-validated' : 'text-foreground'}`}>{value}</Text>
+      <Text className={`font-serif-strong text-[28px] leading-10 ${tone === 'audio' ? 'text-progress-audio-validated' : tone === 'text' ? 'text-progress-text-validated' : 'text-foreground'}`}>{value}</Text>
       <Text className="font-sans text-sm leading-5 text-muted">{label}</Text>
     </Card>
   )

@@ -10,6 +10,7 @@
 //
 // Tap a verse: the full-screen editor (Done comes back here). Long-press a verse: the ⋯ of the text you're reading.
 
+import { bibleFont } from '../bibleFont'
 import { LegendList } from '@legendapp/list/react-native'
 import { useRouter } from 'expo-router'
 import { Tabs } from 'heroui-native'
@@ -69,7 +70,7 @@ export function ReadingView({ store, chapterId }: { store: ProjectStore; chapter
           <Text className="font-serif-strong text-accent" style={{ fontSize: drop, lineHeight: Math.round(drop * 1.05), marginTop: 2 }}>
             {String(chapter.number)}
           </Text>
-          <Text className={`flex-1 font-serif-text ${textClass}`} style={{ fontSize: textSize, lineHeight: textLine }}>
+          <Text className={`flex-1 font-serif-text ${textClass}`} style={[{ fontSize: textSize, lineHeight: textLine }, bibleFont(text)]}>
             {text}
           </Text>
         </Pressable>
@@ -77,7 +78,7 @@ export function ReadingView({ store, chapterId }: { store: ProjectStore; chapter
     }
     return (
       <Pressable accessibilityRole="button" accessibilityHint="Opens the editor; hold for the line's options" onPress={open} onLongPress={menu} className="mb-0.5">
-        <Text className={`font-serif-text ${textClass}`} style={{ fontSize: textSize, lineHeight: textLine }}>
+        <Text className={`font-serif-text ${textClass}`} style={[{ fontSize: textSize, lineHeight: textLine }, bibleFont(text)]}>
           <Text className="font-sans font-semibold not-italic text-accent" style={{ fontSize: Math.round(12 * scale) }}>{`${l.verse ?? ''} `}</Text>
           {text}
         </Text>

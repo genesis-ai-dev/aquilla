@@ -8,6 +8,7 @@
 // Weak phones: the tracks are one native canvas (modules/aquilla-audio TimelineView) that draws only what is on
 // screen and moves itself between the clock's ticks; React re-renders only the small time readout on a tick.
 
+import { bibleFont } from '../bibleFont'
 import { useRouter } from 'expo-router'
 import { useThemeColor } from 'heroui-native'
 import { Check, ChevronLeft, ChevronRight, Crop, Layers, Link, Mic, MoveHorizontal, Pause, Play, Redo2, Scissors, Timer, Trash2, Undo2, Unlink, X } from 'lucide-react-native'
@@ -311,11 +312,11 @@ function TopPanel({ clock, L, chapterTitle, film, mode, small }: { clock: MediaC
   }
   const ref = shown ? `${chapterTitle}:${shown.line.label}${shown.line.speaker ? ` · ${shown.line.speaker}` : ''}` : chapterTitle
   return (
-    <View className="mx-2.5 mb-1 rounded-2xl bg-surface px-3 py-2.5">
+    <View className="mx-2.5 mb-1 rounded-3xl bg-surface px-4 py-2.5 shadow-surface">
       <Text className="font-sans text-xs leading-4 text-muted" numberOfLines={1}>
         {ref}
       </Text>
-      <Text className="mt-0.5 font-sans text-base leading-6 text-foreground" numberOfLines={small ? 1 : 2}>
+      <Text className="mt-0.5 font-serif-text text-[17px] leading-7 text-foreground" style={bibleFont(shown ? shown.line.text || shown.line.source : '')} numberOfLines={small ? 1 : 2}>
         {shown ? shown.line.text || shown.line.source : ''}
       </Text>
     </View>
@@ -394,9 +395,9 @@ function ClipTools(props: {
   const inside = !!placed && t > placed.at + 0.2 && t < placed.at + placed.len - 0.2
   const mine = audio.approvedByMe(take)
   const tool = (icon: typeof Mic, label: string, onPress: () => void, opts: { tone?: 'danger' | 'accent'; isDisabled?: boolean; on?: boolean } = {}) => (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} disabled={opts.isDisabled} className={`h-14 flex-1 items-center justify-center gap-1 rounded-2xl ${opts.on ? 'bg-accent' : ''} ${opts.isDisabled ? 'opacity-40' : ''}`}>
-      <Icon icon={icon} size={22} tone={opts.on ? 'accent-foreground' : opts.tone === 'danger' ? 'danger' : opts.tone === 'accent' ? 'accent' : 'foreground'} />
-      <Text className={`font-sans text-[11px] leading-4 ${opts.on ? 'text-accent-foreground' : opts.tone === 'danger' ? 'text-danger' : opts.tone === 'accent' ? 'text-accent' : 'text-foreground'}`} numberOfLines={1}>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} disabled={opts.isDisabled} className={`h-14 flex-1 items-center justify-center gap-1 rounded-2xl ${opts.on ? 'bg-audio' : ''} ${opts.isDisabled ? 'opacity-40' : ''}`}>
+      <Icon icon={icon} size={22} tone={opts.on ? 'audio-foreground' : opts.tone === 'danger' ? 'danger' : opts.tone === 'accent' ? 'accent' : 'foreground'} />
+      <Text className={`font-sans text-[11px] leading-4 ${opts.on ? 'text-audio-foreground' : opts.tone === 'danger' ? 'text-danger' : opts.tone === 'accent' ? 'text-accent' : 'text-foreground'}`} numberOfLines={1}>
         {label}
       </Text>
     </Pressable>

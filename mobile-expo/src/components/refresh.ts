@@ -22,3 +22,23 @@ export function useRealRefresh() {
   }
   return { refreshing, refresh }
 }
+
+/**
+ * Pull-to-refresh on Home and Inbox: the light refresh (the lists, as the app always did), with a spinner only for
+ * the pull itself. The app's own refreshes (start, back online) set session.isRefreshing too; drawing the spinner
+ * for those put it over Home's greeting (Sam, Dec 15). No toast: the lists changing is the answer.
+ */
+export function usePullRefresh() {
+  const session = useSession()
+  const [refreshing, setRefreshing] = useState(false)
+  const refresh = async () => {
+    if (refreshing) return
+    setRefreshing(true)
+    try {
+      await session.refresh()
+    } finally {
+      setRefreshing(false)
+    }
+  }
+  return { refreshing, refresh }
+}

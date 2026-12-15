@@ -271,7 +271,7 @@ function TargetMenu({ line, close, go, inEditor }: MenuProps) {
   const heldBy = store.editingBy(line.id)
   return (
     <>
-      <Pressable accessibilityRole="button" onPress={() => go('history')} className="gap-1 rounded-2xl bg-surface-secondary px-4 py-3 active:opacity-70">
+      <Pressable accessibilityRole="button" onPress={() => go('history')} className="gap-1 rounded-2xl bg-surface shadow-surface px-4 py-3 active:opacity-70">
         <View className="flex-row items-center gap-2">
           <Icon icon={state === 'validated' ? CheckCheck : state === 'translated' ? Circle : Sparkles} tone={state === 'validated' ? 'success' : state === 'translated' ? 'warning' : 'accent'} />
           <Text className="flex-1 font-sans text-base font-medium leading-6 text-foreground">
@@ -439,7 +439,7 @@ function HistoryTimeline({ line }: { line: Line }) {
         const isAi = v.author === 'ai'
         const name = isAi ? 'AI draft' : (store.person(v.author)?.name ?? v.author)
         return (
-          <View key={e.key} className="gap-1.5 rounded-2xl bg-surface-secondary px-4 py-3">
+          <View key={e.key} className="gap-1.5 rounded-2xl bg-surface shadow-surface px-4 py-3">
             <View className="flex-row items-center gap-2">
               {isAi ? <Icon icon={Sparkles} size={18} tone="accent" /> : null}
               <Text className="font-sans text-base font-medium leading-6 text-foreground">{name}</Text>
@@ -469,7 +469,7 @@ function OtherBibles({ line }: { line: Line }) {
         const text = b.verses?.[line.id]
         const loading = store.isBibleLoading(b.id)
         return (
-          <View key={b.id} className="gap-1.5 rounded-2xl bg-surface-secondary px-4 py-3">
+          <View key={b.id} className="gap-1.5 rounded-2xl bg-surface shadow-surface px-4 py-3">
             <View className="flex-row items-center gap-2">
               <Text className="shrink font-sans text-base font-medium leading-6 text-foreground" numberOfLines={1}>
                 {b.name}

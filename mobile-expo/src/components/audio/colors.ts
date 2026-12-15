@@ -1,14 +1,15 @@
 // The audio pieces' colours. Most come from the theme (HeroUI roles in global.css); the few the theme has no role for
 // are the laptop's recorder and timeline colours, as the NitroUI app used them (its screens/audio/parts.tsx DESK):
-// a take is green, a generated voice violet, the source recording blue. The native views take '#RRGGBB'.
+// a generated voice violet, the source recording blue. A recorded take is plum, Aquilla's audio colour (Sam, Dec 15:
+// the NitroUI look; it was the laptop's green). The native views take '#RRGGBB'.
 
 import { useUniwind } from 'uniwind'
 
 const LIGHT = {
-  take: '#23C179',
-  takeInk: '#169A5C',
-  takeWash: '#DFF5EA',
-  takeEdge: '#B9E8CF',
+  take: '#B55A98',
+  takeInk: '#984780',
+  takeWash: '#F4E7EF',
+  takeEdge: '#DBB8CE',
   ai: '#8E51FF',
   aiWash: '#F1EAFF',
   aiEdge: '#D8C6FF',
@@ -22,9 +23,9 @@ const LIGHT = {
   band: '#FAFAFB',
   chipEdge: '#DFE3E8',
   chipSub: '#8A929C',
-  takeBody: '#C2ECD6',
-  takeEdgeTl: '#61CF98',
-  takeStrip: '#5CC98F',
+  takeBody: '#EBCFE0',
+  takeEdgeTl: '#C27FAE',
+  takeStrip: '#B9689F',
   aiBody: '#E4D8FF',
   aiEdgeTl: '#B79BFF',
   aiStrip: '#9F7AFF',
@@ -43,10 +44,10 @@ const LIGHT = {
 export type AudioColors = typeof LIGHT
 
 const DARK: AudioColors = {
-  take: '#23C179',
-  takeInk: '#4FC78A',
-  takeWash: '#16301F',
-  takeEdge: '#2C6A49',
+  take: '#D389BA',
+  takeInk: '#D389BA',
+  takeWash: '#2E1B29',
+  takeEdge: '#6B3D5D',
   ai: '#AE97FF',
   aiWash: '#251E3D',
   aiEdge: '#4B3D80',
@@ -59,9 +60,9 @@ const DARK: AudioColors = {
   band: '#1B2432',
   chipEdge: '#2A3446',
   chipSub: '#8C98AE',
-  takeBody: '#1F4A33',
-  takeEdgeTl: '#2F8A5C',
-  takeStrip: '#2C7A52',
+  takeBody: '#4A2A40',
+  takeEdgeTl: '#9C5A86',
+  takeStrip: '#86507A',
   aiBody: '#332A57',
   aiEdgeTl: '#6A55B8',
   aiStrip: '#5C47A8',

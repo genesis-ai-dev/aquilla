@@ -14,7 +14,7 @@ import { Pressable, Text, View } from 'react-native'
 import { ChoiceGroup } from '../../components/comments/ChoiceGroup'
 import { ago, plural } from '../../components/comments/format'
 import { Icon, IconBadge } from '../../components/Icon'
-import { useRealRefresh } from '../../components/refresh'
+import { usePullRefresh } from '../../components/refresh'
 import { Empty, Group, Hint, Row, SwitchRow } from '../../components/rows'
 import { TabPage } from '../../components/Screen'
 import { Sheet } from '../../components/Sheet'
@@ -35,7 +35,7 @@ type Kind = 'any' | NoticeKind
 
 export default function Inbox() {
   const session = useSession()
-  const real = useRealRefresh()
+  const real = usePullRefresh()
   const { ui } = useApp()
   const router = useRouter()
   const [show, setShow] = useState<Show>('all')

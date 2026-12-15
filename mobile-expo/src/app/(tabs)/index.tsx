@@ -32,7 +32,7 @@ import { Pressable, Text, View } from 'react-native'
 import { CloseButton } from '../../components/CloseButton'
 import { Icon } from '../../components/Icon'
 import { ProgressBar, projectNumbers } from '../../components/ProgressBar'
-import { useRealRefresh } from '../../components/refresh'
+import { usePullRefresh } from '../../components/refresh'
 import { Group, GroupLabel, Hint, Row, SwitchRow } from '../../components/rows'
 import { TabPage } from '../../components/Screen'
 import { Sheet } from '../../components/Sheet'
@@ -75,7 +75,7 @@ export default function Home() {
   const [menuFor, setMenuFor] = useState<string>()
   // The pull spinner shows only for a pull (a real refresh, as on the project page); Home's own background refreshes
   // (start, back online) no longer draw it over the greeting (Sam, Dec 15)
-  const real = useRealRefresh()
+  const real = usePullRefresh()
   const sheets: Sheets = {
     org: useRef<BottomSheetRef>(null),
     filter: useRef<BottomSheetRef>(null),
@@ -125,7 +125,7 @@ export default function Home() {
           </SearchField.Group>
         </SearchField>
       ) : (
-        <Text className="pb-1 pt-2 font-serif-strong text-[36px] leading-[42px] text-foreground">{`${greeting()},\n${session.me?.name ?? ''}`}</Text>
+        <Text className="pb-1 pt-2 font-serif-strong text-[36px] leading-[51px] text-foreground">{session.me?.name?.trim() ? `${greeting()},\n${session.me.name.trim()}` : greeting()}</Text>
       )}
       <UpdateBanner />
       {session.listError ? (
@@ -145,7 +145,7 @@ export default function Home() {
         <Card className="gap-0 p-0">
           <Pressable accessibilityRole="button" onPress={() => go(first)} className="gap-1 px-4 pb-1 pt-4 active:opacity-80">
             <Text className="font-sans text-sm font-medium leading-5 text-muted">Pick up where you left off</Text>
-            <Text className="font-serif-strong text-[25px] leading-[32px] text-foreground" numberOfLines={1}>{first.title}</Text>
+            <Text className="font-serif-strong text-[25px] leading-9 text-foreground" numberOfLines={1}>{first.title}</Text>
             <Text className="font-sans text-sm leading-5 text-muted" numberOfLines={1}>
               {`${first.projectName}${first.total ? ` · ${first.validated ?? 0} of ${first.total} validated` : ''}`}
             </Text>

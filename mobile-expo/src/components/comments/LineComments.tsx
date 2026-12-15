@@ -317,7 +317,7 @@ export function LineCommentsBody({ lineId }: { lineId: string }) {
   const shown = threads.filter((t) => showResolved || !t.head.resolved)
   return (
     <View className="gap-3">
-      <View className="gap-1.5 rounded-2xl bg-surface-secondary px-4 py-3">
+      <View className="gap-1.5 rounded-2xl bg-surface shadow-surface px-4 py-3">
         <Text className="font-sans text-sm leading-5 text-muted">{line.source}</Text>
         <Text className={`font-sans text-base leading-6 ${line.target ? 'text-foreground' : 'text-muted'}`}>{line.target || 'Not translated yet'}</Text>
       </View>
@@ -395,7 +395,7 @@ export function CommentComposer({ lineId, parentId, onSent }: { lineId: string; 
   return (
     <View className="flex-1 gap-2">
       {people.length > 0 ? (
-        <View className="overflow-hidden rounded-2xl bg-surface-secondary">
+        <View className="overflow-hidden rounded-2xl bg-surface shadow-surface">
           {people.map((x) => (
             <Pressable
               key={x.id}

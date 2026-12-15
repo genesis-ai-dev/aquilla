@@ -54,6 +54,14 @@ export type App = {
 /** The fonts "Use phone's font" switches between (the expo-font plugin links Geist natively). */
 const BRAND_FONT = 'Geist'
 const PHONE_FONT = Platform.OS === 'ios' ? 'System' : 'sans-serif'
+/** "Use phone's font" turns Literata into the phone's own serif too (as NitroUI did: titles and Bible text). */
+export const PHONE_SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif'
+const PHONE_SERIF_STRONG = Platform.OS === 'ios' ? 'Georgia-Bold' : 'serif'
+const PHONE_SERIF_ITALIC = Platform.OS === 'ios' ? 'Georgia-Italic' : 'serif'
+/** The page-title face for headers the native stack draws (it can't read the CSS variables). */
+export function titleFont(systemFont: boolean | undefined): string {
+  return systemFont ? PHONE_SERIF_STRONG : 'Literata-Semibold'
+}
 
 export function createApp(): App {
   setSocketOpener(openSocket)
@@ -119,7 +127,9 @@ export function createApp(): App {
     const f = !!session.prefs.systemFont
     if (f !== font) {
       font = f
-      const vars = { '--font-sans': f ? PHONE_FONT : BRAND_FONT }
+      const vars = f
+        ? { '--font-sans': PHONE_FONT, '--font-serif': PHONE_SERIF, '--font-serif-text': PHONE_SERIF, '--font-serif-strong': PHONE_SERIF_STRONG, '--font-serif-italic': PHONE_SERIF_ITALIC }
+        : { '--font-sans': BRAND_FONT, '--font-serif': 'Literata-Regular', '--font-serif-text': 'Literata-Text', '--font-serif-strong': 'Literata-Semibold', '--font-serif-italic': 'Literata-Italic' }
       Uniwind.updateCSSVariables('light', vars)
       Uniwind.updateCSSVariables('dark', vars)
     }

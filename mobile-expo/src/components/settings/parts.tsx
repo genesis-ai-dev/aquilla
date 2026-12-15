@@ -4,9 +4,9 @@
 // bottom like every other menu), the role choice, and a few word helpers. HeroUI parts only.
 
 import { Button, Description, Input, Label, Radio, RadioGroup, SearchField, Separator, Surface, TextField, type BottomSheetRef } from 'heroui-native'
-import { Minus, Plus } from 'lucide-react-native'
+import { Info, Minus, Plus } from 'lucide-react-native'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ScrollView, Text, View } from 'react-native'
+import { Pressable, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ROLE_LINE, ROLE_NAME, ROLE_ORDER } from '../../data/server'
 import type { Role } from '../../data/types'
@@ -102,13 +102,25 @@ export function RadioCard<K extends string>({ value, options, onChange, isDisabl
         {options.map((o, i) => (
           <View key={o.key}>
             {i > 0 ? <Separator className="my-3" /> : null}
-            <RadioGroup.Item value={o.key} isDisabled={o.disabledWhy !== undefined}>
-              <View className="flex-1">
-                <Label className="leading-6">{o.label}</Label>
-                {o.sub || o.disabledWhy ? <Description className="leading-5">{o.disabledWhy ?? o.sub}</Description> : null}
-              </View>
-              <Radio />
-            </RadioGroup.Item>
+            {o.disabledWhy !== undefined ? (
+              // Not available here: stays readable (greyed choices made screens look shut), with an (i) in place of
+              // the circle; a tap says why (the same rule as the rows)
+              <Pressable accessibilityRole="button" accessibilityHint={o.disabledWhy} onPress={() => notify(o.disabledWhy!)} className="flex-row items-center gap-3 active:opacity-70">
+                <View className="flex-1">
+                  <Text className="font-sans text-base font-medium leading-6 text-foreground">{o.label}</Text>
+                  {o.sub ? <Text className="font-sans text-sm leading-5 text-muted">{o.sub}</Text> : null}
+                </View>
+                <Icon icon={Info} size={20} />
+              </Pressable>
+            ) : (
+              <RadioGroup.Item value={o.key}>
+                <View className="flex-1">
+                  <Label className="leading-6">{o.label}</Label>
+                  {o.sub ? <Description className="leading-5">{o.sub}</Description> : null}
+                </View>
+                <Radio />
+              </RadioGroup.Item>
+            )}
           </View>
         ))}
       </RadioGroup>

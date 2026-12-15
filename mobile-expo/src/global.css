@@ -71,6 +71,11 @@
 
       --ai: #6A44CF;
       --ai-soft: #ECE6FC;
+      /* The selection bar: a solid dark bar in both modes (it takes over from the dock while lines are ticked) */
+      --bar: #16203A;
+      --bar-foreground: #FFFFFF;
+      --bar-ai: #CBBCF5;
+      --bar-button: rgba(255, 255, 255, 0.14);
       --audio: #984780;
       --audio-foreground: #FFFFFF;
       --audio-soft: #F4E7EF;
@@ -139,6 +144,10 @@
 
       --ai: #AE97FF;
       --ai-soft: #2A2450;
+      --bar: #2A3446;
+      --bar-foreground: #FFFFFF;
+      --bar-ai: #CBBCF5;
+      --bar-button: rgba(255, 255, 255, 0.12);
       --audio: #D389BA;
       --audio-foreground: #0C1118;
       --audio-soft: #3A2734;
@@ -179,6 +188,10 @@
   --color-danger-soft: var(--danger-soft);
   --color-ai: var(--ai);
   --color-ai-soft: var(--ai-soft);
+  --color-bar: var(--bar);
+  --color-bar-foreground: var(--bar-foreground);
+  --color-bar-ai: var(--bar-ai);
+  --color-bar-button: var(--bar-button);
   --color-audio: var(--audio);
   --color-audio-foreground: var(--audio-foreground);
   --color-audio-soft: var(--audio-soft);
@@ -190,5 +203,20 @@
 @layer base {
   .hero-text {
     @apply font-sans;
+  }
+}
+
+/* Text buttons (HeroUI's ghost variant) read as links in Aquilla blue, like Done and Select (review, Dec 15);
+   a grey label next to a blue one looked like two different kinds of button. */
+@layer components {
+  .button__label--variant-ghost {
+    color: var(--color-accent);
+    font-weight: 600;
+  }
+  /* Small buttons (Agent's Read them / Discard / Apply, the editor's bar) are rounded rectangles, not pills
+     (Sam: avoid pills as a default) */
+  .button__root--size-sm,
+  .button__background--size-sm {
+    border-radius: var(--radius-xl);
   }
 }

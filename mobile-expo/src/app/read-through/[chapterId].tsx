@@ -13,6 +13,7 @@
 //   - Review: the take's waveform with a mark per verse (Whole, Zoom 2×, Zoom 4×; −/+ 0.1 s), then every verse read
 //     with play and Redo (leaves it out, to record on its own afterwards); Start over or Save N verses.
 
+import { bibleFont } from '../../components/bibleFont'
 import { LegendList } from '@legendapp/list/react-native'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Button, Dialog, Tabs, type BottomSheetRef } from 'heroui-native'
@@ -202,15 +203,15 @@ function ReadThrough() {
     words = (
       <View className="flex-1 gap-5 px-6 pt-2">
         {prev ? (
-          <Text className="font-sans text-base leading-6 text-muted" numberOfLines={3}>
+          <Text className="font-serif text-base leading-6 text-muted" style={bibleFont(prev.target || prev.source)} numberOfLines={3}>
             {prev.target || prev.source}
           </Text>
         ) : null}
         {cur ? (
           <View className="flex-row gap-2.5">
-            <Text className="font-sans text-sm font-semibold leading-5 text-accent">{String(cur.verse ?? '')}</Text>
+            <Text className="font-sans text-sm font-bold leading-5 text-audio">{String(cur.verse ?? '')}</Text>
             <View className="flex-1">
-              <Text className="font-serif-text text-foreground" style={{ fontSize: size, lineHeight: Math.round(size * 1.35) }}>
+              <Text className="font-serif-text text-foreground" style={[{ fontSize: size, lineHeight: Math.round(size * 1.42) }, bibleFont(curText)]}>
                 {curText}
               </Text>
               {at > 0 ? <Text className="mt-1 font-sans text-sm font-semibold leading-5 text-accent">{`starts at ${clock(taps[at - 1] ?? 0)}`}</Text> : null}
@@ -251,11 +252,11 @@ function ReadThrough() {
               <Text className="font-sans text-sm font-bold leading-6 text-audio">{String(l.verse ?? '')}</Text>
               <View className="flex-1">
                 {on ? (
-                  <Text className="font-serif-text text-foreground" style={{ fontSize: size, lineHeight: Math.round(size * 1.35) }}>
+                  <Text className="font-serif-text text-foreground" style={[{ fontSize: size, lineHeight: Math.round(size * 1.42) }, bibleFont(text)]}>
                     {text}
                   </Text>
                 ) : (
-                  <Text className="font-serif text-[17px] leading-7 text-slate">{text}</Text>
+                  <Text className="font-serif text-[17px] leading-7 text-slate" style={bibleFont(text)}>{text}</Text>
                 )}
                 {showSource && l.target ? <Text className="mt-1.5 font-sans text-sm leading-5 text-muted">{l.source}</Text> : null}
                 {on ? null : (

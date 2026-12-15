@@ -11,6 +11,7 @@
 // Live: the others see this line as being edited from the phone while it is open. Someone else holding it locks every
 // way of changing the words until they let go; then this editor holds it (components/editor/lineEditor.ts).
 
+import { bibleFont } from '../../components/bibleFont'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Button, useThemeColor } from 'heroui-native'
 import { ChevronLeft, ChevronRight, CornerDownLeft, Ellipsis, Sparkles, Undo2 } from 'lucide-react-native'
@@ -253,7 +254,7 @@ function EditorBody() {
           />
         ) : (
           <ScrollView style={{ maxHeight: height * 0.3 }} contentContainerClassName="px-4 pb-3" nestedScrollEnabled showsVerticalScrollIndicator>
-            <Text className="font-serif text-slate" style={{ fontSize: 18 * store.settings.textScale, lineHeight: Math.round(18 * store.settings.textScale * 1.55) }} selectable>
+            <Text className="font-serif text-slate" style={[{ fontSize: 18 * store.settings.textScale, lineHeight: Math.round(18 * store.settings.textScale * 1.55) }, bibleFont(line.source)]} selectable>
               {line.source}
             </Text>
           </ScrollView>
@@ -291,7 +292,7 @@ function EditorBody() {
           cursorColor={accent}
           selectionColor={accent}
           className="min-h-0 shrink rounded-2xl bg-field px-3 py-2 font-serif-text text-foreground"
-          style={{ fontSize: 21 * store.settings.textScale, lineHeight: Math.round(21 * store.settings.textScale * 1.55), textAlignVertical: 'top', maxHeight: '100%' }}
+          style={[{ fontSize: 21 * store.settings.textScale, lineHeight: Math.round(21 * store.settings.textScale * 1.55), textAlignVertical: 'top', maxHeight: '100%' }, bibleFont(text)]}
         />
         {rest ? (
           <Pressable accessibilityRole="button" accessibilityLabel="Accept the suggested words" disabled={!canEdit} onPress={accept} className="px-3 py-2 active:opacity-60">

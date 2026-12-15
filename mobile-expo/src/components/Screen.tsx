@@ -16,7 +16,7 @@ export function TabPage({ title, right, onTitlePress, titleLabel, children }: { 
       {title}
     </Text>
   ) : (
-    <Text className="shrink font-serif-strong text-[34px] leading-[46px] text-foreground" numberOfLines={1}>
+    <Text className="shrink font-serif-strong text-[34px] leading-[48px] text-foreground" numberOfLines={1}>
       {title}
     </Text>
   )

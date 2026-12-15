@@ -11,6 +11,7 @@
 //     Save after a take), with Generate voice and Upload above it while idle.
 // Every take is a file on the phone first and uploads later, so recording works offline.
 
+import { bibleFont } from '../../components/bibleFont'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Button, Dialog } from 'heroui-native'
 import { Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Cloud, Info, Layers, Lock, Maximize2, Mic, MicOff, Pause, Pencil, Play, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles, Square, Trash2, Upload } from 'lucide-react-native'
@@ -422,7 +423,7 @@ function Recorder() {
             ) : null}
           </View>
           {hasTarget ? (
-            <Text className="mb-3 mt-1 font-serif-text text-foreground" style={{ fontSize: readSize, lineHeight: Math.round(readSize * 1.4) }}>
+            <Text className="mb-3 mt-1 font-serif-text text-foreground" style={[{ fontSize: readSize, lineHeight: Math.round(readSize * 1.4) }, bibleFont(line.target)]}>
               {line.target}
             </Text>
           ) : (

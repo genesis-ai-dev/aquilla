@@ -4,6 +4,7 @@
 // line (q205). Below the line card, the chapter's meter (tap a segment to jump) and every line with its recording
 // state. Playing lives in the ListenQueue (data/listen.ts), so it carries on in the slim player when this is left.
 
+import { bibleFont } from '../components/bibleFont'
 import { LegendList } from '@legendapp/list/react-native'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import type { BottomSheetRef } from 'heroui-native'
@@ -105,7 +106,7 @@ function Listen() {
           <Icon icon={ChevronLeft} size={26} tone="foreground" />
         </Pressable>
         <View className="min-w-0 flex-1">
-          <Text className="font-serif-strong text-[21px] leading-7 text-foreground">Listen</Text>
+          <Text className="font-serif-strong text-[21px] leading-[30px] text-foreground">Listen</Text>
           <View className="flex-row items-center gap-1.5">
             <View className={`h-2 w-2 rounded-full ${synced ? 'bg-success' : store.isOnline ? 'bg-muted' : 'bg-warning'}`} />
             <Text className="font-sans text-sm leading-5 text-muted" numberOfLines={1}>{`${chapter.title} · ${statusWords}`}</Text>
@@ -215,7 +216,7 @@ function LineCardBig({ lineId }: { lineId: string }) {
         </Text>
         {longSource ? (
           <Button size="sm" variant="ghost" className="-ml-3 self-start" onPress={() => setShowAll(!showAll)}>
-            {showAll ? 'Show less' : 'Show all'}
+            <Button.Label className="font-semibold text-accent">{showAll ? 'Show less' : 'Show all'}</Button.Label>
           </Button>
         ) : null}
       </View>
@@ -236,7 +237,7 @@ function LineCardBig({ lineId }: { lineId: string }) {
         </View>
       )}
       <View className="h-px bg-separator" />
-      <Text className="px-4 pb-5 pt-3 font-serif-text text-[23px] leading-9 text-foreground">{hasText ? line.target : line.source}</Text>
+      <Text className="px-4 pb-5 pt-3 font-serif-text text-[23px] leading-9 text-foreground" style={bibleFont(hasText ? line.target : line.source)}>{hasText ? line.target : line.source}</Text>
     </View>
   )
 }
@@ -301,7 +302,7 @@ function LineRow({ line, first, last, current }: { line: Line; first: boolean; l
     >
       <Text className="w-8 font-sans text-base font-semibold leading-6 text-audio">{line.kind === 'heading' ? 'H' : String(line.verse ?? '')}</Text>
       <View className="min-w-0 flex-1">
-        <Text className="font-sans text-base leading-6 text-foreground" numberOfLines={1}>
+        <Text className="font-serif-text text-[17px] leading-7 text-foreground" style={bibleFont(line.target.trim() ? line.target : line.source)} numberOfLines={1}>
           {line.target.trim() ? line.target : line.source}
         </Text>
         <View className="mt-0.5 flex-row items-center gap-1">
@@ -370,8 +371,8 @@ function PlayerPanel({ line, lines, onAskUnheard, onTakes, onSpeed }: { line: Li
         </View>
         {take ? (
           <Button size="sm" variant="ghost" onPress={onTakes}>
-            <Button.Label>{`Takes (${takes.length})`}</Button.Label>
-            <Icon icon={ChevronRight} size={16} tone="audio" />
+            <Button.Label className="font-semibold text-accent">{`Takes (${takes.length})`}</Button.Label>
+            <Icon icon={ChevronRight} size={16} tone="accent" />
           </Button>
         ) : null}
       </View>

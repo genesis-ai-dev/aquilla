@@ -1033,6 +1033,8 @@ export const am: Catalog = {
   "editor.batchFile.allAlreadyValidated": {"forms":{"one":"እዚህ ያለው {count} ሕዋስ አስቀድሞ ተረጋግጧል።","other":"እዚህ ያሉት {count} ሕዋሳት ሁሉ አስቀድሞ ተረጋግጠዋል።"},"countVar":"count"},
   "editor.batchFile.confirmDraft": "ረቂቅ ያዘጋጁ",
   "editor.batchBooks.section": "መጻሕፍት",
+  "editor.batchBooks.remaining": "ከማረጋገጥ በኋላ አሁንም ሥራ የሚያስፈልጋቸው ({count})",
+  "editor.batchBooks.selectedCount": "የተመረጡ ብቁ ሕዋሳት ({count})",
   "editor.batchBooks.goToCell": "ወደ ሕዋስ ይሂዱ",
   "editor.batchBooks.workInBook": "{name} አሁንም ሥራ ያስፈልገዋል",
   "editor.batchBooks.afterImport": "ከውጭ የገቡ መጻሕፍትን ያረጋግጡ",

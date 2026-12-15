@@ -398,7 +398,7 @@ function Recorder() {
         {showSource ? (
           <View className="px-4 pb-2 pt-3">
             <Text className="font-sans text-xs font-medium uppercase leading-4 text-muted">Source</Text>
-            <Text className="mt-0.5 font-sans text-sm leading-5 text-muted" numberOfLines={5}>
+            <Text className="mt-0.5 font-serif text-[15px] leading-6 text-slate" numberOfLines={5}>
               {line.source || '—'}
             </Text>
           </View>
@@ -422,7 +422,7 @@ function Recorder() {
             ) : null}
           </View>
           {hasTarget ? (
-            <Text className="mb-3 mt-1 font-sans font-medium text-foreground" style={{ fontSize: readSize, lineHeight: Math.round(readSize * 1.3) }}>
+            <Text className="mb-3 mt-1 font-serif-text text-foreground" style={{ fontSize: readSize, lineHeight: Math.round(readSize * 1.4) }}>
               {line.target}
             </Text>
           ) : (

@@ -20,6 +20,7 @@ import { useAppUpdate } from '../../components/UpdateBanner'
 import { dataSaverRow, setDataSaver } from '../../data/dataSaver'
 import { ROLE_NAME } from '../../data/server'
 import { useApp, useDataSaver, useSession } from '../../state/app'
+import { TEST_BUILD } from '../../platform/testBuild'
 
 const MESSAGES: [string, string][] = [
   ['Session ended. Nothing you typed is lost.', 'Sign in'],
@@ -92,11 +93,14 @@ export default function You() {
           <Row icon={Info} title="Version" right={`${Constants.expoConfig?.version ?? ''} · Beta`} />
         </Group>
 
+        {/* Test builds only (platform/testBuild.ts) */}
+        {TEST_BUILD ? (
         <Group label="Testing">
           {session.pretendAllowed ? <SwitchRow icon={WifiOff} title="Pretend to be offline" sub="Work keeps saving on the phone" value={session.pretendOffline} onChange={(v) => session.setPretendOffline(v)} /> : null}
           <Row icon={MessageSquare} title="Show an example message" next onPress={() => void messages.current?.present()} />
           <Row icon={Layers} title="Bottom-sheet comparison" sub="The line ⋯ menu, built three ways" next onPress={() => router.push('/sheet-lab')} />
         </Group>
+        ) : null}
 
         {storageKept ? null : <Hint icon={TriangleAlert}>This phone’s storage didn’t open: nothing is kept after the app closes.</Hint>}
       </ScrollView>

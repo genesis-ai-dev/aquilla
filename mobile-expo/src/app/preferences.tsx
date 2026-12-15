@@ -22,6 +22,7 @@ import { dataSaverRow, setDataSaver } from '../data/dataSaver'
 import { transportWord, useNetworkState } from '../platform/network'
 import { useAdmin, useDataSaver, useSession } from '../state/app'
 import { serverIdOf, setNextServer } from '../state/serverChoice'
+import { setAdminServerChoice } from '../platform/testBuild'
 import { SERVERS } from '../state/session'
 
 const COUNTDOWN = [
@@ -70,6 +71,8 @@ export default function Preferences() {
       (k) => {
         if (k === serverId) return
         setNextServer(k as (typeof SERVERS)[number]['id'])
+        // kept, so Sign in shows the picker for this admin on any build
+        setAdminServerChoice(k as (typeof SERVERS)[number]['id'])
         void session.signOut()
       },
     )

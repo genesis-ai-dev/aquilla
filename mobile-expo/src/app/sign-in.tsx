@@ -1,5 +1,6 @@
-// Getting in (area 2): email or username and password, and the server at the foot of the page (Aquilla, Aquilla
-// dev, a local test server, or the sample with no server). Logic as the NitroUI app's SignInScreen; HeroUI parts.
+// Getting in (area 2): email or username and password. The server picker at the foot of the page (Aquilla, Aquilla
+// dev, a local test server, or the sample with no server) shows only on test builds, or after an admin chose a server
+// in Preferences (components/signInServers.ts); everyone else signs in to Aquilla. Logic as the NitroUI app's SignInScreen; HeroUI parts.
 // Not ported yet: the "link or PIN from your team" card and its number pad (stage 2).
 
 import { Image } from 'expo-image'
@@ -13,6 +14,8 @@ import { Icon } from '../components/Icon'
 import { useSession } from '../state/app'
 import { SERVERS, type ServerChoice } from '../state/session'
 import { takeNextServer } from '../state/serverChoice'
+import { signInServers } from '../components/signInServers'
+import { adminServerChoice, TEST_BUILD } from '../platform/testBuild'
 
 function messageOf(e: unknown) {
   if (e instanceof ServerError && e.kind === 'offline') return 'No connection to the server. Check your signal and try again.'
@@ -23,7 +26,8 @@ export default function SignIn() {
   const session = useSession()
   const { toast } = useToast()
   const insets = useSafeAreaInsets()
-  const [server, setServer] = useState<ServerChoice>(() => takeNextServer('dev'))
+  const [policy] = useState(() => signInServers({ testBuild: TEST_BUILD, adminChoice: adminServerChoice() }))
+  const [server, setServer] = useState<ServerChoice>(() => takeNextServer(policy.start))
   const [user, setUser] = useState('')
   const [pw, setPw] = useState('')
   const [busy, setBusy] = useState(false)
@@ -82,6 +86,7 @@ export default function SignIn() {
           ) : null}
         </View>
 
+        {policy.showPicker ? (
         <Pressable
           accessibilityRole="button"
           onPress={() => setServers(!servers)}
@@ -91,7 +96,8 @@ export default function SignIn() {
           <Text className="font-sans text-sm text-muted">{`Server: ${server.label}`}</Text>
           <Icon icon={servers ? ChevronUp : ChevronDown} size={14} />
         </Pressable>
-        {servers ? (
+        ) : null}
+        {policy.showPicker && servers ? (
           <View className="mt-1 rounded-2xl bg-surface p-4">
             <RadioGroup
               value={server.id}

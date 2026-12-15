@@ -241,6 +241,9 @@ export interface PlanImportCommand {
   artifactId?: string
   /** Optional normalized profile/recipe selected by the unified importer. */
   manifest?: PlanImportManifest
+  /** AQU-2459 Phase B: store source cells solely in the R2 revision manifest
+   *  (zero Postgres `cells` source rows written; single `file.revision` event). */
+  virtual?: boolean
   cells: PlanImportCell[]
 }
 
@@ -609,6 +612,10 @@ export function validateCommands(raw: unknown): ValidateCommandsResult {
         issues.push({ index, message: 'PlanImport.artifactId must be a non-empty string when present' })
         return
       }
+      if (c.virtual !== undefined && typeof c.virtual !== 'boolean') {
+        issues.push({ index, message: 'PlanImport.virtual must be a boolean when present' })
+        return
+      }
       let directionInvalid = false
       for (const key of ['sourceTextDirection', 'targetTextDirection'] as const) {
         if (c[key] !== undefined && normalizeTextDirection(c[key]) === null) {
@@ -801,6 +808,7 @@ export function validateCommands(raw: unknown): ValidateCommandsResult {
         ...(c.targetTextDirection !== undefined ? { targetTextDirection: c.targetTextDirection as TextDirection } : {}),
         ...(c.artifactId !== undefined ? { artifactId: c.artifactId as string } : {}),
         ...(manifest ? { manifest } : {}),
+        ...(c.virtual !== undefined ? { virtual: c.virtual as boolean } : {}),
         cells,
       })
       return

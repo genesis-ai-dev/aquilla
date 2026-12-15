@@ -1633,6 +1633,12 @@ const TOOL_SPECS: McpToolSpec[] = [
             'USFM only: drop book-name/title/TOC/introduction front matter cells. Defaults to the ' +
             "project's importExcludeFrontMatter setting (the response echoes the effective value).",
         },
+        virtual: {
+          type: 'boolean',
+          description:
+            'When true, store source cells solely in the R2 virtual revision manifest ' +
+            '(zero Postgres source cell rows written; single file.revision event). Recommended for bulk imports.',
+        },
         changesetId: { type: 'string', description: 'Optional client-supplied UUIDv7 for idempotency.' },
       },
       required: ['projectId', 'artifactId'],

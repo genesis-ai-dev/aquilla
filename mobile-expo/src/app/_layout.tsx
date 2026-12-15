@@ -64,6 +64,8 @@ function Routes() {
           headerShadowVisible: false,
           headerTitleStyle: { fontFamily: 'Geist', fontWeight: '600' },
           headerTintColor: nav.text,
+          // iOS writes the last screen's name beside the back arrow ("(tabs)" from Home); the arrow alone, as on Android
+          headerBackButtonDisplayMode: 'minimal',
         }}
       >
         <Stack.Protected guard={session.isSignedIn}>

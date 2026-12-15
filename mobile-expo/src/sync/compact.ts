@@ -33,7 +33,11 @@ type Rows = {
   kv: { scope: string; key: string; value: string }[]
 }
 
-/** How many events the log holds (the state database's journal has one row per event). */
+/**
+ * How many events the log holds, from the state database's journal (one row per event). A fallback only: LiveStore
+ * may discard journal rows (MaterializationJournal.discardUpTo; on Android it showed 10 for a long log), so the
+ * phone counts the eventlog file itself (sync/expoOpen.ts).
+ */
 export function eventCount(store: PhoneStore): number {
   try {
     const r = store.query<{ n: number }[]>({ query: 'SELECT count(*) AS n FROM __livestore_materialization_journal', bindValues: {} })
@@ -128,14 +132,15 @@ export async function openCompacted(
   storage: KeyValueStorage,
   now: () => number = () => Date.now(),
   limit = COMPACT_AFTER,
+  countEvents: (store: PhoneStore) => number = eventCount,
 ): Promise<CompactResult> {
   const stash = readStash(storage)
   const store = await open(false)
   if (stash) return { store: await rebuild(open, storage, store, stash.rows), did: 'recovered' }
-  const before = eventCount(store)
+  const before = countEvents(store)
   if (before < limit && !removedSince(store)) return { store, did: 'nothing', before }
   const rows = readRows(store)
   storage.set(COMPACT_STASH_KEY, JSON.stringify({ at: now(), rows } satisfies Stash))
   const fresh = await rebuild(open, storage, store, rows)
-  return { store: fresh, did: 'compacted', before, after: eventCount(fresh) }
+  return { store: fresh, did: 'compacted', before, after: countEvents(fresh) }
 }

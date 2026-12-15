@@ -6,11 +6,29 @@ import { makePersistedAdapter } from '@livestore/adapter-expo'
 import { createStorePromise } from '@livestore/livestore'
 import { unstable_batchedUpdates } from 'react-native'
 import type { KeyValueStorage } from '../data/storage'
-import { openCompacted } from './compact'
+import * as SQLite from 'expo-sqlite'
+import { eventCount, openCompacted } from './compact'
 import { LocalDb } from './projectDb'
 import { schema } from './schema'
 
 export const PHONE_STORE_ID = 'aquilla-phone'
+const SUB_DIRECTORY = 'aquilla'
+/** LiveStore 0.5.1's storage format (@livestore/common liveStoreStorageFormatVersion): part of its file names. */
+const STORAGE_FORMAT = 6
+
+/** Rows in LiveStore's eventlog file (adapter-expo's own path), read on a second connection; undefined if unread. */
+function eventlogRows(): number | undefined {
+  try {
+    const db = SQLite.openDatabaseSync(`livestore-eventlog@${STORAGE_FORMAT}.db`, {}, `${SQLite.defaultDatabaseDirectory}/${SUB_DIRECTORY}/${PHONE_STORE_ID}`)
+    try {
+      return db.getFirstSync<{ n: number }>('SELECT count(*) AS n FROM eventlog')?.n
+    } finally {
+      db.closeSync()
+    }
+  } catch {
+    return undefined
+  }
+}
 
 /**
  * Opens LiveStore, rebuilding its log first when it has grown long or a copy was removed (sync/compact.ts).
@@ -26,10 +44,10 @@ export async function openPhoneDb(storage: KeyValueStorage): Promise<LocalDb> {
     createStorePromise({
       schema,
       storeId: PHONE_STORE_ID,
-      adapter: makePersistedAdapter({ storage: { subDirectory: 'aquilla' }, resetPersistence: reset }),
+      adapter: makePersistedAdapter({ storage: { subDirectory: SUB_DIRECTORY }, resetPersistence: reset }),
       batchUpdates: (run) => unstable_batchedUpdates(() => run(), undefined),
     })
-  const r = await openCompacted(open, storage)
-  if (r.did !== 'nothing') console.log(`[sync] LiveStore log ${r.did}: ${r.before ?? '?'} → ${r.after ?? '?'} events`)
+  const r = await openCompacted(open, storage, undefined, undefined, (store) => eventlogRows() ?? eventCount(store))
+  console.log(`[sync] LiveStore log: ${r.did === 'nothing' ? `${r.before ?? '?'} events, kept` : `${r.did}, ${r.before ?? '?'} → ${r.after ?? '?'} events`}`)
   return new LocalDb(r.store)
 }

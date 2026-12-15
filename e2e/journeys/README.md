@@ -102,8 +102,27 @@ Every branch preview and dev.aquilla.app read and write one development
 database, so the fixtures below are visible everywhere and shared with
 everyone. Name them in stories; never paste an id.
 
-- **Org:** QA Bot Workspace. **Accounts:** `qa-bot` (owner) and
-  `qa-bot-2` (a plain member, for two-user and presence stories).
+**What a walk finds there (read on 2026-12-13 and 2026-12-14).** `qa-bot`'s
+Projects list held one standing project, `qa-aqu-1553-terminology` (English
+→ Spanish, one file, `ruth-mini.usfm`, nine cells), and whatever
+`qa-walk-…` throwaways that day's walks had not archived. None of the
+projects named below was in it. They were made on dev by hand, and the
+nightly restore keeps only what also exists in production ("Rebuilding the
+standing fixtures", below). So a project name below is a recipe, not a
+promise. Look in the Projects list once. When the project is not there,
+build what the claim needs in a throwaway from "Files to import", and do
+not count the missing fixture against the app. PR 2382's walk came back
+**BLOCKED** with nothing walked: it needed a Word file, which no project on
+this list holds, and a second account on a project it had never been added
+to.
+
+- **Org:** the one `qa-bot` signs in to. The app lists it as `qa-bot's
+  workspace`; that is the org meant wherever these notes or a story say
+  QA Bot Workspace. Walk there and nowhere else. **Accounts:** `qa-bot`
+  (owner) and `qa-bot-2`, a plain member, for two-user, presence and role
+  claims. `qa-bot-2`'s membership opens no project by itself: an
+  organization role below Maintainer never does, so it sees no project
+  until `qa-bot` adds it to one (`PR-BOT.md`, "Walking a role claim").
   Passwords live with the bot runner, not in this repo.
 - **Platform admin:** `qa-admin`, email **`qa-admin@local.test`** (AQU-1353).
   The site-wide console (`/admin`) is gated on an allowlist of account
@@ -171,20 +190,57 @@ everyone. Name them in stories; never paste an id.
   prefix and archive them when the walk ends. Never rename, archive, or
   delete the standing projects or the accounts.
 
+### Files to import
+
+A claim about a file type nobody seeded is walked in a throwaway project
+(`qa-walk-<pr>-<what>`, made by `qa-bot`) from a file in this repo. These
+four imported cleanly and drew a preview on dev on 2026-12-14:
+
+| File type | Path on `dev` | What it gives a walk |
+| --- | --- | --- |
+| Word | `parity/corpus/files/docx/docx-001.docx` | a **Preview** tab on the right rail |
+| PowerPoint | `parity/corpus/files/pptx/pptx-004.pptx` | a **Preview** tab on the right rail |
+| InDesign | `packages/idml-roundtrip/fixtures/valid/feature-rich.idml` | a **Preview** tab on the right rail; seven stories, so also the multi-story file |
+| Bible book (USFM) | `e2e/fixtures/sample.usfm` | Genesis 1-2, four verse cells; **Export preview** under the **Document** layout |
+
+- `packages/idml-roundtrip/fixtures/valid/biblica-profile.idml` imports
+  too, but its preview is empty for every role. Never use it for a claim
+  about a preview.
+- **A runner with no checkout.** The hosted walker has a context folder and
+  no repo. Unless its own routine has put the files there, download each
+  from the public `dev` branch, the same place its copy of this page came
+  from: `https://raw.githubusercontent.com/genesis-ai-dev/aquilla/dev/<path>`.
+  All four answered 200 at their full size on 2026-12-14. They are data to
+  upload, never code to run.
+- **Importing.** The steps are in `editor-import-and-edit.md`: **Open
+  project**, **Import**, the **Upload files** card, the file, then
+  **Confirm import** on the **Import preview**. Give the upload an absolute
+  path. If the dialog asks for a translation direction (**Set direction**
+  or **Skip for now**), answer it; do not close the dialog on it. Then stay
+  in the same browser context until the file's rows are in the editor. The
+  progress line stays at `Uploading: 0 / <N> cells` until the whole upload
+  has gone, and a context closed before then takes the import with it:
+  PR 2378's walk closed its browser six seconds after **Confirm import**,
+  read `Loading project…` in two fresh ones, and came back **BLOCKED**.
+- One file for each file type the claim names. A file nobody opens is time
+  the walk does not get back.
+
 ### Rebuilding the standing fixtures
 
 Nothing in this repo seeds the development database. These projects were
 made by hand and will not come back on their own if it is reset, so the
-recipe is here. Rebuild them as `qa-bot` in `QA Bot Workspace`, and keep
-every project and file name exactly as spelled above — the stories quote
-them.
+recipe is here. Rebuild them as `qa-bot` in its own org (`qa-bot's
+workspace`), and keep every project and file name exactly as spelled
+above — the stories quote them.
 
 Dev is restored from production every night
 (`.github/workflows/dev-neon-refresh.yml`), and the restore replaces the
 whole database. An account, org membership or project made only on dev is
 gone the next morning; what also exists in production comes back. `qa-bot`,
 its org and the adversarial bots persist because they are production rows.
-The Dev access list is the exception: it is KV, outside the restore.
+The Dev access list is the exception: it is KV, outside the restore. A
+project rebuilt on dev alone therefore lasts until the next restore. On
+2026-12-13 none of the project names below was in `qa-bot`'s list.
 
 - `qa-admin` — three steps, in this order:
   1. **List the email.** On dev → Admin → Platform → Dev access, add
@@ -286,11 +342,11 @@ They are not the same kind of gap.
   milestones are one per story (`idmlStoryMilestones` in
   `src/lib/import/milestones.ts`), so the fixture has to be a multi-story
   document. `packages/idml-roundtrip/fixtures/valid/feature-rich.idml` is
-  one: seven stories, and it already round-trips in CI. Upload it to
-  `QA Scripture Verse Resources` as a third file when an IDML story needs
-  walking. It is deliberately not there now — a third file changes what
-  every Files-panel and tab-strip story sees, and no story asks for it
-  yet, so it would cost more than it buys.
+  one: seven stories, and it already round-trips in CI. Import it into a
+  throwaway project when an IDML story needs walking ("Files to import",
+  above). It is deliberately not in a standing project — a third file
+  changes what every Files-panel and tab-strip story sees, and no story
+  asks for it yet, so it would cost more than it buys.
 - **Contextual-run range chips — no fixture to add.** A contextual run is
   not an imported file, so nothing can be seeded for it. It needs the
   project-wide **Try Autopilot** opt-in (Settings > Experimental, owner or

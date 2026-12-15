@@ -1246,6 +1246,52 @@ describe('MCP tools/call — changesets', () => {
     expect(target?.value).toBe('Au commencement')
   })
 
+  it('prepare_translations with externalAiDraft -> confirm_changeset lands ai_drafted = 1 + mode agent', async () => {
+    const env = makeEnv(tdb.db)
+    const token = await credToken(tdb)
+
+    const prepRes = await rpc(env, token, {
+      jsonrpc: '2.0', id: 120, method: 'tools/call',
+      params: {
+        name: 'prepare_translations',
+        arguments: {
+          projectId: PROJECT,
+          translations: [{
+            cellId: 'cell-1',
+            fileId: FILE,
+            laneId: 'deflane1',
+            value: 'Shuruat me',
+            externalAiDraft: { model: 'Qwen3-4B (Project Rosetta)', provider: 'project-rosetta' },
+          }],
+        },
+      },
+    })
+    const prep = toolPayload(((await prepRes.json()) as any).result)
+    expect(prep.isError).toBe(false)
+    const prepPayload = prep.payload as any
+
+    const confirmRes = await rpc(env, token, {
+      jsonrpc: '2.0', id: 121, method: 'tools/call',
+      params: {
+        name: 'confirm_changeset',
+        arguments: { projectId: PROJECT, changesetId: prepPayload.changesetId, digest: prepPayload.digest },
+      },
+    })
+    const confirm = toolPayload(((await confirmRes.json()) as any).result)
+    expect(confirm.isError).toBe(false)
+
+    const target = (await tdb.rows<{ side: string; value: string; ai_drafted: number; ai_draft: string | { model: string; provider: string; mode: string } }>('cells'))
+      .find((c) => c.side === 'target')
+    expect(target?.value).toBe('Shuruat me')
+    expect(target?.ai_drafted).toBe(1)
+    const draftMeta = typeof target?.ai_draft === 'string' ? JSON.parse(target.ai_draft) : target?.ai_draft
+    expect(draftMeta).toMatchObject({
+      model: 'Qwen3-4B (Project Rosetta)',
+      provider: 'project-rosetta',
+      mode: 'agent',
+    })
+  })
+
   it('confirm with a mismatched digest -> plan_stale (never commits)', async () => {
     const env = makeEnv(tdb.db)
     const token = await credToken(tdb)

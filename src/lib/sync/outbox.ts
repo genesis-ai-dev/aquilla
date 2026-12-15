@@ -1358,8 +1358,15 @@ export async function removeOutboxEvents(
   notifyOutboxChanged()
 }
 
+// Verification applies to the session. One affected project is enough to
+// request it, even if the first hold is beyond the inspector's row limit.
+export interface VerificationHold {
+  ownerKey?: string | null
+  projectId: string
+}
+
 /** Throws when IndexedDB is unreadable (unlike `outboxPendingCount`), so unreadable ≠ empty. */
-export async function readOutboxCounts(scope?: OutboxOwnerScope): Promise<{ count: number; failed: number }> {
+export async function readOutboxCounts(scope?: OutboxOwnerScope): Promise<{ count: number; failed: number; verificationHold?: VerificationHold }> {
   const ownerKey = ownerForScope(scope)
   const db = await openDb()
   return await new Promise((resolve, reject) => {
@@ -1367,14 +1374,21 @@ export async function readOutboxCounts(scope?: OutboxOwnerScope): Promise<{ coun
     tx.onerror = () => reject(tx.error ?? new Error("count tx failed"))
     let count = 0
     let failed = 0
+    let verificationHold: VerificationHold | undefined
     const req = tx.objectStore(STORE).openCursor()
     req.onsuccess = () => {
       const cursor = req.result
-      if (!cursor) { resolve({ count, failed }); return }
+      if (!cursor) {
+        resolve({ count, failed, verificationHold })
+        return
+      }
       const record = cursor.value as OutboxRecord
       if (belongsToOwner(record, ownerKey)) {
         count++
         if (record.status === "failed") failed++
+        if (!verificationHold && isAdminVerificationHold(record)) {
+          verificationHold = { ownerKey: record.ownerKey, projectId: record.event.projectId }
+        }
       }
       cursor.continue()
     }

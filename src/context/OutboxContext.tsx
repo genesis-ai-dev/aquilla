@@ -10,6 +10,7 @@ import {
   listStoredSessions,
   subscribeSession,
 } from "@/lib/frontier/session-store"
+import { SyncVerificationNotice } from "@/components/SyncVerificationNotice"
 import type { OutboxRecord } from "@/lib/sync/outbox"
 import type { StaleSiblingEntry } from "@/lib/sync/outbox-flush"
 import type { OutboxFlushTarget } from "@/hooks/useOutboxFlusher"
@@ -145,7 +146,7 @@ export function OutboxProvider({ children }: { children: ReactNode }) {
 
   // Counts and both record lists come from one read per outbox notification
   // and change together, so one outbox change is one render for consumers.
-  const { pendingCount, failedCount, records, inspectorRecords } = useOutboxSnapshot({
+  const { pendingCount, failedCount, records, inspectorRecords, verificationHold } = useOutboxSnapshot({
     enabled: Boolean(jwt),
     flusherPendingCount,
     flusherFailedCount,
@@ -182,7 +183,15 @@ export function OutboxProvider({ children }: { children: ReactNode }) {
     ],
   )
 
-  return <OutboxContext.Provider value={value}>{children}</OutboxContext.Provider>
+  const ownerKey = session && sessionKey(session)
+  return (
+    <OutboxContext.Provider value={value}>
+      {ownerKey && verificationHold?.ownerKey === ownerKey && (
+        <SyncVerificationNotice projectId={verificationHold.projectId} />
+      )}
+      {children}
+    </OutboxContext.Provider>
+  )
 }
 
 export function useOutbox(): OutboxContextValue {

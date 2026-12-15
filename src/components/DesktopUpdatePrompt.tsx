@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { notifyElevationRequired } from "@/lib/errors/elevation-required-signal"
 import { toast } from "@/components/ui/toast"
 import { useOfflineStore } from "@/context/OfflineStoreContext"
 import { useStagedHotBundle, type HotBundleSource } from "@/hooks/useStagedHotBundle"
@@ -166,6 +167,7 @@ export function DesktopUpdatePrompt({
   const gate = storeLoading || outbox === undefined ? null : evaluateUpdateGate(total, graceOver)
   const gateKind = gate?.kind ?? "sending"
   const count = gate?.kind === "sending" || gate?.kind === "stuck" ? gate.count : 0
+  const heldProjectId = gateKind === "stuck" ? outbox?.verificationHold?.projectId : undefined
   const refused = gate?.kind === "stuck" && gate.failed > 0
 
   useEffect(() => {
@@ -193,7 +195,7 @@ export function DesktopUpdatePrompt({
       })
     }
     // The headline stays calm in every state; the caveat is a secondary line.
-    const description =
+    const detail =
       gateKind === "clear"
         ? undefined
         : gateKind === "unknown"
@@ -206,13 +208,21 @@ export function DesktopUpdatePrompt({
       type: refused ? "warning" : "info",
       timeout: 0,
       title: t("workspace.update.readyToast", { version: update.version }),
-      description,
+      description: heldProjectId
+        ? [detail, t("workspace.update.verificationDetail")].join(" ")
+        : detail,
+      data: {
+        secondaryAction: heldProjectId ? {
+          label: t("nav.outbox.verifyToSync"),
+          onClick: () => notifyElevationRequired({ kind: "sync-token", projectId: heldProjectId }),
+        } : undefined,
+      },
       actionProps: {
         children: gateKind === "clear" ? t("workspace.update.restartToUpdate") : t("workspace.update.updateAnyway"),
         onClick: apply,
       },
     })
-  }, [commands, update, gateKind, count, refused, t])
+  }, [commands, update, gateKind, count, refused, heldProjectId, t])
 
   return null
 }

@@ -226,14 +226,22 @@ function forbiddenEntriesFor(
  * flush mints once more, holding the edits again if the session is still not
  * elevated.
  */
-const elevationHolds = new Set<string>()
+// Membership can change in another session. Recheck on a normal flush tick
+// without opening a dialog or spending the edit's retry budget.
+const ACCESS_RECHECK_MS = 5 * 60_000
+const elevationHolds = new Map<string, number>()
 
 function elevationHoldKey(record: OutboxRecord): string {
   return `${record.ownerKey ?? ""}\u0000${record.event.projectId}`
 }
 
 function isElevationHeld(record: OutboxRecord): boolean {
-  return elevationHolds.has(elevationHoldKey(record))
+  const key = elevationHoldKey(record)
+  const until = elevationHolds.get(key)
+  if (until === undefined) return false
+  if (Date.now() < until) return true
+  elevationHolds.delete(key)
+  return false
 }
 
 /**
@@ -541,7 +549,7 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
       // optimistic state), hold the project so later peeks skip it, and flush
       // the next batch now so other projects do not wait a tick behind it.
       // Each pass holds one more project, so this recursion ends.
-      elevationHolds.add(elevationHoldKey(batch[0]))
+      elevationHolds.set(elevationHoldKey(batch[0]), Date.now() + ACCESS_RECHECK_MS)
       await stampOutboxError(
         batch.map((r) => r.id),
         { status: 403, reason: ELEVATION_HOLD_REASON },

@@ -268,8 +268,8 @@ function finishCatalogPick(pr, { run, root, candidates }) {
 // records the dev sha in the body, which is how release-plan.mjs later
 // proves production carries the PR, and for a direct commit, which has no
 // PR number in its subject, the only way it can.
-export function buildReleaseBranch({ branch, base, prs, held = [], cwd }) {
-  const run = (args, opts = {}) => git(args, { cwd, ...opts })
+export function buildReleaseBranch({ branch, base, prs, held = [], cwd, env }) {
+  const run = (args, opts = {}) => git(args, { cwd, env, ...opts })
   run(["checkout", "-q", "-B", branch, base])
   const root = run(["rev-parse", "--show-toplevel"])
   const picked = []

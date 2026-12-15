@@ -11,11 +11,12 @@ import "fake-indexeddb/auto"
 import {
   enqueueOutboxEvents,
   quarantineOutboxEvents,
+  stampOutboxError,
   removeOutboxEvents,
   resetOutboxConnectionForTests,
 } from "@/lib/sync/outbox"
 import type { CqrsRawEvent } from "@/lib/sync/outbox-types"
-import { CQRS_SCHEMA_VERSION } from "@/lib/sync/outbox-types"
+import { CQRS_SCHEMA_VERSION, ELEVATION_HOLD_REASON } from "@/lib/sync/outbox-types"
 import { useOutboxSnapshot, type OutboxSnapshot } from "./useOutboxSnapshot"
 
 const makeEvent = (id: string): CqrsRawEvent<"target.cell.commit"> => ({
@@ -55,6 +56,18 @@ function renderSnapshot(flusher = { flusherPendingCount: 0, flusherFailedCount: 
 }
 
 describe("useOutboxSnapshot", () => {
+  it("surfaces verification even when the held edit is beyond the first 1,000 rows", async () => {
+    await enqueueOutboxEvents(Array.from({ length: 1000 }, (_, i) => makeEvent(`edit-${i}`)))
+    await enqueueOutboxEvents([makeEvent("last")])
+    const { result } = renderSnapshot()
+    await waitFor(() => expect(result.current.pendingCount).toBe(1001))
+    expect(result.current.verificationHold).toBeUndefined()
+    await act(async () => {
+      await stampOutboxError(["last"], { status: 403, reason: ELEVATION_HOLD_REASON })
+    })
+    await waitFor(() => expect(result.current.verificationHold?.projectId).toBe("proj-a"))
+  })
+
   it("publishes one outbox change as one snapshot whose fields agree", async () => {
     const { result, seen } = renderSnapshot()
     await waitFor(() => expect(result.current.pendingCount).toBe(0))

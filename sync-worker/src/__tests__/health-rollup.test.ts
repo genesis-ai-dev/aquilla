@@ -115,6 +115,7 @@ function makeMockDb(rows: {
   const stub = {
     prepare: (sql: string) => ({
       bind: (..._args: unknown[]) => ({
+        first: async <T>(): Promise<T | null> => null,
         all: async <T>(): Promise<{ results: T[] }> => {
           // File listing query
           if (sql.includes("DISTINCT file_id")) {

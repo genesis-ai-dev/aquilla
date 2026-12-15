@@ -21,6 +21,7 @@
 //
 // Auth: sync-token JWT scoped to projectId.
 
+import { readLaneTag, resolveLaneIdOrTag } from "../../../db/shared/lane-ref"
 import { verifyTokenForProject } from "../auth"
 import { visibleLanesForRead } from "./lane-read-wall"
 import { sameFileSql } from "../../../db/shared/cell-lookup-sql"
@@ -212,10 +213,23 @@ async function computeFileHealth(
 }
 
 /**
- * Lanes whose translations may enter the score.
- * Wall off, Maintainer, and platform: the requested lane, or `''` when the
- * card does not name one. Below Maintainer with the wall on: granted legacy
- * tags only. A requested tag outside that set scores as no cells.
+ * Legacy tags whose translations may enter the score.
+ *
+ * A named lane is a lane id or a legacy tag (`resolveLaneIdOrTag`). An unnamed
+ * read, with the wall off, is `readLaneTag` (AQU-1977): the `''` lane while
+ * the project still has one, otherwise the first live target lane — the lane
+ * the editor opens. A project whose only target lane is tagged `es` therefore
+ * scores `es`, not the empty tag, which would match no cells.
+ *
+ * Below Maintainer with the wall on, an unnamed read still scores every
+ * granted lane. An explicit blank tag scores only the `''` lane, and only
+ * when that lane was granted. A requested lane outside the grant scores as
+ * no cells.
+ *
+ * The project card's ring is this rollup for the opening target lane. The
+ * workspace status-bar ring is the local decay of the open file on the active
+ * lane, computed beside the per-cell breakdown. Those two numbers are not
+ * the same read.
  */
 async function laneTagsToScore(
   env: HealthRollupEnv,
@@ -224,8 +238,20 @@ async function laneTagsToScore(
   requestedLane: string | null,
 ): Promise<string[]> {
   const visible = visibleLanesForRead(env.LANE_READ_WALL, claims)
-  if (visible === null) return [requestedLane ?? ""]
-  if (!env.AQUILLA_PG || visible.size === 0) return []
+  if (!env.AQUILLA_PG) return visible === null ? [requestedLane ?? ""] : []
+  if (requestedLane !== null && requestedLane !== "") {
+    const resolved = await resolveLaneIdOrTag(env.AQUILLA_PG, projectId, requestedLane)
+    if (!resolved.laneId) return []
+    if (visible !== null && !visible.has(resolved.laneId)) return []
+    return [resolved.targetLang]
+  }
+  if (visible === null) return [await readLaneTag(env.AQUILLA_PG, projectId, null)]
+  if (visible.size === 0) return []
+  if (requestedLane === "") {
+    const resolved = await resolveLaneIdOrTag(env.AQUILLA_PG, projectId, "")
+    if (!resolved.laneId || !visible.has(resolved.laneId)) return []
+    return [resolved.targetLang]
+  }
   const { results } = await env.AQUILLA_PG.prepare(
     `SELECT id, legacy_tag FROM lanes WHERE project_id = ? AND role = 'target'`,
   )
@@ -236,7 +262,6 @@ async function laneTagsToScore(
     if (!visible.has(row.id)) continue
     tags.add(row.legacy_tag ?? "")
   }
-  if (requestedLane !== null) return tags.has(requestedLane) ? [requestedLane] : []
   return [...tags]
 }
 
@@ -286,11 +311,9 @@ export async function handleHealthRollupRequest(
   }
 
   const startedAt = Date.now()
-  // Optional target-language lane ('' = the single-lane default). Scopes
-  // neighbor retrieval so multi-lane projects don't mix languages (AQU-1005).
-  // The cell load uses the same lane. The project card omits `lane`, so a
-  // restricted caller is scored once per granted lane and the ring is the
-  // weighted mean of those scores. A requested lane they were not granted
+  // Optional lane: an id or a legacy tag. Omitted, the score is the lane a
+  // tagless read means (AQU-1977), except below Maintainer with the wall on,
+  // where it is every granted lane. A requested lane they were not granted
   // contributes nothing.
   const requestedLane = url.searchParams.get("lane")
   const laneTags = await laneTagsToScore(env, projectId, auth.claims, requestedLane)

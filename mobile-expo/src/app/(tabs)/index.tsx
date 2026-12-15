@@ -358,7 +358,7 @@ function OrgSheet({ sheets }: { sheets: Sheets }) {
                 return (
                   <RadioGroup.Item key={o.id} value={o.id}>
                     <View className="flex-1 flex-row items-center gap-3">
-                      <Icon icon={o.personal ? CircleUser : Building2} />
+                      <Icon icon={o.personal ? CircleUser : Building2} tone="accent" />
                       <View className="flex-1">
                         <Text className="font-sans text-base leading-6 text-foreground">{o.personal ? `${o.name} (personal)` : o.name}</Text>
                         <Text className="font-sans text-sm leading-5 text-muted">{`${ROLE_NAME[o.role]} · ${n} project${n === 1 ? '' : 's'}`}</Text>
@@ -370,7 +370,7 @@ function OrgSheet({ sheets }: { sheets: Sheets }) {
               })}
               <RadioGroup.Item value="all">
                 <View className="flex-1 flex-row items-center gap-3">
-                  <Icon icon={LayoutGrid} />
+                  <Icon icon={LayoutGrid} tone="accent" />
                   <View className="flex-1">
                     <Text className="font-sans text-base leading-6 text-foreground">All organizations</Text>
                     <Text className="font-sans text-sm leading-5 text-muted">Every project you can reach</Text>

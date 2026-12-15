@@ -121,7 +121,7 @@ export default function OrgPeople() {
       {canInvite ? (
         <View className="absolute bottom-0 left-0 right-0 bg-background px-4 pt-3" style={{ paddingBottom: insets.bottom + 12 }}>
           <Button onPress={() => void inviteSheet.current?.present()}>
-            <Icon icon={UserPlus} tone="foreground" size={18} />
+            <Icon icon={UserPlus} tone="accent-foreground" size={18} />
             <Button.Label>Give access</Button.Label>
           </Button>
         </View>

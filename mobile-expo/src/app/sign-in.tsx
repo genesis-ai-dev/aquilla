@@ -53,7 +53,7 @@ export default function SignIn() {
       <ScrollView contentContainerStyle={{ paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24, paddingHorizontal: 20 }} keyboardShouldPersistTaps="handled">
         <View className="flex-row items-center gap-3">
           <Image source={require('../../assets/images/mark.png')} style={{ width: 44, height: 44, borderRadius: 10 }} />
-          <Text className="flex-1 font-sans text-2xl font-semibold text-foreground">{session.sessionEnded ? 'Your session ended' : 'Welcome back'}</Text>
+          <Text className="flex-1 font-serif-strong text-[26px] leading-[37px] text-foreground">{session.sessionEnded ? 'Your session ended' : 'Welcome back'}</Text>
         </View>
         <Text className="mt-2 font-sans text-sm text-muted">
           {session.sessionEnded ? 'Sign in to carry on. Nothing you typed is lost.' : 'Sign in to pick up your translation and recording work.'}

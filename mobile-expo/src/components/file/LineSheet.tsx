@@ -7,6 +7,7 @@
 // Edit history is ONE view (meeting Dec 14: it had shown the line split across views): every version of the
 // translation and every validation, newest first, in a single timeline.
 
+import { bibleFont } from '../bibleFont'
 import { Button, Input, Radio, RadioGroup, Separator, TextField, type BottomSheetRef } from 'heroui-native'
 import {
   ArrowDown,
@@ -441,7 +442,7 @@ function HistoryTimeline({ line }: { line: Line }) {
         return (
           <View key={e.key} className="gap-1.5 rounded-2xl bg-surface shadow-surface px-4 py-3">
             <View className="flex-row items-center gap-2">
-              {isAi ? <Icon icon={Sparkles} size={18} tone="accent" /> : null}
+              {isAi ? <Icon icon={Sparkles} size={18} tone="ai" /> : null}
               <Text className="font-sans text-base font-medium leading-6 text-foreground">{name}</Text>
               <Text className="flex-1 font-sans text-sm leading-5 text-muted">{e.isCurrent ? `${day(v.at)} · current` : day(v.at)}</Text>
               {!e.isCurrent && canRestore ? (
@@ -450,7 +451,7 @@ function HistoryTimeline({ line }: { line: Line }) {
                 </Button>
               ) : null}
             </View>
-            <Text className="font-sans text-base leading-6 text-foreground">{v.text || '(empty)'}</Text>
+            <Text className="font-serif-text text-base leading-7 text-foreground" style={bibleFont(v.text)}>{v.text || '(empty)'}</Text>
           </View>
         )
       })}

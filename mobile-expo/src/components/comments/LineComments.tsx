@@ -8,6 +8,7 @@
 // a new thread, or replies to the thread whose Reply was tapped (it says "Replying to …" with an X). A message's ⋯
 // opens its actions in place under it, so there is never a sheet on top of a sheet.
 
+import { bibleFont } from '../bibleFont'
 import * as Clipboard from 'expo-clipboard'
 import { Button, Input, TextField, useThemeColor } from 'heroui-native'
 import { AtSign, Check, CheckCheck, CircleAlert, Clock, Ellipsis, Link2, MessageSquare, Pencil, RotateCcw, Send, Trash2 } from 'lucide-react-native'
@@ -318,8 +319,8 @@ export function LineCommentsBody({ lineId }: { lineId: string }) {
   return (
     <View className="gap-3">
       <View className="gap-1.5 rounded-2xl bg-surface shadow-surface px-4 py-3">
-        <Text className="font-sans text-sm leading-5 text-muted">{line.source}</Text>
-        <Text className={`font-sans text-base leading-6 ${line.target ? 'text-foreground' : 'text-muted'}`}>{line.target || 'Not translated yet'}</Text>
+        <Text className="font-serif text-[15px] leading-6 text-slate" style={bibleFont(line.source)}>{line.source}</Text>
+        <Text className={`${line.target ? 'font-serif-text text-foreground' : 'font-sans text-muted'} text-base leading-7`} style={bibleFont(line.target)}>{line.target || 'Not translated yet'}</Text>
       </View>
       {shown.map((t) => (
         <ThreadCard key={t.head.id} lineId={lineId} headId={t.head.id} />

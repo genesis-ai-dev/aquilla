@@ -114,8 +114,8 @@ function TakesStep({ sheetRef, lineId, onTake, onNewTake, onUpload }: { sheetRef
       footer={
         audio.canRecord ? (
           <>
-            <Button className="flex-[1.6]" onPress={onNewTake}>
-              <Icon icon={Mic} size={18} tone="accent-foreground" />
+            <Button className="flex-[1.6] bg-audio" onPress={onNewTake}>
+              <Icon icon={Mic} size={18} tone="audio-foreground" />
               <Button.Label>New take</Button.Label>
             </Button>
             <Button className="flex-1" variant="secondary" onPress={onUpload}>

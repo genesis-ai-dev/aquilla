@@ -7,6 +7,7 @@ import { zValidator } from "@hono/zod-validator"
 import { z } from "zod"
 import { authMiddleware, optionalCaller, type AuthHonoEnv } from "../middleware/auth"
 import { isPlatformAdminEmail, hasActiveElevation } from "../middleware/platform-admin"
+import { selfGrantDenial, type SelfGrantDenial } from "../services/elevation-gate"
 import { ROLE, type AuthUser, type Env } from "../types"
 import { notifySyncWorkerOfMemberRemoval } from "../services/sync-worker-notify"
 import {
@@ -376,6 +377,7 @@ orgs.get("/:orgId", async (c) => {
 const portfolioOrgIdsField = z.array(z.number().int().positive()).optional()
 
 const portfolioBatchBody = z.object({
+  adminSearch: z.boolean().optional(),
   orgIds: portfolioOrgIdsField,
   q: z.string().max(200).optional(),
   limit: z.number().int().positive().max(100).optional(),
@@ -441,10 +443,21 @@ orgs.post("/portfolio/summary", zValidator("json", portfolioSummaryBody), async 
 /** POST /api/v2/orgs/portfolio — batched per-project rollups for all-org views. */
 orgs.post("/portfolio", zValidator("json", portfolioBatchBody), async (c) => {
   const user = c.get("user")
-  const { orgIds, q: qRaw, limit: limitNum, cursor: cursorRaw } = c.req.valid("json")
+  const { orgIds, adminSearch, q: qRaw, limit: limitNum, cursor: cursorRaw } = c.req.valid("json")
   const scope = await resolvePortfolioOrgIds(c.env, user, orgIds)
   if ("error" in scope) return c.json({ error: scope.error }, 403)
-  const { orgIds: uniqueOrgIds, isAdmin } = scope
+  const isAdmin = scope.isAdmin
+  const names = new Map<number, string>()
+  if (adminSearch) {
+    if (!isAdmin) return c.json({ error: "platform admin required" }, 403)
+    if (!qRaw?.trim() || !limitNum) return c.json({ error: "search and limit required" }, 400)
+    const matches = await c.env.AQUILLA_PG.prepare(
+      `SELECT DISTINCT o.id, o.name FROM organizations o JOIN projects p ON p.org_id = o.id
+       WHERE p.archived_at IS NULL AND strpos(lower(p.name), ?) > 0`,
+    ).bind(qRaw.trim().toLowerCase()).all<{ id: number; name: string }>()
+    for (const org of matches.results ?? []) names.set(Number(org.id), org.name)
+  }
+  const uniqueOrgIds = adminSearch ? [...names.keys()] : scope.orgIds
   if (uniqueOrgIds.length === 0) return c.json({ portfolios: [], nextCursor: null })
 
   const q = (qRaw ?? "").trim().toLowerCase()
@@ -472,7 +485,8 @@ orgs.post("/portfolio", zValidator("json", portfolioBatchBody), async (c) => {
   }
 
   return c.json({
-    portfolios: uniqueOrgIds.map((orgId) => ({
+    portfolios: (adminSearch ? [...byOrg.keys()] : uniqueOrgIds).map((orgId) => ({
+      ...(adminSearch ? { orgName: names.get(Number(orgId)) } : {}),
       orgId,
       projects: (byOrg.get(orgId) ?? []).map(({ orgId: _orgId, ...project }) => project),
     })),
@@ -1119,9 +1133,10 @@ const orgMemberBatch = z.object({
 })
 const orgMemberBody = z.union([orgMemberBatch, orgMemberSingle])
 
-const ORG_GRANT_ERROR_STATUS: Record<string, 400 | 404> = {
+const ORG_GRANT_ERROR_STATUS: Record<string, 400 | 403 | 404> = {
   user_not_found: 404,
   self_grant: 400,
+  self_grant_elevation: 403,
 }
 
 type OrgGrantOutcome =
@@ -1204,6 +1219,10 @@ const resolveTeamWriteRole = (c: Context<AuthHonoEnv>, orgId: number) =>
  * the caller as a whole-request gate (matching the pre-batch behavior); there is
  * no role-cap or target-outranks check on this endpoint, so single-user callers
  * see exactly the same outcomes as before.
+ *
+ * A grant to the caller's own account is refused unless `selfDenial` answers
+ * null: an elevated platform admin (services/elevation-gate.ts selfGrantRule).
+ * It is only asked when the target is the caller.
  */
 async function grantOrgMemberOne(
   env: Env,
@@ -1211,6 +1230,7 @@ async function grantOrgMemberOne(
   callerUserId: number,
   entry: { username: string; role: number },
   actor: AuthUser,
+  selfDenial: () => Promise<SelfGrantDenial | null>,
 ): Promise<OrgGrantOutcome> {
   const { username, role } = entry
   const target = await lookupUserByUsername(env, username)
@@ -1218,7 +1238,8 @@ async function grantOrgMemberOne(
     return { ok: false, username, code: "user_not_found", message: "user not found" }
   }
   if (target.id === callerUserId) {
-    return { ok: false, username, code: "self_grant", message: "cannot grant role to self" }
+    const denial = await selfDenial()
+    if (denial) return { ok: false, username, ...denial }
   }
 
   const roleBefore = await priorMembershipRole(env, actor, { scope: "org", orgId }, target.id)
@@ -1269,7 +1290,7 @@ orgs.post(
         { username: string; ok: true } | { username: string; ok: false; error: { code: string; message: string } }
       > = []
       for (const entry of entries) {
-        const outcome = await grantOrgMemberOne(c.env, orgId, user.id, entry, user)
+        const outcome = await grantOrgMemberOne(c.env, orgId, user.id, entry, user, () => selfGrantDenial(c))
         results.push(
           outcome.ok
             ? { username: entry.username, ok: true }
@@ -1279,7 +1300,7 @@ orgs.post(
       return c.json({ results })
     }
 
-    const outcome = await grantOrgMemberOne(c.env, orgId, user.id, body, user)
+    const outcome = await grantOrgMemberOne(c.env, orgId, user.id, body, user, () => selfGrantDenial(c))
     if (!outcome.ok) {
       return c.json({ error: outcome.message }, ORG_GRANT_ERROR_STATUS[outcome.code] ?? 400)
     }

@@ -127,10 +127,11 @@ function renderTable(store: CellStore, presence: ProjectPresenceStore) {
 }
 
 /** Alice focused in cell-1 publishing `draftText`, or gone when `draftText` is null. */
-function aliceFrame(presence: ProjectPresenceStore, draftText: string | null) {
+function aliceFrame(presence: ProjectPresenceStore, draftText: string | null, currentLane?: string) {
   act(() => {
     presence.applyPresenceFrame(draftText === null ? [] : [{
       userId: "alice",
+      currentLane,
       currentFileId: "file-1",
       focusedCell: "cell-1",
       selection: { side: "target", anchor: draftText.length, head: draftText.length, draftText },
@@ -157,6 +158,14 @@ async function setup() {
 }
 
 describe("EditorTable — AQU-1154 remote draft overlay never shows older text", () => {
+  it("keeps another lane's draft and badge off the current row", async () => {
+    const { presence } = await setup()
+    aliceFrame(presence, NEW_TEXT, "de")
+    expect(overlay()).toBeNull()
+    expect(screen.queryByText("alice")).toBeNull()
+    expect(screen.getByText(OLD_TEXT)).toBeTruthy()
+  })
+
   it("keeps the peer's last draft after they leave until the row's own text catches up", async () => {
     const { store, presence } = await setup()
 

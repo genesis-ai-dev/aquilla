@@ -208,9 +208,11 @@ export const org = defineNamespace({
     "org.access.give.personLabel": "Person",
     "org.access.give.roleLabel": "Role",
     "org.access.give.placeLabel": "Place",
-    "org.access.give.personSearch": "Search people or type an email",
+    "org.access.give.personSearch": "Type a name, username or email",
     "org.access.give.placeSearch": "Search places",
-    "org.access.give.noPeople": "No one matches. Type a full email address to invite them.",
+    "org.access.give.noPeople": "No one matches. Type their exact username, or an email address to invite them.",
+    "org.access.give.outsidePeople": "Other people on Aquilla",
+    "org.access.give.outsideError": "Couldn't look up that username. Try again in a moment.",
     "org.access.give.noPlaces": "No places match",
     "org.access.give.noRoles": "No role you can give fits this place",
     "org.access.give.inviteEmail": "Invite {email}",
@@ -949,6 +951,8 @@ export const org = defineNamespace({
     // that read like the project's roster, while the card only ever lists
     // open assignments. The roster is the Members card below it.
     "org.projectOverview.teamAssignmentsTitle": "Team assignments",
+    // A failed read must not look like an empty list. Paired with common.retry.
+    "org.projectOverview.teamAssignmentsLoadError": "Couldn't load team assignments.",
     "org.projectOverview.noOpenAssignments": "No open assignments in this project yet.",
     // AQU-2479: under that empty state, so "no assignments" is never read as
     // "no team". Opens the Members card, which is the actual roster.
@@ -1729,6 +1733,14 @@ export const org = defineNamespace({
     "org.switcher.guestRole": "Guest",
     // Tag on the caller's own personal workspace row (pinned first; replaces the Owner role).
     "org.switcher.personalWorkspace": "Personal",
+    // AQU-2886: pinning an organization to the top of the switcher. The two
+    // commands are a right-click menu item and the accessible name of the pin
+    // control on the row; the group label heads the pinned section.
+    "org.switcher.pinToTop": "Pin to top",
+    "org.switcher.unpin": "Unpin",
+    "org.switcher.pinnedGroupLabel": "Pinned",
+    "org.switcher.pinAriaLabel": "Pin {org} to the top",
+    "org.switcher.unpinAriaLabel": "Unpin {org}",
     // Platform-admin chip on viaPlatformAdmin rows → org.orgSidebar.admin (identical text)
     // "All projects" → org.switcher.allProjects (identical text)
     // "Retry loading organizations" aria-label → org.switcher.retryOrganizationsAriaLabel (identical text)
@@ -2593,6 +2605,12 @@ export const org = defineNamespace({
         description: "AQU-2321: a removal of several grants stopped partway; removals are separate requests and are not undone.",
         placeholders: { done: "How many grants were removed.", total: "How many the dialog tried to remove." },
       },
+      "org.access.give.outsidePeople": {
+        description: "Give access person list: heading of the last group, accounts matching the typed username that are not on this organization's list of people.",
+      },
+      "org.access.give.outsideError": {
+        description: "Give access person list: the search for accounts outside the organization failed, so no claim is made that nobody matches.",
+      },
       "org.access.give.inviteEmail": {
         description: "AQU-2320: Give access person list item that turns a typed email address into an invitation.",
         placeholders: { email: "The typed email address; never translated." },
@@ -2891,6 +2909,16 @@ export const org = defineNamespace({
       "org.switcher.searchFailed": {
         description:
           "Empty-state copy in the org switcher when a server-side organization search failed. Distinct from the member-list load failure, which replaces the whole switcher with a retry affordance.",
+      },
+      "org.switcher.pinAriaLabel": {
+        description:
+          "AQU-2886: accessible name for the pin control on an org-switcher row, which lifts that organization into the pinned section at the top of the list. {org} is the organization's own name — never translated. The visible right-click menu item for the same action is org.switcher.pinToTop.",
+        placeholders: { org: "The organization's name, as it is shown on the row." },
+      },
+      "org.switcher.unpinAriaLabel": {
+        description:
+          "AQU-2886: accessible name for the same control on a row that is already pinned; pressing it returns the organization to its alphabetical place. {org} is the organization's own name — never translated.",
+        placeholders: { org: "The organization's name, as it is shown on the row." },
       },
       "org.laneChips.tooltip": {
         description:

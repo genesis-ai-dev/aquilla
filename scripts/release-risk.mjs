@@ -199,8 +199,20 @@ export function gateEnabled(area, env = process.env) {
 
 // The areas of `areas` that still hold once the gates in `passedGates` (area
 // names) are taken off the list.
+//
+// A PR that edits a workflow gets no gate credit at all. GitHub runs a
+// same-repo PR's `pull_request` workflows from the PR's own copy, so a step
+// added to any of them (a `ci` one holds nothing by itself) can ask for
+// `checks: write` and post `auth-matrix: success` on its head as
+// `github-actions`, the producer passedGates trusts
+// (release-plan-walk.mjs GATE_PRODUCER). `infra` already holds with no gate;
+// `ci` is the area that would otherwise have let the forged check through.
+// Pen test 2026-12-11 (infrastructure & deployment).
+export const GATE_FORGING_AREAS = new Set(["ci", "infra"])
+
 export function holdingAreas(areas, passedGates = []) {
-  return areas.filter((area) => HOLDING_AREAS.has(area) && !passedGates.includes(area))
+  const credited = areas.some((area) => GATE_FORGING_AREAS.has(area)) ? [] : passedGates
+  return areas.filter((area) => HOLDING_AREAS.has(area) && !credited.includes(area))
 }
 
 // Holding areas that have no automated gate check in AREA_GATES (e.g. `infra`)

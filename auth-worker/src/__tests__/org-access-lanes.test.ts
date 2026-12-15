@@ -33,6 +33,7 @@ interface Node {
   inherited: { kind: string; userId?: string; displayName?: string; roleLevel: number; from: { type: string; id: string } }[]
 }
 interface Payload {
+  self?: { userId: string; username: string; email: string | null }
   tree: Node[]
   people: { userId: string; isGuest: boolean; grants: { roleLevel: number | null; scopePath: { type: "org" | "team" | "project" | "lane"; id: string; name: string }[]; origin: { kind: "direct" } }[] }[]
 }
@@ -201,6 +202,18 @@ describe("AQU-2322 PUT/DELETE /orgs/:id/access/lane-grant", () => {
     expect(await member("6")).toEqual({ role_level: 300 })
   })
 
+  it("gives one lane to someone outside the org named by username, who then joins the project at that role", async () => {
+    await seedUser(14, "outsider")
+    const res = await call("owner", "PUT", "lane-grant", { laneId: SPANISH, username: "outsider", roleLevel: 300 })
+    expect(res).toMatchObject({ status: 200, body: { granted: { userId: "14", newMembership: true } } })
+    expect(await laneRows("14")).toEqual([[SPANISH, 300]])
+    expect(await member("14")).toEqual({ role_level: 300 })
+    // By userId the route still answers only for people on the viewer's lens.
+    await seedUser(15, "stranger")
+    expect((await grantLane("owner", SPANISH, "15", 300)).status).toBe(403)
+    expect(await laneRows("15")).toEqual([])
+  })
+
   it("refuses a role a lane does not carry, and a viewer below Project lead, and writes nothing", async () => {
     const lead = await grantLane("owner", SPANISH, LUCIA, 500)
     expect(lead).toMatchObject({ status: 400, body: { code: "role_not_offered" } })
@@ -232,6 +245,19 @@ describe("AQU-2322 PUT/DELETE /orgs/:id/access/lane-grant", () => {
     for (const answer of answers) expect(answer).toEqual({ status: 403, body: { error: "no access to this roster" } })
     // The same lead, at their own lane, for a person on their lens, is answered.
     expect((await grantLane("org_lead", SPANISH, "4", 300)).status).toBe(200)
+  })
+
+  it("a platform admin is sent their own account and may give it a lane; nobody else is, or may", async () => {
+    await seedUser(77, "root") // root@example.com is the test ADMIN_EMAILS; holds nothing in the fixture org
+    expect((await access("owner")).self).toBeUndefined()
+    expect((await access("root")).self).toEqual({ userId: "77", username: "root", email: "root@example.com" })
+    expect(await grantLane("owner", SPANISH, "1", 400)).toMatchObject({ status: 409, body: { code: "self_grant" } })
+    // The admin is not on their own roster yet, so they are named like anyone outside it: by username.
+    const dry = await post("root", "preview", { place: { type: "project", id: "p1" }, roleLevel: 400, person: { username: "root" } })
+    expect(dry.status).toBe(200)
+    const written = await call("root", "PUT", "lane-grant", { laneId: SPANISH, username: "root", roleLevel: 400 })
+    expect(written).toMatchObject({ status: 200, body: { granted: { userId: "77", newMembership: true } } })
+    expect(await laneRows("77")).toEqual([[SPANISH, 400]])
   })
 
   it("the dry run states the lane: sibling lanes stay closed with the wall on, are not restricted yet with it off", async () => {

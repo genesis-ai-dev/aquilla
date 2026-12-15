@@ -5,6 +5,7 @@
  */
 
 import type { AquillaDb } from "../../../../db/shim/postgres"
+import { sameFileSql } from "../../../../db/shared/cell-lookup-sql"
 import { loadVirtualSourceFile, type ManifestR2Bucket } from "../../../../db/shared/virtual-source-store"
 import {
   dismissKey,
@@ -142,7 +143,7 @@ export async function loadScoreInputs(
     const stmts = specs.map(([, s]) => {
       const anchors = s.anchors.map(tsWord).filter(Boolean)
       const anchorSql = anchors.length
-        ? `AND EXISTS (SELECT 1 FROM cells src WHERE src.project_id = t.project_id AND src.file_id = t.file_id
+        ? `AND EXISTS (SELECT 1 FROM cells src WHERE src.project_id = t.project_id AND ${sameFileSql("src", "t")}
               AND src.cell_id = t.cell_id AND src.side = 'source'
               AND src.value_tsv @@ plainto_tsquery('simple', ?))`
         : ""
@@ -176,7 +177,7 @@ export async function loadScoreInputs(
                 AND t.tombstoned_at IS NULL AND (t.validated > 0 OR t.ai_drafted = 0)
                 AND t.value_tsv @@ phraseto_tsquery('simple', ?)
                 AND NOT EXISTS (
-                  SELECT 1 FROM cells src WHERE src.project_id = t.project_id AND src.file_id = t.file_id
+                  SELECT 1 FROM cells src WHERE src.project_id = t.project_id AND ${sameFileSql("src", "t")}
                     AND src.cell_id = t.cell_id AND src.side = 'source'
                 )`,
           )

@@ -55,6 +55,8 @@ describe("PUT /api/v1/projects/:projectId/files/:fileId/source", () => {
   it("uploads docx bytes to SNAPSHOTS and writes a file_source_blobs row", async () => {
     const { db } = await makeTestDb({
       projects: [{ id: "p1", name: "Test Project", created_by: 1 }],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [{ id: "f1", project_id: "p1", name: "test.docx", event_id: "ev1" }],
     })
     const token = await makeTestToken(SECRET, {
@@ -128,6 +130,8 @@ describe("PUT /api/v1/projects/:projectId/files/:fileId/source", () => {
     const sha = Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, "0")).join("")
     const { db } = await makeTestDb({
       projects: [{ id: "p1", name: "Test Project", created_by: 1 }],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [{ id: "f1", project_id: "p1", name: "test.docx", event_id: "ev1" }],
     })
     await db.prepare(
@@ -158,6 +162,8 @@ describe("PUT /api/v1/projects/:projectId/files/:fileId/source", () => {
   it("returns a CORS-readable error and removes a new R2 object when metadata persistence fails", async () => {
     const { db } = await makeTestDb({
       projects: [{ id: "p1", name: "Test Project", created_by: 1 }],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [{ id: "f1", project_id: "p1", name: "test.docx", event_id: "ev1" }],
     })
     const token = await makeTestToken(SECRET, { projectId: "p1", fileId: "f1", role: 500 })
@@ -189,6 +195,8 @@ describe("PUT /api/v1/projects/:projectId/files/:fileId/source", () => {
   it("returns a generic error, never the raw R2 exception text, when the storage upload itself fails", async () => {
     const { db } = await makeTestDb({
       projects: [{ id: "p1", name: "Test Project", created_by: 1 }],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [{ id: "f1", project_id: "p1", name: "test.docx", event_id: "ev1" }],
     })
     const token = await makeTestToken(SECRET, { projectId: "p1", fileId: "f1", role: 500 })
@@ -220,6 +228,8 @@ describe("PUT /api/v1/projects/:projectId/files/:fileId/source", () => {
   it("preserves a custom text original with its explicit format", async () => {
     const { db } = await makeTestDb({
       projects: [{ id: "p1", name: "Test Project", created_by: 1 }],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [{ id: "f1", project_id: "p1", name: "records.odd", event_id: "ev1" }],
     })
     const token = await makeTestToken(SECRET, { projectId: "p1", fileId: "f1", role: 500 })
@@ -248,6 +258,8 @@ describe("PUT /api/v1/projects/:projectId/files/:fileId/source", () => {
   it("persists target artifacts against the selected language lane only", async () => {
     const { db } = await makeTestDb({
       projects: [{ id: "p1", name: "Test Project", created_by: 1 }],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [{ id: "f1", project_id: "p1", name: "Genesis", event_id: "ev1" }],
     })
     // AQU-1611: the upsert now arbitrates on lane_id, so the lanes the header
@@ -320,6 +332,8 @@ describe("PUT /api/v1/projects/:projectId/files/:fileId/source", () => {
   it("replaces the round-trip sidecar for an explicitly selected target skeleton", async () => {
     const { db } = await makeTestDb({
       projects: [{ id: "p1", name: "Test Project", created_by: 1 }],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [{ id: "f1", project_id: "p1", name: "Genesis", event_id: "ev1" }],
     })
     await db.prepare(
@@ -354,6 +368,8 @@ describe("PUT /api/v1/projects/:projectId/files/:fileId/source", () => {
   it("stores one complete Paratext package and binds it to every book without replacing book sidecars", async () => {
     const { db } = await makeTestDb({
       projects: [{ id: "p1", name: "Test Project", created_by: 1 }],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [
         { id: "f1", project_id: "p1", name: "Genesis", event_id: "ev1" },
         { id: "f2", project_id: "p1", name: "Exodus", event_id: "ev2" },
@@ -475,6 +491,8 @@ describe("PUT /api/v1/projects/:projectId/files/:fileId/source", () => {
     // language, so it has to land on the source lane.
     const { db } = await makeTestDb({
       projects: [{ id: "p1", name: "Test Project", created_by: 1 }],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [
         { id: "f1", project_id: "p1", name: "SDBH-GEN", event_id: "ev1" },
         { id: "f2", project_id: "p1", name: "SDBH-EXO", event_id: "ev2" },
@@ -548,6 +566,8 @@ describe("PUT /api/v1/projects/:projectId/files/:fileId/source", () => {
     // the upload's.
     const { db } = await makeTestDb({
       projects: [{ id: "p1", name: "Test Project", created_by: 1 }],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [{ id: "f2", project_id: "p1", name: "SDBH-EXO", event_id: "ev2" }],
     })
     await db.prepare(
@@ -590,6 +610,8 @@ describe("PUT /api/v1/projects/:projectId/files/:fileId/source", () => {
     // the translation's original before any cell, so the upload creates it.
     const { db } = await makeTestDb({
       projects: [{ id: "p1", name: "Test Project", created_by: 1 }],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [
         { id: "f1", project_id: "p1", name: "Genesis", event_id: "ev1" },
         { id: "f2", project_id: "p1", name: "Exodus", event_id: "ev2" },
@@ -662,6 +684,8 @@ describe("PUT /api/v1/projects/:projectId/files/:fileId/source", () => {
     // lane (AQU-1781's rule, the same as a cell write's).
     const { db } = await makeTestDb({
       projects: [{ id: "p1", name: "Test Project", created_by: 1 }],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [{ id: "f2", project_id: "p1", name: "Exodus", event_id: "ev2" }],
     })
     await db.prepare(
@@ -719,6 +743,8 @@ describe("PUT /api/v1/projects/:projectId/files/:fileId/source", () => {
     // none (AQU-1615). Such a request is refused and nothing is left behind.
     const { db } = await makeTestDb({
       projects: [{ id: "p1", name: "Test Project", created_by: 1 }],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [{ id: "f1", project_id: "p1", name: "Genesis", event_id: "ev1" }],
     })
     await db.prepare(
@@ -760,6 +786,8 @@ describe("PUT /api/v1/projects/:projectId/files/:fileId/source", () => {
         { id: "p1", name: "One", created_by: 1 },
         { id: "p2", name: "Two", created_by: 2 },
       ],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }, { project_id: "p2", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [
         { id: "f1", project_id: "p1", name: "Genesis", event_id: "ev1" },
         { id: "f2", project_id: "p2", name: "Genesis", event_id: "ev2" },
@@ -837,6 +865,8 @@ describe("PUT /api/v1/projects/:projectId/files/:fileId/source", () => {
   it("does not reject an at-cap streaming declaration as oversized", async () => {
     const { db } = await makeTestDb({
       projects: [{ id: "p1", name: "Test Project", created_by: 1 }],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [{ id: "f1", project_id: "p1", name: "test.docx", event_id: "ev1" }],
     })
     const token = await makeTestToken(SECRET, { projectId: "p1", fileId: "f1", role: 500 })
@@ -862,6 +892,8 @@ describe("PUT /api/v1/projects/:projectId/files/:fileId/source", () => {
   it("streams checksum-qualified source bytes directly into R2", async () => {
     const { db } = await makeTestDb({
       projects: [{ id: "p1", name: "Test Project", created_by: 1 }],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [{ id: "f1", project_id: "p1", name: "project.zip", event_id: "ev1" }],
     })
     const token = await makeTestToken(SECRET, { projectId: "p1", fileId: "f1", role: 500 })
@@ -890,6 +922,8 @@ describe("PUT /api/v1/projects/:projectId/files/:fileId/source", () => {
   it("returns 403 for a token with role below PROJECT_LEAD (500)", async () => {
     const { db } = await makeTestDb({
       projects: [{ id: "p1", name: "Test Project", created_by: 1 }],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [{ id: "f1", project_id: "p1", name: "test.docx", event_id: "ev1" }],
     })
     const lowRoleToken = await makeTestToken(SECRET, {
@@ -923,6 +957,8 @@ describe("PUT /api/v1/projects/:projectId/files/:fileId/source", () => {
   it("names the token's role-resolution path in a binding role refusal", async () => {
     const { db } = await makeTestDb({
       projects: [{ id: "p1", name: "Test Project", created_by: 1 }],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [{ id: "f1", project_id: "p1", name: "test.docx", event_id: "ev1" }],
     })
     const lowRoleToken = await makeTestToken(SECRET, {

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   WHOLE_BOOK,
   applyChapterScope,
+  chapterAfterWholeBook,
   chapterLabelForMilestoneKey,
   initialChapterScope,
 } from "./batch-scope"
@@ -27,6 +28,15 @@ describe("chapter scope for a batch on the open book", () => {
     expect(initialChapterScope(chapters, "scripture:GEN:2")).toBe("GEN 2")
     expect(initialChapterScope(chapters, null)).toBe("GEN 1")
     expect(initialChapterScope([], "scripture:GEN:1")).toBe(WHOLE_BOOK)
+  })
+
+  it("turns Whole book off onto the chapter chosen before, else the first chapter", () => {
+    const chapters = ["GEN 1", "GEN 2", "GEN 3"]
+    expect(chapterAfterWholeBook(chapters, "GEN 3")).toBe("GEN 3")
+    expect(chapterAfterWholeBook(chapters, null)).toBe("GEN 1")
+    expect(chapterAfterWholeBook(chapters, "EXO 1")).toBe("GEN 1")
+    expect(chapterAfterWholeBook(chapters, WHOLE_BOOK)).toBe("GEN 1")
+    expect(chapterAfterWholeBook([], "GEN 1")).toBe(WHOLE_BOOK)
   })
 
   it("keeps every cell for the whole book and one chapter otherwise", () => {

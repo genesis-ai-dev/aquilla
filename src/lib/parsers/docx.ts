@@ -467,6 +467,7 @@ function segmentHtml(
       if (set.has("i")) { piece = `<i>${piece}</i>`; any = true }
       if (set.has("u")) { piece = `<u>${piece}</u>`; any = true }
       if (set.has("s")) { piece = `<s>${piece}</s>`; any = true }
+      if (set.has("h")) { piece = `<mark>${piece}</mark>`; any = true }
       html += piece
       start = k
     }

@@ -592,6 +592,120 @@ describe("useProjectSettings — write path", () => {
     })
   })
 
+  // AQU-2940: a voice or cast edit goes to the per-item route as its ops, so
+  // the server writes the rows the edit names and not the whole cast.
+  describe("a voice edit is sent as ops (AQU-2940)", () => {
+    const narrator = { id: "narrator", name: "Narrator" }
+    const mary = { id: "v-mary", name: "Mary" }
+    const stored = { voices: [narrator, mary], castAssignments: { c1: "narrator" } }
+    const renamed = { ...stored, voices: [narrator, { ...mary, name: "Maria" }] }
+    const ops = [{ op: "voice.put" as const, voice: { ...mary, name: "Maria" } }]
+
+    it("posts the ops and not the settings document, and shows the result without reading it back", async () => {
+      const fetchSpy = mockSettingsFetch({
+        version: 4, updatedAt: "x", updatedBy: null,
+        settings: { sourceLanguage: "en", ttsSettings: stored },
+      })
+      const opsSpy = vi.spyOn(restClient, "postProjectTtsOps").mockResolvedValue({ kind: "ok", version: 5, changed: true })
+      const patchSpy = vi.spyOn(restClient, "patchProjectSettings")
+      const { result } = renderHook(() => useProjectSettings("p1", 700))
+      await waitFor(() => expect(result.current.hasFetched).toBe(true))
+      const reads = fetchSpy.mock.calls.length
+
+      let got!: PatchOutcome
+      await act(async () => {
+        got = await result.current.patch({ ttsSettings: renamed }, { ttsOps: ops })
+      })
+      expect(got.kind).toBe("ok")
+      expect(opsSpy).toHaveBeenCalledWith("test-jwt", "p1", ops)
+      expect(patchSpy).not.toHaveBeenCalled()
+      // The version the server reported is the one after ours, so nobody else
+      // wrote in between and the row is known without another read.
+      expect(fetchSpy.mock.calls.length).toBe(reads)
+      expect(result.current.version).toBe(5)
+      expect(result.current.settings.ttsSettings).toEqual(renamed)
+      expect(result.current.settings.sourceLanguage).toBe("en")
+    })
+
+    it("reads the row once when someone else wrote in between", async () => {
+      const fetchSpy = mockSettingsFetch({
+        version: 4, updatedAt: "x", updatedBy: null, settings: { ttsSettings: stored },
+      })
+      vi.spyOn(restClient, "postProjectTtsOps").mockResolvedValue({ kind: "ok", version: 9, changed: true })
+      const { result } = renderHook(() => useProjectSettings("p1", 700))
+      await waitFor(() => expect(result.current.hasFetched).toBe(true))
+      const theirs = { ...renamed, castAssignments: { c1: "narrator", c2: "v-mary" } }
+      fetchSpy.mockResolvedValue({
+        ok: true,
+        value: { version: 9, updatedAt: "y", updatedBy: null, settings: { ttsSettings: theirs } },
+      })
+      const reads = fetchSpy.mock.calls.length
+      await act(async () => {
+        await result.current.patch({ ttsSettings: renamed }, { ttsOps: ops })
+      })
+      expect(fetchSpy.mock.calls.length).toBe(reads + 1)
+      expect(result.current.version).toBe(9)
+      expect(result.current.settings.ttsSettings).toEqual(theirs)
+    })
+
+    it("saves the whole value when the server cannot take ops", async () => {
+      mockSettingsFetch({
+        version: 4, updatedAt: "x", updatedBy: null, settings: { ttsSettings: stored },
+      })
+      vi.spyOn(restClient, "postProjectTtsOps").mockResolvedValue({ kind: "unsupported" })
+      const patchSpy = vi.spyOn(restClient, "patchProjectSettings").mockResolvedValue({
+        kind: "ok",
+        value: { version: 5, updatedAt: "y", updatedBy: null, settings: { ttsSettings: renamed } },
+      })
+      const { result } = renderHook(() => useProjectSettings("p1", 700))
+      await waitFor(() => expect(result.current.hasFetched).toBe(true))
+      let got!: PatchOutcome
+      await act(async () => {
+        got = await result.current.patch({ ttsSettings: renamed }, { ttsOps: ops })
+      })
+      expect(got.kind).toBe("ok")
+      expect(patchSpy).toHaveBeenCalledTimes(1)
+      expect(patchSpy.mock.calls[0]?.[2]).toMatchObject({ ttsSettings: renamed })
+    })
+
+    it("hands a refusal back and does not fall through to a whole save", async () => {
+      mockSettingsFetch({
+        version: 4, updatedAt: "x", updatedBy: null, settings: { ttsSettings: stored },
+      })
+      vi.spyOn(restClient, "postProjectTtsOps").mockResolvedValue({
+        kind: "error", status: 422, message: "ttsSettings.voices holds 2001 voices, over the limit of 2000.",
+      })
+      const patchSpy = vi.spyOn(restClient, "patchProjectSettings")
+      const { result } = renderHook(() => useProjectSettings("p1", 700))
+      await waitFor(() => expect(result.current.hasFetched).toBe(true))
+      let got!: PatchOutcome
+      await act(async () => {
+        got = await result.current.patch({ ttsSettings: renamed }, { ttsOps: ops })
+      })
+      expect(got.kind).toBe("error")
+      if (got.kind === "error") expect(got.status).toBe(422)
+      expect(patchSpy).not.toHaveBeenCalled()
+    })
+
+    it("sends ops only for a patch of the voice settings alone", async () => {
+      mockSettingsFetch({
+        version: 4, updatedAt: "x", updatedBy: null, settings: { ttsSettings: stored },
+      })
+      const opsSpy = vi.spyOn(restClient, "postProjectTtsOps")
+      const patchSpy = vi.spyOn(restClient, "patchProjectSettings").mockResolvedValue({
+        kind: "ok",
+        value: { version: 5, updatedAt: "y", updatedBy: null, settings: { ttsSettings: renamed, validationCount: 2 } },
+      })
+      const { result } = renderHook(() => useProjectSettings("p1", 700))
+      await waitFor(() => expect(result.current.hasFetched).toBe(true))
+      await act(async () => {
+        await result.current.patch({ ttsSettings: renamed, validationCount: 2 }, { ttsOps: ops })
+      })
+      expect(opsSpy).not.toHaveBeenCalled()
+      expect(patchSpy).toHaveBeenCalledTimes(1)
+    })
+  })
+
   describe("autopilotEnabled-only carve-out (AQU-1246)", () => {
     it("lets a project lead (500) opt the project in", async () => {
       mockSettingsFetch({

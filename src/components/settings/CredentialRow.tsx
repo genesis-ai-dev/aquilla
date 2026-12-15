@@ -14,18 +14,18 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import type { OrgSummary } from "@/lib/frontier/orgs"
 import type { CloudProjectSummary } from "@/lib/sync/cloud-projects"
-import type { ApiCredential } from "@/lib/sync/credentials"
-import { scopeLabel } from "./credential-scope"
+import type { ApiCredential, CredentialMode } from "@/lib/sync/credentials"
+import { scopeLabel, type CredentialScope } from "./credential-scope"
 
 /** The scope chip: an icon for the KIND of reach (whole org / one project /
  * unscoped) beside the name, so the widest-reaching tokens are the ones that
  * stand out in a long list. */
-function ScopeChip({
+export function ScopeChip({
   credential,
   orgs,
   projects,
 }: {
-  credential: ApiCredential
+  credential: CredentialScope
   orgs: OrgSummary[]
   projects: CloudProjectSummary[]
 }) {
@@ -40,6 +40,16 @@ function ScopeChip({
     <Badge variant="outline" className="max-w-full gap-1 font-normal">
       <Icon className="size-3 shrink-0" aria-hidden />
       <span className="truncate">{label}</span>
+    </Badge>
+  )
+}
+
+export function ModeBadge({ mode }: { mode: CredentialMode }) {
+  const ModeIcon = mode === "act" ? Pencil : Eye
+  return (
+    <Badge variant={mode === "act" ? "default" : "secondary"} className="gap-1">
+      <ModeIcon className="size-3 shrink-0" aria-hidden />
+      {mode}
     </Badge>
   )
 }
@@ -62,7 +72,6 @@ export function CredentialRow({
   const revoked = Boolean(credential.revokedAt)
   const expired =
     !revoked && Boolean(credential.expiresAt) && new Date(credential.expiresAt!).getTime() < Date.now()
-  const ModeIcon = credential.mode === "act" ? Pencil : Eye
   // AQU-1242: on a read-only token the mode badge would be a lie by omission —
   // `mode` is never consulted, so showing "ask" suggests writes are merely
   // gated rather than impossible. One badge, the true one.
@@ -79,10 +88,7 @@ export function CredentialRow({
               {t("onboarding.apiTokens.accessReadBadge")}
             </Badge>
           ) : (
-            <Badge variant={credential.mode === "act" ? "default" : "secondary"} className="gap-1">
-              <ModeIcon className="size-3 shrink-0" aria-hidden />
-              {credential.mode}
-            </Badge>
+            <ModeBadge mode={credential.mode} />
           )}
           {credential.oauth && <Badge variant="outline">{t("onboarding.apiTokens.connectedAppBadge")}</Badge>}
           {revoked && <Badge variant="destructive">{t("onboarding.apiTokens.revokedBadge")}</Badge>}

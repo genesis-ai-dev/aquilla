@@ -6,7 +6,8 @@
  * the CSV / print export that replaces Access audit. The read lives in
  * `useOrgAccess`.
  */
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
+import { flushSync } from "react-dom"
 import { Download, Printer, UserPlus } from "lucide-react"
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { AppShell } from "@/components/AppShell"
@@ -17,7 +18,7 @@ import { AccessFolderTree } from "@/components/org/access/AccessFolderTree"
 import { CreateAccountDialog } from "@/components/org/access/CreateAccountDialog"
 import { RescueAccountDialog } from "@/components/org/access/RescueAccountDialog"
 import { ProjectCreateDialog } from "@/components/ProjectCreateDialog"
-import { orgAccessCsv } from "@/components/org/access/org-access-data"
+import { orgAccessCsv, type OrgAccessPayload } from "@/components/org/access/org-access-data"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { LoadingPanel } from "@/components/ui/loading-overlay"
@@ -63,6 +64,15 @@ const FILTER_LABEL = {
   granters: "org.access.people.filterGranters",
   inactive: "org.access.people.filterInactive",
 } as const
+
+/** Stable empty payload halves: a fresh `[]` per render would defeat the memos below. */
+const NO_PEOPLE: OrgAccessPayload["people"] = []
+const NO_TREE: OrgAccessPayload["tree"] = []
+
+/** The Places lens shows no filter chips, so it never pays for their counts. */
+const EMPTY_FILTER_COUNTS: Record<PeopleFilter, number> = {
+  everyone: 0, members: 0, guests: 0, invites: 0, granters: 0, inactive: 0,
+}
 
 export function OrgAccessPage() {
   const t = useT()
@@ -115,11 +125,55 @@ export function OrgAccessPage() {
   const lens = parseAccessLens(params.get("lens"))
   const filter = parsePeopleFilter(params.get("people"))
   const now = state.status === "ready" ? state.asOf : 0
-  const people = state.status === "ready" ? state.data.people : []
-  const tree = state.status === "ready" ? state.data.tree : []
-  const roster = selectRoster(people, { query, filter, now })
-  const placeCounts = countPlaces(tree)
-  const filterCounts = rosterCounts(people, query, now)
+  const people = state.status === "ready" ? state.data.people : NO_PEOPLE
+  const tree = state.status === "ready" ? state.data.tree : NO_TREE
+  // AQU-2766: a large org's roster is thousands of grants. Each of these walks
+  // every person's every grant, so they are computed once per payload/query —
+  // never per render, and never for a lens that does not show them (AGENTS.md
+  // → "Interaction performance" rule 6).
+  const isPeople = lens === "people"
+  const roster = useMemo(
+    () => (isPeople ? selectRoster(people, { query, filter, now }) : []),
+    [isPeople, people, query, filter, now],
+  )
+  const placeCounts = useMemo(() => countPlaces(tree), [tree])
+  const filterCounts = useMemo(
+    () => (isPeople ? rosterCounts(people, query, now) : EMPTY_FILTER_COUNTS),
+    [isPeople, people, query, now],
+  )
+
+  /**
+   * AQU-2766: the print report lists every person and every one of their
+   * grants — on a 400-person org that is ~52k DOM nodes, five times the
+   * roster table's own ~11k, and it was mounted behind `display: none` on
+   * every render of the People lens. It now mounts only while the browser is
+   * actually printing ("closed is unmounted", AGENTS.md rule 4). `beforeprint`
+   * fires synchronously before the sheet is captured, so the state change has
+   * to be flushed inside the handler for the report to make it onto the page.
+   * The Print button does that flush itself rather than trusting the event to
+   * arrive: an empty printout would be a worse bug than the slow render.
+   */
+  const [printing, setPrinting] = useState(false)
+  const printNow = () => {
+    flushSync(() => setPrinting(true))
+    // print() blocks until the sheet is captured; afterprint also clears this.
+    try { window.print() } finally { setPrinting(false) }
+  }
+  useEffect(() => {
+    const open = () => flushSync(() => setPrinting(true))
+    const close = () => setPrinting(false)
+    // Safari fires neither print event; its print media query is the signal.
+    const media = window.matchMedia?.("print")
+    const onMedia = (event: MediaQueryListEvent) => (event.matches ? open() : close())
+    window.addEventListener("beforeprint", open)
+    window.addEventListener("afterprint", close)
+    media?.addEventListener?.("change", onMedia)
+    return () => {
+      window.removeEventListener("beforeprint", open)
+      window.removeEventListener("afterprint", close)
+      media?.removeEventListener?.("change", onMedia)
+    }
+  }, [])
 
   const setLens = (next: "places" | "people") => {
     setParams((prev) => {
@@ -165,7 +219,7 @@ export function OrgAccessPage() {
                   </Button>
                 )}
                 {lens === "people" && (
-                  <Button variant="outline" size="sm" onClick={() => window.print()} disabled={state.status !== "ready"}>
+                  <Button variant="outline" size="sm" onClick={printNow} disabled={state.status !== "ready"}>
                     <Printer className="size-4" aria-hidden />
                     {t("org.accessAudit.print")}
                   </Button>
@@ -206,6 +260,7 @@ export function OrgAccessPage() {
                         grantable={state.data.grantable}
                         people={state.data.people}
                         viewerUsername={session?.username ?? null}
+                        self={state.data.self}
                         onChanged={state.reload}
                         onNewProject={canCreateProject ? (folderId) => setCreatingProject((prev) => ({ folderId, n: (prev?.n ?? 0) + 1 })) : undefined}
                         onNewFolder={canCreateFolder ? newFolder : undefined}
@@ -261,7 +316,7 @@ export function OrgAccessPage() {
                   account={rescuing}
                 />
               )}
-              {lens === "people" && (
+              {lens === "people" && printing && (
                 <PeoplePrintReport
                   people={roster}
                   placeCounts={placeCounts}

@@ -36,7 +36,11 @@ branch; development deploy scripts refuse anything but `dev`. Every surface sele
 `development` explicitly. The shared deployer uploads
 a version, validates its exact ID and bindings, promotes it, reapplies
 routes/triggers, and confirms the same ID owns 100% traffic before public
-verification. Every surface — web, identity and sync alike — runs the target
+verification. Cloudflare can answer a read of a version uploaded a moment ago
+with "could not be found" (`[code: 100146]`) for a minute or two; the binding
+check and the promotion each ask again every ten seconds for three minutes on
+that one answer, and fail at once on any other
+(`retryWhileVersionNotFound` in `scripts/verify-worker-deployment.mjs`). Every surface — web, identity and sync alike — runs the target
 Neon schema guard before publishing, so a deployment is one unit: a pending
 migration or schema drift stops the SPA upload too, rather than leaving the
 site on new front-end code against old Workers and an un-migrated database

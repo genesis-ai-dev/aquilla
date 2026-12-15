@@ -780,6 +780,9 @@ export const editor = defineNamespace({
       other: "+{count} minor edits",
     }),
     "editor.history.author": "by {author}",
+    "editor.history.currentBadge": "Current",
+    "editor.history.justNow": "Just now",
+    "editor.history.yesterday": "Yesterday",
     "editor.history.currentMarker": "· current",
     "editor.history.bumpedMarker": "· bumped by a concurrent edit",
     "editor.history.examples": plural({
@@ -1008,12 +1011,18 @@ export const editor = defineNamespace({
     }),
     "editor.batchFile.confirmDraft": "Draft",
     "editor.batchBooks.section": "Books",
+    "editor.batchBooks.bookCounts": "{translated}/{total} translated · {count} eligible",
+    "editor.batchBooks.remaining": "Still need work after validation ({count})",
+    "editor.batchBooks.selectedCount": "Eligible cells selected ({count})",
+    "editor.batchBooks.goToCell": "Go to cell",
+    "editor.batchBooks.workInBook": "{name} still needs work",
+    "editor.batchBooks.afterImport": "Validate imported books",
     "editor.batchBooks.validateTitle": "Validate books",
     "editor.batchBooks.draftTitle": "Draft books",
     "editor.batchBooks.description":
       "Each book you check is included in full. To limit one book to a chapter, open that book and use its file menu.",
     "editor.batchBooks.validateDescription":
-      "Each book you check is included in full. Each sign-off is in your name, and a cell you have already validated is left as it is. To limit one book to a chapter, open that book and use its file menu.",
+      "Select books to validate their eligible translations, including partially translated books. Each sign-off is in your name. Empty cells and cells you already signed are skipped.",
     "editor.batchBooks.aiDrafts": "Include AI drafts",
     "editor.batchBooks.unsignedHelp": "Signs off cells nobody has validated.",
     "editor.batchBooks.signedByOthersHelp": "Signs off cells someone else has validated.",
@@ -2520,6 +2529,8 @@ export const editor = defineNamespace({
     "editor.format.underline": "Underline",
     "editor.format.underlineTooltip": "Underline (Cmd+U)",
     "editor.format.strikethrough": "Strikethrough",
+    "editor.format.highlight": "Highlight",
+    "editor.format.highlightTooltip": "Highlight, a note to come back to these words",
     "editor.format.code": "Inline code",
     "editor.format.menu": "Formatting",
     "editor.format.styleSegmentsOnly":
@@ -2579,6 +2590,8 @@ export const editor = defineNamespace({
     "editor.validation.notValidatedTooltip": "Text not validated — click to validate",
     "editor.validation.outOfScopeTooltip": "Outside your assigned files or language lanes",
     "editor.validation.unavailableTooltip": "Text validation unavailable",
+    "editor.validation.roleFloorTooltip": "Validation on this project is limited to {role} and above.",
+    "editor.validation.namedValidatorsOnlyTooltip": "Only named validators can validate on this project.",
     "editor.validation.ownEditTooltip":
       "You made the latest change to this text, so someone else must validate it",
     "editor.validation.noContentTooltip": "No text to validate",
@@ -7589,6 +7602,9 @@ export const editor = defineNamespace({
             "in a heavier weight, so it must stay a placeholder.",
         },
       },
+      "editor.history.currentBadge": { description: "Badge on the revision used by the cell." },
+      "editor.history.justNow": { description: "Edit made within the last minute today." },
+      "editor.history.yesterday": { description: "Edit made on the previous local calendar day." },
       "editor.history.currentMarker": {
         description:
           "Marker appended to the attribution line of the entry that IS the cell's " +
@@ -8289,6 +8305,12 @@ export const editor = defineNamespace({
           "Label beside the checkbox that checks or clears every book in the header batch dialog.",
         maxLength: 16,
       },
+      "editor.batchBooks.bookCounts": { description: "Translated, total and eligible cells in one book for the current target language.", placeholders: { translated: "Cells with target text.", total: "All cells in the book.", count: "Eligible sign-offs." } },
+      "editor.batchBooks.remaining": { description: "Link to the first cell still needing translation or signatures after the selected options.", placeholders: { count: "Cells still needing work." } },
+      "editor.batchBooks.selectedCount": { description: "Total eligible cells across checked books.", placeholders: { count: "Eligible cells in selected books." } },
+      "editor.batchBooks.goToCell": { description: "Opens the first cell that still needs work after validating selected books." },
+      "editor.batchBooks.workInBook": { description: "Toast naming a book with remaining translation or validation work.", placeholders: { name: "Book name." } },
+      "editor.batchBooks.afterImport": { description: "Title of the optional book validation prompt after importing target translations." },
       "editor.batchBooks.validateTitle": {
         description: "Title of the header dialog that validates whole books.",
         maxLength: 32,
@@ -9636,6 +9658,18 @@ export const editor = defineNamespace({
           "a line drawn through the text, conventionally marking it as removed.",
         maxLength: 18,
       },
+      "editor.format.highlight": {
+        description:
+          "Screen-reader name of the highlighter button in the formatting bubble: " +
+          "marks the selected words with a coloured background, as with a " +
+          "highlighter pen, usually as a note to come back to them.",
+        maxLength: 16,
+      },
+      "editor.format.highlightTooltip": {
+        description:
+          "Tooltip of that same highlighter button: its name, then what a " +
+          "highlight is for (flagging words to revisit, as editors do on paper).",
+      },
       "editor.format.code": {
         description:
           "Tooltip and screen-reader name of the button that marks the selection as " +
@@ -9860,8 +9894,24 @@ export const editor = defineNamespace({
       },
       "editor.validation.unavailableTooltip": {
         description:
-          "Tooltip when validation is unavailable for any other reason, typically " +
-          "the user's project role. Deliberately vague — do not guess a cause.",
+          "The note that opens from the disabled Validate button when the reader " +
+          "cannot validate text and the app cannot name which project rule is the " +
+          "reason. Deliberately vague — do not guess a cause.",
+      },
+      "editor.validation.roleFloorTooltip": {
+        description:
+          "The note that opens from the disabled Validate button when the project's " +
+          "minimum role is why the reader cannot validate. Names that role. One short " +
+          "sentence. {role} is already a plural role noun.",
+        placeholders: {
+          role: "Plural name of the lowest role that may validate text in this project, " +
+            "e.g. \"Project Leads\" or \"Maintainers\", as common.role.* is translated.",
+        },
+      },
+      "editor.validation.namedValidatorsOnlyTooltip": {
+        description:
+          "The note that opens from the disabled Validate button when the project's " +
+          "named-validator list is why the reader cannot validate.",
       },
       "editor.validation.ownEditTooltip": {
         description:

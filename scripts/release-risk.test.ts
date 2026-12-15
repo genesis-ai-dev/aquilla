@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { APPROVED_LABEL, AREAS, AREA_GATES, GATE_SWITCHES, HOLDING_AREAS, classifyFiles, gateEnabled, holdingAreas, riskLabelsFor, ungatedHoldingAreas } from "./release-risk.mjs"
+import { APPROVED_LABEL, AREAS, AREA_GATES, GATE_FORGING_AREAS, GATE_SWITCHES, HOLDING_AREAS, classifyFiles, gateEnabled, holdingAreas, riskLabelsFor, ungatedHoldingAreas } from "./release-risk.mjs"
 
 // A misclassified file in one of these areas would put a change that can
 // corrupt the event log, drop an offline edit, or leak another org's data
@@ -126,6 +126,21 @@ describe("holdingAreas", () => {
     expect(holdingAreas(["events", "export", "migration"])).toEqual(["events", "migration"])
     expect(holdingAreas(["events", "export", "migration"], ["events"])).toEqual(["migration"])
     expect(holdingAreas(["sync"], ["events"])).toEqual([])
+  })
+
+  // A same-repo PR's pull_request workflows run from the PR's own copy, so a
+  // PR that edits one can post a green gate check on its own head.
+  it("gives no gate credit to a PR that edits a workflow", () => {
+    const files = ["auth-worker/src/middleware/auth.ts", ".github/workflows/dependency-audit.yml"]
+    const { areas } = classifyFiles(files)
+    expect(areas).toEqual(["auth", "ci"])
+    expect(holdingAreas(areas, ["auth"])).toEqual(["auth"])
+    expect(holdingAreas(["events", "infra"], ["events"])).toEqual(["events", "infra"])
+    expect([...GATE_FORGING_AREAS].sort()).toEqual(["ci", "infra"])
+  })
+
+  it("still credits a gate when the PR touches no workflow", () => {
+    expect(holdingAreas(classifyFiles(["auth-worker/src/middleware/auth.ts"]).areas, ["auth"])).toEqual([])
   })
 
   it("names each gate by the check name its workflow job carries", () => {

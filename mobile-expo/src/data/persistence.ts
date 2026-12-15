@@ -84,6 +84,19 @@ export interface ProjectPersistence {
 
 type PersistedProject = { data: ProjectData }
 
+/**
+ * Two outboxes for one project as one: per line, the change made last (highest queuedAt) wins, in the order they
+ * were made. Used where two copies can each hold changes the other doesn't (MMKV and LiveStore, Dec 14 review).
+ */
+export function mergeOutboxes(a: OutboxEntry[], b: OutboxEntry[]): OutboxEntry[] {
+  const byLine = new Map<string, OutboxEntry>()
+  for (const e of [...a, ...b]) {
+    const was = byLine.get(e.lineId)
+    if (!was || e.queuedAt >= was.queuedAt) byLine.set(e.lineId, e)
+  }
+  return [...byLine.values()].sort((x, y) => x.queuedAt - y.queuedAt)
+}
+
 export class KvPersistence implements ProjectPersistence {
   readonly kind = 'kv' as const
   constructor(
@@ -96,15 +109,20 @@ export class KvPersistence implements ProjectPersistence {
   loadProject() {
     return readStored<PersistedProject>(this.storage, PROJECT_KEY, this.now())?.data
   }
+  /** The outbox, with the journal a LiveStore session wrote (LiveStore didn't open in time this start). */
   loadOutbox() {
     const o = readStored<OutboxEntry[]>(this.storage, OUTBOX_KEY, this.now())
-    return Array.isArray(o) ? o : undefined
+    const j = readStored<OutboxEntry[]>(this.storage, OUTBOX_JOURNAL_KEY, this.now())
+    if (!Array.isArray(o) && !Array.isArray(j)) return undefined
+    return mergeOutboxes(Array.isArray(j) ? j : [], Array.isArray(o) ? o : [])
   }
   saveProject(data: ProjectData) {
     writeStored(this.storage, PROJECT_KEY, { data } satisfies PersistedProject)
   }
+  /** The journal too: when LiveStore is back at the next start, it says what is still waiting (sent ones aren't). */
   saveOutbox(outbox: OutboxEntry[]) {
     writeStored(this.storage, OUTBOX_KEY, outbox)
+    writeStored(this.storage, OUTBOX_JOURNAL_KEY, outbox)
   }
 }
 
@@ -116,6 +134,8 @@ export class DbPersistence implements ProjectPersistence {
   /** Outbox entries as last written, with their place. */
   private savedOutbox = new Map<string, { entry: OutboxEntry; order: number }>()
   private nextOrder = 0
+  /** An outbox left under the key-value storage, joined with LiveStore's when the outbox is read (loadOutbox). */
+  private legacyOutbox: OutboxEntry[] | undefined
 
   constructor(
     private readonly db: ProjectDb,
@@ -140,11 +160,11 @@ export class DbPersistence implements ProjectPersistence {
       this.savedLines.clear()
       this.savedMeta = ''
     }
-    if (Array.isArray(outbox) && outbox.length > 0 && this.db.outboxCount() === 0) this.saveOutbox(outbox)
-    this.savedOutbox.clear()
-    this.nextOrder = 0
+    // Never dropped: joined with LiveStore's outbox line by line when it is read (loadOutbox)
+    if (Array.isArray(outbox) && outbox.length > 0) this.legacyOutbox = outbox
     if (settings !== undefined && this.db.records.get(SETTINGS_KEY) === undefined) this.db.records.set(SETTINGS_KEY, settings)
-    for (const k of [PROJECT_KEY, OUTBOX_KEY, SETTINGS_KEY]) legacy.remove(k)
+    for (const k of [PROJECT_KEY, SETTINGS_KEY]) legacy.remove(k)
+    if (!this.legacyOutbox) legacy.remove(OUTBOX_KEY)
   }
 
   loadProject() {
@@ -156,17 +176,24 @@ export class DbPersistence implements ProjectPersistence {
     return data
   }
 
+  /**
+   * LiveStore's outbox, unless the journal in MMKV says otherwise: it is written at once on every save (also by a
+   * session that ran without LiveStore), so it is never older. An outbox an earlier build left in MMKV is joined in
+   * line by line, the change made last winning.
+   */
   loadOutbox() {
     const entries = this.db.loadOutbox()
     this.savedOutbox = new Map(entries.map((entry, order) => [entry.lineId, { entry, order }]))
     this.nextOrder = entries.length
     const journal = readStored<OutboxEntry[]>(this.legacy, OUTBOX_JOURNAL_KEY, this.now())
-    if (Array.isArray(journal) && JSON.stringify(journal) !== JSON.stringify(entries)) {
-      // LiveStore missed the last writes before the app stopped: the journal has them
-      this.saveOutbox(journal)
-      return journal
+    const base = Array.isArray(journal) ? journal : entries
+    const result = this.legacyOutbox ? mergeOutboxes(base, this.legacyOutbox) : base
+    if (JSON.stringify(result) !== JSON.stringify(entries) || this.legacyOutbox) this.saveOutbox(result)
+    if (this.legacyOutbox) {
+      this.legacyOutbox = undefined
+      this.legacy.remove(OUTBOX_KEY)
     }
-    return entries
+    return result
   }
 
   saveProject(data: ProjectData) {
@@ -196,7 +223,7 @@ export class DbPersistence implements ProjectPersistence {
     const removed = [...this.savedOutbox.keys()].filter((id) => !keep.has(id))
     for (const id of removed) this.savedOutbox.delete(id)
     this.db.saveOutbox(set, removed)
-    if (outbox.length > 0) writeStored(this.legacy, OUTBOX_JOURNAL_KEY, outbox)
-    else this.legacy.remove(OUTBOX_JOURNAL_KEY)
+    // Written also when empty: an empty journal says "nothing waits", so LiveStore rows it missed removing stay gone
+    writeStored(this.legacy, OUTBOX_JOURNAL_KEY, outbox)
   }
 }

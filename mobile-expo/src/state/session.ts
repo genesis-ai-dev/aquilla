@@ -6,7 +6,7 @@
 import { HttpServer, HttpSyncTransport } from '../data/httpServer'
 import { LiveConnection, socketOpener } from '../data/live'
 import { startPolling } from '../sync/poll'
-import { localDb, whenLocalDb, type LocalDb, type ProjectDb } from '../sync/projectDb'
+import { localDb, localDbOpening, whenLocalDb, type LocalDb, type ProjectDb } from '../sync/projectDb'
 import { canProbe, checkConnection, onReach, setProbeUrl, within } from '../data/net'
 import { SampleServer, SAMPLE_PROJECT_ID } from '../data/sampleServer'
 import { ServerError, type AppServer, type Assignment, type FileSummary, type Invitation, type NewSourceFile, type Notice, type OrgSummary, type Place, type ProjectSummary, type Session } from '../data/server'
@@ -198,6 +198,15 @@ export class SessionStore {
     this.revision += 1
     for (const l of this.listeners) l()
   }
+  /** The server renewed the sign-in (refresh): keep the new token, so the next start doesn't use the old one. */
+  private keepToken() {
+    const token = (this.server as { currentToken?: string }).currentToken
+    if (this.p.session && token && token !== this.p.session.token) {
+      this.p.session = { ...this.p.session, token }
+      this.save()
+    }
+  }
+
   private save() {
     this.storage.set(KEY, JSON.stringify(this.p))
   }
@@ -344,6 +353,7 @@ export class SessionStore {
     this.emit()
     try {
       await this.server.refresh()
+      this.keepToken()
       const [orgs, projects] = await Promise.all([this.server.listOrgs(), this.server.listProjects()])
       this.p.orgs = orgs
       this.p.projects = projects
@@ -480,15 +490,47 @@ export class SessionStore {
    * Opens a project: the copy on the phone when there is one (no network needed), else downloads it. Resolves to
    * the store, or undefined with `open` saying why not.
    */
-  async openProject(projectId: string): Promise<ProjectStore | undefined> {
-    if (this.open.kind === 'open' && this.open.projectId === projectId && this.project) return this.project
-    if (this.open.kind === 'downloading' && this.open.projectId === projectId) return undefined
-    this.closeProject()
+  /** Each open gets a ticket; an open whose ticket is no longer the latest stops at its next step (review, Dec 14). */
+  private openTicket = 0
+  /** The open on the way, reused by a second open of the same project (no second store, no second download). */
+  private opening: { projectId: string; promise: Promise<ProjectStore | undefined> } | undefined
+  /** How long to wait for LiveStore when the project's only copy on the phone is in it. */
+  static LOCAL_COPY_WAIT_MS = 60_000
+
+  openProject(projectId: string): Promise<ProjectStore | undefined> {
+    if (this.open.kind === 'open' && this.open.projectId === projectId && this.project) return Promise.resolve(this.project)
+    if (this.opening?.projectId === projectId) return this.opening.promise
+    const ticket = ++this.openTicket
+    const promise = this.openWork(projectId, ticket).finally(() => {
+      if (this.opening?.promise === promise) this.opening = undefined
+    })
+    this.opening = { projectId, promise }
+    return promise
+  }
+
+  private async openWork(projectId: string, ticket: number): Promise<ProjectStore | undefined> {
+    // Another open (or a close) came after this one: it stops here, touching nothing
+    const stale = () => ticket !== this.openTicket
+    this.teardownProject()
     const storage = this.projectStorage(projectId)
     if (this.server.kind === 'sample' && projectId === SAMPLE_PROJECT_ID) this.adoptLegacySample(storage)
     // The phone's LiveStore (sync/projectDb.ts), when it opened; else the project stays on key-value storage
-    const db = this.projectDb(projectId, await whenLocalDb())
+    let local = await whenLocalDb()
+    if (stale()) return undefined
     const kept = this.p.kept[projectId]
+    if (!local && localDbOpening() && kept && storage.get(PROJECT_KEY) === undefined) {
+      // The copy on this phone is in LiveStore, which is still opening: wait for it rather than call it missing
+      this.open = { kind: 'downloading', projectId, done: 0, total: 1, what: 'Opening the copy on this phone' }
+      this.emit()
+      local = await whenLocalDb(SessionStore.LOCAL_COPY_WAIT_MS)
+      if (stale()) return undefined
+    }
+    const db = this.projectDb(projectId, local)
+    // Which storage this project opens from (to check on a phone that LiveStore, not the fallback, holds it)
+    console.log(
+      `[sync] open ${projectId}: ${db ? (db.hasProject() ? `LiveStore copy (${db.outboxCount()} waiting)` : 'LiveStore, no copy yet') : 'MMKV (LiveStore not open)'}` +
+        (storage.get(PROJECT_KEY) !== undefined ? ', MMKV copy present (moves in once)' : ''),
+    )
     let data: ProjectData | undefined
     let meId = kept?.meId ?? this.p.session?.account.username ?? ''
     if (!kept || (storage.get(PROJECT_KEY) === undefined && !db?.hasProject())) {
@@ -506,7 +548,7 @@ export class SessionStore {
           this.server.downloadProject(
             projectId,
             (pr) => {
-              if (this.open.kind !== 'downloading' || this.open.projectId !== projectId) return
+              if (stale() || this.open.kind !== 'downloading' || this.open.projectId !== projectId) return
               this.open = { kind: 'downloading', projectId, done: pr.done, total: pr.total, what: pr.what }
               this.emit()
             },
@@ -514,10 +556,11 @@ export class SessionStore {
           ),
           SessionStore.OPEN_LIMIT_MS,
         )
+        if (stale()) return undefined
         data = d.data
         meId = d.meId
       } catch (e) {
-        if (this.open.kind !== 'downloading' || this.open.projectId !== projectId) return undefined
+        if (stale() || this.open.kind !== 'downloading' || this.open.projectId !== projectId) return undefined
         const offline = (e instanceof ServerError && e.kind === 'offline') || !this.canReach
         const late = !(e instanceof ServerError) && e instanceof Error && e.message === 'No answer in time'
         this.open = {
@@ -536,6 +579,9 @@ export class SessionStore {
         return undefined
       }
     }
+    if (stale()) return undefined
+    // Right before the new one goes in: nothing else may still be open
+    this.teardownProject()
     const placeholder: ProjectData = data ?? { id: projectId, name: this.projectById(projectId)?.name ?? '', people: [], files: {}, chapters: {}, lines: {}, otherBibles: [] }
     const transport = this.server.transportFor(projectId, placeholder, storage, db)
     const store = new ProjectStore(placeholder, meId, transport, storage, undefined, db)
@@ -740,7 +786,14 @@ export class SessionStore {
   /** How many recordings came back when the open project opened (the app says so once). */
   recovered = 0
 
+  /** Closes the open project, and stops any open still on the way. */
   closeProject() {
+    this.openTicket++
+    this.opening = undefined
+    this.teardownProject()
+  }
+
+  private teardownProject() {
     // Its stores stop hearing the network and never write again: a closed copy can't sync stale changes or land over
     // the storage of the project opened next (or the same one opened again)
     this.project?.dispose()
@@ -759,10 +812,12 @@ export class SessionStore {
   /** Keep on this phone → off: removes the copy (refused while changes still wait to send). */
   removeKept(projectId: string): { ok: boolean; reason?: string } {
     const storage = this.projectStorage(projectId)
-    const outbox = storage.get(OUTBOX_KEY) ?? storage.get(OUTBOX_JOURNAL_KEY)
+    const journal = storage.get(OUTBOX_JOURNAL_KEY)
+    const outbox = `${storage.get(OUTBOX_KEY) ?? ''}${journal ?? ''}`
     const audioOutbox = storage.get(AUDIO_OUTBOX_KEY)
     const db = this.projectDb(projectId, localDb())
-    if ((outbox && outbox.includes('"lineId"')) || (audioOutbox && audioOutbox.includes('"takeId"')) || (db && db.outboxCount() > 0)) return { ok: false, reason: 'Some changes here haven’t been sent yet. Remove it once they have.' }
+    // The journal, when there is one, is what waits (LiveStore's rows can lag it)
+    if (outbox.includes('"lineId"') || (audioOutbox && audioOutbox.includes('"takeId"')) || (db && journal === undefined && db.outboxCount() > 0)) return { ok: false, reason: 'Some changes here haven’t been sent yet. Remove it once they have.' }
     if (this.open.kind === 'open' && this.open.projectId === projectId) this.closeProject()
     db?.removeCopy()
     for (const k of [PROJECT_KEY, OUTBOX_KEY, OUTBOX_JOURNAL_KEY, SETTINGS_KEY, 'aquilla.serverstate.v1', AUDIO_KEY, AUDIO_OUTBOX_KEY]) storage.remove(k)

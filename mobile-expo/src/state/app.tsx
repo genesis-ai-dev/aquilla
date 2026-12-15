@@ -16,6 +16,7 @@ import { openDeviceStorage } from '../platform/storage'
 import { openSocket } from '../platform/liveSocket'
 import { watchNetwork } from '../platform/network'
 import { AdminState, useAdminState } from './admin'
+import { watchAppState } from './lifecycle'
 import { SessionStore } from './session'
 import { startPhoneDb } from '../sync/expo'
 import { UiStore, type UiState } from './ui'
@@ -53,8 +54,8 @@ const PHONE_FONT = Platform.OS === 'ios' ? 'System' : 'sans-serif'
 export function createApp(): App {
   setSocketOpener(openSocket)
   // The phone's LiveStore opens in the background; a project opened before it's ready waits for it (sync/projectDb.ts)
-  startPhoneDb()
   const { storage, kept } = openDeviceStorage()
+  startPhoneDb(storage)
   // Waveforms: worked out once and kept on the phone (data/peaks.ts), decoded natively a few kilobytes at a time;
   // Data saver never fetches a recording just to draw it on a metered network (the server's stored copy still is)
   const holdingBack = () => combineDataSaver(session.project?.settings.saveMobileData ?? session.prefs.saveMobileData, phoneData.get()).holdBack
@@ -70,7 +71,7 @@ export function createApp(): App {
   player.setRefresher((source) => session.audio?.refreshSource(source) ?? Promise.resolve(undefined))
   session.restorePretendOffline()
   // The Live socket closes in the background and opens again (with one full sync) on coming back
-  AppState.addEventListener('change', (state) => session.setInBackground(state !== 'active'))
+  watchAppState(session, (l) => AppState.addEventListener('change', l))
   const ui = new UiStore()
   const admin = new AdminState(storage, () => session.server, () => session.canReach, () => session.me?.username ?? '')
   watchNetwork()

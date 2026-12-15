@@ -20,15 +20,23 @@ const MAX_BINS = 4000
 /** Levels a second worked out from a file this phone decodes itself (the timeline's sharp waveform). */
 export const PEAKS_PER_SEC = 20
 
-/** How many levels to work out for a recording of this length: at least the shared 320, 20 a second, at most 4000. */
-/** Scales a shape so its loudest point reaches the top, as the laptop does (src/lib/audio/peaks.ts). */
+/**
+ * The quietest loudest-point a shape is scaled against: the laptop's floor (src/lib/audio/live-take-shape.ts
+ * LIVE_PEAK_FLOOR, the same as data/liveWave.ts). A take whose loudest point is below it is drawn at its true, small
+ * height instead of being blown up to full height (a silent take drew as a solid block, Dec 14).
+ */
+export const PEAK_FLOOR = 0.05
+
+/** Scales a shape so its loudest point reaches the top, as the laptop does, but never by more than 1 / PEAK_FLOOR. */
 export function normalizePeaks(peaks: number[]): number[] {
   let max = 0
   for (const v of peaks) if (v > max) max = v
   if (max <= 0 || max >= 0.999) return peaks
-  return peaks.map((v) => Math.min(1, v / max))
+  const k = 1 / Math.max(max, PEAK_FLOOR)
+  return peaks.map((v) => Math.min(1, v * k))
 }
 
+/** How many levels to work out for a recording of this length: at least the shared 320, 20 a second, at most 4000. */
 export function binsFor(durationSec: number): number {
   if (!Number.isFinite(durationSec) || durationSec <= 0) return SIDECAR_BINS
   return Math.max(SIDECAR_BINS, Math.min(MAX_BINS, Math.round(durationSec * PEAKS_PER_SEC)))
@@ -144,7 +152,8 @@ export type PeaksSources = {
 
 type Entry = { peaks: number[]; /** 'file' = decoded from the whole recording at full detail; 'stored' = the server's 320. */ from: 'file' | 'stored' }
 
-const KEY_PREFIX = 'aquilla.peaks.'
+// v2 (Dec 14): shapes scaled against PEAK_FLOOR; the older ones blew a silent take up to a solid block
+const KEY_PREFIX = 'aquilla.peaks.v2.'
 
 /**
  * Waveforms by recording, in memory and on the phone. `get` is synchronous (what a screen draws now); `load` fills

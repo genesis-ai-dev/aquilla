@@ -1,0 +1,33 @@
+diff --git a/node_modules/@livestore/adapter-expo/.bun-tag-a3e953dad3b61408 b/.bun-tag-a3e953dad3b61408
+new file mode 100644
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+diff --git a/dist/make-sqlite-db.js b/dist/make-sqlite-db.js
+index 94c96e9d76e96c3822c1446c47b4859cc40b32d9..84111df35c02463406755f8e6962b52a04990345 100644
+--- a/dist/make-sqlite-db.js
++++ b/dist/make-sqlite-db.js
+@@ -112,6 +112,25 @@ const makeSqliteDb_ = ({ db, metadata, }) => {
+             }
+         },
+         import: (data) => {
++            // Aquilla patch: LiveStore 0.5.1's own boot (make-leader-thread-layer.js) imports an empty in-memory
++            // database OBJECT into the state database on first launch; take its bytes (the Node adapter accepts both)
++            if (data !== null && typeof data === 'object' && !(data instanceof Uint8Array) && typeof data.export === 'function') {
++                let bytes;
++                try {
++                    bytes = data.export();
++                }
++                catch {
++                    bytes = undefined;
++                }
++                if (bytes === undefined || bytes.byteLength === 0) {
++                    // An empty database has no pages to copy: importing it means emptying this one
++                    const objects = db.getAllSync("SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND type IN ('table', 'view')");
++                    db.execSync('PRAGMA foreign_keys = OFF');
++                    for (const o of objects) db.execSync(`DROP ${o.type === 'view' ? 'VIEW' : 'TABLE'} IF EXISTS "${String(o.name).replaceAll('"', '""')}"`);
++                    return;
++                }
++                data = bytes;
++            }
+             if (!(data instanceof Uint8Array)) {
+                 throw new TypeError('importing from an existing database is not yet supported in expo');
+             }

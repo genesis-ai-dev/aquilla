@@ -489,6 +489,11 @@ export class SessionStore {
     // The phone's LiveStore (sync/projectDb.ts), when it opened; else the project stays on key-value storage
     const db = this.projectDb(projectId, await whenLocalDb())
     const kept = this.p.kept[projectId]
+    // Which storage this project opens from (to check on a phone that LiveStore, not the fallback, holds it)
+    console.log(
+      `[sync] open ${projectId}: ${db ? (db.hasProject() ? `LiveStore copy (${db.outboxCount()} waiting)` : 'LiveStore, no copy yet') : 'MMKV (LiveStore not open)'}` +
+        (storage.get(PROJECT_KEY) !== undefined ? ', MMKV copy present (moves in once)' : ''),
+    )
     let data: ProjectData | undefined
     let meId = kept?.meId ?? this.p.session?.account.username ?? ''
     if (!kept || (storage.get(PROJECT_KEY) === undefined && !db?.hasProject())) {

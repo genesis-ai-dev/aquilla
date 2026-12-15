@@ -12,7 +12,10 @@ export function startPhoneDb() {
     (async (): Promise<LocalDb | undefined> => {
       try {
         const { openPhoneDb } = await import('./expoOpen')
-        return await openPhoneDb()
+        const started = Date.now()
+        const db = await openPhoneDb()
+        console.log(`[sync] LiveStore open in ${Date.now() - started} ms`)
+        return db
       } catch (e) {
         console.warn('[sync] LiveStore did not open; projects stay on MMKV', e)
         return undefined

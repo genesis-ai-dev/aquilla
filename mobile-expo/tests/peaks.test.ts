@@ -181,5 +181,11 @@ describe('waveform heights', () => {
     const { normalizePeaks } = await import('../src/data/peaks')
     expect(normalizePeaks([0.1, 0.25, 0.5])).toEqual([0.2, 0.5, 1])
     expect(normalizePeaks([0, 0])).toEqual([0, 0])
+    // A silent take (room noise only) stays flat: scaled against the floor, never up to full height
+    const silent = normalizePeaks([0.002, 0.004, 0.003, 0.001])
+    expect(Math.max(...silent)).toBeLessThan(0.1)
+    expect(silent[1]).toBeCloseTo(0.08, 5)
+    // Just above the floor still reaches the top
+    expect(Math.max(...normalizePeaks([0.03, 0.06]))).toBe(1)
   })
 })

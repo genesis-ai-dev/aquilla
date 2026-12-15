@@ -65,5 +65,8 @@
     "test": "bun test",
     "lint": "expo lint"
   },
-  "private": true
+  "private": true,
+  "patchedDependencies": {
+    "@livestore/adapter-expo@0.5.1": "patches/@livestore%2Fadapter-expo@0.5.1.patch"
+  }
 }

@@ -8,8 +8,8 @@
 //   - a validation of words that changed under it isn't sent as if it were of the new words;
 //   - "X is editing this line" and the hold on the line the editor has open.
 
-import { afterEach, describe, expect, test } from 'bun:test'
-import { FakeSync } from './helpers/fakeSync'
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { FakeSync, restoreNet } from './helpers/fakeSync'
 import { phone, until, type Phone } from './helpers/phone'
 import { memoryDb } from './helpers/memoryDb'
 
@@ -18,6 +18,8 @@ const VERSES = [
   { cellId: 'OBA 1:2', source: 'Behold, I will make you small.', target: 'Mira, te haré pequeño.', by: 'carol' },
   { cellId: 'OBA 1:3', source: 'The pride of your heart.', target: '', by: 'carol' },
 ]
+
+afterAll(restoreNet)
 
 let open: Phone[] = []
 afterEach(() => {

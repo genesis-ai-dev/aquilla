@@ -51,10 +51,10 @@ describe('LiveStore: the project copy', () => {
     const db = local.forProject('me', 'p1')
     const { store } = launch(db, undefined, false)
     const writes: number[] = []
-    const save = db.saveLines.bind(db)
-    db.saveLines = (changed, removed) => {
-      writes.push(changed.length + (removed?.length ?? 0))
-      save(changed, removed)
+    const save = db.saveProject.bind(db)
+    db.saveProject = (meta, changed, removed, at) => {
+      writes.push(changed.length + removed.length)
+      save(meta, changed, removed, at)
     }
     store.editTarget('ps1.6', 'one')
     store.editTarget('ps1.5', 'two')
@@ -117,21 +117,30 @@ describe('LiveStore: the project copy', () => {
     expect(db.records.get(SETTINGS_KEY)).toBeUndefined()
   })
 
-  test('the copy is on disk: closing the database and opening it again finds the edit', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'aquilla-ls-'))
-    try {
-      const first = await folderDb(dir)
-      const a = launch(first.forProject('me', 'p1'), undefined, false)
-      a.store.editTarget('ps1.6', 'kept on disk')
-      a.store.flush()
-      await first.store.shutdownPromise()
-      const second = await folderDb(dir)
-      const b = launch(second.forProject('me', 'p1'), undefined, false)
-      expect(b.store.line('ps1.6')?.target).toBe('kept on disk')
-      expect(b.store.waitingCount).toBe(1)
-      await second.store.shutdownPromise()
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
+  test('the copy is on disk: closing the database at once and opening it again finds the edit', async () => {
+    // Shut down straight after typing: LiveStore writes to disk a moment after a commit, so this is the worst case.
+    // Whatever LiveStore had not written yet, the edit is there (the outbox journal in MMKV, MemoryStorage here).
+    for (let round = 0; round < 5; round++) {
+      const dir = mkdtempSync(join(tmpdir(), 'aquilla-ls-'))
+      const mmkv = new MemoryStorage()
+      try {
+        const first = await folderDb(dir)
+        const a = launch(first.forProject('me', 'p1'), mmkv, false)
+        a.store.editTarget('ps1.6', 'kept on disk')
+        a.store.flush()
+        await first.store.shutdownPromise()
+        const second = await folderDb(dir)
+        const db = second.forProject('me', 'p1')
+        // Never half a copy: either the project row and its lines, or neither
+        const copy = db.loadProject()
+        if (copy) expect(Object.keys(copy.lines).length).toBeGreaterThan(100)
+        const b = launch(db, mmkv, false)
+        expect(b.store.line('ps1.6')?.target).toBe('kept on disk')
+        expect(b.store.waitingCount).toBe(1)
+        await second.store.shutdownPromise()
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
     }
   })
 })

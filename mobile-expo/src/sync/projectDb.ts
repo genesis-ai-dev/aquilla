@@ -36,15 +36,22 @@ export class ProjectDb {
     return { ...meta, lines }
   }
 
-  saveMeta(meta: Omit<ProjectData, 'lines'>, at: number) {
-    this.store.commit(events.projectSaved({ scope: this.scope, projectId: this.projectId, meta, savedAt: at }))
-  }
-
-  saveLines(changed: Line[], removed: string[] = []) {
+  /**
+   * One save of the project copy as ONE commit (one transaction): the lines first, then the project row that says
+   * the copy exists. A database cut off part way (the app killed, a quick shutdown) can then never hold a project
+   * row without its lines (found Dec 15: with two commits, a reopen found the project and no lines).
+   */
+  saveProject(meta: Omit<ProjectData, 'lines'> | undefined, changed: Line[], removed: string[], at: number) {
     const out = []
     if (changed.length > 0) out.push(events.linesSaved({ scope: this.scope, rows: changed.map((l) => ({ lineId: l.id, data: l })) }))
     if (removed.length > 0) out.push(events.linesRemoved({ scope: this.scope, lineIds: removed }))
+    if (meta) out.push(events.projectSaved({ scope: this.scope, projectId: this.projectId, meta, savedAt: at }))
     if (out.length > 0) this.store.commit(...out)
+  }
+
+  /** Lines only (tests watch this to count what a save writes). */
+  saveLines(changed: Line[], removed: string[] = []) {
+    this.saveProject(undefined, changed, removed, 0)
   }
 
   // ---------------------------------------------------------------- the outbox
@@ -95,6 +102,24 @@ export class ProjectDb {
       out[r.fileId] = { seq: r.serverSeq, epoch }
     }
     return out
+  }
+
+  /**
+   * One save of what the server has, as ONE commit: the cells first, then the cursors that say how far they go, so
+   * a database cut off part way never holds a cursor past cells it doesn't have (the next read would skip them).
+   */
+  saveServerState(
+    changed: { lineId: string; data: unknown }[],
+    removed: string[],
+    cursors: { fileId: string; seq: number; epoch: string | number }[],
+    records: { key: string; value: string }[],
+  ) {
+    const out = []
+    if (changed.length > 0) out.push(events.serverCellsSet({ scope: this.scope, rows: changed }))
+    if (removed.length > 0) out.push(events.serverCellsRemoved({ scope: this.scope, lineIds: removed }))
+    for (const r of records) out.push(events.kvSet({ scope: this.scope, key: r.key, value: r.value }))
+    for (const c of cursors) out.push(events.syncCursorSet({ scope: this.scope, fileId: c.fileId, serverSeq: c.seq, projectEpoch: JSON.stringify(c.epoch) }))
+    if (out.length > 0) this.store.commit(...out)
   }
 
   saveCursor(fileId: string, cursor: { seq: number; epoch: string | number }) {

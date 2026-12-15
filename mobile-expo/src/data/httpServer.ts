@@ -656,18 +656,20 @@ class DbServerState implements ServerStateKeeper {
     }
     const removed = [...this.savedCells.keys()].filter((id) => !(id in state.cells))
     for (const id of removed) this.savedCells.delete(id)
-    this.db.saveServerCells(changed, removed)
+    const cursors: { fileId: string; seq: number; epoch: string | number }[] = []
     for (const [fileId, cursor] of Object.entries(state.cursors)) {
       if (!cursor) continue
       const json = JSON.stringify(cursor)
       if (this.savedCursors.get(fileId) === json) continue
-      this.db.saveCursor(fileId, cursor)
+      cursors.push({ fileId, ...cursor })
       this.savedCursors.set(fileId, json)
     }
+    const records: { key: string; value: string }[] = []
     const files = JSON.stringify(state.files)
-    if (files !== this.savedFiles) this.db.records.set('serverstate.files', (this.savedFiles = files))
+    if (files !== this.savedFiles) records.push({ key: 'serverstate.files', value: (this.savedFiles = files) })
     const seen = JSON.stringify(state.commentsSeen ?? [])
-    if (seen !== this.savedSeen) this.db.records.set('serverstate.commentsSeen', (this.savedSeen = seen))
+    if (seen !== this.savedSeen) records.push({ key: 'serverstate.commentsSeen', value: (this.savedSeen = seen) })
+    this.db.saveServerState(changed, removed, cursors, records)
   }
 }
 

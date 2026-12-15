@@ -182,3 +182,9 @@ export class FakeSync {
     }
   }
 }
+
+/** Puts the real network back (after a test file that installed the fake). */
+export function restoreNet() {
+  setProbeUrl(undefined)
+  setFetcher((url, init) => fetch(url, init) as never)
+}

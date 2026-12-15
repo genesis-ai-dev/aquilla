@@ -5,12 +5,14 @@
 
 import { HttpServer, HttpSyncTransport } from '../data/httpServer'
 import { LiveConnection, socketOpener } from '../data/live'
+import { startPolling } from '../sync/poll'
 import { localDb, whenLocalDb, type LocalDb, type ProjectDb } from '../sync/projectDb'
 import { canProbe, checkConnection, onReach, setProbeUrl, within } from '../data/net'
 import { SampleServer, SAMPLE_PROJECT_ID } from '../data/sampleServer'
 import { ServerError, type AppServer, type Assignment, type FileSummary, type Invitation, type NewSourceFile, type Notice, type OrgSummary, type Place, type ProjectSummary, type Session } from '../data/server'
 import type { KeyValueStorage } from '../data/storage'
 import { OUTBOX_KEY, PROJECT_KEY, ProjectStore, SETTINGS_KEY } from '../data/store'
+import { OUTBOX_JOURNAL_KEY } from '../data/persistence'
 import type { ProjectData } from '../data/types'
 import { AUDIO_KEY, AUDIO_OUTBOX_KEY, AUDIO_SETTINGS_KEY, AudioStore, emptyAudio } from '../data/audio'
 import { makeSampleAudio } from '../data/sampleAudio'
@@ -134,7 +136,8 @@ export class SessionStore {
   /** The open project's takes and their uploads (data/audio.ts); made with the project, in its corner of storage. */
   audio: AudioStore | undefined
   private projectUnsub: (() => void) | undefined
-  private pollTimer: ReturnType<typeof setInterval> | undefined
+  /** The open project's poll under Live (sync/poll.ts): every 2 min with the socket open, 30 s without. */
+  private stopPolling: (() => void) | undefined
   /** The open project's Live socket (data/live.ts); none for the sample or without a socket on this platform. */
   live: LiveConnection | undefined
   /** In the background the socket is closed (and opens again on coming back). */
@@ -554,15 +557,15 @@ export class SessionStore {
     this.projectUnsub = store.subscribe(() => this.emit())
     // Others' changes: Live tells the phone the moment someone changes a line (data/live.ts); asking every 30 s still
     // runs underneath (cheap: an unchanged file answers with nothing), every 2 minutes while the socket is open
-    let lastPoll = Date.now()
-    this.pollTimer = setInterval(() => {
-      if (!transport.isOnline) return
-      if (this.live?.isOpen && Date.now() - lastPoll < SessionStore.LIVE_POLL_MS - 1_000) return
-      lastPoll = Date.now()
-      void store.syncNow()
-      void audio.pull()
-      void this.refreshRules(projectId, store, audio)
-    }, 30_000)
+    this.stopPolling = startPolling({
+      socketOpen: () => !!this.live?.isOpen,
+      online: () => transport.isOnline,
+      run: () => {
+        void store.syncNow()
+        void audio.pull()
+        void this.refreshRules(projectId, store, audio)
+      },
+    })
     this.startLive(projectId, store, audio, transport)
     void store.syncNow().then(() => audio.pull())
     void this.refreshRules(projectId, store, audio)
@@ -744,8 +747,8 @@ export class SessionStore {
     this.audio?.dispose()
     this.projectUnsub?.()
     this.projectUnsub = undefined
-    if (this.pollTimer !== undefined) clearInterval(this.pollTimer)
-    this.pollTimer = undefined
+    this.stopPolling?.()
+    this.stopPolling = undefined
     this.live?.stop()
     this.live = undefined
     this.project = undefined
@@ -756,13 +759,13 @@ export class SessionStore {
   /** Keep on this phone → off: removes the copy (refused while changes still wait to send). */
   removeKept(projectId: string): { ok: boolean; reason?: string } {
     const storage = this.projectStorage(projectId)
-    const outbox = storage.get(OUTBOX_KEY)
+    const outbox = storage.get(OUTBOX_KEY) ?? storage.get(OUTBOX_JOURNAL_KEY)
     const audioOutbox = storage.get(AUDIO_OUTBOX_KEY)
     const db = this.projectDb(projectId, localDb())
     if ((outbox && outbox.includes('"lineId"')) || (audioOutbox && audioOutbox.includes('"takeId"')) || (db && db.outboxCount() > 0)) return { ok: false, reason: 'Some changes here haven’t been sent yet. Remove it once they have.' }
     if (this.open.kind === 'open' && this.open.projectId === projectId) this.closeProject()
     db?.removeCopy()
-    for (const k of [PROJECT_KEY, OUTBOX_KEY, SETTINGS_KEY, 'aquilla.serverstate.v1', AUDIO_KEY, AUDIO_OUTBOX_KEY]) storage.remove(k)
+    for (const k of [PROJECT_KEY, OUTBOX_KEY, OUTBOX_JOURNAL_KEY, SETTINGS_KEY, 'aquilla.serverstate.v1', AUDIO_KEY, AUDIO_OUTBOX_KEY]) storage.remove(k)
     delete this.p.kept[projectId]
     this.save()
     this.emit()

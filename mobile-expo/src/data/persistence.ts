@@ -16,6 +16,12 @@ import type { Line, OutboxEntry, ProjectData } from './types'
 export const PROJECT_KEY = 'aquilla.project.v1'
 export const OUTBOX_KEY = 'aquilla.outbox.v1'
 export const SETTINGS_KEY = 'aquilla.settings.v1'
+/**
+ * With LiveStore: a copy of the outbox in the key-value storage too, written at once (MMKV is written in place),
+ * because LiveStore writes to disk a moment after a commit and an unsent edit must survive the app being killed in
+ * that moment. On open it wins over LiveStore's outbox (it is never older).
+ */
+export const OUTBOX_JOURNAL_KEY = 'aquilla.outbox.journal.v1'
 
 // Every stored value is { v, data }. STORAGE_VERSION is the shape this build writes; MIGRATIONS[n] turns version n
 // into n + 1. Version 0 is what the first builds wrote (the bare value, no envelope). A value from a newer build, or
@@ -113,7 +119,7 @@ export class DbPersistence implements ProjectPersistence {
 
   constructor(
     private readonly db: ProjectDb,
-    legacy: KeyValueStorage,
+    private readonly legacy: KeyValueStorage,
     private readonly now: () => number,
   ) {
     this.adoptLegacy(legacy)
@@ -135,6 +141,8 @@ export class DbPersistence implements ProjectPersistence {
       this.savedMeta = ''
     }
     if (Array.isArray(outbox) && outbox.length > 0 && this.db.outboxCount() === 0) this.saveOutbox(outbox)
+    this.savedOutbox.clear()
+    this.nextOrder = 0
     if (settings !== undefined && this.db.records.get(SETTINGS_KEY) === undefined) this.db.records.set(SETTINGS_KEY, settings)
     for (const k of [PROJECT_KEY, OUTBOX_KEY, SETTINGS_KEY]) legacy.remove(k)
   }
@@ -152,6 +160,12 @@ export class DbPersistence implements ProjectPersistence {
     const entries = this.db.loadOutbox()
     this.savedOutbox = new Map(entries.map((entry, order) => [entry.lineId, { entry, order }]))
     this.nextOrder = entries.length
+    const journal = readStored<OutboxEntry[]>(this.legacy, OUTBOX_JOURNAL_KEY, this.now())
+    if (Array.isArray(journal) && JSON.stringify(journal) !== JSON.stringify(entries)) {
+      // LiveStore missed the last writes before the app stopped: the journal has them
+      this.saveOutbox(journal)
+      return journal
+    }
     return entries
   }
 
@@ -161,11 +175,9 @@ export class DbPersistence implements ProjectPersistence {
     const removed = [...this.savedLines.keys()].filter((id) => !(id in data.lines))
     const { lines: _lines, ...meta } = data
     const metaJson = JSON.stringify(meta)
-    if (metaJson !== this.savedMeta) {
-      this.db.saveMeta(meta, this.now())
-      this.savedMeta = metaJson
-    }
-    this.db.saveLines(changed, removed)
+    const metaChanged = metaJson !== this.savedMeta
+    this.db.saveProject(metaChanged ? meta : undefined, changed, removed, this.now())
+    if (metaChanged) this.savedMeta = metaJson
     for (const l of changed) this.savedLines.set(l.id, l)
     for (const id of removed) this.savedLines.delete(id)
   }
@@ -184,5 +196,7 @@ export class DbPersistence implements ProjectPersistence {
     const removed = [...this.savedOutbox.keys()].filter((id) => !keep.has(id))
     for (const id of removed) this.savedOutbox.delete(id)
     this.db.saveOutbox(set, removed)
+    if (outbox.length > 0) writeStored(this.legacy, OUTBOX_JOURNAL_KEY, outbox)
+    else this.legacy.remove(OUTBOX_JOURNAL_KEY)
   }
 }

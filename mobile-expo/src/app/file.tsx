@@ -22,6 +22,7 @@ import { CardActionsContext, LineCard, type CardActions, type CardData } from '.
 import { copyLines, plural } from '../components/file/copy'
 import { FileSheets, type FileSheetsHandle } from '../components/file/FileSheets'
 import { LineSheet, type LineSheetHandle } from '../components/file/LineSheet'
+import { ReadingView } from '../components/file/ReadingView'
 import { Icon } from '../components/Icon'
 import { notify, report } from '../components/toast'
 import { MiniPlayer } from '../components/audio/MiniPlayer'
@@ -448,34 +449,6 @@ function EndOfChapter({ store, chapterId, nextTitle, onNext }: { store: ProjectS
         </Button>
       ) : null}
     </View>
-  )
-}
-
-/** The reading view: the chapter's translation as running text (File options → Reading view). */
-function ReadingView({ store, chapterId }: { store: ProjectStore; chapterId: string }) {
-  const insets = useSafeAreaInsets()
-  const lines = store.chapterLines(chapterId)
-  const scale = store.settings.textScale
-  return (
-    <LegendList
-      data={lines}
-      keyExtractor={(l) => l.id}
-      estimatedItemSize={60}
-      recycleItems
-      contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 24 }}
-      renderItem={({ item: l }) =>
-        l.kind === 'heading' ? (
-          <Text className="pb-2 pt-4 font-sans font-semibold text-foreground" style={{ fontSize: 19 * scale, lineHeight: Math.round(19 * scale * 1.45) }}>
-            {l.target || l.source}
-          </Text>
-        ) : (
-          <Text className="pb-2 font-sans text-foreground" style={{ fontSize: 18 * scale, lineHeight: Math.round(18 * scale * 1.6) }}>
-            <Text className="font-semibold text-accent">{`${l.verse ?? ''} `}</Text>
-            {l.target || <Text className="text-muted">{l.source}</Text>}
-          </Text>
-        )
-      }
-    />
   )
 }
 

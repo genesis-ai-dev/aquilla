@@ -8,6 +8,7 @@
 //   - Selection: the selection bar's More.
 // Rows and wording as the NitroUI app's FileSheets.tsx.
 
+import { useRouter } from 'expo-router'
 import { Button, SearchField, type BottomSheetRef } from 'heroui-native'
 import {
   AArrowUp,
@@ -256,6 +257,7 @@ function Chapters({ find, setFind, close }: { find: string; setFind: (s: string)
 
 function FileMenu({ close, go, onReading }: { close: (then?: () => void) => void; go: (s: Step) => void; onReading: () => void }) {
   const store = useProject()
+  const router = useRouter()
   const [ui, uiStore] = useUi()
   const { session } = useApp()
   const file = store.file(ui.fileId)
@@ -306,7 +308,7 @@ function FileMenu({ close, go, onReading }: { close: (then?: () => void) => void
           value={s.keepFileOnDevice || session.isKept(store.project.id)}
           onChange={(v) => store.updateSettings({ keepFileOnDevice: v })}
         />
-        <Row icon={Download} title="Export" disabledWhy={`Exporting a file. ${COMPUTER}`} />
+        <Row icon={Download} title="Export" next onPress={() => close(() => router.push({ pathname: '/export/[projectId]', params: { projectId: store.project.id, fileId: file.id } }))} />
       </Group>
     </>
   )

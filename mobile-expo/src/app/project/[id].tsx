@@ -26,6 +26,7 @@ import {
   LayoutGrid,
   MessagesSquare,
   Pencil,
+  Plus,
   Settings,
   Share,
   Trash2,
@@ -126,7 +127,7 @@ export default function Project() {
         <Row icon={MessagesSquare} title="Comments" right={comments ? `${comments} open` : undefined} next onPress={() => (store ? router.push({ pathname: '/comments/[projectId]', params: { projectId: id } }) : later('its comments come with it'))} />
         <Row icon={BookOpen} title="Terminology" right="Computer" disabledWhy={`The project’s key terms. ${COMPUTER}`} />
         <Row icon={Trash2} title="Recently deleted" right="Computer" disabledWhy={`Files deleted in the last 30 days. ${COMPUTER}`} />
-        <Row icon={Share} title="Export" right="Computer" disabledWhy={`Exporting the project. ${COMPUTER}`} />
+        <Row icon={Share} title="Export" next onPress={() => (store ? router.push({ pathname: '/export/[projectId]', params: { projectId: id } }) : later('export reads it'))} />
       </Group>
       <Group>
         <SwitchRow
@@ -151,7 +152,17 @@ export default function Project() {
 
   return (
     <View className="flex-1 bg-background">
-      <Stack.Screen options={{ title: summary?.name ?? store?.project.name ?? 'Project' }} />
+      <Stack.Screen
+        options={{
+          title: summary?.name ?? store?.project.name ?? 'Project',
+          // + Import: a source text, a translation or recordings
+          headerRight: () => (
+            <Button variant="ghost" size="sm" isIconOnly accessibilityLabel="Import" onPress={() => (store ? router.push({ pathname: '/import/[projectId]', params: { projectId: id } }) : later('import matches lines'))}>
+              <Icon icon={Plus} size={24} tone="foreground" />
+            </Button>
+          ),
+        }}
+      />
       <LegendList
         data={items}
         keyExtractor={(x) => x.key}

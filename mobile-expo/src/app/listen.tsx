@@ -24,6 +24,7 @@ import { approveButton, listenKey, recordingWords, type ListenMode } from '../da
 import { lineRef, type Line } from '../data/types'
 import { player, usePlayback } from '../platform/audio'
 import { useAudio, useListen, useProject, useSession } from '../state/app'
+import { plural } from '../data/words'
 
 function joinNames(names: string[]) {
   return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
@@ -265,7 +266,7 @@ function ChapterMeter({ chapterId }: { chapterId: string }) {
           </Pressable>
         ))}
       </View>
-      <Text className="mt-0.5 font-sans text-sm font-semibold leading-5 text-progress-audio-validated">{`${approved} of ${lines.length} recordings approved`}</Text>
+      <Text className="mt-0.5 font-sans text-sm font-semibold leading-5 text-progress-audio-validated">{`${approved} of ${plural(lines.length, 'recording')} approved`}</Text>
       <View className="mt-1.5 flex-row flex-wrap items-center gap-3.5">
         <Legend className="bg-progress-audio-validated" label="approved" />
         <Legend className="bg-progress-audio-recorded" label="to check" />

@@ -22,6 +22,7 @@ import { ROLE_NAME, type Place } from '../../data/server'
 import type { ProjectStore } from '../../data/store'
 import { lineState, type Chapter, type Role } from '../../data/types'
 import { useAdmin, useApp, useSession } from '../../state/app'
+import { plural } from '../../data/words'
 
 function totals(store: ProjectStore) {
   let total = 0
@@ -149,7 +150,7 @@ export default function Overview() {
       const late = !!a.due && Date.parse(a.due) < now
       return { icon: late ? CircleAlert : a.what === 'record' ? Mic : a.what === 'validate' ? CheckCheck : Pencil, tone: late ? ('warning' as const) : ('accent' as const), title: late ? `Overdue: ${a.title}` : a.title, sub: `Yours${a.due ? ` · due ${day(Date.parse(a.due))}` : ''}`, onPress: () => go(a.to) }
     }),
-    ...(checkCount ? [{ icon: CheckCheck, tone: 'accent' as const, title: `${checkCount} line${checkCount > 1 ? 's' : ''} waiting for a check`, sub: 'Translated, not validated yet', onPress: () => go({ projectId, fileId: waitingCheck[0]!.c.fileId, chapterId: waitingCheck[0]!.c.id }) }] : []),
+    ...(checkCount ? [{ icon: CheckCheck, tone: 'accent' as const, title: `${plural(checkCount, 'line')} waiting for a check`, sub: 'Translated, not validated yet', onPress: () => go({ projectId, fileId: waitingCheck[0]!.c.fileId, chapterId: waitingCheck[0]!.c.id }) }] : []),
     ...(t.ai ? [{ icon: Sparkles, tone: 'accent' as const, title: `${t.ai} AI draft${t.ai > 1 ? 's' : ''} to check`, sub: 'Keep, change or throw away', onPress: () => router.push({ pathname: '/agent', params: { projectId } } as never) }] : []),
   ]
 
@@ -239,7 +240,7 @@ export default function Overview() {
                 <Pressable onPress={() => go({ projectId, fileId: item.c.fileId, chapterId: item.c.id })} className="mt-1.5 min-h-14 flex-row items-center gap-3 rounded-2xl bg-surface px-4 py-2.5 active:opacity-80" accessibilityRole="button">
                   <View className="w-28">
                     <Text className="font-sans text-base leading-6 text-foreground" numberOfLines={1}>{item.c.title}</Text>
-                    <Text className="font-sans text-sm leading-5 text-muted">{`${s.total} lines`}</Text>
+                    <Text className="font-sans text-sm leading-5 text-muted">{plural(s.total, 'line')}</Text>
                   </View>
                   <View className="flex-1 gap-1.5">
                     <ProgressBar done={s.validated} waiting={s.translated} total={s.total} />

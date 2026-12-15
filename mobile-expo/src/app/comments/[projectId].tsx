@@ -20,7 +20,7 @@ import { Empty, Group, Row } from '../../components/rows'
 import { Sheet } from '../../components/Sheet'
 import { notify } from '../../components/toast'
 import type { ProjectStore } from '../../data/store'
-import { shortRef, type Line, type Thread } from '../../data/types'
+import { fileTitle, shortRef, type Line, type Thread } from '../../data/types'
 import { useApp, useSession } from '../../state/app'
 import { openFile } from '../../state/open'
 
@@ -66,7 +66,7 @@ function threadsCsv(store: ProjectStore, items: Item[]) {
     const ch = store.chapter(line.chapterId)
     const file = store.project.files[ch.fileId]
     for (const m of [thread.head, ...thread.replies]) {
-      rows.push([file?.book || file?.targetBook || '', shortRef(ch, line), thread.head.resolved ? 'Resolved' : 'Open', nameOf(store, m.author), new Date(m.at).toISOString().slice(0, 16).replace('T', ' '), m.deleted ? '[deleted]' : m.text])
+      rows.push([(file ? fileTitle(file) : ''), shortRef(ch, line), thread.head.resolved ? 'Resolved' : 'Open', nameOf(store, m.author), new Date(m.at).toISOString().slice(0, 16).replace('T', ' '), m.deleted ? '[deleted]' : m.text])
     }
   }
   return rows.map((r) => r.map((x) => `"${String(x).replace(/"/g, '""')}"`).join(',')).join('\n')
@@ -170,7 +170,7 @@ export default function CommentsPage() {
             <View className="mb-4 gap-2">
               <Pressable accessibilityRole="button" onPress={() => openLine(line.id)} className="gap-1 rounded-2xl bg-surface-secondary px-4 py-3 active:opacity-80">
                 <View className="flex-row items-center gap-2">
-                  <Text className="flex-1 font-sans text-sm font-semibold leading-5 text-accent" numberOfLines={1}>{`${file?.book || file?.targetBook || ''} ${shortRef(ch, line)}`}</Text>
+                  <Text className="flex-1 font-sans text-sm font-semibold leading-5 text-accent" numberOfLines={1}>{`${(file ? fileTitle(file) : '')} ${shortRef(ch, line)}`}</Text>
                   <Pressable accessibilityRole="button" onPress={() => goTo(line)} className="h-9 flex-row items-center gap-1 pl-3 active:opacity-60">
                     <Text className="font-sans text-sm font-medium leading-5 text-accent">Go to line</Text>
                     <Icon icon={ArrowRight} size={16} tone="accent" />
@@ -225,7 +225,7 @@ export default function CommentsPage() {
         }
       >
         <ChoiceGroup label="Show" value={f.status} options={Object.entries(LABEL.status) as [Filters['status'], string][]} onChange={(status) => setFilters({ ...f, status })} />
-        <ChoiceGroup label="File" value={f.file} options={[['all', 'All files'], ...files.map((x) => [x.id, x.book || x.targetBook] as [string, string])]} onChange={(file) => setFilters({ ...f, file })} />
+        <ChoiceGroup label="File" value={f.file} options={[['all', 'All files'], ...files.map((x) => [x.id, fileTitle(x)] as [string, string])]} onChange={(file) => setFilters({ ...f, file })} />
         <ChoiceGroup label="Written by" value={f.who} options={Object.entries(LABEL.who) as [Filters['who'], string][]} onChange={(who) => setFilters({ ...f, who })} />
         <ChoiceGroup label="Started" value={f.since} options={Object.entries(LABEL.since) as [Filters['since'], string][]} onChange={(since) => setFilters({ ...f, since })} />
         <ChoiceGroup label="Sort" value={f.sort} options={Object.entries(LABEL.sort) as [Filters['sort'], string][]} onChange={(sort) => setFilters({ ...f, sort })} />

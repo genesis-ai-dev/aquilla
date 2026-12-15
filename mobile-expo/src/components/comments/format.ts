@@ -20,6 +20,4 @@ export function nameOf(store: ProjectStore, id: string) {
   return name === name.toLowerCase() ? name.charAt(0).toUpperCase() + name.slice(1) : name
 }
 
-export function plural(n: number, one: string, many: string) {
-  return `${n} ${n === 1 ? one : many}`
-}
+export { plural } from '../../data/words'

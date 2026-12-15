@@ -132,6 +132,14 @@ export type FileInfo = {
   sizeBytes: number
 }
 
+/**
+ * A file's name as people see it everywhere: its translated name ("Gohu"), else the source book ("Psalms"). The
+ * project page always named files this way; Import, Export, Search and others used the source name (Dec 15).
+ */
+export function fileTitle(f: Pick<FileInfo, 'book' | 'targetBook'>): string {
+  return f.targetBook || f.book
+}
+
 export type OtherBible = {
   id: string
   name: string

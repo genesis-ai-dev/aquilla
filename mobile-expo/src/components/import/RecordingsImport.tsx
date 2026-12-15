@@ -28,6 +28,7 @@ import { RadioCard, useChoice } from '../settings/parts'
 import { notify } from '../toast'
 import { keepOrder, playsAfter, plural } from './logic'
 import { DoneMessage, Footer, ImportHeader, StepBar, StepTitle, useHardwareBack } from './StepBar'
+import { fileTitle } from '../../data/types'
 
 const STEPS = ['What', 'Pick', 'Check', 'Done'] as const
 
@@ -60,7 +61,7 @@ export function RecordingsImport({ projectId, fileId: startFile, onBack }: { pro
         return store
           .chapterLines(c)
           .filter((l) => l.kind === 'verse')
-          .map((l) => ({ id: l.id, chapter: ch.number, verse: Number(l.verse) || 0, label: `${target.book} ${ch.number}:${l.verse}` }))
+          .map((l) => ({ id: l.id, chapter: ch.number, verse: Number(l.verse) || 0, label: `${fileTitle(target)} ${ch.number}:${l.verse}` }))
       })
     : []
   const labelOf = (lineId?: string) => lines.find((l) => l.id === lineId)?.label ?? ''
@@ -181,7 +182,7 @@ export function RecordingsImport({ projectId, fileId: startFile, onBack }: { pro
     <>
       <ImportHeader
         title="Add recordings"
-        sub={target ? `${target.book} · ${name}` : name}
+        sub={target ? `${fileTitle(target)} · ${name}` : name}
         onBack={step === 3 ? undefined : back}
         right={
           step === 3 ? (
@@ -203,7 +204,7 @@ export function RecordingsImport({ projectId, fileId: startFile, onBack }: { pro
     const top = (
       <View className="gap-3 px-4 pb-2 pt-1">
         <Card>
-          <Text className="font-sans text-base leading-6 text-foreground">{`${plural(picked.length, 'recording')} · ${sizeWords(totalBytes)} · into ${target.book}`}</Text>
+          <Text className="font-sans text-base leading-6 text-foreground">{`${plural(picked.length, 'recording')} · ${sizeWords(totalBytes)} · into ${fileTitle(target)}`}</Text>
         </Card>
         {clashList.map((c) => (
           <Card key={c.lineId} className="gap-2.5">
@@ -285,7 +286,7 @@ export function RecordingsImport({ projectId, fileId: startFile, onBack }: { pro
             {files.length > 1 ? (
               <>
                 <StepTitle>Into which file?</StepTitle>
-                <RadioCard value={into ?? ''} options={files.map((f) => ({ key: f.id, label: f.book, sub: plural(f.chapterIds.length, 'chapter') }))} onChange={setInto} />
+                <RadioCard value={into ?? ''} options={files.map((f) => ({ key: f.id, label: fileTitle(f), sub: plural(f.chapterIds.length, 'chapter') }))} onChange={setInto} />
               </>
             ) : null}
             <StepTitle>Which recordings?</StepTitle>

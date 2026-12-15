@@ -26,6 +26,7 @@ import { type AudioColors, useAudioColors } from './colors'
 import { FilmPanel } from './FilmPanel'
 import { MediaSheets, mediaModes, trackNames, useMediaMode, type MediaSheetsHandle, type TrackId } from './MediaSheets'
 import { TakeSheets, type TakeSheetsHandle } from './TakeSheets'
+import { plural } from '../../data/words'
 
 const RULER_H = 24
 const NAME_H = 22
@@ -324,7 +325,7 @@ function TopPanel({ clock, L, chapterTitle, film, mode, small }: { clock: MediaC
 function TimeRow({ clock, L, picked, hidden, onHidden }: { clock: MediaClock; L: Layout; picked?: { take: Take; lineLabel: string; lineLen: number; timed: boolean }; hidden: number; onHidden: () => void }) {
   const [t] = useClock(clock)
   const s = stretchAt(L, t)
-  let sub = s ? `Line ${s.index + 1} of ${L.st.length}` : `${L.st.length} lines`
+  let sub = s ? `Line ${s.index + 1} of ${L.st.length}` : plural(L.st.length, 'line')
   if (picked?.take.free) sub = `Free clip · ${(picked.take.trim[1] - picked.take.trim[0]).toFixed(1)} s`
   else if (picked) {
     const len = picked.take.trim[1] - picked.take.trim[0]

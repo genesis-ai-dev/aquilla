@@ -12,6 +12,7 @@
 import type { ProjectStore } from './store'
 import { lineState, shortRef, type Line } from './types'
 import type { ProposedChange } from './agentApi'
+import { plural } from './words'
 
 export type DraftsCard = { kind: 'drafts'; title: string; lineIds: string[]; refs: string; state: 'open' | 'applied' | 'discarded'; undoLabel?: string; at: number }
 export type WordingCard = { kind: 'wording'; lineId: string; current: string; options: string[]; state: 'open' | 'applied' | 'discarded'; chosen?: number; undoLabel?: string; at: number }
@@ -112,11 +113,11 @@ export function think(store: ProjectStore, question: string, chapterId?: string)
 
   if (/next passage/.test(q)) {
     const next = nextPassage(store, chapterId)
-    if (!next) return { text: 'There’s no passage left with empty lines. Everything has words for a person to check.', steps: [`Read ${lines.length} lines`] }
+    if (!next) return { text: 'There’s no passage left with empty lines. Everything has words for a person to check.', steps: [`Read ${plural(lines.length, 'line')}`] }
     const ch = store.chapter(next.chapterId)
     return {
       text: `The next passage with empty lines is ${ch.title}. Here are its ${next.empty.length} empty line${next.empty.length > 1 ? 's' : ''} to draft; nothing changes until you apply.${blocked ? ` ${blocked}` : ''}`,
-      steps: [`Found the next passage: ${ch.title}`, `Found ${next.empty.length} empty lines`],
+      steps: [`Found the next passage: ${ch.title}`, `Found ${plural(next.empty.length, 'empty line')}`],
       card: { kind: 'drafts', title: `Add ${next.empty.length} AI draft${next.empty.length > 1 ? 's' : ''}`, lineIds: next.empty.map((l) => l.id), refs: refList(store, next.empty), state: 'open', at },
       follow: ['Check these drafts for consistent wording', 'What’s left to do in this project?'],
     }
@@ -125,11 +126,11 @@ export function think(store: ProjectStore, question: string, chapterId?: string)
   if (/draft|untranslated|empty/.test(q)) {
     const empty = lines.filter((l) => lineState(l) === 'empty')
     if (!empty.length) {
-      return { text: 'Every line here already has words, so there’s nothing for me to draft. I never write over a person’s translation; to see another wording for a line, ask about that line.', steps: [`Read ${lines.length} lines`] }
+      return { text: 'Every line here already has words, so there’s nothing for me to draft. I never write over a person’s translation; to see another wording for a line, ask about that line.', steps: [`Read ${plural(lines.length, 'line')}`] }
     }
     return {
       text: `I found ${empty.length} empty line${empty.length > 1 ? 's' : ''}. If you apply, each gets an AI draft (violet) for a person to check; nothing is validated. Lines that already have words are left alone.${blocked ? ` ${blocked}` : ''}`,
-      steps: [`Read ${lines.length} lines in ${store.project.name}`, `Found ${empty.length} empty lines`, 'Left every line with words alone'],
+      steps: [`Read ${plural(lines.length, 'line')} in ${store.project.name}`, `Found ${plural(empty.length, 'empty line')}`, 'Left every line with words alone'],
       card: { kind: 'drafts', title: `Add ${empty.length} AI draft${empty.length > 1 ? 's' : ''}`, lineIds: empty.map((l) => l.id), refs: refList(store, empty), state: 'open', at },
       follow: ['Check these drafts for consistent wording', 'Start the next passage'],
     }
@@ -161,9 +162,9 @@ export function think(store: ProjectStore, question: string, chapterId?: string)
     const name = chapter?.title ?? store.project.name
     return {
       text: flagged.length
-        ? `I checked ${scope.length} lines in ${name}. ${flagged.length} may need a look: ${flagged.slice(0, 3).map((l) => `${shortRef(store.chapter(l.chapterId), l)} (${finding(l)!.replace(/\.$/, '').toLowerCase()})`).join('; ')}. Nothing was changed.`
-        : `I checked ${scope.length} lines in ${name} and found nothing that stands out: no line left as the source, none much longer or shorter than its source. Nothing was changed.`,
-      steps: [`Read ${name} (${scope.length} lines)`, 'Compared each translation’s length with its source', `Found ${flagged.length} line${flagged.length === 1 ? '' : 's'} to look at`],
+        ? `I checked ${plural(scope.length, 'line')} in ${name}. ${flagged.length} may need a look: ${flagged.slice(0, 3).map((l) => `${shortRef(store.chapter(l.chapterId), l)} (${finding(l)!.replace(/\.$/, '').toLowerCase()})`).join('; ')}. Nothing was changed.`
+        : `I checked ${plural(scope.length, 'line')} in ${name} and found nothing that stands out: no line left as the source, none much longer or shorter than its source. Nothing was changed.`,
+      steps: [`Read ${name} (${plural(scope.length, 'line')})`, 'Compared each translation’s length with its source', `Found ${flagged.length} line${flagged.length === 1 ? '' : 's'} to look at`],
       follow: ['Show other ways to say ' + (flagged[0] ? shortRef(store.chapter(flagged[0].chapterId), flagged[0]) : '1:1'), 'What’s left to do in this project?'],
     }
   }
@@ -175,15 +176,15 @@ export function think(store: ProjectStore, question: string, chapterId?: string)
     const v = scope.filter((l) => lineState(l) === 'validated').length
     const e = scope.filter((l) => lineState(l) === 'empty').length
     return {
-      text: `A summary of what ${name} says needs the AI’s reading, which runs on a computer for now. What I can tell from here: ${name} has ${scope.length} lines; ${v} are validated and ${e} are still empty.`,
-      steps: [`Read ${name} (${scope.length} lines)`],
+      text: `A summary of what ${name} says needs the AI’s reading, which runs on a computer for now. What I can tell from here: ${name} has ${plural(scope.length, 'line')}; ${v} are validated and ${e} are still empty.`,
+      steps: [`Read ${name} (${plural(scope.length, 'line')})`],
       follow: ['What’s left to do in this project?'],
     }
   }
 
   if (/left|status|progress|to do/.test(q)) {
     const count = (s: string) => lines.filter((l) => lineState(l) === s).length
-    const parts = [`${count('validated')} of ${lines.length} lines are validated`, `${count('translated')} are translated but not validated yet`, `${count('ai')} are AI drafts to check`, `${count('empty')} are empty`]
+    const parts = [`${count('validated')} of ${plural(lines.length, 'line')} are validated`, `${count('translated')} are translated but not validated yet`, `${count('ai')} are AI drafts to check`, `${count('empty')} are empty`]
     return {
       text: `Here’s where ${store.project.name} stands. ${parts.join('; ')}. The quickest win is checking the lines that are translated but not validated yet.`,
       steps: [`Counted every line in ${Object.keys(store.project.files).length} file${Object.keys(store.project.files).length === 1 ? '' : 's'}`],

@@ -31,6 +31,7 @@ import {
   type Comment,
   threadsOf,
 } from './types'
+import { plural } from './words'
 
 // The project copy, its outbox and settings are kept through a ProjectPersistence (data/persistence.ts): the phone's
 // LiveStore when it is open, else key-value storage. On launch, waiting changes are laid back over the project copy,
@@ -971,7 +972,7 @@ export class ProjectStore {
   replaceTargets(items: { lineId: string; text: string }[]): Result & { count?: number } {
     if (!this.can('replace')) return { ok: false, reason: this.whyNot('replace') }
     if (items.length === 0) return { ok: false, reason: 'Tick at least one match.' }
-    this.record(`Replaced in ${items.length} lines`, items.map((i) => i.lineId))
+    this.record(`Replaced in ${plural(items.length, 'line')}`, items.map((i) => i.lineId))
     const at = this.now()
     for (const { lineId, text } of items) {
       const l = this.mustLine(lineId)
@@ -988,7 +989,7 @@ export class ProjectStore {
   importTranslation(items: { lineId: string; text: string }[], fileName: string): Result & { count?: number } {
     if (!this.can('editTranslation')) return { ok: false, reason: this.whyNot('editTranslation') }
     if (items.length === 0) return { ok: false, reason: 'Tick at least one line.' }
-    this.record(`Imported ${items.length} lines from ${fileName}`, items.map((i) => i.lineId))
+    this.record(`Imported ${plural(items.length, 'line')} from ${fileName}`, items.map((i) => i.lineId))
     const at = this.now()
     for (const { lineId, text } of items) {
       const l = this.mustLine(lineId)

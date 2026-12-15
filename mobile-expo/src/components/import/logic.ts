@@ -90,6 +90,4 @@ export function keepOrder(matches: RecMatch[], plays: Record<string, number>): n
   return placed.sort((a, b) => Number(plays[a.m.lineId!] === a.i) - Number(plays[b.m.lineId!] === b.i)).map((x) => x.i)
 }
 
-export function plural(n: number, one: string, many = `${one}s`) {
-  return `${n} ${n === 1 ? one : many}`
-}
+export { plural } from '../../data/words'

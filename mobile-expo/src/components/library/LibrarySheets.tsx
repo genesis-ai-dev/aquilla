@@ -16,7 +16,7 @@ import { BookOpen, Check, ChevronDown, ChevronUp, FileText, Gauge, Languages, Ma
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type RefObject } from 'react'
 import { Text, View } from 'react-native'
 import { clock, lengthLimitSec, sizeWords } from '../../data/audio'
-import type { Line } from '../../data/types'
+import { fileTitle, type Line } from '../../data/types'
 import { audio as nativeAudio, filePeaks, player, usePlayback } from '../../platform/audio'
 import { useAudio, useProject, useUi } from '../../state/app'
 import { LiveWave } from '../audio/Wave'
@@ -296,13 +296,13 @@ function PlaceStep({ sheetRef, id, onBack, startChapterId, onLine }: { sheetRef:
       <SearchBox value={query} onChange={setQuery} placeholder="Find a verse or words" />
       {q ? null : (
         <Button variant="ghost" size="sm" className="self-start" onPress={() => setPicking((x) => !x)}>
-          <Button.Label>{files.length > 1 ? chapter.title : `${file.book} · ${file.targetLanguage}`}</Button.Label>
+          <Button.Label>{files.length > 1 ? chapter.title : `${fileTitle(file)} · ${file.targetLanguage}`}</Button.Label>
           <Icon icon={picking ? ChevronUp : ChevronDown} size={17} tone="accent" />
         </Button>
       )}
       {picking && !q ? (
         files.map((f) => (
-          <Group key={f.id} label={files.length > 1 ? f.book : undefined}>
+          <Group key={f.id} label={files.length > 1 ? fileTitle(f) : undefined}>
             {f.chapterIds.map((cid) => (
               <Row key={cid} title={chapters[cid]?.title ?? cid} trailing={cid === chapterId ? <Icon icon={Check} tone="accent" /> : undefined} onPress={() => choose(cid)} />
             ))}

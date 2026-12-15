@@ -33,7 +33,7 @@ import {
 import { forwardRef, useImperativeHandle, useRef, useState, type ReactNode } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import type { ProjectStore } from '../../data/store'
-import { lineRef, lineState, shortRef, type PhoneSettings } from '../../data/types'
+import { fileTitle, lineRef, lineState, shortRef, type PhoneSettings } from '../../data/types'
 import { useApp, useProject, useUi } from '../../state/app'
 import { Icon } from '../Icon'
 import { ProgressBar } from '../ProgressBar'
@@ -81,8 +81,8 @@ export const FileSheets = forwardRef<FileSheetsHandle, { onReading: () => void }
   switch (steps.step) {
     case 'chapters': {
       const lines = file.chapterIds.reduce((n, c) => n + store.chapterLines(c, true).length, 0)
-      title = file.targetBook || file.book
-      sub = `${store.project.name}, ${lines.toLocaleString('en-US')} lines`
+      title = fileTitle(file)
+      sub = `${store.project.name}, ${plural(lines, 'line', 'lines')}`
       detents = [0.7, 1]
       body = <Chapters find={find} setFind={setFind} close={close} />
       footer = (
@@ -95,7 +95,7 @@ export const FileSheets = forwardRef<FileSheetsHandle, { onReading: () => void }
     }
     case 'menu':
       title = 'File options'
-      sub = file.targetBook || file.book
+      sub = fileTitle(file)
       detents = [0.7, 1]
       body = <FileMenu close={close} go={steps.go} onReading={onReading} />
       break

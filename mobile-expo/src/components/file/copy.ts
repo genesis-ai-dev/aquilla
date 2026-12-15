@@ -18,4 +18,4 @@ export function copyLines(lines: Line[], half: 'source' | 'target') {
   )
 }
 
-export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+export { plural } from '../../data/words'

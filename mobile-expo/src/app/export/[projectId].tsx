@@ -23,7 +23,7 @@ import { notify } from '../../components/toast'
 import { sizeWords } from '../../data/audio'
 import { byteSize, exportFile, type ExportedFile, type ExportFormat } from '../../data/export'
 import type { ProjectStore } from '../../data/store'
-import { lineState, type Line } from '../../data/types'
+import { fileTitle, lineState, type Line } from '../../data/types'
 import { shareFile } from '../../platform/files'
 import { useSession } from '../../state/app'
 
@@ -127,12 +127,12 @@ function Export({ store, name, startFile }: { store: ProjectStore; name: string;
   const share = async () => {
     if (!made || sharing) return
     setSharing(true)
-    const ok = await shareFile(made.fileName, made.contents, made.mimeType, scope === 'file' ? `${file.targetBook}, ${file.targetLanguage}` : name)
+    const ok = await shareFile(made.fileName, made.contents, made.mimeType, scope === 'file' ? `${fileTitle(file)}, ${file.targetLanguage}` : name)
     setSharing(false)
     if (!ok) notify('Couldn’t open the phone’s share sheet.')
   }
   const pickFile = () =>
-    choice.open({ title: 'Which file', value: file.id, options: files.map((f) => ({ key: f.id, label: f.book })) }, (k) => {
+    choice.open({ title: 'Which file', value: file.id, options: files.map((f) => ({ key: f.id, label: fileTitle(f) })) }, (k) => {
       setFileId(k)
       setChapters('all')
     })
@@ -142,7 +142,7 @@ function Export({ store, name, startFile }: { store: ProjectStore; name: string;
   return (
     <View className="flex-1 bg-background" style={{ paddingTop: insets.top }}>
       <Stack.Screen options={{ headerShown: false }} />
-      <Header sub={scope === 'file' ? `${file.book} · ${name}` : name} onBack={() => router.back()} />
+      <Header sub={scope === 'file' ? `${fileTitle(file)} · ${name}` : name} onBack={() => router.back()} />
       <ScrollBody>
         <Tabs value={scope} onValueChange={(v) => setScope(v as Scope)}>
           <Tabs.List className="w-full">
@@ -157,7 +157,7 @@ function Export({ store, name, startFile }: { store: ProjectStore; name: string;
         </Tabs>
         {scope === 'file' && files.length > 1 ? (
           <Group>
-            <Row icon={FileText} title="File" right={file.book} next onPress={pickFile} />
+            <Row icon={FileText} title="File" right={fileTitle(file)} next onPress={pickFile} />
           </Group>
         ) : null}
         <View className="gap-1.5">

@@ -31,9 +31,7 @@ export function day(at: number) {
   return new Date(at).toLocaleDateString('en', { day: 'numeric', month: 'short', year: new Date(at).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' })
 }
 
-export function plural(n: number, one: string, many: string) {
-  return `${n} ${n === 1 ? one : many}`
-}
+export { plural } from '../../data/words'
 
 export function bytes(b: number) {
   return b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : `${(b / 1e6).toFixed(1)} MB`

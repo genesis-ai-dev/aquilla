@@ -18,7 +18,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native'
 import { byteSize } from '../../data/export'
 import { matchTranslation, readTranslation, tickedAtFirst, type Matched, type ReadFile } from '../../data/importText'
 import type { ProjectStore } from '../../data/store'
-import { lineState } from '../../data/types'
+import { fileTitle, lineState } from '../../data/types'
 import { pickFiles } from '../../platform/files'
 import { useApp, useSession } from '../../state/app'
 import { openFile } from '../../state/open'
@@ -159,7 +159,7 @@ function ImportFlow({ store, projectId, startFile, onSub }: { store: ProjectStor
   const target = into ? store.project.files[into] : undefined
   const header = (
     <>
-      <ImportHeader title={step === 0 ? 'Import' : 'Import a translation'} sub={target ? `${target.book} · ${name}` : name} onBack={back} />
+      <ImportHeader title={step === 0 ? 'Import' : 'Import a translation'} sub={target ? `${fileTitle(target)} · ${name}` : name} onBack={back} />
       <StepBar steps={STEPS} at={step} />
     </>
   )
@@ -180,8 +180,8 @@ function ImportFlow({ store, projectId, startFile, onSub }: { store: ProjectStor
         <Card className="flex-row items-center gap-3.5">
           <Icon icon={Languages} size={24} tone="accent" />
           <View className="min-w-0 flex-1">
-            <Card.Title numberOfLines={1}>{`${fileName} → ${target.book}`}</Card.Title>
-            <Card.Description>{`${target.targetLanguage} · ${read?.verses.length ?? 0} lines read · ${bytes(size)}`}</Card.Description>
+            <Card.Title numberOfLines={1}>{`${fileName} → ${fileTitle(target)}`}</Card.Title>
+            <Card.Description>{`${target.targetLanguage} · ${plural(read?.verses.length ?? 0, 'line')} read · ${bytes(size)}`}</Card.Description>
           </View>
         </Card>
         <Group>
@@ -229,7 +229,7 @@ function ImportFlow({ store, projectId, startFile, onSub }: { store: ProjectStor
                 <Card className="gap-1.5">
                   <View className="flex-row items-center gap-2.5">
                     {same ? <Icon icon={Check} size={18} /> : <Checkbox isSelected={on} onSelectedChange={() => toggle(m.line.id)} />}
-                    <Text className="flex-1 font-sans text-base font-semibold leading-6 text-accent">{`${target.book} ${m.chapter}:${m.line.verse}`}</Text>
+                    <Text className="flex-1 font-sans text-base font-semibold leading-6 text-accent">{`${fileTitle(target)} ${m.chapter}:${m.line.verse}`}</Text>
                     <Text className={`font-sans text-sm leading-5 ${m.kind === 'different' ? 'text-warning' : 'text-muted'}`}>{matchWord(m)}</Text>
                   </View>
                   <Text className="font-sans text-sm leading-5 text-muted">{m.line.source}</Text>
@@ -297,7 +297,7 @@ function ImportFlow({ store, projectId, startFile, onSub }: { store: ProjectStor
                 <Row
                   key={f.id}
                   icon={FileText}
-                  title={f.book}
+                  title={fileTitle(f)}
                   sub={plural(f.chapterIds.length, 'chapter')}
                   right={into === f.id ? 'Chosen' : undefined}
                   next
@@ -343,7 +343,7 @@ function ImportFlow({ store, projectId, startFile, onSub }: { store: ProjectStor
               if (target) void openFile(session, ui, router, store, target.id, target.chapterIds[0])
             }}
           >
-            {`Open ${target?.book ?? 'it'}`}
+            {`Open ${target ? fileTitle(target) : 'it'}`}
           </Button>
         </Footer>
       ) : null}

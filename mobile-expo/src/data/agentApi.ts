@@ -14,6 +14,7 @@
 import { plain, splitLineId, lineIdOf } from './cells'
 import { request, uuidv7 } from './net'
 import { ServerError } from './server'
+import { plural } from './words'
 
 // ---------------------------------------------------------------- the wire (a subset of src/lib/agent/protocol.ts)
 
@@ -214,7 +215,7 @@ export class ServerAgent implements AgentBackend {
           emit({ kind: 'memory' })
           break
         case 'changeset.staged':
-          emit({ kind: 'step', text: `Prepared a bigger change (${(f as { cellCount: number }).cellCount} lines) to look over on a computer` })
+          emit({ kind: 'step', text: `Prepared a bigger change (${plural((f as { cellCount: number }).cellCount, 'line')}) to look over on a computer` })
           break
         case 'budget.exhausted':
           result.error = (f as { reason?: string }).reason === 'weekly_allowance' ? 'Your organization’s AI allowance for this week is used up.' : 'This question reached its spending limit, so it stopped.'

@@ -43,10 +43,11 @@ import { SyncStatus } from '../../components/SyncStatus'
 import { notify } from '../../components/toast'
 import { DELIVERS_NAME, ROLE_NAME } from '../../data/server'
 import type { ProjectStore } from '../../data/store'
-import { openThreads } from '../../data/types'
+import { fileTitle, openThreads } from '../../data/types'
 import { useApp, useSession } from '../../state/app'
 import { removeProjectRecordings } from '../../platform/audio'
 import { openFile } from '../../state/open'
+import { plural } from '../../data/words'
 
 type Item = { kind: 'group'; key: string; name: string; count: number; closed: boolean } | { kind: 'file'; key: string; fileId: string } | { kind: 'chapter'; key: string; fileId: string; chapterId: string }
 
@@ -263,7 +264,7 @@ function LinesCard({ store }: { store: ProjectStore }) {
     )
   const ready = ids.length - waiting.length
   const now = waiting.find((f) => store.fileState(f).kind === 'loading')
-  const name = now ? store.project.files[now]?.targetBook || store.project.files[now]?.book : undefined
+  const name = now ? (store.project.files[now] ? fileTitle(store.project.files[now]) : undefined) : undefined
   return (
     <Card className="gap-3">
       <View className="flex-row items-center gap-3">
@@ -311,7 +312,7 @@ function FileRow({ store, fileId, expanded, onOpen, onExpand, onMenu }: { store:
         <Icon icon={FileText} tone="accent" size={22} />
         <View className="min-w-0 flex-1">
           <Text className="font-sans text-base font-medium leading-6 text-foreground" numberOfLines={1}>
-            {f.targetBook || f.book}
+            {fileTitle(f)}
           </Text>
           <Text className={`font-sans text-sm leading-5 ${st.kind === 'failed' ? 'text-warning' : 'text-muted'}`} numberOfLines={2}>
             {sub}
@@ -352,7 +353,7 @@ function FileSheet({ sheet, store, fileId, onOpen }: { sheet: React.RefObject<Bo
   const f = fileId ? store?.project.files[fileId] : undefined
   const nums = f && store && fileId ? fileNumbers(store, fileId) : { v: 0, n: 0 }
   return (
-    <Sheet sheetRef={sheet} title={f ? f.targetBook || f.book : 'File'} sub={f ? `${nums.n} lines · ${f.chapterIds.length} ${f.chapterIds.length === 1 ? 'chapter' : 'chapters'}` : undefined}>
+    <Sheet sheetRef={sheet} title={f ? fileTitle(f) : 'File'} sub={f ? `${plural(nums.n, 'line')} · ${plural(f.chapterIds.length, 'chapter')}` : undefined}>
       {f && fileId ? (
         <Group>
           <Row

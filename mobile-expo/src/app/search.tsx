@@ -17,6 +17,7 @@ import { Hint } from '../components/rows'
 import { notify } from '../components/toast'
 import { previewReplace, search, type Replacement, type Run, type SearchOptions, type SearchResult } from '../data/search'
 import { useApp, useSession, useUi } from '../state/app'
+import { fileTitle } from '../data/types'
 
 const PAGE = 50
 type Tab = 'search' | 'passages' | 'replace' | 'bible'
@@ -108,7 +109,7 @@ export default function SearchPage() {
         <SearchField value={query} onChange={setQuery}>
           <SearchField.Group>
             <SearchField.SearchIcon />
-            <SearchField.Input placeholder={tab === 'replace' ? 'Find' : `Search ${file.book}`} autoFocus />
+            <SearchField.Input placeholder={tab === 'replace' ? 'Find' : `Search ${fileTitle(file)}`} autoFocus />
             <SearchField.ClearButton />
           </SearchField.Group>
         </SearchField>
@@ -191,12 +192,12 @@ export default function SearchPage() {
                   ))}
                 </View>
               ) : (
-                <Hint icon={TextSearch}>{tab === 'search' ? `Type to search ${file.book}, in the source and the translation.` : 'Type what to find, then what to put in its place.'}</Hint>
+                <Hint icon={TextSearch}>{tab === 'search' ? `Type to search ${fileTitle(file)}, in the source and the translation.` : 'Type what to find, then what to put in its place.'}</Hint>
               )}
             </View>
           ) : (
             <Text className="px-5 pb-2 pt-1 font-sans text-sm font-medium leading-5 text-muted">
-              {tab === 'search' ? `${plural(count, 'match', 'matches')} in ${file.book}` : `${plural(count, 'line', 'lines')} would change`}
+              {tab === 'search' ? `${plural(count, 'match', 'matches')} in ${fileTitle(file)}` : `${plural(count, 'line', 'lines')} would change`}
             </Text>
           )}
           <LegendList

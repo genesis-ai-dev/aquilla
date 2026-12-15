@@ -1164,6 +1164,18 @@ const TOOL_SPECS: McpToolSpec[] = [
                 description:
                   'Required lane id (lanes.id from get_project). A language tag is not accepted.',
               },
+              externalAiDraft: {
+                type: 'object',
+                description:
+                  'Optional external AI-draft attribution so AI-generated translations land ' +
+                  'with aiDrafted = true for human review (server builds canonical mode = "agent" provenance).',
+                properties: {
+                  model: { type: 'string', description: 'Model identifier (1-120 chars).' },
+                  provider: { type: 'string', description: 'Optional provider/pipeline name (1-80 chars).' },
+                },
+                required: ['model'],
+                additionalProperties: false,
+              },
             },
             required: ['cellId', 'fileId', 'value', 'laneId'],
             additionalProperties: false,
@@ -1620,6 +1632,12 @@ const TOOL_SPECS: McpToolSpec[] = [
           description:
             'USFM only: drop book-name/title/TOC/introduction front matter cells. Defaults to the ' +
             "project's importExcludeFrontMatter setting (the response echoes the effective value).",
+        },
+        virtual: {
+          type: 'boolean',
+          description:
+            'When true, store source cells solely in the R2 virtual revision manifest ' +
+            '(zero Postgres source cell rows written; single file.revision event). Recommended for bulk imports.',
         },
         changesetId: { type: 'string', description: 'Optional client-supplied UUIDv7 for idempotency.' },
       },

@@ -142,12 +142,21 @@ export class ProjectDb {
   }
 
   /** Keep on this phone → off. */
+  /**
+   * Keep on this phone → off. The rows go at once; the events that held them stay in LiveStore's log until the next
+   * app start, which rebuilds the log without them (sync/compact.ts: the copy is then really gone from the phone).
+   */
   removeCopy() {
-    this.store.commit(events.copyRemoved({ scope: this.scope }))
+    this.store.commit(events.copyRemoved({ scope: this.scope }), events.kvSet({ scope: PHONE_SCOPE, key: COMPACT_SOON, value: '1' }))
   }
 }
 
 /** The phone's one LiveStore, once open (sync/install.ts); none in tests that don't open one, or if it failed. */
+/** Rows about the database itself, not a project. */
+export const PHONE_SCOPE = '_phone'
+/** Set when a copy is removed: the next start rebuilds the log so the removed copy's events are deleted too. */
+export const COMPACT_SOON = 'compactSoon'
+
 export class LocalDb {
   constructor(readonly store: PhoneStore) {}
   forProject(username: string, projectId: string): ProjectDb {

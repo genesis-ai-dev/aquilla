@@ -53,8 +53,8 @@ const PHONE_FONT = Platform.OS === 'ios' ? 'System' : 'sans-serif'
 export function createApp(): App {
   setSocketOpener(openSocket)
   // The phone's LiveStore opens in the background; a project opened before it's ready waits for it (sync/projectDb.ts)
-  startPhoneDb()
   const { storage, kept } = openDeviceStorage()
+  startPhoneDb(storage)
   // Waveforms: worked out once and kept on the phone (data/peaks.ts), decoded natively a few kilobytes at a time;
   // Data saver never fetches a recording just to draw it on a metered network (the server's stored copy still is)
   const holdingBack = () => combineDataSaver(session.project?.settings.saveMobileData ?? session.prefs.saveMobileData, phoneData.get()).holdBack

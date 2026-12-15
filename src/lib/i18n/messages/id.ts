@@ -1024,6 +1024,8 @@ export const id: Catalog = {
   "editor.batchFile.allAlreadyValidated": {"forms":{"other":"Semua {count} sel di sini sudah divalidasi."},"countVar":"count"},
   "editor.batchFile.confirmDraft": "Buat draf",
   "editor.batchBooks.section": "Kitab",
+  "editor.batchBooks.remaining": "Masih perlu dikerjakan setelah validasi ({count})",
+  "editor.batchBooks.selectedCount": "Sel yang memenuhi syarat dipilih ({count})",
   "editor.batchBooks.goToCell": "Buka sel",
   "editor.batchBooks.workInBook": "{name} masih perlu dikerjakan",
   "editor.batchBooks.afterImport": "Validasi kitab yang diimpor",

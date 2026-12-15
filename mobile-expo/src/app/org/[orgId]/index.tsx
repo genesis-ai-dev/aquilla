@@ -5,7 +5,8 @@
 
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Button, Card, Tabs } from 'heroui-native'
-import { Archive, CheckCheck, ClipboardList, FilePlus, FolderInput, Layers, Mic, Pencil, Settings, Trash2, UserPlus, Users, X } from 'lucide-react-native'
+import { CloseButton } from '../../../components/CloseButton'
+import { Archive, CheckCheck, ClipboardList, FilePlus, FolderInput, Layers, Mic, Pencil, Settings, Trash2, UserPlus, Users } from 'lucide-react-native'
 import { useEffect, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { Icon } from '../../../components/Icon'
@@ -109,9 +110,7 @@ function Overview({ orgId, members, work, workError }: { orgId: string; members?
               <Card.Title className="leading-6">Getting started</Card.Title>
               <Text className="font-sans text-sm leading-5 text-muted">{`${done} of ${steps.length} done`}</Text>
             </View>
-            <Button size="sm" variant="ghost" isIconOnly accessibilityLabel="Hide" onPress={() => session.setPrefs({ hiddenGettingStarted: [...(session.prefs.hiddenGettingStarted ?? []), orgId] })}>
-              <Icon icon={X} />
-            </Button>
+            <CloseButton accessibilityLabel="Hide" onPress={() => session.setPrefs({ hiddenGettingStarted: [...(session.prefs.hiddenGettingStarted ?? []), orgId] })} />
           </View>
           {steps.map((s) => (
             <Pressable key={s.label} disabled={s.done} onPress={s.go} className="min-h-12 flex-row items-center gap-3">

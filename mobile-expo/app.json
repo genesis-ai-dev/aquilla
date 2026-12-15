@@ -10,7 +10,10 @@
     "ios": {
       "bundleIdentifier": "com.frontierrnd.aquilla.expo",
       "icon": "./assets/images/icon.png",
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Aquilla records your voice when you record a line or a chapter."
+      }
     },
     "android": {
       "package": "com.frontierrnd.aquilla.expo",
@@ -86,7 +89,7 @@
       "reactCompiler": true
     },
     "runtimeVersion": {
-      "policy": "appVersion"
+      "policy": "fingerprint"
     },
     "updates": {
       "url": "https://u.expo.dev/070c6882-30c8-4205-be94-586a20cabe38"

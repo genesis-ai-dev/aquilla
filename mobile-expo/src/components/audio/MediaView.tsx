@@ -11,6 +11,7 @@
 import { useRouter } from 'expo-router'
 import { useThemeColor } from 'heroui-native'
 import { Check, ChevronLeft, ChevronRight, Crop, Layers, Link, Mic, MoveHorizontal, Pause, Play, Redo2, Scissors, Timer, Trash2, Undo2, Unlink, X } from 'lucide-react-native'
+import { CloseButton } from '../CloseButton'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -495,9 +496,7 @@ function HistoryCard({ history, onUndo, onRedo, onClose }: { history: History; o
         {btn(Undo2, 'Undo', history.done.length > 0, onUndo)}
         {btn(Redo2, 'Redo', history.undone.length > 0, onRedo)}
         <View className="flex-1" />
-        <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} className="h-9 w-9 items-center justify-center">
-          <Icon icon={X} size={16} />
-        </Pressable>
+        <CloseButton onPress={onClose} />
       </View>
       {recent.length === 0 ? (
         <Text className="ml-2.5 mt-0.5 font-sans text-xs leading-4 text-muted">No timeline changes yet.</Text>

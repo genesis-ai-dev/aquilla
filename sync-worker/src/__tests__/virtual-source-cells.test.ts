@@ -261,6 +261,26 @@ describe('AQU-2459 Phase B: pure virtual source cells', () => {
       pairedValue: 'La terre était informe et vide.',
     })
 
+    // Target-side search on a virtual file must report each cell's real 1-based
+    // visible row position from the manifest (not Postgres's fallback `1`).
+    const targetSearchRes = await handleSearchReadRequest(
+      new Request(`https://x/api/v1/projects/${PROJECT}/search?q=informe&side=target&fileId=${FILE_GEN}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      env,
+    )
+    expect(targetSearchRes?.status).toBe(200)
+    const targetSearchBody = (await targetSearchRes!.json()) as {
+      results: Array<{ cellId: string; side: string; position: number | null }>
+    }
+    expect(targetSearchBody.results).toEqual([
+      expect.objectContaining({
+        cellId: v2.cellId,
+        side: 'target',
+        position: 3,
+      }),
+    ])
+
     const byRefRes = await handleCellsByRefRequest(
       new Request(`https://x/api/v1/projects/${PROJECT}/cells/by-ref?files=${FILE_GEN}&refs=${encodeURIComponent('GEN 1:1')}`, {
         headers: { Authorization: `Bearer ${token}` },

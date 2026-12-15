@@ -199,7 +199,8 @@ async function main(): Promise<void> {
   }
 
   const commit = spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).stdout.trim()
-  const next = plan(await previousManifest(), filmed, { at: new Date().toISOString(), commit, base: PUBLIC_BASE })
+  const appVersion = process.env.TUTORIALS_APP_VERSION?.trim() || undefined
+  const next = plan(await previousManifest(), filmed, { at: new Date().toISOString(), commit, base: PUBLIC_BASE, appVersion })
   const manifestFile = path.join(PUBLISH_DIR, "videos.json")
   writeFileSync(manifestFile, JSON.stringify(next.manifest, null, 2) + "\n")
 

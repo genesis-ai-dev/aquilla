@@ -2,36 +2,35 @@ name: Tutorial videos
 
 # Films the tutorial videos against a local stack, as the e2e suite runs, and
 # publishes the ones that changed to the docs bucket with videos.json
-# (docs/TUTORIAL-VIDEOS.md, AQU-552). The help site reads videos.json; nothing
-# here touches the app, its database or its deploy.
+# (docs/TUTORIAL-VIDEOS.md, AQU-552).
 #
-# Run by hand only, for now. Once a run from this page has gone green and its
-# videos have been looked at, add the schedule below so the videos follow the
-# app each night; a schedule added before that would fail unseen every night.
-#
-#   schedule:
-#     - cron: "10 20 * * *" # 20:10 UTC, when the fewest partners are at work
-#
-# A night that films nothing new uploads nothing. A video whose take fails is
-# left out and the film that is up stays up; the run goes red and says which.
+# Prod-truth lockstep (Stage 3):
+#   - Scheduled runs (20:10 UTC daily, gated by vars.TUTORIALS_AUTO_ENABLED == 'true'
+#     and vars.FLEET_PAUSED != 'true') resolve the live verified production calver
+#     from https://aquilla.app/version.json, check out that exact tagged commit,
+#     film only what changed, publish to R2, and dispatch `tutorials-published` to
+#     genesis-ai-dev/aquilla-courses so durations and all 18 localized VTT tracks
+#     re-sync and redeploy automatically.
+#   - A run that films nothing new uploads nothing. A video whose take fails is
+#     left out and the film that is up stays up; the run goes red and alerts Discord.
 #
 # Secrets (Settings → Secrets and variables → Actions):
 #   OPENROUTER_API_KEY                         unified voice key (default when set;
 #                                              uses microsoft/mai-voice-2.1 with
-#                                              en-US-Harper:MAI-Voice-2.1 in
-#                                              uncompressed PCM; override via
-#                                              TUTORIAL_OPENROUTER_MODEL/VOICE).
-#   GEMINI_API_KEY                             direct Google Gemini TTS fallback,
-#                                              from a project with billing on.
-#   ELEVENLABS_API_KEY, ELEVENLABS_VOICE_ID   direct ElevenLabs fallback. With no
-#                                              voice key, videos are filmed and
-#                                              published with captions only.
-#   TUTORIALS_R2_TOKEN                         a Cloudflare API token that can
-#                                              write objects in the aquilla-docs
-#                                              bucket and nothing else. Only
-#                                              read when `publish` is ticked.
+#                                              en-US-Harper:MAI-Voice-2.1 in PCM,
+#                                              0.90x ESL-friendly speech tempo).
+#   GEMINI_API_KEY                             direct Google Gemini TTS fallback.
+#   ELEVENLABS_API_KEY, ELEVENLABS_VOICE_ID    direct ElevenLabs fallback.
+#   TUTORIALS_R2_TOKEN                         Cloudflare API token with write access
+#                                              to the aquilla-docs R2 bucket.
+#   COURSES_DISPATCH_TOKEN                     (optional) PAT / App token with
+#                                              contents:write on aquilla-courses to
+#                                              trigger immediate caption sync & deploy.
+#   DISCORD_WEBHOOK_URL                        (optional) #aquilla-bots notification hook.
 
 on:
+  schedule:
+    - cron: "10 20 * * *"
   workflow_dispatch:
     inputs:
       only:
@@ -41,6 +40,10 @@ on:
         description: Upload the videos that changed, and videos.json
         type: boolean
         default: false
+      pin_prod:
+        description: Film against the verified live production calver tag from aquilla.app/version.json
+        type: boolean
+        default: true
 
 # One run at a time: two would both write videos.json.
 concurrency:
@@ -52,32 +55,112 @@ permissions:
 
 jobs:
   film:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (vars.TUTORIALS_AUTO_ENABLED == 'true' && vars.FLEET_PAUSED != 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      - name: Resolve verified live production release
+        id: prod
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PIN_PROD: ${{ github.event_name == 'schedule' && 'true' || inputs.pin_prod }}
+        run: |
+          set -euo pipefail
+          if [ "$PIN_PROD" != "true" ]; then
+            echo "ref=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+            echo "calver=" >> "$GITHUB_OUTPUT"
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          node -e '
+            const fs = require("node:fs");
+            const CALVER = /^20\d{2}\.\d{2}\.\d{2}\.\d{2}$/;
+            async function run() {
+              const vres = await fetch("https://aquilla.app/version.json", { signal: AbortSignal.timeout(15000) });
+              if (!vres.ok) throw new Error("version.json returned " + vres.status);
+              const live = await vres.json();
+              const liveSha = String(live.sha || "").toLowerCase();
+              if (!/^[0-9a-f]{7,40}$/.test(liveSha)) throw new Error("unusable version.json sha");
+
+              const headers = {
+                accept: "application/vnd.github+json",
+                "x-github-api-version": "2022-11-28",
+                "user-agent": "aquilla-tutorials-workflow",
+              };
+              if (process.env.GH_TOKEN) headers.authorization = "Bearer " + process.env.GH_TOKEN;
+
+              const gh = async (p) => {
+                const r = await fetch("https://api.github.com" + p, { headers, signal: AbortSignal.timeout(20000) });
+                if (!r.ok) throw new Error(p + " returned " + r.status);
+                return r.json();
+              };
+
+              const refs = await gh(`/repos/${process.env.GITHUB_REPOSITORY}/git/matching-refs/tags/20`);
+              const candidates = refs
+                .map((r) => ({ tag: r.ref.replace("refs/tags/", ""), obj: r.object }))
+                .filter((r) => CALVER.test(r.tag))
+                .sort((a, b) => (a.tag < b.tag ? 1 : -1))
+                .slice(0, 60);
+
+              let calver = "";
+              let fullSha = "";
+              for (const c of candidates) {
+                let commit = c.obj.sha;
+                if (c.obj.type === "tag") commit = (await gh(`/repos/${process.env.GITHUB_REPOSITORY}/git/tags/${c.obj.sha}`)).object.sha;
+                if (commit.toLowerCase().startsWith(liveSha) || liveSha.startsWith(commit.toLowerCase())) {
+                  calver = c.tag;
+                  fullSha = commit.toLowerCase();
+                  break;
+                }
+              }
+
+              const out = process.env.GITHUB_OUTPUT;
+              if (!calver) {
+                console.log("Live commit " + liveSha.slice(0, 7) + " has no verified calver tag yet; skipping.");
+                fs.appendFileSync(out, "skip=true\nref=\ncalver=\n");
+                return;
+              }
+              console.log("Resolved live production release " + calver + " (" + fullSha.slice(0, 9) + ")");
+              fs.appendFileSync(out, `skip=false\nref=${fullSha}\ncalver=${calver}\n`);
+            }
+            run().catch((e) => { console.error(e); process.exit(1); });
+          '
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.prod.outputs.skip != 'true'
+        with:
+          ref: ${{ steps.prod.outputs.ref || github.sha }}
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.prod.outputs.skip != 'true'
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        if: steps.prod.outputs.skip != 'true'
         with:
           node-version: 22
           cache: pnpm
 
       - name: Install workspace dependencies
+        if: steps.prod.outputs.skip != 'true'
         run: |
           pnpm install --frozen-lockfile
           pnpm --dir auth-worker install --frozen-lockfile
           pnpm --dir sync-worker install --frozen-lockfile
 
       - uses: ./.github/actions/playwright-chromium
+        if: steps.prod.outputs.skip != 'true'
 
       # The recorder's stack reads and writes a local Postgres (e2e/README.md).
       - name: Start the e2e Postgres
+        if: steps.prod.outputs.skip != 'true'
         run: bash scripts/hetzner-ci/ensure-e2e-runtime.sh
 
       # compose.ts puts each video together with ffmpeg.
       - name: Install ffmpeg
+        if: steps.prod.outputs.skip != 'true'
         run: |
           if ! command -v ffmpeg >/dev/null; then
             sudo apt-get update -q
@@ -85,23 +168,75 @@ jobs:
           fi
 
       - name: Say, film and put together the videos
+        id: run_tutorials
+        if: steps.prod.outputs.skip != 'true'
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           TUTORIAL_OPENROUTER_MODEL: ${{ vars.TUTORIAL_OPENROUTER_MODEL }}
           TUTORIAL_OPENROUTER_VOICE: ${{ vars.TUTORIAL_OPENROUTER_VOICE }}
+          TUTORIAL_SPEECH_TEMPO: ${{ vars.TUTORIAL_SPEECH_TEMPO }}
+          TUTORIALS_APP_VERSION: ${{ steps.prod.outputs.calver }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           ELEVENLABS_VOICE_ID: ${{ secrets.ELEVENLABS_VOICE_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ inputs.publish && secrets.TUTORIALS_R2_TOKEN || '' }}
+          CLOUDFLARE_API_TOKEN: ${{ (github.event_name == 'schedule' || inputs.publish) && secrets.TUTORIALS_R2_TOKEN || '' }}
           CLOUDFLARE_ACCOUNT_ID: 6a80496d1e59948a9cbaa3c643ba81d7
           ONLY: ${{ inputs.only }}
-          PUBLISH: ${{ inputs.publish && '--publish' || '' }}
-        run: pnpm tutorials ${ONLY:+--only "$ONLY"} $PUBLISH
+          PUBLISH: ${{ (github.event_name == 'schedule' || inputs.publish) && '--publish' || '' }}
+        run: |
+          set -o pipefail
+          pnpm tutorials ${ONLY:+--only "$ONLY"} --strict-quality $PUBLISH | tee "$RUNNER_TEMP/tutorials.log"
+          published=$(grep -c '^\[tutorials\] published ' "$RUNNER_TEMP/tutorials.log" || true)
+          echo "published_count=$published" >> "$GITHUB_OUTPUT"
+
+      # Immediately trigger aquilla-courses to update durations + re-stamp all 18 localized VTTs.
+      - name: Notify aquilla-courses to sync captions & durations
+        if: >-
+          success() &&
+          steps.prod.outputs.skip != 'true' &&
+          steps.run_tutorials.outputs.published_count != '0' &&
+          secrets.COURSES_DISPATCH_TOKEN != ''
+        env:
+          GH_TOKEN: ${{ secrets.COURSES_DISPATCH_TOKEN }}
+          CALVER: ${{ steps.prod.outputs.calver }}
+          COUNT: ${{ steps.run_tutorials.outputs.published_count }}
+        run: |
+          curl -fsSL -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/genesis-ai-dev/aquilla-courses/dispatches" \
+            -d "{\"event_type\":\"tutorials-published\",\"client_payload\":{\"appVersion\":\"$CALVER\",\"publishedCount\":$COUNT}}"
+
+      - name: Notify Discord on publish or failure
+        if: >-
+          always() &&
+          steps.prod.outputs.skip != 'true' &&
+          secrets.DISCORD_WEBHOOK_URL != '' &&
+          (failure() || steps.run_tutorials.outputs.published_count != '0')
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          JOB_STATUS: ${{ job.status }}
+          CALVER: ${{ steps.prod.outputs.calver || github.sha }}
+          COUNT: ${{ steps.run_tutorials.outputs.published_count || '0' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "$JOB_STATUS" = "success" ]; then
+            msg="🎬 **Aquilla Tutorials:** published **$COUNT** updated video(s) for \`$CALVER\`. Courses caption/duration sync triggered. (<$RUN_URL>)"
+          else
+            msg="⚠️ **Aquilla Tutorials BLOCKED** on \`$CALVER\`: one or more tutorial takes failed (previous live videos were preserved on R2). Inspect trace: <$RUN_URL>"
+          fi
+          node -e '
+            fetch(process.env.WEBHOOK, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ content: process.env.MSG }),
+            }).catch(() => {});
+          ' MSG="$msg"
 
       # The videos, their captions and videos.json, to look at before the first
       # publish and whenever a run is not published.
       - name: Keep the videos with the run
-        if: always()
+        if: always() && steps.prod.outputs.skip != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: tutorial-videos-${{ github.run_id }}
@@ -110,7 +245,7 @@ jobs:
           retention-days: 14
 
       - name: Keep the takes' traces on failure
-        if: failure()
+        if: failure() && steps.prod.outputs.skip != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: tutorial-takes-${{ github.run_id }}

@@ -15,8 +15,8 @@ const VOICE_INDEX = path.resolve(__dirname, "../../../.video-staging/tutorials/v
 /** Mirrors M_PROJECT_ID in auth-worker/src/routes/marketing-seed.ts. */
 const DEMO_PROJECT = "demo-john"
 
-/** Natural breath after a line, so beats connect smoothly without feeling choppy. */
-const BREATH_MS = 260
+/** Calm breath after each line so ESL learners can read captions and absorb the UI step. */
+const BREATH_MS = 750
 
 /** Tutorials are filmed at TAKE's size and the composer enlarges the take to
  * fill the frame (scripts/tutorials/compose.ts). Asking for more pixels from
@@ -50,10 +50,10 @@ function loadVoice(): VoiceIndex["lines"] {
   return (JSON.parse(readFileSync(VOICE_INDEX, "utf-8")) as VoiceIndex).lines
 }
 
-/** About 2.6 words a second, the pace of the voice, for a line not said yet. */
+/** About 2.2 words a second, matching our calmer ESL-friendly voice pace, for a line not said yet. */
 export function guessSpokenMs(text: string): number {
   const words = text.trim().split(/\s+/).length
-  return Math.round(600 + (words / 2.6) * 1000)
+  return Math.round(700 + (words / 2.2) * 1000)
 }
 
 /**

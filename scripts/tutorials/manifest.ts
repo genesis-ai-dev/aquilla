@@ -21,9 +21,11 @@ export interface VideoEntry {
   captions: string
   durationSeconds: number
   voiced: boolean
-  /** When this film was made, and from which commit of the app. */
+  /** When this film was made, and from which commit/release of the app. */
   filmedAt: string
   commit: string
+  /** Optional verified production calver tag (e.g. `2026.12.14.04`) when filmed against live prod. */
+  appVersion?: string
   look: string
   script: string
   frame: number
@@ -37,7 +39,7 @@ export interface VideoManifest {
   videos: VideoEntry[]
 }
 
-export type Filmed = Omit<VideoEntry, "src" | "poster" | "captions" | "filmedAt" | "commit">
+export type Filmed = Omit<VideoEntry, "src" | "poster" | "captions" | "filmedAt" | "commit" | "appVersion">
 
 export function addresses(base: string, id: string, language: string): Pick<VideoEntry, "src" | "poster" | "captions"> {
   const root = `${base.replace(/\/$/, "")}/${id}/${id}`
@@ -68,7 +70,7 @@ export interface Plan {
 export function plan(
   previous: VideoManifest | null,
   filmed: readonly Filmed[],
-  now: { at: string; commit: string; base: string },
+  now: { at: string; commit: string; base: string; appVersion?: string },
 ): Plan {
   const before = new Map((previous?.videos ?? []).map((video) => [video.id, video]))
   const publish: Plan["publish"] = []
@@ -77,7 +79,13 @@ export function plan(
     const why = whyPublish(before.get(film.id), film)
     if (!why) continue
     publish.push({ id: film.id, why })
-    videos.set(film.id, { ...film, ...addresses(now.base, film.id, film.language), filmedAt: now.at, commit: now.commit })
+    videos.set(film.id, {
+      ...film,
+      ...addresses(now.base, film.id, film.language),
+      filmedAt: now.at,
+      commit: now.commit,
+      ...(now.appVersion ? { appVersion: now.appVersion } : {}),
+    })
   }
   return {
     manifest: { version: 1, generatedAt: now.at, base: now.base, videos: [...videos.values()] },

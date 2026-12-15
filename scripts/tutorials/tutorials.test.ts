@@ -8,6 +8,7 @@ import { plan, whyPublish, type Filmed, type VideoEntry } from "./manifest"
 import { auditPacing, auditScreenLeaks } from "./quality"
 import {
   DEFAULT_OPENROUTER_MODEL,
+  DEFAULT_SPEECH_TEMPO,
   DEFAULT_TTS_STYLE,
   defaultOpenRouterVoice,
   elevenLabsPayload,
@@ -20,6 +21,7 @@ import {
   openRouterSupportsInstructions,
   parseSilences,
   pcmToWav,
+  resolveSpeechTempo,
   resolveTtsStyle,
   speaker,
   speechToWav,
@@ -113,11 +115,11 @@ describe("tutorial videos", () => {
     expect(first.manifest.videos[0].captions).toMatch(/translate-a-verse\.en\.vtt$/)
 
     // Next night: one video's screens changed; the other was not filmed at all.
-    const later = { ...now, at: "2026-11-18T20:00:00.000Z", commit: "def5678" }
+    const later = { ...now, at: "2026-11-18T20:00:00.000Z", commit: "def5678", appVersion: "2026.11.18.01" }
     const second = plan(first.manifest, [{ ...film, look: "cccc" }], later)
     expect(second.publish).toEqual([{ id: "translate-a-verse", why: "its screens changed" }])
     const [translate, validate] = second.manifest.videos
-    expect(translate).toMatchObject({ look: "cccc", commit: "def5678", filmedAt: later.at })
+    expect(translate).toMatchObject({ look: "cccc", commit: "def5678", filmedAt: later.at, appVersion: "2026.11.18.01" })
     expect(validate).toEqual(first.manifest.videos[1])
   })
 
@@ -326,7 +328,7 @@ describe("tutorial videos", () => {
     expect(orDefault).toMatchObject({
       model: "microsoft/mai-voice-2.1",
       voice: "openrouter:en-US-Harper:MAI-Voice-2.1",
-      style: "",
+      style: `tempo=${DEFAULT_SPEECH_TEMPO}`,
       extension: "wav",
       sayAs: { Aquilla: "Akwilla" },
     })
@@ -338,6 +340,7 @@ describe("tutorial videos", () => {
       OPENROUTER_API_KEY: "sk-or-test",
       TUTORIAL_OPENROUTER_MODEL: "google/gemini-3.8-flash-tts",
       TUTORIAL_TTS_STYLE: "Warm teammate.",
+      TUTORIAL_SPEECH_TEMPO: "1",
     })
     expect(orGemini).toMatchObject({
       model: "google/gemini-3.8-flash-tts",
@@ -345,6 +348,10 @@ describe("tutorial videos", () => {
       style: "Warm teammate.",
     })
     expect(spokenText("Welcome to Aquilla.", orGemini!.sayAs)).toBe("Welcome to uh-KWIL-uh.")
+
+    expect(resolveSpeechTempo(undefined)).toBe(DEFAULT_SPEECH_TEMPO)
+    expect(resolveSpeechTempo("0.85")).toBe(0.85)
+    expect(() => resolveSpeechTempo("0.2")).toThrow()
 
     const forcedGemini = speaker({
       OPENROUTER_API_KEY: "sk-or-test",
@@ -359,6 +366,9 @@ describe("tutorial videos", () => {
   it("detects unusually long TTS takes and post-pause trailing hallucination artifacts", () => {
     expect(maxReasonableSpeechMs("Here's how to translate a verse.")).toBeLessThan(3390)
     expect(maxReasonableSpeechMs("Here's how to translate a verse.")).toBeGreaterThan(1800)
+    expect(maxReasonableSpeechMs("Here's how to translate a verse.", 0.9)).toBeGreaterThan(
+      maxReasonableSpeechMs("Here's how to translate a verse.", 1),
+    )
 
     const sampleStderr =
       "[silencedetect @ 0x1] silence_start: 1.55\n[silencedetect @ 0x1] silence_end: 2.35 | silence_duration: 0.80\n"

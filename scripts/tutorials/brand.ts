@@ -31,7 +31,7 @@ export const BRAND = {
  * layout should film every video again; a change that only makes new films
  * look better leaves it, and each video picks it up when it is next filmed.
  */
-export const FRAME = 2
+export const FRAME = 3
 
 /** The finished video, 16:9. */
 export const CANVAS = { width: 1920, height: 1080, fps: 30 } as const

@@ -28,7 +28,24 @@ import type { TutorialDef } from "../../e2e/recordings/tutorials/catalog"
 import { mediaMs } from "./compose"
 
 export const DEFAULT_TTS_STYLE =
-  "Speak in a warm, natural, conversational tone, like a friendly teammate showing someone around an app over their shoulder. Keep a relaxed, steady pace with natural phrasing and gentle warmth, never robotic, rushed, or announcer-like."
+  "Speak in a warm, clear, unhurried conversational tone, like a friendly teammate showing someone around an app over their shoulder. Enunciate clearly at a calm, ESL-friendly pace with natural phrasing and gentle warmth, never robotic, rushed, or announcer-like."
+
+/**
+ * Gentle, pitch-preserving playback tempo applied during WAV post-processing
+ * (ffmpeg `atempo`). Default 0.90 brings MAI-Voice-2.1 from ~165 WPM down to
+ * ~145 WPM (and ~130 WPM with inter-line breath pauses) for ESL clarity while
+ * staying completely natural for native speakers. Override with TUTORIAL_SPEECH_TEMPO.
+ */
+export const DEFAULT_SPEECH_TEMPO = 0.9
+
+export function resolveSpeechTempo(raw = process.env.TUTORIAL_SPEECH_TEMPO): number {
+  if (!raw?.trim()) return DEFAULT_SPEECH_TEMPO
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value < 0.5 || value > 2.0) {
+    throw new Error(`Invalid TUTORIAL_SPEECH_TEMPO "${raw}" (expected a number between 0.5 and 2.0)`)
+  }
+  return value
+}
 
 export interface SpeechContext {
   previousText?: string
@@ -112,8 +129,9 @@ export function speechToWav(bytes: Buffer, labelledRate: number): Buffer {
 }
 
 /** Upper bound for normal speech length; longer takes usually contain a hallucinated tail. */
-export function maxReasonableSpeechMs(text: string): number {
-  return Math.max(2400, text.length * 80 + 500)
+export function maxReasonableSpeechMs(text: string, tempo = 1): number {
+  const safeTempo = Number.isFinite(tempo) && tempo > 0 ? tempo : 1
+  return Math.round(Math.max(2400, text.length * 80 + 500) / safeTempo)
 }
 
 export interface SilenceSpan {
@@ -144,9 +162,9 @@ export function hasTrailingArtifact(spans: readonly SilenceSpan[], totalSec: num
 }
 
 /** Checks a trimmed WAV for TTS tail hallucinations so we can automatically retry. */
-function detectSpeechDefect(file: string, text: string): string | null {
+function detectSpeechDefect(file: string, text: string, tempo = 1): string | null {
   const durMs = mediaMs(file)
-  const maxMs = maxReasonableSpeechMs(text)
+  const maxMs = maxReasonableSpeechMs(text, tempo)
   if (durMs > maxMs) {
     return `unusually long take (${(durMs / 1000).toFixed(2)}s > ${(maxMs / 1000).toFixed(2)}s expected)`
   }
@@ -158,26 +176,30 @@ function detectSpeechDefect(file: string, text: string): string | null {
   }
   return null
 }
-/** Trims leading/trailing silence and writes a clean WAV with soft fade edges. */
-function trimSilenceToWav(raw: string, file: string, text: string): void {
+/** Trims leading/trailing silence, optionally adjusts speech tempo, and writes a clean WAV with soft fade edges. */
+function trimSilenceToWav(raw: string, file: string, text: string, tempo = 1): void {
   // TTS providers often leave quiet (or MP3 padding) before and after speech.
   // Left in, each line starts late and the take holds longer than the words
   // last. A short fade at each cut prevents clicks at the edit boundary.
   const trim = (keep: string, fade: string): string =>
     `silenceremove=start_periods=1:start_threshold=-45dB:start_silence=${keep},afade=t=in:d=${fade}`
+  const tempoFilter = Math.abs(tempo - 1) > 0.005 ? `,atempo=${tempo.toFixed(3)}` : ""
   const run = spawnSync(
     "ffmpeg",
-    ["-y", "-loglevel", "error", "-i", raw, "-af", `${trim("0.04", "0.008")},areverse,${trim("0.10", "0.025")},areverse`, file],
+    ["-y", "-loglevel", "error", "-i", raw, "-af", `${trim("0.04", "0.008")},areverse,${trim("0.10", "0.025")},areverse${tempoFilter}`, file],
     { encoding: "utf8" },
   )
   rmSync(raw, { force: true })
   if (run.status !== 0) throw new Error(`Could not trim the quiet off "${text}": ${run.stderr}`)
 }
 
-function gemini(key: string): Speaker {
-  const model = process.env.TUTORIAL_TTS_MODEL ?? "gemini-3.8-flash-tts"
-  const voice = process.env.TUTORIAL_TTS_VOICE ?? "Sulafat"
-  const style = resolveTtsStyle()
+function gemini(key: string, env = process.env): Speaker {
+  const model = env.TUTORIAL_TTS_MODEL ?? "gemini-3.8-flash-tts"
+  const voice = env.TUTORIAL_TTS_VOICE ?? "Sulafat"
+  const rawStyle = resolveTtsStyle(env.TUTORIAL_TTS_STYLE)
+  const tempo = resolveSpeechTempo(env.TUTORIAL_SPEECH_TEMPO)
+  const styleParts = [rawStyle, Math.abs(tempo - 1) > 0.005 ? `tempo=${tempo}` : undefined].filter(Boolean)
+  const style = styleParts.join(" | ")
   return {
     voice: `gemini:${voice}`,
     model,
@@ -185,7 +207,7 @@ function gemini(key: string): Speaker {
     extension: "wav",
     sayAs: SAY_AS,
     async say(text, file) {
-      const prompt = geminiPrompt(text, style)
+      const prompt = geminiPrompt(text, rawStyle)
       // A key without billing gets a few requests a minute and a small number
       // a day; a 429 is waited out six times before the line is given up.
       for (let attempt = 1; ; attempt += 1) {
@@ -214,7 +236,7 @@ function gemini(key: string): Speaker {
         const rate = Number(/rate=(\d+)/.exec(audio.mimeType ?? "")?.[1] ?? 24000)
         const raw = `${file}.raw.wav`
         writeFileSync(raw, speechToWav(Buffer.from(audio.data, "base64"), rate))
-        trimSilenceToWav(raw, file, text)
+        trimSilenceToWav(raw, file, text, tempo)
         return
       }
     },
@@ -314,9 +336,14 @@ function openRouter(key: string, env = process.env): Speaker {
   const voice = env.TUTORIAL_OPENROUTER_VOICE?.trim() || env.TUTORIAL_TTS_VOICE?.trim() || defaultOpenRouterVoice(model)
   const format = openRouterResponseFormat(model, env.TUTORIAL_OPENROUTER_FORMAT)
   const speed = parseOptionalSpeed(env.TUTORIAL_OPENROUTER_SPEED)
+  const tempo = resolveSpeechTempo(env.TUTORIAL_SPEECH_TEMPO)
   const rawStyle = resolveTtsStyle(env.TUTORIAL_TTS_STYLE)
   const instructions = openRouterSupportsInstructions(model, env.TUTORIAL_OPENROUTER_INSTRUCTIONS) && rawStyle ? rawStyle : undefined
-  const styleParts = [instructions, speed !== undefined ? `speed=${speed}` : undefined].filter(Boolean)
+  const styleParts = [
+    instructions,
+    speed !== undefined ? `speed=${speed}` : undefined,
+    Math.abs(tempo - 1) > 0.005 ? `tempo=${tempo}` : undefined,
+  ].filter(Boolean)
   const style = styleParts.join(" | ")
 
   return {
@@ -357,10 +384,10 @@ function openRouter(key: string, env = process.env): Speaker {
           const rawExt = format === "mp3" ? "mp3" : "wav"
           const raw = `${file}.raw.${rawExt}`
           writeFileSync(raw, format === "mp3" ? bytes : speechToWav(bytes, rate))
-          trimSilenceToWav(raw, file, text)
+          trimSilenceToWav(raw, file, text, tempo)
           break
         }
-        const defect = detectSpeechDefect(file, text)
+        const defect = detectSpeechDefect(file, text, tempo)
         if (!defect || qualityTry === maxQualityTries) {
           if (defect) console.warn(`[tutorials] keeping take for "${text}" after ${maxQualityTries} tries (${defect})`)
           return
@@ -417,7 +444,7 @@ export function speaker(env = process.env): Speaker | null {
   }
   if (forced === "gemini") {
     if (!GEMINI_API_KEY) throw new Error("TUTORIAL_TTS_PROVIDER=gemini requires GEMINI_API_KEY")
-    return gemini(GEMINI_API_KEY)
+    return gemini(GEMINI_API_KEY, env)
   }
   if (forced === "elevenlabs") {
     if (!ELEVENLABS_API_KEY || !ELEVENLABS_VOICE_ID) {
@@ -429,7 +456,7 @@ export function speaker(env = process.env): Speaker | null {
     throw new Error(`Unknown TUTORIAL_TTS_PROVIDER "${forced}" (expected openrouter, gemini, or elevenlabs)`)
   }
   if (OPENROUTER_API_KEY) return openRouter(OPENROUTER_API_KEY, env)
-  if (GEMINI_API_KEY) return gemini(GEMINI_API_KEY)
+  if (GEMINI_API_KEY) return gemini(GEMINI_API_KEY, env)
   if (ELEVENLABS_API_KEY && ELEVENLABS_VOICE_ID) return elevenLabs(ELEVENLABS_API_KEY, ELEVENLABS_VOICE_ID)
   return null
 }

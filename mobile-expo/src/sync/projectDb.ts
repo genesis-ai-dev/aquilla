@@ -168,19 +168,32 @@ let current: LocalDb | undefined
 let waiting: Promise<LocalDb | undefined> | undefined
 
 /** Opening the database started (app start): projects opened meanwhile wait for it (whenLocalDb). */
+let settled = true
+
 export function setLocalDbOpening(p: Promise<LocalDb | undefined>) {
+  settled = false
   waiting = p.then(
     (db) => {
       current = db
+      settled = true
       return db
     },
-    () => undefined,
+    () => {
+      settled = true
+      return undefined
+    },
   )
+}
+
+/** LiveStore is still opening (neither open nor failed yet). */
+export function localDbOpening(): boolean {
+  return !settled && current === undefined
 }
 
 export function setLocalDb(db: LocalDb | undefined) {
   current = db
   waiting = undefined
+  settled = true
 }
 
 export function localDb(): LocalDb | undefined {
@@ -191,7 +204,10 @@ export function localDb(): LocalDb | undefined {
  * The database, waiting up to `limitMs` for one still opening. Undefined when there is none or it didn't open in
  * time: the project then opens on the key-value storage (the fallback for a phone where SQLite can't open).
  */
-export async function whenLocalDb(limitMs = 8000): Promise<LocalDb | undefined> {
+/** How long opening a project waits for LiveStore before going on without it. */
+export const LOCAL_DB_WAIT = { ms: 8000 }
+
+export async function whenLocalDb(limitMs = LOCAL_DB_WAIT.ms): Promise<LocalDb | undefined> {
   if (current || !waiting) return current
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<undefined>((resolve) => {

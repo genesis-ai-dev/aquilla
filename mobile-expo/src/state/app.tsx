@@ -16,6 +16,7 @@ import { openDeviceStorage } from '../platform/storage'
 import { openSocket } from '../platform/liveSocket'
 import { watchNetwork } from '../platform/network'
 import { AdminState, useAdminState } from './admin'
+import { watchAppState } from './lifecycle'
 import { SessionStore } from './session'
 import { startPhoneDb } from '../sync/expo'
 import { UiStore, type UiState } from './ui'
@@ -70,7 +71,7 @@ export function createApp(): App {
   player.setRefresher((source) => session.audio?.refreshSource(source) ?? Promise.resolve(undefined))
   session.restorePretendOffline()
   // The Live socket closes in the background and opens again (with one full sync) on coming back
-  AppState.addEventListener('change', (state) => session.setInBackground(state !== 'active'))
+  watchAppState(session, (l) => AppState.addEventListener('change', l))
   const ui = new UiStore()
   const admin = new AdminState(storage, () => session.server, () => session.canReach, () => session.me?.username ?? '')
   watchNetwork()

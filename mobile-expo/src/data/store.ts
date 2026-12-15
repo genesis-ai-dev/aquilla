@@ -1160,22 +1160,41 @@ export class ProjectStore {
 
   /** Sends what is waiting and brings in others' changes. Safe to call any time; never throws. */
   syncNow(): Promise<void> {
-    if (this.round) return this.round
-    const round = this.syncRound().finally(() => {
-      if (this.round === round) this.round = undefined
-    })
-    this.round = round
-    return round
+    return this.requestRound()
   }
 
   /**
-   * Live (data/live.ts): someone else changed these files. After any round already on the way, one round that sends
-   * what is waiting and reads just these files' changes (and comments).
+   * Live (data/live.ts): someone else changed these files. One round that sends what is waiting and reads just these
+   * files' changes (and comments), after any round already on the way.
    */
-  async pullFiles(fileIds: string[]): Promise<void> {
-    while (this.round) await this.round
-    if (this.disposed) return
-    const round = this.syncRound(fileIds).finally(() => {
+  pullFiles(fileIds: string[]): Promise<void> {
+    return this.requestRound(fileIds)
+  }
+
+  /** What has been asked for and not yet read: every file, or these. */
+  private wanted: Set<string> | 'all' | undefined
+
+  /**
+   * Every sync request joins one queue, so none is lost: a request made while a round runs is served by one more
+   * round after it (a full sync asked for during Live's read of one file still reads everything), and requests made
+   * meanwhile are joined into that one round. Resolves when the rounds covering this request are done.
+   */
+  private requestRound(fileIds?: string[]): Promise<void> {
+    if (this.disposed) return Promise.resolve()
+    if (!fileIds) this.wanted = 'all'
+    else if (this.wanted !== 'all') {
+      const w = this.wanted ?? new Set<string>()
+      for (const f of fileIds) w.add(f)
+      this.wanted = w
+    }
+    if (this.round) return this.round
+    const round = (async () => {
+      while (this.wanted !== undefined && !this.disposed) {
+        const take = this.wanted
+        this.wanted = undefined
+        await this.syncRound(take === 'all' ? undefined : [...take])
+      }
+    })().finally(() => {
       if (this.round === round) this.round = undefined
     })
     this.round = round

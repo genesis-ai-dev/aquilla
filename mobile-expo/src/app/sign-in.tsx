@@ -64,11 +64,11 @@ export default function SignIn() {
             <Text className="font-sans text-sm text-muted">The sample needs no account: it opens a made-up organization with the Orrin sample Bible, all on this phone.</Text>
           ) : (
             <>
-              <TextField isRequired>
+              <TextField>
                 <Label>Email or username</Label>
                 <Input value={user} onChangeText={setUser} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" textContentType="username" autoComplete="username" />
               </TextField>
-              <TextField isRequired isInvalid={!!error}>
+              <TextField isInvalid={!!error}>
                 <Label>Password</Label>
                 <Input value={pw} onChangeText={setPw} secureTextEntry textContentType="password" autoComplete="password" returnKeyType="go" onSubmitEditing={() => void go()} />
                 <FieldError>{error}</FieldError>

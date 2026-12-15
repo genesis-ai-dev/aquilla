@@ -34,7 +34,7 @@ import {
 } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
-import { Icon } from '../../components/Icon'
+import { Icon, IconBadge } from '../../components/Icon'
 import { ProgressBar, projectNumbers } from '../../components/ProgressBar'
 import { useRealRefresh } from '../../components/refresh'
 import { Group, Hint, Row, SwitchRow } from '../../components/rows'
@@ -109,7 +109,7 @@ export default function Project() {
             <Icon icon={open.isOffline ? WifiOff : CircleAlert} tone="warning" />
             <Text className="flex-1 font-sans text-base leading-6 text-foreground">{open.message}</Text>
           </View>
-          <Button variant="secondary" isDisabled={!session.canReach} onPress={() => void session.openProject(id)}>
+          <Button isDisabled={!session.canReach} onPress={() => void session.openProject(id)}>
             Try again
           </Button>
         </Card>
@@ -124,7 +124,7 @@ export default function Project() {
     <View className="gap-4 px-4 pb-10 pt-4">
       <Group label="Project">
         <Row icon={LayoutGrid} title="Overview" next onPress={() => router.push({ pathname: '/overview/[projectId]', params: { projectId: id } })} />
-        <Row icon={Bot} title="Agent" next onPress={() => (store ? router.push({ pathname: '/agent', params: { projectId: id } }) : later('the agent reads it'))} />
+        <Row icon={Bot} tone="ai" title="Agent" next onPress={() => (store ? router.push({ pathname: '/agent', params: { projectId: id } }) : later('the agent reads it'))} />
         <Row icon={MessagesSquare} title="Comments" right={comments ? `${comments} open` : undefined} next onPress={() => (store ? router.push({ pathname: '/comments/[projectId]', params: { projectId: id } }) : later('its comments come with it'))} />
         <Row icon={BookOpen} title="Terminology" right="Computer" disabledWhy={`The project’s key terms. ${COMPUTER}`} />
         <Row icon={Trash2} title="Recently deleted" right="Computer" disabledWhy={`Files deleted in the last 30 days. ${COMPUTER}`} />
@@ -182,7 +182,7 @@ export default function Project() {
             return (
               <Pressable accessibilityRole="button" onPress={() => setClosedGroups({ ...closedGroups, [item.name]: !item.closed })} className="mt-3 flex-row items-center gap-2 px-5 py-2">
                 <Icon icon={item.closed ? ChevronRight : ChevronDown} size={16} />
-                <Text className="flex-1 font-sans text-sm font-medium leading-5 text-muted">{item.name}</Text>
+                <Text className="flex-1 font-sans text-sm font-semibold leading-5 text-muted">{item.name}</Text>
                 <Text className="font-sans text-sm leading-5 text-muted">{`${item.count} ${item.count === 1 ? 'file' : 'files'}`}</Text>
               </Pressable>
             )
@@ -218,8 +218,8 @@ function ProjectBars({ projectId }: { projectId: string }) {
       {x.delivers !== 'audio' ? <ProgressBar done={s.v} waiting={s.t - s.v} total={s.n} /> : null}
       {x.delivers !== 'text' ? <ProgressBar done={s.aok} waiting={s.rec - s.aok} total={s.n} audio /> : null}
       <View className="flex-row flex-wrap gap-x-3">
-        {x.delivers !== 'audio' ? <Text className="font-sans text-xs leading-4 text-progress-text-validated">{`Text ${pct(s.v)}% validated`}</Text> : null}
-        {x.delivers !== 'text' ? <Text className="font-sans text-xs leading-4 text-progress-audio-validated">{`Recordings ${pct(s.aok)}% approved`}</Text> : null}
+        {x.delivers !== 'audio' ? <Text className="font-sans text-sm font-semibold leading-5 text-accent">{`Text ${pct(s.v)}% validated`}</Text> : null}
+        {x.delivers !== 'text' ? <Text className="font-sans text-sm font-semibold leading-5 text-audio">{`Recordings ${pct(s.aok)}% approved`}</Text> : null}
       </View>
     </View>
   )
@@ -307,11 +307,11 @@ function FileRow({ store, fileId, expanded, onOpen, onExpand, onMenu }: { store:
           ? `${st.message} Tap to try again.`
           : `${many ? `${f.chapterIds.length} chapters · ` : ''}${n ? Math.round((v / n) * 100) : 0}% validated`
   return (
-    <View className="mx-4 mb-2 flex-row items-center rounded-2xl bg-surface">
+    <View className="mx-4 mb-2 flex-row items-center rounded-3xl bg-surface shadow-surface">
       <Pressable accessibilityRole="button" onPress={onOpen} className="min-w-0 flex-1 flex-row items-center gap-3 py-3 pl-4 active:opacity-70">
-        <Icon icon={FileText} tone="accent" size={22} />
+        <IconBadge icon={FileText} tone="accent" size={40} />
         <View className="min-w-0 flex-1">
-          <Text className="font-sans text-base font-medium leading-6 text-foreground" numberOfLines={1}>
+          <Text className="font-serif-strong text-[19px] leading-7 text-foreground" numberOfLines={1}>
             {fileTitle(f)}
           </Text>
           <Text className={`font-sans text-sm leading-5 ${st.kind === 'failed' ? 'text-warning' : 'text-muted'}`} numberOfLines={2}>
@@ -336,8 +336,8 @@ function ChapterRow({ store, chapterId, onPress }: { store: ProjectStore; chapte
   const c = store.chapter(chapterId)
   const st = store.chapterStats(chapterId)
   return (
-    <Pressable accessibilityRole="button" onPress={onPress} className="mx-4 mb-2 ml-12 min-h-12 flex-row items-center gap-3 rounded-xl bg-surface px-4 active:opacity-70">
-      <Text className="min-w-0 flex-1 font-sans text-base leading-6 text-foreground" numberOfLines={1}>
+    <Pressable accessibilityRole="button" onPress={onPress} className="mx-4 mb-2 ml-12 min-h-12 flex-row items-center gap-3 rounded-2xl bg-surface px-4 active:opacity-70">
+      <Text className="min-w-0 flex-1 font-serif text-base leading-6 text-foreground" numberOfLines={1}>
         {c.title}
       </Text>
       <Text className={`font-sans text-sm leading-5 ${st.total && st.validated === st.total ? 'text-success' : 'text-muted'}`}>{`${st.validated}/${st.total}`}</Text>

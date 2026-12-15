@@ -237,8 +237,8 @@ function Station() {
         <View className="flex-row items-center justify-between">
           <Ctl icon={Minus} label="Zoom out" off={zoom === 1} onPress={() => setZoom(zoom === 4 ? 2 : 1)} />
           <Ctl icon={Plus} label="Zoom in" off={zoom === 4} onPress={() => setZoom(zoom === 1 ? 2 : 4)} />
-          <Button size="lg" isIconOnly accessibilityLabel={isPlaying ? 'Pause' : 'Play'} onPress={play}>
-            <Icon icon={isPlaying ? Pause : Play} size={24} tone="accent-foreground" />
+          <Button size="lg" isIconOnly className="rounded-full bg-audio" accessibilityLabel={isPlaying ? 'Pause' : 'Play'} onPress={play}>
+            <Icon icon={isPlaying ? Pause : Play} size={24} tone="audio-foreground" />
           </Button>
           <Ctl icon={Undo2} label="Undo" off={past.current.length === 0} onPress={undo} />
           <Ctl icon={Repeat} label="Loop" on={loop} onPress={() => setLoop(!loop)} />
@@ -388,9 +388,9 @@ function Station() {
 
 function Ctl({ icon, text, label, onPress, off, on }: { icon?: typeof Play; text?: string; label: string; onPress: () => void; off?: boolean; on?: boolean }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={off} onPress={onPress} className={`h-14 w-14 items-center justify-center gap-0.5 rounded-xl ${on ? 'bg-accent/15' : 'bg-default'} ${off ? 'opacity-40' : ''}`}>
-      {icon ? <Icon icon={icon} size={19} tone={on ? 'accent' : 'foreground'} /> : <Text className="font-sans text-sm font-semibold leading-5 text-foreground">{text ?? ''}</Text>}
-      <Text className={`font-sans text-[10px] leading-3 ${on ? 'text-accent' : 'text-muted'}`} numberOfLines={1}>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={off} onPress={onPress} className={`h-14 w-14 items-center justify-center gap-0.5 rounded-xl ${on ? 'bg-audio/15' : 'bg-default'} ${off ? 'opacity-40' : ''}`}>
+      {icon ? <Icon icon={icon} size={19} tone={on ? 'audio' : 'foreground'} /> : <Text className="font-sans text-sm font-semibold leading-5 text-foreground">{text ?? ''}</Text>}
+      <Text className={`font-sans text-[10px] leading-3 ${on ? 'text-audio' : 'text-muted'}`} numberOfLines={1}>
         {label}
       </Text>
     </Pressable>

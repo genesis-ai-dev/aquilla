@@ -305,8 +305,8 @@ function Recorder() {
             <Icon icon={RefreshCw} size={18} tone="foreground" />
             <Button.Label>Retake</Button.Label>
           </Button>
-          <Button size="lg" className="flex-1" onPress={keep}>
-            <Icon icon={Check} size={18} tone="accent-foreground" />
+          <Button size="lg" className="flex-1 bg-audio" onPress={keep}>
+            <Icon icon={Check} size={18} tone="audio-foreground" />
             <Button.Label>Save</Button.Label>
           </Button>
         </View>
@@ -340,13 +340,14 @@ function Recorder() {
           ) : (
             <Button
               size="lg"
+              className="bg-audio"
               isDisabled={R.phase === 'saving'}
               onPress={() => {
                 R.setProblem(undefined)
                 void R.start()
               }}
             >
-              <Icon icon={R.problem ? RotateCcw : Mic} size={18} tone="accent-foreground" />
+              <Icon icon={R.problem ? RotateCcw : Mic} size={18} tone="audio-foreground" />
               <Button.Label>{R.problem ? 'Try again' : 'Record'}</Button.Label>
             </Button>
           )}

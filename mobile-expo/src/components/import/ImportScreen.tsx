@@ -356,12 +356,13 @@ function ImportFlow({ store, projectId, startFile, onSub }: { store: ProjectStor
 function Tile({ icon, title, sub, beta, onPress }: { icon: LucideIcon; title: string; sub: string; beta?: boolean; onPress?: () => void }) {
   const dim = !onPress
   return (
-    <Pressable accessibilityRole="button" onPress={onPress ?? (() => notify(`${title} is on the computer for now.`))} className={`min-h-24 w-[48.5%] gap-1.5 rounded-2xl border border-border bg-surface p-3 active:opacity-70 ${dim ? 'opacity-50' : ''}`}>
-      <View className="h-7 w-7 items-center justify-center rounded-lg bg-accent-soft">
-        <Icon icon={icon} size={16} tone="accent" />
+    <Pressable accessibilityRole="button" onPress={onPress ?? (() => notify(`${title} is on the computer for now.`))} className="min-h-24 w-[48.5%] gap-1.5 rounded-3xl bg-surface p-3.5 shadow-surface active:opacity-70">
+      {/* A computer-only format stays readable (greyed tiles made the screen look shut); its icon is quiet instead */}
+      <View className={`h-9 w-9 items-center justify-center rounded-full ${dim ? 'bg-surface-secondary' : 'bg-accent-soft'}`}>
+        <Icon icon={icon} size={18} tone={dim ? 'muted' : 'accent'} />
       </View>
       <View className="flex-row items-center gap-1.5">
-        <Text className="shrink font-sans text-base font-medium leading-6 text-foreground" numberOfLines={2}>
+        <Text className="shrink font-sans text-base font-semibold leading-6 text-foreground" numberOfLines={2}>
           {title}
         </Text>
         {beta ? <Text className="font-sans text-xs font-medium leading-4 text-accent">Beta</Text> : null}

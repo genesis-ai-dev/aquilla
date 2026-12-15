@@ -197,10 +197,10 @@ function LineCardBig({ lineId }: { lineId: string }) {
   }
   const longSource = line.source.length > 90
   return (
-    <View className={`mb-3.5 overflow-hidden rounded-3xl border-2 bg-surface ${isPlaying ? 'border-accent' : 'border-transparent'}`}>
+    <View className={`mb-3.5 overflow-hidden rounded-3xl border-2 bg-surface ${isPlaying ? 'border-audio' : 'border-transparent'}`}>
       <View className="bg-line-source px-4 pb-3 pt-3.5">
         <View className="mb-1.5 flex-row items-center gap-4">
-          <Text className="font-sans text-base font-semibold leading-6 text-accent">{ref}</Text>
+          <Text className="font-sans text-base font-semibold leading-6 text-audio">{ref}</Text>
           <Text className="font-sans text-sm leading-5 text-muted">{`line ${at + 1} of ${lines.length}`}</Text>
           <View className="flex-1" />
           <Pressable accessibilityLabel="Previous line" onPress={() => listen.prev()} className="h-9 w-9 items-center justify-center">
@@ -297,15 +297,15 @@ function LineRow({ line, first, last, current }: { line: Line; first: boolean; l
   return (
     <Pressable
       onPress={() => (listen.isPlaying() ? void listen.play(line.id) : listen.open(line.id))}
-      className={`min-h-16 flex-row items-center gap-3.5 px-4 py-2 ${current ? 'bg-accent/10' : 'bg-surface'} ${first ? 'rounded-t-3xl' : ''} ${last ? 'rounded-b-3xl' : ''} ${first ? '' : 'border-t border-separator'}`}
+      className={`min-h-16 flex-row items-center gap-3.5 px-4 py-2 ${current ? 'bg-audio/10' : 'bg-surface'} ${first ? 'rounded-t-3xl' : ''} ${last ? 'rounded-b-3xl' : ''} ${first ? '' : 'border-t border-separator'}`}
     >
-      <Text className="w-8 font-sans text-base font-semibold leading-6 text-accent">{line.kind === 'heading' ? 'H' : String(line.verse ?? '')}</Text>
+      <Text className="w-8 font-sans text-base font-semibold leading-6 text-audio">{line.kind === 'heading' ? 'H' : String(line.verse ?? '')}</Text>
       <View className="min-w-0 flex-1">
         <Text className="font-sans text-base leading-6 text-foreground" numberOfLines={1}>
           {line.target.trim() ? line.target : line.source}
         </Text>
         <View className="mt-0.5 flex-row items-center gap-1">
-          {words.tone === 'approved' ? <Icon icon={CheckCheck} size={15} tone="accent" /> : null}
+          {words.tone === 'approved' ? <Icon icon={CheckCheck} size={15} tone="audio" /> : null}
           <Text className={`font-sans text-sm font-medium leading-5 ${tone}`} numberOfLines={1}>
             {take ? `${short} · ${playedLength(take).toFixed(1)} s` : short}
           </Text>
@@ -339,7 +339,7 @@ function PlayerPanel({ line, lines, onAskUnheard, onTakes, onSpeed }: { line: Li
   const button = approveButton(audio, take, !!listen.neighbour(line.id, 1, audio.settings.skipEmpty))
   const who = take ? (take.by === 'ai' ? 'AI voice' : (store.person(take.by)?.name ?? take.by)) : ''
   const textChanged = take?.textWhenRecorded !== undefined && take.textWhenRecorded !== line.target
-  const stateTone = words.tone === 'approved' ? 'accent' : words.tone === 'check' ? 'warning' : 'muted'
+  const stateTone = words.tone === 'approved' ? 'audio' : words.tone === 'check' ? 'warning' : 'muted'
 
   const onWide = () => {
     if (button.kind === 'record') router.push({ pathname: '/record/[lineId]', params: { lineId: line.id } })
@@ -360,7 +360,7 @@ function PlayerPanel({ line, lines, onAskUnheard, onTakes, onSpeed }: { line: Li
         <View className="min-w-0 flex-1">
           <View className="flex-row items-center gap-1.5">
             <Icon icon={words.tone === 'approved' ? CheckCheck : words.tone === 'check' ? Circle : Mic} size={19} tone={stateTone} />
-            <Text className={`shrink font-sans text-base font-semibold leading-6 ${words.tone === 'approved' ? 'text-accent' : words.tone === 'check' ? 'text-warning' : 'text-muted'}`} numberOfLines={1}>
+            <Text className={`shrink font-sans text-base font-semibold leading-6 ${words.tone === 'approved' ? 'text-audio' : words.tone === 'check' ? 'text-warning' : 'text-muted'}`} numberOfLines={1}>
               {take ? words.words : 'No recording on this line'}
             </Text>
           </View>
@@ -371,7 +371,7 @@ function PlayerPanel({ line, lines, onAskUnheard, onTakes, onSpeed }: { line: Li
         {take ? (
           <Button size="sm" variant="ghost" onPress={onTakes}>
             <Button.Label>{`Takes (${takes.length})`}</Button.Label>
-            <Icon icon={ChevronRight} size={16} tone="accent" />
+            <Icon icon={ChevronRight} size={16} tone="audio" />
           </Button>
         ) : null}
       </View>
@@ -397,25 +397,25 @@ function PlayerPanel({ line, lines, onAskUnheard, onTakes, onSpeed }: { line: Li
 
       <View className="mb-3 mt-2 flex-row items-center justify-between">
         <Pressable accessibilityRole="button" accessibilityLabel="Speed" onPress={onSpeed} className="h-12 w-14 items-center justify-center">
-          <Text className={`font-sans text-base font-semibold leading-6 ${audio.settings.speed === 1 ? 'text-muted' : 'text-accent'}`}>{`${audio.settings.speed}×`}</Text>
+          <Text className={`font-sans text-base font-semibold leading-6 ${audio.settings.speed === 1 ? 'text-muted' : 'text-audio'}`}>{`${audio.settings.speed}×`}</Text>
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Previous" disabled={at <= 0 && !mine} onPress={() => listen.prev()} className={`h-14 w-14 items-center justify-center ${at <= 0 && !mine ? 'opacity-30' : ''}`}>
           <Icon icon={SkipBack} size={28} tone="foreground" />
         </Pressable>
-        <Button size="lg" isIconOnly className="h-16 w-16 rounded-full" accessibilityLabel={isPlaying ? 'Pause' : 'Play'} onPress={() => (take ? listen.toggle() : notify('Nothing recorded on this line yet.'))}>
-          <Icon icon={isPlaying ? Pause : Play} size={30} tone="accent-foreground" />
+        <Button size="lg" isIconOnly className="h-16 w-16 rounded-full bg-audio" accessibilityLabel={isPlaying ? 'Pause' : 'Play'} onPress={() => (take ? listen.toggle() : notify('Nothing recorded on this line yet.'))}>
+          <Icon icon={isPlaying ? Pause : Play} size={30} tone="audio-foreground" />
         </Button>
         <Pressable accessibilityRole="button" accessibilityLabel="Next" disabled={!next} onPress={() => listen.next()} className={`h-14 w-14 items-center justify-center ${next ? '' : 'opacity-30'}`}>
           <Icon icon={SkipForward} size={28} tone="foreground" />
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Repeat line" onPress={() => listen.setRepeat(!ls.repeat)} className={`h-14 w-16 items-center justify-center gap-0.5 rounded-xl ${ls.repeat ? 'bg-accent/15' : ''}`}>
-          <Icon icon={Repeat} size={19} tone={ls.repeat ? 'accent' : 'muted'} />
-          <Text className={`font-sans text-[10px] leading-3 ${ls.repeat ? 'text-accent' : 'text-muted'}`}>Repeat line</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Repeat line" onPress={() => listen.setRepeat(!ls.repeat)} className={`h-14 w-16 items-center justify-center gap-0.5 rounded-xl ${ls.repeat ? 'bg-audio/15' : ''}`}>
+          <Icon icon={Repeat} size={19} tone={ls.repeat ? 'audio' : 'muted'} />
+          <Text className={`font-sans text-[10px] leading-3 ${ls.repeat ? 'text-audio' : 'text-muted'}`}>Repeat line</Text>
         </Pressable>
       </View>
 
       <View className="flex-row gap-2.5">
-        <Button size="lg" className="flex-1" variant={button.kind === 'approve' || button.kind === 'record' ? 'primary' : 'secondary'} onPress={onWide}>
+        <Button size="lg" className={`flex-1 ${button.kind === 'approve' || button.kind === 'record' ? 'bg-audio' : ''}`} variant={button.kind === 'approve' || button.kind === 'record' ? 'primary' : 'secondary'} onPress={onWide}>
           <Icon icon={button.kind === 'approve' ? CheckCheck : button.kind === 'remove' ? Undo2 : button.kind === 'record' ? Mic : Info} size={18} tone={button.kind === 'approve' || button.kind === 'record' ? 'accent-foreground' : 'foreground'} />
           <Button.Label>{button.label}</Button.Label>
         </Button>
@@ -450,7 +450,7 @@ function ListenOptions({ sheetRef, step, onStep, chapterId }: { sheetRef: React.
               key={r}
               title={`${r}×`}
               sub={r === 1 ? 'Normal' : undefined}
-              trailing={s.speed === r ? <Icon icon={CheckCheck} tone="accent" /> : undefined}
+              trailing={s.speed === r ? <Icon icon={CheckCheck} tone="audio" /> : undefined}
               onPress={() => {
                 listen?.setSpeed(r)
                 void sheetRef.current?.dismiss()

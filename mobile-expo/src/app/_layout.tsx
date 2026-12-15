@@ -62,7 +62,8 @@ function Routes() {
           contentStyle: { backgroundColor: nav.background },
           headerStyle: { backgroundColor: nav.background },
           headerShadowVisible: false,
-          headerTitleStyle: { fontFamily: 'Geist', fontWeight: '600' },
+          // Page titles in Literata, as the NitroUI design set them
+          headerTitleStyle: { fontFamily: 'Literata-Semibold', fontSize: 21 },
           headerTintColor: nav.text,
           // iOS writes the last screen's name beside the back arrow ("(tabs)" from Home); the arrow alone, as on Android
           headerBackButtonDisplayMode: 'minimal',

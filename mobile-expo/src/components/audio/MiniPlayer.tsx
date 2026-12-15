@@ -42,7 +42,7 @@ export function MiniPlayer({ bottom }: { bottom: number }) {
           <Text className="font-sans text-sm font-medium leading-5 text-foreground" numberOfLines={1}>
             {take ? `${ref} · ${take.name}, ${who}` : `${ref} · not recorded`}
           </Text>
-          <Text className="font-sans text-xs font-semibold leading-4 text-accent">Open Listen</Text>
+          <Text className="font-sans text-xs font-semibold leading-4 text-audio">Open Listen</Text>
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel={isPlaying ? 'Pause' : 'Play'} onPress={() => listen.toggle()} className="h-12 w-12 items-center justify-center">
           <Icon icon={isPlaying ? Pause : Play} size={24} tone="foreground" />
@@ -52,8 +52,8 @@ export function MiniPlayer({ bottom }: { bottom: number }) {
         </Pressable>
         <CloseButton onPress={() => listen.close()} />
       </View>
-      <View className="absolute bottom-0 left-0 right-0 h-1 bg-accent/15">
-        <View className="h-1 bg-accent" style={{ width: `${Math.max(0, Math.min(100, progress * 100))}%` }} />
+      <View className="absolute bottom-0 left-0 right-0 h-1 bg-audio/15">
+        <View className="h-1 bg-audio" style={{ width: `${Math.max(0, Math.min(100, progress * 100))}%` }} />
       </View>
     </View>
   )

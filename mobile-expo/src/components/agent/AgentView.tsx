@@ -40,6 +40,7 @@ import {
   Sparkles,
   Square,
   User,
+  ArrowUp,
 } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
@@ -50,7 +51,7 @@ import type { ProjectStore } from '../../data/store'
 import { lineState, shortRef, titleRef, type Line } from '../../data/types'
 import { agentFor, useAgent } from '../../state/agentState'
 import { useApp, useProject, useUi } from '../../state/app'
-import { Icon } from '../Icon'
+import { Icon, IconBadge } from '../Icon'
 import { Group, GroupLabel, Hint, Row, SwitchRow } from '../rows'
 import { Sheet, useSteps } from '../Sheet'
 import { notify } from '../toast'
@@ -241,20 +242,23 @@ function Intro({ starters, onAsk }: { starters: string[]; onAsk: (q: string) => 
   return (
     <View className="px-1 pt-4">
       <View className="flex-row items-center gap-3">
-        <Icon icon={Sparkles} size={26} tone="accent" />
-        <Text className="flex-1 font-sans text-xl font-semibold leading-7 text-foreground">{`Ask about ${store.project.name}`}</Text>
+        <IconBadge icon={Sparkles} tone="ai" size={44} />
+        <Text className="flex-1 font-serif-strong text-[24px] leading-8 text-foreground">{`Ask about ${store.project.name}`}</Text>
       </View>
       <Pressable onPress={() => setWhy((w) => !w)} className="mb-4 mt-2" accessibilityRole="button">
         <Text className="font-sans text-sm leading-5 text-muted">It suggests; you decide.</Text>
         {why ? <Text className="mt-1 font-sans text-sm leading-5 text-muted">The agent reads the project and suggests. Nothing changes until someone taps Apply, it never writes over a person’s words, and anything it does can be undone.</Text> : null}
       </Pressable>
-      <View className="flex-row flex-wrap gap-2">
-        {starters.map((s) => (
-          <Button key={s} variant="outline" size="sm" onPress={() => onAsk(s)} className="h-auto max-w-full py-2">
-            <Button.Label className="font-sans leading-5" numberOfLines={2}>
+      {/* Starters as one white card of tappable rows (not pills): full width, easy to reach and to read */}
+      <View className="overflow-hidden rounded-3xl bg-surface shadow-surface">
+        {starters.map((s, i) => (
+          <Pressable key={s} accessibilityRole="button" onPress={() => onAsk(s)} className={`min-h-14 flex-row items-center gap-3 px-4 py-3 active:bg-default ${i ? 'border-t border-separator' : ''}`}>
+            <Icon icon={Sparkles} size={18} tone="ai" />
+            <Text className="flex-1 font-sans text-base leading-6 text-foreground" numberOfLines={2}>
               {s}
-            </Button.Label>
-          </Button>
+            </Text>
+            <Icon icon={ArrowUp} size={18} tone="muted" />
+          </Pressable>
         ))}
       </View>
     </View>

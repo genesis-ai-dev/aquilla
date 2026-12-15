@@ -178,8 +178,12 @@ let probing: Promise<boolean> | undefined
 
 /** Where the probe asks (the sync worker's /health); unset = no probing (the sample has no server). */
 export function setProbeUrl(url: string | undefined) {
+  const changed = url !== probeUrl
   probeUrl = url
   if (!url) stopProbing()
+  // Another server: "no answer" was about the last one. Without this, signing in to the sample (no /health to ask)
+  // after a server went unreachable stayed offline for good
+  if (changed && !lastReach) reached(true)
 }
 
 function stopProbing() {

@@ -5,6 +5,8 @@
 //   - The words shown follow the store: when the line's translation changes from outside the editor (Restore this
 //     version, someone else's live change, Use mine), the editor shows the new words. `lastWritten` is what the editor
 //     itself last saved or showed, so its own saves aren't mistaken for an outside change.
+//   - Someone else's edit winning over mine (a conflict note appears): a keystroke still held is dropped, so it can't
+//     be saved over the winner; the line, the list and the editor all show the winning words with the note.
 //   - Someone else holding the line locks it: every way of changing the words (typing, Words that fit, the grey
 //     suggestion, Draft, Line break, Undo) goes through `canEdit`, which includes the lock, and `change()` refuses
 //     when it is false. The lock is read from the store each time, so it lifts when they let go, and the editor
@@ -16,7 +18,7 @@ export const SAVE_DELAY_MS = 400
 
 /** The part of the project store the editor uses. */
 export interface EditorStore {
-  line(lineId: string): { target: string; source: string } | undefined
+  line(lineId: string): { target: string; source: string; conflict?: { at: number } } | undefined
   can(action: Action): boolean
   editingBy(lineId: string): string | undefined
   beginEdit(lineId: string): { heldBy?: string }
@@ -46,6 +48,8 @@ export class LineEditor {
   private pendingSource: { lineId: string; text: string } | undefined
   private timer: unknown
   private wasLocked = false
+  /** The conflict note last seen on the line (its time), to notice a new one. */
+  private seenConflict: number | undefined
   private opened = false
 
   constructor(
@@ -106,6 +110,7 @@ export class LineEditor {
     this.text = l?.target ?? ''
     this.sourceText = l?.source ?? ''
     this.lastWritten = { target: this.text, source: this.sourceText }
+    this.seenConflict = l?.conflict?.at
   }
 
   /**
@@ -116,6 +121,15 @@ export class LineEditor {
     let changed = false
     const l = this.store.line(this.lineId)
     if (l) {
+      // Someone else's edit won over mine (the note shows my words): a keystroke still held would be saved on top of
+      // theirs and silently replace them, so it is dropped and the editor shows the winner, as the list does
+      const conflictAt = l.conflict?.at
+      if (conflictAt !== undefined && conflictAt !== this.seenConflict) {
+        if (this.timer !== undefined) this.timers.clear(this.timer)
+        this.timer = undefined
+        this.pending = undefined
+      }
+      this.seenConflict = conflictAt
       // Words the person is still typing (not saved yet) win; they save over whatever arrived
       if (!this.pending && l.target !== this.lastWritten.target) {
         this.text = l.target
@@ -161,6 +175,8 @@ export class LineEditor {
 
   /** Saves what is held now. */
   flush() {
+    // a conflict that landed since the last render drops a held keystroke before it can be saved
+    this.refresh()
     if (this.timer !== undefined) this.timers.clear(this.timer)
     this.timer = undefined
     const t = this.pending

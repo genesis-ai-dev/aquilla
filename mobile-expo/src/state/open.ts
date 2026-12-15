@@ -45,7 +45,8 @@ export async function openFile(session: SessionStore, ui: UiStore, router: Route
   const ch = chapterId && store.project.chapters[chapterId] ? chapterId : firstOpenChapter(store, fileId)
   if (!ch) return notify('This file has no lines yet.')
   showChapter(session, ui, store, fileId, ch, lineId)
-  router.push({ pathname: '/file', params: { projectId: store.project.id } })
+  // The place rides in the link too, so the page still knows it after the app reloads
+  router.push({ pathname: '/file', params: { projectId: store.project.id, fileId, chapterId: ch } })
 }
 
 /**
@@ -76,5 +77,5 @@ export async function openPlace(session: SessionStore, ui: UiStore, router: Rout
   chapterId = chapterId && store.project.chapters[chapterId] ? chapterId : firstOpenChapter(store, fileId)
   if (!chapterId) return
   showChapter(session, ui, store, fileId, chapterId, place.lineId)
-  router.push({ pathname: '/file', params: { projectId: store.project.id } })
+  router.push({ pathname: '/file', params: { projectId: store.project.id, fileId, chapterId } })
 }

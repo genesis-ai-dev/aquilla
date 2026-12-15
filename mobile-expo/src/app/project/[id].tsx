@@ -324,7 +324,7 @@ function ChapterRow({ store, chapterId, onPress }: { store: ProjectStore; chapte
   return (
     <Pressable accessibilityRole="button" onPress={onPress} className="mx-4 mb-2 ml-12 min-h-12 flex-row items-center gap-3 rounded-xl bg-surface px-4 active:opacity-70">
       <Text className="min-w-0 flex-1 font-sans text-base leading-6 text-foreground" numberOfLines={1}>
-        {c.targetTitle || c.title}
+        {c.title}
       </Text>
       <Text className={`font-sans text-sm leading-5 ${st.total && st.validated === st.total ? 'text-success' : 'text-muted'}`}>{`${st.validated}/${st.total}`}</Text>
       <View className="w-14">

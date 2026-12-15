@@ -9,7 +9,7 @@
 
 import { BottomSheet, Button, type BottomSheetRef } from 'heroui-native'
 import { ChevronLeft } from 'lucide-react-native'
-import { useRef, useState, type ComponentRef, type ReactNode, type RefObject } from 'react'
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from 'react'
 import { ScrollView, Text, View } from 'react-native'
 import { CloseButton } from './CloseButton'
 import { Icon } from './Icon'
@@ -37,6 +37,10 @@ export type SheetProps = {
 export function Sheet({ sheetRef, title, sub, onBack, footer, detents = ['auto', 1], scroll = true, scrollRef, onDismissed, children }: SheetProps) {
   const ownScroll = useRef<ComponentRef<typeof ScrollView>>(null)
   const body = scrollRef ?? ownScroll
+  // A new step starts at its top, not where the last step was scrolled to
+  useEffect(() => {
+    body.current?.scrollTo({ y: 0, animated: false })
+  }, [title, body])
   return (
     <BottomSheet
       ref={sheetRef}
@@ -82,7 +86,7 @@ export function Sheet({ sheetRef, title, sub, onBack, footer, detents = ['auto',
           <View className="flex-1">{children}</View>
         )}
         {footer ? (
-          <BottomSheet.Footer isSticky className="flex-row gap-3 px-4 pb-4 pt-2">
+          <BottomSheet.Footer isSticky className="flex-row gap-3 bg-overlay px-4 pb-4 pt-2">
             {footer}
           </BottomSheet.Footer>
         ) : null}

@@ -237,7 +237,7 @@ function Chapters({ find, setFind, close }: { find: string; setFind: (s: string)
             <Pressable key={c.id} accessibilityRole="button" accessibilityState={{ selected: here }} onPress={() => goChapter(c.id)} className={`min-h-14 flex-row items-center gap-3 px-4 py-2 ${here ? 'bg-default' : ''}`}>
               <View className="w-28">
                 <Text className={`font-sans text-base leading-6 text-foreground ${here ? 'font-semibold' : ''}`} numberOfLines={1}>
-                  {c.targetTitle || c.title}
+                  {c.title}
                 </Text>
                 <Text className="font-sans text-xs leading-4 text-muted">{plural(s.total, 'line', 'lines')}</Text>
               </View>

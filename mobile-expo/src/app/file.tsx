@@ -57,8 +57,10 @@ export default function FileScreen() {
     void (async () => {
       const s = store ?? (await session.openProject(params.projectId))
       if (!live || !s) return
-      const fileId = params.fileId ?? (params.lineId?.includes('|') ? splitLineId(params.lineId).fileId : undefined)
-      if (fileId && s.project.files[fileId] && ui.get().fileId !== fileId) {
+      // No file in the link (an old link, or the app reloaded on this page): the one shown last, else the first
+      const fileId =
+        params.fileId ?? (params.lineId?.includes('|') ? splitLineId(params.lineId).fileId : undefined) ?? (ui.get().fileId || Object.keys(s.project.files)[0])
+      if (fileId && s.project.files[fileId] && (ui.get().fileId !== fileId || !s.project.chapters[ui.get().chapterId])) {
         if (s.fileState(fileId).kind !== 'ready') await s.loadFile(fileId)
         const line = params.lineId ? s.line(params.lineId) : undefined
         const ch = line?.chapterId ?? (params.chapterId && s.project.chapters[params.chapterId] ? params.chapterId : firstOpenChapter(s, fileId))

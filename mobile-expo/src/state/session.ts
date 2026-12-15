@@ -17,6 +17,7 @@ import type { ProjectData } from '../data/types'
 import { AUDIO_KEY, AUDIO_OUTBOX_KEY, AUDIO_SETTINGS_KEY, AudioStore, emptyAudio } from '../data/audio'
 import { makeSampleAudio } from '../data/sampleAudio'
 import { PRETEND_OFFLINE_SWITCH } from './testBuild'
+import { MAC_HOST } from '../platform/macHost'
 import { SampleAudioTransport } from '../data/transport'
 
 /** What the audio store needs from the phone (native/audio.ts); tests pass nothing. */
@@ -24,11 +25,11 @@ export type AudioDeps = { recordingsDir: () => string; deleteFile: (path: string
 
 export type ServerChoice = { id: 'aquilla' | 'dev' | 'local' | 'sample'; label: string; identity?: string; sync?: string }
 
-/** Where the phone can sign in. The emulator reaches the Mac at 10.0.2.2. */
+/** Where the phone can sign in. The local test server runs on the Mac (MAC_HOST: 10.0.2.2 from the Android emulator, localhost from the iOS simulator). */
 export const SERVERS: ServerChoice[] = [
   { id: 'aquilla', label: 'Aquilla', identity: 'https://api.aquilla.app/identity', sync: 'https://api.aquilla.app/sync' },
   { id: 'dev', label: 'Aquilla dev', identity: 'https://api.dev.aquilla.app/identity', sync: 'https://api.dev.aquilla.app/sync' },
-  { id: 'local', label: 'Local test server', identity: 'http://10.0.2.2:9301', sync: 'http://10.0.2.2:9302' },
+  { id: 'local', label: 'Local test server', identity: `http://${MAC_HOST}:9301`, sync: `http://${MAC_HOST}:9302` },
   { id: 'sample', label: 'Sample, no server' },
 ]
 

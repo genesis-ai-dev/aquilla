@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { makeAdapter } from '@livestore/adapter-node'
 import { createStorePromise } from '@livestore/livestore'
 import { MemoryStorage } from '../src/data/storage'
-import { COMPACT_STASH_KEY, eventCount, openCompacted } from '../src/sync/compact'
+import { COMPACT_MIN_BYTES, COMPACT_STASH_KEY, eventCount, logTooBig, openCompacted } from '../src/sync/compact'
 import { LocalDb } from '../src/sync/projectDb'
 import { schema } from '../src/sync/schema'
 
@@ -146,6 +146,76 @@ describe('LiveStore compaction', () => {
       const third = await openCompacted(f.open, mmkv, undefined, 1000)
       expect(third.did).toBe('nothing')
       await third.store.shutdownPromise()
+    } finally {
+      rmSync(f.dir, { recursive: true, force: true })
+    }
+  })
+})
+
+// Dec 15: the phone ran out of memory opening a big project's LiveStore. LiveStore 0.5.1 with no sync backend kept
+// every event "pending" (read whole from the log at each start and held for the app's life) and never emptied its
+// materialization journal (a changeset per event, several times the data). patches/@livestore%2Fcommon fixes both.
+describe('LiveStore stays small without a sync backend', () => {
+  const journalRows = (store: { query: <T>(q: { query: string; bindValues: object }) => T }) =>
+    store.query<{ n: number }[]>({ query: 'SELECT count(*) AS n FROM __livestore_materialization_journal', bindValues: {} })[0]?.n
+
+  test('the journal is emptied as commits land, and a restart holds no pending events', async () => {
+    const f = folder()
+    try {
+      const mmkv = new MemoryStorage()
+      const first = await openCompacted(f.open, mmkv, undefined, 1_000_000)
+      await fill(first.store, 300)
+      await settle(first.store)
+      await new Promise((r) => setTimeout(r, 200))
+      expect(eventCount(first.store)).toBeGreaterThan(300)
+      expect(journalRows(first.store)).toBeLessThanOrEqual(1)
+      const before = snapshot(first.store)
+      await first.store.shutdownPromise()
+      // The leader's own state file: its journal is empty too
+      const { Database } = require('bun:sqlite') as typeof import('bun:sqlite')
+      const { readdirSync } = require('node:fs') as typeof import('node:fs')
+      const storeDir = join(f.dir, 'db', 'compact-test')
+      const stateFile = readdirSync(storeDir).find((n) => n.startsWith('state') && n.endsWith('.db'))!
+      const leaderDb = new Database(join(storeDir, stateFile), { readonly: true })
+      expect(leaderDb.query('SELECT count(*) AS n FROM __livestore_materialization_journal').get()).toEqual({ n: 0 })
+      leaderDb.close()
+      const again = await openCompacted(f.open, mmkv, undefined, 1_000_000)
+      expect(again.did).toBe('nothing')
+      const { Effect } = await import('@livestore/utils/effect')
+      const ctx = (globalThis as { __leaderThreadCtx?: { syncProcessor: { syncState: { get: unknown } } } }).__leaderThreadCtx
+      const state = Effect.runSync(ctx!.syncProcessor.syncState.get as never) as { pending: unknown[] }
+      expect(state.pending.length).toBe(0)
+      expect(snapshot(again.store)).toEqual(before)
+      // Edits after the restart still land and survive another one
+      new LocalDb(again.store).forProject('alice', 'p1').saveLines([{ id: 'l3', target: 'after restart' } as never])
+      await settle(again.store)
+      await again.store.shutdownPromise()
+      const third = await openCompacted(f.open, mmkv, undefined, 1_000_000)
+      expect(snapshot(third.store).lines).toContain('l3=after restart')
+      await third.store.shutdownPromise()
+    } finally {
+      rmSync(f.dir, { recursive: true, force: true })
+    }
+  })
+
+  test('a log much bigger than its rows is rebuilt even with few events', async () => {
+    expect(logTooBig(undefined)).toBe(false)
+    expect(logTooBig({ logBytes: COMPACT_MIN_BYTES - 1, stateBytes: 1 })).toBe(false)
+    expect(logTooBig({ logBytes: 100 * 1048576, stateBytes: 60 * 1048576 })).toBe(false)
+    expect(logTooBig({ logBytes: 100 * 1048576, stateBytes: 35 * 1048576 })).toBe(true)
+    const f = folder()
+    try {
+      const mmkv = new MemoryStorage()
+      const first = await openCompacted(f.open, mmkv, undefined, 1_000_000)
+      await fill(first.store, 20)
+      await settle(first.store)
+      const before = snapshot(first.store)
+      await first.store.shutdownPromise()
+      const big = () => ({ logBytes: 105 * 1048576, stateBytes: 35 * 1048576 })
+      const second = await openCompacted(f.open, mmkv, undefined, 1_000_000, undefined, big)
+      expect(second.did).toBe('compacted')
+      expect(snapshot(second.store)).toEqual(before)
+      await second.store.shutdownPromise()
     } finally {
       rmSync(f.dir, { recursive: true, force: true })
     }

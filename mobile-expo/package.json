@@ -70,6 +70,7 @@
   },
   "private": true,
   "patchedDependencies": {
-    "@livestore/adapter-expo@0.5.1": "patches/@livestore%2Fadapter-expo@0.5.1.patch"
+    "@livestore/adapter-expo@0.5.1": "patches/@livestore%2Fadapter-expo@0.5.1.patch",
+    "@livestore/common@0.5.1": "patches/@livestore%2Fcommon@0.5.1.patch"
   }
 }

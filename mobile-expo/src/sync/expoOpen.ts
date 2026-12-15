@@ -7,7 +7,7 @@ import { createStorePromise } from '@livestore/livestore'
 import { unstable_batchedUpdates } from 'react-native'
 import type { KeyValueStorage } from '../data/storage'
 import * as SQLite from 'expo-sqlite'
-import { eventCount, openCompacted } from './compact'
+import { eventCount, openCompacted, stateBytes, type LogSize } from './compact'
 import { LocalDb } from './projectDb'
 import { schema } from './schema'
 
@@ -16,18 +16,28 @@ const SUB_DIRECTORY = 'aquilla'
 /** LiveStore 0.5.1's storage format (@livestore/common liveStoreStorageFormatVersion): part of its file names. */
 const STORAGE_FORMAT = 6
 
-/** Rows in LiveStore's eventlog file (adapter-expo's own path), read on a second connection; undefined if unread. */
-function eventlogRows(): number | undefined {
+/** LiveStore's eventlog file (adapter-expo's own path) on a second connection; undefined if it can't be read. */
+function readEventlog<T>(read: (db: SQLite.SQLiteDatabase) => T): T | undefined {
   try {
     const db = SQLite.openDatabaseSync(`livestore-eventlog@${STORAGE_FORMAT}.db`, {}, `${SQLite.defaultDatabaseDirectory}/${SUB_DIRECTORY}/${PHONE_STORE_ID}`)
     try {
-      return db.getFirstSync<{ n: number }>('SELECT count(*) AS n FROM eventlog')?.n
+      return read(db)
     } finally {
       db.closeSync()
     }
   } catch {
     return undefined
   }
+}
+
+/** Rows in the eventlog (a count, nothing read into memory). */
+const eventlogRows = () => readEventlog((db) => db.getFirstSync<{ n: number }>('SELECT count(*) AS n FROM eventlog')?.n)
+
+/** The eventlog's size in use (its pages less the free ones), beside the rows it describes. */
+function logSize(store: Parameters<typeof stateBytes>[0]): LogSize | undefined {
+  const logBytes = readEventlog((db) => db.getFirstSync<{ b: number }>('SELECT (page_count - freelist_count) * page_size AS b FROM pragma_page_count(), pragma_freelist_count(), pragma_page_size()')?.b)
+  const state = stateBytes(store)
+  return logBytes === undefined || state === undefined ? undefined : { logBytes, stateBytes: state }
 }
 
 /**
@@ -53,7 +63,12 @@ export async function openPhoneDb(storage: KeyValueStorage): Promise<LocalDb> {
       adapter: makePersistedAdapter({ storage: { subDirectory: SUB_DIRECTORY }, resetPersistence: reset }),
       batchUpdates: (run) => unstable_batchedUpdates(() => run(), undefined),
     })
-  const r = await openCompacted(open, storage, undefined, undefined, (store) => eventlogRows() ?? eventCount(store))
-  console.log(`[sync] LiveStore log: ${r.did === 'nothing' ? `${r.before ?? '?'} events, kept` : `${r.did}, ${r.before ?? '?'} → ${r.after ?? '?'} events`}`)
+  const r = await openCompacted(open, storage, undefined, undefined, (store) => eventlogRows() ?? eventCount(store), logSize)
+  const size = logSize(r.store)
+  const mb = (b: number) => `${(b / 1048576).toFixed(1)} MB`
+  console.log(
+    `[sync] LiveStore log: ${r.did === 'nothing' ? `${r.before ?? '?'} events, kept` : `${r.did}, ${r.before ?? '?'} → ${r.after ?? '?'} events`}` +
+      (size ? ` (log ${mb(size.logBytes)}, rows ${mb(size.stateBytes)})` : ''),
+  )
   return new LocalDb(r.store)
 }

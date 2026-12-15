@@ -1,10 +1,10 @@
 // Keeps the phone's LiveStore from growing without end.
 //
-// Every save is an event, and LiveStore 0.5.1 keeps every event forever (its eventlog, plus a journal of each one
-// in the state database): nothing is ever "pending" (all events are client-only, there is no sync backend, checked
-// Dec 14: pendingCount stays 0), but a phone editing for months would carry every version of every line it ever
-// saved. LiveStore has no compaction yet, so at app start, once the log passes COMPACT_AFTER events, the phone
-// rebuilds it: reads the current rows, starts LiveStore again empty, and saves the rows back as a few events.
+// Every save is an event, and LiveStore 0.5.1 keeps every event forever in its eventlog (the journal of each one in
+// the state database is emptied by our patch, patches/@livestore%2Fcommon): a phone editing for months would carry
+// every version of every line it ever saved. LiveStore has no compaction yet, so at app start, once the log passes
+// COMPACT_AFTER events or grows too big for its rows (logTooBig), the phone rebuilds it: reads the current rows,
+// starts LiveStore again empty, and saves the rows back as a few events.
 //
 // Never losing a change on the way: the rows are written to the key-value storage (MMKV) first, as a "stash". The
 // stash is dropped only once LiveStore says the refilled rows reached its database on disk (nothing pending). A
@@ -34,17 +34,43 @@ type Rows = {
 }
 
 /**
- * How many events the log holds, from the state database's journal (one row per event). A fallback only: LiveStore
- * may discard journal rows (MaterializationJournal.discardUpTo; on Android it showed 10 for a long log), so the
- * phone counts the eventlog file itself (sync/expoOpen.ts).
+ * How many events the log holds: the state head's position. Every event is client-only, so they all sit at global 0
+ * and the head's client number counts them since the log last started empty (a rebuild starts it again at 0). The
+ * materialization journal, counted before Dec 15, is now emptied after every commit (patches/@livestore%2Fcommon).
  */
 export function eventCount(store: PhoneStore): number {
   try {
-    const r = store.query<{ n: number }[]>({ query: 'SELECT count(*) AS n FROM __livestore_materialization_journal', bindValues: {} })
-    return Number(r[0]?.n ?? 0)
+    const r = store.query<{ g: number; c: number }[]>({ query: 'SELECT seqNumGlobal AS g, seqNumClient AS c FROM __livestore_state_head', bindValues: {} })
+    return Number(r[0]?.g ?? 0) + Number(r[0]?.c ?? 0)
   } catch {
     return 0
   }
+}
+
+/** The log's size against the rows it describes, in bytes (sync/expoOpen.ts reads both files' page counts). */
+export type LogSize = { logBytes: number; stateBytes: number }
+
+/**
+ * A log is rebuilt once it is both over COMPACT_MIN_BYTES and COMPACT_LOG_RATIO times the rows it describes: big
+ * projects save big events (a project's chapters alone are ~3 MB on a full Bible), so a few hundred events were
+ * already 100 MB, far under the event count.
+ */
+export const COMPACT_MIN_BYTES = 24 * 1024 * 1024
+export const COMPACT_LOG_RATIO = 2
+
+/** The rows' size: the state database the store keeps in memory (journal emptied at start, so rows and indexes). */
+export function stateBytes(store: PhoneStore): number | undefined {
+  try {
+    const r = store.query<{ b: number }[]>({ query: 'SELECT page_count * page_size AS b FROM pragma_page_count(), pragma_page_size()', bindValues: {} })
+    return Number(r[0]?.b ?? 0)
+  } catch {
+    return undefined
+  }
+}
+
+export function logTooBig(size: LogSize | undefined): boolean {
+  if (!size) return false
+  return size.logBytes > COMPACT_MIN_BYTES && size.logBytes > COMPACT_LOG_RATIO * size.stateBytes
 }
 
 function readRows(store: PhoneStore): Rows {
@@ -133,12 +159,13 @@ export async function openCompacted(
   now: () => number = () => Date.now(),
   limit = COMPACT_AFTER,
   countEvents: (store: PhoneStore) => number = eventCount,
+  logSize: (store: PhoneStore) => LogSize | undefined = () => undefined,
 ): Promise<CompactResult> {
   const stash = readStash(storage)
   const store = await open(false)
   if (stash) return { store: await rebuild(open, storage, store, stash.rows), did: 'recovered' }
   const before = countEvents(store)
-  if (before < limit && !removedSince(store)) return { store, did: 'nothing', before }
+  if (before < limit && !removedSince(store) && !logTooBig(logSize(store))) return { store, did: 'nothing', before }
   const rows = readRows(store)
   storage.set(COMPACT_STASH_KEY, JSON.stringify({ at: now(), rows } satisfies Stash))
   const fresh = await rebuild(open, storage, store, rows)

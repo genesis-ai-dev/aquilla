@@ -1,11 +1,93 @@
+diff --git a/node_modules/@livestore/adapter-expo/.bun-tag-2ce1f07512746af b/.bun-tag-2ce1f07512746af
+new file mode 100644
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+diff --git a/node_modules/@livestore/adapter-expo/.bun-tag-8e34f4504e5d9e5f b/.bun-tag-8e34f4504e5d9e5f
+new file mode 100644
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
 diff --git a/node_modules/@livestore/adapter-expo/.bun-tag-a3e953dad3b61408 b/.bun-tag-a3e953dad3b61408
 new file mode 100644
 index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+diff --git a/dist/index.js b/dist/index.js
+index fc89662aeb188b254d5923f98c9dc63255fafce9..d467fe7d661f6450da3746a7471e6447804bc98b 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -69,7 +69,7 @@ export const makePersistedAdapter = (options = {}) => (adapterArgs) => Effect.ge
+     }
+     yield* shutdownChannel.listen.pipe(Stream.mapEffect(Effect.fromResult), Stream.tap((cause) => shutdown(cause._tag === 'IntentionalShutdownCause' ? Exit.succeed(cause) : Exit.fail(cause))), Stream.runDrain, Effect.interruptible, Effect.tapCauseLogPretty, Effect.forkScoped);
+     const devtoolsUrl = devtoolsEnabled === true ? getDevtoolsUrl().toString() : 'ws://127.0.0.1:4242';
+-    const { leaderThread, initialSnapshot } = yield* makeLeaderThread({
++    const { leaderThread, initialSnapshot, dbState: dbStateForCopy } = yield* makeLeaderThread({
+         storeId,
+         clientId,
+         schema,
+@@ -83,7 +83,15 @@ export const makePersistedAdapter = (options = {}) => (adapterArgs) => Effect.ge
+         devtoolsUrl,
+     });
+     const sqliteDb = yield* Effect.acquireRelease(makeSqliteDb({ _tag: 'in-memory' }), (db) => Effect.try(() => db.close()).pipe(Effect.ignore));
+-    sqliteDb.import(initialSnapshot);
++    // Aquilla patch: copy the state database into the session's in-memory one natively (SQLite's backup API), not
++    // through a serialized snapshot: that made three more full copies (native bytes, a JS Uint8Array, a deserialized
++    // database) of a database that is tens of MB for a big project
++    if (dbStateForCopy?._expoDb !== undefined && sqliteDb._expoDb !== undefined) {
++        SQLite.backupDatabaseSync({ sourceDatabase: dbStateForCopy._expoDb, destDatabase: sqliteDb._expoDb });
++    }
++    else {
++        sqliteDb.import(initialSnapshot());
++    }
+     const clientSession = yield* makeClientSession({
+         ...adapterArgs,
+         lockStatus,
+@@ -141,6 +149,9 @@ const makeLeaderThread = ({ storeId, clientId, schema, makeSqliteDb, syncOptions
+         syncOptions,
+         syncPayloadEncoded,
+         syncPayloadSchema,
++        // Aquilla patch: a rebuild from the log reads this many events at once (default 100); one event can hold
++        // thousands of lines, and Android's SQLite rows pass through the Java heap (192 MB on many phones)
++        params: { stateRebuildBatchSize: 10 },
+     }).pipe(Layer.provide(Layer.mergeAll(sqliteDbLayer, stateServicesLayer)), Layer.provideMerge(FetchHttpClient.layer)));
+     return yield* Effect.gen(function* () {
+         const { syncProcessor, extraIncomingMessagesQueue, initialState, bootStatusQueue, networkStatus } = yield* LeaderThreadCtx;
+@@ -168,8 +179,24 @@ const makeLeaderThread = ({ storeId, clientId, schema, makeSqliteDb, syncOptions
+             sendDevtoolsMessage: (message) => Queue.offer(extraIncomingMessagesQueue, message),
+             networkStatus,
+         });
+-        const initialSnapshot = dbState.export();
+-        return { leaderThread, initialSnapshot };
++        // Aquilla patch: with no sync backend the materialization journal (one changeset per event, holding every row
++        // it wrote) is never needed: nothing is rebased. 0.5.1 never discards it then, so it grew to several times the
++        // data, and the whole state database is copied into memory just below. Empty it, and give the space back
++        // (VACUUM) when that is worth it, so the copy holds only the rows.
++        if (syncOptions?.backend === undefined) {
++            try {
++                dbState.execute('DELETE FROM __livestore_materialization_journal');
++                const pages = dbState.select('PRAGMA page_count')[0]?.page_count ?? 0;
++                const free = dbState.select('PRAGMA freelist_count')[0]?.freelist_count ?? 0;
++                if (free > 256 && free * 4 > pages)
++                    dbState.execute('VACUUM');
++            }
++            catch (cause) {
++                console.warn('[livestore] could not trim the materialization journal', cause);
++            }
++        }
++        const initialSnapshot = () => dbState.export();
++        return { leaderThread, initialSnapshot, dbState };
+     }).pipe(Effect.provide(layer));
+ });
+ const resolveExpoPersistencePaths = ({ storeId, storage, schema, }) => {
 diff --git a/dist/make-sqlite-db.js b/dist/make-sqlite-db.js
-index 94c96e9d76e96c3822c1446c47b4859cc40b32d9..84111df35c02463406755f8e6962b52a04990345 100644
+index 94c96e9d76e96c3822c1446c47b4859cc40b32d9..bc0e9ba1a3ed84c4a9a142b00be52166d1676491 100644
 --- a/dist/make-sqlite-db.js
 +++ b/dist/make-sqlite-db.js
-@@ -112,6 +112,25 @@ const makeSqliteDb_ = ({ db, metadata, }) => {
+@@ -35,6 +35,8 @@ const makeSqliteDb_ = ({ db, metadata, }) => {
+     const sqliteDb = {
+         metadata,
+         _tag: 'SqliteDb',
++        // Aquilla patch: the expo-sqlite connection, so the adapter can copy one database into another natively
++        _expoDb: db,
+         debug: {
+             // Setting initially to root but will be set to correct value shortly after
+             head: EventSequenceNumber.Client.ROOT,
+@@ -112,6 +114,25 @@ const makeSqliteDb_ = ({ db, metadata, }) => {
              }
          },
          import: (data) => {

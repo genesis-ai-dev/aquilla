@@ -73,6 +73,17 @@ export interface ReplaceAllPayload {
   retainValidations: false
 }
 
+/**
+ * What a Replace All actually did. AQU-2923: a cell whose stored InDesign
+ * layout no longer matches its own source cannot take a replacement, and the
+ * rest of the batch is applied anyway — so the dialog has to be told which
+ * rows were refused instead of a browser alert() aborting everything.
+ */
+export interface ReplaceAllOutcome {
+  /** Cell ids that were left unchanged. */
+  blocked: readonly string[]
+}
+
 interface ParallelPassagesPanelProps {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -111,7 +122,7 @@ interface ParallelPassagesPanelProps {
    *
    * SWARM-TODO: wire this in ProjectWorkspace.tsx ~line 2828.
    */
-  onReplaceAll?: (payload: ReplaceAllPayload) => Promise<void> | void
+  onReplaceAll?: (payload: ReplaceAllPayload) => Promise<ReplaceAllOutcome | void> | void
 
   /**
    * Query to seed when the dialog opens, so Find & Replace continues the
@@ -364,11 +375,21 @@ function useCellReplaceDraft({
   results: WorkspaceSearchResult[]
   options: TextReplaceOptions
   isReadOnly: boolean
-  onAfterReplace?: (payload: ReplaceAllPayload) => Promise<void> | void
+  onAfterReplace?: (payload: ReplaceAllPayload) => Promise<ReplaceAllOutcome | void> | void
 }) {
   const { t } = useI18n()
   const [replaceValue, setReplaceValue] = useState("")
   const [applying, setApplying] = useState(false)
+  /** AQU-2923: rows the last apply refused, named under the fields. Keyed to
+   *  the search/replace inputs so changing the query or flags clears them
+   *  without a cascading effect, while a partial apply shrinking `diffs.length`
+   *  keeps the refused rows and their jump targets intact. */
+  const replaceInputKey = `${query}\u0000${replaceValue}\u0000${options.matchCase ? 1 : 0}${options.wholeWord ? 1 : 0}${options.useRegexp ? 1 : 0}`
+  const [blockedState, setBlockedState] = useState<{
+    key: string
+    rows: readonly WorkspaceSearchResult[]
+  }>({ key: "", rows: [] })
+  const blocked = blockedState.key === replaceInputKey ? blockedState.rows : []
 
   const candidates = results
     .filter((r) => !r.original)
@@ -416,18 +437,30 @@ function useCellReplaceDraft({
       retainValidations: false,
     }
     try {
-      await onAfterReplace?.(payload)
-      const replaced = selectedDiffs.reduce((n, d) => n + d.matchCount, 0)
-      toast.add({
-        type: "success",
-        title:
-          totalSkipped > 0
-            ? t("search.replace.appliedResultWithSkipped", {
-                count: replaced,
-                skipped: totalSkipped,
-              })
-            : t("search.replace.appliedResult", { count: replaced }),
-      })
+      const outcome = await onAfterReplace?.(payload)
+      const refused = new Set(outcome?.blocked ?? [])
+      const refusedRows: WorkspaceSearchResult[] = []
+      for (const cellId of refused) {
+        const row = results.find((r) => !r.original && r.cellId === cellId)
+          ?? results.find((r) => r.cellId === cellId)
+        if (row) refusedRows.push(row)
+      }
+      setBlockedState({ key: replaceInputKey, rows: refusedRows })
+      const replaced = selectedDiffs
+        .filter((d) => !refused.has(d.cellId))
+        .reduce((n, d) => n + d.matchCount, 0)
+      if (replaced > 0 || refused.size === 0) {
+        toast.add({
+          type: "success",
+          title:
+            totalSkipped > 0
+              ? t("search.replace.appliedResultWithSkipped", {
+                  count: replaced,
+                  skipped: totalSkipped,
+                })
+              : t("search.replace.appliedResult", { count: replaced }),
+        })
+      }
     } finally {
       setApplying(false)
     }
@@ -438,6 +471,7 @@ function useCellReplaceDraft({
     setReplaceValue,
     diffs,
     totalSkipped,
+    blocked,
     selected,
     toggleCell,
     matchCountByCell,
@@ -551,7 +585,7 @@ export function ParallelPassagesPanel(props: ParallelPassagesPanelProps) {
   // onAfterReplace is the old name passed by ProjectWorkspace (already in the
   // call site as an extra prop); onReplaceAll is the new typed prop. Prefer
   // the typed one; fall back to the extra-prop version.
-  const replaceHandler = (onReplaceAll as ((p: ReplaceAllPayload) => Promise<void> | void) | undefined) ?? (onAfterReplace as ((p: ReplaceAllPayload) => Promise<void> | void) | undefined)
+  const replaceHandler = (onReplaceAll as ((p: ReplaceAllPayload) => Promise<ReplaceAllOutcome | void> | void) | undefined) ?? (onAfterReplace as ((p: ReplaceAllPayload) => Promise<ReplaceAllOutcome | void> | void) | undefined)
 
   const clearResults = onClearResults ?? onClear
 
@@ -723,10 +757,11 @@ export function ParallelPassagesPanel(props: ParallelPassagesPanelProps) {
     options: replaceOptions,
     isReadOnly: isReadOnly as boolean,
     onAfterReplace: async (payload) => {
-      await replaceHandler?.(payload)
+      const outcome = await replaceHandler?.(payload)
       // The list is still the pre-replace search. Run it again so rows that
       // no longer match drop out instead of inviting another replace.
       await triggerSearch(query, scope, mode, side, find)
+      return outcome
     },
   })
   const allAffectedSelected =
@@ -876,6 +911,38 @@ export function ParallelPassagesPanel(props: ParallelPassagesPanelProps) {
               <p className="text-sm text-amber-600 dark:text-amber-400" role="note">
                 {t("search.replace.skippedNotice", { count: replaceDraft.totalSkipped })}
               </p>
+            )}
+            {/* AQU-2923 — cells whose InDesign layout no longer matches their
+                own source. Said here, in the dialog, by row number and with a
+                way to get to the row; it used to be a browser alert() that
+                aborted the whole replacement and named an internal cell path. */}
+            {replaceDraft.blocked.length > 0 && (
+              <div className="flex flex-col gap-1" role="status">
+                <p className="text-sm text-amber-600 dark:text-amber-400">
+                  {t("search.replace.blockedNotice", { count: replaceDraft.blocked.length })}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {replaceDraft.blocked
+                    .filter((row) => row.position != null)
+                    .map((row) => {
+                      const number = formatCount(row.position ?? 0, locale)
+                      return (
+                        <Button
+                          key={row.cellId}
+                          variant="outline"
+                          size="sm"
+                          aria-label={t("search.replace.blockedRowAria", { number })}
+                          onClick={() => {
+                            void onSelect?.(row, query)
+                            onOpenChange(false)
+                          }}
+                        >
+                          {t("search.replace.blockedRow", { number })}
+                        </Button>
+                      )
+                    })}
+                </div>
+              </div>
             )}
             {/* Said before the button is pressed: Replace reaches the list,
                 and the list is not every match (AQU-2732). How many cells it

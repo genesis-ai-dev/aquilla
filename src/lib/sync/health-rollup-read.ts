@@ -35,6 +35,11 @@ export interface HealthRollupArgs {
   jwt: string
   /** Optional: restrict rollup to a single file. */
   fileId?: string
+  /**
+   * Lane id or legacy tag. `undefined` leaves the choice to the server.
+   * `""` is the former default lane and is sent.
+   */
+  lane?: string
   /** Per-hop authority decay. Server default 0.8. */
   perHopDecay?: number
   /**
@@ -48,6 +53,7 @@ export interface HealthRollupArgs {
 export async function fetchHealthRollup(args: HealthRollupArgs): Promise<HealthRollupResponse> {
   const qs = new URLSearchParams()
   if (args.fileId) qs.set("fileId", args.fileId)
+  if (args.lane !== undefined) qs.set("lane", args.lane)
   if (args.perHopDecay !== undefined) qs.set("perHopDecay", String(args.perHopDecay))
   if (args.maxHops !== undefined) qs.set("maxHops", String(args.maxHops))
 

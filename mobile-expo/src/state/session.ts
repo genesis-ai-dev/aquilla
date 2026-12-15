@@ -704,6 +704,8 @@ export class SessionStore {
       syncNow: () => {
         void store.syncNow().then(() => audio.pull())
       },
+      // Someone else's edit or validation arrives with the cell's rows: it shows at once, no read
+      applyRows: (fileId, rows, by) => store.applyLive(fileId, rows, by),
       onChange: () => {
         if (this.live !== live) return
         store.setOthersEditing(live.editing())
@@ -711,6 +713,8 @@ export class SessionStore {
       },
     })
     this.live = live
+    // The editor's hold on its line ("dev is editing") goes through this socket (ProjectStore.beginEdit)
+    store.attachLive(live)
     live.setAllowed(this.canReach)
     if (!this.inBackground) live.start()
   }

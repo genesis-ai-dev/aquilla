@@ -102,6 +102,9 @@ export type ServerCell = {
   laneId: string | null
   validated: boolean
   hidden: boolean
+  /** Who wrote the current translation, and whether the AI did (to name the winner of a conflict). */
+  lastEditor?: string | null
+  aiDrafted?: boolean
   /** Comment ids the server already has. */
   commentIds: string[]
   /** What the server has for each of them (commentSig), to send only real edits, resolves and deletes. */
@@ -200,6 +203,8 @@ export function fileFromRows(meta: FileMeta, rows: CellRow[], comments: CommentR
       laneId: target?.laneId ?? null,
       validated: !!target?.validated,
       hidden: !!source?.hidden,
+      lastEditor: target?.lastEditor ?? null,
+      aiDrafted: !!target?.aiDrafted,
       commentIds: cellComments.map((c) => c.commentId),
       commentSigs: Object.fromEntries(lineComments.map((c) => [c.id, commentSig(c)])),
     }
@@ -216,8 +221,16 @@ export function fileFromRows(meta: FileMeta, rows: CellRow[], comments: CommentR
   return { file, chapters, lines, server }
 }
 
+/**
+ * What a waiting change was made over (OutboxEntry.baseHead / baseTarget): its edit is chained on `head`, so the
+ * server keeps whichever of two edits of one line arrives first and reports the other as stale (the website's
+ * rule, AD-2), instead of the later one silently replacing the earlier. `skipValidation`: the words changed under
+ * this change, so a validation in it is not sent (it would be of words the person never saw).
+ */
+export type ChangeBase = { head?: string | null; target?: string; skipValidation?: boolean }
+
 /** The events that turn the server's copy of a line into the phone's. Order matters: text first, then validation. */
-export function eventsFor(base: ServerCell, line: Line | null, me: string, projectId: string, newId: (key: string) => string, now: number) {
+export function eventsFor(base: ServerCell, line: Line | null, me: string, projectId: string, newId: (key: string) => string, now: number, made: ChangeBase = {}) {
   const events: Record<string, unknown>[] = []
   if (!line) return events
   // Each event's id is asked for by what it is (kind, parent, payload), so a transport can keep one change's ids the
@@ -235,8 +248,12 @@ export function eventsFor(base: ServerCell, line: Line | null, me: string, proje
     clientTs: now,
   })
   let editEventId = base.targetEventId
-  if (line.target !== base.target) {
-    const ev = envelope(base.targetEventId ? 'target.cell.commit' : 'target.cell.create', base.targetEventId, {
+  // My words differ from the server's, and (when known) I changed them: a line the phone merely has an older copy
+  // of is never sent back over the server's newer words
+  const textChanged = line.target !== base.target && (made.target === undefined || line.target !== made.target)
+  const parent = made.head !== undefined ? made.head : base.targetEventId
+  if (textChanged) {
+    const ev = envelope(parent ? 'target.cell.commit' : 'target.cell.create', parent, {
       value: line.target,
       targetLang: base.targetLang,
       ...(base.laneId ? { laneId: base.laneId } : {}),
@@ -247,9 +264,8 @@ export function eventsFor(base: ServerCell, line: Line | null, me: string, proje
     editEventId = ev.id as string
   }
   const wantValidated = line.validations.length > 0
-  const textChanged = line.target !== base.target
   // A new commit starts unvalidated on the server, so only a wanted validation needs sending after it
-  if (editEventId && ((textChanged && wantValidated) || (!textChanged && wantValidated !== base.validated))) {
+  if (!made.skipValidation && editEventId && ((textChanged && wantValidated) || (!textChanged && wantValidated !== base.validated))) {
     events.push(
       envelope(wantValidated ? 'cell.validate' : 'cell.unvalidate', null, {
         editEventId,

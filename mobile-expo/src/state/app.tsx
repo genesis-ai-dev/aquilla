@@ -2,6 +2,7 @@
 // kept in the phone's encrypted storage, with the Live socket wired in. Screens read it through useSession(), which
 // re-renders on every change the session announces.
 
+import { AppState } from 'react-native'
 import { createContext, useContext, useSyncExternalStore, type ReactNode } from 'react'
 import { setSocketOpener } from '../data/live'
 import { openDeviceStorage } from '../platform/storage'
@@ -18,6 +19,8 @@ export function createApp(): App {
   const { storage, kept } = openDeviceStorage()
   const session = new SessionStore(storage)
   session.restorePretendOffline()
+  // The Live socket closes in the background and opens again (with one full sync) on coming back
+  AppState.addEventListener('change', (state) => session.setInBackground(state !== 'active'))
   return { session, storageKept: kept }
 }
 

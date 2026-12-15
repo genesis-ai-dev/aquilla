@@ -8,7 +8,8 @@ import { DbPersistence, KvPersistence, SETTINGS_KEY, readStored, writeStored, ty
 import type { ProjectDb } from '../sync/projectDb'
 import { atLeast } from './server'
 import { uuidv7, within } from './net'
-import type { SyncTransport } from './transport'
+import type { PushResult, SyncTransport } from './transport'
+import { splitLineId } from './cells'
 import {
   defaultSettings,
   lineRef,
@@ -26,6 +27,7 @@ import {
   type SyncStatus,
   type UndoEntry,
   type Version,
+  type LineConflict,
   type Comment,
   threadsOf,
 } from './types'
@@ -42,6 +44,9 @@ const UNDO_LIMIT = 100
 export type ChapterStats = { total: number; validated: number; translated: number; ai: number; empty: number; hidden: number }
 
 export type Result = { ok: true } | { ok: false; reason: string }
+
+/** What the store needs from the Live socket (data/live.ts LiveConnection) for the editor's hold on a line. */
+export type LiveHold = { claim(cellId: string): void; release(): void; setPresence(p: { fileId?: string; cellId?: string }): void }
 
 let idCounter = 0
 function newId(prefix: string) {
@@ -176,6 +181,9 @@ export class ProjectStore {
       const line = this.data.lines[id]
       const existing = this.outbox.findIndex((e) => e.lineId === id)
       const previous = existing >= 0 ? this.outbox[existing] : undefined
+      // What this change is made over: kept from the first waiting change of the line; else the words the editor
+      // opened on (beginEdit), else what the server has now. Its edit is chained on that head (OutboxEntry.baseHead)
+      const made = previous ? { head: previous.baseHead, target: previous.baseTarget } : this.madeOver(id)
       const entry: OutboxEntry = {
         lineId: id,
         line: line ? clone(line) : null,
@@ -183,6 +191,8 @@ export class ProjectStore {
         orderSeq: order ? seq : previous?.orderSeq,
         baseRev: line?.rev ?? 0,
         queuedAt: at,
+        ...(made.head !== undefined ? { baseHead: made.head } : {}),
+        ...(made.target !== undefined ? { baseTarget: made.target } : {}),
       }
       if (existing >= 0) this.outbox[existing] = entry
       else this.outbox.push(entry)
@@ -997,6 +1007,92 @@ export class ProjectStore {
     this.emit()
   }
 
+  // ---------------------------------------------------------------- two people, one line
+
+  /** Words the editor opened on, per line it has open (beginEdit): a change made in it is made over these. */
+  private editBase = new Map<string, { head: string | null; target: string }>()
+  private live: LiveHold | undefined
+
+  private madeOver(lineId: string): { head?: string | null; target?: string } {
+    return this.editBase.get(lineId) ?? this.transport.baseOf?.(lineId) ?? {}
+  }
+
+  /** The open project's Live socket (session.ts): the editor's hold on its line goes through it. */
+  attachLive(live: LiveHold | undefined) {
+    this.live = live
+  }
+
+  /**
+   * The editor opened on a line: remembers the words it opened on (an edit made in it is chained on them, so if
+   * someone else's edit lands first, mine shows as a conflict instead of silently replacing theirs), holds the line
+   * so others see "<me> is editing" (as the website does), and says who else holds it, if anyone: then the editor
+   * should open read-only with "<them> is editing this line".
+   */
+  beginEdit(lineId: string): { heldBy?: string } {
+    const line = this.data.lines[lineId]
+    if (!line) return {}
+    const waiting = this.outbox.some((e) => e.lineId === lineId)
+    const base = this.transport.baseOf?.(lineId)
+    if (base && !waiting) this.editBase.set(lineId, base)
+    const { fileId, cellId } = splitLineId(lineId)
+    this.live?.setPresence({ fileId, cellId })
+    const heldBy = this.editingBy(lineId)
+    if (!heldBy && this.can('editTranslation')) this.live?.claim(cellId)
+    return heldBy ? { heldBy } : {}
+  }
+
+  /** The editor closed: lets go of the line. */
+  endEdit(lineId?: string) {
+    if (lineId) this.editBase.delete(lineId)
+    else this.editBase.clear()
+    this.live?.release()
+    if (lineId) this.live?.setPresence({ fileId: splitLineId(lineId).fileId })
+  }
+
+  /** Who else is editing this line right now (from Live), for "Anna is editing this line". */
+  editingBy(lineId: string): string | undefined {
+    const by = this.othersEditing[splitLineId(lineId).cellId]
+    return by && by !== this.meId ? by : undefined
+  }
+
+  /** Lines where my change lost to someone else's, newest first (a toast can say "2 lines changed under you"). */
+  conflicts(): Line[] {
+    return Object.values(this.data.lines)
+      .filter((l) => l.conflict)
+      .sort((a, b) => b.conflict!.at - a.conflict!.at)
+  }
+
+  /** "Use mine": my lost words become the line's translation, sent on top of theirs. Theirs stays in the history. */
+  useMyVersion(lineId: string): Result {
+    const line = this.mustLine(lineId)
+    const c = line.conflict
+    if (!c) return { ok: false, reason: 'There’s nothing to put back here.' }
+    if (c.kind === 'validation') {
+      this.data.lines[lineId] = { ...line, conflict: undefined }
+      const r = this.validate([lineId])
+      if (!r.ok) this.data.lines[lineId] = { ...this.data.lines[lineId]!, conflict: c }
+      this.emit()
+      return r.ok ? { ok: true } : r
+    }
+    this.editBase.delete(lineId)
+    this.data.lines[lineId] = { ...line, conflict: undefined }
+    const r = this.editTarget(lineId, c.mine)
+    if (!r.ok) {
+      this.data.lines[lineId] = { ...this.data.lines[lineId]!, conflict: c }
+      this.emit()
+    }
+    return r
+  }
+
+  /** Keep theirs: the note goes; my words stay in the line's history (Restore this version brings them back). */
+  dismissConflict(lineId: string) {
+    const l = this.data.lines[lineId]
+    if (!l?.conflict) return
+    this.data.lines[lineId] = { ...l, conflict: undefined }
+    this.scheduleSave()
+    this.emit()
+  }
+
   /**
    * Undoes the last change. Refused (with a note) when someone else has changed one of its lines since: putting the
    * old copy back would overwrite their work.
@@ -1096,6 +1192,62 @@ export class ProjectStore {
     this.emit()
   }
 
+  /** Others' changes (and my own coming back) over the phone's copy: from a sync round or straight off Live. */
+  private applyRemote(remote_: PushResult['remote'], lost: Set<string> = new Set()) {
+    for (const { line: remote, by } of remote_) {
+      // A lost line already shows the winner (lostTo)
+      if (lost.has(remote.id) && remote.target !== undefined) continue
+      const local = this.data.lines[remote.id]
+      const isWaiting = this.outbox.some((e) => e.lineId === remote.id)
+      if (!local) continue
+      if (remote.comments && remote.target === undefined) {
+        // The server's comments (new ones, edits, resolves), except mine that are still waiting: those win until sent.
+        // No "changed by" mark.
+        const mine = new Map(local.comments.filter((c) => c.pending || c.failed).map((c) => [c.id, c]))
+        const ids = new Set(remote.comments.map((c) => c.id))
+        const texts = new Set(remote.comments.map((c) => `${c.author}|${c.text}`))
+        const merged = remote.comments.map((c) => mine.get(c.id) ?? c)
+        const keep = local.comments.filter((c) => !ids.has(c.id) && (c.pending || c.failed || c.parentId === undefined) && !texts.has(`${c.author}|${c.text}`))
+        const comments = [...merged, ...keep].sort((a, b) => a.at - b.at)
+        this.data.lines[remote.id] = { ...local, comments, commentsResolved: this.allResolved(comments) }
+        continue
+      }
+      if (by === '') {
+        // My own change coming back from the server: keep its copy, nothing to tell
+        if (!isWaiting) this.data.lines[remote.id] = { ...local, ...remote }
+        continue
+      }
+      // Undoing an earlier change to this line would now overwrite theirs
+      for (const u of this.undoList) if (remote.id in u.before) u.stale = true
+      if (isWaiting) {
+        // My unsent change wins; mark the line so I know someone else touched it too
+        this.data.lines[remote.id] = { ...local, remoteChange: { by, at: this.now() } }
+      } else {
+        // A transport may send only the fields that changed; the rest of the line stays as the phone has it
+        const history = remote.target !== undefined && remote.target !== local.target && !remote.history
+          ? [{ id: newId('v'), text: remote.target, author: by, at: this.now() }, ...local.history]
+          : (remote.history ?? local.history)
+        this.data.lines[remote.id] = { ...local, ...remote, history, remoteChange: { by, at: this.now() } }
+      }
+    }
+  }
+
+  /**
+   * Live: someone else's change arrived with the cell's rows (data/live.ts): it shows now, without a read. A line
+   * with my change still waiting keeps mine and is marked; when mine goes, the server decides (first edit wins).
+   * False when the file's lines aren't on the phone (Live then reads the file instead).
+   */
+  applyLive(fileId: string, rows: import('./cells').CellRow[], by?: string): boolean {
+    if (this.disposed) return true
+    const remote = (this.transport as { applyRows?: (f: string, r: typeof rows, b?: string) => PushResult['remote'] | undefined }).applyRows?.(fileId, rows, by)
+    if (!remote) return false
+    if (remote.length === 0) return true
+    this.applyRemote(remote)
+    this.scheduleSave()
+    this.emit()
+    return true
+  }
+
   private async syncRound(onlyFiles?: string[]): Promise<void> {
     if (this.isSyncing || this.disposed) return
     if (!this.transport.isOnline) {
@@ -1110,6 +1262,13 @@ export class ProjectStore {
       const result = await this.transport.push(sending, onlyFiles)
       // Drop what was sent, unless it changed again while sending
       this.outbox = this.outbox.filter((e) => !sending.some((s) => s.lineId === e.lineId && s.queuedAt === e.queuedAt))
+      // A line I typed on again while it was being sent: that change builds on the edit that just went in (it was
+      // made over the same words), not on the words before it; otherwise I'd conflict with myself
+      for (const [id, base] of Object.entries(result.mine ?? {})) {
+        const sent = sending.find((e) => e.lineId === id)
+        const i = this.outbox.findIndex((e) => e.lineId === id)
+        if (sent && i >= 0 && this.outbox[i]!.baseHead === sent.baseHead) this.outbox[i] = { ...this.outbox[i]!, baseHead: base.head, baseTarget: base.target }
+      }
       for (const { lineId, reason, textSaved } of result.refused ?? []) {
         const l = this.data.lines[lineId]
         const ref = l ? this.refOf(l) : 'a line'
@@ -1124,45 +1283,20 @@ export class ProjectStore {
           this.data.lines[lineId] = { ...l, comments: l.comments.map((c) => (c.pending ? { ...c, pending: false, failed: reason } : c)) }
         }
       }
+      const lost = new Set<string>()
+      for (const c of result.conflicts ?? []) {
+        lost.add(c.lineId)
+        this.lostTo(c)
+      }
       for (const [id, rev] of Object.entries(result.accepted)) {
+        // My edit went in: the editor still open on this line now builds on it
+        const mine = result.mine?.[id]
+        if (this.editBase.has(id) && !lost.has(id) && mine) this.editBase.set(id, mine)
         const l = this.data.lines[id]
         const stillWaiting = this.outbox.some((e) => e.lineId === id)
         if (l) this.data.lines[id] = { ...l, rev, comments: stillWaiting ? l.comments : l.comments.map((c) => (c.pending ? { ...c, pending: false, failed: undefined } : c)) }
       }
-      for (const { line: remote, by } of result.remote) {
-        const local = this.data.lines[remote.id]
-        const isWaiting = this.outbox.some((e) => e.lineId === remote.id)
-        if (!local) continue
-        if (remote.comments && remote.target === undefined) {
-          // The server's comments (new ones, edits, resolves), except mine that are still waiting: those win until sent.
-          // No "changed by" mark.
-          const mine = new Map(local.comments.filter((c) => c.pending || c.failed).map((c) => [c.id, c]))
-          const ids = new Set(remote.comments.map((c) => c.id))
-          const texts = new Set(remote.comments.map((c) => `${c.author}|${c.text}`))
-          const merged = remote.comments.map((c) => mine.get(c.id) ?? c)
-          const keep = local.comments.filter((c) => !ids.has(c.id) && (c.pending || c.failed || c.parentId === undefined) && !texts.has(`${c.author}|${c.text}`))
-          const comments = [...merged, ...keep].sort((a, b) => a.at - b.at)
-          this.data.lines[remote.id] = { ...local, comments, commentsResolved: this.allResolved(comments) }
-          continue
-        }
-        if (by === '') {
-          // My own change coming back from the server: keep its copy, nothing to tell
-          if (!isWaiting) this.data.lines[remote.id] = { ...local, ...remote }
-          continue
-        }
-        // Undoing an earlier change to this line would now overwrite theirs
-        for (const u of this.undoList) if (remote.id in u.before) u.stale = true
-        if (isWaiting) {
-          // My unsent change wins; mark the line so I know someone else touched it too
-          this.data.lines[remote.id] = { ...local, remoteChange: { by, at: this.now() } }
-        } else {
-          // A transport may send only the fields that changed; the rest of the line stays as the phone has it
-          const history = remote.target !== undefined && remote.target !== local.target && !remote.history
-            ? [{ id: newId('v'), text: remote.target, author: by, at: this.now() }, ...local.history]
-            : (remote.history ?? local.history)
-          this.data.lines[remote.id] = { ...local, ...remote, history, remoteChange: { by, at: this.now() } }
-        }
-      }
+      this.applyRemote(result.remote, lost)
       this.failure = undefined
       this.lastSyncedAt = this.now()
     } catch (error) {
@@ -1178,6 +1312,52 @@ export class ProjectStore {
       this.emit()
       if (this.outbox.length > 0 && this.transport.isOnline && !this.failure) this.scheduleSync(SYNC_DELAY_MS)
     }
+  }
+
+  /**
+   * My change to a line lost to someone else's (PushResult.conflicts): the line shows theirs, with "<them> changed
+   * this" and my words kept on it (conflict.mine, and in the history marked lost). Never silently dropped. If I've
+   * typed again since it was sent, the newer change is still waiting and decides on its own next round.
+   */
+  private lostTo(c: NonNullable<PushResult['conflicts']>[number]) {
+    const l = this.data.lines[c.lineId]
+    if (!l) return
+    const at = this.now()
+    const by = c.theirs?.by && c.theirs.by !== this.meId ? c.theirs.by : 'Someone else'
+    const conflict: LineConflict = { kind: c.kind, mine: c.mine, by, at }
+    for (const u of this.undoList) if (c.lineId in u.before) u.stale = true
+    this.editBase.delete(c.lineId)
+    const ref = this.refOf(l)
+    if (this.outbox.some((e) => e.lineId === c.lineId)) {
+      this.data.lines[c.lineId] = { ...l, conflict }
+    } else if (c.kind === 'validation') {
+      const t = c.theirs
+      this.data.lines[c.lineId] = {
+        ...l,
+        ...(t ? { target: t.target, isAiDraft: t.isAiDraft, validations: t.validated ? l.validations.filter((v) => v.by !== this.meId) : [] } : { validations: l.validations.filter((v) => v.by !== this.meId) }),
+        history: t && t.target !== l.target ? [{ id: t.headId ?? newId('v'), text: t.target, author: t.isAiDraft ? 'ai' : by, at }, ...l.history] : l.history,
+        conflict,
+        remoteChange: { by, at },
+      }
+    } else {
+      const t = c.theirs
+      // My version stays in the one history, marked lost, under theirs
+      const history = l.history.map((h, i) => (i === 0 && h.author === this.meId && h.text === c.mine ? { ...h, lost: true as const } : h))
+      if (!history.some((h) => h.lost && h.text === c.mine)) history.unshift({ id: newId('v'), text: c.mine, author: this.meId, at, lost: true })
+      if (t) history.unshift({ id: t.headId ?? newId('v'), text: t.target, author: t.isAiDraft ? 'ai' : by, at })
+      this.data.lines[c.lineId] = {
+        ...l,
+        ...(t ? { target: t.target, isAiDraft: t.isAiDraft, validations: t.validated ? [{ by, at }] : [] } : {}),
+        history,
+        conflict,
+        remoteChange: { by, at },
+      }
+    }
+    this.notice(
+      c.kind === 'validation'
+        ? `${by} changed ${ref} before your validation was sent. Check the new words and validate again.`
+        : `${by} changed ${ref} at the same moment. Theirs was kept; your words are saved on the line.`,
+    )
   }
 
   /** Other Bibles → Load: downloads in the background; the sheet shows "Loading…" meanwhile. */

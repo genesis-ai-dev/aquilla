@@ -31,7 +31,7 @@ import {
   type Session,
 } from './server'
 import type { KeyValueStorage } from './storage'
-import type { AudioTransport, FileLines, PushResult, SyncTransport } from './transport'
+import type { AudioTransport, FileLines, PushResult, ServerLine, SyncTransport } from './transport'
 import { HttpAudioTransport } from './httpAudio'
 import type { FileInfo, Line, OutboxEntry, Person, ProjectData, ProjectPolicy } from './types'
 import type { ProjectDb } from '../sync/projectDb'
@@ -671,6 +671,36 @@ class DbServerState implements ServerStateKeeper {
   }
 }
 
+/** The row of the lane the phone keeps for this line (its lane id, else its language tag), from a cell's rows. */
+function laneRow(rows: CellRow[], cellId: string, known: ServerCell): CellRow | undefined {
+  const targets = rows.filter((r) => r.cellId === cellId && r.side === 'target')
+  if (targets.length <= 1) return targets[0]
+  return (
+    targets.find((r) => known.laneId && r.laneId === known.laneId) ??
+    targets.find((r) => (r.targetLang ?? '') === known.targetLang) ??
+    targets[targets.length - 1]
+  )
+}
+
+/** A server row over what the phone knew: the new server copy and what the store is told, or nothing if unchanged. */
+function landRow(lineId: string, known: ServerCell, t: CellRow, me: string, actor?: string) {
+  const text = plain(t.value)
+  if (known.targetEventId === t.eventId && known.validated === t.validated) return undefined
+  const cell: ServerCell = { ...known, target: text, targetEventId: t.eventId, validated: t.validated, laneId: t.laneId ?? known.laneId, lastEditor: t.lastEditor, aiDrafted: !!t.aiDrafted }
+  const by = t.lastEditor ?? 'someone'
+  // A vote's own actor is who validated; otherwise the server says only that the cell is validated
+  const validator = actor && known.targetEventId === t.eventId && t.validated && !known.validated ? actor : by
+  const line: Partial<Line> & { id: string } = {
+    id: lineId,
+    target: text,
+    isAiDraft: !!t.aiDrafted && !t.validated,
+    validations: t.validated ? [{ by: validator, at: t.lastEditAt }] : [],
+  }
+  // My own change coming back: quietly keep the server's copy in step
+  const who = (actor ?? by) === me && by === me ? '' : known.targetEventId === t.eventId ? (actor ?? by) : by
+  return { cell, remote: { line: line as Line, by: who === me ? '' : who } }
+}
+
 /**
  * One downloaded project's sync. It remembers what the server has for each line (the server state, kept on the
  * phone with the project) and turns each waiting change into the events between that and the phone's copy.
@@ -796,6 +826,19 @@ export class HttpSyncTransport implements SyncTransport {
     return this.sendBatch(fileId, events)
   }
 
+  /** What a waiting change is made over: the line's chain head and words on the server (OutboxEntry.baseHead). */
+  baseOf(lineId: string): { head: string | null; target: string } | undefined {
+    const c = this.state.cells[lineId]
+    return c ? { head: c.targetEventId, target: c.target } : undefined
+  }
+
+  /** The line as the server has it now (the winner a lost change is shown beside). */
+  serverLine(lineId: string): ServerLine | undefined {
+    const c = this.state.cells[lineId]
+    if (!c) return undefined
+    return { target: c.target, headId: c.targetEventId, by: c.lastEditor || 'someone', validated: c.validated, isAiDraft: !!c.aiDrafted && !c.validated }
+  }
+
   /** Events this phone sent lately: their echo on the Live socket needs no pull (live.ts). */
   private readonly sentIds = new Set<string>()
 
@@ -810,10 +853,15 @@ export class HttpSyncTransport implements SyncTransport {
     const accepted: Record<string, number> = {}
     const refused: NonNullable<PushResult['refused']> = []
     const remote: PushResult['remote'] = []
+    const conflicts: { lineId: string; kind: 'text' | 'validation'; mine: string }[] = []
+    /** My edits the server took: the head and words a change still waiting on the phone now builds on. */
+    const mine: NonNullable<PushResult['mine']> = {}
+    /** My validations the server took, with the edit each is pinned to (checked against what the pull reads). */
+    const votedOn = new Map<string, { editId: string; words: string }>()
     const now = Date.now()
 
     // 1. Waiting changes, one batch per file (each file's events need a token for that file)
-    const byFile = new Map<string, { entry: OutboxEntry; events: Record<string, unknown>[] }[]>()
+    const byFile = new Map<string, { entry: OutboxEntry; events: Record<string, unknown>[]; headMoved: boolean; sentHead: string | null }[]>()
     for (const entry of entries) {
       const base = this.state.cells[entry.lineId]
       if (!base) {
@@ -821,14 +869,22 @@ export class HttpSyncTransport implements SyncTransport {
         refused.push({ lineId: entry.lineId, reason: 'New lines are added from a computer for now.' })
         continue
       }
+      // Someone else's edit of this line reached the server after this change was made over the old words
+      const headMoved = entry.baseHead !== undefined && entry.baseHead !== base.targetEventId
+      const myWords = !!entry.line && (entry.baseTarget === undefined || entry.line.target !== entry.baseTarget)
+      if (headMoved && entry.line && !myWords && entry.line.validations.some((v) => v.by === me) && !base.validated) {
+        // Only my validation, of words that have changed since: not sent (I never saw these words); the line says so
+        conflicts.push({ lineId: entry.lineId, kind: 'validation', mine: entry.line.target })
+      }
+      const made = { head: entry.baseHead, target: entry.baseTarget, skipValidation: headMoved }
       // Ids named by the waiting change (line, when it was queued, who) and the event: the same on every retry
-      const events = eventsFor(base, entry.line, me, this.projectId, (key) => stableId(entry.queuedAt, `${me}|${this.projectId}|${entry.lineId}|${entry.queuedAt}|${key}`), now)
+      const events = eventsFor(base, entry.line, me, this.projectId, (key) => stableId(entry.queuedAt, `${me}|${this.projectId}|${entry.lineId}|${entry.queuedAt}|${key}`), now, made)
       if (events.length === 0) {
         accepted[entry.lineId] = (entry.line?.rev ?? 0) + 1
         continue
       }
       const list = byFile.get(base.fileId) ?? []
-      list.push({ entry, events })
+      list.push({ entry, events, headMoved, sentHead: base.targetEventId })
       byFile.set(base.fileId, list)
     }
     for (const [fileId, items] of byFile) {
@@ -847,12 +903,26 @@ export class HttpSyncTransport implements SyncTransport {
           // Only the validation was refused (the project's validation rules): the text and comments were saved, so
           // the line isn't refused, only my validation of it
           const onlyVote = !!bad && badEvents.every((e) => e.kind === 'cell.validate' || e.kind === 'cell.unvalidate') && !ids.some((id) => staleIds.has(id))
+          const commitEvent = item.events.find((e) => e.kind === 'target.cell.commit' || e.kind === 'target.cell.create')
+          if (bad && !onlyVote && commitEvent && item.headMoved && bad.status !== 403) {
+            // Refused because the line moved on under it (a create over a translation that now exists): a conflict
+            conflicts.push({ lineId, kind: 'text', mine: item.entry.line?.target ?? '' })
+            accepted[lineId] = (item.entry.line?.rev ?? 0) + 1
+            continue
+          }
           if (bad && !onlyVote) {
             refused.push({ lineId, reason: bad.status === 403 ? 'your role here does not allow it.' : bad.reason || 'it could not be applied.' })
             continue
           }
           if (!bad && ids.some((id) => staleIds.has(id))) {
-            refused.push({ lineId, reason: 'someone else changed this line at the same moment, and theirs was kept.' })
+            // Two people, one line, the same moment: the server kept the first (theirs). Mine is not dropped: the
+            // line shows "someone else changed this" with my words kept beside it (ProjectStore). Comments in the
+            // same change were not stale and were saved.
+            conflicts.push({ lineId, kind: 'text', mine: item.entry.line?.target ?? '' })
+            const sentComments = item.events.filter((e) => e.kind === 'comment.create').map((e) => e.localCommentId as string)
+            const b = this.state.cells[lineId]!
+            if (sentComments.length > 0) this.state.cells[lineId] = { ...b, commentIds: [...new Set([...b.commentIds, ...sentComments])] }
+            accepted[lineId] = (item.entry.line?.rev ?? 0) + 1
             continue
           }
           if (onlyVote) refused.push({ lineId, reason: validationRefusal(bad!.reason), textSaved: true })
@@ -860,17 +930,24 @@ export class HttpSyncTransport implements SyncTransport {
           const base = this.state.cells[lineId]!
           const line = item.entry.line
           if (line) {
-            const commit = item.events.find((e) => e.kind === 'target.cell.commit' || e.kind === 'target.cell.create')
+            // A newer change of this line landed live while mine was on the way (it was made on top of mine): keep it
+            const newer = base.targetEventId !== item.sentHead && !!commitEvent
+            const commit = newer ? undefined : commitEvent
             const sentComments = item.events.filter((e) => e.kind === 'comment.create').map((e) => e.localCommentId as string)
             const commentIds = [...new Set([...base.commentIds, ...sentComments])]
             this.state.cells[lineId] = {
               ...base,
-              target: line.target,
+              target: commit ? line.target : base.target,
               targetEventId: commit ? (commit.id as string) : base.targetEventId,
-              validated: onlyVote ? base.validated : line.validations.length > 0,
+              lastEditor: commit ? me : base.lastEditor,
+              aiDrafted: commit ? line.isAiDraft : base.aiDrafted,
+              validated: onlyVote || item.headMoved || newer ? base.validated : line.validations.length > 0,
               commentIds,
               commentSigs: Object.fromEntries(line.comments.filter((c) => commentIds.includes(c.id)).map((c) => [c.id, commentSig(c)])),
             }
+            if (commit) mine[lineId] = { head: commit.id as string, target: line.target }
+            const vote = !onlyVote && item.events.find((e) => e.kind === 'cell.validate')
+            if (vote) votedOn.set(lineId, { editId: String((vote.payload as { editEventId?: unknown }).editEventId), words: line.target })
           }
           accepted[lineId] = (item.entry.line?.rev ?? 0) + 1
         }
@@ -883,7 +960,9 @@ export class HttpSyncTransport implements SyncTransport {
     // read, so a failure part way (a dropped connection) leaves the cursors where they were and the next round reads
     // the same changes again instead of skipping them for good.
     const next: PullScratch = { cells: { ...this.state.cells }, cursors: { ...this.state.cursors }, commentsSeen: this.state.commentsSeen, commentsResync: this.commentsResync }
-    for (const fileId of onlyFiles ? this.state.files.filter((f) => onlyFiles.includes(f)) : this.state.files) {
+    // A line that lost to someone else's edit is read again whatever Live named, so the phone shows the winner
+    const pullFiles = onlyFiles ? [...new Set([...onlyFiles, ...conflicts.map((c) => this.state.cells[c.lineId]?.fileId ?? '')])] : undefined
+    for (const fileId of pullFiles ? this.state.files.filter((f) => pullFiles.includes(f)) : this.state.files) {
       try {
         remote.push(...(await this.pullFile(fileId, me, next)))
       } catch (e) {
@@ -900,8 +979,14 @@ export class HttpSyncTransport implements SyncTransport {
     this.state.cursors = { ...this.state.cursors, ...next.cursors }
     this.state.commentsSeen = [...new Set([...(this.state.commentsSeen ?? []), ...(next.commentsSeen ?? [])])]
     this.commentsResync = next.commentsResync
+    // A validation the server took, but someone else's edit was on the line before it arrived (or right after):
+    // it counts for words that are no longer there. Said on the line, not dropped silently.
+    for (const [lineId, v] of votedOn) {
+      const c = this.state.cells[lineId]
+      if (c && c.targetEventId !== v.editId && c.lastEditor !== me && !conflicts.some((x) => x.lineId === lineId)) conflicts.push({ lineId, kind: 'validation', mine: v.words })
+    }
     this.save()
-    return { accepted, remote, refused }
+    return { accepted, remote, refused, mine, conflicts: conflicts.map((c) => ({ ...c, theirs: this.serverLine(c.lineId) })) }
   }
 
   private async sendBatch(fileId: string, events: Record<string, unknown>[], retried = false): Promise<{ rejected: { id: string; status: number; reason: string }[]; stale: { id: string }[] }> {
@@ -963,29 +1048,40 @@ export class HttpSyncTransport implements SyncTransport {
       next.cursors[fileId] = { seq: full.seq, epoch: full.epoch }
     }
     const out: PushResult['remote'] = []
-    const targets = new Map<string, CellRow>()
-    for (const r of rows) if (r.side === 'target') targets.set(r.cellId, r)
-    const ids = changed ?? [...targets.keys()]
+    const ids = changed ?? [...new Set(rows.filter((r) => r.side === 'target').map((r) => r.cellId))]
     for (const cellId of ids) {
       const lineId = lineIdOf(fileId, cellId)
       const known = next.cells[lineId]
-      const t = targets.get(cellId)
+      const t = known ? laneRow(rows, cellId, known) : undefined
       if (!known || !t) continue
-      const text = plain(t.value)
-      if (known.targetEventId === t.eventId && known.validated === t.validated) continue
-      next.cells[lineId] = { ...known, target: text, targetEventId: t.eventId, validated: t.validated, laneId: t.laneId ?? known.laneId }
-      const by = t.lastEditor ?? 'someone'
-      const line: Partial<Line> & { id: string } = {
-        id: lineId,
-        target: text,
-        isAiDraft: !!t.aiDrafted && !t.validated,
-        validations: t.validated ? [{ by, at: t.lastEditAt }] : [],
-      }
-      if (by === me) {
-        // My own change coming back: quietly keep the server's copy in step
-        out.push({ line: line as Line, by: '' })
-      } else out.push({ line: line as Line, by })
+      const r = landRow(lineId, known, t, me)
+      if (!r) continue
+      next.cells[lineId] = r.cell
+      out.push(r.remote)
     }
+    return out
+  }
+
+  /**
+   * Live: the rows an event.applied frame carries (the cell as the server has it now, every lane) land straight
+   * away, without reading the delta (the website does the same, live-apply.ts). The delta cursor doesn't move, so
+   * the next pull reads these cells again and finds nothing new. `by`: who made the change (the frame's actor).
+   * Undefined when the file's lines aren't on the phone yet.
+   */
+  applyRows(fileId: string, rows: CellRow[], by?: string): PushResult['remote'] | undefined {
+    if (!this.state.files.includes(fileId) || !this.unReach) return undefined
+    const out: PushResult['remote'] = []
+    for (const cellId of new Set(rows.filter((r) => r.side === 'target').map((r) => r.cellId))) {
+      const lineId = lineIdOf(fileId, cellId)
+      const known = this.state.cells[lineId]
+      const t = known ? laneRow(rows, cellId, known) : undefined
+      if (!known || !t) continue
+      const r = landRow(lineId, known, t, this.server.me, by)
+      if (!r) continue
+      this.state.cells[lineId] = r.cell
+      out.push(r.remote)
+    }
+    if (out.length > 0) this.save()
     return out
   }
 

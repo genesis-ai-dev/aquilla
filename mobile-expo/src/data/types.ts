@@ -28,6 +28,11 @@ export type Version = {
   /** A person's id, or 'ai' for an AI draft. */
   author: string
   at: number
+  /**
+   * My words that lost to someone else's change of the same line at the same moment (the server kept theirs).
+   * Kept in the line's one history so they are never silently gone; "Restore this version" brings them back.
+   */
+  lost?: true
 }
 
 export type Comment = {
@@ -95,6 +100,12 @@ export type Line = {
   backTranslation?: string
   /** Someone else changed this line since you last opened it; cleared when you open it in the editor. */
   remoteChange?: { by: string; at: number }
+  /**
+   * "Someone else changed this": my change to this line lost to theirs (two people, one line, the same moment; the
+   * server keeps the first, as it does for the website). The line shows theirs; mine is in `mine` (and in the
+   * history, marked lost) until I use it or dismiss this. Never cleared on its own.
+   */
+  conflict?: LineConflict
   /** The server's revision this copy is based on (0 = never synced). */
   rev: number
 }
@@ -152,7 +163,19 @@ export type OutboxEntry = {
   orderSeq?: number
   baseRev: number
   queuedAt: number
+  /**
+   * The server's head of the line's chain when this change was first made on the phone (or when its editor opened):
+   * the parent its edit is sent on. If someone else's edit lands first the server keeps theirs and reports mine as
+   * stale, and the line shows "someone else changed this". Undefined on entries from before Dec 15 (they are sent on
+   * the head the phone knows at send time, as before). Null: the line had no translation on the server.
+   */
+  baseHead?: string | null
+  /** The translation the change was made over, to tell an edit of the words from a validation alone. */
+  baseTarget?: string
 }
+
+/** What a lost change was: my words (an edit), or my validation of words that had changed under it. */
+export type LineConflict = { kind: 'text' | 'validation'; mine: string; by: string; at: number }
 
 export type SyncStatus =
   | { kind: 'synced'; at: number }

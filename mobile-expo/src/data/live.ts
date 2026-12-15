@@ -14,6 +14,8 @@
 // fails the server closes the socket and the reconnect brings a fresh one. The app closes the socket when it goes
 // to the background and opens it again when it comes back. Frames are tiny, so Data saver keeps it open.
 
+import type { CellRow } from './cells'
+
 /** What a socket tells its owner. NitroUI's WebSocket gives no close code, so close carries nothing. */
 export type SocketEvents = { open(): void; message(data: string): void; close(): void; error(e: Error): void }
 export type LiveSocket = { send(data: string): void; close(): void }
@@ -72,6 +74,11 @@ export type LiveOptions = {
   syncNow(): void
   /** Open/closed or who-is-editing changed. */
   onChange(): void
+  /**
+   * Someone else's change came with the cell's rows: land them now (ProjectStore.applyLive). True when they landed;
+   * false (the file isn't on the phone yet) falls back to reading the file.
+   */
+  applyRows?(fileId: string, rows: CellRow[], by?: string): boolean
   open?: OpenSocket
   clock?: Clock
   /** Per app run; the server replaces this phone's old row with it on a reconnect. */
@@ -89,6 +96,13 @@ export function newConnId(random: () => number = Math.random): string {
   let s = 'phone-'
   for (let i = 0; i < 16; i++) s += 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(random() * 36)]
   return s
+}
+
+const landsDirectly = (kind: string) => kind.startsWith('target.cell.') || kind === 'cell.validate' || kind === 'cell.unvalidate'
+
+/** The website's check (ws-reconciler parseAppliedRows): one malformed row and the frame is read instead. */
+function validRows(rows: unknown[]): rows is CellRow[] {
+  return rows.every((r) => !!r && typeof r === 'object' && typeof (r as CellRow).cellId === 'string' && ((r as CellRow).side === 'source' || (r as CellRow).side === 'target'))
 }
 
 /** The bare cell of a lock key: the website adds "@lane:<lane>" for a second translation lane. */
@@ -401,6 +415,11 @@ export class LiveConnection {
   private applied(m: Record<string, unknown>) {
     if (typeof m.id === 'string' && m.via !== 'external' && this.o.isMine(m.id)) return
     const kind = typeof m.kind === 'string' ? m.kind : ''
+    // A change of a line's words or validation carries the cell's rows: they land at once (no read). Anything else
+    // (comments, recordings, files) or a frame without rows (a bulk change of >200 cells) is read as before
+    if (typeof m.file === 'string' && Array.isArray(m.rows) && landsDirectly(kind) && validRows(m.rows)) {
+      if (this.o.applyRows?.(m.file, m.rows, typeof m.by === 'string' ? m.by : undefined)) return
+    }
     if (kind.startsWith('cell.audio')) this.pendingAudio = true
     if (typeof m.file === 'string') this.pendingFiles.add(m.file)
     else if (!kind.startsWith('cell.audio')) this.pendingFiles.add('*')

@@ -27,7 +27,18 @@ export type PushResult = {
    * instead, and everything stays waiting.
    */
   refused?: { lineId: string; reason: string; textSaved?: boolean }[]
+  /**
+   * My changes that lost to someone else's change of the same line (the server keeps the first edit on a line's
+   * chain and reports a later one made over the same words as stale): `mine` is what I wrote; `theirs` the line as
+   * the server has it now. Taken out of the outbox like a sent change; the store keeps my words on the line.
+   */
+  conflicts?: { lineId: string; kind: 'text' | 'validation'; mine: string; theirs?: ServerLine }[]
+  /** My edits the server took (line → its new head and words): a change of the line typed meanwhile builds on it. */
+  mine?: Record<string, { head: string | null; target: string }>
 }
+
+/** A line as the server has it: its words, chain head, who wrote them and whether they are validated. */
+export type ServerLine = { target: string; headId: string | null; by: string; validated: boolean; isAiDraft: boolean }
 
 /** One file's lines, read from the server after the project opened (SyncTransport.loadFile). */
 export type FileLines = { file: FileInfo; chapters: Record<string, Chapter>; lines: Record<string, Line> }
@@ -52,6 +63,11 @@ export interface SyncTransport {
    * own copy (think() in agent.ts).
    */
   readonly agent?: AgentBackend
+  /**
+   * What a change made now would be made over: the line's chain head and words on the server. Optional: without it
+   * (the sample) changes are sent on whatever the server has when they go.
+   */
+  baseOf?(lineId: string): { head: string | null; target: string } | undefined
   /** Lets the store react when the connection comes and goes. Returns an unsubscribe function. */
   onConnectivityChange(listener: (isOnline: boolean) => void): () => void
   /** Asks the server now whether it answers (Retry while offline); resolves to whether it's online now. */

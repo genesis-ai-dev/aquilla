@@ -1029,6 +1029,8 @@ export const es: Catalog = {
   "editor.batchFile.allAlreadyValidated": {"forms":{"one":"La {count} celda de aquí ya está validada.","many":"Las {count} celdas de aquí ya están validadas.","other":"Las {count} celdas de aquí ya están validadas."},"countVar":"count"},
   "editor.batchFile.confirmDraft": "Crear borrador",
   "editor.batchBooks.section": "Libros",
+  "editor.batchBooks.remaining": "Todavía necesitan trabajo después de la validación ({count})",
+  "editor.batchBooks.selectedCount": "Celdas aptas seleccionadas ({count})",
   "editor.batchBooks.goToCell": "Ir a la celda",
   "editor.batchBooks.workInBook": "{name} todavía necesita trabajo",
   "editor.batchBooks.afterImport": "Validar libros importados",

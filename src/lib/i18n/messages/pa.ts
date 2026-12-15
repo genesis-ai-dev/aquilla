@@ -1033,6 +1033,8 @@ export const pa: Catalog = {
   "editor.batchFile.allAlreadyValidated": {"forms":{"one":"ਇੱਥੋਂ ਦਾ {count} ਸੈੱਲ ਪਹਿਲਾਂ ਹੀ ਤਸਦੀਕ ਹੋ ਚੁੱਕਾ ਹੈ।","other":"ਇੱਥੋਂ ਦੇ ਸਾਰੇ {count} ਸੈੱਲ ਪਹਿਲਾਂ ਹੀ ਤਸਦੀਕ ਹੋ ਚੁੱਕੇ ਹਨ।"},"countVar":"count"},
   "editor.batchFile.confirmDraft": "ਖਰੜਾ ਬਣਾਓ",
   "editor.batchBooks.section": "ਕਿਤਾਬਾਂ",
+  "editor.batchBooks.remaining": "ਪੁਸ਼ਟੀ ਤੋਂ ਬਾਅਦ ਵੀ ਕੰਮ ਬਾਕੀ ਹੈ ({count})",
+  "editor.batchBooks.selectedCount": "ਚੁਣੇ ਗਏ ਯੋਗ ਸੈੱਲ ({count})",
   "editor.batchBooks.goToCell": "ਸੈੱਲ ਉੱਤੇ ਜਾਓ",
   "editor.batchBooks.workInBook": "{name} ਉੱਤੇ ਅਜੇ ਹੋਰ ਕੰਮ ਦੀ ਲੋੜ ਹੈ",
   "editor.batchBooks.afterImport": "ਇੰਪੋਰਟ ਕੀਤੀਆਂ ਕਿਤਾਬਾਂ ਦੀ ਪੁਸ਼ਟੀ ਕਰੋ",

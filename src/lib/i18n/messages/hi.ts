@@ -1033,6 +1033,8 @@ export const hi: Catalog = {
   "editor.batchFile.allAlreadyValidated": {"forms":{"one":"यहाँ का {count} कक्ष पहले से जाँचा हुआ है।","other":"यहाँ के सभी {count} कक्ष पहले से जाँचे हुए हैं।"},"countVar":"count"},
   "editor.batchFile.confirmDraft": "मसौदा बनाएँ",
   "editor.batchBooks.section": "पुस्तकें",
+  "editor.batchBooks.remaining": "सत्यापन के बाद भी काम बाकी है ({count})",
+  "editor.batchBooks.selectedCount": "चुने गए पात्र कक्ष ({count})",
   "editor.batchBooks.goToCell": "कक्ष पर जाएँ",
   "editor.batchBooks.workInBook": "{name} पर अभी और काम करना है",
   "editor.batchBooks.afterImport": "आयातित पुस्तकों को सत्यापित करें",

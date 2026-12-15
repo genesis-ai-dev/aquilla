@@ -1033,6 +1033,8 @@ export const zh_Hans: Catalog = {
   "editor.batchFile.allAlreadyValidated": {"forms":{"other":"这里的 {count} 个单元格都已验证。"},"countVar":"count"},
   "editor.batchFile.confirmDraft": "起草",
   "editor.batchBooks.section": "书卷",
+  "editor.batchBooks.remaining": "验证后仍需处理（{count}）",
+  "editor.batchBooks.selectedCount": "已选符合条件的单元格（{count}）",
   "editor.batchBooks.goToCell": "转到单元格",
   "editor.batchBooks.workInBook": "{name}仍需处理",
   "editor.batchBooks.afterImport": "验证导入的书卷",

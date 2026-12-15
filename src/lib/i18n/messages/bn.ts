@@ -1033,6 +1033,8 @@ export const bn: Catalog = {
   "editor.batchFile.allAlreadyValidated": {"forms":{"one":"এখানকার {count}টি সেল আগেই যাচাই করা।","other":"এখানকার সব {count}টি সেল আগেই যাচাই করা।"},"countVar":"count"},
   "editor.batchFile.confirmDraft": "খসড়া করুন",
   "editor.batchBooks.section": "বই",
+  "editor.batchBooks.remaining": "যাচাইয়ের পরেও কাজ বাকি আছে ({count})",
+  "editor.batchBooks.selectedCount": "নির্বাচিত যোগ্য সেল ({count})",
   "editor.batchBooks.goToCell": "সেলে যান",
   "editor.batchBooks.workInBook": "{name}-এ এখনো কাজ বাকি আছে",
   "editor.batchBooks.afterImport": "আমদানি করা বইগুলো যাচাই করুন",

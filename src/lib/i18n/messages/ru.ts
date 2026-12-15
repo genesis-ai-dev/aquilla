@@ -1034,6 +1034,8 @@ export const ru: Catalog = {
   "editor.batchFile.allAlreadyValidated": {"forms":{"one":"Эта {count} ячейка уже подтверждена.","few":"Все {count} ячейки здесь уже подтверждены.","many":"Все {count} ячеек здесь уже подтверждены.","other":"Все {count} ячейки здесь уже подтверждены."},"countVar":"count"},
   "editor.batchFile.confirmDraft": "Создать",
   "editor.batchBooks.section": "Книги",
+  "editor.batchBooks.remaining": "Требуют доработки после подтверждения ({count})",
+  "editor.batchBooks.selectedCount": "Выбрано подходящих ячеек ({count})",
   "editor.batchBooks.goToCell": "Перейти к ячейке",
   "editor.batchBooks.workInBook": "{name} ещё требует доработки",
   "editor.batchBooks.afterImport": "Подтвердить импортированные книги",

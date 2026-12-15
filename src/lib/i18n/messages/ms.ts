@@ -1031,6 +1031,8 @@ export const ms: Catalog = {
   "editor.batchFile.allAlreadyValidated": {"forms":{"other":"Kesemua {count} sel di sini sudah disahkan."},"countVar":"count"},
   "editor.batchFile.confirmDraft": "Draf",
   "editor.batchBooks.section": "Kitab",
+  "editor.batchBooks.remaining": "Masih memerlukan kerja selepas pengesahan ({count})",
+  "editor.batchBooks.selectedCount": "Sel yang layak dipilih ({count})",
   "editor.batchBooks.goToCell": "Pergi ke sel",
   "editor.batchBooks.workInBook": "{name} masih memerlukan kerja",
   "editor.batchBooks.afterImport": "Sahkan kitab yang diimport",

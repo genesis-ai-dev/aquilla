@@ -1034,6 +1034,8 @@ export const ar: Catalog = {
   "editor.batchFile.allAlreadyValidated": {"forms":{"zero":"الخلايا هنا ({count}) مُتحقَّق منها أصلًا.","one":"الخلية هنا ({count}) مُتحقَّق منها أصلًا.","two":"الخليتان هنا ({count}) مُتحقَّق منهما أصلًا.","few":"الخلايا هنا ({count}) مُتحقَّق منها أصلًا.","many":"الخلايا هنا ({count}) مُتحقَّق منها أصلًا.","other":"الخلايا هنا ({count}) مُتحقَّق منها أصلًا."},"countVar":"count"},
   "editor.batchFile.confirmDraft": "صياغة",
   "editor.batchBooks.section": "الأسفار",
+  "editor.batchBooks.remaining": "لا تزال تحتاج إلى عمل بعد التحقّق ({count})",
+  "editor.batchBooks.selectedCount": "الخلايا المؤهّلة المحدّدة ({count})",
   "editor.batchBooks.goToCell": "الانتقال إلى الخلية",
   "editor.batchBooks.workInBook": "{name} لا يزال يحتاج إلى عمل",
   "editor.batchBooks.afterImport": "التحقّق من الأسفار المستوردة",

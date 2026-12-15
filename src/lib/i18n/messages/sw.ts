@@ -1034,6 +1034,8 @@ export const sw: Catalog = {
   "editor.batchFile.allAlreadyValidated": {"forms":{"one":"Seli {count} iliyo hapa tayari imethibitishwa.","other":"Seli zote {count} zilizo hapa tayari zimethibitishwa."},"countVar":"count"},
   "editor.batchFile.confirmDraft": "Andika rasimu",
   "editor.batchBooks.section": "Vitabu",
+  "editor.batchBooks.remaining": "Bado zinahitaji kazi baada ya uthibitishaji ({count})",
+  "editor.batchBooks.selectedCount": "Seli zinazostahiki zilizochaguliwa ({count})",
   "editor.batchBooks.goToCell": "Nenda kwenye seli",
   "editor.batchBooks.workInBook": "{name} bado inahitaji kazi",
   "editor.batchBooks.afterImport": "Thibitisha vitabu vilivyoingizwa",

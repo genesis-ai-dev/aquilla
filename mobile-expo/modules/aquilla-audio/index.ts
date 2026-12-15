@@ -1,7 +1,6 @@
 // The phone's audio, as a local Expo module (modules/aquilla-audio: android/ in Kotlin, ios/ in Swift): the NitroUI
 // app's Modules/AudioNative and Modules/MediaNative ported. `AquillaAudio` is null where the module isn't built in
-// (web), and a view that isn't built draws an empty box (the timeline on iOS for now), so screens never crash on a
-// phone without it.
+// (web), and a view that isn't built draws an empty box, so screens never crash on a phone without it.
 //
 // The timeline and the film follow `clock`: pass a new object only when the clock changes (keep it in state or a
 // memo), since every new object is sent across and re-syncs the view.

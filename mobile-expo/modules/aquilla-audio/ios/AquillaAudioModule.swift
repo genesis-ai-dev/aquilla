@@ -247,16 +247,17 @@ public final class AquillaAudioModule: Module {
       }
     }
 
-    // Not drawn on iOS yet (TimelineCanvas.kt isn't ported): an empty box that takes the same props and never sends its
-    // events. It is registered anyway because requireNativeView doesn't throw for a missing view (it only warns, and
-    // rendering it would then fail), so index.ts's empty-box fallback would never be reached.
     View(AquillaTimelineView.self) {
       ViewName("AquillaTimelineView")
       Events("onTouch", "onScrub", "onTap", "onEdit", "onZoom")
-      Prop("model") { (v: AquillaTimelineView, x: String?) in v.model = x ?? "" }
-      Prop("clock") { (v: AquillaTimelineView, x: AquillaClock?) in _ = x }
-      Prop("zoom") { (v: AquillaTimelineView, x: Double?) in _ = x }
-      Prop("selectedId") { (v: AquillaTimelineView, x: String?) in _ = x }
+      Prop("model") { (v: AquillaTimelineView, x: String?) in v.setModel(x ?? "") }
+      Prop("clock") { (v: AquillaTimelineView, x: AquillaClock?) in
+        if let x { v.canvas.sync(sec: x.position, playing: x.playing, rate: x.rate) }
+      }
+      Prop("zoom") { (v: AquillaTimelineView, x: Double?) in
+        if let x, x > 0 { v.canvas.setZoom(x) }
+      }
+      Prop("selectedId") { (v: AquillaTimelineView, x: String?) in v.canvas.select(x ?? "") }
     }
 
     View(AquillaFilmView.self) {
@@ -302,9 +303,10 @@ public class AquillaWaveformView: ExpoView {
   }
 }
 
-/** The timeline's place on iOS: an empty box until TimelineCanvas is ported. */
+/** The phone timeline (TimelineCanvas.swift), filling the box React Native gives it. */
 public class AquillaTimelineView: ExpoView {
-  var model = ""
+  let canvas = TimelineCanvas(frame: .zero)
+  private var model = ""
   let onTouch = EventDispatcher()
   let onScrub = EventDispatcher()
   let onTap = EventDispatcher()
@@ -314,6 +316,26 @@ public class AquillaTimelineView: ExpoView {
   public required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
     clipsToBounds = true
+    addSubview(canvas)
+    canvas.events = TimelineCanvas.Events(
+      touch: { [weak self] in self?.onTouch([:]) },
+      scrub: { [weak self] t, done in self?.onScrub(["position": t, "done": done]) },
+      tap: { [weak self] kind, id in self?.onTap(["kind": kind, "id": id]) },
+      edit: { [weak self] id, kind, value, done in self?.onEdit(["id": id, "kind": kind, "value": value, "done": done]) },
+      zoom: { [weak self] pps in self?.onZoom(["pointsPerSecond": pps]) }
+    )
+  }
+
+  /** Set only when the content changes (the same JSON again does nothing). */
+  func setModel(_ json: String) {
+    if json == model || json.isEmpty { return }
+    model = json
+    canvas.setModel(json)
+  }
+
+  public override func layoutSubviews() {
+    super.layoutSubviews()
+    canvas.frame = bounds
   }
 }
 

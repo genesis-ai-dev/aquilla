@@ -10,4 +10,16 @@ const root = path.resolve(__dirname, '..')
 const config = getDefaultConfig(__dirname)
 config.watchFolders = [path.join(root, 'src'), path.join(root, 'db', 'shared')]
 
+// LiveStore's ids come from nanoid, whose package sends React Native to its Node build (node:crypto) because Metro
+// doesn't read the "browser" export condition. Its browser build is the one for phones (crypto.getRandomValues,
+// which src/sync/polyfills.ts makes sure of).
+const resolveDefault = config.resolver.resolveRequest
+config.resolver.resolveRequest = (context, moduleName, platform) => {
+  if (moduleName === 'nanoid' && platform !== 'web') {
+    const pkg = require.resolve('nanoid/package.json', { paths: [path.dirname(context.originModulePath)] })
+    return { type: 'sourceFile', filePath: path.join(path.dirname(pkg), 'index.browser.js') }
+  }
+  return (resolveDefault ?? context.resolveRequest)(context, moduleName, platform)
+}
+
 module.exports = withUniwindConfig(config, { cssEntryFile: './src/global.css', dtsFile: './src/uniwind-types.d.ts' })

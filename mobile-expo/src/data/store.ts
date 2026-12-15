@@ -4,6 +4,8 @@
 
 import { can, whyNot, type Action } from './permissions'
 import type { KeyValueStorage } from './storage'
+import { DbPersistence, KvPersistence, SETTINGS_KEY, readStored, writeStored, type ProjectPersistence } from './persistence'
+import type { ProjectDb } from '../sync/projectDb'
 import { atLeast } from './server'
 import { uuidv7, within } from './net'
 import type { SyncTransport } from './transport'
@@ -28,20 +30,14 @@ import {
   threadsOf,
 } from './types'
 
-// Three keys, so a keystroke never rewrites the whole project: the outbox and the settings are small and written at
-// once (an edit is on disk before the next frame, even if the app is closed right after); the project copy can be
-// large and is written only once changes have paused (the outbox already holds every change since, so the project
-// copy can lag without losing anything). On launch, waiting changes are laid back over the project copy, so an
-// edit made just before the app closed is there even when the project copy missed it.
-export const PROJECT_KEY = 'aquilla.project.v1'
-export const OUTBOX_KEY = 'aquilla.outbox.v1'
-export const SETTINGS_KEY = 'aquilla.settings.v1'
+// The project copy, its outbox and settings are kept through a ProjectPersistence (data/persistence.ts): the phone's
+// LiveStore when it is open, else key-value storage. On launch, waiting changes are laid back over the project copy,
+// so an edit made just before the app closed is there even when the project copy missed it.
+export { OUTBOX_KEY, PROJECT_KEY, SETTINGS_KEY, STORAGE_VERSION, keptAsideKey } from './persistence'
 const SAVE_DELAY_MS = 2000
 const SYNC_DELAY_MS = 700
 const COALESCE_MS = 2 * 60 * 1000
 const UNDO_LIMIT = 100
-
-type PersistedProject = { data: ProjectData }
 
 export type ChapterStats = { total: number; validated: number; translated: number; ai: number; empty: number; hidden: number }
 
@@ -55,53 +51,6 @@ function newId(prefix: string) {
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
-}
-
-// Every stored value is { v, data }. STORAGE_VERSION is the shape this build writes; MIGRATIONS[n] turns version n
-// into n + 1. Version 0 is what the first builds wrote (the bare value, no envelope). A value from a newer build, or
-// one that can't be read, is kept aside under its own key (never thrown away) and the app starts clean.
-export const STORAGE_VERSION = 1
-const MIGRATIONS: Record<number, (key: string, data: unknown) => unknown> = {
-  // 0 → 1: the envelope itself; the project copy no longer keeps who was signed in (the signed-in person always wins)
-  0: (key, data) => {
-    if (key === PROJECT_KEY && data && typeof data === 'object' && 'data' in data) return { data: (data as { data: unknown }).data }
-    return data
-  },
-}
-
-export function keptAsideKey(key: string, why: string, at: number) {
-  return `${key}.kept.${why}.${at}`
-}
-
-function readStored<T>(storage: KeyValueStorage, key: string, now: number): T | undefined {
-  let raw: string | undefined
-  try {
-    raw = storage.get(key)
-    if (raw === undefined) return undefined
-    const parsed = JSON.parse(raw) as unknown
-    const isEnvelope = !!parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof (parsed as { v?: unknown }).v === 'number' && 'data' in parsed
-    let v = isEnvelope ? (parsed as unknown as { v: number }).v : 0
-    let data = isEnvelope ? (parsed as { data: unknown }).data : parsed
-    if (v > STORAGE_VERSION || !Number.isInteger(v) || v < 0) {
-      storage.set(keptAsideKey(key, `v${v}`, now), raw)
-      return undefined
-    }
-    if (v < STORAGE_VERSION) {
-      while (v < STORAGE_VERSION) {
-        data = MIGRATIONS[v]!(key, data)
-        v += 1
-      }
-      writeStored(storage, key, data)
-    }
-    return data as T
-  } catch {
-    if (raw !== undefined) storage.set(keptAsideKey(key, 'unreadable', now), raw)
-    return undefined
-  }
-}
-
-function writeStored(storage: KeyValueStorage, key: string, data: unknown) {
-  storage.set(key, JSON.stringify({ v: STORAGE_VERSION, data }))
 }
 
 export class ProjectStore {
@@ -121,6 +70,8 @@ export class ProjectStore {
   private failure: string | undefined
   private bibleLoading = new Set<string>()
   settings: PhoneSettings
+  /** Where this copy is kept: the phone's LiveStore, or key-value storage (data/persistence.ts). */
+  private readonly persist: ProjectPersistence
   /** The transport this store sends through (the app reaches it for Pretend offline). */
   transportRef?: unknown
 
@@ -128,17 +79,19 @@ export class ProjectStore {
     initial: ProjectData,
     me: string,
     private readonly transport: SyncTransport,
-    private readonly storage: KeyValueStorage,
+    storage: KeyValueStorage,
     private readonly now: () => number = () => Date.now(),
+    /** The project's copy in the phone's LiveStore (sync/projectDb.ts); without one, `storage` keeps it. */
+    db?: ProjectDb,
   ) {
     const at = now()
-    const saved = readStored<PersistedProject>(storage, PROJECT_KEY, at)
-    this.data = saved?.data ?? clone(initial)
+    this.persist = db ? new DbPersistence(db, storage, now) : new KvPersistence(storage, now)
+    const saved = this.persist.loadProject()
+    this.data = saved ?? clone(initial)
     // The signed-in person, always: acting as someone else (actAs) is a sample/test override for this session only
     this.meId = me
-    const outbox = readStored<OutboxEntry[]>(storage, OUTBOX_KEY, at)
-    this.outbox = Array.isArray(outbox) ? outbox : []
-    this.settings = { ...defaultSettings, ...readStored<Partial<PhoneSettings>>(storage, SETTINGS_KEY, at) }
+    this.outbox = this.persist.loadOutbox() ?? []
+    this.settings = { ...defaultSettings, ...readStored<Partial<PhoneSettings>>(this.persist.records, SETTINGS_KEY, at) }
     // Waiting changes go back over the project copy: every line as it was last changed, then each chapter's newest
     // order (by orderSeq; entries from before orderSeq count by their place in the outbox, oldest first)
     const newestOrder = new Map<string, { seq: number; lineIds: string[] }>()
@@ -242,13 +195,12 @@ export class ProjectStore {
 
   private saveOutbox() {
     if (this.disposed) return
-    writeStored(this.storage, OUTBOX_KEY, this.outbox)
+    this.persist.saveOutbox(this.outbox)
   }
 
   private saveProject() {
     if (this.disposed) return
-    const p: PersistedProject = { data: this.data }
-    writeStored(this.storage, PROJECT_KEY, p)
+    this.persist.saveProject(this.data)
   }
 
   /** Debounced: the large project copy is written once changes pause, not while someone types. */
@@ -777,10 +729,10 @@ export class ProjectStore {
 
   /** A small extra record kept with this project on the phone (the agent's chat and memory). */
   readExtra<T>(key: string): T | undefined {
-    return readStored<T>(this.storage, key, this.now())
+    return readStored<T>(this.persist.records, key, this.now())
   }
   writeExtra(key: string, value: unknown) {
-    writeStored(this.storage, key, value)
+    writeStored(this.persist.records, key, value)
   }
 
   /** Why AI drafting can't run here now, or undefined when it can (the agent's cards say this before Apply). */
@@ -1079,7 +1031,7 @@ export class ProjectStore {
 
   updateSettings(patch: Partial<PhoneSettings>) {
     this.settings = { ...this.settings, ...patch }
-    writeStored(this.storage, SETTINGS_KEY, this.settings)
+    writeStored(this.persist.records, SETTINGS_KEY, this.settings)
     this.emit()
   }
 

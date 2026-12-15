@@ -7,11 +7,14 @@ import { setSocketOpener } from '../data/live'
 import { openDeviceStorage } from '../platform/storage'
 import { openSocket } from '../platform/liveSocket'
 import { SessionStore } from './session'
+import { startPhoneDb } from '../sync/expo'
 
 export type App = { session: SessionStore; storageKept: boolean }
 
 export function createApp(): App {
   setSocketOpener(openSocket)
+  // The phone's LiveStore opens in the background; a project opened before it's ready waits for it (sync/projectDb.ts)
+  startPhoneDb()
   const { storage, kept } = openDeviceStorage()
   const session = new SessionStore(storage)
   session.restorePretendOffline()

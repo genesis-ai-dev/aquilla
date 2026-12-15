@@ -157,7 +157,8 @@ export interface AppServer {
    */
   downloadProject(projectId: string, onProgress?: (p: DownloadProgress) => void, storage?: KeyValueStorage): Promise<DownloadedProject>
   /** The sync for one downloaded project; `storage` is that project's own corner of the phone's storage. */
-  transportFor(projectId: string, data: ProjectData, storage: KeyValueStorage): SyncTransport
+  /** `db`: the project's copy in the phone's LiveStore (sync/projectDb.ts); without one, `storage` keeps it. */
+  transportFor(projectId: string, data: ProjectData, storage: KeyValueStorage, db?: import('../sync/projectDb').ProjectDb): SyncTransport
   /**
    * Where one project's takes go (data/audio.ts): their files, then the take records. Optional: without it the
    * project's audio uses the sample's pretend audio server over the same connection.

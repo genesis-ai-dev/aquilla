@@ -34,6 +34,7 @@ import type { KeyValueStorage } from './storage'
 import type { AudioTransport, FileLines, PushResult, SyncTransport } from './transport'
 import { HttpAudioTransport } from './httpAudio'
 import type { FileInfo, Line, OutboxEntry, Person, ProjectData, ProjectPolicy } from './types'
+import type { ProjectDb } from '../sync/projectDb'
 
 const SERVER_STATE_KEY = 'aquilla.serverstate.v1'
 /** Unfinished source imports, so a retry carries on into the same file (importSource). */
@@ -479,8 +480,8 @@ export class HttpServer implements AppServer {
     return new ServerAgent(this.identityBase, () => this.token, projectId, lane)
   }
 
-  transportFor(projectId: string, _data: ProjectData, storage: KeyValueStorage): SyncTransport {
-    return new HttpSyncTransport(this, projectId, storage)
+  transportFor(projectId: string, _data: ProjectData, storage: KeyValueStorage, db?: ProjectDb): SyncTransport {
+    return new HttpSyncTransport(this, projectId, storage, db)
   }
 
   /** The project's takes go over its text sync's connection and events route (httpAudio.ts). */
@@ -592,6 +593,84 @@ function groupOf(name: string) {
   return 'Files'
 }
 
+/** Where the transport keeps what the server has (the cells, their cursors, the files on the phone). */
+interface ServerStateKeeper {
+  load(): ServerState | undefined
+  save(state: ServerState): void
+}
+
+class KvServerState implements ServerStateKeeper {
+  constructor(private readonly storage: KeyValueStorage) {}
+  load() {
+    try {
+      const raw = this.storage.get(SERVER_STATE_KEY)
+      return raw ? (JSON.parse(raw) as ServerState) : undefined
+    } catch {
+      return undefined
+    }
+  }
+  save(state: ServerState) {
+    this.storage.set(SERVER_STATE_KEY, JSON.stringify(state))
+  }
+}
+
+/**
+ * In the phone's LiveStore: one row per cell, written only when it changed (the key-value copy rewrote every cell
+ * of the project on each sync). A state under the key-value key (an earlier build's, or the empty one a fresh
+ * download writes) replaces what LiveStore has, once, and the key is removed.
+ */
+class DbServerState implements ServerStateKeeper {
+  private savedCells = new Map<string, ServerCell>()
+  private savedCursors = new Map<string, string>()
+  private savedFiles = ''
+  private savedSeen = ''
+  constructor(
+    private readonly db: ProjectDb,
+    private readonly legacy: KeyValueStorage,
+  ) {}
+  load(): ServerState | undefined {
+    const fromKv = new KvServerState(this.legacy).load()
+    if (this.legacy.get(SERVER_STATE_KEY) !== undefined) {
+      const old = this.db.loadServerCells<ServerCell>()
+      this.savedCells = new Map(Object.entries(old))
+      this.save(fromKv ?? { cells: {}, cursors: {}, files: [] })
+      this.legacy.remove(SERVER_STATE_KEY)
+    }
+    const cells = this.db.loadServerCells<ServerCell>()
+    this.savedCells = new Map(Object.entries(cells))
+    const cursors = this.db.loadCursors()
+    this.savedCursors = new Map(Object.entries(cursors).map(([f, c]) => [f, JSON.stringify(c)]))
+    const files = this.db.records.get('serverstate.files')
+    const seen = this.db.records.get('serverstate.commentsSeen')
+    this.savedFiles = files ?? ''
+    this.savedSeen = seen ?? ''
+    if (!files && Object.keys(cells).length === 0) return undefined
+    return { cells, cursors, files: files ? (JSON.parse(files) as string[]) : [], commentsSeen: seen ? (JSON.parse(seen) as string[]) : undefined }
+  }
+  save(state: ServerState) {
+    const changed: { lineId: string; data: unknown }[] = []
+    for (const [id, cell] of Object.entries(state.cells)) {
+      if (this.savedCells.get(id) === cell) continue
+      changed.push({ lineId: id, data: cell })
+      this.savedCells.set(id, cell)
+    }
+    const removed = [...this.savedCells.keys()].filter((id) => !(id in state.cells))
+    for (const id of removed) this.savedCells.delete(id)
+    this.db.saveServerCells(changed, removed)
+    for (const [fileId, cursor] of Object.entries(state.cursors)) {
+      if (!cursor) continue
+      const json = JSON.stringify(cursor)
+      if (this.savedCursors.get(fileId) === json) continue
+      this.db.saveCursor(fileId, cursor)
+      this.savedCursors.set(fileId, json)
+    }
+    const files = JSON.stringify(state.files)
+    if (files !== this.savedFiles) this.db.records.set('serverstate.files', (this.savedFiles = files))
+    const seen = JSON.stringify(state.commentsSeen ?? [])
+    if (seen !== this.savedSeen) this.db.records.set('serverstate.commentsSeen', (this.savedSeen = seen))
+  }
+}
+
 /**
  * One downloaded project's sync. It remembers what the server has for each line (the server state, kept on the
  * phone with the project) and turns each waiting change into the events between that and the phone's copy.
@@ -603,19 +682,17 @@ export class HttpSyncTransport implements SyncTransport {
   private state: ServerState
   private commentsResync = false
 
+  private readonly kept: ServerStateKeeper
+
   constructor(
     private readonly server: HttpServer,
     private readonly projectId: string,
-    private readonly storage: KeyValueStorage,
+    storage: KeyValueStorage,
+    /** The project's copy in the phone's LiveStore (sync/projectDb.ts); without one, `storage` keeps it. */
+    db?: ProjectDb,
   ) {
-    let parsed: ServerState | undefined
-    try {
-      const raw = storage.get(SERVER_STATE_KEY)
-      parsed = raw ? (JSON.parse(raw) as ServerState) : undefined
-    } catch {
-      parsed = undefined
-    }
-    this.state = parsed ?? { cells: {}, cursors: {}, files: [] }
+    this.kept = db ? new DbServerState(db, storage) : new KvServerState(storage)
+    this.state = this.kept.load() ?? { cells: {}, cursors: {}, files: [] }
     this.unReach = onReach((ok) => this.setReachable(ok))
   }
 
@@ -676,7 +753,7 @@ export class HttpSyncTransport implements SyncTransport {
   private save() {
     // A closed project's round still on the way writes nothing (a project opened since owns this storage now)
     if (!this.unReach) return
-    this.storage.set(SERVER_STATE_KEY, JSON.stringify(this.state))
+    this.kept.save(this.state)
   }
 
   /** What the server has for a line (its lane, for audio events). */

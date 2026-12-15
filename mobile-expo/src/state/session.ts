@@ -5,6 +5,7 @@
 
 import { HttpServer, HttpSyncTransport } from '../data/httpServer'
 import { LiveConnection, socketOpener } from '../data/live'
+import { localDb, whenLocalDb, type LocalDb, type ProjectDb } from '../sync/projectDb'
 import { canProbe, checkConnection, onReach, setProbeUrl, within } from '../data/net'
 import { SampleServer, SAMPLE_PROJECT_ID } from '../data/sampleServer'
 import { ServerError, type AppServer, type Assignment, type FileSummary, type Invitation, type NewSourceFile, type Notice, type OrgSummary, type Place, type ProjectSummary, type Session } from '../data/server'
@@ -451,6 +452,11 @@ export class SessionStore {
 
   // ---------------------------------------------------------------- the open project
 
+  /** This person's copy of a project in the phone's LiveStore (the same corner as projectStorage). */
+  private projectDb(projectId: string, local: LocalDb | undefined): ProjectDb | undefined {
+    return local?.forProject(this.p.session?.account.username ?? '', projectId)
+  }
+
   private projectStorage(projectId: string) {
     return new ScopedStorage(this.storage, `p:${this.p.session?.account.username ?? ''}:${projectId}:`)
   }
@@ -477,10 +483,12 @@ export class SessionStore {
     this.closeProject()
     const storage = this.projectStorage(projectId)
     if (this.server.kind === 'sample' && projectId === SAMPLE_PROJECT_ID) this.adoptLegacySample(storage)
+    // The phone's LiveStore (sync/projectDb.ts), when it opened; else the project stays on key-value storage
+    const db = this.projectDb(projectId, await whenLocalDb())
     const kept = this.p.kept[projectId]
     let data: ProjectData | undefined
     let meId = kept?.meId ?? this.p.session?.account.username ?? ''
-    if (!kept || storage.get(PROJECT_KEY) === undefined) {
+    if (!kept || (storage.get(PROJECT_KEY) === undefined && !db?.hasProject())) {
       if (!this.canReach) {
         this.open = { kind: 'failed', projectId, message: 'This project isn’t on this phone yet. It opens when you’re back online.', isOffline: true }
         this.emit()
@@ -526,12 +534,14 @@ export class SessionStore {
       }
     }
     const placeholder: ProjectData = data ?? { id: projectId, name: this.projectById(projectId)?.name ?? '', people: [], files: {}, chapters: {}, lines: {}, otherBibles: [] }
-    const transport = this.server.transportFor(projectId, placeholder, storage)
-    const store = new ProjectStore(placeholder, meId, transport, storage)
+    const transport = this.server.transportFor(projectId, placeholder, storage, db)
+    const store = new ProjectStore(placeholder, meId, transport, storage, undefined, db)
     store.transportRef = transport
     if (this.pretendOffline) (transport as { setOnline?: (v: boolean) => void }).setOnline?.(false)
     // Opening a project keeps it: the website's offline copy works the same way (Keep on this phone can remove it)
-    this.p.kept[projectId] = { meId, at: Date.now(), bytes: (storage.get(PROJECT_KEY)?.length ?? 0) * 2 }
+    // Roughly what the copy takes (LiveStore's SQLite holds about what the key-value copy did)
+    const bytes = db ? Object.values(store.project.lines).reduce((n, l) => n + (l.source.length + l.target.length) * 2 + 400, 0) : (storage.get(PROJECT_KEY)?.length ?? 0) * 2
+    this.p.kept[projectId] = { meId, at: Date.now(), bytes }
     this.save()
     // Its audio: the sample has made-up takes; a real project starts empty and reads the server's (audioTransportFor)
     const audioTransport = this.server.audioTransportFor?.(projectId, transport, storage) ?? new SampleAudioTransport(transport)
@@ -744,8 +754,10 @@ export class SessionStore {
     const storage = this.projectStorage(projectId)
     const outbox = storage.get(OUTBOX_KEY)
     const audioOutbox = storage.get(AUDIO_OUTBOX_KEY)
-    if ((outbox && outbox.includes('"lineId"')) || (audioOutbox && audioOutbox.includes('"takeId"'))) return { ok: false, reason: 'Some changes here haven’t been sent yet. Remove it once they have.' }
+    const db = this.projectDb(projectId, localDb())
+    if ((outbox && outbox.includes('"lineId"')) || (audioOutbox && audioOutbox.includes('"takeId"')) || (db && db.outboxCount() > 0)) return { ok: false, reason: 'Some changes here haven’t been sent yet. Remove it once they have.' }
     if (this.open.kind === 'open' && this.open.projectId === projectId) this.closeProject()
+    db?.removeCopy()
     for (const k of [PROJECT_KEY, OUTBOX_KEY, SETTINGS_KEY, 'aquilla.serverstate.v1', AUDIO_KEY, AUDIO_OUTBOX_KEY]) storage.remove(k)
     delete this.p.kept[projectId]
     this.save()

@@ -36,9 +36,9 @@ vi.mock("@/hooks/useProjectMembers", () => ({
 
 // useProjectHealth: controllable stub — default to loading/null
 let projectHealthStub: number | null = null
-const useProjectHealthMock = vi.fn((_projectId: string | null) => ({ projectHealth: projectHealthStub, loading: false }))
+const useProjectHealthMock = vi.fn((_projectId: string | null, _lane?: string) => ({ projectHealth: projectHealthStub, loading: false }))
 vi.mock("@/hooks/useProjectHealth", () => ({
-  useProjectHealth: (projectId: string | null) => useProjectHealthMock(projectId),
+  useProjectHealth: (projectId: string | null, lane?: string) => useProjectHealthMock(projectId, lane),
 }))
 
 // --- helpers ----------------------------------------------------------
@@ -109,8 +109,8 @@ describe("ProjectCard health ring", () => {
     render(
       <ProjectCard project={localProject} onClick={() => {}} />,
     )
-    // useProjectHealth must be called with null (no fetch)
-    expect(useProjectHealthMock).toHaveBeenCalledWith(null)
+    // useProjectHealth must be called with null (no fetch) and no lane
+    expect(useProjectHealthMock).toHaveBeenCalledWith(null, undefined)
     expect(screen.queryByText(/^\d+$/)).toBeNull()
   })
 
@@ -122,6 +122,17 @@ describe("ProjectCard health ring", () => {
     )
     // useProjectHealth is called exactly once per card render
     expect(useProjectHealthMock).toHaveBeenCalledTimes(1)
+  })
+
+  it("asks the rollup for the lane the editor would open", () => {
+    const project = makeProject({
+      lanes: [
+        { id: "frlane01", role: "target", name: "French", langCode: "fr", legacyTag: "fr", position: 2, archivedAt: null },
+        { id: "eslane01", role: "target", name: "Spanish", langCode: "es", legacyTag: "es", position: 1, archivedAt: null },
+      ],
+    })
+    render(<ProjectCard project={project} onClick={() => {}} />)
+    expect(useProjectHealthMock).toHaveBeenCalledWith("proj-1", "es")
   })
 
   it("renders health 0 as absence of ring (HealthRing hides ring at 0)", () => {

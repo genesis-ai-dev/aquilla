@@ -251,6 +251,14 @@ From `scripts/perf/surfaces-probe.ts` (4× throttle, 2 files / 400 cells unless 
     `validatorDecidedTs` stamps differ from the locally derived ones by about 0.6 s
     (`auditStatsEqual` in `src/hooks/useActiveCellStore.ts`).
 
+43. **A tab return sometimes renders 97 components from `AccountsProvider`.** One commit of the
+    `plain` tab return was rooted at `AccountsProvider` (`src/hooks/useAccounts.ts`) and rendered
+    97 components; in `glossary`, on the same code, the same commit rendered 1 (2026-12-15, two
+    runs). Not traced. The provider's refresh sets seven pieces of state, among them
+    `setAnalyticsRevision(value => value + 1)` on every refresh whether or not the session
+    changed, so the first thing to check is whether its context value changes identity when the
+    stored session is the same. Trace it before fixing: the two fixtures should not differ here.
+
 ## Needs a person, not the routine
 
 - **Batch drafting dies with the tab.** It is now honest and resumable, but a closed laptop stops

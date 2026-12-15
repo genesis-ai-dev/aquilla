@@ -7,14 +7,15 @@ import { useSession } from '../../state/app'
 
 export default function TabsLayout() {
   const session = useSession()
-  const [surface, foreground, muted, accent] = useThemeColor(['surface', 'foreground', 'muted', 'accent'])
+  // The NitroUI dock's look: white bar, the open tab in the brand blue on a soft blue pill
+  const [surface, muted, accent, accentSoft] = useThemeColor(['surface', 'muted', 'accent', 'accent-soft' as 'accent'])
   const unread = session.unreadCount
   return (
     <NativeTabs
       backgroundColor={surface}
-      indicatorColor={accent}
-      iconColor={{ default: muted, selected: foreground }}
-      labelStyle={{ default: { color: muted }, selected: { color: foreground } }}
+      indicatorColor={accentSoft}
+      iconColor={{ default: muted, selected: accent }}
+      labelStyle={{ default: { color: muted, fontWeight: '600' }, selected: { color: accent, fontWeight: '600' } }}
     >
       <NativeTabs.Trigger name="index">
         <NativeTabs.Trigger.Label>Home</NativeTabs.Trigger.Label>

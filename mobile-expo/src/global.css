@@ -3,129 +3,166 @@
 @import 'heroui-native/styles';
 
 /*
- * Aquilla's brand on HeroUI Native's colour roles.
- *
- * Every value comes from the main app's theme (src/index.css at the repo root: the website and the desktop app),
- * mapped onto HeroUI's role names. Website name → HeroUI name:
- *   --background → background, --foreground → foreground, --surface/--card → surface, --popover → overlay,
- *   --muted-foreground → muted (HeroUI's muted is a text colour), --accent (neutral hover) → default,
- *   --primary → accent, --destructive → danger, --border → border, --ring → focus.
- * Light accent is the website's --primary-solid (its pale --primary deepened, white text): HeroUI also draws
- * secondary and ghost button text in the accent colour, and the pale blue was unreadable there. Dark keeps the
- * website's --primary as it is. (Open question q241: desktop pale vs phone solid main button.)
- * The website has no success or warning token of its own; those come from the progress palette (validated blue
- * stays the brand's) and the phone app's validated green and pending amber.
- * Font: Geist, the website's font (--font-sans: 'Geist Variable'); linked natively by the expo-font plugin.
+ * Aquilla's brand on HeroUI Native's colour roles, in the NitroUI phone design's palette (mobile/src/design/colors.ts,
+ * Sam Dec 15: "make it look like the previous nitro build"): a cool blue-grey page with white cards (dark: near-black
+ * navy with lighter navy cards), Aquilla blue #0E6EAC / #92BDE2, validated green, plum for audio, violet for AI.
+ * Bottom sheets (overlay) are tinted so their white groups stand out. Role names are HeroUI's; the Aquilla-only ones
+ * (audio, ai, slate, the line states, the progress palette) are declared below and used as Tailwind colours.
+ * Fonts: Geist (the website's) for the interface; Literata (bundled, assets/fonts) for titles, big numbers and Bible
+ * text, as the NitroUI design set them. Both are linked natively by the expo-font plugin (app.json).
  */
 
 @theme {
-  --radius: 0.375rem;
+  /* Rounder than the website: the phone's cards are 24 pt (radius-3xl), sheet groups 20, buttons 18 */
+  --radius: 0.5rem;
+  --field-radius: 1rem;
+  /* Fields and radio circles get a visible edge: on white cards an unchosen radio was invisible */
+  --field-border-width: 1.5px;
   --font-sans: 'Geist';
+  /* Literata: titles, big numbers and every piece of Bible text, as the NitroUI phone design set them (Dec 15) */
+  --font-serif: 'Literata-Regular';
+  --font-serif-text: 'Literata-Text';
+  --font-serif-strong: 'Literata-Semibold';
+  --font-serif-italic: 'Literata-Italic';
 }
 
 @layer theme {
   :root {
     @variant light {
-      --background: oklch(0.985 0.002 264);
-      --foreground: oklch(0.27 0.008 264);
+      /* the NitroUI phone palette (mobile/src/design/colors.ts): a cool blue-grey page ("mist") with white cards */
+      --background: #EBEFF6;
+      --foreground: #16203A;
 
-      --surface: oklch(1 0 0);
+      --surface: #FFFFFF;
       --surface-foreground: var(--foreground);
-      --surface-secondary: oklch(0.955 0.002 264);
+      --surface-secondary: #F1F5FC;
       --surface-secondary-foreground: var(--foreground);
-      --surface-tertiary: oklch(0.93 0.003 264);
+      --surface-tertiary: #DFE5EF;
       --surface-tertiary-foreground: var(--foreground);
 
-      --overlay: oklch(1 0 0);
+      /* bottom sheets: a tinted sheet, so its white groups stand out */
+      --overlay: #F2F5FA;
       --overlay-foreground: var(--foreground);
-      --backdrop: oklch(0.2 0.01 264 / 30%);
+      --backdrop: rgba(12, 17, 24, 0.34);
 
-      --muted: oklch(0.48 0.008 264);
+      --muted: #647089;
+      --slate: #46536C;
 
-      --default: oklch(0.94 0.003 264);
-      --default-foreground: oklch(0.27 0.008 264);
+      --default: #DFE5EF;
+      --default-foreground: #16203A;
 
-      --accent: oklch(0.52 0.126 245);
-      --accent-foreground: oklch(0.99 0 0);
+      --accent: #0E6EAC;
+      --accent-foreground: #FFFFFF;
+      --accent-soft: #E1F1FF;
 
-      --field-background: oklch(1 0 0);
-      --field-foreground: oklch(0.27 0.008 264);
-      --field-placeholder: oklch(0.48 0.008 264);
-      --field-border: oklch(0.92 0.002 264);
+      --field-background: #FFFFFF;
+      --field-foreground: #16203A;
+      --field-placeholder: #647089;
+      --field-border: #B9C3D3;
 
-      --success: oklch(0.52 0.13 155);
-      --success-foreground: oklch(0.99 0 0);
-      --warning: oklch(0.58 0.13 70);
-      --warning-foreground: oklch(0.99 0 0);
-      --danger: oklch(0.6 0.16 25);
-      --danger-foreground: oklch(0.97 0.01 250);
+      --success: #11804A;
+      --success-foreground: #FFFFFF;
+      --success-soft: #DDF2E6;
+      --warning: #A15F00;
+      --warning-foreground: #FFFFFF;
+      --danger: #C4312F;
+      --danger-foreground: #FFFFFF;
+      --danger-soft: rgba(196, 49, 47, 0.13);
 
-      --segment: oklch(1 0 0);
-      --segment-foreground: oklch(0.27 0.008 264);
+      --ai: #6A44CF;
+      --ai-soft: #ECE6FC;
+      --audio: #984780;
+      --audio-foreground: #FFFFFF;
+      --audio-soft: #F4E7EF;
 
-      --border: oklch(0.92 0.002 264);
-      --separator: oklch(0.88 0.003 264);
-      --focus: oklch(0.72 0.09 245);
-      --link: oklch(0.45 0.12 250);
+      --segment: #FFFFFF;
+      --segment-foreground: #16203A;
 
-      /* Aquilla-only: the progress palette (AQU-1764) */
-      --progress-text-validated: oklch(0.62 0.15 252);
-      --progress-text-translated: oklch(0.81 0.07 245);
-      --progress-audio-validated: oklch(0.52 0.13 340);
-      --progress-audio-recorded: oklch(0.82 0.05 340);
+      --border: #DCE3EE;
+      --separator: #E3E8F0;
+      --focus: #0E6EAC;
+      --link: #0E6EAC;
+
+      --surface-shadow: 0 1px 2px 0 rgba(22, 32, 58, 0.05), 0 8px 22px -14px rgba(22, 32, 58, 0.22);
+      --field-shadow: 0 1px 2px 0 rgba(22, 32, 58, 0.06);
+
+      /* Aquilla-only: the progress palette (AQU-1764) and the line states (validated green, to check pale green, AI violet) */
+      --progress-text-validated: #3689DD;
+      --progress-text-translated: #9BC6EC;
+      --progress-audio-validated: #984780;
+      --progress-audio-recorded: #DBB8CE;
+      --state-validated: #11804A;
+      --state-check: #9FD9B8;
+      --state-ai: #CBBCF5;
       /* a line card's source half: a clear wash under the source text */
-      --line-source: oklch(0.955 0.002 264);
+      --line-source: #F1F5FC;
     }
 
     @variant dark {
-      --background: oklch(0.3 0.012 250);
-      --foreground: oklch(0.92 0.008 250);
+      --background: #0C1118;
+      --foreground: #E8EDF5;
 
-      --surface: oklch(0.34 0.014 250);
+      --surface: #161D28;
       --surface-foreground: var(--foreground);
-      --surface-secondary: oklch(0.355 0.014 250);
+      --surface-secondary: #1B2432;
       --surface-secondary-foreground: var(--foreground);
-      --surface-tertiary: oklch(0.38 0.014 250);
+      --surface-tertiary: #222C3B;
       --surface-tertiary-foreground: var(--foreground);
 
-      --overlay: oklch(0.34 0.014 250);
+      --overlay: #121924;
       --overlay-foreground: var(--foreground);
-      --backdrop: oklch(0 0 0 / 40%);
+      --backdrop: rgba(0, 0, 0, 0.5);
 
-      --muted: oklch(0.66 0.014 250);
+      --muted: #8C98AE;
+      --slate: #B3BED0;
 
-      --default: oklch(0.38 0.04 248);
-      --default-foreground: oklch(0.92 0.008 250);
+      --default: #222C3B;
+      --default-foreground: #E8EDF5;
 
-      --accent: oklch(0.78 0.09 245);
-      --accent-foreground: oklch(0.22 0.04 250);
+      --accent: #92BDE2;
+      --accent-foreground: #0C1118;
+      --accent-soft: #1B354B;
 
-      --field-background: oklch(0.34 0.014 250);
-      --field-foreground: oklch(0.92 0.008 250);
-      --field-placeholder: oklch(0.66 0.014 250);
-      --field-border: oklch(1 0 0 / 15%);
+      --field-background: #161D28;
+      --field-foreground: #E8EDF5;
+      --field-placeholder: #8C98AE;
+      --field-border: #3A4558;
 
-      --success: oklch(0.74 0.14 155);
-      --success-foreground: oklch(0.22 0.04 250);
-      --warning: oklch(0.8 0.13 75);
-      --warning-foreground: oklch(0.22 0.04 250);
-      --danger: oklch(0.62 0.15 25);
-      --danger-foreground: oklch(0.95 0.01 250);
+      --success: #4FC78A;
+      --success-foreground: #0C1118;
+      --success-soft: #173826;
+      --warning: #E7AA45;
+      --warning-foreground: #0C1118;
+      --danger: #F27A74;
+      --danger-foreground: #0C1118;
+      --danger-soft: rgba(242, 122, 116, 0.14);
 
-      --segment: oklch(0.42 0.045 248);
-      --segment-foreground: oklch(0.92 0.008 250);
+      --ai: #AE97FF;
+      --ai-soft: #2A2450;
+      --audio: #D389BA;
+      --audio-foreground: #0C1118;
+      --audio-soft: #3A2734;
 
-      --border: oklch(1 0 0 / 10%);
-      --separator: oklch(1 0 0 / 16%);
-      --focus: oklch(0.74 0.09 245);
-      --link: oklch(0.8 0.1 245);
+      --segment: #2A3446;
+      --segment-foreground: #E8EDF5;
 
-      --progress-text-validated: oklch(0.8 0.12 245);
-      --progress-text-translated: oklch(0.52 0.1 248);
-      --progress-audio-validated: oklch(0.76 0.11 340);
-      --progress-audio-recorded: oklch(0.48 0.1 340);
-      /* dark: recessed below the card (0.34), so the source half reads as its own band */
-      --line-source: oklch(0.275 0.016 250);
+      --border: #283245;
+      --separator: #232C3B;
+      --focus: #92BDE2;
+      --link: #92BDE2;
+
+      --surface-shadow: 0 10px 28px -14px rgba(0, 0, 0, 0.7);
+      --field-shadow: 0 0 0 0 rgba(0, 0, 0, 0);
+
+      --progress-text-validated: #78C6FF;
+      --progress-text-translated: #346D9F;
+      --progress-audio-validated: #D389BA;
+      --progress-audio-recorded: #634057;
+      --state-validated: #4FC78A;
+      --state-check: #2C6A49;
+      --state-ai: #4A3C80;
+      /* dark: recessed below the card, so the source half reads as its own band */
+      --line-source: #1B2432;
     }
   }
 }
@@ -136,6 +173,18 @@
   --color-progress-audio-validated: var(--progress-audio-validated);
   --color-progress-audio-recorded: var(--progress-audio-recorded);
   --color-line-source: var(--line-source);
+  --color-slate: var(--slate);
+  --color-accent-soft: var(--accent-soft);
+  --color-success-soft: var(--success-soft);
+  --color-danger-soft: var(--danger-soft);
+  --color-ai: var(--ai);
+  --color-ai-soft: var(--ai-soft);
+  --color-audio: var(--audio);
+  --color-audio-foreground: var(--audio-foreground);
+  --color-audio-soft: var(--audio-soft);
+  --color-state-validated: var(--state-validated);
+  --color-state-check: var(--state-check);
+  --color-state-ai: var(--state-ai);
 }
 
 @layer base {

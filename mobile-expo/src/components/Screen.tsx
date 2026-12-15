@@ -1,4 +1,5 @@
-// A tab's page: the theme background, safe-area top, and a large title row. No custom animation.
+// A tab's page: the theme background, safe-area top, and a large title row: a big Literata title ("Inbox", "You"),
+// or, when the title is a switcher (Home's organization), a bold name with a ⌄. No custom animation.
 
 import { ChevronDown } from 'lucide-react-native'
 import type { ReactNode } from 'react'
@@ -9,9 +10,13 @@ import { Icon } from './Icon'
 /** `onTitlePress`: the title is a switcher (Home's organization), shown with a ⌄ beside it. */
 export function TabPage({ title, right, onTitlePress, titleLabel, children }: { title: string; right?: ReactNode; onTitlePress?: () => void; titleLabel?: string; children: ReactNode }) {
   const insets = useSafeAreaInsets()
-  const text = (
-    // leading-8 keeps descenders (g, y, p) inside the line on every phone font
-    <Text className="shrink font-sans text-2xl font-semibold leading-8 text-foreground" numberOfLines={1}>
+  const text = onTitlePress ? (
+    // leading keeps descenders (g, y, p) inside the line on every phone font
+    <Text className="shrink font-sans text-lg font-bold leading-7 text-foreground" numberOfLines={1}>
+      {title}
+    </Text>
+  ) : (
+    <Text className="shrink font-serif-strong text-[34px] leading-[46px] text-foreground" numberOfLines={1}>
       {title}
     </Text>
   )

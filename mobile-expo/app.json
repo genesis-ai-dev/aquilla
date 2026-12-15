@@ -71,6 +71,42 @@
                     "weight": 700
                   }
                 ]
+              },
+              {
+                "fontFamily": "Literata-Regular",
+                "fontDefinitions": [
+                  {
+                    "path": "./assets/fonts/Literata-Regular.ttf",
+                    "weight": 400
+                  }
+                ]
+              },
+              {
+                "fontFamily": "Literata-Text",
+                "fontDefinitions": [
+                  {
+                    "path": "./assets/fonts/Literata-Text.ttf",
+                    "weight": 400
+                  }
+                ]
+              },
+              {
+                "fontFamily": "Literata-Semibold",
+                "fontDefinitions": [
+                  {
+                    "path": "./assets/fonts/Literata-Semibold.ttf",
+                    "weight": 400
+                  }
+                ]
+              },
+              {
+                "fontFamily": "Literata-Italic",
+                "fontDefinitions": [
+                  {
+                    "path": "./assets/fonts/Literata-Italic.ttf",
+                    "weight": 400
+                  }
+                ]
               }
             ]
           },
@@ -79,7 +115,11 @@
               "./node_modules/@expo-google-fonts/geist/400Regular/Geist_400Regular.ttf",
               "./node_modules/@expo-google-fonts/geist/500Medium/Geist_500Medium.ttf",
               "./node_modules/@expo-google-fonts/geist/600SemiBold/Geist_600SemiBold.ttf",
-              "./node_modules/@expo-google-fonts/geist/700Bold/Geist_700Bold.ttf"
+              "./node_modules/@expo-google-fonts/geist/700Bold/Geist_700Bold.ttf",
+              "./assets/fonts/Literata-Regular.ttf",
+              "./assets/fonts/Literata-Text.ttf",
+              "./assets/fonts/Literata-Semibold.ttf",
+              "./assets/fonts/Literata-Italic.ttf"
             ]
           }
         }

@@ -228,7 +228,7 @@ function File({ initialMode }: { initialMode: Mode }) {
         </Text>
       </View>
       <Button variant="ghost" onPress={() => uiStore.stopSelecting()}>
-        Done
+        <Button.Label className="font-semibold text-accent">Done</Button.Label>
       </Button>
     </View>
   ) : (
@@ -246,11 +246,11 @@ function File({ initialMode }: { initialMode: Mode }) {
       </View>
       {reading ? (
         <Button variant="ghost" onPress={() => setReading(false)}>
-          Done
+          <Button.Label className="font-semibold text-accent">Done</Button.Label>
         </Button>
       ) : mode === 'text' ? (
         <Button variant="ghost" onPress={() => uiStore.startSelecting()}>
-          Select
+          <Button.Label className="font-semibold text-accent">Select</Button.Label>
         </Button>
       ) : null}
     </View>
@@ -354,7 +354,11 @@ function File({ initialMode }: { initialMode: Mode }) {
   )
 }
 
-/** The chapter's name large, its line-by-line meter, and the counts in words. */
+/**
+ * The chapter's name large (Literata), its line-by-line meter in the line states' own colours (green validated, pale
+ * green to check, violet AI draft: Sam kept these on the work screen), the counts in words, and, once the chapter has
+ * recordings, a second plum meter with its own counts (the NitroUI design).
+ */
 function Hero({ store, chapterId }: { store: ProjectStore; chapterId: string }) {
   const c = store.chapter(chapterId)
   const d = store.chapterStats(chapterId)
@@ -363,28 +367,64 @@ function Hero({ store, chapterId }: { store: ProjectStore; chapterId: string }) 
     .filter((l) => !l.isHidden && l.kind === 'verse')
     .map(lineState)
   const meter = meterOf(states)
-  const colour: Record<LineState, string> = { validated: 'bg-progress-text-validated', translated: 'bg-progress-text-translated', ai: 'bg-accent/40', empty: 'bg-surface-tertiary' }
+  const colour: Record<LineState, string> = { validated: 'bg-state-validated', translated: 'bg-state-check', ai: 'bg-state-ai', empty: 'bg-surface-tertiary' }
   const rest: string[] = []
   if (d.translated > 0) rest.push(`${d.translated} to check`)
   if (d.ai > 0) rest.push(`${d.ai} AI ${d.ai === 1 ? 'draft' : 'drafts'}`)
   if (d.empty > 0 && d.empty < d.total) rest.push(`${d.empty} empty`)
   return (
     <View className="px-5 pb-4 pt-1">
-      <Text className="font-sans text-3xl font-semibold leading-10 text-foreground">{c.title}</Text>
-      <View className="mb-2 mt-3 h-2 flex-row gap-[3px]">
+      <Text className="font-serif-strong text-[36px] leading-[46px] text-foreground">{c.title}</Text>
+      <View className="mb-1.5 mt-2 h-2 flex-row gap-[3px]">
         {meter.map((s, i) => (
           <View key={i} className={`flex-1 rounded-full ${colour[s]}`} />
         ))}
       </View>
+      <RecordingMeter store={store} chapterId={chapterId} part="bars" />
       {d.empty === d.total ? (
-        <Text className="font-sans text-sm leading-5 text-muted">{`0 of ${d.total} translated`}</Text>
+        <Text className="font-sans text-[15px] leading-5 text-muted">{`0 of ${d.total} translated`}</Text>
       ) : (
-        <Text className="font-sans text-sm leading-5 text-muted">
-          <Text className="font-semibold text-progress-text-validated">{`${d.validated} of ${d.total} validated`}</Text>
+        <Text className="font-sans text-[15px] leading-6 text-muted">
+          <Text className="font-semibold text-success">{`${d.validated} of ${d.total} validated`}</Text>
           {rest.length ? `, ${rest.join(', ')}` : ''}
         </Text>
       )}
+      <RecordingMeter store={store} chapterId={chapterId} part="words" />
     </View>
+  )
+}
+
+/** The chapter's recordings: one plum segment per line (approved, to check, not recorded) and the counts in words. */
+function RecordingMeter({ store, chapterId, part }: { store: ProjectStore; chapterId: string; part: 'bars' | 'words' }) {
+  const session = useSession()
+  const audio = session.audio
+  if (!audio) return null
+  const takes = store
+    .chapterLines(chapterId, true)
+    .filter((l) => !l.isHidden && l.kind === 'verse')
+    .map((l) => audio.playing(l.id))
+  if (!takes.some((t) => t)) return null
+  const seg = (t: (typeof takes)[number]) => (!t ? 'none' : audio.isApproved(t) ? 'approved' : 'check')
+  const approved = takes.filter((t) => seg(t) === 'approved').length
+  const toCheck = takes.filter((t) => seg(t) === 'check').length
+  const toRecord = takes.length - approved - toCheck
+  if (part === 'bars') {
+    const shown = takes.length > METER_MAX ? takes.filter((_, i) => i % Math.ceil(takes.length / METER_MAX) === 0) : takes
+    const colour = { approved: 'bg-audio', check: 'bg-progress-audio-recorded', none: 'bg-surface-tertiary' }
+    return (
+      <View className="mb-2 h-2 flex-row gap-[3px]">
+        {shown.map((t, i) => (
+          <View key={i} className={`flex-1 rounded-full ${colour[seg(t)]}`} />
+        ))}
+      </View>
+    )
+  }
+  const rest = [toCheck ? `${toCheck} to check` : '', toRecord ? `${toRecord} to record` : ''].filter(Boolean)
+  return (
+    <Text className="font-sans text-[15px] leading-6 text-muted">
+      <Text className="font-semibold text-audio">{`${approved} of ${takes.length} recordings approved`}</Text>
+      {rest.length ? `, ${rest.join(', ')}` : ''}
+    </Text>
   )
 }
 
@@ -409,9 +449,9 @@ function StartCard({ store, chapterTitle, firstRef, onStart, chapterId }: { stor
     report(r, `AI drafted ${plural(r.ok ? (r.count ?? 0) : 0, 'line', 'lines')}. Check each one, then validate.`, () => store.undo())
   }
   return (
-    <View className="mx-3 mb-3 gap-3 rounded-2xl bg-surface p-4">
+    <View className="mx-3 mb-3 gap-3 rounded-3xl bg-surface p-4 shadow-surface">
       <View className="gap-1">
-        <Text className="font-sans text-lg font-semibold leading-7 text-foreground">{`Nothing in ${chapterTitle} is translated yet`}</Text>
+        <Text className="font-serif-strong text-[21px] leading-7 text-foreground">{`Nothing in ${chapterTitle} is translated yet`}</Text>
         <Text className="font-sans text-sm leading-5 text-muted">Write the first line yourself, or let AI draft the chapter for you to check.</Text>
       </View>
       <View className="flex-row gap-2">
@@ -420,8 +460,8 @@ function StartCard({ store, chapterTitle, firstRef, onStart, chapterId }: { stor
           <Button.Label>{`Start at ${firstRef}`}</Button.Label>
         </Button>
         <Button className="flex-1" variant="secondary" isDisabled={!store.can('draftAI')} onPress={draft}>
-          <Icon icon={Sparkles} size={18} tone="accent" />
-          <Button.Label>Draft</Button.Label>
+          <Icon icon={Sparkles} size={18} tone="ai" />
+          <Button.Label className="text-ai">Draft</Button.Label>
         </Button>
       </View>
     </View>
@@ -474,7 +514,7 @@ function Dock(props: {
       <DockButton icon={ChevronLeft} label="Previous chapter" onPress={props.onPrev} />
       <Pressable accessibilityRole="button" accessibilityLabel={`${props.chapterName}, chapters`} onPress={props.onChapters} className="min-w-0 flex-1 items-center justify-center py-1.5">
         <View className="flex-row items-center gap-0.5">
-          <Text className="shrink font-sans text-base font-semibold leading-6 text-foreground" numberOfLines={1}>
+          <Text className="shrink font-serif-strong text-[17px] leading-6 text-foreground" numberOfLines={1}>
             {props.chapterName}
           </Text>
           <Icon icon={ChevronDown} size={16} />
@@ -523,23 +563,23 @@ function SelectionBar({ onMore }: { onMore: () => void }) {
     if (r.ok) uiStore.stopSelecting()
   }
   return (
-    <View className="absolute left-3 right-3 flex-row gap-2 rounded-3xl border border-border bg-surface p-2 shadow-md" style={{ bottom: insets.bottom + 12 }}>
+    <View className="absolute left-3 right-3 flex-row gap-2 rounded-3xl bg-foreground p-2 shadow-md" style={{ bottom: insets.bottom + 12 }}>
       <Button className="flex-1" isDisabled={none || allEmpty || !store.can('validate')} onPress={validate}>
         <Icon icon={CheckCheck} size={18} tone="accent-foreground" />
         <Button.Label>Validate</Button.Label>
       </Button>
       {allEmpty ? (
-        <Button className="flex-1" variant="secondary" onPress={translate}>
-          <Icon icon={Sparkles} size={18} tone="accent" />
-          <Button.Label>Translate</Button.Label>
+        <Button className="flex-1 bg-background/15" variant="secondary" onPress={translate}>
+          <Icon icon={Sparkles} size={18} tone="ai" />
+          <Button.Label className="text-background">Translate</Button.Label>
         </Button>
       ) : (
-        <Button className="flex-1" variant="secondary" isDisabled={none} onPress={() => copyLines(store.chapterLines(ui.chapterId).filter((l) => ui.selection?.has(l.id)), 'target')}>
-          Copy
+        <Button className="flex-1 bg-background/15" variant="secondary" isDisabled={none} onPress={() => copyLines(store.chapterLines(ui.chapterId).filter((l) => ui.selection?.has(l.id)), 'target')}>
+          <Button.Label className="text-background">Copy</Button.Label>
         </Button>
       )}
-      <Button className="flex-1" variant="secondary" onPress={onMore}>
-        More
+      <Button className="flex-1 bg-background/15" variant="secondary" onPress={onMore}>
+        <Button.Label className="text-background">More</Button.Label>
       </Button>
     </View>
   )

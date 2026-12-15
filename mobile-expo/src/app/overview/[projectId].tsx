@@ -5,9 +5,10 @@
 // downloaded, so it shows with no signal. Recording numbers come from the open project's takes (the audio store).
 // The ⋯ (a bottom sheet): People, Project settings, Bring in others' changes.
 
+import { PersonAvatar } from '../../components/Avatar'
 import { LegendList } from '@legendapp/list/react-native'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
-import { Avatar, Button, Card, type BottomSheetRef } from 'heroui-native'
+import { Button, Card, type BottomSheetRef } from 'heroui-native'
 import { Bot, Calendar, Check, CheckCheck, ChevronRight, CircleAlert, CloudOff, Ellipsis, Info, Languages, Mic, Pencil, Plus, RefreshCw, Settings, Sparkles, User, Users, type LucideIcon } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
@@ -253,9 +254,7 @@ export default function Overview() {
             case 'member':
               return (
                 <View className="mt-1.5 min-h-14 flex-row items-center gap-3 rounded-2xl bg-surface px-4 py-2">
-                  <Avatar alt={item.username} size="sm">
-                    <Avatar.Fallback>{displayName(item.username).slice(0, 1)}</Avatar.Fallback>
-                  </Avatar>
+                  <PersonAvatar name={displayName(item.username)} />
                   <View className="flex-1">
                     <Text className="font-sans text-base leading-6 text-foreground">{`${displayName(item.username)}${item.isMe ? ' (you)' : ''}`}</Text>
                     <Text className="font-sans text-sm leading-5 text-muted">{ROLE_NAME[item.role]}</Text>

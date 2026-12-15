@@ -13,7 +13,8 @@ import { useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { ChoiceGroup } from '../../components/comments/ChoiceGroup'
 import { ago, plural } from '../../components/comments/format'
-import { Icon } from '../../components/Icon'
+import { Icon, IconBadge } from '../../components/Icon'
+import { useRealRefresh } from '../../components/refresh'
 import { Empty, Group, Hint, Row, SwitchRow } from '../../components/rows'
 import { TabPage } from '../../components/Screen'
 import { Sheet } from '../../components/Sheet'
@@ -22,10 +23,10 @@ import { ROLE_NAME, type Notice, type NoticeKind } from '../../data/server'
 import { useApp, useSession } from '../../state/app'
 import { openPlace } from '../../state/open'
 
-const KIND: Record<NoticeKind, { icon: LucideIcon; tone: 'accent' | 'success'; words: string }> = {
+const KIND: Record<NoticeKind, { icon: LucideIcon; tone: 'accent' | 'success' | 'audio'; words: string }> = {
   mention: { icon: AtSign, tone: 'accent', words: 'Mentions' },
   reply: { icon: MessageSquare, tone: 'accent', words: 'Replies' },
-  assign: { icon: ClipboardList, tone: 'accent', words: 'Assigned to you' },
+  assign: { icon: ClipboardList, tone: 'audio', words: 'Assigned to you' },
   validate: { icon: CheckCheck, tone: 'success', words: 'Validations' },
 }
 
@@ -34,6 +35,7 @@ type Kind = 'any' | NoticeKind
 
 export default function Inbox() {
   const session = useSession()
+  const real = useRealRefresh()
   const { ui } = useApp()
   const router = useRouter()
   const [show, setShow] = useState<Show>('all')
@@ -69,14 +71,14 @@ export default function Inbox() {
         keyExtractor={(n) => n.id}
         estimatedItemSize={84}
         recycleItems
-        refreshing={session.isRefreshing}
-        onRefresh={() => void session.refresh()}
+        refreshing={real.refreshing}
+        onRefresh={() => void real.refresh()}
         contentContainerStyle={{ paddingBottom: 96 }}
         ListHeaderComponent={
           <View className="gap-2 px-4 pb-2">
             {invitations.length > 0 ? (
               <Group>
-                <Row icon={Mail} title="Invitations" sub={`${invitations.length} waiting for you`} next onPress={() => void inviteSheet.current?.present()} />
+                <Row icon={Mail} badge="accent" title="Invitations" sub={`${invitations.length} waiting for you`} next onPress={() => void inviteSheet.current?.present()} />
               </Group>
             ) : null}
             <Text className="px-1 font-sans text-sm leading-5 text-muted">
@@ -87,11 +89,9 @@ export default function Inbox() {
         renderItem={({ item: n }) => {
           const k = KIND[n.kind]
           return (
-            <View className="mx-4 mb-2 flex-row items-start rounded-2xl bg-surface">
-              <Pressable accessibilityRole="button" onPress={() => openNotice(n)} className="min-w-0 flex-1 flex-row gap-3 py-3 pl-4 active:opacity-70">
-                <View className="mt-0.5 h-9 w-9 items-center justify-center rounded-full bg-surface-secondary">
-                  <Icon icon={k.icon} size={18} tone={k.tone} />
-                </View>
+            <View className="mx-4 mb-3 flex-row items-start rounded-3xl bg-surface shadow-surface">
+              <Pressable accessibilityRole="button" onPress={() => openNotice(n)} className="min-w-0 flex-1 flex-row gap-3 py-4 pl-4 active:opacity-70">
+                <IconBadge icon={k.icon} tone={k.tone} />
                 <View className="min-w-0 flex-1">
                   <Text className={`font-sans text-base leading-6 text-foreground ${n.read ? '' : 'font-semibold'}`}>{n.text}</Text>
                   {n.sub ? (

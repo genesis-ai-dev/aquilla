@@ -4,13 +4,15 @@
 
 // The rows every menu, sheet and settings page is made of, so all menus look the same (meeting Dec 14: the editor's
 // milestone ⋯ looked like desktop and unlike every other phone menu). HeroUI ListGroup items in groups, with a
-// short label above each group. A row that can't be used right now stays visible, greyed, and says why when tapped.
+// short label above each group. Row icons are the brand blue (the NitroUI look). A row that can't be used here stays
+// at full strength (greyed rows made whole pages look switched off, Sam Dec 15): its icon goes quiet, a short note or
+// an (i) sits on the right, and tapping it says why.
 
 import { ListGroup, Separator, Switch } from 'heroui-native'
-import type { LucideIcon } from 'lucide-react-native'
+import { Info, type LucideIcon } from 'lucide-react-native'
 import { Children, isValidElement, type ReactNode } from 'react'
 import { Text, View } from 'react-native'
-import { Icon } from './Icon'
+import { Icon, IconBadge } from './Icon'
 import { notify } from './toast'
 
 /** A group of rows on one card, with an optional short label above it. Separators go between rows. */
@@ -33,11 +35,13 @@ export function Group({ label, children, className }: { label?: string; children
 }
 
 export function GroupLabel({ children }: { children: ReactNode }) {
-  return <Text className="px-1 pt-2 font-sans text-sm font-medium leading-5 text-muted">{children}</Text>
+  return <Text className="px-1 pt-3 font-sans text-sm font-semibold leading-5 text-muted">{children}</Text>
 }
 
 type RowProps = {
   icon?: LucideIcon
+  /** Draws the icon in a soft round tint of this colour (tasks, notifications): what kind of thing it is at a glance. */
+  badge?: 'accent' | 'success' | 'ai' | 'audio' | 'danger' | 'warning'
   title: string
   sub?: string
   /** A short value on the right ("3 lines", "Kept"). */
@@ -46,23 +50,23 @@ type RowProps = {
   trailing?: ReactNode
   /** Shows the › for rows that open another page or step. */
   next?: boolean
-  tone?: 'danger' | 'accent'
-  /** Greyed, and tapping says this. */
+  tone?: 'danger' | 'accent' | 'ai' | 'audio'
+  /** Can't be used here: quiet icon, an (i) unless `right` says why, and tapping says this. */
   disabledWhy?: string
   onPress?: () => void
 }
 
-export function Row({ icon, title, sub, right, trailing, next, tone, disabledWhy, onPress }: RowProps) {
+export function Row({ icon, badge, title, sub, right, trailing, next, tone, disabledWhy, onPress }: RowProps) {
   const off = disabledWhy !== undefined
   return (
-    <ListGroup.Item onPress={off ? () => notify(disabledWhy) : onPress} disabled={!onPress && !off} className={off ? 'opacity-50' : undefined}>
+    <ListGroup.Item onPress={off ? () => notify(disabledWhy) : onPress} disabled={!onPress && !off}>
       {icon ? (
         <ListGroup.ItemPrefix>
-          <Icon icon={icon} tone={tone === 'danger' ? 'danger' : tone === 'accent' ? 'accent' : 'muted'} />
+          {badge ? <IconBadge icon={icon} tone={badge} /> : <Icon icon={icon} tone={off ? 'muted' : (tone ?? 'accent')} />}
         </ListGroup.ItemPrefix>
       ) : null}
       <ListGroup.ItemContent>
-        <ListGroup.ItemTitle className={tone === 'danger' ? 'text-danger' : tone === 'accent' ? 'text-accent' : undefined}>{title}</ListGroup.ItemTitle>
+        <ListGroup.ItemTitle className={tone === 'danger' && !off ? 'text-danger' : tone === 'accent' && !off ? 'text-accent' : undefined}>{title}</ListGroup.ItemTitle>
         {sub ? <ListGroup.ItemDescription>{sub}</ListGroup.ItemDescription> : null}
       </ListGroup.ItemContent>
       {right ? (
@@ -70,8 +74,9 @@ export function Row({ icon, title, sub, right, trailing, next, tone, disabledWhy
           {right}
         </Text>
       ) : null}
+      {off && !right && !trailing ? <Icon icon={Info} size={18} /> : null}
       {trailing}
-      {next ? <ListGroup.ItemSuffix /> : null}
+      {next && !off ? <ListGroup.ItemSuffix /> : null}
     </ListGroup.Item>
   )
 }
@@ -83,7 +88,7 @@ export function SwitchRow({ icon, title, sub, value, onChange, disabledWhy }: { 
     <ListGroup.Item onPress={() => (off ? notify(disabledWhy) : onChange(!value))} accessibilityRole="switch" accessibilityState={{ checked: value, disabled: off }}>
       {icon ? (
         <ListGroup.ItemPrefix>
-          <Icon icon={icon} />
+          <Icon icon={icon} tone={off ? 'muted' : 'accent'} />
         </ListGroup.ItemPrefix>
       ) : null}
       <ListGroup.ItemContent>

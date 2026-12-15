@@ -76,22 +76,26 @@ export function LineCard({ d }: { d: CardData }) {
   const line = d.line
   const id = line.id
   const isHeading = line.kind === 'heading'
-  const fontSize = 17 * d.scale
-  const lineHeight = Math.round(fontSize * 1.5)
+  // Bible text in Literata, as the NitroUI design set it: the source a size smaller in slate, the translation larger;
+  // a heading's source in italic and its translation in the semibold
+  const fontSize = (isHeading ? 16.5 : 16.5) * d.scale
+  const lineHeight = Math.round(fontSize * 1.58)
+  const targetSize = (isHeading ? 21 : 19.5) * d.scale
+  const targetLine = Math.round(targetSize * (isHeading ? 1.35 : 1.6))
   const st = STATE[d.state]
   const open = () => (d.isTicking ? a.tick(id) : a.open(id))
   const ring = d.isTicked || d.focus !== undefined
   const sourceText = line.source || 'No source text yet.'
 
   const sourceBody = (
-    <Text className="font-sans text-foreground" style={{ fontSize, lineHeight }}>
-      {d.showNumbers && !isHeading ? <Text className="font-sans font-semibold text-accent">{`${d.number}  `}</Text> : null}
+    <Text className={`${isHeading ? 'font-serif-italic' : 'font-serif'} text-slate`} style={{ fontSize, lineHeight }}>
+      {d.showNumbers && !isHeading ? <Text className="font-sans font-bold text-accent" style={{ fontSize: 15 * d.scale }}>{`${d.number}  `}</Text> : null}
       {sourceText}
     </Text>
   )
 
   const card = (
-    <View className={`overflow-hidden rounded-2xl bg-surface ${ring ? 'border-2 border-accent' : 'border-2 border-surface'}`}>
+    <View className={`overflow-hidden rounded-3xl bg-surface shadow-surface ${ring ? 'border-2 border-accent' : 'border-2 border-surface'}`}>
       {/* Source half */}
       <Pressable onPress={open} onLongPress={() => a.menu(id, 'source')} className={`flex-row gap-1 py-3 pl-4 pr-1 ${d.focus === 'source' || d.isTicked ? 'bg-default' : 'bg-line-source'}`}>
         {d.isTicking ? (
@@ -100,7 +104,7 @@ export function LineCard({ d }: { d: CardData }) {
           </View>
         ) : null}
         <View className="min-w-0 flex-1">
-          {isHeading ? <Text className="font-sans text-xs font-medium leading-4 text-muted">Heading</Text> : null}
+          {isHeading ? <Text className="font-sans text-sm font-semibold leading-5 text-muted">Heading</Text> : null}
           {sourceText.length > LONG_SOURCE ? (
             <ScrollView nestedScrollEnabled style={{ maxHeight: lineHeight * 9 }} showsVerticalScrollIndicator>
               {sourceBody}
@@ -118,12 +122,12 @@ export function LineCard({ d }: { d: CardData }) {
         <View className="flex-row">
           <View className="min-w-0 flex-1 pr-3">
             {d.state === 'empty' ? (
-              <View className="flex-row items-center gap-2 rounded-xl border border-dashed border-border px-4 py-4">
+              <View className="flex-row items-center gap-2 rounded-2xl border border-dashed border-border px-4 py-4">
                 <Icon icon={Pencil} size={18} />
                 <Text className="font-sans text-base leading-6 text-muted">{isHeading ? 'Tap to write the heading' : 'Tap to write the translation'}</Text>
               </View>
             ) : (
-              <Text className="font-sans text-foreground" style={{ fontSize, lineHeight }}>
+              <Text className={`${isHeading ? 'font-serif-strong' : 'font-serif-text'} text-foreground`} style={{ fontSize: targetSize, lineHeight: targetLine }}>
                 {line.target}
               </Text>
             )}
@@ -191,9 +195,9 @@ export function LineCard({ d }: { d: CardData }) {
         rightThreshold={60}
         overshootLeft={false}
         overshootRight={false}
-        containerStyle={{ borderRadius: 16 }}
+        containerStyle={{ borderRadius: 24 }}
         renderLeftActions={() => (
-          <View className={`w-32 items-center justify-center gap-1.5 rounded-2xl ${d.canValidate || d.isMineValidated ? 'bg-success' : 'bg-muted'}`}>
+          <View className={`w-32 items-center justify-center gap-1.5 rounded-3xl ${d.canValidate || d.isMineValidated ? 'bg-success' : 'bg-muted'}`}>
             <Icon icon={CheckCheck} size={26} tone="success-foreground" />
             <Text className="font-sans text-sm font-medium leading-5 text-success-foreground">{d.isMineValidated ? 'Remove' : 'Validate'}</Text>
           </View>
@@ -205,7 +209,7 @@ export function LineCard({ d }: { d: CardData }) {
               swipe.current?.close()
               a.comments(id)
             }}
-            className="ml-2 w-24 items-center justify-center gap-1.5 rounded-2xl bg-accent"
+            className="ml-2 w-24 items-center justify-center gap-1.5 rounded-3xl bg-accent"
           >
             <Icon icon={MessageSquarePlus} size={24} tone="accent-foreground" />
             <Text className="font-sans text-sm font-medium leading-5 text-accent-foreground">Comment</Text>

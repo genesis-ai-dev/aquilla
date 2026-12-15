@@ -3,9 +3,10 @@
 // role and every project they're in), Give access (an email and a role, in a sheet with Send above the keyboard), and
 // the list as a spreadsheet. Changes need a connection and say so. Logic as the NitroUI app's OrgPeopleScreen.
 
+import { PersonAvatar } from '../../../components/Avatar'
 import { LegendList } from '@legendapp/list/react-native'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
-import { Avatar, Button, ListGroup, type BottomSheetRef } from 'heroui-native'
+import { Button, ListGroup, type BottomSheetRef } from 'heroui-native'
 import { FileDown, Folder, History, Layers, Mail, ShieldCheck, UserPlus } from 'lucide-react-native'
 import { useRef, useState } from 'react'
 import { Share, Text, View } from 'react-native'
@@ -103,9 +104,7 @@ export default function OrgPeople() {
             <ListGroup className="mb-2">
               <ListGroup.Item onPress={() => open(m.userId)}>
                 <ListGroup.ItemPrefix>
-                  <Avatar alt={m.username} size="sm">
-                    <Avatar.Fallback>{m.username.slice(0, 1).toUpperCase()}</Avatar.Fallback>
-                  </Avatar>
+                  <PersonAvatar name={m.username} />
                 </ListGroup.ItemPrefix>
                 <ListGroup.ItemContent>
                   <ListGroup.ItemTitle>{`${displayName(m.username)}${m.isMe ? ' (you)' : ''}`}</ListGroup.ItemTitle>

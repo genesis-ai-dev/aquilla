@@ -32,12 +32,13 @@ import { Pressable, Text, View } from 'react-native'
 import { CloseButton } from '../../components/CloseButton'
 import { Icon } from '../../components/Icon'
 import { ProgressBar, projectNumbers } from '../../components/ProgressBar'
+import { useRealRefresh } from '../../components/refresh'
 import { Group, GroupLabel, Hint, Row, SwitchRow } from '../../components/rows'
 import { TabPage } from '../../components/Screen'
 import { Sheet } from '../../components/Sheet'
 import { notify } from '../../components/toast'
 import { UpdateBanner } from '../../components/UpdateBanner'
-import { aRole, atLeast, DELIVERS_NAME, ROLE_NAME, type Assignment, type Place, type ProjectSummary } from '../../data/server'
+import { atLeast, DELIVERS_NAME, ROLE_NAME, type Assignment, type Place, type ProjectSummary } from '../../data/server'
 import { useApp, useSession } from '../../state/app'
 import { removeProjectRecordings } from '../../platform/audio'
 import { openPlace } from '../../state/open'
@@ -55,6 +56,7 @@ function ago(at: number) {
 
 const SORT_WORD: Record<Prefs['homeSort'], string> = { recent: 'Recent', updated: 'Changed', name: 'A–Z', progress: 'Most done' }
 const WHAT_ICON: Record<Assignment['what'], LucideIcon> = { translate: Pencil, validate: Check, record: Mic }
+const WHAT_TONE: Record<Assignment['what'], 'accent' | 'success' | 'audio'> = { translate: 'accent', validate: 'success', record: 'audio' }
 
 type Sheets = {
   org: RefObject<BottomSheetRef | null>
@@ -71,6 +73,9 @@ export default function Home() {
   const [searching, setSearching] = useState(false)
   const [q, setQ] = useState('')
   const [menuFor, setMenuFor] = useState<string>()
+  // The pull spinner shows only for a pull (a real refresh, as on the project page); Home's own background refreshes
+  // (start, back online) no longer draw it over the greeting (Sam, Dec 15)
+  const real = useRealRefresh()
   const sheets: Sheets = {
     org: useRef<BottomSheetRef>(null),
     filter: useRef<BottomSheetRef>(null),
@@ -120,7 +125,7 @@ export default function Home() {
           </SearchField.Group>
         </SearchField>
       ) : (
-        <Text className="font-sans text-lg leading-7 text-muted">{`${greeting()}, ${session.me?.name ?? ''}`}</Text>
+        <Text className="pb-1 pt-2 font-serif-strong text-[36px] leading-[42px] text-foreground">{`${greeting()},\n${session.me?.name ?? ''}`}</Text>
       )}
       <UpdateBanner />
       {session.listError ? (
@@ -139,8 +144,8 @@ export default function Home() {
       {!ql && first ? (
         <Card className="gap-0 p-0">
           <Pressable accessibilityRole="button" onPress={() => go(first)} className="gap-1 px-4 pb-1 pt-4 active:opacity-80">
-            <Text className="font-sans text-xs font-medium leading-4 text-muted">Pick up where you left off</Text>
-            <Text className="font-sans text-xl font-semibold leading-7 text-foreground" numberOfLines={1}>{first.title}</Text>
+            <Text className="font-sans text-sm font-medium leading-5 text-muted">Pick up where you left off</Text>
+            <Text className="font-serif-strong text-[25px] leading-[32px] text-foreground" numberOfLines={1}>{first.title}</Text>
             <Text className="font-sans text-sm leading-5 text-muted" numberOfLines={1}>
               {`${first.projectName}${first.total ? ` · ${first.validated ?? 0} of ${first.total} validated` : ''}`}
             </Text>
@@ -150,8 +155,8 @@ export default function Home() {
               </View>
             ) : null}
           </Pressable>
-          <View className="flex-row px-4 pb-3 pt-3">
-            <Button size="sm" onPress={() => go(first)}>Continue</Button>
+          <View className="px-4 pb-4 pt-3">
+            <Button size="lg" onPress={() => go(first)}>Continue</Button>
           </View>
           {recent.length > 1 ? (
             <Group className="px-1 pb-1">
@@ -170,11 +175,11 @@ export default function Home() {
           {assigned.length ? (
             <Group>
               {assigned.slice(0, 2).map((a) => (
-                <Row key={a.id} icon={WHAT_ICON[a.what]} title={a.title} sub={a.sub} next onPress={() => go(a.to)} />
+                <Row key={a.id} icon={WHAT_ICON[a.what]} badge={WHAT_TONE[a.what]} title={a.title} sub={a.sub} next onPress={() => go(a.to)} />
               ))}
             </Group>
           ) : (
-            <Hint>{`Nothing is assigned to you in ${show === 'all' ? 'any organization' : (org?.name ?? 'this organization')}.${org && show !== 'all' ? ` You’re ${aRole(org.role)} here.` : ''}`}</Hint>
+            <Hint>{`Nothing is assigned to you in ${show === 'all' ? 'any organization' : (org?.name ?? 'this organization')}.`}</Hint>
           )}
         </View>
       ) : null}
@@ -223,8 +228,8 @@ export default function Home() {
         estimatedItemSize={104}
         recycleItems
         ListHeaderComponent={header}
-        refreshing={session.isRefreshing}
-        onRefresh={() => void session.refresh()}
+        refreshing={real.refreshing}
+        onRefresh={() => void real.refresh()}
         contentContainerStyle={{ paddingBottom: 24 }}
         renderItem={({ item }) => (
           <ProjectRow
@@ -287,13 +292,13 @@ function ProjectRow({ x, showOrg, onMenu }: { x: ProjectSummary; showOrg: boolea
   const downloading = open.kind === 'downloading' && open.projectId === x.id
   const sub = `${showOrg ? `${x.orgName} · ` : ''}${x.targetLanguage || 'Language not set'} · ${DELIVERS_NAME[x.delivers]}${x.isNewlyShared ? ' · shared with you' : ''}${kept ? ' · on this phone' : ''}`
   return (
-    <View className="mx-4 mb-2 flex-row rounded-2xl bg-surface">
+    <View className="mx-4 mb-3 flex-row rounded-3xl bg-surface shadow-surface">
       <Pressable
         accessibilityRole="button"
         onPress={() => router.push({ pathname: '/project/[id]', params: { id: x.id } })}
-        className="min-w-0 flex-1 py-3 pl-4 active:opacity-80"
+        className="min-w-0 flex-1 py-4 pl-4 active:opacity-80"
       >
-        <Text className="font-sans text-base font-medium leading-6 text-foreground" numberOfLines={2}>{x.name}</Text>
+        <Text className="font-sans text-[17px] font-semibold leading-6 text-foreground" numberOfLines={2}>{x.name}</Text>
         <Text className="mt-0.5 font-sans text-sm leading-5 text-muted" numberOfLines={1}>{sub}</Text>
         {!session.canReach && !kept ? <Text className="mt-0.5 font-sans text-xs leading-4 text-warning">Not on this phone: opens when you’re back online</Text> : null}
         {downloading ? (
@@ -309,8 +314,8 @@ function ProjectRow({ x, showOrg, onMenu }: { x: ProjectSummary; showOrg: boolea
           {x.delivers !== 'text' ? <ProgressBar done={s.aok} waiting={s.rec - s.aok} total={s.n} audio /> : null}
         </View>
         <View className="mt-1.5 flex-row flex-wrap gap-x-3">
-          {x.delivers !== 'audio' ? <Text className="font-sans text-xs leading-4 text-progress-text-validated">{`Text ${pct(s.v)}% validated`}</Text> : null}
-          {x.delivers !== 'text' ? <Text className="font-sans text-xs leading-4 text-progress-audio-validated">{`Recordings ${pct(s.aok)}% approved`}</Text> : null}
+          {x.delivers !== 'audio' ? <Text className="font-sans text-sm font-semibold leading-5 text-accent">{`Text ${pct(s.v)}% validated`}</Text> : null}
+          {x.delivers !== 'text' ? <Text className="font-sans text-sm font-semibold leading-5 text-audio">{`Recordings ${pct(s.aok)}% approved`}</Text> : null}
         </View>
       </Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel={`${x.name} options`} onPress={onMenu} className="mr-1 mt-2 h-11 w-11 items-center justify-center">
@@ -498,6 +503,7 @@ function AssignedSheet({ sheetRef, go }: { sheetRef: RefObject<BottomSheetRef | 
             <Row
               key={a.id}
               icon={WHAT_ICON[a.what]}
+              badge={WHAT_TONE[a.what]}
               title={a.title}
               sub={all ? `${session.orgs.find((o) => o.id === a.orgId)?.name ?? ''} · ${a.sub}` : a.sub}
               next

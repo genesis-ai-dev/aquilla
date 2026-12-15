@@ -9,7 +9,7 @@
 // opens its actions in place under it, so there is never a sheet on top of a sheet.
 
 import * as Clipboard from 'expo-clipboard'
-import { Avatar, Button, Input, TextField, useThemeColor } from 'heroui-native'
+import { Button, Input, TextField, useThemeColor } from 'heroui-native'
 import { AtSign, Check, CheckCheck, CircleAlert, Clock, Ellipsis, Link2, MessageSquare, Pencil, RotateCcw, Send, Trash2 } from 'lucide-react-native'
 import { useState, useSyncExternalStore } from 'react'
 import { Pressable, Text, View } from 'react-native'
@@ -18,6 +18,7 @@ import type { ProjectStore } from '../../data/store'
 import { shortRef, threadsOf, type Comment, type Thread } from '../../data/types'
 import { useProject } from '../../state/app'
 import { CloseButton } from '../CloseButton'
+import { PersonAvatar } from '../Avatar'
 import { Icon } from '../Icon'
 import { Hint } from '../rows'
 import { notify, report } from '../toast'
@@ -105,9 +106,7 @@ function Act({ label, icon, tone = 'accent', onPress }: { label: string; icon?: 
 function Person({ store, id, size = 'sm' }: { store: ProjectStore; id: string; size?: 'sm' | 'md' }) {
   const name = nameOf(store, id)
   return (
-    <Avatar alt={name} size={size} variant="soft">
-      <Avatar.Fallback>{name.slice(0, 1).toUpperCase()}</Avatar.Fallback>
-    </Avatar>
+    <PersonAvatar name={name} size={size} />
   )
 }
 

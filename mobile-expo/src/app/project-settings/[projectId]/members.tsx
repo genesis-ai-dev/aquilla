@@ -5,12 +5,13 @@
 // and the step's button stays above the keyboard. Changes to who can get in need a connection and say so.
 // Logic as the NitroUI app's PeopleScreen and its sheets.
 
+import { PersonAvatar } from '../../../components/Avatar'
 import * as Clipboard from 'expo-clipboard'
 import { Stack, useLocalSearchParams } from 'expo-router'
-import { Avatar, Button, ListGroup, type BottomSheetRef } from 'heroui-native'
-import { Ban, Calendar, Copy, Eye, KeyRound, Languages, Link2, LogOut, Mail, Share as ShareIcon, ShieldCheck, Trash2, User, UserPlus } from 'lucide-react-native'
+import { Button, ListGroup, type BottomSheetRef } from 'heroui-native'
+import { Ban, Calendar, ChevronDown, Copy, Eye, KeyRound, Languages, Link2, LogOut, Mail, Share as ShareIcon, ShieldCheck, Trash2, User, UserPlus } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
-import { Share, Text, View } from 'react-native'
+import { Pressable, Share, Text, View } from 'react-native'
 import { Icon } from '../../../components/Icon'
 import { Group, Hint, Row } from '../../../components/rows'
 import { Sheet, useSteps } from '../../../components/Sheet'
@@ -88,17 +89,17 @@ export default function Members() {
             return (
               <ListGroup.Item key={m.userId} onPress={() => open('member', { userId: m.userId })}>
                 <ListGroup.ItemPrefix>
-                  <Avatar alt={m.username} size="sm">
-                    <Avatar.Fallback>{m.username.slice(0, 1).toUpperCase()}</Avatar.Fallback>
-                  </Avatar>
+                  <PersonAvatar name={m.username} />
                 </ListGroup.ItemPrefix>
                 <ListGroup.ItemContent>
                   <ListGroup.ItemTitle>{`${displayName(m.username)}${m.isMe ? ' (you)' : ''}`}</ListGroup.ItemTitle>
                   <ListGroup.ItemDescription>{`${how}${project?.managerName === m.username ? ' · Manager' : ''}`}</ListGroup.ItemDescription>
                 </ListGroup.ItemContent>
-                <Button size="sm" variant={canChange ? 'secondary' : 'ghost'} isDisabled={!canChange} onPress={() => changeRole(m)}>
-                  {ROLE_NAME[m.role]}
-                </Button>
+                {/* The role as words, blue with a ⌄ when it can be changed (no pill buttons, Sam's rule) */}
+                <Pressable accessibilityRole="button" accessibilityLabel={`${ROLE_NAME[m.role]}${canChange ? ', change role' : ''}`} disabled={!canChange} onPress={() => changeRole(m)} className="min-h-11 flex-row items-center gap-1 pl-2 active:opacity-60">
+                  <Text className={`font-sans text-sm font-semibold leading-5 ${canChange ? 'text-accent' : 'text-muted'}`}>{ROLE_NAME[m.role]}</Text>
+                  {canChange ? <Icon icon={ChevronDown} size={16} tone="accent" /> : null}
+                </Pressable>
               </ListGroup.Item>
             )
           })}

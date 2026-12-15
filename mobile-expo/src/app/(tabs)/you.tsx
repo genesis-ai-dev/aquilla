@@ -6,10 +6,11 @@
 
 import Constants from 'expo-constants'
 import { useRouter } from 'expo-router'
-import { Avatar, Button, Card, type BottomSheetRef } from 'heroui-native'
+import { Button, Card, type BottomSheetRef } from 'heroui-native'
 import { BookOpen, Building, ChevronRight, CircleUser, Compass, Gauge, Info, Layers, LifeBuoy, LogOut, Mail, MessageCircleQuestionMark, MessageSquare, Repeat, Settings, TriangleAlert, UserPlus, Users, WifiOff } from 'lucide-react-native'
 import { useRef } from 'react'
 import { Linking, Pressable, ScrollView, Text, View } from 'react-native'
+import { PersonAvatar } from '../../components/Avatar'
 import { Icon } from '../../components/Icon'
 import { Group, Hint, Row, SwitchRow } from '../../components/rows'
 import { TabPage } from '../../components/Screen'
@@ -58,9 +59,7 @@ export default function You() {
         {/* The account: tap for the account sheet (switch, server, Log out) */}
         <Pressable accessibilityRole="button" accessibilityLabel="Account" onPress={() => void account.current?.present()}>
           <Card className="flex-row items-center gap-3">
-            <Avatar alt={me?.name ?? ''} size="lg">
-              <Avatar.Fallback>{(me?.name ?? '?').slice(0, 1).toUpperCase()}</Avatar.Fallback>
-            </Avatar>
+            <PersonAvatar name={me?.name || me?.username || '?'} size="md" />
             <View className="min-w-0 flex-1">
               <Text className="font-sans text-lg font-semibold leading-7 text-foreground" numberOfLines={1}>
                 {me?.name ?? ''}

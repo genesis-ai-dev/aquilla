@@ -37,7 +37,13 @@ function eventlogRows(): number | undefined {
  * Encryption, honestly (Dec 14): this database is NOT encrypted. It lives in the app's private folder, which other
  * apps can't read, but unlike the MMKV store (platform/storage.ts) a rooted phone or a backup could read it.
  * Encrypting it needs expo-sqlite built with SQLCipher (app.json plugin `useSQLCipher: true`, a new native build)
- * and a `PRAGMA key` as the adapter opens each file (another line in patches/@livestore%2Fadapter-expo).
+ * and a `PRAGMA key` as the adapter opens each file (another line in patches/@livestore%2Fadapter-expo), plus two
+ * things that made it too risky to do before the Dec 16 call (looked at Dec 15):
+ *   - the adapter's import copies an unencrypted in-memory database into the file with SQLite's backup API, which
+ *     SQLCipher refuses between a plaintext and an encrypted database: it would need sqlcipher_export instead;
+ *   - phones that already have a plaintext file need it converted (sqlcipher_export) or rebuilt from the server, and
+ *     changes still waiting to send must survive that.
+ * The second connection in eventlogRows() above would need the key too.
  */
 export async function openPhoneDb(storage: KeyValueStorage): Promise<LocalDb> {
   const open = (reset: boolean) =>

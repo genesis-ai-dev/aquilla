@@ -1,7 +1,16 @@
 // The phone's own storage for the data layer (data/storage.ts's KeyValueStorage): MMKV, synchronous and kept in the
 // app's private folder. It is encrypted (AES-256) with a random key that lives in the phone's secure store (Android
-// Keystore / iOS Keychain, through expo-secure-store), so the session token and downloaded projects are never kept
-// in the clear. If the secure store or MMKV can't open, the app still runs on memory only (nothing kept).
+// Keystore / iOS Keychain, through expo-secure-store). If the secure store or MMKV can't open, the app still runs on
+// memory only (nothing kept).
+//
+// What is and isn't encrypted, honestly (Dec 15):
+//   - Encrypted (this MMKV store): the session token, Home's lists, preferences, and a project's copy and outbox
+//     while it is on key-value storage (the fallback when LiveStore doesn't open).
+//   - NOT encrypted: the LiveStore database (sync/expoOpen.ts: a downloaded project's lines, comments and the
+//     changes waiting to send, when LiveStore is open), the waveform cache (openPeaksStorage, below), and
+//     recordings (takes/ in the app's folder). All sit in the app's private folder, which other apps can't read, but a
+//     rooted phone or a device backup could. Encrypting LiveStore needs expo-sqlite's SQLCipher build plus a key on
+//     every connection the LiveStore adapter opens; see sync/expoOpen.ts.
 
 import * as Crypto from 'expo-crypto'
 import * as SecureStore from 'expo-secure-store'

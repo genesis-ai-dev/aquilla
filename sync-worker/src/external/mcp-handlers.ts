@@ -1126,6 +1126,7 @@ async function prepareTranslations(
         value: t?.value,
         ...(t?.valueHtml !== undefined ? { valueHtml: t.valueHtml } : {}),
         ...(t?.laneId !== undefined ? { laneId: t.laneId } : {}),
+        ...(t?.externalAiDraft !== undefined ? { externalAiDraft: t.externalAiDraft } : {}),
       })),
     )
   }
@@ -1374,6 +1375,7 @@ async function runParseArtifact(
   }
   if (typeof args.resultIndex === 'number') body.resultIndex = args.resultIndex
   if (typeof args.excludeFrontMatter === 'boolean') body.excludeFrontMatter = args.excludeFrontMatter
+  if (typeof args.virtual === 'boolean') body.virtual = args.virtual
 
   const req = (env.mcpRequest ?? makeRequest)(
     `${EXTERNAL_BASE}/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(artifactId)}/parse`,

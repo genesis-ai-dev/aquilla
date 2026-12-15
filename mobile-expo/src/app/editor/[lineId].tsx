@@ -209,6 +209,9 @@ function EditorBody() {
             }}
             multiline
             autoFocus
+            // The phone's spell check knows the phone's language, not the one being translated
+            spellCheck={false}
+            autoCorrect={false}
             cursorColor={accent}
             selectionColor={accent}
             placeholderTextColor={placeholder}
@@ -244,6 +247,8 @@ function EditorBody() {
           editable={canEdit && !isSource}
           multiline
           autoFocus={!isSource}
+          spellCheck={false}
+          autoCorrect={false}
           submitBehavior="submit"
           returnKeyType="next"
           onSubmitEditing={() => go(1)}

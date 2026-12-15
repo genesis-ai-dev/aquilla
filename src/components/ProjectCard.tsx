@@ -10,6 +10,7 @@ import { MembershipAvatars } from "./MembershipAvatars"
 import { HealthRing } from "./HealthRing"
 import { useProjectMembers } from "@/hooks/useProjectMembers"
 import { useProjectHealth } from "@/hooks/useProjectHealth"
+import { firstPositionLaneId, laneTagForId, type LaneChoiceRow } from "@/lib/lanes/active-lane-choice"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { roleName } from "@/lib/frontier/roles"
 import { RoleLabel } from "@/components/RoleLabel"
@@ -25,6 +26,27 @@ import { DateTooltip } from "@/components/ui/date-tooltip"
  * to /api/v2/projects/:id/members will return 404/403 — noisy console
  * errors with no value. Skip the fetch for those.
  */
+/**
+ * The lane the editor opens, as the health rollup names it.
+ * No target lanes: leave the choice to the server. A tagless opening lane
+ * cannot be named on this wire, so that choice is left to the server too.
+ * `""` is a real legacy tag and is sent.
+ */
+function openingHealthLane(lanes: ProjectRecord["lanes"]): string | undefined {
+  const targets: LaneChoiceRow[] = (lanes ?? [])
+    .filter((lane) => lane.role === "target")
+    .map((lane) => ({
+      id: lane.id,
+      legacyTag: lane.legacyTag,
+      position: lane.position,
+      archivedAt: lane.archivedAt,
+    }))
+  if (targets.length === 0) return undefined
+  const opening = targets.find((lane) => lane.id === firstPositionLaneId(targets))
+  if (!opening || opening.legacyTag == null) return undefined
+  return laneTagForId(opening.id, targets)
+}
+
 function hasServerSideExistence(project: ProjectRecord): boolean {
   if (project.syncRole) return true
   if (project.origin?.kind === "git") return true
@@ -73,7 +95,7 @@ export function ProjectCard({
   // projects that have never been server-side (would 403/404 every time).
   const fetchKey = !isTrashed && hasServerSideExistence(project) ? project.id : null
   const { members } = useProjectMembers(fetchKey)
-  const { projectHealth } = useProjectHealth(fetchKey)
+  const { projectHealth } = useProjectHealth(fetchKey, openingHealthLane(project.lanes))
   const { session } = useFrontierSession()
 
   // First member with role >= MAINTAINER level is the canonical maintainer for

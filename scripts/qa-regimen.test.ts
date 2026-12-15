@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
@@ -88,5 +88,81 @@ describe("the disabled control's note the bots walk (AQU-2260)", () => {
       expect(tooltip).toContain(`data-slot="${slot}"`)
       expect(prBot).toContain(`[data-slot="${slot}"]`)
     }
+  })
+})
+
+// PR 2382: a claim that names roles came back BLOCKED, then ran out of time,
+// because the walk had no file to import, no way to hold a lower role and no
+// address for a file. The recipe that got it walked is prose, so it stays true
+// only while the files it names are in the tree and the screens still say what
+// it quotes. A rename on either side fails here instead of in the next walk.
+describe("the role claim the bots walk (PR 2382)", () => {
+  const source = (file: string): string => readFileSync(path.join(root, file), "utf8")
+  // The pages wrap at 78 columns; a quoted string may break across a line.
+  const flat = (text: string): string => text.replace(/\s+/g, " ")
+  const recipe = flat(prBot)
+
+  it("names files to import that are in the tree, on both pages", () => {
+    for (const file of [
+      "parity/corpus/files/docx/docx-001.docx",
+      "parity/corpus/files/pptx/pptx-004.pptx",
+      "packages/idml-roundtrip/fixtures/valid/feature-rich.idml",
+      "e2e/fixtures/sample.usfm",
+    ]) {
+      expect(existsSync(path.join(root, file)), file).toBe(true)
+      expect(prBot).toContain(`\`${file}\``)
+      expect(fixtures).toContain(`\`${file}\``)
+    }
+    // The one that imports and previews as nothing: named so nobody picks it.
+    expect(existsSync(path.join(root, "packages/idml-roundtrip/fixtures/valid/biblica-profile.idml"))).toBe(true)
+    expect(recipe).toContain("`biblica-profile.idml`")
+  })
+
+  it("gives the one address that opens a file, and where each preview is", () => {
+    expect(prBot).toContain("## Walking a role claim")
+    expect(source("src/App.tsx")).toContain('path="/project/:id/editor/file/:fileId"')
+    expect(recipe).toContain("`/project/<projectId>/editor/file/<fileId>`")
+    expect(source("src/components/ScriptureSideRail.tsx")).toContain('testId: "document-preview-edge-tab"')
+    expect(recipe).toContain('[data-testid="document-preview-edge-tab"]')
+    expect(source("src/lib/i18n/namespaces/bibleDocument.ts")).toContain('"bibleDocument.pane.preview": "Export preview"')
+    expect(recipe).toContain("press **Export preview**")
+  })
+
+  it("lists the roles each place offers, and the controls that give and take one", () => {
+    const rules = source("src/lib/access/grant-rules.ts")
+    expect(rules).toContain("project: [PROJECT_LEAD, CONTRIBUTOR, REVIEWER, COMMENTER, VIEWER],")
+    expect(rules).toContain("lane: [CONTRIBUTOR, REVIEWER, VIEWER],")
+    expect(recipe).toContain("**Add people to <language>** offers Viewer, Reviewer and Contributor")
+    expect(recipe).toContain("**Add people to <project>** offers Viewer, Commenter, Reviewer, Contributor and Project Lead")
+    const org = source("src/lib/i18n/namespaces/org.ts")
+    for (const [key, english, quoted] of [
+      ["org.access.addPeopleTo", "Add people to {path}", "`Add people to <place>`"],
+      ["org.access.tree.addAs", "Add as {role}", "**Add as <role>**"],
+      ["org.access.edit.remove", "Remove {name}'s access here", "`Remove <name>'s access here`"],
+      ["org.access.remove.confirm", "Remove access", "**Remove access**"],
+    ] as const) {
+      expect(org).toContain(`"${key}": "${english}"`)
+      expect(recipe).toContain(quoted)
+    }
+  })
+
+  it("quotes what tells the walker which role it holds", () => {
+    const permissions = source("src/hooks/useProjectPermissions.ts")
+    for (const banner of [
+      "Viewing as viewer — read only",
+      "Viewing as commenter — you can comment",
+      "Viewing as reviewer — you can validate and comment",
+    ]) {
+      expect(permissions).toContain(`"${banner}"`)
+      expect(recipe).toContain(`\`${banner}\``)
+    }
+    // Contributor and Project Lead have no banner; a disabled control's note names them.
+    expect(source("src/lib/i18n/namespaces/common.ts")).toContain(
+      '"{currentRole} cannot perform this action — you need at least {minRole} access."',
+    )
+    expect(recipe).toContain("`Project Leads cannot perform this action — you need at least Maintainer access.`")
+    // An admin is Owner on dev, so it never stands in for a role.
+    expect(source("auth-worker/src/middleware/platform-admin.ts")).toContain("export const adminElevationRequired")
+    expect(recipe).toContain("**Never a platform admin.**")
   })
 })

@@ -15,6 +15,7 @@ import ReanimatedSwipeable, { SwipeDirection, type SwipeableMethods } from 'reac
 import type { Line, LineState } from '../../data/types'
 import { openThreads } from '../../data/types'
 import { Icon } from '../Icon'
+import { ConflictNote } from './ConflictNote'
 
 export type CardData = {
   line: Line
@@ -88,7 +89,7 @@ export function LineCard({ d }: { d: CardData }) {
   const card = (
     <View className={`overflow-hidden rounded-2xl bg-surface ${ring ? 'border-2 border-accent' : 'border-2 border-surface'}`}>
       {/* Source half */}
-      <Pressable onPress={open} onLongPress={() => a.menu(id, 'source')} className={`flex-row gap-1 py-3 pl-4 pr-1 ${d.focus === 'source' || d.isTicked ? 'bg-default' : 'bg-surface-secondary'}`}>
+      <Pressable onPress={open} onLongPress={() => a.menu(id, 'source')} className={`flex-row gap-1 py-3 pl-4 pr-1 ${d.focus === 'source' || d.isTicked ? 'bg-default' : 'bg-line-source'}`}>
         {d.isTicking ? (
           <View className="pr-2 pt-0.5">
             <Checkbox isSelected={d.isTicked} onSelectedChange={() => a.tick(id)} />
@@ -127,6 +128,11 @@ export function LineCard({ d }: { d: CardData }) {
           {isHeading ? <MoreButton label="Translation menu" onPress={() => a.menu(id, 'target')} /> : null}
         </View>
 
+        {line.conflict ? (
+          <View className="pr-3 pt-2">
+            <ConflictNote lineId={id} compact />
+          </View>
+        ) : null}
         {isHeading ? (
           <View className="h-3" />
         ) : (

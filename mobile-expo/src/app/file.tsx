@@ -175,7 +175,7 @@ function File({ initialMode }: { initialMode: Mode }) {
         showBackTranslation: settings.showBackTranslation,
         highlightComments: settings.highlightOpenComments,
         remoteBy: line.remoteChange?.by,
-        editingBy: store.othersEditing[splitLineId(line.id).cellId],
+        editingBy: store.editingBy(line.id),
         canValidate: store.can('validate'),
         isMineValidated: line.validations.some((v) => v.by === store.me.id),
       },

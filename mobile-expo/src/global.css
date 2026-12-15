@@ -73,6 +73,8 @@
       --progress-text-translated: oklch(0.81 0.07 245);
       --progress-audio-validated: oklch(0.52 0.13 340);
       --progress-audio-recorded: oklch(0.82 0.05 340);
+      /* a line card's source half: a clear wash under the source text */
+      --line-source: oklch(0.955 0.002 264);
     }
 
     @variant dark {
@@ -122,6 +124,8 @@
       --progress-text-translated: oklch(0.52 0.1 248);
       --progress-audio-validated: oklch(0.76 0.11 340);
       --progress-audio-recorded: oklch(0.48 0.1 340);
+      /* dark: recessed below the card (0.34), so the source half reads as its own band */
+      --line-source: oklch(0.275 0.016 250);
     }
   }
 }
@@ -131,6 +135,7 @@
   --color-progress-text-translated: var(--progress-text-translated);
   --color-progress-audio-validated: var(--progress-audio-validated);
   --color-progress-audio-recorded: var(--progress-audio-recorded);
+  --color-line-source: var(--line-source);
 }
 
 @layer base {

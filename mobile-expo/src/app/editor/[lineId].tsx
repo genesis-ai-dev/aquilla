@@ -16,10 +16,10 @@ import { ChevronLeft, ChevronRight, CornerDownLeft, Ellipsis, Sparkles, Undo2 } 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react'
 import { Keyboard, KeyboardAvoidingView, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { ConflictNote } from '../../components/file/ConflictNote'
 import { LineSheet, type LineSheetHandle } from '../../components/file/LineSheet'
 import { Icon } from '../../components/Icon'
 import { notify } from '../../components/toast'
-import { splitLineId } from '../../data/cells'
 import { continuation, suggestNextWords } from '../../data/orrin'
 import { titleRef } from '../../data/types'
 import { useApp, useSession } from '../../state/app'
@@ -66,6 +66,14 @@ function EditorBody() {
   const pending = useRef<{ lineId: string; text: string } | undefined>(undefined)
   const pendingSource = useRef<{ lineId: string; text: string } | undefined>(undefined)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  /**
+   * This line's own undo steps, a word at a time (Dec 14: Undo "stepped back oddly"). The store's undo is the whole
+   * project's: typing within a few seconds is one step, so Undo took away a whole sentence, or reached a different
+   * line. Here each finished word, deletion, paste or AI draft is a step, and Undo stays on this line.
+   */
+  const steps = useRef<{ lineId: string; texts: string[] }>({ lineId, texts: [] })
+  if (steps.current.lineId !== lineId) steps.current = { lineId, texts: [] }
+  const lastText = useRef(text)
 
   const flush = () => {
     if (timer.current !== undefined) clearTimeout(timer.current)
@@ -86,25 +94,21 @@ function EditorBody() {
   useLayoutEffect(() => {
     const l = store.line(lineId)
     setText(l?.target ?? '')
+    lastText.current = l?.target ?? ''
     setSourceText(l?.source ?? '')
     store.markSeen(lineId)
   }, [lineId, store])
   // Leaving by any route (Done, Back, the gesture) saves
   useEffect(() => () => flush(), [])
-  // Live: hold the line while it is open
-  const cellId = splitLineId(lineId).cellId
-  const fileOfLine = splitLineId(lineId).fileId
+  // Live: hold the line while it is open (store.beginEdit: presence, the hold, and the words it opened on, so an edit
+  // saved after someone else's becomes a visible conflict). Someone else holding it opens it read-only.
+  const [heldBy, setHeldBy] = useState<string | undefined>()
   useEffect(() => {
-    const live = session.live
-    live?.setPresence({ fileId: fileOfLine, cellId })
-    if (canEdit) live?.claim(cellId)
-    return () => {
-      live?.release()
-      live?.setPresence({ fileId: fileOfLine })
-    }
-  }, [session, cellId, fileOfLine, canEdit])
-  const editingBy = store.othersEditing[cellId]
-
+    setHeldBy(store.beginEdit(lineId).heldBy)
+    return () => store.endEdit(lineId)
+  }, [store, lineId])
+  const editingBy = heldBy ?? store.editingBy(lineId)
+  const locked = heldBy !== undefined
   const go = (delta: number) => {
     const next = lines[at + delta]
     if (!next) return
@@ -118,7 +122,18 @@ function EditorBody() {
     router.back()
   }
 
-  const change = (value: string) => {
+  const change = (value: string, isUndo = false) => {
+    const before = lastText.current
+    if (!isUndo && value !== before) {
+      // a new step when a word ends, on a deletion, or when more than a letter arrives at once (a paste, a suggestion)
+      const endsWord = /[\s.,;:!?”"')\]]$/.test(value) && !/[\s.,;:!?”"')\]]$/.test(before)
+      const stack = steps.current.texts
+      if (endsWord || value.length < before.length || value.length - before.length > 1 || stack.length === 0) {
+        if (stack[stack.length - 1] !== before) stack.push(before)
+        if (stack.length > 200) stack.shift()
+      }
+    }
+    lastText.current = value
     setText(value)
     pending.current = { lineId, text: value }
     scheduleSave()
@@ -144,18 +159,32 @@ function EditorBody() {
 
   const draft = () => {
     flush()
+    steps.current.texts.push(text)
     const r = store.draftWithAI([line.id], text.trim() === '' ? 'empty-only' : 'replace')
     if (r.ok) {
-      setText(store.line(line.id)?.target ?? '')
+      lastText.current = store.line(line.id)?.target ?? ''
+      setText(lastText.current)
       notify('AI draft in place. Your words are in Edit history.', { label: 'Undo', run: () => undo() })
     } else notify(r.reason)
   }
   const undo = () => {
+    const stack = steps.current.texts
+    // the last step that differs from what is shown now
+    while (stack.length > 0 && stack[stack.length - 1] === text) stack.pop()
+    const prev = stack.pop()
+    if (prev !== undefined) {
+      change(prev, true)
+      flush()
+      return
+    }
+    // nothing typed here this time: the store's last change, only when it was this line's
     flush()
-    const hadAny = store.undoEntries.length > 0
-    store.undo()
-    setText(store.line(line.id)?.target ?? '')
-    if (!hadAny) notify('Nothing to undo.')
+    const top = store.undoEntries[0]
+    if (top && Object.keys(top.before).length === 1 && line.id in top.before) {
+      store.undo()
+      lastText.current = store.line(line.id)?.target ?? ''
+      setText(lastText.current)
+    } else notify('Nothing more to undo on this line.')
   }
   const lineBreak = () => {
     const { start, end } = selection.current
@@ -237,6 +266,7 @@ function EditorBody() {
             <Text className={`font-sans text-sm leading-5 ${canEdit && storageKept ? 'text-success' : 'text-muted'}`}>{!canEdit ? 'Read only' : storageKept ? 'Saved' : 'Kept until the app closes'}</Text>
           )}
         </View>
+        {line.conflict ? <ConflictNote lineId={line.id} onResolved={() => { const t = store.line(line.id)?.target ?? ''; lastText.current = t; setText(t) }} /> : null}
         <TextInput
           ref={input}
           value={text}
@@ -244,9 +274,9 @@ function EditorBody() {
           onSelectionChange={(e) => {
             selection.current = e.nativeEvent.selection
           }}
-          editable={canEdit && !isSource}
+          editable={canEdit && !isSource && !locked}
           multiline
-          autoFocus={!isSource}
+          autoFocus={!isSource && !locked}
           spellCheck={false}
           autoCorrect={false}
           submitBehavior="submit"

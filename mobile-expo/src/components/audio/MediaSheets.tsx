@@ -136,7 +136,7 @@ function MenuStep({ sheetRef, chapterId, close }: { sheetRef: SheetRef; chapterI
       )}
       <Group label="Listen and record">
         <Row icon={Headphones} title="Listen" sub="Play the chapter's recordings and approve them" next onPress={go(() => router.push({ pathname: '/listen', params: { lineId: lines[0]?.id ?? '' } }))} />
-        <Row icon={Mic} title="Record the chapter" sub="Read it straight through in one take" next disabledWhy={audio.canRecord ? 'Recording the whole chapter in one take isn’t in this build yet; record line by line for now.' : 'Recording is for Contributors and up.'} />
+        <Row icon={Mic} title="Record the chapter" sub="Read it straight through in one take" disabledWhy={audio.canRecord ? 'Recording the whole chapter in one take isn’t in this build yet; record line by line for now.' : 'Recording is for Contributors and up.'} />
         <Row icon={Library} title="Library" sub="Voices and recordings for every project" disabledWhy="The Library isn’t in this build yet." />
       </Group>
       <Group label="Tracks">

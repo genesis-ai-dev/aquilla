@@ -101,7 +101,6 @@ export function MediaView({ chapterId, historyOpen, onCloseHistory }: { chapterI
   const [tlClock, setTlClock] = useState<Clock>({ position: clock.t, playing: false, rate: 1 })
   useEffect(() => {
     player.stop()
-    clock.seek((L.st[0]?.start ?? 0) + 0.001)
     let last = 0
     let lastPlaying = false
     const off = clock.subscribe((t, playing) => {
@@ -112,6 +111,8 @@ export function MediaView({ chapterId, historyOpen, onCloseHistory }: { chapterI
         setTlClock({ position: t, playing, rate: clock.rate })
       }
     })
+    // open on the first line, not on silence (after subscribing, so the timeline hears it)
+    clock.seek((L.st[0]?.start ?? 0) + 0.001)
     return () => {
       off()
       clock.destroy()

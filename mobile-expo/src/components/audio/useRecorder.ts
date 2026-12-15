@@ -6,7 +6,7 @@ import { useApp } from '../../state/app'
 import { useEffect, useRef, useState } from 'react'
 import { countdownStep, lengthLimitSec, resample, type AudioSettings, type NewRecording } from '../../data/audio'
 import { audio, filePeaks, freeSpace, micAccess, recordingsDir, type MicAccess } from '../../platform/audio'
-import { binsFor, normalizePeaks } from '../../data/peaks'
+import { binsFor } from '../../data/peaks'
 import { scaleToLoudest } from '../../data/liveWave'
 
 export type RecPhase = 'idle' | 'count' | 'rec' | 'saving'
@@ -76,7 +76,7 @@ export function useRecorder(settings: AudioSettings, onDone: (r: Recorded) => vo
       setPhase('idle')
       latest.current.onDone(rec)
       const sharper = await filePeaks(r.path, binsFor(r.durationSec))
-      if (sharper && sharper.some((v) => v > 0)) latest.current.onDone({ ...rec, peaks: resample(sharper, PEAKS), wave: normalizePeaks(sharper) })
+      if (sharper && sharper.some((v) => v > 0)) latest.current.onDone({ ...rec, peaks: resample(sharper, PEAKS), wave: scaleToLoudest(sharper) }) // with a floor: a near-silent take stays flat
     } catch {
       setPhase('idle')
       setProblem('failed')

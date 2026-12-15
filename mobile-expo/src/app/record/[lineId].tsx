@@ -205,7 +205,8 @@ function Recorder() {
           <Button isIconOnly variant="secondary" accessibilityLabel={reviewing ? 'Pause' : 'Listen back'} onPress={listenBack}>
             <Icon icon={reviewing ? Pause : Play} size={18} tone="foreground" />
           </Button>
-          <View className="flex-1 overflow-hidden rounded-xl" style={{ backgroundColor: c.takeWash }}>
+          {/* mr-4: the right handle stays clear of Android’s edge back gesture */}
+          <View className="mr-4 flex-1 overflow-hidden rounded-xl" style={{ backgroundColor: c.takeWash }}>
             <TrimWave
               levels={got.wave ?? got.peaks}
               duration={got.durationSec}

@@ -9,6 +9,7 @@ import {
   type IdmlTranslationUnit,
 } from "@aquilla/idml-roundtrip"
 import type { CellData } from "@/hooks/useCells"
+import { planIdmlRepetitionFill } from "@/lib/idml/repetition-fill"
 import { scopeRoundTripCells } from "../validation-scope"
 import {
   exportIdml,
@@ -371,5 +372,78 @@ describe("strict web IDML export adapter — validated only and hidden lines (AQ
     expect(story).toContain("<Content>note traduite</Content>")
     expect(story).not.toContain("Ligne masquée")
     expect(story).toContain("<Content>Chapter One</Content>")
+  })
+})
+
+// AQU-2923 — what repetition auto-fill wrote into a repeated paragraph, and
+// what the IDML export does with it. The ticket expected such a paragraph to
+// export untranslated; it is worse than that — the plain value is filled, so
+// the cell is not "untranslated", and the invalid anchors refuse the export of
+// the whole file.
+describe("strict web IDML export adapter — propagated repetitions (AQU-2923)", () => {
+  const REPEATED_PARAGRAPHS = [
+    '<ParagraphStyleRange Self="repPlain" AppliedParagraphStyle="ParagraphStyle/Body">',
+    '<CharacterStyleRange AppliedCharacterStyle="CharacterStyle/Plain"><Content>Objectives</Content></CharacterStyleRange>',
+    "</ParagraphStyleRange>",
+    '<ParagraphStyleRange Self="repBreak" AppliedParagraphStyle="ParagraphStyle/Body">',
+    '<CharacterStyleRange AppliedCharacterStyle="CharacterStyle/Plain"><Content>Objectives</Content><Br/></CharacterStyleRange>',
+    "</ParagraphStyleRange>",
+  ].join("")
+
+  async function repeatedFixture(): Promise<{
+    raw: ArrayBuffer
+    cells: CellData[]
+    plain: IdmlTranslationUnit
+    withBreak: IdmlTranslationUnit
+    repeat: CellData
+  }> {
+    const raw = await buildFixture(REPEATED_PARAGRAPHS)
+    const parsed = await parseIdml(raw)
+    const plain = unitById(parsed.units, "repPlain")
+    const withBreak = unitById(parsed.units, "repBreak")
+    const cells = parsed.units.map((unit) => cellFor(unit))
+    replaceCell(cells, plain, ["Objetivos"])
+    const repeat = cells.find((candidate) => candidate.id === withBreak.id)!
+    return { raw, cells, plain, withBreak, repeat }
+  }
+
+  it("refuses the file's export when a repeat holds the other cell's protected HTML", async () => {
+    const { raw, cells, plain, repeat } = await repeatedFixture()
+    // Exactly what propagation used to write: the confirmed cell's own shell,
+    // which has no <br> token and leaves this paragraph's slot empty.
+    repeat.translated = "Objetivos"
+    repeat.translatedHtml = targetHtml(plain, ["Objetivos"])
+
+    await expect(exportIdml(raw, cells, directExecutor)).rejects.toThrow(
+      /changed a protected IDML anchor/,
+    )
+  })
+
+  it("exports the repeat's translation and keeps its line break once rebuilt on its own contract", async () => {
+    const { raw, cells, plain, withBreak, repeat } = await repeatedFixture()
+    const fill = planIdmlRepetitionFill(
+      { id: repeat.id, originalHtml: withBreak.sourceHtml, metadata: { idml: withBreak.metadata } },
+      "Objetivos",
+      {
+        id: plain.id,
+        originalHtml: plain.sourceHtml,
+        translatedHtml: targetHtml(plain, ["Objetivos"]),
+        metadata: { idml: plain.metadata },
+      },
+    )
+    expect(fill.kind).toBe("rebuilt")
+    if (fill.kind !== "rebuilt") return
+    repeat.translated = fill.value
+    repeat.translatedHtml = fill.valueHtml
+
+    const result = await exportIdml(raw.slice(0), cells, directExecutor)
+    const story = await (await JSZip.loadAsync(await result.blob.arrayBuffer()))
+      .file(STORY)!
+      .async("string")
+
+    expect(result.report).toMatchObject({ missing: 0, rejected: 0 })
+    expect(story.match(/<Content>Objetivos<\/Content>/g)).toHaveLength(2)
+    // The repeated paragraph's own forced line break is still there.
+    expect(story).toContain("<Br/>")
   })
 })

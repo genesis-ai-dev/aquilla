@@ -1,76 +1,360 @@
-// A project: opens the copy on the phone, or downloads its record and file list (state/session.ts openProject),
-// then lists its files; each file's lines load after, one at a time, while the list is on screen. The download
-// shows one plain line and a spinner instead of "0 out of 2 files" (meeting Dec 14).
-// Not ported yet: the file screen, the project's menus, Keep on this phone (stage 2).
+'use no memo'
+// The React Compiler would cache what this reads from the session and project stores, whose objects never change
+// identity; it re-renders on every store change instead (useSession subscribes).
+
+// A project (Dec 12, Sam: "like the laptop"): its languages and progress, the connection line, the files in their
+// groups (a file with several chapters opens them in place), then the laptop sidebar's list: Overview, Agent,
+// Comments, Terminology, Recently deleted, Export, Keep on this phone, Project settings. Pull down to refresh.
+// Opening: the copy on the phone, or a download of its record and file list, then each file's lines one at a time
+// while the list is already on screen. The download shows one clean bar and what it is doing, never "0 of 2 files"
+// (meeting Dec 14).
 
 import { LegendList } from '@legendapp/list/react-native'
-import { Stack, useLocalSearchParams } from 'expo-router'
-import { Button, Spinner } from 'heroui-native'
-import { BookOpen, CircleAlert, WifiOff } from 'lucide-react-native'
-import { useEffect } from 'react'
-import { Text, View } from 'react-native'
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
+import { Button, Card, Spinner, type BottomSheetRef } from 'heroui-native'
+import {
+  Bot,
+  BookOpen,
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  Ellipsis,
+  FileText,
+  FolderInput,
+  HardDriveDownload,
+  Info,
+  LayoutGrid,
+  MessagesSquare,
+  Pencil,
+  Settings,
+  Share,
+  Trash2,
+  WifiOff,
+} from 'lucide-react-native'
+import { useEffect, useRef, useState } from 'react'
+import { Pressable, Text, View } from 'react-native'
 import { Icon } from '../../components/Icon'
-import { useSession } from '../../state/app'
+import { ProgressBar, projectNumbers } from '../../components/ProgressBar'
+import { useRealRefresh } from '../../components/refresh'
+import { Group, Hint, Row, SwitchRow } from '../../components/rows'
+import { Sheet } from '../../components/Sheet'
+import { SyncStatus } from '../../components/SyncStatus'
+import { notify } from '../../components/toast'
+import { DELIVERS_NAME, ROLE_NAME } from '../../data/server'
+import type { ProjectStore } from '../../data/store'
+import { openThreads } from '../../data/types'
+import { useApp, useSession } from '../../state/app'
+import { openFile } from '../../state/open'
+
+type Item = { kind: 'group'; key: string; name: string; count: number; closed: boolean } | { kind: 'file'; key: string; fileId: string } | { kind: 'chapter'; key: string; fileId: string; chapterId: string }
+
+const COMPUTER = 'On a computer for now.'
 
 export default function Project() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const session = useSession()
+  const router = useRouter()
+  const real = useRealRefresh()
+  const [openFiles, setOpenFiles] = useState<Record<string, boolean>>({})
+  const [closedGroups, setClosedGroups] = useState<Record<string, boolean>>({})
+  const [menuFile, setMenuFile] = useState<string | undefined>(undefined)
+  const fileSheet = useRef<BottomSheetRef>(null)
   const summary = session.projectById(id)
-  useEffect(() => {
-    void session.openProject(id)
-  }, [session, id])
   const open = session.open
   const store = open.kind === 'open' && open.projectId === id ? session.project : undefined
+
+  useEffect(() => {
+    if (!(open.kind === 'downloading' && open.projectId === id)) void session.openProject(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, id])
+
+  const summaries = session.filesOf(id)
+  const groupOf = (fileId: string) => summaries.find((f) => f.id === fileId)?.group || 'Files'
+  const files = store ? Object.values(store.project.files) : []
+  const groups = [...new Set(files.map((f) => groupOf(f.id)))]
+  const items: Item[] = []
+  for (const g of groups) {
+    const inGroup = files.filter((f) => groupOf(f.id) === g)
+    const closed = !!closedGroups[g]
+    if (groups.length > 1 || g !== 'Files') items.push({ kind: 'group', key: `g:${g}`, name: g, count: inGroup.length, closed })
+    if (closed) continue
+    for (const f of inGroup) {
+      items.push({ kind: 'file', key: f.id, fileId: f.id })
+      if (openFiles[f.id]) for (const c of f.chapterIds) items.push({ kind: 'chapter', key: c, fileId: f.id, chapterId: c })
+    }
+  }
+  const later = (what: string) => notify(`The project is still downloading; ${what} once it’s here.`)
+  const { ui } = useApp()
+  const go = (fileId: string, chapterId?: string) => store && void openFile(session, ui, router, store, fileId, chapterId)
+
+  const header = (
+    <View className="gap-3 px-4 pb-2">
+      {summary ? (
+        <View className="gap-2">
+          <Text className="font-sans text-sm leading-5 text-muted">
+            {`${summary.sourceLanguage ? `${summary.sourceLanguage} → ` : ''}${summary.targetLanguage || 'Language not set'} · ${DELIVERS_NAME[summary.delivers]} · you are ${ROLE_NAME[summary.role].toLowerCase()}`}
+          </Text>
+          <ProjectBars projectId={id} />
+        </View>
+      ) : null}
+      <SyncStatus />
+      {open.kind === 'downloading' && open.projectId === id ? <DownloadCard what={open.what} done={open.done} total={open.total} /> : null}
+      {store ? <LinesCard store={store} /> : null}
+      {open.kind === 'failed' && open.projectId === id ? (
+        <Card className="gap-3">
+          <View className="flex-row gap-3">
+            <Icon icon={open.isOffline ? WifiOff : CircleAlert} tone="warning" />
+            <Text className="flex-1 font-sans text-base leading-6 text-foreground">{open.message}</Text>
+          </View>
+          <Button variant="secondary" isDisabled={!session.canReach} onPress={() => void session.openProject(id)}>
+            Try again
+          </Button>
+        </Card>
+      ) : null}
+      {store && files.length === 0 ? <Hint>This project has no files yet.</Hint> : null}
+    </View>
+  )
+
+  const comments = store ? Object.values(store.project.lines).reduce((n, l) => n + openThreads(l), 0) : 0
+  const kept = session.isKept(id)
+  const footer = (
+    <View className="gap-4 px-4 pb-10 pt-4">
+      <Group label="Project">
+        <Row icon={LayoutGrid} title="Overview" next onPress={() => router.push({ pathname: '/overview/[projectId]', params: { projectId: id } })} />
+        <Row icon={Bot} title="Agent" next onPress={() => (store ? router.push({ pathname: '/agent', params: { projectId: id } }) : later('the agent reads it'))} />
+        <Row icon={MessagesSquare} title="Comments" right={comments ? `${comments} open` : undefined} next onPress={() => (store ? router.push({ pathname: '/comments/[projectId]', params: { projectId: id } }) : later('its comments come with it'))} />
+        <Row icon={BookOpen} title="Terminology" right="Computer" disabledWhy={`The project’s key terms. ${COMPUTER}`} />
+        <Row icon={Trash2} title="Recently deleted" right="Computer" disabledWhy={`Files deleted in the last 30 days. ${COMPUTER}`} />
+        <Row icon={Share} title="Export" right="Computer" disabledWhy={`Exporting the project. ${COMPUTER}`} />
+      </Group>
+      <Group>
+        <SwitchRow
+          icon={HardDriveDownload}
+          title="Keep on this phone"
+          sub={kept ? 'Opens with no signal' : 'Download it to work offline'}
+          value={kept}
+          onChange={(v) => {
+            if (v) void session.openProject(id)
+            else {
+              const r = session.removeKept(id)
+              if (!r.ok) notify(r.reason ?? 'It couldn’t be removed.')
+              else router.back()
+            }
+          }}
+        />
+        <Row icon={Settings} title="Project settings" next onPress={() => router.push({ pathname: '/project-settings/[projectId]', params: { projectId: id } })} />
+      </Group>
+    </View>
+  )
 
   return (
     <View className="flex-1 bg-background">
       <Stack.Screen options={{ title: summary?.name ?? store?.project.name ?? 'Project' }} />
-      {store ? (
-        <LegendList
-          data={Object.values(store.project.files)}
-          keyExtractor={(f) => f.id}
-          estimatedItemSize={72}
-          recycleItems
-          contentContainerStyle={{ paddingVertical: 12 }}
-          ListHeaderComponent={
-            <Text className="px-4 pb-2 font-sans text-sm text-muted">
-              {`${summary?.sourceLanguage ?? ''} → ${summary?.targetLanguage ?? ''}`}
-            </Text>
-          }
-          renderItem={({ item }) => {
-            const state = store.fileState(item.id)
-            const stats = state.kind === 'ready' ? store.fileStats(item.id) : undefined
+      <LegendList
+        data={items}
+        keyExtractor={(x) => x.key}
+        getItemType={(x) => x.kind}
+        estimatedItemSize={64}
+        recycleItems
+        extraData={store?.getRevision()}
+        refreshing={real.refreshing}
+        onRefresh={() => void real.refresh()}
+        ListHeaderComponent={header}
+        ListFooterComponent={footer}
+        contentContainerStyle={{ paddingTop: 8 }}
+        renderItem={({ item }) => {
+          if (!store) return null
+          if (item.kind === 'group')
             return (
-              <View className="mx-4 mb-2 flex-row items-center gap-3 rounded-2xl bg-surface px-4 py-3">
-                <Icon icon={BookOpen} />
-                <View className="flex-1">
-                  <Text className="font-sans text-base font-medium text-foreground" numberOfLines={1}>{item.targetBook || item.book}</Text>
-                  <Text className="font-sans text-sm text-muted">
-                    {stats
-                      ? `${item.chapterIds.length} ${item.chapterIds.length === 1 ? 'chapter' : 'chapters'} · ${stats.validatedPct}% validated`
-                      : state.kind === 'failed'
-                        ? state.message
-                        : 'Getting its lines…'}
-                  </Text>
-                </View>
-                {state.kind === 'loading' ? <Spinner size="sm" /> : null}
-              </View>
+              <Pressable accessibilityRole="button" onPress={() => setClosedGroups({ ...closedGroups, [item.name]: !item.closed })} className="mt-3 flex-row items-center gap-2 px-5 py-2">
+                <Icon icon={item.closed ? ChevronRight : ChevronDown} size={16} />
+                <Text className="flex-1 font-sans text-sm font-medium leading-5 text-muted">{item.name}</Text>
+                <Text className="font-sans text-sm leading-5 text-muted">{`${item.count} ${item.count === 1 ? 'file' : 'files'}`}</Text>
+              </Pressable>
             )
-          }}
-          ListEmptyComponent={<Text className="p-8 text-center font-sans text-base text-muted">This project has no files yet.</Text>}
-        />
-      ) : open.kind === 'failed' && open.projectId === id ? (
-        <View className="flex-1 items-center justify-center gap-4 px-8">
-          <Icon icon={open.isOffline ? WifiOff : CircleAlert} size={32} tone={open.isOffline ? 'muted' : 'warning'} />
-          <Text className="text-center font-sans text-base text-foreground">{open.message}</Text>
-          <Button variant="secondary" onPress={() => void session.openProject(id)}>Try again</Button>
-        </View>
-      ) : (
-        <View className="flex-1 items-center justify-center gap-3">
-          <Spinner />
-          <Text className="font-sans text-base text-muted">{open.kind === 'downloading' && open.what ? `Opening: ${open.what}` : 'Opening the project…'}</Text>
-        </View>
-      )}
+          if (item.kind === 'chapter') return <ChapterRow store={store} chapterId={item.chapterId} onPress={() => go(item.fileId, item.chapterId)} />
+          return (
+            <FileRow
+              store={store}
+              fileId={item.fileId}
+              expanded={!!openFiles[item.fileId]}
+              onOpen={() => go(item.fileId)}
+              onExpand={() => setOpenFiles({ ...openFiles, [item.fileId]: !openFiles[item.fileId] })}
+              onMenu={() => {
+                setMenuFile(item.fileId)
+                fileSheet.current?.present()
+              }}
+            />
+          )
+        }}
+      />
+      <FileSheet sheet={fileSheet} store={store} fileId={menuFile} onOpen={(f) => go(f)} />
     </View>
+  )
+}
+
+function ProjectBars({ projectId }: { projectId: string }) {
+  const session = useSession()
+  const x = session.projectById(projectId)
+  if (!x) return null
+  const s = projectNumbers(session.filesOf(projectId))
+  const pct = (a: number) => Math.round((a / Math.max(1, s.n)) * 100)
+  return (
+    <View className="gap-1.5">
+      {x.delivers !== 'audio' ? <ProgressBar done={s.v} waiting={s.t - s.v} total={s.n} /> : null}
+      {x.delivers !== 'text' ? <ProgressBar done={s.aok} waiting={s.rec - s.aok} total={s.n} audio /> : null}
+      <View className="flex-row flex-wrap gap-x-3">
+        {x.delivers !== 'audio' ? <Text className="font-sans text-xs leading-4 text-progress-text-validated">{`Text ${pct(s.v)}% validated`}</Text> : null}
+        {x.delivers !== 'text' ? <Text className="font-sans text-xs leading-4 text-progress-audio-validated">{`Recordings ${pct(s.aok)}% approved`}</Text> : null}
+      </View>
+    </View>
+  )
+}
+
+/** Opening a project that isn't on the phone yet: one bar and what it's doing now. */
+function DownloadCard({ what, done, total }: { what: string; done: number; total: number }) {
+  const known = total > 1
+  return (
+    <Card className="gap-3">
+      <View className="flex-row items-center gap-3">
+        <Spinner size="sm" />
+        <View className="flex-1">
+          <Card.Title>Downloading to this phone</Card.Title>
+          <Card.Description numberOfLines={1}>{what || 'Getting the file list'}</Card.Description>
+        </View>
+        {known ? <Text className="font-sans text-sm leading-5 text-muted">{`${Math.round((done / total) * 100)}%`}</Text> : null}
+      </View>
+      {known ? <ProgressBar done={done} waiting={0} total={total} /> : null}
+      <Text className="font-sans text-xs leading-4 text-muted">If the signal drops, it carries on where it stopped.</Text>
+    </Card>
+  )
+}
+
+/** After the file list: each file's lines come in one at a time; one bar for all of them, gone when they're in. */
+function LinesCard({ store }: { store: ProjectStore }) {
+  const ids = Object.keys(store.project.files)
+  const waiting = ids.filter((f) => store.fileState(f).kind !== 'ready')
+  const failed = ids.filter((f) => store.fileState(f).kind === 'failed')
+  if (waiting.length === 0) return null
+  if (failed.length > 0 && failed.length === waiting.length)
+    return (
+      <Card className="gap-3">
+        <View className="flex-row gap-3">
+          <Icon icon={CircleAlert} tone="warning" />
+          <Text className="flex-1 font-sans text-base leading-6 text-foreground">Some files’ lines didn’t come in.</Text>
+        </View>
+        <Button variant="secondary" onPress={() => store.retryFiles()}>
+          Try again
+        </Button>
+      </Card>
+    )
+  const ready = ids.length - waiting.length
+  const now = waiting.find((f) => store.fileState(f).kind === 'loading')
+  const name = now ? store.project.files[now]?.targetBook || store.project.files[now]?.book : undefined
+  return (
+    <Card className="gap-3">
+      <View className="flex-row items-center gap-3">
+        <Spinner size="sm" />
+        <View className="flex-1">
+          <Card.Title>Getting the lines</Card.Title>
+          <Card.Description numberOfLines={1}>{name ? `Now: ${name}. Open any file meanwhile.` : 'Open any file meanwhile.'}</Card.Description>
+        </View>
+        <Text className="font-sans text-sm leading-5 text-muted">{`${Math.round((ready / ids.length) * 100)}%`}</Text>
+      </View>
+      <ProgressBar done={ready} waiting={0} total={ids.length} />
+    </Card>
+  )
+}
+
+function fileNumbers(store: ProjectStore, fileId: string) {
+  const f = store.project.files[fileId]!
+  let v = 0
+  let n = 0
+  for (const c of f.chapterIds) {
+    const st = store.chapterStats(c)
+    v += st.validated
+    n += st.total
+  }
+  return { v, n }
+}
+
+function FileRow({ store, fileId, expanded, onOpen, onExpand, onMenu }: { store: ProjectStore; fileId: string; expanded: boolean; onOpen: () => void; onExpand: () => void; onMenu: () => void }) {
+  const f = store.project.files[fileId]
+  if (!f) return null
+  const st = store.fileState(fileId)
+  const { v, n } = fileNumbers(store, fileId)
+  const many = f.chapterIds.length > 1
+  const sub =
+    st.kind === 'loading'
+      ? 'Getting its lines…'
+      : st.kind === 'waiting'
+        ? 'Lines come next · tap to get them now'
+        : st.kind === 'failed'
+          ? `${st.message} Tap to try again.`
+          : `${many ? `${f.chapterIds.length} chapters · ` : ''}${n ? Math.round((v / n) * 100) : 0}% validated`
+  return (
+    <View className="mx-4 mb-2 flex-row items-center rounded-2xl bg-surface">
+      <Pressable accessibilityRole="button" onPress={onOpen} className="min-w-0 flex-1 flex-row items-center gap-3 py-3 pl-4 active:opacity-70">
+        <Icon icon={FileText} tone="accent" size={22} />
+        <View className="min-w-0 flex-1">
+          <Text className="font-sans text-base font-medium leading-6 text-foreground" numberOfLines={1}>
+            {f.targetBook || f.book}
+          </Text>
+          <Text className={`font-sans text-sm leading-5 ${st.kind === 'failed' ? 'text-warning' : 'text-muted'}`} numberOfLines={2}>
+            {sub}
+          </Text>
+        </View>
+        {st.kind === 'loading' ? <Spinner size="sm" /> : null}
+      </Pressable>
+      {many ? (
+        <Pressable accessibilityRole="button" accessibilityLabel={expanded ? 'Hide chapters' : 'Show chapters'} onPress={onExpand} className="h-12 w-11 items-center justify-center">
+          <Icon icon={expanded ? ChevronDown : ChevronRight} />
+        </Pressable>
+      ) : null}
+      <Pressable accessibilityRole="button" accessibilityLabel="File menu" onPress={onMenu} className="mr-1 h-12 w-11 items-center justify-center">
+        <Icon icon={Ellipsis} />
+      </Pressable>
+    </View>
+  )
+}
+
+function ChapterRow({ store, chapterId, onPress }: { store: ProjectStore; chapterId: string; onPress: () => void }) {
+  const c = store.chapter(chapterId)
+  const st = store.chapterStats(chapterId)
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} className="mx-4 mb-2 ml-12 min-h-12 flex-row items-center gap-3 rounded-xl bg-surface px-4 active:opacity-70">
+      <Text className="min-w-0 flex-1 font-sans text-base leading-6 text-foreground" numberOfLines={1}>
+        {c.title}
+      </Text>
+      <Text className={`font-sans text-sm leading-5 ${st.total && st.validated === st.total ? 'text-success' : 'text-muted'}`}>{`${st.validated}/${st.total}`}</Text>
+      <View className="w-14">
+        <ProgressBar done={st.validated} waiting={0} total={st.total} />
+      </View>
+    </Pressable>
+  )
+}
+
+/** A file's ⋯: its details, and what is done on a computer for now. */
+function FileSheet({ sheet, store, fileId, onOpen }: { sheet: React.RefObject<BottomSheetRef | null>; store?: ProjectStore; fileId?: string; onOpen: (fileId: string) => void }) {
+  const f = fileId ? store?.project.files[fileId] : undefined
+  const nums = f && store && fileId ? fileNumbers(store, fileId) : { v: 0, n: 0 }
+  return (
+    <Sheet sheetRef={sheet} title={f ? f.targetBook || f.book : 'File'} sub={f ? `${nums.n} lines · ${f.chapterIds.length} ${f.chapterIds.length === 1 ? 'chapter' : 'chapters'}` : undefined}>
+      {f && fileId ? (
+        <Group>
+          <Row
+            icon={FileText}
+            title="Open"
+            onPress={() => {
+              void sheet.current?.dismiss()
+              onOpen(fileId)
+            }}
+          />
+          <Row icon={Info} title="Details" sub={`${nums.v} of ${nums.n} validated · ${f.sourceLanguage} → ${f.targetLanguage}`} />
+          <Row icon={Pencil} title="Rename" disabledWhy={`Renaming a file: ${COMPUTER.toLowerCase()}`} />
+          <Row icon={FolderInput} title="Move to a group" disabledWhy={`Groups are arranged ${COMPUTER.toLowerCase()}`} />
+        </Group>
+      ) : null}
+    </Sheet>
   )
 }

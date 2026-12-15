@@ -1,0 +1,221 @@
+'use no memo'
+// One line = one card (mock-up .card): the source on the tinted half above, the translation below, each half with its
+// own ⋯. Validation lives here (meeting Dec 14: not in the editor), in two places:
+//   - the state words in the card's footer ("Not validated yet" → tap validates; "Validated" → tap removes mine)
+//   - swipe right on the card → Validate / Remove (the panel says which)
+// Swipe left → Comment. Tap → the line editor. Long-press a half → that half's ⋯ sheet. While selecting, a tap
+// ticks the line. The swipe is gesture-handler's own Swipeable (no custom animation).
+// A very long source scrolls inside its half (meeting Dec 14: large source lines must be readable in full).
+
+import { Checkbox } from 'heroui-native'
+import { CheckCheck, Circle, Ellipsis, MessageSquare, MessageSquarePlus, Pencil, Sparkles, Users } from 'lucide-react-native'
+import { createContext, useContext, useRef } from 'react'
+import { Pressable, ScrollView, Text, View } from 'react-native'
+import ReanimatedSwipeable, { SwipeDirection, type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable'
+import type { Line, LineState } from '../../data/types'
+import { openThreads } from '../../data/types'
+import { Icon } from '../Icon'
+
+export type CardData = {
+  line: Line
+  state: LineState
+  /** "4" for verses; "Heading" for a heading. */
+  number: string
+  isTicking: boolean
+  isTicked: boolean
+  focus?: 'source' | 'target'
+  scale: number
+  showNumbers: boolean
+  showLabels: boolean
+  showBackTranslation: boolean
+  highlightComments: boolean
+  remoteBy?: string
+  /** Someone else has this line open in their editor right now (Live). */
+  editingBy?: string
+  canValidate: boolean
+  /** I validated it, so validating again removes my validation. */
+  isMineValidated: boolean
+}
+
+export type CardActions = {
+  open(lineId: string): void
+  menu(lineId: string, half: 'source' | 'target'): void
+  toggleValidation(lineId: string): void
+  draft(lineId: string): void
+  comments(lineId: string): void
+  history(lineId: string): void
+  tick(lineId: string): void
+}
+
+export const CardActionsContext = createContext<CardActions | undefined>(undefined)
+
+function useActions() {
+  const a = useContext(CardActionsContext)
+  if (!a) throw new Error('LineCard needs CardActionsContext')
+  return a
+}
+
+const STATE: Record<LineState, { icon: typeof CheckCheck; words: string; tone: string; iconTone: 'success' | 'warning' | 'accent' }> = {
+  validated: { icon: CheckCheck, words: 'Validated', tone: 'text-success', iconTone: 'success' },
+  translated: { icon: Circle, words: 'Not validated yet', tone: 'text-warning', iconTone: 'warning' },
+  ai: { icon: Sparkles, words: 'AI draft', tone: 'text-accent', iconTone: 'accent' },
+  empty: { icon: Sparkles, words: 'Draft with AI', tone: 'text-accent', iconTone: 'accent' },
+}
+
+/** Sources longer than this scroll inside their half instead of making one card taller than the screen. */
+const LONG_SOURCE = 420
+
+export function LineCard({ d }: { d: CardData }) {
+  const a = useActions()
+  const swipe = useRef<SwipeableMethods>(null)
+  const line = d.line
+  const id = line.id
+  const isHeading = line.kind === 'heading'
+  const fontSize = 17 * d.scale
+  const lineHeight = Math.round(fontSize * 1.5)
+  const st = STATE[d.state]
+  const open = () => (d.isTicking ? a.tick(id) : a.open(id))
+  const ring = d.isTicked || d.focus !== undefined
+  const sourceText = line.source || 'No source text yet.'
+
+  const sourceBody = (
+    <Text className="font-sans text-foreground" style={{ fontSize, lineHeight }}>
+      {d.showNumbers && !isHeading ? <Text className="font-sans font-semibold text-accent">{`${d.number}  `}</Text> : null}
+      {sourceText}
+    </Text>
+  )
+
+  const card = (
+    <View className={`overflow-hidden rounded-2xl bg-surface ${ring ? 'border-2 border-accent' : 'border-2 border-surface'}`}>
+      {/* Source half */}
+      <Pressable onPress={open} onLongPress={() => a.menu(id, 'source')} className={`flex-row gap-1 py-3 pl-4 pr-1 ${d.focus === 'source' || d.isTicked ? 'bg-default' : 'bg-surface-secondary'}`}>
+        {d.isTicking ? (
+          <View className="pr-2 pt-0.5">
+            <Checkbox isSelected={d.isTicked} onSelectedChange={() => a.tick(id)} />
+          </View>
+        ) : null}
+        <View className="min-w-0 flex-1">
+          {isHeading ? <Text className="font-sans text-xs font-medium leading-4 text-muted">Heading</Text> : null}
+          {sourceText.length > LONG_SOURCE ? (
+            <ScrollView nestedScrollEnabled style={{ maxHeight: lineHeight * 9 }} showsVerticalScrollIndicator>
+              {sourceBody}
+            </ScrollView>
+          ) : (
+            sourceBody
+          )}
+        </View>
+        <MoreButton label="Source menu" onPress={() => a.menu(id, 'source')} />
+      </Pressable>
+
+      {/* Translation half */}
+      <Pressable onPress={open} onLongPress={() => a.menu(id, 'target')} className={`pl-4 pr-1 pt-3 ${d.focus === 'target' ? 'bg-default' : ''}`}>
+        {d.showLabels && line.label ? <Text className="pb-1 font-sans text-xs font-medium leading-4 text-muted">{line.label}</Text> : null}
+        <View className="flex-row">
+          <View className="min-w-0 flex-1 pr-3">
+            {d.state === 'empty' ? (
+              <View className="flex-row items-center gap-2 rounded-xl border border-dashed border-border px-4 py-4">
+                <Icon icon={Pencil} size={18} />
+                <Text className="font-sans text-base leading-6 text-muted">{isHeading ? 'Tap to write the heading' : 'Tap to write the translation'}</Text>
+              </View>
+            ) : (
+              <Text className="font-sans text-foreground" style={{ fontSize, lineHeight }}>
+                {line.target}
+              </Text>
+            )}
+            {d.showBackTranslation && !isHeading ? <Text className="pt-1.5 font-sans text-sm leading-5 text-muted">{line.backTranslation ?? 'No back-translation yet.'}</Text> : null}
+          </View>
+          {isHeading ? <MoreButton label="Translation menu" onPress={() => a.menu(id, 'target')} /> : null}
+        </View>
+
+        {isHeading ? (
+          <View className="h-3" />
+        ) : (
+          // The footer: the state in coloured words (tap to validate), comments, someone else's change, ⋯
+          <View className="h-12 flex-row items-center gap-3">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={d.state === 'empty' ? 'Draft with AI' : d.isMineValidated ? 'Remove my validation' : 'Validate'}
+              onPress={() => (d.state === 'empty' ? a.draft(id) : a.toggleValidation(id))}
+              className="h-11 flex-row items-center gap-1.5"
+            >
+              <Icon icon={st.icon} size={d.state === 'translated' ? 16 : 18} tone={st.iconTone} />
+              <Text className={`font-sans text-sm font-medium leading-5 ${st.tone}`}>{st.words}</Text>
+            </Pressable>
+            {line.comments.length > 0 ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="Comments" onPress={() => a.comments(id)} className={`h-11 flex-row items-center gap-1.5 rounded-lg px-1 ${d.highlightComments && openThreads(line) > 0 ? 'bg-default' : ''}`}>
+                <Icon icon={MessageSquare} size={18} tone="accent" />
+                <Text className="font-sans text-sm font-medium leading-5 text-accent">{String(line.comments.length)}</Text>
+              </Pressable>
+            ) : null}
+            {d.editingBy ? (
+              <View className="h-11 shrink flex-row items-center gap-1.5">
+                <Icon icon={Pencil} size={16} tone="warning" />
+                <Text className="shrink font-sans text-sm leading-5 text-warning" numberOfLines={1}>{`${d.editingBy} is editing`}</Text>
+              </View>
+            ) : d.remoteBy ? (
+              <Pressable onPress={() => a.history(id)} className="h-11 shrink flex-row items-center gap-1.5">
+                <Icon icon={Users} size={16} tone="accent" />
+                <Text className="shrink font-sans text-sm leading-5 text-accent" numberOfLines={1}>{`${d.remoteBy} changed this`}</Text>
+              </Pressable>
+            ) : null}
+            <View className="flex-1" />
+            <MoreButton label="Translation menu" onPress={() => a.menu(id, 'target')} />
+          </View>
+        )}
+      </Pressable>
+    </View>
+  )
+
+  if (d.isTicking || isHeading) return <View className="mx-3 mb-3">{card}</View>
+
+  return (
+    <View className="mx-3 mb-3">
+      <ReanimatedSwipeable
+        ref={swipe}
+        friction={1.6}
+        leftThreshold={90}
+        rightThreshold={60}
+        overshootLeft={false}
+        overshootRight={false}
+        containerStyle={{ borderRadius: 16 }}
+        renderLeftActions={() => (
+          <View className={`w-32 items-center justify-center gap-1.5 rounded-2xl ${d.canValidate || d.isMineValidated ? 'bg-success' : 'bg-muted'}`}>
+            <Icon icon={CheckCheck} size={26} tone="success-foreground" />
+            <Text className="font-sans text-sm font-medium leading-5 text-success-foreground">{d.isMineValidated ? 'Remove' : 'Validate'}</Text>
+          </View>
+        )}
+        renderRightActions={() => (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              swipe.current?.close()
+              a.comments(id)
+            }}
+            className="ml-2 w-24 items-center justify-center gap-1.5 rounded-2xl bg-accent"
+          >
+            <Icon icon={MessageSquarePlus} size={24} tone="accent-foreground" />
+            <Text className="font-sans text-sm font-medium leading-5 text-accent-foreground">Comment</Text>
+          </Pressable>
+        )}
+        onSwipeableOpen={(direction) => {
+          // Swiping right (RIGHT: the row moved right, uncovering the left panel): validate, or remove mine, then close
+          if (direction === SwipeDirection.RIGHT) {
+            if (d.state === 'empty') a.draft(id)
+            else a.toggleValidation(id)
+            swipe.current?.close()
+          }
+        }}
+      >
+        {card}
+      </ReanimatedSwipeable>
+    </View>
+  )
+}
+
+function MoreButton({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={4} className="h-10 w-11 items-center justify-center active:opacity-60">
+      <Icon icon={Ellipsis} size={22} />
+    </Pressable>
+  )
+}

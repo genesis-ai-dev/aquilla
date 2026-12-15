@@ -12,6 +12,7 @@ import { ServerError } from '../data/server'
 import { Icon } from '../components/Icon'
 import { useSession } from '../state/app'
 import { SERVERS, type ServerChoice } from '../state/session'
+import { takeNextServer } from '../state/serverChoice'
 
 function messageOf(e: unknown) {
   if (e instanceof ServerError && e.kind === 'offline') return 'No connection to the server. Check your signal and try again.'
@@ -22,7 +23,7 @@ export default function SignIn() {
   const session = useSession()
   const { toast } = useToast()
   const insets = useSafeAreaInsets()
-  const [server, setServer] = useState<ServerChoice>(SERVERS.find((s) => s.id === 'dev') ?? SERVERS[0]!)
+  const [server, setServer] = useState<ServerChoice>(() => takeNextServer('dev'))
   const [user, setUser] = useState('')
   const [pw, setPw] = useState('')
   const [busy, setBusy] = useState(false)

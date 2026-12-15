@@ -1,0 +1,561 @@
+'use no memo'
+// The React Compiler would cache what this reads from the project store, whose object never changes identity; it
+// re-renders on every store change instead (useProject subscribes), and the list binds rows lazily.
+
+// A file (mock-up "work"): ‹ the chapter and project, Select; then the laptop's editor bar — History, and the four
+// modes kept together (meeting Dec 14: Text, Media, Transcribe, Agent, in desktop's order and names). Text is the
+// line list: the chapter's name and meter, one card per line (components/file/LineCard.tsx), the end of the chapter.
+// The dock sits at the bottom in the thumb zone: Search, ‹, the chapter name (opens Chapters), ›, ⋯ (File options).
+// While selecting, the selection bar takes its place. Every menu opens from the bottom (option B sheets).
+//
+// Params: projectId, and optionally fileId / chapterId / lineId to open at a place (Inbox, Comments, a link).
+
+import { LegendList, type LegendListRef } from '@legendapp/list/react-native'
+import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
+import { Button, Spinner, Tabs } from 'heroui-native'
+import { AudioWaveform, Bot, Captions, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, EyeOff, History, Pencil, Search, Sparkles } from 'lucide-react-native'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { BackHandler, Pressable, Text, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { AgentView } from '../components/agent/AgentView'
+import { CardActionsContext, LineCard, type CardActions, type CardData } from '../components/file/LineCard'
+import { copyLines, plural } from '../components/file/copy'
+import { FileSheets, type FileSheetsHandle } from '../components/file/FileSheets'
+import { LineSheet, type LineSheetHandle } from '../components/file/LineSheet'
+import { Icon } from '../components/Icon'
+import { report } from '../components/toast'
+import { splitLineId } from '../data/cells'
+import type { ProjectStore } from '../data/store'
+import { lineState, shortChapterName, type LineState } from '../data/types'
+import { useApp, useProject, useSession, useUi } from '../state/app'
+import { firstOpenChapter, showChapter } from '../state/open'
+
+type Mode = 'text' | 'media' | 'transcribe' | 'agent'
+const MODES: { key: Mode; label: string; icon: typeof Pencil }[] = [
+  { key: 'text', label: 'Text', icon: Pencil },
+  { key: 'media', label: 'Media', icon: AudioWaveform },
+  { key: 'transcribe', label: 'Transcribe', icon: Captions },
+  { key: 'agent', label: 'Agent', icon: Bot },
+]
+
+type Item =
+  | { kind: 'hero'; key: string }
+  | { kind: 'start'; key: string; firstLineId?: string; firstRef: string }
+  | { kind: 'line'; key: string; d: CardData }
+  | { kind: 'hidden'; key: string; count: number }
+  | { kind: 'end'; key: string }
+
+export default function FileScreen() {
+  const params = useLocalSearchParams<{ projectId: string; fileId?: string; chapterId?: string; lineId?: string; mode?: Mode }>()
+  const session = useSession()
+  const { ui } = useApp()
+  const store = session.open.kind === 'open' && session.open.projectId === params.projectId ? session.project : undefined
+
+  // Opened from a link or a notice: open the project, then the place
+  useEffect(() => {
+    let live = true
+    void (async () => {
+      const s = store ?? (await session.openProject(params.projectId))
+      if (!live || !s) return
+      // No file in the link (an old link, or the app reloaded on this page): the one shown last, else the first
+      const fileId =
+        params.fileId ?? (params.lineId?.includes('|') ? splitLineId(params.lineId).fileId : undefined) ?? (ui.get().fileId || Object.keys(s.project.files)[0])
+      if (fileId && s.project.files[fileId] && (ui.get().fileId !== fileId || !s.project.chapters[ui.get().chapterId])) {
+        if (s.fileState(fileId).kind !== 'ready') await s.loadFile(fileId)
+        const line = params.lineId ? s.line(params.lineId) : undefined
+        const ch = line?.chapterId ?? (params.chapterId && s.project.chapters[params.chapterId] ? params.chapterId : firstOpenChapter(s, fileId))
+        if (ch) showChapter(session, ui, s, fileId, ch, params.lineId)
+      }
+    })()
+    return () => {
+      live = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params.projectId, params.fileId, params.lineId])
+
+  const uiState = useUi()[0]
+  const ready = store && uiState.fileId && store.project.files[uiState.fileId] && store.project.chapters[uiState.chapterId]
+  if (!ready) {
+    return (
+      <View className="flex-1 items-center justify-center gap-3 bg-background">
+        <Stack.Screen options={{ headerShown: false }} />
+        {session.open.kind === 'failed' ? <Text className="px-8 text-center font-sans text-base leading-6 text-foreground">{session.open.message}</Text> : <Spinner />}
+      </View>
+    )
+  }
+  return <File initialMode={params.mode ?? 'text'} />
+}
+
+function File({ initialMode }: { initialMode: Mode }) {
+  const insets = useSafeAreaInsets()
+  const router = useRouter()
+  const { session } = useApp()
+  const store = useProject()
+  const [ui, uiStore] = useUi()
+  const [mode, setMode] = useState<Mode>(initialMode)
+  const [reading, setReading] = useState(false)
+  const lineSheet = useRef<LineSheetHandle>(null)
+  const fileSheets = useRef<FileSheetsHandle>(null)
+  const list = useRef<LegendListRef>(null)
+  const chapter = store.chapter(ui.chapterId)
+  const file = store.file(ui.fileId)
+  const settings = store.settings
+  const selecting = ui.selection !== undefined
+
+  // Live: the others see which file the phone has open
+  useEffect(() => {
+    if (ui.fileId) session.live?.setPresence({ fileId: ui.fileId })
+  }, [session, ui.fileId])
+
+  // Android Back leaves Select first, then the reading view, then the file
+  useFocusEffect(
+    useCallback(() => {
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        if (uiStore.get().selection) {
+          uiStore.stopSelecting()
+          return true
+        }
+        if (reading) {
+          setReading(false)
+          return true
+        }
+        return false
+      })
+      return () => sub.remove()
+    }, [uiStore, reading]),
+  )
+
+  const actions = useMemo<CardActions>(
+    () => ({
+      open: (lineId) => router.push({ pathname: '/editor/[lineId]', params: { lineId } }),
+      menu: (lineId, half) => lineSheet.current?.open(lineId, half),
+      toggleValidation: (lineId) => {
+        const r = store.toggleValidation(lineId)
+        const line = store.line(lineId)
+        const ref = line ? `${store.chapter(line.chapterId).title}:${line.verse ?? ''}` : ''
+        report(r, r.ok && r.validated ? `Validated ${ref}` : `Removed my validation of ${ref}`, () => store.undo())
+      },
+      draft: (lineId) => report(store.draftWithAI([lineId], 'empty-only'), 'AI drafted this line. Check it, then validate.', () => store.undo()),
+      comments: (lineId) => lineSheet.current?.open(lineId, 'comments'),
+      history: (lineId) => lineSheet.current?.open(lineId, 'history'),
+      tick: (lineId) => uiStore.toggleTick(lineId),
+    }),
+    [router, store, uiStore],
+  )
+
+  // The rows: the chapter's hero, a start card for an untouched chapter, the lines (hidden runs folded), the end
+  const all = store.chapterLines(chapter.id, true)
+  const items: Item[] = [{ kind: 'hero', key: `hero:${chapter.id}` }]
+  const verses = all.filter((l) => l.kind === 'verse')
+  if (verses.length > 0 && verses.every((l) => lineState(l) === 'empty')) items.push({ kind: 'start', key: `start:${chapter.id}`, firstLineId: verses[0]?.id, firstRef: `${chapter.number}:${verses[0]?.verse ?? 1}` })
+  let hiddenRun: string[] = []
+  const flushHidden = () => {
+    if (hiddenRun.length > 0) items.push({ kind: 'hidden', key: `hidden:${hiddenRun[0]}`, count: hiddenRun.length })
+    hiddenRun = []
+  }
+  for (const line of all) {
+    if (line.isHidden && !settings.showHiddenLines) {
+      hiddenRun.push(line.id)
+      continue
+    }
+    flushHidden()
+    items.push({
+      kind: 'line',
+      key: line.id,
+      d: {
+        line,
+        state: lineState(line),
+        number: line.kind === 'heading' ? 'Heading' : String(line.verse ?? ''),
+        isTicking: selecting,
+        isTicked: ui.selection?.has(line.id) ?? false,
+        focus: ui.focus?.lineId === line.id ? ui.focus.half : undefined,
+        scale: settings.textScale,
+        showNumbers: settings.lineNumbers,
+        showLabels: settings.lineLabels,
+        showBackTranslation: settings.showBackTranslation,
+        highlightComments: settings.highlightOpenComments,
+        remoteBy: line.remoteChange?.by,
+        editingBy: store.othersEditing[splitLineId(line.id).cellId],
+        canValidate: store.can('validate'),
+        isMineValidated: line.validations.some((v) => v.by === store.me.id),
+      },
+    })
+  }
+  flushHidden()
+  items.push({ kind: 'end', key: `end:${chapter.id}` })
+
+  // Bring a line into view (after the editor's Done, Search, Next unfinished, a sheet's ‹ ›)
+  const reveal = ui.reveal
+  useEffect(() => {
+    if (!reveal) return
+    const at = reveal.lineId === '__top' ? 0 : items.findIndex((x) => x.key === reveal.lineId)
+    if (at < 0) return
+    const id = setTimeout(() => void list.current?.scrollToIndex({ index: at, animated: false, viewPosition: 0.15 }), 50)
+    return () => clearTimeout(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reveal?.nonce])
+
+  const ids = file.chapterIds
+  const at = ids.indexOf(chapter.id)
+  const step = (delta: number) => {
+    const next = ids[at + delta]
+    if (next) {
+      uiStore.set({ chapterId: next, selection: undefined, reveal: undefined })
+      void list.current?.scrollToOffset({ offset: 0, animated: false })
+    }
+  }
+
+  const header = selecting ? (
+    <View className="h-14 flex-row items-center gap-3 pl-5 pr-3">
+      <View className="min-w-0 flex-1">
+        <Text className="font-sans text-lg font-semibold leading-7 text-foreground" numberOfLines={1}>{`${ui.selection?.size ?? 0} selected`}</Text>
+        <Text className="font-sans text-sm leading-5 text-muted" numberOfLines={1}>
+          {chapter.title}
+        </Text>
+      </View>
+      <Button variant="ghost" onPress={() => uiStore.stopSelecting()}>
+        Done
+      </Button>
+    </View>
+  ) : (
+    <View className="h-14 flex-row items-center gap-1 pl-1 pr-3">
+      <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} className="h-12 w-12 items-center justify-center">
+        <Icon icon={ChevronLeft} size={26} tone="foreground" />
+      </Pressable>
+      <View className="min-w-0 flex-1">
+        <Text className="font-sans text-lg font-semibold leading-7 text-foreground" numberOfLines={1}>
+          {reading ? `Reading ${chapter.title}` : chapter.title}
+        </Text>
+        <Text className="font-sans text-sm leading-5 text-muted" numberOfLines={1}>
+          {store.project.name.includes(file.targetLanguage) ? store.project.name : [store.project.name, file.targetLanguage].filter(Boolean).join(' · ')}
+        </Text>
+      </View>
+      {reading ? (
+        <Button variant="ghost" onPress={() => setReading(false)}>
+          Done
+        </Button>
+      ) : mode === 'text' ? (
+        <Button variant="ghost" onPress={() => uiStore.startSelecting()}>
+          Select
+        </Button>
+      ) : null}
+    </View>
+  )
+
+  return (
+    <CardActionsContext.Provider value={actions}>
+      <View className="flex-1 bg-background" style={{ paddingTop: insets.top }}>
+        <Stack.Screen options={{ headerShown: false }} />
+        {header}
+        {selecting || reading ? null : (
+          <View className="flex-row items-center gap-2 px-3 pb-2">
+            <Button variant="secondary" isIconOnly accessibilityLabel="Undo history" onPress={() => fileSheets.current?.open('undo')}>
+              <Icon icon={History} tone="foreground" />
+            </Button>
+            <Tabs value={mode} onValueChange={(v) => setMode(v as Mode)} className="flex-1">
+              <Tabs.List className="w-full">
+                <Tabs.Indicator />
+                {MODES.map((m) => (
+                  <Tabs.Trigger key={m.key} value={m.key} className={m.key === mode ? 'flex-[1.8]' : 'flex-1'} accessibilityLabel={m.label}>
+                    <View className="flex-row items-center gap-1.5">
+                      <Icon icon={m.icon} size={18} tone={m.key === mode ? 'foreground' : 'muted'} />
+                      {m.key === mode ? <Tabs.Label>{m.label}</Tabs.Label> : null}
+                    </View>
+                  </Tabs.Trigger>
+                ))}
+              </Tabs.List>
+            </Tabs>
+          </View>
+        )}
+
+        {mode === 'agent' && !reading ? (
+          <AgentView onShowLine={() => setMode('text')} />
+        ) : mode === 'media' || mode === 'transcribe' ? (
+          <Placeholder mode={mode} />
+        ) : reading ? (
+          <ReadingView store={store} chapterId={chapter.id} />
+        ) : (
+          <LegendList
+            ref={list}
+            data={items}
+            keyExtractor={(x) => x.key}
+            getItemType={(x) => x.kind}
+            estimatedItemSize={220}
+            recycleItems
+            extraData={store.getRevision()}
+            contentContainerStyle={{ paddingTop: 4, paddingBottom: insets.bottom + 96 }}
+            renderItem={({ item }) => {
+              switch (item.kind) {
+                case 'hero':
+                  return <Hero store={store} chapterId={chapter.id} />
+                case 'start':
+                  return <StartCard store={store} chapterTitle={chapter.title} firstRef={item.firstRef} onStart={() => item.firstLineId && router.push({ pathname: '/editor/[lineId]', params: { lineId: item.firstLineId } })} chapterId={chapter.id} />
+                case 'line':
+                  return <LineCard d={item.d} />
+                case 'hidden':
+                  return (
+                    <Pressable accessibilityRole="button" onPress={() => store.updateSettings({ showHiddenLines: true })} className="mx-3 mb-3 h-11 flex-row items-center gap-2 px-4">
+                      <Icon icon={EyeOff} size={18} />
+                      <Text className="font-sans text-sm leading-5 text-muted">{`${plural(item.count, 'hidden line', 'hidden lines')} ·`}</Text>
+                      <Text className="font-sans text-sm font-medium leading-5 text-accent">Show</Text>
+                    </Pressable>
+                  )
+                case 'end':
+                  return <EndOfChapter store={store} chapterId={chapter.id} nextTitle={ids[at + 1] ? store.chapter(ids[at + 1]!).title : undefined} onNext={() => step(1)} />
+              }
+            }}
+          />
+        )}
+
+        {mode === 'text' && !reading ? (
+          selecting ? (
+            <SelectionBar onMore={() => fileSheets.current?.open('selection')} />
+          ) : (
+            <Dock
+              chapterName={shortChapterName(chapter.title)}
+              validated={store.chapterStats(chapter.id)}
+              failed={store.status.kind === 'failed'}
+              onSearch={() => router.push('/search')}
+              onPrev={at > 0 ? () => step(-1) : undefined}
+              onNext={at < ids.length - 1 ? () => step(1) : undefined}
+              onChapters={() => fileSheets.current?.open('chapters')}
+              onMenu={() => fileSheets.current?.open('menu')}
+              onRetry={() => void store.syncNow()}
+            />
+          )
+        ) : null}
+        <LineSheet ref={lineSheet} />
+        <FileSheets ref={fileSheets} onReading={() => setReading(true)} />
+      </View>
+    </CardActionsContext.Provider>
+  )
+}
+
+/** The chapter's name large, its line-by-line meter, and the counts in words. */
+function Hero({ store, chapterId }: { store: ProjectStore; chapterId: string }) {
+  const c = store.chapter(chapterId)
+  const d = store.chapterStats(chapterId)
+  const states = store
+    .chapterLines(chapterId, true)
+    .filter((l) => !l.isHidden && l.kind === 'verse')
+    .map(lineState)
+  const meter = meterOf(states)
+  const colour: Record<LineState, string> = { validated: 'bg-progress-text-validated', translated: 'bg-progress-text-translated', ai: 'bg-accent/40', empty: 'bg-surface-tertiary' }
+  const rest: string[] = []
+  if (d.translated > 0) rest.push(`${d.translated} to check`)
+  if (d.ai > 0) rest.push(`${d.ai} AI ${d.ai === 1 ? 'draft' : 'drafts'}`)
+  if (d.empty > 0 && d.empty < d.total) rest.push(`${d.empty} empty`)
+  return (
+    <View className="px-5 pb-4 pt-1">
+      <Text className="font-sans text-3xl font-semibold leading-10 text-foreground">{c.title}</Text>
+      <View className="mb-2 mt-3 h-2 flex-row gap-[3px]">
+        {meter.map((s, i) => (
+          <View key={i} className={`flex-1 rounded-full ${colour[s]}`} />
+        ))}
+      </View>
+      {d.empty === d.total ? (
+        <Text className="font-sans text-sm leading-5 text-muted">{`0 of ${d.total} translated`}</Text>
+      ) : (
+        <Text className="font-sans text-sm leading-5 text-muted">
+          <Text className="font-semibold text-progress-text-validated">{`${d.validated} of ${d.total} validated`}</Text>
+          {rest.length ? `, ${rest.join(', ')}` : ''}
+        </Text>
+      )}
+    </View>
+  )
+}
+
+const METER_MAX = 30
+function meterOf(states: LineState[]): LineState[] {
+  if (states.length <= METER_MAX) return states
+  const out: LineState[] = []
+  const per = states.length / METER_MAX
+  const order: LineState[] = ['empty', 'ai', 'translated', 'validated']
+  for (let i = 0; i < METER_MAX; i++) {
+    const group = states.slice(Math.floor(i * per), Math.floor((i + 1) * per))
+    out.push(order.find((s) => group.includes(s)) ?? 'empty')
+  }
+  return out
+}
+
+/** An untranslated chapter says so once, with Start and Draft. */
+function StartCard({ store, chapterTitle, firstRef, onStart, chapterId }: { store: ProjectStore; chapterTitle: string; firstRef: string; onStart: () => void; chapterId: string }) {
+  const draft = () => {
+    const ids = store.chapterLines(chapterId).map((l) => l.id)
+    const r = store.draftWithAI(ids, 'empty-only')
+    report(r, `AI drafted ${plural(r.ok ? (r.count ?? 0) : 0, 'line', 'lines')}. Check each one, then validate.`, () => store.undo())
+  }
+  return (
+    <View className="mx-3 mb-3 gap-3 rounded-2xl bg-surface p-4">
+      <View className="gap-1">
+        <Text className="font-sans text-lg font-semibold leading-7 text-foreground">{`Nothing in ${chapterTitle} is translated yet`}</Text>
+        <Text className="font-sans text-sm leading-5 text-muted">Write the first line yourself, or let AI draft the chapter for you to check.</Text>
+      </View>
+      <View className="flex-row gap-2">
+        <Button className="flex-1" onPress={onStart}>
+          <Icon icon={Pencil} size={18} tone="accent-foreground" />
+          <Button.Label>{`Start at ${firstRef}`}</Button.Label>
+        </Button>
+        <Button className="flex-1" variant="secondary" isDisabled={!store.can('draftAI')} onPress={draft}>
+          <Icon icon={Sparkles} size={18} tone="accent" />
+          <Button.Label>Draft</Button.Label>
+        </Button>
+      </View>
+    </View>
+  )
+}
+
+function EndOfChapter({ store, chapterId, nextTitle, onNext }: { store: ProjectStore; chapterId: string; nextTitle?: string; onNext: () => void }) {
+  const s = store.chapterStats(chapterId)
+  const finished = s.total > 0 && s.validated === s.total
+  const c = store.chapter(chapterId)
+  return (
+    <View className="items-center gap-3 px-6 pb-4 pt-6">
+      {finished ? (
+        <>
+          <View className="h-16 w-16 items-center justify-center rounded-full bg-success/15">
+            <Icon icon={CheckCheck} size={32} tone="success" />
+          </View>
+          <Text className="text-center font-sans text-lg font-semibold leading-7 text-foreground">{`Every line in ${c.title} is validated`}</Text>
+          {!store.isOnline && store.waitingCount > 0 ? <Text className="text-center font-sans text-sm leading-5 text-muted">{`${plural(store.waitingCount, 'change is', 'changes are')} saved on this phone and will send when you are back online.`}</Text> : null}
+        </>
+      ) : null}
+      {nextTitle ? (
+        <Button variant={finished ? 'primary' : 'secondary'} onPress={onNext}>
+          {`Go on to ${nextTitle}`}
+        </Button>
+      ) : null}
+    </View>
+  )
+}
+
+/** The reading view: the chapter's translation as running text (File options → Reading view). */
+function ReadingView({ store, chapterId }: { store: ProjectStore; chapterId: string }) {
+  const insets = useSafeAreaInsets()
+  const lines = store.chapterLines(chapterId)
+  const scale = store.settings.textScale
+  return (
+    <LegendList
+      data={lines}
+      keyExtractor={(l) => l.id}
+      estimatedItemSize={60}
+      recycleItems
+      contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 24 }}
+      renderItem={({ item: l }) =>
+        l.kind === 'heading' ? (
+          <Text className="pb-2 pt-4 font-sans font-semibold text-foreground" style={{ fontSize: 19 * scale, lineHeight: Math.round(19 * scale * 1.45) }}>
+            {l.target || l.source}
+          </Text>
+        ) : (
+          <Text className="pb-2 font-sans text-foreground" style={{ fontSize: 18 * scale, lineHeight: Math.round(18 * scale * 1.6) }}>
+            <Text className="font-semibold text-accent">{`${l.verse ?? ''} `}</Text>
+            {l.target || <Text className="text-muted">{l.source}</Text>}
+          </Text>
+        )
+      }
+    />
+  )
+}
+
+function Placeholder({ mode }: { mode: 'media' | 'transcribe' }) {
+  return (
+    <View className="flex-1 items-center justify-center gap-3 px-10">
+      <Icon icon={mode === 'media' ? AudioWaveform : Captions} size={36} />
+      <Text className="text-center font-sans text-lg font-semibold leading-7 text-foreground">{mode === 'media' ? 'Media' : 'Transcribe'}</Text>
+      <Text className="text-center font-sans text-base leading-6 text-muted">{mode === 'media' ? 'Recording, listening and the timeline come with the audio work, next.' : 'Transcribing comes with the audio work, next.'}</Text>
+    </View>
+  )
+}
+
+/** The dock, in the thumb zone: Search, ‹, the chapter (opens Chapters), ›, ⋯ (File options). */
+function Dock(props: {
+  chapterName: string
+  validated: { validated: number; translated: number; ai: number; total: number }
+  failed: boolean
+  onSearch: () => void
+  onPrev?: () => void
+  onNext?: () => void
+  onChapters: () => void
+  onMenu: () => void
+  onRetry: () => void
+}) {
+  const insets = useSafeAreaInsets()
+  const s = props.validated
+  const v = s.total ? (s.validated / s.total) * 100 : 0
+  const t = s.total ? ((s.translated + s.ai) / s.total) * 100 : 0
+  return (
+    <View className="absolute left-3 right-3 h-16 flex-row items-center gap-1 rounded-3xl border border-border bg-surface px-2 shadow-md" style={{ bottom: insets.bottom + 12 }}>
+      <DockButton icon={Search} label="Search" onPress={props.onSearch} />
+      <DockButton icon={ChevronLeft} label="Previous chapter" onPress={props.onPrev} />
+      <Pressable accessibilityRole="button" accessibilityLabel={`${props.chapterName}, chapters`} onPress={props.onChapters} className="min-w-0 flex-1 items-center justify-center py-1.5">
+        <View className="flex-row items-center gap-0.5">
+          <Text className="shrink font-sans text-base font-semibold leading-6 text-foreground" numberOfLines={1}>
+            {props.chapterName}
+          </Text>
+          <Icon icon={ChevronDown} size={16} />
+        </View>
+        <View className="mt-1 h-1 w-20 flex-row overflow-hidden rounded-full bg-surface-tertiary">
+          <View className="bg-progress-text-validated" style={{ width: `${v}%` }} />
+          <View className="bg-progress-text-translated" style={{ width: `${t}%` }} />
+        </View>
+      </Pressable>
+      {props.failed ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Sending failed. Try again" onPress={props.onRetry} className="h-6 w-6 items-center justify-center">
+          <View className="h-2.5 w-2.5 rounded-full bg-danger" />
+        </Pressable>
+      ) : null}
+      <DockButton icon={ChevronRight} label="Next chapter" onPress={props.onNext} />
+      <DockButton icon={Ellipsis} label="File options" onPress={props.onMenu} />
+    </View>
+  )
+}
+
+function DockButton({ icon, label, onPress }: { icon: typeof Search; label: string; onPress?: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={!onPress} onPress={onPress} className={`h-12 w-11 items-center justify-center rounded-2xl active:bg-default ${onPress ? '' : 'opacity-30'}`}>
+      <Icon icon={icon} size={23} tone="foreground" />
+    </Pressable>
+  )
+}
+
+/** Replaces the dock while lines are ticked: Validate, Copy (or Translate when all are empty), More. */
+function SelectionBar({ onMore }: { onMore: () => void }) {
+  const insets = useSafeAreaInsets()
+  const store = useProject()
+  const [ui, uiStore] = useUi()
+  const ids = [...(ui.selection ?? [])]
+  const lines = ids.map((id) => store.line(id)).filter((l) => l !== undefined)
+  const allEmpty = lines.length > 0 && lines.every((l) => lineState(l) === 'empty')
+  const none = lines.length === 0
+  const validate = () => {
+    const r = store.validate(ids)
+    report(r, `Validated ${plural(r.ok ? (r.count ?? 0) : 0, 'line', 'lines')}`, () => store.undo())
+    if (r.ok) uiStore.stopSelecting()
+  }
+  const translate = () => {
+    const r = store.draftWithAI(ids, 'empty-only')
+    report(r, `AI drafted ${plural(r.ok ? (r.count ?? 0) : 0, 'line', 'lines')}`, () => store.undo())
+    if (r.ok) uiStore.stopSelecting()
+  }
+  return (
+    <View className="absolute left-3 right-3 flex-row gap-2 rounded-3xl border border-border bg-surface p-2 shadow-md" style={{ bottom: insets.bottom + 12 }}>
+      <Button className="flex-1" isDisabled={none || allEmpty || !store.can('validate')} onPress={validate}>
+        <Icon icon={CheckCheck} size={18} tone="accent-foreground" />
+        <Button.Label>Validate</Button.Label>
+      </Button>
+      {allEmpty ? (
+        <Button className="flex-1" variant="secondary" onPress={translate}>
+          <Icon icon={Sparkles} size={18} tone="accent" />
+          <Button.Label>Translate</Button.Label>
+        </Button>
+      ) : (
+        <Button className="flex-1" variant="secondary" isDisabled={none} onPress={() => copyLines(store.chapterLines(ui.chapterId).filter((l) => ui.selection?.has(l.id)), 'target')}>
+          Copy
+        </Button>
+      )}
+      <Button className="flex-1" variant="secondary" onPress={onMore}>
+        More
+      </Button>
+    </View>
+  )
+}

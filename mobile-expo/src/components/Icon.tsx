@@ -3,7 +3,7 @@
 import type { LucideIcon } from 'lucide-react-native'
 import { useThemeColor } from 'heroui-native'
 
-type Tone = 'foreground' | 'muted' | 'accent' | 'danger' | 'success' | 'warning'
+type Tone = 'foreground' | 'muted' | 'accent' | 'danger' | 'success' | 'warning' | 'accent-foreground' | 'success-foreground'
 
 export function Icon({ icon: Glyph, size = 20, tone = 'muted' }: { icon: LucideIcon; size?: number; tone?: Tone }) {
   const color = useThemeColor(tone)

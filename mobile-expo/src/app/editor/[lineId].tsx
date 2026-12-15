@@ -1,0 +1,301 @@
+'use no memo'
+// The React Compiler would cache what this reads from the project store, whose object never changes identity.
+
+// The line editor (mock-up "editor-keyboard"). Meeting Dec 14: NO validate button here — Done stays, and validation
+// lives on the line card (its footer words and its swipe). So the header is Done, ‹ the reference ›, and the line's ⋯.
+//   - The source sits in its own panel that scrolls (a large source cell could not be read in full before).
+//   - The translation fills the rest and scrolls too; everything saves on the phone as you type, so Done, Back and
+//     the system gesture all just close it.
+//   - Grey words that fit the source continue the line; tap them to accept (q188).
+//   - The bar above the keyboard: Undo, Words that fit, Draft, Line break. Return goes to the next line.
+// Live: the others see this line as being edited from the phone while it is open.
+
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
+import { Button, useThemeColor } from 'heroui-native'
+import { ChevronLeft, ChevronRight, CornerDownLeft, Ellipsis, Sparkles, Undo2 } from 'lucide-react-native'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react'
+import { Keyboard, KeyboardAvoidingView, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { LineSheet, type LineSheetHandle } from '../../components/file/LineSheet'
+import { Icon } from '../../components/Icon'
+import { notify } from '../../components/toast'
+import { splitLineId } from '../../data/cells'
+import { continuation, suggestNextWords } from '../../data/orrin'
+import { titleRef } from '../../data/types'
+import { useApp, useSession } from '../../state/app'
+
+const SAVE_DELAY_MS = 400
+
+export default function Editor() {
+  const session = useSession()
+  const store = session.project
+  if (!store) return null
+  return <EditorBody />
+}
+
+function EditorBody() {
+  const insets = useSafeAreaInsets()
+  // With the keyboard up, the bar sits on the keyboard, so it needs no room for the gesture bar
+  const [keyboardUp, setKeyboardUp] = useState(Keyboard.isVisible())
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardUp(true))
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardUp(false))
+    return () => { show.remove(); hide.remove() }
+  }, [])
+  const { height } = useWindowDimensions()
+  const router = useRouter()
+  const { lineId, editSource } = useLocalSearchParams<{ lineId: string; editSource?: string }>()
+  const { ui, session, storageKept } = useApp()
+  useSession()
+  const store = session.project!
+  const [placeholder, accent] = useThemeColor(['field-placeholder', 'accent'])
+  const line = store.line(lineId)
+  const chapter = line ? store.chapter(line.chapterId) : undefined
+  const file = chapter ? store.file(chapter.fileId) : undefined
+  const lines = chapter ? store.chapterLines(chapter.id) : []
+  const at = lines.findIndex((l) => l.id === lineId)
+  const canEdit = store.can('editTranslation')
+  const isSource = editSource === '1'
+  const lineSheet = useRef<LineSheetHandle>(null)
+
+  const input = useRef<ComponentRef<typeof TextInput>>(null)
+  const [text, setText] = useState(line?.target ?? '')
+  const [sourceText, setSourceText] = useState(line?.source ?? '')
+  const [showWords, setShowWords] = useState(false)
+  const selection = useRef({ start: 0, end: 0 })
+  const pending = useRef<{ lineId: string; text: string } | undefined>(undefined)
+  const pendingSource = useRef<{ lineId: string; text: string } | undefined>(undefined)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  const flush = () => {
+    if (timer.current !== undefined) clearTimeout(timer.current)
+    timer.current = undefined
+    const t = pending.current
+    const s = pendingSource.current
+    pending.current = undefined
+    pendingSource.current = undefined
+    if (s) store.editSource(s.lineId, s.text)
+    if (t) store.editTarget(t.lineId, t.text)
+  }
+  const scheduleSave = () => {
+    if (timer.current !== undefined) clearTimeout(timer.current)
+    timer.current = setTimeout(flush, SAVE_DELAY_MS)
+  }
+
+  // A new line: show its text and clear "someone else changed this"
+  useLayoutEffect(() => {
+    const l = store.line(lineId)
+    setText(l?.target ?? '')
+    setSourceText(l?.source ?? '')
+    store.markSeen(lineId)
+  }, [lineId, store])
+  // Leaving by any route (Done, Back, the gesture) saves
+  useEffect(() => () => flush(), [])
+  // Live: hold the line while it is open
+  const cellId = splitLineId(lineId).cellId
+  const fileOfLine = splitLineId(lineId).fileId
+  useEffect(() => {
+    const live = session.live
+    live?.setPresence({ fileId: fileOfLine, cellId })
+    if (canEdit) live?.claim(cellId)
+    return () => {
+      live?.release()
+      live?.setPresence({ fileId: fileOfLine })
+    }
+  }, [session, cellId, fileOfLine, canEdit])
+  const editingBy = store.othersEditing[cellId]
+
+  const go = (delta: number) => {
+    const next = lines[at + delta]
+    if (!next) return
+    flush()
+    ui.reveal(next.id)
+    router.setParams({ lineId: next.id, editSource: undefined })
+  }
+  const done = () => {
+    flush()
+    ui.reveal(lineId)
+    router.back()
+  }
+
+  const change = (value: string) => {
+    setText(value)
+    pending.current = { lineId, text: value }
+    scheduleSave()
+  }
+  const suggestion = line && store.settings.suggestNextWords && canEdit && !isSource ? suggestNextWords(line.source, text) : ''
+  const rest = suggestion && line ? continuation(line.source, text) : ''
+  const accept = () => {
+    if (!rest) return
+    change(`${text.replace(/\s+$/, '')}${rest}`)
+  }
+  const words = useMemo(() => (suggestion ? [...new Set(suggestion.replace(/[.,;:!?”“"]/g, '').split(/\s+/).filter(Boolean))].slice(0, 4) : []), [suggestion])
+
+  if (!line || !chapter || !file) {
+    return (
+      <View className="flex-1 items-center justify-center gap-4 bg-background px-8">
+        <Stack.Screen options={{ headerShown: false }} />
+        <Text className="text-center font-sans text-base leading-6 text-foreground">This line isn’t in the file any more.</Text>
+        <Button onPress={() => router.back()}>Back</Button>
+      </View>
+    )
+  }
+  const ref = titleRef(chapter, line)
+
+  const draft = () => {
+    flush()
+    const r = store.draftWithAI([line.id], text.trim() === '' ? 'empty-only' : 'replace')
+    if (r.ok) {
+      setText(store.line(line.id)?.target ?? '')
+      notify('AI draft in place. Your words are in Edit history.', { label: 'Undo', run: () => undo() })
+    } else notify(r.reason)
+  }
+  const undo = () => {
+    flush()
+    const hadAny = store.undoEntries.length > 0
+    store.undo()
+    setText(store.line(line.id)?.target ?? '')
+    if (!hadAny) notify('Nothing to undo.')
+  }
+  const lineBreak = () => {
+    const { start, end } = selection.current
+    const value = `${text.slice(0, start)}\n${text.slice(end)}`
+    change(value)
+    const caret = start + 1
+    requestAnimationFrame(() => input.current?.setSelection(caret, caret))
+  }
+
+  return (
+    // The phone draws edge to edge, so the window doesn't shrink for the keyboard: the page makes room itself and
+    // the bar above the keyboard stays in the thumb zone
+    <KeyboardAvoidingView behavior="padding" className="flex-1 bg-background" style={{ paddingTop: insets.top }}>
+      <Stack.Screen options={{ headerShown: false }} />
+      {/* Done · ‹ reference › · ⋯ */}
+      <View className="h-14 flex-row items-center gap-1 px-2">
+        <Button variant="ghost" onPress={done}>
+          Done
+        </Button>
+        <View className="min-w-0 flex-1 flex-row items-center justify-center">
+          <Pressable accessibilityRole="button" accessibilityLabel="Previous line" disabled={at <= 0} onPress={() => go(-1)} className={`h-11 w-10 items-center justify-center ${at <= 0 ? 'opacity-30' : ''}`}>
+            <Icon icon={ChevronLeft} size={22} />
+          </Pressable>
+          <Text className="shrink text-center font-sans text-base font-semibold leading-6 text-foreground" numberOfLines={1}>
+            {ref}
+          </Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Next line" disabled={at >= lines.length - 1} onPress={() => go(1)} className={`h-11 w-10 items-center justify-center ${at >= lines.length - 1 ? 'opacity-30' : ''}`}>
+            <Icon icon={ChevronRight} size={22} />
+          </Pressable>
+        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel="Line menu" onPress={() => lineSheet.current?.open(line.id, 'target')} className="h-11 w-14 items-center justify-center">
+          <Icon icon={Ellipsis} size={22} tone="foreground" />
+        </Pressable>
+      </View>
+
+      {/* The source, in its own panel that scrolls */}
+      <View className="mx-3 rounded-2xl bg-surface-secondary">
+        <View className="flex-row items-center px-4 pt-2">
+          <Text className="flex-1 font-sans text-sm font-medium leading-5 text-muted">{line.kind === 'heading' ? `${file.sourceLanguage} heading` : `${file.sourceLanguage.replace(/ \(.*\)$/, '')} source`}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Source menu" onPress={() => lineSheet.current?.open(line.id, 'source')} className="h-9 w-10 items-center justify-center">
+            <Icon icon={Ellipsis} size={20} />
+          </Pressable>
+        </View>
+        {isSource ? (
+          <TextInput
+            value={sourceText}
+            onChangeText={(v) => {
+              setSourceText(v)
+              pendingSource.current = { lineId: line.id, text: v }
+              scheduleSave()
+            }}
+            multiline
+            autoFocus
+            // The phone's spell check knows the phone's language, not the one being translated
+            spellCheck={false}
+            autoCorrect={false}
+            cursorColor={accent}
+            selectionColor={accent}
+            placeholderTextColor={placeholder}
+            className="mx-2 mb-2 rounded-xl bg-field px-3 py-2 font-sans text-lg leading-7 text-foreground"
+            style={{ maxHeight: height * 0.3, textAlignVertical: 'top' }}
+          />
+        ) : (
+          <ScrollView style={{ maxHeight: height * 0.3 }} contentContainerClassName="px-4 pb-3" nestedScrollEnabled showsVerticalScrollIndicator>
+            <Text className="font-sans text-foreground" style={{ fontSize: 18 * store.settings.textScale, lineHeight: Math.round(18 * store.settings.textScale * 1.5) }} selectable>
+              {line.source}
+            </Text>
+          </ScrollView>
+        )}
+      </View>
+
+      {/* The translation */}
+      <View className="min-h-0 flex-1 px-4 pt-3">
+        <View className="flex-row items-center gap-2 pb-1">
+          <Text className="font-sans text-sm font-medium leading-5 text-muted">{`${file.targetLanguage} translation`}</Text>
+          {editingBy ? (
+            <Text className="shrink font-sans text-sm leading-5 text-warning" numberOfLines={1}>{`${editingBy} is editing this line`}</Text>
+          ) : (
+            <Text className={`font-sans text-sm leading-5 ${canEdit && storageKept ? 'text-success' : 'text-muted'}`}>{!canEdit ? 'Read only' : storageKept ? 'Saved' : 'Kept until the app closes'}</Text>
+          )}
+        </View>
+        <TextInput
+          ref={input}
+          value={text}
+          onChangeText={change}
+          onSelectionChange={(e) => {
+            selection.current = e.nativeEvent.selection
+          }}
+          editable={canEdit && !isSource}
+          multiline
+          autoFocus={!isSource}
+          spellCheck={false}
+          autoCorrect={false}
+          submitBehavior="submit"
+          returnKeyType="next"
+          onSubmitEditing={() => go(1)}
+          placeholder={canEdit ? 'Write the translation' : 'Viewers can read this line'}
+          placeholderTextColor={placeholder}
+          cursorColor={accent}
+          selectionColor={accent}
+          className="min-h-0 shrink rounded-xl bg-field px-3 py-2 font-sans text-foreground"
+          style={{ fontSize: 20 * store.settings.textScale, lineHeight: Math.round(20 * store.settings.textScale * 1.5), textAlignVertical: 'top', maxHeight: '100%' }}
+        />
+        {rest ? (
+          <Pressable accessibilityRole="button" accessibilityLabel="Accept the suggested words" onPress={accept} className="px-3 py-2 active:opacity-60">
+            <Text className="font-sans text-muted" style={{ fontSize: 18 * store.settings.textScale, lineHeight: Math.round(18 * store.settings.textScale * 1.5) }} numberOfLines={2}>
+              {`…${rest.trimStart()}`}
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
+
+      {/* Words that fit, then the bar above the keyboard */}
+      {showWords ? (
+        <View className="flex-row flex-wrap gap-2 border-t border-border bg-surface px-2 pt-2">
+          {words.length === 0 ? <Text className="p-2 font-sans text-sm leading-5 text-muted">No words to suggest here.</Text> : null}
+          {words.map((w) => (
+            <Button key={w} size="sm" variant="secondary" onPress={() => change(`${text.replace(/\s+$/, '')} ${w}`)}>
+              {w}
+            </Button>
+          ))}
+        </View>
+      ) : null}
+      <View className={`flex-row items-center gap-2 bg-surface px-2 py-2 ${showWords ? '' : 'border-t border-border'}`} style={{ paddingBottom: 8 + (keyboardUp ? 0 : insets.bottom) }}>
+        <Button size="sm" variant="secondary" isIconOnly accessibilityLabel="Undo" onPress={undo}>
+          <Icon icon={Undo2} size={18} tone="foreground" />
+        </Button>
+        <Button size="sm" variant={showWords ? 'primary' : 'secondary'} onPress={() => setShowWords((s) => !s)}>
+          Words that fit
+        </Button>
+        <Button size="sm" variant="secondary" isDisabled={!store.can('draftAI') || isSource} onPress={draft}>
+          <Icon icon={Sparkles} size={16} tone="accent" />
+          <Button.Label>Draft</Button.Label>
+        </Button>
+        <View className="flex-1" />
+        <Button size="sm" variant="secondary" isIconOnly accessibilityLabel="Line break" isDisabled={isSource} onPress={lineBreak}>
+          <Icon icon={CornerDownLeft} size={18} tone="foreground" />
+        </Button>
+      </View>
+      <LineSheet ref={lineSheet} />
+    </KeyboardAvoidingView>
+  )
+}

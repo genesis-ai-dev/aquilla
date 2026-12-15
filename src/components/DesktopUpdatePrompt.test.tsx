@@ -13,7 +13,7 @@ let store: Store<typeof schema> | null
 let storeLoading: boolean
 let online: boolean | null
 let storeId = 0
-let outbox = { count: 0, failed: 0 }
+let outbox: { count: number; failed: number; verificationHold?: { projectId: string } } = { count: 0, failed: 0 }
 let outboxUnreadable = false
 const outboxListeners = new Set<() => void>()
 
@@ -222,6 +222,17 @@ describe("DesktopUpdatePrompt", () => {
 
     act(() => setOutbox({ count: 0, failed: 0 }))
     expect(await screen.findByText("Aquilla 1.2.0 is ready to install.")).toBeInTheDocument()
+  })
+
+  it("explains verification holds and clears the warning when sync finishes", async () => {
+    outbox = { count: 2, failed: 0, verificationHold: { projectId: "project" } }
+    renderPrompt(fakeCommands(), 20)
+    expect(await screen.findByText(/2 changes.*Admin verification is required/)).toBeInTheDocument()
+    expect(screen.queryByText(/send after the restart/)).toBeNull()
+    expect(screen.getByRole("button", { name: "Verify to sync" })).toBeInTheDocument()
+    act(() => setOutbox({ count: 0, failed: 0 }))
+    expect(await screen.findByRole("button", { name: "Restart to update" })).toBeInTheDocument()
+    expect(screen.queryByText(/Admin verification is required/)).toBeNull()
   })
 
   it("counts both queues in the Update now warning", async () => {

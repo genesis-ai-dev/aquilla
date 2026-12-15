@@ -253,7 +253,7 @@ function EditorBody() {
           />
         ) : (
           <ScrollView style={{ maxHeight: height * 0.3 }} contentContainerClassName="px-4 pb-3" nestedScrollEnabled showsVerticalScrollIndicator>
-            <Text className="font-sans text-foreground" style={{ fontSize: 18 * store.settings.textScale, lineHeight: Math.round(18 * store.settings.textScale * 1.5) }} selectable>
+            <Text className="font-serif text-slate" style={{ fontSize: 18 * store.settings.textScale, lineHeight: Math.round(18 * store.settings.textScale * 1.55) }} selectable>
               {line.source}
             </Text>
           </ScrollView>
@@ -290,12 +290,12 @@ function EditorBody() {
           placeholderTextColor={placeholder}
           cursorColor={accent}
           selectionColor={accent}
-          className="min-h-0 shrink rounded-xl bg-field px-3 py-2 font-sans text-foreground"
-          style={{ fontSize: 20 * store.settings.textScale, lineHeight: Math.round(20 * store.settings.textScale * 1.5), textAlignVertical: 'top', maxHeight: '100%' }}
+          className="min-h-0 shrink rounded-2xl bg-field px-3 py-2 font-serif-text text-foreground"
+          style={{ fontSize: 21 * store.settings.textScale, lineHeight: Math.round(21 * store.settings.textScale * 1.55), textAlignVertical: 'top', maxHeight: '100%' }}
         />
         {rest ? (
           <Pressable accessibilityRole="button" accessibilityLabel="Accept the suggested words" disabled={!canEdit} onPress={accept} className="px-3 py-2 active:opacity-60">
-            <Text className="font-sans text-muted" style={{ fontSize: 18 * store.settings.textScale, lineHeight: Math.round(18 * store.settings.textScale * 1.5) }} numberOfLines={2}>
+            <Text className="font-serif text-muted" style={{ fontSize: 18 * store.settings.textScale, lineHeight: Math.round(18 * store.settings.textScale * 1.5) }} numberOfLines={2}>
               {`…${rest.trimStart()}`}
             </Text>
           </Pressable>

@@ -237,7 +237,7 @@ function File({ initialMode }: { initialMode: Mode }) {
         <Icon icon={ChevronLeft} size={26} tone="foreground" />
       </Pressable>
       <View className="min-w-0 flex-1">
-        <Text className="font-sans text-lg font-semibold leading-7 text-foreground" numberOfLines={1}>
+        <Text className="font-serif-strong text-[20px] leading-7 text-foreground" numberOfLines={1}>
           {reading ? `Reading ${chapter.title}` : chapter.title}
         </Text>
         <Text className="font-sans text-sm leading-5 text-muted" numberOfLines={1}>

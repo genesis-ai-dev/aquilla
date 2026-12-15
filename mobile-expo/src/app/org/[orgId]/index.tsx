@@ -75,7 +75,7 @@ export default function Organization() {
 function Big({ value, label, tone }: { value: string; label: string; tone?: 'text' | 'audio' }) {
   return (
     <Card className="min-h-20 flex-1 gap-0.5 px-4 py-3">
-      <Text className={`font-sans text-2xl font-semibold leading-8 ${tone === 'audio' ? 'text-progress-audio-validated' : tone === 'text' ? 'text-progress-text-validated' : 'text-foreground'}`}>{value}</Text>
+      <Text className={`font-serif-strong text-[28px] leading-9 ${tone === 'audio' ? 'text-progress-audio-validated' : tone === 'text' ? 'text-progress-text-validated' : 'text-foreground'}`}>{value}</Text>
       <Text className="font-sans text-sm leading-5 text-muted">{label}</Text>
     </Card>
   )

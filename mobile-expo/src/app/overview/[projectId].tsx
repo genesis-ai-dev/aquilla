@@ -287,7 +287,7 @@ function BigNumber({ value, label, info, audio }: { value: string; label: string
   return (
     <Pressable onPress={() => setOpen((o) => !o)} className="min-h-20 flex-1 rounded-2xl bg-surface px-4 py-3.5 active:opacity-80" accessibilityRole="button" accessibilityHint="Says how it is counted">
       <View className="flex-row items-start">
-        <Text className={`flex-1 font-sans text-3xl font-semibold leading-10 ${audio ? 'text-progress-audio-validated' : 'text-progress-text-validated'}`}>{value}</Text>
+        <Text className={`flex-1 font-serif-strong text-[32px] leading-10 ${audio ? 'text-progress-audio-validated' : 'text-progress-text-validated'}`}>{value}</Text>
       </View>
       <Text className="font-sans text-sm leading-5 text-muted">{label}</Text>
       {open ? <Text className="mt-1.5 font-sans text-sm leading-5 text-foreground">{info}</Text> : null}

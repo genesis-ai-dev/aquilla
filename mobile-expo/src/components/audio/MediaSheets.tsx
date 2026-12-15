@@ -135,9 +135,9 @@ function MenuStep({ sheetRef, chapterId, close }: { sheetRef: SheetRef; chapterI
         </Group>
       )}
       <Group label="Listen and record">
-        <Row icon={Headphones} title="Listen" sub="Play the chapter's recordings and approve them" next onPress={go(() => router.push({ pathname: '/listen', params: { lineId: lines[0]?.id ?? '' } }))} />
-        <Row icon={Mic} title="Record the chapter" sub="Read it straight through in one take" next disabledWhy={audio.canRecord ? undefined : 'Recording is for Contributors and up.'} onPress={go(() => router.push({ pathname: '/read-through/[chapterId]', params: { chapterId } }))} />
-        <Row icon={Library} title="Library" sub="Voices and recordings for every project" next onPress={go(() => router.push({ pathname: '/library', params: { chapterId } }))} />
+        <Row icon={Headphones} tone="audio" title="Listen" sub="Play the chapter's recordings and approve them" next onPress={go(() => router.push({ pathname: '/listen', params: { lineId: lines[0]?.id ?? '' } }))} />
+        <Row icon={Mic} tone="audio" title="Record the chapter" sub="Read it straight through in one take" next disabledWhy={audio.canRecord ? undefined : 'Recording is for Contributors and up.'} onPress={go(() => router.push({ pathname: '/read-through/[chapterId]', params: { chapterId } }))} />
+        <Row icon={Library} tone="audio" title="Library" sub="Voices and recordings for every project" next onPress={go(() => router.push({ pathname: '/library', params: { chapterId } }))} />
       </Group>
       <Group label="Tracks">
         <Row icon={Plus} title="Add a new track" disabledWhy="Adding tracks isn’t on the phone yet; add them on a computer." />

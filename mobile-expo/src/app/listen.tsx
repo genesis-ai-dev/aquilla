@@ -105,7 +105,7 @@ function Listen() {
           <Icon icon={ChevronLeft} size={26} tone="foreground" />
         </Pressable>
         <View className="min-w-0 flex-1">
-          <Text className="font-sans text-lg font-semibold leading-7 text-foreground">Listen</Text>
+          <Text className="font-serif-strong text-[21px] leading-7 text-foreground">Listen</Text>
           <View className="flex-row items-center gap-1.5">
             <View className={`h-2 w-2 rounded-full ${synced ? 'bg-success' : store.isOnline ? 'bg-muted' : 'bg-warning'}`} />
             <Text className="font-sans text-sm leading-5 text-muted" numberOfLines={1}>{`${chapter.title} · ${statusWords}`}</Text>
@@ -210,7 +210,7 @@ function LineCardBig({ lineId }: { lineId: string }) {
             <Icon icon={ChevronRight} size={20} />
           </Pressable>
         </View>
-        <Text className="font-sans text-base leading-6 text-muted" numberOfLines={showAll || !longSource ? undefined : 2}>
+        <Text className="font-serif text-base leading-6 text-slate" numberOfLines={showAll || !longSource ? undefined : 2}>
           {line.source}
         </Text>
         {longSource ? (
@@ -236,7 +236,7 @@ function LineCardBig({ lineId }: { lineId: string }) {
         </View>
       )}
       <View className="h-px bg-separator" />
-      <Text className="px-4 pb-5 pt-3 font-sans text-2xl leading-9 text-foreground">{hasText ? line.target : line.source}</Text>
+      <Text className="px-4 pb-5 pt-3 font-serif-text text-[23px] leading-9 text-foreground">{hasText ? line.target : line.source}</Text>
     </View>
   )
 }

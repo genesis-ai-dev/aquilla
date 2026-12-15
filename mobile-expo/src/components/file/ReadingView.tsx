@@ -56,7 +56,7 @@ export function ReadingView({ store, chapterId }: { store: ProjectStore; chapter
     if (l.kind === 'heading') {
       return (
         <Pressable accessibilityRole="button" onPress={open} onLongPress={menu} className="pb-2 pt-4">
-          <Text className={`font-sans font-semibold ${isEmpty ? 'italic text-muted' : 'text-foreground'}`} style={{ fontSize: 19 * scale, lineHeight: Math.round(19 * scale * 1.45) }}>
+          <Text className={`font-serif-strong ${isEmpty ? 'italic text-muted' : 'text-foreground'}`} style={{ fontSize: 19 * scale, lineHeight: Math.round(19 * scale * 1.45) }}>
             {text}
           </Text>
         </Pressable>
@@ -66,10 +66,10 @@ export function ReadingView({ store, chapterId }: { store: ProjectStore; chapter
       const drop = 52 * scale
       return (
         <Pressable accessibilityRole="button" accessibilityHint="Opens the editor; hold for the line's options" onPress={open} onLongPress={menu} className="mb-0.5 flex-row gap-3">
-          <Text className="font-sans font-semibold text-accent" style={{ fontSize: drop, lineHeight: Math.round(drop * 1.05), marginTop: 2 }}>
+          <Text className="font-serif-strong text-accent" style={{ fontSize: drop, lineHeight: Math.round(drop * 1.05), marginTop: 2 }}>
             {String(chapter.number)}
           </Text>
-          <Text className={`flex-1 font-sans ${textClass}`} style={{ fontSize: textSize, lineHeight: textLine }}>
+          <Text className={`flex-1 font-serif-text ${textClass}`} style={{ fontSize: textSize, lineHeight: textLine }}>
             {text}
           </Text>
         </Pressable>
@@ -77,7 +77,7 @@ export function ReadingView({ store, chapterId }: { store: ProjectStore; chapter
     }
     return (
       <Pressable accessibilityRole="button" accessibilityHint="Opens the editor; hold for the line's options" onPress={open} onLongPress={menu} className="mb-0.5">
-        <Text className={`font-sans ${textClass}`} style={{ fontSize: textSize, lineHeight: textLine }}>
+        <Text className={`font-serif-text ${textClass}`} style={{ fontSize: textSize, lineHeight: textLine }}>
           <Text className="font-sans font-semibold not-italic text-accent" style={{ fontSize: Math.round(12 * scale) }}>{`${l.verse ?? ''} `}</Text>
           {text}
         </Text>

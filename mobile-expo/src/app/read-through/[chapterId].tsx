@@ -210,7 +210,7 @@ function ReadThrough() {
           <View className="flex-row gap-2.5">
             <Text className="font-sans text-sm font-semibold leading-5 text-accent">{String(cur.verse ?? '')}</Text>
             <View className="flex-1">
-              <Text className="font-sans font-medium text-foreground" style={{ fontSize: size, lineHeight: Math.round(size * 1.3) }}>
+              <Text className="font-serif-text text-foreground" style={{ fontSize: size, lineHeight: Math.round(size * 1.35) }}>
                 {curText}
               </Text>
               {at > 0 ? <Text className="mt-1 font-sans text-sm font-semibold leading-5 text-accent">{`starts at ${clock(taps[at - 1] ?? 0)}`}</Text> : null}
@@ -247,20 +247,20 @@ function ReadThrough() {
           const text = l.target || l.source
           const size = Math.round(24 * readScale(text) * (store.settings.textScale ?? 1))
           return (
-            <View className={`mb-1 flex-row gap-2.5 rounded-2xl px-3 py-3.5 ${on ? 'bg-accent/10' : ''} ${i < from ? 'opacity-55' : ''}`}>
-              <Text className="font-sans text-sm font-semibold leading-6 text-accent">{String(l.verse ?? '')}</Text>
+            <View className={`mb-1 flex-row gap-2.5 rounded-2xl px-3 py-3.5 ${on ? 'bg-audio/10' : ''} ${i < from ? 'opacity-55' : ''}`}>
+              <Text className="font-sans text-sm font-bold leading-6 text-audio">{String(l.verse ?? '')}</Text>
               <View className="flex-1">
                 {on ? (
-                  <Text className="font-sans font-medium text-foreground" style={{ fontSize: size, lineHeight: Math.round(size * 1.3) }}>
+                  <Text className="font-serif-text text-foreground" style={{ fontSize: size, lineHeight: Math.round(size * 1.35) }}>
                     {text}
                   </Text>
                 ) : (
-                  <Text className="font-sans text-base leading-6 text-foreground/80">{text}</Text>
+                  <Text className="font-serif text-[17px] leading-7 text-slate">{text}</Text>
                 )}
                 {showSource && l.target ? <Text className="mt-1.5 font-sans text-sm leading-5 text-muted">{l.source}</Text> : null}
                 {on ? null : (
                   <Pressable accessibilityRole="button" onPress={() => setFrom(i)} className="h-9 justify-center self-start">
-                    <Text className="font-sans text-sm font-semibold leading-5 text-accent">{audio.playing(l.id) ? 'Start here (has a take)' : 'Start here'}</Text>
+                    <Text className="font-sans text-sm font-semibold leading-5 text-audio">{audio.playing(l.id) ? 'Start here (has a take)' : 'Start here'}</Text>
                   </Pressable>
                 )}
               </View>
@@ -454,8 +454,8 @@ function ReadThrough() {
               Cancel
             </Button>
           ) : audio.canRecord ? (
-            <Button size="lg" className="flex-1" isDisabled={n === 0 || R.phase !== 'idle'} onPress={start}>
-              <Icon icon={R.problem ? RotateCcw : Mic} size={18} tone="accent-foreground" />
+            <Button size="lg" className="flex-1 bg-audio" isDisabled={n === 0 || R.phase !== 'idle'} onPress={start}>
+              <Icon icon={R.problem ? RotateCcw : Mic} size={18} tone="audio-foreground" />
               <Button.Label>{R.problem ? 'Try again' : 'Record'}</Button.Label>
             </Button>
           ) : null}
@@ -470,7 +470,7 @@ function ReadThrough() {
       <Stack.Screen options={{ headerShown: false, gestureEnabled: false }} />
       <View className="min-h-14 flex-row items-center gap-2 px-4 py-1">
         <View className="min-w-0 flex-1">
-          <Text className="font-sans text-lg font-semibold leading-7 text-foreground" numberOfLines={1}>
+          <Text className="font-serif-strong text-[20px] leading-7 text-foreground" numberOfLines={1}>
             {`Record ${chapter.title}`}
           </Text>
           <Text className="font-sans text-sm leading-5 text-muted" numberOfLines={1}>

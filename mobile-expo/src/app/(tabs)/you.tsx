@@ -156,9 +156,9 @@ function AccountSheet({ sheetRef }: { sheetRef: React.RefObject<BottomSheetRef |
             </Button>
           </>
         ) : (
-          <Button variant="danger-soft" className="flex-1" onPress={() => steps.go('logout')}>
+          <Button variant="secondary" className="flex-1 bg-surface shadow-surface" onPress={() => steps.go('logout')}>
             <Icon icon={LogOut} tone="danger" size={18} />
-            <Button.Label>Log out</Button.Label>
+            <Button.Label className="font-semibold text-danger">Log out</Button.Label>
           </Button>
         )
       }

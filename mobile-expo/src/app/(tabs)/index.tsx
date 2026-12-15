@@ -1,19 +1,46 @@
-// Home (q199): the organization, a greeting, and its projects with their progress. Logic as the NitroUI app's
-// HomePage (filters, sort, search, the list error); the list is a LegendList. Not ported yet: Pick up where you
-// left off, Assigned to you, the filter sheet, file hits in search (stage 2).
+'use no memo'
+// Home (q199, meeting Dec 14): the organization (its name opens the organization sheet), a greeting, an Update card
+// when one is waiting, Pick up where you left off, Assigned to you, and the organization's projects. Show and sort
+// open in a bottom sheet. Only the selected organization's projects are on the page; another organization's
+// progress loads when its row comes into view ("All organizations"), never every organization's at once.
 
 import { LegendList } from '@legendapp/list/react-native'
 import { useRouter } from 'expo-router'
-import { BottomSheet, Button, Card, ListGroup, RadioGroup, SearchField, type BottomSheetRef } from 'heroui-native'
-import { ChevronDown, CircleAlert, Search } from 'lucide-react-native'
-import { useRef, useState } from 'react'
+import { Button, Card, Radio, RadioGroup, SearchField, Spinner, type BottomSheetRef } from 'heroui-native'
+import {
+  Archive,
+  BookOpen,
+  Building2,
+  Check,
+  ChevronDown,
+  CircleAlert,
+  CircleUser,
+  ClipboardList,
+  Ellipsis,
+  HardDriveDownload,
+  LayoutGrid,
+  Mic,
+  Pencil,
+  Plus,
+  Search,
+  Settings,
+  Users,
+  type LucideIcon,
+} from 'lucide-react-native'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { CloseButton } from '../../components/CloseButton'
 import { Icon } from '../../components/Icon'
 import { ProgressBar, projectNumbers } from '../../components/ProgressBar'
+import { Group, GroupLabel, Hint, Row, SwitchRow } from '../../components/rows'
 import { TabPage } from '../../components/Screen'
-import { DELIVERS_NAME, type ProjectSummary } from '../../data/server'
-import { useSession } from '../../state/app'
+import { Sheet } from '../../components/Sheet'
+import { notify } from '../../components/toast'
+import { UpdateBanner } from '../../components/UpdateBanner'
+import { aRole, atLeast, DELIVERS_NAME, ROLE_NAME, type Assignment, type Place, type ProjectSummary } from '../../data/server'
+import { useApp, useSession } from '../../state/app'
+import { openPlace } from '../../state/open'
+import type { Prefs } from '../../state/session'
 
 function greeting() {
   const h = new Date().getHours()
@@ -22,23 +49,51 @@ function greeting() {
 
 function ago(at: number) {
   const m = Math.round((Date.now() - at) / 60_000)
-  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 60 * 24 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`
+}
+
+const SORT_WORD: Record<Prefs['homeSort'], string> = { recent: 'Recent', updated: 'Changed', name: 'A–Z', progress: 'Most done' }
+const WHAT_ICON: Record<Assignment['what'], LucideIcon> = { translate: Pencil, validate: Check, record: Mic }
+
+type Sheets = {
+  org: RefObject<BottomSheetRef | null>
+  filter: RefObject<BottomSheetRef | null>
+  assigned: RefObject<BottomSheetRef | null>
+  recent: RefObject<BottomSheetRef | null>
+  row: RefObject<BottomSheetRef | null>
 }
 
 export default function Home() {
   const session = useSession()
+  const { ui } = useApp()
+  const router = useRouter()
   const [searching, setSearching] = useState(false)
   const [q, setQ] = useState('')
-  const orgSheet = useRef<BottomSheetRef>(null)
+  const [menuFor, setMenuFor] = useState<string>()
+  const sheets: Sheets = {
+    org: useRef<BottomSheetRef>(null),
+    filter: useRef<BottomSheetRef>(null),
+    assigned: useRef<BottomSheetRef>(null),
+    recent: useRef<BottomSheetRef>(null),
+    row: useRef<BottomSheetRef>(null),
+  }
   const prefs = session.prefs
   const org = session.org
   const show = prefs.homeShow
-  const all = session.projects.filter((x) => !x.archived)
-  let list = show === 'all' ? all : show === 'shared' ? all.filter((x) => x.isNewlyShared) : all.filter((x) => x.orgId === org?.id)
+  const inView = (orgId: string) => show === 'all' || orgId === org?.id
+  // Only the projects on show are filtered and sorted: the selected organization's unless "All" is picked
+  let list = session.projects.filter((x) => !x.archived && (show === 'shared' ? x.isNewlyShared : inView(x.orgId)))
   const ql = q.trim().toLowerCase()
   if (ql) list = list.filter((x) => `${x.name} ${x.targetLanguage} ${x.managerName ?? ''} ${session.filesOf(x.id).map((f) => f.name).join(' ')}`.toLowerCase().includes(ql))
   if (prefs.homeSort === 'name') list = [...list].sort((a, b) => a.name.localeCompare(b.name))
   if (prefs.homeSort === 'updated') list = [...list].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+  if (prefs.homeSort === 'progress') {
+    const done = (x: ProjectSummary) => {
+      const s = projectNumbers(session.filesOf(x.id))
+      return s.v / Math.max(1, s.n)
+    }
+    list = [...list].sort((a, b) => done(b) - done(a))
+  }
   if (prefs.homeSort === 'recent') {
     const rank = (x: ProjectSummary) => {
       const i = session.recent.findIndex((r) => r.projectId === x.id)
@@ -46,9 +101,15 @@ export default function Home() {
     }
     list = [...list].sort((a, b) => rank(a) - rank(b))
   }
+  const recent = session.recent.filter((r) => !org || inView(session.projectById(r.projectId)?.orgId ?? ''))
+  const first = recent[0]
+  const assigned = session.assignments.filter((a) => inView(a.orgId))
+  const fileHits = ql ? list.flatMap((x) => session.filesOf(x.id).filter((f) => f.name.toLowerCase().includes(ql)).map((f) => ({ x, f }))).slice(0, 6) : []
+  const go = (place: Place) => void openPlace(session, ui, router, place)
+  const showWord = show === 'org' ? 'All' : show === 'all' ? 'Everywhere' : 'Shared'
 
   const header = (
-    <View className="gap-3 px-4 pb-3">
+    <View className="gap-4 px-4 pb-2">
       {searching ? (
         <SearchField value={q} onChange={setQ}>
           <SearchField.Group>
@@ -58,13 +119,14 @@ export default function Home() {
           </SearchField.Group>
         </SearchField>
       ) : (
-        <Text className="font-sans text-lg text-muted">{`${greeting()}, ${session.me?.name ?? ''}`}</Text>
+        <Text className="font-sans text-lg leading-7 text-muted">{`${greeting()}, ${session.me?.name ?? ''}`}</Text>
       )}
+      <UpdateBanner />
       {session.listError ? (
         <Card variant="secondary" className="flex-row items-center gap-3">
           <Icon icon={CircleAlert} tone="warning" />
           <View className="flex-1">
-            <Card.Title>The list didn’t load</Card.Title>
+            <Card.Title className="leading-6">The list didn’t load</Card.Title>
             <Card.Description>{session.listError}</Card.Description>
           </View>
           <Button size="sm" variant="secondary" onPress={() => (session.sessionEnded ? void session.signOut() : void session.refresh())}>
@@ -72,113 +134,452 @@ export default function Home() {
           </Button>
         </Card>
       ) : null}
-      <Text className="pt-2 font-sans text-sm font-medium text-muted">Projects</Text>
+
+      {!ql && first ? (
+        <Card className="gap-0 p-0">
+          <Pressable accessibilityRole="button" onPress={() => go(first)} className="gap-1 px-4 pb-1 pt-4 active:opacity-80">
+            <Text className="font-sans text-xs font-medium leading-4 text-muted">Pick up where you left off</Text>
+            <Text className="font-sans text-xl font-semibold leading-7 text-foreground" numberOfLines={1}>{first.title}</Text>
+            <Text className="font-sans text-sm leading-5 text-muted" numberOfLines={1}>
+              {`${first.projectName}${first.total ? ` · ${first.validated ?? 0} of ${first.total} validated` : ''}`}
+            </Text>
+            {first.total ? (
+              <View className="mt-2">
+                <ProgressBar done={first.validated ?? 0} waiting={0} total={first.total} />
+              </View>
+            ) : null}
+          </Pressable>
+          <View className="flex-row px-4 pb-3 pt-3">
+            <Button size="sm" onPress={() => go(first)}>Continue</Button>
+          </View>
+          {recent.length > 1 ? (
+            <Group className="px-1 pb-1">
+              {recent.slice(1, 3).map((r) => (
+                <Row key={`${r.projectId}/${r.chapterId}`} icon={BookOpen} title={r.title} sub={r.projectName} onPress={() => go(r)} />
+              ))}
+              <Row title="All recent places" tone="accent" next onPress={() => sheets.recent.current?.present()} />
+            </Group>
+          ) : null}
+        </Card>
+      ) : null}
+
+      {!ql ? (
+        <View className="gap-2">
+          <SectionHead title="Assigned to you" action={assigned.length > 2 ? `All ${assigned.length}` : undefined} onAction={() => sheets.assigned.current?.present()} />
+          {assigned.length ? (
+            <Group>
+              {assigned.slice(0, 2).map((a) => (
+                <Row key={a.id} icon={WHAT_ICON[a.what]} title={a.title} sub={a.sub} next onPress={() => go(a.to)} />
+              ))}
+            </Group>
+          ) : (
+            <Hint>{`Nothing is assigned to you in ${show === 'all' ? 'any organization' : (org?.name ?? 'this organization')}.${org && show !== 'all' ? ` You’re ${aRole(org.role)} here.` : ''}`}</Hint>
+          )}
+        </View>
+      ) : null}
+
+      {fileHits.length ? (
+        <Group label="Files">
+          {fileHits.map(({ x, f }) => (
+            <Row key={x.id + f.id} icon={BookOpen} title={f.name} sub={x.name} next onPress={() => go({ projectId: x.id, fileId: f.id })} />
+          ))}
+        </Group>
+      ) : null}
+
+      <SectionHead
+        title="Projects"
+        action={`${showWord} · ${SORT_WORD[prefs.homeSort]}`}
+        chevron
+        onAction={() => sheets.filter.current?.present()}
+        extra={
+          <Pressable accessibilityRole="button" accessibilityLabel="New project" onPress={() => notify('New projects are made on a computer for now: they need a source text, languages and a team.')} className="h-11 flex-row items-center gap-1 pl-3">
+            <Icon icon={Plus} size={18} tone="accent" />
+            <Text className="font-sans text-sm font-medium leading-5 text-accent">New</Text>
+          </Pressable>
+        }
+      />
     </View>
   )
 
   return (
     <TabPage
       title={show === 'all' ? 'All organizations' : (org?.name ?? 'No organization yet')}
+      onTitlePress={() => sheets.org.current?.present()}
+      titleLabel="Change organization"
       right={
-        <View className="flex-row items-center">
-          <Pressable accessibilityRole="button" accessibilityLabel="Change organization" onPress={() => orgSheet.current?.present()} className="h-11 w-11 items-center justify-center">
-            <Icon icon={ChevronDown} />
+        searching ? (
+          <CloseButton onPress={() => { setSearching(false); setQ('') }} />
+        ) : (
+          <Pressable accessibilityRole="button" accessibilityLabel="Search" onPress={() => setSearching(true)} className="h-11 w-11 items-center justify-center">
+            <Icon icon={Search} tone="foreground" />
           </Pressable>
-          {searching ? (
-            <CloseButton onPress={() => { setSearching(false); setQ('') }} />
-          ) : (
-            <Pressable accessibilityRole="button" accessibilityLabel="Search" onPress={() => setSearching(true)} className="h-11 w-11 items-center justify-center">
-              <Icon icon={Search} tone="foreground" />
-            </Pressable>
-          )}
-        </View>
+        )
       }
     >
       <LegendList
         data={list}
         keyExtractor={(x) => x.id}
-        estimatedItemSize={96}
+        estimatedItemSize={104}
         recycleItems
         ListHeaderComponent={header}
         refreshing={session.isRefreshing}
         onRefresh={() => void session.refresh()}
         contentContainerStyle={{ paddingBottom: 24 }}
-        renderItem={({ item }) => <ProjectRow x={item} showOrg={show === 'all'} />}
+        renderItem={({ item }) => (
+          <ProjectRow
+            x={item}
+            showOrg={show !== 'org'}
+            onMenu={() => {
+              setMenuFor(item.id)
+              void sheets.row.current?.present()
+            }}
+          />
+        )}
         ListEmptyComponent={
-          <Text className="p-8 text-center font-sans text-base text-muted">
+          <Text className="p-8 text-center font-sans text-base leading-6 text-muted">
             {ql ? `No project matches “${q}”.` : session.isRefreshing ? 'Loading your projects…' : show !== 'org' ? 'No project fits these filters.' : `No projects in ${org?.name ?? 'this organization'} yet.`}
           </Text>
         }
         ListFooterComponent={
           session.listsAt && !session.canReach ? (
-            <Text className="p-4 text-center font-sans text-xs text-muted">{`Lists as of ${ago(session.listsAt)}. They refresh when you’re back online.`}</Text>
+            <Text className="p-4 text-center font-sans text-xs leading-4 text-muted">{`Lists as of ${ago(session.listsAt)}. They refresh when you’re back online.`}</Text>
           ) : null
         }
       />
-      <OrgSheet sheet={orgSheet} />
+      <OrgSheet sheets={sheets} />
+      <FilterSheet sheetRef={sheets.filter} />
+      <AssignedSheet sheetRef={sheets.assigned} go={go} />
+      <RecentSheet sheetRef={sheets.recent} go={go} />
+      <ProjectMenu sheetRef={sheets.row} projectId={menuFor} />
     </TabPage>
   )
 }
 
-function ProjectRow({ x, showOrg }: { x: ProjectSummary; showOrg: boolean }) {
-  const session = useSession()
-  const router = useRouter()
-  const s = projectNumbers(session.filesOf(x.id))
-  const pct = (a: number) => Math.round((a / Math.max(1, s.n)) * 100)
-  const kept = session.isKept(x.id)
-  const sub = `${showOrg ? `${x.orgName} · ` : ''}${x.targetLanguage || 'Language not set'} · ${DELIVERS_NAME[x.delivers]}${x.isNewlyShared ? ' · shared with you' : ''}${kept ? ' · on this phone' : ''}`
+function SectionHead({ title, action, chevron, onAction, extra }: { title: string; action?: string; chevron?: boolean; onAction?: () => void; extra?: React.ReactNode }) {
   return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={() => router.push({ pathname: '/project/[id]', params: { id: x.id } })}
-      className="mx-4 mb-2 rounded-2xl bg-surface px-4 py-3 active:opacity-80"
-    >
-      <Text className="font-sans text-base font-medium text-foreground" numberOfLines={2}>{x.name}</Text>
-      <Text className="mt-0.5 font-sans text-sm text-muted" numberOfLines={1}>{sub}</Text>
-      <View className="mt-2 gap-1.5">
-        {x.delivers !== 'audio' ? <ProgressBar done={s.v} waiting={s.t - s.v} total={s.n} /> : null}
-        {x.delivers !== 'text' ? <ProgressBar done={s.aok} waiting={s.rec - s.aok} total={s.n} audio /> : null}
-      </View>
-      <View className="mt-1.5 flex-row flex-wrap gap-x-3">
-        {x.delivers !== 'audio' ? <Text className="font-sans text-xs text-progress-text-validated">{`Text ${pct(s.v)}% validated`}</Text> : null}
-        {x.delivers !== 'text' ? <Text className="font-sans text-xs text-progress-audio-validated">{`Recordings ${pct(s.aok)}% approved`}</Text> : null}
-      </View>
-    </Pressable>
+    <View className="min-h-11 flex-row items-center pt-2">
+      <Text className="flex-1 font-sans text-sm font-medium leading-5 text-muted">{title}</Text>
+      {action ? (
+        <Pressable accessibilityRole="button" onPress={onAction} className="h-11 flex-row items-center gap-1 active:opacity-70">
+          <Text className="font-sans text-sm font-medium leading-5 text-accent">{action}</Text>
+          {chevron ? <Icon icon={ChevronDown} size={16} tone="accent" /> : null}
+        </Pressable>
+      ) : null}
+      {extra}
+    </View>
   )
 }
 
-/** The organization switcher: a native bottom sheet (HeroUI, TrueSheet) with every organization and "All". */
-function OrgSheet({ sheet }: { sheet: React.RefObject<BottomSheetRef | null> }) {
+function ProjectRow({ x, showOrg, onMenu }: { x: ProjectSummary; showOrg: boolean; onMenu: () => void }) {
   const session = useSession()
-  const value = session.prefs.homeShow === 'all' ? 'all' : (session.org?.id ?? '')
+  const router = useRouter()
+  // Progress for a row outside the selected organization loads when the row is drawn (the list only draws what
+  // is on screen), so "All organizations" never asks for every project's numbers at once
+  const hasNumbers = session.progress[x.id] !== undefined
+  useEffect(() => {
+    if (!hasNumbers && session.canReach) void session.loadProgress(x.id)
+  }, [hasNumbers, session, x.id])
+  const s = projectNumbers(session.filesOf(x.id))
+  const pct = (a: number) => Math.round((a / Math.max(1, s.n)) * 100)
+  const kept = session.isKept(x.id)
+  const open = session.open
+  const downloading = open.kind === 'downloading' && open.projectId === x.id
+  const sub = `${showOrg ? `${x.orgName} · ` : ''}${x.targetLanguage || 'Language not set'} · ${DELIVERS_NAME[x.delivers]}${x.isNewlyShared ? ' · shared with you' : ''}${kept ? ' · on this phone' : ''}`
   return (
-    <BottomSheet ref={sheet}>
-      <BottomSheet.Content>
-        <BottomSheet.Header className="flex-row items-center justify-between pb-3">
-          <BottomSheet.Title>Organization</BottomSheet.Title>
-          <BottomSheet.Close />
-        </BottomSheet.Header>
-        <BottomSheet.Body>
-          <ListGroup variant="secondary" className="p-4">
+    <View className="mx-4 mb-2 flex-row rounded-2xl bg-surface">
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => router.push({ pathname: '/project/[id]', params: { id: x.id } })}
+        className="min-w-0 flex-1 py-3 pl-4 active:opacity-80"
+      >
+        <Text className="font-sans text-base font-medium leading-6 text-foreground" numberOfLines={2}>{x.name}</Text>
+        <Text className="mt-0.5 font-sans text-sm leading-5 text-muted" numberOfLines={1}>{sub}</Text>
+        {!session.canReach && !kept ? <Text className="mt-0.5 font-sans text-xs leading-4 text-warning">Not on this phone: opens when you’re back online</Text> : null}
+        {downloading ? (
+          <View className="mt-2 flex-row items-center gap-2">
+            <Spinner size="sm" />
+            <Text className="flex-1 font-sans text-xs leading-4 text-muted" numberOfLines={1}>
+              {`Downloading${open.total > 1 ? ` · ${Math.round((open.done / open.total) * 100)}%` : ''}`}
+            </Text>
+          </View>
+        ) : null}
+        <View className="mt-2 gap-1.5">
+          {x.delivers !== 'audio' ? <ProgressBar done={s.v} waiting={s.t - s.v} total={s.n} /> : null}
+          {x.delivers !== 'text' ? <ProgressBar done={s.aok} waiting={s.rec - s.aok} total={s.n} audio /> : null}
+        </View>
+        <View className="mt-1.5 flex-row flex-wrap gap-x-3">
+          {x.delivers !== 'audio' ? <Text className="font-sans text-xs leading-4 text-progress-text-validated">{`Text ${pct(s.v)}% validated`}</Text> : null}
+          {x.delivers !== 'text' ? <Text className="font-sans text-xs leading-4 text-progress-audio-validated">{`Recordings ${pct(s.aok)}% approved`}</Text> : null}
+        </View>
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={`${x.name} options`} onPress={onMenu} className="mr-1 mt-2 h-11 w-11 items-center justify-center">
+        <Icon icon={Ellipsis} />
+      </Pressable>
+    </View>
+  )
+}
+
+/** Organizations: switch, or go to this organization's pages. */
+function OrgSheet({ sheets }: { sheets: Sheets }) {
+  const session = useSession()
+  const router = useRouter()
+  const org = session.org
+  const all = session.prefs.homeShow === 'all'
+  const value = all ? 'all' : (org?.id ?? '')
+  const close = () => void sheets.org.current?.dismiss()
+  const goOrg = (path: '/org/[orgId]' | '/org/[orgId]/people' | '/org/[orgId]/settings') => {
+    if (!org) return
+    close()
+    router.push({ pathname: path, params: { orgId: org.id } })
+  }
+  const lead = org ? atLeast(org.role, 'maintainer') : false
+  return (
+    <Sheet sheetRef={sheets.org} title="Organizations" sub="Switch, or go to this organization’s pages">
+      <View className="gap-4">
+        <Group>
+          <View className="px-4 py-3">
             <RadioGroup
               value={value}
               onValueChange={(v) => {
                 if (v === 'all') session.setPrefs({ homeShow: 'all' })
                 else session.setOrg(v)
-                void sheet.current?.dismiss()
+                close()
               }}
               className="gap-4"
             >
-              {session.orgs.map((o) => (
-                <RadioGroup.Item key={o.id} value={o.id}>
-                  {o.name}
-                </RadioGroup.Item>
-              ))}
-              <RadioGroup.Item value="all">All organizations</RadioGroup.Item>
+              {session.orgs.map((o) => {
+                const n = session.projects.filter((x) => x.orgId === o.id && !x.archived).length
+                return (
+                  <RadioGroup.Item key={o.id} value={o.id}>
+                    <View className="flex-1 flex-row items-center gap-3">
+                      <Icon icon={o.personal ? CircleUser : Building2} />
+                      <View className="flex-1">
+                        <Text className="font-sans text-base leading-6 text-foreground">{o.personal ? `${o.name} (personal)` : o.name}</Text>
+                        <Text className="font-sans text-sm leading-5 text-muted">{`${ROLE_NAME[o.role]} · ${n} project${n === 1 ? '' : 's'}`}</Text>
+                      </View>
+                    </View>
+                    <Radio />
+                  </RadioGroup.Item>
+                )
+              })}
+              <RadioGroup.Item value="all">
+                <View className="flex-1 flex-row items-center gap-3">
+                  <Icon icon={LayoutGrid} />
+                  <View className="flex-1">
+                    <Text className="font-sans text-base leading-6 text-foreground">All organizations</Text>
+                    <Text className="font-sans text-sm leading-5 text-muted">Every project you can reach</Text>
+                  </View>
+                </View>
+                <Radio />
+              </RadioGroup.Item>
             </RadioGroup>
-          </ListGroup>
-        </BottomSheet.Body>
-      </BottomSheet.Content>
-    </BottomSheet>
+          </View>
+        </Group>
+        <Group>
+          <Row icon={Plus} title="New organization" disabledWhy="A new organization needs a name, an owner and billing; make it on a computer for now." />
+        </Group>
+        {org ? (
+          <Group label={org.name}>
+            <Row icon={LayoutGrid} title="Overview" next onPress={() => goOrg('/org/[orgId]')} />
+            <Row icon={Users} title="People and access" next onPress={() => goOrg('/org/[orgId]/people')} />
+            <Row icon={Settings} title="Organization settings" next onPress={() => goOrg('/org/[orgId]/settings')} />
+            <Row
+              icon={ClipboardList}
+              title="Assigned to me"
+              next
+              onPress={() => {
+                close()
+                void sheets.assigned.current?.present()
+              }}
+            />
+            <Row
+              icon={Archive}
+              title="Archived projects"
+              right={String(session.projects.filter((x) => x.orgId === org.id && x.archived).length)}
+              next
+              onPress={() => {
+                close()
+                void sheets.filter.current?.present()
+              }}
+            />
+            {lead ? <Row icon={ClipboardList} title="Access audit" disabledWhy="The access audit is a long table; it opens on a computer." /> : null}
+          </Group>
+        ) : null}
+      </View>
+    </Sheet>
+  )
+}
+
+/** Show and sort projects; remembered on this phone. */
+function FilterSheet({ sheetRef }: { sheetRef: RefObject<BottomSheetRef | null> }) {
+  const session = useSession()
+  const prefs = session.prefs
+  const org = session.org
+  const archived = session.projects.filter((x) => x.archived && (prefs.homeShow === 'all' || x.orgId === org?.id))
+  const sorts: [Prefs['homeSort'], string][] = [
+    ['recent', 'Recently opened'],
+    ['updated', 'Last changed'],
+    ['name', 'A to Z'],
+    ['progress', 'Most done first'],
+  ]
+  const whose: [Prefs['homeShow'], string][] = [
+    ['org', `${org?.name ?? 'This organization'}’s projects`],
+    ['all', 'Every organization’s projects'],
+    ['shared', 'Shared with me from elsewhere'],
+  ]
+  return (
+    <Sheet
+      sheetRef={sheetRef}
+      title="Show and sort projects"
+      sub="Remembered on this phone"
+      footer={
+        <>
+          <Button variant="secondary" className="flex-1" onPress={() => session.setPrefs({ homeShow: 'org', homeSort: 'recent' })}>
+            Clear filters
+          </Button>
+          <Button className="flex-1" onPress={() => void sheetRef.current?.dismiss()}>
+            Done
+          </Button>
+        </>
+      }
+    >
+      <View className="gap-4">
+        <Choice label="Sort" value={prefs.homeSort} options={sorts} onChange={(v) => session.setPrefs({ homeSort: v })} />
+        <Choice label="Whose" value={prefs.homeShow} options={whose} onChange={(v) => session.setPrefs({ homeShow: v })} />
+        <Group label="Archived">
+          {archived.map((x) => (
+            <Row key={x.id} icon={Archive} title={x.name} sub={`${x.targetLanguage} · read only`} />
+          ))}
+          {archived.length === 0 ? <Row title="No archived projects here." /> : null}
+        </Group>
+        {archived.length ? <Hint>Only the Owner restores an archived project, on a computer.</Hint> : null}
+      </View>
+    </Sheet>
+  )
+}
+
+function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
+  return (
+    <View>
+      <GroupLabel>{label}</GroupLabel>
+      <Group>
+        <View className="px-4 py-3">
+          <RadioGroup value={value} onValueChange={(v) => onChange(v as T)} className="gap-4">
+            {options.map(([k, l]) => (
+              <RadioGroup.Item key={k} value={k}>
+                {l}
+              </RadioGroup.Item>
+            ))}
+          </RadioGroup>
+        </View>
+      </Group>
+    </View>
+  )
+}
+
+function AssignedSheet({ sheetRef, go }: { sheetRef: RefObject<BottomSheetRef | null>; go: (p: Place) => void }) {
+  const session = useSession()
+  const [q, setQ] = useState('')
+  const all = session.prefs.homeShow === 'all'
+  const list = session.assignments.filter((a) => (all || a.orgId === session.org?.id) && `${a.title} ${a.sub}`.toLowerCase().includes(q.toLowerCase()))
+  return (
+    <Sheet sheetRef={sheetRef} title="Assigned to you" sub="Soonest first" detents={[0.6, 1]}>
+      <View className="gap-3">
+        <SearchField value={q} onChange={setQ}>
+          <SearchField.Group>
+            <SearchField.SearchIcon />
+            <SearchField.Input placeholder="Project, file or language" />
+            <SearchField.ClearButton />
+          </SearchField.Group>
+        </SearchField>
+        <Group>
+          {list.map((a) => (
+            <Row
+              key={a.id}
+              icon={WHAT_ICON[a.what]}
+              title={a.title}
+              sub={all ? `${session.orgs.find((o) => o.id === a.orgId)?.name ?? ''} · ${a.sub}` : a.sub}
+              next
+              onPress={() => {
+                void sheetRef.current?.dismiss()
+                go(a.to)
+              }}
+            />
+          ))}
+          {list.length === 0 ? <Row title={q ? `Nothing matches “${q}”.` : 'Nothing is assigned to you here.'} /> : null}
+        </Group>
+        <Hint>Each one opens at the first line still to do.</Hint>
+      </View>
+    </Sheet>
+  )
+}
+
+function RecentSheet({ sheetRef, go }: { sheetRef: RefObject<BottomSheetRef | null>; go: (p: Place) => void }) {
+  const session = useSession()
+  const pick = (p: Place) => {
+    void sheetRef.current?.dismiss()
+    go(p)
+  }
+  return (
+    <Sheet sheetRef={sheetRef} title="Recent places" sub="Where you were lately, newest first" detents={[0.6, 1]}>
+      <View className="gap-4">
+        <Group>
+          {session.recent.map((r) => (
+            <Row key={`${r.projectId}/${r.chapterId}`} icon={BookOpen} title={r.title} sub={`${r.projectName} · ${ago(r.at)}`} next onPress={() => pick(r)} />
+          ))}
+          {session.recent.length === 0 ? <Row title="Nowhere yet. Open a file and it shows here." /> : null}
+        </Group>
+        <Group label="Projects">
+          {[...new Set(session.recent.map((r) => r.projectId))].slice(0, 3).map((id) => (
+            <Row key={id} icon={LayoutGrid} title={session.projectById(id)?.name ?? id} next onPress={() => pick({ projectId: id })} />
+          ))}
+        </Group>
+      </View>
+    </Sheet>
+  )
+}
+
+/** A project row's ⋯: open it, keep it on this phone, and the computer-only actions greyed with why. */
+function ProjectMenu({ sheetRef, projectId }: { sheetRef: RefObject<BottomSheetRef | null>; projectId?: string }) {
+  const session = useSession()
+  const router = useRouter()
+  const x = projectId ? session.projectById(projectId) : undefined
+  if (!x) return <Sheet sheetRef={sheetRef} title="Project"><Hint>This project isn’t in your list any more.</Hint></Sheet>
+  const lead = atLeast(x.role, 'project_lead')
+  const kept = session.isKept(x.id)
+  const openIt = () => {
+    void sheetRef.current?.dismiss()
+    router.push({ pathname: '/project/[id]', params: { id: x.id } })
+  }
+  return (
+    <Sheet sheetRef={sheetRef} title={x.name} sub={`${x.targetLanguage} · ${DELIVERS_NAME[x.delivers]} · you are ${ROLE_NAME[x.role].toLowerCase()}`}>
+      <View className="gap-4">
+        <Group>
+          <Row icon={LayoutGrid} title="Open" sub="Its files, tools and people" next onPress={openIt} />
+          <Row icon={ClipboardList} title="Assign work" disabledWhy={lead ? 'Handing out work opens on a computer for now.' : 'Project leads and up hand out work.'} />
+          <Row icon={Users} title="Add a person" disabledWhy={lead ? 'Adding people opens on a computer for now.' : 'Project leads and up add people.'} />
+        </Group>
+        <Group label="On this phone">
+          <SwitchRow
+            icon={HardDriveDownload}
+            title="Keep on this phone"
+            sub={kept ? 'Opens and edits with no signal' : 'Downloads the text so it opens with no signal'}
+            value={kept}
+            onChange={(on) => {
+              if (on) {
+                openIt()
+                void session.openProject(x.id).then((s) => s && notify(`${x.name} is kept on this phone.`))
+              } else {
+                const r = session.removeKept(x.id)
+                notify(r.ok ? 'Removed from this phone. It downloads again when you open it.' : (r.reason ?? ''))
+              }
+            }}
+          />
+        </Group>
+        <Group>
+          <Row icon={Archive} title="Archive project" tone="danger" disabledWhy={x.role === 'owner' ? 'Archiving is done on a computer, where you can see what it affects.' : 'Only the Owner can archive a project.'} />
+        </Group>
+      </View>
+    </Sheet>
   )
 }

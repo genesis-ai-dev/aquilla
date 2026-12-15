@@ -57,8 +57,8 @@ export default function Organization() {
         <Tabs.List>
           <Tabs.Indicator />
           {(['overview', 'comments', 'mine', 'archived'] as const).map((t) => (
-            <Tabs.Trigger key={t} value={t} className="flex-1">
-              <Tabs.Label>{t === 'overview' ? 'Overview' : t === 'comments' ? 'Comments' : t === 'mine' ? 'Mine' : 'Archived'}</Tabs.Label>
+            <Tabs.Trigger key={t} value={t} className="flex-1 px-1">
+              <Tabs.Label numberOfLines={1} adjustsFontSizeToFit className="text-sm">{t === 'overview' ? 'Overview' : t === 'comments' ? 'Comments' : t === 'mine' ? 'Mine' : 'Archived'}</Tabs.Label>
             </Tabs.Trigger>
           ))}
         </Tabs.List>

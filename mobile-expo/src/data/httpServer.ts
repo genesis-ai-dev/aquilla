@@ -183,7 +183,9 @@ export class HttpServer implements AppServer {
         `${this.identityBase}/api/v2/orgs?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
         { token: this.token },
       )
-      for (const o of r.data.orgs) out.push({ id: String(o.id), name: o.name, role: roleFromWire(o.role?.name, o.role?.level), personal: o.personal })
+      // A personal workspace is the caller's own (the server's findPersonalOrg matches on owner): Owner there, whatever
+      // an older membership row says (Sam was shown "Contributor" in his Personal Projects, Dec 15)
+      for (const o of r.data.orgs) out.push({ id: String(o.id), name: o.name, role: o.personal ? 'owner' : roleFromWire(o.role?.name, o.role?.level), personal: o.personal })
       cursor = r.data.nextCursor
     } while (cursor)
     return out

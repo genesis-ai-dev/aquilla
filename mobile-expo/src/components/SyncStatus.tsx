@@ -35,15 +35,20 @@ export function SyncStatus() {
   const sheet = useRef<BottomSheetRef>(null)
   const live = session.liveState
   const s = syncState(session)
-  const liveWord = live === 'live' ? 'Live' : live === 'connecting' ? 'Connecting…' : 'Offline'
-  const syncedWord = s.failure ? 'Not sent' : s.waiting > 0 ? `${s.waiting} waiting` : s.sending ? 'Saving…' : 'Synced'
+  const liveWord = live === 'live' ? 'Live' : live === 'connecting' ? 'Connecting…' : live === 'online' ? 'Online' : 'Offline'
+  // One state at a time: while connecting, or before a project is open, "Synced" would claim something not known yet
+  const syncedWord = s.failure ? 'Not sent' : s.waiting > 0 ? `${s.waiting} waiting` : s.sending ? 'Saving…' : live === 'connecting' || !session.project ? undefined : 'Synced'
   return (
     <>
-      <Pressable accessibilityRole="button" accessibilityLabel={`${liveWord}, ${syncedWord}. Connection details`} onPress={() => sheet.current?.present()} className="min-h-11 flex-row items-center gap-2 self-start active:opacity-70">
-        <View className={`h-2 w-2 rounded-full ${live === 'live' ? 'bg-success' : live === 'connecting' ? 'bg-muted' : 'bg-warning'}`} />
+      <Pressable accessibilityRole="button" accessibilityLabel={`${liveWord}${syncedWord ? `, ${syncedWord}` : ''}. Connection details`} onPress={() => sheet.current?.present()} className="min-h-11 flex-row items-center gap-2 self-start active:opacity-70">
+        <View className={`h-2 w-2 rounded-full ${live === 'live' ? 'bg-success' : live === 'offline' ? 'bg-warning' : 'bg-muted'}`} />
         <Text className={`font-sans text-sm leading-5 ${live === 'offline' ? 'text-warning' : 'text-foreground'}`}>{liveWord}</Text>
-        <Text className="font-sans text-sm leading-5 text-muted">·</Text>
-        <Text className={`font-sans text-sm leading-5 ${s.failure ? 'text-danger' : 'text-foreground'}`}>{syncedWord}</Text>
+        {syncedWord ? (
+          <>
+            <Text className="font-sans text-sm leading-5 text-muted">·</Text>
+            <Text className={`font-sans text-sm leading-5 ${s.failure ? 'text-danger' : 'text-foreground'}`}>{syncedWord}</Text>
+          </>
+        ) : null}
         <Icon icon={ChevronRight} size={16} />
       </Pressable>
       <ConnectionSheet sheet={sheet} />

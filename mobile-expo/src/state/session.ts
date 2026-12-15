@@ -779,11 +779,16 @@ export class SessionStore {
     else this.live?.start()
   }
 
-  /** The Live chip: "Live" only while the socket is open; the sample has no server to be live with. */
-  get liveState(): 'live' | 'connecting' | 'offline' {
+  /**
+   * The Live chip: "Live" only while the socket is open; the sample has no server to be live with. With no project
+   * open (still downloading, or it didn't open) there is no socket to wait for: "Online", not a "Connecting…" that
+   * never ends (Sam saw "Connecting… · Synced" on a project stuck downloading, Dec 15).
+   */
+  get liveState(): 'live' | 'connecting' | 'online' | 'offline' {
     if (!this.canReach) return 'offline'
     if (this.server.kind === 'sample' || !socketOpener()) return 'live'
-    return this.live?.isOpen ? 'live' : 'connecting'
+    if (!this.live) return 'online'
+    return this.live.isOpen ? 'live' : 'connecting'
   }
 
   /** How many recordings came back when the open project opened (the app says so once). */

@@ -49,7 +49,7 @@ import { namedCellRef } from "@/lib/cell-named-ref"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { getRepetitionChoice, setRepetitionChoice } from "@/lib/store/repetition-choice-pref"
 import { emitCellUnvalidate, emitCellValidate, emitTargetCellCommits } from "@/lib/sync/events-emit"
-import { repetitionSourceOf, type RepetitionCommit } from "@/lib/workflow/repetition-propagation"
+import { repetitionSourceOf, type RepetitionCommit, type RepetitionSkip } from "@/lib/workflow/repetition-propagation"
 import {
   candidateForRule,
   planBulkRepetitionGroups,
@@ -388,6 +388,20 @@ export function useRepetitionValidation(args: UseRepetitionValidationArgs): UseR
     }
   }, [castVotes, revertFills, afterWrite, t])
 
+  /**
+   * AQU-2923: rows the fill refused. An IDML paragraph that reads the same as
+   * the validated one can still be built differently; its translation is
+   * rebuilt on its own layout, and where that is not safe the row keeps what
+   * it had. Saying nothing would leave the reviewer believing it was filled.
+   */
+  const reportSkipped = useCallback((skipped: readonly RepetitionSkip[]) => {
+    if (skipped.length === 0) return
+    toast.add({
+      title: t("editor.repetition.protectedSkipped", { count: skipped.length }),
+      timeout: TOAST_TIMEOUT_MS,
+    })
+  }, [t])
+
   const askEachTimeAction = useCallback((): ToastSecondaryActionData => ({
     label: t("editor.repetition.askEachTime"),
     onClick: forgetChoice,
@@ -458,6 +472,7 @@ export function useRepetitionValidation(args: UseRepetitionValidationArgs): UseR
     const plan = planFor(seedId)
     const fills = await writeFills(plan.fills, () => seedId)
     if (fills === null) return
+    reportSkipped(plan.skipped)
     const votes = votesFor(plan.validateIds, fills)
     try {
       await castVotes(votes, true)
@@ -472,7 +487,7 @@ export function useRepetitionValidation(args: UseRepetitionValidationArgs): UseR
       viaMemory,
       undo: () => undoGesture(votes, allFills),
     })
-  }, [planFor, writeFills, votesFor, castVotes, afterWrite, undoGesture, showValidated, t])
+  }, [planFor, writeFills, votesFor, castVotes, afterWrite, undoGesture, showValidated, reportSkipped, t])
 
   /** AQU-1391's fill, with the toast this gesture calls for. */
   const fillOnly = useCallback(async (
@@ -483,6 +498,7 @@ export function useRepetitionValidation(args: UseRepetitionValidationArgs): UseR
     const fills = await writeFills(plan.fills, () => seedId)
     if (fills === null) return
     if (fills.length > 0) await afterWrite()
+    reportSkipped(plan.skipped)
     const secondaryAction: ToastSecondaryActionData | null = offerValidateAll && plan.validateIds.length > 0
       ? {
         label: t("editor.repetition.validateAll"),
@@ -491,7 +507,8 @@ export function useRepetitionValidation(args: UseRepetitionValidationArgs): UseR
       : viaMemory ? askEachTimeAction() : null
     if (fills.length === 0) {
       // Nothing to fill, but identical repeats still wait for a vote: say so
-      // only when the toast can do something about it.
+      // only when the toast can do something about it. A refused row has
+      // already been reported above.
       if (!secondaryAction || !offerValidateAll) return
       toast.add({
         title: t("editor.repetition.unvalidatedRepeats", { count: plan.validateIds.length }),
@@ -504,12 +521,12 @@ export function useRepetitionValidation(args: UseRepetitionValidationArgs): UseR
       { title: t("editor.repetition.applied", { count: fills.length }), secondaryAction },
       () => undoGesture([], fills),
     )
-  }, [planFor, writeFills, afterWrite, validateAll, askEachTimeAction, undoGesture, addUndoToast, t])
+  }, [planFor, writeFills, afterWrite, validateAll, askEachTimeAction, undoGesture, addUndoToast, reportSkipped, t])
 
   const handleCellValidated = useCallback(async (cellId: string, gesture: RepetitionGesture = "typed") => {
     if (!enabled || !projectId || !canCommit) return
     const plan = planFor(cellId)
-    if (plan.fills.length === 0 && plan.validateIds.length === 0) return
+    if (plan.fills.length === 0 && plan.validateIds.length === 0 && plan.skipped.length === 0) return
     const mayValidate = canValidateRepeats && plan.validateIds.length > 0
     const remembered = mayValidate ? getRepetitionChoice(username, projectId) : null
 
@@ -618,6 +635,10 @@ export function useRepetitionValidation(args: UseRepetitionValidationArgs): UseR
         // AQU-2177: the dialog names the skipped rows too — they are exactly
         // the ones the reviewer still has to deal with.
         const skippedIds: string[] = []
+        // AQU-2923: rows whose own InDesign layout cannot hold the text. They
+        // were left as they were, so they belong in that same list; the toast
+        // below says why, since "the translations disagreed" is not the reason.
+        const protectedSkips: RepetitionSkip[] = []
         for (const { group, candidate } of decisions) {
           const targets = group.targets
             .map((target) => current.get(target.id))
@@ -632,7 +653,10 @@ export function useRepetitionValidation(args: UseRepetitionValidationArgs): UseR
             fromCell.set(commit.cellId, candidate.cellIds[0])
           }
           validateIds.push(...plan.validateIds)
+          protectedSkips.push(...plan.skipped)
+          skippedIds.push(...plan.skipped.map((skip) => skip.cellId))
         }
+        reportSkipped(protectedSkips)
         const written = await writeFills(fills, (c) => fromCell.get(c.cellId) ?? c.cellId)
         // The outbox refused the fills, so nothing the run planned happened.
         // No rows are named: this ends in the summary toast, as it did before.
@@ -672,7 +696,7 @@ export function useRepetitionValidation(args: UseRepetitionValidationArgs): UseR
         }
       },
     }
-  }, [canValidateRepeats, getCells, isWritable, username, resolveParentId, ask, t, writeFills, votesFor, castVotes, undoGesture])
+  }, [canValidateRepeats, getCells, isWritable, username, resolveParentId, ask, t, writeFills, votesFor, castVotes, undoGesture, reportSkipped])
 
   const prepareBulkRepetitions = useCallback((
     seedIds: readonly string[],

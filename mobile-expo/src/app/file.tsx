@@ -23,12 +23,14 @@ import { copyLines, plural } from '../components/file/copy'
 import { FileSheets, type FileSheetsHandle } from '../components/file/FileSheets'
 import { LineSheet, type LineSheetHandle } from '../components/file/LineSheet'
 import { Icon } from '../components/Icon'
-import { report } from '../components/toast'
+import { notify, report } from '../components/toast'
+import { MiniPlayer } from '../components/audio/MiniPlayer'
 import { splitLineId } from '../data/cells'
 import type { ProjectStore } from '../data/store'
 import { lineState, shortChapterName, type LineState } from '../data/types'
 import { useApp, useProject, useSession, useUi } from '../state/app'
 import { firstOpenChapter, showChapter } from '../state/open'
+import { MediaView } from '../components/audio/MediaView'
 
 type Mode = 'text' | 'media' | 'transcribe' | 'agent'
 const MODES: { key: Mode; label: string; icon: typeof Pencil }[] = [
@@ -89,10 +91,12 @@ export default function FileScreen() {
 function File({ initialMode }: { initialMode: Mode }) {
   const insets = useSafeAreaInsets()
   const router = useRouter()
-  const { session } = useApp()
+  const app = useApp()
+  const { session } = app
   const store = useProject()
   const [ui, uiStore] = useUi()
-  const [mode, setMode] = useState<Mode>(initialMode)
+  const [mode, setMode] = useState<Mode>(initialMode === 'transcribe' ? 'text' : initialMode)
+  const [mediaHistory, setMediaHistory] = useState(false)
   const [reading, setReading] = useState(false)
   const lineSheet = useRef<LineSheetHandle>(null)
   const fileSheets = useRef<FileSheetsHandle>(null)
@@ -139,8 +143,17 @@ function File({ initialMode }: { initialMode: Mode }) {
       comments: (lineId) => lineSheet.current?.open(lineId, 'comments'),
       history: (lineId) => lineSheet.current?.open(lineId, 'history'),
       tick: (lineId) => uiStore.toggleTick(lineId),
+      audio: (lineId, what) => {
+        if (what === 'record') return router.push({ pathname: '/record/[lineId]', params: { lineId } })
+        // a card's play: this line's take, straight away, through Listen's queue (one line only), so the slim
+        // player shows it and Open Listen goes on from there
+        const listen = app.listen
+        if (!session.audio?.playing(lineId)) notify('This line has no recording yet. Tap the mic to record it.')
+        else if (listen?.isPlaying(lineId)) listen.toggle()
+        else void listen?.play(lineId, { playOn: false })
+      },
     }),
-    [router, store, uiStore],
+    [router, store, uiStore, app, session],
   )
 
   // The rows: the chapter's hero, a start card for an untouched chapter, the lines (hidden runs folded), the end
@@ -249,10 +262,18 @@ function File({ initialMode }: { initialMode: Mode }) {
         {header}
         {selecting || reading ? null : (
           <View className="flex-row items-center gap-2 px-3 pb-2">
-            <Button variant="secondary" isIconOnly accessibilityLabel="Undo history" onPress={() => fileSheets.current?.open('undo')}>
+            <Button variant="secondary" isIconOnly accessibilityLabel="Undo history" onPress={() => (mode === 'media' ? setMediaHistory((o) => !o) : fileSheets.current?.open('undo'))}>
               <Icon icon={History} tone="foreground" />
             </Button>
-            <Tabs value={mode} onValueChange={(v) => setMode(v as Mode)} className="flex-1">
+            <Tabs
+              value={mode}
+              onValueChange={(v) => {
+                // as in the NitroUI app: Transcribe stays on the computer for now, the tab only says so
+                if (v === 'transcribe') return notify('Transcribe is on the computer for now.')
+                setMode(v as Mode)
+              }}
+              className="flex-1"
+            >
               <Tabs.List className="w-full">
                 <Tabs.Indicator />
                 {MODES.map((m) => (
@@ -270,8 +291,8 @@ function File({ initialMode }: { initialMode: Mode }) {
 
         {mode === 'agent' && !reading ? (
           <AgentView onShowLine={() => setMode('text')} />
-        ) : mode === 'media' || mode === 'transcribe' ? (
-          <Placeholder mode={mode} />
+        ) : mode === 'media' ? (
+          <MediaView chapterId={chapter.id} historyOpen={mediaHistory} onCloseHistory={() => setMediaHistory(false)} />
         ) : reading ? (
           <ReadingView store={store} chapterId={chapter.id} />
         ) : (
@@ -307,6 +328,7 @@ function File({ initialMode }: { initialMode: Mode }) {
           />
         )}
 
+        {mode === 'text' && !reading && !selecting ? <MiniPlayer bottom={12 + 64 + 8} /> : null}
         {mode === 'text' && !reading ? (
           selecting ? (
             <SelectionBar onMore={() => fileSheets.current?.open('selection')} />
@@ -454,16 +476,6 @@ function ReadingView({ store, chapterId }: { store: ProjectStore; chapterId: str
         )
       }
     />
-  )
-}
-
-function Placeholder({ mode }: { mode: 'media' | 'transcribe' }) {
-  return (
-    <View className="flex-1 items-center justify-center gap-3 px-10">
-      <Icon icon={mode === 'media' ? AudioWaveform : Captions} size={36} />
-      <Text className="text-center font-sans text-lg font-semibold leading-7 text-foreground">{mode === 'media' ? 'Media' : 'Transcribe'}</Text>
-      <Text className="text-center font-sans text-base leading-6 text-muted">{mode === 'media' ? 'Recording, listening and the timeline come with the audio work, next.' : 'Transcribing comes with the audio work, next.'}</Text>
-    </View>
   )
 }
 

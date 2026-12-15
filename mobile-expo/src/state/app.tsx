@@ -19,6 +19,14 @@ import { AdminState, useAdminState } from './admin'
 import { SessionStore } from './session'
 import { startPhoneDb } from '../sync/expo'
 import { UiStore, type UiState } from './ui'
+import type { AudioStore } from '../data/audio'
+import { ListenQueue } from '../data/listen'
+import { setFilePartUploader, setFileSizer, setFileUploader } from '../data/net'
+import { PeaksCache, peaksCache, setPeaksCache } from '../data/peaks'
+import { audio as nativeAudio, clearOrphanRecording, deleteFile, fileSize, filePeaks, orphanRecording, player, recordingsDir, uploadFile, uploadFilePart } from '../platform/audio'
+import { openPeaksStorage } from '../platform/storage'
+import { notify } from '../components/toast'
+import { linkAudioPrefs } from './audioPrefs'
 
 export type App = {
   session: SessionStore
@@ -28,6 +36,14 @@ export type App = {
   /** Applies Theme and the font, and keeps them applied. Called once from the root's layout effect: applying them
    *  while the root renders would update every Text during that render. */
   start: () => void
+  /** What Listen and a card's play button play in the open project (data/listen.ts); undefined with no project open. */
+  readonly listen: ListenQueue | undefined
+  /**
+   * Reads the open project's takes from the server again (others' new takes, approvals, trims). The sync lane's Live
+   * frames already call audio.pull() for a recording event (session.ts startLive); screens call this on focus and on
+   * pull-to-refresh. Takes that arrive draw their waveform from the server's stored copy or the file (data/peaks.ts).
+   */
+  refreshTakes: () => Promise<void>
 }
 
 /** The fonts "Use phone's font" switches between (the expo-font plugin links Geist natively). */
@@ -39,7 +55,19 @@ export function createApp(): App {
   // The phone's LiveStore opens in the background; a project opened before it's ready waits for it (sync/projectDb.ts)
   startPhoneDb()
   const { storage, kept } = openDeviceStorage()
-  const session = new SessionStore(storage)
+  // Waveforms: worked out once and kept on the phone (data/peaks.ts), decoded natively a few kilobytes at a time;
+  // Data saver never fetches a recording just to draw it on a metered network (the server's stored copy still is)
+  const holdingBack = () => combineDataSaver(session.project?.settings.saveMobileData ?? session.prefs.saveMobileData, phoneData.get()).holdBack
+  setPeaksCache(new PeaksCache(openPeaksStorage(), { decode: (source, bins) => filePeaks(source, bins), mayDownload: () => !holdingBack() }))
+  // Takes' files go up through the phone's own streamed upload; long ones in resumable parts
+  setFileUploader(uploadFile)
+  setFilePartUploader(nativeAudio() ? (o) => uploadFilePart(o.url, o.method, o.path, o.offset, o.length, o.contentType, o.authorization) : undefined)
+  setFileSizer(nativeAudio() ? fileSize : undefined)
+  const session = new SessionStore(storage, { recordingsDir, deleteFile })
+  // Recordings a killed app left behind come back in their project when it opens
+  session.collectOrphans(orphanRecording, clearOrphanRecording)
+  // A long stream whose 15-minute token ran out carries on from where it stopped, with a new token
+  player.setRefresher((source) => session.audio?.refreshSource(source) ?? Promise.resolve(undefined))
   session.restorePretendOffline()
   // The Live socket closes in the background and opens again (with one full sync) on coming back
   AppState.addEventListener('change', (state) => session.setInBackground(state !== 'active'))
@@ -86,6 +114,42 @@ export function createApp(): App {
     }
     if (!session.isSignedIn && admin.waitingCount === 0) admin.clear()
   })
+
+  // The open project's audio: Listen's queue, the recorder's choices linked to the person's preferences, the
+  // "recovered take" notice, and waveforms asked for again when the connection or Data saver lets go
+  let wired: AudioStore | undefined
+  let listen: ListenQueue | undefined
+  let unlinkPrefs: (() => void) | undefined
+  let held = holdingBack()
+  let online = session.canReach
+  session.subscribe(() => {
+    const now = holdingBack()
+    if ((held && !now) || (!online && session.canReach)) peaksCache().retry()
+    held = now
+    online = session.canReach
+    const a = session.audio
+    if (a === wired) return
+    wired = a
+    listen?.close()
+    unlinkPrefs?.()
+    listen = undefined
+    unlinkPrefs = undefined
+    if (!a || !session.project) {
+      player.stop()
+      return
+    }
+    listen = new ListenQueue(session.project, a, player, (text) => notify(text))
+    unlinkPrefs = linkAudioPrefs(a, admin)
+    if (session.recovered > 0) {
+      notify(session.recovered === 1 ? 'A recording cut off when the app closed was saved as “Recovered take”.' : `${session.recovered} recordings cut off when the app closed were saved.`)
+      session.recovered = 0
+    }
+  })
+  phoneData.subscribe(() => {
+    const now = holdingBack()
+    if (held && !now) peaksCache().retry()
+    held = now
+  })
   if (session.isSignedIn) {
     void session.refresh()
     void admin.loadPrefs()
@@ -94,7 +158,19 @@ export function createApp(): App {
   setInterval(() => {
     if (session.isSignedIn && session.canReach) void session.refresh()
   }, 120_000)
-  return { session, ui, admin, storageKept: kept, start }
+  return {
+    session,
+    ui,
+    admin,
+    storageKept: kept,
+    start,
+    get listen() {
+      return listen
+    },
+    refreshTakes: async () => {
+      await session.audio?.pull()
+    },
+  }
 }
 
 const AppContext = createContext<App | undefined>(undefined)
@@ -134,6 +210,24 @@ export function useUi(): [UiState, UiStore] {
 export function useAdmin(): AdminState {
   return useAdminState(useApp().admin)
 }
+
+/** The open project's takes, approvals and uploads; re-renders when they change. Throws when no project is open. */
+export function useAudio(): AudioStore {
+  const session = useSession()
+  const audio = session.audio
+  if (!audio) throw new Error('No project is open')
+  useSyncExternalStore(audio.subscribe, audio.getRevision)
+  return audio
+}
+
+/** Listen's queue for the open project; re-renders when what plays changes. */
+export function useListen(): ListenQueue | undefined {
+  const { listen } = useApp()
+  useSyncExternalStore(listen ? listen.subscribe : noSub, listen ? listen.get : noState)
+  return listen
+}
+const noSub = () => () => {}
+const noState = () => undefined
 
 /** Data saver as it stands, from the app's switch and the phone's real network; re-renders when the network changes. */
 export function useDataSaver(appOn: boolean): DataSaver {

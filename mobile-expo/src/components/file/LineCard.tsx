@@ -8,8 +8,10 @@
 // A very long source scrolls inside its half (meeting Dec 14: large source lines must be readable in full).
 
 import { Checkbox } from 'heroui-native'
-import { CheckCheck, Circle, Ellipsis, MessageSquare, MessageSquarePlus, Pencil, Sparkles, Users } from 'lucide-react-native'
-import { createContext, useContext, useRef } from 'react'
+import { CheckCheck, Circle, Ellipsis, MessageSquare, MessageSquarePlus, Mic, Pause, Pencil, Play, Sparkles, Users } from 'lucide-react-native'
+import { createContext, useContext, useRef, useSyncExternalStore } from 'react'
+import { listenKey } from '../../data/listen'
+import { player } from '../../platform/audio'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import ReanimatedSwipeable, { SwipeDirection, type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable'
 import type { Line, LineState } from '../../data/types'
@@ -46,6 +48,8 @@ export type CardActions = {
   comments(lineId: string): void
   history(lineId: string): void
   tick(lineId: string): void
+  /** The card's play (this line's take, through Listen's queue) and mic (the recorder). */
+  audio(lineId: string, what: 'play' | 'record'): void
 }
 
 export const CardActionsContext = createContext<CardActions | undefined>(undefined)
@@ -165,6 +169,10 @@ export function LineCard({ d }: { d: CardData }) {
               </Pressable>
             ) : null}
             <View className="flex-1" />
+            <CardPlay lineId={id} onPress={() => a.audio(id, 'play')} />
+            <Pressable accessibilityRole="button" accessibilityLabel="Record this line" onPress={() => a.audio(id, 'record')} hitSlop={2} className="h-10 w-10 items-center justify-center active:opacity-60">
+              <Icon icon={Mic} size={20} />
+            </Pressable>
             <MoreButton label="Translation menu" onPress={() => a.menu(id, 'target')} />
           </View>
         )}
@@ -222,6 +230,16 @@ function MoreButton({ label, onPress }: { label: string; onPress: () => void }) 
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={4} className="h-10 w-11 items-center justify-center active:opacity-60">
       <Icon icon={Ellipsis} size={22} />
+    </Pressable>
+  )
+}
+
+/** The card's play: Pause while this line plays (through Listen's queue, so the slim player shows it). */
+function CardPlay({ lineId, onPress }: { lineId: string; onPress: () => void }) {
+  const isPlaying = useSyncExternalStore(player.subscribe, () => player.get().key === listenKey(lineId) && player.get().isPlaying)
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={isPlaying ? 'Pause' : 'Play this line'} onPress={onPress} hitSlop={2} className={`h-10 w-10 items-center justify-center rounded-full active:opacity-60 ${isPlaying ? 'bg-accent/15' : ''}`}>
+      <Icon icon={isPlaying ? Pause : Play} size={20} tone={isPlaying ? 'accent' : 'muted'} />
     </Pressable>
   )
 }

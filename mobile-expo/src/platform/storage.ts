@@ -47,3 +47,12 @@ export function openDeviceStorage(): { storage: KeyValueStorage; kept: boolean }
     return { storage: new MemoryStorage(), kept: false }
   }
 }
+
+/** Waveform levels (data/peaks.ts): not private, so kept unencrypted in their own small store. */
+export function openPeaksStorage(): KeyValueStorage {
+  try {
+    return new MMKVStorage(createMMKV({ id: 'aquilla.peaks' }))
+  } catch {
+    return new MemoryStorage()
+  }
+}

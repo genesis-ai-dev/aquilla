@@ -14,6 +14,7 @@
 // Every row is scoped to one signed-in person's copy of one project (`scope` = "<username>:<projectId>"), as the
 // key-value storage was ("p:<username>:<projectId>:"), so two people on one phone never share an outbox.
 
+import './polyfills' // before LiveStore: makeState below needs Array.prototype.toSorted
 import { Events, Schema, State, makeSchema } from '@livestore/livestore'
 
 /** Bump when an event below changes shape; old events must still decode (add v2.*, keep v1.*). */

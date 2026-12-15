@@ -1033,6 +1033,8 @@ export const zh_Hant: Catalog = {
   "editor.batchFile.allAlreadyValidated": {"forms":{"other":"這裡的 {count} 個儲存格都已驗證。"},"countVar":"count"},
   "editor.batchFile.confirmDraft": "草擬",
   "editor.batchBooks.section": "書卷",
+  "editor.batchBooks.remaining": "驗證後仍需處理（{count}）",
+  "editor.batchBooks.selectedCount": "已選符合條件的單元格（{count}）",
   "editor.batchBooks.goToCell": "前往單元格",
   "editor.batchBooks.workInBook": "{name}仍需處理",
   "editor.batchBooks.afterImport": "驗證匯入的書卷",

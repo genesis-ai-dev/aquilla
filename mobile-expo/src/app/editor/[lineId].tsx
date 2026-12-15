@@ -14,7 +14,7 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Button, useThemeColor } from 'heroui-native'
 import { ChevronLeft, ChevronRight, CornerDownLeft, Ellipsis, Sparkles, Undo2 } from 'lucide-react-native'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react'
-import { Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native'
+import { Keyboard, KeyboardAvoidingView, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { LineSheet, type LineSheetHandle } from '../../components/file/LineSheet'
 import { Icon } from '../../components/Icon'
@@ -35,6 +35,13 @@ export default function Editor() {
 
 function EditorBody() {
   const insets = useSafeAreaInsets()
+  // With the keyboard up, the bar sits on the keyboard, so it needs no room for the gesture bar
+  const [keyboardUp, setKeyboardUp] = useState(Keyboard.isVisible())
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardUp(true))
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardUp(false))
+    return () => { show.remove(); hide.remove() }
+  }, [])
   const { height } = useWindowDimensions()
   const router = useRouter()
   const { lineId, editSource } = useLocalSearchParams<{ lineId: string; editSource?: string }>()
@@ -159,7 +166,9 @@ function EditorBody() {
   }
 
   return (
-    <View className="flex-1 bg-background" style={{ paddingTop: insets.top }}>
+    // The phone draws edge to edge, so the window doesn't shrink for the keyboard: the page makes room itself and
+    // the bar above the keyboard stays in the thumb zone
+    <KeyboardAvoidingView behavior="padding" className="flex-1 bg-background" style={{ paddingTop: insets.top }}>
       <Stack.Screen options={{ headerShown: false }} />
       {/* Done · ‹ reference › · ⋯ */}
       <View className="h-14 flex-row items-center gap-1 px-2">
@@ -265,7 +274,7 @@ function EditorBody() {
           ))}
         </View>
       ) : null}
-      <View className={`flex-row items-center gap-2 bg-surface px-2 py-2 ${showWords ? '' : 'border-t border-border'}`} style={{ paddingBottom: 8 + insets.bottom }}>
+      <View className={`flex-row items-center gap-2 bg-surface px-2 py-2 ${showWords ? '' : 'border-t border-border'}`} style={{ paddingBottom: 8 + (keyboardUp ? 0 : insets.bottom) }}>
         <Button size="sm" variant="secondary" isIconOnly accessibilityLabel="Undo" onPress={undo}>
           <Icon icon={Undo2} size={18} tone="foreground" />
         </Button>
@@ -282,6 +291,6 @@ function EditorBody() {
         </Button>
       </View>
       <LineSheet ref={lineSheet} />
-    </View>
+    </KeyboardAvoidingView>
   )
 }

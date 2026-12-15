@@ -31,6 +31,7 @@ import type { CellRow } from "./cells-read-types"
 import {
   enqueueOutboxEvent,
   outboxPendingCount,
+  readOutboxCounts,
   peekOutboxBatch,
   peekPendingOutboxBatch,
   removeOutboxEvents,
@@ -1994,6 +1995,25 @@ describe("OPS-44 elevation-required mint", () => {
 
     expect(result).toMatchObject({ accepted: 1 })
     expect(await outboxPendingCount()).toBe(0)
+  })
+
+  it("rechecks a held project in the background after membership changes", async () => {
+    await enqueueOutboxEvent(makeEvent("e1", "f1", { projectId: "project" }))
+    const mint = vi.fn().mockResolvedValueOnce(ELEVATION_403).mockResolvedValue({ token: "member", status: 200 })
+    const post = vi.fn().mockResolvedValue(jsonResponse({ accepted: [{ id: "e1" }], rejected: [] }))
+    const deps = { getTokenForFile: mint, fetchImpl: post }
+    const now = vi.spyOn(Date, "now")
+    try {
+      await flushOutboxBatch(deps)
+      expect(await readOutboxCounts()).toMatchObject({ verificationHold: { projectId: "project" } })
+      expect(post).not.toHaveBeenCalled()
+      now.mockReturnValue(Date.now() + 301_000)
+      await flushOutboxBatch(deps)
+      expect(post).toHaveBeenCalledTimes(1)
+      expect(await readOutboxCounts()).toEqual({ count: 0, failed: 0 })
+    } finally {
+      now.mockRestore()
+    }
   })
 
   it("re-holds after a release when the session is still not elevated (one mint, no loop)", async () => {

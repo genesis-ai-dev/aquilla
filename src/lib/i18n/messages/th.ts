@@ -1033,6 +1033,8 @@ export const th: Catalog = {
   "editor.batchFile.allAlreadyValidated": {"forms":{"other":"เซลล์ทั้ง {count} ช่องที่นี่ตรวจแล้ว"},"countVar":"count"},
   "editor.batchFile.confirmDraft": "ร่าง",
   "editor.batchBooks.section": "หนังสือ",
+  "editor.batchBooks.remaining": "ยังต้องดำเนินการต่อหลังการตรวจรับรอง ({count})",
+  "editor.batchBooks.selectedCount": "เซลล์ที่เข้าเกณฑ์และเลือกไว้ ({count})",
   "editor.batchBooks.goToCell": "ไปที่เซลล์",
   "editor.batchBooks.workInBook": "{name} ยังต้องดำเนินการต่อ",
   "editor.batchBooks.afterImport": "ตรวจรับรองพระธรรมที่นำเข้า",

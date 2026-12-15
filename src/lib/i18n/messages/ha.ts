@@ -1034,6 +1034,8 @@ export const ha: Catalog = {
   "editor.batchFile.allAlreadyValidated": {"forms":{"one":"Ƙwayar {count} da ke nan an riga an tabbatar da ita.","other":"Duk ƙwayoyin {count} da ke nan an riga an tabbatar da su."},"countVar":"count"},
   "editor.batchFile.confirmDraft": "Ku yi daftari",
   "editor.batchBooks.section": "Littattafai",
+  "editor.batchBooks.remaining": "Har yanzu suna buƙatar aiki bayan tabbatarwa ({count})",
+  "editor.batchBooks.selectedCount": "Ƙwayoyin da suka cancanta da aka zaɓa ({count})",
   "editor.batchBooks.goToCell": "Je zuwa ƙwaya",
   "editor.batchBooks.workInBook": "{name} har yanzu yana buƙatar aiki",
   "editor.batchBooks.afterImport": "Tabbatar da littattafan da aka shigo da su",

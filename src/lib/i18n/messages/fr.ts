@@ -1019,6 +1019,8 @@ export const fr: Catalog = {
   "editor.batchFile.allAlreadyValidated": {"forms":{"one":"La cellule ici est déjà validée ({count}).","many":"Les {count} cellules ici sont déjà validées.","other":"Les {count} cellules ici sont déjà validées."},"countVar":"count"},
   "editor.batchFile.confirmDraft": "Rédiger",
   "editor.batchBooks.section": "Livres",
+  "editor.batchBooks.remaining": "Travail restant après validation ({count})",
+  "editor.batchBooks.selectedCount": "Cellules admissibles sélectionnées ({count})",
   "editor.batchBooks.goToCell": "Aller à la cellule",
   "editor.batchBooks.workInBook": "{name} nécessite encore du travail",
   "editor.batchBooks.afterImport": "Valider les livres importés",

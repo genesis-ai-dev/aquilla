@@ -1033,6 +1033,8 @@ export const ur: Catalog = {
   "editor.batchFile.allAlreadyValidated": {"forms":{"one":"یہاں کا {count} خانہ پہلے سے تصدیق شدہ ہے۔","other":"یہاں کے تمام {count} خانے پہلے سے تصدیق شدہ ہیں۔"},"countVar":"count"},
   "editor.batchFile.confirmDraft": "مسودہ بنائیں",
   "editor.batchBooks.section": "کتابیں",
+  "editor.batchBooks.remaining": "توثیق کے بعد بھی کام باقی ہے ({count})",
+  "editor.batchBooks.selectedCount": "منتخب کردہ اہل خانے ({count})",
   "editor.batchBooks.goToCell": "خانے پر جائیں",
   "editor.batchBooks.workInBook": "{name} پر ابھی مزید کام کی ضرورت ہے",
   "editor.batchBooks.afterImport": "درآمد شدہ کتابوں کی توثیق کریں",

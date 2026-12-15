@@ -1032,6 +1032,8 @@ export const my: Catalog = {
   "editor.batchFile.allAlreadyValidated": {"forms":{"other":"ဤနေရာရှိ ဆဲလ် {count} ခုလုံး အတည်ပြုပြီးဖြစ်သည်။"},"countVar":"count"},
   "editor.batchFile.confirmDraft": "မူကြမ်းဆွဲရန်",
   "editor.batchBooks.section": "ကျမ်းများ",
+  "editor.batchBooks.remaining": "အတည်ပြုပြီးနောက် လုပ်ဆောင်ရန် ကျန်နေသေးသော ဆဲလ်များ ({count})",
+  "editor.batchBooks.selectedCount": "ရွေးထားသော သတ်မှတ်ချက်နှင့်ကိုက်ညီသည့် ဆဲလ်များ ({count})",
   "editor.batchBooks.goToCell": "ဆဲလ်သို့ သွားပါ",
   "editor.batchBooks.workInBook": "{name} တွင် လုပ်ဆောင်ရန် ကျန်နေသေးသည်",
   "editor.batchBooks.afterImport": "တင်သွင်းထားသော ကျမ်းများကို အတည်ပြုပါ",

@@ -1,0 +1,9 @@
+expo.modules.aquillaupdate.aquilla-update-pngs-0 /Users/sampjvv/Code/work/aquilla-app/wt-expo/mobile-expo/modules/aquilla-update/android/build/generated/res/pngs/release
+expo.modules.aquillaupdate.aquilla-update-updated_navigation_xml-1 /Users/sampjvv/Code/work/aquilla-app/wt-expo/mobile-expo/modules/aquilla-update/android/build/generated/updated_navigation_xml/release
+expo.modules.aquillaupdate.aquilla-update-mergeReleaseResources-2 /Users/sampjvv/Code/work/aquilla-app/wt-expo/mobile-expo/modules/aquilla-update/android/build/intermediates/incremental/release/mergeReleaseResources/merged.dir
+expo.modules.aquillaupdate.aquilla-update-mergeReleaseResources-3 /Users/sampjvv/Code/work/aquilla-app/wt-expo/mobile-expo/modules/aquilla-update/android/build/intermediates/incremental/release/mergeReleaseResources/stripped.dir
+expo.modules.aquillaupdate.aquilla-update-release-4 /Users/sampjvv/Code/work/aquilla-app/wt-expo/mobile-expo/modules/aquilla-update/android/build/intermediates/merged_res/release/mergeReleaseResources
+expo.modules.aquillaupdate.aquilla-update-release-5 /Users/sampjvv/Code/work/aquilla-app/wt-expo/mobile-expo/modules/aquilla-update/android/build/intermediates/packaged_res/release/packageReleaseResources
+expo.modules.aquillaupdate.aquilla-update-main-6 /Users/sampjvv/Code/work/aquilla-app/wt-expo/mobile-expo/modules/aquilla-update/android/src/main/res
+expo.modules.aquillaupdate.aquilla-update-release-7 /Users/sampjvv/Code/work/aquilla-app/wt-expo/mobile-expo/modules/aquilla-update/android/src/release/res
+gradleHome-0 /Users/sampjvv/.gradle

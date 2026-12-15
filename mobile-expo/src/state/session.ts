@@ -839,7 +839,8 @@ export class SessionStore {
 }
 
 /**
- * Test builds' update check: the test page's latest.json (data/selfUpdate.ts). Empty here, which hides the feature;
- * the phone-test build patch sets it, next to its test server URLs. Play Store builds never set it.
+ * Test builds' update check: latest.json beside the newest test APK (data/selfUpdate.ts). Set at build time with
+ * EXPO_PUBLIC_UPDATE_URL (Expo inlines it), e.g. https://phone.sptc.dev/expo-latest.json; empty, which hides the
+ * feature, in every other build. It also needs REQUEST_INSTALL_PACKAGES, which only a test build's manifest asks for.
  */
-export const TEST_UPDATE_URL: string = ''
+export const TEST_UPDATE_URL: string = process.env.EXPO_PUBLIC_UPDATE_URL ?? ''

@@ -17,7 +17,9 @@ import { openSocket } from '../platform/liveSocket'
 import { watchNetwork } from '../platform/network'
 import { AdminState, useAdminState } from './admin'
 import { watchAppState } from './lifecycle'
-import { SessionStore } from './session'
+import { SessionStore, TEST_UPDATE_URL } from './session'
+import { UpdateStore } from '../data/selfUpdate'
+import { appVersionCode, canSelfUpdate, downloadUpdate, installUpdate, updateProgress } from '../../modules/aquilla-update'
 import { startPhoneDb } from '../sync/expo'
 import { UiStore, type UiState } from './ui'
 import type { AudioStore } from '../data/audio'
@@ -45,6 +47,8 @@ export type App = {
    * pull-to-refresh. Takes that arrive draw their waveform from the server's stored copy or the file (data/peaks.ts).
    */
   refreshTakes: () => Promise<void>
+  /** Test builds' APK self-update (data/selfUpdate.ts); isEnabled is false in every other build. */
+  readonly updates: UpdateStore
 }
 
 /** The fonts "Use phone's font" switches between (the expo-font plugin links Geist natively). */
@@ -73,6 +77,28 @@ export function createApp(): App {
   // The Live socket closes in the background and opens again (with one full sync) on coming back
   watchAppState(session, (l) => AppState.addEventListener('change', l))
   const ui = new UiStore()
+  // Test builds only: a newer APK beside expo-latest.json shows as "Update available" on Home and in Preferences.
+  // EAS Update (components/UpdateBanner.tsx) stays for builds without it.
+  const updates = new UpdateStore({
+    url: TEST_UPDATE_URL,
+    canSelfUpdate,
+    currentVersion: appVersionCode,
+    fetchJson: (url) => fetch(`${url}?t=${Date.now()}`).then((r) => r.json()),
+    download: downloadUpdate,
+    progress: updateProgress,
+    install: installUpdate,
+    holdsBack: () => holdingBack(),
+  })
+  if (updates.isEnabled) {
+    void updates.maybeCheck()
+    AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return
+      // back from Android's "Allow from this source": carry on installing
+      const u = updates.get()
+      if (u.kind === 'ready' && u.waitingForPermission) updates.install()
+      else void updates.maybeCheck()
+    })
+  }
   const admin = new AdminState(storage, () => session.server, () => session.canReach, () => session.me?.username ?? '')
   watchNetwork()
 
@@ -171,6 +197,7 @@ export function createApp(): App {
     refreshTakes: async () => {
       await session.audio?.pull()
     },
+    updates,
   }
 }
 

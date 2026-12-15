@@ -22,6 +22,12 @@ reference for behaviour, logic and tests; don't copy its NitroUI workarounds.
 - `bun test`, `bunx tsc --noEmit`.
 - Dev build: `bunx expo prebuild --platform android` then `cd android && ./gradlew assembleDebug
   -PreactNativeArchitectures=arm64-v8a`, install the APK, and `bunx expo start --dev-client`. Expo Go can't run it.
-- `android/` and `ios/` are generated (CNG); configure them through `app.json` and config plugins only.
+- `android/` and `ios/` are generated (CNG); configure them through `app.json`, `app.config.js` and config plugins only.
+- Test APK ("Aquilla (Expo)", published on phone.sptc.dev beside the NitroUI app; steps in
+  `_scratch-keep/phone-public/README.md`): `EXPO_PUBLIC_TEST_BUILD=1 EXPO_PUBLIC_UPDATE_URL=https://phone.sptc.dev/expo-latest.json
+  AQUILLA_VERSION_CODE=$(date +%y%j%H%M)` for both `expo prebuild` and `./gradlew assembleRelease
+  -PaquillaSigning=<_scratch-keep/phone-expo/signing/keystore.properties>`. The key lives only there (never commit it);
+  every update must be signed with it. Test builds update themselves from the APK (modules/aquilla-update); EAS Update
+  (expo-updates) stays configured for later.
 
 Expo changes every SDK: read the versioned docs (https://docs.expo.dev/llms.txt) before relying on memory.

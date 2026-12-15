@@ -112,11 +112,11 @@ export class UpdateStore {
     this.set({ kind: 'checking' })
     try {
       const latest = parseLatest(await this.deps.fetchJson(this.deps.url))
-      if (!latest) return this.set({ kind: 'failed', message: 'The test page didn’t say which build is newest.' })
+      if (!latest) return this.set({ kind: 'failed', message: 'The update page didn’t say which build is newest.' })
       if (latest.versionCode > this.deps.currentVersion()) this.set({ kind: 'available', latest })
       else this.set({ kind: 'current', checkedAt: this.now() })
     } catch {
-      this.set({ kind: 'failed', message: 'Couldn’t reach the test page. Is Tailscale on, and the Mac awake?' })
+      this.set({ kind: 'failed', message: 'Couldn’t reach the update page. Check your connection and try again.' })
     }
   }
 
@@ -144,7 +144,7 @@ export class UpdateStore {
       this.install()
     } catch {
       stop()
-      this.set({ kind: 'failed', latest, message: 'The download didn’t finish. Check Tailscale and Wi-Fi, then try again.' })
+      this.set({ kind: 'failed', latest, message: 'The download didn’t finish. Check your connection, then try again.' })
     }
   }
 

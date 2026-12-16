@@ -125,6 +125,8 @@ export interface AppServer {
   /** People, links, settings and preferences (area 8). */
   readonly admin: import('./admin').AdminApi
   readonly org: import('./org').OrgApi
+  /** New projects and organizations, archiving, assigning work, roles, access and teams (data/manage.ts). */
+  readonly manage: import('./manage').ManageApi
   /** Plain words for You → Version and Connection and data ("Local test server", "Sample, on this phone"). */
   readonly label: string
 

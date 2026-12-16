@@ -197,6 +197,8 @@ export class HttpOrg implements OrgApi {
 
 /** The sample organization's people, work and settings, kept on the phone. */
 export class SampleOrg implements OrgApi {
+  /** The sample's teams and archived projects live with what lane A's actions changed (data/manage.ts). */
+  constructor(private readonly changes?: { teamList(): OrgTeam[]; restore(projectId: string): void }) {}
   private people: OrgMember[] = [
     { userId: '1', username: 'alice', email: 'alice@example.org', role: 'maintainer', isMe: true, lastActiveAt: new Date().toISOString() },
     { userId: '2', username: 'carol', email: 'carol@example.org', role: 'project_lead' },
@@ -242,7 +244,7 @@ export class SampleOrg implements OrgApi {
   }
   async teams() {
     await this.wait()
-    return [{ id: 't1', name: 'Bible team', members: 3, projects: 1 }]
+    return this.changes?.teamList() ?? [{ id: 't1', name: 'Bible team', members: 3, projects: 1 }]
   }
   async settings() {
     await this.wait()
@@ -265,7 +267,8 @@ export class SampleOrg implements OrgApi {
     await this.wait()
     throw new ServerError('The sample organization can’t be left; sign out to leave the sample.', 'refused', 400)
   }
-  async restoreProject() {
+  async restoreProject(projectId: string) {
     await this.wait()
+    this.changes?.restore(projectId)
   }
 }

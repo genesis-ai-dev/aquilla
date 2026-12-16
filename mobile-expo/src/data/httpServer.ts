@@ -9,7 +9,7 @@
 //     server says so. No websocket yet: the phone asks when it syncs (on every change, and every 30 s while a
 //     project is open), which suits weak networks better than holding a socket open.
 
-import { commentFromRecord, commentSig, fromWireMentions, mentionsUser, eventsFor, fileFromRows, lineIdOf, plain, splitLineId, type CellRow, type CommentRecord, type FileMeta, type ServerCell } from './cells'
+import { spanOf, commentFromRecord, commentSig, fromWireMentions, mentionsUser, eventsFor, fileFromRows, lineIdOf, plain, splitLineId, type CellRow, type CommentRecord, type FileMeta, type ServerCell } from './cells'
 import { checkConnection, hash53, jwtClaims, onReach, request, stableId, uuidv7, within } from './net'
 import { HttpAdmin } from './admin'
 import { HttpOrg } from './org'
@@ -527,6 +527,8 @@ export function rulesFrom(rec: { role?: { level: number; name: string }; comment
   if (vFloor) policy.validationRoleFloor = vFloor
   if (Array.isArray(s.validationNamedUsers)) policy.validationNamedUsers = s.validationNamedUsers.filter((x): x is string => typeof x === 'string')
   if (typeof s.allowSelfValidation === 'boolean') policy.allowSelfValidation = s.allowSelfValidation
+  // The server's rule: anything but exactly false is locked
+  policy.timingLocked = s.timingLocked !== false
   const aFloor = tier(s.validationRoleFloorAudio, ['reviewer', 'project_lead', 'maintainer'] as const)
   const audio: ProjectRules['audio'] = {
     // Absent = allowed (the server's rule); auto-approving on keep only when the project says so outright
@@ -689,8 +691,10 @@ function laneRow(rows: CellRow[], cellId: string, known: ServerCell): CellRow | 
 /** A server row over what the phone knew: the new server copy and what the store is told, or nothing if unchanged. */
 function landRow(lineId: string, known: ServerCell, t: CellRow, me: string, actor?: string) {
   const text = plain(t.value)
-  if (known.targetEventId === t.eventId && known.validated === t.validated) return undefined
-  const cell: ServerCell = { ...known, target: text, targetEventId: t.eventId, validated: t.validated, laneId: t.laneId ?? known.laneId, lastEditor: t.lastEditor, aiDrafted: !!t.aiDrafted }
+  const span = spanOf(t)
+  const moved = !!span && (span.startMs !== known.startMs || span.endMs !== known.endMs)
+  if (known.targetEventId === t.eventId && known.validated === t.validated && !moved) return undefined
+  const cell: ServerCell = { ...known, target: text, targetEventId: t.eventId, validated: t.validated, laneId: t.laneId ?? known.laneId, lastEditor: t.lastEditor, aiDrafted: !!t.aiDrafted, ...span }
   const by = t.lastEditor ?? 'someone'
   // A vote's own actor is who validated; otherwise the server says only that the cell is validated
   const validator = actor && known.targetEventId === t.eventId && t.validated && !known.validated ? actor : by
@@ -699,6 +703,7 @@ function landRow(lineId: string, known: ServerCell, t: CellRow, me: string, acto
     target: text,
     isAiDraft: !!t.aiDrafted && !t.validated,
     validations: t.validated ? [{ by: validator, at: t.lastEditAt }] : [],
+    ...span,
   }
   // My own change coming back: quietly keep the server's copy in step
   const who = (actor ?? by) === me && by === me ? '' : known.targetEventId === t.eventId ? (actor ?? by) : by

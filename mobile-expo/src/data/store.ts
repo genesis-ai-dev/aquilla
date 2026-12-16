@@ -2,6 +2,7 @@
 // undo list, and waits in the outbox; a background sync sends the outbox whenever there is a connection. No method
 // a screen calls waits on the network, so typing, validating, commenting and undo all work offline.
 
+import { spanProblem } from '@/lib/timeline/timecode'
 import { can, whyNot, type Action } from './permissions'
 import type { KeyValueStorage } from './storage'
 import { DbPersistence, KvPersistence, SETTINGS_KEY, readStored, writeStored, type ProjectPersistence } from './persistence'
@@ -896,6 +897,30 @@ export class ProjectStore {
     const line = this.mustLine(lineId)
     this.record(`${isHidden ? 'Hid' : 'Showed'} ${this.refOf(line)}`, [lineId])
     this.data.lines[lineId] = { ...line, isHidden }
+    this.changed([lineId])
+    return { ok: true }
+  }
+
+  /**
+   * A timed line's new start and end (Edit timestamps), in milliseconds. The website's rule (timecode.ts
+   * spanProblem): the end comes after the start, and the start stays between the starts of the lines either side;
+   * overlapping a neighbour is allowed.
+   */
+  setTimes(lineId: string, startMs: number, endMs: number): Result {
+    if (!this.can('retime')) return { ok: false, reason: this.whyNot('retime') }
+    const line = this.mustLine(lineId)
+    if (line.startMs === undefined || line.endMs === undefined) return { ok: false, reason: 'This line has no times to change.' }
+    const s = Math.round(startMs)
+    const e = Math.round(endMs)
+    const timed = this.chapterLines(line.chapterId, true).filter((l) => l.startMs !== undefined)
+    const at = timed.findIndex((l) => l.id === lineId)
+    const problem = spanProblem(s / 1000, e / 1000, { prevStartSec: at > 0 ? timed[at - 1]!.startMs! / 1000 : null, nextStartSec: at >= 0 && at < timed.length - 1 ? timed[at + 1]!.startMs! / 1000 : null })
+    if (problem === 'inverted') return { ok: false, reason: 'The end has to come after the start.' }
+    if (problem === 'startsBeforePrevious') return { ok: false, reason: 'The start can’t move before the line above starts.' }
+    if (problem === 'startsAfterNext') return { ok: false, reason: 'The start can’t move past the start of the line below.' }
+    if (s === line.startMs && e === line.endMs) return { ok: true }
+    this.record(`Changed the times of ${this.refOf(line)}`, [lineId])
+    this.data.lines[lineId] = { ...line, startMs: s, endMs: e }
     this.changed([lineId])
     return { ok: true }
   }

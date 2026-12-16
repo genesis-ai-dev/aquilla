@@ -15,6 +15,11 @@ export type ProjectPolicy = {
   validationRoleFloor?: 'reviewer' | 'project_lead' | 'maintainer'
   validationNamedUsers?: string[]
   allowSelfValidation?: boolean
+  /**
+   * The project's timing lock (settings.timingLocked; the server reads anything but exactly false as locked):
+   * while locked only Maintainers move a line's times.
+   */
+  timingLocked?: boolean
 }
 
 export type Person = { id: string; name: string; role: Role }
@@ -97,6 +102,12 @@ export type Line = {
   label?: string
   /** Who speaks it (the cell's cast name, as the laptop's timeline chips and recorder show it), when the file has one. */
   speaker?: string
+  /**
+   * Subtitle and other timed files: where the line sits on the clock, in whole milliseconds (the cell's
+   * start_ms / end_ms, shared by source and translation). Undefined for untimed lines.
+   */
+  startMs?: number
+  endMs?: number
   backTranslation?: string
   /** Someone else changed this line since you last opened it; cleared when you open it in the editor. */
   remoteChange?: { by: string; at: number }

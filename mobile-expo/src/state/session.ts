@@ -598,7 +598,14 @@ export class SessionStore {
     // Its audio: the sample has made-up takes; a real project starts empty and reads the server's (audioTransportFor)
     const audioTransport = this.server.audioTransportFor?.(projectId, transport, storage) ?? new SampleAudioTransport(transport)
     const initialAudio = this.server.kind === 'sample' && projectId === SAMPLE_PROJECT_ID ? makeSampleAudio(this.audioDeps.recordingsDir()) : emptyAudio()
-    const audio = new AudioStore(initialAudio, meId, () => store.me.role, audioTransport, storage, { deleteFile: this.audioDeps.deleteFile })
+    const audio = new AudioStore(initialAudio, meId, () => store.me.role, audioTransport, storage, {
+      deleteFile: this.audioDeps.deleteFile,
+      // A timed file's lines carry their own times (Edit timestamps moves them); the media views read them from here
+      span: (lineId) => {
+        const l = store.line(lineId)
+        return l?.startMs !== undefined && l.endMs !== undefined ? [l.startMs / 1000, l.endMs / 1000] : undefined
+      },
+    })
     this.audio = audio
     this.recovered = this.adoptOrphans(projectId, audio)
     this.project = store

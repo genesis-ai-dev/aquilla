@@ -8,7 +8,7 @@
 // translation and every validation, newest first, in a single timeline.
 
 import { bibleFont } from '../bibleFont'
-import { Button, Input, Radio, RadioGroup, Separator, TextField, type BottomSheetRef } from 'heroui-native'
+import { Button, Input, Label, Radio, RadioGroup, Separator, TextField, type BottomSheetRef } from 'heroui-native'
 import {
   ArrowDown,
   ArrowUp,
@@ -45,6 +45,7 @@ import { Pressable, Text, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import type { ProjectStore } from '../../data/store'
 import { lineState, shortRef, type Line } from '../../data/types'
+import { fmtTimecode, readTimecode } from '../../data/timecode'
 import { useApp, useDataSaver, useProject, useSession } from '../../state/app'
 import { CommentComposer, LineCommentsBody } from '../comments/LineComments'
 import { Icon } from '../Icon'
@@ -53,7 +54,7 @@ import { Sheet, SheetText, useSteps } from '../Sheet'
 import { report } from '../toast'
 import { copyLines, plural } from './copy'
 
-export type LineSheetStep = 'target' | 'source' | 'label' | 'labelName' | 'comments' | 'history' | 'bibles'
+export type LineSheetStep = 'target' | 'source' | 'label' | 'labelName' | 'comments' | 'history' | 'bibles' | 'times'
 export type LineSheetHandle = { open(lineId: string, step: LineSheetStep): void }
 
 const LABELS = ['Poetry', 'Narrator', 'Speaker 1', 'Speaker 2', 'Quotation', 'Song', 'Prayer', 'Prophecy', 'Genealogy', 'List', 'Letter']
@@ -85,6 +86,8 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
   const [label, setLabel] = useState('')
   const [labelName, setLabelName] = useState('')
   const [reply, setReply] = useState<string | undefined>(undefined)
+  const [times, setTimes] = useState<[string, string]>(['', ''])
+  const [timesWhy, setTimesWhy] = useState<string | undefined>(undefined)
 
   useImperativeHandle(ref, () => ({
     open(id, step) {
@@ -157,7 +160,19 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
       title = `Source of ${ref_}`
       sub = `${file.sourceLanguage}: ${quoteStart(line.source)}`
       detents = [0.6, 1]
-      body = <SourceMenu line={line} close={close} go={steps.go} />
+      body = (
+        <SourceMenu
+          line={line}
+          close={close}
+          go={(s) => {
+            if (s === 'times' && line.startMs !== undefined && line.endMs !== undefined) {
+              setTimes([fmtTimecode(line.startMs), fmtTimecode(line.endMs)])
+              setTimesWhy(undefined)
+            }
+            steps.go(s)
+          }}
+        />
+      )
       break
     case 'label':
       title = 'Label'
@@ -234,6 +249,53 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
         </>
       )
       break
+    case 'times': {
+      title = `Times of ${ref_}`
+      sub = 'Where the line starts and ends in the film'
+      const start = readTimecode(times[0])
+      const end = readTimecode(times[1])
+      const typedWhy = start === null ? 'The start isn’t a time. Type it like 1:02.5.' : end === null ? 'The end isn’t a time. Type it like 1:04.' : undefined
+      const field = (i: 0 | 1, label: string) => (
+        <TextField>
+          <Label>{label}</Label>
+          <Input
+            value={times[i]}
+            onChangeText={(t) => {
+              setTimes(i === 0 ? [t, times[1]] : [times[0], t])
+              setTimesWhy(undefined)
+            }}
+            keyboardType="numbers-and-punctuation"
+            returnKeyType="done"
+            className="font-sans"
+          />
+        </TextField>
+      )
+      body = (
+        <>
+          <View className="flex-row gap-3">
+            <View className="flex-1">{field(0, 'Start')}</View>
+            <View className="flex-1">{field(1, 'End')}</View>
+          </View>
+          {timesWhy || typedWhy ? <Text className="font-sans text-sm leading-5 text-danger">{timesWhy ?? typedWhy}</Text> : null}
+          <Hint>{`Now ${line.startMs !== undefined ? fmtTimecode(line.startMs) : '?'} to ${line.endMs !== undefined ? fmtTimecode(line.endMs) : '?'}. It may overlap the lines either side; its start stays between theirs. Undo puts it back.`}</Hint>
+        </>
+      )
+      footer = (
+        <Button
+          className="flex-1"
+          isDisabled={!!typedWhy}
+          onPress={() => {
+            if (start === null || end === null) return
+            const r = store.setTimes(line.id, start, end)
+            if (!r.ok) return setTimesWhy(r.reason)
+            close(() => report(r, `New times for ${ref_}`, () => store.undo()))
+          }}
+        >
+          Save
+        </Button>
+      )
+      break
+    }
     case 'bibles':
       title = 'Other Bibles'
       sub = ref_
@@ -379,7 +441,14 @@ function SourceMenu({ line, close, go }: MenuProps) {
 
       <Group label="Marks">
         <Row icon={Milestone} title="Set a new milestone…" disabledWhy={why('setMilestone') ?? `Milestones. ${COMPUTER}`} />
-        <Row icon={Clock} title="Edit timestamps" disabledWhy="Subtitle files only." />
+        <Row
+          icon={Clock}
+          title="Edit timestamps"
+          right={line.startMs !== undefined ? fmtTimecode(line.startMs) : undefined}
+          next
+          disabledWhy={line.startMs === undefined || line.endMs === undefined ? 'Subtitle and other timed files only.' : why('retime')}
+          onPress={() => go('times')}
+        />
       </Group>
 
       <Group label="Select">

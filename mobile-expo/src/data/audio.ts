@@ -434,9 +434,10 @@ export class AudioStore {
     private role: () => Role,
     private readonly transport: AudioTransport,
     private readonly storage: KeyValueStorage,
-    options: { deleteFile?: (path: string) => void; now?: () => number; fileUndoWindowMs?: number } = {},
+    options: { deleteFile?: (path: string) => void; now?: () => number; fileUndoWindowMs?: number; span?: (lineId: string) => [number, number] | undefined } = {},
   ) {
     this.deleteFile = options.deleteFile ?? (() => {})
+    this.span = options.span
     this.fileUndoWindowMs = options.fileUndoWindowMs ?? FILE_UNDO_WINDOW_MS
     if (options.now) this.now = options.now
     this.data = read<AudioData>(storage, AUDIO_KEY) ?? clone(initial)
@@ -561,9 +562,15 @@ export class AudioStore {
     return this.data.tracks
   }
 
-  /** The line's window in the film, for timed files; undefined for untimed lines. */
+  /** The line's own times (a timed file's start and end, in seconds), when the project has them. */
+  private readonly span: ((lineId: string) => [number, number] | undefined) | undefined
+
+  /**
+   * The line's window in the film, for timed files; undefined for untimed lines. The line's own times win (a subtitle
+   * file's cells, which Edit timestamps changes); the audio data's windows are the fallback.
+   */
   window(lineId: string): [number, number] | undefined {
-    return this.data.windows?.[lineId]
+    return this.span?.(lineId) ?? this.data.windows?.[lineId]
   }
 
   takes(lineId: string): Take[] {

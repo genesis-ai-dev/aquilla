@@ -103,3 +103,15 @@ describe('review Dec 16: per account (#4) and busy servers (#7)', () => {
     expect(q.pending()).toEqual([])
   })
 })
+
+test('an event the server keeps answering "not now" is dropped after a few tries, so it can’t hold up the rest', async () => {
+  const { MAX_TRIES } = await import('../src/data/projectEvents')
+  const { q } = setup((_f, events) => ({ rejected: events.filter((e) => e.kind === 'file.rename').map((e) => ({ id: e.id, reason: 'boom', status: 500 })) as { id: string; reason: string }[] }))
+  q.add('p', 'f1', 'file.rename', { name: 'Rut' }, 'Rename')
+  q.add('p', 'f2', 'file.restore', {}, 'Bring back')
+  let r = { refused: [] as { said: string }[] }
+  for (let i = 0; i < MAX_TRIES; i++) r = await q.flush()
+  expect(r.refused.map((x) => x.said)).toEqual(['Rename'])
+  await q.flush()
+  expect(q.pending()).toEqual([])
+})

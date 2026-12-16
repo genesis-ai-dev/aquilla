@@ -26,7 +26,10 @@ export type ProjectEvent = {
 }
 
 /** A waiting event and, for the screens, what it does in plain words. */
-export type Waiting = { event: ProjectEvent; said: string }
+export type Waiting = { event: ProjectEvent; said: string; /** Times the server said "not now" (5xx, 429). */ tries?: number }
+
+/** After this many "not now" answers for one event it is dropped and reported, so it can't hold up the rest for good. */
+export const MAX_TRIES = 6
 
 /**
  * Sends one file's events; answers which the server refused, with why and the status it gave (a 5xx or a 429 is the
@@ -144,14 +147,15 @@ export class ProjectEvents {
             if (!(e instanceof ServerError) || e.kind !== 'refused') throw e
             r = { rejected: run.map((w) => ({ id: w.event.id, reason: e.message, status: e.status })) }
           }
-          const again = new Set(r.rejected.filter((x) => isRetryable(x.status)).map((x) => x.id))
+          const tries = new Map(run.map((w) => [w.event.id, w.tries ?? 0]))
+          const again = new Set(r.rejected.filter((x) => isRetryable(x.status) && (tries.get(x.id) ?? 0) + 1 < MAX_TRIES).map((x) => x.id))
           const gone = new Set(run.map((w) => w.event.id).filter((id) => !again.has(id)))
           for (const x of r.rejected) {
             if (again.has(x.id)) continue
             const w = run.find((y) => y.event.id === x.id)
             if (w) refused.push({ said: w.said, reason: x.reason })
           }
-          this.setList(who, this.list(who).filter((w) => !gone.has(w.event.id)))
+          this.setList(who, this.list(who).filter((w) => !gone.has(w.event.id)).map((w) => (again.has(w.event.id) ? { ...w, tries: (w.tries ?? 0) + 1 } : w)))
           // The server is busy: what it couldn't take now waits (in order) for the next send
           if (again.size > 0) break
         }

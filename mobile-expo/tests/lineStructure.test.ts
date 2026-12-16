@@ -600,3 +600,43 @@ describe('review Dec 16: splits, partial refusals and fields changed on a comput
     store.dispose()
   })
 })
+
+describe('review of the Dec 16 split fixes', () => {
+  test('the answer to a split was lost: the next send finds it on the server, with no conflict with my own split', async () => {
+    server = new FakeSync([{ id: 'c1', text: 'Jesus said, “Follow me.” And they went.', target: 'Jesús dijo, «Sígueme.» Y fueron.' }, { id: 'c2', text: 'Next.' }])
+    const real = server.fetcher()
+    let drop = 3
+    setFetcher(async (url, init) => {
+      const r = await real(url, init)
+      // The server applied it, but no answer came back (every retry of this send too)
+      if (url.endsWith('/events') && drop > 0) {
+        drop -= 1
+        return { status: 503, ok: false, text: async () => 'gone', headers: { get: () => null } }
+      }
+      return r
+    })
+    const { store, lineOf } = open(server)
+    store.splitAtQuotes(lineOf('c1'))
+    await store.syncNow()
+    await store.syncNow()
+    expect(drop).toBe(0)
+    expect(store.waitingCount).toBe(0)
+    expect(store.conflicts()).toHaveLength(0)
+    expect(server.order().slice(0, 3).map((id) => server.targets.get(id)?.value)).toEqual(['Jesús dijo,', '«Sígueme.»', 'Y fueron.'])
+    // A later edit of a piece builds on what the split left there
+    const piece = store.chapter(store.line(lineOf('c1'))!.chapterId).lineIds[1]!
+    store.editTarget(piece, '«¡Sígueme!»')
+    await store.syncNow()
+    expect(server.targets.get(piece.slice(3))!.value).toBe('«¡Sígueme!»')
+    expect(store.conflicts()).toHaveLength(0)
+    store.dispose()
+  })
+
+  test('the phone’s own lane only: another language’s translation is never taken as this phone’s', () => {
+    const { t } = open(server)
+    const ownLane = (t as unknown as { ownLane: (b: unknown, l: { laneId: string | null; targetLang: string }[]) => unknown }).ownLane.bind(t)
+    const fr = { laneId: 'lane-fr', targetLang: 'fr' }
+    expect(ownLane({ laneId: 'lane-es', targetLang: 'es' }, [fr])).toBeUndefined()
+    expect(ownLane({ laneId: null, targetLang: '' }, [fr])).toBe(fr)
+  })
+})

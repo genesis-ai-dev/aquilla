@@ -779,8 +779,11 @@ export class AudioStore {
     this.queue(take, { needsUpload: true, plays: this.data.plays[old.lineId] === take.id ? take.id : undefined })
     // The old take: forgotten if it never left the phone, else its removal goes once the server has the new version
     const waiting = this.outbox.find((e) => e.takeId === old.id)
-    if (waiting?.needsUpload && this.sendingId !== old.id) this.outbox = this.outbox.filter((e) => e !== waiting)
-    else this.queue(old, { deleted: true, after: take.id })
+    if (waiting?.needsUpload && this.sendingId !== old.id) {
+      this.outbox = this.outbox.filter((e) => e !== waiting)
+      // Recorded over twice before the first new version was sent: an earlier take's removal now waits for this one
+      for (const e of this.outbox) if (e.after === old.id) e.after = take.id
+    } else this.queue(old, { deleted: true, after: take.id })
     this.commit()
     return {
       take,
@@ -1655,7 +1658,9 @@ export class AudioStore {
     let refused: string | undefined
     try {
       while (this.outbox.length > 0) {
-        const entry = this.outbox[0]!
+        // The oldest change not waiting on another take (a held removal never blocks the take it waits for)
+        const entry = this.outbox.find((e) => !this.held(e))
+        if (!entry) break
         if (entry.needsUpload && entry.take?.file) {
           this.sendingId = entry.takeId
           this.bump()

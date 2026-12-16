@@ -1349,6 +1349,23 @@ export class ProjectStore {
         const i = this.outbox.findIndex((e) => e.lineId === id)
         if (sent && i >= 0 && this.outbox[i]!.baseHead === sent.baseHead) this.outbox[i] = { ...this.outbox[i]!, baseHead: base.head, baseTarget: base.target }
       }
+      // The same for the line's times, hiding and label: a field the sent change set is now what a change still
+      // waiting is made over (else it would send it again over a computer's newer change). A field it didn't touch
+      // keeps what it was made over.
+      for (const [id] of Object.entries(result.accepted)) {
+        const sent = sending.find((e) => e.lineId === id)
+        const i = this.outbox.findIndex((e) => e.lineId === id)
+        const now = this.transport.baseOf?.(id)
+        if (!sent?.line || i < 0 || !now) continue
+        const w = { ...this.outbox[i]! }
+        const span = sent.line.startMs !== undefined && sent.line.endMs !== undefined ? `${sent.line.startMs}-${sent.line.endMs}` : undefined
+        const sentSpan = sent.baseSpan === undefined ? undefined : sent.baseSpan ? `${sent.baseSpan.startMs}-${sent.baseSpan.endMs}` : ''
+        if (sent.baseSpan !== undefined && span !== undefined && span !== sentSpan) w.baseSpan = now.span ?? null
+        if (sent.baseHidden !== undefined && sent.line.isHidden !== sent.baseHidden) w.baseHidden = now.hidden
+        if (sent.baseLabel !== undefined && (sent.line.label?.trim() ?? '') !== sent.baseLabel) w.baseLabel = now.label
+        if (sent.baseSource !== undefined && sent.line.source !== sent.baseSource) w.baseSource = now.source
+        this.outbox[i] = w
+      }
       for (const { lineId, reason, textSaved, part } of result.refused ?? []) {
         const l = this.data.lines[lineId]
         const ref = l ? this.refOf(l) : 'a line'

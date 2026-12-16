@@ -103,3 +103,46 @@ describe('review Dec 16 #8: the old version goes only after the new one is taken
     expect(removeAt).toBeGreaterThan(attachAt)
   })
 })
+
+describe('review of the #8 fix', () => {
+  afterAll(() => setFetcher((url, init) => fetch(url, init) as never))
+  const setup = () => {
+    const sent: Record<string, unknown>[][] = []
+    const cell: ServerCell = { fileId: 'f1', cellId: 'GEN 1:1', target: '', targetEventId: 'e1', sourceEventId: null, targetLang: 'es', laneId: null, validated: false, hidden: false, commentIds: [] }
+    const sync: AudioSync = { isOnline: true, onConnectivityChange: () => () => {}, cellOf: (id) => (id === LINE ? cell : undefined), fileIds: () => ['f1'], lineIdsOf: () => [LINE], sendEvents: async (_f, e) => (sent.push(e), { rejected: [], stale: [] }) }
+    const host: AudioHost = { syncBase: 'http://sync', me: 'dev', syncToken: async () => 'tok', cachedSyncToken: () => 'tok', forgetSyncToken: () => {} }
+    const storage = new MemoryStorage()
+    const store = new AudioStore({ ...emptyAudio(), policy: { selfApprove: false, approvalsNeeded: 1 } }, 'dev', () => 'contributor', new HttpAudioTransport(host, sync, 'p', storage), storage)
+    return { sent, store }
+  }
+  const rec = (file: string) => ({ file, format: 'wav' as const, durationSec: 6, sizeBytes: 2, peaks: [] })
+
+  test('the old take had a change waiting: its removal doesn’t block the new version’s upload', async () => {
+    setFileUploader(async () => ({ status: 200, body: '' }))
+    const { sent, store } = setup()
+    const { take: old } = store.keep(LINE, { file: '/a.m4a', format: 'm4a', durationSec: 5, sizeBytes: 1, peaks: [] }, { name: 'Take 1' })
+    await store.sync()
+    store.choose(old.id)
+    sent.length = 0
+    store.recordOver(old.id, rec('/over.wav'), 'Recorded over')
+    await store.sync()
+    const kinds = sent.flat().map((e) => e.kind)
+    expect(kinds).toContain('cell.audio.attach')
+    expect(kinds).toContain('cell.audio.remove')
+    expect(store.status.waiting).toBe(0)
+  })
+
+  test('recorded over twice before sending, the newest refused: the first take is back, nothing removed', async () => {
+    setFileUploader(async () => ({ status: 200, body: '' }))
+    const { sent, store } = setup()
+    const { take: first } = store.keep(LINE, { file: '/a.m4a', format: 'm4a', durationSec: 5, sizeBytes: 1, peaks: [] }, { name: 'Take 1' })
+    await store.sync()
+    sent.length = 0
+    setFileUploader(async () => ({ status: 413, body: 'too big' }))
+    const one = store.recordOver(first.id, rec('/over1.wav'), 'Recorded over')!
+    store.recordOver(one.take.id, rec('/over2.wav'), 'Recorded over again')
+    await store.sync()
+    expect(sent.flat().map((e) => e.kind)).not.toContain('cell.audio.remove')
+    expect(store.takes(LINE).map((t) => t.id)).toContain(first.id)
+  })
+})

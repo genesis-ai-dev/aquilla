@@ -38,6 +38,7 @@ import { sourceFileOf } from './server'
 import type { AudioTransport, ChangeMadeOver, FileLines, PushResult, RefusedPart, ServerLine, SyncTransport } from './transport'
 import { HttpAudioTransport } from './httpAudio'
 import { HttpMediaSetup } from './mediaSetup'
+import { splitAtQuotes as quotePieces } from '@/lib/cells/quote-split'
 import { isPlainHtml, planSplitTranslations, planStructure, quoteSplitForRow, type AddedLine, type SourceRow } from './structure'
 import type { FileInfo, Line, OutboxEntry, Person, ProjectData, ProjectPolicy } from './types'
 import type { ProjectDb } from '../sync/projectDb'
@@ -1293,6 +1294,15 @@ export class HttpSyncTransport implements SyncTransport {
   }
 
   /**
+   * Of a line's translations (one per lane), the one this phone works in: its lane id, else its language. Only a
+   * line with no lane of its own on the phone takes the only one there is (never another language's, review Dec 16).
+   */
+  private ownLane<T extends { laneId: string | null; targetLang: string }>(base: ServerCell | undefined, lanes: T[]): T | undefined {
+    if (base?.laneId || base?.targetLang) return lanes.find((l) => (!!base.laneId && l.laneId === base.laneId) || (!!base.targetLang && l.targetLang === base.targetLang))
+    return lanes.length === 1 ? lanes[0] : undefined
+  }
+
+  /**
    * The line structure changes in `entries` (data/structure.ts), file by file: a fresh read of the file's rows, the
    * website's events made from it, sent as one batch. A re-point or removal that went stale (someone changed the
    * rows around it at the same moment) is planned again from a new read once, as the website's
@@ -1371,6 +1381,8 @@ export class HttpSyncTransport implements SyncTransport {
         const sourceEdits = new Map<string, string>()
         /** Splits planned in this attempt: the line, its fresh row and pieces. */
         const splits: { lineId: string; cellId: string; row: CellRow; pieces: { text: string; kind: string }[]; pieceIds: string[] }[] = []
+        /** Splits the server already has (sent before): their lines' server copy is read from the fresh rows. */
+        const already: { lineId: string; cellId: string; pieceIds: string[] }[] = []
         for (const e of list) {
           if (held.has(e.lineId)) continue
           const { cellId } = splitLineId(e.lineId)
@@ -1382,7 +1394,12 @@ export class HttpSyncTransport implements SyncTransport {
           const row = fresh.get(cellId)
           if (row) {
             const now = plain(row.value)
-            if (now === e.line.source) continue // already there (an earlier send whose answer was lost)
+            if (now === e.line.source) {
+              // Already there (an earlier send whose answer was lost, or a re-plan after part of it went in): a split's
+              // lines then take what the server has, below
+              if (piecesOf.has(e.lineId)) already.push({ lineId: e.lineId, cellId, pieceIds: (piecesOf.get(e.lineId) ?? []).map((p) => splitLineId(p.lineId).cellId) })
+              continue
+            }
             const madeSource = e.baseSource ?? this.state.cells[e.lineId]?.source
             if (madeSource !== undefined && now !== madeSource) {
               refuseSplit(e.lineId, 'the source changed on the server since this phone read it. Open the line again to see the new words.')
@@ -1537,7 +1554,7 @@ export class HttpSyncTransport implements SyncTransport {
           if (held.has(sp.lineId)) continue
           const cells = [sp.cellId, ...sp.pieceIds]
           const base = this.state.cells[sp.lineId]
-          const lane = sp.lanes.find((l) => (base?.laneId && l.laneId === base.laneId) || (!!base?.targetLang && l.targetLang === base.targetLang)) ?? (sp.lanes.length === 1 ? sp.lanes[0] : undefined)
+          const lane = this.ownLane(base, sp.lanes)
           cells.forEach((cellId, i) => {
             const lineId = lineIdOf(fileId, cellId)
             const commitId = lane?.commitIds[i] ?? null
@@ -1547,6 +1564,21 @@ export class HttpSyncTransport implements SyncTransport {
           })
           const sameKind = sp.pieceIds.filter((_, i) => sp.pieces[i + 1]!.kind === sp.pieces[0]!.kind)
           if (sameKind.length > 0) castSplits.push({ cellId: sp.cellId, sameKindAsFirst: sameKind })
+        }
+        for (const a of already) {
+          if (held.has(a.lineId)) continue
+          const base = this.state.cells[a.lineId]
+          const kindOf = (cellId: string) => quotePieces(plain(fresh.get(cellId)?.value ?? '')).pieces[0]?.kind
+          for (const cellId of [a.cellId, ...a.pieceIds]) {
+            const lineId = lineIdOf(fileId, cellId)
+            if (!fresh.has(cellId)) continue
+            const targets = read.rows.filter((r) => r.side === 'target' && r.cellId === cellId)
+            const row = this.ownLane(base, targets.map((r) => ({ ...r, laneId: r.laneId ?? null, targetLang: r.targetLang ?? '' })))
+            splitDone.set(lineId, row ? { text: plain(row.value), head: row.eventId } : { text: '', head: null })
+          }
+          // The voice copy only fills pieces that have none, so asking again is harmless
+          const sameKind = a.pieceIds.filter((c) => kindOf(c) !== undefined && kindOf(c) === kindOf(a.cellId))
+          if (sameKind.length > 0) castSplits.push({ cellId: a.cellId, sameKindAsFirst: sameKind })
         }
         break
       }
@@ -1559,7 +1591,7 @@ export class HttpSyncTransport implements SyncTransport {
         this.state.cells[lineId] = { ...c, target: done.text, targetEventId: done.head, validated: false, ...(done.head ? { lastEditor: me, aiDrafted: false } : {}) }
         made.set(lineId, { head: done.head, target: phone?.splitTarget ?? done.text })
         // The line left as the split made it shows what the server made (it may have kept or divided differently)
-        if (phone && (phone.splitTarget === undefined || phone.target === phone.splitTarget)) remote.push({ line: { id: lineId, target: done.text, splitTarget: undefined, validations: [] } as unknown as Line, by: '' })
+        if (phone && phone.splitTarget !== undefined && phone.target === phone.splitTarget) remote.push({ line: { id: lineId, target: done.text, splitTarget: undefined, validations: [] } as unknown as Line, by: '' })
         else remote.push({ line: { id: lineId, splitTarget: undefined } as unknown as Line, by: '' })
       }
       // Narration after narration keeps the line's voice on every lane (the website's split-casts, AQU-2101)

@@ -575,16 +575,56 @@ describe("every whole-take download has the stall limit and the retry, for every
     expect([...await joiner]).toEqual([...file])
   })
 
-  it("a body that stops arriving fails after 20 s of nothing, for the joiner too — it never hangs", async () => {
+  it("a body that stops arriving is carried on from its last byte a few times, then fails, for the joiner too — it never hangs", async () => {
     vi.useFakeTimers()
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => stalledAfter(file.slice(0, 100), init?.signal, file.length))
+    let calls = 0
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => { calls += 1; return stalledAfter(file.slice(0, 100), init?.signal, file.length) })
     const starter = fetchCellAudio(args)
     const joiner = fetchCellAudio(args)
     const s = expect(starter).rejects.toMatchObject({ name: "RequestTimeoutError", kind: "stall" })
     const j = expect(joiner).rejects.toMatchObject({ name: "RequestTimeoutError", kind: "stall" })
-    await vi.advanceTimersByTimeAsync(20_100)
+    // 20 s of nothing, then three tries from its last byte (after 1, 4 and 4 s), each 20 s of nothing.
+    await vi.advanceTimersByTimeAsync(20_000 + 1_000 + 20_000 + 4_000 + 20_000 + 4_000 + 20_100)
     await s
     await j
+    expect(calls).toBe(4)
+  })
+
+  it("a body that drops part-way carries on from its last byte (a range), and every byte arrives once", async () => {
+    vi.useFakeTimers()
+    const ranges: (string | null)[] = []
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const range = new Headers(init?.headers).get("Range")
+      ranges.push(range)
+      if (!range) {
+        const body = new ReadableStream<Uint8Array>({
+          start(c) { c.enqueue(file.slice(0, 120)) },
+          pull(c) { c.error(new TypeError("network error")) },
+        })
+        return new Response(body, { status: 200, headers: { "Content-Length": String(file.length) } })
+      }
+      const from = Number(/bytes=(\d+)-/.exec(range)![1])
+      return new Response(file.slice(from), { status: 206, headers: { "Content-Length": String(file.length - from) } })
+    })
+    const got = fetchCellAudio(args)
+    await vi.advanceTimersByTimeAsync(1_100)
+    expect([...await got]).toEqual([...file])
+    expect(ranges).toEqual([null, "bytes=120-"])
+  })
+
+  it("a body that ends short of its length is carried on from its last byte, never kept short", async () => {
+    vi.useFakeTimers()
+    const ranges: (string | null)[] = []
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const range = new Headers(init?.headers).get("Range")
+      ranges.push(range)
+      if (!range) return new Response(file.slice(0, 200), { status: 200, headers: { "Content-Length": String(file.length) } })
+      return new Response(file.slice(200), { status: 206, headers: { "Content-Length": String(file.length - 200) } })
+    })
+    const got = fetchCellAudio(args)
+    await vi.advanceTimersByTimeAsync(1_100)
+    expect([...await got]).toEqual([...file])
+    expect(ranges).toEqual([null, "bytes=200-"])
   })
 })
 

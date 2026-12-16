@@ -10,7 +10,7 @@
 import { HOLD_PATIENCE_MS } from "./hold-rules"
 import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
 import { TakeTooLargeError } from "./read-capped"
-import { fetchWithTimeout, type FetchTimeoutOptions } from "@/lib/sync/fetch-timeout"
+import { fetchWithTimeout, isNetworkFailure, waitForOnline, type FetchTimeoutOptions } from "@/lib/sync/fetch-timeout"
 // AQU-2086: the id convention lives in db/shared so the Agent API's LinkMedia
 // compile step (sync-worker) mints the same cell-seeded ids the recorder does.
 import { audioIdSeededWith, buildAudioId } from "../../../db/shared/audio-id"
@@ -392,6 +392,11 @@ export const WHOLE_TAKE_LIMITS = {
 
 const wholeTakeFetch = (url: string, init: RequestInit): Promise<Response> => fetchWithTimeout(url, init, WHOLE_TAKE_LIMITS)
 
+/** A whole-take download that drops or stalls part-way (or whose body ends
+ *  short of its length) carries on from its last byte this many times in a
+ *  row without a byte arriving, before it fails. */
+const WHOLE_TAKE_RESUMES = 3
+
 /** Fetch an uploaded audio blob back from sync-worker. Returns the raw
  *  bytes; the caller wraps them in a Blob for the <audio> element. */
 export function fetchCellAudio(args: FetchCellAudioArgs): Promise<Uint8Array> {
@@ -507,6 +512,20 @@ async function runWhole(d: WholeDownload, args: FetchCellAudioArgs): Promise<Uin
     }
   }
   let parts: Uint8Array[] | null = null
+  // Carrying on after a drop part-way: tries in a row with no byte gained.
+  let resumes = 0
+  let gotAtResume = -1
+  const mayResume = (): boolean => {
+    if (d.drop.signal.aborted || !d.buf || parts || told == null || d.got >= told) return false
+    if (d.got > gotAtResume) resumes = 0
+    gotAtResume = d.got
+    resumes += 1
+    return resumes <= WHOLE_TAKE_RESUMES
+  }
+  const resumeWait = async () => {
+    await waitForOnline(d.drop.signal, 60_000).catch(() => {})
+    await new Promise<void>((r) => setTimeout(r, WHOLE_TAKE_LIMITS.retryDelaysMs[Math.min(resumes, WHOLE_TAKE_LIMITS.retryDelaysMs.length) - 1] ?? 1_000))
+  }
   for (;;) {
     if (d.aside > 0) {
       // (Re-check review, finding 5): its stop-listener goes with the wait.
@@ -568,11 +587,22 @@ async function runWhole(d: WholeDownload, args: FetchCellAudioArgs): Promise<Uin
         for (const p of parts) { out.set(p, i); i += p.byteLength }
         return out
       }
-      // Ended short of its length: what came is all there is.
+      // Ended short of its length: carried on from its last byte; when that
+      // brings nothing more, what came is all there is.
+      if (told != null && d.got < told && mayResume()) {
+        await resumeWait()
+        continue
+      }
       return d.got === d.buf!.length ? d.buf! : d.buf!.slice(0, d.got)
     } catch (e) {
       // Stood aside for a window read: it carries on when that is read.
       if (request.signal.aborted && !d.drop.signal.aborted) continue
+      // Dropped or stalled part-way: carried on from its last byte (the
+      // request's own retries cover only a failure before the answer).
+      if (isNetworkFailure(e) && mayResume()) {
+        await resumeWait()
+        continue
+      }
       throw e
     } finally {
       d.drop.signal.removeEventListener("abort", onDrop)

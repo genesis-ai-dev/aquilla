@@ -740,6 +740,9 @@ export const audio = defineNamespace({
     "audio.elevenLabs.pausePreviewAriaLabel": "Pause the preview of {name}",
     "audio.elevenLabs.selectVoiceAriaLabel": "Use {name}",
     "audio.elevenLabs.modelLabel": "Model",
+    "audio.elevenLabs.modelProject": "Project's model ({model})",
+    "audio.elevenLabs.projectModelLabel": "ElevenLabs model",
+    "audio.elevenLabs.projectModelHelp": "Every ElevenLabs voice in this project speaks with this model. A voice can choose its own under Adjust.",
     "audio.elevenLabs.modelMultilingualV2": "Most natural; best for long narration",
     "audio.elevenLabs.modelV4": "Most emotive; reads tags like [whispers]",
     "audio.elevenLabs.modelV3": "Expressive delivery; reads tags like [whispers]",
@@ -783,6 +786,8 @@ export const audio = defineNamespace({
     "audio.inspector.scopeVoice": "All {name} lines",
     "audio.inspector.expressiveness": "Expressiveness",
     "audio.inspector.closeness": "Stay close to voice",
+    "audio.inspector.characterVoice": "{name}'s voice",
+    "audio.inspector.characterVoiceNote": "Used whenever a line is changed into {name}'s voice. Regenerate to hear it on this line.",
     "audio.inspector.tags": "Tags on this line",
     "audio.inspector.otherTag": "Other…",
     "audio.inspector.otherTagAriaLabel": "A tag of your own",
@@ -3461,6 +3466,18 @@ export const audio = defineNamespace({
       "audio.inspector.closeness": {
         description: "Label of a slider in the clip inspector: how closely the speech sticks to the original voice (ElevenLabs 'similarity').",
       },
+      "audio.inspector.characterVoice": {
+        description: "Section title in the clip inspector, shown for a take that was changed into a character's voice: the sliders under it tune that character's voice.",
+        placeholders: {
+          "name": "The character voice's name in the project, e.g. 'Chip'.",
+        },
+      },
+      "audio.inspector.characterVoiceNote": {
+        description: "Note under the character voice's sliders in the clip inspector. 'Regenerate' is the button below that speaks the line again; match its translation.",
+        placeholders: {
+          "name": "The character voice's name in the project, e.g. 'Chip'.",
+        },
+      },
       "audio.inspector.tags": {
         description: "Label above the row of tag chips in the clip inspector. A tag is a delivery direction such as 'whispers' or 'sighs' that the voice performs; it is not part of the translation.",
       },
@@ -3776,6 +3793,18 @@ export const audio = defineNamespace({
       },
       "audio.elevenLabs.modelLabel": {
         description: "Label of the select choosing which ElevenLabs speech model reads the lines.",
+      },
+      "audio.elevenLabs.modelProject": {
+        description: "First option of a voice's model select: the voice has no model of its own and speaks with the one chosen for the whole project.",
+        placeholders: {
+          "model": "The project's ElevenLabs model, by product name, e.g. 'Eleven v3'. Not translated.",
+        },
+      },
+      "audio.elevenLabs.projectModelLabel": {
+        description: "Label of the select in the Voices panel that chooses one ElevenLabs speech model for the whole project. 'ElevenLabs' is a product name.",
+      },
+      "audio.elevenLabs.projectModelHelp": {
+        description: "Help line under the project's ElevenLabs model select. 'Adjust' is the name of the button in a voice's settings that opens its own model and sliders; match its translation.",
       },
       "audio.elevenLabs.modelMultilingualV2": {
         description: "One-line description under the 'Multilingual v2' model option (product name, not translated).",

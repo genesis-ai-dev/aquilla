@@ -45,7 +45,7 @@ import { Pressable, Text, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import type { ProjectStore } from '../../data/store'
 import { lineState, shortRef, type Line } from '../../data/types'
-import { useApp, useDataSaver, useProject } from '../../state/app'
+import { useApp, useDataSaver, useProject, useSession } from '../../state/app'
 import { CommentComposer, LineCommentsBody } from '../comments/LineComments'
 import { Icon } from '../Icon'
 import { Group, Hint, Row } from '../rows'
@@ -57,7 +57,7 @@ export type LineSheetStep = 'target' | 'source' | 'label' | 'labelName' | 'comme
 export type LineSheetHandle = { open(lineId: string, step: LineSheetStep): void }
 
 const LABELS = ['Poetry', 'Narrator', 'Speaker 1', 'Speaker 2', 'Quotation', 'Song', 'Prayer', 'Prophecy', 'Genealogy', 'List', 'Letter']
-const AUDIO_LATER = 'Recording and listening come with the audio work, next.'
+const NO_AUDIO = 'Audio opens once the project has finished loading.'
 const COMPUTER = 'On a computer for now.'
 
 function day(at: number) {
@@ -341,11 +341,7 @@ function TargetMenu({ line, close, go, inEditor }: MenuProps) {
         <Row icon={Layers} title="Details" sub="Context, health, back-translation, issues" disabledWhy={`Line details. ${COMPUTER}`} />
       </Group>
 
-      <Group label="Audio">
-        <Row icon={Headphones} title="Listen" disabledWhy={AUDIO_LATER} />
-        <Row icon={Mic} title="Record audio" disabledWhy={AUDIO_LATER} />
-        <Row icon={Layers} title="Takes" disabledWhy={AUDIO_LATER} />
-      </Group>
+      <AudioRows line={line} close={close} />
 
       <Group label="Select">
         <Row icon={SquareCheck} title="Select this line" onPress={() => close(() => ui.startSelecting(line.id))} />
@@ -391,6 +387,39 @@ function SourceMenu({ line, close, go }: MenuProps) {
       </Group>
       {linesWhy ? <Hint>{linesWhy}</Hint> : null}
     </>
+  )
+}
+
+/**
+ * Listen, Record audio and Takes: the same screens as the line card's play and mic (Listen from this line, the
+ * recorder, and the recorder with its Takes sheet open).
+ */
+function AudioRows({ line, close }: { line: Line; close: (then?: () => void) => void }) {
+  const session = useSession()
+  const router = useRouter()
+  const audio = session.audio
+  const takes = audio ? audio.takes(line.id) : []
+  const recordWhy = !audio ? NO_AUDIO : audio.canRecord ? undefined : 'Recording is for Contributors and up.'
+  return (
+    <Group label="Audio">
+      <Row
+        icon={Headphones}
+        tone="audio"
+        title="Listen"
+        sub={audio?.playing(line.id) ? 'From this line on' : 'No recording of this line yet'}
+        disabledWhy={!audio ? NO_AUDIO : undefined}
+        onPress={() => close(() => router.push({ pathname: '/listen', params: { lineId: line.id } }))}
+      />
+      <Row icon={Mic} tone="audio" title="Record audio" disabledWhy={recordWhy} onPress={() => close(() => router.push({ pathname: '/record/[lineId]', params: { lineId: line.id } }))} />
+      <Row
+        icon={Layers}
+        tone="audio"
+        title="Takes"
+        right={takes.length ? String(takes.length) : undefined}
+        disabledWhy={!audio ? NO_AUDIO : undefined}
+        onPress={() => close(() => router.push({ pathname: '/record/[lineId]', params: { lineId: line.id, takes: '1' } }))}
+      />
+    </Group>
   )
 }
 

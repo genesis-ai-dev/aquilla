@@ -5,7 +5,7 @@ import type { OrgSummary } from "@/lib/frontier/orgs"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { serverReachability } from "@/lib/offline/server-reachability"
 import { isJwtExpired } from "@/lib/frontier/auth"
-import { rememberOrgDirectory, type CachedGuestOrg } from "@/lib/offline/org-directory-cache"
+import { readOrgDirectory, rememberOrgDirectory, type CachedGuestOrg } from "@/lib/offline/org-directory-cache"
 
 /** Desktop: how often the cached (offline) lists retry the server. */
 export const OFFLINE_RETRY_MS = 30_000
@@ -85,6 +85,12 @@ export function useOfflineOrgSync({
       confirm = setTimeout(() => {
         confirm = null
         if (serverReachability.current() !== false) return
+        // Only with a saved copy behind it. The offline view is the cached
+        // lists: with none saved (the directory never settled online), the
+        // next failed retry has nothing to fall back to and swaps it for an
+        // error card — and an expired token for a sign-in page that can't
+        // work offline. Staying on the server's view is the lesser failure.
+        if (!username || readOrgDirectory(username) == null) return
         offlineSinceRef.current = null
         enterOfflineView(guestOrgs)
       }, Math.max(0, since + OFFLINE_CONFIRM_MS - Date.now()))
@@ -105,7 +111,7 @@ export function useOfflineOrgSync({
       unsubscribe()
       cancel()
     }
-  }, [jwt, jwtExpired, offline, loadedOnline, guestOrgs, enterOfflineView])
+  }, [username, jwt, jwtExpired, offline, loadedOnline, guestOrgs, enterOfflineView])
 
   // Leave the cached lists once the server answers again. The change event
   // covers a reconnect; the timer covers a failure the probe never saw (a blip

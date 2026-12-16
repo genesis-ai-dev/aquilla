@@ -53,8 +53,16 @@ export function OrgRouteGate() {
   // its requests would fail — the offline view is the better landing then.
   // Desktop only: the web never goes offline here, and tracking it costs every
   // org navigation a second render.
+  // Recorded only once the directory has settled too: `offline` waits for both
+  // lists, so while the cached org list is showing and the directory is still
+  // pending it reads false — recording then would mark a page opened offline
+  // (a reload or deep link with no connection) as one that loaded online, and
+  // it would never be redirected.
   const [onlinePath, setOnlinePath] = useState<string | null>(null)
-  if (isTauriRuntime() && !offline && !isLoading && !error && jwt && onlinePath !== location.pathname) {
+  if (
+    isTauriRuntime() && !offline && !isLoading && !accessibleProjectsLoading && !error && jwt
+    && onlinePath !== location.pathname
+  ) {
     setOnlinePath(location.pathname)
   } else if (offline && onlinePath != null && onlinePath !== location.pathname) {
     setOnlinePath(null)

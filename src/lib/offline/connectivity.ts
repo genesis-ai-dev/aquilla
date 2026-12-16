@@ -144,7 +144,15 @@ function watchConnectivity(): void {
       import("@tauri-apps/api/core"),
       import("@tauri-apps/api/event"),
     ])
-    await ensureProbeUrl()
+    // A failed hand-off must not keep us from listening and reading Rust's
+    // value: it may already hold a URL from an earlier hand-off (a hot bundle
+    // on an older shell), and a reading stuck at Unknown sends an expired
+    // offline session to sign-in. The failure is rethrown afterwards, so the
+    // retry below still retries the hand-off.
+    const handOffError = await ensureProbeUrl().then(
+      () => null,
+      (error: unknown) => error ?? new Error("set_connectivity_probe_url failed"),
+    )
     // Once only: a retry after a failed `get_connectivity` must not stack a
     // second listener on the first.
     if (!listening) {
@@ -152,6 +160,7 @@ function watchConnectivity(): void {
       listening = true
     }
     publishConnectivity((await invoke<boolean | null>("get_connectivity")) ?? null)
+    if (handOffError != null) throw handOffError
     watchRetryMs = 0
   })().catch(() => {
     // Same degradation as useConnectivity: unknown until a retry succeeds.

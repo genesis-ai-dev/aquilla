@@ -187,6 +187,22 @@ describe("OrgRouteGate (AQU-790 guest orgs)", () => {
     expect(screen.getByTestId("location")).toHaveTextContent("/orgs/7/projects")
   })
 
+  // An offline launch: the cached org list lands before the directory
+  // settles, and `offline` waits for both. The page shown in that gap never
+  // loaded online, so it must not be kept once the view turns offline.
+  it("redirects a server-only page opened while the directory was still pending offline", () => {
+    tauri.on = true
+    orgContext.orgs = [{ id: 7 }]
+    orgContext.accessibleProjectsLoading = true
+    const { rerender } = renderGate("/orgs/7/settings")
+
+    orgContext.accessibleProjectsLoading = false
+    orgContext.offline = true
+    rerender(gateTree("/orgs/7/settings"))
+    expect(screen.queryByText("ORG SETTINGS")).not.toBeInTheDocument()
+    expect(screen.getByTestId("location")).toHaveTextContent("/orgs/7/projects")
+  })
+
   it("keeps the org index and projects routes when offline", () => {
     orgContext.orgs = [{ id: 7 }]
     orgContext.offline = true

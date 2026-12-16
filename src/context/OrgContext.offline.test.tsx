@@ -280,6 +280,24 @@ describe("OrgProvider offline fallback (desktop)", () => {
     expect(screen.getByTestId("orgs").textContent).toBe("Acme")
   })
 
+  it("stays on the server's view when the connection drops with nothing remembered", async () => {
+    // The directory never settled online (the AQU-883 state), so nothing was
+    // saved: an offline view from the lists on screen would give way to an
+    // error card on the next failed retry, or to sign-in once the token lapsed.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    listMyOrgs.mockResolvedValue([memberOrg])
+    fetchAccessibleProjects.mockResolvedValue({ ok: false, reason: "unreachable" })
+    reportConnectivity(true)
+    renderProvider()
+    await waitFor(() => expect(screen.getByTestId("projects-error").textContent).not.toBe("none"))
+    expect(readOrgDirectory("anna")).toBeNull()
+
+    reportConnectivity(false)
+    await act(async () => { await vi.advanceTimersByTimeAsync(OFFLINE_CONFIRM_MS * 2) })
+    expect(screen.getByTestId("offline").textContent).toBe("no")
+    expect(screen.getByTestId("orgs").textContent).toBe("Acme")
+  })
+
   it("ignores a probe blip that recovers before the switch is confirmed", async () => {
     // One missed poll on flaky Wi-Fi must not swap the view (and, through
     // OrgRouteGate, the page) out from under the user.

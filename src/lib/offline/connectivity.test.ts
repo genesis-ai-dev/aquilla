@@ -116,6 +116,35 @@ describe("a failed probe-URL hand-off", () => {
     }
   })
 
+  it("does not stop the desktop watcher reading and listening, and retries the hand-off", async () => {
+    // The watcher used to await the hand-off before anything else, so a
+    // refused hand-off left connectivity unknown even when Rust had a reading.
+    tauriRuntime = true
+    let refuse = true
+    let handOffs = 0
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "set_connectivity_probe_url") {
+        handOffs += 1
+        if (refuse) throw new Error("refused")
+      }
+      return true
+    })
+    try {
+      const fresh = await freshModule()
+      const { result } = renderHook(() => fresh.useDesktopConnectivity())
+      // Read while every hand-off is still being refused.
+      await waitFor(() => expect(result.current).toBe(true))
+      expect(listen).toHaveBeenCalledWith("connectivity://changed", expect.any(Function))
+      const refused = handOffs
+      refuse = false
+      await waitFor(() => expect(handOffs).toBeGreaterThan(refused))
+      // The retry doesn't stack a second listener.
+      expect(listen).toHaveBeenCalledTimes(1)
+    } finally {
+      invoke.mockImplementation(async () => true)
+    }
+  })
+
   it("does not stop isOnline asking Rust", async () => {
     tauriRuntime = true
     invoke.mockImplementation(failHandOff)

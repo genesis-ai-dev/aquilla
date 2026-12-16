@@ -166,11 +166,14 @@ import { warmFileDubs } from "@/lib/audio/warm-dubs"
 import { effectiveSourceText, projectedSourceValue, sourceCommitFields } from "@/lib/cell-text"
 import {
   editorCellHref,
+  editorCommentHref,
   focusedCommentFromSearchParams,
   openCommentsCellFromSearchParams,
   resolveDeepLinkLaneSelection,
   searchWithoutCommentDeepLink,
 } from "./project-workspace-lane-deeplink"
+import { commentWalkPosition, stepCommentWalk } from "@/lib/comments/comment-walk"
+import { getCommentWalk, useCommentWalk } from "@/hooks/useCommentWalk"
 import {
   restoreMayPark, stepPendingScroll, viewMayPark,
   type PendingCellScroll, type PendingScrollAttempt,
@@ -1828,6 +1831,26 @@ export function ProjectWorkspace() {
     if (nextSearch === current.search) return
     navigate(`${current.pathname}${nextSearch}${current.hash}`, { replace: true })
   }, [navigate])
+  // AQU-2956: stepping the comment list the reader opened this thread from.
+  // The position is derived from the focused comment in the address, not held
+  // as state, so a step is one navigate() and the existing `&comments=1`
+  // effect above reopens the drawer on the new cell — the same path a click in
+  // the list takes, which is why a stop in another file works for free.
+  const commentWalk = useCommentWalk()
+  const focusedCommentId = focusedCommentFromSearchParams(searchParams)
+  const commentWalkAt = useMemo(
+    () => commentWalkPosition(commentWalk, focusedCommentId),
+    [commentWalk, focusedCommentId],
+  )
+  // Reads the walk through `getCommentWalk` so this callback keeps one identity
+  // across a walk being replaced; `focusedCommentId` is the only input that has
+  // to be fresh.
+  const stepCommentPanel = useCallback((delta: -1 | 1) => {
+    if (!projectId) return
+    const stop = stepCommentWalk(getCommentWalk(), focusedCommentId, delta)
+    if (!stop) return
+    navigate(editorCommentHref(projectId, stop.fileId, stop.cellId, stop.commentId))
+  }, [projectId, focusedCommentId, navigate])
   // Phase 0.5 deterministic "Check file" (agentic-harness strategy §4, no
   // LLM). Findings are session-local: held here, never persisted or synced.
   const [checkOpen, setCheckOpen] = useState(false)
@@ -22767,7 +22790,9 @@ export function ProjectWorkspace() {
                 currentUsername={currentUsername}
                 mentionRoster={mentionCandidates}
                 mentionRestricted={mentionRestricted}
-                focusCommentId={focusedCommentFromSearchParams(searchParams)}
+                focusCommentId={focusedCommentId}
+                walkPosition={commentWalkAt}
+                onWalkStep={stepCommentPanel}
                 isError={commentsIsError}
                 isLoadingRest={commentsIsLoadingRest}
                 onRetry={() => { void refreshComments() }}

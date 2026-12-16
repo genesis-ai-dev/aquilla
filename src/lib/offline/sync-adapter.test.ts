@@ -3,7 +3,8 @@ import { makeInMemoryAdapter } from "@livestore/adapter-web"
 import { createStorePromise, type Store } from "@livestore/livestore"
 import { schema, tables, events, cellRowId, DEFAULT_LANE_KEY, localLaneKey } from "./schema"
 import { createOfflineSyncAdapter, MAX_FLUSH_BATCH, type MintToken } from "./sync-adapter"
-import { __resetConflictsForTests, getConflicts } from "./conflicts"
+import { __resetConflictsForTests, getConflictDetails, getConflicts } from "./conflicts"
+import { subscribeStaleSiblings } from "@/lib/sync/stale-siblings"
 import { catchUpProject } from "./catch-up"
 import { isProjectUnavailable, resetProjectAccessForTests } from "./project-access"
 import { subscribeToDiscardedOfflineCommits } from "./refused-writes"
@@ -198,10 +199,14 @@ describe("createOfflineSyncAdapter", () => {
     // The flush triggered by onOpen would also fire; give it a tick, then
     // simulate the server's stale rejection arriving over the socket.
     await drainMicrotasks()
+    const heard: unknown[] = []
+    const unsubscribe = subscribeStaleSiblings((entries) => heard.push(...entries))
     ws.receive({ t: "event.stale", id: "q1", reason: "parent mismatch" })
 
     expect(store.query(tables.eventQueue.select().where({ id: "q1" }).first())).toBeUndefined()
     expect(getConflicts().has(cellRowId("proj1", "file1", "GEN 1:1", "target", DEFAULT_LANE_KEY))).toBe(true)
+    expect(heard).toEqual([{ id: "q1", fileId: "file1", cellId: "GEN 1:1" }])
+    unsubscribe()
 
     adapter.close()
   })
@@ -326,11 +331,21 @@ describe("flushNow", () => {
     })
     await drainMicrotasks()
 
+    const heard: unknown[] = []
+    const unsubscribe = subscribeStaleSiblings((entries) => heard.push(...entries))
+
     await adapter.flushNow()
 
     expect(store.query(tables.eventQueue.select().where({ id: "q1" }).first())).toBeUndefined()
     expect(getConflicts().has(cellRowId("proj1", "file1", "GEN 1:1", "target", DEFAULT_LANE_KEY))).toBe(true)
+    // WHY: the editor must hear it, or it keeps the losing text and chains the
+    // cell's next edit on the loser, which is then logged stale too (found in
+    // the desktop app, 2026-12-15).
+    expect(heard).toEqual([{ id: "q1", fileId: "file1", cellId: "GEN 1:1" }])
+    // And the conflict keeps the offline text so the badge can quote it.
+    expect([...getConflictDetails().values()][0]).toMatchObject({ cellId: "GEN 1:1", value: "hola", eventIds: ["q1"] })
 
+    unsubscribe()
     adapter.close()
   })
 

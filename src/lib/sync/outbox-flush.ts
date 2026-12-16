@@ -18,6 +18,9 @@ import {
 import { sanitizeStoredEvents } from "./outbox-sanitize"
 import { dependencyIds, offlineQueueWaitingIds } from "./offline-routing"
 import { orderDependenciesFirst } from "./dependency-order"
+import { notifyStaleSiblings, subscribeStaleSiblings, type StaleSiblingEntry } from "./stale-siblings"
+
+export type { StaleSiblingEntry }
 import { noteRescuedOutcomes } from "./offline-stall-rescue"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { syncWorkerHttpOrigin } from "./sync-worker-url"
@@ -79,11 +82,6 @@ interface PostBody {
   applied?: unknown[]
 }
 
-export interface StaleSiblingEntry {
-  id: string
-  fileId: string | null
-  cellId: string | null
-}
 
 /** AQU-633: an event the server refused with a 403 (non-retryable) and that the
  *  flusher quarantined. Carries the server's `reason` so the UI can tell the
@@ -346,7 +344,6 @@ export type FlushOutboxResult = {
   staleSourceCount: number
 }
 
-type StaleSiblingsListener = (entries: StaleSiblingEntry[]) => void
 /** `sent` is the batch the flush posted, by event id — what a frame alone
  *  does not say about its event (a validation's author and `editEventId`). */
 type AppliedListener = (frames: AppliedEventFrame[], sent: ReadonlyMap<string, OutboxRecord>) => void
@@ -365,7 +362,6 @@ export function subscribeAppliedEvents(listener: AppliedListener): () => void {
   appliedListeners.add(listener)
   return () => { appliedListeners.delete(listener) }
 }
-const staleSiblingsListeners = new Set<StaleSiblingsListener>()
 
 /**
  * Tab-wide stale-sibling notification. `deps.onStaleSiblings` only reaches
@@ -376,10 +372,7 @@ const staleSiblingsListeners = new Set<StaleSiblingsListener>()
  * listeners (subject to the same `shouldSurface` gate) so the workspace can
  * treat stale as a rejection regardless of which caller posted the batch.
  */
-export function subscribeStaleSiblings(listener: StaleSiblingsListener): () => void {
-  staleSiblingsListeners.add(listener)
-  return () => { staleSiblingsListeners.delete(listener) }
-}
+export { subscribeStaleSiblings }
 
 type RejectedListener = (entries: RejectedEntry[]) => void
 const rejectedListeners = new Set<RejectedListener>()
@@ -787,7 +780,7 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
       // caller can deep-link to the affected cells.
       if (shouldSurface()) {
         deps.onStaleSiblings?.(body.stale)
-        for (const listener of staleSiblingsListeners) listener(body.stale)
+        notifyStaleSiblings(body.stale)
       }
     }
     // F5: surface stale-source pins to the caller so a "source changed" hint can appear.

@@ -50,6 +50,7 @@ import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
 import { anyRescuedFromOfflineQueue, isRescuedFromOfflineQueue } from "@/lib/sync/offline-stall-rescue"
 import type { OutboxEventKind, OutboxPayloadFor, OutboxRawEvent } from "@/lib/sync/outbox-types"
 import { dependencyIds, orderDependenciesFirst } from "@/lib/sync/dependency-order"
+import { notifyStaleSiblings } from "@/lib/sync/stale-siblings"
 import { cellRowId, events, localLaneKey, tables, type schema } from "./schema"
 import { markConflict } from "./conflicts"
 import { catchUpProject, sameAsLocal, toCellSyncedArgs, type CatchUpDeps } from "./catch-up"
@@ -173,6 +174,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
   const outbox = options.outbox ?? indexedDbOutbox
   const rescuedRows = createRescuedRows(store, projectId, outbox, (rows) => {
     for (const row of rows) markRowConflict(row)
+    announceStale(rows)
   })
 
   const connectivity = options.connectivity ?? desktopConnectivity
@@ -272,6 +274,20 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
   }
 
   /**
+   * Queued writes the server logged stale, now out of the queue: the editor
+   * drops the losing text and forgets it as the cell's pending head
+   * (ProjectWorkspace's subscribeStaleSiblings) — otherwise every later edit
+   * to the cell chains on the loser and is logged stale too — and a catch-up
+   * lands the winner in the local copy.
+   */
+  function announceStale(rows: readonly { id?: string; fileId: string | null; cellId: string | null }[]): void {
+    const entries = rows.flatMap((row) => (row.id ? [{ id: row.id, fileId: row.fileId, cellId: row.cellId }] : []))
+    if (entries.length === 0) return
+    notifyStaleSiblings(entries)
+    void catchUpNow()
+  }
+
+  /**
    * Whether any frame reports a change its rows don't carry, which a catch-up
    * then fetches (dropped, it left the local copy stale until the next
    * reconnect):
@@ -337,6 +353,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       if (!queued) return
       store.commit(events.eventDequeued({ id: msg.id }))
       markRowConflict(queued)
+      announceStale([queued])
     }
   }
 
@@ -476,6 +493,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
     // and a handful of batched events rather than one per write and per row.
     const dequeued: string[] = []
     const failed: string[] = []
+    const staleRows: EventQueueRow[] = []
     let accepted = 0
     for (const id of ids) {
       // Check stale FIRST: per CLAUDE.md's AD-2 head-CAS contract, a stale
@@ -488,7 +506,10 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       if (stale) {
         dequeued.push(id)
         const row = rowById.get(id)
-        if (row) markRowConflict(row)
+        if (row) {
+          markRowConflict(row)
+          staleRows.push(row)
+        }
         continue
       }
       if (acceptedIds.has(id)) {
@@ -530,7 +551,10 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
     ]
     if (toCommit.length > 0) store.commit(...toCommit)
     if (accepted > 0) recordOfflineUpload(projectId)
-    if (needsCatchUp([...buffered.frames, ...frames])) void catchUpNow()
+    // After the dequeue commit: the catch-up it starts must no longer treat
+    // these cells as protected by a queued edit.
+    if (staleRows.length > 0) announceStale(staleRows)
+    else if (needsCatchUp([...buffered.frames, ...frames])) void catchUpNow()
     return "ok"
   }
 

@@ -37,6 +37,7 @@ import { sourceFileOf } from './server'
 import type { AudioTransport, FileLines, PushResult, ServerLine, SyncTransport } from './transport'
 import { HttpAudioTransport } from './httpAudio'
 import { HttpMediaSetup } from './mediaSetup'
+import { planStructure, type AddedLine, type SourceRow } from './structure'
 import type { FileInfo, Line, OutboxEntry, Person, ProjectData, ProjectPolicy } from './types'
 import type { ProjectDb } from '../sync/projectDb'
 
@@ -51,6 +52,11 @@ type ServerState = {
   files: string[]
   /** Server comment ids this phone already has (others' new comments are the ones not in here). */
   commentsSeen?: string[]
+  /**
+   * Lines this phone removed that the server took: what the server had and the removal's event, so Undo brings the
+   * same row back (source.cell.restore) instead of making a new one.
+   */
+  removed?: Record<string, { cell: ServerCell; deleteEventId?: string }>
 }
 
 /** What one pull round read, applied to the server state only when the whole round succeeds. */
@@ -729,6 +735,7 @@ class DbServerState implements ServerStateKeeper {
   private savedCursors = new Map<string, string>()
   private savedFiles = ''
   private savedSeen = ''
+  private savedRemoved = ''
   constructor(
     private readonly db: ProjectDb,
     private readonly legacy: KeyValueStorage,
@@ -747,10 +754,18 @@ class DbServerState implements ServerStateKeeper {
     this.savedCursors = new Map(Object.entries(cursors).map(([f, c]) => [f, JSON.stringify(c)]))
     const files = this.db.records.get('serverstate.files')
     const seen = this.db.records.get('serverstate.commentsSeen')
+    const removed = this.db.records.get('serverstate.removed')
     this.savedFiles = files ?? ''
     this.savedSeen = seen ?? ''
+    this.savedRemoved = removed ?? ''
     if (!files && Object.keys(cells).length === 0) return undefined
-    return { cells, cursors, files: files ? (JSON.parse(files) as string[]) : [], commentsSeen: seen ? (JSON.parse(seen) as string[]) : undefined }
+    return {
+      cells,
+      cursors,
+      files: files ? (JSON.parse(files) as string[]) : [],
+      commentsSeen: seen ? (JSON.parse(seen) as string[]) : undefined,
+      ...(removed ? { removed: JSON.parse(removed) as ServerState['removed'] } : {}),
+    }
   }
   save(state: ServerState) {
     const changed: { lineId: string; data: unknown }[] = []
@@ -774,6 +789,8 @@ class DbServerState implements ServerStateKeeper {
     if (files !== this.savedFiles) records.push({ key: 'serverstate.files', value: (this.savedFiles = files) })
     const seen = JSON.stringify(state.commentsSeen ?? [])
     if (seen !== this.savedSeen) records.push({ key: 'serverstate.commentsSeen', value: (this.savedSeen = seen) })
+    const gone = JSON.stringify(state.removed ?? {})
+    if (gone !== (this.savedRemoved || '{}')) records.push({ key: 'serverstate.removed', value: (this.savedRemoved = gone) })
     this.db.saveServerState(changed, removed, cursors, records)
   }
 }
@@ -970,13 +987,22 @@ export class HttpSyncTransport implements SyncTransport {
     const votedOn = new Map<string, { editId: string; words: string }>()
     const now = Date.now()
 
+    // 0. New, removed and brought-back lines and changed sources first (data/structure.ts): a new line's words and
+    // validation below need its row on the server
+    const held = await this.pushStructure(entries, me, now, refused)
+
     // 1. Waiting changes, one batch per file (each file's events need a token for that file)
     const byFile = new Map<string, { entry: OutboxEntry; events: Record<string, unknown>[]; headMoved: boolean; sentHead: string | null }[]>()
     for (const entry of entries) {
+      if (held.has(entry.lineId)) continue
       const base = this.state.cells[entry.lineId]
+      if (!entry.line) {
+        // Removed: sent above (or never on the server)
+        accepted[entry.lineId] = 1
+        continue
+      }
       if (!base) {
-        // A line the server doesn't have (added on the phone): adding lines is not sent from a phone yet
-        refused.push({ lineId: entry.lineId, reason: 'New lines are added from a computer for now.' })
+        refused.push({ lineId: entry.lineId, reason: 'the phone couldn’t tell the server where this new line goes.' })
         continue
       }
       // Someone else's edit of this line reached the server after this change was made over the old words
@@ -1052,6 +1078,8 @@ export class HttpSyncTransport implements SyncTransport {
               lastEditor: commit ? me : base.lastEditor,
               aiDrafted: commit ? line.isAiDraft : base.aiDrafted,
               validated: onlyVote || item.headMoved || newer ? base.validated : line.validations.length > 0,
+              hidden: line.isHidden,
+              ...(line.label?.trim() ? { label: line.label.trim() } : { label: undefined }),
               commentIds,
               commentSigs: Object.fromEntries(line.comments.filter((c) => commentIds.includes(c.id)).map((c) => [c.id, commentSig(c)])),
             }
@@ -1097,6 +1125,159 @@ export class HttpSyncTransport implements SyncTransport {
     }
     this.save()
     return { accepted, remote, refused, mine, conflicts: conflicts.map((c) => ({ ...c, theirs: this.serverLine(c.lineId) })) }
+  }
+
+  /**
+   * The line structure changes in `entries` (data/structure.ts), file by file: a fresh read of the file's rows, the
+   * website's events made from it, sent as one batch. A re-point or removal that went stale (someone changed the
+   * rows around it at the same moment) is planned again from a new read once, as the website's
+   * rebaseStaleCellStructureEvents does. Returns the lines whose change wasn't sent (refused, with the reason).
+   */
+  private async pushStructure(entries: OutboxEntry[], me: string, now: number, refused: NonNullable<PushResult['refused']>): Promise<Set<string>> {
+    const held = new Set<string>()
+    const refuse = (lineId: string, reason: string) => {
+      held.add(lineId)
+      refused.push({ lineId, reason })
+    }
+    const removedState = (this.state.removed ??= {})
+    // The newest line order of each chapter (OutboxEntry.order; the highest orderSeq wins)
+    const orders = new Map<string, { seq: number; lineIds: string[] }>()
+    entries.forEach((e, i) => {
+      if (!e.order) return
+      const seq = e.orderSeq ?? i - entries.length
+      const had = orders.get(e.order.chapterId)
+      if (!had || seq >= had.seq) orders.set(e.order.chapterId, { seq, lineIds: e.order.lineIds })
+    })
+    const byFile = new Map<string, OutboxEntry[]>()
+    for (const e of entries) {
+      const base = this.state.cells[e.lineId]
+      const structural = !e.line ? !!base : !base || (base.source !== undefined && e.line.source !== base.source)
+      if (!structural) continue
+      if (!e.lineId.includes('|')) {
+        refuse(e.lineId, 'it was added before this phone could send new lines; add it again.')
+        continue
+      }
+      const fileId = base?.fileId ?? splitLineId(e.lineId).fileId
+      if (!this.state.files.includes(fileId)) {
+        refuse(e.lineId, 'its file isn’t on this phone any more.')
+        continue
+      }
+      byFile.set(fileId, [...(byFile.get(fileId) ?? []), e])
+    }
+    // Ids asked for by the waiting changes (when each was queued), so a send retried after a dropped answer is the same
+    for (const [fileId, list] of byFile) {
+      const seed = `${me}|${this.projectId}|${fileId}|structure|${list.map((e) => `${e.lineId}@${e.queuedAt}`).join(',')}`
+      const stamp = Math.min(...list.map((e) => e.queuedAt))
+      for (let attempt = 1; ; attempt++) {
+        const read = await this.server.fileCells(this.projectId, fileId)
+        const rows: SourceRow[] = read.rows
+          .filter((r) => r.side === 'source')
+          .map((r) => ({ cellId: r.cellId, anchorCellId: r.anchorCellId ?? null, eventId: r.eventId, sequenceIndex: r.sequenceIndex ?? null, type: r.type }))
+        const live = new Set(rows.map((r) => r.cellId))
+        const removed = new Set<string>()
+        const added = new Map<string, AddedLine>()
+        const sourceEdits = new Map<string, string>()
+        for (const e of list) {
+          const { cellId } = splitLineId(e.lineId)
+          if (!e.line) {
+            if (live.has(cellId)) removed.add(cellId)
+            continue
+          }
+          const tomb = removedState[e.lineId]
+          if (!live.has(cellId)) {
+            const from = e.line.splitFrom ? this.state.cells[e.line.splitFrom] : undefined
+            added.set(cellId, {
+              value: e.line.source,
+              ...(e.line.splitFrom ? { splitFrom: splitLineId(e.line.splitFrom).cellId, type: from?.sourceType ?? null } : {}),
+              ...(tomb ? { restore: { ...(tomb.deleteEventId ? { deleteEventId: tomb.deleteEventId } : {}), anchorCellId: tomb.cell.anchorCellId ?? null, head: tomb.cell.sourceEventId } } : {}),
+            })
+          } else if (this.state.cells[e.lineId]?.source !== undefined && e.line.source !== this.state.cells[e.lineId]!.source) {
+            sourceEdits.set(cellId, e.line.source)
+          }
+        }
+        const fileOrders = [...orders.values()].map((o) => o.lineIds.filter((id) => id.startsWith(`${fileId}|`)).map((id) => splitLineId(id).cellId)).filter((o) => o.length > 0)
+        const plan = planStructure({
+          projectId: this.projectId,
+          fileId,
+          author: me,
+          now,
+          rows,
+          removed,
+          added,
+          sourceEdits,
+          orders: fileOrders,
+          newId: (key) => stableId(stamp, `${seed}|${attempt}|${key}`),
+        })
+        for (const cellId of plan.unplaced) refuse(lineIdOf(fileId, cellId), 'the phone couldn’t tell the server where this new line goes.')
+        const result = plan.events.length ? await this.sendBatch(fileId, plan.events) : { rejected: [], stale: [] }
+        if (result.rejected.length > 0) {
+          const bad = result.rejected[0]!
+          const why = bad.status === 403 ? 'your role here does not allow it.' : bad.reason ? `${bad.reason}.` : 'it could not be applied.'
+          for (const e of list) if (!held.has(e.lineId)) refuse(e.lineId, why)
+          break
+        }
+        if (result.stale.length > 0) {
+          if (attempt < 2) continue
+          for (const e of list) if (!held.has(e.lineId)) refuse(e.lineId, 'the lines around it changed on the server at the same moment. Try it again.')
+          break
+        }
+        // Taken: the phone's copy of the server now has the new rows, without the removed ones. A row an earlier send
+        // already made or removed (its answer lost on the way) counts the same.
+        const sibling = Object.values(this.state.cells).find((c) => c.fileId === fileId)
+        const rowOf = new Map(rows.map((r) => [r.cellId, r]))
+        for (const e of list) {
+          const lineId = e.lineId
+          const { cellId } = splitLineId(lineId)
+          if (held.has(lineId)) continue
+          if (!e.line) {
+            const cell = this.state.cells[lineId]
+            const d = plan.deletes.get(cellId)
+            if (cell) removedState[lineId] = { cell: d ? { ...cell, sourceEventId: d.head, anchorCellId: d.anchorCellId } : cell, ...(d ? { deleteEventId: d.eventId } : {}) }
+            delete this.state.cells[lineId]
+            continue
+          }
+          if (this.state.cells[lineId]) continue
+          const head = plan.heads.get(cellId) ?? rowOf.get(cellId)?.eventId ?? null
+          const anchorCellId = plan.anchors.get(cellId) ?? rowOf.get(cellId)?.anchorCellId ?? null
+          const tomb = removedState[lineId]
+          if (tomb) {
+            this.state.cells[lineId] = { ...tomb.cell, sourceEventId: head, anchorCellId }
+            delete removedState[lineId]
+            continue
+          }
+          this.state.cells[lineId] = {
+            fileId,
+            cellId,
+            target: '',
+            targetEventId: null,
+            sourceEventId: head,
+            targetLang: sibling?.targetLang ?? '',
+            laneId: sibling?.laneId ?? null,
+            validated: false,
+            hidden: false,
+            source: e.line.source,
+            anchorCellId,
+            sequenceIndex: plan.sequence.get(cellId) ?? rowOf.get(cellId)?.sequenceIndex ?? null,
+            sourceType: added.get(cellId)?.type ?? rowOf.get(cellId)?.type ?? null,
+            commentIds: [],
+            commentSigs: {},
+          }
+        }
+        for (const [cellId, value] of sourceEdits) {
+          const lineId = lineIdOf(fileId, cellId)
+          if (this.state.cells[lineId]) this.state.cells[lineId] = { ...this.state.cells[lineId]!, source: value }
+        }
+        // Every row a create, commit or re-point moved: its new head and anchor
+        for (const [cellId, head] of plan.heads) {
+          const lineId = lineIdOf(fileId, cellId)
+          const c = this.state.cells[lineId]
+          if (c && (c.sourceEventId !== head || c.anchorCellId !== plan.anchors.get(cellId))) this.state.cells[lineId] = { ...c, sourceEventId: head, anchorCellId: plan.anchors.get(cellId) ?? null }
+        }
+        break
+      }
+    }
+    if (byFile.size > 0) this.save()
+    return held
   }
 
   private async sendBatch(fileId: string, events: Record<string, unknown>[], retried = false): Promise<{ rejected: { id: string; status: number; reason: string }[]; stale: { id: string }[] }> {

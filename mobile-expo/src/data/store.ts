@@ -10,7 +10,8 @@ import type { ProjectDb } from '../sync/projectDb'
 import { atLeast } from './server'
 import { uuidv7, within } from './net'
 import type { PushResult, SyncTransport } from './transport'
-import { splitLineId } from './cells'
+import { lineIdOf, splitLineId } from './cells'
+import { splitAtQuotes as quotePieces } from '@/lib/cells/quote-split'
 import {
   defaultSettings,
   lineRef,
@@ -938,7 +939,8 @@ export class ProjectStore {
     if (!this.can('changeLines')) return { ok: false, reason: this.whyNot('changeLines') }
     const line = this.mustLine(lineId)
     const ch = this.chapter(line.chapterId)
-    const id = newId(`${ch.id}.added`)
+    // The server's shape of line id (file | cell), so the new row is sent with this id (data/structure.ts)
+    const id = lineIdOf(ch.fileId, uuidv7(this.now()))
     this.record(`Inserted a line ${where} ${this.refOf(line)}`, [id], ch.id)
     const added: Line = {
       id,
@@ -975,21 +977,31 @@ export class ProjectStore {
     return { ok: true }
   }
 
-  /** Splits the source at its first quotation, into the words before it and the quotation itself. */
+  /**
+   * Split at quotes, as the website does it (quote-split.ts, AQU-1759): the source splits at its top-level quotation
+   * marks into narration and speech; the line keeps its id and becomes the first piece, each later piece is a new
+   * line after it. Its translation is divided the same way when it splits into the same pieces, else kept whole on
+   * the first piece; either way its validation is cleared (what was approved was the whole line).
+   */
   splitAtQuotes(lineId: string): Result {
     if (!this.can('changeLines')) return { ok: false, reason: this.whyNot('changeLines') }
     const line = this.mustLine(lineId)
-    const at = line.source.search(/[“"]/)
-    if (at <= 0) return { ok: false, reason: 'This line has no quotation to split at.' }
+    const { pieces, refusal } = quotePieces(line.source)
+    if (pieces.length < 2) return { ok: false, reason: 'This line has no quotation to split at.' }
+    if (refusal) return { ok: false, reason: 'Splitting here would cut the line’s markup in half, so it stays one line.' }
+    const own = quotePieces(line.target)
+    const divided = !!line.target.trim() && own.refusal === null && own.pieces.length === pieces.length && own.pieces.every((p, i) => p.kind === pieces[i]!.kind)
     const ch = this.chapter(line.chapterId)
-    const id = newId(`${ch.id}.split`)
-    this.record(`Split ${this.refOf(line)} at quotes`, [lineId, id], ch.id)
-    this.data.lines[lineId] = { ...line, source: line.source.slice(0, at).trim(), validations: [] }
-    this.data.lines[id] = { ...line, id, source: line.source.slice(at).trim(), target: '', isAiDraft: false, validations: [], comments: [], history: [], rev: 0 }
-    const i = ch.lineIds.indexOf(lineId) + 1
-    const order = [...ch.lineIds.slice(0, i), id, ...ch.lineIds.slice(i)]
+    const ids = pieces.slice(1).map(() => lineIdOf(ch.fileId, uuidv7(this.now())))
+    this.record(`Split ${this.refOf(line)} at quotes`, [lineId, ...ids], ch.id)
+    this.data.lines[lineId] = { ...line, source: pieces[0]!.text, ...(divided ? { target: own.pieces[0]!.text } : {}), validations: [] }
+    ids.forEach((id, i) => {
+      this.data.lines[id] = { ...line, id, source: pieces[i + 1]!.text, target: divided ? own.pieces[i + 1]!.text : '', isAiDraft: false, validations: [], comments: [], commentsResolved: false, history: [], label: undefined, splitFrom: lineId, conflict: undefined, remoteChange: undefined, rev: 0 }
+    })
+    const at = ch.lineIds.indexOf(lineId) + 1
+    const order = [...ch.lineIds.slice(0, at), ...ids, ...ch.lineIds.slice(at)]
     this.data.chapters[ch.id] = { ...ch, lineIds: order }
-    this.changed([lineId, id], { chapterId: ch.id, lineIds: order })
+    this.changed([lineId, ...ids], { chapterId: ch.id, lineIds: order })
     return { ok: true }
   }
 

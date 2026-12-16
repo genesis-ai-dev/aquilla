@@ -21,6 +21,8 @@ export type CellRow = {
   validated: boolean
   aiDrafted?: boolean
   sequenceIndex?: number | null
+  /** The source row this one follows in the file (the anchor chain); null for the first. */
+  anchorCellId?: string | null
   hidden?: boolean
   /** The cell's extra fields; `cast_name` is who speaks it. */
   metadata?: Record<string, unknown> | null
@@ -35,6 +37,12 @@ export type CellRow = {
 export function spanOf(...rows: (CellRow | undefined)[]): { startMs: number; endMs: number } | undefined {
   for (const r of rows) if (r && typeof r.startMs === 'number' && typeof r.endMs === 'number') return { startMs: r.startMs, endMs: r.endMs }
   return undefined
+}
+
+/** A cell's hand-typed label (metadata.cellLabel on the source row, the website's cell.label.set). */
+export function cellLabel(source: CellRow | undefined): string | undefined {
+  const v = source?.metadata?.cellLabel
+  return typeof v === 'string' && v.trim() ? v.trim() : undefined
 }
 
 /** A cell's speaker (metadata.cast_name), from either side. */
@@ -119,6 +127,16 @@ export type ServerCell = {
   /** The cell's span on the clock as the server has it (timed files). */
   startMs?: number
   endMs?: number
+  /**
+   * The source side as the server had it when the phone last read it: its words, its label (metadata.cellLabel),
+   * where it sits (anchor, order key) and its type. A change the phone makes to these is sent (data/structure.ts);
+   * undefined on copies kept before Dec 16 (then only the label and hiding are compared, against nothing set).
+   */
+  source?: string
+  label?: string
+  anchorCellId?: string | null
+  sequenceIndex?: number | null
+  sourceType?: string | null
   /** Comment ids the server already has. */
   commentIds: string[]
   /** What the server has for each of them (commentSig), to send only real edits, resolves and deletes. */
@@ -203,6 +221,7 @@ export function fileFromRows(meta: FileMeta, rows: CellRow[], comments: CommentR
       commentsResolved: lineComments.some((c) => !c.parentId && !c.deleted) && lineComments.filter((c) => !c.parentId && !c.deleted).every((c) => c.resolved),
       history: text ? [{ id: target!.eventId, text, author: target?.aiDrafted ? 'ai' : editor, at: target!.lastEditAt }] : [],
       isHidden: !!source?.hidden,
+      ...(cellLabel(source) ? { label: cellLabel(source) } : {}),
       ...(castName(source, target) ? { speaker: castName(source, target) } : {}),
       ...spanOf(source, target),
       rev: 1,
@@ -218,6 +237,11 @@ export function fileFromRows(meta: FileMeta, rows: CellRow[], comments: CommentR
       laneId: target?.laneId ?? null,
       validated: !!target?.validated,
       hidden: !!source?.hidden,
+      source: plain(source?.value),
+      ...(cellLabel(source) ? { label: cellLabel(source) } : {}),
+      anchorCellId: source?.anchorCellId ?? null,
+      sequenceIndex: source?.sequenceIndex ?? null,
+      sourceType: source?.type ?? null,
       lastEditor: target?.lastEditor ?? null,
       aiDrafted: !!target?.aiDrafted,
       ...spanOf(source, target),
@@ -283,6 +307,10 @@ export function eventsFor(base: ServerCell, line: Line | null, me: string, proje
   if (line.startMs !== undefined && line.endMs !== undefined && (line.startMs !== base.startMs || line.endMs !== base.endMs)) {
     events.push(envelope('cell.retime', null, { startMs: Math.round(line.startMs), endMs: Math.round(line.endMs) }))
   }
+  // Hiding and the label are on the source row and not on any chain (the website's source.cell.visibility.set and
+  // cell.label.set): no parent, applied whatever else changed
+  if (line.isHidden !== base.hidden) events.push(envelope('source.cell.visibility.set', null, { hidden: line.isHidden }))
+  if ((line.label ?? '') !== (base.label ?? '')) events.push(envelope('cell.label.set', null, { label: line.label?.trim() ? line.label.trim() : null }))
   const wantValidated = line.validations.length > 0
   // A new commit starts unvalidated on the server, so only a wanted validation needs sending after it
   if (!made.skipValidation && editEventId && ((textChanged && wantValidated) || (!textChanged && wantValidated !== base.validated))) {

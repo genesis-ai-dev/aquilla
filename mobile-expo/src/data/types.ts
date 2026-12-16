@@ -100,6 +100,8 @@ export type Line = {
   history: Version[]
   isHidden: boolean
   label?: string
+  /** A piece split off another line (Split at quotes): that line's id. Sent as the website's aquillaOrigin.splitFrom. */
+  splitFrom?: string
   /** Who speaks it (the cell's cast name, as the laptop's timeline chips and recorder show it), when the file has one. */
   speaker?: string
   /**

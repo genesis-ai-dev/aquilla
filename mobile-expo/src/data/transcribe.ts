@@ -47,6 +47,22 @@ export function windowsOf(take: { trim: [number, number]; cut?: [number, number]
 
 const round3 = (n: number) => Math.round(n * 1000) / 1000
 
+/**
+ * How a take's windows are rendered. A recording on the server is fetched once: its kept span is rendered to one
+ * 16 kHz copy on the phone (`whole`), and every window is cut from that copy, instead of each window downloading the
+ * whole recording again (a 10-minute take is 20 windows). A file on the phone is cut directly.
+ */
+export function windowRenders(source: string, windows: Window[], copyPath: string): { whole?: { source: string; fromSec: number; toSec: number }; parts: { source: string; fromSec: number; toSec: number }[] } {
+  const remote = /^https?:\/\//i.test(source)
+  if (!remote || windows.length < 2) return { parts: windows.map((w) => ({ source, fromSec: w.from, toSec: w.to })) }
+  const start = windows[0]!.from
+  const end = Math.max(...windows.map((w) => w.to))
+  return {
+    whole: { source, fromSec: start, toSec: end },
+    parts: windows.map((w) => ({ source: copyPath, fromSec: round3(w.from - start), toSec: round3(w.to - start) })),
+  }
+}
+
 /** The server's answer for one window. */
 export type WindowAnswer = { text?: string; chunks?: { text: string; start: number; end: number }[]; model?: string }
 

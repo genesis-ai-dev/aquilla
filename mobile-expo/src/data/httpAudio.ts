@@ -15,7 +15,7 @@
 
 import { splitLineId, type ServerCell } from './cells'
 import { canUploadParts, fileSizeOf, hash53, request, stableId, uploadFilePartTo, uploadFileTo, uuidv7 } from './net'
-import { joinWindows, languageTag, retimeWords, timingsFor, transcribeGlue, transcriptionFailure, transcriptWords, windowsOf, type TakeTranscript, type Window, type WindowAnswer, type WordTiming } from './transcribe'
+import { joinWindows, languageTag, windowRenders, retimeWords, timingsFor, transcribeGlue, transcriptionFailure, transcriptWords, windowsOf, type TakeTranscript, type Window, type WindowAnswer, type WordTiming } from './transcribe'
 import { ServerError } from './server'
 import type { KeyValueStorage } from './storage'
 import type { AudioOutboxEntry, Take } from './audio'
@@ -585,17 +585,25 @@ export class HttpAudioTransport implements AudioTransport {
     if (!source) throw new ServerError('The take’s sound couldn’t be reached.', 'offline')
     const windows = windowsOf(take)
     const parts: { window: Window; answer: WindowAnswer }[] = []
-    for (const [i, w] of windows.entries()) {
-      onWindow?.(i, windows.length)
-      const path = `${glue.tempDir()}/transcribe-${take.id.replace(/[^a-zA-Z0-9_-]/g, '_')}-${i}.wav`
-      let data: string
-      try {
-        await glue.render([{ source, fromSec: w.from, toSec: w.to }], 16000, path)
-        data = await glue.base64(path)
-      } finally {
-        glue.remove(path)
+    const stem = `${glue.tempDir()}/transcribe-${take.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`
+    // A sent take is downloaded once, into one copy the windows are cut from (windowRenders)
+    const plan = windowRenders(source, windows, `${stem}-whole.wav`)
+    try {
+      if (plan.whole) await glue.render([plan.whole], 16000, `${stem}-whole.wav`)
+      for (const [i, w] of windows.entries()) {
+        onWindow?.(i, windows.length)
+        const path = `${stem}-${i}.wav`
+        let data: string
+        try {
+          await glue.render([plan.parts[i]!], 16000, path)
+          data = await glue.base64(path)
+        } finally {
+          glue.remove(path)
+        }
+        parts.push({ window: w, answer: await this.postWindow(data, cell.targetLang) })
       }
-      parts.push({ window: w, answer: await this.postWindow(data, cell.targetLang) })
+    } finally {
+      if (plan.whole) glue.remove(`${stem}-whole.wav`)
     }
     onWindow?.(windows.length, windows.length)
     const joined = joinWindows(parts)

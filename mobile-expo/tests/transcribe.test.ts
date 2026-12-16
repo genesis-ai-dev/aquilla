@@ -6,7 +6,7 @@ import { HttpAudioTransport, transcriptOf, type AudioHost, type AudioSync } from
 import { AudioStore, emptyAudio } from '../src/data/audio'
 import { MemoryStorage } from '../src/data/storage'
 import { setFetcher, setFileUploader } from '../src/data/net'
-import { joinWindows, setTranscribeGlue, windowsOf } from '../src/data/transcribe'
+import { joinWindows, setTranscribeGlue, windowRenders, windowsOf } from '../src/data/transcribe'
 import type { ServerCell } from '../src/data/cells'
 
 const LINE = 'f1|GEN 1:1'
@@ -111,5 +111,24 @@ describe('against the real server’s shapes', () => {
     const again = await store.transcribe(take.id, '')
     expect(again.ok).toBe(false)
     expect(await store.transcribe(take.id, '', { replacingPerson: true })).toEqual({ ok: true })
+  })
+})
+
+describe('a sent take is downloaded once for all its windows (review #24)', () => {
+  test('a server recording: one copy of the kept span, every window cut from it', () => {
+    const windows = windowsOf({ trim: [5, 75] })
+    expect(windows.length).toBe(3)
+    const r = windowRenders('https://sync/audio/p/f/x?t=tok', windows, '/tmp/whole.wav')
+    expect(r.whole).toEqual({ source: 'https://sync/audio/p/f/x?t=tok', fromSec: 5, toSec: 75 })
+    expect(r.parts).toEqual([
+      { source: '/tmp/whole.wav', fromSec: 0, toSec: 30 },
+      { source: '/tmp/whole.wav', fromSec: 30, toSec: 60 },
+      { source: '/tmp/whole.wav', fromSec: 60, toSec: 70 },
+    ])
+    expect(r.parts.every((p) => !p.source.startsWith('http'))).toBe(true)
+  })
+  test('a file on the phone, or one window, is cut directly', () => {
+    expect(windowRenders('/takes/a.m4a', windowsOf({ trim: [0, 70] }), '/tmp/w.wav').whole).toBeUndefined()
+    expect(windowRenders('https://x/a', windowsOf({ trim: [0, 20] }), '/tmp/w.wav')).toEqual({ parts: [{ source: 'https://x/a', fromSec: 0, toSec: 20 }] })
   })
 })

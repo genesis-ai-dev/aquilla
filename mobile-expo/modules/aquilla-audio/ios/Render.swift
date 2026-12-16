@@ -21,10 +21,13 @@ enum Render {
     defer { try? handle.close() }
     handle.seekToEndOfFile()
     var bytes: Int64 = 0
+    // A recording on the server is downloaded once, however many parts read it
+    var copies: [String: URL] = [:]
+    defer { for url in copies.values { try? FileManager.default.removeItem(at: url) } }
     for p in parts {
       if Peaks.isRemote(p.source) {
-        let local = try Peaks.download(p.source)
-        defer { try? FileManager.default.removeItem(at: local) }
+        let local = try copies[p.source] ?? Peaks.download(p.source)
+        copies[p.source] = local
         bytes += try write(local, p, rate: rate, to: handle)
       } else {
         bytes += try write(Peaks.fileURL(p.source), p, rate: rate, to: handle)

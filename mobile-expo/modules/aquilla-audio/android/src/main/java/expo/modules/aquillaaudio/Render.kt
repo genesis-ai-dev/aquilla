@@ -25,12 +25,48 @@ internal object Render {
     val out = File(outPath)
     out.parentFile?.mkdirs()
     var frames = 0L
-    BufferedOutputStream(FileOutputStream(out), 1 shl 16).use { stream ->
-      stream.write(ByteArray(44)) // the header, filled in at the end
-      for (p in parts) frames += decodePart(p, outRate, stream)
+    // A recording on the server is downloaded once (with timeouts), however many parts read it, and decoded from
+    // that copy: MediaExtractor's own http reading has no timeout and reopens the stream per call
+    val copies = HashMap<String, File>()
+    try {
+      BufferedOutputStream(FileOutputStream(out), 1 shl 16).use { stream ->
+        stream.write(ByteArray(44)) // the header, filled in at the end
+        for (p in parts) {
+          val local = if (isRemote(p.source)) copies.getOrPut(p.source) { download(p.source) }.path else p.source
+          frames += decodePart(p.copy(source = local), outRate, stream)
+        }
+      }
+    } finally {
+      for (f in copies.values) runCatching { f.delete() }
     }
     writeHeader(out, outRate, frames)
     return frames.toDouble() / outRate
+  }
+
+  private fun isRemote(s: String): Boolean {
+    val l = s.lowercase()
+    return l.startsWith("http://") || l.startsWith("https://")
+  }
+
+  /** The file at `url` in the app's cache (java.io.tmpdir), or an error: 20 s to connect, 60 s with no data. */
+  private fun download(url: String): File {
+    val file = File.createTempFile("render-", ".audio")
+    var conn: java.net.HttpURLConnection? = null
+    try {
+      conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+        connectTimeout = 20_000
+        readTimeout = 60_000
+      }
+      val status = conn.responseCode
+      if (status !in 200..299) throw java.io.IOException("The server answered $status")
+      conn.inputStream.use { input -> FileOutputStream(file).use { o -> input.copyTo(o, 64 * 1024) } }
+      return file
+    } catch (e: Throwable) {
+      file.delete()
+      throw e
+    } finally {
+      conn?.disconnect()
+    }
   }
 
   private fun decodePart(p: Part, outRate: Int, stream: BufferedOutputStream): Long {

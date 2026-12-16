@@ -165,7 +165,7 @@ async function measureCleaned(
         author: where.author,
       })
       // Shown on the page at once, not only once the outbox has flushed.
-      injectOptimisticAudioTrim(where.fileId, where.cellId, { ...t.out, ...reading }, ev)
+      injectOptimisticAudioTrim(where.fileId, where.cellId, { ...t.out, ...reading }, ev, ["loudnessLufs", "truePeakDb", "loudnessFromMs", "loudnessToMs"])
       await ev
     }
     notifyAudioAttachmentsChanged(where.fileId)

@@ -61,9 +61,9 @@ export class ProjectEvents {
   }
 
   /** Makes an event and keeps it until it is sent. */
-  add(projectId: string, fileId: string, kind: string, payload: Record<string, unknown>, said: string): ProjectEvent {
+  add(projectId: string, fileId: string, kind: string, payload: Record<string, unknown>, said: string, cellId: string | null = null): ProjectEvent {
     const now = Date.now()
-    const event: ProjectEvent = { id: uuidv7(now), schemaVersion: 1, kind, projectId, fileId, cellId: null, parentId: null, author: this.me(), payload, clientTs: now }
+    const event: ProjectEvent = { id: uuidv7(now), schemaVersion: 1, kind, projectId, fileId, cellId, parentId: null, author: this.me(), payload, clientTs: now }
     this.waiting.push({ event, said })
     this.save()
     return event

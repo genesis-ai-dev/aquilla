@@ -22,12 +22,25 @@ export type Rendering = { rendering: string; status: 'preferred' | 'admitted' | 
 export type Term = { id: string; sourceTerm: string; renderings: Rendering[]; notes?: string; status: TermStatus }
 export type DeletedFile = { fileId: string; name: string; projectId: string; projectName?: string; deletedAt: number; joinedInto?: string }
 export type Milestone = { id: string; name: string; startCellId: string; endCellId: string }
+export type Attachment = { id: string; objectName: string; name: string; mimeType: string; sizeBytes: number }
+/** Sends a file on the phone as one request's body (the native streamed upload). */
+export type Uploader = (url: string, path: string, size: number, contentType: string, authorization: string) => Promise<{ status: number; body: string }>
+
+/** What the server takes (sync-worker attachments route): pictures and PDFs, 25 MB at most; never SVG. */
+export const ATTACH_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp', 'image/tiff', 'application/pdf']
+const EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/avif': 'avif', 'image/bmp': 'bmp', 'image/tiff': 'tiff', 'application/pdf': 'pdf' }
+export function attachRefusal(f: { size: number; mimeType: string }): string | undefined {
+  if (!ATTACH_TYPES.includes(f.mimeType)) return 'Only pictures and PDFs can be attached.'
+  if (f.size > 25 * 1024 * 1024) return 'That file is too big (25 MB at most).'
+  return undefined
+}
 
 type Cache = {
   terms: Record<string, Term[]>
   deleted: Record<string, DeletedFile[]>
   orgDeleted: Record<string, DeletedFile[]>
   milestones: Record<string, Milestone[]>
+  attachments?: Record<string, Attachment[]>
   /** A file's new name or group, made on this phone: shown until the server's list says the same. */
   files: Record<string, { name?: string; group?: string | null }>
   at: Record<string, number>
@@ -133,8 +146,8 @@ export class TextWork {
   }
 
   /** Makes a change, shows it now, and sends it when it can. Returns the line to show (with "sent when online"). */
-  private change(projectId: string, fileId: string, kind: string, payload: Record<string, unknown>, said: string): string {
-    this.events.add(projectId, fileId, kind, payload, said)
+  private change(projectId: string, fileId: string, kind: string, payload: Record<string, unknown>, said: string, cellId: string | null = null): string {
+    this.events.add(projectId, fileId, kind, payload, said, cellId)
     void this.flush()
     return this.canReach() ? said : `${said} It’s sent when you’re back online.`
   }
@@ -278,6 +291,86 @@ export class TextWork {
     this.cache.files[k] = { ...this.cache.files[k], group }
     this.save()
     return this.change(projectId, fileId, 'file.corpus.set', { corpusMarker: group }, group ? `Moved to “${group}”.` : 'Moved out of its group.')
+  }
+
+  // ---------------------------------------------------------------- attachments
+
+  attachments(projectId: string, lineId: string): Attachment[] | undefined {
+    const base = this.cache.attachments?.[`${projectId}/${lineId}`]
+    const cell = cellIdOf(lineId)
+    const ev = this.waiting(projectId, (e) => e.cellId === cell && e.kind.startsWith('cell.attachment.'))
+    if (!base && !ev.length) return undefined
+    let out = [...(base ?? [])]
+    for (const e of ev) {
+      const p = e.payload as Record<string, unknown>
+      if (e.kind === 'cell.attachment.add') out = [...out.filter((a) => a.id !== p.attachmentId), { id: String(p.attachmentId), objectName: String(p.objectName), name: String(p.name), mimeType: String(p.mimeType ?? ''), sizeBytes: Number(p.sizeBytes ?? 0) }]
+      else if (e.kind === 'cell.attachment.remove') out = out.filter((a) => a.id !== p.attachmentId)
+    }
+    return out
+  }
+
+  loadAttachments(projectId: string, fileId: string, lineId: string) {
+    const k = `${projectId}/${lineId}`
+    return this.read(
+      `attachments:${k}`,
+      async () => {
+        const http = this.http
+        if (!http) return this.cache.attachments?.[k] ?? []
+        const token = await http.syncToken(projectId, PROJECT_FILE)
+        const r = await request<{ attachments?: { attachmentId: string; objectName: string; name: string; mimeType?: string; sizeBytes?: number }[] }>(
+          `${http.syncBase}/api/v1/projects/${encodeURIComponent(projectId)}/attachments?fileId=${encodeURIComponent(fileId)}&cellId=${encodeURIComponent(cellIdOf(lineId))}`,
+          { token },
+        )
+        return (r.data.attachments ?? []).map((a) => ({ id: a.attachmentId, objectName: a.objectName, name: a.name, mimeType: a.mimeType ?? '', sizeBytes: a.sizeBytes ?? 0 }))
+      },
+      (list) => (this.cache.attachments = { ...this.cache.attachments, [k]: list }),
+    )
+  }
+
+  /**
+   * Attaches a file from the phone to a line: its bytes go up first (PUT /attachments/:project/:file/:object, a
+   * token for that file; images and PDFs up to 25 MB, as the server allows), then cell.attachment.add.
+   * Needs a connection for the upload.
+   */
+  async attach(projectId: string, fileId: string, lineId: string, f: { name: string; size: number; mimeType: string; path: string }, upload: Uploader): Promise<string> {
+    const why = attachRefusal(f)
+    if (why) return why
+    if (!this.canReach()) return 'Attaching a file needs a connection.'
+    const ext = (/\.([A-Za-z0-9]{1,8})$/.exec(f.name)?.[1] ?? EXT[f.mimeType] ?? 'bin').toLowerCase()
+    const attachmentId = uuidv7()
+    const objectName = `${attachmentId}.${ext}`
+    const http = this.http
+    if (http) {
+      const token = await http.syncToken(projectId, fileId)
+      const r = await upload(`${http.syncBase}/attachments/${encodeURIComponent(projectId)}/${encodeURIComponent(fileId)}/${objectName}`, f.path, f.size, f.mimeType, `Bearer ${token}`)
+      if (r.status === 413) return 'That file is too big (25 MB at most).'
+      if (r.status === 415) return 'Only pictures and PDFs can be attached.'
+      if (r.status < 200 || r.status >= 300) return r.status === 0 ? 'The file didn’t go up. Check the connection and try again.' : `The server didn’t take the file (${r.status}).`
+    } else {
+      const k = `${projectId}/${lineId}`
+      this.cache.attachments = { ...this.cache.attachments, [k]: [...(this.cache.attachments?.[k] ?? []), { id: attachmentId, objectName, name: f.name, mimeType: f.mimeType, sizeBytes: f.size }] }
+      this.save()
+      return `Attached “${f.name}”.`
+    }
+    return this.change(projectId, fileId, 'cell.attachment.add', { attachmentId, objectName, name: f.name, mimeType: f.mimeType, sizeBytes: f.size }, `Attached “${f.name}”.`, cellIdOf(lineId))
+  }
+
+  removeAttachment(projectId: string, fileId: string, lineId: string, a: Attachment): string {
+    if (!this.http) {
+      const k = `${projectId}/${lineId}`
+      this.cache.attachments = { ...this.cache.attachments, [k]: (this.cache.attachments?.[k] ?? []).filter((x) => x.id !== a.id) }
+      this.save()
+      return `Removed “${a.name}”.`
+    }
+    return this.change(projectId, fileId, 'cell.attachment.remove', { attachmentId: a.id }, `Removed “${a.name}”.`, cellIdOf(lineId))
+  }
+
+  /** Where an attachment opens (a link with its own short-lived token, as the website's). */
+  async attachmentUrl(projectId: string, fileId: string, a: Attachment): Promise<string | undefined> {
+    const http = this.http
+    if (!http) return undefined
+    const token = await http.syncToken(projectId, fileId)
+    return `${http.syncBase}/attachments/${encodeURIComponent(projectId)}/${encodeURIComponent(fileId)}/${a.objectName}?t=${encodeURIComponent(token)}`
   }
 
   // ---------------------------------------------------------------- milestones

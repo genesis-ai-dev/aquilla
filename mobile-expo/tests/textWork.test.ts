@@ -6,7 +6,7 @@ import { HttpServer } from '../src/data/httpServer'
 import { setFetcher } from '../src/data/net'
 import { SampleServer } from '../src/data/sampleServer'
 import { MemoryStorage } from '../src/data/storage'
-import { milestonesWith, termsWith, TextWork, type Term } from '../src/state/textWork'
+import { attachRefusal, milestonesWith, termsWith, TextWork, type Term } from '../src/state/textWork'
 
 const ID = 'http://identity.test'
 const SYNC = 'http://sync.test'
@@ -125,6 +125,34 @@ describe('a file’s name, group and milestones', () => {
     await tw.flush()
     await tw.loadTerms('sample')
     expect(tw.terms('sample')!.length).toBe(n + 1)
+    expect(tw.events.pending()).toHaveLength(0)
+  })
+})
+
+describe('attached files', () => {
+  test('the bytes go up with that file’s token, then cell.attachment.add on the line’s cell', async () => {
+    const calls = fakeNet((c) => (c.url.includes('/attachments?') ? { attachments: [] } : { rejected: [] }))
+    const tw = http()
+    const ups: { url: string; auth: string; type: string }[] = []
+    const said = await tw.attach('p1', 'f1', 'f1|c9', { name: 'scan.PDF', size: 1000, mimeType: 'application/pdf', path: '/tmp/scan.PDF' }, async (url, _p, _s, type, auth) => {
+      ups.push({ url, auth, type })
+      return { status: 200, body: '{}' }
+    })
+    expect(said).toBe('Attached “scan.PDF”.')
+    expect(ups[0]!.url).toMatch(new RegExp(`^${SYNC}/attachments/p1/f1/[0-9a-f-]{36}\\.pdf$`))
+    expect(ups[0]!.auth).toBe('Bearer sync-f1')
+    expect(tw.attachments('p1', 'f1|c9')!.map((a) => a.name)).toEqual(['scan.PDF'])
+    await tw.flush()
+    const ev = calls.filter((c) => c.url === `${SYNC}/events`).flatMap((c) => (c.body as { events: { kind: string; cellId: string; fileId: string }[] }).events)[0]!
+    expect(ev).toMatchObject({ kind: 'cell.attachment.add', cellId: 'c9', fileId: 'f1' })
+  })
+  test('only pictures and PDFs up to 25 MB; a failed upload sends no event', async () => {
+    expect(attachRefusal({ size: 10, mimeType: 'image/svg+xml' })).toContain('pictures and PDFs')
+    expect(attachRefusal({ size: 26 * 1024 * 1024, mimeType: 'image/png' })).toContain('too big')
+    fakeNet(() => ({}))
+    const tw = http()
+    const said = await tw.attach('p1', 'f1', 'f1|c9', { name: 'a.png', size: 10, mimeType: 'image/png', path: '/a' }, async () => ({ status: 0, body: '' }))
+    expect(said).toContain('didn’t go up')
     expect(tw.events.pending()).toHaveLength(0)
   })
 })

@@ -55,11 +55,12 @@ import { copyLines, plural } from './copy'
 import { EndPicker, MilestoneForm, saveMilestone } from './Milestones'
 import { VerseHelps, VersePeople } from './VerseHelps'
 import { LineDetails } from './LineDetails'
+import { attachToLine, LineAttachments } from './LineAttachments'
 import { canonicalRefOf } from '../../data/helps'
 import { footnotesIn, withFootnote, withFootnoteText, withoutFootnote } from '../../data/footnotes'
 import { useTextWork } from '../../state/textWork'
 
-export type LineSheetStep = 'target' | 'source' | 'label' | 'labelName' | 'comments' | 'history' | 'bibles' | 'milestone' | 'milestoneEnd' | 'footnotes' | 'footnote' | 'helps' | 'people' | 'details'
+export type LineSheetStep = 'target' | 'source' | 'label' | 'labelName' | 'comments' | 'history' | 'bibles' | 'milestone' | 'milestoneEnd' | 'footnotes' | 'footnote' | 'helps' | 'people' | 'details' | 'attachments'
 export type LineSheetHandle = { open(lineId: string, step: LineSheetStep): void }
 
 const LABELS = ['Poetry', 'Narrator', 'Speaker 1', 'Speaker 2', 'Quotation', 'Song', 'Prayer', 'Prophecy', 'Genealogy', 'List', 'Letter']
@@ -180,6 +181,17 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
             steps.go(s)
           }}
         />
+      )
+      break
+    case 'attachments':
+      title = `Files on ${ref_}`
+      sub = 'Pictures and PDFs'
+      detents = [0.6, 1]
+      body = <LineAttachments store={store} line={line} />
+      footer = (
+        <Button className="flex-1" onPress={() => void attachToLine(store, line, tw)}>
+          Attach a file
+        </Button>
       )
       break
     case 'details':
@@ -426,6 +438,7 @@ type MenuProps = { line: Line; close: (then?: () => void) => void; go: (s: LineS
 
 function TargetMenu({ line, close, go, inEditor }: MenuProps) {
   const store = useProject()
+  const tw = useTextWork()
   const { ui } = useApp()
   const router = useRouter()
   const chapter = store.chapter(line.chapterId)
@@ -501,7 +514,7 @@ function TargetMenu({ line, close, go, inEditor }: MenuProps) {
         <Row icon={MessageSquare} title="Comments" right={line.comments.length > 0 ? String(line.comments.length) : undefined} next onPress={() => go('comments')} />
         <Row icon={Tag} title="Label" right={line.label} next disabledWhy={why('setLabel')} onPress={() => go('label')} />
         <Row icon={Flag} title="Footnotes" right={footnotesIn(line.target).length ? String(footnotesIn(line.target).length) : undefined} next onPress={() => go('footnotes')} />
-        <Row icon={Paperclip} title="Attach a file" disabledWhy={`Attaching files. ${COMPUTER}`} />
+        <Row icon={Paperclip} title="Attached files" right={tw.attachments(store.project.id, line.id)?.length ? String(tw.attachments(store.project.id, line.id)!.length) : undefined} next onPress={() => go('attachments')} />
       </Group>
 
       <Group label="Look closer">

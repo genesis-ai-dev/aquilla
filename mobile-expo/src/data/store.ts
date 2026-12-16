@@ -9,7 +9,7 @@ import { DbPersistence, KvPersistence, SETTINGS_KEY, readStored, writeStored, ty
 import type { ProjectDb } from '../sync/projectDb'
 import { atLeast } from './server'
 import { uuidv7, within } from './net'
-import type { PushResult, SyncTransport } from './transport'
+import type { ChangeMadeOver, PushResult, SyncTransport } from './transport'
 import { lineIdOf, splitLineId } from './cells'
 import { splitAtQuotes as quotePieces } from '@/lib/cells/quote-split'
 import {
@@ -186,7 +186,9 @@ export class ProjectStore {
       const previous = existing >= 0 ? this.outbox[existing] : undefined
       // What this change is made over: kept from the first waiting change of the line; else the words the editor
       // opened on (beginEdit), else what the server has now. Its edit is chained on that head (OutboxEntry.baseHead)
-      const made = previous ? { head: previous.baseHead, target: previous.baseTarget } : this.madeOver(id)
+      const made: Partial<ChangeMadeOver> = previous
+        ? { head: previous.baseHead, target: previous.baseTarget, span: previous.baseSpan, hidden: previous.baseHidden, label: previous.baseLabel, source: previous.baseSource }
+        : this.madeOver(id)
       const entry: OutboxEntry = {
         lineId: id,
         line: line ? clone(line) : null,
@@ -196,6 +198,10 @@ export class ProjectStore {
         queuedAt: at,
         ...(made.head !== undefined ? { baseHead: made.head } : {}),
         ...(made.target !== undefined ? { baseTarget: made.target } : {}),
+        ...(made.span !== undefined ? { baseSpan: made.span } : {}),
+        ...(made.hidden !== undefined ? { baseHidden: made.hidden } : {}),
+        ...(made.label !== undefined ? { baseLabel: made.label } : {}),
+        ...(made.source !== undefined ? { baseSource: made.source } : {}),
       }
       if (existing >= 0) this.outbox[existing] = entry
       else this.outbox.push(entry)
@@ -994,9 +1000,12 @@ export class ProjectStore {
     const ch = this.chapter(line.chapterId)
     const ids = pieces.slice(1).map(() => lineIdOf(ch.fileId, uuidv7(this.now())))
     this.record(`Split ${this.refOf(line)} at quotes`, [lineId, ...ids], ch.id)
-    this.data.lines[lineId] = { ...line, source: pieces[0]!.text, ...(divided ? { target: own.pieces[0]!.text } : {}), validations: [] }
+    const first = divided ? own.pieces[0]!.text : line.target
+    this.data.lines[lineId] = { ...line, source: pieces[0]!.text, target: first, splitTarget: first, validations: [] }
     ids.forEach((id, i) => {
-      this.data.lines[id] = { ...line, id, source: pieces[i + 1]!.text, target: divided ? own.pieces[i + 1]!.text : '', isAiDraft: false, validations: [], comments: [], commentsResolved: false, history: [], label: undefined, splitFrom: lineId, conflict: undefined, remoteChange: undefined, rev: 0 }
+      const words = divided ? own.pieces[i + 1]!.text : ''
+      // A piece has no times of its own (the website makes pieces without a span): it isn't sent a retime (#5)
+      this.data.lines[id] = { ...line, id, source: pieces[i + 1]!.text, target: words, splitTarget: words, isAiDraft: false, validations: [], comments: [], commentsResolved: false, history: [], label: undefined, splitFrom: lineId, conflict: undefined, remoteChange: undefined, startMs: undefined, endMs: undefined, rev: 0 }
     })
     const at = ch.lineIds.indexOf(lineId) + 1
     const order = [...ch.lineIds.slice(0, at), ...ids, ...ch.lineIds.slice(at)]
@@ -1051,8 +1060,9 @@ export class ProjectStore {
   private editBase = new Map<string, { head: string | null; target: string }>()
   private live: LiveHold | undefined
 
-  private madeOver(lineId: string): { head?: string | null; target?: string } {
-    return this.editBase.get(lineId) ?? this.transport.baseOf?.(lineId) ?? {}
+  private madeOver(lineId: string): Partial<ChangeMadeOver> {
+    // The words the editor opened on, over the rest of the server's copy now (times, hidden, label, source)
+    return { ...this.transport.baseOf?.(lineId), ...this.editBase.get(lineId) }
   }
 
   /** The open project's Live socket (session.ts): the editor's hold on its line goes through it. */
@@ -1071,7 +1081,7 @@ export class ProjectStore {
     if (!line) return {}
     const waiting = this.outbox.some((e) => e.lineId === lineId)
     const base = this.transport.baseOf?.(lineId)
-    if (base && !waiting) this.editBase.set(lineId, base)
+    if (base && !waiting) this.editBase.set(lineId, { head: base.head, target: base.target })
     const { fileId, cellId } = splitLineId(lineId)
     this.live?.setPresence({ fileId, cellId })
     const heldBy = this.editingBy(lineId)
@@ -1326,13 +1336,16 @@ export class ProjectStore {
         const i = this.outbox.findIndex((e) => e.lineId === id)
         if (sent && i >= 0 && this.outbox[i]!.baseHead === sent.baseHead) this.outbox[i] = { ...this.outbox[i]!, baseHead: base.head, baseTarget: base.target }
       }
-      for (const { lineId, reason, textSaved } of result.refused ?? []) {
+      for (const { lineId, reason, textSaved, part } of result.refused ?? []) {
         const l = this.data.lines[lineId]
         const ref = l ? this.refOf(l) : 'a line'
         if (textSaved) {
-          // Only my validation was refused: the text is on the server; the line shows what the server has
-          this.notice(`Your validation of ${ref} wasn’t saved: ${reason} The text was saved.`)
-          if (l && !this.outbox.some((e) => e.lineId === lineId)) this.data.lines[lineId] = { ...l, validations: l.validations.filter((v) => v.by !== this.meId) }
+          // Only a part of my change was refused (my validation, new times, hiding, the label, where a new line
+          // sits): the rest is on the server. The line shows what the server has for that part (the transport
+          // sends it back as a remote line)
+          const what = { validation: 'Your validation', timing: 'The new times', hidden: 'Hiding or showing', label: 'The label', order: 'The place', voice: 'The voice' }[part ?? 'validation']
+          this.notice(`${what} of ${ref} wasn’t saved: ${reason} The rest was saved.`)
+          if ((part ?? 'validation') === 'validation' && l && !this.outbox.some((e) => e.lineId === lineId)) this.data.lines[lineId] = { ...l, validations: l.validations.filter((v) => v.by !== this.meId) }
           continue
         }
         this.notice(`The server refused your change to ${ref}: ${reason} It stays on this phone only.`)

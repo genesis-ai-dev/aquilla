@@ -102,6 +102,12 @@ export type Line = {
   label?: string
   /** A piece split off another line (Split at quotes): that line's id. Sent as the website's aquillaOrigin.splitFrom. */
   splitFrom?: string
+  /**
+   * Split at quotes, not sent yet: the translation the split left on this line (the whole line and each piece). The
+   * server divides the translations itself from its own copy; words typed on the line since the split are sent
+   * over what it made, and a line left as the split made it shows the server's result.
+   */
+  splitTarget?: string
   /** Who speaks it (the cell's cast name, as the laptop's timeline chips and recorder show it), when the file has one. */
   speaker?: string
   /**
@@ -193,6 +199,17 @@ export type OutboxEntry = {
   baseHead?: string | null
   /** The translation the change was made over, to tell an edit of the words from a validation alone. */
   baseTarget?: string
+  /**
+   * The line's other server-side fields as the server had them when the change was made: its times, hidden, label
+   * and source words. Only a field the person changed is sent, so a change made on a computer meanwhile (and
+   * landed on the phone's copy of the server by Live) is never undone by an older copy (review Dec 16, #3).
+   * Undefined on entries from before Dec 16 (then every field that differs from the server's copy is sent).
+   */
+  baseSpan?: { startMs: number; endMs: number } | null
+  baseHidden?: boolean
+  /** '' = no label. */
+  baseLabel?: string
+  baseSource?: string
 }
 
 /** What a lost change was: my words (an edit), or my validation of words that had changed under it. */

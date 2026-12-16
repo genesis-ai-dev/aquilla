@@ -9,7 +9,7 @@
 //     server says so. No websocket yet: the phone asks when it syncs (on every change, and every 30 s while a
 //     project is open), which suits weak networks better than holding a socket open.
 
-import { spanOf, commentFromRecord, commentSig, fromWireMentions, mentionsUser, eventsFor, fileFromRows, lineIdOf, plain, splitLineId, type CellRow, type CommentRecord, type FileMeta, type ServerCell } from './cells'
+import { spanOf, cellLabel, commentFromRecord, commentSig, fromWireMentions, mentionsUser, eventsFor, fileFromRows, lineIdOf, plain, splitLineId, type CellRow, type CommentRecord, type FileMeta, type ServerCell } from './cells'
 import { checkConnection, hash53, jwtClaims, onReach, request, stableId, uuidv7, within } from './net'
 import { HttpAdmin } from './admin'
 import { HttpOrg } from './org'
@@ -34,10 +34,10 @@ import {
 import type { KeyValueStorage } from './storage'
 import type { ImportFile } from './sourceParse'
 import { sourceFileOf } from './server'
-import type { AudioTransport, FileLines, PushResult, ServerLine, SyncTransport } from './transport'
+import type { AudioTransport, ChangeMadeOver, FileLines, PushResult, RefusedPart, ServerLine, SyncTransport } from './transport'
 import { HttpAudioTransport } from './httpAudio'
 import { HttpMediaSetup } from './mediaSetup'
-import { planStructure, type AddedLine, type SourceRow } from './structure'
+import { isPlainHtml, planSplitTranslations, planStructure, quoteSplitForRow, type AddedLine, type SourceRow } from './structure'
 import type { FileInfo, Line, OutboxEntry, Person, ProjectData, ProjectPolicy } from './types'
 import type { ProjectDb } from '../sync/projectDb'
 
@@ -189,6 +189,20 @@ export class HttpServer implements AppServer {
 
   get currentToken() {
     return this.token
+  }
+
+  /**
+   * After a split at quotes: each narration piece takes the voice its line was cast in, on every lane (the website's
+   * postSplitCastCopies, POST /api/v2/projects/:id/split-casts; the server reads each line's character itself).
+   * 'refused' stands (the role, or not a split piece); 'unsaved' when no answer came.
+   */
+  async copySplitCasts(projectId: string, fileId: string, splits: { cellId: string; sameKindAsFirst: string[] }[]): Promise<'saved' | 'refused' | 'unsaved'> {
+    try {
+      await request(`${this.identityBase}/api/v2/projects/${encodeURIComponent(projectId)}/split-casts`, { method: 'POST', token: this.token, body: { fileId, splits }, timeoutMs: 20_000, retries: 2 })
+      return 'saved'
+    } catch (e) {
+      return e instanceof ServerError && e.kind === 'refused' ? 'refused' : 'unsaved'
+    }
   }
 
   async signOut() {
@@ -605,6 +619,15 @@ export class HttpServer implements AppServer {
 }
 
 /** The server's reason for refusing a validation, as the phone says it. */
+/** Events of a line that can be refused while the rest of its change is taken, and which part each is. */
+const PART_OF: Record<string, RefusedPart | undefined> = {
+  'cell.validate': 'validation',
+  'cell.unvalidate': 'validation',
+  'cell.retime': 'timing',
+  'source.cell.visibility.set': 'hidden',
+  'cell.label.set': 'label',
+}
+
 export function validationRefusal(reason: string | undefined): string {
   if (/self-validation|before it is saved/i.test(reason ?? '')) return 'this project doesn’t let people validate their own text.'
   if (/allowlist/i.test(reason ?? '')) return 'only the project’s named validators can validate here.'
@@ -806,25 +829,40 @@ function laneRow(rows: CellRow[], cellId: string, known: ServerCell): CellRow | 
   )
 }
 
-/** A server row over what the phone knew: the new server copy and what the store is told, or nothing if unchanged. */
-function landRow(lineId: string, known: ServerCell, t: CellRow, me: string, actor?: string) {
-  const text = plain(t.value)
-  const span = spanOf(t)
+/**
+ * A server row over what the phone knew: the new server copy and what the store is told, or nothing if unchanged.
+ * `src` is the cell's source row when the read carried it: its words, hiding and label land too (review Dec 16, #1
+ * and #3: the phone's copy of the server must move with a change made on a computer, or a later send undoes it).
+ */
+function landRow(lineId: string, known: ServerCell, t: CellRow | undefined, me: string, actor?: string, src?: CellRow) {
+  const span = spanOf(t, src)
   const moved = !!span && (span.startMs !== known.startMs || span.endMs !== known.endMs)
-  if (known.targetEventId === t.eventId && known.validated === t.validated && !moved) return undefined
-  const cell: ServerCell = { ...known, target: text, targetEventId: t.eventId, validated: t.validated, laneId: t.laneId ?? known.laneId, lastEditor: t.lastEditor, aiDrafted: !!t.aiDrafted, ...span }
-  const by = t.lastEditor ?? 'someone'
-  // A vote's own actor is who validated; otherwise the server says only that the cell is validated
-  const validator = actor && known.targetEventId === t.eventId && t.validated && !known.validated ? actor : by
-  const line: Partial<Line> & { id: string } = {
-    id: lineId,
-    target: text,
-    isAiDraft: !!t.aiDrafted && !t.validated,
-    validations: t.validated ? [{ by: validator, at: t.lastEditAt }] : [],
-    ...span,
+  const srcText = src ? plain(src.value) : undefined
+  const srcLabel = src ? (cellLabel(src) ?? '') : undefined
+  const sourceMoved =
+    !!src && ((known.source !== undefined && srcText !== known.source) || !!src.hidden !== known.hidden || srcLabel !== (known.label ?? '') || (!!src.eventId && src.eventId !== known.sourceEventId))
+  const targetMoved = !!t && (known.targetEventId !== t.eventId || known.validated !== t.validated)
+  if (!targetMoved && !moved && !sourceMoved) return undefined
+  let cell: ServerCell = { ...known, ...span }
+  const line: Partial<Line> & { id: string } = { id: lineId, ...span }
+  if (src) {
+    cell = { ...cell, source: srcText, hidden: !!src.hidden, sourceEventId: src.eventId || known.sourceEventId, anchorCellId: src.anchorCellId ?? known.anchorCellId ?? null, ...(srcLabel ? { label: srcLabel } : { label: undefined }) }
+    Object.assign(line, { source: srcText, isHidden: !!src.hidden, label: srcLabel || undefined })
   }
-  // My own change coming back: quietly keep the server's copy in step
-  const who = (actor ?? by) === me && by === me ? '' : known.targetEventId === t.eventId ? (actor ?? by) : by
+  let who = ''
+  if (t) {
+    const text = plain(t.value)
+    cell = { ...cell, target: text, targetEventId: t.eventId, validated: t.validated, laneId: t.laneId ?? known.laneId, lastEditor: t.lastEditor, aiDrafted: !!t.aiDrafted }
+    const by = t.lastEditor ?? 'someone'
+    // A vote's own actor is who validated; otherwise the server says only that the cell is validated
+    const validator = actor && known.targetEventId === t.eventId && t.validated && !known.validated ? actor : by
+    Object.assign(line, { target: text, isAiDraft: !!t.aiDrafted && !t.validated, validations: t.validated ? [{ by: validator, at: t.lastEditAt }] : [] })
+    // My own change coming back: quietly keep the server's copy in step
+    who = (actor ?? by) === me && by === me ? '' : known.targetEventId === t.eventId ? (actor ?? by) : by
+    if (!targetMoved) who = actor && actor !== me ? actor : ''
+  } else {
+    who = actor && actor !== me ? actor : ''
+  }
   return { cell, remote: { line: line as Line, by: who === me ? '' : who } }
 }
 
@@ -954,9 +992,17 @@ export class HttpSyncTransport implements SyncTransport {
   }
 
   /** What a waiting change is made over: the line's chain head and words on the server (OutboxEntry.baseHead). */
-  baseOf(lineId: string): { head: string | null; target: string } | undefined {
+  baseOf(lineId: string): ChangeMadeOver | undefined {
     const c = this.state.cells[lineId]
-    return c ? { head: c.targetEventId, target: c.target } : undefined
+    if (!c) return undefined
+    return {
+      head: c.targetEventId,
+      target: c.target,
+      span: c.startMs !== undefined && c.endMs !== undefined ? { startMs: c.startMs, endMs: c.endMs } : null,
+      hidden: c.hidden,
+      label: c.label ?? '',
+      ...(c.source !== undefined ? { source: c.source } : {}),
+    }
   }
 
   /** The line as the server has it now (the winner a lost change is shown beside). */
@@ -989,7 +1035,11 @@ export class HttpSyncTransport implements SyncTransport {
 
     // 0. New, removed and brought-back lines and changed sources first (data/structure.ts): a new line's words and
     // validation below need its row on the server
-    const held = await this.pushStructure(entries, me, now, refused)
+    const structure = await this.pushStructure(entries, me, now, refused)
+    const held = structure.held
+    remote.push(...structure.remote)
+    // A split line: what the split left on the server is what a change waiting on it is now made over
+    for (const [lineId, m] of structure.made) mine[lineId] = m
     // A line with no lane of its own (nothing in its file is translated yet): the project's one translation lane
     const laneless = (c: ServerCell | undefined) => !!c && !c.laneId && !c.targetLang
     const lane = entries.some((e) => !held.has(e.lineId) && laneless(this.state.cells[e.lineId])) ? await this.onlyTargetLane() : null
@@ -1016,7 +1066,15 @@ export class HttpSyncTransport implements SyncTransport {
         // Only my validation, of words that have changed since: not sent (I never saw these words); the line says so
         conflicts.push({ lineId: entry.lineId, kind: 'validation', mine: entry.line.target })
       }
-      const made = { head: entry.baseHead, target: entry.baseTarget, skipValidation: headMoved }
+      const split = structure.made.get(entry.lineId)
+      const made = {
+        head: split ? split.head : entry.baseHead,
+        target: split ? split.target : entry.baseTarget,
+        skipValidation: headMoved,
+        ...(entry.baseSpan !== undefined ? { span: entry.baseSpan } : {}),
+        ...(entry.baseHidden !== undefined ? { hidden: entry.baseHidden } : {}),
+        ...(entry.baseLabel !== undefined ? { label: entry.baseLabel } : {}),
+      }
       // Ids named by the waiting change (line, when it was queued, who) and the event: the same on every retry
       const events = eventsFor(base, entry.line, me, this.projectId, (key) => stableId(entry.queuedAt, `${me}|${this.projectId}|${entry.lineId}|${entry.queuedAt}|${key}`), now, made)
       if (events.length === 0) {
@@ -1038,19 +1096,20 @@ export class HttpSyncTransport implements SyncTransport {
           const ids = item.events.filter((e) => batch.includes(e)).map((e) => e.id as string)
           if (ids.length === 0) continue
           const lineId = item.entry.lineId
-          const bad = ids.map((id) => rejectedById.get(id)).find(Boolean)
           const badEvents = item.events.filter((e) => rejectedById.has(e.id as string))
-          // Only the validation was refused (the project's validation rules): the text and comments were saved, so
-          // the line isn't refused, only my validation of it
-          const onlyVote = !!bad && badEvents.every((e) => e.kind === 'cell.validate' || e.kind === 'cell.unvalidate') && !ids.some((id) => staleIds.has(id))
+          const bad = badEvents.map((e) => rejectedById.get(e.id as string)).find(Boolean)
           const commitEvent = item.events.find((e) => e.kind === 'target.cell.commit' || e.kind === 'target.cell.create')
-          if (bad && !onlyVote && commitEvent && item.headMoved && bad.status !== 403) {
+          const textRefused = !!commitEvent && rejectedById.has(commitEvent.id as string)
+          // Each event of a line stands or falls on its own on the server (review Dec 16, #3): only the parts
+          // refused are refused. A refused translation refuses the whole change (its validation was of those words)
+          const refusedKinds = new Set(badEvents.map((e) => e.kind as string))
+          if (bad && textRefused && item.headMoved && bad.status !== 403) {
             // Refused because the line moved on under it (a create over a translation that now exists): a conflict
             conflicts.push({ lineId, kind: 'text', mine: item.entry.line?.target ?? '' })
             accepted[lineId] = (item.entry.line?.rev ?? 0) + 1
             continue
           }
-          if (bad && !onlyVote) {
+          if (bad && (textRefused || item.events.every((e) => rejectedById.has(e.id as string)))) {
             refused.push({ lineId, reason: bad.status === 403 ? 'your role here does not allow it.' : bad.reason || 'it could not be applied.' })
             continue
           }
@@ -1065,31 +1124,55 @@ export class HttpSyncTransport implements SyncTransport {
             accepted[lineId] = (item.entry.line?.rev ?? 0) + 1
             continue
           }
-          if (onlyVote) refused.push({ lineId, reason: validationRefusal(bad!.reason), textSaved: true })
-          // Accepted: the server's copy is now the phone's
+          // The parts refused while the rest was taken, each said on its own
+          const parts = new Set([...refusedKinds].map((k) => PART_OF[k]).filter((x): x is RefusedPart => !!x))
+          for (const part of parts) {
+            const e = badEvents.find((x) => PART_OF[x.kind as string] === part)!
+            const why = rejectedById.get(e.id as string)!
+            refused.push({ lineId, reason: part === 'validation' ? validationRefusal(why.reason) : why.status === 403 ? 'your role here does not allow it.' : why.reason ? `${why.reason}.` : 'it could not be applied.', textSaved: true, part })
+          }
+          // A refused comment: said as before (the comment shows it wasn't sent); the rest of the change was taken
+          const commentBad = badEvents.find((e) => (e.kind as string).startsWith('comment.'))
+          if (commentBad) {
+            const why = rejectedById.get(commentBad.id as string)!
+            refused.push({ lineId, reason: why.status === 403 ? 'your role here does not allow it.' : why.reason || 'it could not be applied.' })
+          }
+          const onlyVote = parts.has('validation')
+          // Accepted: the server's copy is now the phone's, for each part the server took
           const base = this.state.cells[lineId]!
           const line = item.entry.line
           if (line) {
+            const took = (kind: string) => item.events.some((e) => e.kind === kind && !rejectedById.has(e.id as string))
             // A newer change of this line landed live while mine was on the way (it was made on top of mine): keep it
             const newer = base.targetEventId !== item.sentHead && !!commitEvent
-            const commit = newer ? undefined : commitEvent
-            const sentComments = item.events.filter((e) => e.kind === 'comment.create').map((e) => e.localCommentId as string)
+            const commit = newer || textRefused ? undefined : commitEvent
+            const sentComments = item.events.filter((e) => e.kind === 'comment.create' && !rejectedById.has(e.id as string)).map((e) => e.localCommentId as string)
             const commentIds = [...new Set([...base.commentIds, ...sentComments])]
-            this.state.cells[lineId] = {
+            const retimed = took('cell.retime')
+            const label = line.label?.trim() ?? ''
+            const next: ServerCell = {
               ...base,
               target: commit ? line.target : base.target,
               targetEventId: commit ? (commit.id as string) : base.targetEventId,
               lastEditor: commit ? me : base.lastEditor,
               aiDrafted: commit ? line.isAiDraft : base.aiDrafted,
-              validated: onlyVote || item.headMoved || newer ? base.validated : line.validations.length > 0,
-              hidden: line.isHidden,
-              ...(line.label?.trim() ? { label: line.label.trim() } : { label: undefined }),
+              validated: onlyVote || item.headMoved || newer ? base.validated : took('cell.validate') ? true : took('cell.unvalidate') ? false : commit ? false : base.validated,
+              hidden: took('source.cell.visibility.set') ? line.isHidden : base.hidden,
+              ...(took('cell.label.set') ? (label ? { label } : { label: undefined }) : {}),
+              ...(retimed ? { startMs: line.startMs, endMs: line.endMs } : {}),
               commentIds,
               commentSigs: Object.fromEntries(line.comments.filter((c) => commentIds.includes(c.id)).map((c) => [c.id, commentSig(c)])),
             }
+            this.state.cells[lineId] = next
             if (commit) mine[lineId] = { head: commit.id as string, target: line.target }
             const vote = !onlyVote && item.events.find((e) => e.kind === 'cell.validate')
             if (vote) votedOn.set(lineId, { editId: String((vote.payload as { editEventId?: unknown }).editEventId), words: line.target })
+            // The fields the phone has an older copy of (not changed by me, or refused): the line shows the server's
+            const back: Partial<Line> = {}
+            if (line.isHidden !== next.hidden) back.isHidden = next.hidden
+            if (label !== (next.label ?? '')) back.label = next.label
+            if (next.startMs !== undefined && next.endMs !== undefined && (line.startMs !== next.startMs || line.endMs !== next.endMs)) Object.assign(back, { startMs: next.startMs, endMs: next.endMs })
+            if (Object.keys(back).length > 0) remote.push({ line: { id: lineId, ...back } as Line, by: '' })
           }
           accepted[lineId] = (item.entry.line?.rev ?? 0) + 1
         }
@@ -1153,11 +1236,27 @@ export class HttpSyncTransport implements SyncTransport {
    * The line structure changes in `entries` (data/structure.ts), file by file: a fresh read of the file's rows, the
    * website's events made from it, sent as one batch. A re-point or removal that went stale (someone changed the
    * rows around it at the same moment) is planned again from a new read once, as the website's
-   * rebaseStaleCellStructureEvents does. Returns the lines whose change wasn't sent (refused, with the reason).
+   * rebaseStaleCellStructureEvents does.
+   *
+   * Review Dec 16:
+   *   - a changed source (and a split at quotes) is refused when the server's words changed since the phone read
+   *     them (#1), or when the server's source has formatting the phone's plain words would wipe (#2);
+   *   - a split re-saves every lane's translation of the line the way the website does, pinned to the source from
+   *     before the split, and copies the line's voice onto its narration pieces (#30);
+   *   - only the lines whose own events were refused are refused; what the server took lands in the phone's copy (#6).
+   * Returns the lines whose change wasn't sent, and what a split's lines are now made over on the server.
    */
-  private async pushStructure(entries: OutboxEntry[], me: string, now: number, refused: NonNullable<PushResult['refused']>): Promise<Set<string>> {
+  private async pushStructure(
+    entries: OutboxEntry[],
+    me: string,
+    now: number,
+    refused: NonNullable<PushResult['refused']>,
+  ): Promise<{ held: Set<string>; made: Map<string, { head: string | null; target: string }>; remote: PushResult['remote'] }> {
     const held = new Set<string>()
+    const made = new Map<string, { head: string | null; target: string }>()
+    const remote: PushResult['remote'] = []
     const refuse = (lineId: string, reason: string) => {
+      if (held.has(lineId)) return
       held.add(lineId)
       refused.push({ lineId, reason })
     }
@@ -1173,7 +1272,9 @@ export class HttpSyncTransport implements SyncTransport {
     const byFile = new Map<string, OutboxEntry[]>()
     for (const e of entries) {
       const base = this.state.cells[e.lineId]
-      const structural = !e.line ? !!base : !base || (base.source !== undefined && e.line.source !== base.source)
+      // The source words the change was made over (what the server had then), else the server's copy now
+      const madeSource = e.baseSource ?? base?.source
+      const structural = !e.line ? !!base : !base || (madeSource !== undefined && e.line.source !== madeSource)
       if (!structural) continue
       if (!e.lineId.includes('|')) {
         refuse(e.lineId, 'it was added before this phone could send new lines; add it again.')
@@ -1190,68 +1291,141 @@ export class HttpSyncTransport implements SyncTransport {
     for (const [fileId, list] of byFile) {
       const seed = `${me}|${this.projectId}|${fileId}|structure|${list.map((e) => `${e.lineId}@${e.queuedAt}`).join(',')}`
       const stamp = Math.min(...list.map((e) => e.queuedAt))
+      // Each split's pieces (in the order made), by the line split
+      const piecesOf = new Map<string, OutboxEntry[]>()
+      for (const e of list) if (e.line?.splitFrom) piecesOf.set(e.line.splitFrom, [...(piecesOf.get(e.line.splitFrom) ?? []), e])
+      const refuseSplit = (lineId: string, reason: string) => {
+        refuse(lineId, reason)
+        for (const p of piecesOf.get(lineId) ?? []) refuse(p.lineId, reason)
+      }
+      /** What each split left on the phone's own lane, once the server took it (kept across a re-plan). */
+      const splitDone = new Map<string, { text: string; head: string | null }>()
+      const castSplits: { cellId: string; sameKindAsFirst: string[] }[] = []
       for (let attempt = 1; ; attempt++) {
         const read = await this.server.fileCells(this.projectId, fileId)
-        const rows: SourceRow[] = read.rows
-          .filter((r) => r.side === 'source')
-          .map((r) => ({ cellId: r.cellId, anchorCellId: r.anchorCellId ?? null, eventId: r.eventId, sequenceIndex: r.sequenceIndex ?? null, type: r.type }))
+        const fresh = new Map(read.rows.filter((r) => r.side === 'source').map((r) => [r.cellId, r]))
+        const rows: SourceRow[] = [...fresh.values()].map((r) => ({ cellId: r.cellId, anchorCellId: r.anchorCellId ?? null, eventId: r.eventId, sequenceIndex: r.sequenceIndex ?? null, type: r.type }))
         const live = new Set(rows.map((r) => r.cellId))
         const removed = new Set<string>()
         const added = new Map<string, AddedLine>()
         const sourceEdits = new Map<string, string>()
+        /** Splits planned in this attempt: the line, its fresh row and pieces. */
+        const splits: { lineId: string; cellId: string; row: CellRow; pieces: { text: string; kind: string }[]; pieceIds: string[] }[] = []
         for (const e of list) {
+          if (held.has(e.lineId)) continue
           const { cellId } = splitLineId(e.lineId)
           if (!e.line) {
             if (live.has(cellId)) removed.add(cellId)
             continue
           }
-          const tomb = removedState[e.lineId]
-          if (!live.has(cellId)) {
-            const from = e.line.splitFrom ? this.state.cells[e.line.splitFrom] : undefined
-            added.set(cellId, {
-              value: e.line.source,
-              ...(e.line.splitFrom ? { splitFrom: splitLineId(e.line.splitFrom).cellId, type: from?.sourceType ?? null } : {}),
-              ...(tomb ? { restore: { ...(tomb.deleteEventId ? { deleteEventId: tomb.deleteEventId } : {}), anchorCellId: tomb.cell.anchorCellId ?? null, head: tomb.cell.sourceEventId } } : {}),
-            })
-          } else if (this.state.cells[e.lineId]?.source !== undefined && e.line.source !== this.state.cells[e.lineId]!.source) {
+          if (e.line.splitFrom) continue // placed with the line it was split from, below
+          const row = fresh.get(cellId)
+          if (row) {
+            const now = plain(row.value)
+            if (now === e.line.source) continue // already there (an earlier send whose answer was lost)
+            const madeSource = e.baseSource ?? this.state.cells[e.lineId]?.source
+            if (madeSource !== undefined && now !== madeSource) {
+              refuseSplit(e.lineId, 'the source changed on the server since this phone read it. Open the line again to see the new words.')
+              continue
+            }
+            const isSplit = piecesOf.has(e.lineId)
+            if (isSplit) {
+              const q = quoteSplitForRow({ value: row.value, valueHtml: row.valueHtml })
+              if (q.refusal === 'formatted') {
+                refuseSplit(e.lineId, 'its source has formatting on the server (a footnote or a style) that splitting would wipe. Split it on a computer.')
+                continue
+              }
+              const pieceIds = (piecesOf.get(e.lineId) ?? []).map((p) => splitLineId(p.lineId).cellId)
+              if (q.refusal || q.pieces.length !== pieceIds.length + 1 || q.pieces[0]!.text !== e.line.source) {
+                refuseSplit(e.lineId, 'the server’s copy of the line doesn’t split into the same pieces. Try it again.')
+                continue
+              }
+              splits.push({ lineId: e.lineId, cellId, row, pieces: q.pieces, pieceIds })
+            } else if (!isPlainHtml(row.valueHtml)) {
+              refuse(e.lineId, 'its source has formatting on the server (a footnote or a style) that the phone would wipe. Change it on a computer.')
+              continue
+            }
             sourceEdits.set(cellId, e.line.source)
+            continue
           }
+          const tomb = removedState[e.lineId]
+          added.set(cellId, {
+            value: e.line.source,
+            ...(tomb ? { restore: { ...(tomb.deleteEventId ? { deleteEventId: tomb.deleteEventId } : {}), anchorCellId: tomb.cell.anchorCellId ?? null, head: tomb.cell.sourceEventId } } : {}),
+          })
         }
-        const fileOrders = [...orders.values()].map((o) => o.lineIds.filter((id) => id.startsWith(`${fileId}|`)).map((id) => splitLineId(id).cellId)).filter((o) => o.length > 0)
-        const plan = planStructure({
-          projectId: this.projectId,
-          fileId,
-          author: me,
-          now,
-          rows,
-          removed,
-          added,
-          sourceEdits,
-          orders: fileOrders,
-          newId: (key) => stableId(stamp, `${seed}|${attempt}|${key}`),
-        })
+        // A split's pieces go with it: new rows the server doesn't have yet
+        for (const e of list) {
+          if (!e.line?.splitFrom || held.has(e.lineId)) continue
+          const { cellId } = splitLineId(e.lineId)
+          if (live.has(cellId)) continue
+          const from = this.state.cells[e.line.splitFrom]
+          added.set(cellId, { value: e.line.source, splitFrom: splitLineId(e.line.splitFrom).cellId, type: fresh.get(splitLineId(e.line.splitFrom).cellId)?.type ?? from?.sourceType ?? null })
+        }
+        const fileOrders = [...orders.values()].map((o) => o.lineIds.filter((id) => id.startsWith(`${fileId}|`) && !held.has(id)).map((id) => splitLineId(id).cellId)).filter((o) => o.length > 0)
+        const newId = (key: string) => stableId(stamp, `${seed}|${attempt}|${key}`)
+        const plan = planStructure({ projectId: this.projectId, fileId, author: me, now, rows, removed, added, sourceEdits, orders: fileOrders, newId })
         for (const cellId of plan.unplaced) refuse(lineIdOf(fileId, cellId), 'the phone couldn’t tell the server where this new line goes.')
-        const result = plan.events.length ? await this.sendBatch(fileId, plan.events) : { rejected: [], stale: [] }
-        if (result.rejected.length > 0) {
-          const bad = result.rejected[0]!
-          const why = bad.status === 403 ? 'your role here does not allow it.' : bad.reason ? `${bad.reason}.` : 'it could not be applied.'
-          for (const e of list) if (!held.has(e.lineId)) refuse(e.lineId, why)
-          break
+        // Every lane's translation of each split line, as the website writes them (#30)
+        const splitPlans = splits.map((sp) => {
+          const t = planSplitTranslations({
+            projectId: this.projectId,
+            fileId,
+            author: me,
+            now,
+            cellId: sp.cellId,
+            sourceEventId: sp.row.eventId,
+            pieces: sp.pieces,
+            pieceCellIds: sp.pieceIds,
+            creates: plan.creates,
+            targets: read.rows.filter((r) => r.side === 'target' && r.cellId === sp.cellId),
+            newId,
+          })
+          return { ...sp, ...t }
+        })
+        const events = [...plan.events, ...splitPlans.flatMap((sp) => sp.events)]
+        const result = events.length ? await this.sendBatch(fileId, events) : { rejected: [], stale: [] }
+        const rejected = new Map(result.rejected.map((r) => [r.id, r]))
+        const stale = new Set(result.stale.map((x) => x.id))
+        const cellOfEvent = new Map(events.map((ev) => [ev.id as string, ev.cellId as string]))
+        if (stale.size > 0 && attempt < 2 && rejected.size === 0) continue
+        // Only the lines whose own events were refused (or went stale twice) are refused (#6)
+        const why = (r: { status: number; reason: string } | undefined) => (!r ? 'the lines around it changed on the server at the same moment. Try it again.' : r.status === 403 ? 'your role here does not allow it.' : r.reason ? `${r.reason}.` : 'it could not be applied.')
+        const badCells = new Map<string, string>()
+        for (const ev of events) {
+          const id = ev.id as string
+          if (!rejected.has(id) && !stale.has(id)) continue
+          const cellId = cellOfEvent.get(id)!
+          if (!badCells.has(cellId)) badCells.set(cellId, why(rejected.get(id)))
         }
-        if (result.stale.length > 0) {
-          if (attempt < 2) continue
-          for (const e of list) if (!held.has(e.lineId)) refuse(e.lineId, 'the lines around it changed on the server at the same moment. Try it again.')
-          break
+        const inList = new Set(list.map((e) => splitLineId(e.lineId).cellId))
+        for (const [cellId, reason] of badCells) {
+          const lineId = lineIdOf(fileId, cellId)
+          if (inList.has(cellId)) {
+            const sp = splitPlans.find((x) => x.cellId === cellId)
+            // A split whose own source change was refused: none of it stands (its pieces' rows aside)
+            const sourceBad = events.some((ev) => ev.cellId === cellId && (ev.kind as string).startsWith('source.') && (rejected.has(ev.id as string) || stale.has(ev.id as string)))
+            if (sp && sourceBad) refuseSplit(lineId, reason)
+            else if (sourceBad || events.filter((ev) => ev.cellId === cellId).every((ev) => rejected.has(ev.id as string) || stale.has(ev.id as string))) refuse(lineId, reason)
+            continue
+          }
+          // A neighbour's re-point: the new line before it is on the server, but out of place. Said on that line.
+          const reorder = events.find((ev) => ev.cellId === cellId && ev.kind === 'source.cell.reorder')
+          const before = reorder ? ((reorder.payload as { anchorCellId?: string | null }).anchorCellId ?? null) : null
+          const said = before && inList.has(before) ? lineIdOf(fileId, before) : list.find((e) => !held.has(e.lineId))?.lineId
+          if (said) refused.push({ lineId: said, reason: `${reason.replace(/\.$/, '')}; the line is on the server but may sit in the wrong place.`, textSaved: true, part: 'order' })
         }
         // Taken: the phone's copy of the server now has the new rows, without the removed ones. A row an earlier send
         // already made or removed (its answer lost on the way) counts the same.
         const sibling = Object.values(this.state.cells).find((c) => c.fileId === fileId)
         const rowOf = new Map(rows.map((r) => [r.cellId, r]))
+        const took = (cellId: string, kind?: string) => !events.some((ev) => ev.cellId === cellId && (!kind || ev.kind === kind) && (rejected.has(ev.id as string) || stale.has(ev.id as string)))
         for (const e of list) {
           const lineId = e.lineId
           const { cellId } = splitLineId(lineId)
           if (held.has(lineId)) continue
           if (!e.line) {
+            if (!took(cellId, 'source.cell.delete')) continue
             const cell = this.state.cells[lineId]
             const d = plan.deletes.get(cellId)
             if (cell) removedState[lineId] = { cell: d ? { ...cell, sourceEventId: d.head, anchorCellId: d.anchorCellId } : cell, ...(d ? { deleteEventId: d.eventId } : {}) }
@@ -1259,6 +1433,7 @@ export class HttpSyncTransport implements SyncTransport {
             continue
           }
           if (this.state.cells[lineId]) continue
+          if (!rowOf.has(cellId) && !took(cellId)) continue
           const head = plan.heads.get(cellId) ?? rowOf.get(cellId)?.eventId ?? null
           const anchorCellId = plan.anchors.get(cellId) ?? rowOf.get(cellId)?.anchorCellId ?? null
           const tomb = removedState[lineId]
@@ -1287,19 +1462,54 @@ export class HttpSyncTransport implements SyncTransport {
         }
         for (const [cellId, value] of sourceEdits) {
           const lineId = lineIdOf(fileId, cellId)
+          if (held.has(lineId) || !took(cellId, 'source.cell.commit')) continue
           if (this.state.cells[lineId]) this.state.cells[lineId] = { ...this.state.cells[lineId]!, source: value }
         }
         // Every row a create, commit or re-point moved: its new head and anchor
         for (const [cellId, head] of plan.heads) {
           const lineId = lineIdOf(fileId, cellId)
           const c = this.state.cells[lineId]
-          if (c && (c.sourceEventId !== head || c.anchorCellId !== plan.anchors.get(cellId))) this.state.cells[lineId] = { ...c, sourceEventId: head, anchorCellId: plan.anchors.get(cellId) ?? null }
+          if (!c || !took(cellId)) continue
+          if (c.sourceEventId !== head || c.anchorCellId !== plan.anchors.get(cellId)) this.state.cells[lineId] = { ...c, sourceEventId: head, anchorCellId: plan.anchors.get(cellId) ?? null }
+        }
+        // A split's translations, on the phone's own lane: what the server now has on the line and on each piece
+        for (const sp of splitPlans) {
+          if (held.has(sp.lineId)) continue
+          const cells = [sp.cellId, ...sp.pieceIds]
+          const base = this.state.cells[sp.lineId]
+          const lane = sp.lanes.find((l) => (base?.laneId && l.laneId === base.laneId) || (!!base?.targetLang && l.targetLang === base.targetLang)) ?? (sp.lanes.length === 1 ? sp.lanes[0] : undefined)
+          cells.forEach((cellId, i) => {
+            const lineId = lineIdOf(fileId, cellId)
+            const commitId = lane?.commitIds[i] ?? null
+            if (commitId && (rejected.has(commitId) || stale.has(commitId))) return
+            const text = lane ? lane.texts[i]! : i === 0 ? (base?.target ?? '') : ''
+            splitDone.set(lineId, { text, head: commitId ?? this.state.cells[lineId]?.targetEventId ?? null })
+          })
+          const sameKind = sp.pieceIds.filter((_, i) => sp.pieces[i + 1]!.kind === sp.pieces[0]!.kind)
+          if (sameKind.length > 0) castSplits.push({ cellId: sp.cellId, sameKindAsFirst: sameKind })
         }
         break
       }
+      // The split lines' new server copy, and what a change still waiting on them is now made over: the words the
+      // split left on the phone (so the person's own words typed since are sent, and the split's are not sent again)
+      for (const [lineId, done] of splitDone) {
+        const c = this.state.cells[lineId]
+        if (!c) continue
+        const phone = list.find((e) => e.lineId === lineId)?.line
+        this.state.cells[lineId] = { ...c, target: done.text, targetEventId: done.head, validated: false, ...(done.head ? { lastEditor: me, aiDrafted: false } : {}) }
+        made.set(lineId, { head: done.head, target: phone?.splitTarget ?? done.text })
+        // The line left as the split made it shows what the server made (it may have kept or divided differently)
+        if (phone && (phone.splitTarget === undefined || phone.target === phone.splitTarget)) remote.push({ line: { id: lineId, target: done.text, splitTarget: undefined, validations: [] } as unknown as Line, by: '' })
+        else remote.push({ line: { id: lineId, splitTarget: undefined } as unknown as Line, by: '' })
+      }
+      // Narration after narration keeps the line's voice on every lane (the website's split-casts, AQU-2101)
+      if (castSplits.length > 0 && (await this.server.copySplitCasts(this.projectId, fileId, castSplits)) !== 'saved') {
+        const first = lineIdOf(fileId, castSplits[0]!.cellId)
+        refused.push({ lineId: first, reason: 'the voice of the line wasn’t copied onto its new pieces; cast them on a computer.', textSaved: true, part: 'voice' })
+      }
     }
     if (byFile.size > 0) this.save()
-    return held
+    return { held, made, remote }
   }
 
   private async sendBatch(fileId: string, events: Record<string, unknown>[], retried = false): Promise<{ rejected: { id: string; status: number; reason: string }[]; stale: { id: string }[] }> {
@@ -1361,13 +1571,15 @@ export class HttpSyncTransport implements SyncTransport {
       next.cursors[fileId] = { seq: full.seq, epoch: full.epoch }
     }
     const out: PushResult['remote'] = []
-    const ids = changed ?? [...new Set(rows.filter((r) => r.side === 'target').map((r) => r.cellId))]
+    const ids = changed ?? [...new Set(rows.map((r) => r.cellId))]
     for (const cellId of ids) {
       const lineId = lineIdOf(fileId, cellId)
       const known = next.cells[lineId]
-      const t = known ? laneRow(rows, cellId, known) : undefined
-      if (!known || !t) continue
-      const r = landRow(lineId, known, t, me)
+      if (!known) continue
+      const t = laneRow(rows, cellId, known)
+      const src = rows.find((r) => r.cellId === cellId && r.side === 'source')
+      if (!t && !src) continue
+      const r = landRow(lineId, known, t, me, undefined, src)
       if (!r) continue
       next.cells[lineId] = r.cell
       out.push(r.remote)
@@ -1384,12 +1596,14 @@ export class HttpSyncTransport implements SyncTransport {
   applyRows(fileId: string, rows: CellRow[], by?: string): PushResult['remote'] | undefined {
     if (!this.state.files.includes(fileId) || !this.unReach) return undefined
     const out: PushResult['remote'] = []
-    for (const cellId of new Set(rows.filter((r) => r.side === 'target').map((r) => r.cellId))) {
+    for (const cellId of new Set(rows.map((r) => r.cellId))) {
       const lineId = lineIdOf(fileId, cellId)
       const known = this.state.cells[lineId]
-      const t = known ? laneRow(rows, cellId, known) : undefined
-      if (!known || !t) continue
-      const r = landRow(lineId, known, t, this.server.me, by)
+      if (!known) continue
+      const t = laneRow(rows, cellId, known)
+      const src = rows.find((r) => r.cellId === cellId && r.side === 'source')
+      if (!t && !src) continue
+      const r = landRow(lineId, known, t, this.server.me, by, src)
       if (!r) continue
       this.state.cells[lineId] = r.cell
       out.push(r.remote)

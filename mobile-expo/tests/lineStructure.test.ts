@@ -14,8 +14,8 @@ import type { ProjectData } from '../src/data/types'
 
 // ---------------------------------------------------------------- a fake sync worker
 
-type Row = { cellId: string; anchorCellId: string | null; eventId: string; value: string; sequenceIndex: number | null; hidden: boolean; metadata: Record<string, unknown>; type: string | null }
-type Target = { eventId: string; value: string; validated: boolean }
+type Row = { cellId: string; anchorCellId: string | null; eventId: string; value: string; sequenceIndex: number | null; hidden: boolean; metadata: Record<string, unknown>; type: string | null; valueHtml?: string | null; startMs?: number; endMs?: number }
+type Target = { eventId: string; value: string; validated: boolean; valueHtml?: string | null; sourceEventId?: string | null }
 type Ev = { id: string; kind: string; cellId: string; parentId: string | null; payload: Record<string, unknown> }
 
 class FakeSync {
@@ -25,6 +25,9 @@ class FakeSync {
   seen = new Set<string>()
   log: Ev[] = []
   seq = 100
+  /** Refuses an event for good (a test's server rule): its status and reason, or nothing. */
+  refuse: (e: Ev) => { status: number; reason: string } | undefined = () => undefined
+  posts: { url: string; body: unknown }[] = []
 
   constructor(cells: { id: string; text: string; target?: string }[]) {
     let prev: string | null = null
@@ -43,9 +46,10 @@ class FakeSync {
     const out: CellRow[] = []
     for (const id of this.order()) {
       const r = this.rows.get(id)!
-      out.push({ cellId: id, side: 'source', value: r.value, type: r.type, canonicalRef: null, eventId: r.eventId, sourceEventId: null, lastEditor: 'alice', lastEditAt: 1, validated: false, sequenceIndex: r.sequenceIndex, anchorCellId: r.anchorCellId, hidden: r.hidden, metadata: r.metadata })
+      const span = r.startMs !== undefined ? { startMs: r.startMs, endMs: r.endMs } : {}
+      out.push({ cellId: id, side: 'source', value: r.value, valueHtml: r.valueHtml ?? null, type: r.type, canonicalRef: null, eventId: r.eventId, sourceEventId: null, lastEditor: 'alice', lastEditAt: 1, validated: false, sequenceIndex: r.sequenceIndex, anchorCellId: r.anchorCellId, hidden: r.hidden, metadata: r.metadata, ...span })
       const t = this.targets.get(id)
-      if (t) out.push({ cellId: id, side: 'target', targetLang: 'es', laneId: null, value: t.value, type: null, canonicalRef: null, eventId: t.eventId, sourceEventId: r.eventId, lastEditor: 'alice', lastEditAt: 1, validated: t.validated })
+      if (t) out.push({ cellId: id, side: 'target', targetLang: 'es', laneId: null, value: t.value, valueHtml: t.valueHtml ?? null, type: null, canonicalRef: null, eventId: t.eventId, sourceEventId: r.eventId, lastEditor: 'alice', lastEditAt: 1, validated: t.validated, ...span })
     }
     return out
   }
@@ -53,6 +57,8 @@ class FakeSync {
   /** One event, as the sync worker applies it: chained kinds need the row's head as their parent, else stale. */
   apply(e: Ev): 'ok' | 'stale' | string {
     if (this.seen.has(e.id)) return 'ok'
+    const no = this.refuse(e)
+    if (no) return `${no.status}:${no.reason}`
     const row = this.rows.get(e.cellId)
     const head = (want: string | null | undefined) => (e.parentId === want ? null : 'stale')
     switch (e.kind) {
@@ -103,15 +109,29 @@ class FakeSync {
         else delete row.metadata.cellLabel
         break
       }
+      case 'cell.retime': {
+        if (!row || e.parentId !== null) return 'bad'
+        const p = e.payload as { startMs: number; endMs: number }
+        row.startMs = p.startMs
+        row.endMs = p.endMs
+        break
+      }
       case 'target.cell.create':
         if (!row || this.targets.has(e.cellId)) return 'bad create'
         this.targets.set(e.cellId, { eventId: e.id, value: (e.payload as { value: string }).value, validated: false })
         break
       case 'target.cell.commit': {
         const t = this.targets.get(e.cellId)
-        if (!t) return 'no target'
+        // A row's first translation chains on its source create (the website's getCommitHandle)
+        if (!t) {
+          if (!row) return 'no target'
+          const p = e.payload as { value: string; valueHtml?: string; sourceEventId?: string }
+          this.targets.set(e.cellId, { eventId: e.id, value: p.value, validated: false, valueHtml: p.valueHtml ?? null, sourceEventId: p.sourceEventId ?? null })
+          break
+        }
         if (head(t.eventId)) return 'stale'
-        this.targets.set(e.cellId, { eventId: e.id, value: (e.payload as { value: string }).value, validated: false })
+        const p = e.payload as { value: string; valueHtml?: string; sourceEventId?: string }
+        this.targets.set(e.cellId, { eventId: e.id, value: p.value, validated: false, valueHtml: p.valueHtml ?? null, sourceEventId: p.sourceEventId ?? null })
         break
       }
       case 'cell.validate':
@@ -143,6 +163,7 @@ class FakeSync {
           const r = this.apply(e)
           if (r === 'ok') accepted.push({ id: e.id })
           else if (r === 'stale') stale.push({ id: e.id })
+          else if (/^\d{3}:/.test(r)) rejected.push({ id: e.id, status: Number(r.slice(0, 3)), reason: r.slice(4) })
           else rejected.push({ id: e.id, status: 409, reason: r })
         }
         return answer(200, { accepted, rejected, stale })
@@ -152,6 +173,10 @@ class FakeSync {
         return answer(200, { cells: this.cellRows(), nextCursor: null, maxServerSeq: this.seq, projectEpoch: 'e' })
       }
       if (url.includes('/comments')) return answer(200, { comments: [] })
+      if (url.includes('/split-casts')) {
+        this.posts.push({ url, body: JSON.parse(init.body!) })
+        return answer(200, { changed: true })
+      }
       if (url.endsWith('/settings')) return answer(200, { lanes: [{ id: 'lane-src', role: 'source', language: 'English' }, { id: 'lane-es', role: 'target', language: 'Spanish' }] })
       return answer(404, 'no')
     }
@@ -394,6 +419,184 @@ describe('line changes reach the server (offline first, sent later)', () => {
     expect(store.waitingCount).toBe(0)
     expect(server.order()).toEqual(phoneOrder())
     expect(server.order()).toHaveLength(4)
+    store.dispose()
+  })
+})
+
+// ---------------------------------------------------------------- review Dec 16 (#1, #2, #3, #5, #6, #30)
+
+describe('review Dec 16: splits, partial refusals and fields changed on a computer', () => {
+  const quoted = { id: 'c1', text: 'Jesus said, “Follow me.” And they went.', target: 'Jesús dijo, «Sígueme.» Y fueron.' }
+
+  test('#1 a source corrected on a computer after the phone read it: the split is refused, nothing is sent', async () => {
+    server = new FakeSync([quoted, { id: 'c2', text: 'Next.' }])
+    setFetcher(server.fetcher())
+    const { store, t, lineOf } = open(server)
+    const notes: string[] = []
+    store.onNotice((n) => notes.push(n))
+    t.setOnline(false)
+    expect(store.splitAtQuotes(lineOf('c1')).ok).toBe(true)
+    // Meanwhile, on a computer
+    server.rows.get('c1')!.value = 'Jesus said, “Follow me.” And they all went.'
+    server.rows.get('c1')!.eventId = 'src-c1-fixed'
+    t.setOnline(true)
+    await store.syncNow()
+    expect(server.order()).toEqual(['c1', 'c2'])
+    expect(server.rows.get('c1')!.value).toBe('Jesus said, “Follow me.” And they all went.')
+    expect(server.log.filter((e) => e.kind.startsWith('source.'))).toHaveLength(0)
+    expect(notes.some((n) => /source changed on the server/.test(n))).toBe(true)
+    store.dispose()
+  })
+
+  test('#2 a formatted source on the server: the split is refused (the website refuses it too)', async () => {
+    server = new FakeSync([quoted, { id: 'c2', text: 'Next.' }])
+    server.rows.get('c1')!.valueHtml = '<p>Jesus said, <em>“Follow me.”</em> And they went.</p>'
+    setFetcher(server.fetcher())
+    const { store, lineOf } = open(server)
+    const notes: string[] = []
+    store.onNotice((n) => notes.push(n))
+    expect(store.splitAtQuotes(lineOf('c1')).ok).toBe(true)
+    await store.syncNow()
+    expect(server.order()).toEqual(['c1', 'c2'])
+    expect(server.log).toHaveLength(0)
+    expect(notes.some((n) => /formatting/.test(n))).toBe(true)
+    store.dispose()
+  })
+
+  test('#30 a formatted translation is kept whole with its formatting, pinned to the source before the split; voices copied', async () => {
+    server = new FakeSync([quoted, { id: 'c2', text: 'Next.' }])
+    server.targets.get('c1')!.valueHtml = '<p>Jesús dijo, <strong>«Sígueme.»</strong> Y fueron.</p>'
+    setFetcher(server.fetcher())
+    const { store, lineOf } = open(server)
+    expect(store.splitAtQuotes(lineOf('c1')).ok).toBe(true)
+    await store.syncNow()
+    expect(store.waitingCount).toBe(0)
+    const [first, ...pieces] = server.order().slice(0, 3)
+    expect(server.targets.get(first!)).toMatchObject({ value: 'Jesús dijo, «Sígueme.» Y fueron.', valueHtml: '<p>Jesús dijo, <strong>«Sígueme.»</strong> Y fueron.</p>', sourceEventId: 'src-c1' })
+    expect(pieces.map((id) => server.targets.get(id))).toEqual([undefined, undefined])
+    // The phone shows what the server kept (the whole translation on the first piece, none on the others)
+    expect(store.line(lineOf('c1'))!.target).toBe('Jesús dijo, «Sígueme.» Y fueron.')
+    expect(pieces.map((id) => store.line(lineOf(id))!.target)).toEqual(['', ''])
+    // Narration after narration ("And they went.") takes the line's voice
+    expect(server.posts).toEqual([{ url: 'http://id/api/v2/projects/p1/split-casts', body: { fileId: 'f1', splits: [{ cellId: 'c1', sameKindAsFirst: [pieces[1]] }] } }])
+    store.dispose()
+  })
+
+  test('#30 a divided translation: each piece’s first translation chains on its create, pinned to the old source; words typed since are sent over it', async () => {
+    server = new FakeSync([quoted, { id: 'c2', text: 'Next.' }])
+    setFetcher(server.fetcher())
+    const { store, t, lineOf } = open(server)
+    t.setOnline(false)
+    store.splitAtQuotes(lineOf('c1'))
+    const pieceLine = store.chapter(store.line(lineOf('c1'))!.chapterId).lineIds[1]!
+    store.editTarget(pieceLine, '«¡Sígueme!»')
+    t.setOnline(true)
+    await store.syncNow()
+    expect(store.waitingCount).toBe(0)
+    const piece = pieceLine.slice(3)
+    const creates = new Map(server.log.filter((e) => e.kind === 'source.cell.create').map((e) => [e.cellId, e.id]))
+    const firstCommit = server.log.find((e) => e.kind === 'target.cell.commit' && e.cellId === piece)!
+    expect(firstCommit.parentId).toBe(creates.get(piece)!)
+    expect(firstCommit.payload.sourceEventId).toBe('src-c1')
+    expect(server.targets.get(piece)!.value).toBe('«¡Sígueme!»')
+    expect(server.targets.get('c1')!.value).toBe('Jesús dijo,')
+    // No conflict with my own split
+    expect(store.conflicts()).toHaveLength(0)
+    store.dispose()
+  })
+
+  test('#5 the pieces of a timed line get no times of their own (no retime with the whole line’s span)', async () => {
+    server = new FakeSync([quoted, { id: 'c2', text: 'Next.' }])
+    Object.assign(server.rows.get('c1')!, { startMs: 1000, endMs: 4000 })
+    setFetcher(server.fetcher())
+    const { store, lineOf } = open(server)
+    store.splitAtQuotes(lineOf('c1'))
+    const ids = store.chapter(store.line(lineOf('c1'))!.chapterId).lineIds.slice(1, 3)
+    expect(ids.map((id) => store.line(id)!.startMs)).toEqual([undefined, undefined])
+    await store.syncNow()
+    expect(server.log.filter((e) => e.kind === 'cell.retime')).toHaveLength(0)
+    store.dispose()
+  })
+
+  test('#6 one refused new line: only it is refused; the other new line and the words typed into it reach the server', async () => {
+    const { store, t, lineOf } = open(server)
+    t.setOnline(false)
+    const a = store.insertLine(lineOf('c1'), 'below')
+    const b = store.insertLine(lineOf('c3'), 'below')
+    store.editTarget(a.lineId!, 'Primera')
+    store.editTarget(b.lineId!, 'Segunda')
+    const refusedCell = b.lineId!.slice(3)
+    server.refuse = (e) => (e.kind === 'source.cell.create' && e.cellId === refusedCell ? { status: 403, reason: 'forbidden' } : undefined)
+    t.setOnline(true)
+    await store.syncNow()
+    const okCell = a.lineId!.slice(3)
+    expect(server.rows.has(okCell)).toBe(true)
+    expect(server.targets.get(okCell)?.value).toBe('Primera')
+    expect(server.rows.has(refusedCell)).toBe(false)
+    // The phone's copy of the server has the line that went: a later edit of it is a commit on its words, not a new line
+    store.editTarget(a.lineId!, 'Primera línea')
+    await store.syncNow()
+    expect(server.targets.get(okCell)?.value).toBe('Primera línea')
+    store.dispose()
+  })
+
+  test('#3 a computer’s new times land while my edit waits: my edit doesn’t send the old times back', async () => {
+    Object.assign(server.rows.get('c2')!, { startMs: 1000, endMs: 2000 })
+    setFetcher(server.fetcher())
+    const { store, t, lineOf } = open(server)
+    t.setOnline(false)
+    store.editTarget(lineOf('c2'), 'Mis palabras')
+    // A computer moves the line; Live brings the rows
+    Object.assign(server.rows.get('c2')!, { startMs: 1500, endMs: 2500 })
+    store.applyLive('f1', server.cellRows().filter((r) => r.cellId === 'c2'), 'alice')
+    t.setOnline(true)
+    await store.syncNow()
+    expect(server.log.filter((e) => e.kind === 'cell.retime')).toHaveLength(0)
+    expect(server.rows.get('c2')).toMatchObject({ startMs: 1500, endMs: 2500 })
+    expect(server.targets.get('c2')!.value).toBe('Mis palabras')
+    // …and the phone shows the computer's times once mine is sent
+    expect(store.line(lineOf('c2'))).toMatchObject({ startMs: 1500, endMs: 2500 })
+    store.dispose()
+  })
+
+  test('#3 a computer hid the line while my edit waited: my edit doesn’t show it again', async () => {
+    const { store, t, lineOf } = open(server)
+    t.setOnline(false)
+    store.editTarget(lineOf('c2'), 'Mis palabras')
+    server.rows.get('c2')!.hidden = true
+    server.rows.get('c2')!.metadata = { cellLabel: 'Narrator' }
+    store.applyLive('f1', server.cellRows().filter((r) => r.cellId === 'c2'), 'alice')
+    t.setOnline(true)
+    await store.syncNow()
+    expect(server.rows.get('c2')!.hidden).toBe(true)
+    expect(server.rows.get('c2')!.metadata.cellLabel).toBe('Narrator')
+    expect(server.log.map((e) => e.kind)).toEqual(['target.cell.commit'])
+    expect(store.line(lineOf('c2'))).toMatchObject({ isHidden: true, label: 'Narrator' })
+    store.dispose()
+  })
+
+  test('#3 timing locked: the retime is refused but the words land, and the next edit builds on them', async () => {
+    Object.assign(server.rows.get('c2')!, { startMs: 1000, endMs: 2000 })
+    server.refuse = (e) => (e.kind === 'cell.retime' ? { status: 403, reason: 'timing locked' } : undefined)
+    setFetcher(server.fetcher())
+    const { store, lineOf } = open(server)
+    const notes: string[] = []
+    store.onNotice((n) => notes.push(n))
+    // Straight through the store's line (setTimes may be refused on the phone by the lock rule itself)
+    store.editTarget(lineOf('c2'), 'Uno')
+    ;(store as unknown as { data: { lines: Record<string, { startMs?: number; endMs?: number }> } }).data.lines[lineOf('c2')]!.startMs = 1200
+    store.editTarget(lineOf('c2'), 'Uno dos')
+    await store.syncNow()
+    expect(server.targets.get('c2')!.value).toBe('Uno dos')
+    expect(server.rows.get('c2')!.startMs).toBe(1000)
+    expect(notes.some((n) => /new times .* wasn’t saved/.test(n))).toBe(true)
+    expect(notes.some((n) => /refused your change/.test(n))).toBe(false)
+    // The phone shows the server's times again, and the next edit is no conflict
+    expect(store.line(lineOf('c2'))!.startMs).toBe(1000)
+    store.editTarget(lineOf('c2'), 'Uno dos tres')
+    await store.syncNow()
+    expect(server.targets.get('c2')!.value).toBe('Uno dos tres')
+    expect(store.conflicts()).toHaveLength(0)
     store.dispose()
   })
 })

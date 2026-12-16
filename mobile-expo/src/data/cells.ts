@@ -267,7 +267,20 @@ export function fileFromRows(meta: FileMeta, rows: CellRow[], comments: CommentR
  * rule, AD-2), instead of the later one silently replacing the earlier. `skipValidation`: the words changed under
  * this change, so a validation in it is not sent (it would be of words the person never saw).
  */
-export type ChangeBase = { head?: string | null; target?: string; skipValidation?: boolean }
+export type ChangeBase = {
+  head?: string | null
+  target?: string
+  skipValidation?: boolean
+  /**
+   * The line's times, hidden and label as they were when the change was made (OutboxEntry.baseSpan…). Each is sent
+   * only when the line differs from it, i.e. the person changed it: a line the phone merely has an older copy of
+   * never sends it back over a newer change from a computer (review Dec 16, #3). Undefined: compared with the
+   * server's copy only.
+   */
+  span?: { startMs: number; endMs: number } | null
+  hidden?: boolean
+  label?: string
+}
 
 /** The events that turn the server's copy of a line into the phone's. Order matters: text first, then validation. */
 export function eventsFor(base: ServerCell, line: Line | null, me: string, projectId: string, newId: (key: string) => string, now: number, made: ChangeBase = {}) {
@@ -304,13 +317,15 @@ export function eventsFor(base: ServerCell, line: Line | null, me: string, proje
     editEventId = ev.id as string
   }
   // A new span on the clock (Edit timestamps): not on the translation's chain, so no parent; both ends sent
-  if (line.startMs !== undefined && line.endMs !== undefined && (line.startMs !== base.startMs || line.endMs !== base.endMs)) {
+  const madeSpan = made.span === undefined ? undefined : made.span ? `${made.span.startMs}-${made.span.endMs}` : ''
+  if (line.startMs !== undefined && line.endMs !== undefined && (line.startMs !== base.startMs || line.endMs !== base.endMs) && madeSpan !== `${line.startMs}-${line.endMs}`) {
     events.push(envelope('cell.retime', null, { startMs: Math.round(line.startMs), endMs: Math.round(line.endMs) }))
   }
   // Hiding and the label are on the source row and not on any chain (the website's source.cell.visibility.set and
   // cell.label.set): no parent, applied whatever else changed
-  if (line.isHidden !== base.hidden) events.push(envelope('source.cell.visibility.set', null, { hidden: line.isHidden }))
-  if ((line.label ?? '') !== (base.label ?? '')) events.push(envelope('cell.label.set', null, { label: line.label?.trim() ? line.label.trim() : null }))
+  if (line.isHidden !== base.hidden && (made.hidden === undefined || line.isHidden !== made.hidden)) events.push(envelope('source.cell.visibility.set', null, { hidden: line.isHidden }))
+  const label = line.label?.trim() ?? ''
+  if (label !== (base.label ?? '') && (made.label === undefined || label !== made.label)) events.push(envelope('cell.label.set', null, { label: label || null }))
   const wantValidated = line.validations.length > 0
   // A new commit starts unvalidated on the server, so only a wanted validation needs sending after it
   if (!made.skipValidation && editEventId && ((textChanged && wantValidated) || (!textChanged && wantValidated !== base.validated))) {

@@ -13,6 +13,7 @@
 // The plan is made from a FRESH read of the file's rows (as the website's split is): a re-point or a delete chained
 // on an old head is a stale sibling the server drops. Pure, so the tests run it without a server.
 
+import { splitAtQuotes as quotePieces, type QuoteSplitPiece } from '@/lib/cells/quote-split'
 import { sequenceBetween } from '@/lib/timeline/derive'
 import { splitLineOrigin, userLineOrigin } from '@/lib/timeline/user-line-origin'
 
@@ -56,6 +57,8 @@ export type StructurePlan = {
   sequence: Map<string, number | undefined>
   /** The delete event of each removed row (kept so Undo can restore it). */
   deletes: Map<string, { eventId: string; head: string; anchorCellId: string | null }>
+  /** Each new row's create event (a split piece's first translation chains on it, as the website's does). */
+  creates: Map<string, string>
 }
 
 /**
@@ -83,6 +86,26 @@ export function walkChain(rows: SourceRow[]): string[] {
   // Rows on a broken chain (anchored on a row that's gone) go at the end, as the server's read puts them
   for (const r of rows) if (!seen.has(r.cellId)) out.push(r.cellId)
   return out
+}
+
+/**
+ * The website's isPlainHtml and quoteSplitForRow (src/lib/cells/quote-split-plan.ts), word for word. Copied, not
+ * imported: that module's type imports pull the website's sync client into the phone's typecheck.
+ * HTML that says nothing the plain text does not (paragraph wrappers, line breaks); anything else (a footnote, a
+ * style, a link) would be lost by writing plain pieces.
+ */
+export function isPlainHtml(html: string | null | undefined): boolean {
+  if (!html) return true
+  return !/</.test(html.replace(/<\/?p>|<br\s*\/?>/gi, ''))
+}
+
+/** Can this row's source be split, and into what? (the website refuses a formatted source: "formatted") */
+export function quoteSplitForRow(source: { value: string; valueHtml?: string | null }): { pieces: QuoteSplitPiece[]; refusal: 'single' | 'markup' | 'formatted' | null } {
+  const split = quotePieces(source.value)
+  if (split.pieces.length < 2) return { pieces: split.pieces, refusal: 'single' }
+  if (!isPlainHtml(source.valueHtml)) return { pieces: split.pieces, refusal: 'formatted' }
+  if (split.refusal) return { pieces: split.pieces, refusal: split.refusal }
+  return { pieces: split.pieces, refusal: null }
 }
 
 export function planStructure(input: StructureInput): StructurePlan {
@@ -127,6 +150,7 @@ export function planStructure(input: StructureInput): StructurePlan {
     anchor.set(cellId, a.restore.anchorCellId)
     if (a.restore.head) head.set(cellId, a.restore.head)
   }
+  const creates = new Map<string, string>()
   want.forEach((cellId, i) => {
     const a = input.added.get(cellId)
     if (!a || a.restore) return
@@ -147,6 +171,7 @@ export function planStructure(input: StructureInput): StructurePlan {
     })
     anchor.set(cellId, prev)
     head.set(cellId, id)
+    creates.set(cellId, id)
   })
 
   // 3. Changed source words, chained on the row's head
@@ -175,5 +200,79 @@ export function planStructure(input: StructureInput): StructurePlan {
     deletes.set(cellId, { eventId: envelope('source.cell.delete', cellId, h, {}), head: h, anchorCellId: anchor.get(cellId) ?? null })
   }
 
-  return { events, unplaced, heads: head, anchors: anchor, sequence: seq, deletes }
+  return { events, unplaced, heads: head, anchors: anchor, sequence: seq, deletes, creates }
+}
+
+/** A translation row of a split line, fresh from the server (any lane). */
+export type SplitTargetRow = { value: string; valueHtml?: string | null; eventId: string; targetLang?: string | null; laneId?: string | null }
+
+/** What a split did to one lane's translation: the words on the line and on each piece, and the commit that put them. */
+export type SplitLaneResult = { targetLang: string; laneId: string | null; outcome: 'divided' | 'kept'; texts: string[]; commitIds: (string | null)[] }
+
+/**
+ * The translations of a line split at quotes, as the website's planQuoteSplits writes them (quote-split-plan.ts,
+ * AQU-1759 / AQU-2101): every lane's translation of the line is either DIVIDED (it splits at its own quotation marks
+ * into the same pieces, narration and speech in the same places, and has no formatting) or KEPT whole on the first
+ * piece (with its formatting). Each commit is pinned to the source version from BEFORE the split, so the pieces show
+ * as needing a check; a piece's first translation chains on its create. An empty translation is left alone.
+ */
+export function planSplitTranslations(input: {
+  projectId: string
+  fileId: string
+  author: string
+  now: number
+  cellId: string
+  /** The line's source head before the split (the fresh read's). */
+  sourceEventId: string
+  pieces: { text: string; kind: string }[]
+  /** Pieces two onward, in order, and their create events. */
+  pieceCellIds: string[]
+  creates: Map<string, string>
+  targets: SplitTargetRow[]
+  newId: (key: string) => string
+}): { events: Record<string, unknown>[]; lanes: SplitLaneResult[] } {
+  const { projectId, fileId, author, now, newId } = input
+  const events: Record<string, unknown>[] = []
+  const lanes: SplitLaneResult[] = []
+  const commit = (cellId: string, parentId: string, payload: Record<string, unknown>) => {
+    const id = newId(`split|target.cell.commit|${cellId}|${parentId}|${JSON.stringify(payload)}`)
+    events.push({ id, schemaVersion: 1, kind: 'target.cell.commit', projectId, fileId, cellId, parentId, author, payload, clientTs: now })
+    return id
+  }
+  for (const t of input.targets) {
+    if (!t.value.trim()) continue
+    const targetLang = t.targetLang ?? ''
+    const lane = { ...(targetLang ? { targetLang } : {}), ...(t.laneId ? { laneId: t.laneId } : {}) }
+    const own = quotePieces(t.value)
+    const divisible =
+      isPlainHtml(t.valueHtml) && own.refusal === null && own.pieces.length === input.pieces.length && own.pieces.every((p, i) => p.kind === input.pieces[i]!.kind)
+    const first = divisible ? own.pieces[0]!.text : t.value
+    const ids: (string | null)[] = [
+      commit(input.cellId, t.eventId, {
+        value: first,
+        // Kept whole: its formatting stays (leaving valueHtml out would store none)
+        ...(!divisible && t.valueHtml ? { valueHtml: t.valueHtml } : {}),
+        sourceEventId: input.sourceEventId,
+        ...lane,
+      }),
+    ]
+    const texts = [first]
+    input.pieceCellIds.forEach((cellId, i) => {
+      if (!divisible) {
+        texts.push('')
+        ids.push(null)
+        return
+      }
+      const parent = input.creates.get(cellId)
+      if (!parent) {
+        texts.push('')
+        ids.push(null)
+        return
+      }
+      texts.push(own.pieces[i + 1]!.text)
+      ids.push(commit(cellId, parent, { value: own.pieces[i + 1]!.text, sourceEventId: input.sourceEventId, ...lane }))
+    })
+    lanes.push({ targetLang, laneId: t.laneId ?? null, outcome: divisible ? 'divided' : 'kept', texts, commitIds: ids })
+  }
+  return { events, lanes }
 }

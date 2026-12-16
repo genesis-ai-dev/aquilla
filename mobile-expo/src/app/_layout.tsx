@@ -98,6 +98,10 @@ function Routes() {
           <Stack.Screen name="project-settings/[projectId]/members" />
           <Stack.Screen name="autopilot/[projectId]" />
           <Stack.Screen name="ai-model/[projectId]" />
+          {/* Every screen is named here: one left out sits outside the guard, and a signed-out phone opened on it (found Dec 16: Check file instead of Sign in) */}
+          <Stack.Screen name="check" />
+          <Stack.Screen name="deleted" />
+          <Stack.Screen name="terms/[projectId]" />
           <Stack.Screen
             name="line-menu-sheet"
             options={{

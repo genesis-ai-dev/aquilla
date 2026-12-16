@@ -8,7 +8,7 @@ import { useRouter } from 'expo-router'
 import type { BottomSheetRef } from 'heroui-native'
 import { Button, Slider, Tabs } from 'heroui-native'
 import { ArrowLeftRight, AudioLines, Check, Clock, Eye, EyeOff, FileText, Film, Gauge, Headphones, Layers, Library, Link as LinkIcon, Mic, Plus, Volume2, VolumeX, X } from 'lucide-react-native'
-import { forwardRef, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react'
 import { Text, View } from 'react-native'
 import { sizeWords, type Take } from '../../data/audio'
 import { fmtClock, layout, type TimingMode, type TLine } from '../../data/timeline'
@@ -78,7 +78,14 @@ export const MediaSheets = forwardRef<MediaSheetsHandle, { chapterId: string }>(
   const store = useProject()
   const fileId = store.chapter(chapterId).fileId
   const timed = store.chapterLines(chapterId, true).some((l) => l.startMs !== undefined)
+  // Each step is its own sheet, so moving to a step of another kind (Media → Tracks, Add a track, the film, Sources)
+  // mounts a new one that starts closed: present it while the sheet is in use
+  const inUse = useRef(false)
+  useEffect(() => {
+    if (inUse.current) void sheet.current?.present()
+  }, [steps.step])
   const open = (s: Step) => {
+    inUse.current = true
     steps.reset(s)
     void sheet.current?.present()
   }
@@ -94,7 +101,10 @@ export const MediaSheets = forwardRef<MediaSheetsHandle, { chapterId: string }>(
     },
     hidden: () => open('hidden'),
   }))
-  const close = () => void sheet.current?.dismiss()
+  const close = () => {
+    inUse.current = false
+    void sheet.current?.dismiss()
+  }
   const back = steps.isRoot ? undefined : steps.back
   switch (steps.step) {
     case 'menu':

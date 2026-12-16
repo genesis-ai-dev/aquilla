@@ -10,6 +10,7 @@ import { useEffect, useState, type ReactElement } from 'react'
 import { Group, Hint, Row, SwitchRow } from '../../../components/rows'
 import { day, SearchBox, SettingsPage, Stepper, useChoice, useMyRole, useTextEdit } from '../../../components/settings/parts'
 import { notify } from '../../../components/toast'
+import { agentModeOf, draftingOf, draftingWords, presetName } from '../../../data/agentSettings'
 import { atLeast, ROLE_LINE, ROLE_NAME, ROLE_ORDER } from '../../../data/server'
 import type { Role } from '../../../data/types'
 import { useAdmin, useSession } from '../../../state/app'
@@ -135,8 +136,8 @@ export default function ProjectSettings() {
             onPress={() => edit.open({ title: 'Project instructions', sub: 'The AI reads these before every draft', value: instructions, label: 'Instructions', multiline: true, placeholder: 'Keep sentences short; use “Yahweh” for LORD…' }, (t) => set('translationInstructions', t, 'Instructions saved.'))}
           />,
         ],
-        ['AI model', <Row key="model" icon={Sparkles} title="AI model" sub="Aquilla AI" {...computer('The AI provider and keys are chosen on a computer.')} />],
-        ['Autopilot', <Row key="auto" icon={FlaskConical} title="Autopilot" sub={get('autopilotEnabled', false) ? 'On' : 'Off'} {...computer('What the agents may do by themselves is set up on a computer.')} />],
+        ['AI model provider', <Row key="model" icon={Sparkles} title="AI model" sub={draftingWords(draftingOf({ draftingSettings: get('draftingSettings', {}) }))} next onPress={() => router.push({ pathname: '/ai-model/[projectId]', params: { projectId } })} />],
+        ['Autopilot agent', <Row key="auto" icon={FlaskConical} title="Autopilot" sub={`${get('autopilotEnabled', false) ? 'On' : 'Off'} · ${presetName(agentModeOf({ agentMode: get('agentMode', undefined) }))}`} next onPress={() => router.push({ pathname: '/autopilot/[projectId]', params: { projectId } })} />],
       ],
     },
     {

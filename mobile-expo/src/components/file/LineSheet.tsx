@@ -53,9 +53,10 @@ import { Sheet, SheetText, useSteps } from '../Sheet'
 import { notify, report } from '../toast'
 import { copyLines, plural } from './copy'
 import { EndPicker, MilestoneForm, saveMilestone } from './Milestones'
+import { footnotesIn, withFootnote, withFootnoteText, withoutFootnote } from '../../data/footnotes'
 import { useTextWork } from '../../state/textWork'
 
-export type LineSheetStep = 'target' | 'source' | 'label' | 'labelName' | 'comments' | 'history' | 'bibles' | 'milestone' | 'milestoneEnd'
+export type LineSheetStep = 'target' | 'source' | 'label' | 'labelName' | 'comments' | 'history' | 'bibles' | 'milestone' | 'milestoneEnd' | 'footnotes' | 'footnote'
 export type LineSheetHandle = { open(lineId: string, step: LineSheetStep): void }
 
 const LABELS = ['Poetry', 'Narrator', 'Speaker 1', 'Speaker 2', 'Quotation', 'Song', 'Prayer', 'Prophecy', 'Genealogy', 'List', 'Letter']
@@ -89,6 +90,8 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
   const [reply, setReply] = useState<string | undefined>(undefined)
   const tw = useTextWork()
   const [ms, setMs] = useState({ name: '', start: '', end: '' })
+  // The footnote being written: its place in the line (-1 = a new one), its words and its reference
+  const [fn, setFn] = useState({ i: -1, text: '', ref: '' })
 
   useImperativeHandle(ref, () => ({
     open(id, step) {
@@ -147,6 +150,7 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
           inEditor={inEditor}
           close={close}
           go={(s) => {
+            if (s === 'footnotes') setFn({ i: -1, text: '', ref: '' })
             if (s === 'label') {
               const current = line.label ?? ''
               setLabel(LABELS.includes(current) ? current : current ? 'other' : LABELS[0]!)
@@ -173,6 +177,83 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
             steps.go(s)
           }}
         />
+      )
+      break
+    case 'footnotes': {
+      const notes = footnotesIn(line.target)
+      const fnWhy = store.can('editTranslation') ? (store.editingBy(line.id) ? `${store.editingBy(line.id)} is editing this line.` : undefined) : store.whyNot('editTranslation')
+      title = `Footnotes on ${ref_}`
+      sub = plural(notes.length, 'footnote', 'footnotes')
+      body = (
+        <>
+          {notes.length === 0 ? <SheetText>No footnotes on this line yet. A footnote explains a word or gives another reading; it prints at the bottom of the page.</SheetText> : null}
+          {notes.length ? (
+            <Group>
+              {notes.map((n) => (
+                <Row
+                  key={n.index}
+                  icon={Flag}
+                  title={n.text || '(empty)'}
+                  sub={n.ref || undefined}
+                  next={!fnWhy}
+                  disabledWhy={fnWhy}
+                  onPress={() => {
+                    setFn({ i: n.index, text: n.text, ref: n.ref })
+                    steps.go('footnote')
+                  }}
+                />
+              ))}
+            </Group>
+          ) : null}
+        </>
+      )
+      footer = (
+        <Button
+          className="flex-1"
+          onPress={() => {
+            if (fnWhy) return notify(fnWhy)
+            if (!line.target.trim()) return notify('Write the translation first; the footnote goes with it.')
+            setFn({ i: -1, text: '', ref: line.kind === 'verse' ? `${chapter.number}:${line.verse}` : '' })
+            steps.go('footnote')
+          }}
+        >
+          Add a footnote
+        </Button>
+      )
+      break
+    }
+    case 'footnote':
+      title = fn.i < 0 ? 'New footnote' : 'Footnote'
+      sub = `${ref_}. Saving changes the translation, so it needs validating again.`
+      body = (
+        <>
+          <TextField>
+            <Input value={fn.text} onChangeText={(text) => setFn({ ...fn, text })} placeholder="The note, e.g. Or “young woman”" multiline autoFocus />
+          </TextField>
+          <TextField>
+            <Input value={fn.ref} onChangeText={(r) => setFn({ ...fn, ref: r })} placeholder="Reference, e.g. 1:2 (optional)" autoCapitalize="none" />
+          </TextField>
+        </>
+      )
+      footer = (
+        <>
+          {fn.i >= 0 ? (
+            <Button variant="secondary" className="flex-1" onPress={() => { report(store.editTarget(line.id, withoutFootnote(line.target, fn.i)), 'Footnote removed', () => store.undo()); steps.back() }}>
+              Remove
+            </Button>
+          ) : null}
+          <Button
+            className="flex-1"
+            isDisabled={!fn.text.trim()}
+            onPress={() => {
+              const next = fn.i < 0 ? withFootnote(line.target, fn.text, fn.ref) : withFootnoteText(line.target, fn.i, fn.text)
+              report(store.editTarget(line.id, next), fn.i < 0 ? 'Footnote added' : 'Footnote saved', () => store.undo())
+              steps.back()
+            }}
+          >
+            Save
+          </Button>
+        </>
       )
       break
     case 'milestone':
@@ -383,7 +464,7 @@ function TargetMenu({ line, close, go, inEditor }: MenuProps) {
       <Group label="Add">
         <Row icon={MessageSquare} title="Comments" right={line.comments.length > 0 ? String(line.comments.length) : undefined} next onPress={() => go('comments')} />
         <Row icon={Tag} title="Label" right={line.label} next disabledWhy={why('setLabel')} onPress={() => go('label')} />
-        <Row icon={Flag} title="Footnote" disabledWhy={`Footnotes need rich text. ${COMPUTER}`} />
+        <Row icon={Flag} title="Footnotes" right={footnotesIn(line.target).length ? String(footnotesIn(line.target).length) : undefined} next onPress={() => go('footnotes')} />
         <Row icon={Paperclip} title="Attach a file" disabledWhy={`Attaching files. ${COMPUTER}`} />
       </Group>
 

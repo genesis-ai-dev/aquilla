@@ -53,10 +53,12 @@ import { Sheet, SheetText, useSteps } from '../Sheet'
 import { notify, report } from '../toast'
 import { copyLines, plural } from './copy'
 import { EndPicker, MilestoneForm, saveMilestone } from './Milestones'
+import { VerseHelps, VersePeople } from './VerseHelps'
+import { canonicalRefOf } from '../../data/helps'
 import { footnotesIn, withFootnote, withFootnoteText, withoutFootnote } from '../../data/footnotes'
 import { useTextWork } from '../../state/textWork'
 
-export type LineSheetStep = 'target' | 'source' | 'label' | 'labelName' | 'comments' | 'history' | 'bibles' | 'milestone' | 'milestoneEnd' | 'footnotes' | 'footnote'
+export type LineSheetStep = 'target' | 'source' | 'label' | 'labelName' | 'comments' | 'history' | 'bibles' | 'milestone' | 'milestoneEnd' | 'footnotes' | 'footnote' | 'helps' | 'people'
 export type LineSheetHandle = { open(lineId: string, step: LineSheetStep): void }
 
 const LABELS = ['Poetry', 'Narrator', 'Speaker 1', 'Speaker 2', 'Quotation', 'Song', 'Prayer', 'Prophecy', 'Genealogy', 'List', 'Letter']
@@ -177,6 +179,28 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
             steps.go(s)
           }}
         />
+      )
+      break
+    case 'helps':
+      title = `Helps for ${ref_}`
+      sub = 'From the Aquifer (bibletranslation.org)'
+      detents = [0.6, 1]
+      body = (
+        <>
+          <LineWalk store={store} line={line} onWalk={walk} />
+          <VerseHelps projectId={store.project.id} canonicalRef={canonicalRefOf(chapter, line)} />
+        </>
+      )
+      break
+    case 'people':
+      title = `People and places in ${ref_}`
+      sub = 'From the Aquifer (bibletranslation.org)'
+      detents = [0.6, 1]
+      body = (
+        <>
+          <LineWalk store={store} line={line} onWalk={walk} />
+          <VersePeople projectId={store.project.id} canonicalRef={canonicalRefOf(chapter, line)} />
+        </>
       )
       break
     case 'footnotes': {
@@ -500,8 +524,8 @@ function SourceMenu({ line, close, go }: MenuProps) {
         <Row icon={Copy} title="Copy source text" onPress={() => close(() => copyLines([line], 'source'))} />
         <Row icon={Pencil} title="Edit source text" disabledWhy={why('editSource')} onPress={() => close(() => router.push({ pathname: '/editor/[lineId]', params: { lineId: line.id, editSource: '1' } }))} />
         <Row icon={BookOpen} title="Other Bibles for this verse" right={String(bibles)} next onPress={() => go('bibles')} />
-        <Row icon={BookText} title="Helps for this verse" disabledWhy={`Verse resources. ${COMPUTER}`} />
-        <Row icon={Users} title="People and places in this verse" disabledWhy={`Who’s Who for this verse. ${COMPUTER}`} />
+        <Row icon={BookText} title="Helps for this verse" next onPress={() => go('helps')} />
+        <Row icon={Users} title="People and places in this verse" next onPress={() => go('people')} />
       </Group>
 
       <Group label="Lines">

@@ -227,7 +227,7 @@ describe('MCP tools/list', () => {
     })
   })
 
-  it('returns all 40 tools each with an input schema', async () => {
+  it('returns every tool with with an input schema', async () => {
     const env = makeEnv(tdb.db)
     const token = await credToken(tdb)
     const res = await rpc(env, token, { jsonrpc: '2.0', id: 2, method: 'tools/list' })
@@ -258,6 +258,8 @@ describe('MCP tools/list', () => {
         'prepare_set_brief', 'regenerate_brief_summary',
         // AQU-2642 orthography exception merge.
         'prepare_orthography_exceptions',
+        // AQU-2968 term lists and knowledge documents.
+        'prepare_set_terms', 'prepare_add_knowledge_document',
         'prepare_translations', 'preview_import', 'read_cell_memory', 'read_comments',
         'read_content', 'read_history',
         // AQU-1231 quality reads.
@@ -268,7 +270,7 @@ describe('MCP tools/list', () => {
         'upload_artifact', 'create_upload_url', 'wait_for_changeset',
       ].sort(),
     )
-    expect(body.result.tools).toHaveLength(41)
+    expect(body.result.tools).toHaveLength(43)
     for (const tool of body.result.tools) {
       expect(typeof tool.description).toBe('string')
       expect(tool.description.length).toBeGreaterThan(20)

@@ -61,9 +61,11 @@ function stubIndexingFetch() {
 
 async function internalPost(
   body: BodyInit | undefined,
-  opts: { secret?: string | null; actingUserId?: string | null; docName?: string | null } = {},
+  opts: { secret?: string | null; actingUserId?: string | null; docName?: string | null; docId?: string; docType?: string } = {},
 ): Promise<Response> {
   const headers: Record<string, string> = {}
+  if (opts.docId) headers["x-doc-id"] = opts.docId
+  if (opts.docType) headers["x-doc-type"] = opts.docType
   const secret = opts.secret === undefined ? SECRET : opts.secret
   if (secret !== null) headers.Authorization = `Bearer ${secret}`
   const acting = opts.actingUserId === undefined ? String(LEAD_ID) : opts.actingUserId
@@ -259,5 +261,25 @@ describe("GET /api/v2/internal/projects/:projectId/knowledge", () => {
 
   it("refuses a non-member", async () => {
     expect((await internalList(OUTSIDER_ID)).status).toBe(403)
+  })
+})
+
+describe("an approved AddKnowledgeDocument plan (AQU-2968)", () => {
+  const DOC_ID = "0193a5c0-0000-7000-8000-000000002968"
+  beforeEach(stubIndexingFetch)
+
+  it("stores the document once, with its type, however often the commit is retried", async () => {
+    const first = await internalPost("# Guide", { docId: DOC_ID, docType: "style_guide" })
+    expect(first.status).toBe(201)
+    const again = await internalPost("# Guide", { docId: DOC_ID, docType: "style_guide" })
+    expect(again.status).toBe(200)
+    expect(((await again.json()) as { doc: { id: string } }).doc.id).toBe(DOC_ID)
+
+    const { docs } = (await (await internalList()).json()) as { docs: { id: string; docType: string | null }[] }
+    expect(docs.filter((d) => d.id === DOC_ID)).toEqual([expect.objectContaining({ docType: "style_guide" })])
+  })
+
+  it("refuses a document type the database would reject", async () => {
+    expect((await internalPost("# Guide", { docType: "novel" })).status).toBe(400)
   })
 })

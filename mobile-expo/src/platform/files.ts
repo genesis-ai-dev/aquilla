@@ -108,3 +108,51 @@ export async function shareFile(fileName: string, contents: string | Uint8Array,
     return false
   }
 }
+
+/** The name a downloaded attachment is kept under in the app's cache: its id keeps two files called "scan.pdf" apart. */
+export function cachedName(id: string, name: string): string {
+  const safe = (s: string) => s.replace(/[^\p{L}\p{N}._-]+/gu, '_').replace(/^_+|_+$/g, '')
+  return `${safe(id).slice(0, 40) || 'file'}-${safe(name).slice(-80) || 'file'}`
+}
+
+/**
+ * Opens a file from the server inside the app (review #29): downloaded into the app's cache, then shown in the phone's
+ * own viewer (Quick Look on iOS; on Android the viewer app gets read access to that one copy), or the share sheet when
+ * no viewer takes it. The link, with its token, never goes to a browser, so it's never in a browser's history.
+ * Resolves with what to tell the person when it couldn't be opened.
+ */
+export async function openFromServer(url: string, o: { id: string; name: string; mimeType: string; timeoutMs?: number }): Promise<string | undefined> {
+  const fs = load<Fs>(() => require('expo-file-system'))
+  if (!fs) return 'This build can’t open files. Update the app.'
+  const dir = new fs.Directory(fs.Paths.cache, 'attachments')
+  const abort = new AbortController()
+  const timer = setTimeout(() => abort.abort(), o.timeoutMs ?? 120_000)
+  let file: InstanceType<Fs['File']>
+  try {
+    if (!dir.exists) dir.create({ intermediates: true, idempotent: true })
+    file = await fs.File.downloadFileAsync(url, new fs.File(dir, cachedName(o.id, o.name)), { idempotent: true, signal: abort.signal })
+  } catch {
+    return abort.signal.aborted ? 'The file took too long to arrive. Try again on a better connection.' : 'Opening a file needs a connection.'
+  } finally {
+    clearTimeout(timer)
+  }
+  const mimeType = o.mimeType || undefined
+  try {
+    if (await fs.File.canPreview(file, { mimeType })) {
+      await fs.File.preview(file, { title: o.name, mimeType })
+      return undefined
+    }
+  } catch {
+    // falls through to the share sheet
+  }
+  const sharing = load<Sharing>(() => require('expo-sharing'))
+  try {
+    if (sharing && (await sharing.isAvailableAsync())) {
+      await sharing.shareAsync(file.uri, { mimeType, dialogTitle: o.name })
+      return undefined
+    }
+  } catch {
+    // nothing else to try
+  }
+  return 'No app on this phone opens this kind of file.'
+}

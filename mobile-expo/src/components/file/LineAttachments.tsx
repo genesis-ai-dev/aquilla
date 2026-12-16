@@ -6,10 +6,9 @@
 import { Button } from 'heroui-native'
 import { FileText, Image as ImageIcon } from 'lucide-react-native'
 import { useEffect } from 'react'
-import { Linking } from 'react-native'
 import type { ProjectStore } from '../../data/store'
 import type { Line } from '../../data/types'
-import { pathOf, pickFiles } from '../../platform/files'
+import { openFromServer, pathOf, pickFiles } from '../../platform/files'
 import { uploadFilePart } from '../../platform/audio'
 import { useSession } from '../../state/app'
 import { ATTACH_TYPES, useTextWork } from '../../state/textWork'
@@ -38,8 +37,14 @@ export function LineAttachments({ store, line }: { store: ProjectStore; line: Li
           title={a.name}
           sub={a.sizeBytes ? bytes(a.sizeBytes) : undefined}
           onPress={() =>
+            // Opened inside the app from a downloaded copy: the link's token never reaches a browser's history
             void tw.attachmentUrl(projectId, fileId, a).then(
-              (url) => (url ? Linking.openURL(url) : notify('The sample keeps no files.')),
+              async (url) => {
+                if (!url) return notify('The sample keeps no files.')
+                notify(`Opening “${a.name}”…`)
+                const why = await openFromServer(url, { id: a.id, name: a.name, mimeType: a.mimeType })
+                if (why) notify(why)
+              },
               () => notify('Opening a file needs a connection.'),
             )
           }

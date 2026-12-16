@@ -260,13 +260,21 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
     // The offline text goes with the conflict: once the catch-up lands the
     // winner, the badge (and the History drawer it opens) is how the user
     // gets back to it.
-    const value = (row.payload as { value?: unknown } | null)?.value
+    const payload = row.payload as { value?: unknown; targetLang?: unknown } | null
+    const value = payload?.value
+    // Cell ids are UUIDs; the toast names lines by the reference people know.
+    const ref = store.query(
+      tables.cells.select("canonicalRef").where({ projectId, fileId: row.fileId, cellId: row.cellId }),
+    ).find((canonicalRef) => !!canonicalRef) ?? null
     markConflict(
       cellRowId(projectId, row.fileId, row.cellId, "target", queuedTargetLaneKey(row.fileId, row.cellId, row.payload)),
       {
         projectId,
         fileId: row.fileId,
         cellId: row.cellId,
+        // The lane the edit was made in, so the badge shows in that lane only.
+        targetLang: typeof payload?.targetLang === "string" ? payload.targetLang : "",
+        label: ref,
         ...(row.id ? { eventId: row.id } : {}),
         value: row.kind === "target.cell.commit" && typeof value === "string" ? value : null,
       },

@@ -1,5 +1,9 @@
-import { describe, it, expect, beforeEach } from "vitest"
+import { describe, it, expect, beforeEach, afterEach } from "vitest"
 import { act, renderHook } from "@testing-library/react"
+import {
+  resetClientLocalStorageOwnerForTests,
+  setClientLocalStorageOwner,
+} from "@/lib/frontier/client-local-storage"
 import {
   __reloadConflictsForTests,
   __resetConflictsForTests,
@@ -13,7 +17,15 @@ import {
 } from "./conflicts"
 
 beforeEach(() => {
+  resetClientLocalStorageOwnerForTests()
+  setClientLocalStorageOwner("alice")
+  localStorage.clear()
   __resetConflictsForTests()
+})
+
+afterEach(() => {
+  resetClientLocalStorageOwnerForTests()
+  localStorage.clear()
 })
 
 describe("markConflict / dismissConflict", () => {
@@ -87,9 +99,56 @@ describe("persistence and details", () => {
     expect(getConflicts().size).toBe(0)
   })
 
-  it("finds a cell's conflict whatever its lane key", () => {
-    markConflict("p|f|c|target|lane-xyz", { projectId: "p", fileId: "f", cellId: "c", value: "x" })
-    expect(conflictForCell(getConflictDetails(), "p", "f", "c")?.key).toBe("p|f|c|target|lane-xyz")
-    expect(conflictForCell(getConflictDetails(), "p", "f", "other")).toBeUndefined()
+  it("finds a cell's conflict in the lane its edit was made in, and only there", () => {
+    markConflict("p|f|c|target|lane-xyz", { projectId: "p", fileId: "f", cellId: "c", targetLang: "fr", value: "x" })
+    expect(conflictForCell(getConflictDetails(), "p", "f", "c", "fr")?.key).toBe("p|f|c|target|lane-xyz")
+    // WHY: a French edit's badge used to show in the Spanish view, quoting the
+    // French text and opening a history that has no such entry.
+    expect(conflictForCell(getConflictDetails(), "p", "f", "c", "es")).toBeUndefined()
+    expect(conflictForCell(getConflictDetails(), "p", "f", "other", "fr")).toBeUndefined()
+  })
+
+  it("shows an entry whose lane is unknown in every lane", () => {
+    markConflict("k1", { projectId: "p", fileId: "f", cellId: "c", value: "x" })
+    expect(conflictForCell(getConflictDetails(), "p", "f", "c", "")?.key).toBe("k1")
+    expect(conflictForCell(getConflictDetails(), "p", "f", "c", "fr")?.key).toBe("k1")
+  })
+})
+
+describe("account boundary", () => {
+  // WHY: the list holds the user's own offline text. On a shared field laptop
+  // the next account to sign in saw it as "your version" on its own lines.
+  it("keeps each account's conflicts to that account", () => {
+    markConflict("k1", { projectId: "p", fileId: "f", cellId: "c", value: "alice's text" })
+
+    setClientLocalStorageOwner("bob")
+    expect(getConflicts().size).toBe(0)
+    markConflict("k2", { projectId: "p", fileId: "f", cellId: "d", value: "bob's text" })
+
+    setClientLocalStorageOwner("alice")
+    expect([...getConflicts()]).toEqual(["k1"])
+    expect(getConflictDetails().get("k1")?.value).toBe("alice's text")
+  })
+
+  it("tells subscribers when the account changes", () => {
+    markConflict("k1", { projectId: "p", fileId: "f", cellId: "c", value: "x" })
+    const { result } = renderHook(() => useConflicts())
+    expect(result.current.has("k1")).toBe(true)
+    act(() => setClientLocalStorageOwner("bob"))
+    expect(result.current.has("k1")).toBe(false)
+  })
+
+  it("writes nothing to storage before the account is known", () => {
+    resetClientLocalStorageOwnerForTests()
+    __resetConflictsForTests()
+    markConflict("k1", { projectId: "p", fileId: "f", cellId: "c", value: "x" })
+    expect(localStorage.length).toBe(0)
+  })
+
+  it("never stores the list under an unscoped key", () => {
+    markConflict("k1", { projectId: "p", fileId: "f", cellId: "c", value: "x" })
+    const stored = Object.keys(localStorage).filter((key) => key.includes("offline-conflicts"))
+    expect(stored).toHaveLength(1)
+    expect(stored[0]).toMatch(/^owner:account:alice:/)
   })
 })

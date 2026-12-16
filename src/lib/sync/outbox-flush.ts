@@ -505,8 +505,16 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
     return { posted: 0, accepted: 0, networkError: false, authError: false, quarantined: 0, staleSiblingCount: 0, staleSourceCount: 0 }
   }
   // Records queued before monotonic stamps (or by another device clock) can
-  // still sit ahead of the write they chain on; send parents first.
-  const batch = groupOldestFileFirst(orderDependenciesFirst(records, (r) => r.id, (r) => dependencyIds(r.event)))
+  // still sit ahead of the write they chain on; send parents first. Only
+  // within this peeked window: a parent stamped later than the window's end
+  // is not here to move, and its child still goes first.
+  //
+  // The AQU-1368 check comes first: a head the server already refused is
+  // posted alone. Reordering first could put another record ahead of it,
+  // and then the refused one would go out inside a full batch again.
+  const batch = (records[0].attempts ?? 0) > 0
+    ? [records[0]]
+    : groupOldestFileFirst(orderDependenciesFirst(records, (r) => r.id, (r) => dependencyIds(r.event)))
   const fileId = batch[0].event.fileId
   if (!fileId) {
     // AQU-228: comment.* events with project scope carry no fileId in the

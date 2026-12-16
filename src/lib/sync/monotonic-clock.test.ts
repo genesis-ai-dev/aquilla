@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { __resetMonotonicClockForTests, monotonicNow, monotonicStamps } from "./monotonic-clock"
+import { __resetMonotonicClockForTests, monotonicNow, monotonicPeek, monotonicStamps } from "./monotonic-clock"
 
 describe("monotonicNow", () => {
   beforeEach(() => __resetMonotonicClockForTests())
@@ -31,5 +31,17 @@ describe("monotonicNow", () => {
     const stamps = monotonicStamps(4)
     expect(stamps).toEqual([5_000, 5_001, 5_002, 5_003])
     expect(monotonicNow()).toBe(5_004)
+  })
+
+  // WHY: "queued since" checks compared stamps with Date.now(); after the
+  // clock ran backwards, records queued long before matched as new.
+  it("peeks at the next stamp without taking it", () => {
+    vi.useFakeTimers({ now: 50_000 })
+    const old = monotonicNow()
+    vi.setSystemTime(1_000)
+    const since = monotonicPeek()
+    expect(since).toBeGreaterThan(old)
+    expect(monotonicPeek()).toBe(since)
+    expect(monotonicNow()).toBe(since)
   })
 })

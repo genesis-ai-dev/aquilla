@@ -289,6 +289,11 @@ describe("flushNow", () => {
 
   it("marks a conflict and dequeues on a stale flush result", async () => {
     store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
+    store.commit(events.cellSynced({
+      projectId: "proj1", fileId: "file1", cellId: "GEN 1:1", side: "source", targetLang: "", laneId: null,
+      value: "In the beginning", valueHtml: null, eventId: "src-1", sourceEventId: null,
+      validated: false, aiDrafted: false, sequenceIndex: 0, canonicalRef: "GEN 1:1", hidden: false,
+    }))
     store.commit(
       events.eventQueued({
         id: "q1",
@@ -343,7 +348,11 @@ describe("flushNow", () => {
     // the desktop app, 2026-12-15).
     expect(heard).toEqual([{ id: "q1", fileId: "file1", cellId: "GEN 1:1" }])
     // And the conflict keeps the offline text so the badge can quote it.
-    expect([...getConflictDetails().values()][0]).toMatchObject({ cellId: "GEN 1:1", value: "hola", eventIds: ["q1"] })
+    // With the lane it was made in (default here), and the reference the
+    // toast names it by — cell ids are UUIDs.
+    expect([...getConflictDetails().values()][0]).toMatchObject({
+      cellId: "GEN 1:1", value: "hola", eventIds: ["q1"], targetLang: "", label: "GEN 1:1",
+    })
 
     unsubscribe()
     adapter.close()

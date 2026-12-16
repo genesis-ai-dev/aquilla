@@ -1405,6 +1405,36 @@ describe("flushOutboxBatch", () => {
     expect(rows.find((r) => r.id === "poison")?.status).toBe("failed")
   })
 
+  // WHY: the parents-first reorder used to run before this check, so a
+  // refused head whose parent was queued after it (an old device clock) got
+  // a parent put ahead of it and went out inside a full batch again.
+  it("AQU-1368: a refused head is still posted alone when its parent was queued after it", async () => {
+    await enqueueOutboxEvent(makeEvent("poison", "f1", { parentId: "parent" }))
+    await enqueueOutboxEvent(makeEvent("parent", "f1"))
+    await enqueueOutboxEvent(makeEvent("other", "f1", { cellId: "cell-2" }))
+
+    const bodies: string[][] = []
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const events: CqrsRawEvent[] = JSON.parse(init.body as string).events
+      bodies.push(events.map((e) => e.id))
+      if (events.some((e) => e.id === "poison")) {
+        return jsonResponse({
+          accepted: [],
+          rejected: events.map((e) => ({ id: e.id, status: 500, reason: "DB batch failed" })),
+        })
+      }
+      return jsonResponse({ accepted: events.map((e) => ({ id: e.id })), rejected: [] })
+    })
+    const deps = { getTokenForFile: TOKEN_FN, fetchImpl: fetchMock as unknown as typeof fetch }
+
+    // Round 1: parents first, all together, all refused.
+    await flushOutboxBatch(deps)
+    expect(bodies[0]).toEqual(["parent", "poison", "other"])
+    // Round 2: the poison has burnt an attempt, so it goes alone.
+    await flushOutboxBatch(deps)
+    expect(bodies[1]).toEqual(["poison"])
+  })
+
   it("AQU-1368: a transient failure does NOT trigger single-event isolation (no throughput regression)", async () => {
     // Offline/5xx/timeouts go through stampOutboxError and never burn the
     // attempt budget, so a normal blip must leave full batching intact.

@@ -18,18 +18,21 @@ export function ConflictIndicator({
   projectId,
   fileId,
   cellId,
+  targetLang,
   onOpenHistory,
   className,
 }: {
   projectId: string
   fileId: string | null | undefined
   cellId: string
+  /** The lane being shown (`""` = the default lane). */
+  targetLang: string
   onOpenHistory?: (cellId: string) => void
   className?: string
 }) {
   const conflicts = useConflictDetails()
   const t = useT()
-  const conflict = conflictForCell(conflicts, projectId, fileId, cellId)
+  const conflict = conflictForCell(conflicts, projectId, fileId, cellId, targetLang)
   if (!conflict) return null
 
   return (

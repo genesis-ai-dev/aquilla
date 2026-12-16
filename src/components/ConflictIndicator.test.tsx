@@ -15,13 +15,13 @@ afterEach(() => {
   __resetConflictsForTests()
 })
 
-function mark(key: string, cellId: string, value = "my offline text") {
-  markConflict(key, { projectId: "proj1", fileId: "file1", cellId, eventId: `evt-${cellId}`, value })
+function mark(key: string, cellId: string, value = "my offline text", targetLang = "") {
+  markConflict(key, { projectId: "proj1", fileId: "file1", cellId, targetLang, eventId: `evt-${cellId}`, value })
 }
 
 describe("ConflictIndicator", () => {
   it("renders nothing when its cell isn't conflicted", () => {
-    render(<ConflictIndicator projectId="proj1" fileId="file1" cellId="GEN 1:1" />)
+    render(<ConflictIndicator projectId="proj1" fileId="file1" cellId="GEN 1:1" targetLang="" />)
     expect(screen.queryByTestId("offline-conflict-indicator")).toBeNull()
   })
 
@@ -29,9 +29,9 @@ describe("ConflictIndicator", () => {
     mark(KEY_1, "GEN 1:1")
     render(
       <>
-        <ConflictIndicator projectId="proj1" fileId="file1" cellId="GEN 1:1" />
-        <ConflictIndicator projectId="proj1" fileId="file1" cellId="GEN 1:2" />
-        <ConflictIndicator projectId="other" fileId="file1" cellId="GEN 1:1" />
+        <ConflictIndicator projectId="proj1" fileId="file1" cellId="GEN 1:1" targetLang="" />
+        <ConflictIndicator projectId="proj1" fileId="file1" cellId="GEN 1:2" targetLang="" />
+        <ConflictIndicator projectId="other" fileId="file1" cellId="GEN 1:1" targetLang="" />
       </>,
     )
     expect(screen.getAllByTestId("offline-conflict-indicator")).toHaveLength(1)
@@ -43,7 +43,7 @@ describe("ConflictIndicator", () => {
     const user = userEvent.setup()
     const onOpenHistory = vi.fn()
     mark(KEY_1, "GEN 1:1", "In the beginning, offline")
-    render(<ConflictIndicator projectId="proj1" fileId="file1" cellId="GEN 1:1" onOpenHistory={onOpenHistory} />)
+    render(<ConflictIndicator projectId="proj1" fileId="file1" cellId="GEN 1:1" targetLang="" onOpenHistory={onOpenHistory} />)
 
     await user.click(screen.getByTestId("offline-conflict-indicator"))
     expect(await screen.findByText("In the beginning, offline")).toBeInTheDocument()
@@ -57,12 +57,25 @@ describe("ConflictIndicator", () => {
     const user = userEvent.setup()
     mark(KEY_1, "GEN 1:1")
     mark(KEY_2, "GEN 1:2")
-    render(<ConflictIndicator projectId="proj1" fileId="file1" cellId="GEN 1:1" />)
+    render(<ConflictIndicator projectId="proj1" fileId="file1" cellId="GEN 1:1" targetLang="" />)
 
     await user.click(screen.getByTestId("offline-conflict-indicator"))
     await user.click(await screen.findByRole("button", { name: /dismiss/i }))
 
     expect(getConflicts().has(KEY_1)).toBe(false)
     expect(getConflicts().has(KEY_2)).toBe(true)
+  })
+
+  // WHY: on a project with several languages, a French edit's badge showed
+  // in the Spanish view, quoting French text as "your version".
+  it("shows only in the lane the offline edit was made in", () => {
+    mark("proj1|file1|GEN 1:1|target|fr", "GEN 1:1", "Au commencement", "fr")
+    render(
+      <>
+        <ConflictIndicator projectId="proj1" fileId="file1" cellId="GEN 1:1" targetLang="fr" />
+        <ConflictIndicator projectId="proj1" fileId="file1" cellId="GEN 1:1" targetLang="es" />
+      </>,
+    )
+    expect(screen.getAllByTestId("offline-conflict-indicator")).toHaveLength(1)
   })
 })

@@ -23,8 +23,9 @@ function renderConflictToast() {
   )
 }
 
-const mark = (cellId: string) =>
-  markConflict(`proj1|file1|${cellId}|target|`, { projectId: "proj1", fileId: "file1", cellId, value: "x" })
+// Cell ids are UUIDs in real projects; the reference is what a person reads.
+const mark = (label: string | null, cellId: string = label ?? crypto.randomUUID()) =>
+  markConflict(`proj1|file1|${cellId}|target|`, { projectId: "proj1", fileId: "file1", cellId, label, value: "x" })
 
 describe("ConflictToast", () => {
   it("shows nothing while there are no conflicts", () => {
@@ -82,5 +83,24 @@ describe("ConflictToast", () => {
 
     dismissConflict("proj1|file1|GEN 1:1|target|")
     await waitFor(() => expect(document.querySelector('[data-slot="toast"]')).toBeNull())
+  })
+
+  // WHY: the toast printed cell ids, which are UUIDs, as if they were lines.
+  it("names lines by their reference, never by their id", async () => {
+    renderConflictToast()
+    const id = crypto.randomUUID()
+    mark("GEN 1:1", id)
+    mark(null)
+
+    expect(await screen.findByText(/GEN 1:1 and 1 other\./)).toBeInTheDocument()
+    expect(screen.queryByText(new RegExp(id))).toBeNull()
+  })
+
+  it("points at the warning signs when no line has a reference", async () => {
+    renderConflictToast()
+    mark(null)
+    mark(null)
+
+    expect(await screen.findByText(/beside each affected line/)).toBeInTheDocument()
   })
 })

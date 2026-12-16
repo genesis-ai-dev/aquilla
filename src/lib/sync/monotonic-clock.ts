@@ -22,6 +22,17 @@ function readPersisted(): number {
   }
 }
 
+/**
+ * The stamp the next record would get, without taking it. Compare outbox
+ * `enqueuedAt` values against this, never against `Date.now()`: once the
+ * device clock has run backwards, stamps sit ahead of it (possibly for a
+ * long time, if the clock was once set far in the future), so "queued since
+ * Date.now()" would also match records queued well before.
+ */
+export function monotonicPeek(): number {
+  return Math.max(Date.now(), last + 1, readPersisted() + 1)
+}
+
 export function monotonicNow(): number {
   return monotonicStamps(1)[0]
 }

@@ -43,6 +43,7 @@ export const workspace = defineNamespace({
       one: "Look for the warning sign on {cells} and {count} other.",
       other: "Look for the warning sign on {cells} and {count} others.",
     }),
+    "workspace.offline.conflictToastCellsUnnamed": "Look for the warning sign beside each affected line.",
     "workspace.offline.conflictDismiss": "Dismiss",
     "workspace.offline.conflictIndicatorTooltip": "This translation couldn't sync — it was changed elsewhere while you were offline. Your version is kept in this line's history, where you can restore it.",
     "workspace.offline.conflictYourVersion": "Your version",
@@ -680,6 +681,11 @@ export const workspace = defineNamespace({
           cells: "Comma-separated line references, e.g. 'GEN 1:1, GEN 1:3, GEN 2:4'.",
           count: "How many further lines are not named.",
         },
+      },
+      "workspace.offline.conflictToastCellsUnnamed": {
+        description:
+          "Replaces workspace.offline.conflictToastCells when none of the affected " +
+          "lines has a reference (such as a verse number) to name. Full sentence with a period.",
       },
       "workspace.offline.conflictYourVersion": {
         description:

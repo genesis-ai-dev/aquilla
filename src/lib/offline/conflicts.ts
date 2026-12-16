@@ -12,15 +12,30 @@
  * restart or a dismissed toast must not leave the user unable to find them.
  * An entry goes only when the user dismisses that cell's badge.
  *
+ * The list holds the user's own translation text, so it lives behind the
+ * account boundary (src/lib/frontier/client-local-storage.ts): each account
+ * has its own list, and nothing is read or written before the account is
+ * known. On a shared field laptop the next person to sign in must not see
+ * the previous one's lost edits labelled "your version".
+ *
  * Keys are the composite id `cellRowId()` (schema.ts) produces.
  */
 import { useSyncExternalStore } from "react"
+import {
+  getClientLocalStorageOwner,
+  localStorageKeyForOwner,
+  subscribeClientLocalStorageOwner,
+} from "@/lib/frontier/client-local-storage"
 
 export interface OfflineConflict {
   key: string
   projectId: string | null
   fileId: string | null
   cellId: string | null
+  /** The lane's language tag (`""` = the default lane), or null when unknown. */
+  targetLang: string | null
+  /** A reference people can read (the cell's canonical ref), when it has one. */
+  label: string | null
   /** Ids of this cell's offline writes the server logged stale, oldest first. */
   eventIds: string[]
   /** The user's latest offline text for the cell, when the write carried one. */
@@ -33,11 +48,15 @@ export interface ConflictDetails {
   projectId: string
   fileId: string
   cellId: string
+  targetLang?: string
+  label?: string | null
   eventId?: string
   value?: string | null
 }
 
-const STORAGE_KEY = "aquilla:offline-conflicts:v1"
+/** Unscoped key an unreleased build of this module wrote; removed on sight. */
+const LEGACY_STORAGE_KEY = "aquilla:offline-conflicts:v1"
+const STORAGE_KEY = "aquilla:offline-conflicts:v2"
 /** Keeps a pathological backlog from filling localStorage; newest are kept. */
 const MAX_ENTRIES = 1_000
 
@@ -46,12 +65,21 @@ const listeners = new Set<Listener>()
 
 // Fresh objects on every mutation, never mutated in place: useSyncExternalStore
 // compares snapshots with Object.is.
-let entries: ReadonlyMap<string, OfflineConflict> = load()
-let keys: ReadonlySet<string> = new Set(entries.keys())
+let entries: ReadonlyMap<string, OfflineConflict> = new Map()
+let keys: ReadonlySet<string> = new Set()
+/** The account `entries` belong to; `undefined` = not resolved yet. */
+let loadedFor: string | null | undefined
 
-function load(): ReadonlyMap<string, OfflineConflict> {
+function storageKey(owner: string | null | undefined): string | null {
+  return owner === undefined ? null : localStorageKeyForOwner(owner, STORAGE_KEY)
+}
+
+function load(owner: string | null | undefined): ReadonlyMap<string, OfflineConflict> {
+  const key = storageKey(owner)
+  if (key === null) return new Map()
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    localStorage.removeItem(LEGACY_STORAGE_KEY)
+    const raw = localStorage.getItem(key)
     if (!raw) return new Map()
     const list = JSON.parse(raw) as OfflineConflict[]
     if (!Array.isArray(list)) return new Map()
@@ -61,10 +89,26 @@ function load(): ReadonlyMap<string, OfflineConflict> {
   }
 }
 
+/**
+ * Brings `entries` in line with the account in force. Called by every read
+ * and write, so an account switch can never serve one account's list to
+ * another; subscribers also hear the switch (subscribeConflicts).
+ */
+function syncOwner(): void {
+  const owner = getClientLocalStorageOwner()
+  if (owner === loadedFor) return
+  loadedFor = owner
+  entries = load(owner)
+  keys = new Set(entries.keys())
+}
+
 function persist(): void {
+  const key = storageKey(loadedFor)
+  // Before the account is known the list lives in memory only.
+  if (key === null) return
   try {
-    if (entries.size === 0) localStorage.removeItem(STORAGE_KEY)
-    else localStorage.setItem(STORAGE_KEY, JSON.stringify([...entries.values()]))
+    if (entries.size === 0) localStorage.removeItem(key)
+    else localStorage.setItem(key, JSON.stringify([...entries.values()]))
   } catch {
     // Unavailable or full storage: the list still lives for this session.
   }
@@ -84,18 +128,22 @@ function commit(next: Map<string, OfflineConflict>): void {
 /** Mark a cell row as conflicted. Idempotent per key; later writes to the
  *  same cell add their ids and replace the text with the newer one. */
 export function markConflict(cellRowKey: string, details?: ConflictDetails): void {
+  syncOwner()
   const existing = entries.get(cellRowKey)
   if (existing && !details) return
   const eventIds = existing ? [...existing.eventIds] : []
   if (details?.eventId && !eventIds.includes(details.eventId)) eventIds.push(details.eventId)
   const value = details?.value !== undefined && details.value !== null ? details.value : (existing?.value ?? null)
-  if (existing && eventIds.length === existing.eventIds.length && value === existing.value) return
+  const label = details?.label ? details.label : (existing?.label ?? null)
+  if (existing && eventIds.length === existing.eventIds.length && value === existing.value && label === existing.label) return
   const next = new Map(entries)
   next.set(cellRowKey, {
     key: cellRowKey,
     projectId: details?.projectId ?? existing?.projectId ?? null,
     fileId: details?.fileId ?? existing?.fileId ?? null,
     cellId: details?.cellId ?? existing?.cellId ?? null,
+    targetLang: details?.targetLang ?? existing?.targetLang ?? null,
+    label,
     eventIds,
     value,
     at: existing?.at ?? Date.now(),
@@ -105,43 +153,50 @@ export function markConflict(cellRowKey: string, details?: ConflictDetails): voi
 
 /** Clear one conflict — the user's explicit dismissal on that cell's badge. */
 export function dismissConflict(cellRowKey: string): void {
+  syncOwner()
   if (!entries.has(cellRowKey)) return
   const next = new Map(entries)
   next.delete(cellRowKey)
   commit(next)
 }
 
-/** Clear every tracked conflict at once. */
-export function dismissAllConflicts(): void {
-  if (entries.size === 0) return
-  commit(new Map())
-}
-
 export function getConflicts(): ReadonlySet<string> {
+  syncOwner()
   return keys
 }
 
 export function getConflictDetails(): ReadonlyMap<string, OfflineConflict> {
+  syncOwner()
   return entries
 }
 
-/** The conflict standing on a cell (any lane), if one does. */
+/**
+ * The conflict standing on a cell in the lane being shown, if one does. An
+ * entry whose lane is unknown shows in every lane rather than in none.
+ */
 export function conflictForCell(
   all: ReadonlyMap<string, OfflineConflict>,
   projectId: string,
   fileId: string | null | undefined,
   cellId: string,
+  targetLang: string,
 ): OfflineConflict | undefined {
   for (const entry of all.values()) {
-    if (entry.projectId === projectId && entry.cellId === cellId && (!fileId || entry.fileId === fileId)) return entry
+    if (entry.projectId !== projectId || entry.cellId !== cellId) continue
+    if (fileId && entry.fileId !== fileId) continue
+    if (entry.targetLang != null && entry.targetLang !== targetLang) continue
+    return entry
   }
   return undefined
 }
 
 export function subscribeConflicts(cb: Listener): () => void {
   listeners.add(cb)
+  // An account switch replaces the whole list; the snapshot getters reload it.
+  const offOwner = subscribeClientLocalStorageOwner(cb)
   return () => {
     listeners.delete(cb)
+    offOwner()
   }
 }
 
@@ -155,13 +210,16 @@ export function useConflictDetails(): ReadonlyMap<string, OfflineConflict> {
   return useSyncExternalStore(subscribeConflicts, getConflictDetails, getConflictDetails)
 }
 
-/** Test-only reset. */
+/** Test-only reset. Clears this account's stored list too. */
 export function __resetConflictsForTests(): void {
+  const key = storageKey(getClientLocalStorageOwner())
   entries = new Map()
   keys = new Set()
+  loadedFor = getClientLocalStorageOwner()
   listeners.clear()
   try {
-    localStorage.removeItem(STORAGE_KEY)
+    localStorage.removeItem(LEGACY_STORAGE_KEY)
+    if (key !== null) localStorage.removeItem(key)
   } catch {
     /* unavailable storage */
   }
@@ -169,6 +227,7 @@ export function __resetConflictsForTests(): void {
 
 /** Test-only: re-read persisted state, as a fresh launch would. */
 export function __reloadConflictsForTests(): void {
-  entries = load()
+  loadedFor = getClientLocalStorageOwner()
+  entries = load(loadedFor)
   keys = new Set(entries.keys())
 }

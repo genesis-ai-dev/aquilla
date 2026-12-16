@@ -9522,6 +9522,7 @@ function EditorRow({
                     projectId={project.id}
                     fileId={cell.fileId}
                     cellId={cell.id}
+                    targetLang={activeLane}
                     onOpenHistory={onOpenHistory}
                     className={gutterIconShell}
                   />

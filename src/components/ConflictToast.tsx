@@ -28,18 +28,25 @@ export function ConflictToast(): null {
       toast.close(CONFLICT_TOAST_ID)
       return
     }
-    const cells = [...conflicts.values()].sort((a, b) => a.at - b.at).map((c) => c.cellId ?? "?")
-    const named = cells.slice(0, NAMED_CELLS).join(", ")
-    const more = cells.length - NAMED_CELLS
+    // Only a line's reference means anything to a person; its id is a UUID.
+    // Lines without one are counted, not named.
+    const labels = [...conflicts.values()]
+      .sort((a, b) => a.at - b.at)
+      .flatMap((c) => (c.label ? [c.label] : []))
+      .slice(0, NAMED_CELLS)
+    const named = labels.join(", ")
+    const more = conflicts.size - labels.length
     toast.add({
       id: CONFLICT_TOAST_ID,
       type: "warning",
       timeout: 0,
       title: t("workspace.offline.conflictToast", { count: conflicts.size }),
       description:
-        more > 0
-          ? t("workspace.offline.conflictToastCellsMore", { cells: named, count: more })
-          : t("workspace.offline.conflictToastCells", { cells: named }),
+        labels.length === 0
+          ? t("workspace.offline.conflictToastCellsUnnamed")
+          : more > 0
+            ? t("workspace.offline.conflictToastCellsMore", { cells: named, count: more })
+            : t("workspace.offline.conflictToastCells", { cells: named }),
       actionProps: {
         children: t("workspace.offline.conflictDismiss"),
         onClick: () => {

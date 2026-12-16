@@ -67,7 +67,13 @@ export function ViolationToast({
       title: (
         <button
           type="button"
-          className="text-start hover:underline"
+          // AQU-2942: a shrink-to-fit inline-block is sized by its longest
+          // unbreakable word, so a long term kept the title at its max-content
+          // width and `ToastContent`'s `overflow-hidden` clipped the tail off
+          // the card's right edge — and with it the control that opens the
+          // rule's AI fix options. `block w-full` takes the column's width
+          // instead, which is what lets `break-words` break the term.
+          className="block w-full text-start break-words hover:underline"
           onClick={() => {
             callbacksRef.current.onOpenRule(infraction.ruleId)
             toast.close(toastId)

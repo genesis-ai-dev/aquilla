@@ -76,8 +76,12 @@ interface OrgContextValue {
   retryOrgLoad: () => Promise<void>
   /**
    * Desktop: the server couldn't be reached (or the session has lapsed), so
-   * `orgs` / `guestOrgs` are the lists last loaded online (org-directory-cache.ts)
-   * and `accessibleProjects` is empty. Org pages show only what's downloaded.
+   * `orgs` / `guestOrgs` are the lists last loaded online (org-directory-cache.ts).
+   * Org pages show only what's downloaded. `accessibleProjects` is empty when
+   * the directory load failed; when the connection drops mid-session it keeps
+   * the last online answer, deliberately — a page held open across the drop
+   * (OrgRouteGate `onlinePath`, OrgProjectsPage's New project hold) still
+   * reads it. Don't list projects from it without checking `offline`.
    */
   offline: boolean
   /**

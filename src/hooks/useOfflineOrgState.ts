@@ -40,7 +40,15 @@ export function useOfflineOrgState({ jwt, username }: { jwt: string | null; user
   // account switch the previous account's cached view must not count as the
   // new account's, or its first load would be treated as a retry from it.
   const [cacheOwner, setCacheOwner] = useState<string | null>(null)
-  const [cachedGuestOrgs, setCachedGuestOrgs] = useState<CachedGuestOrg[] | null>(null)
+  // Held with the account they were set for, like `cacheOwner`: a switch must
+  // not show the previous account's guest orgs as the new one's while its own
+  // directory is still out. A fetch started for the previous account sets them
+  // under that account, so a late answer can't leak across either.
+  const [guestCache, setGuestCache] = useState<{ owner: string | null; orgs: CachedGuestOrg[] } | null>(null)
+  const setCachedGuestOrgs = useCallback((orgs: CachedGuestOrg[] | null) => {
+    setGuestCache(orgs ? { owner: username, orgs } : null)
+  }, [username])
+  const cachedGuestOrgs = guestCache != null && guestCache.owner === username ? guestCache.orgs : null
   const cacheOwnerRef = useRef<string | null>(null)
   useEffect(() => { cacheOwnerRef.current = cacheOwner }, [cacheOwner])
 

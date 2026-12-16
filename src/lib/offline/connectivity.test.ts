@@ -87,6 +87,48 @@ describe("isOnline", () => {
   })
 })
 
+describe("a failed probe-URL hand-off", () => {
+  // `ensureProbeUrl` is memoized per module, so each case needs a fresh one
+  // whose first hand-off has not happened yet.
+  async function freshModule() {
+    vi.resetModules()
+    return import("./connectivity")
+  }
+  const failHandOff = async (cmd: string) => {
+    if (cmd === "set_connectivity_probe_url") throw new Error("IPC bridge not ready")
+    return true
+  }
+
+  it("does not stop useConnectivity reading and listening", async () => {
+    tauriRuntime = true
+    invoke.mockImplementation(failHandOff)
+    try {
+      const fresh = await freshModule()
+      const { result } = renderHook(() => fresh.useConnectivity())
+      await waitFor(() => expect(result.current).toBe(true))
+      expect(listen).toHaveBeenCalledWith("connectivity://changed", expect.any(Function))
+      act(() => {
+        eventHandler?.({ payload: { online: false } })
+      })
+      expect(result.current).toBe(false)
+    } finally {
+      invoke.mockImplementation(async () => true)
+    }
+  })
+
+  it("does not stop isOnline asking Rust", async () => {
+    tauriRuntime = true
+    invoke.mockImplementation(failHandOff)
+    try {
+      const fresh = await freshModule()
+      expect(await fresh.isOnline()).toBe(true)
+      expect(invoke).toHaveBeenCalledWith("get_connectivity")
+    } finally {
+      invoke.mockImplementation(async () => true)
+    }
+  })
+})
+
 describe("useDesktopConnectivity", () => {
   it("retries on its own when the first attempt to watch fails", async () => {
     // An idle screen makes no further current()/subscribe calls, so without a

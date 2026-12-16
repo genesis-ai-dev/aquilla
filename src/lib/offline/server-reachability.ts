@@ -12,7 +12,10 @@
  *
  * So an "offline" reading is checked from the web view before it counts: a
  * `no-cors` HEAD to the API host, where any HTTP answer means reachable.
- * While that check is out the answer is unknown (`null`), and it is repeated
+ * While that check is out the last published reading stands (online stays
+ * online; a launch stays unknown) — publishing unknown there would, past the
+ * boot wait, count as "not offline" and send an expired session to a sign-in
+ * page that can't work offline. The check is repeated
  * every {@link WEBVIEW_RECHECK_MS} for as long as the probe keeps reading
  * offline, so a network that drops (or comes back) under a wrong probe is
  * still noticed. Readings of online or unknown pass through unchanged.
@@ -57,7 +60,8 @@ export function createServerReachability(
 ): ConnectivitySource {
   let started = false
   let rawOnline: boolean | null = null
-  // The web view's answer while the probe reads offline; null while it's out.
+  // The web view's answer while the probe reads offline. Until the first one
+  // lands, the reading published before the probe went offline.
   let verified: boolean | null = null
   // Bumped on every probe change, so a check started under an earlier reading
   // can't land on a later one.
@@ -86,7 +90,7 @@ export function createServerReachability(
     if (online === rawOnline) return
     rawOnline = online
     episode += 1
-    verified = null
+    verified = online === false ? published : null
     if (recheck != null) clearInterval(recheck)
     recheck = null
     if (online === false) {

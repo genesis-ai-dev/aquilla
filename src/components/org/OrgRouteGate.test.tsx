@@ -166,6 +166,9 @@ describe("OrgRouteGate (AQU-790 guest orgs)", () => {
   // any unsaved form in it); only leaving it for another server-only page
   // redirects.
   it("leaves a page that loaded online in place when the view goes offline", () => {
+    // Desktop: the only place the view goes offline, and so the only place the
+    // gate remembers the page last shown online.
+    tauri.on = true
     orgContext.orgs = [{ id: 7 }]
     const { rerender } = renderGate("/orgs/7/settings")
     expect(screen.getByText("ORG SETTINGS")).toBeInTheDocument()

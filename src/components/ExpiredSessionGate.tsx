@@ -73,14 +73,18 @@ export function isSessionGuardedPath(pathname: string): boolean {
 export function ExpiredSessionGate() {
   const { active, loading } = useAccounts()
   const location = useLocation()
-  // Desktop: re-renders at `exp`, so a session that lapses on the offline org
-  // view is caught then, not on whatever render happens next. On the web the
-  // gate keeps its old timing — checked on render, i.e. on the next
-  // navigation — so an idle tab is not pulled away from a half-filled form at
-  // `exp`; its next request meets the session-expired banner instead.
-  const desktop = isTauriRuntime()
-  const expiredAtExp = useJwtExpired(desktop ? (active?.jwt ?? null) : null)
-  const expired = desktop ? expiredAtExp : isJwtExpired(active?.jwt)
+  // Desktop, unless the server reads reachable: re-renders at `exp`, so a
+  // session that lapses on the offline org view is caught then, not on
+  // whatever render happens next. Otherwise (the web, and the desktop app
+  // online) the gate keeps its old timing — checked on render, i.e. on the
+  // next navigation — so an idle window is not pulled away from a half-filled
+  // form at `exp`; its next request meets the session-expired banner instead.
+  // A connection that drops after `exp` starts the timer, which reads expired
+  // at once, so the offline view still takes over then.
+  const online = useServerReachability()
+  const atExp = isTauriRuntime() && online !== true
+  const expiredAtExp = useJwtExpired(atExp ? (active?.jwt ?? null) : null)
+  const expired = atExp ? expiredAtExp : isJwtExpired(active?.jwt)
 
   const candidateJwt =
     !loading && active && expired && isSessionGuardedPath(location.pathname)

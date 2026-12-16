@@ -224,12 +224,13 @@ describe("ExpiredSessionGate (AQU-885)", () => {
     expect(screen.getByTestId("path").textContent).toBe("/orgs/3/settings/identity")
   })
 
-  it("desktop: sends a session that lapses mid-visit to sign-in when it lapses", async () => {
+  it("desktop, server not reading reachable: acts on a session that lapses mid-visit when it lapses", async () => {
     // Expiry is a matter of the clock; nothing else re-renders the gate then.
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       desktop = true
-      connectivity = true
+      connectivity = null
+      connectivityWaitOver = true
       // isJwtExpired allows 30 s of skew: this one lapses 2 s from now.
       accountsValue = { active: session(fakeJwt(32)), loading: false }
       renderAt("/orgs/all")
@@ -237,6 +238,22 @@ describe("ExpiredSessionGate (AQU-885)", () => {
       expect(screen.getByText("app shell")).toBeInTheDocument()
       await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
       expect(await screen.findByText(/^login page/)).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("desktop, online: leaves an open page alone when its session lapses, as on the web", async () => {
+    // A half-filled form (New project, …) must not be unmounted at `exp`.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      desktop = true
+      connectivity = true
+      accountsValue = { active: session(fakeJwt(32)), loading: false }
+      renderAt("/orgs/all")
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+      expect(screen.getByText("app shell")).toBeInTheDocument()
+      expect(screen.queryByText(/^login page/)).not.toBeInTheDocument()
     } finally {
       vi.useRealTimers()
     }

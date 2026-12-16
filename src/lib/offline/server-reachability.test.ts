@@ -54,18 +54,32 @@ describe("createServerReachability", () => {
     expect(check).not.toHaveBeenCalled()
   })
 
-  it("holds an offline reading as unknown until the web view confirms it", async () => {
+  it("keeps the last reading until the web view confirms an offline one", async () => {
     const probe = fakeProbe(true)
     const web = fakeCheck()
     const reachability = createServerReachability(probe.source, web.check)
     const seen: Array<boolean | null> = []
     reachability.subscribe((online) => seen.push(online))
+    expect(reachability.current()).toBe(true)
 
+    probe.set(false)
+    // Never unknown in between: past the boot wait that reads as "not
+    // offline" and would send an expired session to sign-in.
+    expect(reachability.current()).toBe(true)
+    await web.answer(false)
+    expect(reachability.current()).toBe(false)
+    expect(seen).toEqual([false])
+  })
+
+  it("stays unknown at launch until the web view confirms an offline probe", async () => {
+    const probe = fakeProbe(null)
+    const web = fakeCheck()
+    const reachability = createServerReachability(probe.source, web.check)
+    expect(reachability.current()).toBeNull()
     probe.set(false)
     expect(reachability.current()).toBeNull()
     await web.answer(false)
     expect(reachability.current()).toBe(false)
-    expect(seen).toEqual([null, false])
   })
 
   it("reads online when the web view reaches the server the probe can't (TLS-inspecting proxy)", async () => {

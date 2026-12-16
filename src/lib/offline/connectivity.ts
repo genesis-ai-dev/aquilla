@@ -33,9 +33,9 @@ function ensureProbeUrl(): Promise<void> {
     await invoke("set_connectivity_probe_url", { url: AUTH_BASE })
   })().catch((error: unknown) => {
     // Let a later call retry rather than wedging connectivity as Unknown for
-    // the life of the process (e.g. IPC bridge not ready yet). Rethrown so a
-    // caller that would otherwise go on to listen for readings that can never
-    // come (watchConnectivity) knows to try again.
+    // the life of the process (e.g. IPC bridge not ready yet). Rethrown for
+    // watchConnectivity, which retries on it; the other callers catch it and
+    // carry on.
     probeUrlSent = null
     throw error
   })
@@ -53,7 +53,9 @@ export async function isOnline(): Promise<boolean | null> {
   if (!isTauriRuntime()) return null
   try {
     const { invoke } = await import("@tauri-apps/api/core")
-    await ensureProbeUrl()
+    // A failed hand-off is retried by the next caller; Rust may still have a
+    // reading (an earlier hand-off), so ask anyway.
+    await ensureProbeUrl().catch(() => {})
     // `null` here is Rust's "no probe has completed yet", which means the same
     // thing to callers as the not-Tauri case: unknown.
     return (await invoke<boolean | null>("get_connectivity")) ?? null
@@ -80,7 +82,10 @@ export function useConnectivity(): boolean | null {
         import("@tauri-apps/api/core"),
         import("@tauri-apps/api/event"),
       ])
-      await ensureProbeUrl()
+      // Not fatal here: without the listener below this mount would stay
+      // unknown for good. A later caller retries the hand-off, and the
+      // change event reports the reading once Rust has one.
+      await ensureProbeUrl().catch(() => {})
       const initial = await invoke<boolean | null>("get_connectivity")
       if (cancelled) return
       // Stays null (chip hidden) until the first probe lands, rather than

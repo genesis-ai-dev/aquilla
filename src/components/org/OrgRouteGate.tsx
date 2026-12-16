@@ -26,6 +26,7 @@ import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { usePlatformAdmin } from "@/hooks/usePlatformAdmin"
 import { orgKeyFromParam, ALL_ORGS_PARAM, orgHomePath, orgProjectsPath, parseOrgPath } from "@/lib/navigation/org-paths"
 import { offlineOrgViewPath } from "@/lib/offline/offline-org-view-path"
+import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { AccountSwitcher } from "@/components/AccountSwitcher"
 import { Button } from "@/components/ui/button"
 import { NotFoundIcon } from "@/components/ui/empty"
@@ -50,8 +51,10 @@ export function OrgRouteGate() {
   // Forgotten once the user leaves it: coming back (Back, a link) remounts the
   // page, so what it had loaded and what was typed are gone either way, and
   // its requests would fail — the offline view is the better landing then.
+  // Desktop only: the web never goes offline here, and tracking it costs every
+  // org navigation a second render.
   const [onlinePath, setOnlinePath] = useState<string | null>(null)
-  if (!offline && !isLoading && !error && jwt && onlinePath !== location.pathname) {
+  if (isTauriRuntime() && !offline && !isLoading && !error && jwt && onlinePath !== location.pathname) {
     setOnlinePath(location.pathname)
   } else if (offline && onlinePath != null && onlinePath !== location.pathname) {
     setOnlinePath(null)

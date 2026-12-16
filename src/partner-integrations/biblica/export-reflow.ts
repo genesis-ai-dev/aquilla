@@ -14,7 +14,11 @@
 import type { IdmlFormatMetadataV2 } from "@aquilla/idml-roundtrip"
 import { isBiblicaBookVolumeCell } from "./apostrophe-glue"
 import { isStructuralApostropheContent, isStructuralApostropheSegment } from "./note-rules"
-import { parseInertHtml } from "@/lib/richtext/inert-html"
+import {
+  isSingleProtectedParagraph,
+  readProtectedIdmlSlots,
+  replaceProtectedIdmlSlotTexts,
+} from "@/lib/idml/protected-html-core"
 
 /** Trailing clause marks that leaked onto a key-term / bold run: "Davi.", "Jeoacaz,". */
 const BOLD_THEN_PUNCT = /^(.*\p{L}\p{M}*)(\s*[.,;:!?…]+)\s*$/u
@@ -298,15 +302,6 @@ export function reflowBiblicaTargetSlots(input: BiblicaSlotReflowInput): string[
   return reflowed.map((text, index) => (forceClearIndexes.includes(index) ? "" : text))
 }
 
-function replaceSlotContent(slot: HTMLElement, text: string): void {
-  const parts = text.split("\n")
-  slot.replaceChildren()
-  for (let index = 0; index < parts.length; index += 1) {
-    if (index > 0) slot.append(document.createElement("br"))
-    slot.append(document.createTextNode(parts[index] ?? ""))
-  }
-}
-
 /**
  * Apply Codex's export repairs to a Biblica book-volume cell's protected HTML.
  * Returns the input unchanged for front/back matter, generic IDML, or when
@@ -318,20 +313,16 @@ export function applyBiblicaProtectedHtmlReflow(
   targetHtml: string,
   metadata: IdmlFormatMetadataV2,
 ): string {
-  if (!isBiblicaBookVolumeCell(cellMetadata) || typeof document === "undefined") {
-    return targetHtml
-  }
-
-  const sourceRoot = parseInertHtml(sourceHtml)
-  const targetRoot = parseInertHtml(targetHtml)
-  const sourceParagraph = sourceRoot.firstElementChild
-  const targetParagraph = targetRoot.firstElementChild
   if (
-    !(sourceParagraph instanceof HTMLParagraphElement)
-    || !(targetParagraph instanceof HTMLParagraphElement)
+    !isBiblicaBookVolumeCell(cellMetadata)
+    || !isSingleProtectedParagraph(sourceHtml)
+    || !isSingleProtectedParagraph(targetHtml)
   ) {
     return targetHtml
   }
+
+  const sourceSlots = readProtectedIdmlSlots(sourceHtml)
+  const targetSlots = readProtectedIdmlSlots(targetHtml)
 
   const originalSlots: string[] = []
   const translatedSlots: string[] = []
@@ -341,15 +332,11 @@ export function applyBiblicaProtectedHtmlReflow(
   const editable = new Set(metadata.editableSlotIndexes)
 
   for (let index = 0; index < metadata.slotCount; index++) {
-    const sourceSlot = sourceParagraph.querySelector<HTMLElement>(
-      `span[data-idml-slot="${index}"]`,
-    )
-    const targetSlot = targetParagraph.querySelector<HTMLElement>(
-      `span[data-idml-slot="${index}"]`,
-    )
-    const original = sourceSlot?.textContent ?? ""
-    const translated = targetSlot?.textContent ?? ""
-    const style = sourceSlot?.getAttribute("data-idml-character-style") ?? ""
+    const sourceSlot = sourceSlots.get(index)
+    const targetSlot = targetSlots.get(index)
+    const original = sourceSlot?.text ?? ""
+    const translated = targetSlot?.text ?? ""
+    const style = sourceSlot?.characterStyle ?? ""
     originalSlots.push(original)
     translatedSlots.push(translated)
     characterStyles.push(style)
@@ -377,10 +364,10 @@ export function applyBiblicaProtectedHtmlReflow(
   })
   if (reflowed.every((text, index) => text === translatedSlots[index])) return targetHtml
 
+  const replacements = new Map<number, string>()
   for (const index of editable) {
-    const slot = targetParagraph.querySelector<HTMLElement>(`span[data-idml-slot="${index}"]`)
-    if (!slot) continue
-    replaceSlotContent(slot, reflowed[index] ?? "")
+    if (!targetSlots.has(index)) continue
+    replacements.set(index, reflowed[index] ?? "")
   }
-  return targetParagraph.outerHTML
+  return replaceProtectedIdmlSlotTexts(targetHtml, replacements)
 }

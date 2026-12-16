@@ -450,6 +450,8 @@ export interface OutboxEventPayloads {
     slot: string
     mimeType?: string
     voiceId?: string
+    /** AQU-2698: the model that made this take's audio. Fill-only on the server. */
+    voiceModel?: string
     referenceAudioId?: string
     durationMs?: number
     /** AQU-646 round 8: the take's permanent display name. */
@@ -1097,3 +1099,5 @@ export interface VersionChanges {
    *  the same step, and keeps its name. Absent: saved as a new version. */
   over?: boolean
 }
+
+export const ELEVATION_HOLD_REASON = "waiting for admin verification"

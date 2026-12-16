@@ -166,6 +166,8 @@ export interface CodexCellAttachment {
   /** Two-step transcription (0186): what ASR heard, kept through corrections. */
   asrText?: string | null;
   asrModel?: string | null;
+  /** AQU-2698: the model that made this take's audio (an ElevenLabs model id). */
+  voiceModel?: string | null;
   /** Provenance of an AI cleanup while the transcript is still the AI's. */
   transcriptAi?: { model: string; at: number; changes: number } | null;
   /** AQU-2733: whose words the transcript is: true when a person saved

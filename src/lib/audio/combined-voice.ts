@@ -20,6 +20,7 @@
 import { synthesizeForCell, setTtsStatus, ttsStatusKey } from "./tts"
 import { resolveCastVoice } from "./voices"
 import { resolveTtsProvider, isServerTtsProvider, normalizeVoiceForProvider, effectiveTtsProvider } from "./tts-providers"
+import { withProjectElevenLabsModel } from "./elevenlabs/settings"
 import { buildAudioId, uploadCellAudio } from "./upload"
 import { uploadLosslessSiblingBestEffort } from "./lossless-sibling"
 import { canEncodeOpus, encodeMonoToWebmOpus } from "./opus-encode"
@@ -161,7 +162,7 @@ export async function generateCombinedVoice(args: CombinedVoiceArgs): Promise<Co
       const engine = effectiveTtsProvider(provider)
       const server = await synthesizeServerTts({
         provider: engine,
-        voice: engine === "elevenlabs" ? normalizeVoiceForProvider(voice, engine) : voice,
+        voice: engine === "elevenlabs" ? withProjectElevenLabsModel(normalizeVoiceForProvider(voice, engine), settings) : voice,
         projectId: project.id,
         fileId,
         cellId: chosen[0].id,

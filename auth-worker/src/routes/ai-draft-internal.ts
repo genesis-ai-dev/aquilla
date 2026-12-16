@@ -34,6 +34,7 @@ import { creditGuard, recordCredit } from "../lib/credits"
 import { AliasMap } from "../lib/agent/compress"
 import { generateDrafts } from "../lib/agent/tools/draft"
 import { DEFAULT_LLM_MODEL_ID } from "../lib/model-defaults"
+import { projectAgentModel } from "../lib/project-models"
 import { resolveProjectRoleShared } from "../../../db/shared/project-roles"
 import {
   MAX_COMPLETION_BATCH_SIZE,
@@ -93,6 +94,7 @@ aiDraftInternal.post("/internal/draft-cells", zValidator("json", bodySchema), as
 
   const platformSettings = await getPlatformSettingsCached(c.env)
   const model =
+    projectAgentModel(platformSettings, body.projectId) ||
     platformSettings.agentDraftModel ||
     c.env.AGENT_DRAFT_MODEL_DEFAULT ||
     platformSettings.agentModel ||

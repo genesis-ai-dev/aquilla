@@ -43,12 +43,31 @@ export { decidePruneGate as decideFoldGate, settingsBackupPath, PRODUCTION_FLAG 
  */
 export const DEFAULT_MIN_ENTRIES = 500
 
-/** Projects whose project-wide cast map has at least `?` entries. */
+/**
+ * Projects with a project-wide cast map, and how many entries it has.
+ *
+ * AQU-2940: the cast is rows once a project has moved (`project_tts_entries`,
+ * map `castAssignments`, lane `''`), and the document then holds only the
+ * entries that could not be rows. Both are counted. Only this pre-filter reads
+ * storage directly; the plan and the write see one cast wherever it is stored.
+ */
 export const CANDIDATE_SQL = `SELECT ps.project_id, p.name AS project_name,
-         (SELECT count(*) FROM jsonb_object_keys(ps.settings::jsonb -> 'ttsSettings' -> 'castAssignments')) AS entries
+         (SELECT count(*)
+            FROM jsonb_object_keys(
+                   CASE WHEN jsonb_typeof(ps.settings::jsonb -> 'ttsSettings' -> 'castAssignments') = 'object'
+                        THEN ps.settings::jsonb -> 'ttsSettings' -> 'castAssignments'
+                        ELSE '{}'::jsonb END
+                 ))
+         + (SELECT count(*)
+              FROM project_tts_entries te
+             WHERE te.project_id = ps.project_id AND te.map = 'castAssignments' AND te.lane_tag = '') AS entries
     FROM project_settings ps
     LEFT JOIN projects p ON p.id = ps.project_id
-   WHERE jsonb_typeof(ps.settings::jsonb -> 'ttsSettings' -> 'castAssignments') = 'object'`
+   WHERE jsonb_typeof(ps.settings::jsonb -> 'ttsSettings' -> 'castAssignments') = 'object'
+      OR EXISTS (
+           SELECT 1 FROM project_tts_entries te
+            WHERE te.project_id = ps.project_id AND te.map = 'castAssignments' AND te.lane_tag = ''
+         )`
 
 export interface FoldCandidateRow {
   project_id: string

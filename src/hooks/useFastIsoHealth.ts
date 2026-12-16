@@ -10,6 +10,7 @@ import type {
 } from "@frontierrnd/translation-naturalness"
 import type { CellSummary } from "./useActiveCellStore"
 import type { HealthDisplaySpan } from "@/lib/richtext/rule-ranges"
+import { isUnvalidatedAiDraft } from "@/lib/completion/draft-health-spans"
 import {
   FASTISO_INDEX_CAP,
   FASTISO_MAX_LEXICAL_PAIRS,
@@ -139,7 +140,7 @@ export function useFastIsoHealth(args: {
         if (src && tgt) valPairs.push({ source: src, target: tgt })
       } else if (cell.status !== "empty" && tgt) {
         scoreCells.push(cell)
-        const fp = textHash(`${cell.id}:${src}:${tgt}`)
+        const fp = textHash(`${cell.id}:${src}:${tgt}:${isUnvalidatedAiDraft(cell) ? 1 : 0}`)
         for (let i = 0; i < fp.length; i++) {
           sigHash ^= fp.charCodeAt(i)
           sigHash = Math.imul(sigHash, 16777619)
@@ -303,9 +304,11 @@ export function useFastIsoHealth(args: {
         setBreakdowns(nextIsoBreakdowns)
         setNatBreakdowns(nextNatBreakdowns)
 
-        // Prioritize trust-calibrated sub-span localization on lowest-health cells
+        // Prioritize trust-calibrated sub-span localization on the lowest-health
+        // AI drafts no one has validated; no other cell shows highlights.
         const rankedFlagged: Array<{ cell: CellSummary; score: number }> = []
         for (const cell of toScore) {
+          if (!isUnvalidatedAiDraft(cell)) continue
           const score = nextHealth.get(cell.id)
           if (score !== undefined && score < LOCALIZE_FLAGGED_THRESHOLD) {
             rankedFlagged.push({ cell, score })
@@ -390,7 +393,7 @@ export function useFastIsoHealth(args: {
     if (!canIso && !canNat) return
 
     const cell = cellById.get(focusedCellId)
-    if (!cell || cell.status === "validated" || !cell.translated?.trim()) return
+    if (!cell || !isUnvalidatedAiDraft(cell) || !cell.translated?.trim()) return
 
     const fitSig = `${canIso ? fittedIsoKeyRef.current : "-"}|${canNat ? fittedNatKeyRef.current : "-"}`
     const cacheKey = `${fitSig}|${cell.id}|${textHash(cell.original)}:${textHash(cell.translated)}`

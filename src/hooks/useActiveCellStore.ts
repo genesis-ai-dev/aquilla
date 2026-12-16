@@ -1559,6 +1559,36 @@ export class CellStore {
       return ++comparisons <= 64 && sameJsonData(before, after)
     }
 
+    // A delta names every cell an event touched since the watermark, so after
+    // a tab return it re-delivers the cells this tab already committed and
+    // installed from their acknowledgements, as new objects with the same
+    // data. Keep the objects the store holds, so the identity test below sees
+    // no change, and do not bump or emit those cells: re-rendering their rows
+    // would draw the same thing again. A cell stays changed when it came or
+    // went, or when one of its rows in another lane is new.
+    if (!opts.full && changedIds.size > 0) {
+      const heldOtherLane = new Set(this.otherLaneTargetRows)
+      const otherLaneMoved = new Set<string>()
+      for (const row of otherLaneTargetRows) {
+        if (changedIds.has(row.cellId) && !heldOtherLane.has(row)) otherLaneMoved.add(row.cellId)
+      }
+      const keepHeld = (held: Map<string, CellRow>, next: Map<string, CellRow>, id: string): boolean => {
+        const before = held.get(id)
+        const after = next.get(id)
+        if (before === after) return true
+        if (!before || !after || !sameRow(before, after)) return false
+        next.set(id, before)
+        return true
+      }
+      for (const id of changedIds) {
+        if (otherLaneMoved.has(id)) continue
+        if (!this.sourceById.has(id) && !this.targetById.has(id)) continue
+        const sourceHeld = keepHeld(this.sourceById, sourceById, id)
+        const targetHeld = keepHeld(this.targetById, targetById, id)
+        if (sourceHeld && targetHeld) changedIds.delete(id)
+      }
+    }
+
     // AQU-1104: bump only the cells whose rows changed. This used to mark
     // every row as changed, so a delta refresh after each commit bumped all
     // 30k cells of a whole-Bible file, re-rendered every subscribed row, and

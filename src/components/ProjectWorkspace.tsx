@@ -165,6 +165,7 @@ import { consumeMediaImportSeed, type MediaImportSeed } from "@/lib/audio/auto-t
 import { warmFileDubs } from "@/lib/audio/warm-dubs"
 import { effectiveSourceText, projectedSourceValue, sourceCommitFields } from "@/lib/cell-text"
 import {
+  editorCellHref,
   focusedCommentFromSearchParams,
   openCommentsCellFromSearchParams,
   resolveDeepLinkLaneSelection,
@@ -221,11 +222,12 @@ import {
 import type { PaintGate } from "./project-workspace-helpers"
 import { useWorkspaceSearchController } from "@/hooks/useWorkspaceSearch"
 import { WorkspaceSearchState } from "./search/WorkspaceSearchState"
-import { ParallelPassagesPanel as ParallelPassagesPanelImpl, type ParallelPanelMode, type ParallelPanelScope, type ReplaceAllPayload } from "./ParallelPassagesPanel"
+import { ParallelPassagesPanel as ParallelPassagesPanelImpl, type ParallelPanelMode, type ParallelPanelScope, type ReplaceAllOutcome, type ReplaceAllPayload } from "./ParallelPassagesPanel"
 import type { FindToggles } from "@/lib/search/workspace-index"
 import type { EditorTableHandle } from "./EditorTable"
 import type { WorkspaceSearchResult } from "@/hooks/useWorkspaceSearch"
 import { StatusBar as StatusBarImpl, statusBarFigure } from "./StatusBar"
+import { isAdminVerificationHold } from "@/lib/sync/outbox"
 import { SyncStatusIndicator } from "./SyncStatusIndicator"
 import { OutboxSyncIndicator } from "./OutboxSyncIndicator"
 import { EditorTable, type BacktranslationActionSource } from "./EditorTable"
@@ -453,6 +455,8 @@ import { forbiddenBannerMessage, forbiddenReasonCopy } from "@/lib/sync/forbidde
 import { useForbiddenOutboxRecords } from "@/hooks/useForbiddenOutboxRecords"
 import { useRefusedFileEvents } from "@/hooks/useRefusedFileEvents"
 import { invalidateCellHistory } from "@/lib/sync/history-invalidation"
+import { useLocalFolderSync } from "@/lib/local-folder-sync/useLocalFolderSync"
+import type { SyncTargetLane } from "@/lib/local-folder-sync/engine"
 import { runDiarization, findFileClip, type DiarizationPhase } from "@/lib/diarization/run-diarization"
 import { assignedCastVoiceId, castNameOf, findVoice, getVoiceLibrary, newVoiceId, resolveCastVoice, VOICE_PALETTE } from "@/lib/audio/voices"
 import { lineTake, lineVoiceActionFor, lineVoicePending, type LineVoiceAction } from "@/lib/audio/line-voice"
@@ -485,7 +489,7 @@ import { NotSplitNoticeClip } from "@/components/timeline/NotSplitNotice"
 import { fmtCueClock } from "@/components/timeline/format"
 import type { TranscribeChoiceInfo } from "@/components/import/recording-choice-context"
 import { RecordingImportChoiceDialog } from "@/components/import/RecordingImportChoiceDialog"
-import { measureByDecodingMs, probeMediaDurationMs } from "@/lib/import"
+import { importedBookIdsForValidation, measureByDecodingMs, probeMediaDurationMs } from "@/lib/import"
 import { needsSplitNotice, sourceRecordingLine, uploadedFilmName } from "@/lib/timeline/recording-line"
 import { piecesFromCuts, planLineSplit, splitRecordingLine, splitStepData, untilSplitShows, writeLineWindow, writeLineWords, writeSplitLineWords, type LineHeard, type LinePiece, type RecordingLine } from "@/lib/timeline/split-recording-line"
 import { cutsFromWords, loadLinePcm, pauseCuts, type LineAudio } from "@/lib/audio/recording-split"
@@ -682,7 +686,8 @@ import {
   normalizeProtectedCompletion,
   type NormalizedCompletion,
 } from "@/lib/idml/completion"
-import { hasIdmlMetadata, replaceProtectedIdmlText } from "@/lib/idml/protected-html"
+import { hasIdmlMetadata } from "@/lib/idml/protected-html"
+import { replaceInIdmlCell } from "@/lib/idml/replace-protected"
 import {
   hasIdmlCellMetadata,
   resolveIdmlEditorConfiguration,
@@ -738,6 +743,7 @@ import {
   type ValidateRunChoices,
 } from "@/lib/review/batch-file-options"
 import { BatchFileModal, type BatchFileModalRequest } from "@/components/batch/BatchFileModal"
+import { limitToPreviewedTargets, previewBookValidation } from "@/lib/review/book-validation-preview"
 import { BatchBooksDialog, type BatchBooksChoices, type BatchBooksDialogHandle, type BatchBooksRequest } from "@/components/batch/BatchBooksModal"
 import { listBatchBooks } from "@/lib/review/batch-books"
 import { WHOLE_BOOK, applyChapterScope, initialChapterScope } from "@/lib/review/batch-scope"
@@ -2390,6 +2396,46 @@ export function ProjectWorkspace() {
   })
 
   const validationCount = project ? readValidationCount(project) : 1
+
+  // Live Local Folder Sync (Desktop Tauri watcher + Web File System Access API):
+  // watches any folder linked to this project for source changes -> virtual
+  // revisions and writes back translated exports on target commits/validations.
+  const localFolderTargetLanes = useMemo<SyncTargetLane[]>(() => {
+    if (laneRows.length > 0) {
+      return laneRows.map((row) => ({
+        lang: row.language || activeTargetLanguage || "target",
+        laneParam: row.legacyTag ?? "",
+      }))
+    }
+    return activeTargetLanguage ? [{ lang: activeTargetLanguage, laneParam: "" }] : []
+  }, [laneRows, activeTargetLanguage])
+
+  const localFolderExistingFiles = useMemo(
+    () => (project?.files ?? []).map((f) => ({ id: f.id, name: f.name })),
+    [project?.files],
+  )
+
+  const refetchStaleSourceRef = useRef<(() => void) | null>(null)
+  const localFolderSync = useLocalFolderSync({
+    projectId: project?.id ?? null,
+    projectName: project?.name,
+    username: currentUsername,
+    sourceLanguage: project?.sourceLanguage ?? "",
+    targetLanguage: activeTargetLanguage ?? "",
+    targetLanes: localFolderTargetLanes,
+    existingFiles: localFolderExistingFiles,
+    requiredValidations: validationCount,
+    getToken: getTokenForFile,
+    onSourcesSynced: (stats) => {
+      refresh()
+      if (stats.sourcesRevised > 0) {
+        refetchStaleSourceRef.current?.()
+      }
+    },
+    runWatcher: true,
+  })
+  const localFolderNotifyTargetRef = useRef(localFolderSync.notifyTargetActivity)
+  localFolderNotifyTargetRef.current = localFolderSync.notifyTargetActivity
   /**
    * AQU-1422: may this person park cells in this project at all, and have they
    * asked to see the parked ones?
@@ -2982,6 +3028,7 @@ export function ProjectWorkspace() {
     onEnvelopesRepaired: () => revalidateCellsRef.current(),
     onMirrorSynced: (change) => onMirrorSyncedRef.current(change),
   })
+  refetchStaleSourceRef.current = refetchStaleSource
   // The outbox warning is an immediate, provisional signal from the write
   // response. Clear it once the authoritative content-aware read for this
   // exact file says no cells are stale. Previously the count only increased,
@@ -3085,13 +3132,24 @@ export function ProjectWorkspace() {
     // A 422 means this value is never going to be stored, so say so where the
     // person who just created the voice is looking, and report the refusal so
     // the durable local copy is rolled back instead of silently diverging.
-    async (profiles) => {
-      const outcome = await patchSettings({ ttsSettings: profiles })
+    //
+    // AQU-2940: the edit goes as its ops ("put this voice", "cast this line"),
+    // so the server writes only what changed. `profiles` is still handed over:
+    // it is what shows while the write is on its way, and what is saved whole
+    // when the server cannot take ops, or when the edit cannot be said as
+    // ops (`ops` is then null). With nothing to send (a Gemini key change,
+    // which never leaves this device) no request is made.
+    async (profiles, ops) => {
+      if (ops !== null && ops.length === 0) return { rejected: false, sent: true }
+      const outcome = await patchSettings(
+        { ttsSettings: profiles },
+        ops === null ? undefined : { ttsOps: ops },
+      )
       if (outcome.kind === "error" && outcome.status === 422) {
         toast.add({ type: "error", title: outcome.message })
         return { rejected: true }
       }
-      return { rejected: false }
+      return { rejected: false, sent: outcome.kind === "ok" }
     },
     resolveActiveTargetLanguage(
       activeLane,
@@ -9303,6 +9361,10 @@ export function ProjectWorkspace() {
   // four-sub-score "composite-health" path is retired.
   // Per-browser off switch (lib/health/kill-switch.ts), exposed in the
   // editor's view settings for users on very large files.
+  // This ring is the local decay of the open file. `healthFileCells` is
+  // already the active lane, so the number agrees with the per-cell breakdown
+  // beside it. The project card's ring is a different read: the server rollup
+  // for the lane the editor would open (AQU-2868).
   const health = useHealth(
     healthFileCells,
     rules,
@@ -10256,7 +10318,9 @@ export function ProjectWorkspace() {
     reconciler: liveReconciler,
     pendingCount: Math.max(0, outboxPending - outboxFailed),
     failureStreak: outboxFailures,
+    verificationHeld: outboxInspectorRecords.some(row => row.event.projectId === project?.id && isAdminVerificationHold(row)),
   })
+
   // Read the current file list inside the WS connect path without making it a
   // reconnect trigger — otherwise every file-list change (e.g. each batch of a
   // large import landing) tears the socket down and recreates it.
@@ -10477,6 +10541,13 @@ export function ProjectWorkspace() {
                 // only race them to the same answer.
                 if (!msg.progressPushed) invalidateFileProgress(pid, msg.file, activeLaneRef.current)
                 else if (isOwnWriteEcho(msg, currentUsername)) expectPushedFileProgress(pid, msg.file)
+                if (
+                  msg.kind?.startsWith("target.cell.") ||
+                  msg.kind === "cell.validate" ||
+                  msg.kind === "cell.unvalidate"
+                ) {
+                  localFolderNotifyTargetRef.current(msg.file)
+                }
               }
               // target.cell.commit is also Autopilot's durable review
               // boundary. Reconcile proposals for the exact mounted scope
@@ -13201,35 +13272,31 @@ export function ProjectWorkspace() {
   // FRO-177 (orchestrator glue): apply Replace-mode diffs through the standard
   // target-commit path — optimistic patch first for visible rows (write-clock
   // keeps own writes authoritative), then one outbox flush for the batch.
-  const handleReplaceAll = useCallback(async (payload: ReplaceAllPayload) => {
-    if (!project?.id || laneWriteFrozen) return
+  const handleReplaceAll = useCallback(async (payload: ReplaceAllPayload): Promise<ReplaceAllOutcome> => {
+    if (!project?.id || laneWriteFrozen) return { blocked: [] }
     const prepared: Array<{
       cell: CellData
       value: string
       valueHtml?: string
     }> = []
-    // Preflight every IDML replacement before emitting any event so one
-    // cross-slot or stale-anchor failure cannot leave a partially changed
-    // selection.
-    try {
-      for (const diff of payload.diffs) {
-        const cell = getActiveCell(diff.cellId)
-        if (!cell) continue
-        if (hasIdmlMetadata(cell)) {
-          const snapshot = replaceProtectedIdmlText(
-            cell,
-            payload.findQuery,
-            payload.replaceQuery,
-            diff.after,
-          )
-          prepared.push({ cell, ...snapshot })
-        } else {
-          prepared.push({ cell, value: diff.after })
-        }
+    // AQU-2923: preflight each IDML replacement on its own. One cell whose
+    // stored layout no longer matches its source used to abort the whole
+    // batch behind a browser alert() quoting an internal cell path — and one
+    // corrupted repetition fill was enough to block every replacement in the
+    // file. A cell is still all-or-nothing in itself (`replaceProtectedIdmlText`
+    // validates the rebuilt paragraph before returning it), so refusing it
+    // alone cannot half-apply anything; the dialog names the rows it refused.
+    const blocked: string[] = []
+    for (const diff of payload.diffs) {
+      const cell = getActiveCell(diff.cellId)
+      if (!cell) continue
+      if (!hasIdmlMetadata(cell)) {
+        prepared.push({ cell, value: diff.after })
+        continue
       }
-    } catch (error) {
-      alert(error instanceof Error ? error.message : t("workspace.idml.replacementBlocked"))
-      return
+      const snapshot = replaceInIdmlCell(cell, payload.findQuery, payload.replaceQuery, diff.after)
+      if (snapshot) prepared.push({ cell, ...snapshot })
+      else blocked.push(cell.id)
     }
     const touched: string[] = []
     for (const replacement of prepared) {
@@ -13258,7 +13325,7 @@ export function ProjectWorkspace() {
       rememberPendingTargetCommit(cell.id, eventId, parentId)
       touched.push(cell.id)
     }
-    if (touched.length === 0) return
+    if (touched.length === 0) return { blocked }
     await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
     await refreshOutboxPending()
     revalidateAuditStats()
@@ -13266,6 +13333,7 @@ export function ProjectWorkspace() {
       if (getActiveCell(id)?.fileId === activeFileId) revalidateCell(id)
     }
     rebuildSearchIndex()
+    return { blocked }
   }, [project?.id, laneWriteFrozen, getActiveCell, activeFileId, applyOptimisticTargetEdit, activeLane, resolveTargetCommitParentId, rememberPendingTargetCommit, currentUsername, getTokenForProjectFile, refreshOutboxPending, revalidateAuditStats, revalidateCell, rebuildSearchIndex])
 
   /**
@@ -13287,30 +13355,40 @@ export function ProjectWorkspace() {
     ruleId: string,
   ) => {
     if (!project?.id || laneWriteFrozen) return
-    // Preflight every IDML cell before emitting anything, so one protected-run
-    // failure cannot leave the sweep half-applied (AQU-742: a fix that rewrites
-    // a protected run drops the anchors InDesign needs).
+    // AQU-742: a fix that rewrites a protected run drops the anchors InDesign
+    // needs, so each IDML cell is preflighted before anything is emitted — a
+    // cell is all-or-nothing in itself. AQU-2923: one such cell no longer
+    // takes the rest of the sweep down with it, and what it could not do is
+    // said in a toast rather than a browser alert() quoting a cell path.
     const prepared: Array<{ cell: CellData; value: string; valueHtml?: string }> = []
-    try {
-      for (const preview of previews) {
-        const cell = getActiveCell(preview.cellId)
-        if (!cell) continue
+    let blockedFixes = 0
+    for (const preview of previews) {
+      const cell = getActiveCell(preview.cellId)
+      if (!cell) continue
+      try {
         switch (ruleFixPreflight(hasIdmlMetadata(cell), preview)) {
           case "refuse":
-            throw new Error(t("workspace.idml.replacementBlocked"))
-          case "protected":
-            prepared.push({
-              cell,
-              ...replaceProtectedIdmlText(cell, preview.find!, preview.replace!, preview.after),
-            })
+            blockedFixes += 1
             break
+          case "protected": {
+            const snapshot = replaceInIdmlCell(cell, preview.find!, preview.replace!, preview.after)
+            if (snapshot) prepared.push({ cell, ...snapshot })
+            else blockedFixes += 1
+            break
+          }
           default:
             prepared.push({ cell, value: preview.after })
         }
+      } catch (error) {
+        console.warn("[idml] rule fix blocked for", cell.id, error)
+        blockedFixes += 1
       }
-    } catch (error) {
-      alert(error instanceof Error ? error.message : t("workspace.idml.replacementBlocked"))
-      return
+    }
+    if (blockedFixes > 0) {
+      toast.add({
+        type: "error",
+        title: t("search.replace.blockedNotice", { count: blockedFixes }),
+      })
     }
 
     const touched: string[] = []
@@ -14153,7 +14231,7 @@ export function ProjectWorkspace() {
   /** AQU-2673: a header run across books hands the loop a summary it already
    *  built from files the cell store does not hold. Null on the open-file path. */
   const batchValidateOverrideRef = useRef<BatchValidateSummary | null>(null)
-  const batchBooksHistoryRef = useRef<{ fileId: string | null; fileName: string | null } | null>(null)
+  const batchBooksHistoryRef = useRef<{ fileId: string | null; fileName: string | null; onComplete?: () => void } | null>(null)
   const draftChoicesRef = useRef<DraftRunChoices>({
     includeEmpty: true,
     refreshAiDrafts: false,
@@ -14230,6 +14308,7 @@ export function ProjectWorkspace() {
       const projectId = project?.id
       if (summary.validatable.length === 0 || !projectId) {
         reportBatchValidate(summary, "workspace-action")
+        history?.onComplete?.()
         return
       }
       const chunks = chunksOf(summary.validatable, batchValidateChunk)
@@ -14317,6 +14396,7 @@ export function ProjectWorkspace() {
             chunkSize: batchValidateChunk,
             includedFlagged: batchValidateChoicesRef.current.includeFlaggedCells,
           })
+          history?.onComplete?.()
         } catch {
           // A throw part-way leaves SOME cells queued, so the message says the
           // run may be partial rather than inviting a blind retry.
@@ -14574,6 +14654,45 @@ export function ProjectWorkspace() {
     [cellSummaries, activeFileId],
   )
   const batchBooks = useMemo(() => listBatchBooks(project?.files ?? []), [project?.files])
+  const canValidateBooks = agentCaps.canValidate && !lanesPending && activeLaneDelivers !== "audio"
+  const prepareImportedBooks = useCallback(async () => {
+    const outcome = await holdBatchForSync({ flushNow: outboxFlushNow, onWaiting: () => {} })
+    if (outcome !== "timeout") return true
+    showBatchSyncTimeoutToast(t("editor.batch.syncTimedOutValidate"), null)
+    return false
+  }, [outboxFlushNow, t])
+  const clearImportedBookRoute = useCallback(() => {
+    if (!location.state?.importedBooks) return
+    const rest = { ...location.state }
+    delete rest.importedBooks
+    navigate(location.pathname + location.search, { replace: true, state: rest })
+  }, [location, navigate])
+
+  const readBook = useCallback(async (fileId: string) => {
+    if (!project) throw new Error(fileId)
+    const mint = await getTokenForProjectFile(project.id, fileId)
+    if (!mint.token) throw new Error(fileId)
+    return loadBookCells({ projectId: project.id, fileId, jwt: mint.token, lane: activeLane,
+      username: currentUsername, requiredValidations: validationCount })
+  }, [project, getTokenForProjectFile, activeLane, currentUsername, validationCount])
+
+  const readBookPreview = useCallback(async (fileId: string) => {
+    const cells = await readBook(fileId)
+    const flags = await openFlagsInBook({
+      cells, username: currentUsername, myScopes, activeLane, allowSelfValidation: project?.allowSelfValidation,
+      includeReadyCells: true, includeSignedByOthers: true, validationCount,
+      includeUntouchedAiDrafts: canIncludeUntouchedAiDrafts(project?.syncRole?.level ?? null),
+      projectRules: rules, rulesForCell: libraryLint.rulesForCell, libraryMayLint: libraryLint.signature !== "",
+    })
+    return { cells, options: {
+      ...workspaceBatchValidateOptions({ project, activeFileId: fileId, username: currentUsername, myScopes, activeLane }),
+      hasOpenFlags: (id: string) => flags.has(id),
+    } }
+  }, [readBook, currentUsername, myScopes, activeLane, project, validationCount, rules, libraryLint])
+
+  const jumpToBookCell = useCallback((fileId: string, cellId: string) => {
+    if (projectId) navigate(editorCellHref(projectId, fileId, cellId, activeLane, true))
+  }, [projectId, activeLane, navigate])
   const runAcrossBooks = useCallback((request: BatchBooksRequest, choices: BatchBooksChoices) => {
     if (!project) return
     const names = new Map(batchBooks.map((book) => [book.id, book.name]))
@@ -14613,54 +14732,26 @@ export function ProjectWorkspace() {
           })
         }
         const byFile = new Map<string, Awaited<ReturnType<typeof loadBookCells>>>()
-        // Unresolved checks are collected per book after the dialog has closed,
-        // while this loading toast is still up. The open book already has its
-        // flags. With the box on, no book is checked.
-        const leaveFlaggedOut = request === "validate" && !choices.includeFlaggedCells
-        const flagged = leaveFlaggedOut ? new Set<string>() : null
+        let remainingCell: { fileId: string; cellId: string } | undefined
+        const flagged = new Set<string>()
         for (const fileId of choices.fileIds) {
           toast.update(readingId, {
             type: "loading",
             title: t("editor.batchBooks.reading", { name: names.get(fileId) ?? "" }),
           })
-          let cells
-          // After a wait the open book's store can still show the signature
-          // that just synced away, until the next render. Read the server.
-          if (fileId === activeFileId && outcome !== "synced") {
-            cells = getActiveCells().filter((cell) => cell.fileId === fileId)
-            if (flagged) {
-              for (const id of flaggedCellIds()) flagged.add(id)
+          if (request === "validate") {
+            const { cells, options } = await readBookPreview(fileId)
+            const remaining = previewBookValidation({ cells, options }, choices, choices.expectedTargets).firstRemaining
+            if (remaining && !remainingCell) remainingCell = { fileId, cellId: remaining }
+            byFile.set(fileId, cells)
+            for (const cell of cells) {
+              if (options.hasOpenFlags(cell.id)) flagged.add(cell.id)
             }
           } else {
-            const mint = await getTokenForProjectFile(project.id, fileId)
-            if (!mint.token) throw new Error(names.get(fileId) ?? fileId)
-            cells = await loadBookCells({
-              projectId: project.id,
-              fileId,
-              jwt: mint.token,
-              lane: activeLane,
-              username: currentUsername,
-              requiredValidations: validationCount,
-            })
-            if (flagged) {
-              const found = await openFlagsInBook({
-                cells,
-                username: currentUsername,
-                myScopes,
-                activeLane,
-                allowSelfValidation: project.allowSelfValidation,
-                includeReadyCells: choices.includeReadyCells,
-                includeSignedByOthers: choices.includeSignedByOthers,
-                validationCount,
-                includeUntouchedAiDrafts: choices.includeUntouchedAiDrafts,
-                projectRules: rules,
-                rulesForCell: libraryLint.rulesForCell,
-                libraryMayLint: libraryLint.signature !== "",
-              })
-              for (const id of found) flagged.add(id)
-            }
+            byFile.set(fileId, fileId === activeFileId && outcome !== "synced"
+              ? getActiveCells().filter(cell => cell.fileId === fileId)
+              : await readBook(fileId))
           }
-          byFile.set(fileId, cells)
         }
         if (readingId) toast.close(readingId)
         if (request === "draft") {
@@ -14696,9 +14787,7 @@ export function ProjectWorkspace() {
               activeLane,
             }),
             hasTarget: true,
-            ...(flagged
-              ? { hasOpenFlags: (cellId: string) => flagged.has(cellId) }
-              : {}),
+            hasOpenFlags: (id: string) => flagged.has(id),
             includeReadyCells: choices.includeReadyCells,
             includeSignedByOthers: choices.includeSignedByOthers,
             includeUntouchedAiDrafts: choices.includeUntouchedAiDrafts,
@@ -14712,11 +14801,18 @@ export function ProjectWorkspace() {
           includeFlaggedCells: choices.includeFlaggedCells,
           chapter: WHOLE_BOOK,
         }
-        batchValidateOverrideRef.current = summary
+        batchValidateOverrideRef.current = limitToPreviewedTargets(summary, choices.expectedTargets)
         const firstId = choices.fileIds[0] ?? null
         batchBooksHistoryRef.current = choices.fileIds.length > 1
           ? { fileId: firstId, fileName: t("editor.batchBooks.historyName", { count: choices.fileIds.length }) }
           : { fileId: firstId, fileName: names.get(firstId ?? "") ?? null }
+        if (remainingCell) {
+          const { fileId, cellId } = remainingCell
+          batchBooksHistoryRef.current.onComplete = () => {
+            toast.add({ title: t("editor.batchBooks.workInBook", { name: names.get(fileId) ?? fileId }),
+              actionProps: { children: t("editor.batchBooks.goToCell"), onClick: () => jumpToBookCell(fileId, cellId) } })
+          }
+        }
         workspaceActions.find((action) => action.id === "batch-validate")?.run(actionCtx, actionArgs)
       } catch (err) {
         if (readingId) toast.close(readingId)
@@ -14727,7 +14823,7 @@ export function ProjectWorkspace() {
         })
       }
     })()
-  }, [project, batchBooks, activeFileId, getActiveCells, getTokenForProjectFile, activeLane, currentUsername, validationCount, completeBatch, myScopes, flaggedCellIds, rules, libraryLint, actionCtx, actionArgs, outboxFlushNow, t])
+  }, [project, batchBooks, activeFileId, getActiveCells, readBook, readBookPreview, jumpToBookCell, activeLane, currentUsername, completeBatch, myScopes, actionCtx, actionArgs, outboxFlushNow, t])
   /**
    * Batch validate text and Draft AI text. Same wait as the book runs: the
    * confirm button has been pressed, and a pending edit must land before the
@@ -14855,12 +14951,12 @@ export function ProjectWorkspace() {
     })()
   }, [project, activeFileId, outboxFlushNow, getTokenForProjectFile, activeLane, currentUsername, validationCount, completeBatch, myScopes, rules, libraryLint, actionCtx, actionArgs, t])
   const booksMenuItems = useMemo((): OverflowMenuItem[] => {
-    if (!project || batchBooks.length < 2 || activeLaneDelivers === "audio") return []
+    if (!project || batchBooks.length === 0 || activeLaneDelivers === "audio") return []
     const level = project.syncRole?.level ?? null
     const items: OverflowMenuItem[] = [
       { id: "books-section", type: "label", label: t("editor.batchBooks.section") },
     ]
-    if (canPerform("cell.validate", level)) {
+    if (canValidateBooks) {
       items.push({
         id: "validate-books",
         label: t("editor.batchBooks.menuValidate"),
@@ -14868,7 +14964,7 @@ export function ProjectWorkspace() {
         onClick: () => booksDialogRef.current?.open("validate"),
       })
     }
-    if (canPerform("target.cell.commit", level)) {
+    if (batchBooks.length > 1 && canPerform("target.cell.commit", level)) {
       items.push({
         id: "draft-books",
         label: t("editor.batchBooks.menuDraft"),
@@ -14877,7 +14973,7 @@ export function ProjectWorkspace() {
       })
     }
     return items.length > 1 ? items : []
-  }, [project, batchBooks.length, activeLaneDelivers, t])
+  }, [project, batchBooks.length, activeLaneDelivers, canValidateBooks, t])
   /**
    * AQU-2507: the open-check-flag predicate the batch modal renders its
    * "Also validate N cells with open check flags" box from — the SAME question
@@ -20258,7 +20354,7 @@ export function ProjectWorkspace() {
     })
     items.push({
       id: "file-export",
-      label: "Export",
+      label: t("nav.workspaceActions.export"),
       icon: Download,
       onClick: openExportFlow,
     })
@@ -20740,6 +20836,10 @@ export function ProjectWorkspace() {
           }
         }
       }
+    }
+    const importedBookIds = importedBookIdsForValidation(refs)
+    if (importedBookIds.length && canValidateBooks) {
+      booksDialogRef.current?.afterImport({ projectId: project.id, lane: importedLaneTag, ids: importedBookIds })
     }
     optimisticFileIdsRef.current = new Set([
       ...optimisticFileIdsRef.current,
@@ -21642,6 +21742,7 @@ export function ProjectWorkspace() {
               validationRequirement: readValidationCount(project),
               // AQU-1463: an archived lane takes no validations from anyone.
               canValidate: !laneWriteFrozen && canPerform("cell.validate", project.syncRole?.level ?? null),
+              validationRoleFloor: project.validationRoleFloor,
               onValidationChange: handleAgentValidationChange,
               onCellValidated: handleCellValidated,
               cellLockHolders,
@@ -23047,6 +23148,9 @@ export function ProjectWorkspace() {
           identityToken={frontierSession?.jwt}
           alignReimportedIdml={alignReimportedIdml}
           onImported={handleImported}
+          onTargetBooksImported={ids => {
+            if (canValidateBooks) booksDialogRef.current?.afterImport({ projectId: project.id, lane: activeLane, ids })
+          }}
           sourceCells={importSourceCells}
           ttsSettings={tts.settings}
           onCastUpdated={(patch) => tts.saveTts(patch)}
@@ -23393,6 +23497,15 @@ export function ProjectWorkspace() {
       )}
       {project && (
         <BatchBooksDialog
+          key={JSON.stringify([project.id, activeLane, currentUsername, canValidateBooks])}
+          projectId={project.id}
+          lane={activeLane}
+          canPromptAfterImport={canValidateBooks && !importOpen}
+          routeImport={location.state?.importedBooks}
+          clearRouteImport={clearImportedBookRoute}
+          prepareImportedBooks={prepareImportedBooks}
+          loadPreview={readBookPreview}
+          onJump={jumpToBookCell}
           ref={booksDialogRef}
           books={batchBooks}
           initialFileId={activeFileId}

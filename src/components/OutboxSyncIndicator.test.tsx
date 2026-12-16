@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { act, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { makeInMemoryAdapter } from "@livestore/adapter-web"
 import { createStorePromise, type Store } from "@livestore/livestore"
@@ -7,6 +7,10 @@ import { OutboxSyncIndicator, deriveOutboxChipTone } from "./OutboxSyncIndicator
 import { recordOfflineUpload } from "@/lib/offline/sync-times"
 import { __resetLeaderStalledForTests, setLeaderStalled } from "@/lib/offline/leader-watchdog"
 import { events, schema } from "@/lib/offline/schema"
+
+import { clearElevationRequired, getElevationWaitingOn } from "@/lib/errors/elevation-required-signal"
+import type { OutboxRecord } from "@/lib/sync/outbox"
+import { ELEVATION_HOLD_REASON } from "@/lib/sync/outbox-types"
 
 let offlineStore: Store<typeof schema> | null = null
 let storeSeq = 0
@@ -57,6 +61,18 @@ async function offlineStoreWith(rows: { id: string; projectId: string; status: "
 }
 
 describe("OutboxSyncIndicator", () => {
+  it("waits for the user to verify held edits", () => {
+    const held = {
+      id: "edit", event: { projectId: "p1", kind: "target.cell.commit", payload: {} },
+      status: "pending", lastError: { status: 403, reason: ELEVATION_HOLD_REASON },
+    } as OutboxRecord
+    render(<OutboxSyncIndicator pendingCount={1} failureStreak={0} records={[held]} />)
+    expect(getElevationWaitingOn()).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Verify to sync" }))
+    expect(getElevationWaitingOn()).toBe("sync-token")
+    clearElevationRequired()
+  })
+
   it("shows Synced when the queue is empty", () => {
     render(<OutboxSyncIndicator pendingCount={0} failureStreak={0} />)
     expect(screen.getByRole("button", { name: /all changes synced/i })).toHaveTextContent("Synced")

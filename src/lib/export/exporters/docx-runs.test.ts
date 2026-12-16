@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { htmlToSpans, spansToRuns, spansToRunXml } from "./docx-runs"
+import { htmlToSpans, htmlToSpansLite, spansToRuns, spansToRunXml } from "./docx-runs"
 
 describe("htmlToSpans", () => {
   it("plain text → one markless span", () => {
@@ -25,6 +25,31 @@ describe("htmlToSpans", () => {
     expect(spans[0].marks.size).toBe(0)
     expect([...spans[1].marks]).toEqual(["b"])
     expect(spans[2].marks.size).toBe(0)
+  })
+})
+
+describe("htmlToSpansLite (DOMParser-free Worker parity)", () => {
+  it("matches htmlToSpans across nested marks, br, blocks, entities, comments, quoted '>' attrs, and USFM footnotes", () => {
+    const cases = [
+      "",
+      "   ",
+      "hello world",
+      "the <strong>Lord</strong> said",
+      "<em><strong>x</strong></em>",
+      "<p>First <b>bold</b></p><p>Second<br>line</p>",
+      "A &amp; B &lt; C &nbsp; D",
+      'Before <span data-usfm-footnote="\\f + \\ft note\\f*">fn</span> after',
+      'Before <span data-usfm-footnote="a > b">fn</span> after',
+      "Before <span data-usfm-footnote='x > y'>fn</span> after",
+      '<p>Hello<!-- comment --> world</p>',
+      '<p><span data-usfm-footnote="unclosed">trailing',
+    ]
+    for (const html of cases) {
+      expect(htmlToSpansLite(html), html).toEqual(htmlToSpans(html))
+    }
+    // Literal `<` / `>` in prose and unclosed comments stay single clean spans.
+    expect(htmlToSpansLite("<p>a < b and c > d</p>")).toEqual([{ text: "a < b and c > d", marks: new Set() }])
+    expect(htmlToSpansLite("<p>A<!-- trailing")).toEqual([{ text: "A", marks: new Set() }])
   })
 })
 

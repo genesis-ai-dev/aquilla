@@ -275,6 +275,7 @@ export function rowToUser(row: UserRow): AuthUser {
     id: row.id,
     username: row.username,
     email: row.email,
+    display_name: row.display_name ?? null,
     password_hash: row.password_hash,
     preferences: prefs,
     created_at: row.created_at,

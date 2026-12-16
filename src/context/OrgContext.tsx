@@ -398,8 +398,13 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     offline,
     settledOnline: !isLoading && !accessibleProjectsLoading && !error && !accessibleProjectsError
       && resolvedOrgJwt === jwt && resolvedProjectsJwt === jwt,
+    // A directory reload that failed (the outage itself, often) still leaves
+    // the session loaded online, and wipes the guest orgs on screen: the
+    // offline view takes the ones its failure kept from the cache instead.
+    directoryFailed: accessibleProjectsError != null && !isLoading && !accessibleProjectsLoading && !error
+      && resolvedOrgJwt === jwt && resolvedProjectsJwt === jwt,
     orgs,
-    guestOrgs,
+    guestOrgs: accessibleProjectsError != null ? (cachedGuestOrgs ?? []) : guestOrgs,
     retryOrgLoad,
     enterOfflineView,
   })

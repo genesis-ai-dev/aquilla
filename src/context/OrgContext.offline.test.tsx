@@ -255,6 +255,31 @@ describe("OrgProvider offline fallback (desktop)", () => {
     await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("yes"))
   })
 
+  it("still switches when a directory reload fails during the outage", async () => {
+    // Seen in tauri dev: a reload in the confirm window fails (the network is
+    // gone), which set an error and disarmed the switch for good — the page
+    // stayed on the online view with nothing left to retry.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    listMyOrgs.mockResolvedValue([memberOrg])
+    fetchAccessibleProjects.mockResolvedValue({ ok: true, projects: [guestProject] })
+    reportConnectivity(true)
+    renderProvider()
+    await waitFor(() => expect(readOrgDirectory("anna")).not.toBeNull())
+
+    reportConnectivity(false)
+    await act(async () => { await vi.advanceTimersByTimeAsync(OFFLINE_CONFIRM_MS / 2) })
+    fetchAccessibleProjects.mockResolvedValueOnce({ ok: false, reason: "unreachable" })
+    act(() => { screen.getByTestId("refresh-projects").click() })
+    await waitFor(() => expect(screen.getByTestId("projects-error").textContent).not.toBe("none"))
+    expect(screen.getByTestId("offline").textContent).toBe("no")
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(OFFLINE_CONFIRM_MS / 2) })
+    await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("yes"))
+    // The failure wiped the directory; the guest orgs come from the cache.
+    expect(screen.getByTestId("guests").textContent).toBe("Guesthouse")
+    expect(screen.getByTestId("orgs").textContent).toBe("Acme")
+  })
+
   it("ignores a probe blip that recovers before the switch is confirmed", async () => {
     // One missed poll on flaky Wi-Fi must not swap the view (and, through
     // OrgRouteGate, the page) out from under the user.

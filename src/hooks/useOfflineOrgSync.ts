@@ -25,6 +25,12 @@ export interface OfflineOrgSyncInput {
   offline: boolean
   /** Both lists loaded from the server for this `jwt`, without errors. */
   settledOnline: boolean
+  /**
+   * The org list loaded from the server for this `jwt`, but the last directory
+   * request failed. Still a session that loaded online: the switch to the
+   * offline view stays armed (a reload during the outage fails exactly so).
+   */
+  directoryFailed: boolean
   orgs: OrgSummary[]
   guestOrgs: CachedGuestOrg[]
   retryOrgLoad: () => Promise<void>
@@ -33,8 +39,9 @@ export interface OfflineOrgSyncInput {
 }
 
 export function useOfflineOrgSync({
-  username, jwt, jwtExpired, offline, settledOnline, orgs, guestOrgs, retryOrgLoad, enterOfflineView,
+  username, jwt, jwtExpired, offline, settledOnline, directoryFailed, orgs, guestOrgs, retryOrgLoad, enterOfflineView,
 }: OfflineOrgSyncInput): void {
+  const loadedOnline = settledOnline || directoryFailed
   // Keep the last good lists for offline use. `isJwtExpired(jwt)` is checked
   // here too, not just `jwtExpired`: that flag can lag the token's `exp` (a
   // laptop waking from sleep), and a refresh in that gap settles with the
@@ -64,7 +71,7 @@ export function useOfflineOrgSync({
   const offlineSinceRef = useRef<number | null>(null)
   useEffect(() => {
     if (offline) offlineSinceRef.current = null
-    if (!isTauriRuntime() || !jwt || jwtExpired || offline || !settledOnline) return
+    if (!isTauriRuntime() || !jwt || jwtExpired || offline || !loadedOnline) return
     let confirm: ReturnType<typeof setTimeout> | null = null
     const cancel = () => {
       if (confirm != null) clearTimeout(confirm)
@@ -96,7 +103,7 @@ export function useOfflineOrgSync({
       unsubscribe()
       cancel()
     }
-  }, [jwt, jwtExpired, offline, settledOnline, guestOrgs, enterOfflineView])
+  }, [jwt, jwtExpired, offline, loadedOnline, guestOrgs, enterOfflineView])
 
   // Leave the cached lists once the server answers again. The change event
   // covers a reconnect; the timer covers a failure the probe never saw (a blip

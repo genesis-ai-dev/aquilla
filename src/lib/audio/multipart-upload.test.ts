@@ -5,7 +5,7 @@
 // whole upload. Both are asserted here against an injected fetch.
 
 import { describe, it, expect, vi } from "vitest"
-import { QUICK_NETWORK_TRIES, uploadCellAudioMultipart } from "./multipart-upload"
+import { MAX_ONLINE_NETWORK_TRIES, QUICK_NETWORK_TRIES, uploadCellAudioMultipart } from "./multipart-upload"
 import { memoryUploadResumeStore, resumableRecord, uploadResumeKey } from "./upload-resume"
 import { uploadCellAudio, MAX_AUDIO_OBJECT_BYTES, MAX_AUDIO_UPLOAD_BYTES } from "./upload"
 
@@ -458,5 +458,70 @@ describe("uploadCellAudioMultipart on a weak connection (AQU-2837)", () => {
     expect(uploadResumeKey("p1", picked)).toBe(uploadResumeKey("p1", { ...picked }))
     expect(uploadResumeKey("p1", picked)).not.toBe(uploadResumeKey("p2", picked))
     expect(uploadResumeKey("p1", picked)).not.toBe(uploadResumeKey("p1", { ...picked, lastModified: 6 }))
+  })
+})
+
+describe("uploadCellAudioMultipart: the end of a weak-network upload (review)", () => {
+  it("a complete whose answer was lost, asked again and told the file is already stored, has finished", async () => {
+    const inner = makeServer()
+    let completes = 0
+    const fetchFn = (async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input)
+      if (url.searchParams.get("multipart") === "complete") {
+        completes += 1
+        // The server joined the parts; the answer never came back.
+        if (completes === 1) throw new TypeError("Failed to fetch")
+        return new Response("audio already stored under this id", { status: 409 })
+      }
+      return (inner.fetchFn as unknown as typeof fetch)(input, init)
+    }) as unknown as typeof fetch
+    const result = await uploadCellAudioMultipart({ ...baseArgs(tenBytes()), fetchFn, waitForConnection: async () => {} })
+    expect(result.sizeBytes).toBe(10)
+    expect(completes).toBe(2)
+    expect(inner.calls.some((c) => c.phase === "abort")).toBe(false)
+  })
+
+  it("a first complete told the name is taken still fails", async () => {
+    const inner = makeServer()
+    const fetchFn = (async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input)
+      if (url.searchParams.get("multipart") === "complete") return new Response("audio already stored under this id", { status: 409 })
+      return (inner.fetchFn as unknown as typeof fetch)(input, init)
+    }) as unknown as typeof fetch
+    await expect(uploadCellAudioMultipart({ ...baseArgs(tenBytes()), fetchFn, resumeStore: null })).rejects.toThrow(/409/)
+  })
+
+  it("gives up after failing again and again while the browser says it is online", async () => {
+    const inner = makeServer()
+    let tries = 0
+    const fetchFn = (async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input)
+      // An error page without CORS headers fails like a dropped connection.
+      if (url.searchParams.get("multipart") === "part") {
+        tries += 1
+        throw new TypeError("Failed to fetch")
+      }
+      return (inner.fetchFn as unknown as typeof fetch)(input, init)
+    }) as unknown as typeof fetch
+    await expect(uploadCellAudioMultipart({ ...baseArgs(tenBytes()), fetchFn, waitForConnection: async () => {}, resumeStore: null })).rejects.toThrow(/Failed to fetch/)
+    expect(tries).toBe(MAX_ONLINE_NETWORK_TRIES)
+    expect(inner.calls.some((c) => c.phase === "abort")).toBe(true)
+  })
+
+  it("the amount sent never goes back when a part is sent again", async () => {
+    const inner = makeServer()
+    let dropped = false
+    const fetchFn = (async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input)
+      if (url.searchParams.get("multipart") === "part" && url.searchParams.get("partNumber") === "2" && !dropped) {
+        dropped = true
+        throw new TypeError("Failed to fetch")
+      }
+      return (inner.fetchFn as unknown as typeof fetch)(input, init)
+    }) as unknown as typeof fetch
+    const sent: number[] = []
+    await uploadCellAudioMultipart({ ...baseArgs(tenBytes()), fetchFn, waitForConnection: async () => {}, onProgress: (p) => sent.push(p.sentBytes) })
+    for (let i = 1; i < sent.length; i++) expect(sent[i]).toBeGreaterThanOrEqual(sent[i - 1]!)
+    expect(sent.at(-1)).toBe(10)
   })
 })

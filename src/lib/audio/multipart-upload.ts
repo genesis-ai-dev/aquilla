@@ -39,6 +39,7 @@ import { browserOffline, waitForOnline } from "@/lib/net/online"
 import { UploadMeter } from "@/lib/net/upload-meter"
 import { isNetworkFailureMessage } from "@/lib/net/online"
 import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
+import { timeoutSignal } from "@/lib/sync/timeout-signal"
 import type { AudioUploadResult, SyncTokenForFile } from "@/lib/audio/upload"
 // `upload.ts` reaches this module through a dynamic import, so this direction
 // is the only static edge — no import cycle.
@@ -76,6 +77,15 @@ export const QUICK_NETWORK_TRIES = 3
 /** While waiting with the browser saying it is online (a hotspot with no
  *  internet behind it), try again this often. */
 export const CONNECTION_POLL_MS = 15_000
+/** Failed tries in a row, each with the browser saying it is online, before
+ *  the upload gives up (about five minutes of tries at the poll above). A
+ *  server error without CORS headers, or a file that changed on disk, fails
+ *  the same way as a dropped connection, and must not wait forever. Tries
+ *  while the browser says it is offline are not counted. */
+export const MAX_ONLINE_NETWORK_TRIES = 20
+/** How long the clean-up request (abort) may take: it is awaited before an
+ *  upload's error is shown, so a dead link must not hold that up. */
+const ABORT_REQUEST_MS = 10_000
 /** A part's upload gives up when no bytes move for this long. */
 export const PART_STALL_MS = 60_000
 export const PART_TOTAL_MS = 60 * 60_000
@@ -273,8 +283,12 @@ async function uploadOnce(
   let partNumberNow = 0
   let partCount = 0
   let resumedBytes = 0
+  // Never shown going back: a part sent again after a drop counts from where
+  // it was, and the bar holds still until it passes that point.
+  let shownSent = 0
   const report = () => {
-    const sentBytes = uploadedBytes + inFlight
+    shownSent = Math.max(shownSent, uploadedBytes + inFlight)
+    const sentBytes = shownSent
     meter.note(sentBytes, now())
     args.onProgress?.({
       uploadedBytes,
@@ -321,6 +335,10 @@ async function uploadOnce(
   ): Promise<Response> => {
     let lastError: Error | null = null
     let networkTries = 0
+    let onlineFailures = 0
+    // A request of this phase went out and its answer never came (or was a
+    // busy server's): the server may have done it.
+    let sentBefore = false
     for (let attempt = 0; attempt < PART_ATTEMPTS; ) {
       throwIfCancelled()
       let res: Response | null = null
@@ -334,10 +352,17 @@ async function uploadOnce(
         throwIfCancelled()
         lastError = error instanceof Error ? error : new Error(String(error))
         if (!isConnectionFailure(error)) throw lastError
+        sentBefore = true
         // The connection, not the server: the part is sent again, and the
-        // upload as a whole is never given up for it.
+        // upload is not given up for it while the browser says it is offline.
+        // With the browser saying it is online, it gives up after a while.
         inFlight = 0
         networkTries += 1
+        if (!browserOffline()) onlineFailures += 1
+        if (onlineFailures >= MAX_ONLINE_NETWORK_TRIES) {
+          setWaiting(false)
+          throw lastError
+        }
         if (networkTries < QUICK_NETWORK_TRIES) {
           await waitForOnline(args.signal, MAX_OFFLINE_WAIT_MS)
           throwIfCancelled()
@@ -355,6 +380,13 @@ async function uploadOnce(
       const text = await res.text().catch(() => "")
       lastError = new Error(`${what} failed (${res.status}): ${text || res.statusText}`)
       attempt += 1
+      // The server joined the parts, but its answer was lost (a dropped link,
+      // or the time limit): asked again, it finds the file already stored.
+      // So did an earlier pick of this file whose page closed as it finished.
+      if (res.status === 409 && what === "multipart complete" && (sentBefore || kept) && /already stored/i.test(text)) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } })
+      }
+      if (isRetryableStatus(res.status)) sentBefore = true
       // A kept upload the server no longer knows (R2 cleared it).
       if (res.status === 409 && kept && (part || what === "multipart complete")) throw new StaleUploadError(lastError.message)
       if (res.status === 401 && attempt < PART_ATTEMPTS) {
@@ -434,7 +466,7 @@ async function uploadOnce(
   const abort = async () => {
     await (args.fetchFn ?? fetch)(
       multipartEndpoint(projectId, fileId, audioId, ext, { multipart: "abort", uploadId }),
-      { method: "DELETE", headers: { Authorization: `Bearer ${token}` } },
+      { method: "DELETE", headers: { Authorization: `Bearer ${token}` }, signal: timeoutSignal(ABORT_REQUEST_MS) },
     ).catch(() => {})
   }
 

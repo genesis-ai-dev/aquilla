@@ -89,13 +89,14 @@ const guestProject = { id: "p9", name: "Shared", gitlabProjectId: null, orgId: 9
 function Probe() {
   const {
     orgs, guestOrgs, error, accessibleProjectsError, offline, isLoading, accessibleProjectsLoading,
-    refreshAccessibleProjects,
+    refreshAccessibleProjects, accessibleProjects,
   } = useActiveOrg()
   return (
     <div>
       <button data-testid="refresh-projects" onClick={() => { void refreshAccessibleProjects() }} />
       <span data-testid="orgs">{orgs.map((o) => o.name).join(",")}</span>
       <span data-testid="guests">{guestOrgs.map((o) => o.name).join(",")}</span>
+      <span data-testid="projects">{accessibleProjects.map((p) => p.name).join(",")}</span>
       <span data-testid="error">{error ?? "none"}</span>
       <span data-testid="projects-error">{accessibleProjectsError ?? "none"}</span>
       <span data-testid="offline">{offline ? "yes" : "no"}</span>
@@ -227,6 +228,44 @@ describe("OrgProvider offline fallback (desktop)", () => {
     reportConnectivity(true)
     await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("no"))
     expect(screen.getByTestId("guests").textContent).toBe("Guesthouse")
+  })
+
+  async function dropMidSession() {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    listMyOrgs.mockResolvedValue([memberOrg])
+    fetchAccessibleProjects.mockResolvedValue({ ok: true, projects: [guestProject] })
+    reportConnectivity(true)
+    renderProvider()
+    await waitFor(() => expect(readOrgDirectory("anna")).not.toBeNull())
+    reportConnectivity(false)
+    await act(async () => { await vi.advanceTimersByTimeAsync(OFFLINE_CONFIRM_MS) })
+    await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("yes"))
+    expect(screen.getByTestId("projects").textContent).toBe("Shared")
+  }
+
+  it.each([
+    ["gets no answer", { ok: false, reason: "unreachable" }, new TypeError("Failed to fetch")],
+    ["gets a 5xx from the edge", { ok: false, reason: "error", status: 503 }, new UserError(503, "", "org")],
+  ])("keeps the last online directory for held pages when a retry %s", async (_label, directory, orgsError) => {
+    await dropMidSession()
+
+    listMyOrgs.mockRejectedValue(orgsError)
+    fetchAccessibleProjects.mockResolvedValue(directory)
+    reportConnectivity(true)
+    await waitFor(() => expect(fetchAccessibleProjects).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByTestId("settled").textContent).toBe("yes"))
+    expect(screen.getByTestId("offline").textContent).toBe("yes")
+    expect(screen.getByTestId("projects").textContent).toBe("Shared")
+  })
+
+  it("drops the last online directory when a retry gets an auth answer", async () => {
+    await dropMidSession()
+
+    listMyOrgs.mockRejectedValue(new UserError(403, "", "org"))
+    fetchAccessibleProjects.mockResolvedValue({ ok: false, reason: "forbidden" })
+    reportConnectivity(true)
+    await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("no"))
+    await waitFor(() => expect(screen.getByTestId("projects").textContent).toBe(""))
   })
 
   it("keeps counting toward the switch when the lists reload during the confirm window", async () => {

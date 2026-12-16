@@ -16,6 +16,7 @@ import {
   decideGuestOrgsOnFailure,
   decideOrgFailure,
   deriveGuestOrgs,
+  keepsCachedView,
 } from "@/lib/offline/org-directory-fallback"
 import { useOfflineOrgState } from "@/hooks/useOfflineOrgState"
 import { useOfflineOrgSync } from "@/hooks/useOfflineOrgSync"
@@ -320,8 +321,9 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     if (pending?.jwt === jwt) return pending.promise
 
     const requestId = ++projectsRequestRef.current
+    const retryingFromCache = isRetryingFromCache()
     // `cachedGuestOrgs` stays until the server answers (see `orgsFromCache`).
-    if (!isRetryingFromCache()) setAccessibleProjectsLoading(true)
+    if (!retryingFromCache) setAccessibleProjectsLoading(true)
     // AQU-883: clear the previous failure up front so a retry drops consumers
     // back through their loading state instead of leaving a stale error card
     // on screen next to a spinner.
@@ -354,7 +356,12 @@ export function OrgProvider({ children }: { children: ReactNode }) {
         if (projectsRequestRef.current === requestId) {
           // The error is still recorded; it is masked while `offline` and
           // shows if the org list leaves the cache.
-          setAccessibleProjects([])
+          // A retry from the offline view that got no real answer keeps the
+          // last online list: a page held open across the drop (`onlinePath`,
+          // the New project hold) still reads it (see `offline`).
+          if (!(retryingFromCache && isRetryingFromCache() && keepsCachedView(e, true))) {
+            setAccessibleProjects([])
+          }
           setCachedGuestOrgs(decideGuestOrgsOnFailure(e, cached?.guestOrgs ?? null))
           setAccessibleProjectsError(e instanceof Error ? e.message : String(e))
         }

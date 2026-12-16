@@ -18,6 +18,8 @@ import { notify } from '../components/toast'
 import { previewReplace, search, type Replacement, type Run, type SearchOptions, type SearchResult } from '../data/search'
 import { useApp, useSession, useUi } from '../state/app'
 import { fileTitle } from '../data/types'
+import { scopeLines, type SearchScope } from '../data/searchScope'
+import { showChapter } from '../state/open'
 
 const PAGE = 50
 type Tab = 'search' | 'passages' | 'replace' | 'bible'
@@ -44,18 +46,24 @@ export default function SearchPage() {
   const [preserveCase, setPreserveCase] = useState(true)
   const [shown, setShown] = useState(PAGE)
   const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set())
+  // This file, or every file of the project on the phone (the website searches the whole project; the phone has it)
+  const [scope, setScope] = useState<SearchScope>('file')
   const file = store && ui.fileId ? store.project.files[ui.fileId] : undefined
   const rev = store?.getRevision() ?? 0
 
+  const fileCount = store ? Object.keys(store.project.files).length : 0
+  // Replace stays in the open file: changing many files at once is easier to check on a bigger screen
+  const scopeNow: SearchScope = tab === 'search' && fileCount > 1 ? scope : 'file'
   const lines = useMemo(
-    () => (store && file ? file.chapterIds.flatMap((cid) => store.chapterLines(cid).map((line) => ({ line, chapter: store.chapter(cid) }))) : []),
+    () => (store && file ? scopeLines(store, scopeNow === 'file' ? [file.id] : Object.keys(store.project.files)) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rev, file, store],
+    [rev, file, store, scopeNow],
   )
+  const notHere = store && scopeNow === 'project' ? store.pendingFiles() : []
   const results = useMemo(() => (tab === 'search' ? search(lines, query, opts) : []), [lines, query, opts, tab])
   const changes = useMemo(() => (tab === 'replace' ? previewReplace(lines, query, replaceWith, { ...opts, preserveCase }) : []), [lines, query, replaceWith, opts, preserveCase, tab])
   const ticked = changes.filter((c) => !unticked.has(c.lineId))
-  useEffect(() => setShown(PAGE), [query, tab, opts])
+  useEffect(() => setShown(PAGE), [query, tab, opts, scope])
 
   if (!store || !file)
     return (
@@ -69,6 +77,9 @@ export default function SearchPage() {
     const line = store.line(lineId)
     if (!line) return
     if (query && !recentQueries.includes(query)) recentQueries = [query, ...recentQueries].slice(0, 5)
+    // A line in another file: the file screen moves to that file
+    const inFile = store.chapter(line.chapterId).fileId
+    if (inFile !== file.id) showChapter(session, uiStore, store, inFile, line.chapterId)
     uiStore.set({ chapterId: line.chapterId, focus: { lineId, half: 'target' } })
     uiStore.reveal(lineId)
     setTimeout(() => {
@@ -166,8 +177,8 @@ export default function SearchPage() {
           </View>
           {tab === 'search' ? (
             <View className="flex-row gap-5 px-4 pb-1">
-              <Pressable onPress={() => notify(Object.keys(store.project.files).length === 1 ? 'This project has one file, so the project and the file are the same.' : 'Search looks in the open file. Searching the whole project is on a computer for now.')} className="h-10 flex-row items-center gap-1" accessibilityRole="button">
-                <Text className="font-sans text-sm font-medium leading-5 text-accent">This file</Text>
+              <Pressable onPress={() => (fileCount === 1 ? notify('This project has one file, so the project and the file are the same.') : setScope(scope === 'file' ? 'project' : 'file'))} className="h-10 flex-row items-center gap-1" accessibilityRole="button" accessibilityHint="Search this file or the whole project">
+                <Text className="font-sans text-sm font-medium leading-5 text-accent">{scopeNow === 'project' ? 'Whole project' : 'This file'}</Text>
                 <Icon icon={ChevronDown} size={16} tone="accent" />
               </Pressable>
               <Pressable onPress={() => setOpts({ ...opts, field: opts.field === 'both' ? 'source' : opts.field === 'source' ? 'target' : 'both' })} className="h-10 flex-row items-center gap-1" accessibilityRole="button">
@@ -192,14 +203,29 @@ export default function SearchPage() {
                   ))}
                 </View>
               ) : (
-                <Hint icon={TextSearch}>{tab === 'search' ? `Type to search ${fileTitle(file)}, in the source and the translation.` : 'Type what to find, then what to put in its place.'}</Hint>
+                <Hint icon={TextSearch}>{tab === 'search' ? `Type to search ${scopeNow === 'project' ? store.project.name : fileTitle(file)}, in the source and the translation.` : 'Type what to find, then what to put in its place.'}</Hint>
               )}
             </View>
           ) : (
             <Text className="px-5 pb-2 pt-1 font-sans text-sm font-medium leading-5 text-muted">
-              {tab === 'search' ? `${plural(count, 'match', 'matches')} in ${fileTitle(file)}` : `${plural(count, 'line', 'lines')} would change`}
+              {tab === 'search' ? `${plural(count, 'match', 'matches')} in ${scopeNow === 'project' ? plural(fileCount - notHere.length, 'file', 'files') : fileTitle(file)}` : `${plural(count, 'line', 'lines')} would change`}
             </Text>
           )}
+          {notHere.length ? (
+            <View className="flex-row items-center gap-2 px-4 pb-2">
+              <View className="flex-1">
+                <Hint>{`${plural(notHere.length, 'file isn’t', 'files aren’t')} on this phone yet, so ${notHere.length === 1 ? 'it isn’t' : 'they aren’t'} searched.`}</Hint>
+              </View>
+              <Button
+                size="sm"
+                variant="secondary"
+                isDisabled={notHere.some((id) => store.fileState(id).kind === 'loading')}
+                onPress={() => (session.canReach ? void store.loadAllFiles() : notify('Getting files needs a connection.'))}
+              >
+                {notHere.some((id) => store.fileState(id).kind === 'loading') ? 'Getting…' : 'Get them'}
+              </Button>
+            </View>
+          ) : null}
           <LegendList
             data={items}
             keyExtractor={(it) => (it.kind === 'more' ? 'more' : it.kind === 'result' ? `${it.r.lineId}.${it.r.field}` : it.r.lineId)}

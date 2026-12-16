@@ -19,7 +19,9 @@ import { ProgressBar } from '../../components/ProgressBar'
 import { Group, GroupLabel, Hint, Row } from '../../components/rows'
 import { Sheet } from '../../components/Sheet'
 import { notify } from '../../components/toast'
-import { ROLE_NAME, type Place } from '../../data/server'
+import { atLeast, ROLE_NAME, type Place } from '../../data/server'
+import { AssignSheet } from '../../components/manage/AssignSheet'
+import { useChoice } from '../../components/settings/parts'
 import type { ProjectStore } from '../../data/store'
 import { lineState, type Chapter, type Role } from '../../data/types'
 import { useAdmin, useApp, useSession } from '../../state/app'
@@ -59,7 +61,34 @@ export default function Overview() {
   const router = useRouter()
   const insets = useSafeAreaInsets()
   const menu = useRef<BottomSheetRef>(null)
+  const assignRef = useRef<BottomSheetRef>(null)
+  const choice = useChoice()
   const summary = session.projectById(projectId)
+  const maintainer = !!summary && atLeast(summary.role, 'maintainer')
+  const lead = !!summary && atLeast(summary.role, 'project_lead')
+  /** The project manager (Maintainer and up, the server's rule): anyone in the project; they become at least a Project lead. */
+  const pickManager = () => {
+    if (!maintainer) return notify(summary?.managerName ? `${displayName(summary.managerName)} manages this project. A Maintainer or Owner changes it.` : 'A Maintainer or Owner chooses the manager.')
+    const people = x.members ?? []
+    if (!people.length) return notify(session.canReach ? 'Getting the people in this project…' : 'The people show once this phone has been online here.')
+    const current = people.find((m) => m.username === summary?.managerName)?.userId ?? 'none'
+    choice.open(
+      { title: 'Project manager', sub: 'They become at least a Project lead', value: current, options: [...people.map((m) => ({ key: m.userId, label: `${displayName(m.username)}${m.isMe ? ' (you)' : ''}`, sub: ROLE_NAME[m.role] })), { key: 'none', label: 'No manager' }] },
+      async (k) => {
+        if (k === current) return
+        if (!session.canReach) return notify('Choosing the manager needs a connection; nothing was changed.')
+        try {
+          await session.server.manage.setManager(projectId, k === 'none' ? null : k)
+          await session.refresh()
+          void admin.load(projectId)
+          const who = people.find((m) => m.userId === k)
+          notify(who ? `${displayName(who.username)} manages this project now.` : 'This project has no manager now.')
+        } catch (e) {
+          notify(e instanceof Error ? e.message : 'It didn’t change.')
+        }
+      },
+    )
+  }
   const store = session.project && session.project.project.id === projectId ? session.project : undefined
   const x = admin.project(projectId)
   useEffect(() => {
@@ -208,7 +237,7 @@ export default function Overview() {
             case 'facts':
               return (
                 <Group className="mt-3">
-                  <Row icon={User} title="Project manager" sub={summary?.managerName ? displayName(summary.managerName) : 'Not chosen'} onPress={summary?.managerName ? undefined : () => notify('A manager is chosen on a computer.')} />
+                  <Row icon={User} title="Project manager" sub={summary?.managerName ? displayName(summary.managerName) : 'Not chosen'} next={maintainer} onPress={pickManager} />
                   <Row icon={Calendar} title="Deadline" sub={deadline ? day(Date.parse(deadline)) : 'None'} next onPress={() => router.push({ pathname: '/project-settings/[projectId]', params: { projectId } } as never)} />
                   <Row icon={Bot} title="Autopilot" sub={`${admin.setting(projectId, 'autopilotEnabled', false) ? 'On' : 'Off'} · set up on a computer`} onPress={() => notify('What the agents may do by themselves is set up on a computer.')} />
                   <Row icon={Bot} title="Suggestions for the agent" sub={proposed ? `${proposed} note${proposed > 1 ? 's' : ''} it would like to remember` : 'None waiting'} next onPress={() => router.push({ pathname: '/agent', params: { projectId } } as never)} />
@@ -265,7 +294,7 @@ export default function Overview() {
               return (
                 <View className="mt-3 gap-3">
                   <Group>
-                    <Row icon={Plus} title="Assign work" disabledWhy="Handing a passage to one person needs the server to keep assignments, which it doesn’t yet. Today work is shared per language, on a computer." />
+                    <Row icon={Plus} title="Assign work" sub="A file or chapters, to one person" next={lead} disabledWhy={lead ? undefined : 'Project leads and up hand out work.'} onPress={() => void assignRef.current?.present()} />
                   </Group>
                   <Button variant="secondary" onPress={() => router.push({ pathname: '/project-settings/[projectId]', params: { projectId } } as never)}>
                     <Icon icon={Users} tone="accent" size={18} />
@@ -277,6 +306,8 @@ export default function Overview() {
         }}
       />
       {sheet}
+      {choice.sheet}
+      <AssignSheet sheetRef={assignRef} projectId={projectId} />
     </View>
   )
 }

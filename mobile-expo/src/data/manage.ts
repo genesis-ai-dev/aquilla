@@ -20,7 +20,7 @@
 
 import { request, uuidv7 } from './net'
 import { roleLevel } from './admin'
-import { ROLE_ORDER, ServerError, roleFromWire, type Delivers, type OrgSummary, type ProjectSummary } from './server'
+import { ROLE_NAME, ROLE_ORDER, ServerError, roleFromWire, type Delivers, type OrgSummary, type ProjectSummary } from './server'
 import type { Role } from './types'
 
 export type Lane = { id: string; role: 'source' | 'target'; language: string; name: string; legacyTag: string | null }
@@ -144,6 +144,17 @@ export function refusal(e: unknown, said: Partial<Record<number, string>>): Erro
   if (e instanceof ServerError && e.status && said[e.status]) return new ServerError(said[e.status]!, e.kind, e.status)
   if (e instanceof ServerError && e.kind === 'offline') return new ServerError('No connection. Nothing was changed; try again when you’re online.', 'offline')
   return e instanceof Error ? e : new Error('It didn’t work.')
+}
+
+/** The access audit as a spreadsheet: one row per person and project. */
+export function auditCsv(people: AuditPerson[]) {
+  const rows = [['Name', 'Username', 'Organization role', 'Teams', 'Project', 'Project role']]
+  for (const p of people) {
+    const base = [p.name, p.username, p.orgRole ? ROLE_NAME[p.orgRole] : '', p.teams.join('; ')]
+    if (!p.projects.length) rows.push([...base, '', ''])
+    for (const x of p.projects) rows.push([...base, x.name, ROLE_NAME[x.role]])
+  }
+  return rows.map((r) => r.map((c) => (/[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(',')).join('\n')
 }
 
 const levelRole = (level: number | null | undefined): Role | null => (level == null ? null : roleFromWire(undefined, level))

@@ -92,6 +92,7 @@ function Routes() {
           <Stack.Screen name="org/[orgId]/index" />
           <Stack.Screen name="org/[orgId]/people" />
           <Stack.Screen name="org/[orgId]/settings" />
+          <Stack.Screen name="org/[orgId]/audit" />
           <Stack.Screen name="org/[orgId]/teams" />
           <Stack.Screen name="project-settings/[projectId]/index" />
           <Stack.Screen name="project-settings/[projectId]/members" />

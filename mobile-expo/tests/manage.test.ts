@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { assignmentEvent, canMakeProjectIn, deadlineString, HttpManage, planMove, scopeLabel, type NewAssignment, type TeamDetail } from '../src/data/manage'
+import { assignmentEvent, auditCsv, canMakeProjectIn, deadlineString, HttpManage, planMove, scopeLabel, type NewAssignment, type TeamDetail } from '../src/data/manage'
 import { setFetcher } from '../src/data/net'
 import { SampleServer } from '../src/data/sampleServer'
 
@@ -131,4 +131,12 @@ describe('people and access', () => {
     expect(calls[0]).toMatchObject({ method: 'PATCH', url: 'http://id/api/v2/projects/p1/pm', body: { pmUserId: 7 } })
     expect(calls[1]).toMatchObject({ method: 'POST', url: 'http://id/api/v2/projects/p1/archive' })
   })
+})
+
+test('the access audit shares as a spreadsheet, one row per person and project', () => {
+  const csv = auditCsv([
+    { userId: '1', username: 'ana', name: 'Ana, M.', orgRole: 'owner', teams: ['A'], projects: [{ name: 'Mark', role: 'maintainer' }, { name: 'Ruth', role: 'viewer' }] },
+    { userId: '2', username: 'bo', name: 'Bo', orgRole: null, teams: [], projects: [] },
+  ])
+  expect(csv.split('\n')).toEqual(['Name,Username,Organization role,Teams,Project,Project role', '"Ana, M.",ana,Owner,A,Mark,Maintainer', '"Ana, M.",ana,Owner,A,Ruth,Viewer', 'Bo,bo,,,,'])
 })

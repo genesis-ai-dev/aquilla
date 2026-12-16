@@ -86,6 +86,17 @@ export function deadlineString(d: Date) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
+/** The quick deadlines Assign work offers beside "Pick a date…": a label and its day (YYYY-MM-DD, the phone's calendar). */
+export function quickDeadlines(now: Date): { label: string; day: string }[] {
+  const after: [string, number][] = [
+    ['In a week', 7],
+    ['In two weeks', 14],
+    ['In a month', 30],
+    ['In three months', 90],
+  ]
+  return after.map(([label, n]) => ({ label, day: deadlineString(new Date(now.getFullYear(), now.getMonth(), now.getDate() + n)) }))
+}
+
 /** "Psalms · 1, 2" for chapters, the file's name alone for the whole file (the website's scopeLabel). */
 export function scopeLabel(fileName: string, chapters: string[]) {
   return chapters.length ? `${fileName} · ${chapters.join(', ')}` : fileName

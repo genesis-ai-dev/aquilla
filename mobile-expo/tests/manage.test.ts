@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { assignmentEvent, auditCsv, canMakeProjectIn, deadlineString, HttpManage, planMove, scopeLabel, type NewAssignment, type TeamDetail } from '../src/data/manage'
+import { assignmentEvent, auditCsv, canMakeProjectIn, deadlineString, HttpManage, quickDeadlines, planMove, scopeLabel, type NewAssignment, type TeamDetail } from '../src/data/manage'
 import { setFetcher } from '../src/data/net'
 import { SampleServer } from '../src/data/sampleServer'
 
@@ -42,6 +42,11 @@ describe('assigning work', () => {
   test('deadline and label words', () => {
     expect(deadlineString(new Date(2027, 0, 8))).toBe('2027-01-08')
     expect(scopeLabel('Ruth', [])).toBe('Ruth')
+  })
+  test('quick deadlines are calendar days from today, across month and year ends', () => {
+    const q = quickDeadlines(new Date(2026, 11, 28, 23, 30))
+    expect(q.map((x) => x.label)).toEqual(['In a week', 'In two weeks', 'In a month', 'In three months'])
+    expect(q.map((x) => x.day)).toEqual(['2027-01-04', '2027-01-11', '2027-01-27', '2027-03-28'])
   })
 })
 

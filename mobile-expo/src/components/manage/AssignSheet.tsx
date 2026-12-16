@@ -1,29 +1,23 @@
 'use no memo'
 // Assign work (lane A, Dec 16): one bottom sheet, the website's Assign work dialog phone-shaped. Who, which file (and
 // which chapters, a nested step with ‹), which language when the project has several, translate or validate, and a
-// deadline. Sent as the website sends it: an assignment.create event to the sync worker, awaited (data/manage.ts), so
+// deadline (a quick one or an exact day from the phone's date picker, the same picker as the project deadline). Sent as the website sends it: an assignment.create event to the sync worker, awaited (data/manage.ts), so
 // the person sees it in their Assigned to you. Needs a connection and says so; the choices stay until it goes through.
 
 import { Button, Checkbox, type BottomSheetRef } from 'heroui-native'
 import { BookOpen, Calendar, CheckCheck, FolderOpen, Languages, Pencil, User } from 'lucide-react-native'
 import { useEffect, useState, type RefObject } from 'react'
 import { Pressable, Text, View } from 'react-native'
-import { deadlineString, type AssignKind, type Lane } from '../../data/manage'
+import { quickDeadlines, type AssignKind, type Lane } from '../../data/manage'
 import { atLeast, ROLE_NAME } from '../../data/server'
 import { useSession } from '../../state/app'
 import { Group, Hint, Row } from '../rows'
-import { displayName, useChoice } from '../settings/parts'
+import { useDatePick } from '../settings/DatePick'
+import { day, displayName, useChoice } from '../settings/parts'
+import { dayFrom } from '../settings/pick'
 import { invalidate, useLoad } from '../settings/useLoad'
 import { Sheet, useSteps } from '../Sheet'
 import { notify } from '../toast'
-
-const DEADLINES: [string, string, number | null][] = [
-  ['none', 'No deadline', null],
-  ['7', 'In a week', 7],
-  ['14', 'In two weeks', 14],
-  ['30', 'In a month', 30],
-  ['90', 'In three months', 90],
-]
 
 /** `projectId` fixes the project (a project's ⋯ or overview); without it the sheet asks which, from `orgId`'s. */
 export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObject<BottomSheetRef | null>; projectId?: string; orgId?: string }) {
@@ -36,7 +30,9 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
   const [chapters, setChapters] = useState<string[]>([])
   const [laneId, setLaneId] = useState<string>()
   const [kind, setKind] = useState<AssignKind>('translate')
-  const [deadline, setDeadline] = useState('none')
+  // The deadline day (YYYY-MM-DD), or null for none
+  const [deadline, setDeadline] = useState<string | null>(null)
+  const datePick = useDatePick('Deadline')
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     setPid(projectId)
@@ -75,7 +71,6 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
     if (!session.canReach) return notify('Handing out work needs a connection. Your choices stay here.')
     setBusy(true)
     try {
-      const days = DEADLINES.find((d) => d[0] === deadline)?.[2]
       await session.server.manage.assign({
         projectId: project.id,
         fileId: file.id,
@@ -83,7 +78,7 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
         assigneeUserId: person.userId,
         chapters,
         lane,
-        deadline: days ? deadlineString(new Date(Date.now() + days * 86_400_000)) : null,
+        deadline,
         kind,
       })
       invalidate(`work:${project.orgId}`)
@@ -206,10 +201,26 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
             <Group label="When">
               <Row
                 icon={Calendar}
-                title={DEADLINES.find((d) => d[0] === deadline)?.[1] ?? 'No deadline'}
-                sub={deadline !== 'none' ? `Due ${new Date(Date.now() + Number(deadline) * 86_400_000).toLocaleDateString('en', { day: 'numeric', month: 'short' })}` : undefined}
+                title={deadline ? `Due ${day(dayFrom(deadline).getTime())}` : 'No deadline'}
                 next
-                onPress={() => choice.open({ title: 'Deadline', value: deadline, options: DEADLINES.map(([k, l]) => ({ key: k, label: l })) }, setDeadline)}
+                onPress={() => {
+                  const quick = quickDeadlines(new Date())
+                  choice.open(
+                    {
+                      title: 'Deadline',
+                      value: deadline ?? 'none',
+                      options: [
+                        { key: 'pick', label: 'Pick a date…', sub: 'The phone’s calendar' },
+                        { key: 'none', label: 'No deadline' },
+                        ...quick.map((q) => ({ key: q.day, label: q.label, sub: day(dayFrom(q.day).getTime()) })),
+                      ],
+                    },
+                    (k) => {
+                      if (k === 'pick') datePick.open(deadline ?? quick[0]!.day, setDeadline)
+                      else setDeadline(k === 'none' ? null : k)
+                    },
+                  )
+                }}
               />
             </Group>
             <Hint>They see it in Assigned to you, and it opens at the first line still to do.</Hint>
@@ -217,6 +228,7 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
         ) : null}
       </Sheet>
       {choice.sheet}
+      {datePick.picker}
     </>
   )
 }

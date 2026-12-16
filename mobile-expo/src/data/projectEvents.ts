@@ -28,13 +28,25 @@ export type ProjectEvent = {
 /** A waiting event and, for the screens, what it does in plain words. */
 export type Waiting = { event: ProjectEvent; said: string }
 
-/** Sends one file's events; answers which the server refused, with why. */
-export type SendEvents = (projectId: string, fileId: string, events: ProjectEvent[]) => Promise<{ rejected: { id: string; reason: string }[] }>
+/**
+ * Sends one file's events; answers which the server refused, with why and the status it gave (a 5xx or a 429 is the
+ * server busy or broken for now: the event is kept and sent again later; any other refusal is for good).
+ */
+export type SendEvents = (projectId: string, fileId: string, events: ProjectEvent[]) => Promise<{ rejected: { id: string; reason: string; status?: number }[] }>
 
-const KEY = 'aquilla.projectEvents.v1'
+/**
+ * The waiting list is kept per account (review Dec 16, #4): one phone signed in as A, then as B, must never send A's
+ * changes with B's sign-in, or show them to B. Lists made before Dec 16 were kept under one key for everyone: each
+ * event there goes to the list of the person who made it (its author).
+ */
+const LEGACY_KEY = 'aquilla.projectEvents.v1'
+export const projectEventsKey = (account: string) => `aquilla.projectEvents.v2:${account}`
+
+/** A refusal that says "not now" rather than "no": tried again on the next send. */
+export const isRetryable = (status: number | undefined) => status !== undefined && (status >= 500 || status === 429 || status === 408)
 
 export class ProjectEvents {
-  private waiting: Waiting[]
+  private lists = new Map<string, Waiting[]>()
   private sending: Promise<{ refused: { said: string; reason: string }[] }> | undefined
   private listeners = new Set<() => void>()
 
@@ -43,11 +55,46 @@ export class ProjectEvents {
     private readonly send: SendEvents,
     private readonly me: () => string,
   ) {
+    this.adoptLegacy()
+  }
+
+  private adoptLegacy() {
+    const raw = this.storage.get(LEGACY_KEY)
+    if (raw === undefined) return
+    let old: Waiting[] = []
     try {
-      this.waiting = JSON.parse(storage.get(KEY) ?? '[]') as Waiting[]
+      old = JSON.parse(raw) as Waiting[]
     } catch {
-      this.waiting = []
+      old = []
     }
+    const byAuthor = new Map<string, Waiting[]>()
+    for (const w of old) if (w?.event?.author) byAuthor.set(w.event.author, [...(byAuthor.get(w.event.author) ?? []), w])
+    for (const [author, list] of byAuthor) this.storage.set(projectEventsKey(author), JSON.stringify([...this.read(author), ...list]))
+    this.storage.remove(LEGACY_KEY)
+  }
+
+  private read(account: string): Waiting[] {
+    try {
+      return JSON.parse(this.storage.get(projectEventsKey(account)) ?? '[]') as Waiting[]
+    } catch {
+      return []
+    }
+  }
+
+  /** The signed-in person's waiting list. */
+  private list(account = this.me()): Waiting[] {
+    let l = this.lists.get(account)
+    if (!l) {
+      l = this.read(account)
+      this.lists.set(account, l)
+    }
+    return l
+  }
+
+  private setList(account: string, list: Waiting[]) {
+    this.lists.set(account, list)
+    this.storage.set(projectEventsKey(account), JSON.stringify(list))
+    for (const fn of this.listeners) fn()
   }
 
   subscribe(fn: () => void) {
@@ -55,73 +102,78 @@ export class ProjectEvents {
     return () => void this.listeners.delete(fn)
   }
 
-  private save() {
-    this.storage.set(KEY, JSON.stringify(this.waiting))
-    for (const fn of this.listeners) fn()
-  }
-
   /** Makes an event and keeps it until it is sent. */
   add(projectId: string, fileId: string, kind: string, payload: Record<string, unknown>, said: string, cellId: string | null = null): ProjectEvent {
     const now = Date.now()
-    const event: ProjectEvent = { id: uuidv7(now), schemaVersion: 1, kind, projectId, fileId, cellId, parentId: null, author: this.me(), payload, clientTs: now }
-    this.waiting.push({ event, said })
-    this.save()
+    const who = this.me()
+    const event: ProjectEvent = { id: uuidv7(now), schemaVersion: 1, kind, projectId, fileId, cellId, parentId: null, author: who, payload, clientTs: now }
+    this.setList(who, [...this.list(who), { event, said }])
     return event
   }
 
-  /** Events for this project still on the phone. */
+  /** The signed-in person's events for this project still on the phone. */
   pending(projectId?: string): Waiting[] {
-    return this.waiting.filter((w) => !projectId || w.event.projectId === projectId)
+    return this.list().filter((w) => !projectId || w.event.projectId === projectId)
   }
 
   /**
-   * Sends everything waiting, file by file in the order made. A refused event is dropped (the server said no for
-   * good) and reported; with no connection everything stays for next time.
+   * Sends the signed-in person's waiting events, file by file in the order made. A refused event is dropped (the
+   * server said no for good) and reported; with no connection, or the server busy (5xx, 429), the rest stays for
+   * next time. Stops if someone else signs in while it sends.
    */
   flush(): Promise<{ refused: { said: string; reason: string }[] }> {
     if (this.sending) return this.sending
-    this.sending = (async () => {
+    const who = this.me()
+    const job = (async () => {
       const refused: { said: string; reason: string }[] = []
       try {
-        while (this.waiting.length) {
-          const first = this.waiting[0]!.event
+        while (this.list(who).length && this.me() === who) {
+          const waiting = this.list(who)
+          const first = waiting[0]!.event
           // One request per run of events for the same project and file, so the order made is the order sent
           const run: Waiting[] = []
-          for (const w of this.waiting) {
+          for (const w of waiting) {
             if (w.event.projectId !== first.projectId || w.event.fileId !== first.fileId) break
             run.push(w)
           }
-          let r: { rejected: { id: string; reason: string }[] }
+          let r: { rejected: { id: string; reason: string; status?: number }[] }
           try {
             r = await this.send(first.projectId, first.fileId, run.map((w) => w.event))
           } catch (e) {
             // The whole request refused for good (not a dropped connection): drop the run, say why, carry on
             if (!(e instanceof ServerError) || e.kind !== 'refused') throw e
-            r = { rejected: run.map((w) => ({ id: w.event.id, reason: e.message })) }
+            r = { rejected: run.map((w) => ({ id: w.event.id, reason: e.message, status: e.status })) }
           }
-          const ids = new Set(run.map((w) => w.event.id))
+          const again = new Set(r.rejected.filter((x) => isRetryable(x.status)).map((x) => x.id))
+          const gone = new Set(run.map((w) => w.event.id).filter((id) => !again.has(id)))
           for (const x of r.rejected) {
+            if (again.has(x.id)) continue
             const w = run.find((y) => y.event.id === x.id)
             if (w) refused.push({ said: w.said, reason: x.reason })
           }
-          this.waiting = this.waiting.filter((w) => !ids.has(w.event.id))
-          this.save()
+          this.setList(who, this.list(who).filter((w) => !gone.has(w.event.id)))
+          // The server is busy: what it couldn't take now waits (in order) for the next send
+          if (again.size > 0) break
         }
       } catch (e) {
         // Offline, no answer, or signed out: keep the rest for next time
         if (!(e instanceof ServerError)) throw e
-      } finally {
-        this.sending = undefined
       }
       return { refused }
     })()
-    return this.sending
+    // Cleared once it settles (after it is set: a send with nothing to do finishes at once)
+    this.sending = job
+    void job.then(
+      () => (this.sending === job ? (this.sending = undefined) : undefined),
+      () => (this.sending === job ? (this.sending = undefined) : undefined),
+    )
+    return job
   }
 
   /** Drops what's waiting for a project (signing out, or a project removed from the phone). */
   forget(projectId: string) {
-    this.waiting = this.waiting.filter((w) => w.event.projectId !== projectId)
-    this.save()
+    const who = this.me()
+    this.setList(who, this.list(who).filter((w) => w.event.projectId !== projectId))
   }
 }
 
@@ -137,6 +189,7 @@ export function httpSender(server: { syncBase: string; syncToken(projectId: stri
   return async (projectId, fileId, events) => {
     const token = await server.syncToken(projectId, fileId)
     const r = await post<{ rejected?: { id: string; status?: number; reason?: string }[] }>(`${server.syncBase}/events`, { method: 'POST', token, body: { events }, timeoutMs: 30_000, retries: 2 })
-    return { rejected: (r.data.rejected ?? []).map((x) => ({ id: x.id, reason: x.reason ?? 'refused' })) }
+    // The status is kept: a 5xx or 429 is "not now" (sent again later), any other refusal is for good
+    return { rejected: (r.data.rejected ?? []).map((x) => ({ id: x.id, reason: x.reason ?? 'refused', ...(typeof x.status === 'number' ? { status: x.status } : {}) })) }
   }
 }

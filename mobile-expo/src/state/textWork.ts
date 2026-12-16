@@ -46,7 +46,9 @@ type Cache = {
   at: Record<string, number>
 }
 
-const KEY = 'aquilla.textWork.v1'
+/** Kept per account (review Dec 16, #4): B never sees A's cached terms, deleted files or milestones. */
+const LEGACY_KEY = 'aquilla.textWork.v1'
+export const textWorkKey = (account: string) => `aquilla.textWork.v2:${account}`
 const empty = (): Cache => ({ terms: {}, deleted: {}, orgDeleted: {}, milestones: {}, files: {}, at: {} })
 
 /** Applies waiting key-term events over the last list read, so a change shows before it is sent. */
@@ -79,7 +81,7 @@ function termFromWire(c: { conceptId: string; sourceTerm: string; renderings?: R
 
 export class TextWork {
   readonly events: ProjectEvents
-  private cache: Cache
+  private caches = new Map<string, Cache>()
   private listeners = new Set<() => void>()
   private revision = 0
   readonly loading = new Set<string>()
@@ -92,11 +94,8 @@ export class TextWork {
     private readonly canReach: () => boolean,
     private readonly me: () => string,
   ) {
-    try {
-      this.cache = { ...empty(), ...(JSON.parse(storage.get(KEY) ?? '{}') as Partial<Cache>) }
-    } catch {
-      this.cache = empty()
-    }
+    // The one cache from before Dec 16 can't be told apart by account; it only held copies of server lists, read again
+    storage.remove(LEGACY_KEY)
     this.events = new ProjectEvents(storage, (projectId, fileId, events) => this.send(projectId, fileId, events), me)
     this.events.subscribe(() => this.emit())
     // Back online: what was made with no signal goes now
@@ -114,8 +113,23 @@ export class TextWork {
     this.revision += 1
     for (const fn of this.listeners) fn()
   }
+  /** The signed-in person's copy of the lists. */
+  private get cache(): Cache {
+    const who = this.me()
+    let c = this.caches.get(who)
+    if (!c) {
+      try {
+        c = { ...empty(), ...(JSON.parse(this.storage.get(textWorkKey(who)) ?? '{}') as Partial<Cache>) }
+      } catch {
+        c = empty()
+      }
+      this.caches.set(who, c)
+    }
+    return c
+  }
+
   private save() {
-    this.storage.set(KEY, JSON.stringify(this.cache))
+    this.storage.set(textWorkKey(this.me()), JSON.stringify(this.cache))
     this.emit()
   }
 

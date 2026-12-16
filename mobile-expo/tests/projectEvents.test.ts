@@ -57,3 +57,49 @@ describe('project events', () => {
     expect(q.pending()).toEqual([])
   })
 })
+
+describe('review Dec 16: per account (#4) and busy servers (#7)', () => {
+  test('A’s waiting changes are never sent with B signed in, and B doesn’t see them', async () => {
+    const storage = new MemoryStorage()
+    let who = 'ana'
+    const sentAs: string[] = []
+    const q = new ProjectEvents(storage, async (_p, _f, events) => {
+      sentAs.push(`${who}:${events.map((e) => e.author).join(',')}`)
+      return { rejected: [] }
+    }, () => who)
+    q.add('p', 'f1', 'file.rename', { name: 'Rut' }, 'Rename')
+    who = 'ben'
+    expect(q.pending()).toEqual([])
+    await q.flush()
+    expect(sentAs).toEqual([])
+    who = 'ana'
+    expect(q.pending()).toHaveLength(1)
+    await q.flush()
+    expect(sentAs).toEqual(['ana:ana'])
+  })
+  test('the old shared list goes to each event’s author', () => {
+    const storage = new MemoryStorage()
+    const ev = (author: string, id: string) => ({ event: { id, schemaVersion: 1, kind: 'term.create', projectId: 'p', fileId: PROJECT_FILE, cellId: null, parentId: null, author, payload: {}, clientTs: 1 }, said: id })
+    storage.set('aquilla.projectEvents.v1', JSON.stringify([ev('ana', 'a1'), ev('ben', 'b1')]))
+    let who = 'ben'
+    const q = new ProjectEvents(storage, async () => ({ rejected: [] }), () => who)
+    expect(q.pending().map((w) => w.event.id)).toEqual(['b1'])
+    who = 'ana'
+    expect(q.pending().map((w) => w.event.id)).toEqual(['a1'])
+    expect(storage.get('aquilla.projectEvents.v1')).toBeUndefined()
+  })
+  test('a 5xx or 429 refusal keeps the change for the next send; a 4xx drops it', async () => {
+    let busy = true
+    const { q } = setup((_f, events) => ({
+      rejected: events.flatMap((e) => (e.kind === 'file.rename' && busy ? [{ id: e.id, reason: 'overloaded', status: 503 }] : e.kind === 'file.restore' ? [{ id: e.id, reason: 'forbidden', status: 403 }] : [])) as { id: string; reason: string }[],
+    }))
+    q.add('p', 'f1', 'file.restore', {}, 'Bring back')
+    q.add('p', 'f1', 'file.rename', { name: 'Rut' }, 'Rename')
+    const r = await q.flush()
+    expect(r.refused.map((x) => x.said)).toEqual(['Bring back'])
+    expect(q.pending().map((w) => w.said)).toEqual(['Rename'])
+    busy = false
+    await q.flush()
+    expect(q.pending()).toEqual([])
+  })
+})

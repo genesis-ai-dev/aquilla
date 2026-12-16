@@ -174,3 +174,19 @@ describe('attached files', () => {
     expect(tw.events.pending()).toHaveLength(0)
   })
 })
+
+describe('review Dec 16 #4: the cache is per account', () => {
+  test('B doesn’t see A’s cached lists', async () => {
+    const { MemoryStorage: M } = await import('../src/data/storage')
+    const { SampleServer: S } = await import('../src/data/sampleServer')
+    const storage = new M()
+    let who = 'ana'
+    const tw = new TextWork(storage, () => new S(), () => false, () => who)
+    ;(tw as unknown as { cache: { terms: Record<string, unknown[]> } }).cache.terms.p = [{ id: 't', sourceTerm: 'x', renderings: [], status: 'active' }]
+    ;(tw as unknown as { save(): void }).save()
+    who = 'ben'
+    expect((tw as unknown as { cache: { terms: Record<string, unknown[]> } }).cache.terms.p).toBeUndefined()
+    const again = new TextWork(storage, () => new S(), () => false, () => 'ana')
+    expect((again as unknown as { cache: { terms: Record<string, unknown[]> } }).cache.terms.p).toHaveLength(1)
+  })
+})

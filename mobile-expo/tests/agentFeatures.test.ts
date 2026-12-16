@@ -286,3 +286,34 @@ describe('review fixes Dec 16: approving an agent’s plan, and validations pinn
     expect(validationStillFits({ ...v, editEventId: undefined }, store)).toBe(true)
   })
 })
+
+describe('slow networks (review #26, #27)', () => {
+  test('attaching a file that never finishes ends with a message', async () => {
+    let aborted = false
+    const bytesFetch = (_u: string, init: { signal?: AbortSignal }) =>
+      new Promise<never>(() => {
+        init.signal?.addEventListener('abort', () => (aborted = true))
+      })
+    const a = new ServerAgent('http://id', () => 'jwt', 'p1', undefined, undefined, undefined, bytesFetch as never)
+    a.artifactTimeoutMs = 20
+    await expect(a.uploadArtifact('a.txt', 'text/plain', new Uint8Array([1]))).rejects.toThrow('took too long')
+    expect(aborted).toBe(true)
+  })
+
+  test('Autopilot’s overview: a timed read waits for the last one, and an old answer never replaces a newer one', async () => {
+    const { newestOnly } = await import('../src/data/poll')
+    const answers: ((v: string) => void)[] = []
+    const shown: string[] = []
+    const read = newestOnly(() => new Promise<string>((r) => answers.push(r)), (v) => shown.push(v), () => undefined)
+    void read({ timed: true })
+    void read({ timed: true }) // skipped: the first is still on the way
+    expect(answers.length).toBe(1)
+    void read() // after an action: asked anyway
+    expect(answers.length).toBe(2)
+    answers[1]!('newer')
+    await new Promise((r) => setTimeout(r, 1))
+    answers[0]!('older')
+    await new Promise((r) => setTimeout(r, 1))
+    expect(shown).toEqual(['newer'])
+  })
+})

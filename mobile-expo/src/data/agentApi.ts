@@ -304,7 +304,10 @@ export function autopilotWords(o: AutopilotOverview | undefined): string {
 export const newSessionId = () => uuidv7()
 
 type StreamResponse = { ok: boolean; status: number; text(): Promise<string>; body?: { getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(): Promise<void> } } | null }
-type BytesFetch = (url: string, init: { method: string; headers: Record<string, string>; body: Uint8Array | ArrayBuffer }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>
+type BytesFetch = (url: string, init: { method: string; headers: Record<string, string>; body: Uint8Array | ArrayBuffer; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>
+
+/** How long attaching one file may take before the phone gives up and says so (25 MB on a slow network). */
+export const ARTIFACT_TIMEOUT_MS = 120_000
 type StreamFetch = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) => Promise<StreamResponse>
 
 /** The website's agent, over the identity worker. */
@@ -324,6 +327,9 @@ export class ServerAgent implements AgentBackend {
     private readonly sync?: { base: string; token: (fileId: string) => Promise<string> },
     private readonly bytesFetch: BytesFetch = (url, init) => (globalThis as unknown as { fetch: BytesFetch }).fetch(url, init),
   ) {}
+
+  /** How long attaching a file may take (ARTIFACT_TIMEOUT_MS; shorter in tests). */
+  artifactTimeoutMs = ARTIFACT_TIMEOUT_MS
 
   async run(o: Parameters<AgentBackend['run']>[0]): Promise<RunResult> {
     const result: RunResult = { text: '', steps: [], proposals: [], stopped: false }
@@ -458,16 +464,35 @@ export class ServerAgent implements AgentBackend {
     if (bytes.byteLength === 0) throw new ServerError('That file is empty.', 'refused', 400)
     if (bytes.byteLength > MAX_ARTIFACT_BYTES) throw new ServerError('That file is over 25 MB, the most the agent reads.', 'refused', 413)
     let res: { ok: boolean; status: number; text(): Promise<string> }
+    let text: string
+    // A file that never finishes going up (a dropped network) ends with a message instead of spinning forever
+    const abort = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        abort.abort()
+        reject(new ServerError('Attaching the file took too long. Check the connection and try again.', 'offline'))
+      }, this.artifactTimeoutMs)
+    })
     try {
-      res = await this.bytesFetch(`${this.identityBase}/api/v2${this.project}/agent-artifacts`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${this.token()}`, 'x-artifact-name': encodeURIComponent(fileName), 'Content-Type': mimeType || 'application/octet-stream' },
-        body: bytes,
-      })
-    } catch {
-      throw new ServerError('Attaching a file needs a connection.', 'offline')
+      try {
+        res = await Promise.race([
+          this.bytesFetch(`${this.identityBase}/api/v2${this.project}/agent-artifacts`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${this.token()}`, 'x-artifact-name': encodeURIComponent(fileName), 'Content-Type': mimeType || 'application/octet-stream' },
+            body: bytes,
+            signal: abort.signal,
+          }),
+          timedOut,
+        ])
+      } catch (e) {
+        if (e instanceof ServerError) throw e
+        throw new ServerError('Attaching a file needs a connection.', 'offline')
+      }
+      text = await Promise.race([res.text().catch(() => ''), timedOut])
+    } finally {
+      clearTimeout(timer)
     }
-    const text = await res.text().catch(() => '')
     let data: { artifactId?: string; fileName?: string; sizeBytes?: number; error?: { code?: string; message?: string } | string; message?: string } = {}
     try {
       data = text ? JSON.parse(text) : {}

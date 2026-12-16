@@ -16,6 +16,7 @@ import { Icon } from '../../components/Icon'
 import { Group, Hint, Row, SwitchRow } from '../../components/rows'
 import { RadioCard, SettingsPage, useChoice, useMyRole } from '../../components/settings/parts'
 import { notify } from '../../components/toast'
+import { newestOnly } from '../../data/poll'
 import { autopilotBusy, autopilotWords, type AutopilotFile, type AutopilotOverview } from '../../data/agentApi'
 import { AGENT_PRESETS, agentModeOf, presetOf, type PresetId } from '../../data/agentSettings'
 import { atLeast, ROLE_NAME, ServerError } from '../../data/server'
@@ -58,15 +59,20 @@ export default function AutopilotPage() {
   const startWhy = !backend ? 'Autopilot runs on a real server; the sample has none.' : !atLeast(mine, 'contributor') ? 'Contributors and up start Autopilot.' : !session.canReach ? 'Starting Autopilot needs a connection.' : undefined
 
   // The overview: now, then every 4 s while a file is working (the website's rhythm)
-  const read = async () => {
+  // One read at a time from the timer, and only the newest answer shows (data/poll.ts)
+  const reader = useRef(
+    newestOnly(
+      () => backend!.autopilot!(),
+      (o) => {
+        setOverview(o ?? 'none')
+        setProblem(undefined)
+      },
+      (e) => setProblem(e instanceof ServerError ? e.message : 'Autopilot couldn’t be reached.'),
+    ),
+  ).current
+  const read = async (o: { timed?: boolean } = {}) => {
     if (!backend?.autopilot || !session.canReach) return
-    try {
-      const o = await backend.autopilot()
-      setOverview(o ?? 'none')
-      setProblem(undefined)
-    } catch (e) {
-      setProblem(e instanceof ServerError ? e.message : 'Autopilot couldn’t be reached.')
-    }
+    await reader(o)
   }
   useEffect(() => {
     if (enabled) void read()
@@ -75,7 +81,7 @@ export default function AutopilotPage() {
   const working = overview !== 'none' && autopilotBusy(overview)
   useEffect(() => {
     if (!working) return
-    const t = setInterval(() => void read(), 4000)
+    const t = setInterval(() => void read({ timed: true }), 4000)
     return () => clearInterval(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [working])

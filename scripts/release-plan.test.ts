@@ -762,4 +762,26 @@ describe("unreleasedPrs against a scratch repo", () => {
     expect(prs[0].behindFloor).toBe(floorIsBump)
     expect(floor).toBe(floorIsBump ? bump : m1)
   })
+
+  it("gives a generated locale-catalog-only PR walk: none so it ships under strict walk policy", () => {
+    const m1 = mergePr(1, "src/app.ts")
+    git("tag", "2026.09.28.01", m1)
+    mergePr(2, "src/lib/i18n/messages/fr.ts")
+    // Renaming app code onto a catalog path must not bypass the walk check.
+    git("checkout", "-q", "-b", "pr-3", "dev")
+    git("mv", "src/app.ts", "src/lib/i18n/messages/de.ts")
+    git("commit", "-qm", "chore(i18n): move app into catalog")
+    git("checkout", "-q", "dev")
+    git("merge", "-q", "--no-ff", "-m", "Merge pull request #3 from genesis-ai-dev/agent/AQU-3", "pr-3")
+    git("update-ref", "refs/remotes/origin/dev", "dev")
+
+    const { prs, base } = unreleasedPrs({ cwd: root })
+    expect(prs.map((p) => [p.number, p.walk])).toEqual([
+      [2, "none"],
+      [3, "unknown"],
+    ])
+    const plan = planRelease({ openReleases: [], prs, now: NOW, base, policy: "strict" })
+    expect(plan.prs.map((p) => p.number)).toEqual([2])
+    expect(plan.held.map((p) => [p.number, p.why])).toEqual([[3, "walk unknown"]])
+  })
 })

@@ -398,11 +398,14 @@ export function unreleasedPrs({ cwd } = {}) {
       continue
     }
     const parent = subject.startsWith("Merge pull request") ? `${sha}^1` : `${sha}^`
-    const files = lines(git(["diff", "--name-only", parent, sha], { cwd }))
+    // --no-renames lists a rename's old path beside the new one, so moving app
+    // code onto a catalog or docs path cannot bypass the walk check.
+    const files = lines(git(["diff", "--name-only", "--no-renames", parent, sha], { cwd }))
     // Anything with a UI claim needs the GitHub-API walk lookup (see
     // release-plan-walk.mjs) to fill in walk; the git-only command here
-    // always leaves those unknown, which holds.
-    const walk = isDocsOrTestOnly(files) ? "none" : "unknown"
+    // always leaves those unknown, which holds. Docs/test-only PRs and
+    // generated locale-catalog-only PRs (i18n-fill.yml) have no walk to wait for.
+    const walk = isDocsOrTestOnly(files) || isLocaleCatalogOnly(files) ? "none" : "unknown"
     // files rides along so the cut can say which held PR a pick that did
     // not land was built on, without a GitHub call of its own.
     prs.push({ number, sha, mergedAt, walk, behindFloor, files, ...leftOut, ...classifyFiles(files) })

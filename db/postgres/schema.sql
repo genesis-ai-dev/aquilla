@@ -1190,6 +1190,11 @@ CREATE TABLE cell_audio (
     -- ASR heard). Every attach that writes words sets it; one without words
     -- (a trim) leaves it.
     transcript_by_person BOOLEAN,
+    -- AQU-2698 (migration 0227): the model that made this take's audio (an
+    -- ElevenLabs model id such as eleven_v3). Set when the take is made and
+    -- kept by every re-attach of the same audio. NULL: a recording, another
+    -- engine's take, or one made before 0227.
+    voice_model        TEXT,
     selected           INTEGER NOT NULL DEFAULT 0,
     deleted            INTEGER NOT NULL DEFAULT 0,
     event_id           TEXT NOT NULL,

@@ -317,7 +317,8 @@ export interface ElevenLabsVoiceRef {
   voiceName?: string
   /** premade | cloned | generated | professional. */
   category?: string
-  /** TTS model; absent → eleven_multilingual_v2. */
+  /** TTS model this voice chose for itself; absent → the project's
+   *  (`ProjectTtsSettings.elevenLabsModel`, AQU-2698). */
   modelId?: string
   settings?: ElevenLabsVoiceSettings
 }
@@ -532,6 +533,12 @@ export interface ProjectTtsSettings {
    * (src/lib/audio/line-delivery.ts); never part of the text or an export.
    */
   lineDelivery?: Record<string, LineDelivery>
+  /**
+   * AQU-2698: the ElevenLabs model every ElevenLabs voice in this project
+   * speaks with, unless a voice names its own (`elevenLabs.modelId`). Absent:
+   * Multilingual v2, as before the project could choose.
+   */
+  elevenLabsModel?: string
 }
 
 /** One line's delivery over its voice's settings (AQU-2577). ElevenLabs voices only. */

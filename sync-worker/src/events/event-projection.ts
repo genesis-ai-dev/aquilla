@@ -2615,9 +2615,9 @@ case 'cell.audio.attach': {
             `INSERT INTO cell_audio (
               project_id, file_id, cell_id, audio_id, slot, url, mime_type,
               voice_id, reference_audio_id, duration_ms, label, trim_start_ms, trim_end_ms,
-              timings_json, asr_text, asr_model, transcript_ai, transcript_by_person,
+              timings_json, asr_text, asr_model, transcript_ai, transcript_by_person, voice_model,
               selected, deleted, event_id, created_ts, role, created_by, lane_id, piece_of
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${wordsOnly ? 0 : 1}, 0, ?, ?, ?, ?,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${wordsOnly ? 0 : 1}, 0, ?, ?, ?, ?,
                       ${attachPieceOf ? attachPieceLaneSql() : audioLaneResolveSql()}, ?)
             ON CONFLICT(project_id, file_id, cell_id, audio_id) DO UPDATE SET
               slot               = excluded.slot,
@@ -2653,6 +2653,11 @@ case 'cell.audio.attach': {
               -- writes words (bound NULL when it writes none), kept by the rest.
               transcript_by_person = CASE WHEN excluded.timings_json IS NOT NULL THEN excluded.transcript_by_person
                                           ELSE cell_audio.transcript_by_person END,
+              -- AQU-2698: what made the audio. A re-attach of the same audio
+              -- (words, a trim) keeps it; one that swaps the audio takes what
+              -- it states, which is nothing for a recording.
+              voice_model        = CASE WHEN cell_audio.url IS DISTINCT FROM excluded.url THEN excluded.voice_model
+                                        ELSE COALESCE(cell_audio.voice_model, excluded.voice_model) END,
               selected           = ${wordsOnly ? 'cell_audio.selected' : '1'},
               deleted            = ${wordsOnly ? 'cell_audio.deleted' : '0'},
               event_id           = excluded.event_id,
@@ -2713,6 +2718,8 @@ case 'cell.audio.attach': {
             // machine's (an AI cleanup never counts as a person's, even if a
             // client sent both). No words, no opinion.
             p.timings ? (p.byPerson === true && !p.transcriptAi) : null,
+            // AQU-2698: a model id is short and plain; anything else is not kept.
+            typeof p.voiceModel === 'string' && /^[a-z0-9_.-]{1,64}$/i.test(p.voiceModel) ? p.voiceModel : null,
             event.id,
             event.serverTs,
             // AQU-490: 'source' only when the attach says so — an import
@@ -3059,7 +3066,7 @@ case 'cell.audio.attach': {
           .prepare(
             `INSERT INTO cell_audio (
               project_id, file_id, cell_id, audio_id, slot, url, mime_type, voice_id,
-              reference_audio_id, duration_ms, timings_json, asr_text, asr_model, transcript_ai, transcript_by_person,
+              reference_audio_id, duration_ms, timings_json, asr_text, asr_model, transcript_ai, transcript_by_person, voice_model,
               selected, deleted, event_id,
               created_ts, lane_id, trim_start_ms, trim_end_ms, label, validator_count,
               created_by, role, target_offset_ms, recordings_offset_ms, piece_of,
@@ -3069,7 +3076,7 @@ case 'cell.audio.attach': {
             -- AQU-2733 review: the words' provenance travels with them, so a
             -- piece whose transcript a person corrected still reads corrected.
             SELECT a.project_id, a.file_id, a.cell_id, ?, a.slot, a.url, a.mime_type, a.voice_id,
-                   a.reference_audio_id, a.duration_ms, a.timings_json, a.asr_text, a.asr_model, a.transcript_ai, a.transcript_by_person,
+                   a.reference_audio_id, a.duration_ms, a.timings_json, a.asr_text, a.asr_model, a.transcript_ai, a.transcript_by_person, a.voice_model,
                    a.selected, 0, ?,
                    ?, a.lane_id, ?, a.trim_end_ms, COALESCE(?, a.label), 0,
                    a.created_by, a.role, a.target_offset_ms, a.recordings_offset_ms,

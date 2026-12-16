@@ -314,6 +314,8 @@ export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeV
     slot: take.slot,
     mimeType,
     voiceId: voice.id,
+    // AQU-2698: the model that changed the voice (ElevenLabs only).
+    ...(elevenLabs && !voice.libraryVoiceId ? { voiceModel: ELEVENLABS_STS_MODEL } : {}),
     referenceAudioId: sourceAudioId,
     ...(durationMs != null ? { durationMs } : {}),
     ...(label ? { label } : {}),
@@ -336,6 +338,7 @@ export async function changeVoiceForCell(args: ChangeVoiceArgs): Promise<ChangeV
     slot: take.slot,
     mimeType,
     voiceId: voice.id,
+    ...(elevenLabs && !voice.libraryVoiceId ? { voiceModel: ELEVENLABS_STS_MODEL } : {}),
     referenceAudioId: sourceAudioId,
     durationMs: durationMs ?? null,
     label: label ?? null,

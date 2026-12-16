@@ -4,7 +4,7 @@
 // import them without pulling fetch code into every voice surface.
 
 import type { MessageKey } from "@/lib/i18n/messages/en"
-import type { ElevenLabsVoiceSettings, Voice } from "@/lib/parsers/types"
+import type { ElevenLabsVoiceSettings, ProjectTtsSettings, Voice } from "@/lib/parsers/types"
 
 export const DEFAULT_ELEVENLABS_MODEL = "eleven_multilingual_v2"
 /** The speech-to-speech model Change voice uses (POST /v1/voice-changer). */
@@ -77,4 +77,62 @@ export const ELEVENLABS_TAG_MODELS: ReadonlySet<string> = new Set(["eleven_v4", 
 
 export function elevenLabsModelReadsTags(modelId: string | undefined): boolean {
   return ELEVENLABS_TAG_MODELS.has(modelId ?? DEFAULT_ELEVENLABS_MODEL)
+}
+
+/**
+ * The project's ElevenLabs model (AQU-2698): what a voice with no model of its
+ * own speaks with. Absent on a project that never chose one, which keeps
+ * Multilingual v2. A stored id the picker no longer offers still counts: the
+ * worker checks its shape, and ElevenLabs answers for a model it has retired.
+ */
+export function projectElevenLabsModel(settings: Pick<ProjectTtsSettings, "elevenLabsModel"> | undefined): string {
+  const stored = settings?.elevenLabsModel?.trim()
+  return stored || DEFAULT_ELEVENLABS_MODEL
+}
+
+/** The model a voice speaks with: its own, else the project's. */
+export function elevenLabsModelOf(
+  voice: Pick<Voice, "elevenLabs">,
+  settings: Pick<ProjectTtsSettings, "elevenLabsModel"> | undefined,
+): string {
+  return voice.elevenLabs?.modelId || projectElevenLabsModel(settings)
+}
+
+/**
+ * The voice as it is sent to the engine: its model filled in from the project
+ * when it has none. Not for storing; a stored voice with no model follows the
+ * project when the project changes.
+ */
+export function withProjectElevenLabsModel<V extends Pick<Voice, "elevenLabs">>(
+  voice: V,
+  settings: Pick<ProjectTtsSettings, "elevenLabsModel"> | undefined,
+): V {
+  if (!voice.elevenLabs || voice.elevenLabs.modelId) return voice
+  return { ...voice, elevenLabs: { ...voice.elevenLabs, modelId: projectElevenLabsModel(settings) } }
+}
+
+/**
+ * Choosing the project's model (AQU-2698): the project takes it and every
+ * ElevenLabs voice follows it. Voices made before the project had a model each
+ * stored Multilingual v2 as their own, so leaving them alone would change
+ * nothing; a voice can pick its own again afterwards.
+ */
+export function projectElevenLabsModelPatch(
+  voices: readonly Voice[],
+  modelId: string,
+): Pick<ProjectTtsSettings, "elevenLabsModel" | "voices"> {
+  return {
+    elevenLabsModel: modelId,
+    voices: voices.map((voice) => {
+      if (!voice.elevenLabs?.modelId) return voice
+      const { modelId: _own, ...rest } = voice.elevenLabs
+      return { ...voice, elevenLabs: rest }
+    }),
+  }
+}
+
+/** A model's name as ElevenLabs calls it, for either kind of model; the id when unknown. */
+export function elevenLabsModelName(modelId: string): string {
+  if (modelId === ELEVENLABS_STS_MODEL) return "Multilingual v2"
+  return ELEVENLABS_MODELS.find((m) => m.id === modelId)?.name ?? modelId
 }

@@ -7,7 +7,6 @@ import {
   isInworldAudioQuality,
   isInworldDeliveryMode,
 } from "./inworld-voice-settings"
-import { DEFAULT_ELEVENLABS_MODEL } from "./elevenlabs/settings"
 
 export const DEFAULT_TTS_PROVIDER: TtsProvider = "inworld"
 
@@ -292,8 +291,9 @@ export function normalizeVoiceForProvider(
   if (engine === "elevenlabs") {
     // Keeps `language` (it feeds `language_code` on models that take one) and
     // the ElevenLabs block; drops the Inworld/Gemini timbre id.
+    // AQU-2698: the model is left as stored. A voice with none follows the
+    // project's (`withProjectElevenLabsModel`, where speech is asked for).
     delete next.voiceName
-    if (next.elevenLabs) next.elevenLabs = { ...next.elevenLabs, modelId: next.elevenLabs.modelId ?? DEFAULT_ELEVENLABS_MODEL }
     return next
   }
   delete next.language

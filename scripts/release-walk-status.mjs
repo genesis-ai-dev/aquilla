@@ -26,7 +26,7 @@
 //   GITHUB_TOKEN          statuses: write, pull-requests: read, issues: read
 //   WALK_TRUSTED_LOGINS   as for the planner
 import { pathToFileURL } from "node:url"
-import { isDocsOrTestOnly } from "./release-plan.mjs"
+import { isDocsOrTestOnly, isLocaleCatalogOnly } from "./release-plan.mjs"
 import { prComments, walkFromComments, walkTrustedLogins } from "./release-plan-walk.mjs"
 
 const REPO = "genesis-ai-dev/aquilla"
@@ -123,9 +123,11 @@ async function main() {
   }
   const headSha = pr.head.sha
   const fileRows = await prFiles(number, token)
-  const filenames = fileRows.map((row) => row.filename)
+  const filenames = fileRows.flatMap((row) =>
+    typeof row?.previous_filename === "string" ? [row.previous_filename, row.filename] : [row.filename],
+  )
   const migrations = pendingMigrations(fileRows)
-  const walk = isDocsOrTestOnly(filenames)
+  const walk = isDocsOrTestOnly(filenames) || isLocaleCatalogOnly(filenames)
     ? "none"
     : walkFromComments(await prComments(number, { token }), { number, headSha, trustedLogins: walkTrustedLogins() })
   const status = walkStatus(walk, { pendingMigrations: migrations })

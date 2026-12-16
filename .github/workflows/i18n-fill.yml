@@ -10,15 +10,14 @@ name: i18n fill
 # request that holds only generated catalog files and merges itself once the
 # required preview build has passed.
 #
-# Three ways in:
-#   push      a merge to dev that changed English. This is the normal one, so
-#             translations follow their strings by minutes.
-#   schedule  a retry. A run the model failed leaves strings in English, and
-#             nothing else would start another run until English changes again.
-#             With nothing to translate it ends in about a minute.
+# Two ways in:
+#   schedule  every 4 hours (23 */4 * * *). Batches multiple PRs merged to dev
+#             into one fill run and retries anything a previous run left in
+#             English. With nothing to translate it exits in under a minute
+#             with zero model requests.
 #   dispatch  by hand: gh workflow run i18n-fill.yml
 #
-# The backlog is a fourth thing, and only a dispatch does it. The translation
+# The backlog is a third thing, and only a dispatch does it. The translation
 # baseline was written with every string that was untranslated on the day
 # (2,000 to 5,000 a locale), and the three runs above leave those alone. A
 # dispatch with `backlog` translates them too, for the locales it names:
@@ -34,22 +33,18 @@ name: i18n fill
 #   - Settings → Actions → General → "Allow GitHub Actions to create and
 #     approve pull requests". Without it the "Open the pull request" step fails
 #     and says so. The branch is still pushed, so a person can open it.
+#   - Settings → General → Pull Requests → "Allow auto-merge" (lets `land`
+#     arm auto-merge and exit immediately instead of polling for 40 minutes).
 #   - TEXT_MODEL_API_KEY, the OpenRouter key adversarial-jev.yml already uses.
 #   - Optional variables I18N_FILL_MODEL and I18N_FILL_BASE_URL.
 #
-# The merge is made with GITHUB_TOKEN, and GitHub starts no push-triggered
-# workflow for it. That is why this workflow does not start itself again, and
-# why it starts dev-deploy.yml by hand at the end.
+# Auto-merge runs under GITHUB_TOKEN, so GitHub starts no push-triggered
+# workflow when it lands; hourly release cuts read origin/dev directly and the
+# next normal merge to dev triggers dev-deploy.yml.
 
 on:
-  push:
-    branches: [dev]
-    paths:
-      - 'src/lib/i18n/namespaces/**'
-      - 'src/lib/i18n/messages/en.ts'
-      - 'src/lib/i18n/locales.ts'
   schedule:
-    - cron: '23 7 * * *'
+    - cron: '23 */4 * * *'
   workflow_dispatch:
     inputs:
       backlog:
@@ -106,7 +101,7 @@ jobs:
           I18N_FILL_API_KEY: ${{ secrets.TEXT_MODEL_API_KEY }}
           # Always explicit: an unset base URL once sent the key to the wrong provider (#716).
           I18N_FILL_BASE_URL: ${{ vars.I18N_FILL_BASE_URL || 'https://openrouter.ai/api/v1' }}
-          I18N_FILL_MODEL: ${{ vars.I18N_FILL_MODEL || 'anthropic/claude-opus-5.5' }}
+          I18N_FILL_MODEL: ${{ vars.I18N_FILL_MODEL || 'anthropic/claude-haiku-5.5' }}
         run: |
           args=()
           if [ "$FILL_BACKLOG" = "true" ]; then args+=(--backlog); fi
@@ -191,11 +186,11 @@ jobs:
     # the translate, path, test and upload steps all passed.
     if: ${{ !cancelled() && needs.fill.outputs.landable == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 10
     permissions:
       contents: write # push the i18n/fill branch and merge its pull request
-      pull-requests: write # open, update and merge that pull request
-      actions: write # read the fill's artifact; start dev-deploy.yml after the merge
+      pull-requests: write # open, update and arm auto-merge on that pull request
+      actions: read # read the fill's artifact
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       FILL_BRANCH: i18n/fill
@@ -259,23 +254,13 @@ jobs:
           fi
           echo "number=$number" >> "$GITHUB_OUTPUT"
 
-      # The repository has auto-merge off, so this waits: branch protection
-      # refuses the merge until "Workers Builds: aquilla-web-preview" has
-      # passed on the branch, and accepts it after. Past the deadline the pull
-      # request stays open for a person, and the next run replaces it.
-      - name: Merge once the preview build has passed
+      # Arm GitHub auto-merge so the runner exits immediately instead of
+      # polling for up to 40 minutes while "Workers Builds: aquilla-web-preview"
+      # runs. Falls back to an immediate merge if checks have already passed.
+      - name: Enable auto-merge once the preview build passes
         env:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
         run: |
-          deadline=$((SECONDS + 2400))
-          until gh pr merge "$PR_NUMBER" --merge; do
-            if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "::error::Pull request #$PR_NUMBER was not mergeable within 40 minutes. Read its checks; the next run rebuilds it from dev."
-              exit 1
-            fi
-            sleep 30
-          done
-
-      - name: Deploy dev with the translations
-        if: vars.AUTO_DEV_DEPLOY == 'on'
-        run: gh workflow run dev-deploy.yml --ref dev
+          if ! gh pr merge "$PR_NUMBER" --merge --auto; then
+            gh pr merge "$PR_NUMBER" --merge
+          fi

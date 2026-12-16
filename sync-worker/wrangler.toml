@@ -22,7 +22,8 @@ AUTH_WORKER_URL = "http://127.0.0.1:8788"
 # SPA host for the ask-mode approval deep link (external/prepare.ts
 # approvalUrlFor). Local dev stack serves the SPA via Vite on 5173.
 BASE_URL = "http://localhost:5173"
-# Prototype: public Bible links for Seed Bible. Unset in every deployed env.
+# Prototype: public Bible links for Seed Bible (AQU-2969). The server half of
+# the gate; each project also opts in through its publishedBiblesEnabled setting.
 PUBLISHED_BIBLES_ENABLED = "true"
 # AQU-1352 P1: shadow-compare the access_grants resolver (logs parity mismatches; answers unchanged).
 ACCESS_GRANTS_RESOLVER = "shadow"
@@ -225,6 +226,8 @@ POSTHOG_KEY = "phc_qy5gb7wTaW5RbmMW8SEyQPSLKtYFtUobaqKZWiUs7cBt"
 AUTH_WORKER_URL = "https://api.aquilla.app/identity"
 # SPA host for the ask-mode approval deep link (external/prepare.ts).
 BASE_URL = "https://aquilla.app"
+# Prototype: public Bible links for Seed Bible (AQU-2969).
+PUBLISHED_BIBLES_ENABLED = "true"
 
 [[env.production.durable_objects.bindings]]
 name = "ProjectSync"
@@ -345,6 +348,8 @@ AUTH_WORKER_URL = "https://api.dev.aquilla.app/identity"
 BASE_URL = "https://dev.aquilla.app"
 # AQU-1352 P1: shadow-compare the access_grants resolver (logs parity mismatches; answers unchanged).
 ACCESS_GRANTS_RESOLVER = "shadow"
+# Prototype: public Bible links for Seed Bible (AQU-2969).
+PUBLISHED_BIBLES_ENABLED = "true"
 
 [[env.development.durable_objects.bindings]]
 name = "ProjectSync"

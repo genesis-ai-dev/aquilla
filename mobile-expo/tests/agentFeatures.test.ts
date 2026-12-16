@@ -7,9 +7,9 @@ import { makeSampleProject, SAMPLE_ME } from '../src/data/sample'
 import { ProjectStore } from '../src/data/store'
 import { MemoryStorage } from '../src/data/storage'
 import { SampleTransport } from '../src/data/transport'
-import { ServerAgent, autopilotBusy, autopilotWords, changesOf, changesetLines, notAppliedWords, testimonyKey, type AgentBackend, type RunResult } from '../src/data/agentApi'
+import { ServerAgent, commitsOnApproval, autopilotBusy, autopilotWords, changesOf, changesetLines, notAppliedWords, testimonyKey, type AgentBackend, type RunResult } from '../src/data/agentApi'
 import { AGENT_PRESETS, agentModeOf, draftingOf, draftingWords, endpointProblem, presetName, presetOf, saveInstructions, withDrafting, writableSettings, type SettingsApi } from '../src/data/agentSettings'
-import { AgentController } from '../src/state/agentState'
+import { AgentController, validationStillFits } from '../src/state/agentState'
 import { ServerError } from '../src/data/server'
 import { setFetcher } from '../src/data/net'
 
@@ -36,7 +36,7 @@ describe('what a proposal applies on the phone', () => {
     expect(r.changes).toEqual([
       { lineId: 'f1|GEN 1:1', ref: 'GEN 1:1', before: '', text: 'Al principio', ai: true },
       { kind: 'comment', lineId: 'f1|GEN 1:2', ref: 'GEN 1:2', before: '', text: 'Check @bea here', ai: true },
-      { kind: 'validate', lineId: 'f1|GEN 1:3', ref: 'GEN 1:3', before: '', text: '', ai: false },
+      { kind: 'validate', lineId: 'f1|GEN 1:3', ref: 'GEN 1:3', before: '', text: '', ai: false, editEventId: 'e' },
     ])
     // the project comment, the new source line and the line in f2 the phone hasn't loaded
     expect(r.notOnPhone).toBe(3)
@@ -228,5 +228,61 @@ describe('Autopilot and the AI model', () => {
     expect(draftingWords({ provider: 'frontier', model: '', endpoint: '' })).toBe('Aquilla AI')
     expect(endpointProblem('api.x.test')).toBe('Start the address with https://')
     expect(endpointProblem('https://api.x.test/v1')).toBeUndefined()
+  })
+})
+
+describe('review fixes Dec 16: approving an agent’s plan, and validations pinned to the words checked', () => {
+  test('only a live card or a session-staged plan is committed on approval (#10)', async () => {
+    expect(commitsOnApproval({ live: true })).toBe(true)
+    expect(commitsOnApproval({ credentialId: 'session' })).toBe(true)
+    expect(commitsOnApproval({ credentialId: 'cred-agent-1' })).toBe(false)
+    expect(commitsOnApproval({})).toBe(false)
+    const seen: string[] = []
+    setFetcher(async (url, init) => {
+      seen.push(`${init.method} ${url}`)
+      return { ok: true, status: 200, text: async () => '{}', headers: { get: () => null } } as never
+    })
+    const a = new ServerAgent('http://id', () => 'jwt', 'p1', undefined, undefined, { base: 'http://sync', token: async (f) => `sync-${f}` })
+    expect(await a.approveAndCommit('cs9', 'dig', false)).toEqual({ status: 'approved' })
+    expect(seen).toEqual(['POST http://id/api/v2/changesets/cs9/approve'])
+  })
+
+  test('an agent’s plan (no digest on the frame) is approved, not committed; the card waits for the agent', async () => {
+    const calls: string[] = []
+    const { agent } = withBackend(async () => ({ text: 'Prepared it.', steps: [], proposals: [], stopped: false, changesets: [{ changesetId: 'cs2', summary: 'Rename', cellCount: 4 }] }), {
+      changeset: async (id) => ({ changesetId: id, status: 'staged', digest: 'd2', credentialId: 'cred-9' }),
+      approveAndCommit: async (id, digest, commit) => {
+        calls.push(`approve ${id} ${digest} commit=${commit}`)
+        return { status: commit ? 'committed' : 'approved' }
+      },
+    })
+    agent.ask('Rename it')
+    await until(() => agent.working === undefined && agent.msgs.length === 2)
+    const msg = agent.msgs[1]!
+    const plan = await agent.loadChangeset(msg.id)
+    if (typeof plan === 'string') throw new Error(plan)
+    expect(await agent.approveChangeset(msg.id, plan.digest)).toBeUndefined()
+    expect(calls).toEqual(['approve cs2 d2 commit=false'])
+    const card = agent.msgs[1]!.card!
+    expect(card.kind === 'changeset' && card.state).toBe('approved')
+  })
+
+  test('a validation applies only while the line still has the words the agent checked (#11)', () => {
+    const { store } = withBackend(async () => ({ text: '', steps: [], proposals: [], stopped: false }))
+    const line = store.chapterLines('ps1').find((l) => l.target.trim())!
+    let head = 'e1'
+    store.transportRef = { baseOf: () => ({ head, target: line.target }) }
+    const v = { kind: 'validate' as const, lineId: line.id, ref: 'x', before: '', text: '', ai: false, editEventId: 'e1' }
+    expect(validationStillFits(v, store)).toBe(true)
+    head = 'e2'
+    expect(validationStillFits(v, store)).toBe(false)
+    // the same card gives the line new words: the validation is of those
+    expect(validationStillFits(v, store, [{ lineId: line.id, ref: 'x', before: '', text: 'nuevo', ai: true }])).toBe(true)
+    // an unsent edit of mine on the line
+    head = 'e1'
+    store.transportRef = { baseOf: () => ({ head, target: 'older words' }) }
+    expect(validationStillFits(v, store)).toBe(false)
+    // no edit id (an older server): as before
+    expect(validationStillFits({ ...v, editEventId: undefined }, store)).toBe(true)
   })
 })

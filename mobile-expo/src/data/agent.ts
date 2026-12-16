@@ -38,7 +38,10 @@ export type ChangesetCard = {
   changesetId: string
   title: string
   cellCount: number
-  state: 'open' | 'applied' | 'discarded' | 'stale'
+  /** Approving also applies it (commitsOnApproval); else the agent that staged it applies it once approved. */
+  commits?: boolean
+  /** 'approved': approved here, waiting for the agent to apply it. */
+  state: 'open' | 'approved' | 'applied' | 'discarded' | 'stale'
   /** What happened, in plain words (applied N lines, or why it can't be applied). */
   note?: string
   at: number

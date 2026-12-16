@@ -7,7 +7,7 @@
 
 import { useSyncExternalStore } from 'react'
 import { AGENT_KEY, freshState, think, uid, type AgentMode, type AgentMsg, type AgentState, type Card, type Memory } from '../data/agent'
-import { changesOf, newSessionId, notePath, proposalTitle, type AgentArtifact, type AgentBackend, type ChangesetApproval, type ProposedChange, type RunEvent, type ServerMemory } from '../data/agentApi'
+import { changesOf, commitsOnApproval, newSessionId, notePath, proposalTitle, type AgentArtifact, type AgentBackend, type ChangesetApproval, type ProposedChange, type RunEvent, type ServerMemory } from '../data/agentApi'
 import { ServerError, atLeast } from '../data/server'
 import type { ProjectStore } from '../data/store'
 
@@ -155,7 +155,7 @@ export class AgentController {
         const refWords = refs.slice(0, 4).join(', ') + (refs.length > 4 ? ` and ${refs.length - 4} more` : '')
         return { kind: 'changes', title: p.title, changes: p.changes, refs: refWords || 'Nothing on this phone', notOnPhone: p.notOnPhone, ...(p.unsupported ? { unsupported: p.unsupported } : {}), state: 'open', at }
       })
-      for (const c of r.changesets ?? []) cards.push({ kind: 'changeset', changesetId: c.changesetId, title: c.summary || `A bigger change to ${c.cellCount} line${c.cellCount === 1 ? '' : 's'}`, cellCount: c.cellCount, state: 'open', at })
+      for (const c of r.changesets ?? []) cards.push({ kind: 'changeset', changesetId: c.changesetId, title: c.summary || `A bigger change to ${c.cellCount} line${c.cellCount === 1 ? '' : 's'}`, cellCount: c.cellCount, commits: commitsOnApproval(c), state: 'open', at })
       const text = r.text.trim() || r.error || (cards.length ? 'Here is what I suggest. Nothing changes until you apply.' : 'I have nothing to add.')
       const reply = { replyTo: q.id }
       chat.msgs.push({ id: uid(), who: 'agent', text: r.error && r.text.trim() ? `${r.text.trim()}\n\n${r.error}` : text, at: Date.now(), steps: r.steps.length ? r.steps : undefined, card: cards[0], ...reply } as AgentMsg & { replyTo: string })
@@ -260,11 +260,16 @@ export class AgentController {
         commented += 1
       } else notes.push(r.reason)
     }
-    if (validate.length) {
-      const r = this.store.validate(validate.map((v) => v.lineId))
+    // A validation is of the words the agent checked (its editEventId): a line whose words changed since, or that
+    // has an edit of mine still waiting, is left alone, so a validation never lands on words nobody reviewed
+    const unchecked = validate.filter((v) => !validationStillFits(v, this.store, text))
+    if (unchecked.length) notes.push(`${unchecked.length} line${unchecked.length === 1 ? '' : 's'} changed since the agent checked ${unchecked.length === 1 ? 'it' : 'them'}, so ${unchecked.length === 1 ? 'it wasn’t' : 'they weren’t'} validated.`)
+    const toValidate = validate.filter((v) => !unchecked.includes(v))
+    if (toValidate.length) {
+      const r = this.store.validate(toValidate.map((v) => v.lineId))
       if (r.ok) {
         labels.push(top()!)
-        if ((r.count ?? 0) < validate.length) notes.push(`${validate.length - (r.count ?? 0)} line${validate.length - (r.count ?? 0) === 1 ? ' wasn’t' : 's weren’t'} validated (empty, or already validated by you).`)
+        if ((r.count ?? 0) < toValidate.length) notes.push(`${toValidate.length - (r.count ?? 0)} line${toValidate.length - (r.count ?? 0) === 1 ? ' wasn’t' : 's weren’t'} validated (empty, or already validated by you).`)
       } else notes.push(r.reason)
     }
     if (!labels.length) return { ok: false, reason: notes[0] ?? 'There’s nothing here the phone can apply.' }
@@ -281,6 +286,8 @@ export class AgentController {
     if (this.store.status.kind === 'offline') return 'Looking at this change needs a connection.'
     try {
       const a = await backend.changeset(card.changesetId)
+      // The server says who staged it: a plan from a person's session is applied by whoever approves it
+      card.commits = commitsOnApproval({ live: card.commits, credentialId: a.credentialId })
       if (a.status !== 'staged') this.settleChangeset(card, a.status)
       return a
     } catch (e) {
@@ -289,7 +296,10 @@ export class AgentController {
   }
 
   private settleChangeset(card: Extract<Card, { kind: 'changeset' }>, status: string, applied?: number) {
-    if (status === 'committed') {
+    if (status === 'approved') {
+      card.state = 'approved'
+      card.note = 'Approved. The agent that prepared it applies it now; the lines change when it has.'
+    } else if (status === 'committed') {
       card.state = 'applied'
       card.note = applied !== undefined ? `Applied to ${applied} line${applied === 1 ? '' : 's'}.` : 'Applied.'
     } else if (status === 'discarded') {
@@ -312,7 +322,7 @@ export class AgentController {
     if (!card || card.kind !== 'changeset' || !backend?.approveAndCommit) return 'This change is gone.'
     if (this.store.status.kind === 'offline') return 'Approving needs a connection.'
     try {
-      const r = await backend.approveAndCommit(card.changesetId, digest)
+      const r = await backend.approveAndCommit(card.changesetId, digest, !!card.commits)
       this.settleChangeset(card, r.status, r.appliedCount)
       // The changed lines come back with the next sync
       void this.store.syncNow()
@@ -498,4 +508,18 @@ export function useAgent(store: ProjectStore) {
   const c = agentFor(store)
   useSyncExternalStore(c.subscribe, c.getRev)
   return c
+}
+
+/**
+ * Whether an agent's validation still names the words on the line: the server copy's head is the edit the agent
+ * checked, and the phone has no unsent words of its own on the line. A validation of a line the same card gives new
+ * words is of those words (the person reviewed them on the card). Without an edit id, or with a transport that
+ * can't say (the sample), it is applied as before.
+ */
+export function validationStillFits(v: ProposedChange, store: ProjectStore, sameCard: ProposedChange[] = []): boolean {
+  if (!v.editEventId || sameCard.some((c) => c.lineId === v.lineId)) return true
+  const base = (store.transportRef as { baseOf?: (lineId: string) => { head: string | null; target: string } | undefined } | undefined)?.baseOf?.(v.lineId)
+  if (!base) return true
+  const line = store.line(v.lineId)
+  return base.head === v.editEventId && !!line && line.target === base.target
 }

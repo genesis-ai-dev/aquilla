@@ -77,10 +77,27 @@ export class SseReader {
  * (target.cell.commit, or target.cell.create on a line with no translation yet). 'comment': a comment on the line
  * (comment.create; `text` is its body). 'validate': a validation of the line's words (cell.validate).
  */
-export type ProposedChange = { kind?: 'text' | 'comment' | 'validate'; lineId: string; ref: string; before: string; text: string; ai: boolean }
+export type ProposedChange = {
+  kind?: 'text' | 'comment' | 'validate'
+  lineId: string
+  ref: string
+  before: string
+  text: string
+  ai: boolean
+  /**
+   * A validation's edit: the translation version the agent checked (cell.validate's editEventId). Applied only while
+   * the line still has those words, so a validation never lands on words nobody reviewed (the website's apply.ts pins
+   * the validation to the same edit).
+   */
+  editEventId?: string
+}
 
-/** A bigger change the agent staged for a person to approve (changeset.staged; the website's LiveChangesetCard). */
-export type StagedChangeset = { changesetId: string; summary: string; cellCount: number }
+/**
+ * A bigger change the agent staged for a person to approve (changeset.staged). `live`: the frame carried a digest, so
+ * approving also applies it (the website's LiveChangesetCard); without one, the agent applies it itself once a person
+ * approves (the website's legacy card), and the phone must not commit it too.
+ */
+export type StagedChangeset = { changesetId: string; summary: string; cellCount: number; live?: boolean }
 
 export type RunEvent =
   | { kind: 'step'; text: string }
@@ -159,7 +176,8 @@ export function changesOf(
       continue
     }
     if (e.kind === 'cell.validate') {
-      changes.push({ kind: 'validate', lineId, ref, before: '', text: '', ai: false })
+      const editEventId = typeof e.payload.editEventId === 'string' ? e.payload.editEventId : undefined
+      changes.push({ kind: 'validate', lineId, ref, before: '', text: '', ai: false, ...(editEventId ? { editEventId } : {}) })
       continue
     }
     const value = typeof e.payload.value === 'string' ? e.payload.value : e.display?.after ?? ''
@@ -202,7 +220,8 @@ export interface AgentBackend {
   /** A file for the agent to read (POST /api/v2/projects/:id/agent-artifacts, raw bytes). */
   uploadArtifact?(fileName: string, mimeType: string, bytes: Uint8Array): Promise<AgentArtifact>
   changeset?(id: string): Promise<ChangesetApproval>
-  approveAndCommit?(id: string, digest: string): Promise<ChangesetCommit>
+  /** Approves; commits too only when `commit` (commitsOnApproval). Not committed: status 'approved'. */
+  approveAndCommit?(id: string, digest: string, commit?: boolean): Promise<ChangesetCommit>
   rejectChangeset?(id: string): Promise<void>
   autopilot?(): Promise<AutopilotOverview | undefined>
   startAutopilot?(): Promise<AutopilotStart>
@@ -223,6 +242,8 @@ export const MAX_ARTIFACT_BYTES = 25 * 1024 * 1024
 export type ChangesetApproval = {
   changesetId: string
   status: string
+  /** Who staged it: 'session' = a person's own session (nobody else will commit it); else an agent's credential. */
+  credentialId?: string
   digest: string
   summary?: {
     events?: { kind: string; count: number; label?: string; testimony?: boolean }[]
@@ -236,6 +257,15 @@ export type ChangesetApproval = {
   expiresAt?: string
 }
 export type ChangesetCommit = { status: string; appliedCount?: number; staleCount?: number }
+
+/**
+ * Whether approving a changeset also has to commit it (the website's needsCommitOnApproval and LiveChangesetCard):
+ * a plan staged from a person's session has nobody else to commit it, and a live chat card owns its commit. An agent's
+ * plan otherwise is committed by the agent, which waits for the approval: committing it here too would race it.
+ */
+export function commitsOnApproval(o: { live?: boolean; credentialId?: string }): boolean {
+  return !!o.live || o.credentialId === 'session'
+}
 
 /** One line per kind of change in a changeset, in the server's own words where it gives them. */
 export function changesetLines(a: ChangesetApproval): string[] {
@@ -338,9 +368,9 @@ export class ServerAgent implements AgentBackend {
           emit({ kind: 'memory' })
           break
         case 'changeset.staged': {
-          const c = f as { changesetId?: string; summary?: string; cellCount?: number }
+          const c = f as { changesetId?: string; summary?: string; cellCount?: number; digest?: string }
           if (c.changesetId) {
-            const changeset = { changesetId: c.changesetId, summary: c.summary ?? '', cellCount: c.cellCount ?? 0 }
+            const changeset: StagedChangeset = { changesetId: c.changesetId, summary: c.summary ?? '', cellCount: c.cellCount ?? 0, ...(c.digest !== undefined ? { live: true } : {}) }
             result.changesets = [...(result.changesets ?? []), changeset]
             emit({ kind: 'changeset', changeset })
           }
@@ -458,10 +488,14 @@ export class ServerAgent implements AgentBackend {
     return r.data
   }
 
-  /** Approve with the digest the approval page read, then commit it, as the website's Approve & apply does. */
-  async approveAndCommit(id: string, digest: string): Promise<ChangesetCommit> {
-    if (!this.sync) throw new ServerError('This server can’t apply bigger changes from the phone.', 'refused')
+  /**
+   * Approve with the digest the approval page read, then (when `commit`) commit it, as the website's Approve & apply
+   * does. Without `commit` the agent that staged it commits it (it is waiting for this approval).
+   */
+  async approveAndCommit(id: string, digest: string, commit = true): Promise<ChangesetCommit> {
+    if (commit && !this.sync) throw new ServerError('This server can’t apply bigger changes from the phone.', 'refused')
     await this.v2(`/changesets/${encodeURIComponent(id)}/approve`, { method: 'POST', body: { digest } })
+    if (!commit || !this.sync) return { status: 'approved' }
     const token = await this.sync.token('__project__')
     const r = await request<{ status?: string; receipt?: { appliedCount?: number; staleCount?: number }; changeset?: { status?: string; receipt?: { appliedCount?: number; staleCount?: number } } }>(
       `${this.sync.base}/api/v1/changesets/${encodeURIComponent(this.projectId)}/${encodeURIComponent(id)}/commit?analytics=off`,

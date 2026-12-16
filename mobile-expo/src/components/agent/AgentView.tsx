@@ -532,10 +532,10 @@ function ChangesetCardView({ msgId }: { msgId: string }) {
                 const err = await agent.approveChangeset(msgId, plan.digest)
                 setBusy(false)
                 void sheet.current?.dismiss()
-                notify(err ?? 'Approved and applied.')
+                notify(err ?? (card.commits ? 'Approved and applied.' : 'Approved. The agent applies it now.'))
               }}
             >
-              {busy ? 'Applying…' : 'Approve & apply'}
+              {busy ? (card.commits ? 'Applying…' : 'Approving…') : card.commits ? 'Approve & apply' : 'Approve'}
             </Button>
           </>
         }

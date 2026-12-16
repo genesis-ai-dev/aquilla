@@ -69,6 +69,8 @@ import { deepEqualJson } from './canonical'
 import { BRIEF_SETTINGS_KEY } from '../../../db/shared/brief'
 import { isMemoryCommand, prepareMemoryCommand } from './commands-memory'
 import { isStyleRuleCommand, prepareStyleRuleCommand } from './commands-style-rules'
+import { isKnowledgeDocCommand } from './commands-knowledge-doc'
+import { prepareKnowledgeDocCommand } from './knowledge-doc-engine'
 import { prepareEmitEvents } from './emit-events-engine'
 import { prepareCellFields } from './cell-fields-engine'
 import { isCellFieldCommand, CELL_FIELDS_MAX_COMMANDS, type CellFieldCommand } from './commands-cell-fields'
@@ -406,6 +408,15 @@ export async function prepareChangesetCore(
       return errorResponse('validation_failed', 'ReviewStyleRules must be the only command in a changeset')
     }
     return prepareStyleRuleCommand(db, cred, projectId, id, autonomyMode, styleRuleCommand, env)
+  }
+
+  // AQU-2968 AddKnowledgeDocument: sole command, receipt-only, own floor.
+  const knowledgeDocCommand = validated.commands.find(isKnowledgeDocCommand)
+  if (knowledgeDocCommand) {
+    if (validated.commands.length !== 1) {
+      return errorResponse('validation_failed', 'AddKnowledgeDocument must be the only command in a changeset')
+    }
+    return prepareKnowledgeDocCommand(db, cred, projectId, id, autonomyMode, knowledgeDocCommand, env)
   }
 
   // Live role/membership gate (§2 — resolve the caller's CURRENT role on every

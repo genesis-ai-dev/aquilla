@@ -2125,6 +2125,9 @@ CREATE TABLE IF NOT EXISTS knowledge_docs (
     created_by TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- 0228 (AQU-2968): set by the connector; NULL = no type was given.
+    doc_type TEXT
+      CHECK (doc_type IN ('style_guide', 'reference_translation', 'glossary', 'other')),
     CHECK ((org_id IS NULL) <> (project_id IS NULL))
 );
 CREATE INDEX IF NOT EXISTS knowledge_docs_project ON knowledge_docs (project_id) WHERE project_id IS NOT NULL;

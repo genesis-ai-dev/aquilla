@@ -41,3 +41,6 @@ example
 # generated native folders
 /ios
 /android
+
+# EAS local credentials (points at the signing key in _scratch-keep; never commit)
+credentials.json

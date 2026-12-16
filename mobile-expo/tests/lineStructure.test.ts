@@ -152,6 +152,7 @@ class FakeSync {
         return answer(200, { cells: this.cellRows(), nextCursor: null, maxServerSeq: this.seq, projectEpoch: 'e' })
       }
       if (url.includes('/comments')) return answer(200, { comments: [] })
+      if (url.endsWith('/settings')) return answer(200, { lanes: [{ id: 'lane-src', role: 'source', language: 'English' }, { id: 'lane-es', role: 'target', language: 'Spanish' }] })
       return answer(404, 'no')
     }
   }
@@ -161,8 +162,8 @@ class FakeSync {
 
 const ids = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `${prefix}${i + 1}`)
 
-function open(server: FakeSync) {
-  const meta = { fileId: 'f1', name: 'Notes', sourceLanguage: 'en', targetLanguage: 'es' }
+function open(server: FakeSync, targetLanguage = 'es') {
+  const meta = { fileId: 'f1', name: 'Notes', sourceLanguage: 'en', targetLanguage }
   const part = fileFromRows(meta, server.cellRows(), [])
   const data: ProjectData = { id: 'p1', name: 'P', people: [{ id: 'dev', name: 'dev', role: 'maintainer' }], files: { f1: part.file }, chapters: part.chapters, lines: part.lines, otherBibles: [], policy: {} } as ProjectData
   const http = new HttpServer('http://id', 'http://sync', 'Test')
@@ -363,6 +364,21 @@ describe('line changes reach the server (offline first, sent later)', () => {
     expect(server.log.map((e) => e.id)).toContain('theirs')
     expect(sends).toBe(2)
     expect(server.log.filter((e) => e.kind === 'source.cell.create')).toHaveLength(1)
+    store.dispose()
+  })
+
+  test('words typed on a new line in a file nobody has translated yet name the project’s one translation lane', async () => {
+    server = new FakeSync(ids('c', 3).map((id) => ({ id, text: `Source ${id}` })))
+    setFetcher(server.fetcher())
+    // The file declares no translation language either (as a fresh import on the local stack did)
+    const { store, lineOf, phoneOrder } = open(server, '')
+    const n = store.insertLine(lineOf('c1'), 'below')
+    store.editTarget(n.lineId!, 'Hola')
+    await store.syncNow()
+    expect(store.waitingCount).toBe(0)
+    expect(server.order()).toEqual(phoneOrder())
+    const create = server.log.find((e) => e.kind === 'target.cell.create')!
+    expect(create.payload).toMatchObject({ value: 'Hola', laneId: 'lane-es', targetLang: 'Spanish' })
     store.dispose()
   })
 

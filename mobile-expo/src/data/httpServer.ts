@@ -990,12 +990,15 @@ export class HttpSyncTransport implements SyncTransport {
     // 0. New, removed and brought-back lines and changed sources first (data/structure.ts): a new line's words and
     // validation below need its row on the server
     const held = await this.pushStructure(entries, me, now, refused)
+    // A line with no lane of its own (nothing in its file is translated yet): the project's one translation lane
+    const laneless = (c: ServerCell | undefined) => !!c && !c.laneId && !c.targetLang
+    const lane = entries.some((e) => !held.has(e.lineId) && laneless(this.state.cells[e.lineId])) ? await this.onlyTargetLane() : null
 
     // 1. Waiting changes, one batch per file (each file's events need a token for that file)
     const byFile = new Map<string, { entry: OutboxEntry; events: Record<string, unknown>[]; headMoved: boolean; sentHead: string | null }[]>()
     for (const entry of entries) {
       if (held.has(entry.lineId)) continue
-      const base = this.state.cells[entry.lineId]
+      let base = this.state.cells[entry.lineId]
       if (!entry.line) {
         // Removed: sent above (or never on the server)
         accepted[entry.lineId] = 1
@@ -1005,6 +1008,7 @@ export class HttpSyncTransport implements SyncTransport {
         refused.push({ lineId: entry.lineId, reason: 'the phone couldn’t tell the server where this new line goes.' })
         continue
       }
+      if (lane && laneless(base)) this.state.cells[entry.lineId] = base = { ...base, laneId: lane.id, targetLang: lane.language }
       // Someone else's edit of this line reached the server after this change was made over the old words
       const headMoved = entry.baseHead !== undefined && entry.baseHead !== base.targetEventId
       const myWords = !!entry.line && (entry.baseTarget === undefined || entry.line.target !== entry.baseTarget)
@@ -1125,6 +1129,24 @@ export class HttpSyncTransport implements SyncTransport {
     }
     this.save()
     return { accepted, remote, refused, mine, conflicts: conflicts.map((c) => ({ ...c, theirs: this.serverLine(c.lineId) })) }
+  }
+
+  private targetLane: { id: string; language: string } | null | undefined
+  /**
+   * The project's translation lane when it has exactly one (its settings' lanes, as Assign work reads them): what a
+   * first translation names when nothing in its file says which lane (the server refuses one with no lane in a
+   * project with no default). Null when there are several, or none.
+   */
+  private async onlyTargetLane(): Promise<{ id: string; language: string } | null> {
+    if (this.targetLane !== undefined) return this.targetLane
+    try {
+      const targets = (await this.server.manage.lanes(this.projectId)).filter((l) => l.role === 'target')
+      // The server checks that the lane's id and language name the same lane
+      this.targetLane = targets.length === 1 ? { id: targets[0]!.id, language: targets[0]!.language } : null
+      return this.targetLane
+    } catch {
+      return null
+    }
   }
 
   /**

@@ -59,6 +59,9 @@ const createSchema = z.object({
   // AQU-1180: opt IN to human identity in agent-facing responses. Omitted =
   // false; the safe answer is the one you get by not thinking about it.
   pii: z.boolean().optional(),
+  // Opt IN to autonomous CreateProject inside the scoped org (org-scoped act
+  // write tokens minted by an org OWNER only). Omitted = false (ask-mode).
+  canCreateProjects: z.boolean().optional(),
 })
 
 interface CredentialRow {
@@ -75,6 +78,7 @@ interface CredentialRow {
   last_used_at: string | null
   revoked_at: string | null
   pii: boolean | null
+  can_create_projects?: boolean | null
   /** Set for OAuth grants (ChatGPT, Zapier); only the list query reads it. */
   oauth_resource?: string | null
 }
@@ -99,6 +103,7 @@ function toDto(r: CredentialRow) {
     // AQU-1180: surfaced so the token list can mark which tokens see real
     // names — a human auditing their tokens has to be able to tell.
     pii: r.pii === true,
+    canCreateProjects: r.can_create_projects === true,
     // A connected app (OAuth), not a token the user pasted somewhere: the list
     // labels it and offers no agent-setup instructions for it.
     oauth: r.oauth_resource != null,
@@ -107,8 +112,9 @@ function toDto(r: CredentialRow) {
 
 credentials.post("/", authMiddleware, zValidator("json", createSchema), async (c) => {
   const user = c.get("user")
-  const { name, mode, orgId, projectId, expiresAt, pii, access } = c.req.valid("json")
+  const { name, mode, orgId, projectId, expiresAt, pii, canCreateProjects, access } = c.req.valid("json")
   const wantsPii = pii === true
+  const wantsCanCreateProjects = canCreateProjects === true
   const accessValue = access ?? "write"
 
   // AQU-1242: 'act' is a statement about how a commit behaves, so asking for it
@@ -213,6 +219,42 @@ credentials.post("/", authMiddleware, zValidator("json", createSchema), async (c
     }
   }
 
+  // Autonomous CreateProject requires an org-scoped act write credential minted
+  // by an org OWNER — project-scoped, unscoped, ask-mode, read-only, or
+  // non-owner callers are refused explicitly.
+  if (wantsCanCreateProjects) {
+    if (accessValue !== "write" || mode !== "act") {
+      return c.json(
+        {
+          error: "validation_failed",
+          message:
+            "Autonomous project creation requires an act-mode write credential.",
+        },
+        400,
+      )
+    }
+    if (!orgId || projectId) {
+      return c.json(
+        {
+          error: "permission_denied",
+          message:
+            "Autonomous project creation must be scoped to a single organization (not a single project or unscoped).",
+        },
+        403,
+      )
+    }
+    if (scopeLevel === null || scopeLevel < ROLE.OWNER) {
+      return c.json(
+        {
+          error: "permission_denied",
+          message:
+            "Only an owner of this organization can mint a credential that creates projects without per-project approval.",
+        },
+        403,
+      )
+    }
+  }
+
   let expiresAtValue: string | null = null
   if (expiresAt) {
     const ts = new Date(expiresAt).getTime()
@@ -230,10 +272,10 @@ credentials.post("/", authMiddleware, zValidator("json", createSchema), async (c
 
   const row = await c.env.AQUILLA_PG.prepare(
     `INSERT INTO api_credentials
-        (id, user_id, name, token_prefix, token_hash, mode, org_id, project_id, expires_at, pii, access)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, user_id, name, token_prefix, token_hash, mode, org_id, project_id, expires_at, pii, access, can_create_projects)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      RETURNING id, name, mode, access, org_id, project_id, token_prefix,
-               created_at, expires_at, last_used_at, revoked_at, pii`,
+               created_at, expires_at, last_used_at, revoked_at, pii, can_create_projects`,
   )
     .bind(
       id,
@@ -247,6 +289,7 @@ credentials.post("/", authMiddleware, zValidator("json", createSchema), async (c
       expiresAtValue,
       wantsPii,
       accessValue,
+      wantsCanCreateProjects,
     )
     .first<CredentialRow>()
 
@@ -260,7 +303,7 @@ credentials.get("/", authMiddleware, async (c) => {
   const user = c.get("user")
   const result = await c.env.AQUILLA_PG.prepare(
     `SELECT id, name, mode, access, org_id, org_ids, project_id, token_prefix,
-            created_at, expires_at, last_used_at, revoked_at, pii, oauth_resource
+            created_at, expires_at, last_used_at, revoked_at, pii, can_create_projects, oauth_resource
        FROM api_credentials
       WHERE user_id = ?
       ORDER BY created_at DESC`,

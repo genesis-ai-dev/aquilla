@@ -1989,6 +1989,10 @@ CREATE TABLE IF NOT EXISTS api_credentials (
     -- sees stable per-project pseudonyms instead of usernames. Only an OWNER
     -- of the credential's scope may mint one with it on.
     pii          BOOLEAN NOT NULL DEFAULT false,
+    -- 0230: opt-IN autonomous CreateProject inside the credential's scoped org.
+    -- Default false — CreateProject stays ask-mode unless an org OWNER explicitly
+    -- grants this on an org-scoped act write credential.
+    can_create_projects BOOLEAN NOT NULL DEFAULT false,
     -- AQU-1242 (0113): may this token change anything at all? Orthogonal to
     -- `mode`, which is the autonomy dial for writes that ARE permitted. 'read'
     -- makes every write surface answer scope_denied; 'write' (the default, so

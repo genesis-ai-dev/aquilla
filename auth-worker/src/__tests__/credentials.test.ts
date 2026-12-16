@@ -502,3 +502,51 @@ describe("credential scope: platform admin needs elevation (OPS-44)", () => {
     expect(res.status).toBe(201)
   })
 })
+
+describe("POST /api/v2/credentials — canCreateProjects opt-in", () => {
+  beforeEach(async () => {
+    await seedUser(1, "alice")
+    await seedUser(2, "bob")
+    await env.AQUILLA_PG.prepare(
+      "INSERT INTO organizations (id, name, owner_user_id) VALUES (60, 'Rosetta Org', 1)",
+    ).run()
+    await env.AQUILLA_PG.prepare(
+      "INSERT INTO org_members (org_id, user_id, role_level, granted_by) VALUES (60, 1, 700, 1)",
+    ).run()
+    await env.AQUILLA_PG.prepare(
+      "INSERT INTO org_members (org_id, user_id, role_level, granted_by) VALUES (60, 2, 600, 1)",
+    ).run()
+    await seedProject("proj-60", 1, 60)
+  })
+
+  it("allows an org OWNER to mint an org-scoped act write credential with canCreateProjects", async () => {
+    const res = await mint("alice", {
+      name: "rosetta-bot",
+      mode: "act",
+      access: "write",
+      orgId: "60",
+      canCreateProjects: true,
+    })
+    expect(res.status).toBe(201)
+    const body = (await res.json()) as { credential: { canCreateProjects: boolean } }
+    expect(body.credential.canCreateProjects).toBe(true)
+
+    const listRes = await app.request(
+      "/api/v2/credentials",
+      { headers: authHeader(await jwtFor("alice")) },
+      env,
+    )
+    const listed = (await listRes.json()) as { credentials: Array<{ name: string; canCreateProjects: boolean }> }
+    expect(listed.credentials.find((c) => c.name === "rosetta-bot")?.canCreateProjects).toBe(true)
+  })
+
+  it.each([
+    ["org maintainer (non-owner)", "bob", { name: "k", mode: "act", orgId: "60", canCreateProjects: true }, 403],
+    ["ask-mode token", "alice", { name: "k", mode: "ask", orgId: "60", canCreateProjects: true }, 400],
+    ["read-only token", "alice", { name: "k", mode: "ask", access: "read", orgId: "60", canCreateProjects: true }, 400],
+    ["project-scoped token", "alice", { name: "k", mode: "act", projectId: "proj-60", canCreateProjects: true }, 403],
+  ])("rejects canCreateProjects for %s", async (_label, who, payload, expectedStatus) => {
+    const res = await mint(who, payload)
+    expect(res.status).toBe(expectedStatus)
+  })
+})

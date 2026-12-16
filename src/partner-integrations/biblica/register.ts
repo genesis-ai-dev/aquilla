@@ -62,6 +62,9 @@ const biblica: PartnerIntegration = {
     "Reach 4 Life",
     "Equipping Biblical Leaders",
   ],
+  // AQU-2497 (review, Nov 9): the two titles that are a Bible, the ones Bible
+  // Swap is offered for. A Reach 4 Life workbook and an EBL guide are not.
+  bibleEditionProfileIds: [BIBLICA_NOTES_PROFILE_ID, TREASURE_HUNT_PROFILE_ID],
 }
 
 export default biblica

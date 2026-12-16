@@ -207,7 +207,9 @@ export function selectTransportForFile(
         duration,
         ...(virtual.startSec ? { startSec: virtual.startSec } : {}),
         rate: virtual.rate,
-        volume: virtual.volume,
+        // What sounds under the virtual clock is the queue's takes, so the
+        // volume shown is the queue's (the speaker sets that one).
+        volume: queue.progress.volume,
         // Neither of the two non-queue transports can ever be on the
         // audio-first programme clock — that clock only exists inside the
         // queue. (AQU-1747)

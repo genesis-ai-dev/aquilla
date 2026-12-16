@@ -396,6 +396,43 @@ describe("the Station", () => {
     expect(document.activeElement).toBe(document.body)
   })
 
+  // In the Station, Play, then Space twice: with the keyboard on nothing the
+  // first Space is the page's (it plays the timeline, which stops the
+  // Station). The Station must not take the keyboard back when it redraws,
+  // or the second Space, meant to pause the timeline, starts it again.
+  it("leaves the focus alone after a key pressed with the keyboard on nothing", () => {
+    const take = makeTake()
+    openInStation({ fileId: "f1", cellId: "c331", audioId: "t2.webm" })
+    const { rerender } = render(<StationPanel host={makeHost(take)} visible />)
+    const undo = screen.getByTestId("station-undo")
+    undo.focus()
+    undo.blur()
+    fireEvent.keyDown(document.body, { key: " ", code: "Space" })
+    rerender(<StationPanel host={makeHost(take)} visible />)
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  // Review: the Station's own menus are drawn elsewhere on the page; a key
+  // pressed in one is still the Station's, so it keeps the keyboard.
+  it("takes the focus back after a key in one of its menus, drawn elsewhere on the page", () => {
+    const take = makeTake()
+    openInStation({ fileId: "f1", cellId: "c331", audioId: "t2.webm" })
+    const menu = document.createElement("div")
+    menu.setAttribute("role", "menu")
+    document.body.appendChild(menu)
+    try {
+      const { rerender } = render(<StationPanel host={makeHost(take)} visible />)
+      const undo = screen.getByTestId("station-undo")
+      undo.focus()
+      fireEvent.keyDown(menu, { key: "ArrowDown" })
+      undo.blur()
+      rerender(<StationPanel host={makeHost(take)} visible />)
+      expect(document.activeElement).toBe(screen.getByTestId("station"))
+    } finally {
+      menu.remove()
+    }
+  })
+
   it("leaves the focus alone when you move it out of the Station", () => {
     const take = makeTake()
     openInStation({ fileId: "f1", cellId: "c331", audioId: "t2.webm" })

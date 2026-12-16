@@ -28,7 +28,7 @@ vi.mock("@/lib/audio/play-queue", async (importActual) => {
 // `useTransportForFile` is what reports WHO is driving — both stubbed so the
 // speed test can put the bar in the film-driven state without a video element.
 const videoController = vi.hoisted(() => ({ setRate: vi.fn(), setVolume: vi.fn(), pause: vi.fn() }))
-const transportSource = vi.hoisted(() => ({ value: "queue" as "queue" | "video" }))
+const transportSource = vi.hoisted(() => ({ value: "queue" as "queue" | "video" | "virtual" }))
 // AQU-1565 follow-up: what the bar asked the transport, so a test can see the
 // playback source it read from the store.
 const transportArgs = vi.hoisted(() => ({ last: null as null | { playbackSource?: string } }))
@@ -496,6 +496,24 @@ describe("VoicePlaybackBar — the media view's strip", () => {
     expect(screen.getByTestId("transport-volume")).toHaveAttribute("aria-pressed", "true")
     fireEvent.click(screen.getByTestId("transport-volume"))
     expect(screen.getByTestId("transport-volume")).toHaveAttribute("aria-pressed", "false")
+  })
+
+  // On a timed file with no film the virtual clock drives, and the takes are
+  // what you hear: the speaker is the playback's, not a film's.
+  it("on a timed file with no film, the speaker mutes playback, not a film", async () => {
+    const { setQueueVolume } = await import("@/lib/audio/play-queue")
+    transportSource.value = "virtual"
+    try {
+      render(<VoicePlaybackBar variant="strip" cells={[cell()]} projectId="p" session={null} settings={undefined} />)
+      const speaker = screen.getByTestId("transport-volume")
+      expect(speaker).toHaveAttribute("aria-label", "Mute playback")
+      fireEvent.click(speaker)
+      expect(screen.getByTestId("transport-volume")).toHaveAttribute("aria-pressed", "true")
+      expect(screen.getByTestId("transport-volume")).toHaveAttribute("aria-label", "Unmute playback")
+    } finally {
+      transportSource.value = "queue"
+      setQueueVolume(1)
+    }
   })
 
   // AQU-2677 (ETEN 3.2): Play is as big as the Station's (StationTransport's

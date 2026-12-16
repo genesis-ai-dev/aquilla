@@ -7,6 +7,8 @@ import type { Voice } from "@/lib/parsers/types"
 const convertToLibraryVoice = vi.fn()
 const emitCellAudioAttach = vi.fn()
 const emitCellAudioPlace = vi.fn()
+const emitCellAudioGain = vi.fn()
+const emitCellAudioEven = vi.fn()
 const injectOptimisticAudioAttachment = vi.fn()
 const convertElevenLabsSpeech = vi.fn()
 vi.mock("./voice-clone", () => ({ convertToLibraryVoice: (...a: unknown[]) => convertToLibraryVoice(...a) }))
@@ -14,6 +16,8 @@ vi.mock("@/lib/sync/elevenlabs", () => ({ convertElevenLabsSpeech: (...a: unknow
 vi.mock("@/lib/sync/events-emit", () => ({
   emitCellAudioAttach: (...a: unknown[]) => emitCellAudioAttach(...a),
   emitCellAudioPlace: (...a: unknown[]) => emitCellAudioPlace(...a),
+  emitCellAudioGain: (...a: unknown[]) => emitCellAudioGain(...a),
+  emitCellAudioEven: (...a: unknown[]) => emitCellAudioEven(...a),
 }))
 vi.mock("./audio-attachments-bus", () => ({
   injectOptimisticAudioAttachment: (...a: unknown[]) => injectOptimisticAudioAttachment(...a),
@@ -74,6 +78,8 @@ beforeEach(() => {
   convertToLibraryVoice.mockReset()
   emitCellAudioAttach.mockReset().mockResolvedValue("evt-1")
   emitCellAudioPlace.mockReset().mockResolvedValue("evt-place")
+  emitCellAudioGain.mockReset().mockResolvedValue("evt-gain")
+  emitCellAudioEven.mockReset().mockResolvedValue("evt-even")
   injectOptimisticAudioAttachment.mockReset()
 })
 
@@ -492,6 +498,70 @@ describe("changeVoiceForCell", () => {
     convertToLibraryVoice.mockResolvedValue({ audioId: "vc-3-audio-GEN_1_1-9-q", ext: "wav", url: "frontier-audio://vc-3-audio-GEN_1_1-9-q.wav", bytes: 3 })
     await changeVoiceForCell({ projectId: "p1", cell: cell({ startTime: 10, endTime: 14 } as Partial<CellData>), voice: hearth, session, author: "dev" })
     expect(emitCellAudioPlace).not.toHaveBeenCalled()
+  })
+})
+
+// AQU-2274: Change voice keeps what was done to the take, as Remove noise does.
+describe("Change voice keeps the take's edits (AQU-2274)", () => {
+  const conv = { audioId: "vc-7-audio-GEN_1_1-9-q", ext: "wav", url: "frontier-audio://vc-7-audio-GEN_1_1-9-q.wav", bytes: 3 }
+  const NEW = "vc-7-audio-GEN_1_1-9-q.wav"
+
+  it("a whole take: its kept part, volume, fades and evening out", async () => {
+    convertToLibraryVoice.mockResolvedValue(conv)
+    const c = cell({
+      attachments: { "audio-GEN_1_1-1-abc.webm": att({ slot: "recording", label: "Take 1", trimStartMs: 300, trimEndMs: 2100, gainDb: -6, fadeInMs: 40, fadeOutMs: 80, evenTargetLufs: -18 }) },
+    })
+    await changeVoiceForCell({ projectId: "p1", cell: c, voice: hearth, session, author: "dev" })
+    expect(emitCellAudioAttach).toHaveBeenCalledWith(expect.objectContaining({ audioId: NEW, trimStartMs: 300, trimEndMs: 2100 }))
+    expect(emitCellAudioGain).toHaveBeenCalledWith(expect.objectContaining({ audioId: NEW, gainDb: -6, fadeInMs: 40, fadeOutMs: 80 }))
+    expect(emitCellAudioEven).toHaveBeenCalledWith(expect.objectContaining({ audioId: NEW, evenTargetLufs: -18 }))
+    expect(injectOptimisticAudioAttachment).toHaveBeenCalledWith("f1", "GEN 1:1", expect.objectContaining({
+      audioId: NEW, trimStartMs: 300, trimEndMs: 2100, gainDb: -6, fadeInMs: 40, fadeOutMs: 80, evenTargetLufs: -18,
+    }), "evt-1")
+  })
+
+  it("a cut take: re-voiced piece by piece, each with its own window, level and place; a deleted piece stays deleted", async () => {
+    convertToLibraryVoice.mockResolvedValue(conv)
+    const T = "audio-GEN_1_1-1-abc.webm"
+    const P2 = "audio-GEN_1_1-2-def.webm"
+    const P3 = "audio-GEN_1_1-3-ghi.webm"
+    const url = `frontier-audio://${T}`
+    const c = cell({
+      selectedAudioId: T,
+      attachments: {
+        [T]: att({ slot: "recording", label: "Take 1 · 1", url, trimEndMs: 1000, gainDb: -3 }),
+        [P2]: att({ slot: "recording", label: "Take 1 · 2", url, pieceOf: T, trimStartMs: 1000, trimEndMs: 2000, isDeleted: true }),
+        [P3]: att({ slot: "recording", label: "Take 1 · 3", url, pieceOf: T, trimStartMs: 2000, targetOffsetMs: 500, fadeOutMs: 120 }),
+      },
+    })
+    await changeVoiceForCell({ projectId: "p1", cell: c, voice: hearth, session, author: "dev", recordStep: true })
+    expect(convertToLibraryVoice).toHaveBeenCalledTimes(1)
+    expect(emitCellAudioAttach).toHaveBeenCalledTimes(2)
+    expect(emitCellAudioAttach.mock.calls[0][0]).toMatchObject({ audioId: NEW, trimEndMs: 1000, referenceAudioId: T, label: "Take 1 → Hearth · 1" })
+    expect(emitCellAudioAttach.mock.calls[0][0].pieceOf).toBeUndefined()
+    const second = emitCellAudioAttach.mock.calls[1][0]
+    expect(second).toMatchObject({ pieceOf: NEW, trimStartMs: 2000, referenceAudioId: P3, label: "Take 1 → Hearth · 3" })
+    expect(emitCellAudioGain).toHaveBeenCalledWith(expect.objectContaining({ audioId: NEW, gainDb: -3 }))
+    expect(emitCellAudioGain).toHaveBeenCalledWith(expect.objectContaining({ audioId: second.audioId, fadeOutMs: 120 }))
+    expect(emitCellAudioPlace).toHaveBeenCalledWith(expect.objectContaining({ audioId: second.audioId, targetOffsetMs: 500 }))
+  })
+})
+
+describe("Change voice on a take mixing recordings (AQU-2274, review)", () => {
+  it("a piece saved over in the Station has its own recording: the take comes back whole, its windows not reused", async () => {
+    convertToLibraryVoice.mockResolvedValue({ audioId: "vc-8-audio-GEN_1_1-9-q", ext: "wav", url: "frontier-audio://vc-8-audio-GEN_1_1-9-q.wav", bytes: 3 })
+    const T = "audio-GEN_1_1-1-abc.webm"
+    const S = "audio-GEN_1_1-2-stn.wav"
+    const c = cell({
+      selectedAudioId: T,
+      attachments: {
+        [T]: att({ slot: "recording", label: "Take 1 · 1", url: `frontier-audio://${T}`, trimEndMs: 1000 }),
+        [S]: att({ slot: "recording", label: "Take 1 · 2", url: "frontier-audio://station-version.wav", pieceOf: T, trimStartMs: 200, trimEndMs: 3200 }),
+      },
+    })
+    await changeVoiceForCell({ projectId: "p1", cell: c, voice: hearth, session, author: "dev" })
+    expect(emitCellAudioAttach).toHaveBeenCalledTimes(1)
+    expect(emitCellAudioAttach.mock.calls[0][0].pieceOf).toBeUndefined()
   })
 })
 

@@ -236,6 +236,8 @@ export async function saveStationVersion(args: SaveVersionArgs): Promise<SavedVe
               ...(p.pieceOf && p.replacedStretch
                 ? { replaces: p.fromAudioId, stretches: { [audioId]: { ...p.replacedStretch, pieceOf: p.pieceOf } } }
                 : {}),
+              // AQU-2541: the approvals it had, as the take.remove below notes them.
+              ...(p.pieceOf && p.approvedBy ? { replacesApprovedBy: [...p.approvedBy] } : {}),
             },
             { fileId: p.fileId },
           )
@@ -296,7 +298,7 @@ async function measureVersion(
       const r = await loudnessClient().measure([args.samples.slice(a, Math.max(a, b))], args.rate)
       const reading = { loudnessLufs: r.integratedLufs, truePeakDb: r.truePeakDb, loudnessFromMs: p.trimStartMs ?? 0, loudnessToMs: p.trimEndMs }
       const ev = emitCellAudioMeasure({ projectId: args.projectId, fileId: p.fileId, cellId: p.cellId, audioId, durationMs, loudness: reading, ...lane, author: args.author })
-      injectOptimisticAudioTrim(p.fileId, p.cellId, { ...out, ...reading }, ev)
+      injectOptimisticAudioTrim(p.fileId, p.cellId, { ...out, ...reading }, ev, ["loudnessLufs", "truePeakDb", "loudnessFromMs", "loudnessToMs"])
       await ev
     } catch {
       // The fallback: unmeasured, it plays at its own volume.

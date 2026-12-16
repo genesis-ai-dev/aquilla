@@ -525,14 +525,29 @@ function StationOpen({ host, take, target, visible, initialMessage }: OpenProps)
   // (found in the Nov 2 browser check). When the focus was last in the
   // Station and has fallen to nothing, without a press somewhere else on the
   // page, the Station takes it back.
+  //
+  // A key pressed with the keyboard on nothing is a press elsewhere too, as
+  // in the Library (AQU-2525): the page takes it (Space plays the timeline,
+  // which stops the Station), so the Station lets go, and its redraw never
+  // brings the keyboard back — the next Space, meant to pause the timeline,
+  // started the Station again.
   const rootRef = useRef<HTMLDivElement | null>(null)
   const lastFocused = useRef<HTMLElement | null>(null)
   useEffect(() => {
-    const onDown = (e: globalThis.PointerEvent) => {
+    const letGo = (e: Event) => {
       if (!rootRef.current?.contains(e.target as Node)) lastFocused.current = null
     }
-    document.addEventListener("pointerdown", onDown, true)
-    return () => document.removeEventListener("pointerdown", onDown, true)
+    // A key counts only with the keyboard on nothing: the Station's own menus
+    // are drawn elsewhere on the page, and a key in one is still the Station's.
+    const keyOnNothing = (e: Event) => {
+      if (e.target === document.body || e.target === document.documentElement) lastFocused.current = null
+    }
+    document.addEventListener("pointerdown", letGo, true)
+    document.addEventListener("keydown", keyOnNothing, true)
+    return () => {
+      document.removeEventListener("pointerdown", letGo, true)
+      document.removeEventListener("keydown", keyOnNothing, true)
+    }
   }, [])
   useEffect(() => {
     const was = lastFocused.current

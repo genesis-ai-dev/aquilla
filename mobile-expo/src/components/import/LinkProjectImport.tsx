@@ -16,6 +16,7 @@ import { Button, Card, Spinner } from 'heroui-native'
 import { ChevronRight, CloudOff, FolderKanban, Link2, TriangleAlert } from 'lucide-react-native'
 import { useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
+import { sourceLink } from '../../data/projectSetup'
 import { aRole, atLeast, type FileSummary, type ProjectSummary } from '../../data/server'
 import { useSession } from '../../state/app'
 import { Icon } from '../Icon'
@@ -30,6 +31,11 @@ const STEPS = ['Project', 'Check', 'Done'] as const
 
 export const LINK_NEEDS_LEAD = 'Sharing another project’s source needs Project lead on this project.'
 
+/** A project already following another's source can't take a second one (the website hides this import then too). */
+export function alreadyLinkedWords(linkedName: string): string {
+  return `This project already shares ${linkedName}’s source. To share a different one, unlink it first in Project settings → Source project.`
+}
+
 export function LinkProjectImport({ projectId, onBack }: { projectId: string; onBack: () => void }) {
   const session = useSession()
   const [step, setStep] = useState(0)
@@ -41,6 +47,9 @@ export function LinkProjectImport({ projectId, onBack }: { projectId: string; on
   const name = me?.name ?? ''
   const isLead = !!me && atLeast(me.role, 'project_lead')
   const files = useLoad(`link:files:${upstream?.id ?? ''}`, () => (upstream ? session.server.projectFiles(upstream.id) : Promise.resolve([] as FileSummary[])))
+  // Whether it already follows another project's source, read before anything is chosen (the website's alreadyLinked)
+  const existing = useLoad(`link:existing:${projectId}`, () => sourceLink(session.server, projectId))
+  const linkedTo = existing.data ? (session.projectById(existing.data)?.name ?? 'another project') : undefined
 
   const back = () => (step === 0 || step === 2 ? onBack() : setStep(step - 1))
   useHardwareBack(!busy, back)
@@ -86,6 +95,14 @@ export function LinkProjectImport({ projectId, onBack }: { projectId: string; on
         <View className="px-4 pt-2">
           <Hint>{`${LINK_NEEDS_LEAD} You’re ${me ? aRole(me.role) : 'not a member'} here.`}</Hint>
         </View>
+      </View>
+    )
+
+  if (step < 2 && (linkedTo || (existing.data === undefined && !existing.error)))
+    return (
+      <View className="flex-1 bg-background">
+        {header}
+        <View className="px-4 pt-2">{linkedTo ? <Hint icon={Link2}>{alreadyLinkedWords(linkedTo)}</Hint> : <Spinner size="sm" />}</View>
       </View>
     )
 

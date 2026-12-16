@@ -52,6 +52,28 @@ export async function pickFiles(types: string[], multiple: boolean, readText = t
   return out
 }
 
+/** A picked file's words (UTF-8), or undefined when this build can't read files. */
+export async function readText(uri: string): Promise<string | undefined> {
+  const fs = load<Fs>(() => require('expo-file-system'))
+  if (!fs) return undefined
+  try {
+    return await new fs.File(uri).text()
+  } catch {
+    return undefined
+  }
+}
+
+/** A picked file's bytes (Word, a .zip), or undefined when this build can't read files. */
+export async function readBytes(uri: string): Promise<Uint8Array | undefined> {
+  const fs = load<Fs>(() => require('expo-file-system'))
+  if (!fs) return undefined
+  try {
+    return await new fs.File(uri).bytes()
+  } catch {
+    return undefined
+  }
+}
+
 /** A file path (no file:// scheme), for the native audio module that copies and uploads from paths. */
 export function pathOf(uri: string) {
   return decodeURI(uri.replace(/^file:\/\//, ''))
@@ -59,9 +81,9 @@ export function pathOf(uri: string) {
 
 /**
  * Hands a made file to the phone's share sheet (Save to Files, Drive, email, a chat). Without the share module, the
- * words themselves are shared. Resolves false when nothing could be shared.
+ * words themselves are shared (a binary file, such as Word's, can't be). Resolves false when nothing could be shared.
  */
-export async function shareFile(fileName: string, contents: string, mimeType: string, title?: string): Promise<boolean> {
+export async function shareFile(fileName: string, contents: string | Uint8Array, mimeType: string, title?: string): Promise<boolean> {
   const fs = load<Fs>(() => require('expo-file-system'))
   const sharing = load<Sharing>(() => require('expo-sharing'))
   if (fs && sharing) {
@@ -78,6 +100,7 @@ export async function shareFile(fileName: string, contents: string, mimeType: st
       // falls through to sharing the words
     }
   }
+  if (typeof contents !== 'string') return false
   try {
     await Share.share({ message: contents, title: title ?? fileName })
     return true

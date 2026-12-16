@@ -24,6 +24,11 @@ export type CellRow = {
   hidden?: boolean
   /** The cell's extra fields; `cast_name` is who speaks it. */
   metadata?: Record<string, unknown> | null
+  /** The rich-text variant (formatting), when the cell has one; read by Export's More formats. */
+  valueHtml?: string | null
+  /** Cue start and end in milliseconds (subtitle files). */
+  startMs?: number | null
+  endMs?: number | null
 }
 
 /** A cell's speaker (metadata.cast_name), from either side. */

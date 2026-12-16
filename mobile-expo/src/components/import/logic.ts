@@ -3,7 +3,9 @@
 // plays when two land on one line. Tested in tests/importFlow.test.ts.
 
 import { parseScriptureReference } from '@/lib/scripture-reference'
-import type { Match, Matched } from '../../data/importText'
+import { readTranslation, type Match, type Matched, type ReadFile } from '../../data/importText'
+import { sourceFileOf } from '../../data/server'
+import { importFileOf, parseSource, sourceTypeOf, type ImportFile, type ParsedSource } from '../../data/sourceParse'
 import { clashes, type RecMatch } from '../../data/importAudio'
 
 export type ImportKind = 'source' | 'translation' | 'recordings'
@@ -91,3 +93,46 @@ export function keepOrder(matches: RecMatch[], plays: Record<string, number>): n
 }
 
 export { plural } from '../../data/words'
+
+// ---- New source text read by the website's importers (Dec 16)
+
+/**
+ * What a picked or pasted source became: files read by the website's importers, or verses the phone read from plain
+ * "1:1 words" text (or USFM with no \id line), which still need their book named.
+ */
+export type PickedSource =
+  | { kind: 'files'; label: string; size: number; files: ParsedSource[] }
+  | { kind: 'verses'; label: string; size: number; read: ReadFile }
+
+/**
+ * Reads a source the website's way where the website has an importer. Plain text with verse numbers ("1:1 words")
+ * and USFM with no \id line keep the phone's own reader, as before, so the person names the book.
+ */
+export async function readPickedSource(name: string, f: { text?: string; bytes?: Uint8Array; size: number }): Promise<PickedSource> {
+  const text = f.text ?? ''
+  const pasted = name === PASTED
+  const type = pasted ? (/\\id\s/.test(text) ? 'usfm' : 'txt') : sourceTypeOf(name)
+  if ((type === 'usfm' && !/\\id\s/.test(text)) || type === 'txt') {
+    const read = readTranslation(pasted ? PASTED : name, text)
+    if (read.verses.length) return { kind: 'verses', label: name, size: f.size, read }
+  }
+  const files = await parseSource({ name: pasted ? `${PASTED}.${type === 'usfm' ? 'usfm' : 'txt'}` : name, text, bytes: f.bytes })
+  return { kind: 'files', label: name, size: f.size, files }
+}
+
+/** The new files to send: the importers' files as the website's cells, or the phone's verses under the named book. */
+export function filesToSend(p: PickedSource, book: string): ImportFile[] {
+  if (p.kind === 'files') return p.files.map(importFileOf)
+  return [sourceFileOf({ name: sourceFileName(p.label, book), bookCode: book, format: p.read.format, verses: p.read.verses })]
+}
+
+/** Lines in all of it, for the Import button. */
+export function pickedLines(p: PickedSource): number {
+  return p.kind === 'files' ? p.files.reduce((n, f) => n + f.strings.length, 0) : p.read.verses.length
+}
+
+/** Plain words for a parsed file's format. */
+export function formatName(t: string): string {
+  const names: Record<string, string> = { usfm: 'Scripture (USFM)', docx: 'Word document', srt: 'Subtitles (SRT)', vtt: 'Subtitles (WebVTT)', sbv: 'Subtitles (SBV)', txt: 'Plain text', md: 'Markdown', csv: 'Spreadsheet (CSV)', tsv: 'Spreadsheet (TSV)', json: 'JSON', po: 'PO strings', properties: 'Properties strings', obs: 'Open Bible Stories', helloao: 'Published Bible' }
+  return names[t] ?? t.toUpperCase()
+}

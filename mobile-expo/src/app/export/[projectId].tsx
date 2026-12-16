@@ -6,7 +6,8 @@
 // what goes in (only validated lines, which chapters), a note when unvalidated lines are included, and one button at
 // the bottom that opens the phone's share sheet with the file and its size (q223). Everything is made on the phone
 // from the downloaded project, so it works offline. USFM is one book per file, so the whole project comes as one
-// file only in the formats that can hold several.
+// file only in the formats that can hold several. More formats (Word, subtitles, XLIFF and the rest) are made by the
+// website's own exporters, one file at a time (data/exportMore.ts); the original USFM by the server's exporter.
 //
 // Params: projectId, and optionally fileId to start with that file chosen.
 
@@ -22,6 +23,8 @@ import { RadioCard, useChoice } from '../../components/settings/parts'
 import { notify } from '../../components/toast'
 import { sizeWords } from '../../data/audio'
 import { byteSize, exportFile, type ExportedFile, type ExportFormat } from '../../data/export'
+import { cellsForExport, exportBaseName, makeMore, MORE_FORMATS, MORE_ON_COMPUTER, moreFormat, type MadeFile, type MoreFormat } from '../../data/exportMore'
+import { zipFiles } from '../../data/zip'
 import type { ProjectStore } from '../../data/store'
 import { fileTitle, lineState, type Line } from '../../data/types'
 import { shareFile } from '../../platform/files'
@@ -35,6 +38,8 @@ const FORMATS: { id: ExportFormat; name: string; sub: string; whole: boolean }[]
 ]
 
 type Scope = 'file' | 'project'
+/** The four made from the phone's copy, or one of More formats. */
+type Chosen = ExportFormat | 'more'
 
 export default function ExportPage() {
   const { projectId, fileId: startFile } = useLocalSearchParams<{ projectId: string; fileId?: string }>()
@@ -76,16 +81,20 @@ function Export({ store, name, startFile }: { store: ProjectStore; name: string;
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const choice = useChoice()
+  const session = useSession()
   const files = Object.values(store.project.files)
   const [scope, setScope] = useState<Scope>('file')
   const [fileId, setFileId] = useState(startFile)
-  const [format, setFormat] = useState<ExportFormat>('usfm')
+  const [format, setFormat] = useState<Chosen>('usfm')
+  const [more, setMore] = useState<MoreFormat>('docx')
   const [onlyValidated, setOnlyValidated] = useState(false)
   const [chapters, setChapters] = useState<'all' | string>('all')
   const [sharing, setSharing] = useState(false)
   const file = store.project.files[fileId] ?? files[0]!
-  const chosen = FORMATS.find((f) => f.id === format)!
-  const wholeOk = scope === 'file' || chosen.whole
+  const isMore = format === 'more'
+  const chosen = FORMATS.find((f) => f.id === format)
+  const moreInfo = moreFormat(more)
+  const wholeOk = scope === 'file' || (chosen?.whole ?? false)
   const inScope = scope === 'file' ? [file.id] : files.map((f) => f.id)
 
   // Each file's lines come down after the file list: the ones this export needs are asked for now
@@ -107,10 +116,10 @@ function Export({ store, name, startFile }: { store: ProjectStore; name: string;
     chapters: chapterIdsOf(fid).map((id) => ({ chapter: store.chapter(id), lines: store.chapterLines(id).map(keep) })),
   })
   let made: ExportedFile | undefined
-  if (wholeOk && !loading && !failed) {
-    if (scope === 'file') made = exportFile(sourceOf(file.id), format)
+  if (chosen && wholeOk && !loading && !failed) {
+    if (scope === 'file') made = exportFile(sourceOf(file.id), chosen.id)
     else {
-      const parts = files.map((f) => exportFile(sourceOf(f.id), format))
+      const parts = files.map((f) => exportFile(sourceOf(f.id), chosen.id))
       const ext = parts[0]!.fileName.split('.').pop()
       const base = name.replace(/[^\p{L}\p{N} _-]+/gu, '').trim().replace(/\s+/g, '-') || 'Project'
       made = { fileName: `${base}.${ext}`, mimeType: parts[0]!.mimeType, contents: parts.map((x) => x.contents).join('\n\n') }
@@ -124,7 +133,46 @@ function Export({ store, name, startFile }: { store: ProjectStore; name: string;
       unvalidated += s.total - s.validated - s.empty
     }
 
+  // More formats are made when Share is pressed: some need the server (timings, or the original USFM)
+  const shareMore = async () => {
+    if (sharing) return
+    setSharing(true)
+    const title = `${fileTitle(file)}, ${file.targetLanguage}`
+    const base = exportBaseName(fileTitle(file), file.targetLanguage) + (chapters !== 'all' ? `-${store.chapter(chapters).number}` : '')
+    try {
+      let out: MadeFile
+      if (moreInfo.server) {
+        if (!session.canReach || !session.server.exportSourceFile) throw new Error('The original USFM is made by the server: this needs a connection.')
+        const chapter = chapters !== 'all' ? store.chapter(chapters).number : undefined
+        out = { fileName: `${base}.SFM`, mimeType: moreInfo.mime, text: await session.server.exportSourceFile(store.project.id, file.id, { validatedOnly: onlyValidated, chapter }) }
+      } else {
+        // The server's rows bring timings and formatting; without a connection the phone's own lines still make the file
+        const fromServer = !!session.server.fileRows
+        const rows = fromServer && session.canReach ? await session.server.fileRows!(store.project.id, file.id).catch(() => undefined) : undefined
+        if (moreInfo.timed && fromServer && !rows) throw new Error('Subtitles need a connection: their timings are read from the server.')
+        const lines = chapterIdsOf(file.id).flatMap((c) => store.chapterLines(c))
+        out = await makeMore(more as Exclude<MoreFormat, 'usfm-original'>, cellsForExport(file.id, lines, rows), {
+          baseName: base,
+          fileTitle: fileTitle(file),
+          file,
+          validatedOnly: onlyValidated,
+          zip: zipFiles,
+        })
+      }
+      if (!(await shareFile(out.fileName, out.text ?? out.bytes!, out.mimeType, title))) notify('Couldn’t open the phone’s share sheet.')
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'The file couldn’t be made.')
+    } finally {
+      setSharing(false)
+    }
+  }
+  const pickMore = () =>
+    choice.open({ title: 'More formats', value: isMore ? more : undefined, options: [...MORE_FORMATS.map((f) => ({ key: f.id as string, label: f.name, sub: f.sub })), { key: 'computer', label: 'InDesign, PDF, audio', sub: 'Made on a computer', disabledWhy: MORE_ON_COMPUTER }] }, (k) => {
+      setMore(k as MoreFormat)
+      setFormat('more')
+    })
   const share = async () => {
+    if (isMore) return shareMore()
     if (!made || sharing) return
     setSharing(true)
     const ok = await shareFile(made.fileName, made.contents, made.mimeType, scope === 'file' ? `${fileTitle(file)}, ${file.targetLanguage}` : name)
@@ -162,15 +210,25 @@ function Export({ store, name, startFile }: { store: ProjectStore; name: string;
         ) : null}
         <View className="gap-1.5">
           <GroupLabel>Format</GroupLabel>
-          <RadioCard
+          <RadioCard<Chosen>
             value={format}
-            options={FORMATS.map((f) => ({ key: f.id, label: f.name, sub: f.sub, disabledWhy: scope === 'project' && !f.whole ? 'USFM is one book per file: export each book from This file.' : undefined }))}
-            onChange={setFormat}
+            options={[
+              ...FORMATS.map((f) => ({ key: f.id as Chosen, label: f.name, sub: f.sub, disabledWhy: scope === 'project' && !f.whole ? 'USFM is one book per file: export each book from This file.' : undefined })),
+              {
+                key: 'more' as Chosen,
+                label: isMore ? moreInfo.name : 'More formats',
+                sub: isMore ? moreInfo.sub : 'Word, subtitles, XLIFF and the rest',
+                disabledWhy: scope === 'project' ? 'More formats are made one file at a time on a phone: choose This file.' : undefined,
+              },
+            ]}
+            onChange={(k) => (k === 'more' ? pickMore() : setFormat(k))}
           />
         </View>
-        <Group>
-          <Row icon={LayoutGrid} title="More formats" sub="Word, subtitles, IDML and the rest" disabledWhy="The other formats are made by the server’s exporters, on a computer." />
-        </Group>
+        {isMore && scope === 'file' ? (
+          <Group>
+            <Row icon={LayoutGrid} title="Format" right={moreInfo.name} next onPress={pickMore} />
+          </Group>
+        ) : null}
         <Group label="What goes in">
           <SwitchRow title="Only validated lines" sub={onlyValidated ? 'Other lines go out empty' : 'All lines, checked or not'} value={onlyValidated} onChange={setOnlyValidated} />
           {scope === 'file' ? <Row title="Chapters" right={chapters === 'all' ? 'All' : store.chapter(chapters).title} next onPress={pickChapters} /> : null}
@@ -185,14 +243,23 @@ function Export({ store, name, startFile }: { store: ProjectStore; name: string;
             />
           </Group>
         ) : null}
-        {!wholeOk ? <Hint icon={Info}>USFM holds one book per file. Choose This file, or another format for the whole project.</Hint> : null}
+        {!wholeOk && !isMore ? <Hint icon={Info}>USFM holds one book per file. Choose This file, or another format for the whole project.</Hint> : null}
+        {isMore && scope === 'project' ? <Hint icon={Info}>More formats are made one file at a time on a phone. Choose This file.</Hint> : null}
+        {isMore && scope === 'file' && (moreInfo.server || moreInfo.timed) && !session.canReach && session.server.kind === 'http' ? <Hint icon={CloudOff}>{moreInfo.server ? 'The server makes this one: it needs a connection.' : 'Subtitle timings come from the server: this needs a connection.'}</Hint> : null}
         {failed && failed.kind === 'failed' ? <Hint icon={CloudOff}>{failed.message}</Hint> : null}
       </ScrollBody>
       <View className="flex-row border-t border-border bg-background px-4 pt-3" style={{ paddingBottom: insets.bottom + 12 }}>
-        <Button size="lg" className="flex-1" isDisabled={!made || sharing} onPress={() => void share()}>
-          {loading || sharing ? <Spinner size="sm" /> : <Icon icon={Share2} size={18} tone="accent-foreground" />}
-          <Button.Label>{loading ? 'Getting the lines…' : made ? `Share about ${sizeWords(bytes)}` : failed ? 'Lines not on this phone' : 'Choose another format'}</Button.Label>
-        </Button>
+        {isMore ? (
+          <Button size="lg" className="flex-1" isDisabled={sharing || loading || !!failed || scope === 'project'} onPress={() => void share()}>
+            {loading || sharing ? <Spinner size="sm" /> : <Icon icon={Share2} size={18} tone="accent-foreground" />}
+            <Button.Label>{loading ? 'Getting the lines…' : sharing ? 'Making the file…' : scope === 'project' ? 'Choose This file' : `Share as ${moreInfo.ext.toUpperCase()}`}</Button.Label>
+          </Button>
+        ) : (
+          <Button size="lg" className="flex-1" isDisabled={!made || sharing} onPress={() => void share()}>
+            {loading || sharing ? <Spinner size="sm" /> : <Icon icon={Share2} size={18} tone="accent-foreground" />}
+            <Button.Label>{loading ? 'Getting the lines…' : made ? `Share about ${sizeWords(bytes)}` : failed ? 'Lines not on this phone' : 'Choose another format'}</Button.Label>
+          </Button>
+        )}
       </View>
       {choice.sheet}
     </View>

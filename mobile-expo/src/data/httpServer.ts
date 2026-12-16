@@ -32,6 +32,8 @@ import {
   type Session,
 } from './server'
 import type { KeyValueStorage } from './storage'
+import type { ImportFile } from './sourceParse'
+import { sourceFileOf } from './server'
 import type { AudioTransport, FileLines, PushResult, ServerLine, SyncTransport } from './transport'
 import { HttpAudioTransport } from './httpAudio'
 import type { FileInfo, Line, OutboxEntry, Person, ProjectData, ProjectPolicy } from './types'
@@ -328,10 +330,18 @@ export class HttpServer implements AppServer {
   }
 
   async importSource(projectId: string, file: NewSourceFile, storage?: KeyValueStorage): Promise<{ fileId: string; count: number }> {
+    return this.importFile(projectId, sourceFileOf(file), storage)
+  }
+
+  /**
+   * A new source file, as the website's import makes it: file.create, then a source.cell.create per line chained by
+   * anchor, carrying the website's cell fields (formatting, reference, timing, paragraph start, import record).
+   */
+  async importFile(projectId: string, file: ImportFile, storage?: KeyValueStorage): Promise<{ fileId: string; count: number }> {
     const me = this.username || 'unknown'
     // One import attempt keeps its file id, cell ids and event ids until it has gone through: trying again after a
     // dropped connection resends the same events (the server keeps each once) into the same file, never a second one
-    const key = `${IMPORT_KEY}:${projectId}:${hash53(`${me}|${file.name}|${file.bookCode}|${JSON.stringify(file.verses)}`, 3).toString(36)}`
+    const key = `${IMPORT_KEY}:${projectId}:${hash53(`${me}|${file.name}|${file.bookCode ?? ''}|${file.fileType}|${JSON.stringify(file.cells.map((c) => [c.value, c.canonicalRef, c.startMs]))}`, 3).toString(36)}`
     let attempt: { fileId: string; at: number } | undefined
     try {
       attempt = JSON.parse(storage?.get(key) ?? 'null') ?? undefined
@@ -345,11 +355,20 @@ export class HttpServer implements AppServer {
     const { fileId, at: now } = attempt
     let n = 0
     const ev = (kind: string, cellId: string | null, payload: Record<string, unknown>) => ({ id: stableId(now, `${fileId}|event|${n++}`), schemaVersion: 1, kind, projectId, fileId, cellId, parentId: null, author: me, payload, clientTs: now })
-    const events: ReturnType<typeof ev>[] = [ev('file.create', null, { name: file.name, fileType: file.format === 'usfm' ? 'usfm' : 'txt' })]
+    const events: ReturnType<typeof ev>[] = [
+      ev('file.create', null, {
+        name: file.name,
+        fileType: file.fileType,
+        importFormat: file.fileType,
+        orderedBy: file.orderedBy,
+        ...(file.bookCode ? { bookCode: file.bookCode } : {}),
+        ...(file.corpusMarker ? { corpusMarker: file.corpusMarker } : {}),
+      }),
+    ]
     let anchor: string | null = null
-    for (const [i, v] of file.verses.entries()) {
+    for (const [i, c] of file.cells.entries()) {
       const cellId = stableId(now, `${fileId}|cell|${i}`)
-      events.push(ev('source.cell.create', cellId, { cellId, anchorCellId: anchor, value: v.text, type: 'verse', canonicalRef: `${file.bookCode} ${v.chapter}:${v.verse}` }))
+      events.push(ev('source.cell.create', cellId, { cellId, anchorCellId: anchor, sequenceIndex: i, ...c }))
       anchor = cellId
     }
     const token = await this.syncToken(projectId, fileId)
@@ -361,7 +380,43 @@ export class HttpServer implements AppServer {
       if (bad) throw new ServerError(i === 0 ? `The server didn’t take the new file (${bad.reason ?? 'refused'}).` : `Only part of the file came in (${bad.reason ?? 'refused'}). Delete it on a computer and try again.`, 'refused', 409)
     }
     storage?.remove(key)
-    return { fileId, count: file.verses.length }
+    return { fileId, count: file.cells.length }
+  }
+
+  /**
+   * Another project's source, shared into this one and kept up to date (the website's "From another project", auth
+   * worker POST /api/v2/projects/:id/link-source, live, consuming the upstream's source). Its files are added beside
+   * this project's own; nothing here is replaced. When the server's first copy didn't run, the link is synced once
+   * (the website's triggerLinkSync). Resolves whether the files came in.
+   */
+  async linkSource(projectId: string, sourceProjectId: string): Promise<{ filesIn: boolean }> {
+    let r: { data: { seeded?: boolean } }
+    try {
+      r = await request<{ seeded?: boolean }>(`${this.identityBase}/api/v2/projects/${encodeURIComponent(projectId)}/link-source`, {
+        method: 'POST',
+        token: this.token,
+        body: { sourceProjectId, mode: 'live', consumes: 'source' },
+        retries: 0,
+        timeoutMs: 60_000,
+      })
+    } catch (e) {
+      if (e instanceof ServerError && e.status === 403) throw new ServerError('Sharing a source needs Project lead on this project, and access to the other one.', 'refused', 403)
+      if (e instanceof ServerError && e.status === 409) throw new ServerError(e.message || 'Those two projects would share each other’s source in a circle.', 'refused', 409)
+      throw e
+    }
+    if (r.data.seeded !== false) return { filesIn: true }
+    return { filesIn: await this.syncLink(projectId) }
+  }
+
+  /** Runs a linked source's sync (the sync worker's POST /link/sync); false when it didn't run. */
+  async syncLink(projectId: string): Promise<boolean> {
+    try {
+      const token = await this.syncToken(projectId, '__project__')
+      await request(`${this.syncBase}/api/v1/projects/${encodeURIComponent(projectId)}/link/sync`, { method: 'POST', token, retries: 1, timeoutMs: 60_000 })
+      return true
+    } catch {
+      return false
+    }
   }
 
   // ---------------------------------------------------------------- sync tokens
@@ -408,6 +463,27 @@ export class HttpServer implements AppServer {
       cursor = r.data.nextCursor
     } while (cursor && out.length < 5000)
     return out
+  }
+
+  async fileRows(projectId: string, fileId: string): Promise<CellRow[]> {
+    return (await this.fileCells(projectId, fileId)).rows
+  }
+
+  /** The sync worker's USFM exporter, with the token the website asks for (one minted for the file). */
+  async exportSourceFile(projectId: string, fileId: string, o: { validatedOnly: boolean; chapter?: number }): Promise<string> {
+    const token = await this.syncToken(projectId, fileId)
+    const q = new URLSearchParams()
+    if (o.validatedOnly) q.set('validated', '1')
+    if (o.chapter !== undefined) q.set('chapter', String(o.chapter))
+    const qs = q.toString()
+    try {
+      const r = await request<unknown>(`${this.syncBase}/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/source${qs ? `?${qs}` : ''}`, { token, timeoutMs: 45_000 })
+      return typeof r.data === 'string' ? r.data : JSON.stringify(r.data)
+    } catch (e) {
+      // 404: the file was imported without its original (an older import, or one made on a phone)
+      if (e instanceof ServerError && e.status === 404) throw new ServerError('The server has no uploaded USFM for this file, so it can’t write the translation back into it. Choose USFM above for a new book file.', 'refused', 404)
+      throw e
+    }
   }
 
   /** Every cell of a file (paired source and target rows), page by page. */

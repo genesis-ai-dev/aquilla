@@ -149,6 +149,8 @@ export interface AppServer {
   /** Makes a new source file from verses read on the phone (q222). Lines arrive in order, chapter by chapter. */
   /** `storage` keeps an unfinished import's ids, so trying again carries on into the same file instead of a second one. */
   importSource(projectId: string, file: NewSourceFile, storage?: KeyValueStorage): Promise<{ fileId: string; count: number }>
+  /** A new source file read by the website's importers (data/sourceParse.ts), with the website's cell fields. */
+  importFile(projectId: string, file: import('./sourceParse').ImportFile, storage?: KeyValueStorage): Promise<{ fileId: string; count: number }>
 
   /** Each file's progress, for Home's bars and a project's file list, without downloading the lines. */
   projectFiles(projectId: string): Promise<FileSummary[]>
@@ -172,6 +174,17 @@ export interface AppServer {
    * computer reaches the phone without downloading the project again. Optional: the sample's rules don't change.
    */
   projectRules?(projectId: string): Promise<ProjectRules>
+  /** The server's rows for one file, as the website reads them (Export's More formats takes timings and formatting from them). */
+  fileRows?(projectId: string, fileId: string): Promise<import('./cells').CellRow[]>
+  /**
+   * The server's own USFM exporter (the sync worker's GET /files/:id/source, the website's "Download <file>"): the
+   * uploaded book with the translation written into its markup. `chapter` cuts one chapter out.
+   */
+  /** Shares another project's source into this one, kept up to date (the website's "From another project"). */
+  linkSource?(projectId: string, sourceProjectId: string): Promise<{ filesIn: boolean }>
+  /** Brings a linked source's files in again (when the first copy didn't arrive). */
+  syncLink?(projectId: string): Promise<boolean>
+  exportSourceFile?(projectId: string, fileId: string, o: { validatedOnly: boolean; chapter?: number }): Promise<string>
 }
 
 /** Role names as people read them (q221: each also says in one line what it lets someone do). */
@@ -219,6 +232,17 @@ export function aRole(role: Role) {
 export const DELIVERS_NAME: Record<Delivers, string> = { text: 'Text', audio: 'Audio', both: 'Text and audio' }
 
 export type NewSourceFile = { name: string; bookCode: string; format: 'usfm' | 'text'; verses: { chapter: number; verse: number; text: string }[] }
+
+/** Verses read on the phone ("1:1 words" text) as a new file's cells. */
+export function sourceFileOf(file: NewSourceFile): import('./sourceParse').ImportFile {
+  return {
+    name: file.name,
+    fileType: file.format === 'usfm' ? 'usfm' : 'txt',
+    bookCode: file.bookCode,
+    orderedBy: 'sequence',
+    cells: file.verses.map((v) => ({ value: v.text, type: 'verse', canonicalRef: `${file.bookCode} ${v.chapter}:${v.verse}` })),
+  }
+}
 
 /** What projectRules() reads. */
 export type ProjectRules = {

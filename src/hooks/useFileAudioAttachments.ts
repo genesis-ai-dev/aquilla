@@ -29,6 +29,8 @@ import {
   shadowInLane,
   subscribeAudioAttachments,
   subscribeOptimisticAudioAttachment,
+  pickEditFields,
+  type AttachmentEditField,
   type OptimisticShadow,
 } from "@/lib/audio/audio-attachments-bus"
 import { getOutboxRecords, subscribeToOutbox } from "@/lib/sync/outbox"
@@ -156,7 +158,11 @@ function applyShadow(
     // empties — nothing is auto-promoted in its place.
     return withProjections({ ...base, attachments, selectedBySlot })
   }
-  const att = shadow.att
+  // AQU-2540: an edit paints only what it changed, over the take as it reads
+  // now. With no such take on the read (another lane's, not read yet), the
+  // overlay's own copy is all there is.
+  const live = shadow.fields ? base.attachments[shadow.att.audioId] : undefined
+  const att = live && shadow.fields ? { ...live, ...pickEditFields(shadow.att, shadow.fields) } : shadow.att
   // AQU-2733 review: what the transcription heard and the AI-cleanup mark are
   // the server's (or a words overlay's) to say, never this copy's. A trim,
   // move or cut copies the whole take as it was when the write left; if that
@@ -253,14 +259,16 @@ function shadowConfirmed(entry: CellAudioEntry | undefined, shadow: OptimisticSh
     return audioVoteOf(server, shadow.username) === shadow.vote
   }
   if (!entry) return false
-  const att = shadow.att
-  const server = entry.attachments[att.audioId]
+  // AQU-2540: an edit is confirmed by the fields it changed, and only those.
+  const att = shadow.fields ? (pickEditFields(shadow.att, shadow.fields) as AudioAttachmentOut) : shadow.att
+  const server = entry.attachments[shadow.att.audioId]
   if (!server) return false
   if (shadow.claimsSelection) {
     if (slotSelections(entry)[att.slot] !== att.audioId) return false
   }
-  if ((server.trimStartMs ?? null) !== (att.trimStartMs ?? null)) return false
-  if ((server.trimEndMs ?? null) !== (att.trimEndMs ?? null)) return false
+  const edits = (f: AttachmentEditField) => !shadow.fields || shadow.fields.includes(f)
+  if (edits("trimStartMs") && (server.trimStartMs ?? null) !== (att.trimStartMs ?? null)) return false
+  if (edits("trimEndMs") && (server.trimEndMs ?? null) !== (att.trimEndMs ?? null)) return false
   // A duration-bearing overlay (a fresh take, or the heal re-attach) is NOT
   // confirmed by a server row that still lacks it — otherwise the chip snaps
   // back to fallback width the moment the read lands.

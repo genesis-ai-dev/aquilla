@@ -357,8 +357,15 @@ async function uploadOnce(
         // upload is not given up for it while the browser says it is offline.
         // With the browser saying it is online, it gives up after a while.
         inFlight = 0
+        // The browser says it is offline: say so at once and wait for it to
+        // be back (no quick tries, which only waited unseen).
+        if (browserOffline()) {
+          setWaiting(true)
+          await waitForConnection(args.signal)
+          continue
+        }
         networkTries += 1
-        if (!browserOffline()) onlineFailures += 1
+        onlineFailures += 1
         if (onlineFailures >= MAX_ONLINE_NETWORK_TRIES) {
           setWaiting(false)
           throw lastError

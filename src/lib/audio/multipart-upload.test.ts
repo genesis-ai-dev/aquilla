@@ -508,6 +508,38 @@ describe("uploadCellAudioMultipart: the end of a weak-network upload (review)", 
     expect(inner.calls.some((c) => c.phase === "abort")).toBe(true)
   })
 
+  it("with the browser offline, it says it is waiting at once, waits, and sends the part again when back", async () => {
+    const inner = makeServer()
+    let online = true
+    vi.spyOn(globalThis.navigator, "onLine", "get").mockImplementation(() => online)
+    let part2 = 0
+    const fetchFn = (async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input)
+      if (url.searchParams.get("multipart") === "part" && url.searchParams.get("partNumber") === "2") {
+        part2 += 1
+        if (part2 === 1) {
+          online = false
+          throw new TypeError("Failed to fetch")
+        }
+      }
+      return (inner.fetchFn as unknown as typeof fetch)(input, init)
+    }) as unknown as typeof fetch
+    const seen: boolean[] = []
+    let waitedWhileShown = false
+    const result = await uploadCellAudioMultipart({
+      ...baseArgs(tenBytes()),
+      fetchFn,
+      resumeStore: null,
+      onProgress: (p) => seen.push(p.waiting),
+      waitForConnection: async () => { waitedWhileShown = seen.at(-1) === true; online = true },
+    })
+    expect(result.sizeBytes).toBe(10)
+    expect(waitedWhileShown).toBe(true)
+    expect(part2).toBe(2)
+    expect(seen.at(-1)).toBe(false)
+    vi.restoreAllMocks()
+  })
+
   it("the amount sent never goes back when a part is sent again", async () => {
     const inner = makeServer()
     let dropped = false

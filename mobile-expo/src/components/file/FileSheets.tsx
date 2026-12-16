@@ -42,9 +42,11 @@ import { Sheet, useSteps } from '../Sheet'
 import { SyncStatus } from '../SyncStatus'
 import { notify, report } from '../toast'
 import { copyLines, plural } from './copy'
+import { EndPicker, MilestoneForm, MilestoneList, saveMilestone } from './Milestones'
+import { useTextWork } from '../../state/textWork'
 
 export type FileSheetKind = 'chapters' | 'menu' | 'undo' | 'selection'
-type Step = FileSheetKind | 'settings'
+type Step = FileSheetKind | 'settings' | 'milestones' | 'newMilestone' | 'milestoneEnd'
 export type FileSheetsHandle = { open(kind: FileSheetKind): void }
 
 const COMPUTER = 'On a computer for now.'
@@ -59,6 +61,8 @@ export const FileSheets = forwardRef<FileSheetsHandle, { onReading: () => void }
   const [ui, uiStore] = useUi()
   const steps = useSteps<Step>('chapters')
   const [find, setFind] = useState('')
+  const tw = useTextWork()
+  const [ms, setMs] = useState({ name: '', start: '', end: '' })
   useImperativeHandle(ref, () => ({
     open(kind) {
       steps.reset(kind)
@@ -86,13 +90,83 @@ export const FileSheets = forwardRef<FileSheetsHandle, { onReading: () => void }
       detents = [0.7, 1]
       body = <Chapters find={find} setFind={setFind} close={close} />
       footer = (
-        <Button variant="secondary" className="flex-1" onPress={() => notify(`Milestones split a book into parts people can be assigned. ${COMPUTER}`)}>
+        <Button variant="secondary" className="flex-1" onPress={() => steps.go('milestones')}>
           <Icon icon={Milestone} size={18} tone="accent" />
-          <Button.Label>New milestone…</Button.Label>
+          <Button.Label>Milestones</Button.Label>
         </Button>
       )
       break
     }
+    case 'milestones': {
+      title = 'Milestones'
+      sub = fileTitle(file)
+      detents = [0.7, 1]
+      body = (
+        <MilestoneList
+          store={store}
+          fileId={file.id}
+          onGo={(lineId) =>
+            close(() => {
+              const l = store.line(lineId)
+              if (!l) return
+              uiStore.set({ chapterId: l.chapterId })
+              uiStore.reveal(lineId)
+            })
+          }
+        />
+      )
+      const lines = store.chapterLines(ui.chapterId)
+      footer = (
+        <Button
+          className="flex-1"
+          onPress={() => {
+            if (!store.can('setMilestone')) return notify(store.whyNot('setMilestone'))
+            if (!lines.length) return notify('This chapter has no lines.')
+            setMs({ name: '', start: lines[0]!.id, end: lines[lines.length - 1]!.id })
+            steps.go('newMilestone')
+          }}
+        >
+          New milestone…
+        </Button>
+      )
+      break
+    }
+    case 'newMilestone':
+      title = 'New milestone'
+      sub = 'This chapter, unless you change where it ends'
+      detents = [0.7, 1]
+      body = <MilestoneForm store={store} startId={ms.start} endId={ms.end} name={ms.name} setName={(name) => setMs({ ...ms, name })} onPickEnd={() => steps.go('milestoneEnd')} />
+      footer = (
+        <Button
+          className="flex-1"
+          isDisabled={!ms.name.trim()}
+          onPress={() => {
+            const r = saveMilestone(store, file.id, ms.name, ms.start, ms.end, tw)
+            notify(r.said)
+            if (r.ok) steps.back()
+          }}
+        >
+          Save
+        </Button>
+      )
+      break
+    case 'milestoneEnd':
+      title = 'Ends at'
+      sub = ms.name || 'New milestone'
+      detents = [0.7, 1]
+      body = (
+        <EndPicker
+          store={store}
+          fileId={file.id}
+          startId={ms.start}
+          value={ms.end}
+          onPick={(end) => {
+            setMs({ ...ms, end })
+            steps.back()
+          }}
+        />
+      )
+      break
     case 'menu':
       title = 'File options'
       sub = fileTitle(file)
@@ -174,7 +248,7 @@ export const FileSheets = forwardRef<FileSheetsHandle, { onReading: () => void }
     }
   }
   return (
-    <Sheet sheetRef={sheet} title={title} sub={sub} onBack={steps.isRoot ? undefined : steps.back} footer={footer} detents={detents}>
+    <Sheet sheetRef={sheet} title={title} sub={sub} onBack={steps.isRoot ? undefined : steps.back} footer={footer} detents={detents} scroll={steps.step !== 'milestoneEnd'}>
       {body}
     </Sheet>
   )
@@ -274,7 +348,7 @@ function FileMenu({ close, go, onReading }: { close: (then?: () => void) => void
     <>
       <Group label="Editor tools">
         <SwitchRow icon={WandSparkles} title="Draft as you read" value={s.draftAsYouRead} onChange={(v) => store.updateSettings({ draftAsYouRead: v })} />
-        <Row icon={ListChecks} title="Check file" disabledWhy={`Flags for empty lines, numbers and repeated words. ${COMPUTER}`} />
+        <Row icon={ListChecks} title="Check file" sub="Empty lines, numbers, repeated words, spelling" next onPress={() => close(() => router.push('/check'))} />
       </Group>
       <Group label="Run on this file">
         <Row icon={Sparkles} title="Draft next batch" right={plural(Math.min(10, emptyInFile.length), 'line', 'lines')} disabledWhy={noDraft} onPress={() => draft(emptyInFile.slice(0, 10).map((l) => l.id))} />

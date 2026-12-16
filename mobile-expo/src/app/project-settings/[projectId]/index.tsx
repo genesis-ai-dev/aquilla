@@ -8,11 +8,14 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { ALargeSmall, Archive, AudioLines, BadgeCheck, BookMarked, BookOpen, Calendar, ChartColumn, FileUp, FlaskConical, GitBranch, Languages, LayoutGrid, Link2, MessageSquare, Mic, Pencil, Quote, Scissors, ShieldCheck, Smartphone, Sparkles, Users } from 'lucide-react-native'
 import { useEffect, useState, type ReactElement } from 'react'
 import { Group, Hint, Row, SwitchRow } from '../../../components/rows'
+import { isoDay, useDatePick } from '../../../components/settings/DatePick'
 import { day, SearchBox, SettingsPage, Stepper, useChoice, useMyRole, useTextEdit } from '../../../components/settings/parts'
+import { usePeoplePick } from '../../../components/settings/PeoplePick'
 import { notify } from '../../../components/toast'
 import { atLeast, ROLE_LINE, ROLE_NAME, ROLE_ORDER } from '../../../data/server'
 import type { Role } from '../../../data/types'
 import { useAdmin, useSession } from '../../../state/app'
+import { addLane, changeLane, lanes as readLanes, linkSource, sourceLink, unlinkSource, type Lane } from '../../../data/projectSetup'
 
 const levelOf = (r: Role) => (ROLE_ORDER.indexOf(r) + 1) * 100
 const roleAtLevel = (n: unknown, fallback: Role): Role => (typeof n === 'number' && n >= 100 ? (ROLE_ORDER[Math.min(ROLE_ORDER.length, Math.floor(n / 100)) - 1] ?? fallback) : fallback)
@@ -24,6 +27,8 @@ export default function ProjectSettings() {
   const router = useRouter()
   const choice = useChoice()
   const edit = useTextEdit()
+  const people = usePeoplePick()
+  const datePick = useDatePick('Deadline')
   const [q, setQ] = useState('')
   const mine = useMyRole(projectId)
   const canWrite = atLeast(mine, 'maintainer')
@@ -33,6 +38,15 @@ export default function ProjectSettings() {
   useEffect(() => {
     void admin.load(projectId)
   }, [admin, projectId])
+  // Languages and the source link come straight from the server (each change needs a connection)
+  const [langs, setLangs] = useState<Lane[] | undefined>(undefined)
+  const [linked, setLinked] = useState<string | null | undefined>(undefined)
+  const reread = () => {
+    if (!session.canReach) return
+    void readLanes(session.server, projectId).then(setLangs, () => undefined)
+    void sourceLink(session.server, projectId).then(setLinked, () => undefined)
+  }
+  useEffect(reread, [session.server, projectId, session.canReach])
 
   const locked = canWrite ? undefined : `Maintainers and Owners change settings. You are ${ROLE_NAME[mine].toLowerCase()} here.`
   const get = <T,>(key: string, fallback: T) => admin.setting<T>(projectId, key, fallback)
@@ -57,6 +71,41 @@ export default function ProjectSettings() {
         notify(e instanceof Error ? e.message : 'It wasn’t archived.')
       }
     })
+  const leadWhy = atLeast(mine, 'project_lead') ? undefined : `Project leads and up change this. You are ${ROLE_NAME[mine].toLowerCase()} here.`
+  const online = (what: string) => (session.canReach ? undefined : `${what} needs a connection.`)
+  const run = async (job: () => Promise<void>, said: string) => {
+    try {
+      await job()
+      notify(said)
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'It didn’t save.')
+    }
+    reread()
+  }
+  const editLane = (lane: Lane) =>
+    edit.open({ title: lane.role === 'source' ? 'Source language' : 'Translation language', sub: 'Files and people stay as they are', value: lane.language, label: 'Language' }, (t) => {
+      if (t && t !== lane.language) void run(() => changeLane(session.server, projectId, lane, t), `${t} now.`)
+    })
+  const newLane = () =>
+    edit.open({ title: 'Add a translation language', sub: 'A second translation of the same source', value: '', label: 'Language', placeholder: 'e.g. Quechua' }, (t) => {
+      if (t) void run(() => addLane(session.server, projectId, t), `${t} added.`)
+    })
+  const others = session.projects.filter((p) => p.id !== projectId && !p.archived)
+  const linkedName = linked ? (session.projectById(linked)?.name ?? 'Another project') : undefined
+  const pickSource = () => {
+    const why = leadWhy ?? online('Linking a source')
+    if (why) return notify(why)
+    if (linked)
+      return choice.open({ title: 'Source project', sub: linkedName, options: [{ key: 'unlink', label: 'Unlink', sub: 'Its files stay here; they stop following it' }] }, () => void run(() => unlinkSource(session.server, projectId), 'Unlinked.'))
+    if (!others.length) return notify('You have no other project to link.')
+    choice.open({ title: 'Link a source project', sub: 'Its files come into this project and follow it', options: others.map((p) => ({ key: p.id, label: p.name, sub: `${p.orgName ? `${p.orgName} · ` : ''}${p.targetLanguage || p.sourceLanguage || ''}` })) }, (pid) => {
+      const p = session.projectById(pid)
+      choice.open(
+        { title: `Use ${p?.name ?? 'it'} as`, sub: 'What this project translates from', options: [{ key: 'source', label: 'Its source text', sub: p?.sourceLanguage || undefined }, { key: 'target', label: 'Its translation', sub: p?.targetLanguage || undefined }] },
+        (k) => void run(() => linkSource(session.server, projectId, pid, k as 'source' | 'target'), `Linked to ${p?.name ?? 'the project'}. Its files are coming in.`),
+      )
+    })
+  }
 
   const deadline = x.settings && 'deadline' in x.settings.settings ? (x.settings.settings.deadline as string | null) : (project?.deadline ?? null)
   const editFloor = get<Role | 'none' | 'commenter'>('cellEditingFloor', 'contributor')
@@ -64,6 +113,11 @@ export default function ProjectSettings() {
   const resolveFloor = roleAtLevel(get('commentResolveMinRole', 400), 'contributor')
   const named = get<string[]>('validationNamedUsers', [])
   const namedAudio = get<string[]>('validationNamedUsersAudio', [])
+  const memberNames = (x.members ?? []).map((m) => m.username)
+  const pickNamed = (key: 'validationNamedUsers' | 'validationNamedUsersAudio', saved: string[], what: string) => {
+    if (locked) return notify(locked)
+    people.open({ title: `Only these people ${what}`, sub: 'They still need the role', members: memberNames, saved }, (names) => set(key, names, names.length ? `Only ${names.length === 1 ? names[0] : `${names.length} people`} ${what} now.` : `Anyone with the role can ${what} now.`))
+  }
   const instructions = String(get<string>('translationInstructions', '') ?? '')
 
   const sections: { title: string; rows: [string, ReactElement][] }[] = [
@@ -110,8 +164,13 @@ export default function ProjectSettings() {
     {
       title: 'Languages',
       rows: [
-        ['Source', <Row key="src" icon={Languages} title="Source" right={project?.sourceLanguage || 'Not set'} />],
-        ['Target', <Row key="tgt" icon={Languages} title="Target" {...computer('Adding a language moves files and people, so it’s done on a computer.')} sub={project?.targetLanguage || 'Not set'} />],
+        ...(langs ?? [{ id: 'src', role: 'source' as const, language: project?.sourceLanguage ?? '', name: '', archived: false }, { id: 'tgt', role: 'target' as const, language: project?.targetLanguage ?? '', name: '', archived: false }])
+          .filter((l) => !l.archived)
+          .map((l): [string, ReactElement] => [
+            l.role === 'source' ? 'Source' : 'Target',
+            <Row key={l.id} icon={Languages} title={l.role === 'source' ? 'Source' : 'Translation'} right={l.language || 'Not set'} next={!leadWhy && !!langs} disabledWhy={leadWhy ?? (langs ? undefined : online('Changing a language') ?? 'Getting the languages…')} onPress={() => editLane(l)} />,
+          ]),
+        ['Add a language target', <Row key="addlang" icon={Languages} title="Add a translation language" next={!leadWhy} disabledWhy={leadWhy ?? online('Adding a language')} onPress={newLane} />],
       ],
     },
     {
@@ -127,10 +186,10 @@ export default function ProjectSettings() {
       rows: [
         ['Validators per line', <Row key="vc" icon={ShieldCheck} title="Validators per line" trailing={<Stepper value={get('validationCount', 1)} min={1} max={5} isDisabled={!!locked} onChange={(v) => set('validationCount', v, `${v} validator${v === 1 ? '' : 's'} per line now.`)} />} />],
         ['Validate your own text', <SwitchRow key="self" icon={ShieldCheck} title="Validate your own text" disabledWhy={locked} value={get('allowSelfValidation', true)} onChange={(v) => set('allowSelfValidation', v, v ? 'People can validate their own text now.' : 'Someone else checks each line now.')} />],
-        ['Only these people validate', <Row key="named" icon={Users} title="Only these people validate" sub={named.length ? named.join(', ') : 'Anyone with the role'} {...computer('Choosing named people is done on a computer for now.')} />],
+        ['Only these people validate', <Row key="named" icon={Users} title="Only these people validate" sub={named.length ? named.join(', ') : 'Anyone with the role'} next={!locked} disabledWhy={locked} onPress={() => pickNamed('validationNamedUsers', named, 'validate')} />],
         ['Approvals per recording', <Row key="ac" icon={AudioLines} title="Approvals per recording" trailing={<Stepper value={get('validationCountAudio', 1)} min={1} max={5} isDisabled={!!locked} onChange={(v) => set('validationCountAudio', v, `${v} approval${v === 1 ? '' : 's'} per recording now.`)} />} />],
         ['Approve your own recordings', <SwitchRow key="selfa" icon={Mic} title="Approve your own recordings" disabledWhy={locked} value={get('allowSelfValidationAudio', true)} onChange={(v) => set('allowSelfValidationAudio', v, v ? 'People can approve their own takes now.' : 'Someone else approves each take now.')} />],
-        ['Only these people approve', <Row key="nameda" icon={Users} title="Only these people approve" sub={namedAudio.length ? namedAudio.join(', ') : 'Anyone with the role'} {...computer('Choosing named people is done on a computer for now.')} />],
+        ['Only these people approve', <Row key="nameda" icon={Users} title="Only these people approve" sub={namedAudio.length ? namedAudio.join(', ') : 'Anyone with the role'} next={!locked} disabledWhy={locked} onPress={() => pickNamed('validationNamedUsersAudio', namedAudio, 'approve')} />],
       ],
     },
     {
@@ -155,7 +214,7 @@ export default function ProjectSettings() {
     {
       title: 'Linked to',
       rows: [
-        ['Source project', <Row key="srcp" icon={Link2} title="Source project" sub={get<string | null>('sourceProjectId', null) ? 'Linked' : 'Not linked'} {...computer('Linking a source project is done on a computer.')} />],
+        ['Source project', <Row key="srcp" icon={Link2} title="Source project" sub={linked === undefined ? (get<string | null>('sourceProjectId', null) ? 'Linked' : 'Not linked') : (linkedName ?? 'Not linked')} next={!leadWhy} disabledWhy={leadWhy} onPress={pickSource} />],
         ['Git', <Row key="git" icon={GitBranch} title="Sync with Git" {...computer('Git sync is set up on a computer.')} />],
         ['Door43', <Row key="d43" icon={Link2} title="Door43" {...computer('Door43 links are set up on a computer.')} />],
         ['LangQuest', <Row key="lq" icon={Smartphone} title="LangQuest" {...computer('LangQuest is set up on a computer.')} />],
@@ -177,10 +236,14 @@ export default function ProjectSettings() {
             disabledWhy={locked}
             onPress={() => {
               const now = new Date()
-              const opts: [string, string | null][] = [['None', null], ...[1, 3, 6, 12].map((m): [string, string] => { const d = new Date(now.getFullYear(), now.getMonth() + m, now.getDate()); return [`In ${m} month${m > 1 ? 's' : ''} (${day(d.getTime())})`, d.toISOString().slice(0, 10)] })]
-              choice.open({ title: 'Deadline', sub: 'An exact date is picked on a computer', value: String(deadline), options: opts.map(([l, v]) => ({ key: String(v), label: l })) }, async (k) => {
-                const err = await admin.setDeadline(projectId, k === 'null' ? null : k)
-                notify(err ?? 'Deadline saved.')
+              const save = async (k: string | null) => {
+                const err = await admin.setDeadline(projectId, k)
+                notify(err ?? (k ? `Deadline ${day(Date.parse(k))}.` : 'No deadline now.'))
+              }
+              const opts: [string, string | null][] = [['Pick a date…', 'pick'], ['None', null], ...[1, 3, 6, 12].map((m): [string, string] => { const d = new Date(now.getFullYear(), now.getMonth() + m, now.getDate()); return [`In ${m} month${m > 1 ? 's' : ''} (${day(d.getTime())})`, isoDay(d)] })]
+              choice.open({ title: 'Deadline', value: String(deadline), options: opts.map(([l, v]) => ({ key: String(v), label: l })) }, (k) => {
+                if (k === 'pick') datePick.open(deadline, (iso) => void save(iso))
+                else void save(k === 'null' ? null : k)
               })
             }}
           />,
@@ -209,6 +272,8 @@ export default function ProjectSettings() {
       <Hint>{waiting ? `${waiting} change${waiting > 1 ? 's' : ''} saved on this phone, sent when you’re back online.` : 'Changes save as you make them.'}</Hint>
       {choice.sheet}
       {edit.sheet}
+      {people.sheet}
+      {datePick.picker}
     </SettingsPage>
   )
 }

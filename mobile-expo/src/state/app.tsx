@@ -13,6 +13,7 @@ import { combineDataSaver, phoneData, type DataSaver } from '../data/dataSaver'
 import { setSocketOpener } from '../data/live'
 import type { ProjectStore } from '../data/store'
 import { openDeviceStorage } from '../platform/storage'
+import { setTextWork, TextWork } from './textWork'
 import { openSocket } from '../platform/liveSocket'
 import { watchNetwork } from '../platform/network'
 import { AdminState, useAdminState } from './admin'
@@ -108,6 +109,8 @@ export function createApp(): App {
     })
   }
   const admin = new AdminState(storage, () => session.server, () => session.canReach, () => session.me?.username ?? '')
+  // Key terms, deleted files, a file's name, group and milestones (state/textWork.ts)
+  setTextWork(new TextWork(storage, () => session.server, () => session.canReach, () => session.me?.username ?? ''))
   watchNetwork()
 
   // Preferences → Theme: the app's colours (Uniwind) and the phone's own parts (status bar, sheets, keyboard)

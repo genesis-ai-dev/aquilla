@@ -17,6 +17,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native'
 import ReanimatedSwipeable, { SwipeDirection, type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable'
 import type { Line, LineState } from '../../data/types'
 import { openThreads } from '../../data/types'
+import { readable } from '../../data/footnotes'
 import { Icon } from '../Icon'
 import { ConflictNote } from './ConflictNote'
 
@@ -32,6 +33,8 @@ export type CardData = {
   showNumbers: boolean
   showLabels: boolean
   showBackTranslation: boolean
+  /** Editor settings → Footnotes: Shown puts each note in brackets; otherwise a small mark. */
+  showFootnotes?: boolean
   highlightComments: boolean
   remoteBy?: string
   /** Someone else has this line open in their editor right now (Live). */
@@ -129,7 +132,7 @@ export function LineCard({ d }: { d: CardData }) {
               </View>
             ) : (
               <Text className={`${isHeading ? 'font-serif-strong' : 'font-serif-text'} text-foreground`} style={[{ fontSize: targetSize, lineHeight: targetLine }, bibleFont(line.target)]}>
-                {line.target}
+                {readable(line.target, !!d.showFootnotes)}
               </Text>
             )}
             {d.showBackTranslation && !isHeading ? <Text className="pt-1.5 font-sans text-sm leading-5 text-muted">{line.backTranslation ?? 'No back-translation yet.'}</Text> : null}

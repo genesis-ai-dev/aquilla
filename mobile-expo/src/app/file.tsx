@@ -187,6 +187,7 @@ function File({ initialMode }: { initialMode: Mode }) {
         showNumbers: settings.lineNumbers,
         showLabels: settings.lineLabels,
         showBackTranslation: settings.showBackTranslation,
+        showFootnotes: settings.footnotes === 'Shown',
         highlightComments: settings.highlightOpenComments,
         remoteBy: line.remoteChange?.by,
         editingBy: store.editingBy(line.id),

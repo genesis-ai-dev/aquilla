@@ -243,6 +243,7 @@ function Mine({ orgId }: { orgId: string }) {
 
 function Archived({ orgId }: { orgId: string }) {
   const session = useSession()
+  const router = useRouter()
   const archived = session.projects.filter((x) => x.orgId === orgId && x.archived)
   const restore = async (x: ProjectSummary) => {
     if (!session.canReach) return notify('Restoring a project needs a connection.')
@@ -269,7 +270,7 @@ function Archived({ orgId }: { orgId: string }) {
       </Group>
       {archived.length === 0 ? <Hint>No archived projects.</Hint> : null}
       <Group>
-        <Row icon={Trash2} title="Deleted files" right="Computer" disabledWhy="Files deleted in the last 30 days are brought back on a computer." />
+        <Row icon={Trash2} title="Deleted files" sub="Bring back a file deleted lately" next onPress={() => router.push({ pathname: '/deleted', params: { orgId } })} />
       </Group>
     </>
   )

@@ -98,6 +98,8 @@ export interface SyncTransport {
   pendingFiles?(data: ProjectData): string[]
   /** Reads one of those files' lines from the server (ProjectStore.loadFile). */
   loadFile?(fileId: string, info: FileInfo): Promise<FileLines>
+  /** The translation language (its tag) a file's lines sync in. Optional: the sample has one. */
+  laneOf?(fileId: string): string | undefined
 }
 
 /**

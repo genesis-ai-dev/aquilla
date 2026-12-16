@@ -257,6 +257,11 @@ export class ProjectStore {
     return can(this.me.role, action, this.data.policy, this.meId)
   }
 
+  /** The translation language (its tag) a file's lines sync in, when the server said (Export's USFM, as uploaded). */
+  laneOf(fileId: string): string | undefined {
+    return this.transport.laneOf?.(fileId)
+  }
+
   /**
    * Who last wrote a line's text, as the server counts it for "validate your own text": me while my edit waits to be
    * sent, else the newest version's author (an AI draft's requester isn't known on the phone: undefined).

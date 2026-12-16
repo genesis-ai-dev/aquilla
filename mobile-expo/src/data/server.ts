@@ -186,7 +186,7 @@ export interface AppServer {
    * The server's own USFM exporter (the sync worker's GET /files/:id/source, the website's "Download <file>"): the
    * uploaded book with the translation written into its markup. `chapter` cuts one chapter out.
    */
-  exportSourceFile?(projectId: string, fileId: string, o: { validatedOnly: boolean; chapter?: number }): Promise<string>
+  exportSourceFile?(projectId: string, fileId: string, o: { validatedOnly: boolean; chapter?: number; lane?: string }): Promise<string>
   /** A file's film and timeline tracks (data/mediaSetup.ts). Optional: without it they stay on a computer. */
   readonly media?: import('./mediaSetup').MediaSetupApi
 }

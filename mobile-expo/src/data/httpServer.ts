@@ -504,10 +504,14 @@ export class HttpServer implements AppServer {
     return (await this.fileCells(projectId, fileId)).rows
   }
 
-  /** The sync worker's USFM exporter, with the token the website asks for (one minted for the file). */
-  async exportSourceFile(projectId: string, fileId: string, o: { validatedOnly: boolean; chapter?: number }): Promise<string> {
+  /**
+   * The sync worker's USFM exporter, with the token the website asks for (one minted for the file). `lane`: the
+   * translation language to write in (its tag, as the website's ExportDialog sends it); omitted, the default lane.
+   */
+  async exportSourceFile(projectId: string, fileId: string, o: { validatedOnly: boolean; chapter?: number; lane?: string }): Promise<string> {
     const token = await this.syncToken(projectId, fileId)
     const q = new URLSearchParams()
+    if (o.lane) q.set('lane', o.lane)
     if (o.validatedOnly) q.set('validated', '1')
     if (o.chapter !== undefined) q.set('chapter', String(o.chapter))
     const qs = q.toString()
@@ -1641,6 +1645,12 @@ export class HttpSyncTransport implements SyncTransport {
     next.commentsSeen = all.map((c) => c.commentId)
     next.commentsResync = false
     return out
+  }
+
+  /** The translation language (its tag) this file's lines sync in, from the server's rows: what an export writes. */
+  laneOf(fileId: string): string | undefined {
+    for (const c of Object.values(this.state.cells)) if (c.fileId === fileId && c.targetLang) return c.targetLang
+    return undefined
   }
 
   async downloadBible(): Promise<Record<string, string>> {

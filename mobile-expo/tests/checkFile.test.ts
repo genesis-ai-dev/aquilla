@@ -1,7 +1,7 @@
 // Check file on the phone (src/data/checkFile.ts): the website's deterministic check over the lines on the phone.
 
 import { describe, expect, test } from 'bun:test'
-import { checkFile, findingRefs, findingsOf, rulesFrom } from '../src/data/checkFile'
+import { checkFile, findingRefs, findingsOf, lineIssues, rulesFrom } from '../src/data/checkFile'
 import type { Chapter, Line, ProjectData } from '../src/data/types'
 
 const line = (id: string, verse: number, source: string, target: string): Line => ({ id, chapterId: 'c1', kind: 'verse', verse, source, target, isAiDraft: false, validations: [], comments: [], commentsResolved: false, history: [], isHidden: false, rev: 1 })
@@ -30,5 +30,11 @@ describe('check file', () => {
   })
   test('a finding names its lines by reference', () => {
     expect(findingRefs(store, ['l2', 'gone']).map((x) => x.ref)).toEqual(['Genesis 1:2'])
+  })
+  test('one line’s issues: only that line, only the per-line checks', async () => {
+    const f = await lineIssues(store, 'l2')
+    expect(f.every((x) => x.lineIds.every((id) => id === 'l2'))).toBe(true)
+    expect(f.some((x) => x.key.includes('repeated'))).toBe(true)
+    expect(f.some((x) => x.kind === 'spelling' || x.kind === 'case')).toBe(false)
   })
 })

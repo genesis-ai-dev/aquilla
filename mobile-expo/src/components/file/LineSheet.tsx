@@ -54,11 +54,12 @@ import { notify, report } from '../toast'
 import { copyLines, plural } from './copy'
 import { EndPicker, MilestoneForm, saveMilestone } from './Milestones'
 import { VerseHelps, VersePeople } from './VerseHelps'
+import { LineDetails } from './LineDetails'
 import { canonicalRefOf } from '../../data/helps'
 import { footnotesIn, withFootnote, withFootnoteText, withoutFootnote } from '../../data/footnotes'
 import { useTextWork } from '../../state/textWork'
 
-export type LineSheetStep = 'target' | 'source' | 'label' | 'labelName' | 'comments' | 'history' | 'bibles' | 'milestone' | 'milestoneEnd' | 'footnotes' | 'footnote' | 'helps' | 'people'
+export type LineSheetStep = 'target' | 'source' | 'label' | 'labelName' | 'comments' | 'history' | 'bibles' | 'milestone' | 'milestoneEnd' | 'footnotes' | 'footnote' | 'helps' | 'people' | 'details'
 export type LineSheetHandle = { open(lineId: string, step: LineSheetStep): void }
 
 const LABELS = ['Poetry', 'Narrator', 'Speaker 1', 'Speaker 2', 'Quotation', 'Song', 'Prayer', 'Prophecy', 'Genealogy', 'List', 'Letter']
@@ -179,6 +180,17 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
             steps.go(s)
           }}
         />
+      )
+      break
+    case 'details':
+      title = `Details of ${ref_}`
+      sub = 'Health, issues, back-translation'
+      detents = [0.6, 1]
+      body = (
+        <>
+          <LineWalk store={store} line={line} onWalk={walk} />
+          <LineDetails store={store} line={line} />
+        </>
       )
       break
     case 'helps':
@@ -494,7 +506,7 @@ function TargetMenu({ line, close, go, inEditor }: MenuProps) {
 
       <Group label="Look closer">
         <Row icon={History} title="Edit history" sub="Every version and validation" next onPress={() => go('history')} />
-        <Row icon={Layers} title="Details" sub="Context, health, back-translation, issues" disabledWhy={`Line details. ${COMPUTER}`} />
+        <Row icon={Layers} title="Details" sub="Health, issues, back-translation" next onPress={() => go('details')} />
       </Group>
 
       <Group label="Audio">

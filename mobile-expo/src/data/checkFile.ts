@@ -124,3 +124,14 @@ export function findingRefs(store: Pick<ProjectStore, 'line' | 'chapter'>, lineI
     return [{ lineId: id, ref: lineRef(ch, l), text: l.target || l.source }]
   })
 }
+
+/** Issues on one line (the Details step): the website's rule checks for that line alone, with the project's rules. */
+export async function lineIssues(store: Pick<ProjectStore, 'project' | 'chapterLines' | 'line' | 'chapter'>, lineId: string, settings?: CheckSettings): Promise<Finding[]> {
+  const line = store.line(lineId)
+  if (!line) return []
+  const fileId = store.chapter(line.chapterId).fileId
+  const one = { project: { ...store.project, files: { [fileId]: { ...store.project.files[fileId]!, chapterIds: [line.chapterId] } } }, chapterLines: () => [line] }
+  const r = await checkFile(one, fileId, settings)
+  // Only the per-line rules: spelling and capitals need the whole file to tell a slip from the project's own spelling
+  return findingsOf({ ...r, capitalizationFindings: [], spellingFindings: [], termFindings: r.termFindings })
+}

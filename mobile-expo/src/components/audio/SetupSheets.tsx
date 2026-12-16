@@ -6,7 +6,7 @@
 // needs a Project lead (the server's floors). A row someone can't use says why.
 
 import { Button, Input, TextField } from 'heroui-native'
-import { Check, Film, Folder, FolderInput, FolderOutput, Link as LinkIcon, Palette, Pencil, Plus, Trash2, AudioLines, Captions } from 'lucide-react-native'
+import { Check, Users, Subtitles, Film, Folder, FolderInput, FolderOutput, Link as LinkIcon, Palette, Pencil, Plus, Trash2, AudioLines, Captions } from 'lucide-react-native'
 import { useState } from 'react'
 import { Linking, Text, View } from 'react-native'
 import type { BottomSheetRef } from 'heroui-native'
@@ -19,6 +19,8 @@ import { Icon } from '../Icon'
 import { Group, Hint, Row } from '../rows'
 import { Sheet } from '../Sheet'
 import { notify } from '../toast'
+import { pickFiles } from '../../platform/files'
+import { readSubtitles, subtitleFormat, type Cue } from '../../data/subtitles'
 
 type SheetRef = React.RefObject<BottomSheetRef | null>
 
@@ -34,7 +36,8 @@ export function useSetupRights(fileId: string) {
   const names = noServer ?? (rank >= ROLE.MAINTAINER ? undefined : 'Track names and colours are set by Maintainers.')
   const structure = names ?? (trackEditing ? undefined : 'This project doesn’t allow adding, moving or removing tracks. A Maintainer can turn on track editing in Project settings.')
   const film = noServer ?? (rank >= ROLE.PROJECT_LEAD ? undefined : 'The film is linked by Project leads and up.')
-  return { names, structure, film, fileId }
+  const lines = noServer ?? (store.can('changeLines') ? undefined : store.whyNot('changeLines'))
+  return { names, structure, film, lines, fileId }
 }
 
 function useTracks(fileId: string, timed: boolean) {
@@ -314,6 +317,93 @@ export function FilmStep({ sheetRef, fileId, onBack }: { sheetRef: SheetRef; fil
       )}
       {why || (url && problem) ? <Text className="font-sans text-sm leading-5 text-danger">{why ?? problem}</Text> : null}
       <Hint>Paste a YouTube link or the address of a film file. Uploading a film file is done on a computer.</Hint>
+    </Sheet>
+  )
+}
+
+const LEFT_ON_COMPUTER = {
+  captions: 'Captions and audio cues live in their own hidden files, which only a computer can build for now.',
+  characters: 'Matching a character sheet’s rows to lines, and casting a voice for each, is done on a computer for now.',
+}
+
+/**
+ * Source lines, captions, subtitles, characters (the website's Sources menu). On the phone: a subtitle file's cues
+ * become the chapter's source lines (data/subtitles.ts), after a look at what was read. Captions and characters say
+ * plainly they are on a computer, and why.
+ */
+export function SourcesStep({ sheetRef, fileId, onBack }: { sheetRef: SheetRef; fileId: string; onBack?: () => void }) {
+  const media = useFileMedia(fileId)
+  const session = useSession()
+  const rights = useSetupRights(fileId)
+  const [picked, setPicked] = useState<{ name: string; cues: Cue[] } | undefined>()
+  const [why, setWhy] = useState<string | undefined>()
+  const [busy, setBusy] = useState(false)
+  const can = rights.lines ?? (media?.canAddSubtitles ? undefined : 'Subtitles are added on a computer with this server.')
+  const pick = async () => {
+    setWhy(undefined)
+    const files = await pickFiles(['text/vtt', 'application/x-subrip', 'text/plain', '*/*'], false)
+    if (!files) return setWhy('This build can’t open the file picker.')
+    const f = files[0]
+    if (!f) return
+    if (!subtitleFormat(f.name)) return setWhy(`${f.name} isn’t a subtitle file. Choose a .vtt, .srt or .sbv file.`)
+    const cues = readSubtitles(f.name, f.text)
+    if (cues.length === 0) return setWhy(`No subtitles could be read from ${f.name}.`)
+    setPicked({ name: f.name, cues })
+  }
+  const add = async () => {
+    if (!media || !picked) return
+    setBusy(true)
+    setWhy(undefined)
+    try {
+      const n = await media.addSubtitles(fileId, picked.cues)
+      setPicked(undefined)
+      notify(`${n} subtitles added as source lines.`)
+      void session.refreshNow()
+      onBack?.()
+    } catch (e) {
+      setWhy(setupFailure(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const untimed = picked ? picked.cues.filter((c) => c.startMs === undefined).length : 0
+  return (
+    <Sheet
+      sheetRef={sheetRef}
+      title="Sources"
+      sub="Source lines, captions, subtitles, characters"
+      onBack={onBack}
+      footer={
+        picked ? (
+          <>
+            <Button variant="secondary" className="flex-1" isDisabled={busy} onPress={() => setPicked(undefined)}>
+              Cancel
+            </Button>
+            <Button className="flex-1" isDisabled={busy} onPress={() => void add()}>
+              {busy ? 'Adding…' : `Add ${picked.cues.length} lines`}
+            </Button>
+          </>
+        ) : undefined
+      }
+    >
+      {picked ? (
+        <>
+          <Group label={picked.name}>
+            {picked.cues.slice(0, 4).map((c, i) => (
+              <Row key={i} icon={Subtitles} title={c.text.split('\n')[0]!} sub={c.startMs !== undefined ? `${(c.startMs / 1000).toFixed(2)}–${((c.endMs ?? 0) / 1000).toFixed(2)} s` : 'No time'} />
+            ))}
+          </Group>
+          <Hint>{`${picked.cues.length} subtitles${picked.cues.length > 4 ? `, the first 4 shown` : ''}${untimed ? `; ${untimed} have no time` : ''}. Each becomes a source line, timed to the film.`}</Hint>
+        </>
+      ) : (
+        <Group>
+          <Row icon={Subtitles} title="Subtitles into source lines" sub=".vtt, .srt or .sbv" next disabledWhy={can} onPress={() => void pick()} />
+          <Row icon={Captions} title="Captions and audio cues" disabledWhy={LEFT_ON_COMPUTER.captions} />
+          <Row icon={Users} title="Characters" disabledWhy={LEFT_ON_COMPUTER.characters} />
+        </Group>
+      )}
+      {why ? <Text className="font-sans text-sm leading-5 text-danger">{why}</Text> : null}
+      {picked ? null : <Hint>Subtitles go into a chapter that has its film line and no source lines yet. Adding needs a connection.</Hint>}
     </Sheet>
   )
 }

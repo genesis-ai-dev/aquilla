@@ -14,13 +14,12 @@ import { sizeWords, type Take } from '../../data/audio'
 import { fmtClock, layout, type TimingMode, type TLine } from '../../data/timeline'
 import { useAudio, useDataSaver, useFileMedia, useProject } from '../../state/app'
 import { filmLabel, isYouTube } from '../../data/mediaSetup'
-import { AddTrackStep, FilmStep, TrackEditStep, TracksStep, useSetupRights } from './SetupSheets'
+import { AddTrackStep, SourcesStep, FilmStep, TrackEditStep, TracksStep, useSetupRights } from './SetupSheets'
 import { Group, Hint, Row, SwitchRow } from '../rows'
 import { Sheet, SheetText, useSteps } from '../Sheet'
 import { notify } from '../toast'
 import { Icon } from '../Icon'
 
-const COMPUTER = 'Film and subtitle work stays on a computer for now.'
 
 export type TrackId = 'lines' | 'dub' | 'src' | 'film'
 
@@ -57,7 +56,7 @@ export function useMediaMode(chapterId: string): TimingMode {
 
 export type MediaSheetsHandle = { menu(): void; move(takeId: string): void; track(id: TrackId): void; hidden(): void }
 
-type Step = 'menu' | 'move' | 'track' | 'hidden' | 'evenout' | 'tracks' | 'trackEdit' | 'addTrack' | 'film'
+type Step = 'menu' | 'move' | 'track' | 'hidden' | 'evenout' | 'tracks' | 'trackEdit' | 'addTrack' | 'film' | 'sources'
 
 function useLines(chapterId: string) {
   const store = useProject()
@@ -128,6 +127,8 @@ export const MediaSheets = forwardRef<MediaSheetsHandle, { chapterId: string }>(
       return <AddTrackStep sheetRef={sheet} fileId={fileId} timed={timed} onBack={back} />
     case 'film':
       return <FilmStep sheetRef={sheet} fileId={fileId} onBack={back} />
+    case 'sources':
+      return <SourcesStep sheetRef={sheet} fileId={fileId} onBack={back} />
   }
 })
 
@@ -182,7 +183,7 @@ function MenuStep({ sheetRef, chapterId, close, go: goStep }: { sheetRef: SheetR
           <Row icon={Film} title="No film" sub="This chapter has no film" />
         )}
         <Row icon={LinkIcon} title={film || linked ? 'Change or remove the film' : 'Add a film'} next disabledWhy={rights.film} onPress={() => goStep('film')} />
-        <Row icon={FileText} title="Source lines, captions, subtitles, characters" disabledWhy={COMPUTER} />
+        <Row icon={FileText} title="Source lines, captions, subtitles, characters" next onPress={() => goStep('sources')} />
       </Group>
       <Group label="Playing">
         <SwitchRow icon={AudioLines} title="Source audio lane" sub="Shows the source recording under the takes" value={audio.settings.sourceLane} onChange={(v) => audio.setSettings({ sourceLane: v })} />

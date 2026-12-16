@@ -9,6 +9,7 @@
 // The track list is the website's own (lib/timeline/tracks.ts deriveTracksForFile, an import-free module): the rows
 // a file derives, with what it has stored merged over them.
 
+import { planCues, subtitleRefusal, type Cue } from './subtitles'
 import { deriveTracksForFile, TRACK_KIND_LABELS, type PersistedTrackOverrides, type TimelineTrack } from '@/lib/timeline/tracks'
 import { nextFolderName, nextTrackName } from '@/lib/timeline/track-names'
 import { ServerError } from './server'
@@ -30,6 +31,8 @@ export interface MediaSetupApi {
   setFilm(projectId: string, fileId: string, url: string | null): Promise<void>
   /** One or more track changes, sent together. `patch` null deletes the track. */
   setTracks(projectId: string, fileId: string, changes: { trackId: string; patch: TrackPatch | null }[]): Promise<void>
+  /** Subtitles into source lines (data/subtitles.ts): checks the file first; resolves to the number of lines added. */
+  addSubtitles?(projectId: string, fileId: string, cues: Cue[]): Promise<number>
 }
 
 /** The website's palette ids for a track's colour (lib/timeline/track-colors.ts), with how each looks here. */
@@ -153,7 +156,31 @@ export class HttpMediaSetup implements MediaSetupApi {
     )
   }
 
-  private async send(projectId: string, fileId: string, list: { kind: string; payload: Record<string, unknown> }[], retried = false): Promise<void> {
+  async addSubtitles(projectId: string, fileId: string, cues: Cue[]): Promise<number> {
+    const token = await this.host.syncToken(projectId, '__offline_download__')
+    const cells: { cellId: string; side?: string; medium?: string | null; sequenceIndex?: number | null }[] = []
+    let cursor: string | null | undefined
+    let pages = 0
+    do {
+      const r = await this.request<{ cells: typeof cells; nextCursor?: string | null }>(
+        `${this.host.syncBase}/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/cells?paired=1&limit=500${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+        { token, timeoutMs: 45_000, retries: 2 },
+      )
+      cells.push(...r.data.cells)
+      cursor = r.data.nextCursor
+      pages++
+    } while (cursor && pages < 50)
+    const source = [...new Map(cells.filter((c) => c.side !== 'target').map((c) => [c.cellId, c])).values()]
+    const why = subtitleRefusal(source)
+    if (why) throw new ServerError(why, 'refused', 409)
+    const tail = [...source].sort((a, b) => (a.sequenceIndex ?? 0) - (b.sequenceIndex ?? 0)).at(-1)?.cellId ?? null
+    const plan = planCues(cues, () => this.host.newId('cell'), tail, source.length)
+    // Sent in order, a batch at a time: each cue is anchored on the one before
+    for (let i = 0; i < plan.length; i += 100) await this.send(projectId, fileId, plan.slice(i, i + 100).map((p) => ({ kind: 'source.cell.create', payload: p, cellId: p.cellId })))
+    return plan.length
+  }
+
+  private async send(projectId: string, fileId: string, list: { kind: string; payload: Record<string, unknown>; cellId?: string }[], retried = false): Promise<void> {
     const now = Date.now()
     const events = list.map((e, i) => ({
       id: this.host.newId(`${e.kind}|${fileId}|${now}|${i}|${JSON.stringify(e.payload)}`),
@@ -161,7 +188,7 @@ export class HttpMediaSetup implements MediaSetupApi {
       kind: e.kind,
       projectId,
       fileId,
-      cellId: null,
+      cellId: e.cellId ?? null,
       parentId: null,
       author: this.host.me,
       payload: e.payload,
@@ -209,6 +236,11 @@ export class SampleMediaSetup implements MediaSetupApi {
 
   async setFilm(_projectId: string, fileId: string, url: string | null) {
     this.get(fileId).film = url
+  }
+
+  /** The sample keeps its own lines: it only counts the cues. */
+  async addSubtitles(_projectId: string, _fileId: string, cues: Cue[]): Promise<number> {
+    return cues.length
   }
 
   async setTracks(_projectId: string, fileId: string, changes: { trackId: string; patch: TrackPatch | null }[]) {
@@ -298,6 +330,16 @@ export class FileMediaCache {
     await this.api.setFilm(this.projectId, fileId, url)
     this.files.set(fileId, { ...(this.files.get(fileId) ?? { tracks: {} }), film: url })
     this.emit()
+  }
+
+  /** Undefined: this server's set-up can't add subtitles from the phone. */
+  get canAddSubtitles(): boolean {
+    return !!this.api.addSubtitles
+  }
+
+  async addSubtitles(fileId: string, cues: Cue[]): Promise<number> {
+    if (!this.api.addSubtitles) throw new Error('Subtitles are added on a computer with this server.')
+    return this.api.addSubtitles(this.projectId, fileId, cues)
   }
 
   async setTracks(fileId: string, changes: { trackId: string; patch: TrackPatch | null }[]): Promise<void> {

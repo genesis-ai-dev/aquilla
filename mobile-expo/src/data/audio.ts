@@ -190,6 +190,13 @@ export type AudioOutboxEntry = {
   /** The take that plays for the line after this change, when it changed. */
   plays?: string
   queuedAt: number
+  /**
+   * A removal that waits for another take (Record over: the old version goes only once the server has the new one).
+   * If the new one is refused, the removal is dropped and the old take comes back (review Dec 16, #8).
+   */
+  after?: string
+  /** The removed take as it was, to bring it back if the take it waits for is refused. */
+  removed?: Take
 }
 
 export type Countdown = 'off' | 'fast' | 'normal' | 'slow'
@@ -653,7 +660,7 @@ export class AudioStore {
 
   // ---- Changing
 
-  private queue(take: Take, opts: { needsUpload?: boolean; plays?: string; deleted?: boolean } = {}) {
+  private queue(take: Take, opts: { needsUpload?: boolean; plays?: string; deleted?: boolean; after?: string } = {}) {
     const existing = this.outbox.find((e) => e.takeId === take.id)
     // A change to a refused take is a new try: its file goes again if it never got there
     const retryUpload = !!take.refused && !take.url && !!take.file
@@ -665,6 +672,7 @@ export class AudioStore {
       needsUpload: (existing?.needsUpload ?? false) || !!opts.needsUpload || retryUpload,
       plays: opts.plays ?? existing?.plays,
       queuedAt: this.now(),
+      ...(opts.deleted && opts.after ? { after: opts.after, removed: clone(take) } : {}),
     }
     if (existing) this.outbox[this.outbox.indexOf(existing)] = entry
     else this.outbox.push(entry)
@@ -769,10 +777,10 @@ export class AudioStore {
     this.data.takes[old.lineId] = [take, ...list.filter((t) => t.id !== old.id)]
     if (wasPlaying || (take.track === 'main' && !this.data.plays[old.lineId])) this.data.plays[old.lineId] = take.id
     this.queue(take, { needsUpload: true, plays: this.data.plays[old.lineId] === take.id ? take.id : undefined })
-    // The old take: forgotten if it never left the phone, else its removal goes after the new version
+    // The old take: forgotten if it never left the phone, else its removal goes once the server has the new version
     const waiting = this.outbox.find((e) => e.takeId === old.id)
     if (waiting?.needsUpload && this.sendingId !== old.id) this.outbox = this.outbox.filter((e) => e !== waiting)
-    else this.queue(old, { deleted: true })
+    else this.queue(old, { deleted: true, after: take.id })
     this.commit()
     return {
       take,
@@ -1594,8 +1602,28 @@ export class AudioStore {
 
   // ---- Sending
 
+  /**
+   * The take a removal waited for was refused (Record over's new version): the removal isn't sent, and the old take
+   * is back on its line, as the server still has it.
+   */
+  private dropWaitingOn(takeId: string) {
+    for (const e of this.outbox.filter((x) => x.after === takeId)) {
+      this.outbox = this.outbox.filter((x) => x !== e)
+      const old = e.removed
+      if (!old || this.take(old.id)) continue
+      this.data.takes[old.lineId] = [...this.takes(old.lineId), old]
+      if (!this.data.plays[old.lineId] || this.data.plays[old.lineId] === takeId) this.data.plays[old.lineId] = old.id
+    }
+  }
+
+  /** A removal still waiting for the take it follows (that take hasn't reached the server yet). */
+  private held(e: AudioOutboxEntry): boolean {
+    return !!e.after && this.outbox.some((x) => x.takeId === e.after)
+  }
+
   /** A take the server refused: kept on the phone, marked with why (the takes sheet shows it, with Send again). */
   private markRefused(takeId: string, reason: string) {
+    this.dropWaitingOn(takeId)
     const take = this.take(takeId)
     if (!take) return
     take.refused = reason
@@ -1661,12 +1689,14 @@ export class AudioStore {
           }
           this.persist()
         }
-        const batch = this.outbox.filter((e) => !e.needsUpload)
+        const batch = this.outbox.filter((e) => !e.needsUpload && !this.held(e))
         if (batch.length === 0) break
         const result: AudioPushResult = await this.transport.pushTakes(batch)
         const done = new Set([...result.accepted, ...(result.refused ?? []).map((r) => r.takeId)])
         this.outbox = this.outbox.filter((e) => !(done.has(e.takeId) && batch.some((b) => b.takeId === e.takeId && b.queuedAt === e.queuedAt)))
         for (const r of result.refused ?? []) if (!this.outbox.some((e) => e.takeId === r.takeId)) this.markRefused(r.takeId, r.reason)
+        // A removal that waited on a take that left the outbox without being refused (sent) goes on the next pass
+        for (const e of this.outbox) if (e.after && !this.outbox.some((x) => x.takeId === e.after)) delete e.after
         this.persist()
         if (result.refused?.length) refused = result.refused[0]!.reason
         if (done.size === 0) break

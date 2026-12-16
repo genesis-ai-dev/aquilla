@@ -6210,3 +6210,28 @@ remains this run's one gate weakness, stated plainly. What stands in for it: the
 re-run on this branch, the zero-reference proof, and a `dist/` manifest whose only same-path
 changes are a chunk-reference rewrite and a build stamp. The honest next improvement for this
 routine is a *cheap* baseline — the one failing spec on clean `dev` rather than all 116.
+
+## The `revision:` conditional spread, repeated across three import paths
+
+- **Found**: 2026-12-16 run, while collapsing the two copies of it that live inside
+  `src/lib/import/timeline-text.ts` (that run shipped the same-file `revisionFields()`
+  helper — see git history).
+- **Friction**: the "virtual source cells are on → the artifact's own stamped units, else
+  a synthetic revision" conditional spread into `bulkUploadSource` is written out five more
+  times outside the file this run touched: `src/lib/import.ts:1406` (macula-tsv),
+  `src/lib/import.ts:1538` (tn-tsv), `src/lib/import.ts:2873` (USFM book plan) and
+  `src/lib/tools/live-data-files.ts:242` (extension-created files). Reading any one of
+  them means re-deriving the same three-way decision.
+- **Why deferred**: they are *not* the same spread. The guards differ
+  (`!existingFileId && …` in the book-plan copy, `… && cells.length > 0` in the extension
+  copy), two of them have no synthetic fallback at all, and `revisionUnitsFromCells(cells)`
+  is called **without** `{ preserveCellIds: true }` in the tn-tsv copy. A shared helper
+  would need an options surface wide enough to express all five, which is the shallow-module
+  smell this routine is supposed to avoid — and it would cross three files in two
+  subsystems, past the one-theme/one-seam budget.
+- **Proof needed**: a per-call-site table of (guard, stamp, fileType, preserveCellIds,
+  synthetic-fallback) showing the helper reproduces each exactly, plus green
+  `src/lib/import/*.contract.test.js`, `src/lib/tools/*` and the macula/tn-tsv import suites.
+  Worth considering only if a sixth copy appears, or if `buildSyntheticRevision` grows to
+  cover the artifact branch too (it already re-checks both kill switches internally, so the
+  outer guard is half-redundant at every call site).

@@ -354,10 +354,13 @@ function GroupedTakes({
   onLastTakeRemoved,
   laneTag,
   trackFileId,
+  cellRef,
 }: {
   groups: Array<{ trackId: string; name: string; takes: AudioAttachmentOut[] }>
   project: ProjectRecord
   cell: CellData
+  /** The line's name as the recorder reads it, for the approve check's label. */
+  cellRef: string
   entry: CellAudioEntry | undefined
   sourceClip: AudioAttachmentOut | null
   username: string
@@ -394,6 +397,7 @@ function GroupedTakes({
               fileId={cell.fileId}
               trackFileId={trackFileId}
               cellId={cell.id}
+              cellRef={cellRef}
               takes={group.takes}
               onLastTakeRemoved={onLastTakeRemoved}
               selectedAudioId={selected}
@@ -2320,7 +2324,13 @@ export function AudioRecordingModal({
                     testId="rec-preview-waveform"
                   />
                   <div className="flex items-center gap-2 text-[10px] tabular-nums text-muted-foreground">
-                    <span data-testid="rec-trim-readout">
+                    {/* `dir="ltr"` (AQU-2498, review, Nov 9): start, end and
+                        length read left to right in every language, as the
+                        Station's and the timeline's readouts do (AQU-2340). In
+                        the dialog's right-to-left paragraph the numbers and
+                        dashes were laid out end first. Only the readout is
+                        pinned; the reset button beside it is not. */}
+                    <span data-testid="rec-trim-readout" dir="ltr">
                       {t("audio.recordingModal.trimReadout", {
                         start: formatClock((previewKept.start ?? 0) * 1000),
                         end: formatClock((previewKept.end ?? preview.duration) * 1000),
@@ -2730,6 +2740,7 @@ export function AudioRecordingModal({
                   groups={takeGroups}
                   project={project}
                   cell={activeCell}
+                  cellRef={activeCell.cellLabel ?? t("audio.recordingModal.cellFallback", { index: activeIndex + 1 })}
                   entry={audioEntry}
                   sourceClip={sourceClip}
                   username={username}

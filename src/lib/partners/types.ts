@@ -216,6 +216,15 @@ export interface PartnerIntegration {
    */
   importCorpusMarkers?: readonly string[]
   /**
+   * AQU-2497 (review, Nov 9): profile ids (from `importProfileIds`) whose
+   * files are a Bible edition, a book of the Bible with the partner's notes
+   * set around it. The media view opens them with a scripture book's layout
+   * and the chat offers "Summarize book", though their lines carry places in
+   * the InDesign document rather than verse addresses. Known by the profile,
+   * never by the sidebar folder. Absent on a partner with no Bible edition.
+   */
+  bibleEditionProfileIds?: readonly string[]
+  /**
    * Formats this partner puts on the shared format contract (AQU-2384). This
    * is the ONLY route a partner filter reaches the format registry by: the
    * registry derives its partner entries from `partnerIntegrations()`, so

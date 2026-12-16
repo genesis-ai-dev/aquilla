@@ -209,6 +209,22 @@ describe("validation", () => {
   })
 })
 
+// On dev the approve check's label named the line by its internal id, which
+// is what a screen reader read out. It names the line as its row does.
+describe("the approve check's label", () => {
+  it("names the line as its row reads it, never by its internal id", () => {
+    draw({ cellRef: "row 4" })
+    const check = screen.getByTestId("cell-take-validation").querySelector("[aria-label]")
+    expect(check?.getAttribute("aria-label")).toContain("row 4")
+    expect(check?.getAttribute("aria-label")).not.toContain("cue-1")
+  })
+
+  it("a holder with its own reference is named by it", () => {
+    draw({ owner: { ...cueOwner(), context: "GEN 1:3" } as CellData, cellRef: "row 4" })
+    expect(screen.getByTestId("cell-take-validation").querySelector("[aria-label]")?.getAttribute("aria-label")).toContain("GEN 1:3")
+  })
+})
+
 // Sam, 2026-09-26: off the timeline a take wears its TRACK'S colour, the one
 // stored with its file — not grey.
 describe("its colour", () => {

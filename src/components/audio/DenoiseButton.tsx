@@ -108,7 +108,9 @@ export function DenoiseButton(props: Props) {
     } finally {
       setProcessing(false)
     }
-  }, [canRun, processing, projectId, fileId, cellId, selectedAudioId, selectedUrl, author, session, targetLang, split])
+    // AQU-2274: `source` too — without it a take dragged since the button
+    // drew was cleaned from its old place, and the cleaned take landed there.
+  }, [canRun, processing, projectId, fileId, cellId, selectedAudioId, selectedUrl, author, session, targetLang, split, source])
 
   const handleRevert = useCallback(async () => {
     if (!referenceAudioId || reverting) return

@@ -38,9 +38,9 @@ function subscribeFake(listener: (online: boolean | null) => void) {
   connectivityListeners.add(listener)
   return () => { connectivityListeners.delete(listener) }
 }
-vi.mock("@/lib/offline/connectivity", () => ({
-  desktopConnectivity: { current: currentFake, subscribe: subscribeFake },
-  useDesktopConnectivity: () => useSyncExternalStore(subscribeFake, currentFake),
+vi.mock("@/lib/offline/server-reachability", () => ({
+  serverReachability: { current: currentFake, subscribe: subscribeFake },
+  useServerReachability: () => useSyncExternalStore(subscribeFake, currentFake),
 }))
 
 // Under the React Compiler `useJwtExpired` is memoized on its tick, so it can

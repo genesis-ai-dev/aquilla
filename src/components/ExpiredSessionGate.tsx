@@ -48,7 +48,7 @@ import { loadActiveSession } from "@/lib/frontier/session-store"
 import { loginPath } from "@/lib/navigation/login-path"
 import { isLaunchLandingPath } from "@/lib/offline/last-workspace"
 import { pendingOfflineLaunchResume } from "@/lib/offline/launch-resume"
-import { useDesktopConnectivity } from "@/lib/offline/connectivity"
+import { useServerReachability } from "@/lib/offline/server-reachability"
 import { useConnectivityWaitOver } from "@/lib/offline/connectivity-wait"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { readOrgDirectory } from "@/lib/offline/org-directory-cache"
@@ -73,9 +73,14 @@ export function isSessionGuardedPath(pathname: string): boolean {
 export function ExpiredSessionGate() {
   const { active, loading } = useAccounts()
   const location = useLocation()
-  // Re-renders at `exp`: a session that lapses mid-visit is caught then, not
-  // on whatever render happens next.
-  const expired = useJwtExpired(active?.jwt ?? null)
+  // Desktop: re-renders at `exp`, so a session that lapses on the offline org
+  // view is caught then, not on whatever render happens next. On the web the
+  // gate keeps its old timing — checked on render, i.e. on the next
+  // navigation — so an idle tab is not pulled away from a half-filled form at
+  // `exp`; its next request meets the session-expired banner instead.
+  const desktop = isTauriRuntime()
+  const expiredAtExp = useJwtExpired(desktop ? (active?.jwt ?? null) : null)
+  const expired = desktop ? expiredAtExp : isJwtExpired(active?.jwt)
 
   const candidateJwt =
     !loading && active && expired && isSessionGuardedPath(location.pathname)
@@ -111,11 +116,13 @@ function ConfirmedExpiredRedirect({
   // while the session is expired (useOfflineOrgSync), so reading it when the
   // expiry is confirmed is reading it when it matters.
   const [confirmed, setConfirmed] = useState<{ hasCache: boolean } | null>(null)
-  // Null outside the desktop app and before its first probe. On desktop with
+  // Null outside the desktop app and before its first reading. On desktop with
   // cached org lists, only a measured "online" lets the redirect through.
   // Unknown is held only for a bounded time: a probe that never reports must
-  // not strand the user without sign-in.
-  const online = useDesktopConnectivity()
+  // not strand the user without sign-in. "Offline" is the probe's reading
+  // confirmed from the web view (server-reachability.ts): a probe that can't
+  // see a network the app itself uses must not hold sign-in back.
+  const online = useServerReachability()
   const waitOver = useConnectivityWaitOver()
   const offlineView = offlineOrgViewPath(pathname)
   const holdForConnectivity =

@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react"
 import type { OrgSummary } from "@/lib/frontier/orgs"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
-import { desktopConnectivity } from "@/lib/offline/connectivity"
+import { serverReachability } from "@/lib/offline/server-reachability"
 import { isJwtExpired } from "@/lib/frontier/auth"
 import { rememberOrgDirectory, type CachedGuestOrg } from "@/lib/offline/org-directory-cache"
 
@@ -57,8 +57,10 @@ export function useOfflineOrgSync({
   // to the offline view when the probe measures the connection going away —
   // from the lists already showing, with no doomed request (which a stalled
   // network would hold for the whole directory timeout). Only a change counts:
-  // a probe that reads "offline" while the server answers anyway must not
-  // pull the view back each time a retry leaves it. And only a lasting one:
+  // a reading of "offline" while the server answers anyway must not pull the
+  // view back each time a retry leaves it. (The reading is the probe's,
+  // confirmed from the web view — server-reachability.ts — so a probe that
+  // can't see a network the app uses doesn't trigger this at all.) And only a lasting one:
   // the reading must hold for OFFLINE_CONFIRM_MS, so a blip doesn't swap the
   // view out from under the user.
   //
@@ -82,12 +84,12 @@ export function useOfflineOrgSync({
       offlineSinceRef.current = since
       confirm = setTimeout(() => {
         confirm = null
-        if (desktopConnectivity.current() !== false) return
+        if (serverReachability.current() !== false) return
         offlineSinceRef.current = null
         enterOfflineView(guestOrgs)
       }, Math.max(0, since + OFFLINE_CONFIRM_MS - Date.now()))
     }
-    const unsubscribe = desktopConnectivity.subscribe((online) => {
+    const unsubscribe = serverReachability.subscribe((online) => {
       if (online !== false) {
         offlineSinceRef.current = null
         return cancel()
@@ -96,7 +98,7 @@ export function useOfflineOrgSync({
     })
     // A reading of offline that started before this run: pick its timer up.
     if (offlineSinceRef.current != null && confirm == null) {
-      if (desktopConnectivity.current() === false) arm()
+      if (serverReachability.current() === false) arm()
       else offlineSinceRef.current = null
     }
     return () => {
@@ -111,11 +113,11 @@ export function useOfflineOrgSync({
   // that failed — after which no change event will come.
   useEffect(() => {
     if (!offline || !jwt || jwtExpired) return
-    const unsubscribe = desktopConnectivity.subscribe((online) => {
+    const unsubscribe = serverReachability.subscribe((online) => {
       if (online) void retryOrgLoad()
     })
     const timer = setInterval(() => {
-      if (desktopConnectivity.current() !== false) void retryOrgLoad()
+      if (serverReachability.current() !== false) void retryOrgLoad()
     }, OFFLINE_RETRY_MS)
     return () => {
       unsubscribe()

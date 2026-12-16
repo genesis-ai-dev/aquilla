@@ -9,7 +9,7 @@ import { UserError } from "@/lib/errors/user-error"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
 import { rememberListedProjects } from "@/lib/sync/project-record-seed"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
-import { desktopConnectivity } from "@/lib/offline/connectivity"
+import { serverReachability } from "@/lib/offline/server-reachability"
 import {
   currentExpiredCacheMode,
   decideExpiredSession,
@@ -102,6 +102,9 @@ interface OrgLookups {
 const NO_ORG_LOOKUPS: OrgLookups = { jwt: null, byId: new Map() }
 
 const OrgContext = createContext<OrgContextValue | null>(null)
+
+/** One empty list, so a failed directory with no cache doesn't re-run effects on every render. */
+const NO_GUEST_ORGS: GuestOrg[] = []
 
 /**
  * Desktop: how long the project directory may take before it counts as
@@ -323,8 +326,8 @@ export function OrgProvider({ children }: { children: ReactNode }) {
       try {
         const result = await fetchAccessibleProjectsResult(jwt, undefined, undefined, undefined, {
           timeoutMs: isTauriRuntime() ? DESKTOP_DIRECTORY_TIMEOUT_MS : undefined,
-          // The probe reached the server: it is slow, not gone.
-          keepWaiting: () => desktopConnectivity.current() === true,
+          // The server is known reachable: it is slow, not gone.
+          keepWaiting: () => serverReachability.current() === true,
         })
         if (!result.ok) {
           if (result.reason === "unauthenticated") {
@@ -404,7 +407,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     directoryFailed: accessibleProjectsError != null && !isLoading && !accessibleProjectsLoading && !error
       && resolvedOrgJwt === jwt && resolvedProjectsJwt === jwt,
     orgs,
-    guestOrgs: accessibleProjectsError != null ? (cachedGuestOrgs ?? []) : guestOrgs,
+    guestOrgs: accessibleProjectsError != null ? (cachedGuestOrgs ?? NO_GUEST_ORGS) : guestOrgs,
     retryOrgLoad,
     enterOfflineView,
   })

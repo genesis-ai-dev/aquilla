@@ -29,8 +29,8 @@ vi.mock("@/lib/offline/launch-resume", () => ({
 let desktop = false
 let connectivity: boolean | null = null
 vi.mock("@/lib/offline/is-tauri", () => ({ isTauriRuntime: () => desktop }))
-vi.mock("@/lib/offline/connectivity", () => ({
-  useDesktopConnectivity: () => connectivity,
+vi.mock("@/lib/offline/server-reachability", () => ({
+  useServerReachability: () => connectivity,
 }))
 // Whether the app has given up waiting for a first probe reading.
 let connectivityWaitOver = false
@@ -224,10 +224,12 @@ describe("ExpiredSessionGate (AQU-885)", () => {
     expect(screen.getByTestId("path").textContent).toBe("/orgs/3/settings/identity")
   })
 
-  it("sends a session that lapses mid-visit to sign-in when it lapses", async () => {
+  it("desktop: sends a session that lapses mid-visit to sign-in when it lapses", async () => {
     // Expiry is a matter of the clock; nothing else re-renders the gate then.
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
+      desktop = true
+      connectivity = true
       // isJwtExpired allows 30 s of skew: this one lapses 2 s from now.
       accountsValue = { active: session(fakeJwt(32)), loading: false }
       renderAt("/orgs/all")
@@ -235,6 +237,21 @@ describe("ExpiredSessionGate (AQU-885)", () => {
       expect(screen.getByText("app shell")).toBeInTheDocument()
       await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
       expect(await screen.findByText(/^login page/)).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("web: leaves an open page alone when its session lapses; the next navigation signs in", async () => {
+    // An idle tab must not be pulled away from a half-filled form at `exp`;
+    // its next request meets the session-expired banner instead.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      accountsValue = { active: session(fakeJwt(32)), loading: false }
+      renderAt("/orgs/all")
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+      expect(screen.getByText("app shell")).toBeInTheDocument()
+      expect(screen.queryByText(/^login page/)).not.toBeInTheDocument()
     } finally {
       vi.useRealTimers()
     }

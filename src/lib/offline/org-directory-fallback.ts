@@ -5,7 +5,7 @@
 // the answer; none of them touches React state or storage.
 import { UserError } from "@/lib/errors/user-error"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
-import { desktopConnectivity } from "@/lib/offline/connectivity"
+import { serverReachability } from "@/lib/offline/server-reachability"
 import { isConnectivityWaitOver } from "@/lib/offline/connectivity-wait"
 import type { OrgSummary } from "@/lib/frontier/orgs"
 import type { CachedGuestOrg } from "@/lib/offline/org-directory-cache"
@@ -29,7 +29,7 @@ export function expiredCacheMode(expired: boolean, online: boolean | null, waitO
 
 /** {@link expiredCacheMode} for a session already known to be expired, read now. */
 export function currentExpiredCacheMode(): ExpiredCacheMode {
-  return expiredCacheMode(true, desktopConnectivity.current(), isConnectivityWaitOver())
+  return expiredCacheMode(true, serverReachability.current(), isConnectivityWaitOver())
 }
 
 export type ExpiredSessionOutcome<T> =

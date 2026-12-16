@@ -3,7 +3,7 @@
 // does with that copy. The fetches read and set it; see OrgContext.tsx.
 import { useCallback, useEffect, useRef, useState } from "react"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
-import { useDesktopConnectivity } from "@/lib/offline/connectivity"
+import { useServerReachability } from "@/lib/offline/server-reachability"
 import { useConnectivityWaitOver } from "@/lib/offline/connectivity-wait"
 import { readOrgDirectory, type CachedGuestOrg, type OrgDirectoryCache } from "@/lib/offline/org-directory-cache"
 import { expiredCacheMode, type ExpiredCacheMode } from "@/lib/offline/org-directory-fallback"
@@ -58,14 +58,16 @@ export function useOfflineOrgState({ jwt, username }: { jwt: string | null; user
 
   // Re-renders when the token's `exp` passes, so the fetches re-run and pick
   // the cached view (or sign-in) then, not on some later unrelated render.
-  const jwtExpired = useJwtExpired(jwt)
+  // Desktop only: nothing on the web acts on it (every offline path is gated
+  // on the desktop app), so a web tab is not re-rendered at `exp`.
+  const jwtExpired = useJwtExpired(isTauriRuntime() ? jwt : null)
   // The fetches decide with the live clock (`isJwtExpired`), and `jwtExpired`
   // can lag it — a launch with a token that is already expired renders once
   // before the flag catches up. Deciding the dependency from the flag alone
   // left it at "skip" through that gap: a fetch that waited for the probe was
   // never re-run when the probe then reported offline. The clock is read only
   // here, alongside the probe, so it re-decides whenever the probe moves.
-  const online = useDesktopConnectivity()
+  const online = useServerReachability()
   const waitOver = useConnectivityWaitOver()
   const expired = jwtExpired || (jwt != null && isJwtExpired(jwt))
   const expiredCache = expiredCacheMode(expired, online, waitOver)

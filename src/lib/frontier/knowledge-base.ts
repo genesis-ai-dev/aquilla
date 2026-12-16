@@ -167,12 +167,13 @@ const READ_LIMITS: FetchTimeoutOptions = { totalMs: 15_000, retryDelaysMs: [1_00
 /**
  * AQU-2836 (review top 10 #6): an upload is timed on its progress, never by a
  * fixed 15 s, which carried only about 2 MB on a 1 Mbit/s hotspot. It fails
- * only when nothing moves for 30 s, or after 10 minutes in all. It is not
+ * only when nothing moves for 30 s, or after 10 minutes in all; once the file
+ * has gone, the server's reading of it has until that 10-minute limit. It is not
  * retried: the server makes a new document per request, so a retry after a
  * reply lost on the way back would add a second copy (see the server note on
  * idempotency in AQU-2836).
  */
-const UPLOAD_LIMITS: FetchTimeoutOptions = { stallMs: 30_000, totalMs: 10 * 60_000 }
+const UPLOAD_LIMITS: FetchTimeoutOptions = { stallMs: 30_000, totalMs: 10 * 60_000, answerMs: 10 * 60_000 }
 
 async function request(scope: KnowledgeScope, jwt: string, suffix = "", init: RequestInit = {}, limits?: FetchTimeoutOptions) {
   const method = (init.method ?? "GET").toUpperCase()

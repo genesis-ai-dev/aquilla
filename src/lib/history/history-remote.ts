@@ -12,14 +12,16 @@
  *
  * Every helper answers null on a network error or a refusal other than the
  * conflict: the history then simply stays on this device until the next try.
- * AQU-2836: each request gives up after 20 s (a stalled hotspot left the push
- * in flight, and every later one queued behind it).
+ * AQU-2836: each request gives up when nothing moves for 20 s (a stalled
+ * hotspot left the push in flight, and every later one queued behind it), or
+ * after 10 minutes in all. A push can be over a megabyte: on a slow link it is
+ * still moving, so it is never cut off at a fixed time.
  */
 import { AUTH_API_URL } from "@/lib/sync/sync-token"
-import { fetchWithTimeout } from "@/lib/sync/fetch-timeout"
+import { fetchWithTimeout, type FetchTimeoutOptions } from "@/lib/sync/fetch-timeout"
 import { normalizeHistoryDoc, type HistoryDoc } from "./history-merge"
 
-const HISTORY_REQUEST_MS = 20_000
+const HISTORY_REQUEST_LIMITS: FetchTimeoutOptions = { stallMs: 20_000, totalMs: 10 * 60_000 }
 
 export type RemoteRead =
   | { kind: "unchanged"; revision: number }
@@ -46,7 +48,7 @@ export function httpHistoryRemote(getJwt: () => string | null): HistoryRemote {
       const jwt = getJwt()
       if (!jwt) return null
       try {
-        const res = await fetchWithTimeout(`${url(projectId)}${since != null ? `?since=${since}` : ""}`, { headers: headers(jwt) }, HISTORY_REQUEST_MS)
+        const res = await fetchWithTimeout(`${url(projectId)}${since != null ? `?since=${since}` : ""}`, { headers: headers(jwt) }, HISTORY_REQUEST_LIMITS)
         if (!res.ok) return null
         const body = (await res.json()) as { revision?: number; unchanged?: boolean; history?: unknown }
         if (typeof body.revision !== "number") return null
@@ -66,7 +68,7 @@ export function httpHistoryRemote(getJwt: () => string | null): HistoryRemote {
           method: "PUT",
           headers: headers(jwt),
           body: JSON.stringify({ baseRevision, history }),
-        }, HISTORY_REQUEST_MS)
+        }, HISTORY_REQUEST_LIMITS)
         if (res.status === 413) return { kind: "tooLarge" }
         const body = (await res.json().catch(() => null)) as { revision?: number; history?: unknown } | null
         if (res.status === 409 && typeof body?.revision === "number") {

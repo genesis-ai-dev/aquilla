@@ -31,6 +31,11 @@ export interface FetchTimeoutOptions {
   totalMs?: number
   /** Give up when no bytes move for this long, ms. */
   stallMs?: number
+  /** An upload sent with progress: once its body has gone, how long the
+   *  server may work before its answer starts, ms (default `stallMs`). For a
+   *  server that reads or indexes what it was sent: slow work there is not a
+   *  stalled link. */
+  answerMs?: number
   /** Safe to send again: the waits before each retry, ms. */
   retryDelaysMs?: readonly number[]
   /** Bytes of the body sent so far (uploads with `stallMs`). */
@@ -129,6 +134,7 @@ function xhrFetch(
   onMove: () => void,
   onUploadProgress?: (sent: number, total: number) => void,
   onUploadMoved?: (sent: number) => void,
+  onUploaded?: () => void,
 ): Promise<Response> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
@@ -141,7 +147,10 @@ function xhrFetch(
       onUploadProgress?.(e.loaded, e.total)
     }
     // The body has gone; the server's own work starts here.
-    xhr.upload.onload = (e) => onUploadMoved?.(e.loaded)
+    xhr.upload.onload = (e) => {
+      onUploadMoved?.(e.loaded)
+      onUploaded?.()
+    }
     xhr.onprogress = onMove
     xhr.onload = () => {
       // Response refuses a body with these statuses.
@@ -239,6 +248,13 @@ async function attempt(url: string, init: RequestInit, opts: FetchTimeoutOptions
   }
   const totalTimer = setTimeout(() => expire("total"), totalMs)
   let stallTimer: ReturnType<typeof setTimeout> | null = null
+  // The body has gone (XHR): the wait for the answer is the server's work.
+  // A caller whose server works a while on what it was sent gives it longer.
+  const onUploaded = () => {
+    if (opts.answerMs == null || stallMs == null || reason) return
+    if (stallTimer) clearTimeout(stallTimer)
+    stallTimer = setTimeout(() => expire("stall"), opts.answerMs)
+  }
   const onMove = () => {
     if (stallMs == null || reason) return
     if (stallTimer) clearTimeout(stallTimer)
@@ -271,7 +287,7 @@ async function attempt(url: string, init: RequestInit, opts: FetchTimeoutOptions
   }
   try {
     const res = viaXhr
-      ? await xhrFetch(url, init, controller.signal, onMove, opts.onUploadProgress, onUploadMoved)
+      ? await xhrFetch(url, init, controller.signal, onMove, opts.onUploadProgress, onUploadMoved, onUploaded)
       : await (opts.fetchFn ?? fetch)(url, { ...init, signal: controller.signal })
     // A big upload is a measure of the link, for Save data. Without progress
     // events (plain fetch) there is no upload-only time, so nothing is noted.

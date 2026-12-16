@@ -210,3 +210,25 @@ describe("fetchWithTimeout: the Save data upload meter (AQU-2836)", () => {
     expect(slowUploadSeen()).toBe(false)
   })
 })
+
+describe("fetchWithTimeout: the server's work after an upload (answerMs)", () => {
+  const realXhr = globalThis.XMLHttpRequest
+  afterEach(() => {
+    globalThis.XMLHttpRequest = realXhr
+  })
+
+  it("without it, an answer slower than the stall limit after the upload is a stall", async () => {
+    globalThis.XMLHttpRequest = fakeXhr(1_000, 40_000) as unknown as typeof XMLHttpRequest
+    const p = fetchWithTimeout("/up", { method: "POST", body: new Blob([new Uint8Array(1024)]) }, { stallMs: 30_000, totalMs: 600_000, useXhr: true })
+    const r = expect(p).rejects.toMatchObject({ name: "RequestTimeoutError", kind: "stall" })
+    await vi.advanceTimersByTimeAsync(31_100)
+    await r
+  })
+
+  it("with it, a server that reads what it was sent for longer than the stall limit is waited for", async () => {
+    globalThis.XMLHttpRequest = fakeXhr(1_000, 40_000) as unknown as typeof XMLHttpRequest
+    const p = fetchWithTimeout("/up", { method: "POST", body: new Blob([new Uint8Array(1024)]) }, { stallMs: 30_000, totalMs: 600_000, answerMs: 600_000, useXhr: true })
+    await vi.advanceTimersByTimeAsync(41_100)
+    expect((await p).ok).toBe(true)
+  })
+})

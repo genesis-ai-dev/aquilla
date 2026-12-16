@@ -203,7 +203,7 @@ describe("generateAndAttachCellVoice routing", () => {
     vi.doMock("@/lib/sync/events-emit", () => ({ emitCellAudioAttach: emitAttach }))
     vi.doMock("./audio-attachments-bus", () => ({ notifyAudioAttachmentsChanged: vi.fn(), injectOptimisticAudioAttachment: vi.fn() }))
     vi.doMock("./sync-token-fetcher", () => ({ audioSyncTokenFetcherForSession: () => async () => "tok" }))
-    vi.doMock("./upload", () => ({ buildAudioId: () => "id", uploadCellAudio: vi.fn(), fetchCellAudio: vi.fn(async () => new ArrayBuffer(4)) }))
+    vi.doMock("./upload", () => ({ WHOLE_TAKE_LIMITS: TAKE_LIMITS, buildAudioId: () => "id", uploadCellAudio: vi.fn(), fetchCellAudio: vi.fn(async () => new ArrayBuffer(4)) }))
     vi.doMock("./voice-clone", () => ({ convertToLibraryVoice: vi.fn() }))
     vi.doMock("./voices", () => ({ resolveVoice: (_settings: unknown, id: string) => voices[id] }))
     const { generateAndAttachCellVoice } = await import("./generate-voice")

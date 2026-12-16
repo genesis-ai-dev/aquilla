@@ -1,6 +1,6 @@
 // The one bottom sheet (decision Dec 14, option B: HeroUI Native's BottomSheet, TrueSheet underneath; native on both
 // platforms). Every menu, filter and multi-step flow opens from the bottom in this.
-//   - Title row: ‹ when on a nested step, the title and one short line, and the CloseButton.
+//   - Title row: ‹ when on a nested step, the title and one short line, an optional action (Search), and the CloseButton.
 //   - The body scrolls; its scroll view is the sheet's scrollableRef, so a list hands off to the sheet's drag.
 //   - The footer (the step's buttons) is the sheet's own sticky footer slot, which rises above the keyboard.
 //   - Nested steps: on a step with ‹, Android Back steps back instead of closing, and dragging down still closes.
@@ -31,10 +31,12 @@ export type SheetProps = {
   /** The body's scroll view, when the owner needs it (to scroll a field into view). */
   scrollRef?: RefObject<ComponentRef<typeof ScrollView> | null>
   onDismissed?: () => void
+  /** One button in the title row, before the close button (e.g. Search). */
+  action?: ReactNode
   children: ReactNode
 }
 
-export function Sheet({ sheetRef, title, sub, onBack, footer, detents = ['auto', 1], scroll = true, scrollRef, onDismissed, children }: SheetProps) {
+export function Sheet({ sheetRef, title, sub, onBack, footer, detents = ['auto', 1], scroll = true, scrollRef, onDismissed, action, children }: SheetProps) {
   const ownScroll = useRef<ComponentRef<typeof ScrollView>>(null)
   const body = scrollRef ?? ownScroll
   // A new step starts at its top, not where the last step was scrolled to
@@ -76,6 +78,7 @@ export function Sheet({ sheetRef, title, sub, onBack, footer, detents = ['auto',
               </BottomSheet.Description>
             ) : null}
           </View>
+          {action}
           <CloseButton onPress={() => void sheetRef.current?.dismiss()} />
         </BottomSheet.Header>
         {scroll ? (

@@ -25,6 +25,7 @@ import {
   Search,
   Settings,
   Users,
+  X,
   type LucideIcon,
 } from 'lucide-react-native'
 import { useEffect, useRef, useState, type RefObject } from 'react'
@@ -368,9 +369,43 @@ function OrgSheet({ sheets, onNewOrg, onDismissed }: { sheets: Sheets; onNewOrg:
     router.push({ pathname: path, params: { orgId: org.id } })
   }
   const lead = org ? atLeast(org.role, 'maintainer') : false
+  // Search (as in Linear's workspace list): the magnifier in the title row opens a field above the list; typing narrows
+  // the organizations by name or role, and the rest of the sheet steps aside until the search is cleared or closed
+  const [searching, setSearching] = useState(false)
+  const [q, setQ] = useState('')
+  const ql = q.trim().toLowerCase()
+  const orgs = ql ? session.orgs.filter((o) => `${o.name} ${ROLE_NAME[o.role]}${o.personal ? ' personal' : ''}`.toLowerCase().includes(ql)) : session.orgs
+  const stopSearch = () => {
+    setSearching(false)
+    setQ('')
+  }
   return (
-    <Sheet sheetRef={sheets.org} title="Organizations" sub="Switch, or go to this organization’s pages" onDismissed={onDismissed}>
+    <Sheet
+      sheetRef={sheets.org}
+      title="Organizations"
+      sub="Switch, or go to this organization’s pages"
+      onDismissed={() => {
+        stopSearch()
+        onDismissed()
+      }}
+      action={
+        <Button variant="ghost" size="sm" isIconOnly accessibilityLabel={searching ? 'Close search' : 'Search organizations'} onPress={() => (searching ? stopSearch() : setSearching(true))}>
+          <Icon icon={searching ? X : Search} tone="foreground" size={20} />
+        </Button>
+      }
+    >
       <View className="gap-4">
+        {searching ? (
+          <SearchField value={q} onChange={setQ}>
+            <SearchField.Group>
+              <SearchField.SearchIcon />
+              <SearchField.Input placeholder="Organization name or your role" autoFocus />
+              <SearchField.ClearButton />
+            </SearchField.Group>
+          </SearchField>
+        ) : null}
+        {ql && orgs.length === 0 ? <Hint>{`No organization matches “${q.trim()}”.`}</Hint> : null}
+        {orgs.length ? (
         <Group>
           <View className="px-4 py-3">
             <RadioGroup
@@ -382,7 +417,7 @@ function OrgSheet({ sheets, onNewOrg, onDismissed }: { sheets: Sheets; onNewOrg:
               }}
               className="gap-4"
             >
-              {session.orgs.map((o) => {
+              {orgs.map((o) => {
                 const n = session.projects.filter((x) => x.orgId === o.id && !x.archived).length
                 return (
                   <RadioGroup.Item key={o.id} value={o.id}>
@@ -397,6 +432,7 @@ function OrgSheet({ sheets, onNewOrg, onDismissed }: { sheets: Sheets; onNewOrg:
                   </RadioGroup.Item>
                 )
               })}
+              {ql ? null : (
               <RadioGroup.Item value="all">
                 <View className="flex-1 flex-row items-center gap-3">
                   <Icon icon={LayoutGrid} tone="accent" />
@@ -407,9 +443,12 @@ function OrgSheet({ sheets, onNewOrg, onDismissed }: { sheets: Sheets; onNewOrg:
                 </View>
                 <Radio />
               </RadioGroup.Item>
+              )}
             </RadioGroup>
           </View>
         </Group>
+        ) : null}
+        {ql ? null : (
         <Group>
           <Row
             icon={Plus}
@@ -422,7 +461,8 @@ function OrgSheet({ sheets, onNewOrg, onDismissed }: { sheets: Sheets; onNewOrg:
             }}
           />
         </Group>
-        {org ? (
+        )}
+        {org && !ql ? (
           <Group label={org.name}>
             <Row icon={LayoutGrid} title="Overview" next onPress={() => goOrg('/org/[orgId]')} />
             <Row icon={Users} title="People and access" next onPress={() => goOrg('/org/[orgId]/people')} />

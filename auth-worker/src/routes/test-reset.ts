@@ -53,6 +53,8 @@ testReset.post("/reset", async (c) => {
     { db, name: "org_word_usage_daily" },
     { db, name: "org_billing" },
     { db, name: "org_members" },
+    { db, name: "org_file_project_uses" },
+    { db, name: "org_file_nodes" },
     { db, name: "cells" },
     { db, name: "files" },
     { db, name: "projects" },

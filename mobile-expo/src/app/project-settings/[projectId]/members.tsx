@@ -223,7 +223,7 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
       const outranks = ROLE_ORDER.indexOf(m.role) > ROLE_ORDER.indexOf(mine) || (ROLE_ORDER.indexOf(m.role) >= ROLE_ORDER.indexOf(mine) && !m.isMe)
       const allLanguages = atLeast(m.role, 'maintainer')
       const names = (memberLanes.data?.laneIds ?? []).map((id) => memberLanes.data?.lanes.find((l) => l.id === id)?.name ?? id)
-      const langWords = allLanguages || !names.length ? 'Every language in the project' : names.join(', ')
+      const langWords = allLanguages || (memberLanes.data && !names.length) ? 'Every language in the project' : memberLanes.data ? names.join(', ') : lead ? 'Not loaded yet' : 'Every language in the project'
       // The ways in that aren't this project's own membership (that one is "Remove from this project" below)
       const others = m.isMe || !lead ? [] : (access.data?.grants ?? []).filter((g: Grant) => g.grant.type === 'org' || g.grant.type === 'team' || (g.grant.type === 'lane' && g.path.some((p) => p.type === 'project' && p.id === projectId)))
       const remove = async () => {
@@ -240,10 +240,20 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
               icon={Languages}
               title="Languages"
               sub={langWords}
-              next={lead && !allLanguages}
-              disabledWhy={allLanguages ? 'Maintainers and Owners work in every language.' : lead ? undefined : 'Project leads and up choose people’s languages.'}
+              next={lead && !allLanguages && !!memberLanes.data}
+              disabledWhy={
+                allLanguages
+                  ? 'Maintainers and Owners work in every language.'
+                  : !lead
+                    ? 'Project leads and up choose people’s languages.'
+                    : memberLanes.data
+                      ? undefined
+                      : (memberLanes.error ?? (session.canReach ? 'Getting their languages…' : 'Their languages show once this phone is online.'))
+              }
               onPress={() => {
-                setLaneSel(memberLanes.data?.laneIds ?? [])
+                // Opened only once their languages are here: an empty choice saved before they load would give every language
+                if (!memberLanes.data) return
+                setLaneSel(memberLanes.data.laneIds)
                 steps.go('languages')
               }}
             />

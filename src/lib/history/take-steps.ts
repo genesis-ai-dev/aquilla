@@ -240,6 +240,9 @@ export interface TakeAddData {
    */
   replaces?: string
   stretches?: Record<string, PieceStretch>
+  /** AQU-2541: who had approved `replaces` when the Save removed it; those
+   *  come back with it on Undo and are not new. Absent on older steps. */
+  replacesApprovedBy?: string[]
   /** The window it was born with, when the action set one. */
   window?: TakeWindow
   /**
@@ -539,6 +542,14 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
         const ids = [d.audioId, ...(d.pieces ?? [])]
         // Somebody brought it back already.
         if (ids.some((id) => ctx.readTake(d.cellId, id))) return CHANGED
+        // AQU-2541: the piece it replaced goes again in this same step only
+        // if that half is not skipped: someone else approved it after the
+        // Undo, and its Redo (take.remove's) leaves it. Bringing this one
+        // back too would leave two pieces playing the same audio.
+        if (d.replaces && d.replacesApprovedBy && ctx.readTake(d.cellId, d.replaces)) {
+          const by = ctx.approvedByOthers?.(d.cellId, d.replaces, d.replacesApprovedBy)
+          if (by) return { kind: "skipped", reason: "approved", by }
+        }
         // AQU-2492 (review, round 2): a piece the Station saved never comes
         // back over a stretch another piece of its take plays now; the piece
         // it replaced goes again in this same step.
@@ -644,6 +655,16 @@ export function takeStepHandlers(ctx: TakeStepContext): Record<string, StepHandl
         // "not live". Somebody who brought it back already wins.
         const ids = [d.audioId, ...(d.pieces ?? [])]
         if (ids.some((id) => ctx.readTake(d.cellId, id))) return CHANGED
+        // AQU-2541: the take that replaced it in this step goes with this
+        // Undo only if that half is not skipped. Someone else approved it
+        // since, so its Undo (take.add's) leaves it; bringing this one back
+        // too would leave two pieces playing the same audio.
+        // Only for a piece: a whole take saved over comes back beside the new
+        // one, which keeps the slot (finding 4), and nothing plays twice.
+        if (d.replacedBy && d.stretches?.[d.audioId] && ctx.readTake(d.cellId, d.replacedBy)) {
+          const by = ctx.approvedByOthers?.(d.cellId, d.replacedBy)
+          if (by) return { kind: "skipped", reason: "approved", by }
+        }
         // AQU-2492 (review, Nov 12): a piece never comes back over a stretch
         // another piece of its take plays now (the take was joined since).
         // The take that replaced it in this same step goes with this Undo.

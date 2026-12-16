@@ -50,7 +50,7 @@ export function StationOverview({ ed, trackVars }: { ed: StationEditor; trackVar
   const a = (va / ed.length) * 100
   const width = (w / ed.length) * 100
   return (
-    <div className="shrink-0 px-3 pt-2">
+    <div dir="ltr" className="shrink-0 px-3 pt-2">
       <div
         ref={setBox}
         role="slider"
@@ -317,7 +317,16 @@ export function StationTransport({
 
   return (
     <>
-      <div data-testid="station-transport" className="relative flex shrink-0 flex-wrap items-center gap-1.5 px-3 pt-2.5 pb-1.5">
+      {/* `dir="ltr"` (AQU-2498, review, Nov 9): the transport runs left to
+          right in every language, as the timeline (AQU-2340) and the play
+          strip (AQU-2434) do. Mirrored by an Arabic or Urdu `<html dir="rtl">`,
+          the End field sat left of Start while the Start flag on the waveform
+          is on the left, and zoom − and + swapped. Its words are English for
+          now (the Station's keys have no translations); one translated later
+          keeps its own direction with `dir="auto"` where it is written. The
+          speed menu opens in a portal and follows the interface. Keep `rtl:`
+          classes out: they match anything under `<html dir="rtl">`. */}
+      <div dir="ltr" data-testid="station-transport" className="relative flex shrink-0 flex-wrap items-center gap-1.5 px-3 pt-2.5 pb-1.5">
         {/* Item 24 */}
         <button
           type="button"

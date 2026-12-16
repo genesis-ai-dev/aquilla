@@ -9,6 +9,7 @@ import { describe, it, expect, vi } from "vitest"
 import { fireEvent, render } from "@testing-library/react"
 import type { ProjectRecord } from "@/lib/parsers/types"
 import type { ProjectTtsApi } from "@/hooks/useProjectTts"
+import { ROLE } from "@/lib/frontier/roles"
 
 const panelProps = vi.hoisted(() => [] as Array<Record<string, unknown>>)
 vi.mock("../VoiceLibraryPanel", () => ({
@@ -20,7 +21,7 @@ vi.mock("../VoiceLibraryPanel", () => ({
 
 import { VoiceSidebar } from "./VoiceSidebar"
 
-const tts = { settings: {}, saveTts: vi.fn(), castStats: new Map() } as unknown as ProjectTtsApi
+const tts = { settings: {}, allVoices: [], saveTts: vi.fn(), castStats: new Map() } as unknown as ProjectTtsApi
 
 describe("VoiceSidebar (AQU-1978)", () => {
   it("offers the live target lanes' languages, in switcher order, from the rows", () => {
@@ -68,6 +69,7 @@ describe("VoiceSidebar (AQU-2038)", () => {
       settings,
       // The lane view: lane-ar's voices only, and its own star.
       laneSettings: { voices: [narrator, ara], defaultVoiceId: ara.id },
+      allVoices: settings.voices,
       saveTts: vi.fn(),
       castStats: new Map(),
     } as unknown as ProjectTtsApi
@@ -161,5 +163,34 @@ describe("VoiceSidebar click-off (AQU-2811)", () => {
     rerender(rail(null, false))
     expect(queryByTestId("clip-inspector")).toBeNull()
     expect(queryByTestId("make-speech-panel")).toBeNull()
+  })
+})
+
+// AQU-2698: the project's ElevenLabs model sits above the roster. It is a
+// project-wide setting, and the server refuses a project lead's save of one
+// (leadMaySaveTtsSettings), so offering it to a lead would be a picker whose
+// choice silently rolls back.
+describe("VoiceSidebar project model (AQU-2698)", () => {
+  const mazen = { id: "mazen", name: "Mazen", provider: "elevenlabs", elevenLabs: { voiceId: "el1" } }
+  const narrator = { id: "narrator", name: "Narrator" }
+  const sidebar = (level: number | undefined, voices: object[]) => (
+    <VoiceSidebar
+      cells={[]}
+      project={{ id: "p1", targetLanguage: "", lanes: [], ...(level == null ? {} : { syncRole: { level } }), projectLeadsManageVoices: true } as unknown as ProjectRecord}
+      projectId="p1"
+      tts={{ settings: { voices, elevenLabsModel: "eleven_v3" }, laneSettings: {}, voices, allVoices: voices, saveTts: vi.fn(), castStats: new Map() } as unknown as ProjectTtsApi}
+      session={null}
+      username="sam"
+    />
+  )
+
+  it("shows the project's model to a maintainer once the project has an ElevenLabs voice", () => {
+    const { getByTestId } = render(sidebar(ROLE.MAINTAINER, [narrator, mazen]))
+    expect(getByTestId("elevenlabs-project-model")).toHaveTextContent("Eleven v3")
+  })
+
+  it("is not offered to a project lead, or on a project with no ElevenLabs voice", () => {
+    expect(render(sidebar(ROLE.PROJECT_LEAD, [narrator, mazen])).queryByTestId("elevenlabs-project-model")).toBeNull()
+    expect(render(sidebar(ROLE.MAINTAINER, [narrator])).queryByTestId("elevenlabs-project-model")).toBeNull()
   })
 })

@@ -175,6 +175,7 @@ export function attachmentOutFrom(audioId: string, att: CodexCellAttachment, slo
     // whether a person corrected its transcript.
     ...(att.asrText != null ? { asrText: att.asrText } : {}),
     ...(att.asrModel != null ? { asrModel: att.asrModel } : {}),
+    ...(att.voiceModel ? { voiceModel: att.voiceModel } : {}),
     ...(att.transcriptAi ? { transcriptAi: att.transcriptAi } : {}),
     ...(att.transcriptByPerson != null ? { transcriptByPerson: att.transcriptByPerson } : {}),
   }

@@ -178,4 +178,26 @@ describe("the full-episode layout before anyone picks one", () => {
     writeExportMemory("sam", "p1", { ...DEFAULT_EXPORT_MEMORY, episodeLayout: "no-overlap" })
     expect(readExportMemory("sam", "p1").episodeLayout).toBe("no-overlap")
   })
+
+  // "no-overlap" was the default for one day, and the dialog saves every
+  // setting while it is open. A stored "no-overlap" from then is not a choice,
+  // and restoring it keeps moving lines off their cues after the default was
+  // fixed. Everything else in that entry was still the person's own.
+  it("ignores a layout saved while pushing lines later was the default", () => {
+    localStorage.setItem("aq.exportdlg.v1", JSON.stringify([
+      {
+        userId: "sam",
+        projectId: "p1",
+        state: { ...DEFAULT_EXPORT_MEMORY, audioMode: "audio-episode", monoLoudness: "meter", episodeLayout: "no-overlap" },
+      },
+    ]))
+    const restored = readExportMemory("sam", "p1")
+    expect(restored.episodeLayout).toBe("timed")
+    expect(restored.audioMode).toBe("audio-episode")
+    expect(restored.monoLoudness).toBe("meter")
+
+    // Choosing it from here on is a real choice, and sticks.
+    writeExportMemory("sam", "p1", { ...restored, episodeLayout: "no-overlap" })
+    expect(readExportMemory("sam", "p1").episodeLayout).toBe("no-overlap")
+  })
 })

@@ -23,6 +23,17 @@ import { EPISODE_LAYOUTS, type EpisodeLayout } from "@/lib/export/episode-overru
 const STORAGE_KEY = "aq.exportdlg.v1"
 const MAX_ENTRIES = 50
 
+/**
+ * Entries saved before this number existed have an `episodeLayout` nobody may
+ * have picked. For one day (releases 2026.12.04.01 to 2026.12.05.01)
+ * "no-overlap" was the default, and the dialog saves every setting whenever it
+ * is open, so opening it once stored "no-overlap". Changing the default to
+ * "timed" did not reach those people: their full episodes kept moving lines off
+ * their cues while the per-character files stayed right. The layout in an
+ * older entry is therefore ignored once; the other settings are kept.
+ */
+const ENTRY_REV = 2
+
 /** Which of the three sections is open. `null` is all-collapsed, which is what
  *  a first-ever open looks like. */
 export type ExportSection = "audio" | "subtitle" | "fold"
@@ -84,6 +95,8 @@ interface Entry {
   userId: string
   projectId: string
   state: ExportDialogMemory
+  /** Missing on entries older than `ENTRY_REV`. */
+  rev?: number
 }
 
 const SECTIONS: readonly ExportSection[] = ["audio", "subtitle", "fold"]
@@ -166,7 +179,11 @@ function writeAll(entries: Entry[]): void {
  *  never returns a half-valid object — see `normalizeExportMemory`. */
 export function readExportMemory(userId: string, projectId: string): ExportDialogMemory {
   const found = readAll().find((e) => e.userId === userId && e.projectId === projectId)
-  return found ? normalizeExportMemory(found.state) : DEFAULT_EXPORT_MEMORY
+  if (!found) return DEFAULT_EXPORT_MEMORY
+  const state = normalizeExportMemory(found.state)
+  return found.rev === ENTRY_REV
+    ? state
+    : { ...state, episodeLayout: DEFAULT_EXPORT_MEMORY.episodeLayout }
 }
 
 /**
@@ -193,5 +210,5 @@ export function writeExportMemory(
 ): void {
   const entries = readAll()
   const filtered = entries.filter((e) => !(e.userId === userId && e.projectId === projectId))
-  writeAll([{ userId, projectId, state }, ...filtered].slice(0, MAX_ENTRIES))
+  writeAll([{ userId, projectId, state, rev: ENTRY_REV }, ...filtered].slice(0, MAX_ENTRIES))
 }

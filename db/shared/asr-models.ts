@@ -84,7 +84,7 @@ export function toWhisperCode(tag: string | undefined | null): string | undefine
 
 /** ISO 639-1 → 639-3. Covers Whisper's set plus the 639-1 languages common in
  *  Bible translation that Whisper lacks (the ones Omnilingual is for). */
-const TWO_TO_THREE: Record<string, string> = {
+export const TWO_TO_THREE: Record<string, string> = {
   en: "eng", zh: "cmn", de: "deu", es: "spa", ru: "rus", ko: "kor", fr: "fra",
   ja: "jpn", pt: "por", tr: "tur", pl: "pol", ca: "cat", nl: "nld", ar: "arb",
   sv: "swe", it: "ita", id: "ind", hi: "hin", fi: "fin", vi: "vie", he: "heb",

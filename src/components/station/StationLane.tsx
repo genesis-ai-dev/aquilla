@@ -232,7 +232,7 @@ export function StationLane({ ed, editable, trackVars, generated, onDelete, onIn
     // flags need (23 px and a little air). It used to keep 62 px free for the
     // selection's action bar, which shows only while there is a selection; the
     // bar now sits in the flags' row over the lane's top edge instead.
-    <div className="relative flex min-h-[158px] flex-1 flex-col px-3 pt-[30px]">
+    <div dir="ltr" className="relative flex min-h-[158px] flex-1 flex-col px-3 pt-[30px]">
       <div
         ref={setBox}
         role="group"

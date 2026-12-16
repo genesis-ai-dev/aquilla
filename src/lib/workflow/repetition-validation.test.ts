@@ -53,7 +53,7 @@ describe("planRepetitionValidation", () => {
   it("plans nothing for a row without a translation or a repeated source", () => {
     const cells = [cell({ id: "seed" }), cell({ id: "other" })]
     expect(planRepetitionValidation({ seedId: "seed", cells, username: "me", isWritable: everyone }))
-      .toEqual({ fills: [], validateIds: [] })
+      .toEqual({ fills: [], validateIds: [], skipped: [] })
   })
 
   // AQU-2045: every row made from a recording stores the same file name.

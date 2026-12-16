@@ -129,6 +129,7 @@ const UNCOVERED: Record<string, string> = {
   // AQU-1249: anonymous guests redeem a link by its token with no user in
   // context, so 0034's per-user policy shape cannot apply (as mcp_oauth_codes).
   checking_links: "never granted to app_runtime — rows are credentials, redeemed by token with no user context (0162)",
+  published_bibles: "never granted to app_runtime — rows are credentials, read by token with no user context (0229)",
   project_brief_history: "never granted to app_runtime",
   project_brief_proposals: "never granted to app_runtime",
   project_briefs: "never granted to app_runtime",
@@ -144,6 +145,15 @@ const UNCOVERED: Record<string, string> = {
   project_member_lane_roles: "never granted to app_runtime",
   project_member_scopes: "never granted to app_runtime",
   project_seq_counters: "never granted to app_runtime",
+  // AQU-2940 (0226): the voice library and the per-line voice data, moved off
+  // the project_settings document. The same call project_living_memory_entries
+  // carries, for the same reason: a new table is not granted to app_runtime,
+  // so a policy written `TO app_runtime` would be inert. Written and read
+  // only through the settings perimeter (db/shared/projects.ts and
+  // db/shared/tts-settings-rows.ts), which authorizes the project first, and
+  // whose GET applies the lane read wall to what these rows hold.
+  project_tts_entries: "never granted to app_runtime",
+  project_tts_voices: "never granted to app_runtime",
   seq_allocations: "never granted to app_runtime",
   // AQU-1694 (0164): derived word links, written like cell_word_morph.
   source_word_alignment: "never granted to app_runtime",

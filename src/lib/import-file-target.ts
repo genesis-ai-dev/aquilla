@@ -1948,9 +1948,6 @@ export function parsedLinesToTargetRows(lines: readonly ParsedLine[]): TargetRow
     .filter((row) => row.text)
 }
 
-/** Subtitle formats whose cues this module can turn into target rows. */
-export const CUE_TARGET_EXTENSIONS = new Set(["srt", "sbv"])
-
 /** Extract target rows from a subtitle file (AQU-1144).
  *
  *  Reuses the source-import cue parsers verbatim, so SRT numeric cue counters,

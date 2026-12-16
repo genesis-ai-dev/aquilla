@@ -5723,13 +5723,13 @@ first, since any of them may have gained a caller.
 | `FLUSH_LOCK` | `src/lib/sync/offline-gate/harness.ts:29` | **Leave to a human.** `offline-gate/harness.ts` is test infrastructure, and this routine may not touch test files; the three consts beside it are live. |
 | `DOCX_MARKS` | `src/lib/parsers/docx-structure.ts:195` | Frozen-adjacent: a parser file. The const is a `readonly DocxMark[]` list, not an output shape, so it is *probably* fair game — but "parser output shapes" is a named frozen zone and a reviewer should say so, not this routine. `DocxMark` (the type) is live. |
 | `stripToggleElement` | — | **done this run** |
-| `CUE_TARGET_EXTENSIONS` | `src/lib/import-file-target.ts:1952` | `new Set(["srt","sbv"])`, AQU-1144. Check first whether the subtitle-target entry point gates on extension some other way. |
-| `chooseOriginalEditor` | `src/lib/tools/editor-choice.ts:71` | Returns `{ project: STANDARD_EDITOR, files: {} }`. "Use the original Aquilla editor" — check the editor-choice UI still offers that action by another route before deleting the documented one. |
-| `ELEVENLABS_PREVIEW_TEXT_MAX` | `src/lib/audio/elevenlabs/settings.ts:48` | `300`. Same shape as finding 1: a cap nothing enforces. Check the Preview path actually bounds the text it spends characters on. |
-| `useQueueProgressValue` | `src/lib/audio/play-queue.ts:371` | A generic `select`-ing `useSyncExternalStore` hook beside the live `useQueueProgress`. The selector exists to avoid re-rendering on every tick; deleting it is safe but removes a ready-made fix for a perf complaint. |
-| `useBacktranslationColumnLayout` | `src/components/backtranslation/BacktranslationColumn.tsx:97` | Reads `BacktranslationColumnContext`, which stays (its provider is in the same file). |
-| `resetBibleDocumentViewPrefForTests` | `src/lib/store/bible-document-view-pref.ts:94` | Test seam no test calls, same shape as `__resetStationPcmForTests` shipped above. |
-| `inspectLangQuestToken` | `src/lib/langquest/api.ts:61` | Calls LangQuest's `POST /inspect`. A *client* of an external API, not a surface we publish, so not frozen — but confirm the link flow does not need token inspection before dropping it. |
+| `CUE_TARGET_EXTENSIONS` | `src/lib/import-file-target.ts:1952` | `new Set(["srt","sbv"])`, AQU-1144. Check first whether the subtitle-target entry point gates on extension some other way. **Done 2026-12-14** — it does: `FileTargetImportPanel.tsx:903` gates on inline `type === "srt" || type === "sbv"` literals, so the Set was never adopted. |
+| `chooseOriginalEditor` | `src/lib/tools/editor-choice.ts:71` | Returns `{ project: STANDARD_EDITOR, files: {} }`. "Use the original Aquilla editor" — check the editor-choice UI still offers that action by another route before deleting the documented one. **Done 2026-12-14** — it does: `EditWithMenu.tsx:84` offers a `STANDARD_EDITOR` radio item that writes through `chooseEditor()`. Only the unwired helper went. |
+| `ELEVENLABS_PREVIEW_TEXT_MAX` | `src/lib/audio/elevenlabs/settings.ts:48` | `300`. Same shape as finding 1: a cap nothing enforces. Check the Preview path actually bounds the text it spends characters on. **Done 2026-12-14** — it does not, and it never had to: the shipped preview plays ElevenLabs' own pre-rendered `previewUrl` (`AddVoicePanel.tsx:124`), which spends no characters at all. The cap guarded a sample-line TTS path that does not exist on this surface — weaker than finding 1, not the same shape. |
+| `useQueueProgressValue` | `src/lib/audio/play-queue.ts:371` | A generic `select`-ing `useSyncExternalStore` hook beside the live `useQueueProgress`. The selector exists to avoid re-rendering on every tick; deleting it is safe but removes a ready-made fix for a perf complaint. **Done 2026-12-14** — deleted; the perf fix it offered is recoverable from git if a tick-rate complaint ever lands. |
+| `useBacktranslationColumnLayout` | `src/components/backtranslation/BacktranslationColumn.tsx:97` | Reads `BacktranslationColumnContext`, which stays (its provider is in the same file). **Done 2026-12-14** — deleted; the context keeps four other consumers (`:290`, `:348`, `:444`, `:646`). |
+| `resetBibleDocumentViewPrefForTests` | `src/lib/store/bible-document-view-pref.ts:94` | Test seam no test calls, same shape as `__resetStationPcmForTests` shipped above. **Done 2026-12-14** — deleted; `cached` stays live at `:55` and `:60`. |
+| `inspectLangQuestToken` | `src/lib/langquest/api.ts:61` | Calls LangQuest's `POST /inspect`. A *client* of an external API, not a surface we publish, so not frozen — but confirm the link flow does not need token inspection before dropping it. **Done 2026-12-14** — it does not — the two token-sending paths that remain are `linkLangQuest` and `connectLangQuest`. **The auth-worker `POST /inspect` route was left alone and is still live** (`auth-worker/src/routes/langquest.ts:150`), so it now has no browser caller; `LangQuestInspection` in `types.ts` was kept deliberately as that route's documented response shape. See the new entry at the bottom. |
 
 **14 partner-owned symbols, deliberately untouched**: `BiblicaImportPhase`,
 `applyBibleSwapToStudyXml`, `chapterOneIfMissing`, `clearParagraphIndexCache`,
@@ -6042,3 +6042,196 @@ app through `vite preview` from that build output (`[boot 7/8] building app for 
 `[boot 8/8] starting Vite preview server`). The smoke suite therefore exercised a byte-for-byte
 identical application, so a baseline could not have differed except by flake. **A future run
 on a theme that does move the bundle should still take one.**
+
+## 2026-12-14 — dead-code run: the 7 deletable rows of the 2026-12-09 queue
+
+**Theme**: dead-code deletion (theme 1). **Shipped**: 7 zero-reference exports deleted across
+7 source files, **1 insertion / 32 deletions**. These are the 2026-12-09 entry's deferred
+table, minus the three rows that entry reserved for a human — which this run honoured rather
+than quietly took:
+
+| symbol | file | why it was dead, re-proved today |
+| --- | --- | --- |
+| `CUE_TARGET_EXTENSIONS` | `src/lib/import-file-target.ts` | `FileTargetImportPanel.tsx:903` gates on inline `type === "srt" \|\| type === "sbv"` literals. Never adopted — same shape as `LOOP_KEY` on 2026-12-09. |
+| `chooseOriginalEditor` | `src/lib/tools/editor-choice.ts` | The action it documents is live by another route: `EditWithMenu.tsx:84` renders a `STANDARD_EDITOR` radio item and `ExtensionEditor.tsx:77` writes it through `chooseEditor()`. |
+| `ELEVENLABS_PREVIEW_TEXT_MAX` | `src/lib/audio/elevenlabs/settings.ts` | The shipped preview plays ElevenLabs' own pre-rendered `previewUrl` (`AddVoicePanel.tsx:124`). |
+| `useQueueProgressValue` | `src/lib/audio/play-queue.ts` | Unadopted selecting hook; `subscribeProgress` stays live via `useQueueProgress`. |
+| `useBacktranslationColumnLayout` | `src/components/backtranslation/BacktranslationColumn.tsx` | Context keeps four other consumers (`:290`, `:348`, `:444`, `:646`). |
+| `resetBibleDocumentViewPrefForTests` | `src/lib/store/bible-document-view-pref.ts` | Test seam no test calls; `cached` stays live at `:55`/`:60`. |
+| `inspectLangQuestToken` | `src/lib/langquest/api.ts` | Link flow runs on `linkLangQuest` / `connectLangQuest`. Its now-unused `LangQuestInspection` import went with it, and the module doc's "(inspect, link)" became "(connect, link)". |
+
+**Left for a human, deliberately** — `teamSettingsPath` (adopt-vs-delete is a design call),
+`FLUSH_LOCK` (test infrastructure, frozen), `DOCX_MARKS` (a reviewer, not this routine, should
+rule on parser-adjacency). All three re-proved zero-reference today and **stay queued**.
+
+### Re-proving mattered: `dev` had moved 39 commits
+
+Every one of the 10 queued symbols was re-proved before anything was touched, two independent
+ways, with this ledger excluded from both so it could not prove itself:
+
+```
+git grep -nIw '<name>' -- . ':!docs/CODE-HEALTH-CANDIDATES.md'
+grep -rI --exclude-dir={node_modules,.git,dist} --exclude=CODE-HEALTH-CANDIDATES.md -o '<name>' .
+```
+
+One hit each, the declaration — count **1**, not "1 plus the ledger". `noUnusedLocals: true`
+in `tsconfig.app.json` is the other half: `pnpm build` fails on any import a deletion orphans,
+which is how the `LangQuestInspection` import was found rather than guessed at.
+
+### The `/inspect` route is now a live endpoint with no browser caller
+
+Worth a human's eye, and stated rather than rounded off. `auth-worker/src/routes/langquest.ts:150`
+still serves `POST /api/v2/langquest/inspect`, and after this deletion **nothing in the SPA calls
+it**. The route was not touched — auth-worker request/response shapes are a named frozen zone —
+and `LangQuestInspection` in `src/lib/langquest/types.ts` was **kept on purpose** as that route's
+documented response shape, even though it is now zero-reference by the same test that condemned
+the other seven. Deleting a type that mirrors a live published surface is a different decision
+from deleting an unused client call, and it is not this routine's to make. **Either the route
+should go too, or a paste-a-token-and-inspect-it step is missing from the link UI.**
+
+### On the 2026-12-09 entry's prediction about the ElevenLabs cap
+
+That entry filed `ELEVENLABS_PREVIEW_TEXT_MAX` as "Same shape as finding 1: a cap nothing
+enforces." **It is milder than that.** Nothing bounds any preview text to 300, true — but the
+Add-voice preview does not synthesise a sample line at all: it plays the `previewUrl` ElevenLabs
+itself ships with each voice (`AddVoicePanel.tsx:124`, `new Audio(row.previewUrl)`). So the
+comment's rationale ("it spends the user's characters") describes a path that was never built on
+this surface, rather than a live path running unguarded. No user-visible spend is unbounded
+because of this deletion.
+
+### Why `dist/` is NOT byte-identical here, and why that is the right outcome
+
+The 2026-12-11 entry could hash `dist/` byte-for-byte because a non-null assertion is *erased* —
+it has no runtime form. **A deletion of shipped code cannot make that claim and this run does not
+try to.** What the hash manifests do show is that the change is legible and bounded:
+
+| | |
+| --- | --- |
+| files in `dist/`, both sides | 493 |
+| byte-identical | **332** |
+| renamed content-hashed chunks | 159 |
+| same path, different bytes | **2** — `dist/index.html` (its chunk references) and `dist/version.json` (a build stamp: `sha`/`branch`/`builtAt`, which differs on *every* build) |
+
+That the only two same-path changes are a chunk-reference rewrite and a build stamp is the useful
+result; the 159 renames are content-hash cascade, not 159 independent changes. **Future dead-code
+runs should record this table rather than claim or chase byte-identity** — the proof for a
+deletion is unchanged tests plus green-to-green, and the manifests are a sanity check on blast
+radius, not the proof.
+
+### Gates — 2026-12-14 (`origin/dev` `59855be7`)
+
+Serially, one gate at a time (the 2026-12-09 OOM note still holds: lint's 12 GiB cap and a
+vitest pool do not fit in 15 GiB / 4 cores). Nothing was OOM-killed.
+
+| Gate | Baseline | Final |
+| --- | --- | --- |
+| `pnpm build` | exit 0 | exit 0 |
+| `pnpm lint` | exit 0 — 1121 problems *(pre-build)*; **1123 post-build, which is the comparable number** | exit 0 — **1122 problems**, delta fully accounted for below |
+| `pnpm test` | **exit 1** — 2 failed / 2751 passed / 2 skipped (2755 files); 2 failed / 33040 passed / 1 expected fail / 23 skipped (33066 tests), 1146.64s | exit 1 — **1 failed / 2752 passed / 2 skipped**; 1 failed / 33041 passed / 1 expected fail / 23 skipped, 1174.00s |
+| `pnpm test:e2e:smoke` | not taken on clean `dev` — see below | **exit 1 — 115 passed / 1 failed of 116** (s1 38+1F 9.4m, s2 41 9.9m, s3 36 5.9m); the one failure cleared **10/10 in isolation on this same branch**, exit 0, 1.8m |
+
+No worker package is in the diff, so no worker suite was baselined or run.
+
+**The one-warning lint delta is explained, not waved at.** 1123 → 1122 because
+`BacktranslationColumn.tsx` carried **two** `react-refresh/only-export-components` warnings and
+one of them sat on the deleted hook (`:97`). The other shifted `:143` → `:139` — exactly the four
+lines removed. `diff` of the two 10,900-line reports shows that block and the totals line and
+**nothing else**. This is what the 2026-12-09 "lint after build, on both sides" rule buys: the
+±2 nested-`packages/*/dist` phantom was measured on the clean tree *before* any edit (1121 →
+1123, both warnings in `packages/idml-roundtrip/dist/`, the **third** independent reproduction of
+the still-open 2026-08-26 candidate) and so is absent from the comparison that matters.
+
+**The test counts reconcile exactly, and the suite got one test *better*.** Same 2755 files and
+33066 tests on both sides. The single movement is
+`src/components/timeline/MediaVideoPane.test.tsx > never shows an imported film's signed address
+when it will not load` **passing at the final gate after failing at baseline** — the full-suite-only
+flake recorded on 2026-12-02 and 2026-12-07 and absent on 2026-12-09, here failing at baseline with
+the identical signature (`Unable to find an element by:
+[data-testid="video-pane-error-reason"]`, `:1235`). A flake that flips green is not evidence for
+this diff and is not claimed as any; it is recorded so the next run knows the pattern is now
+**fail, fail, pass, fail, pass** across five runs and is worth a `/diagnose` pass by a human.
+
+**`scripts/release-cut.test.ts > fails loud when the pick cannot commit` is the fifth consecutive
+run to report it.** Unchanged, still environmental (the spec injects a commit failure with
+`commit.gpgsign=true` + a missing `gpg.program`; git 2.43.0 on this image commits anyway), still a
+test file this routine may not touch, `scripts/` is not in this diff. **Five runs is past the
+point where it should keep being re-derived** — it belongs to Ryder as an `it.skipIf` on a real
+`gpg.program`, or an image that has one.
+
+### Sandbox — 2026-12-14
+
+Unchanged from 2026-12-09/-11 and still the whole recipe: `eval "$(bash scripts/e2e-pg-native.sh)"`
+(**not** a bare run); `pnpm install --frozen-lockfile --ignore-workspace` in each of `auth-worker/`,
+`sync-worker/`, `agent-worker/`; and the three `/opt/pw-browsers` symlinks — **this image's
+revisions have still not moved**: present 1243 / 1243 / 1011, wanted **1254 / 1254 / 1013** read
+from `playwright-core@1.65.0`. `pkill -f wrangler; pkill -f workerd` first. The smoke stack booted
+first try on all three shards with no retry cycle.
+
+**The ledger split is still not done** and this entry makes the case worse: the file is past 6.2k
+lines, 54 `##` sections, and `docs/code-health/runs/` does not exist. The 2026-12-09 entry already
+scoped it. It is cheap, it is nobody's theme, and every run now pays to read around it.
+
+### The one smoke failure is `commit-chain-linear:373` again — new symptom, same spec, still a flake
+
+`e2e/specs/collab/commit-chain-linear.smoke.spec.ts:373`, case **"AI draft pending (correction
+only in editor buffer)"**, failed in shard 1 with `TimeoutError: locator.click: Timeout 30000ms
+exceeded` after 48.4s. Re-run on this same branch with
+`npx tsx scripts/e2e-up.ts -- e2e/specs/collab/commit-chain-linear.smoke.spec.ts`: **10/10
+passed, exit 0, 1.8m.**
+
+**This is the third consecutive appearance of `:373` across the record and the second distinct
+symptom**, so the entry is worth updating rather than repeating:
+
+- **2026-12-09** — failed with `clock.pauseAt: Cannot fast-forward to the past`, diagnosed as a
+  real 100ms TOCTOU margin between a `Date.now()` read off an installed fake clock and the
+  `pauseAt` that consumes it.
+- **2026-12-11** — passed, three times over, on an unloaded box.
+- **2026-12-14 (this run)** — failed on `locator.click`, not `pauseAt`, under load average **15
+  on 4 cores** (measured during the run, three shards competing).
+
+Two different failure modes on the same parameterised case under load, both clearing in
+isolation, is consistent with the 2026-12-09 diagnosis rather than against it: that case is the
+one that installs the fake clock (`if (bufferAtAck) await alice.clock.install()` at `:377`), and
+a suite-wide 30s action timeout is not generous when a frozen clock sits between the click and
+whatever the page is waiting on. **Still worth a human fixing, and the fix is now worth more
+than when it was one symptom** — it gates the pre-push hook and it has now fired on two of the
+last three runs.
+
+**Why it cannot be this diff**, mechanically rather than by appeal to plausibility: every one of
+the seven deleted symbols had **zero references anywhere in the tracked tree** before deletion,
+and a fresh grep confirms **none of the seven names appears anywhere under `e2e/`** — not in a
+spec, not in a page object, not in a journey. The spec exercises commit chaining over the sync
+seam; the deleted code concerns subtitle extensions, editor choice, ElevenLabs settings, queue
+progress, back-translation layout, a Bible-view pref and a LangQuest client call. There is no
+path from one to the other.
+
+**A smoke baseline on clean `dev` was still not taken**, and for a bundle-moving theme that
+remains this run's one gate weakness, stated plainly. What stands in for it: the isolation
+re-run on this branch, the zero-reference proof, and a `dist/` manifest whose only same-path
+changes are a chunk-reference rewrite and a build stamp. The honest next improvement for this
+routine is a *cheap* baseline — the one failing spec on clean `dev` rather than all 116.
+
+## The `revision:` conditional spread, repeated across three import paths
+
+- **Found**: 2026-12-16 run, while collapsing the two copies of it that live inside
+  `src/lib/import/timeline-text.ts` (that run shipped the same-file `revisionFields()`
+  helper — see git history).
+- **Friction**: the "virtual source cells are on → the artifact's own stamped units, else
+  a synthetic revision" conditional spread into `bulkUploadSource` is written out five more
+  times outside the file this run touched: `src/lib/import.ts:1406` (macula-tsv),
+  `src/lib/import.ts:1538` (tn-tsv), `src/lib/import.ts:2873` (USFM book plan) and
+  `src/lib/tools/live-data-files.ts:242` (extension-created files). Reading any one of
+  them means re-deriving the same three-way decision.
+- **Why deferred**: they are *not* the same spread. The guards differ
+  (`!existingFileId && …` in the book-plan copy, `… && cells.length > 0` in the extension
+  copy), two of them have no synthetic fallback at all, and `revisionUnitsFromCells(cells)`
+  is called **without** `{ preserveCellIds: true }` in the tn-tsv copy. A shared helper
+  would need an options surface wide enough to express all five, which is the shallow-module
+  smell this routine is supposed to avoid — and it would cross three files in two
+  subsystems, past the one-theme/one-seam budget.
+- **Proof needed**: a per-call-site table of (guard, stamp, fileType, preserveCellIds,
+  synthetic-fallback) showing the helper reproduces each exactly, plus green
+  `src/lib/import/*.contract.test.js`, `src/lib/tools/*` and the macula/tn-tsv import suites.
+  Worth considering only if a sixth copy appears, or if `buildSyntheticRevision` grows to
+  cover the artifact branch too (it already re-checks both kill switches internally, so the
+  outer guard is half-redundant at every call site).

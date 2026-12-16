@@ -68,6 +68,8 @@ interface AudioRowRaw {
   transcript_ai?: string | null
   /** AQU-2733: whose words the transcript is; NULL before 0217. */
   transcript_by_person?: boolean | string | null
+  /** AQU-2698: the model that made the take's audio; NULL when unknown. */
+  voice_model?: string | null
 }
 
 export interface AttachmentOut {
@@ -164,6 +166,8 @@ export interface AttachmentOut {
    */
   asrText: string | null
   asrModel: string | null
+  /** AQU-2698: the model that made this take's audio. Absent when unknown. */
+  voiceModel?: string
   /** Provenance of an AI cleanup while the transcript is still the AI's. */
   transcriptAi: { model: string; at: number; changes: number } | null
   /** AQU-2733: true when a person saved the transcript's words, false when a
@@ -319,6 +323,7 @@ export function collapseCellAudioRows(rows: readonly AudioRowRaw[]): Record<stri
       pieceOf: r.piece_of ?? null,
       asrText: r.asr_text ?? null,
       asrModel: r.asr_model ?? null,
+      ...(r.voice_model ? { voiceModel: r.voice_model } : {}),
       transcriptAi: parseTranscriptAi(r.transcript_ai),
       ...(r.transcript_by_person == null ? {} : { transcriptByPerson: r.transcript_by_person === true || r.transcript_by_person === 't' || r.transcript_by_person === 'true' }),
     }

@@ -1,8 +1,8 @@
 import { getExpiredSessionJwt, onSessionExpired } from "@/lib/errors/session-expired-signal"
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox"
-import { AlertTriangle, Building2, Check, Home, Laptop, Plus, SearchIcon } from "lucide-react"
+import { AlertTriangle, Building2, Check, Home, Laptop, Pin, PinOff, Plus, SearchIcon } from "lucide-react"
 import { useActiveOrg, type GuestOrg } from "@/context/OrgContext"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { usePlatformAdmin } from "@/hooks/usePlatformAdmin"
@@ -44,6 +44,13 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { useI18n } from "@/lib/i18n/I18nProvider"
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu"
+import { toggleOrgPin, usePinnedOrgIds } from "@/lib/store/pinned-orgs"
 
 // Trailing check is in-flow only on the selected row — do not reserve `pr-8`
 // on every option (that left a blank gap beside unselected role labels).
@@ -75,6 +82,40 @@ type OrgSwitcherItem =
       /** AQU-1489: holds a grant the caller has never opened since it landed. */
       isNew?: boolean
     }
+
+/**
+ * AQU-2886: which rows a person may pin. "All organizations", "This computer"
+ * and the personal workspace hold fixed places of their own, and a platform
+ * operator's tenancy rows are the whole tenancy rather than the caller's own
+ * organizations — none of them are pinnable, so none offers the menu item.
+ */
+type PinnableItem = Extract<OrgSwitcherItem, { kind: "member" | "guest" }>
+
+function isPinnableItem(item: OrgSwitcherItem): item is PinnableItem {
+  if (item.kind === "member") return !item.personal && !item.viaPlatformAdmin
+  return item.kind === "guest"
+}
+
+/**
+ * AQU-2886: marks a row's pin control. Base UI's popup hands focus back to the
+ * search box whenever anything inside the list takes it — right for an option,
+ * which is only ever highlighted, and wrong for a real button: Tab landed on
+ * the first pin control and was sent straight back, so no pin was reachable by
+ * keyboard and neither was "Create" below the list. The popup reads this mark
+ * to leave a pin control the focus it was given.
+ */
+const PIN_CONTROL_SLOT = "org-pin-toggle"
+
+function isPinControl(target: EventTarget): boolean {
+  return target instanceof HTMLElement && target.dataset.slot === PIN_CONTROL_SLOT
+}
+
+/** Where `item` sits in the pinned section, or `null` when it is not pinned. */
+function pinRankOf(item: OrgSwitcherItem, pinnedIds: readonly number[]): number | null {
+  if (!isPinnableItem(item)) return null
+  const rank = pinnedIds.indexOf(item.id)
+  return rank === -1 ? null : rank
+}
 
 function matchRank(label: string, query: string) {
   const name = label.toLowerCase()
@@ -208,6 +249,11 @@ function OrgSwitcherList({
   hasMore,
   loadingMore,
   onLoadMore,
+  pinnedOrgIds,
+  canPin,
+  onTogglePin,
+  highlightedKey,
+  onReturnToSearch,
 }: {
   searching: boolean
   guestSelected: boolean
@@ -220,39 +266,116 @@ function OrgSwitcherList({
   hasMore: boolean
   loadingMore: boolean
   onLoadMore: () => void
+  /** AQU-2886: pinned org ids, oldest pin first. */
+  pinnedOrgIds: readonly number[]
+  /** Pins are per account, so a caller with no username cannot hold any. */
+  canPin: boolean
+  onTogglePin: (orgId: number) => void
+  /** The row the arrow keys are on, which decides whose pin control Tab reaches. */
+  highlightedKey: OrgSwitcherItem["key"] | null
+  /** Arrow keys walk the list from the search box, so a pin control hands them back. */
+  onReturnToSearch: () => void
 }) {
   const { t } = useI18n()
   const filtered = ComboboxPrimitive.useFilteredItems<OrgSwitcherItem>()
+  // AQU-2886: the pin controls share one tab stop, so Tab from the search box
+  // reaches a pin and the next Tab still reaches "Create" however many
+  // organizations are listed. The stop is the control that holds focus, else
+  // the highlighted row's (arrow to a row, Tab to its pin), else the first one
+  // drawn — `filtered` is in draw order.
+  const [focusedPinOrgId, setFocusedPinOrgId] = useState<number | null>(null)
+  const pinControls = canPin ? filtered.filter(isPinnableItem) : []
+  const pinTabStopOrgId = (
+    pinControls.find((item) => item.id === focusedPinOrgId) ??
+    pinControls.find((item) => item.key === highlightedKey) ??
+    pinControls[0]
+  )?.id
+  // Pinning moves the row into another section, which takes its focused
+  // control out of the page and leaves focus on nothing. Put it back on the
+  // same organization's control, where the next Enter undoes the pin.
+  useLayoutEffect(() => {
+    if (focusedPinOrgId == null) return
+    const control = document.querySelector<HTMLElement>(
+      `[data-slot="${PIN_CONTROL_SLOT}"][data-org-id="${focusedPinOrgId}"]`,
+    )
+    if (control && document.activeElement !== control) control.focus()
+  }, [focusedPinOrgId, pinnedOrgIds])
   // The tenancy (a platform operator's catalog) arrives late and a page at a
   // time, so it goes last: nothing the caller already sees sits below it.
   // A search draws one ranked list, so it is not split.
   const isTenancy = (item: OrgSwitcherItem): item is Extract<OrgSwitcherItem, { kind: "member" }> =>
     item.kind === "member" && Boolean(item.viaPlatformAdmin)
+  // AQU-2886: the pinned section, taken out of `filtered` so it keeps that
+  // array's order — which is pin order, the order `items` draws them in. A
+  // search draws one ranked list (`visibleItems` already sorts the pinned
+  // matches to the front of it), so it is not split either.
+  const isPinnedRow = (item: OrgSwitcherItem) =>
+    !searching && pinRankOf(item, pinnedOrgIds) !== null
+  const pinned = searching ? [] : filtered.filter(isPinnedRow)
   // Annotated: the guard's negation would otherwise narrow every member away.
   const members: OrgSwitcherItem[] = searching
     ? filtered
-    : filtered.filter((item) => item.kind !== "guest" && !isTenancy(item))
-  const guests = searching ? [] : filtered.filter((item) => item.kind === "guest")
+    : filtered.filter((item) => item.kind !== "guest" && !isTenancy(item) && !isPinnedRow(item))
+  const guests = searching
+    ? []
+    : filtered.filter((item) => item.kind === "guest" && !isPinnedRow(item))
   const tenancy = searching ? [] : filtered.filter(isTenancy)
+
+  // "All organizations", "This computer" and the personal workspace keep their
+  // places above the pinned section; the rest of the memberships fall below it.
+  // With nothing pinned the list is one group again, exactly as before.
+  const aboveFixed = pinned.length === 0 ? members : members.filter((item) => !isPinnableItem(item))
+  const belowPinned = pinned.length === 0 ? [] : members.filter(isPinnableItem)
+  const hasOrgRows = members.length > 0 || pinned.length > 0
+
+  const renderOption = (item: OrgSwitcherItem) => (
+    <OrgSwitcherOption
+      key={item.key}
+      item={item}
+      selected={
+        item.kind === "guest" ? selectedGuestOrgId === item.id : item.kind === "all"
+          ? !guestSelected && isAllOrgs
+          : item.kind === "local"
+            ? localSelected
+            : !guestSelected && !localSelected && activeOrgId === item.id
+      }
+      pinned={pinRankOf(item, pinnedOrgIds) !== null}
+      pinnable={canPin && isPinnableItem(item)}
+      onTogglePin={onTogglePin}
+      pinTabStop={isPinnableItem(item) && item.id === pinTabStopOrgId}
+      onPinFocusChange={setFocusedPinOrgId}
+      onReturnToSearch={onReturnToSearch}
+    />
+  )
 
   return (
     <>
-      {members.length > 0 && (
+      {aboveFixed.length > 0 && (
         <ComboboxGroup aria-label={t("org.orgHome.organizations")}>
-          {members.map((item) => (
-            <OrgSwitcherOption
-              key={item.key}
-              item={item}
-              selected={
-                item.kind === "guest" ? selectedGuestOrgId === item.id : item.kind === "all"
-                  ? !guestSelected && isAllOrgs
-                  : item.kind === "local"
-                    ? localSelected
-                    : !guestSelected && !localSelected && activeOrgId === item.id
-              }
-            />
-          ))}
+          {aboveFixed.map(renderOption)}
         </ComboboxGroup>
+      )}
+      {/* AQU-2886: the pins, in the order they were made, with a divider
+          between them and the alphabetical list they came out of. */}
+      {pinned.length > 0 && (
+        <>
+          {aboveFixed.length > 0 && (
+            <ComboboxSeparator className="mx-0 my-1" data-testid="pinned-orgs-separator" />
+          )}
+          <ComboboxGroup aria-label={t("org.switcher.pinnedGroupLabel")} data-testid="pinned-orgs">
+            {pinned.map(renderOption)}
+          </ComboboxGroup>
+        </>
+      )}
+      {belowPinned.length > 0 && (
+        <>
+          {pinned.length > 0 && (
+            <ComboboxSeparator className="mx-0 my-1" data-testid="unpinned-orgs-separator" />
+          )}
+          <ComboboxGroup aria-label={t("org.orgHome.organizations")}>
+            {belowPinned.map(renderOption)}
+          </ComboboxGroup>
+        </>
       )}
       {/* AQU-883: the guest section is populated from the project
           directory. When that fetch failed we don't know whether the
@@ -262,7 +385,7 @@ function OrgSwitcherList({
           recovered orgs appear in place. */}
       {directoryError ? (
         <>
-          {members.length > 0 && (
+          {hasOrgRows && (
             <ComboboxSeparator className="mx-0 my-1" />
           )}
           <div
@@ -293,36 +416,24 @@ function OrgSwitcherList({
       ) : null}
       {guests.length > 0 && (
         <>
-          {(members.length > 0 || directoryError) && (
+          {(hasOrgRows || directoryError) && (
             <ComboboxSeparator
               className="mx-0 my-1"
               data-testid="guest-orgs-separator"
             />
           )}
           <ComboboxGroup aria-label={t("org.switcher.guestOrganizationsGroupLabel")} data-testid="guest-orgs">
-            {guests.map((item) => (
-              <OrgSwitcherOption
-                key={item.key}
-                item={item}
-                selected={selectedGuestOrgId === item.id}
-              />
-            ))}
+            {guests.map(renderOption)}
           </ComboboxGroup>
         </>
       )}
       {tenancy.length > 0 && (
         <>
-          {(members.length > 0 || guests.length > 0 || directoryError) && (
+          {(hasOrgRows || guests.length > 0 || directoryError) && (
             <ComboboxSeparator className="mx-0 my-1" data-testid="tenancy-orgs-separator" />
           )}
           <ComboboxGroup aria-label={t("org.orgSidebar.admin")} data-testid="tenancy-orgs">
-            {tenancy.map((item) => (
-              <OrgSwitcherOption
-                key={item.key}
-                item={item}
-                selected={!guestSelected && !localSelected && activeOrgId === item.id}
-              />
-            ))}
+            {tenancy.map(renderOption)}
           </ComboboxGroup>
         </>
       )}
@@ -381,24 +492,46 @@ function LoadMoreSentinel({
 function OrgSwitcherOption({
   item,
   selected,
+  pinned = false,
+  pinnable = false,
+  onTogglePin,
+  pinTabStop = false,
+  onPinFocusChange,
+  onReturnToSearch,
 }: {
   item: OrgSwitcherItem
   selected: boolean
+  /** AQU-2886: this row currently sits in the pinned section. */
+  pinned?: boolean
+  /** The row may be pinned/unpinned — fixed rows and tenancy rows may not. */
+  pinnable?: boolean
+  onTogglePin?: (orgId: number) => void
+  /** This row's pin control is the one Tab reaches (see `OrgSwitcherList`). */
+  pinTabStop?: boolean
+  /** The org whose pin control took focus, or `null` when it gave focus up. */
+  onPinFocusChange?: (orgId: number | null) => void
+  onReturnToSearch?: () => void
 }) {
   const { t } = useI18n()
-  return (
-    <ComboboxItem
-      value={item}
-      // Role + check share the trailing column; omit the absolute ItemIndicator
-      // so unselected rows are not padded for an empty check slot.
-      showIndicator={false}
-      className={cn(
-        ORG_ITEM_CLASS,
-        item.kind === "all" &&
-          "data-highlighted:[&_[data-slot=avatar]_svg]:text-black!",
-      )}
-      aria-selected={selected}
-    >
+  const orgId = isPinnableItem(item) ? item.id : null
+  const togglePin = () => {
+    if (orgId != null) onTogglePin?.(orgId)
+  }
+  const itemProps = {
+    value: item,
+    // Role + check share the trailing column; omit the absolute ItemIndicator
+    // so unselected rows are not padded for an empty check slot.
+    showIndicator: false,
+    className: cn(
+      ORG_ITEM_CLASS,
+      // AQU-2886: names the row for the pin control's hover reveal.
+      "group/org-row",
+      item.kind === "all" && "data-highlighted:[&_[data-slot=avatar]_svg]:text-black!",
+    ),
+    "aria-selected": selected,
+  }
+  const body = (
+    <>
       <OrgMark
         name={item.label}
         allOrgs={item.kind === "all"}
@@ -407,6 +540,55 @@ function OrgSwitcherOption({
       />
       <span className="truncate">{item.label}</span>
       <span className="flex shrink-0 items-center gap-1.5">
+        {/* AQU-2886: right-click is invisible on a touch device and to a
+            keyboard user, so the same pin/unpin is a real control on the row —
+            revealed on hover/focus, and always shown on a pinned row. The
+            press must not reach the option, or picking the pin would switch
+            organizations; `preventDefault` on pointerdown also keeps the menu
+            open (same reason as the guest-orgs retry button above). Only one
+            row's control is in the tab order at a time (`pinTabStop`). */}
+        {pinnable && orgId != null && (
+          <button
+            type="button"
+            data-slot={PIN_CONTROL_SLOT}
+            data-org-id={orgId}
+            data-testid={`org-pin-toggle-${orgId}`}
+            tabIndex={pinTabStop ? 0 : -1}
+            onFocus={() => onPinFocusChange?.(orgId)}
+            onBlur={() => onPinFocusChange?.(null)}
+            aria-pressed={pinned}
+            aria-label={
+              pinned
+                ? t("org.switcher.unpinAriaLabel", { org: item.label })
+                : t("org.switcher.pinAriaLabel", { org: item.label })
+            }
+            className={cn(
+              "shrink-0 rounded-sm p-0.5 text-muted-foreground outline-hidden hover:text-foreground focus-visible:ring-[1.5px] focus-visible:ring-ring",
+              pinned
+                ? "opacity-100"
+                : "opacity-0 group-hover/org-row:opacity-100 focus-visible:opacity-100",
+            )}
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.stopPropagation()
+              togglePin()
+            }}
+            onKeyDown={(e) => {
+              // Enter/Space belong to the button; the combobox would otherwise
+              // also read them as "select the highlighted organization".
+              if (e.key === "Enter" || e.key === " ") e.stopPropagation()
+              // The arrow keys still walk the rows, which is done from the
+              // search box: go back there and let the press carry on.
+              else if (e.key === "ArrowDown" || e.key === "ArrowUp") onReturnToSearch?.()
+            }}
+          >
+            {pinned ? (
+              <PinOff className="size-3.5" aria-hidden />
+            ) : (
+              <Pin className="size-3.5" aria-hidden />
+            )}
+          </button>
+        )}
         {/* AQU-1489: a grant that landed since the caller last opened it. The
             row itself still lives on `/orgs/all` (AQU-417); this is the signal
             that sends them there without having to sign out first. */}
@@ -432,7 +614,26 @@ function OrgSwitcherOption({
           <Check className="size-4 shrink-0" aria-hidden />
         )}
       </span>
-    </ComboboxItem>
+    </>
+  )
+
+  if (!pinnable || orgId == null) {
+    return <ComboboxItem {...itemProps}>{body}</ComboboxItem>
+  }
+
+  // AQU-2886: the row is its own context-menu trigger, so a right-click offers
+  // Pin/Unpin instead of the browser's own menu. Nesting a menu inside this
+  // popup is the pattern the notifications inbox already ships.
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger render={<ComboboxItem {...itemProps} />}>{body}</ContextMenuTrigger>
+      <ContextMenuContent className="min-w-40">
+        <ContextMenuItem onClick={togglePin}>
+          {pinned ? <PinOff /> : <Pin />}
+          {pinned ? t("org.switcher.unpin") : t("org.switcher.pinToTop")}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   )
 }
 
@@ -461,6 +662,9 @@ export function OrgSwitcher() {
   const { session } = useFrontierSession()
   const jwt = session?.jwt ?? null
   const username = session?.username ?? null
+  // AQU-2886: the organizations this account keeps at the top, oldest pin
+  // first. Stored per account on this device (see `lib/store/pinned-orgs`).
+  const pinnedOrgIds = usePinnedOrgIds(username)
   const { isAdmin: isPlatformAdmin, loading: platformAdminLoading } = usePlatformAdmin()
   const location = useLocation()
   const navigate = useNavigate()
@@ -468,6 +672,10 @@ export function OrgSwitcher() {
   const [open, setOpen] = useState(false)
   const [inputValue, setInputValue] = useState("")
   const [createDialogOpen, setCreateDialogOpen] = useState(false)
+  // AQU-2886: the row the arrow keys are on — its pin control is the one Tab
+  // reaches from the search box.
+  const [highlightedKey, setHighlightedKey] = useState<OrgSwitcherItem["key"] | null>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
   const catalogEnabled = open && isPlatformAdmin && !platformAdminLoading
   const catalog = useOrgSwitcherCatalog({
     jwt,
@@ -562,20 +770,54 @@ export function OrgSwitcher() {
     // arrow keys walk the rows top to bottom.
     const drawnLast = next.filter((item) => item.kind === "member" && item.viaPlatformAdmin)
     const drawnFirst = next.filter((item) => !drawnLast.includes(item))
+    const guests = sortedGuestOrgs.map((org) => guestItem(org, newSharedOrgIds.has(org.id)))
+    // AQU-2886: pinned rows are lifted out of the alphabetical list and the
+    // guest list into a section of their own, in the order they were pinned —
+    // directly under the rows that hold fixed places (all organizations, this
+    // computer, the personal workspace). A pin that no longer resolves to an
+    // organization the caller can see is simply not found here, which is how
+    // access lost drops out of the section without a broken row.
+    const pinnable = [...drawnFirst, ...guests]
+    const pinnedRows = pinnedOrgIds.flatMap((orgId) => {
+      const found = pinnable.find((item) => isPinnableItem(item) && item.id === orgId)
+      return found ? [found] : []
+    })
+    const isPinnedRow = (item: OrgSwitcherItem) => pinnedRows.includes(item)
     return [
-      ...drawnFirst,
-      ...sortedGuestOrgs.map((org) => guestItem(org, newSharedOrgIds.has(org.id))),
+      ...drawnFirst.filter((item) => !isPinnableItem(item)),
+      ...pinnedRows,
+      ...drawnFirst.filter((item) => isPinnableItem(item) && !isPinnedRow(item)),
+      ...guests.filter((item) => !isPinnedRow(item)),
       ...drawnLast,
     ]
-  }, [showAllOrgs, showLocal, sortedOrgs, sortedGuestOrgs, t, activeOrg, guestSelected, newSharedOrgIds])
+  }, [
+    showAllOrgs,
+    showLocal,
+    sortedOrgs,
+    sortedGuestOrgs,
+    t,
+    activeOrg,
+    guestSelected,
+    newSharedOrgIds,
+    pinnedOrgIds,
+  ])
 
   const visibleItems = useMemo<OrgSwitcherItem[]>(() => {
     const query = inputValue.trim().toLowerCase()
     if (!query) return items
+    // AQU-2886: a search filters pinned and unpinned rows alike, and the
+    // single ranked list it draws still puts the pinned matches first, in pin
+    // order — the one list is why the search result needs no divider.
+    const pinOrder = (item: OrgSwitcherItem) =>
+      pinRankOf(item, pinnedOrgIds) ?? Number.MAX_SAFE_INTEGER
     return items.filter((item) =>
       item.kind !== "all" && item.kind !== "local" && item.label.toLowerCase().includes(query)
-    ).sort((a, b) => matchRank(a.label, query) - matchRank(b.label, query) || a.label.localeCompare(b.label))
-  }, [items, inputValue])
+    ).sort((a, b) =>
+      pinOrder(a) - pinOrder(b) ||
+      matchRank(a.label, query) - matchRank(b.label, query) ||
+      a.label.localeCompare(b.label)
+    )
+  }, [items, inputValue, pinnedOrgIds])
 
   const selectedItem = useMemo((): OrgSwitcherItem | null => {
     if (onLocalRoute) return items.find((item) => item.kind === "local") ?? null
@@ -714,6 +956,11 @@ export function OrgSwitcher() {
     }
   }
 
+  function handleTogglePin(orgId: number) {
+    if (!username) return
+    toggleOrgPin(username, orgId)
+  }
+
   function openCreateDialog() {
     setOpen(false)
     setCreateDialogOpen(true)
@@ -731,6 +978,7 @@ export function OrgSwitcher() {
         onOpenChange={handleOpenChange}
         inputValue={inputValue}
         onInputValueChange={setInputValue}
+        onItemHighlighted={(item) => setHighlightedKey(item?.key ?? null)}
         autoHighlight
         itemToStringValue={(item: OrgSwitcherItem) => item.key}
         itemToStringLabel={(item: OrgSwitcherItem) => item.label}
@@ -765,8 +1013,13 @@ export function OrgSwitcher() {
           align="start"
           side="bottom"
           sideOffset={4}
+          // A pin control keeps the focus Tab gave it (see `PIN_CONTROL_SLOT`).
+          onFocus={(event) => {
+            if (isPinControl(event.target)) event.preventBaseUIHandler()
+          }}
         >
           <ComboboxInput
+            ref={searchInputRef}
             showTrigger={false}
             showSearchIcon
             loading={catalogEnabled && catalog.searching}
@@ -809,6 +1062,11 @@ export function OrgSwitcher() {
               hasMore={catalogEnabled && catalog.hasMore}
               loadingMore={catalog.loadingMore}
               onLoadMore={catalog.loadMore}
+              pinnedOrgIds={pinnedOrgIds}
+              canPin={username != null}
+              onTogglePin={handleTogglePin}
+              highlightedKey={highlightedKey}
+              onReturnToSearch={() => searchInputRef.current?.focus()}
             />
           </ComboboxList>
           <ComboboxSeparator className="mx-0 my-0" />

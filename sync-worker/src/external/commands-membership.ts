@@ -54,10 +54,16 @@ import type { ApiCredentialContext } from '../../../db/shared/api-credentials'
 import { resolveProjectRoleShared } from '../../../db/shared/project-roles'
 import { ROLE } from '../events/role-policy'
 import { looksLikeEmail } from '../../../db/shared/mask-email'
+import { findPendingProjectInvite } from '../../../db/shared/pending-invites'
+import { sendProjectInvite } from './invite-bridge'
 
 /** Add a person to the project at a role. Fails when they already hold a direct
  *  membership row — re-roling an existing member is `SetRole`, so an "invite"
- *  can never silently demote somebody. */
+ *  can never silently demote somebody.
+ *
+ *  `username` also takes an email address (AQU-2576). When no account has
+ *  proven it owns that address, the person is sent an emailed invite instead
+ *  (AQU-2966), exactly as the app's Add people does. */
 export interface InviteMemberCommand {
   kind: 'InviteMember'
   projectId: string
@@ -88,6 +94,10 @@ export type MembershipCommand = InviteMemberCommand | SetRoleCommand | RemoveMem
 /** The role floor a credential must hold to stage or commit ANY membership
  *  command (acceptance criterion: "effective role must be >= MAINTAINER"). */
 export const MEMBERSHIP_FLOOR = ROLE.MAINTAINER
+
+/** The highest role an emailed invite can grant. Mirrors LINK_ROLE_CAP in
+ *  auth-worker/src/types.ts: managerial roles are never granted by a link. */
+export const EMAIL_INVITE_ROLE_CAP = ROLE.CONTRIBUTOR
 
 /** Max membership commands in one changeset. A batch is one approval, so it is
  *  capped low enough that a human can actually read every line on /approve. */
@@ -190,6 +200,14 @@ export function describeChange(cmd: MembershipCommand): string {
   return `Remove ${cmd.username} from ${cmd.projectId}`
 }
 
+/** The approval line for someone who gets an emailed invite. */
+function describeEmailInvite(cmd: InviteMemberCommand): string {
+  return (
+    `Email ${cmd.username} an invite to ${cmd.projectId} as ${roleName(cmd.role)} (${cmd.role}), ` +
+    'with access to every language in the project'
+  )
+}
+
 export interface TargetUser {
   id: string
   username: string
@@ -252,6 +270,60 @@ async function effectiveRoleLevel(
 ): Promise<number> {
   const resolved = await resolveProjectRoleShared(db, { id: userId }, projectId)
   return resolved?.level ?? 0
+}
+
+/** The address shape auth-worker's invite route accepts, near enough that a
+ *  typo is refused before a human is asked to approve it. */
+const INVITE_EMAIL_RE = /^[^\s@,;<>()"]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/i
+
+/**
+ * Is this an invite to an address no account has proven it owns? An address
+ * whose account is unverified lands here too, so the plan never says whether
+ * such an account exists. A role above the caller's own stays with gateOne,
+ * which refuses it before any lookup.
+ */
+async function needsEmailInvite(
+  db: AquillaDb,
+  callerLevel: number,
+  cmd: MembershipCommand,
+): Promise<boolean> {
+  return (
+    cmd.kind === 'InviteMember' &&
+    cmd.role <= callerLevel &&
+    looksLikeEmail(cmd.username) &&
+    (await lookupUser(db, cmd.username)) === null
+  )
+}
+
+/** Refuse an emailed invite that could not be sent as approved. */
+async function emailInviteDenial(
+  db: AquillaDb,
+  cmd: InviteMemberCommand,
+): Promise<Response | null> {
+  if (!INVITE_EMAIL_RE.test(cmd.username)) {
+    return errorResponse('validation_failed', `${cmd.username} is not a valid email address`, {
+      code: 'invalid_email',
+      email: cmd.username,
+    })
+  }
+  if (cmd.role > EMAIL_INVITE_ROLE_CAP) {
+    return errorResponse(
+      'validation_failed',
+      `${cmd.username} has no verified Aquilla account, and an emailed invite can grant at most ` +
+        `${roleName(EMAIL_INVITE_ROLE_CAP)} (${EMAIL_INVITE_ROLE_CAP}). Invite them at that role or ` +
+        'lower, then use SetRole once they have joined',
+      { code: 'email_invite_role_cap', email: cmd.username, maxRole: EMAIL_INVITE_ROLE_CAP },
+    )
+  }
+  const pending = await findPendingProjectInvite(db, cmd.projectId, cmd.username)
+  if (pending) {
+    return errorResponse(
+      'conflict',
+      `${cmd.username} already has a pending invite as ${roleName(pending.role)} (${pending.role})`,
+      { code: 'already_invited', email: cmd.username, role: pending.role, expiresAt: pending.expiresAt },
+    )
+  }
+  return null
 }
 
 /** A gate outcome: the resolved target, or the denial to return verbatim. */
@@ -409,8 +481,16 @@ export async function prepareMembership(
   const callerLevel = await callerLevelOrDenial(db, cred, urlProjectId)
   if (callerLevel instanceof Response) return callerLevel
 
-  const pinned: { username: string; userId: string }[] = []
+  const pinned: { username: string; userId: string | null }[] = []
+  const changes: string[] = []
   for (const cmd of cmds) {
+    if (cmd.kind === 'InviteMember' && (await needsEmailInvite(db, callerLevel, cmd))) {
+      const denial = await emailInviteDenial(db, cmd)
+      if (denial) return denial
+      pinned.push({ username: cmd.username, userId: null })
+      changes.push(describeEmailInvite(cmd))
+      continue
+    }
     const gate = await gateOne(db, cred, callerLevel, cmd)
     if (!gate.ok) return gate.response
 
@@ -433,13 +513,14 @@ export async function prepareMembership(
     }
 
     pinned.push({ username: gate.target.username, userId: gate.target.id })
+    changes.push(describeChange(cmd))
   }
 
   const plannedIds: PlannedEventIds = { membership: pinned }
   const summary: ChangesetSummary = {
     command: 'Membership',
     projectId: urlProjectId,
-    membershipChanges: cmds.map(describeChange),
+    membershipChanges: changes,
     warnings: [],
   }
 
@@ -497,16 +578,38 @@ export async function commitMembership(
 
   const pinnedIds = cs.plannedIds?.membership ?? []
   const targets: CommitTarget[] = []
+  const invites: InviteMemberCommand[] = []
   let superseded = 0
 
   for (const [index, cmd] of cmds.entries()) {
+    // Approved as an emailed invite. If the person has since verified an
+    // account at that address, the gates below add them directly.
+    if (
+      cmd.kind === 'InviteMember' &&
+      pinnedIds[index]?.userId === null &&
+      (await needsEmailInvite(db, callerLevel, cmd))
+    ) {
+      const pending = await findPendingProjectInvite(db, projectId, cmd.username)
+      if (pending && pending.role !== cmd.role) {
+        await markChangesetStale(db, cs.id)
+        return errorResponse(
+          'plan_stale',
+          `${cmd.username} was invited at a different role (${pending.role}) since prepare`,
+          { status: 'stale', email: cmd.username },
+        )
+      }
+      if (pending) superseded += 1
+      else invites.push(cmd)
+      continue
+    }
+
     const gate = await gateOne(db, cred, callerLevel, cmd)
     if (!gate.ok) return gate.response
 
     // The pinned id wins over the freshly resolved one: the human approved a
     // person, not a string. A username that now resolves elsewhere is drift.
     const pinned = pinnedIds[index]
-    if (pinned && String(pinned.userId) !== String(gate.target.id)) {
+    if (pinned && pinned.userId !== null && String(pinned.userId) !== String(gate.target.id)) {
       await markChangesetStale(db, cs.id)
       return errorResponse(
         'plan_stale',
@@ -561,6 +664,26 @@ export async function commitMembership(
   const gate = await receiptOnlyGates(db, cs)
   if (gate instanceof Response) return gate
 
+  // Invites first: they are the step that can fail. A failure leaves the
+  // changeset `committing`, and the retry skips the invites already sent.
+  const invited: MembershipReceiptEntry[] = []
+  for (const cmd of invites) {
+    const sent = await sendProjectInvite(env, {
+      projectId,
+      userId: cred.userId,
+      email: cmd.username,
+      role: cmd.role,
+    })
+    if (sent instanceof Response) return sent
+    invited.push({
+      kind: cmd.kind,
+      userId: null,
+      username: cmd.username,
+      role: cmd.role,
+      previousRole: null,
+      invite: { status: 'pending', ...sent },
+    })
+  }
   const applied = await applyMembershipRows(db, env, cred, projectId, targets, ctx)
 
   const receipt: ReceiptOnlyReceipt = {
@@ -570,7 +693,7 @@ export async function commitMembership(
     command: 'Membership',
     appliedAt: new Date().toISOString(),
     projectId,
-    membership: applied,
+    membership: [...invited, ...applied],
   }
   await writeCommittedReceipt(db, cs.id, receipt, gate.confirmationId)
   return Response.json({ receipt })

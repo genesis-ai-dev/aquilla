@@ -32,7 +32,7 @@ export function recordingsDir(): string {
  * Transcription's glue: WAVs cut from recordings (native renderWav, missing on an app built before it: transcribing
  * then says to update), read back as base64 (expo-file-system), in the cache folder.
  */
-export function transcribeGlue() {
+export function transcribeGlue(): { render?: (parts: { source: string; fromSec: number; toSec: number }[], rate: number, out: string) => Promise<number>; base64?: (path: string) => Promise<string>; tempDir?: () => string; remove?: (path: string) => void } {
   const m = AquillaAudio as (typeof AquillaAudio & { renderWav?: (parts: string, rate: number, out: string) => Promise<number> }) | null
   if (!m?.renderWav) return {}
   let fs: typeof import('expo-file-system') | undefined

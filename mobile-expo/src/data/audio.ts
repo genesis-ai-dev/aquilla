@@ -60,6 +60,11 @@ export type Take = {
   evenedDb?: number
   /** Placed from the Library: which Library recording it came from ("Where it is used"). */
   libraryId?: string
+  /**
+   * A new version made on this phone from an earlier take (Record over): the take it replaces, so the server is told
+   * (the website's referenceAudioId + versionChanges) and the earlier one is removed.
+   */
+  replaces?: string
   /** What the take says (Transcribe), as the server keeps it on the take. */
   transcript?: import('./transcribe').TakeTranscript
   /**
@@ -722,6 +727,69 @@ export class AudioStore {
       },
     }
     return { take, approvedByMe: autoApprove, undo }
+  }
+
+  /**
+   * Record over (the Station): `rec` is the take made again (its start kept, the new recording from `fromSec`, and
+   * its end when only a part was recorded over), rendered on the phone. It becomes a new version: same name, track,
+   * place, volume and fades, a fresh approval (the sound changed), and it plays where the old one played. The old
+   * take is removed (sent as its removal after the new one), and Undo brings it back. Works offline: the new file is
+   * on the phone and uploads like any take.
+   */
+  recordOver(takeId: string, rec: NewRecording, what: string): { take: Take; undo: AudioUndo } | undefined {
+    const old = this.take(takeId)
+    if (!old || !this.canRecord) return undefined
+    const at = this.now()
+    const autoApprove = this.data.policy.selfApprove && this.data.policy.allowSelf !== false && this.canApprove
+    const take: Take = {
+      id: newId('take'),
+      lineId: old.lineId,
+      name: old.name,
+      by: this.meId,
+      at,
+      file: rec.file,
+      format: rec.format,
+      durationSec: rec.durationSec,
+      sizeBytes: rec.sizeBytes,
+      trim: [0, rec.durationSec],
+      peaks: rec.peaks,
+      approvals: autoApprove ? [{ by: this.meId, at }] : [],
+      track: old.track,
+      textWhenRecorded: old.textWhenRecorded,
+      history: [{ what, by: this.meId, at }, ...old.history],
+      ...(old.gainDb ? { gainDb: old.gainDb } : {}),
+      ...(old.fadeIn ? { fadeIn: true } : {}),
+      ...(old.fadeOut ? { fadeOut: true } : {}),
+      ...(old.offset ? { offset: old.offset } : {}),
+      version: (old.version ?? 1) + 1,
+      replaces: old.id,
+    }
+    const list = this.takes(old.lineId)
+    const wasPlaying = this.data.plays[old.lineId] === old.id
+    this.data.takes[old.lineId] = [take, ...list.filter((t) => t.id !== old.id)]
+    if (wasPlaying || (take.track === 'main' && !this.data.plays[old.lineId])) this.data.plays[old.lineId] = take.id
+    this.queue(take, { needsUpload: true, plays: this.data.plays[old.lineId] === take.id ? take.id : undefined })
+    // The old take: forgotten if it never left the phone, else its removal goes after the new version
+    const waiting = this.outbox.find((e) => e.takeId === old.id)
+    if (waiting?.needsUpload && this.sendingId !== old.id) this.outbox = this.outbox.filter((e) => e !== waiting)
+    else this.queue(old, { deleted: true })
+    this.commit()
+    return {
+      take,
+      undo: {
+        label: 'Undo',
+        run: () => {
+          const now = this.takes(old.lineId).filter((t) => t.id !== take.id)
+          this.data.takes[old.lineId] = [old, ...now]
+          if (wasPlaying) this.data.plays[old.lineId] = old.id
+          const w = this.outbox.find((e) => e.takeId === take.id)
+          if (w?.needsUpload && this.sendingId !== take.id) this.outbox = this.outbox.filter((e) => e !== w)
+          else this.queue(take, { deleted: true })
+          this.queue(old, { needsUpload: !old.url, plays: wasPlaying ? old.id : undefined })
+          this.commit()
+        },
+      },
+    }
   }
 
   /** "Use this take": it plays for its line. */

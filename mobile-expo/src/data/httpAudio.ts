@@ -358,6 +358,8 @@ export class HttpAudioTransport implements AudioTransport {
             label: take.name,
             ...(trim[0] !== null ? { trimStartMs: trim[0] } : {}),
             ...(trim[1] !== null ? { trimEndMs: trim[1] } : {}),
+            // A version recorded over on the phone: the website's Station save ("over")
+            ...(take.replaces && this.state.sent[take.replaces] ? { referenceAudioId: this.state.sent[take.replaces]!.audioId, versionChanges: { kinds: ['deleted', 'inserted'], usedOn: [cellId], over: true } } : {}),
           }),
         )
         if (gain.some((g) => g !== null)) events.push(envelope('cell.audio.gain', { audioId, gainDb: gain[0], fadeInMs: gain[1], fadeOutMs: gain[2] }))

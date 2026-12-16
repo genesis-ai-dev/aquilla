@@ -124,3 +124,30 @@ export function transcribeGlue() {
   if (!wavRenderer || !base64Reader || !tempDir) return undefined
   return { render: wavRenderer, base64: base64Reader, tempDir: tempDir, remove: fileRemover ?? (() => {}) }
 }
+
+/**
+ * Record over (the Station): the parts of the new version, one after another: the take's kept start up to `fromSec`
+ * (around a part taken out), the new recording, and, when only a part was recorded over (`untilSec`), the take's
+ * kept end after it. The website does the same as a delete then an insert, then renders the whole take.
+ */
+export function recordOverParts(
+  take: { trim: [number, number]; cut?: [number, number] },
+  source: string,
+  recording: string,
+  fromSec: number,
+  untilSec?: number,
+): { source: string; fromSec: number; toSec: number }[] {
+  const [s, e] = take.trim
+  const from = Math.max(s, Math.min(e, fromSec))
+  const keep = (a: number, b: number) => {
+    const out: [number, number][] = []
+    if (take.cut && take.cut[0] < b && take.cut[1] > a) {
+      if (take.cut[0] > a) out.push([a, take.cut[0]])
+      if (take.cut[1] < b) out.push([take.cut[1], b])
+    } else out.push([a, b])
+    return out.filter(([x, y]) => y - x > 0.02).map(([x, y]) => ({ source, fromSec: round3(x), toSec: round3(y) }))
+  }
+  const parts = [...keep(s, from), { source: recording, fromSec: 0, toSec: 0 }]
+  if (untilSec !== undefined && untilSec < e) parts.push(...keep(Math.max(from, untilSec), e))
+  return parts
+}

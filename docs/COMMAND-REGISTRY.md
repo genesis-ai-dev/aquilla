@@ -40,11 +40,13 @@ AQU-1228 adds the Living Memory writes: **AddExample** / **AddDecision** / **Add
 (structural, 400) and **RetireExample** (structural, 500).
 AQU-2195 adds **ReviewStyleRules** (structural, 500): bulk approve / reject / update of
 style rules, receipt-only and all-or-nothing; see AGENT-API.md's AQU-2195 addendum.
+AQU-2968 adds **AddKnowledgeDocument** (structural, 600): put an uploaded file in the
+knowledge base with a title and a type, receipt-only; see AGENT-API.md's AQU-2968 addendum.
 
 ### Membership — InviteMember / SetRole / RemoveMember (AQU-1185)
 
 ```ts
-{ kind: 'InviteMember', projectId: string, username: string, role: number }
+{ kind: 'InviteMember', projectId: string, email: string, role: number } // or username
 { kind: 'SetRole',      projectId: string, username: string, role: number }
 { kind: 'RemoveMember', projectId: string, username: string }
 ```
@@ -61,8 +63,18 @@ target cap are all evaluated on the resolved account.
 Only a **verified** address resolves (`users.email_verified_at IS NOT NULL`; pen test
 2026-11-17). Registration stores an address without proving it, so an unverified match
 could be an account that registered the invitee's address first. Such an account answers
-`user_not_found` by email — the same as an address nobody uses — and is still reachable
-by its username. The invite-by-email link remains the path for everyone else.
+`user_not_found` by email in SetRole and RemoveMember — the same as an address nobody
+uses — and is still reachable by its username.
+
+**AQU-2966 — InviteMember emails an invite when no verified account has the address.**
+This is what the app's Add people does. The invite goes out when the change commits,
+through auth-worker's `/api/v2/internal/projects/:projectId/invites` (the invite row, the
+audit entry and the email template live there). It covers every language in the project,
+lasts 30 days, and can grant contributor (400) at most. The receipt entry has
+`userId: null` and `invite: { status: 'pending', emailed, expiresAt }`. `list_members`
+lists the person under `pendingInvites` until they join. An unverified account and an
+address nobody uses get the same answer, so the plan does not reveal which it is. An
+unknown **username** is still `user_not_found` at prepare, before any approval link.
 
 Receipt-only (a `project_members` row write, not events). Membership kinds batch with each
 other — max 25, one command per person — but never with another kind. Prepare **forces
@@ -78,6 +90,8 @@ Gates, enforced identically at prepare and at commit against the caller's **live
 | cannot act on yourself (covers self-elevation) | `self_target` |
 | below OWNER, cannot touch anyone whose **effective** role ≥ yours | `target_outranks_caller` |
 | InviteMember on an existing direct member | `already_member` (409) |
+| InviteMember for an address with a pending invite | `already_invited` (409) |
+| emailed invite above contributor (400) | `email_invite_role_cap` (400) |
 | SetRole / RemoveMember with no direct member row | `not_a_direct_member` (409) |
 
 The target cap reads the target's **effective** (max-wins) role, not the direct

@@ -317,6 +317,7 @@ interface OwnedDoc {
   sha256: string
   r2_key: string
   extracted_text: string
+  doc_type: string | null
   doc_summary: string | null
   index_status: string
   index_error: string | null
@@ -327,7 +328,7 @@ interface OwnedDoc {
 async function listOwnedDocs(db: AquillaDb, projectId: string): Promise<OwnedDoc[]> {
   const { results } = await db
     .prepare(
-      `SELECT id, name, content_type, size_bytes, sha256, r2_key, extracted_text,
+      `SELECT id, name, content_type, size_bytes, sha256, r2_key, doc_type, extracted_text,
               doc_summary, index_status, index_error, index_tree, created_by
          FROM knowledge_docs
         WHERE project_id = ?
@@ -416,8 +417,8 @@ async function syncKnowledgeDocs(
       .prepare(
         `INSERT INTO knowledge_docs
            (id, org_id, project_id, name, content_type, size_bytes, sha256, r2_key,
-            extracted_text, doc_summary, index_status, index_error, index_tree, created_by)
-         VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?)`,
+            extracted_text, doc_summary, index_status, index_error, index_tree, created_by, doc_type)
+         VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)`,
       )
       .bind(
         id,
@@ -433,6 +434,7 @@ async function syncKnowledgeDocs(
         doc.index_error,
         tree,
         doc.created_by,
+        doc.doc_type,
       )
       .run()
     copies[doc.id] = id

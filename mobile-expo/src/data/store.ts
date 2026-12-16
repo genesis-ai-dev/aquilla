@@ -257,8 +257,8 @@ export class ProjectStore {
     return can(this.me.role, action, this.data.policy, this.meId)
   }
 
-  /** The translation language (its tag) a file's lines sync in, when the server said (Export's USFM, as uploaded). */
-  laneOf(fileId: string): string | undefined {
+  /** The translation lane a file's lines sync in (any file's, without one), when the server said. */
+  laneOf(fileId?: string): { id: string | null; tag: string } | undefined {
     return this.transport.laneOf?.(fileId)
   }
 

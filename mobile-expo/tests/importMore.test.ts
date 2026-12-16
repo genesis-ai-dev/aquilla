@@ -79,13 +79,15 @@ describe('reading a picked file the website’s way', () => {
 describe('what goes to the server', () => {
   const posted: { url: string; body: { events: { kind: string; payload: Record<string, unknown> }[] } & Record<string, unknown> }[] = []
   const fake: Fetcher = async (url, init) => {
-    const body = init.body ? JSON.parse(init.body) : undefined
+    const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined
     posted.push({ url, body })
     const ok = (b: unknown) => ({ status: 200, ok: true, text: async () => JSON.stringify(b), headers: { get: () => null } })
     if (url.includes('/sync-token')) return ok({ token: 'tok', expiresIn: 900 }) as never
     if (url.endsWith('/events')) return ok({ accepted: [], rejected: [] }) as never
     if (url.endsWith('/link-source')) return ok({ seeded: false }) as never
     if (url.endsWith('/link/sync')) return ok({ ranSync: true }) as never
+    // The file's original, kept beside it (PUT …/source)
+    if (init.method === 'PUT' && url.endsWith('/source')) return ok({ artifactId: 'a', key: 'k', sha256: 's' }) as never
     return { status: 404, ok: false, text: async () => 'no', headers: { get: () => null } } as never
   }
   afterAll(() => setFetcher((u, i) => (globalThis as unknown as { fetch: Fetcher }).fetch(u, i)))

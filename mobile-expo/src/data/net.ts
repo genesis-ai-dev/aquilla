@@ -13,9 +13,11 @@ export type RequestOptions = {
   /** Extra tries after a failure with no answer or a 5xx (reads default to 2, writes to 0). */
   retries?: number
   headers?: Record<string, string>
+  /** A body sent as it is (a file's bytes or text), instead of `body` as JSON. */
+  rawBody?: string | Uint8Array
 }
 
-export type Fetcher = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{
+export type Fetcher = (url: string, init: { method: string; headers: Record<string, string>; body?: string | Uint8Array; signal?: AbortSignal }) => Promise<{
   status: number
   ok: boolean
   text(): Promise<string>
@@ -253,8 +255,9 @@ export async function request<T>(url: string, o: RequestOptions = {}): Promise<{
   const retries = o.retries ?? (method === 'GET' ? 2 : 0)
   const headers: Record<string, string> = { Accept: 'application/json', ...o.headers }
   if (o.token) headers.Authorization = `Bearer ${o.token}`
-  let body: string | undefined
-  if (o.body !== undefined) {
+  let body: string | Uint8Array | undefined
+  if (o.rawBody !== undefined) body = o.rawBody
+  else if (o.body !== undefined) {
     headers['Content-Type'] = 'application/json'
     body = JSON.stringify(o.body)
   }

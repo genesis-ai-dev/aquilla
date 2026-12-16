@@ -152,7 +152,8 @@ export interface AppServer {
   /** `storage` keeps an unfinished import's ids, so trying again carries on into the same file instead of a second one. */
   importSource(projectId: string, file: NewSourceFile, storage?: KeyValueStorage): Promise<{ fileId: string; count: number }>
   /** A new source file read by the website's importers (data/sourceParse.ts), with the website's cell fields. */
-  importFile(projectId: string, file: import('./sourceParse').ImportFile, storage?: KeyValueStorage): Promise<{ fileId: string; count: number }>
+  /** `o.laneId`: the lane a bilingual file's translations go in; `o.translations` false leaves them out. */
+  importFile(projectId: string, file: import('./sourceParse').ImportFile, storage?: KeyValueStorage, o?: { laneId?: string; translations?: boolean }): Promise<{ fileId: string; count: number; translations?: number; originalStored?: boolean }>
 
   /** Each file's progress, for Home's bars and a project's file list, without downloading the lines. */
   projectFiles(projectId: string): Promise<FileSummary[]>

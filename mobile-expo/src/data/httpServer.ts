@@ -44,6 +44,8 @@ import type { ProjectDb } from '../sync/projectDb'
 const SERVER_STATE_KEY = 'aquilla.serverstate.v1'
 /** Unfinished source imports, so a retry carries on into the same file (importSource). */
 const IMPORT_KEY = 'aquilla.import.v1'
+/** The largest original the server takes without a checksum header (its legacy buffered upload, 50 MB). */
+const ORIGINAL_MAX_BYTES = 50 * 1024 * 1024
 const CELL_PAGE = 2000
 
 type ServerState = {
@@ -370,9 +372,12 @@ export class HttpServer implements AppServer {
 
   /**
    * A new source file, as the website's import makes it: file.create, then a source.cell.create per line chained by
-   * anchor, carrying the website's cell fields (formatting, reference, timing, paragraph start, import record).
+   * anchor, carrying the website's cell fields (formatting, reference, timing, paragraph start, import record). A
+   * bilingual file's translations follow as each line's first target.cell.commit (in `o.laneId`, or the default lane),
+   * unless `o.translations` is false. Then the file's original is kept on the server (PUT …/source), as the website
+   * keeps it. `originalStored` false: the server didn't take it for good (a role below Project lead, or too big).
    */
-  async importFile(projectId: string, file: ImportFile, storage?: KeyValueStorage): Promise<{ fileId: string; count: number }> {
+  async importFile(projectId: string, file: ImportFile, storage?: KeyValueStorage, o: { laneId?: string; translations?: boolean } = {}): Promise<{ fileId: string; count: number; translations: number; originalStored?: boolean }> {
     const me = this.username || 'unknown'
     // One import attempt keeps its file id, cell ids and event ids until it has gone through: trying again after a
     // dropped connection resends the same events (the server keeps each once) into the same file, never a second one
@@ -389,7 +394,7 @@ export class HttpServer implements AppServer {
     }
     const { fileId, at: now } = attempt
     let n = 0
-    const ev = (kind: string, cellId: string | null, payload: Record<string, unknown>) => ({ id: stableId(now, `${fileId}|event|${n++}`), schemaVersion: 1, kind, projectId, fileId, cellId, parentId: null, author: me, payload, clientTs: now })
+    const ev = (kind: string, cellId: string | null, payload: Record<string, unknown>, parentId: string | null = null) => ({ id: stableId(now, `${fileId}|event|${n++}`), schemaVersion: 1, kind, projectId, fileId, cellId, parentId, author: me, payload, clientTs: now })
     const events: ReturnType<typeof ev>[] = [
       ev('file.create', null, {
         name: file.name,
@@ -401,10 +406,19 @@ export class HttpServer implements AppServer {
       }),
     ]
     let anchor: string | null = null
+    const created: { cellId: string; eventId: string }[] = []
     for (const [i, c] of file.cells.entries()) {
       const cellId = stableId(now, `${fileId}|cell|${i}`)
-      events.push(ev('source.cell.create', cellId, { cellId, anchorCellId: anchor, sequenceIndex: i, ...c }))
+      const e = ev('source.cell.create', cellId, { cellId, anchorCellId: anchor, sequenceIndex: i, ...c })
+      events.push(e)
+      created.push({ cellId, eventId: e.id })
       anchor = cellId
+    }
+    // Translations after every line (each chains on its line's create, the website's first commit): later parts
+    const translations = o.translations === false ? [] : (file.translations ?? []).filter((t) => created[t.index])
+    for (const t of translations) {
+      const line = created[t.index]!
+      events.push(ev('target.cell.commit', line.cellId, { value: t.value, ...(t.valueHtml ? { valueHtml: t.valueHtml } : {}), sourceEventId: line.eventId, ...(o.laneId ? { laneId: o.laneId } : {}) }, line.eventId))
     }
     const token = await this.syncToken(projectId, fileId)
     // In parts, so a long book never makes one huge request on a weak connection; the file goes first
@@ -420,8 +434,33 @@ export class HttpServer implements AppServer {
       }
       throw new ServerError(`Only part of the file came in (${bad.reason ?? 'refused'}). Try again to send the rest into the same file.`, 'refused', 409)
     }
+    // The original, kept beside the file (the website's uploadSourceOriginal). A failed send keeps the retry key, so
+    // trying again resends the lines (the server already has them) and the original
+    const originalStored = file.original ? await this.putOriginal(projectId, fileId, stableId(now, `${fileId}|artifact`), file.name, file.original) : undefined
     storage?.remove(key)
-    return { fileId, count: file.cells.length }
+    return { fileId, count: file.cells.length, translations: translations.length, ...(originalStored !== undefined ? { originalStored } : {}) }
+  }
+
+  /** PUT …/files/:id/source: the file's original bytes, as the website stores them (the server checks and hashes them). */
+  private async putOriginal(projectId: string, fileId: string, artifactId: string, name: string, original: { text?: string; bytes?: Uint8Array; format: string }): Promise<boolean> {
+    const body = original.bytes ?? new TextEncoder().encode(original.text ?? '')
+    // Empty, or over what the server takes without a checksum: nothing to keep
+    if (body.byteLength === 0 || body.byteLength > ORIGINAL_MAX_BYTES) return false
+    try {
+      await request(`${this.syncBase}/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/source`, {
+        method: 'PUT',
+        token: await this.syncToken(projectId, fileId),
+        rawBody: body,
+        headers: { 'X-Source-Format': original.format, 'X-Artifact-Id': artifactId, 'X-Artifact-Name': encodeURIComponent(name), 'Content-Type': 'application/octet-stream' },
+        timeoutMs: 120_000,
+        retries: 2,
+      })
+      return true
+    } catch (e) {
+      // Refused for good (the role, the format, the size): the lines are in, so the import stands without it
+      if (e instanceof ServerError && e.kind === 'refused') return false
+      throw new ServerError(`The lines came in, but the original file didn’t (${e instanceof Error ? e.message : 'no answer'}). Try again to send it.`, e instanceof ServerError ? e.kind : 'failed')
+    }
   }
 
   /**
@@ -1653,9 +1692,12 @@ export class HttpSyncTransport implements SyncTransport {
     return out
   }
 
-  /** The translation language (its tag) this file's lines sync in, from the server's rows: what an export writes. */
-  laneOf(fileId: string): string | undefined {
-    for (const c of Object.values(this.state.cells)) if (c.fileId === fileId && c.targetLang) return c.targetLang
+  /**
+   * The translation lane this file's lines sync in, from the server's rows (its id when the rows name one, and its
+   * tag): what an export writes, and where an import's translations go. Without a file, any of the project's.
+   */
+  laneOf(fileId?: string): { id: string | null; tag: string } | undefined {
+    for (const c of Object.values(this.state.cells)) if ((!fileId || c.fileId === fileId) && (c.targetLang || c.laneId)) return { id: c.laneId ?? null, tag: c.targetLang }
     return undefined
   }
 

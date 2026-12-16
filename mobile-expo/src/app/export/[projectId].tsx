@@ -144,7 +144,7 @@ function Export({ store, name, startFile }: { store: ProjectStore; name: string;
       if (moreInfo.server) {
         if (!session.canReach || !session.server.exportSourceFile) throw new Error('The original USFM is made by the server: this needs a connection.')
         const chapter = chapters !== 'all' ? store.chapter(chapters).number : undefined
-        out = { fileName: `${base}.SFM`, mimeType: moreInfo.mime, text: await session.server.exportSourceFile(store.project.id, file.id, { validatedOnly: onlyValidated, chapter, lane: store.laneOf(file.id) }) }
+        out = { fileName: `${base}.SFM`, mimeType: moreInfo.mime, text: await session.server.exportSourceFile(store.project.id, file.id, { validatedOnly: onlyValidated, chapter, lane: store.laneOf(file.id)?.tag }) }
       } else {
         // The server's rows bring timings and formatting; without a connection the phone's own lines still make the file
         const fromServer = !!session.server.fileRows

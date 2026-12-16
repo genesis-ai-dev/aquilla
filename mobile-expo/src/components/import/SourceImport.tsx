@@ -11,7 +11,7 @@
 
 import { useRouter } from 'expo-router'
 import { Button, Card, Spinner } from 'heroui-native'
-import { BookImage, BookOpen, Captions, Check, CircleAlert, Clock, Copy, FileText, Film, FolderInput, Heading, Layers, Link2, Smartphone, Users } from 'lucide-react-native'
+import { BookImage, BookOpen, Captions, Check, CircleAlert, Clock, Copy, FileText, Film, FolderInput, Heading, Languages, Layers, Link2, Smartphone, Users } from 'lucide-react-native'
 import { useEffect, useState } from 'react'
 import { ScrollView, Text, View } from 'react-native'
 import { byteSize } from '../../data/export'
@@ -51,7 +51,7 @@ export function SourceImport({ projectId, onBack, start }: { projectId: string; 
   const [reading, setReading] = useState(false)
   const [book, setBook] = useState('')
   const [sending, setSending] = useState<{ done: number; total: number } | undefined>(undefined)
-  const [done, setDone] = useState<{ fileId?: string; count: number; files: number; shown: boolean; name: string } | undefined>(undefined)
+  const [done, setDone] = useState<{ fileId?: string; count: number; files: number; shown: boolean; name: string; translations: number; translationsLeft: number } | undefined>(undefined)
   const name = session.projectById(projectId)?.name ?? ''
 
   const back = () => (step === 1 || step === 3 ? onBack() : setStep(step - 1))
@@ -107,7 +107,7 @@ export function SourceImport({ projectId, onBack, start }: { projectId: string; 
     setSending({ done: 0, total: files.length })
     try {
       const r = await session.importFiles(projectId, files, (d, t) => setSending({ done: d, total: t }))
-      setDone({ fileId: r.files[0]?.fileId, count: r.count, files: r.files.length, shown: r.shown, name: files.length === 1 ? files[0]!.name : '' })
+      setDone({ fileId: r.files[0]?.fileId, count: r.count, files: r.files.length, shown: r.shown, name: files.length === 1 ? files[0]!.name : '', translations: r.translations, translationsLeft: r.translationsLeft })
       setStep(3)
     } catch (e) {
       // Files already in are dropped from the list, so trying again sends only the rest
@@ -219,6 +219,7 @@ export function SourceImport({ projectId, onBack, start }: { projectId: string; 
                 {counts.headings ? <Row icon={Heading} title={`${plural(counts.headings, 'heading')} kept`} sub="Headings and titles stay their own lines" /> : null}
                 {counts.cues ? <Row icon={Clock} title={`${plural(counts.cues, 'line')} with timings`} sub="Kept for subtitles and the timeline" /> : null}
                 {counts.speakers ? <Row icon={Users} title={plural(counts.speakers, 'speaker')} sub="Each line keeps who speaks it" /> : null}
+                {counts.translations ? <Row icon={Languages} title={`${plural(counts.translations, 'translation')} too`} sub="Brought in as the lines’ first translation, not validated" /> : null}
               </Group>
             ) : null}
 
@@ -267,6 +268,8 @@ export function SourceImport({ projectId, onBack, start }: { projectId: string; 
             {done.shown
               ? `${done.files > 1 ? `${plural(done.count, 'line')} in ${plural(done.files, 'new file')}` : `${done.name} is a new file`} in ${name}, ready to translate.`
               : 'They are on the server. They show here once this phone’s changes have gone out and the project is opened again.'}
+            {done.translations ? ` ${plural(done.translations, 'translation')} came in with them.` : ''}
+            {done.translationsLeft ? ` ${plural(done.translationsLeft, 'translation')} didn’t: this project has several translation languages and the phone couldn’t tell which one. Bring them in on a computer, choosing the language.` : ''}
           </DoneMessage>
         ) : null}
       </ScrollView>

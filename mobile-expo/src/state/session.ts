@@ -9,6 +9,7 @@ import { startPolling } from '../sync/poll'
 import { localDb, localDbOpening, whenLocalDb, type LocalDb, type ProjectDb } from '../sync/projectDb'
 import { canProbe, checkConnection, onReach, setProbeUrl, within } from '../data/net'
 import { SampleServer, SAMPLE_PROJECT_ID } from '../data/sampleServer'
+import { importLaneOf } from '../data/sourceParse'
 import { ServerError, type AppServer, type Assignment, type FileSummary, type Invitation, type NewSourceFile, type Notice, type OrgSummary, type Place, type ProjectSummary, type Session } from '../data/server'
 import type { KeyValueStorage } from '../data/storage'
 import { OUTBOX_KEY, PROJECT_KEY, ProjectStore, SETTINGS_KEY } from '../data/store'
@@ -312,11 +313,13 @@ export class SessionStore {
   async importFiles(projectId: string, files: import('../data/sourceParse').ImportFile[], onProgress?: (done: number, total: number) => void) {
     if (!this.canReach) throw new ServerError('Importing source text needs a connection.', 'offline')
     this.project?.flush()
-    const made: { fileId: string; count: number }[] = []
+    const made: { fileId: string; count: number; translations?: number }[] = []
+    // A bilingual file's translations go in the project's translation lane, as the website commits them in the open one
+    const lane = files.some((f) => f.translations?.length) ? await this.importLane(projectId) : {}
     try {
       for (const f of files) {
         onProgress?.(made.length, files.length)
-        made.push(await this.server.importFile(projectId, f, this.storage))
+        made.push(await this.server.importFile(projectId, f, this.storage, lane))
       }
     } catch (e) {
       if (made.length) {
@@ -331,7 +334,25 @@ export class SessionStore {
     await this.refresh()
     const again = this.removeKept(projectId).ok
     if (again) await this.openProject(projectId)
-    return { files: made, count: made.reduce((n, f) => n + f.count, 0), shown: again }
+    const offered = files.reduce((n, f) => n + (f.translations?.length ?? 0), 0)
+    const translations = made.reduce((n, f) => n + (f.translations ?? 0), 0)
+    return { files: made, count: made.reduce((n, f) => n + f.count, 0), shown: again, translations, translationsLeft: offered - translations }
+  }
+
+  /**
+   * Where an import's translations go: the project's one translation lane, or the default lane when it has none; with
+   * several, the lane this phone works in for the project. Unknown (several and not opened here): left out, and the
+   * import says so (`translations: false`).
+   */
+  private async importLane(projectId: string): Promise<{ laneId?: string; translations?: boolean }> {
+    const open = this.project?.project.id === projectId ? this.project.laneOf() : undefined
+    let targets: { id: string }[]
+    try {
+      targets = (await this.server.manage.lanes(projectId)).filter((l) => l.role === 'target')
+    } catch {
+      return open?.id ? { laneId: open.id } : { translations: false }
+    }
+    return importLaneOf(targets, open?.id ?? undefined)
   }
 
   /**

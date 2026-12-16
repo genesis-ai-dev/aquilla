@@ -94,3 +94,75 @@ describe('an import that stops part way carries on into the same file (#9)', () 
     expect(subtitleStart([{ cellId: 'y', medium: 'text' }], cues)).toEqual({ refusal: expect.stringMatching(/no film/) })
   })
 })
+
+import { importFileOf, importLaneOf, parseSource, parsedCounts } from '../src/data/sourceParse'
+
+describe('a bilingual file brings its translations (#15)', () => {
+  test('a CSV’s translation column is counted and becomes each line’s first commit, in the lane', async () => {
+    const [p] = await parseSource({ name: 'terms.csv', text: 'source,target\nHello,Hola\nBye,\n' })
+    expect(parsedCounts(p!).translations).toBe(1)
+    const f = importFileOf(p!)
+    expect(f.translations).toEqual([{ index: 0, value: 'Hola' }])
+    const calls = net(() => ({ data: {} }))
+    const r = await server().importFile('p', f, undefined, { laneId: 'lane-es' })
+    expect(r.translations).toBe(1)
+    const events = calls.filter((c) => c.url.endsWith('/events')).flatMap((c) => JSON.parse(c.body!).events as { id: string; kind: string; cellId: string; parentId: string | null; payload: Record<string, unknown> }[])
+    const create = events.find((e) => e.kind === 'source.cell.create')!
+    const commit = events.find((e) => e.kind === 'target.cell.commit')!
+    expect(commit).toMatchObject({ cellId: create.cellId, parentId: create.id, payload: { value: 'Hola', sourceEventId: create.id, laneId: 'lane-es' } })
+    // Never inside the source line
+    expect(create.payload.value).toBe('Hello')
+    expect(events.indexOf(commit)).toBeGreaterThan(events.indexOf(create))
+  })
+  test('left out when the lane can’t be told', async () => {
+    const [p] = await parseSource({ name: 'terms.csv', text: 'source,target\nHello,Hola\n' })
+    const calls = net(() => ({ data: {} }))
+    const r = await server().importFile('p', importFileOf(p!), undefined, { translations: false })
+    expect(r.translations).toBe(0)
+    expect(calls.some((c) => c.body?.includes('target.cell.commit'))).toBe(false)
+  })
+  test('which lane: the only one, none (default), the working one, or none of several', () => {
+    expect(importLaneOf([])).toEqual({})
+    expect(importLaneOf([{ id: 'a' }])).toEqual({ laneId: 'a' })
+    expect(importLaneOf([{ id: 'a' }, { id: 'b' }], 'b')).toEqual({ laneId: 'b' })
+    expect(importLaneOf([{ id: 'a' }, { id: 'b' }])).toEqual({ translations: false })
+  })
+})
+
+describe('the file’s original is kept on the server (#16)', () => {
+  const usfm = '\\id RUT\n\\c 1\n\\v 1 In the days.\n'
+  test('PUT …/source with the picked bytes, after the lines', async () => {
+    const [p] = await parseSource({ name: 'RUT.usfm', text: usfm })
+    expect(p!.original).toEqual({ text: usfm, format: 'usfm' })
+    const calls = net(() => ({ data: {} }))
+    const r = await server().importFile('p', importFileOf(p!))
+    expect(r.originalStored).toBe(true)
+    const put = calls.find((c) => c.method === 'PUT')!
+    expect(put.url).toMatch(/\/api\/v1\/projects\/p\/files\/[0-9a-f-]+\/source$/)
+    expect(put.headers['X-Source-Format']).toBe('usfm')
+    expect(put.headers['X-Artifact-Id']).toMatch(/^[0-9a-f-]{36}$/)
+    expect(new TextDecoder().decode(put.body as unknown as Uint8Array)).toBe(usfm)
+    expect(calls.indexOf(put)).toBeGreaterThan(calls.findIndex((c) => c.url.endsWith('/events')))
+  })
+  test('each book of a multi-book file keeps its own USFM', async () => {
+    const files = await parseSource({ name: 'two.usfm', text: '\\id RUT\n\\c 1\n\\v 1 A.\n\\id JON\n\\c 1\n\\v 1 B.\n' })
+    expect(files.map((f) => f.original?.text?.slice(0, 7))).toEqual(['\\id RUT', '\\id JON'])
+  })
+  test('refused for good (a role below Project lead): the import stands without it', async () => {
+    const [p] = await parseSource({ name: 'RUT.usfm', text: usfm })
+    net((c) => (c.method === 'PUT' ? { status: 403, data: { error: 'role too low' } } : { data: {} }))
+    expect((await server().importFile('p', importFileOf(p!))).originalStored).toBe(false)
+  })
+  test('no answer: it says so, and the retry goes into the same file', async () => {
+    const [p] = await parseSource({ name: 'RUT.usfm', text: usfm })
+    const storage = new MemoryStorage()
+    let fail = true
+    const calls = net((c) => (c.method === 'PUT' && fail ? { status: 503, data: {} } : { data: {} }))
+    await expect(server().importFile('p', importFileOf(p!), storage)).rejects.toThrow('the original file didn’t')
+    fail = false
+    const r = await server().importFile('p', importFileOf(p!), storage)
+    const puts = calls.filter((c) => c.method === 'PUT')
+    expect(puts.at(-1)!.url).toContain(`/files/${r.fileId}/source`)
+    expect(puts[0]!.url).toBe(puts.at(-1)!.url)
+  }, 20_000)
+})

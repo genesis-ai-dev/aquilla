@@ -38,6 +38,8 @@ export type Action =
   | 'assignWork'
   | 'deleteFile'
   | 'replace'
+  /** Edit a timed line's start and end (Edit timestamps). */
+  | 'retime'
 
 /** The lowest role level that may do it on this project. */
 function floor(action: Action, policy: ProjectPolicy | undefined): { kind: string; level: number } {
@@ -71,6 +73,9 @@ function floor(action: Action, policy: ProjectPolicy | undefined): { kind: strin
       return atLeast('assignment.create', ROLE.PROJECT_LEAD)
     case 'deleteFile':
       return atLeast('file.delete', ROLE.PROJECT_LEAD)
+    case 'retime':
+      // The timing lock (sync-worker timing-authority.ts): locked unless the project says false outright
+      return atLeast('cell.retime', p.timingLocked === false ? ROLE.CONTRIBUTOR : ROLE.MAINTAINER)
   }
 }
 
@@ -107,6 +112,9 @@ export function whyNot(action: Action, whoCan: string[], policy?: ProjectPolicy,
     return `On this project only its named validators validate: ${policy!.validationNamedUsers!.join(', ')}.`
   }
   const level = floor(action, policy).level
+  if (action === 'retime' && policy?.timingLocked !== false && level >= ROLE.MAINTAINER) {
+    return `The project’s timing is locked, so only Maintainers move a line’s times.${whoCan.length > 0 ? ` Ask ${whoCan.join(' or ')}.` : ''}`
+  }
   const names = whoCan.length > 0 ? ` Ask ${whoCan.join(' or ')}.` : ''
   const who = ROLE_NAME[level] ?? 'a higher role'
   if (level >= ROLE.MAINTAINER) return `This is for ${who}.${names}`

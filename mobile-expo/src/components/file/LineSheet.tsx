@@ -8,7 +8,7 @@
 // translation and every validation, newest first, in a single timeline.
 
 import { bibleFont } from '../bibleFont'
-import { Button, Input, Radio, RadioGroup, Separator, TextField, type BottomSheetRef } from 'heroui-native'
+import { Button, Input, Label, Radio, RadioGroup, Separator, TextField, type BottomSheetRef } from 'heroui-native'
 import {
   ArrowDown,
   ArrowUp,
@@ -45,7 +45,8 @@ import { Pressable, Text, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import type { ProjectStore } from '../../data/store'
 import { lineState, shortRef, type Line } from '../../data/types'
-import { useApp, useDataSaver, useProject } from '../../state/app'
+import { fmtTimecode, readTimecode } from '../../data/timecode'
+import { useApp, useDataSaver, useProject, useSession } from '../../state/app'
 import { CommentComposer, LineCommentsBody } from '../comments/LineComments'
 import { Icon } from '../Icon'
 import { Group, Hint, Row } from '../rows'
@@ -60,11 +61,11 @@ import { canonicalRefOf } from '../../data/helps'
 import { footnotesIn, withFootnote, withFootnoteText, withoutFootnote } from '../../data/footnotes'
 import { useTextWork } from '../../state/textWork'
 
-export type LineSheetStep = 'target' | 'source' | 'label' | 'labelName' | 'comments' | 'history' | 'bibles' | 'milestone' | 'milestoneEnd' | 'footnotes' | 'footnote' | 'helps' | 'people' | 'details' | 'attachments'
+export type LineSheetStep = 'target' | 'source' | 'label' | 'labelName' | 'comments' | 'history' | 'bibles' | 'milestone' | 'milestoneEnd' | 'footnotes' | 'footnote' | 'helps' | 'people' | 'details' | 'attachments' | 'times'
 export type LineSheetHandle = { open(lineId: string, step: LineSheetStep): void }
 
 const LABELS = ['Poetry', 'Narrator', 'Speaker 1', 'Speaker 2', 'Quotation', 'Song', 'Prayer', 'Prophecy', 'Genealogy', 'List', 'Letter']
-const AUDIO_LATER = 'Recording and listening come with the audio work, next.'
+const NO_AUDIO = 'Audio opens once the project has finished loading.'
 const COMPUTER = 'On a computer for now.'
 
 function day(at: number) {
@@ -96,6 +97,8 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
   const [ms, setMs] = useState({ name: '', start: '', end: '' })
   // The footnote being written: its place in the line (-1 = a new one), its words and its reference
   const [fn, setFn] = useState({ i: -1, text: '', ref: '' })
+  const [times, setTimes] = useState<[string, string]>(['', ''])
+  const [timesWhy, setTimesWhy] = useState<string | undefined>(undefined)
 
   useImperativeHandle(ref, () => ({
     open(id, step) {
@@ -177,6 +180,9 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
             if (s === 'milestone') {
               const lines = store.chapterLines(line.chapterId)
               setMs({ name: '', start: line.id, end: lines[lines.length - 1]?.id ?? line.id })
+            } else if (s === 'times' && line.startMs !== undefined && line.endMs !== undefined) {
+              setTimes([fmtTimecode(line.startMs), fmtTimecode(line.endMs)])
+              setTimesWhy(undefined)
             }
             steps.go(s)
           }}
@@ -414,6 +420,53 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
         </>
       )
       break
+    case 'times': {
+      title = `Times of ${ref_}`
+      sub = 'Where the line starts and ends in the film'
+      const start = readTimecode(times[0])
+      const end = readTimecode(times[1])
+      const typedWhy = start === null ? 'The start isn’t a time. Type it like 1:02.5.' : end === null ? 'The end isn’t a time. Type it like 1:04.' : undefined
+      const field = (i: 0 | 1, label: string) => (
+        <TextField>
+          <Label>{label}</Label>
+          <Input
+            value={times[i]}
+            onChangeText={(t) => {
+              setTimes(i === 0 ? [t, times[1]] : [times[0], t])
+              setTimesWhy(undefined)
+            }}
+            keyboardType="numbers-and-punctuation"
+            returnKeyType="done"
+            className="font-sans"
+          />
+        </TextField>
+      )
+      body = (
+        <>
+          <View className="flex-row gap-3">
+            <View className="flex-1">{field(0, 'Start')}</View>
+            <View className="flex-1">{field(1, 'End')}</View>
+          </View>
+          {timesWhy || typedWhy ? <Text className="font-sans text-sm leading-5 text-danger">{timesWhy ?? typedWhy}</Text> : null}
+          <Hint>{`Now ${line.startMs !== undefined ? fmtTimecode(line.startMs) : '?'} to ${line.endMs !== undefined ? fmtTimecode(line.endMs) : '?'}. It may overlap the lines either side; its start stays between theirs. Undo puts it back.`}</Hint>
+        </>
+      )
+      footer = (
+        <Button
+          className="flex-1"
+          isDisabled={!!typedWhy}
+          onPress={() => {
+            if (start === null || end === null) return
+            const r = store.setTimes(line.id, start, end)
+            if (!r.ok) return setTimesWhy(r.reason)
+            close(() => report(r, `New times for ${ref_}`, () => store.undo()))
+          }}
+        >
+          Save
+        </Button>
+      )
+      break
+    }
     case 'bibles':
       title = 'Other Bibles'
       sub = ref_
@@ -522,11 +575,7 @@ function TargetMenu({ line, close, go, inEditor }: MenuProps) {
         <Row icon={Layers} title="Details" sub="Health, issues, back-translation" next onPress={() => go('details')} />
       </Group>
 
-      <Group label="Audio">
-        <Row icon={Headphones} title="Listen" disabledWhy={AUDIO_LATER} />
-        <Row icon={Mic} title="Record audio" disabledWhy={AUDIO_LATER} />
-        <Row icon={Layers} title="Takes" disabledWhy={AUDIO_LATER} />
-      </Group>
+      <AudioRows line={line} close={close} />
 
       <Group label="Select">
         <Row icon={SquareCheck} title="Select this line" onPress={() => close(() => ui.startSelecting(line.id))} />
@@ -564,7 +613,14 @@ function SourceMenu({ line, close, go }: MenuProps) {
 
       <Group label="Marks">
         <Row icon={Milestone} title="Set a new milestone…" sub="Starting at this line" next disabledWhy={why('setMilestone')} onPress={() => go('milestone')} />
-        <Row icon={Clock} title="Edit timestamps" disabledWhy="Subtitle files only." />
+        <Row
+          icon={Clock}
+          title="Edit timestamps"
+          right={line.startMs !== undefined ? fmtTimecode(line.startMs) : undefined}
+          next
+          disabledWhy={line.startMs === undefined || line.endMs === undefined ? 'Subtitle and other timed files only.' : why('retime')}
+          onPress={() => go('times')}
+        />
       </Group>
 
       <Group label="Select">
@@ -572,6 +628,39 @@ function SourceMenu({ line, close, go }: MenuProps) {
       </Group>
       {linesWhy ? <Hint>{linesWhy}</Hint> : null}
     </>
+  )
+}
+
+/**
+ * Listen, Record audio and Takes: the same screens as the line card's play and mic (Listen from this line, the
+ * recorder, and the recorder with its Takes sheet open).
+ */
+function AudioRows({ line, close }: { line: Line; close: (then?: () => void) => void }) {
+  const session = useSession()
+  const router = useRouter()
+  const audio = session.audio
+  const takes = audio ? audio.takes(line.id) : []
+  const recordWhy = !audio ? NO_AUDIO : audio.canRecord ? undefined : 'Recording is for Contributors and up.'
+  return (
+    <Group label="Audio">
+      <Row
+        icon={Headphones}
+        tone="audio"
+        title="Listen"
+        sub={audio?.playing(line.id) ? 'From this line on' : 'No recording of this line yet'}
+        disabledWhy={!audio ? NO_AUDIO : undefined}
+        onPress={() => close(() => router.push({ pathname: '/listen', params: { lineId: line.id } }))}
+      />
+      <Row icon={Mic} tone="audio" title="Record audio" disabledWhy={recordWhy} onPress={() => close(() => router.push({ pathname: '/record/[lineId]', params: { lineId: line.id } }))} />
+      <Row
+        icon={Layers}
+        tone="audio"
+        title="Takes"
+        right={takes.length ? String(takes.length) : undefined}
+        disabledWhy={!audio ? NO_AUDIO : undefined}
+        onPress={() => close(() => router.push({ pathname: '/record/[lineId]', params: { lineId: line.id, takes: '1' } }))}
+      />
+    </Group>
   )
 }
 

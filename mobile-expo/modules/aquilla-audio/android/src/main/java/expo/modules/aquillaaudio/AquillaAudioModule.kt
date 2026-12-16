@@ -167,6 +167,17 @@ class AquillaAudioModule : Module() {
       parallel(io, promise) { Peaks.read(path, count.toInt().coerceIn(1, 4000)).toList() }
     }
 
+    AsyncFunction("renderWav") { partsJson: String, rate: Double, outPath: String, promise: Promise ->
+      parallel(io, promise) {
+        val arr = org.json.JSONArray(partsJson)
+        val parts = (0 until arr.length()).map {
+          val o = arr.getJSONObject(it)
+          Render.Part(o.getString("source"), o.optDouble("fromSec", 0.0), o.optDouble("toSec", 0.0))
+        }
+        Render.wav(parts, rate.toInt().coerceIn(8000, 48000), outPath)
+      }
+    }
+
     AsyncFunction("duration") { path: String, promise: Promise ->
       parallel(io, promise) { Peaks.durationMs(path) / 1000.0 }
     }

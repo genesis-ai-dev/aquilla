@@ -16,6 +16,8 @@ import { OUTBOX_JOURNAL_KEY } from '../data/persistence'
 import type { ProjectData } from '../data/types'
 import { AUDIO_KEY, AUDIO_OUTBOX_KEY, AUDIO_SETTINGS_KEY, AudioStore, emptyAudio } from '../data/audio'
 import { makeSampleAudio } from '../data/sampleAudio'
+import { FileMediaCache, filmLabel, playableFilm } from '../data/mediaSetup'
+import { SAMPLE_FILM_URL } from '../data/sampleServer'
 import { PRETEND_OFFLINE_SWITCH } from './testBuild'
 import { MAC_HOST } from '../platform/macHost'
 import { SampleAudioTransport } from '../data/transport'
@@ -136,6 +138,8 @@ export class SessionStore {
   project: ProjectStore | undefined
   /** The open project's takes and their uploads (data/audio.ts); made with the project, in its corner of storage. */
   audio: AudioStore | undefined
+  /** The open project's files' film and tracks (data/mediaSetup.ts), when the server has them. */
+  media: FileMediaCache | undefined
   private projectUnsub: (() => void) | undefined
   /** The open project's poll under Live (sync/poll.ts): every 2 min with the socket open, 30 s without. */
   private stopPolling: (() => void) | undefined
@@ -656,7 +660,27 @@ export class SessionStore {
     // Its audio: the sample has made-up takes; a real project starts empty and reads the server's (audioTransportFor)
     const audioTransport = this.server.audioTransportFor?.(projectId, transport, storage) ?? new SampleAudioTransport(transport)
     const initialAudio = this.server.kind === 'sample' && projectId === SAMPLE_PROJECT_ID ? makeSampleAudio(this.audioDeps.recordingsDir()) : emptyAudio()
-    const audio = new AudioStore(initialAudio, meId, () => store.me.role, audioTransport, storage, { deleteFile: this.audioDeps.deleteFile })
+    const media = this.server.media ? new FileMediaCache(this.server.media, projectId) : undefined
+    this.media = media
+    const server = this.server
+    const audio = new AudioStore(initialAudio, meId, () => store.me.role, audioTransport, storage, {
+      deleteFile: this.audioDeps.deleteFile,
+      // The film the file has on the server (linked or changed on the phone or a computer); the sample's own demo
+      // film, and a file whose set-up isn't read yet, use the audio data's
+      film: (chapterId) => {
+        const fileId = store.project.chapters[chapterId]?.fileId
+        const m = fileId ? media?.peek(fileId) : undefined
+        if (!fileId || !m || m.film === SAMPLE_FILM_URL) return undefined
+        if (!m.film) return null
+        const url = playableFilm(m.film, { syncBase: (server as { syncBase?: string }).syncBase ?? '', projectId, fileId, token: (server as { cachedSyncToken?: (p: string, f: string) => string | undefined }).cachedSyncToken?.(projectId, fileId) })
+        return url ? { name: filmLabel(m.film), url, thumbEvery: 0, thumbCount: 0, durationSec: 0, sizeBytes: 0 } : null
+      },
+      // A timed file's lines carry their own times (Edit timestamps moves them); the media views read them from here
+      span: (lineId) => {
+        const l = store.line(lineId)
+        return l?.startMs !== undefined && l.endMs !== undefined ? [l.startMs / 1000, l.endMs / 1000] : undefined
+      },
+    })
     this.audio = audio
     this.recovered = this.adoptOrphans(projectId, audio)
     this.project = store
@@ -872,6 +896,7 @@ export class SessionStore {
     this.live = undefined
     this.project = undefined
     this.audio = undefined
+    this.media = undefined
     this.open = { kind: 'none' }
   }
 

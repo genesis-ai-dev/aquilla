@@ -49,11 +49,18 @@ function Recorder() {
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const c = useAudioColors()
-  const { lineId } = useLocalSearchParams<{ lineId: string }>()
+  const { lineId, takes: openTakes } = useLocalSearchParams<{ lineId: string; takes?: string }>()
   const session = useSession()
   const store = session.project!
   const audioStore = useAudio()
   const sheets = useRef<TakeSheetsHandle>(null)
+  // Opened from a line's ⋯ → Takes: the recorder with its Takes sheet already up
+  useEffect(() => {
+    if (openTakes !== '1') return
+    const t = setTimeout(() => sheets.current?.takes(lineId), 250)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const line = store.line(lineId)
   const chapter = line ? store.chapter(line.chapterId) : undefined
   const lines = chapter ? store.chapterLines(chapter.id) : []

@@ -6,7 +6,8 @@
 // wave (the same as the recorder's trim). Save and Done sit at the bottom.
 
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
-import { Button, Dialog, Tabs } from 'heroui-native'
+import { Button, Dialog, Tabs, type BottomSheetRef } from 'heroui-native'
+import { RecordOverSheet } from '../../components/audio/RecordOver'
 import { AudioLines, BookMarked, CheckCheck, ChevronLeft, ChevronRight, Circle, Eye, History, Mic, Minus, Pause, Play, Plus, Repeat, RotateCcw, Scissors, Trash2, Undo2 } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { BackHandler, Pressable, ScrollView, Text, View } from 'react-native'
@@ -58,6 +59,8 @@ function Station() {
   const [rate, setRate] = useState(1)
   const [width, setWidth] = useState(320)
   const [asking, setAsking] = useState(false)
+  const overSheet = useRef<BottomSheetRef>(null)
+  const [over, setOver] = useState<{ from: number; until?: number }>({ from: 0 })
 
   const dirty = !!take && !same(edits, start)
   const close = () => {
@@ -254,7 +257,19 @@ function Station() {
             </Group>
             <Group label="Cut">
               <Row icon={Scissors} title="Cut in two at the playhead" sub="Both parts stay on this line, each approved on its own" disabledWhy="Cutting a take into pieces approved one by one isn’t on the phone yet. Delete a part works now." />
-              <Row icon={Mic} title="Record over from the playhead" disabledWhy="Recording over the middle of a take stays on a computer for now." />
+              <Row
+                icon={Mic}
+                tone="audio"
+                title={mode === 'delete' ? 'Record over the chosen part' : 'Record over from the playhead'}
+                sub={mode === 'delete' ? `${sel[0].toFixed(2)}–${sel[1].toFixed(2)} s` : `From ${Math.max(edits.trim[0], pos).toFixed(2)} s to the end`}
+                next
+                disabledWhy={dirty ? 'Save or undo your changes first: recording over makes a new version of the take.' : undefined}
+                onPress={() => {
+                  player.stop()
+                  setOver(mode === 'delete' ? { from: sel[0], until: sel[1] } : { from: Math.max(edits.trim[0], pos) })
+                  void overSheet.current?.present()
+                }}
+              />
             </Group>
             <Group label="Volume and fades">
               <Row
@@ -356,6 +371,8 @@ function Station() {
           </Button>
         )}
       </View>
+
+      <RecordOverSheet sheetRef={overSheet} take={take} fromSec={over.from} untilSec={over.until} onMade={(id) => router.replace({ pathname: '/station/[takeId]', params: { takeId: id } })} />
 
       <Dialog isOpen={asking} onOpenChange={setAsking}>
         <Dialog.Portal>

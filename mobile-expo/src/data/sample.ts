@@ -148,6 +148,16 @@ function chapter(fileId: string, number: number, verses: string[], seeds: (n: nu
   return { ch, lines }
 }
 
+/** Psalms 2's place in the demo film, in seconds: each verse's start and end (a read-along film's timed lines). */
+export function samplePs2Windows(): Record<string, [number, number]> {
+  return Object.fromEntries(
+    [3.5, 4.2, 5.0, 6.1, 4.4, 5.2, 4.8, 5.5, 3.9, 4.6, 4.1, 6.0].map((len, i, all) => {
+      const start = 2 + all.slice(0, i).reduce((s, x) => s + x + 0.6, 0)
+      return [`ps2.${i + 1}`, [Math.round(start * 10) / 10, Math.round((start + len) * 10) / 10] as [number, number]]
+    }),
+  )
+}
+
 /** Builds the sample project. `now` is injectable so tests are stable. */
 export function makeSampleProject(now: number = Date.now()): ProjectData {
   const fileId = 'psalms'
@@ -177,6 +187,10 @@ export function makeSampleProject(now: number = Date.now()): ProjectData {
   for (const { ch, lines: ls } of built) {
     chapters[ch.id] = ch
     for (const l of ls) lines[l.id] = l
+  }
+  // Psalms 2 is the timed file: its lines carry their times, as a subtitle file's cells do
+  for (const [id, [s, e]] of Object.entries(samplePs2Windows())) {
+    if (lines[id]) lines[id] = { ...lines[id]!, startMs: Math.round(s * 1000), endMs: Math.round(e * 1000) }
   }
   const file: FileInfo = {
     id: fileId,

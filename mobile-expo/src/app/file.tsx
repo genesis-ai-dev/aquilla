@@ -22,6 +22,7 @@ import { CardActionsContext, LineCard, type CardActions, type CardData } from '.
 import { copyLines, plural } from '../components/file/copy'
 import { FileSheets, type FileSheetsHandle } from '../components/file/FileSheets'
 import { LineSheet, type LineSheetHandle } from '../components/file/LineSheet'
+import { TranscribeView } from '../components/audio/TranscribeView'
 import { ReadingView } from '../components/file/ReadingView'
 import { Icon } from '../components/Icon'
 import { notify, report } from '../components/toast'
@@ -269,11 +270,7 @@ function File({ initialMode }: { initialMode: Mode }) {
             </Button>
             <Tabs
               value={mode}
-              onValueChange={(v) => {
-                // as in the NitroUI app: Transcribe stays on the computer for now, the tab only says so
-                if (v === 'transcribe') return notify('Transcribe is on the computer for now.')
-                setMode(v as Mode)
-              }}
+              onValueChange={(v) => setMode(v as Mode)}
               className="flex-1"
             >
               <Tabs.List className="w-full">
@@ -293,6 +290,8 @@ function File({ initialMode }: { initialMode: Mode }) {
 
         {mode === 'agent' && !reading ? (
           <AgentView onShowLine={() => setMode('text')} />
+        ) : mode === 'transcribe' && !reading ? (
+          <TranscribeView chapterId={chapter.id} />
         ) : mode === 'media' ? (
           <MediaView chapterId={chapter.id} historyOpen={mediaHistory} onCloseHistory={() => setMediaHistory(false)} />
         ) : reading ? (

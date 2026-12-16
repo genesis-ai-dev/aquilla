@@ -10,7 +10,11 @@ import { SampleTransport } from './transport'
 import { SampleAdmin } from './admin'
 import { SampleOrg } from './org'
 import { SampleManage } from './manage'
+import { SampleMediaSetup } from './mediaSetup'
 import type { ProjectData } from './types'
+
+/** The demo film's address in the sample (sampleAudio.ts films.ps2.url). */
+export const SAMPLE_FILM_URL = 'sample://films/demo-film'
 
 const HOUR = 3600_000
 export const SAMPLE_PROJECT_ID = 'sample'
@@ -24,6 +28,8 @@ export class SampleServer implements AppServer {
   readonly admin = new SampleAdmin()
   readonly manage = new SampleManage()
   readonly org = new SampleOrg(this.manage)
+  /** The sample Psalms has the demo film (sampleAudio.ts); its tracks start as the website derives them. */
+  readonly media = new SampleMediaSetup((fileId) => ({ film: fileId === 'psalms' ? SAMPLE_FILM_URL : null, tracks: {} }))
   private signedIn = false
 
   constructor(private readonly now: () => number = () => Date.now()) {}

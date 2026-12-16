@@ -1,8 +1,8 @@
 'use no memo'
 // Media's sheets (the NitroUI app's mediaSheets.tsx and trackSheets.tsx), in the one bottom sheet: the media menu with
 // Timing, Move…, a track's sheet (mute, solo, volume, sets the timing, even out, hide), the hidden tracks, and Even
-// out loudness. Film and subtitle work stays on a computer for now (Sam, Nov 29): those rows are greyed with the
-// reason. "Add a new track" was never on the phone either; it is greyed the same way.
+// out loudness. The file's tracks (add, rename, colour, folders) and its film (link, change, remove) are steps in
+// the same sheet (SetupSheets.tsx), with the website's events.
 
 import { useRouter } from 'expo-router'
 import type { BottomSheetRef } from 'heroui-native'
@@ -12,20 +12,23 @@ import { forwardRef, useImperativeHandle, useRef, useState, useSyncExternalStore
 import { Text, View } from 'react-native'
 import { sizeWords, type Take } from '../../data/audio'
 import { fmtClock, layout, type TimingMode, type TLine } from '../../data/timeline'
-import { useAudio, useDataSaver, useProject } from '../../state/app'
+import { useAudio, useDataSaver, useFileMedia, useProject } from '../../state/app'
+import { filmLabel, isYouTube } from '../../data/mediaSetup'
+import { AddTrackStep, SourcesStep, FilmStep, TrackEditStep, TracksStep, useSetupRights } from './SetupSheets'
 import { Group, Hint, Row, SwitchRow } from '../rows'
 import { Sheet, SheetText, useSteps } from '../Sheet'
 import { notify } from '../toast'
 import { Icon } from '../Icon'
 
-const COMPUTER = 'Film and subtitle work stays on a computer for now.'
 
 export type TrackId = 'lines' | 'dub' | 'src' | 'film'
 
 export const languageName = (s: string) => s.replace(/\s*\(.*\)\s*$/, '')
 
-export function trackNames(file: { targetLanguage: string; sourceLanguage: string }): Record<TrackId, string> {
-  return { lines: 'Lines', dub: file.targetLanguage, src: languageName(file.sourceLanguage), film: 'Film pictures' }
+/** The timeline's row names; a name given on a computer or in Tracks (the file's track overrides) wins. */
+export function trackNames(file: { targetLanguage: string; sourceLanguage: string }, overrides?: Record<string, { name?: string }>): Record<TrackId, string> {
+  const named = (id: string) => (overrides?.[id]?.name?.trim() ? overrides[id]!.name! : undefined)
+  return { lines: 'Lines', dub: named('target-audio') ?? file.targetLanguage, src: named('source-audio') ?? languageName(file.sourceLanguage), film: 'Film pictures' }
 }
 
 /** The Timing choice per chapter, for this session (switching moves and deletes nothing). */
@@ -53,7 +56,7 @@ export function useMediaMode(chapterId: string): TimingMode {
 
 export type MediaSheetsHandle = { menu(): void; move(takeId: string): void; track(id: TrackId): void; hidden(): void }
 
-type Step = 'menu' | 'move' | 'track' | 'hidden' | 'evenout'
+type Step = 'menu' | 'move' | 'track' | 'hidden' | 'evenout' | 'tracks' | 'trackEdit' | 'addTrack' | 'film' | 'sources'
 
 function useLines(chapterId: string) {
   const store = useProject()
@@ -71,6 +74,10 @@ export const MediaSheets = forwardRef<MediaSheetsHandle, { chapterId: string }>(
   const steps = useSteps<Step>('menu')
   const [takeId, setTakeId] = useState('')
   const [track, setTrack] = useState<TrackId>('dub')
+  const [setupTrack, setSetupTrack] = useState('')
+  const store = useProject()
+  const fileId = store.chapter(chapterId).fileId
+  const timed = store.chapterLines(chapterId, true).some((l) => l.startMs !== undefined)
   const open = (s: Step) => {
     steps.reset(s)
     void sheet.current?.present()
@@ -91,21 +98,43 @@ export const MediaSheets = forwardRef<MediaSheetsHandle, { chapterId: string }>(
   const back = steps.isRoot ? undefined : steps.back
   switch (steps.step) {
     case 'menu':
-      return <MenuStep sheetRef={sheet} chapterId={chapterId} close={close} />
+      return <MenuStep sheetRef={sheet} chapterId={chapterId} close={close} go={steps.go} />
     case 'move':
       return <MoveStep sheetRef={sheet} takeId={takeId} />
     case 'track':
-      return <TrackStep sheetRef={sheet} chapterId={chapterId} track={track} close={close} onEvenOut={() => steps.go('evenout')} />
+      return <TrackStep sheetRef={sheet} chapterId={chapterId} track={track} close={close} onEvenOut={() => steps.go('evenout')} onSetup={() => steps.go('tracks')} />
     case 'hidden':
       return <HiddenStep sheetRef={sheet} chapterId={chapterId} close={close} />
     case 'evenout':
       return <EvenOutStep sheetRef={sheet} chapterId={chapterId} onBack={back} close={close} />
+    case 'tracks':
+      return (
+        <TracksStep
+          sheetRef={sheet}
+          fileId={fileId}
+          timed={timed}
+          onBack={back}
+          onTrack={(id) => {
+            setSetupTrack(id)
+            steps.go('trackEdit')
+          }}
+          onAdd={() => steps.go('addTrack')}
+        />
+      )
+    case 'trackEdit':
+      return <TrackEditStep key={setupTrack} sheetRef={sheet} fileId={fileId} timed={timed} trackId={setupTrack} onBack={back} />
+    case 'addTrack':
+      return <AddTrackStep sheetRef={sheet} fileId={fileId} timed={timed} onBack={back} />
+    case 'film':
+      return <FilmStep sheetRef={sheet} fileId={fileId} onBack={back} />
+    case 'sources':
+      return <SourcesStep sheetRef={sheet} fileId={fileId} onBack={back} />
   }
 })
 
 type SheetRef = React.RefObject<BottomSheetRef | null>
 
-function MenuStep({ sheetRef, chapterId, close }: { sheetRef: SheetRef; chapterId: string; close: () => void }) {
+function MenuStep({ sheetRef, chapterId, close, go: goStep }: { sheetRef: SheetRef; chapterId: string; close: () => void; go: (s: Step) => void }) {
   const router = useRouter()
   const store = useProject()
   const saver = useDataSaver(store.settings.saveMobileData)
@@ -115,6 +144,8 @@ function MenuStep({ sheetRef, chapterId, close }: { sheetRef: SheetRef; chapterI
   const mode = useMediaMode(chapterId)
   const total = (m: TimingMode) => fmtClock(layout(lines, audio, m, film?.durationSec ?? 0).dur)
   const timed = lines.some((l) => !!audio.window(l.id))
+  const rights = useSetupRights(chapter.fileId)
+  const linked = useFileMedia(chapter.fileId)?.peek(chapter.fileId)?.film ?? null
   const go = (f: () => void) => () => {
     close()
     f()
@@ -140,12 +171,19 @@ function MenuStep({ sheetRef, chapterId, close }: { sheetRef: SheetRef; chapterI
         <Row icon={Library} tone="audio" title="Library" sub="Voices and recordings for every project" next onPress={go(() => router.push({ pathname: '/library', params: { chapterId } }))} />
       </Group>
       <Group label="Tracks">
-        <Row icon={Plus} title="Add a new track" disabledWhy="Adding tracks isn’t on the phone yet; add them on a computer." />
+        <Row icon={Layers} title="Tracks" sub="Add, rename, colour or group them" next onPress={() => goStep('tracks')} />
+        <Row icon={Plus} title="Add a new track" next disabledWhy={rights.structure} onPress={() => goStep('addTrack')} />
       </Group>
       <Group label="Film and sources">
-        {film ? <Row icon={Film} title={film.name} sub={`Playback only · ${sizeWords(film.sizeBytes)} · ${fmtClock(film.durationSec)}`} /> : <Row icon={Film} title="No film" sub="This chapter has no film" />}
-        <Row icon={LinkIcon} title={film ? 'Change or remove the film' : 'Add a film'} disabledWhy={COMPUTER} />
-        <Row icon={FileText} title="Source lines, captions, subtitles, characters" disabledWhy={COMPUTER} />
+        {film ? (
+          <Row icon={Film} title={film.name} sub={film.sizeBytes ? `Playback only · ${sizeWords(film.sizeBytes)} · ${fmtClock(film.durationSec)}` : 'Playback only'} />
+        ) : linked ? (
+          <Row icon={Film} title={filmLabel(linked)} sub={isYouTube(linked) ? 'Plays on a computer' : 'Playback only'} />
+        ) : (
+          <Row icon={Film} title="No film" sub="This chapter has no film" />
+        )}
+        <Row icon={LinkIcon} title={film || linked ? 'Change or remove the film' : 'Add a film'} next disabledWhy={rights.film} onPress={() => goStep('film')} />
+        <Row icon={FileText} title="Source lines, captions, subtitles, characters" next onPress={() => goStep('sources')} />
       </Group>
       <Group label="Playing">
         <SwitchRow icon={AudioLines} title="Source audio lane" sub="Shows the source recording under the takes" value={audio.settings.sourceLane} onChange={(v) => audio.setSettings({ sourceLane: v })} />
@@ -199,12 +237,12 @@ function MoveStep({ sheetRef, takeId }: { sheetRef: SheetRef; takeId: string }) 
   )
 }
 
-function TrackStep({ sheetRef, chapterId, track, close, onEvenOut }: { sheetRef: SheetRef; chapterId: string; track: TrackId; close: () => void; onEvenOut: () => void }) {
+function TrackStep({ sheetRef, chapterId, track, close, onEvenOut, onSetup }: { sheetRef: SheetRef; chapterId: string; track: TrackId; close: () => void; onEvenOut: () => void; onSetup: () => void }) {
   const audio = useAudio()
   const { file, lines } = useLines(chapterId)
   const timed = lines.some((l) => !!audio.window(l.id))
   const mode = useMediaMode(chapterId)
-  const names = trackNames(file)
+  const names = trackNames(file, useFileMedia(file.id)?.peek(file.id)?.tracks)
   const id = track
   const name = names[id] ?? track
   const mix = audio.mix(id)
@@ -262,7 +300,7 @@ function TrackStep({ sheetRef, chapterId, track, close, onEvenOut }: { sheetRef:
         </View>
       ) : null}
       <Group label="Tracks">
-        <Row icon={Layers} title="Add, rename, colour or group tracks" sub="On a computer for now" disabledWhy="Track setup stays on a computer for now." />
+        <Row icon={Layers} title="Add, rename, colour or group tracks" next onPress={onSetup} />
       </Group>
       {id === 'src' ? <Hint>The source recordings play where a line has no recording of its own, or when this track is soloed. One recording plays at a time.</Hint> : null}
     </Sheet>

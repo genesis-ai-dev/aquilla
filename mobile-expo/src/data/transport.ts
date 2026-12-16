@@ -12,6 +12,7 @@ import type { AudioOutboxEntry, Take } from './audio'
 import type { Chapter, FileInfo, Line, OutboxEntry, ProjectData } from './types'
 import type { AgentBackend } from './agentApi'
 import { toOrrin } from './orrin'
+import { ServerError } from './server'
 
 export type PushResult = {
   /** New server revision per line that was accepted. */
@@ -226,6 +227,10 @@ export interface AudioTransport {
   dispose?(): void
   /** Asks the server now whether it answers (Retry while offline); resolves to whether it's online now. */
   recheck?(): Promise<boolean>
+  /** What a sent take says, heard by the server's speech recognition and written onto the take. Optional. */
+  transcribe?(take: Take, lineText: string, onWindow?: (done: number, total: number) => void): Promise<import('./transcribe').TakeTranscript>
+  /** A person's own wording of a take's transcript. */
+  saveTranscript?(take: Take, words: string): Promise<import('./transcribe').TakeTranscript>
   /** The waveform the server keeps beside a sent recording (the laptop's "AQPK" sidecar), or null. Never throws. */
   fetchPeaks?(clip: { url?: string }): Promise<Uint8Array | null>
   /** Keeps a waveform beside a sent recording for everyone else; 'refused' stands, 'skipped' may be tried later. */
@@ -246,6 +251,30 @@ export class SampleAudioTransport implements AudioTransport {
 
   onConnectivityChange(listener: (isOnline: boolean) => void) {
     return this.connection.onConnectivityChange(listener)
+  }
+
+  /** The sample's made-up speech recognition: it "hears" the line's words (or says so), after a pause. */
+  async transcribe(take: Take, lineText: string, onWindow?: (done: number, total: number) => void): Promise<import('./transcribe').TakeTranscript> {
+    if (!this.isOnline) throw new ServerError('Transcribing needs a connection.', 'offline')
+    onWindow?.(0, 1)
+    await this.wait()
+    onWindow?.(1, 1)
+    const words = lineText.trim() || 'Words heard in this take (sample)'
+    const list = words.split(/\s+/)
+    const len = Math.max(0.1, take.trim[1] - take.trim[0])
+    let at = 0
+    const timings = list.map((w, i) => {
+      const start = words.indexOf(w, at)
+      at = start + w.length
+      return { word: w, start, end: start + w.length, t0: take.trim[0] + (len * i) / list.length, t1: take.trim[0] + (len * (i + 1)) / list.length }
+    })
+    return { words, heard: words, model: 'sample', timings }
+  }
+
+  async saveTranscript(take: Take, words: string): Promise<import('./transcribe').TakeTranscript> {
+    if (!this.isOnline) throw new ServerError('Saving a transcript needs a connection.', 'offline')
+    await this.wait()
+    return { ...(take.transcript ?? { timings: [] }), words, byPerson: true, cleanedUp: false }
   }
 
   private wait() {

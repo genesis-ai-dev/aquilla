@@ -129,6 +129,8 @@ export interface AppServer {
   readonly manage: import('./manage').ManageApi
   /** Plain words for You → Version and Connection and data ("Local test server", "Sample, on this phone"). */
   readonly label: string
+  /** The website's agent for a project (Autopilot, changesets, attached files); real servers only. */
+  agentFor?(projectId: string): import('./agentApi').AgentBackend
 
   signIn(username: string, password: string): Promise<Session>
   /** A personal link's 4-digit PIN. Every failure reads the same (q203): wrong PIN, old link, locked link. */
@@ -176,15 +178,17 @@ export interface AppServer {
   projectRules?(projectId: string): Promise<ProjectRules>
   /** The server's rows for one file, as the website reads them (Export's More formats takes timings and formatting from them). */
   fileRows?(projectId: string, fileId: string): Promise<import('./cells').CellRow[]>
-  /**
-   * The server's own USFM exporter (the sync worker's GET /files/:id/source, the website's "Download <file>"): the
-   * uploaded book with the translation written into its markup. `chapter` cuts one chapter out.
-   */
   /** Shares another project's source into this one, kept up to date (the website's "From another project"). */
   linkSource?(projectId: string, sourceProjectId: string): Promise<{ filesIn: boolean }>
   /** Brings a linked source's files in again (when the first copy didn't arrive). */
   syncLink?(projectId: string): Promise<boolean>
+  /**
+   * The server's own USFM exporter (the sync worker's GET /files/:id/source, the website's "Download <file>"): the
+   * uploaded book with the translation written into its markup. `chapter` cuts one chapter out.
+   */
   exportSourceFile?(projectId: string, fileId: string, o: { validatedOnly: boolean; chapter?: number }): Promise<string>
+  /** A file's film and timeline tracks (data/mediaSetup.ts). Optional: without it they stay on a computer. */
+  readonly media?: import('./mediaSetup').MediaSetupApi
 }
 
 /** Role names as people read them (q221: each also says in one line what it lets someone do). */

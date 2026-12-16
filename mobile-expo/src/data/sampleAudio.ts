@@ -3,6 +3,7 @@
 // phone's takes folder; when a file isn't there (a fresh install), playing it says so instead of failing silently.
 
 import type { AudioData, Take } from './audio'
+import { samplePs2Windows } from './sample'
 
 /** A speech-like waveform: words as bumps, short pauses between them. Deterministic per seed. */
 export function samplePeaks(seed: number, count = 96): number[] {
@@ -60,10 +61,7 @@ export function makeSampleAudio(dir: string, now = Date.now()): AudioData {
     ],
     policy: { selfApprove: true, approvalsNeeded: 1 },
     // Psalms 2 stands in for a timed file (a read-along film): each verse has its place and length in the film
-    windows: Object.fromEntries([3.5, 4.2, 5.0, 6.1, 4.4, 5.2, 4.8, 5.5, 3.9, 4.6, 4.1, 6.0].map((len, i, all) => {
-      const start = 2 + all.slice(0, i).reduce((s, x) => s + x + 0.6, 0)
-      return [`ps2.${i + 1}`, [Math.round(start * 10) / 10, Math.round((start + len) * 10) / 10] as [number, number]]
-    })),
+    windows: samplePs2Windows(),
     // English recordings of the source for Psalms 2 (made with the Mac's own voice; tools/audio-samples/source-*.m4a),
     // so its timeline has all four tracks: Lines, Orrin, English, Film pictures
     sources: Object.fromEntries([3.24, 4.06, 3.76, 4.06, 3.73, 3.32, 4.65, 5.2, 3.69, 4.26, 3.45, 6.04].map((dur, i) => [

@@ -26,9 +26,15 @@ export type CellRow = {
   metadata?: Record<string, unknown> | null
   /** The rich-text variant (formatting), when the cell has one; read by Export's More formats. */
   valueHtml?: string | null
-  /** Cue start and end in milliseconds (subtitle files). */
+  /** Timed files: where the cell sits on the clock (start_ms / end_ms), the same on both sides. Cue start and end in milliseconds. */
   startMs?: number | null
   endMs?: number | null
+}
+
+/** A cell's span on the clock, from either side, when it has one. */
+export function spanOf(...rows: (CellRow | undefined)[]): { startMs: number; endMs: number } | undefined {
+  for (const r of rows) if (r && typeof r.startMs === 'number' && typeof r.endMs === 'number') return { startMs: r.startMs, endMs: r.endMs }
+  return undefined
 }
 
 /** A cell's speaker (metadata.cast_name), from either side. */
@@ -110,6 +116,9 @@ export type ServerCell = {
   /** Who wrote the current translation, and whether the AI did (to name the winner of a conflict). */
   lastEditor?: string | null
   aiDrafted?: boolean
+  /** The cell's span on the clock as the server has it (timed files). */
+  startMs?: number
+  endMs?: number
   /** Comment ids the server already has. */
   commentIds: string[]
   /** What the server has for each of them (commentSig), to send only real edits, resolves and deletes. */
@@ -195,6 +204,7 @@ export function fileFromRows(meta: FileMeta, rows: CellRow[], comments: CommentR
       history: text ? [{ id: target!.eventId, text, author: target?.aiDrafted ? 'ai' : editor, at: target!.lastEditAt }] : [],
       isHidden: !!source?.hidden,
       ...(castName(source, target) ? { speaker: castName(source, target) } : {}),
+      ...spanOf(source, target),
       rev: 1,
     }
     chapter.lineIds.push(id)
@@ -210,6 +220,7 @@ export function fileFromRows(meta: FileMeta, rows: CellRow[], comments: CommentR
       hidden: !!source?.hidden,
       lastEditor: target?.lastEditor ?? null,
       aiDrafted: !!target?.aiDrafted,
+      ...spanOf(source, target),
       commentIds: cellComments.map((c) => c.commentId),
       commentSigs: Object.fromEntries(lineComments.map((c) => [c.id, commentSig(c)])),
     }
@@ -267,6 +278,10 @@ export function eventsFor(base: ServerCell, line: Line | null, me: string, proje
     })
     events.push(ev)
     editEventId = ev.id as string
+  }
+  // A new span on the clock (Edit timestamps): not on the translation's chain, so no parent; both ends sent
+  if (line.startMs !== undefined && line.endMs !== undefined && (line.startMs !== base.startMs || line.endMs !== base.endMs)) {
+    events.push(envelope('cell.retime', null, { startMs: Math.round(line.startMs), endMs: Math.round(line.endMs) }))
   }
   const wantValidated = line.validations.length > 0
   // A new commit starts unvalidated on the server, so only a wanted validation needs sending after it

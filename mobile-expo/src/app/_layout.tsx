@@ -96,6 +96,8 @@ function Routes() {
           <Stack.Screen name="org/[orgId]/teams" />
           <Stack.Screen name="project-settings/[projectId]/index" />
           <Stack.Screen name="project-settings/[projectId]/members" />
+          <Stack.Screen name="autopilot/[projectId]" />
+          <Stack.Screen name="ai-model/[projectId]" />
           <Stack.Screen
             name="line-menu-sheet"
             options={{

@@ -4,6 +4,7 @@
 // connection. Recording works offline (Sam, Dec 7: Come and See wants phone recording): a take is a file on the
 // phone the moment Stop is tapped, and its upload waits in the outbox until the phone is back online.
 
+import { cantTranscribe, type TakeTranscript } from './transcribe'
 import type { KeyValueStorage } from './storage'
 import type { AudioPushResult, AudioTransport, RemoteTakes } from './transport'
 import { onNamedList, roleRank } from './permissions'
@@ -59,6 +60,13 @@ export type Take = {
   evenedDb?: number
   /** Placed from the Library: which Library recording it came from ("Where it is used"). */
   libraryId?: string
+  /**
+   * A new version made on this phone from an earlier take (Record over): the take it replaces, so the server is told
+   * (the website's referenceAudioId + versionChanges) and the earlier one is removed.
+   */
+  replaces?: string
+  /** What the take says (Transcribe), as the server keeps it on the take. */
+  transcript?: import('./transcribe').TakeTranscript
   /**
    * The server refused it (a role, a project rule, a file too big or missing): why. The take stays on this phone,
    * visible with the reason, like refused text; it is never dropped by a later read of the server's takes.
@@ -434,9 +442,11 @@ export class AudioStore {
     private role: () => Role,
     private readonly transport: AudioTransport,
     private readonly storage: KeyValueStorage,
-    options: { deleteFile?: (path: string) => void; now?: () => number; fileUndoWindowMs?: number } = {},
+    options: { deleteFile?: (path: string) => void; now?: () => number; fileUndoWindowMs?: number; span?: (lineId: string) => [number, number] | undefined; film?: (chapterId: string) => FilmInfo | null | undefined } = {},
   ) {
     this.deleteFile = options.deleteFile ?? (() => {})
+    this.span = options.span
+    this.filmOf = options.film
     this.fileUndoWindowMs = options.fileUndoWindowMs ?? FILE_UNDO_WINDOW_MS
     if (options.now) this.now = options.now
     this.data = read<AudioData>(storage, AUDIO_KEY) ?? clone(initial)
@@ -561,9 +571,15 @@ export class AudioStore {
     return this.data.tracks
   }
 
-  /** The line's window in the film, for timed files; undefined for untimed lines. */
+  /** The line's own times (a timed file's start and end, in seconds), when the project has them. */
+  private readonly span: ((lineId: string) => [number, number] | undefined) | undefined
+
+  /**
+   * The line's window in the film, for timed files; undefined for untimed lines. The line's own times win (a subtitle
+   * file's cells, which Edit timestamps changes); the audio data's windows are the fallback.
+   */
   window(lineId: string): [number, number] | undefined {
-    return this.data.windows?.[lineId]
+    return this.span?.(lineId) ?? this.data.windows?.[lineId]
   }
 
   takes(lineId: string): Take[] {
@@ -711,6 +727,69 @@ export class AudioStore {
       },
     }
     return { take, approvedByMe: autoApprove, undo }
+  }
+
+  /**
+   * Record over (the Station): `rec` is the take made again (its start kept, the new recording from `fromSec`, and
+   * its end when only a part was recorded over), rendered on the phone. It becomes a new version: same name, track,
+   * place, volume and fades, a fresh approval (the sound changed), and it plays where the old one played. The old
+   * take is removed (sent as its removal after the new one), and Undo brings it back. Works offline: the new file is
+   * on the phone and uploads like any take.
+   */
+  recordOver(takeId: string, rec: NewRecording, what: string): { take: Take; undo: AudioUndo } | undefined {
+    const old = this.take(takeId)
+    if (!old || !this.canRecord) return undefined
+    const at = this.now()
+    const autoApprove = this.data.policy.selfApprove && this.data.policy.allowSelf !== false && this.canApprove
+    const take: Take = {
+      id: newId('take'),
+      lineId: old.lineId,
+      name: old.name,
+      by: this.meId,
+      at,
+      file: rec.file,
+      format: rec.format,
+      durationSec: rec.durationSec,
+      sizeBytes: rec.sizeBytes,
+      trim: [0, rec.durationSec],
+      peaks: rec.peaks,
+      approvals: autoApprove ? [{ by: this.meId, at }] : [],
+      track: old.track,
+      textWhenRecorded: old.textWhenRecorded,
+      history: [{ what, by: this.meId, at }, ...old.history],
+      ...(old.gainDb ? { gainDb: old.gainDb } : {}),
+      ...(old.fadeIn ? { fadeIn: true } : {}),
+      ...(old.fadeOut ? { fadeOut: true } : {}),
+      ...(old.offset ? { offset: old.offset } : {}),
+      version: (old.version ?? 1) + 1,
+      replaces: old.id,
+    }
+    const list = this.takes(old.lineId)
+    const wasPlaying = this.data.plays[old.lineId] === old.id
+    this.data.takes[old.lineId] = [take, ...list.filter((t) => t.id !== old.id)]
+    if (wasPlaying || (take.track === 'main' && !this.data.plays[old.lineId])) this.data.plays[old.lineId] = take.id
+    this.queue(take, { needsUpload: true, plays: this.data.plays[old.lineId] === take.id ? take.id : undefined })
+    // The old take: forgotten if it never left the phone, else its removal goes after the new version
+    const waiting = this.outbox.find((e) => e.takeId === old.id)
+    if (waiting?.needsUpload && this.sendingId !== old.id) this.outbox = this.outbox.filter((e) => e !== waiting)
+    else this.queue(old, { deleted: true })
+    this.commit()
+    return {
+      take,
+      undo: {
+        label: 'Undo',
+        run: () => {
+          const now = this.takes(old.lineId).filter((t) => t.id !== take.id)
+          this.data.takes[old.lineId] = [old, ...now]
+          if (wasPlaying) this.data.plays[old.lineId] = old.id
+          const w = this.outbox.find((e) => e.takeId === take.id)
+          if (w?.needsUpload && this.sendingId !== take.id) this.outbox = this.outbox.filter((e) => e !== w)
+          else this.queue(take, { deleted: true })
+          this.queue(old, { needsUpload: !old.url, plays: wasPlaying ? old.id : undefined })
+          this.commit()
+        },
+      },
+    }
   }
 
   /** "Use this take": it plays for its line. */
@@ -871,8 +950,13 @@ export class AudioStore {
     }
   }
 
+  /** The file's film as the server has it (null: none, or one that can't play here); undefined: use the audio data's. */
+  private readonly filmOf: ((chapterId: string) => FilmInfo | null | undefined) | undefined
+
   /** The chapter's film, when it has one. */
   film(chapterId: string): FilmInfo | undefined {
+    const set = this.filmOf?.(chapterId)
+    if (set !== undefined) return set ?? undefined
     return this.data.films?.[chapterId]
   }
 
@@ -1455,6 +1539,57 @@ export class AudioStore {
       write(this.storage, AUDIO_KEY, this.data)
       this.bump()
     }
+  }
+
+  // ---- Transcribe
+
+  /** Whether this server can transcribe (the sample pretends to). */
+  get canTranscribe() {
+    return !!this.transport.transcribe
+  }
+
+  /**
+   * What a take says, from the server's speech recognition, written onto the take (never into the translation).
+   * Resolves with why not when it can't run. An approved take keeps its words; a person's transcript is replaced
+   * only when `replacingPerson` (the screen asks first).
+   */
+  async transcribe(takeId: string, lineText: string, o: { replacingPerson?: boolean; onWindow?: (done: number, total: number) => void } = {}): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const take = this.take(takeId)
+    if (!take) return { ok: false, reason: 'This take isn’t here any more.' }
+    if (!this.canRecord) return { ok: false, reason: 'Transcribing is for Contributors and up.' }
+    const no = cantTranscribe(take, { replacingPerson: !!o.replacingPerson })
+    if (no) return { ok: false, reason: no }
+    if (!this.transport.transcribe) return { ok: false, reason: 'This server can’t transcribe from the phone.' }
+    try {
+      const transcript = await this.transport.transcribe(take, lineText, o.onWindow)
+      this.setTranscript(takeId, transcript)
+      return { ok: true }
+    } catch (e) {
+      return { ok: false, reason: e instanceof Error ? e.message : 'Transcribing failed.' }
+    }
+  }
+
+  /** A person's own wording of a take's transcript (marked as theirs, so a later Transcribe asks first). */
+  async saveTranscript(takeId: string, words: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const take = this.take(takeId)
+    if (!take) return { ok: false, reason: 'This take isn’t here any more.' }
+    if (!this.canRecord) return { ok: false, reason: 'Editing a transcript is for Contributors and up.' }
+    if (!this.transport.saveTranscript) return { ok: false, reason: 'This server can’t take transcripts from the phone.' }
+    try {
+      this.setTranscript(takeId, await this.transport.saveTranscript(take, words.trim()))
+      return { ok: true }
+    } catch (e) {
+      return { ok: false, reason: e instanceof Error ? e.message : 'The transcript didn’t save.' }
+    }
+  }
+
+  private setTranscript(takeId: string, transcript: TakeTranscript) {
+    for (const [lineId, list] of Object.entries(this.data.takes)) {
+      if (!list.some((t) => t.id === takeId)) continue
+      this.data.takes[lineId] = list.map((t) => (t.id === takeId ? { ...t, transcript } : t))
+    }
+    this.persist()
+    this.bump()
   }
 
   // ---- Sending

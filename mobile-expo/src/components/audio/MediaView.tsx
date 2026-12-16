@@ -20,7 +20,7 @@ import { TimelineView, type Clock } from '../../../modules/aquilla-audio'
 import { playEdits, type AudioUndo, type Take } from '../../data/audio'
 import { buildModel, fmtClock, layout, MediaClock, stretchAt, type Layout, type TimingMode, type TLine } from '../../data/timeline'
 import { player } from '../../platform/audio'
-import { useAudio, useProject } from '../../state/app'
+import { useAudio, useFileMedia, useProject } from '../../state/app'
 import { Icon } from '../Icon'
 import { notify } from '../toast'
 import { type AudioColors, useAudioColors } from './colors'
@@ -91,7 +91,7 @@ export function MediaView({ chapterId, historyOpen, onCloseHistory }: { chapterI
     [chapterId],
   )
   clock.relayout(L)
-  const names = trackNames(file)
+  const names = trackNames(file, useFileMedia(file.id)?.peek(file.id)?.tracks)
   const mixes = { lines: audio.mix('lines'), dub: audio.mix('dub'), src: audio.mix('src'), film: audio.mix('film') }
   const hasSrc = L.st.some((s) => !!s.src)
   const sourceLane = audio.settings.sourceLane

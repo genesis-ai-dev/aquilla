@@ -14,7 +14,8 @@
 // and "even out" (stored in dB here; the server keeps a target loudness).
 
 import { splitLineId, type ServerCell } from './cells'
-import { canUploadParts, fileSizeOf, hash53, request, stableId, uploadFilePartTo, uploadFileTo } from './net'
+import { canUploadParts, fileSizeOf, hash53, request, stableId, uploadFilePartTo, uploadFileTo, uuidv7 } from './net'
+import { joinWindows, languageTag, retimeWords, timingsFor, transcribeGlue, transcriptionFailure, transcriptWords, windowsOf, type TakeTranscript, type Window, type WindowAnswer, type WordTiming } from './transcribe'
 import { ServerError } from './server'
 import type { KeyValueStorage } from './storage'
 import type { AudioOutboxEntry, Take } from './audio'
@@ -64,6 +65,9 @@ type State = {
 /** The server the transport talks to (HttpServer). */
 export interface AudioHost {
   readonly syncBase: string
+  /** The identity worker and the session's JWT (speech recognition lives there, as for the website). */
+  readonly identityBase?: string
+  sessionToken?(): string
   readonly me: string
   syncToken(projectId: string, fileId: string): Promise<string>
   cachedSyncToken(projectId: string, fileId: string): string | undefined
@@ -100,8 +104,27 @@ type WireAttachment = {
   role?: 'dub' | 'source'
   recordedBy?: string | null
   pieceOf?: string | null
+  /** What the speech recognition heard, and the model; an AI cleanup's mark; whether a person saved the words. */
+  asrText?: string | null
+  asrModel?: string | null
+  transcriptAi?: { model: string; at: number; changes: number } | null
+  transcriptByPerson?: boolean
 }
-type WireCell = { attachments: Record<string, WireAttachment>; selectedBySlot?: Record<string, string>; selectedAudioId: string | null }
+type WireCell = { attachments: Record<string, WireAttachment>; selectedBySlot?: Record<string, string>; selectedAudioId: string | null; audioTimings?: Record<string, WordTiming[]> }
+
+/** A take's transcript from the server's attachment and its timed words, or undefined when it has none. */
+export function transcriptOf(a: Pick<WireAttachment, 'asrText' | 'asrModel' | 'transcriptAi' | 'transcriptByPerson'>, timings: WordTiming[] | undefined): TakeTranscript | undefined {
+  const words = transcriptWords(timings, a.asrText)
+  if (!words) return undefined
+  return {
+    words,
+    timings: timings ?? [],
+    ...(a.asrText ? { heard: a.asrText } : {}),
+    ...(a.asrModel ? { model: a.asrModel } : {}),
+    ...(a.transcriptByPerson ? { byPerson: true } : {}),
+    ...(a.transcriptAi ? { cleanedUp: true } : {}),
+  }
+}
 
 /** The website's audio id: audio-<cell>-<time>-<random> (db/shared/audio-id.ts). */
 export function buildAudioId(seed: string, now = Date.now()): string {
@@ -335,6 +358,8 @@ export class HttpAudioTransport implements AudioTransport {
             label: take.name,
             ...(trim[0] !== null ? { trimStartMs: trim[0] } : {}),
             ...(trim[1] !== null ? { trimEndMs: trim[1] } : {}),
+            // A version recorded over on the phone: the website's Station save ("over")
+            ...(take.replaces && this.state.sent[take.replaces] ? { referenceAudioId: this.state.sent[take.replaces]!.audioId, versionChanges: { kinds: ['deleted', 'inserted'], usedOn: [cellId], over: true } } : {}),
           }),
         )
         if (gain.some((g) => g !== null)) events.push(envelope('cell.audio.gain', { audioId, gainDb: gain[0], fadeInMs: gain[1], fadeOutMs: gain[2] }))
@@ -461,6 +486,7 @@ export class HttpAudioTransport implements AudioTransport {
             ...(a.fadeInMs ? { fadeIn: true } : {}),
             ...(a.fadeOutMs ? { fadeOut: true } : {}),
             ...(a.targetOffsetMs ? { offset: a.targetOffsetMs / 1000 } : {}),
+            ...(transcriptOf(a, cell.audioTimings?.[a.audioId]) ? { transcript: transcriptOf(a, cell.audioTimings?.[a.audioId]) } : {}),
           })
           if (a.audioId === selected) out.plays[lineId] = takeId
           // What the server has is what later changes are measured against
@@ -537,6 +563,108 @@ export class HttpAudioTransport implements AudioTransport {
     } catch {
       return 'skipped'
     }
+  }
+
+  // ---------------------------------------------------------------- transcription (the website's two calls)
+
+  /**
+   * What the take says: its kept part in 30 s windows of 16 kHz WAV, each sent to the speech recognition, then the
+   * words written onto the take (`cell.audio.attach`, wordsOnly: adds words, chooses nothing). Needs a connection.
+   */
+  async transcribe(take: Take, lineText: string, onWindow?: (done: number, total: number) => void): Promise<TakeTranscript> {
+    const glue = transcribeGlue()
+    if (!glue) throw new ServerError('This phone’s app can’t transcribe yet. Update the app.', 'refused', 0)
+    if (!this.isOnline) throw new ServerError('Transcribing needs a connection.', 'offline')
+    const sent = this.state.sent[take.id]
+    if (!sent) throw new ServerError('This take hasn’t reached the server yet. It can be transcribed once it’s sent.', 'refused', 0)
+    const cell = this.sync.cellOf(take.lineId)
+    if (!cell) throw new ServerError('This line isn’t on the server yet.', 'refused', 0)
+    const { fileId } = splitLineId(take.lineId)
+    if (!take.file) await this.host.syncToken(this.projectId, fileId)
+    const source = take.file ?? this.playable(take)
+    if (!source) throw new ServerError('The take’s sound couldn’t be reached.', 'offline')
+    const windows = windowsOf(take)
+    const parts: { window: Window; answer: WindowAnswer }[] = []
+    for (const [i, w] of windows.entries()) {
+      onWindow?.(i, windows.length)
+      const path = `${glue.tempDir()}/transcribe-${take.id.replace(/[^a-zA-Z0-9_-]/g, '_')}-${i}.wav`
+      let data: string
+      try {
+        await glue.render([{ source, fromSec: w.from, toSec: w.to }], 16000, path)
+        data = await glue.base64(path)
+      } finally {
+        glue.remove(path)
+      }
+      parts.push({ window: w, answer: await this.postWindow(data, cell.targetLang) })
+    }
+    onWindow?.(windows.length, windows.length)
+    const joined = joinWindows(parts)
+    const timings = timingsFor(joined.chunks, lineText)
+    const model = joined.model ?? 'auto'
+    await this.sendWords(take, sent, cell, { timings, asr: { text: joined.text, model } })
+    return { words: transcriptWords(timings, joined.text), heard: joined.text, model, timings }
+  }
+
+  /** A person's own wording of the transcript (the website's save: byPerson, the timings laid over the new words). */
+  async saveTranscript(take: Take, words: string): Promise<TakeTranscript> {
+    if (!this.isOnline) throw new ServerError('Saving a transcript needs a connection.', 'offline')
+    const sent = this.state.sent[take.id]
+    const cell = this.sync.cellOf(take.lineId)
+    if (!sent || !cell) throw new ServerError('This take hasn’t reached the server yet.', 'refused', 0)
+    const timings = retimeWords(take.transcript?.timings ?? [], words)
+    await this.sendWords(take, sent, cell, { timings, byPerson: true })
+    return { ...(take.transcript ?? {}), words: transcriptWords(timings, words), timings, byPerson: true, cleanedUp: false }
+  }
+
+  private async postWindow(data: string, lang: string): Promise<WindowAnswer> {
+    const base = this.host.identityBase
+    const jwt = this.host.sessionToken?.()
+    if (!base || !jwt) throw new ServerError('Sign in again to transcribe.', 'auth', 401)
+    const language = languageTag(lang)
+    const body = { projectId: this.projectId, input_audio: { data, format: 'wav' }, ...(language ? { language } : {}) }
+    for (let tries = 0; ; tries++) {
+      try {
+        const r = await request<WindowAnswer>(`${base}/api/v1/audio/transcriptions`, {
+          method: 'POST',
+          token: jwt,
+          body,
+          headers: { 'Idempotency-Key': uuidv7() },
+          timeoutMs: 150_000,
+          retries: 1,
+        })
+        return r.data ?? {}
+      } catch (e) {
+        if (!(e instanceof ServerError) || e.kind === 'offline') throw e
+        const code = /asr_warming|rate_limited/.exec(e.message)?.[0]
+        // A cold model or the per-person limit: wait and send the same window again, twice at most
+        if ((e.status === 503 || e.status === 429) && tries < 2) {
+          await new Promise((r) => setTimeout(r, e.status === 429 ? 20_000 : 8_000))
+          continue
+        }
+        throw new ServerError(transcriptionFailure(e.status ?? 0, code), e.kind, e.status)
+      }
+    }
+  }
+
+  private async sendWords(take: Take, sent: Sent, cell: ServerCell, words: { timings: WordTiming[]; asr?: { text: string; model: string }; byPerson?: boolean }) {
+    const { fileId, cellId } = splitLineId(take.lineId)
+    const lane = { targetLang: cell.targetLang, ...(cell.laneId ? { laneId: cell.laneId } : {}) }
+    const now = Date.now()
+    const payload = {
+      audioId: sent.audioId,
+      url: sent.url,
+      slot: take.track === 'main' ? RECORDING_SLOT : take.track,
+      ...(take.durationSec ? { durationMs: ms(take.durationSec) } : {}),
+      timings: words.timings,
+      wordsOnly: true,
+      ...(words.asr ? { asr: words.asr } : {}),
+      ...(words.byPerson ? { byPerson: true } : {}),
+      ...lane,
+    }
+    const event = { id: uuidv7(), schemaVersion: 1, kind: 'cell.audio.attach', projectId: this.projectId, fileId, cellId, parentId: null, author: this.host.me, payload, clientTs: now }
+    const r = await this.sync.sendEvents(fileId, [event])
+    const bad = r.rejected[0]
+    if (bad) throw new ServerError(bad.status === 403 ? 'Your role on this project can’t change this take’s words.' : `The server didn’t take the words (${bad.reason}).`, 'refused', bad.status)
   }
 
   /** Where the player streams a sent take from: the file's audio route with its token (?t=, as <audio> does). */

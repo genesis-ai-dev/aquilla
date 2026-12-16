@@ -14,9 +14,8 @@ import type { MatchField } from "@/lib/search/workspace-index"
 import { isHiddenTimelineFile, type FileReference } from "@/lib/parsers/types"
 import type { SearchPage } from "@/lib/sync/search-read-types"
 import { useOfflineStore } from "@/context/OfflineStoreContext"
-import { resolveOfflineStore } from "@/lib/offline/offline-reads"
 import { desktopConnectivity } from "@/lib/offline/connectivity"
-import { searchOfflineProject, type OfflineSearchOptions } from "@/lib/offline/offline-search"
+import { isServerRefusal, offlineSearchRunner, tokenOrRefusal, type TokenMinter } from "@/lib/offline/search-fallback"
 
 export type { WorkspaceSearchResult } from "@/lib/search/workspace-index"
 import type { WorkspaceSearchResult } from "@/lib/search/workspace-index"
@@ -28,6 +27,11 @@ export interface UseWorkspaceSearchOptions {
    *  the project works for project-scoped reads, but we keep the signature
    *  consistent with the rest of the migrated hooks). */
   getToken?: (fileId: string) => Promise<string | null>
+  /** `getToken` that keeps the mint's HTTP status; used in its place when
+   *  given. Desktop app: a refused mint (removed from the project) must not
+   *  fall back to the downloaded copy, and only the status tells a refusal
+   *  from a server that could not be reached. */
+  mintToken?: TokenMinter
   /** Files in the project. Used to (a) provide a stable fallback fileId for
    *  token minting, (b) resolve fileName -> human label on matched results and
    *  (c) recognise the audio-cue siblings so their hits can be dropped — which
@@ -95,18 +99,6 @@ function audioCueFileIds(files: FileReference[] | undefined): ReadonlySet<string
     if (isHiddenTimelineFile(f)) ids.add(f.id)
   }
   return ids
-}
-
-/**
- * The server answered on purpose and said no: the token or the member was
- * refused, a lane is walled off, the query is invalid. The downloaded copy
- * must not answer in its place: it may hold lanes the server now refuses,
- * and Replace would build writes from them. Timeouts and rate limits are not
- * refusals.
- */
-function isServerRefusal(err: unknown): boolean {
-  const status = err instanceof Error ? (err as Error & { status?: unknown }).status : undefined
-  return typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429
 }
 
 const NO_PAGE: SearchPage<ParallelPassageResult> = { results: [], total: 0, totalIsLowerBound: false }
@@ -229,7 +221,7 @@ export function useWorkspaceSearchController(
   const options: UseWorkspaceSearchOptions = Array.isArray(filesOrOpts)
     ? { files: filesOrOpts, projectId: optsLegacy.projectId ?? null, getToken: optsLegacy.getToken }
     : filesOrOpts ?? { projectId: null }
-  const { projectId, getToken, files, enabled = true } = options
+  const { projectId, getToken, mintToken, files, enabled = true } = options
 
   const [store] = useState(createSearchStore)
   const { store: offlineStore } = useOfflineStore()
@@ -238,6 +230,7 @@ export function useWorkspaceSearchController(
   const projectRef = useRef(projectId)
   const filesRef = useRef(files)
   const tokenFetcherRef = useRef(getToken)
+  const minterRef = useRef(mintToken)
   const enabledRef = useRef(enabled)
   const generationRef = useRef(0)
 
@@ -249,9 +242,10 @@ export function useWorkspaceSearchController(
     projectRef.current = projectId
     filesRef.current = files
     tokenFetcherRef.current = getToken
+    minterRef.current = mintToken
     enabledRef.current = enabled
     offlineStoreRef.current = offlineStore
-  }, [projectId, files, getToken, enabled, offlineStore])
+  }, [projectId, files, getToken, mintToken, enabled, offlineStore])
 
   /**
    * Desktop app: a project with a downloaded copy can be searched without the
@@ -259,18 +253,7 @@ export function useWorkspaceSearchController(
    * the answer (its ranking, virtual source files); the local copy is used
    * when the app knows it is offline, or when the server could not be asked.
    */
-  const localSearch = useCallback((pid: string) => {
-    let local: ReturnType<typeof resolveOfflineStore>
-    try {
-      local = resolveOfflineStore(offlineStoreRef.current, pid)
-    } catch (err) {
-      // A store shutting down (or broken) is no copy to search.
-      console.warn("[useWorkspaceSearch] offline copy unavailable:", err)
-      return null
-    }
-    if (!local) return null
-    return (q: string, opts: OfflineSearchOptions): SearchPage => searchOfflineProject(local, pid, q, opts)
-  }, [])
+  const localSearch = useCallback((pid: string) => offlineSearchRunner(offlineStoreRef.current, pid), [])
 
   // Reset ready when the project changes — switching projects requires a
   // fresh first-search to mark ready again. A layout effect, so the previous
@@ -283,6 +266,7 @@ export function useWorkspaceSearchController(
   const search = useCallback(async (query: string, opts: SearchOptionsApi = {}) => {
     const pid = projectRef.current
     const fetchToken = tokenFetcherRef.current
+    const mint = minterRef.current
     if (!enabledRef.current || !pid) {
       store.set(EMPTY)
       return
@@ -316,7 +300,9 @@ export function useWorkspaceSearchController(
           // back to a sentinel — identity mints project-scoped tokens off
           // the projectId; the fileId in the token is unused on these reads.
           const scopeFile = opts.fileId ?? filesRef.current?.[0]?.id ?? "any"
-          const token = fetchToken ? await fetchToken(scopeFile) : null
+          // A refused mint throws (tokenOrRefusal), so it is not mistaken
+          // for an unreachable server below.
+          const token = await tokenOrRefusal(scopeFile, mint, fetchToken)
           if (token) {
             page = await fetchProjectSearch(
               pid,
@@ -373,6 +359,7 @@ export function useWorkspaceSearchController(
     ) => {
       const pid = projectRef.current
       const fetchToken = tokenFetcherRef.current
+      const mint = minterRef.current
       if (!enabledRef.current || !pid) {
         store.set(EMPTY)
         return
@@ -412,16 +399,19 @@ export function useWorkspaceSearchController(
           // Build a token getter that uses the first file in the project as the
           // scope target (consistent with `search()`). For multi-project use,
           // callers are expected to pass a fetcher that handles each projectId.
-          const tokenGetter = fetchToken
+          // A refused mint for the current project throws (tokenOrRefusal),
+          // so `onProjectFailure` sees a refusal, not "no token".
+          const tokenGetter = fetchToken || mint
             ? async (targetProjectId: string) => {
                 // For the current project, mint via an arbitrary file scope.
                 if (targetProjectId === pid) {
                   const scopeFile = filesRef.current?.[0]?.id ?? "any"
-                  return fetchToken(scopeFile)
+                  return tokenOrRefusal(scopeFile, mint, fetchToken)
                 }
                 // For foreign projects we have no file list — attempt with a
                 // sentinel; the server mints project-scoped tokens off projectId.
-                return fetchToken("any")
+                // The minter is scoped to the current project, so not it.
+                return fetchToken ? fetchToken("any") : null
               }
             : async (_id: string) => null as string | null
 

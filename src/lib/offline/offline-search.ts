@@ -126,13 +126,16 @@ interface QueuedEdit {
   side: "source" | "target"
   /** "" on the source side. */
   targetLang: string
+  /** The queued text; undefined when only the parked flag (or nothing) changed. */
+  value?: string
   /**
-   * The queued text. Null when the queued event deletes the cell (or its
-   * translation); undefined when only the parked flag changed.
+   * The queued event removes the cell (or this translation). A queued
+   * `source.cell.restore` clears it again, keeping any edit queued before.
    */
-  value?: string | null
-  /** A source cell created offline: its place in the file. */
+  deleted?: boolean
+  /** A source cell created offline: its place in the file and its address. */
   sequenceIndex?: number
+  canonicalRef?: string | null
   /** A queued park / unpark of a source cell. */
   hidden?: boolean
 }
@@ -140,11 +143,18 @@ interface QueuedEdit {
 const rowKey = (side: string, fileId: string, cellId: string, lane: string) =>
   `${side}\u0000${laneCellKey(fileId, cellId, lane)}`
 
+interface Queued {
+  /** The latest queued state per (side, file, cell, lane). */
+  edits: Map<string, QueuedEdit>
+  /** Files a queued `file.delete` removes (and no later `file.restore` puts back). */
+  deletedFiles: Set<string>
+}
+
 /**
- * The latest queued text per (side, file, cell, lane), oldest first so the
- * last write wins. Failed (refused) events are skipped, as the editor does.
+ * The queue's net effect, oldest first so the last write wins. Failed
+ * (refused) events are skipped, as the editor does.
  */
-function queuedEdits(store: Store<typeof schema>, projectId: string, fileId?: string): Map<string, QueuedEdit> {
+function queuedEdits(store: Store<typeof schema>, projectId: string, fileId?: string): Queued {
   const where = fileId ? { projectId, fileId } : { projectId }
   const queued = store.query(
     tables.eventQueue.select("id", "fileId", "cellId", "kind", "payload", "status", "createdAt").where(where),
@@ -152,65 +162,91 @@ function queuedEdits(store: Store<typeof schema>, projectId: string, fileId?: st
   const ordered = [...queued].sort(
     (a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   )
-  const out = new Map<string, QueuedEdit>()
+  const edits = new Map<string, QueuedEdit>()
+  const deletedFiles = new Set<string>()
   for (const e of ordered) {
-    if (e.status === "failed" || !e.fileId || !e.cellId) continue
+    if (e.status === "failed" || !e.fileId) continue
+    // A file removed offline leaves search, as the server leaves out deleted files.
+    if (e.kind === "file.delete") {
+      deletedFiles.add(e.fileId)
+      continue
+    }
+    if (e.kind === "file.restore") {
+      deletedFiles.delete(e.fileId)
+      continue
+    }
+    if (!e.cellId) continue
     const payload = (e.payload ?? {}) as {
       value?: unknown
       targetLang?: unknown
       sequenceIndex?: unknown
+      canonicalRef?: unknown
       hidden?: unknown
     }
     const side = e.kind.startsWith("source.") ? "source" : e.kind.startsWith("target.") ? "target" : null
     if (!side) continue
     const targetLang = side === "target" && typeof payload.targetLang === "string" ? payload.targetLang : ""
     const key = rowKey(side, e.fileId, e.cellId, targetLang)
-    const prior = out.get(key)
+    const prior = edits.get(key)
     const base = { fileId: e.fileId, cellId: e.cellId, side, targetLang } as const
     const verb = e.kind.slice(side.length + 1)
     if (verb === "cell.commit" || verb === "cell.create") {
       if (typeof payload.value !== "string") continue
-      out.set(key, {
+      edits.set(key, {
         ...prior,
         ...base,
         value: payload.value,
+        deleted: false,
         ...(typeof payload.sequenceIndex === "number" ? { sequenceIndex: payload.sequenceIndex } : {}),
+        ...(typeof payload.canonicalRef === "string" ? { canonicalRef: payload.canonicalRef } : {}),
       })
     } else if (verb === "cell.delete") {
-      out.set(key, { ...base, value: null })
+      // Keep what was queued before: an undo (`source.cell.restore`) puts the
+      // cell back as the removal found it.
+      edits.set(key, { ...prior, ...base, deleted: true })
+    } else if (side === "source" && verb === "cell.restore") {
+      if (prior) edits.set(key, { ...prior, deleted: false })
     } else if (side === "source" && verb === "cell.visibility.set" && typeof payload.hidden === "boolean") {
       // Park / unpark changes no text: keep any queued value, else the stored one.
-      out.set(key, { ...base, value: prior?.value, sequenceIndex: prior?.sequenceIndex, hidden: payload.hidden })
+      edits.set(key, { ...prior, ...base, hidden: payload.hidden })
     }
   }
-  return out
+  return { edits, deletedFiles }
 }
 
 /** The project's rows with queued edits laid over them. */
-function rowsWithQueue(stored: ReadonlyArray<Row>, queued: Map<string, QueuedEdit>): Row[] {
-  if (queued.size === 0) return [...stored]
+function rowsWithQueue(stored: ReadonlyArray<Row>, { edits: queued, deletedFiles }: Queued): Row[] {
+  if (queued.size === 0 && deletedFiles.size === 0) return [...stored]
+  // A source cell removed offline takes its translations with it, in every
+  // lane, as the server's `source.cell.delete` does.
+  const removedCells = new Set<string>()
+  for (const q of queued.values()) {
+    if (q.side === "source" && q.deleted) removedCells.add(cellKey(q.fileId, q.cellId))
+  }
+  const gone = (fileId: string, cellId: string) =>
+    deletedFiles.has(fileId) || removedCells.has(cellKey(fileId, cellId))
   const out: Row[] = []
   const seen = new Set<string>()
   const sourceOf = new Map<string, Row>()
   for (const row of stored) {
     const key = rowKey(row.side, row.fileId, row.cellId, row.side === "source" ? "" : row.targetLang)
     seen.add(key)
+    if (gone(row.fileId, row.cellId)) continue
     const q = queued.get(key)
-    let next: Row | null = row
+    let next: Row = row
     if (q) {
-      if (q.value === null) next = null
-      else {
-        next = { ...row }
-        if (q.value !== undefined) next.value = q.value
-        if (q.hidden !== undefined) next.hidden = q.hidden
-      }
+      if (q.deleted) continue
+      next = { ...row }
+      if (q.value !== undefined) next.value = q.value
+      if (q.hidden !== undefined) next.hidden = q.hidden
     }
-    if (!next) continue
     if (next.side === "source") sourceOf.set(cellKey(next.fileId, next.cellId), next)
     out.push(next)
   }
   // A cell (or translation) first written offline has no stored row yet.
-  const created = [...queued].filter(([key, q]) => !seen.has(key) && typeof q.value === "string")
+  const created = [...queued].filter(
+    ([key, q]) => !seen.has(key) && !q.deleted && typeof q.value === "string" && !gone(q.fileId, q.cellId),
+  )
   for (const [, q] of created.filter(([, q]) => q.side === "source")) {
     const row: Row = {
       fileId: q.fileId,
@@ -219,7 +255,7 @@ function rowsWithQueue(stored: ReadonlyArray<Row>, queued: Map<string, QueuedEdi
       targetLang: "",
       value: q.value ?? null,
       sequenceIndex: q.sequenceIndex ?? 0,
-      canonicalRef: null,
+      canonicalRef: q.canonicalRef ?? null,
       hidden: q.hidden ?? false,
     }
     sourceOf.set(cellKey(q.fileId, q.cellId), row)
@@ -286,11 +322,21 @@ export function searchOfflineProject(
     if (matches.length > 0) hits.push({ row, matches })
   }
 
-  // Document order: by file, then the source row's place, source before target.
+  // Document order: by the file's place in the project (its id when the local
+  // copy has no place for it), then the source row's place, source before target.
+  const fileOrder = new Map<string, number>()
+  for (const f of store.query(tables.files.select("id", "sequenceIndex").where({ projectId }))) {
+    fileOrder.set(f.id, f.sequenceIndex)
+  }
+  const fileRank = (id: string) => fileOrder.get(id) ?? Number.MAX_SAFE_INTEGER
   const order = (h: Hit) => sources.get(cellKey(h.row.fileId, h.row.cellId))?.sequenceIndex ?? h.row.sequenceIndex
   hits.sort((a, b) => {
     if (!patternMode && b.matches.length !== a.matches.length) return b.matches.length - a.matches.length
-    if (a.row.fileId !== b.row.fileId) return a.row.fileId < b.row.fileId ? -1 : 1
+    if (a.row.fileId !== b.row.fileId) {
+      const byFile = fileRank(a.row.fileId) - fileRank(b.row.fileId)
+      if (byFile !== 0) return byFile
+      return a.row.fileId < b.row.fileId ? -1 : 1
+    }
     const byPlace = order(a) - order(b)
     if (byPlace !== 0) return byPlace
     return a.row.side === b.row.side ? 0 : a.row.side === "source" ? -1 : 1

@@ -11,6 +11,7 @@ import { createStorePromise, type Store } from "@livestore/livestore"
 import { useWorkspaceSearch } from "./useWorkspaceSearch"
 import { fetchParallelPassages, fetchProjectSearch } from "@/lib/sync/search-read"
 import { events, schema } from "@/lib/offline/schema"
+import type { SyncTokenMintResult } from "@/lib/sync/sync-token"
 
 vi.mock("@/lib/sync/search-read", () => ({
   fetchProjectSearch: vi.fn(),
@@ -52,9 +53,17 @@ const serverPage = {
   totalIsLowerBound: false,
 }
 
-function renderSearch(opts: { withStore?: boolean; getToken?: () => Promise<string | null> } = {}) {
+function renderSearch(opts: {
+  withStore?: boolean
+  getToken?: () => Promise<string | null>
+  mintToken?: () => Promise<SyncTokenMintResult>
+} = {}) {
   offline.store = opts.withStore === false ? null : store
-  return renderHook(() => useWorkspaceSearch({ projectId: "p1", getToken: opts.getToken ?? (async () => "jwt") }))
+  return renderHook(() => useWorkspaceSearch({
+    projectId: "p1",
+    getToken: opts.getToken ?? (async () => "jwt"),
+    mintToken: opts.mintToken,
+  }))
 }
 
 describe("useWorkspaceSearch offline fallback", () => {
@@ -92,6 +101,39 @@ describe("useWorkspaceSearch offline fallback", () => {
     await act(async () => { await result.current.search("licht") })
     expect(fetchProjectSearch).not.toHaveBeenCalled()
     expect(result.current.results.map((r) => r.cellId)).toEqual(["c1"])
+  })
+
+  it("does not answer from the downloaded copy when the token mint is refused (removed from the project)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const { result } = renderSearch({ mintToken: async () => ({ token: null, status: 403 }) })
+    await act(async () => { await result.current.search("licht") })
+    expect(fetchProjectSearch).not.toHaveBeenCalled()
+    expect(result.current).toMatchObject({ results: [], loading: false })
+  })
+
+  it("still falls back when the mint could not reach the server", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const { result } = renderSearch({ mintToken: async () => ({ token: null, status: null }) })
+    await act(async () => { await result.current.search("licht") })
+    expect(result.current.results.map((r) => r.cellId)).toEqual(["c1"])
+  })
+
+  it("does not answer passages from the downloaded copy when the token mint is refused", async () => {
+    // The real fan-out: a token getter that throws reaches onProjectFailure with the error.
+    vi.mocked(fetchParallelPassages).mockImplementation(async (_q, opts, getToken, onFailure) => {
+      for (const id of opts.projectIds) {
+        try {
+          if (!(await getToken(id))) onFailure?.(id, null)
+        } catch (err) {
+          onFailure?.(id, err)
+        }
+      }
+      return { results: [], total: 0, totalIsLowerBound: false }
+    })
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const { result } = renderSearch({ mintToken: async () => ({ token: null, status: 403 }) })
+    await act(async () => { await result.current.searchParallelPassages("there be light", { side: "source" }) })
+    expect(result.current.results).toEqual([])
   })
 
   it("shows no results for a failed search when the project is not downloaded", async () => {

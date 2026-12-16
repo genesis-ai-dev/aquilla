@@ -133,11 +133,14 @@ describe("searchOfflineProject", () => {
 
   describe("edits waiting in the offline queue", () => {
     let n = 0
-    function queue(kind: string, cellId: string, payload: Record<string, unknown>, at: number, status?: "failed") {
+    function queue(
+      kind: string, cellId: string | null, payload: Record<string, unknown>, at: number,
+      status?: "failed", fileId = "f1",
+    ) {
       const id = `q${++n}`
       store.commit(
         events.eventQueued({
-          id, projectId: "p1", fileId: "f1", cellId, kind, payload, parentId: null,
+          id, projectId: "p1", fileId, cellId, kind, payload, parentId: null,
           author: "me", schemaVersion: 1, clientTs: new Date(at), createdAt: new Date(at),
         }),
       )
@@ -187,6 +190,45 @@ describe("searchOfflineProject", () => {
       expect(searchOfflineProject(store, "p1", "teh").results).toEqual([])
       expect(ids(searchOfflineProject(store, "p1", "light", { side: "source" }))).toEqual(["c1:source", "c4:source"])
     })
+
+    it("drop the translations of a source cell deleted offline, in every lane", () => {
+      pair("c1", 0, "light", "licht")
+      seed({ cellId: "c1", side: "target", value: "lumière licht", sequenceIndex: 0, targetLang: "fr" })
+      queue("source.cell.delete", "c1", {}, 1)
+      expect(searchOfflineProject(store, "p1", "licht").results).toEqual([])
+    })
+
+    it("bring back a cell deleted and then restored offline, with the edit queued before", () => {
+      pair("c1", 0, "light", "licht")
+      queue("source.cell.commit", "c1", { value: "the light" }, 1)
+      queue("source.cell.delete", "c1", {}, 2)
+      queue("source.cell.restore", "c1", { deleteEventId: "q2" }, 3)
+      expect(ids(searchOfflineProject(store, "p1", "light"))).toEqual(["c1:source"])
+      expect(searchOfflineProject(store, "p1", "light").results[0].value).toBe("the light")
+      expect(ids(searchOfflineProject(store, "p1", "licht"))).toEqual(["c1:target"])
+    })
+
+    it("leave out a file deleted offline, and bring it back when it is restored", () => {
+      pair("c1", 0, "light", "t")
+      seed({ fileId: "f2", cellId: "d1", side: "source", value: "light", sequenceIndex: 0 })
+      queue("file.delete", null, {}, 1, undefined, "f2")
+      expect(ids(searchOfflineProject(store, "p1", "light"))).toEqual(["c1:source"])
+      queue("file.restore", null, {}, 2, undefined, "f2")
+      expect(ids(searchOfflineProject(store, "p1", "light"))).toEqual(["c1:source", "d1:source"])
+    })
+
+    it("give a source cell created offline its verse address", () => {
+      queue("source.cell.create", "c9", { value: "new light", sequenceIndex: 0, canonicalRef: "GEN 1:5" }, 1)
+      expect(searchOfflineProject(store, "p1", "light").results[0]).toMatchObject({ cellId: "c9", canonicalRef: "GEN 1:5" })
+    })
+  })
+
+  it("orders hits across files by the files' place in the project, not their ids", () => {
+    store.commit(events.fileSynced({ id: "a-exo", projectId: "p1", name: "EXO", type: "usfm", sequenceIndex: 1 }))
+    store.commit(events.fileSynced({ id: "z-gen", projectId: "p1", name: "GEN", type: "usfm", sequenceIndex: 0 }))
+    seed({ fileId: "a-exo", cellId: "e1", side: "source", value: "light", sequenceIndex: 0 })
+    seed({ fileId: "z-gen", cellId: "g1", side: "source", value: "light", sequenceIndex: 0 })
+    expect(ids(searchOfflineProject(store, "p1", "light", { useRegexp: true }))).toEqual(["g1:source", "e1:source"])
   })
 
   it("leaves excluded files out before cutting the page, so they cannot crowd out real hits", () => {

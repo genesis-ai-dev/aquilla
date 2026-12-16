@@ -15,6 +15,7 @@ import { notify } from '../../../components/toast'
 import { atLeast, ROLE_LINE, ROLE_NAME, ROLE_ORDER } from '../../../data/server'
 import type { Role } from '../../../data/types'
 import { useAdmin, useSession } from '../../../state/app'
+import { addLane, changeLane, lanes as readLanes, linkSource, sourceLink, unlinkSource, type Lane } from '../../../data/projectSetup'
 
 const levelOf = (r: Role) => (ROLE_ORDER.indexOf(r) + 1) * 100
 const roleAtLevel = (n: unknown, fallback: Role): Role => (typeof n === 'number' && n >= 100 ? (ROLE_ORDER[Math.min(ROLE_ORDER.length, Math.floor(n / 100)) - 1] ?? fallback) : fallback)
@@ -37,6 +38,15 @@ export default function ProjectSettings() {
   useEffect(() => {
     void admin.load(projectId)
   }, [admin, projectId])
+  // Languages and the source link come straight from the server (each change needs a connection)
+  const [langs, setLangs] = useState<Lane[] | undefined>(undefined)
+  const [linked, setLinked] = useState<string | null | undefined>(undefined)
+  const reread = () => {
+    if (!session.canReach) return
+    void readLanes(session.server, projectId).then(setLangs, () => undefined)
+    void sourceLink(session.server, projectId).then(setLinked, () => undefined)
+  }
+  useEffect(reread, [session.server, projectId, session.canReach])
 
   const locked = canWrite ? undefined : `Maintainers and Owners change settings. You are ${ROLE_NAME[mine].toLowerCase()} here.`
   const get = <T,>(key: string, fallback: T) => admin.setting<T>(projectId, key, fallback)
@@ -48,6 +58,41 @@ export default function ProjectSettings() {
   const pickRole = (title: string, value: Role, options: Role[], onPick: (r: Role) => void) =>
     choice.open({ title, value, options: options.map((r) => ({ key: r, label: ROLE_NAME[r], sub: ROLE_LINE[r] })) }, (k) => onPick(k as Role))
   const computer = (why: string) => ({ right: 'Computer', disabledWhy: why })
+  const leadWhy = atLeast(mine, 'project_lead') ? undefined : `Project leads and up change this. You are ${ROLE_NAME[mine].toLowerCase()} here.`
+  const online = (what: string) => (session.canReach ? undefined : `${what} needs a connection.`)
+  const run = async (job: () => Promise<void>, said: string) => {
+    try {
+      await job()
+      notify(said)
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'It didn’t save.')
+    }
+    reread()
+  }
+  const editLane = (lane: Lane) =>
+    edit.open({ title: lane.role === 'source' ? 'Source language' : 'Translation language', sub: 'Files and people stay as they are', value: lane.language, label: 'Language' }, (t) => {
+      if (t && t !== lane.language) void run(() => changeLane(session.server, projectId, lane, t), `${t} now.`)
+    })
+  const newLane = () =>
+    edit.open({ title: 'Add a translation language', sub: 'A second translation of the same source', value: '', label: 'Language', placeholder: 'e.g. Quechua' }, (t) => {
+      if (t) void run(() => addLane(session.server, projectId, t), `${t} added.`)
+    })
+  const others = session.projects.filter((p) => p.id !== projectId && !p.archived)
+  const linkedName = linked ? (session.projectById(linked)?.name ?? 'Another project') : undefined
+  const pickSource = () => {
+    const why = leadWhy ?? online('Linking a source')
+    if (why) return notify(why)
+    if (linked)
+      return choice.open({ title: 'Source project', sub: linkedName, options: [{ key: 'unlink', label: 'Unlink', sub: 'Its files stay here; they stop following it' }] }, () => void run(() => unlinkSource(session.server, projectId), 'Unlinked.'))
+    if (!others.length) return notify('You have no other project to link.')
+    choice.open({ title: 'Link a source project', sub: 'Its files come into this project and follow it', options: others.map((p) => ({ key: p.id, label: p.name, sub: `${p.orgName ? `${p.orgName} · ` : ''}${p.targetLanguage || p.sourceLanguage || ''}` })) }, (pid) => {
+      const p = session.projectById(pid)
+      choice.open(
+        { title: `Use ${p?.name ?? 'it'} as`, sub: 'What this project translates from', options: [{ key: 'source', label: 'Its source text', sub: p?.sourceLanguage || undefined }, { key: 'target', label: 'Its translation', sub: p?.targetLanguage || undefined }] },
+        (k) => void run(() => linkSource(session.server, projectId, pid, k as 'source' | 'target'), `Linked to ${p?.name ?? 'the project'}. Its files are coming in.`),
+      )
+    })
+  }
 
   const deadline = x.settings && 'deadline' in x.settings.settings ? (x.settings.settings.deadline as string | null) : (project?.deadline ?? null)
   const editFloor = get<Role | 'none' | 'commenter'>('cellEditingFloor', 'contributor')
@@ -106,8 +151,13 @@ export default function ProjectSettings() {
     {
       title: 'Languages',
       rows: [
-        ['Source', <Row key="src" icon={Languages} title="Source" right={project?.sourceLanguage || 'Not set'} />],
-        ['Target', <Row key="tgt" icon={Languages} title="Target" {...computer('Adding a language moves files and people, so it’s done on a computer.')} sub={project?.targetLanguage || 'Not set'} />],
+        ...(langs ?? [{ id: 'src', role: 'source' as const, language: project?.sourceLanguage ?? '', name: '', archived: false }, { id: 'tgt', role: 'target' as const, language: project?.targetLanguage ?? '', name: '', archived: false }])
+          .filter((l) => !l.archived)
+          .map((l): [string, ReactElement] => [
+            l.role === 'source' ? 'Source' : 'Target',
+            <Row key={l.id} icon={Languages} title={l.role === 'source' ? 'Source' : 'Translation'} right={l.language || 'Not set'} next={!leadWhy && !!langs} disabledWhy={leadWhy ?? (langs ? undefined : online('Changing a language') ?? 'Getting the languages…')} onPress={() => editLane(l)} />,
+          ]),
+        ['Add a language target', <Row key="addlang" icon={Languages} title="Add a translation language" next={!leadWhy} disabledWhy={leadWhy ?? online('Adding a language')} onPress={newLane} />],
       ],
     },
     {
@@ -151,7 +201,7 @@ export default function ProjectSettings() {
     {
       title: 'Linked to',
       rows: [
-        ['Source project', <Row key="srcp" icon={Link2} title="Source project" sub={get<string | null>('sourceProjectId', null) ? 'Linked' : 'Not linked'} {...computer('Linking a source project is done on a computer.')} />],
+        ['Source project', <Row key="srcp" icon={Link2} title="Source project" sub={linked === undefined ? (get<string | null>('sourceProjectId', null) ? 'Linked' : 'Not linked') : (linkedName ?? 'Not linked')} next={!leadWhy} disabledWhy={leadWhy} onPress={pickSource} />],
         ['Git', <Row key="git" icon={GitBranch} title="Sync with Git" {...computer('Git sync is set up on a computer.')} />],
         ['Door43', <Row key="d43" icon={Link2} title="Door43" {...computer('Door43 links are set up on a computer.')} />],
         ['LangQuest', <Row key="lq" icon={Smartphone} title="LangQuest" {...computer('LangQuest is set up on a computer.')} />],

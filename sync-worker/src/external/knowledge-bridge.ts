@@ -20,6 +20,7 @@
 // brief-summary-bridge.ts.
 
 import type { ExternalErrorCode } from './errors'
+import type { KnowledgeDocType } from '../../../db/shared/knowledge'
 import { fetchIdentity, type IdentityTransport } from './identity-bridge'
 
 export interface KnowledgeBridgeEnv extends IdentityTransport {
@@ -155,7 +156,15 @@ async function callAuthWorker(
  *  knowledge-base extension allowlist. */
 export async function uploadKnowledgeDoc(
   env: KnowledgeBridgeEnv,
-  input: { projectId: string; userId: string | number; docName: string; bytes: Uint8Array },
+  input: {
+    projectId: string
+    userId: string | number
+    docName: string
+    bytes: Uint8Array
+    /** Set by AddKnowledgeDocument (AQU-2968): a fixed id makes a retry safe. */
+    docId?: string
+    docType?: KnowledgeDocType
+  },
 ): Promise<KnowledgeBridgeResult> {
   return callAuthWorker(
     env,
@@ -167,6 +176,8 @@ export async function uploadKnowledgeDoc(
         Authorization: `Bearer ${env.SYNC_SECRET_KEY}`,
         'x-acting-user-id': String(input.userId),
         'x-doc-name': encodeURIComponent(input.docName),
+        ...(input.docId ? { 'x-doc-id': input.docId } : {}),
+        ...(input.docType ? { 'x-doc-type': input.docType } : {}),
         'Content-Type': 'application/octet-stream',
       },
       body: input.bytes.slice().buffer as ArrayBuffer,

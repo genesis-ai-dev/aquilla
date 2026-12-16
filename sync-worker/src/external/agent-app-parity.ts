@@ -199,6 +199,7 @@ export const OAUTH_COMMAND_PARITY: Record<string, Parity> = {
   PatchSettings: covered('patch_settings'),
   SetBrief: covered('prepare_set_brief'),
   RegenerateBriefSummary: covered('regenerate_brief_summary'),
+  AddKnowledgeDocument: covered('prepare_add_knowledge_document'),
   PatchOrthographyExceptions: covered('prepare_orthography_exceptions'),
   CreateProject: covered('prepare_create_project'),
   UpdateProjectSettings: covered('prepare_replace_project_settings'),
@@ -213,7 +214,7 @@ export const OAUTH_COMMAND_PARITY: Record<string, Parity> = {
   SetRole: covered('prepare_set_role'),
   RemoveMember: covered('prepare_remove_member'),
 
-  EmitEvents: gap('comments, validation, waivers, terminology, assignments and file delete/restore all ride this one command, so none of them has a tool on OAuth connections'),
+  EmitEvents: gap('adding and editing glossary terms has prepare_set_terms; comments, validation, waivers, term review and deletion, assignments and file delete/restore also ride this command and have no tool on OAuth connections'),
   ProjectSetup: NO_OAUTH_TOOL,
   SetSource: NO_OAUTH_TOOL,
   SetTranscription: NO_OAUTH_TOOL,

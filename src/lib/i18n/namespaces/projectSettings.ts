@@ -15,6 +15,25 @@ import { defineNamespace, plural } from "./types"
  */
 export const projectSettings = defineNamespace({
   keys: {
+    "projectSettings.published.flagLabel": "Public Bible links (experimental)",
+    "projectSettings.published.flagDescription": "Publish one translated book so that anyone with the link can read it in Seed Bible.",
+    "projectSettings.published.title": "Public Bible links",
+    "projectSettings.published.warning": "Anyone with the link can read the translation, including drafts and verses nobody has approved. New edits appear there straight away. Seed Bible also receives the link. The source text is not published.",
+    "projectSettings.published.loading": "Loading files…",
+    "projectSettings.published.file": "File",
+    "projectSettings.published.filePlaceholder": "Choose a file",
+    "projectSettings.published.languagePlaceholder": "Choose a language",
+    "projectSettings.published.name": "Bible name",
+    "projectSettings.published.nameHelp": "Readers see this name in Seed Bible.",
+    "projectSettings.published.publish": "Publish",
+    "projectSettings.published.urlLabel": "Seed Bible link for {name}",
+    "projectSettings.published.copy": "Copy link",
+    "projectSettings.published.copied": "Copied",
+    "projectSettings.published.copyFailed": "The link could not be copied. Select it and copy it yourself.",
+    "projectSettings.published.open": "Open in Seed Bible",
+    "projectSettings.published.stop": "Stop publishing",
+    "projectSettings.published.signIn": "Sign in to publish.",
+    "projectSettings.published.failed": "Something went wrong. Try again.",
     "projectSettings.checking.position": "{current} of {total}",
     "projectSettings.checking.creatorTitle": "Community checking links",
     "projectSettings.checking.wipNotice": "Experimental feature. Guests hear selected recordings and leave feedback in project comments. Reviewer links currently collect feedback; formal validation is not included.",
@@ -3589,6 +3608,10 @@ export const projectSettings = defineNamespace({
         description:
           "Label of the switch that sets the project-wide default for ignoring vowel marks/accents " +
           "when matching terms, absent a per-concept override.",
+      },
+      "projectSettings.published.urlLabel": {
+        description: "Accessible label of the read-only box holding a public link to a translation.",
+        placeholders: { name: "The name the user gave the published Bible." },
       },
       "projectSettings.checking.position": {
         description: "Progress line on the community checking guest page, showing which passage is open out of all passages in the link.",

@@ -32,6 +32,16 @@ import {
 } from "@/components/ui/combobox"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { shallowEqualObjects, useStableValue } from "@/hooks/useStableValue"
+import { badgeVariants } from "@/components/ui/badge"
+import { cn } from "@/lib/utils"
+
+/** The editor header's lane switcher look — a small secondary badge with a
+ *  chevron. Shared so every surface that switches the editor's active lane
+ *  (the editor header, Living Memory's header) shows the same control. */
+export const laneSwitcherPillClassName = cn(
+  badgeVariants({ variant: "secondary" }),
+  "max-w-full min-w-0 gap-1 whitespace-normal break-words text-[10px] font-normal normal-case tracking-normal transition-colors hover:bg-muted-foreground/20 hover:text-foreground",
+)
 
 export interface LaneComboboxOption {
   value: string

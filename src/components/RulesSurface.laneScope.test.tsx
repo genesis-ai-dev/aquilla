@@ -42,7 +42,9 @@ const rules = [
   rule("fr", "French rule", { scope: "lane", lane: "fr" }),
 ]
 
-function renderSurface(props: { activeLane?: string; onActiveLaneChange?: (lane: string) => void } = {}) {
+function renderSurface(
+  props: { activeLane?: string; onActiveLaneChange?: (lane: string) => void; laneChosenAbove?: boolean } = {},
+) {
   return render(
     <QueryClientProvider client={new QueryClient()}>
     <MemoryRouter>
@@ -102,6 +104,17 @@ describe("RulesSurface lane scope (AQU-1509)", () => {
     await user.click(within(screen.getByTestId("rules-lane-scope")).getByRole("combobox"))
     await user.click(await screen.findByRole("option", { name: "Spanish" }))
     expect(onActiveLaneChange).toHaveBeenCalledWith("")
+  })
+
+  // Living Memory's header owns the lane choice (over only the lanes this
+  // reader may open), so the box names the lane rather than offering a second
+  // picker over every lane.
+  it("names the lane without a picker when the page above owns the choice", () => {
+    renderSurface({ activeLane: "fr", onActiveLaneChange: vi.fn(), laneChosenAbove: true })
+    const panel = screen.getByTestId("rules-lane-scope")
+    expect(within(panel).queryByRole("combobox")).not.toBeInTheDocument()
+    expect(within(panel).getByTestId("rules-lane-scope-name")).toHaveTextContent("French")
+    expect(panel).not.toHaveTextContent("Switching language lanes here also switches the editor.")
   })
 
   it("falls back to the default lane when the active lane no longer exists", () => {

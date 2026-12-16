@@ -90,6 +90,11 @@ interface Props {
    *  with `onActiveLaneChange`, switching lanes here switches the editor too. */
   activeLane?: string
   onActiveLaneChange?: (lane: string) => void
+  /** The page around this surface owns the lane choice (Living Memory's header
+   *  switcher, which offers only the lanes this reader may see): the
+   *  lane-scope box then names the viewed lane instead of offering a second
+   *  picker over every lane. */
+  laneChosenAbove?: boolean
   /** AQU-1699: what the project's decisions and terminology switch on for the Bible data checks. */
   bibleReadiness?: import("../../db/shared/bible-checks/participant-types").BibleCheckReadiness
   /** AQU-2342: the style-rule store, as rows of this list (./living-memory/StyleChecks). */
@@ -123,6 +128,7 @@ export function RulesSurface({
   setEditingRuleId,
   activeLane,
   onActiveLaneChange,
+  laneChosenAbove = false,
   bibleReadiness,
   style,
   checkData,
@@ -515,29 +521,33 @@ export function RulesSurface({
           <div className="flex flex-wrap items-center gap-2">
             <Layers className="size-4 text-muted-foreground" aria-hidden />
             <span className="text-sm font-medium">{t("rules.surface.laneScope.viewingLabel")}</span>
-            <LaneCombobox
-              options={laneOptions.map((o) => ({ value: o.tag, label: laneName(o.tag), archived: o.archived }))}
-              value={viewLane}
-              onValueChange={setViewLane}
-              searchPlaceholder={t("editor.lane.searchPlaceholder")}
-              searchAriaLabel={t("editor.lane.searchAriaLabel")}
-              emptyText={t("editor.lane.searchEmpty")}
-              trigger={
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  aria-label={t("rules.surface.laneScope.chooseLaneAriaLabel", { lane: laneName(viewLane) })}
-                >
-                  {laneName(viewLane)}
-                  <ChevronDown className="size-3.5 text-muted-foreground" />
-                </Button>
-              }
-            />
+            {laneChosenAbove ? (
+              <span className="text-sm" data-testid="rules-lane-scope-name">{laneName(viewLane)}</span>
+            ) : (
+              <LaneCombobox
+                options={laneOptions.map((o) => ({ value: o.tag, label: laneName(o.tag), archived: o.archived }))}
+                value={viewLane}
+                onValueChange={setViewLane}
+                searchPlaceholder={t("editor.lane.searchPlaceholder")}
+                searchAriaLabel={t("editor.lane.searchAriaLabel")}
+                emptyText={t("editor.lane.searchEmpty")}
+                trigger={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-label={t("rules.surface.laneScope.chooseLaneAriaLabel", { lane: laneName(viewLane) })}
+                  >
+                    {laneName(viewLane)}
+                    <ChevronDown className="size-3.5 text-muted-foreground" />
+                  </Button>
+                }
+              />
+            )}
           </div>
           <p className="text-xs text-muted-foreground">
             {t("rules.surface.laneScope.explainer", { lane: laneName(viewLane) })}
-            {onActiveLaneChange && ` ${t("rules.surface.laneScope.sharedWithEditor")}`}
+            {onActiveLaneChange && !laneChosenAbove && ` ${t("rules.surface.laneScope.sharedWithEditor")}`}
           </p>
           {perLaneChecks && (
             <p data-testid="builtin-checks-lane-note" className="text-xs text-muted-foreground">

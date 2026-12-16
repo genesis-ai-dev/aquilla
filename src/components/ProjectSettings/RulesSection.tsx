@@ -35,6 +35,9 @@ interface RulesSettingsSectionProps {
   roleLevel?: number | null
   activeLane?: string
   onActiveLaneChange?: (lane: string) => void
+  /** The page above owns the lane choice (Living Memory's header switcher):
+   *  the lane-scope box names the lane instead of offering its own picker. */
+  laneChosenAbove?: boolean
   /** AQU-2342: style rules as rows of the one Checks list. */
   style?: StyleChecksBinding
   /** Data the checks read, shown under the list. */
@@ -49,6 +52,7 @@ export function RulesSettingsSection({
   roleLevel: parentRoleLevel,
   activeLane,
   onActiveLaneChange,
+  laneChosenAbove,
   style,
   checkData,
 }: RulesSettingsSectionProps) {
@@ -217,6 +221,7 @@ export function RulesSettingsSection({
         setEditingRuleId={setEditingRuleId}
         activeLane={activeLane}
         onActiveLaneChange={onActiveLaneChange}
+        laneChosenAbove={laneChosenAbove}
         bibleReadiness={bibleReadiness}
         style={style}
         checkData={checkData}

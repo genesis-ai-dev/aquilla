@@ -6,7 +6,7 @@
 // Two preferences apply app-wide from the first screen: Theme (follows the phone unless overridden) and "Use phone's
 // font". Data saver reads the phone's real transport (platform/network.ts).
 
-import { createContext, useContext, useSyncExternalStore, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useSyncExternalStore, type ReactNode } from 'react'
 import { Appearance, AppState, Platform } from 'react-native'
 import { Uniwind } from 'uniwind'
 import { combineDataSaver, phoneData, type DataSaver } from '../data/dataSaver'
@@ -23,6 +23,7 @@ import { appVersionCode, canSelfUpdate, downloadUpdate, installUpdate, updatePro
 import { startPhoneDb } from '../sync/expo'
 import { UiStore, type UiState } from './ui'
 import type { AudioStore } from '../data/audio'
+import type { FileMediaCache } from '../data/mediaSetup'
 import { ListenQueue } from '../data/listen'
 import { setFilePartUploader, setFileSizer, setFileUploader } from '../data/net'
 import { PeaksCache, peaksCache, setPeaksCache } from '../data/peaks'
@@ -257,6 +258,18 @@ export function useAudio(): AudioStore {
   useSyncExternalStore(audio.subscribe, audio.getRevision)
   return audio
 }
+
+/** The open project's file media set-ups (film and tracks), re-rendering when they change; loads the file's once. */
+export function useFileMedia(fileId: string | undefined): FileMediaCache | undefined {
+  const session = useSession()
+  const media = session.media
+  useSyncExternalStore(media ? media.subscribe : noSub, media ? media.getRevision : noRev)
+  useEffect(() => {
+    if (media && fileId) void media.load(fileId)
+  }, [media, fileId])
+  return media
+}
+const noRev = () => 0
 
 /** Listen's queue for the open project; re-renders when what plays changes. */
 export function useListen(): ListenQueue | undefined {

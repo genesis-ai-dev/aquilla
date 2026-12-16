@@ -33,6 +33,7 @@ import {
 import type { KeyValueStorage } from './storage'
 import type { AudioTransport, FileLines, PushResult, ServerLine, SyncTransport } from './transport'
 import { HttpAudioTransport } from './httpAudio'
+import { HttpMediaSetup } from './mediaSetup'
 import type { FileInfo, Line, OutboxEntry, Person, ProjectData, ProjectPolicy } from './types'
 import type { ProjectDb } from '../sync/projectDb'
 
@@ -89,6 +90,7 @@ export class HttpServer implements AppServer {
   /** People, links, settings and preferences (area 8). */
   readonly admin: HttpAdmin
   readonly org: HttpOrg
+  readonly media: HttpMediaSetup
   private readonly syncTokens: SyncTokenCache = new Map()
 
   constructor(
@@ -98,6 +100,19 @@ export class HttpServer implements AppServer {
   ) {
     this.admin = new HttpAdmin(identityBase, () => this.token, () => this.username)
     this.org = new HttpOrg(identityBase, () => this.token, () => this.username)
+    const self = this
+    this.media = new HttpMediaSetup(
+      {
+        syncBase,
+        get me() {
+          return self.username || 'unknown'
+        },
+        syncToken: (p, f) => this.syncToken(p, f),
+        forgetSyncToken: (p, f) => this.forgetSyncToken(p, f),
+        newId: () => uuidv7(),
+      },
+      (url, o) => request(url, o),
+    )
   }
 
   // ---------------------------------------------------------------- session

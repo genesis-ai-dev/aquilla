@@ -170,6 +170,8 @@ export interface AppServer {
    * computer reaches the phone without downloading the project again. Optional: the sample's rules don't change.
    */
   projectRules?(projectId: string): Promise<ProjectRules>
+  /** A file's film and timeline tracks (data/mediaSetup.ts). Optional: without it they stay on a computer. */
+  readonly media?: import('./mediaSetup').MediaSetupApi
 }
 
 /** Role names as people read them (q221: each also says in one line what it lets someone do). */

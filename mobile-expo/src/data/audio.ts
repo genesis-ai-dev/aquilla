@@ -434,10 +434,11 @@ export class AudioStore {
     private role: () => Role,
     private readonly transport: AudioTransport,
     private readonly storage: KeyValueStorage,
-    options: { deleteFile?: (path: string) => void; now?: () => number; fileUndoWindowMs?: number; span?: (lineId: string) => [number, number] | undefined } = {},
+    options: { deleteFile?: (path: string) => void; now?: () => number; fileUndoWindowMs?: number; span?: (lineId: string) => [number, number] | undefined; film?: (chapterId: string) => FilmInfo | null | undefined } = {},
   ) {
     this.deleteFile = options.deleteFile ?? (() => {})
     this.span = options.span
+    this.filmOf = options.film
     this.fileUndoWindowMs = options.fileUndoWindowMs ?? FILE_UNDO_WINDOW_MS
     if (options.now) this.now = options.now
     this.data = read<AudioData>(storage, AUDIO_KEY) ?? clone(initial)
@@ -878,8 +879,13 @@ export class AudioStore {
     }
   }
 
+  /** The file's film as the server has it (null: none, or one that can't play here); undefined: use the audio data's. */
+  private readonly filmOf: ((chapterId: string) => FilmInfo | null | undefined) | undefined
+
   /** The chapter's film, when it has one. */
   film(chapterId: string): FilmInfo | undefined {
+    const set = this.filmOf?.(chapterId)
+    if (set !== undefined) return set ?? undefined
     return this.data.films?.[chapterId]
   }
 

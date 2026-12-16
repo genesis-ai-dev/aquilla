@@ -2,25 +2,25 @@
 # (mobile-expo/metro.config.js: ../src, ../db/shared, ../shared). When this file exists, EAS ignores .gitignore.
 /*
 !/.easignore
-!/mobile-expo/
-!/src/
-!/shared/
-!/db/
+!/mobile-expo
+!/src
+!/shared
+!/db
 /db/*
-!/db/shared/
+!/db/shared
 
 # generated or local-only inside the app
-/mobile-expo/node_modules/
-/mobile-expo/android/
-/mobile-expo/ios/
-/mobile-expo/.expo/
-/mobile-expo/dist/
-/mobile-expo/tests/
+/mobile-expo/node_modules
+/mobile-expo/android
+/mobile-expo/ios
+/mobile-expo/.expo
+/mobile-expo/dist
+/mobile-expo/tests
 /mobile-expo/credentials.json
-/mobile-expo/modules/*/android/build/
-/mobile-expo/modules/*/android/.gradle/
-/mobile-expo/modules/*/android/.cxx/
-node_modules/
+/mobile-expo/modules/*/android/build
+/mobile-expo/modules/*/android/.gradle
+/mobile-expo/modules/*/android/.cxx
+node_modules
 *.jks
 *.keystore
 .DS_Store

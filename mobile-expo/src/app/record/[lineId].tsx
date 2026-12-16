@@ -11,6 +11,7 @@
 //     Save after a take), with Generate voice and Upload above it while idle.
 // Every take is a file on the phone first and uploads later, so recording works offline.
 
+import { readable } from '../../data/footnotes'
 import { bibleFont } from '../../components/bibleFont'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Button, Dialog } from 'heroui-native'
@@ -431,7 +432,7 @@ function Recorder() {
           </View>
           {hasTarget ? (
             <Text className="mb-3 mt-1 font-serif-text text-foreground" style={[{ fontSize: readSize, lineHeight: Math.round(readSize * 1.4) }, bibleFont(line.target)]}>
-              {line.target}
+              {readable(line.target, false)}
             </Text>
           ) : (
             <View className="mb-3 mt-1 items-start gap-1">

@@ -4,6 +4,7 @@
 // line (q205). Below the line card, the chapter's meter (tap a segment to jump) and every line with its recording
 // state. Playing lives in the ListenQueue (data/listen.ts), so it carries on in the slim player when this is left.
 
+import { readable } from '../data/footnotes'
 import { bibleFont } from '../components/bibleFont'
 import { LegendList } from '@legendapp/list/react-native'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
@@ -237,7 +238,7 @@ function LineCardBig({ lineId }: { lineId: string }) {
         </View>
       )}
       <View className="h-px bg-separator" />
-      <Text className="px-4 pb-5 pt-3 font-serif-text text-[23px] leading-9 text-foreground" style={bibleFont(hasText ? line.target : line.source)}>{hasText ? line.target : line.source}</Text>
+      <Text className="px-4 pb-5 pt-3 font-serif-text text-[23px] leading-9 text-foreground" style={bibleFont(hasText ? line.target : line.source)}>{hasText ? readable(line.target, false) : line.source}</Text>
     </View>
   )
 }
@@ -303,7 +304,7 @@ function LineRow({ line, first, last, current }: { line: Line; first: boolean; l
       <Text className="w-8 font-sans text-base font-semibold leading-6 text-audio">{line.kind === 'heading' ? 'H' : String(line.verse ?? '')}</Text>
       <View className="min-w-0 flex-1">
         <Text className="font-serif-text text-[17px] leading-7 text-foreground" style={bibleFont(line.target.trim() ? line.target : line.source)} numberOfLines={1}>
-          {line.target.trim() ? line.target : line.source}
+          {line.target.trim() ? readable(line.target, false) : line.source}
         </Text>
         <View className="mt-0.5 flex-row items-center gap-1">
           {words.tone === 'approved' ? <Icon icon={CheckCheck} size={15} tone="audio" /> : null}

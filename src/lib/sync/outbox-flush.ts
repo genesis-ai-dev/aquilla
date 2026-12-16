@@ -17,6 +17,7 @@ import {
 } from "./outbox"
 import { sanitizeStoredEvents } from "./outbox-sanitize"
 import { dependencyIds, offlineQueueWaitingIds } from "./offline-routing"
+import { orderDependenciesFirst } from "./dependency-order"
 import { noteRescuedOutcomes } from "./offline-stall-rescue"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { syncWorkerHttpOrigin } from "./sync-worker-url"
@@ -510,7 +511,9 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
   if (records.length === 0 || !(await isCredentialCurrent())) {
     return { posted: 0, accepted: 0, networkError: false, authError: false, quarantined: 0, staleSiblingCount: 0, staleSourceCount: 0 }
   }
-  const batch = groupOldestFileFirst(records)
+  // Records queued before monotonic stamps (or by another device clock) can
+  // still sit ahead of the write they chain on; send parents first.
+  const batch = groupOldestFileFirst(orderDependenciesFirst(records, (r) => r.id, (r) => dependencyIds(r.event)))
   const fileId = batch[0].event.fileId
   if (!fileId) {
     // AQU-228: comment.* events with project scope carry no fileId in the

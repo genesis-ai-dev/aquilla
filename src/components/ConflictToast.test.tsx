@@ -23,6 +23,9 @@ function renderConflictToast() {
   )
 }
 
+const mark = (cellId: string) =>
+  markConflict(`proj1|file1|${cellId}|target|`, { projectId: "proj1", fileId: "file1", cellId, value: "x" })
+
 describe("ConflictToast", () => {
   it("shows nothing while there are no conflicts", () => {
     renderConflictToast()
@@ -31,31 +34,53 @@ describe("ConflictToast", () => {
 
   it("shows one summary toast (not one per cell) once conflicts are marked", async () => {
     renderConflictToast()
-    markConflict("proj1:file1:GEN 1:1:target")
-    markConflict("proj1:file1:GEN 1:2:target")
+    mark("GEN 1:1")
+    mark("GEN 1:2")
 
     expect(await screen.findByText(/2 translations couldn't sync/)).toBeInTheDocument()
     expect(document.querySelectorAll('[data-slot="toast"]')).toHaveLength(1)
   })
 
-  it("Dismiss clears every tracked conflict and closes the toast", async () => {
+  // WHY: a count alone left a user back from weeks offline with no way to
+  // find which lines lost.
+  it("names the lines, and counts the rest", async () => {
+    renderConflictToast()
+    for (const cell of ["GEN 1:1", "GEN 1:3", "GEN 2:4", "GEN 2:5", "GEN 3:1"]) mark(cell)
+
+    expect(await screen.findByText(/GEN 1:1, GEN 1:3, GEN 2:4 and 2 others/)).toBeInTheDocument()
+  })
+
+  // WHY: dismissing the toast used to wipe the only record of which cells lost.
+  it("Dismiss hides the toast but keeps every conflict (each line keeps its badge)", async () => {
     const user = userEvent.setup()
     renderConflictToast()
-    markConflict("proj1:file1:GEN 1:1:target")
+    mark("GEN 1:1")
 
     await screen.findByText(/1 translation couldn't sync/)
     await user.click(screen.getByRole("button", { name: /dismiss/i }))
 
     await waitFor(() => expect(document.querySelector('[data-slot="toast"]')).toBeNull())
-    expect(getConflicts().size).toBe(0)
+    expect(getConflicts().size).toBe(1)
   })
 
-  it("closes the toast once the conflict set drains back to empty on its own (not via Dismiss)", async () => {
+  it("comes back when a new conflict arrives after a dismissal", async () => {
+    const user = userEvent.setup()
     renderConflictToast()
-    markConflict("proj1:file1:GEN 1:1:target")
+    mark("GEN 1:1")
+    await screen.findByText(/1 translation couldn't sync/)
+    await user.click(screen.getByRole("button", { name: /dismiss/i }))
+    await waitFor(() => expect(document.querySelector('[data-slot="toast"]')).toBeNull())
+
+    mark("GEN 1:2")
+    expect(await screen.findByText(/2 translations couldn't sync/)).toBeInTheDocument()
+  })
+
+  it("closes the toast once the conflict set drains back to empty on its own", async () => {
+    renderConflictToast()
+    mark("GEN 1:1")
     await screen.findByText(/1 translation couldn't sync/)
 
-    dismissConflict("proj1:file1:GEN 1:1:target")
+    dismissConflict("proj1|file1|GEN 1:1|target|")
     await waitFor(() => expect(document.querySelector('[data-slot="toast"]')).toBeNull())
   })
 })

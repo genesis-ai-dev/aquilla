@@ -49,6 +49,7 @@ import {
 import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
 import { anyRescuedFromOfflineQueue, isRescuedFromOfflineQueue } from "@/lib/sync/offline-stall-rescue"
 import type { OutboxEventKind, OutboxPayloadFor, OutboxRawEvent } from "@/lib/sync/outbox-types"
+import { dependencyIds, orderDependenciesFirst } from "@/lib/sync/dependency-order"
 import { cellRowId, events, localLaneKey, tables, type schema } from "./schema"
 import { markConflict } from "./conflicts"
 import { catchUpProject, sameAsLocal, toCellSyncedArgs, type CatchUpDeps } from "./catch-up"
@@ -252,9 +253,22 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
   }
 
   /** A queued write the server logged stale: badge its cell (conflicts.ts). */
-  function markRowConflict(row: { fileId: string | null; cellId: string | null; payload: unknown }): void {
+  function markRowConflict(row: { id?: string; kind?: string; fileId: string | null; cellId: string | null; payload: unknown }): void {
     if (!row.fileId || !row.cellId) return
-    markConflict(cellRowId(projectId, row.fileId, row.cellId, "target", queuedTargetLaneKey(row.fileId, row.cellId, row.payload)))
+    // The offline text goes with the conflict: once the catch-up lands the
+    // winner, the badge (and the History drawer it opens) is how the user
+    // gets back to it.
+    const value = (row.payload as { value?: unknown } | null)?.value
+    markConflict(
+      cellRowId(projectId, row.fileId, row.cellId, "target", queuedTargetLaneKey(row.fileId, row.cellId, row.payload)),
+      {
+        projectId,
+        fileId: row.fileId,
+        cellId: row.cellId,
+        ...(row.id ? { eventId: row.id } : {}),
+        value: row.kind === "target.cell.commit" && typeof value === "string" ? value : null,
+      },
+    )
   }
 
   /**
@@ -386,6 +400,9 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       store.query(tables.eventQueue.select().where({ projectId, status: "pending" })) as readonly EventQueueRow[]
     ).filter((row) => !isRescuedFromOfflineQueue(row.id)).toSorted(byQueueOrder)
     if (pending.length === 0) return "idle"
+    // Timestamps can run backwards (a reset device clock); a write must still
+    // go up after the queued write it chains on, or it comes back stale.
+    const ordered = orderDependenciesFirst(pending, (row) => row.id, dependencyIds)
 
     const file = store.query(tables.files.select().where({ projectId }).first())
     if (!file) return "retry"
@@ -394,7 +411,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
     // other file with 403 "token scoped to different file". So each file's
     // rows go up in their own POSTs under their own token.
     const byFile = new Map<string, EventQueueRow[]>()
-    for (const r of pending) {
+    for (const r of ordered) {
       const fileId = r.fileId ?? file.id
       const group = byFile.get(fileId)
       if (group) group.push(r)

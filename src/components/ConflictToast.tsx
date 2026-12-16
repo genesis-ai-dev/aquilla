@@ -1,43 +1,54 @@
-import { useEffect } from "react"
+import { useEffect, useState } from "react"
 import { toast } from "@/components/ui/toast"
 import { useT } from "@/lib/i18n/I18nProvider"
-import { dismissAllConflicts, useConflicts } from "@/lib/offline/conflicts"
+import { useConflictDetails } from "@/lib/offline/conflicts"
 
 const CONFLICT_TOAST_ID = "offline-conflicts"
+/** Lines named in the toast before it switches to "and N others". */
+const NAMED_CELLS = 3
 
 /**
- * Invisible mount (Phase 3) that surfaces one summary toast whenever an
- * offline write loses the AD-2 head CAS on reconnect (src/lib/offline/
- * conflicts.ts). One toast for the whole set, not one per cell — a user who
- * was offline for a while can rack up several at once, and the design calls
- * for a single dismissible notice + per-cell highlighting (ConflictIndicator)
- * rather than a stack.
- *
- * Rendered alongside the other invisible app-wide mounts in App.tsx.
+ * Invisible mount that surfaces one summary toast whenever offline writes
+ * lose the AD-2 head CAS on reconnect (src/lib/offline/conflicts.ts). One
+ * toast for the whole set, naming the first few lines so the user can find
+ * them; each line also carries its own badge (ConflictIndicator) until the
+ * user deals with it. Dismissing the toast only hides it — the list (which
+ * survives restarts) stays, and the toast comes back for a new conflict or on the
+ * next launch.
  */
 export function ConflictToast(): null {
-  const conflicts = useConflicts()
+  const conflicts = useConflictDetails()
   const t = useT()
+  // The conflicts standing when the user last dismissed the toast; it comes
+  // back only for one that isn't among them.
+  const [acknowledged, setAcknowledged] = useState<ReadonlySet<string>>(() => new Set())
 
   useEffect(() => {
-    if (conflicts.size === 0) {
+    if (![...conflicts.keys()].some((key) => !acknowledged.has(key))) {
       toast.close(CONFLICT_TOAST_ID)
       return
     }
+    const cells = [...conflicts.values()].sort((a, b) => a.at - b.at).map((c) => c.cellId ?? "?")
+    const named = cells.slice(0, NAMED_CELLS).join(", ")
+    const more = cells.length - NAMED_CELLS
     toast.add({
       id: CONFLICT_TOAST_ID,
       type: "warning",
       timeout: 0,
       title: t("workspace.offline.conflictToast", { count: conflicts.size }),
+      description:
+        more > 0
+          ? t("workspace.offline.conflictToastCellsMore", { cells: named, count: more })
+          : t("workspace.offline.conflictToastCells", { cells: named }),
       actionProps: {
         children: t("workspace.offline.conflictDismiss"),
         onClick: () => {
-          dismissAllConflicts()
+          setAcknowledged(new Set(conflicts.keys()))
           toast.close(CONFLICT_TOAST_ID)
         },
       },
     })
-  }, [conflicts.size, t])
+  }, [conflicts, acknowledged, t])
 
   return null
 }

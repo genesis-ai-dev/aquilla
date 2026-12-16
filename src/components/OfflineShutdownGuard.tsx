@@ -2,6 +2,8 @@ import { useEffect, useRef } from "react"
 import { useOfflineStore } from "@/context/OfflineStoreContext"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { shutdownOfflineStoreGracefully } from "@/lib/offline/shutdown"
+import { whenOutboxWritesSettled } from "@/lib/sync/outbox"
+import { flushPendingEdits } from "@/lib/sync/pending-edits"
 
 const PREPARE_SHUTDOWN_EVENT = "offline://prepare-shutdown"
 const CONFIRM_SHUTDOWN_COMMAND = "confirm_offline_shutdown"
@@ -10,7 +12,8 @@ const CONFIRM_SHUTDOWN_COMMAND = "confirm_offline_shutdown"
  * Invisible mount: the JS side of the graceful-shutdown handshake with
  * src-tauri/src/shutdown_guard.rs. Rust prevents the real window
  * close/app quit and emits `offline://prepare-shutdown`, then holds up
- * exiting until either this confirms or 6s elapse. On receipt, flushes the
+ * exiting until either this confirms or 6s elapse. On receipt, commits any
+ * text still inside an editor's idle debounce, then flushes the
  * offline store's pending writes to the leader (see shutdown.ts for why
  * that can't be skipped) before telling Rust it's safe to actually exit.
  *
@@ -42,6 +45,11 @@ export function OfflineShutdownGuard(): null {
       if (cancelled) return
       unlisten = await listen(PREPARE_SHUTDOWN_EVENT, () => {
         void (async () => {
+          // Text still inside an editor's idle debounce goes to its queue
+          // first; then wait for those writes to land in the store, which
+          // the drain below can only see once they have.
+          flushPendingEdits()
+          await whenOutboxWritesSettled().catch(() => {})
           const current = storeRef.current
           if (current) {
             await shutdownOfflineStoreGracefully(current).catch(() => {

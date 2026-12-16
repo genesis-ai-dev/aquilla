@@ -1784,6 +1784,52 @@ describe("long offline stretches", () => {
     adapter.close()
   })
 
+  // WHY: a field laptop's clock reset to an earlier date sorts a later edit
+  // ahead of the one it chains on; sent in that order, the server logs the
+  // user's newest text stale and keeps the older one.
+  it("sends a queued edit after the edit it chains on, even when its clientTs is earlier", async () => {
+    store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
+    const connectivity = fakeConnectivity(false)
+    const fetchImpl = vi.fn(acceptAll)
+    const adapter = createOfflineSyncAdapter({
+      projectId: "proj1",
+      store,
+      mintToken: okMint,
+      baseUrl: "https://sync.example.com",
+      webSocketCtor: FakeWsCtor,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      flushDebounceMs: 1,
+      connectivity,
+    })
+    const edit = (id: string, parentId: string, at: string) =>
+      events.eventQueued({
+        id,
+        projectId: "proj1",
+        fileId: "file1",
+        cellId: "GEN 1:1",
+        kind: id.startsWith("v") ? "cell.validate" : "target.cell.commit",
+        payload: id.startsWith("v") ? { editEventId: parentId } : { value: id },
+        parentId: id.startsWith("v") ? null : parentId,
+        author: "dev@local.test",
+        schemaVersion: 1,
+        clientTs: new Date(at),
+        createdAt: new Date(at),
+      })
+    // e1 before the clock reset; e2 (on e1), its validation, then e3 (on e2) after it.
+    store.commit(
+      edit("e1", "server-head", "2026-12-01T10:00:00Z"),
+      edit("e2", "e1", "2010-01-01T00:00:00Z"),
+      edit("v2", "e2", "2010-01-01T00:00:01Z"),
+      edit("e3", "e2", "2010-01-01T00:00:02Z"),
+    )
+
+    connectivity.set(true)
+    await waitFor(() => store.query(tables.eventQueue.select()).length === 0, 5_000)
+    expect(postedIds(fetchImpl).flat()).toEqual(["e1", "e2", "v2", "e3"])
+
+    adapter.close()
+  })
+
   it("stops at the first failed batch, keeping order, without touching row status", async () => {
     store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
     const connectivity = fakeConnectivity(false)

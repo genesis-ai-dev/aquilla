@@ -17,6 +17,16 @@ vi.mock("@/lib/offline/shutdown", () => ({
   shutdownOfflineStoreGracefully: (store: unknown, timeoutMs?: number) => shutdownGracefully(store, timeoutMs),
 }))
 
+const calls: string[] = []
+const settled = vi.fn(async () => {
+  calls.push("settled")
+})
+vi.mock("@/lib/sync/outbox", () => ({
+  whenOutboxWritesSettled: () => settled(),
+}))
+const onFlushEdits = () => calls.push("flush-edits")
+window.addEventListener("aquilla:flush-pending-edits", onFlushEdits)
+
 const invoke = vi.fn(async (_cmd: string) => undefined)
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string) => invoke(cmd),
@@ -37,6 +47,8 @@ beforeEach(() => {
   mockStore = null
   eventHandler = undefined
   shutdownGracefully.mockClear()
+  settled.mockClear()
+  calls.length = 0
   invoke.mockClear()
   listen.mockClear()
   unlisten.mockClear()
@@ -64,13 +76,35 @@ describe("OfflineShutdownGuard", () => {
 
     await act(async () => {
       eventHandler?.()
-      await Promise.resolve()
-      await Promise.resolve()
-      await Promise.resolve()
+      await new Promise((r) => setTimeout(r, 0))
     })
 
     expect(shutdownGracefully).toHaveBeenCalledWith(mockStore, undefined)
     expect(invoke).toHaveBeenCalledWith("confirm_offline_shutdown")
+  })
+
+  // WHY: Cmd+Q keeps the window visible, so pagehide never fires before exit;
+  // text inside the editor's 1.2 s idle debounce must reach a queue, and that
+  // write must land in the store, before the store drain is checked.
+  it("commits open editors' pending text and waits for it to land before draining the store", async () => {
+    tauriRuntime = true
+    mockStore = { id: "fake-store" }
+    shutdownGracefully.mockImplementationOnce(async () => {
+      calls.push("drain")
+    })
+    invoke.mockImplementationOnce(async (cmd: string) => {
+      calls.push(cmd)
+      return undefined
+    })
+    render(<OfflineShutdownGuard />)
+    await act(async () => {})
+
+    await act(async () => {
+      eventHandler?.()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+
+    expect(calls).toEqual(["flush-edits", "settled", "drain", "confirm_offline_shutdown"])
   })
 
   it("confirms immediately without flushing when no store ever booted", async () => {
@@ -81,7 +115,7 @@ describe("OfflineShutdownGuard", () => {
 
     await act(async () => {
       eventHandler?.()
-      await Promise.resolve()
+      await new Promise((r) => setTimeout(r, 0))
     })
 
     expect(shutdownGracefully).not.toHaveBeenCalled()
@@ -97,9 +131,7 @@ describe("OfflineShutdownGuard", () => {
 
     await act(async () => {
       eventHandler?.()
-      await Promise.resolve()
-      await Promise.resolve()
-      await Promise.resolve()
+      await new Promise((r) => setTimeout(r, 0))
     })
 
     expect(invoke).toHaveBeenCalledWith("confirm_offline_shutdown")

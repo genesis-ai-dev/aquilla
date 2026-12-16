@@ -8,7 +8,10 @@ const { withUniwindConfig } = require('uniwind/metro')
 
 const root = path.resolve(__dirname, '..')
 const config = getDefaultConfig(__dirname)
-config.watchFolders = [path.join(root, 'src'), path.join(root, 'db', 'shared')]
+config.watchFolders = [path.join(root, 'src'), path.join(root, 'db', 'shared'), path.join(root, 'shared')]
+// The website's code imports a few packages (uuid, jszip): they come from this app's node_modules, as the repo root's
+// node_modules isn't installed beside a phone worktree.
+config.resolver.nodeModulesPaths = [path.join(__dirname, 'node_modules')]
 
 // LiveStore's ids come from nanoid, whose package sends React Native to its Node build (node:crypto) because Metro
 // doesn't read the "browser" export condition. Its browser build is the one for phones (crypto.getRandomValues,

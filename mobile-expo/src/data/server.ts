@@ -170,6 +170,13 @@ export interface AppServer {
    * computer reaches the phone without downloading the project again. Optional: the sample's rules don't change.
    */
   projectRules?(projectId: string): Promise<ProjectRules>
+  /** The server's rows for one file, as the website reads them (Export's More formats takes timings and formatting from them). */
+  fileRows?(projectId: string, fileId: string): Promise<import('./cells').CellRow[]>
+  /**
+   * The server's own USFM exporter (the sync worker's GET /files/:id/source, the website's "Download <file>"): the
+   * uploaded book with the translation written into its markup. `chapter` cuts one chapter out.
+   */
+  exportSourceFile?(projectId: string, fileId: string, o: { validatedOnly: boolean; chapter?: number }): Promise<string>
 }
 
 /** Role names as people read them (q221: each also says in one line what it lets someone do). */

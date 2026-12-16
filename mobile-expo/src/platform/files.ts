@@ -59,9 +59,9 @@ export function pathOf(uri: string) {
 
 /**
  * Hands a made file to the phone's share sheet (Save to Files, Drive, email, a chat). Without the share module, the
- * words themselves are shared. Resolves false when nothing could be shared.
+ * words themselves are shared (a binary file, such as Word's, can't be). Resolves false when nothing could be shared.
  */
-export async function shareFile(fileName: string, contents: string, mimeType: string, title?: string): Promise<boolean> {
+export async function shareFile(fileName: string, contents: string | Uint8Array, mimeType: string, title?: string): Promise<boolean> {
   const fs = load<Fs>(() => require('expo-file-system'))
   const sharing = load<Sharing>(() => require('expo-sharing'))
   if (fs && sharing) {
@@ -78,6 +78,7 @@ export async function shareFile(fileName: string, contents: string, mimeType: st
       // falls through to sharing the words
     }
   }
+  if (typeof contents !== 'string') return false
   try {
     await Share.share({ message: contents, title: title ?? fileName })
     return true

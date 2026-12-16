@@ -405,6 +405,27 @@ export class HttpServer implements AppServer {
     return out
   }
 
+  async fileRows(projectId: string, fileId: string): Promise<CellRow[]> {
+    return (await this.fileCells(projectId, fileId)).rows
+  }
+
+  /** The sync worker's USFM exporter, with the token the website asks for (one minted for the file). */
+  async exportSourceFile(projectId: string, fileId: string, o: { validatedOnly: boolean; chapter?: number }): Promise<string> {
+    const token = await this.syncToken(projectId, fileId)
+    const q = new URLSearchParams()
+    if (o.validatedOnly) q.set('validated', '1')
+    if (o.chapter !== undefined) q.set('chapter', String(o.chapter))
+    const qs = q.toString()
+    try {
+      const r = await request<unknown>(`${this.syncBase}/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/source${qs ? `?${qs}` : ''}`, { token, timeoutMs: 45_000 })
+      return typeof r.data === 'string' ? r.data : JSON.stringify(r.data)
+    } catch (e) {
+      // 404: the file was imported without its original (an older import, or one made on a phone)
+      if (e instanceof ServerError && e.status === 404) throw new ServerError('The server has no uploaded USFM for this file, so it can’t write the translation back into it. Choose USFM above for a new book file.', 'refused', 404)
+      throw e
+    }
+  }
+
   /** Every cell of a file (paired source and target rows), page by page. */
   async fileCells(projectId: string, fileId: string): Promise<{ rows: CellRow[]; seq: number; epoch: string | number }> {
     const token = await this.syncToken(projectId, '__offline_download__')

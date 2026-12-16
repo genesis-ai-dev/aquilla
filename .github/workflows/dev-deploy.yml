@@ -95,7 +95,13 @@ jobs:
           while IFS= read -r sha; do
             [ -n "$sha" ] || continue
             has_mig="false"
-            if [ -n "$(git diff-tree --no-commit-id --name-only -r "$sha" -- 'db/postgres/migrations/*.sql')" ]; then
+            # Explicit first-parent diff: `git diff-tree` prints nothing on a
+            # merge commit without `-m`, and ignores `--first-parent` with `-m`
+            # (diffing against both parents and false-positiving on older dev
+            # migrations). Comparing `${sha}^1` to `$sha` works identically for
+            # merge commits and single-parent (squash/direct) commits.
+            if git rev-parse --verify "${sha}^1" >/dev/null 2>&1 &&
+              [ -n "$(git diff --name-only "${sha}^1" "$sha" -- 'db/postgres/migrations/*.sql')" ]; then
               has_mig="true"
             fi
 

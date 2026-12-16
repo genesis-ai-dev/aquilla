@@ -123,11 +123,11 @@ describe('people and access', () => {
     expect(calls[3]!.body).toEqual({ laneId: 'L1', userId: '7' })
   })
   test('organization role and languages per person', async () => {
-    const calls = fake(() => ({ ok: true }))
+    const calls = fake(() => ({ ok: true, scopes: [] }))
     await manage().setOrgRole('9', 'bob', 'owner')
     await manage().setMemberLanes('p1', '7', ['L1'])
     expect(calls[0]).toMatchObject({ method: 'POST', url: 'http://id/api/v2/orgs/9/members', body: { username: 'bob', role: 700 } })
-    expect(calls[1]).toMatchObject({ method: 'PUT', url: 'http://id/api/v2/projects/p1/members/7/scopes', body: { scopes: [{ kind: 'lane', value: 'L1' }] } })
+    expect(calls[2]).toMatchObject({ method: 'PUT', url: 'http://id/api/v2/projects/p1/members/7/scopes', body: { scopes: [{ kind: 'lane', value: 'L1' }] } })
   })
   test('project manager and archive', async () => {
     const calls = fake(() => ({ ok: true }))
@@ -144,4 +144,14 @@ test('the access audit shares as a spreadsheet, one row per person and project',
     { userId: '2', username: 'bo', name: 'Bo', orgRole: null, teams: [], projects: [] },
   ])
   expect(csv.split('\n')).toEqual(['Name,Username,Organization role,Teams,Project,Project role', '"Ana, M.",ana,Owner,A,Mark,Maintainer', '"Ana, M.",ana,Owner,A,Ruth,Viewer', 'Bo,bo,,,,'])
+})
+
+describe('a person’s languages (finding 12)', () => {
+  test('saving languages keeps the file limits set on a computer', async () => {
+    const calls = fake((c) => (c.method === 'PUT' ? { scopes: [] } : { scopes: [{ kind: 'lane', value: 'L1' }, { kind: 'file', value: 'f9' }] }))
+    await manage().setMemberLanes('p1', '7', ['L2'])
+    const put = calls.find((c) => c.method === 'PUT')!
+    expect(put.url).toBe('http://id/api/v2/projects/p1/members/7/scopes')
+    expect(put.body).toEqual({ scopes: [{ kind: 'lane', value: 'L2' }, { kind: 'file', value: 'f9' }] })
+  })
 })

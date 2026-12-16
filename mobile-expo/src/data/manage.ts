@@ -304,7 +304,14 @@ export class HttpManage implements ManageApi {
   }
 
   async setMemberLanes(projectId: string, userId: string, laneIds: string[]) {
-    await this.req(`/api/v2/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}/scopes`, { method: 'PUT', body: { scopes: laneIds.map((value) => ({ kind: 'lane', value })) } }).catch((e) => {
+    const path = `/api/v2/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}/scopes`
+    // PUT replaces the whole set: the person's file limits (set on a computer) are read fresh and sent back as they
+    // are, so choosing languages never wipes them (an empty set would also widen them to every file)
+    const now = await this.req<{ scopes: { kind: string; value: string }[] }>(path).catch((e) => {
+      throw refusal(e, { 403: 'Project leads and up choose people’s languages.' })
+    })
+    const files = now.data.scopes.filter((s) => s.kind === 'file').map((s) => ({ kind: 'file', value: s.value }))
+    await this.req(path, { method: 'PUT', body: { scopes: [...laneIds.map((value) => ({ kind: 'lane', value })), ...files] } }).catch((e) => {
       throw refusal(e, { 403: 'Project leads and up choose people’s languages, and only languages they have themselves.', 400: 'Maintainers and Owners work in every language; their languages can’t be narrowed.' })
     })
   }

@@ -51,6 +51,20 @@ describe("useAccounts", () => {
     expect(readOrgDirectory("bob")).toBeNull()
   })
 
+  it("forgets the cached org lists even from a remove taken before the sessions loaded", async () => {
+    // A caller holding `remove` from an earlier render sees a stale (here:
+    // empty) sessions list; the forget must not depend on it.
+    const alice = { jwt: "a", username: "alice", createdAt: "2026-01-01T00:00:00Z" }
+    await addSession(alice)
+    rememberOrgDirectory("alice", { orgs: [], guestOrgs: [] })
+    const { result } = renderHook(() => useAccounts(), { wrapper })
+    const earlyRemove = result.current.remove
+    await waitFor(() => expect(result.current.sessions).toHaveLength(1))
+
+    await act(async () => { await earlyRemove(sessionKey(alice)) })
+    expect(readOrgDirectory("alice")).toBeNull()
+  })
+
   it("returns empty state initially", async () => {
     const { result } = renderHook(() => useAccounts(), { wrapper })
     await waitFor(() => expect(result.current.loading).toBe(false))

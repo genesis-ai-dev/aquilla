@@ -74,11 +74,13 @@ export function useOfflineOrgState({ jwt, username }: { jwt: string | null; user
   // before the flag catches up. Deciding the dependency from the flag alone
   // left it at "skip" through that gap: a fetch that waited for the probe was
   // never re-run when the probe then reported offline. The clock is read only
-  // here, alongside the probe, so it re-decides whenever the probe moves.
+  // here, alongside the probe, so it re-decides whenever the probe moves — in
+  // `expiredCacheNow`, whose arguments include the probe: read inline, the
+  // React Compiler caches it on `jwt` and `jwtExpired` alone, and a probe
+  // change would reuse the stale answer.
   const online = useServerReachability()
   const waitOver = useConnectivityWaitOver()
-  const expired = jwtExpired || (jwt != null && isJwtExpired(jwt))
-  const expiredCache = expiredCacheMode(expired, online, waitOver)
+  const expiredCache = expiredCacheNow(jwt, jwtExpired, online, waitOver)
 
   return {
     orgsFromCache: cacheOwner != null && cacheOwner === username,
@@ -90,4 +92,11 @@ export function useOfflineOrgState({ jwt, username }: { jwt: string | null; user
     jwtExpired,
     expiredCache,
   }
+}
+
+/** The expired-session cache mode, reading the clock on every call. */
+function expiredCacheNow(
+  jwt: string | null, jwtExpired: boolean, online: boolean | null, waitOver: boolean,
+): ExpiredCacheMode {
+  return expiredCacheMode(jwtExpired || (jwt != null && isJwtExpired(jwt)), online, waitOver)
 }

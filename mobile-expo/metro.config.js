@@ -22,6 +22,9 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     const pkg = require.resolve('nanoid/package.json', { paths: [path.dirname(context.originModulePath)] })
     return { type: 'sourceFile', filePath: path.join(path.dirname(pkg), 'index.browser.js') }
   }
+  // uuid (for the website's parsers) names its entry only through package "exports"; its browser build is the one
+  // for phones (crypto.getRandomValues)
+  if (moduleName === 'uuid') return { type: 'sourceFile', filePath: path.join(__dirname, 'node_modules', 'uuid', 'dist', 'index.js') }
   return (resolveDefault ?? context.resolveRequest)(context, moduleName, platform)
 }
 

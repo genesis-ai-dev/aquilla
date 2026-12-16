@@ -51,7 +51,7 @@ export const MORE_FORMATS: MoreFormatInfo[] = [
 ]
 
 /** What stays on a computer, said once under the list. */
-export const MORE_ON_COMPUTER = 'InDesign, PowerPoint, PDF, audio, and Word written back into an uploaded .docx are made on a computer.'
+export const MORE_ON_COMPUTER = 'InDesign, PowerPoint and PDF files, the audio exports, and Word written back into an uploaded .docx are made on a computer: they need the browser’s print window or XML tools.'
 
 export const moreFormat = (id: MoreFormat) => MORE_FORMATS.find((f) => f.id === id)!
 

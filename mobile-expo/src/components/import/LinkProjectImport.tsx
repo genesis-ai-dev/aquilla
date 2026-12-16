@@ -74,7 +74,7 @@ export function LinkProjectImport({ projectId, onBack }: { projectId: string; on
 
   const header = (
     <>
-      <ImportHeader title="Another project’s source" sub={name} onBack={busy ? undefined : back} />
+      <ImportHeader title="Another project" sub={name} onBack={busy ? undefined : back} />
       <StepBar steps={STEPS} at={step} />
     </>
   )
@@ -164,7 +164,7 @@ export function LinkProjectImport({ projectId, onBack }: { projectId: string; on
           <Icon icon={Link2} size={24} tone="accent" />
           <View className="min-w-0 flex-1">
             <Card.Title numberOfLines={1}>{upstream?.name}</Card.Title>
-            <Card.Description>{files.loading && !files.data ? 'Reading its files…' : `${plural(incoming.length, 'file')} come in, kept up to date`}</Card.Description>
+            <Card.Description>{files.loading && !files.data ? 'Reading its files…' : `${plural(incoming.length, 'file')}, kept up to date`}</Card.Description>
           </View>
         </Card>
         {files.error ? <Hint icon={CloudOff}>{files.error}</Hint> : null}

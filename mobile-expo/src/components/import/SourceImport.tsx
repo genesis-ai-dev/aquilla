@@ -216,7 +216,7 @@ export function SourceImport({ projectId, onBack, start }: { projectId: string; 
             {one && counts ? (
               <Group label="How it was read">
                 <Row icon={Check} title={plural(counts.lines, 'line')} sub={one.bookCode ? `${bookNameOf(one.bookCode)} (${one.bookCode})` : formatName(one.fileType)} />
-                {counts.headings ? <Row icon={Heading} title={`${plural(counts.headings, 'heading')} and titles`} sub="Kept as their own lines" /> : null}
+                {counts.headings ? <Row icon={Heading} title={`${plural(counts.headings, 'heading')} kept`} sub="Headings and titles stay their own lines" /> : null}
                 {counts.cues ? <Row icon={Clock} title={`${plural(counts.cues, 'line')} with timings`} sub="Kept for subtitles and the timeline" /> : null}
                 {counts.speakers ? <Row icon={Users} title={plural(counts.speakers, 'speaker')} sub="Each line keeps who speaks it" /> : null}
               </Group>

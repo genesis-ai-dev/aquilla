@@ -147,8 +147,9 @@ function Export({ store, name, startFile }: { store: ProjectStore; name: string;
         out = { fileName: `${base}.SFM`, mimeType: moreInfo.mime, text: await session.server.exportSourceFile(store.project.id, file.id, { validatedOnly: onlyValidated, chapter }) }
       } else {
         // The server's rows bring timings and formatting; without a connection the phone's own lines still make the file
-        const rows = session.canReach && session.server.fileRows ? await session.server.fileRows(store.project.id, file.id).catch(() => undefined) : undefined
-        if (moreInfo.timed && !rows) throw new Error('Subtitles need a connection: their timings are read from the server.')
+        const fromServer = !!session.server.fileRows
+        const rows = fromServer && session.canReach ? await session.server.fileRows!(store.project.id, file.id).catch(() => undefined) : undefined
+        if (moreInfo.timed && fromServer && !rows) throw new Error('Subtitles need a connection: their timings are read from the server.')
         const lines = chapterIdsOf(file.id).flatMap((c) => store.chapterLines(c))
         out = await makeMore(more as Exclude<MoreFormat, 'usfm-original'>, cellsForExport(file.id, lines, rows), {
           baseName: base,
@@ -166,7 +167,7 @@ function Export({ store, name, startFile }: { store: ProjectStore; name: string;
     }
   }
   const pickMore = () =>
-    choice.open({ title: 'More formats', sub: MORE_ON_COMPUTER, value: isMore ? more : undefined, options: MORE_FORMATS.map((f) => ({ key: f.id, label: f.name, sub: f.sub })) }, (k) => {
+    choice.open({ title: 'More formats', value: isMore ? more : undefined, options: [...MORE_FORMATS.map((f) => ({ key: f.id as string, label: f.name, sub: f.sub })), { key: 'computer', label: 'InDesign, PDF, audio', sub: 'Made on a computer', disabledWhy: MORE_ON_COMPUTER }] }, (k) => {
       setMore(k as MoreFormat)
       setFormat('more')
     })
@@ -244,7 +245,7 @@ function Export({ store, name, startFile }: { store: ProjectStore; name: string;
         ) : null}
         {!wholeOk && !isMore ? <Hint icon={Info}>USFM holds one book per file. Choose This file, or another format for the whole project.</Hint> : null}
         {isMore && scope === 'project' ? <Hint icon={Info}>More formats are made one file at a time on a phone. Choose This file.</Hint> : null}
-        {isMore && scope === 'file' && (moreInfo.server || moreInfo.timed) && !session.canReach ? <Hint icon={CloudOff}>{moreInfo.server ? 'The server makes this one: it needs a connection.' : 'Subtitle timings come from the server: this needs a connection.'}</Hint> : null}
+        {isMore && scope === 'file' && (moreInfo.server || moreInfo.timed) && !session.canReach && session.server.kind === 'http' ? <Hint icon={CloudOff}>{moreInfo.server ? 'The server makes this one: it needs a connection.' : 'Subtitle timings come from the server: this needs a connection.'}</Hint> : null}
         {failed && failed.kind === 'failed' ? <Hint icon={CloudOff}>{failed.message}</Hint> : null}
       </ScrollBody>
       <View className="flex-row border-t border-border bg-background px-4 pt-3" style={{ paddingBottom: insets.bottom + 12 }}>

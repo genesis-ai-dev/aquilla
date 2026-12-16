@@ -146,14 +146,15 @@ async function playOut(id: string): Promise<void> {
   await settle()
 }
 
-let storeOf: CellStore | null = null
+/** The store the workspace holds, for a test to act on. */
+const storeOf: { current: CellStore | null } = { current: null }
 
 /** The workspace, as far as what reaches playback goes. */
 function Workspace({ fileId }: { fileId: string }) {
   const { store: cellStore, isLoading: cellsLoading, isRefreshing: cellsRefreshing, isError: cellsError } = useActiveCellStore({
     projectId: "p1", fileId, username: "dev", getToken: async () => "jwt", enabled: true,
   })
-  storeOf = cellStore
+  useEffect(() => { storeOf.current = cellStore })
   const cellStoreVersion = useCellStoreVersion(cellStore)
   const legacyCells = useMemo(() => readAtVersion(cellStoreVersion, () => cellStore.getAllCellViews()), [cellStore, cellStoreVersion])
   const merged = useMemo(() => mergeCellsWithAudio(withoutHiddenLines(legacyCells), (AUDIO.get(fileId) ?? new Map()) as never), [legacyCells, fileId])
@@ -234,11 +235,11 @@ describe("another file opened while Play all plays a book that follows its recor
   it("a file following its recordings too: Play all plays on through the whole book, a verse hidden before is never heard, and nothing starts the book again", async () => {
     const { rerender } = render(<Workspace fileId="book" />)
     await playBook()
-    act(() => { storeOf!.applyOptimisticCellHidden("a3", true) })
+    act(() => { storeOf.current!.applyOptimisticCellHidden("a3", true) })
     await settle()
     act(() => { rerender(<Workspace fileId="same" />) })
     for (let i = 0; i < 4; i++) await settle()
-    expect(storeOf!.getLoadedRowsFileId()).toBe("same")
+    expect(storeOf.current!.getLoadedRowsFileId()).toBe("same")
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "a1" })
     await playOut("a1")
     expect(getQueueState()).toMatchObject({ kind: "playing", cellId: "a2" })

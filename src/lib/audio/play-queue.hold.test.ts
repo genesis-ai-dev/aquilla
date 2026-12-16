@@ -1369,7 +1369,7 @@ describe("the original under lines that follow on is put back in step with its t
 
   // (Stage 3 review, finding 8): the guard that the original is not ready while
   // its seek is still landing had no test that could fail.
-  for (const canplayMidSeek of [false, true]) it(`a seek of the original that takes 0.2 s to land${canplayMidSeek ? ", its player saying \`canplay\` before it has (stage 3 fix review, finding 8)" : ""}: the line opened there holds for it, and the original comes in with its take — not the seek's time behind it`, async () => {
+  for (const canplayMidSeek of [false, true]) it(`a seek of the original that takes 0.2 s to land${canplayMidSeek ? ", its player saying `canplay` before it has (stage 3 fix review, finding 8)" : ""}: the line opened there holds for it, and the original comes in with its take — not the seek's time behind it`, async () => {
     FakeAudio.seekLagSec = 0.2
     FakeAudio.canplayMidSeek = canplayMidSeek
     const cells = [under("t0", 0, 2), under("t1", 2.5, 4.5), under("t2", 5, 7)]

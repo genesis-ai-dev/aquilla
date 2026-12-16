@@ -576,7 +576,7 @@ function windowedSound(key: string, h: Holding, spans: readonly SoundSpan[]): Me
  * reads "not in memory" whatever windows are left).
  */
 function touchHolding(key: string): void {
-  touch(cutKey(key)) ?? touch(pcmKey(key))
+  if (touch(cutKey(key)) == null) touch(pcmKey(key))
 }
 
 function forgetWindows(key: string): void {

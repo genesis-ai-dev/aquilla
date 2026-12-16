@@ -97,6 +97,20 @@ function audioCueFileIds(files: FileReference[] | undefined): ReadonlySet<string
   return ids
 }
 
+/**
+ * The server answered on purpose and said no: the token or the member was
+ * refused, a lane is walled off, the query is invalid. The downloaded copy
+ * must not answer in its place: it may hold lanes the server now refuses,
+ * and Replace would build writes from them. Timeouts and rate limits are not
+ * refusals.
+ */
+function isServerRefusal(err: unknown): boolean {
+  const status = err instanceof Error ? (err as Error & { status?: unknown }).status : undefined
+  return typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429
+}
+
+const NO_PAGE: SearchPage<ParallelPassageResult> = { results: [], total: 0, totalIsLowerBound: false }
+
 function makePassageResult(
   row: ParallelPassageResult,
   files: FileReference[] | undefined,
@@ -246,7 +260,14 @@ export function useWorkspaceSearchController(
    * when the app knows it is offline, or when the server could not be asked.
    */
   const localSearch = useCallback((pid: string) => {
-    const local = resolveOfflineStore(offlineStoreRef.current, pid)
+    let local: ReturnType<typeof resolveOfflineStore>
+    try {
+      local = resolveOfflineStore(offlineStoreRef.current, pid)
+    } catch (err) {
+      // A store shutting down (or broken) is no copy to search.
+      console.warn("[useWorkspaceSearch] offline copy unavailable:", err)
+      return null
+    }
     if (!local) return null
     return (q: string, opts: OfflineSearchOptions): SearchPage => searchOfflineProject(local, pid, q, opts)
   }, [])
@@ -282,6 +303,7 @@ export function useWorkspaceSearchController(
       matchCase: opts.caseSensitive,
       wholeWord: opts.matchWord,
       useRegexp: opts.useRegexp,
+      excludeFileIds: audioCueFileIds(filesRef.current),
     }) ?? null
     try {
       let page: SearchPage | null = null
@@ -311,7 +333,7 @@ export function useWorkspaceSearchController(
             )
           }
         } catch (err) {
-          if (!local) throw err
+          if (!local || isServerRefusal(err)) throw err
           console.warn("[useWorkspaceSearch] server search failed; searching the offline copy:", err)
         }
         page ??= runLocal()
@@ -366,49 +388,64 @@ export function useWorkspaceSearchController(
 
       const gen = ++generationRef.current
       store.set({ loading: true })
-      // Offline, only this project's downloaded copy can answer; other
-      // projects in the list are skipped rather than waited on.
-      const local = localSearch(pid)
-      if (local && desktopConnectivity.current() === false) {
-        const page = projectIds.includes(pid)
-          ? local(cleaned, { side: opts.side, limit: opts.limit, phrase: true })
-          : { results: [], total: 0, totalIsLowerBound: false }
-        if (generationRef.current !== gen) return
-        const hidden = audioCueFileIds(filesRef.current)
-        const mapped = page.results
-          .filter((r) => !hidden.has(r.fileId))
-          .map((r) => makeResult(r, filesRef.current))
-        store.set({
-          results: mapped,
-          total: totalAfterDrops(page.total, page.results.length, mapped.length),
-          totalIsLowerBound: page.totalIsLowerBound,
-          ready: true,
-          loading: false,
+      // Desktop app: the current project's downloaded copy answers when the
+      // app knows it is offline, or when the server could not be asked for
+      // it, as in `search()`. Only this project is on disk: other projects in
+      // the list go unanswered offline, and the total then says so.
+      const local = projectIds.includes(pid) ? localSearch(pid) : null
+      const runLocal = (): SearchPage<ParallelPassageResult> => {
+        const own = local?.(cleaned, {
+          side: opts.side,
+          limit: opts.limit,
+          phrase: true,
+          excludeFileIds: audioCueFileIds(filesRef.current),
         })
-        return
+        if (!own) return NO_PAGE
+        return { ...own, results: own.results.map((r) => ({ ...r, pairedValue: r.pairedValue ?? null, projectId: pid })) }
       }
       try {
-        // Build a token getter that uses the first file in the project as the
-        // scope target (consistent with `search()`). For multi-project use,
-        // callers are expected to pass a fetcher that handles each projectId.
-        const tokenGetter = fetchToken
-          ? async (targetProjectId: string) => {
-              // For the current project, mint via an arbitrary file scope.
-              if (targetProjectId === pid) {
-                const scopeFile = filesRef.current?.[0]?.id ?? "any"
-                return fetchToken(scopeFile)
+        let page: SearchPage<ParallelPassageResult>
+        if (local && desktopConnectivity.current() === false) {
+          const own = runLocal()
+          page = { ...own, totalIsLowerBound: own.totalIsLowerBound || projectIds.some((id) => id !== pid) }
+        } else {
+          // Build a token getter that uses the first file in the project as the
+          // scope target (consistent with `search()`). For multi-project use,
+          // callers are expected to pass a fetcher that handles each projectId.
+          const tokenGetter = fetchToken
+            ? async (targetProjectId: string) => {
+                // For the current project, mint via an arbitrary file scope.
+                if (targetProjectId === pid) {
+                  const scopeFile = filesRef.current?.[0]?.id ?? "any"
+                  return fetchToken(scopeFile)
+                }
+                // For foreign projects we have no file list — attempt with a
+                // sentinel; the server mints project-scoped tokens off projectId.
+                return fetchToken("any")
               }
-              // For foreign projects we have no file list — attempt with a
-              // sentinel; the server mints project-scoped tokens off projectId.
-              return fetchToken("any")
-            }
-          : async (_id: string) => null as string | null
+            : async (_id: string) => null as string | null
 
-        const page = await fetchParallelPassages(
-          cleaned,
-          { projectIds, side: opts.side, limit: opts.limit },
-          tokenGetter,
-        )
+          let ownUnanswered = false
+          const fetched = await fetchParallelPassages(
+            cleaned,
+            { projectIds, side: opts.side, limit: opts.limit },
+            tokenGetter,
+            (id, err) => {
+              if (id === pid && !isServerRefusal(err)) ownUnanswered = true
+            },
+          )
+          if (ownUnanswered && local) {
+            console.warn("[useWorkspaceSearch] passages search failed for this project; searching the offline copy")
+            const own = runLocal()
+            page = {
+              results: [...fetched.results, ...own.results],
+              total: fetched.total + own.total,
+              totalIsLowerBound: fetched.totalIsLowerBound || own.totalIsLowerBound,
+            }
+          } else {
+            page = fetched
+          }
+        }
         if (generationRef.current !== gen) return
         // Cross-project, so `files` only knows the current one — but that is
         // the only project whose siblings this client has fetched, and the

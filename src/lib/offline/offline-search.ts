@@ -13,23 +13,25 @@
 //    word, case-insensitively (the server's `plainto_tsquery('simple', …)`).
 //    Words in a script the word index cannot search are matched as text, as
 //    the server does (`needsSubstringSearch`);
-//  - passages: the whole query as one phrase (`phraseto_tsquery`).
+//  - passages: the query's words in order as one phrase (`phraseto_tsquery`),
+//    whatever punctuation or spacing sits between them.
 // Ranking is simpler than `ts_rank`: more hits first, then document order.
 //
 // Edits waiting in the offline queue (`event_queue`) are not in `cells` until
-// they sync, so they are laid over the rows here, as useCells lays the outbox
-// over its reads. Otherwise a cell edited offline would be found by its old
+// they sync, so they are laid over the rows here, source and target alike, as
+// useCells lays the outbox over its reads. Otherwise a cell edited offline would be found by its old
 // text, and Replace would build its change from that old text.
 //
 // Left out, as on the server: parked cells (the flag lives on the source row
-// and hides both sides) and empty values. Hidden companion files are dropped
-// by the caller (audioCueFileIds in useWorkspaceSearch).
+// and hides both sides), empty values, and the hidden companion files the
+// caller names in `excludeFileIds` (audio cues, timeline content). Those are
+// dropped before the page is cut, as the server drops them before its LIMIT.
 
 import type { Store } from "@livestore/livestore"
 import { tables, type schema } from "./schema"
 import type { SearchPage, SearchResult } from "@/lib/sync/search-read-types"
 import {
-  findTextMatches,
+  compileTextMatcher,
   markedSnippetOfAll,
   needsSubstringSearch,
   type TextMatch,
@@ -46,8 +48,10 @@ export interface OfflineSearchOptions {
   matchCase?: boolean
   wholeWord?: boolean
   useRegexp?: boolean
-  /** Match the whole query as one phrase (the passages search). */
+  /** Match the query's words as one phrase (the passages search). */
   phrase?: boolean
+  /** Files whose cells never count (hidden companion files). */
+  excludeFileIds?: ReadonlySet<string>
 }
 
 interface Row {
@@ -71,43 +75,76 @@ function queryWords(q: string): string[] {
   return q.split(/[^\p{L}\p{M}\p{N}_]+/u).filter((w) => w.length > 0)
 }
 
-function matchRow(value: string, q: string, words: string[], opts: OfflineSearchOptions): TextMatch[] {
+type Matcher = (value: string) => TextMatch[]
+
+/**
+ * One matcher per search, its patterns compiled once: a project holds tens of
+ * thousands of rows, and compiling per row per word stalls the editor. Null
+ * when the query has nothing to match.
+ */
+function compileMatcher(q: string, words: string[], opts: OfflineSearchOptions): Matcher | null {
   if (opts.matchCase || opts.wholeWord || opts.useRegexp) {
-    return findTextMatches(value, q, {
+    return compileTextMatcher(q, {
       matchCase: opts.matchCase,
       wholeWord: opts.wholeWord,
       useRegexp: opts.useRegexp,
     })
   }
+  if (words.length === 0) return null
   if (opts.phrase) {
     const phrase = q.trim()
-    return findTextMatches(value, phrase, { wholeWord: !needsSubstringSearch(phrase) })
+    // A script the word index cannot search is matched as literal text.
+    if (needsSubstringSearch(phrase)) return compileTextMatcher(phrase)
+    // Words in order, any run of non-word characters between them, as
+    // phraseto_tsquery reads the query. Words hold only \p{L}\p{M}\p{N}_, so
+    // they need no escaping.
+    return compileTextMatcher(words.join(String.raw`[^\p{L}\p{M}\p{N}_]+`), { useRegexp: true, wholeWord: true })
   }
-  const all: TextMatch[] = []
+  const perWord: Matcher[] = []
   for (const word of words) {
-    const found = findTextMatches(value, word, { wholeWord: !needsSubstringSearch(word) })
-    if (found.length === 0) return []
-    all.push(...found)
+    const m = compileTextMatcher(word, { wholeWord: !needsSubstringSearch(word) })
+    if (m) perWord.push(m)
   }
-  return all
+  if (perWord.length === 0) return null
+  return (value) => {
+    const all: TextMatch[] = []
+    for (const m of perWord) {
+      const found = m(value)
+      if (found.length === 0) return []
+      all.push(...found)
+    }
+    return all
+  }
 }
 
 const cellKey = (fileId: string, cellId: string) => `${fileId}\u0000${cellId}`
 const laneCellKey = (fileId: string, cellId: string, lane: string) => `${cellKey(fileId, cellId)}\u0000${lane}`
 
-interface QueuedTarget {
+interface QueuedEdit {
   fileId: string
   cellId: string
+  side: "source" | "target"
+  /** "" on the source side. */
   targetLang: string
-  /** Null when the queued event deletes the translation. */
-  value: string | null
+  /**
+   * The queued text. Null when the queued event deletes the cell (or its
+   * translation); undefined when only the parked flag changed.
+   */
+  value?: string | null
+  /** A source cell created offline: its place in the file. */
+  sequenceIndex?: number
+  /** A queued park / unpark of a source cell. */
+  hidden?: boolean
 }
 
+const rowKey = (side: string, fileId: string, cellId: string, lane: string) =>
+  `${side}\u0000${laneCellKey(fileId, cellId, lane)}`
+
 /**
- * The latest queued translation per (file, cell, lane), oldest first so the
+ * The latest queued text per (side, file, cell, lane), oldest first so the
  * last write wins. Failed (refused) events are skipped, as the editor does.
  */
-function queuedTargets(store: Store<typeof schema>, projectId: string, fileId?: string): Map<string, QueuedTarget> {
+function queuedEdits(store: Store<typeof schema>, projectId: string, fileId?: string): Map<string, QueuedEdit> {
   const where = fileId ? { projectId, fileId } : { projectId }
   const queued = store.query(
     tables.eventQueue.select("id", "fileId", "cellId", "kind", "payload", "status", "createdAt").where(where),
@@ -115,53 +152,87 @@ function queuedTargets(store: Store<typeof schema>, projectId: string, fileId?: 
   const ordered = [...queued].sort(
     (a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   )
-  const out = new Map<string, QueuedTarget>()
+  const out = new Map<string, QueuedEdit>()
   for (const e of ordered) {
     if (e.status === "failed" || !e.fileId || !e.cellId) continue
-    const payload = (e.payload ?? {}) as { value?: unknown; targetLang?: unknown }
-    const targetLang = typeof payload.targetLang === "string" ? payload.targetLang : ""
-    let value: string | null
-    if (e.kind === "target.cell.commit" || e.kind === "target.cell.create") {
-      if (typeof payload.value !== "string") continue
-      value = payload.value
-    } else if (e.kind === "target.cell.delete") {
-      value = null
-    } else {
-      continue
+    const payload = (e.payload ?? {}) as {
+      value?: unknown
+      targetLang?: unknown
+      sequenceIndex?: unknown
+      hidden?: unknown
     }
-    out.set(laneCellKey(e.fileId, e.cellId, targetLang), { fileId: e.fileId, cellId: e.cellId, targetLang, value })
+    const side = e.kind.startsWith("source.") ? "source" : e.kind.startsWith("target.") ? "target" : null
+    if (!side) continue
+    const targetLang = side === "target" && typeof payload.targetLang === "string" ? payload.targetLang : ""
+    const key = rowKey(side, e.fileId, e.cellId, targetLang)
+    const prior = out.get(key)
+    const base = { fileId: e.fileId, cellId: e.cellId, side, targetLang } as const
+    const verb = e.kind.slice(side.length + 1)
+    if (verb === "cell.commit" || verb === "cell.create") {
+      if (typeof payload.value !== "string") continue
+      out.set(key, {
+        ...prior,
+        ...base,
+        value: payload.value,
+        ...(typeof payload.sequenceIndex === "number" ? { sequenceIndex: payload.sequenceIndex } : {}),
+      })
+    } else if (verb === "cell.delete") {
+      out.set(key, { ...base, value: null })
+    } else if (side === "source" && verb === "cell.visibility.set" && typeof payload.hidden === "boolean") {
+      // Park / unpark changes no text: keep any queued value, else the stored one.
+      out.set(key, { ...base, value: prior?.value, sequenceIndex: prior?.sequenceIndex, hidden: payload.hidden })
+    }
   }
   return out
 }
 
-/** The project's rows with queued translations laid over them. */
-function rowsWithQueue(stored: ReadonlyArray<Row>, queued: Map<string, QueuedTarget>): Row[] {
+/** The project's rows with queued edits laid over them. */
+function rowsWithQueue(stored: ReadonlyArray<Row>, queued: Map<string, QueuedEdit>): Row[] {
   if (queued.size === 0) return [...stored]
   const out: Row[] = []
   const seen = new Set<string>()
   const sourceOf = new Map<string, Row>()
   for (const row of stored) {
-    if (row.side === "source") {
-      sourceOf.set(cellKey(row.fileId, row.cellId), row)
-      out.push(row)
-      continue
-    }
-    const key = laneCellKey(row.fileId, row.cellId, row.targetLang)
-    const q = queued.get(key)
+    const key = rowKey(row.side, row.fileId, row.cellId, row.side === "source" ? "" : row.targetLang)
     seen.add(key)
-    if (!q) out.push(row)
-    else if (q.value !== null) out.push({ ...row, value: q.value })
+    const q = queued.get(key)
+    let next: Row | null = row
+    if (q) {
+      if (q.value === null) next = null
+      else {
+        next = { ...row }
+        if (q.value !== undefined) next.value = q.value
+        if (q.hidden !== undefined) next.hidden = q.hidden
+      }
+    }
+    if (!next) continue
+    if (next.side === "source") sourceOf.set(cellKey(next.fileId, next.cellId), next)
+    out.push(next)
   }
-  // A translation first written offline has no stored row yet.
-  for (const [key, q] of queued) {
-    if (seen.has(key) || q.value === null) continue
+  // A cell (or translation) first written offline has no stored row yet.
+  const created = [...queued].filter(([key, q]) => !seen.has(key) && typeof q.value === "string")
+  for (const [, q] of created.filter(([, q]) => q.side === "source")) {
+    const row: Row = {
+      fileId: q.fileId,
+      cellId: q.cellId,
+      side: "source",
+      targetLang: "",
+      value: q.value ?? null,
+      sequenceIndex: q.sequenceIndex ?? 0,
+      canonicalRef: null,
+      hidden: q.hidden ?? false,
+    }
+    sourceOf.set(cellKey(q.fileId, q.cellId), row)
+    out.push(row)
+  }
+  for (const [, q] of created.filter(([, q]) => q.side === "target")) {
     const source = sourceOf.get(cellKey(q.fileId, q.cellId))
     out.push({
       fileId: q.fileId,
       cellId: q.cellId,
       side: "target",
       targetLang: q.targetLang,
-      value: q.value,
+      value: q.value ?? null,
       sequenceIndex: source?.sequenceIndex ?? 0,
       canonicalRef: null,
       hidden: false,
@@ -183,9 +254,8 @@ export function searchOfflineProject(
   const limit = Math.min(MAX_LIMIT, Math.max(1, opts.limit ?? DEFAULT_LIMIT))
   const words = queryWords(q)
   const patternMode = opts.matchCase || opts.wholeWord || opts.useRegexp
-  if (!patternMode && !opts.phrase && words.length === 0) {
-    return { results: [], total: 0, totalIsLowerBound: false }
-  }
+  const matcher = compileMatcher(q, words, opts)
+  if (!matcher) return { results: [], total: 0, totalIsLowerBound: false }
 
   const where = opts.fileId ? { projectId, fileId: opts.fileId } : { projectId }
   const stored = store.query(
@@ -193,7 +263,10 @@ export function searchOfflineProject(
       .select("fileId", "cellId", "side", "targetLang", "value", "sequenceIndex", "canonicalRef", "hidden")
       .where(where),
   ) as ReadonlyArray<Row>
-  const rows = rowsWithQueue(stored, queuedTargets(store, projectId, opts.fileId))
+  const excluded = opts.excludeFileIds
+  const rows = rowsWithQueue(stored, queuedEdits(store, projectId, opts.fileId)).filter(
+    (row) => !excluded?.has(row.fileId),
+  )
 
   // Source rows carry the parked flag, the verse address and the order.
   const sources = new Map<string, Row>()
@@ -209,7 +282,7 @@ export function searchOfflineProject(
     if (!row.value) continue
     if (opts.side && row.side !== opts.side) continue
     if (sources.get(cellKey(row.fileId, row.cellId))?.hidden) continue
-    const matches = matchRow(row.value, q, words, opts)
+    const matches = matcher(row.value)
     if (matches.length > 0) hits.push({ row, matches })
   }
 

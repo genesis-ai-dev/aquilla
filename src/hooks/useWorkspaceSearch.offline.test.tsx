@@ -111,4 +111,78 @@ describe("useWorkspaceSearch offline fallback", () => {
       ["c1", "Let there be light", "Er zij licht"],
     ])
   })
+
+  it("does not answer from the downloaded copy when the server refuses the search", async () => {
+    vi.mocked(fetchProjectSearch).mockRejectedValue(Object.assign(new Error("forbidden"), { status: 403 }))
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const { result } = renderSearch()
+    await act(async () => { await result.current.search("licht") })
+    expect(result.current.results).toEqual([])
+    expect(result.current.loading).toBe(false)
+  })
+
+  it("still falls back on a server error that is not a refusal", async () => {
+    vi.mocked(fetchProjectSearch).mockRejectedValue(Object.assign(new Error("bad gateway"), { status: 502 }))
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const { result } = renderSearch()
+    await act(async () => { await result.current.search("licht") })
+    expect(result.current.results.map((r) => r.cellId)).toEqual(["c1"])
+  })
+
+  it("answers a passages search from the downloaded copy when connectivity is unknown and the server fails", async () => {
+    vi.mocked(fetchParallelPassages).mockImplementation(async (_q, opts, _getToken, onFailure) => {
+      for (const id of opts.projectIds) onFailure?.(id, new TypeError("Load failed"))
+      return { results: [], total: 0, totalIsLowerBound: false }
+    })
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const { result } = renderSearch()
+    await act(async () => { await result.current.searchParallelPassages("there be light", { side: "source" }) })
+    expect(result.current.results.map((r) => r.cellId)).toEqual(["c1"])
+  })
+
+  it("does not answer passages from the downloaded copy when the server refuses this project", async () => {
+    vi.mocked(fetchParallelPassages).mockImplementation(async (_q, opts, _getToken, onFailure) => {
+      for (const id of opts.projectIds) onFailure?.(id, Object.assign(new Error("forbidden"), { status: 403 }))
+      return { results: [], total: 0, totalIsLowerBound: false }
+    })
+    const { result } = renderSearch()
+    await act(async () => { await result.current.searchParallelPassages("there be light", { side: "source" }) })
+    expect(result.current.results).toEqual([])
+  })
+
+  it("marks an offline multi-project passages total as partial", async () => {
+    online.value = false
+    const { result } = renderSearch()
+    await act(async () => {
+      await result.current.searchParallelPassages("there be light", { side: "source", projectIds: ["p1", "p2"] })
+    })
+    expect(result.current.results.map((r) => r.cellId)).toEqual(["c1"])
+    expect(result.current.totalIsLowerBound).toBe(true)
+  })
+
+  it("searches without the copy when the store cannot even say it is ready", async () => {
+    online.value = false
+    vi.mocked(fetchProjectSearch).mockResolvedValue(serverPage)
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const { result } = renderSearch()
+    vi.spyOn(store, "query").mockImplementation(() => { throw new Error("store shut down") })
+    await act(async () => { await result.current.search("licht") })
+    expect(result.current).toMatchObject({ loading: false })
+    expect(result.current.results.map((r) => r.cellId)).toEqual(["s1"])
+  })
+
+  it("stops loading when the offline passages search throws", async () => {
+    online.value = false
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const { result } = renderSearch()
+    // The readiness check passes; the search itself then throws.
+    const real = store.query.bind(store)
+    let calls = 0
+    vi.spyOn(store, "query").mockImplementation(((...args: Parameters<typeof real>) => {
+      if (calls++ === 0) return real(...args)
+      throw new Error("store shut down")
+    }) as typeof store.query)
+    await act(async () => { await result.current.searchParallelPassages("there be light", { side: "source" }) })
+    expect(result.current).toMatchObject({ results: [], loading: false })
+  })
 })

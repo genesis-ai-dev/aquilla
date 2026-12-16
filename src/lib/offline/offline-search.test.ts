@@ -175,11 +175,43 @@ describe("searchOfflineProject", () => {
       const values = searchOfflineProject(store, "p1", "old", { side: "target" }).results.map((r) => r.value)
       expect(values).toEqual(["old"])
     })
+
+    it("lay source edits, deletes, creates and parking over the stored rows", () => {
+      pair("c1", 0, "teh light", "t1")
+      pair("c2", 1, "light again", "t2")
+      pair("c3", 2, "light once more", "t3")
+      queue("source.cell.commit", "c1", { value: "the light" }, 1)
+      queue("source.cell.delete", "c2", {}, 2)
+      queue("source.cell.visibility.set", "c3", { hidden: true }, 3)
+      queue("source.cell.create", "c4", { value: "new light", sequenceIndex: 9 }, 4)
+      expect(searchOfflineProject(store, "p1", "teh").results).toEqual([])
+      expect(ids(searchOfflineProject(store, "p1", "light", { side: "source" }))).toEqual(["c1:source", "c4:source"])
+    })
+  })
+
+  it("leaves excluded files out before cutting the page, so they cannot crowd out real hits", () => {
+    for (let i = 0; i < 5; i++) seed({ fileId: "cues", cellId: `q${i}`, side: "source", value: "light light light", sequenceIndex: i })
+    pair("c1", 0, "light", "t")
+    const page = searchOfflineProject(store, "p1", "light", { limit: 2, excludeFileIds: new Set(["cues"]) })
+    expect(ids(page)).toEqual(["c1:source"])
+    expect(page.total).toBe(1)
   })
 
   it("matches a phrase as one run of words", () => {
     pair("c1", 0, "s", "let there be light")
     pair("c2", 1, "s", "light there be")
     expect(ids(searchOfflineProject(store, "p1", "there be light", { phrase: true }))).toEqual(["c1:target"])
+  })
+
+  it("matches a phrase across punctuation and spacing, as phraseto_tsquery does", () => {
+    pair("c1", 0, "s", "Let there be light, and there was light")
+    pair("c2", 1, "s", "light\n and  dark")
+    pair("c3", 2, "s", "lightand")
+    expect(ids(searchOfflineProject(store, "p1", "Light and", { phrase: true }))).toEqual(["c1:target", "c2:target"])
+  })
+
+  it("returns nothing for an all-punctuation phrase", () => {
+    pair("c1", 0, "s", "Wait... what?!")
+    expect(searchOfflineProject(store, "p1", "...", { phrase: true }).results).toEqual([])
   })
 })

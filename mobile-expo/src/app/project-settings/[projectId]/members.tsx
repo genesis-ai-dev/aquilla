@@ -190,8 +190,8 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
     const place = g.path[g.path.length - 1]?.name ?? 'there'
     choice.open(
       {
-        title: `Remove ${displayName(m.username)} from ${place}?`,
-        sub: g.grant.type === 'org' ? 'They lose every project in the organization' : g.grant.type === 'team' ? 'They lose what the team gave them' : 'They lose this language',
+        title: `Remove ${displayName(m.username)}’s way in?`,
+        sub: g.grant.type === 'org' ? `Out of ${place} and all its projects` : g.grant.type === 'team' ? `Out of the team ${place}` : `No more ${place}`,
         options: [{ key: 'keep', label: 'Keep it' }, { key: 'remove', label: 'Remove' }],
       },
       async (k) => {

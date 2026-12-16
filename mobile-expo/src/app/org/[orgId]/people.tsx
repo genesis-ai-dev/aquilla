@@ -176,7 +176,7 @@ function PersonSheet({ sheetRef, orgId, userId }: { sheetRef: React.RefObject<Bo
     if (!m) return
     const place = g.path[g.path.length - 1]?.name ?? 'there'
     choice.open(
-      { title: `Remove ${displayName(m.username)} from ${place}?`, sub: g.grant.type === 'org' ? 'They lose the organization and every project in it' : 'They lose what this gave them', options: [{ key: 'keep', label: 'Keep it' }, { key: 'remove', label: 'Remove' }] },
+      { title: `Remove ${displayName(m.username)}’s way in?`, sub: g.grant.type === 'org' ? `Out of ${place} and all its projects` : `Out of ${place}`, options: [{ key: 'keep', label: 'Keep it' }, { key: 'remove', label: 'Remove' }] },
       async (k) => {
         if (k !== 'remove') return
         if (!session.canReach) return notify('Removing access needs a connection; nothing was changed.')

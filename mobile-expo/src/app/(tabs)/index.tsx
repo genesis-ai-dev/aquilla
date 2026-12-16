@@ -620,7 +620,7 @@ function ProjectMenu({ sheetRef, projectId, onAssign, onDismissed }: { sheetRef:
     router.push({ pathname: '/project/[id]', params: { id: x.id } })
   }
   const archive = () =>
-    choice.open({ title: `Archive ${x.name}?`, sub: 'It leaves everyone’s Home and turns read-only; a Maintainer can restore it', options: [{ key: 'keep', label: 'Keep it' }, { key: 'archive', label: 'Archive it' }] }, async (k) => {
+    choice.open({ title: `Archive ${x.name}?`, sub: 'It turns read-only; Maintainers can restore it', options: [{ key: 'keep', label: 'Keep it' }, { key: 'archive', label: 'Archive it' }] }, async (k) => {
       if (k !== 'archive') return
       if (!session.canReach) return notify('Archiving needs a connection; nothing was changed.')
       try {

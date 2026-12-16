@@ -9,7 +9,8 @@ import { BookOpen, Calendar, CheckCheck, FolderOpen, Languages, Pencil, User } f
 import { useEffect, useState, type RefObject } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { quickDeadlines, type AssignKind, type Lane } from '../../data/manage'
-import { atLeast, ROLE_NAME } from '../../data/server'
+import { roleLevel } from '../../data/admin'
+import { atLeast, ROLE_NAME, ROLE_ORDER } from '../../data/server'
 import { useSession } from '../../state/app'
 import { Group, Hint, Row } from '../rows'
 import { useDatePick } from '../settings/DatePick'
@@ -48,7 +49,13 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
   useEffect(() => setChapters([]), [fileId])
 
   const project = pid ? session.projectById(pid) : undefined
-  const lead = !!project && atLeast(project.role, 'project_lead')
+  const leadRole = !!project && atLeast(project.role, 'project_lead')
+  // The organization's floor for handing out work (orgPolicy.assignmentMinRole on the project's settings), so a lead
+  // in an organization that keeps it for Maintainers is told before filling the form, not after
+  const assignFloor = useLoad(`assign-floor:${pid ?? ''}`, () => (pid && leadRole ? session.server.admin.settings(pid).then((r) => r.orgPolicy?.assignmentMinRole ?? roleLevel('project_lead')) : Promise.resolve(roleLevel('project_lead'))))
+  const floorLevel = assignFloor.data ?? (assignFloor.error ? roleLevel('project_lead') : undefined)
+  const lead = leadRole && floorLevel !== undefined && roleLevel(project.role) >= floorLevel
+  const floorName = floorLevel !== undefined ? (ROLE_ORDER[floorLevel / 100 - 1] ?? 'project_lead') : 'project_lead'
   const choosable = session.projects.filter((x) => !x.archived && (!orgId || x.orgId === orgId) && atLeast(x.role, 'project_lead'))
   const members = useLoad(`assign-people:${pid ?? ''}`, () => (pid && lead ? session.server.admin.members(pid) : Promise.resolve([])))
   const lanes = useLoad(`assign-lanes:${pid ?? ''}`, () => (pid && lead ? session.server.manage.lanes(pid) : Promise.resolve([] as Lane[])))
@@ -151,7 +158,10 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
             />
           </Group>
         ) : null}
-        {!onChapters && project && !lead ? <Hint>{`Project leads and up hand out work. You are ${ROLE_NAME[project.role].toLowerCase()} here.`}</Hint> : null}
+        {!onChapters && project && leadRole && floorLevel === undefined ? <Hint>Checking who hands out work here…</Hint> : null}
+        {!onChapters && project && !lead && (!leadRole || floorLevel !== undefined) ? (
+          <Hint>{`${leadRole ? 'This organization keeps handing out work for ' : ''}${ROLE_NAME[floorName as keyof typeof ROLE_NAME]}s and up${leadRole ? '.' : ' hand out work.'} You are ${ROLE_NAME[project.role].toLowerCase()} here.`}</Hint>
+        ) : null}
         {!onChapters && project && lead ? (
           <>
             <Group label="Work">

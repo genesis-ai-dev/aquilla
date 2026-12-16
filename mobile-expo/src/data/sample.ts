@@ -208,7 +208,8 @@ export function makeSampleProject(now: number = Date.now()): ProjectData {
     { id: 'kjv', name: 'King James Version', language: 'English', verses: kjvVerses, sizeBytes: 4_400_000 },
     { id: 'orrin-old', name: 'Orrin Old Version (made-up)', language: 'Orrin', sizeBytes: 180_000 },
   ]
-  return { id: 'sample', name: 'Bible · Orrin (sample)', people: SAMPLE_PEOPLE, files: { [fileId]: file }, chapters, lines, otherBibles }
+  // The sample opens line editing to Maintainers (a real project sets it in Project settings: Edit lines)
+  return { id: 'sample', name: 'Bible · Orrin (sample)', people: SAMPLE_PEOPLE, files: { [fileId]: file }, chapters, lines, otherBibles, policy: { cellEditingFloor: 'maintainer' } }
 }
 
 /** The made-up "Orrin Old Version": what a download would bring, made by the same rule with words swapped. */

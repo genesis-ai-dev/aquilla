@@ -11,7 +11,8 @@
 
 import { spanOf, cellLabel, commentFromRecord, commentSig, fromWireMentions, mentionsUser, eventsFor, fileFromRows, lineIdOf, plain, splitLineId, type CellRow, type CommentRecord, type FileMeta, type ServerCell } from './cells'
 import { checkConnection, hash53, jwtClaims, onReach, request, stableId, uuidv7, within } from './net'
-import { HttpAdmin } from './admin'
+import { HttpAdmin, type ProjectSettings } from './admin'
+import { withOrgMediaDefaults } from '../../../db/shared/media-setting-defaults'
 import { HttpOrg } from './org'
 import { HttpManage } from './manage'
 import { ServerAgent } from './agentApi'
@@ -613,11 +614,11 @@ export class HttpServer implements AppServer {
     // and the project's rules. Neither holds the list up for long: either can come in on the next sync.
     const [members, settings] = await Promise.all([
       within(this.admin.members(projectId), 15_000).catch(() => []),
-      within(this.admin.settings(projectId), 15_000).then((r) => r.settings).catch(() => undefined),
+      within(this.admin.settings(projectId), 15_000).catch(() => undefined),
     ])
     for (const m of members) if (m.username !== this.username) people.set(m.username, { id: m.username, name: m.username, role: m.role })
     data.people = [...people.values()]
-    data.policy = rulesFrom(rec.data, settings).policy
+    data.policy = rulesFrom(rec.data, settings?.settings, settings).policy
     const state: ServerState = { cells: {}, cursors: {}, files: [], commentsSeen: [] }
     storage?.set(SERVER_STATE_KEY, JSON.stringify(state))
     onProgress?.({ done: 1, total: 1, what: '' })
@@ -637,9 +638,9 @@ export class HttpServer implements AppServer {
   async projectRules(projectId: string): Promise<ProjectRules> {
     const [rec, settings] = await Promise.all([
       request<WireProject & { commentCreateMinRole?: number; commentResolveMinRole?: number }>(`${this.identityBase}/api/v2/projects/${encodeURIComponent(projectId)}`, { token: this.token }),
-      this.admin.settings(projectId).then((r) => r.settings).catch(() => undefined),
+      this.admin.settings(projectId).catch(() => undefined),
     ])
-    return rulesFrom(rec.data, settings)
+    return rulesFrom(rec.data, settings?.settings, settings)
   }
 
   /** The website's agent for one project, signed in as this person. */
@@ -685,17 +686,27 @@ export function validationRefusal(reason: string | undefined): string {
   return reason ? `${reason}.` : 'it could not be applied.'
 }
 
+const tierOf = <T extends string>(v: unknown, allowed: readonly T[]) => (typeof v === 'string' && (allowed as readonly string[]).includes(v) ? (v as T) : undefined)
+
 /**
  * The project's rules from its record (my role, the comment floors) and its settings (source text, milestone and
  * label tiers; the text and audio validation gates, which the server checks per event). Absent = unrestricted, as
  * the server reads them; the audio keys never fall back to the text ones.
  */
-export function rulesFrom(rec: { role?: { level: number; name: string }; commentCreateMinRole?: number; commentResolveMinRole?: number }, settings: Record<string, unknown> | undefined): ProjectRules {
-  const s = settings ?? {}
+export function rulesFrom(rec: { role?: { level: number; name: string }; commentCreateMinRole?: number; commentResolveMinRole?: number }, settings: Record<string, unknown> | undefined, inherited?: Omit<ProjectSettings, 'settings' | 'version'>): ProjectRules {
+  // A media key the project doesn't set follows its organization's default (the timing lock, who adds lines)
+  const s = withOrgMediaDefaults(settings ?? {}, inherited?.orgMediaDefaults ?? {}) ?? {}
   const policy: ProjectPolicy = {}
+  const org = inherited?.orgPolicy
+  if (typeof org?.exportMinRole === 'number') policy.exportMinRole = org.exportMinRole
+  if (typeof org?.assignmentMinRole === 'number') policy.assignmentMinRole = org.assignmentMinRole
+  const importFloor = inherited?.importFloor?.effective ?? org?.importMinRole
+  if (typeof importFloor === 'number') policy.importMinRole = importFloor
+  const editing = tierOf(s.cellEditingFloor, ['none', 'commenter', 'reviewer', 'contributor', 'project_lead', 'maintainer'] as const)
+  if (editing) policy.cellEditingFloor = editing
   if (typeof rec.commentCreateMinRole === 'number') policy.commentCreateMinRole = rec.commentCreateMinRole
   if (typeof rec.commentResolveMinRole === 'number') policy.commentResolveMinRole = rec.commentResolveMinRole
-  const tier = <T extends string>(v: unknown, allowed: readonly T[]) => (typeof v === 'string' && (allowed as readonly string[]).includes(v) ? (v as T) : undefined)
+  const tier = tierOf
   const label = tier(s.cellLabelFloor, ['project_lead', 'maintainer'] as const)
   const milestone = tier(s.milestoneFloor, ['project_lead', 'maintainer'] as const)
   const source = tier(s.sourceTextFloor, ['contributor', 'project_lead', 'maintainer'] as const)

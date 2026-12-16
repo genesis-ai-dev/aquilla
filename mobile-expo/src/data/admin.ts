@@ -20,7 +20,18 @@ import type { Role } from './types'
 export type Member = { userId: string; username: string; email?: string; role: Role; source?: string; isMe?: boolean }
 export type InviteLink = { token: string; role: Role; email?: string | null; createdAt?: string; expiresAt?: string | null }
 export type PinLink = { token: string; userId: string; username: string; role: Role; expiresAt: string; pin?: string; revoked?: boolean }
-export type ProjectSettings = { settings: Record<string, unknown>; version: number }
+/**
+ * A project's settings as the identity worker sends them, with what the project inherits from its organization (the
+ * website's useProjectSettings reads the same response): the org policy (export, import and assignment floors), the
+ * import floor the project enforces, and the org's media defaults (timing lock, who adds and removes lines).
+ */
+export type ProjectSettings = {
+  settings: Record<string, unknown>
+  version: number
+  orgPolicy?: { exportMinRole?: number | null; importMinRole?: number; assignmentMinRole?: number; allowSelfAssignment?: boolean }
+  importFloor?: { org: number; project: number | null; effective: number }
+  orgMediaDefaults?: Record<string, unknown>
+}
 
 export interface AdminApi {
   members(projectId: string): Promise<Member[]>
@@ -113,8 +124,14 @@ export class HttpAdmin implements AdminApi {
   }
 
   async settings(projectId: string): Promise<ProjectSettings> {
-    const r = await this.req<{ settings?: Record<string, unknown>; version?: number }>(`/api/v2/projects/${encodeURIComponent(projectId)}/settings`)
-    return { settings: r.data.settings ?? {}, version: r.data.version ?? 0 }
+    const r = await this.req<Omit<ProjectSettings, 'settings' | 'version'> & { settings?: Record<string, unknown>; version?: number }>(`/api/v2/projects/${encodeURIComponent(projectId)}/settings`)
+    return {
+      settings: r.data.settings ?? {},
+      version: r.data.version ?? 0,
+      ...(r.data.orgPolicy ? { orgPolicy: r.data.orgPolicy } : {}),
+      ...(r.data.importFloor ? { importFloor: r.data.importFloor } : {}),
+      ...(r.data.orgMediaDefaults ? { orgMediaDefaults: r.data.orgMediaDefaults } : {}),
+    }
   }
 
   async saveSettings(projectId: string, settings: Record<string, unknown>, version: number): Promise<ProjectSettings> {

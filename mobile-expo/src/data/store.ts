@@ -253,8 +253,14 @@ export class ProjectStore {
     return this.data.people.find((p) => p.id === id)
   }
 
-  can(action: Action) {
-    return can(this.me.role, action, this.data.policy, this.meId)
+  /** `lineId`: for a per-line rule (the timing lock leaves a line someone added by hand movable). */
+  can(action: Action, lineId?: string) {
+    return can(this.me.role, action, this.data.policy, this.meId, this.factsOf(lineId))
+  }
+
+  private factsOf(lineId: string | undefined) {
+    const line = lineId ? this.data.lines[lineId] : undefined
+    return line ? { userAdded: !!line.userAdded || !!line.splitFrom } : undefined
   }
 
   /** The translation lane a file's lines sync in (any file's, without one), when the server said. */
@@ -291,9 +297,10 @@ export class ProjectStore {
   }
 
   /** The (i) text for something I can't do, naming people who can. */
-  whyNot(action: Action) {
-    const who = this.data.people.filter((p) => p.id !== this.meId && can(p.role, action, this.data.policy)).map((p) => p.name)
-    return whyNot(action, who, this.data.policy, this.meId)
+  whyNot(action: Action, lineId?: string) {
+    const facts = this.factsOf(lineId)
+    const who = this.data.people.filter((p) => p.id !== this.meId && can(p.role, action, this.data.policy, undefined, facts)).map((p) => p.name)
+    return whyNot(action, who, this.data.policy, this.meId, facts)
   }
 
   /** The project's rules from the server (opened, and each sync): my role and the floors that grey actions. */
@@ -919,7 +926,7 @@ export class ProjectStore {
    * overlapping a neighbour is allowed.
    */
   setTimes(lineId: string, startMs: number, endMs: number): Result {
-    if (!this.can('retime')) return { ok: false, reason: this.whyNot('retime') }
+    if (!this.can('retime', lineId)) return { ok: false, reason: this.whyNot('retime', lineId) }
     const line = this.mustLine(lineId)
     if (line.startMs === undefined || line.endMs === undefined) return { ok: false, reason: 'This line has no times to change.' }
     const s = Math.round(startMs)
@@ -966,6 +973,7 @@ export class ProjectStore {
       commentsResolved: false,
       history: [],
       isHidden: false,
+      userAdded: true,
       rev: 0,
     }
     this.data.lines[id] = added

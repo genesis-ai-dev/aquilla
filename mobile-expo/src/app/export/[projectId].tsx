@@ -95,6 +95,9 @@ function Export({ store, name, startFile }: { store: ProjectStore; name: string;
   const chosen = FORMATS.find((f) => f.id === format)
   const moreInfo = moreFormat(more)
   const wholeOk = scope === 'file' || (chosen?.whole ?? false)
+  // The organization's export floor (the website's canExport); the file as uploaded is the server's own copy, which
+  // needs Maintainer unless the organization lowered the floor (canDownloadOriginals)
+  const exportWhy = !store.can('export') ? store.whyNot('export') : isMore && moreInfo.server && !store.can('downloadOriginal') ? store.whyNot('downloadOriginal') : undefined
   const inScope = scope === 'file' ? [file.id] : files.map((f) => f.id)
 
   // Each file's lines come down after the file list: the ones this export needs are asked for now
@@ -172,6 +175,7 @@ function Export({ store, name, startFile }: { store: ProjectStore; name: string;
       setFormat('more')
     })
   const share = async () => {
+    if (exportWhy) return notify(exportWhy)
     if (isMore) return shareMore()
     if (!made || sharing) return
     setSharing(true)
@@ -247,17 +251,18 @@ function Export({ store, name, startFile }: { store: ProjectStore; name: string;
         {isMore && scope === 'project' ? <Hint icon={Info}>More formats are made one file at a time on a phone. Choose This file.</Hint> : null}
         {isMore && scope === 'file' && (moreInfo.server || moreInfo.timed) && !session.canReach && session.server.kind === 'http' ? <Hint icon={CloudOff}>{moreInfo.server ? 'The server makes this one: it needs a connection.' : 'Subtitle timings come from the server: this needs a connection.'}</Hint> : null}
         {failed && failed.kind === 'failed' ? <Hint icon={CloudOff}>{failed.message}</Hint> : null}
+        {exportWhy ? <Hint icon={Info}>{exportWhy}</Hint> : null}
       </ScrollBody>
       <View className="flex-row border-t border-border bg-background px-4 pt-3" style={{ paddingBottom: insets.bottom + 12 }}>
         {isMore ? (
-          <Button size="lg" className="flex-1" isDisabled={sharing || loading || !!failed || scope === 'project'} onPress={() => void share()}>
+          <Button size="lg" className="flex-1" isDisabled={sharing || loading || !!failed || scope === 'project' || !!exportWhy} onPress={() => void share()}>
             {loading || sharing ? <Spinner size="sm" /> : <Icon icon={Share2} size={18} tone="accent-foreground" />}
-            <Button.Label>{loading ? 'Getting the lines…' : sharing ? 'Making the file…' : scope === 'project' ? 'Choose This file' : `Share as ${moreInfo.ext.toUpperCase()}`}</Button.Label>
+            <Button.Label>{exportWhy ? 'Export isn’t open to your role' : loading ? 'Getting the lines…' : sharing ? 'Making the file…' : scope === 'project' ? 'Choose This file' : `Share as ${moreInfo.ext.toUpperCase()}`}</Button.Label>
           </Button>
         ) : (
-          <Button size="lg" className="flex-1" isDisabled={!made || sharing} onPress={() => void share()}>
+          <Button size="lg" className="flex-1" isDisabled={!made || sharing || !!exportWhy} onPress={() => void share()}>
             {loading || sharing ? <Spinner size="sm" /> : <Icon icon={Share2} size={18} tone="accent-foreground" />}
-            <Button.Label>{loading ? 'Getting the lines…' : made ? `Share about ${sizeWords(bytes)}` : failed ? 'Lines not on this phone' : 'Choose another format'}</Button.Label>
+            <Button.Label>{exportWhy ? 'Export isn’t open to your role' : loading ? 'Getting the lines…' : made ? `Share about ${sizeWords(bytes)}` : failed ? 'Lines not on this phone' : 'Choose another format'}</Button.Label>
           </Button>
         )}
       </View>

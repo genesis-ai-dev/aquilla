@@ -36,7 +36,7 @@ export function useSetupRights(fileId: string) {
   const names = noServer ?? (rank >= ROLE.MAINTAINER ? undefined : 'Track names and colours are set by Maintainers.')
   const structure = names ?? (trackEditing ? undefined : 'This project doesn’t allow adding, moving or removing tracks. A Maintainer can turn on track editing in Project settings.')
   const film = noServer ?? (rank >= ROLE.PROJECT_LEAD ? undefined : 'The film is linked by Project leads and up.')
-  const lines = noServer ?? (store.can('changeLines') ? undefined : store.whyNot('changeLines'))
+  const lines = noServer ?? (store.can('importSource') ? undefined : store.whyNot('importSource'))
   return { names, structure, film, lines, fileId }
 }
 

@@ -134,7 +134,9 @@ export default function ProjectSettings() {
   }
 
   const deadline = x.settings && 'deadline' in x.settings.settings ? (x.settings.settings.deadline as string | null) : (project?.deadline ?? null)
-  const editFloor = get<Role | 'none' | 'commenter'>('cellEditingFloor', 'contributor')
+  // Unset follows the organization's default; unset there too = no one adds or removes lines (the website's reading)
+  const orgEditFloor = x.settings?.orgMediaDefaults?.cellEditingFloor
+  const editFloor = get<Role | 'none' | 'commenter'>('cellEditingFloor', typeof orgEditFloor === 'string' ? (orgEditFloor as Role | 'none') : 'none')
   const commentFloor = roleAtLevel(get('commentCreateMinRole', 200), 'commenter')
   const resolveFloor = roleAtLevel(get('commentResolveMinRole', 400), 'contributor')
   const named = get<string[]>('validationNamedUsers', [])
@@ -202,7 +204,7 @@ export default function ProjectSettings() {
     {
       title: 'Who can do what',
       rows: [
-        ['Edit lines', <Row key="edit" icon={Pencil} title="Edit lines" right={`${ROLE_NAME[(editFloor === 'none' ? 'viewer' : editFloor) as Role]} and up`} next={!locked} disabledWhy={locked} onPress={() => pickRole('Who can edit lines', editFloor as Role, ['commenter', 'reviewer', 'contributor', 'project_lead', 'maintainer'], (r) => set('cellEditingFloor', r, `${ROLE_NAME[r]}s and up edit lines now.`))} />],
+        ['Edit lines', <Row key="edit" icon={Pencil} title="Edit lines" right={editFloor === 'none' ? 'No one' : `${ROLE_NAME[editFloor as Role]} and up`} next={!locked} disabledWhy={locked} onPress={() => pickRole('Who can edit lines', (editFloor === 'none' ? undefined : editFloor) as Role, ['commenter', 'reviewer', 'contributor', 'project_lead', 'maintainer'], (r) => set('cellEditingFloor', r, `${ROLE_NAME[r]}s and up edit lines now.`))} />],
         ['Write comments', <Row key="comment" icon={MessageSquare} title="Comment" right={`${ROLE_NAME[commentFloor]} and up`} next={!locked} disabledWhy={locked} onPress={() => pickRole('Who can comment', commentFloor, ['viewer', 'commenter', 'reviewer', 'contributor'], (r) => set('commentCreateMinRole', levelOf(r), `${ROLE_NAME[r]}s and up comment now.`))} />],
         ['Resolve comments', <Row key="resolve" icon={BadgeCheck} title="Resolve threads" sub="And whoever started one" right={`${ROLE_NAME[resolveFloor]} and up`} next={!locked} disabledWhy={locked} onPress={() => pickRole('Who can resolve threads', resolveFloor, ['commenter', 'reviewer', 'contributor', 'project_lead', 'maintainer'], (r) => set('commentResolveMinRole', levelOf(r), `${ROLE_NAME[r]}s and up resolve threads now.`))} />],
       ],

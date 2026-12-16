@@ -153,7 +153,7 @@ function ImportFlow({ store, projectId, startFile, onSub }: { store: ProjectStor
 
   const kinds = importKinds({
     sample: session.server.kind === 'sample',
-    changeLinesWhy: store.can('changeLines') ? undefined : store.whyNot('changeLines'),
+    importSourceWhy: store.can('importSource') ? undefined : store.whyNot('importSource'),
     editTranslationWhy: store.can('editTranslation') ? undefined : store.whyNot('editTranslation'),
     canRecord: !!session.audio?.canRecord,
   })

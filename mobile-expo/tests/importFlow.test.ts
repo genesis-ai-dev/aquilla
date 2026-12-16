@@ -16,7 +16,7 @@ describe('step What', () => {
     expect(kinds[0]!.why).toContain('sample')
     expect(chosenKind(kinds, 'source')!.key).toBe('translation')
     expect(chosenKind(kinds, 'recordings')!.key).toBe('recordings')
-    const viewer = importKinds({ sample: false, changeLinesWhy: 'no', editTranslationWhy: 'no', canRecord: false })
+    const viewer = importKinds({ sample: false, importSourceWhy: 'no', editTranslationWhy: 'no', canRecord: false })
     expect(chosenKind(viewer, 'translation')).toBeUndefined()
     expect(viewer[2]!.why).toBe('Adding recordings needs Contributor or above.')
   })

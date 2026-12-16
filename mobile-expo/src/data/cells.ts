@@ -223,6 +223,7 @@ export function fileFromRows(meta: FileMeta, rows: CellRow[], comments: CommentR
       isHidden: !!source?.hidden,
       ...(cellLabel(source) ? { label: cellLabel(source) } : {}),
       ...(castName(source, target) ? { speaker: castName(source, target) } : {}),
+      ...((source?.metadata?.aquillaOrigin as { kind?: unknown } | undefined)?.kind === 'user-insert' ? { userAdded: true as const } : {}),
       ...spanOf(source, target),
       rev: 1,
     }

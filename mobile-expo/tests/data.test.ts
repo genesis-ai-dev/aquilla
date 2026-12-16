@@ -201,7 +201,13 @@ describe('roles', () => {
     expect(store.can('setLabel')).toBe(false)
     expect(store.setLabel('ps1.1', 'x').ok).toBe(false)
     store.setRole(SAMPLE_ME, 'owner')
+    // Adding and removing lines follows the project's own tier (the website's canEditCells): unset = no one
+    expect(store.can('changeLines')).toBe(false)
+    expect(store.whyNot('changeLines')).toContain('lets no one add, remove or split lines')
+    store.project.policy = { cellEditingFloor: 'project_lead' }
     expect(store.can('changeLines')).toBe(true)
+    store.setRole(SAMPLE_ME, 'contributor')
+    expect(store.can('changeLines')).toBe(false)
   })
 
   test('resolving a thread someone else opened needs a contributor; your own needs only a commenter', () => {

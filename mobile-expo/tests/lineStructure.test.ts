@@ -190,7 +190,7 @@ const ids = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `
 function open(server: FakeSync, targetLanguage = 'es') {
   const meta = { fileId: 'f1', name: 'Notes', sourceLanguage: 'en', targetLanguage }
   const part = fileFromRows(meta, server.cellRows(), [])
-  const data: ProjectData = { id: 'p1', name: 'P', people: [{ id: 'dev', name: 'dev', role: 'maintainer' }], files: { f1: part.file }, chapters: part.chapters, lines: part.lines, otherBibles: [], policy: {} } as ProjectData
+  const data: ProjectData = { id: 'p1', name: 'P', people: [{ id: 'dev', name: 'dev', role: 'maintainer' }], files: { f1: part.file }, chapters: part.chapters, lines: part.lines, otherBibles: [], policy: { cellEditingFloor: 'maintainer' } } as ProjectData
   const http = new HttpServer('http://id', 'http://sync', 'Test')
   http.resume({ account: { id: '1', username: 'dev', email: '', name: 'Dev' }, token: 'jwt', server: 'http://id', syncBase: 'http://sync' })
   const storage = new MemoryStorage()

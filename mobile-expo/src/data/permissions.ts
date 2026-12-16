@@ -8,7 +8,7 @@
 // One table: each phone action is the website event it sends, plus the project tier on top where the website has
 // one.
 
-import { canPerform, commentFloorsFrom, FOREIGN_COMMENT_ROLE, ROLE } from '@/lib/sync/role-policy'
+import { canDownloadOriginals, canImportSourceFiles, canPerform, commentFloorsFrom, FOREIGN_COMMENT_ROLE, importDenialFloor, resolveExportFloor, ROLE } from '@/lib/sync/role-policy'
 import { canSetMilestones } from '@/lib/milestone-gate'
 import { effectiveSourceTextFloor } from '../../../db/shared/source-text-floor'
 import type { ProjectPolicy, Role } from './types'
@@ -40,9 +40,24 @@ export type Action =
   | 'replace'
   /** Edit a timed line's start and end (Edit timestamps). */
   | 'retime'
+  /** Export a file (the organization's export floor; none set = everyone). */
+  | 'export'
+  /** The server's copy of the file as it was uploaded (USFM, as uploaded): the export floor, Maintainer when unset. */
+  | 'downloadOriginal'
+  /** Bring a new source file into the project (file.create, raised by the organization's and project's import floor). */
+  | 'importSource'
+
+/** No role reaches it: the project lets no one add or remove lines. */
+const NOBODY = ROLE.OWNER + 1
+
+/** The project's line-editing tier as a role level (the website's resolveCellEditingFloor); none or unset = no one. */
+const CELL_EDITING_LEVEL: Record<string, number> = { commenter: ROLE.COMMENTER, reviewer: ROLE.REVIEWER, contributor: ROLE.CONTRIBUTOR, project_lead: ROLE.PROJECT_LEAD, maintainer: ROLE.MAINTAINER }
+
+/** What a per-line rule needs to know about the line: a person added it by hand (its origin is user-insert). */
+export type LineFacts = { userAdded?: boolean }
 
 /** The lowest role level that may do it on this project. */
-function floor(action: Action, policy: ProjectPolicy | undefined): { kind: string; level: number } {
+function floor(action: Action, policy: ProjectPolicy | undefined, line?: LineFacts): { kind: string; level: number } {
   const p = policy ?? {}
   const comments = commentFloorsFrom(p)
   const atLeast = (kind: string, tier: number) => ({ kind, level: tier })
@@ -63,19 +78,28 @@ function floor(action: Action, policy: ProjectPolicy | undefined): { kind: strin
     case 'hideLine':
       return atLeast('source.cell.visibility.set', effectiveSourceTextFloor(p.sourceTextFloor, undefined))
     case 'changeLines':
-      // The desktop's default line-editing tier
-      return atLeast('source.cell.create', ROLE.MAINTAINER)
+      // The project's own "who can add and remove lines" tier, else its organization's default; unset = no one (the
+      // website's canEditCells, with the static source.cell.create floor underneath)
+      return atLeast('source.cell.create', CELL_EDITING_LEVEL[p.cellEditingFloor ?? ''] ?? NOBODY)
     case 'setLabel':
       return atLeast('cell.label.set', p.cellLabelFloor === 'project_lead' ? ROLE.PROJECT_LEAD : ROLE.MAINTAINER)
     case 'setMilestone':
       return atLeast('file.milestone.set', p.milestoneFloor === 'project_lead' ? ROLE.PROJECT_LEAD : ROLE.MAINTAINER)
     case 'assignWork':
-      return atLeast('assignment.create', ROLE.PROJECT_LEAD)
+      // The organization's floor for handing out work (assignmentMinRole), Project lead when it set none
+      return atLeast('assignment.create', p.assignmentMinRole ?? ROLE.PROJECT_LEAD)
     case 'deleteFile':
       return atLeast('file.delete', ROLE.PROJECT_LEAD)
     case 'retime':
-      // The timing lock (sync-worker timing-authority.ts): locked unless the project says false outright
-      return atLeast('cell.retime', p.timingLocked === false ? ROLE.CONTRIBUTOR : ROLE.MAINTAINER)
+      // The timing lock (sync-worker timing-authority.ts): locked unless the project (or its organization's default)
+      // says false outright. A line someone added by hand has no imported timing to protect: the lock leaves it alone.
+      return atLeast('cell.retime', p.timingLocked === false || line?.userAdded ? ROLE.CONTRIBUTOR : ROLE.MAINTAINER)
+    case 'export':
+      return atLeast('', p.exportMinRole ?? 0)
+    case 'downloadOriginal':
+      return atLeast('', resolveExportFloor(p.exportMinRole))
+    case 'importSource':
+      return atLeast('file.create', importDenialFloor(p.importMinRole))
   }
 }
 
@@ -98,20 +122,27 @@ const ROLE_NAME: Record<number, string> = {
 }
 
 /** `who` is the person's username: the project's named validators (check 2) need it. */
-export function can(role: Role, action: Action, policy?: ProjectPolicy, who?: string): boolean {
+/** `line`: the line a per-line rule is asked about (the timing lock leaves lines added by hand movable). */
+export function can(role: Role, action: Action, policy?: ProjectPolicy, who?: string, line?: LineFacts): boolean {
   const level = RANK[role]
-  const f = floor(action, policy)
+  const f = floor(action, policy, line)
   if (action === 'setMilestone') return canSetMilestones({ roleLevel: level, milestoneFloor: policy?.milestoneFloor })
   if (action === 'validate' && !onNamedList(policy?.validationNamedUsers, who)) return false
-  return canPerform(f.kind, level) && level >= f.level
+  if (action === 'importSource') return canImportSourceFiles(level, policy?.importMinRole)
+  if (action === 'downloadOriginal') return canDownloadOriginals(level, policy?.exportMinRole)
+  return (f.kind === '' || canPerform(f.kind, level)) && level >= f.level
 }
 
 /** The (i) text on a greyed item: why, and who can. */
-export function whyNot(action: Action, whoCan: string[], policy?: ProjectPolicy, me?: string): string {
+export function whyNot(action: Action, whoCan: string[], policy?: ProjectPolicy, me?: string, line?: LineFacts): string {
   if (action === 'validate' && !onNamedList(policy?.validationNamedUsers, me)) {
     return `On this project only its named validators validate: ${policy!.validationNamedUsers!.join(', ')}.`
   }
-  const level = floor(action, policy).level
+  const level = floor(action, policy, line).level
+  if (action === 'changeLines' && level === NOBODY) {
+    return `This project lets no one add, remove or split lines. A Maintainer can change that in Project settings (Edit lines).${whoCan.length > 0 ? ` Ask ${whoCan.join(' or ')}.` : ''}`
+  }
+  if (action === 'export') return `This organization lets ${ROLE_NAME[level] ?? 'higher roles'} and above export.${whoCan.length > 0 ? ` Ask ${whoCan.join(' or ')}.` : ''}`
   if (action === 'retime' && policy?.timingLocked !== false && level >= ROLE.MAINTAINER) {
     return `The project’s timing is locked, so only Maintainers move a line’s times.${whoCan.length > 0 ? ` Ask ${whoCan.join(' or ')}.` : ''}`
   }

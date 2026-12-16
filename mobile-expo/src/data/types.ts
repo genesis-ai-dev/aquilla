@@ -20,6 +20,17 @@ export type ProjectPolicy = {
    * while locked only Maintainers move a line's times.
    */
   timingLocked?: boolean
+  /**
+   * Who adds, removes and splits lines: the project's "who can add and remove cells" tier, else its organization's
+   * default (cellEditingFloor). 'none' (or absent) = no one, as the website reads it.
+   */
+  cellEditingFloor?: 'none' | 'commenter' | 'reviewer' | 'contributor' | 'project_lead' | 'maintainer'
+  /** The organization's export floor (a role level); absent = no floor (orgPolicy.exportMinRole). */
+  exportMinRole?: number
+  /** The import floor the project enforces (importFloor.effective); absent = Project lead. */
+  importMinRole?: number
+  /** The organization's floor for handing out work (orgPolicy.assignmentMinRole); absent = Project lead. */
+  assignmentMinRole?: number
 }
 
 export type Person = { id: string; name: string; role: Role }
@@ -108,6 +119,8 @@ export type Line = {
    * over what it made, and a line left as the split made it shows the server's result.
    */
   splitTarget?: string
+  /** A person added this line by hand (its origin is user-insert): the timing lock leaves its times movable. */
+  userAdded?: true
   /** Who speaks it (the cell's cast name, as the laptop's timeline chips and recorder show it), when the file has one. */
   speaker?: string
   /**

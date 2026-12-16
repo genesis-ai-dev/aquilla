@@ -618,7 +618,7 @@ function SourceMenu({ line, close, go }: MenuProps) {
           title="Edit timestamps"
           right={line.startMs !== undefined ? fmtTimecode(line.startMs) : undefined}
           next
-          disabledWhy={line.startMs === undefined || line.endMs === undefined ? 'Subtitle and other timed files only.' : why('retime')}
+          disabledWhy={line.startMs === undefined || line.endMs === undefined ? 'Subtitle and other timed files only.' : store.can('retime', line.id) ? undefined : store.whyNot('retime', line.id)}
           onPress={() => go('times')}
         />
       </Group>

@@ -100,6 +100,12 @@ import {
   type ReviewStyleRulesCommand,
 } from './commands-style-rules'
 import {
+  KNOWLEDGE_DOC_REQUIRED_ROLE,
+  isKnowledgeDocCommand,
+  validateKnowledgeDocCommand,
+  type AddKnowledgeDocumentCommand,
+} from './commands-knowledge-doc'
+import {
   isStructureCommandKind,
   structureCommandFloor,
   validateStructureCommand,
@@ -352,6 +358,7 @@ export interface LinkMediaCommand {
 export type Command =
   | MemoryCommand
   | ReviewStyleRulesCommand
+  | AddKnowledgeDocumentCommand
   | SetTranslationCommand
   | PlanImportCommand
   | CreateProjectCommand
@@ -1023,6 +1030,12 @@ export function validateCommands(raw: unknown): ValidateCommandsResult {
       if (cmd) commands.push(cmd)
       return
     }
+    // AQU-2968 AddKnowledgeDocument — receipt-only, sole command.
+    if (isKnowledgeDocCommand(c as { kind: string })) {
+      const cmd = validateKnowledgeDocCommand(c, index, issues)
+      if (cmd) commands.push(cmd)
+      return
+    }
     if (isStructureCommandKind(c.kind)) {
       const cmd = validateStructureCommand(c, index, issues)
       if (cmd) commands.push(cmd)
@@ -1223,6 +1236,9 @@ export function requiredRoleForCommand(
   // AQU-2195: style-rule review is the in-app review floor (PROJECT_LEAD).
   if (isStyleRuleCommand(c)) {
     return STYLE_RULE_REVIEW_ROLE
+  }
+  if (isKnowledgeDocCommand(c)) {
+    return KNOWLEDGE_DOC_REQUIRED_ROLE
   }
   // InsertCell / DeleteCell / SplitCell: PROJECT_LEAD, for the same reason
   // EmitEvents floors source.cell.* there — this surface never runs the app's

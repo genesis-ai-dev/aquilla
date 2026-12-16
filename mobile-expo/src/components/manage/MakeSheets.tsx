@@ -34,7 +34,7 @@ export function NewProjectSheet({ sheetRef, orgId }: { sheetRef: RefObject<Botto
   useEffect(() => {
     setWhere(pick(orgId))
   }, [orgId]) // eslint-disable-line react-hooks/exhaustive-deps
-  const org = session.orgs.find((o) => o.id === where)
+  const org = session.orgs.find((o) => o.id === (where ?? pick(orgId)))
   const ready = !!org && name.trim().length > 0 && target.trim().length > 0
 
   const make = async () => {

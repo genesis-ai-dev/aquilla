@@ -93,6 +93,13 @@ export default function Home() {
     assign: useRef<BottomSheetRef>(null),
   }
   const [assignFor, setAssignFor] = useState<string>()
+  // A sheet that opens from another sheet waits until that one has gone (presenting during its dismissal is ignored)
+  const thenOpen = useRef<(() => void) | undefined>(undefined)
+  const openNext = () => {
+    const f = thenOpen.current
+    thenOpen.current = undefined
+    f?.()
+  }
   const prefs = session.prefs
   const org = session.org
   const show = prefs.homeShow
@@ -262,7 +269,7 @@ export default function Home() {
           ) : null
         }
       />
-      <OrgSheet sheets={sheets} />
+      <OrgSheet sheets={sheets} onNewOrg={() => (thenOpen.current = () => void sheets.newOrg.current?.present())} onDismissed={openNext} />
       <FilterSheet sheetRef={sheets.filter} />
       <AssignedSheet sheetRef={sheets.assigned} go={go} />
       <RecentSheet sheetRef={sheets.recent} go={go} />
@@ -271,9 +278,10 @@ export default function Home() {
         projectId={menuFor}
         onAssign={(id) => {
           setAssignFor(id)
+          thenOpen.current = () => void sheets.assign.current?.present()
           void sheets.row.current?.dismiss()
-          setTimeout(() => void sheets.assign.current?.present(), 250)
         }}
+        onDismissed={openNext}
       />
       <NewProjectSheet sheetRef={sheets.newProject} orgId={show === 'org' ? org?.id : undefined} />
       <NewOrgSheet sheetRef={sheets.newOrg} />
@@ -347,7 +355,7 @@ function ProjectRow({ x, showOrg, onMenu }: { x: ProjectSummary; showOrg: boolea
 }
 
 /** Organizations: switch, or go to this organization's pages. */
-function OrgSheet({ sheets }: { sheets: Sheets }) {
+function OrgSheet({ sheets, onNewOrg, onDismissed }: { sheets: Sheets; onNewOrg: () => void; onDismissed: () => void }) {
   const session = useSession()
   const router = useRouter()
   const org = session.org
@@ -361,7 +369,7 @@ function OrgSheet({ sheets }: { sheets: Sheets }) {
   }
   const lead = org ? atLeast(org.role, 'maintainer') : false
   return (
-    <Sheet sheetRef={sheets.org} title="Organizations" sub="Switch, or go to this organization’s pages">
+    <Sheet sheetRef={sheets.org} title="Organizations" sub="Switch, or go to this organization’s pages" onDismissed={onDismissed}>
       <View className="gap-4">
         <Group>
           <View className="px-4 py-3">
@@ -409,8 +417,8 @@ function OrgSheet({ sheets }: { sheets: Sheets }) {
             sub="You’ll be its Owner"
             next
             onPress={() => {
+              onNewOrg()
               close()
-              setTimeout(() => void sheets.newOrg.current?.present(), 250)
             }}
           />
         </Group>
@@ -599,7 +607,7 @@ function RecentSheet({ sheetRef, go }: { sheetRef: RefObject<BottomSheetRef | nu
 }
 
 /** A project row's ⋯: open it, keep it on this phone, and the computer-only actions greyed with why. */
-function ProjectMenu({ sheetRef, projectId, onAssign }: { sheetRef: RefObject<BottomSheetRef | null>; projectId?: string; onAssign: (projectId: string) => void }) {
+function ProjectMenu({ sheetRef, projectId, onAssign, onDismissed }: { sheetRef: RefObject<BottomSheetRef | null>; projectId?: string; onAssign: (projectId: string) => void; onDismissed: () => void }) {
   const session = useSession()
   const router = useRouter()
   const choice = useChoice()
@@ -626,7 +634,7 @@ function ProjectMenu({ sheetRef, projectId, onAssign }: { sheetRef: RefObject<Bo
     })
   return (
     <>
-    <Sheet sheetRef={sheetRef} title={x.name} sub={`${x.targetLanguage} · ${DELIVERS_NAME[x.delivers]} · you are ${ROLE_NAME[x.role].toLowerCase()}`}>
+    <Sheet sheetRef={sheetRef} onDismissed={onDismissed} title={x.name} sub={`${x.targetLanguage} · ${DELIVERS_NAME[x.delivers]} · you are ${ROLE_NAME[x.role].toLowerCase()}`}>
       <View className="gap-4">
         <Group>
           <Row icon={LayoutGrid} title="Open" sub="Its files, tools and people" next onPress={openIt} />

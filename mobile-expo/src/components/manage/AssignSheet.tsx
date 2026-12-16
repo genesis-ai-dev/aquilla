@@ -4,10 +4,10 @@
 // deadline. Sent as the website sends it: an assignment.create event to the sync worker, awaited (data/manage.ts), so
 // the person sees it in their Assigned to you. Needs a connection and says so; the choices stay until it goes through.
 
-import { Button, Checkbox, Label, type BottomSheetRef } from 'heroui-native'
+import { Button, Checkbox, type BottomSheetRef } from 'heroui-native'
 import { BookOpen, Calendar, CheckCheck, FolderOpen, Languages, Pencil, User } from 'lucide-react-native'
 import { useEffect, useState, type RefObject } from 'react'
-import { Pressable } from 'react-native'
+import { Pressable, Text, View } from 'react-native'
 import { deadlineString, type AssignKind, type Lane } from '../../data/manage'
 import { atLeast, ROLE_NAME } from '../../data/server'
 import { useSession } from '../../state/app'
@@ -104,11 +104,13 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
       <Group>
         {(chapterList.data ?? []).map((c) => {
           const on = chapters.includes(c)
-          const flip = () => setChapters((x) => (on ? x.filter((y) => y !== c) : [...x, c]))
+          const flip = () => setChapters((x) => (on ? x.filter((y) => y !== c) : (chapterList.data ?? []).filter((y) => y === c || x.includes(y))))
           return (
             <Pressable key={c} accessibilityRole="checkbox" accessibilityState={{ checked: on }} onPress={flip} className="min-h-12 flex-row items-center gap-3 px-4 py-2 active:opacity-70">
-              <Checkbox isSelected={on} onSelectedChange={flip} />
-              <Label className="flex-1">{`Chapter ${c}`}</Label>
+              <View pointerEvents="none">
+                <Checkbox isSelected={on} />
+              </View>
+              <Text className="flex-1 font-sans text-base leading-6 text-foreground">{`Chapter ${c}`}</Text>
             </Pressable>
           )
         })}

@@ -8,7 +8,7 @@
 import { PersonAvatar } from '../../../components/Avatar'
 import * as Clipboard from 'expo-clipboard'
 import { Stack, useLocalSearchParams } from 'expo-router'
-import { Button, Checkbox, Label, ListGroup, type BottomSheetRef } from 'heroui-native'
+import { Button, Checkbox, ListGroup, type BottomSheetRef } from 'heroui-native'
 import { Ban, Building2, Calendar, ChevronDown, Copy, Eye, KeyRound, Languages, Layers, Link2, LogOut, Mail, Share as ShareIcon, ShieldCheck, Trash2, User, UserPlus } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { Pressable, Share, Text, View } from 'react-native'
@@ -308,8 +308,10 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
             const on = sel.includes(l.id)
             return (
               <Pressable key={l.id} accessibilityRole="checkbox" accessibilityState={{ checked: on }} onPress={() => flip(l.id)} className="min-h-12 flex-row items-center gap-3 px-4 py-2 active:opacity-70">
-                <Checkbox isSelected={on} onSelectedChange={() => flip(l.id)} />
-                <Label className="flex-1">{l.name}</Label>
+                <View pointerEvents="none">
+                  <Checkbox isSelected={on} />
+                </View>
+                <Text className="flex-1 font-sans text-base leading-6 text-foreground">{l.name}</Text>
               </Pressable>
             )
           })}

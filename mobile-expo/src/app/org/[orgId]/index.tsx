@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { Icon } from '../../../components/Icon'
 import { Group, Hint, Row } from '../../../components/rows'
-import { ago, day, displayName, plural, SettingsPage } from '../../../components/settings/parts'
+import { ago, day, dayOf, displayName, plural, SettingsPage } from '../../../components/settings/parts'
 import { useLoad } from '../../../components/settings/useLoad'
 import { notify } from '../../../components/toast'
 import type { CommentRecord } from '../../../data/cells'
@@ -228,7 +228,7 @@ function Mine({ orgId }: { orgId: string }) {
               key={w.id}
               icon={w.kind === 'record' ? Mic : w.kind === 'validate' ? CheckCheck : Pencil}
               title={`${w.kind === 'validate' ? 'Validate' : w.kind === 'record' ? 'Record' : 'Translate'} ${w.label}`}
-              sub={`${w.projectName} · ${w.done} of ${w.total}${w.deadline ? ` · due ${day(Date.parse(w.deadline))}${late ? ', overdue' : ''}` : ''}`}
+              sub={`${w.projectName} · ${w.done} of ${w.total}${w.deadline ? ` · due ${dayOf(w.deadline)}${late ? ', overdue' : ''}` : ''}`}
               next
               onPress={() => void openPlace(session, ui, router, { projectId: w.projectId, fileId: w.fileId ?? undefined })}
             />

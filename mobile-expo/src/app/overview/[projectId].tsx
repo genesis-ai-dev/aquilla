@@ -21,7 +21,7 @@ import { Sheet } from '../../components/Sheet'
 import { notify } from '../../components/toast'
 import { atLeast, ROLE_NAME, type Place } from '../../data/server'
 import { AssignSheet } from '../../components/manage/AssignSheet'
-import { useChoice } from '../../components/settings/parts'
+import { dayOf, useChoice } from '../../components/settings/parts'
 import type { ProjectStore } from '../../data/store'
 import { lineState, type Chapter, type Role } from '../../data/types'
 import { useAdmin, useApp, useSession } from '../../state/app'
@@ -178,7 +178,7 @@ export default function Overview() {
   const needs: Need[] = [
     ...mine.map((a) => {
       const late = !!a.due && Date.parse(a.due) < now
-      return { icon: late ? CircleAlert : a.what === 'record' ? Mic : a.what === 'validate' ? CheckCheck : Pencil, tone: late ? ('warning' as const) : ('accent' as const), title: late ? `Overdue: ${a.title}` : a.title, sub: `Yours${a.due ? ` · due ${day(Date.parse(a.due))}` : ''}`, onPress: () => go(a.to) }
+      return { icon: late ? CircleAlert : a.what === 'record' ? Mic : a.what === 'validate' ? CheckCheck : Pencil, tone: late ? ('warning' as const) : ('accent' as const), title: late ? `Overdue: ${a.title}` : a.title, sub: `Yours${a.due ? ` · due ${dayOf(a.due)}` : ''}`, onPress: () => go(a.to) }
     }),
     ...(checkCount ? [{ icon: CheckCheck, tone: 'accent' as const, title: `${plural(checkCount, 'line')} waiting for a check`, sub: 'Translated, not validated yet', onPress: () => go({ projectId, fileId: waitingCheck[0]!.c.fileId, chapterId: waitingCheck[0]!.c.id }) }] : []),
     ...(t.ai ? [{ icon: Sparkles, tone: 'accent' as const, title: `${t.ai} AI draft${t.ai > 1 ? 's' : ''} to check`, sub: 'Keep, change or throw away', onPress: () => router.push({ pathname: '/agent', params: { projectId } } as never) }] : []),
@@ -238,7 +238,7 @@ export default function Overview() {
               return (
                 <Group className="mt-3">
                   <Row icon={User} title="Project manager" sub={summary?.managerName ? displayName(summary.managerName) : 'Not chosen'} next={maintainer} onPress={pickManager} />
-                  <Row icon={Calendar} title="Deadline" sub={deadline ? day(Date.parse(deadline)) : 'None'} next onPress={() => router.push({ pathname: '/project-settings/[projectId]', params: { projectId } } as never)} />
+                  <Row icon={Calendar} title="Deadline" sub={deadline ? dayOf(deadline) : 'None'} next onPress={() => router.push({ pathname: '/project-settings/[projectId]', params: { projectId } } as never)} />
                   <Row icon={Bot} title="Autopilot" sub={admin.setting(projectId, 'autopilotEnabled', false) ? 'On' : 'Off'} next onPress={() => router.push({ pathname: '/autopilot/[projectId]', params: { projectId } })} />
                   <Row icon={Bot} title="Suggestions for the agent" sub={proposed ? `${proposed} note${proposed > 1 ? 's' : ''} it would like to remember` : 'None waiting'} next onPress={() => router.push({ pathname: '/agent', params: { projectId } } as never)} />
                 </Group>

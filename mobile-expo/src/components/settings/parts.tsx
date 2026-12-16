@@ -31,6 +31,15 @@ export function day(at: number) {
   return new Date(at).toLocaleDateString('en', { day: 'numeric', month: 'short', year: new Date(at).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' })
 }
 
+/**
+ * A stored day or time as `day` shows it. A plain day ("2026-12-30", how deadlines are kept) is that day on the
+ * phone's calendar: Date.parse reads it as midnight UTC, which west of Greenwich is the day before.
+ */
+export function dayOf(value: string) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  return day(m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() : Date.parse(value))
+}
+
 export { plural } from '../../data/words'
 
 export function bytes(b: number) {
@@ -141,6 +150,9 @@ export function useChoice() {
   const ref = useRef<BottomSheetRef>(null)
   const [params, setParams] = useState<ChoiceParams | undefined>(undefined)
   const pick = useRef<((k: string) => void) | undefined>(undefined)
+  // The choice is handed over once the sheet has gone: a next step that opens this same sheet again (Link a source
+  // project → Use it as) would otherwise present it while it is still closing, which is ignored
+  const chosen = useRef<string | undefined>(undefined)
   const [opened, setOpened] = useState(0)
   useEffect(() => {
     if (opened) void ref.current?.present()
@@ -150,8 +162,13 @@ export function useChoice() {
     setParams(p)
     setOpened((n) => n + 1)
   }
+  const handOver = () => {
+    const k = chosen.current
+    chosen.current = undefined
+    if (k !== undefined) pick.current?.(k)
+  }
   const sheet = (
-    <Sheet sheetRef={ref} title={params?.title ?? ''} sub={params?.sub}>
+    <Sheet sheetRef={ref} title={params?.title ?? ''} sub={params?.sub} onDismissed={handOver}>
       {params ? (
         <RadioCard
           value={params.value ?? ''}
@@ -159,8 +176,8 @@ export function useChoice() {
           onChange={(k) => {
             const o = params.options.find((x) => x.key === k)
             if (o?.disabledWhy) return notify(o.disabledWhy)
+            chosen.current = k
             void ref.current?.dismiss()
-            pick.current?.(k)
           }}
         />
       ) : null}

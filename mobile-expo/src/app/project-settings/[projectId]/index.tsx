@@ -9,7 +9,7 @@ import { ALargeSmall, Archive, AudioLines, BadgeCheck, BookMarked, BookOpen, Cal
 import { useEffect, useState, type ReactElement } from 'react'
 import { Group, Hint, Row, SwitchRow } from '../../../components/rows'
 import { isoDay, useDatePick } from '../../../components/settings/DatePick'
-import { day, SearchBox, SettingsPage, Stepper, useChoice, useMyRole, useTextEdit } from '../../../components/settings/parts'
+import { day, dayOf, SearchBox, SettingsPage, Stepper, useChoice, useMyRole, useTextEdit } from '../../../components/settings/parts'
 import { usePeoplePick } from '../../../components/settings/PeoplePick'
 import { notify } from '../../../components/toast'
 import { agentModeOf, draftingOf, draftingWords, presetName } from '../../../data/agentSettings'
@@ -232,14 +232,14 @@ export default function ProjectSettings() {
             key="deadline"
             icon={Calendar}
             title="Deadline"
-            right={deadline ? day(Date.parse(deadline)) : 'None'}
+            right={deadline ? dayOf(deadline) : 'None'}
             next={!locked}
             disabledWhy={locked}
             onPress={() => {
               const now = new Date()
               const save = async (k: string | null) => {
                 const err = await admin.setDeadline(projectId, k)
-                notify(err ?? (k ? `Deadline ${day(Date.parse(k))}.` : 'No deadline now.'))
+                notify(err ?? (k ? `Deadline ${dayOf(k)}.` : 'No deadline now.'))
               }
               const opts: [string, string | null][] = [['Pick a date…', 'pick'], ['None', null], ...[1, 3, 6, 12].map((m): [string, string] => { const d = new Date(now.getFullYear(), now.getMonth() + m, now.getDate()); return [`In ${m} month${m > 1 ? 's' : ''} (${day(d.getTime())})`, isoDay(d)] })]
               choice.open({ title: 'Deadline', value: String(deadline), options: opts.map(([l, v]) => ({ key: String(v), label: l })) }, (k) => {

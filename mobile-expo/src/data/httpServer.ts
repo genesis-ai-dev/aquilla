@@ -80,6 +80,8 @@ type WireFile = {
   declaredTargetLanguage?: string | null
   deletedAt?: number | null
   lastEditAt?: number | null
+  /** The sidebar group a person put the file in (file.corpus.set); absent = the phone's own guess. */
+  corpusMarker?: string | null
 }
 
 export class HttpServer implements AppServer {
@@ -582,7 +584,7 @@ export function fileFromWire(f: WireFile): FileSummary {
     translated: f.filledCount ?? 0,
     recorded: f.audioCount ?? 0,
     approved: f.audioValidatedCount ?? 0,
-    group: groupOf(f.name),
+    group: f.corpusMarker?.trim() || groupOf(f.name),
     kind: /vtt|srt/i.test(f.fileType ?? '') ? 'timed' : /usfm|sfm|usx/i.test(f.fileType ?? '') ? 'scripture' : 'document',
   }
 }

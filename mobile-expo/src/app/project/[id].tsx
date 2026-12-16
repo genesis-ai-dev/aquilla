@@ -48,10 +48,15 @@ import { useApp, useSession } from '../../state/app'
 import { removeProjectRecordings } from '../../platform/audio'
 import { openFile } from '../../state/open'
 import { plural } from '../../data/words'
+import { useChoice, useTextEdit } from '../../components/settings/parts'
+import { atLeast } from '../../data/server'
+import { useTextWork } from '../../state/textWork'
 
 type Item = { kind: 'group'; key: string; name: string; count: number; closed: boolean } | { kind: 'file'; key: string; fileId: string } | { kind: 'chapter'; key: string; fileId: string; chapterId: string }
 
-const COMPUTER = 'On a computer for now.'
+/** Choice keys in Move to a group that can't be a group's name. */
+const NO_GROUP = '\u0000none'
+const NEW_GROUP = '\u0000new'
 
 export default function Project() {
   const { id } = useLocalSearchParams<{ id: string }>()
@@ -71,9 +76,34 @@ export default function Project() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session, id])
 
-  const summaries = session.filesOf(id)
-  const groupOf = (fileId: string) => summaries.find((f) => f.id === fileId)?.group || 'Files'
+  const tw = useTextWork()
   const files = store ? Object.values(store.project.files) : []
+  const edit = useTextEdit()
+  const choice = useChoice()
+  const summaries = session.filesOf(id)
+  // A group or name changed on this phone shows at once, before the server's list has it
+  const groupOf = (fileId: string) => {
+    const mine = tw.fileGroup(id, fileId)
+    return mine !== undefined ? mine || 'Files' : summaries.find((f) => f.id === fileId)?.group || 'Files'
+  }
+  const nameOf = (fileId: string) => tw.fileName(id, fileId)
+  const role = summary?.role ?? store?.me.role ?? 'viewer'
+  const fileWhy = atLeast(role, 'contributor') ? undefined : `Contributors and up rename and group files. You are ${ROLE_NAME[role].toLowerCase()} here.`
+  const renameFile = (fileId: string, now: string) =>
+    edit.open({ title: 'Rename file', value: now, label: 'Name' }, (t) => {
+      if (t && t !== now) notify(tw.rename(id, fileId, t))
+    })
+  const moveFile = (fileId: string) => {
+    const now = groupOf(fileId)
+    const known = [...new Set([...summaries.map((f) => f.group), ...files.map((f) => groupOf(f.id))].filter((g) => g && g !== 'Files'))]
+    choice.open(
+      { title: 'Move to a group', sub: 'Groups in this project', value: now === 'Files' ? NO_GROUP : now, options: [...known.map((g) => ({ key: g, label: g })), { key: NO_GROUP, label: 'No group' }, { key: NEW_GROUP, label: 'A new group…' }] },
+      (k) => {
+        if (k === NEW_GROUP) edit.open({ title: 'New group', value: '', label: 'Group name', placeholder: 'e.g. Gospels' }, (t) => t && notify(tw.moveToGroup(id, fileId, t)))
+        else if (k !== now) notify(tw.moveToGroup(id, fileId, k === NO_GROUP ? null : k))
+      },
+    )
+  }
   const groups = [...new Set(files.map((f) => groupOf(f.id)))]
   const items: Item[] = []
   for (const g of groups) {
@@ -126,8 +156,8 @@ export default function Project() {
         <Row icon={LayoutGrid} title="Overview" next onPress={() => router.push({ pathname: '/overview/[projectId]', params: { projectId: id } })} />
         <Row icon={Bot} tone="ai" title="Agent" next onPress={() => (store ? router.push({ pathname: '/agent', params: { projectId: id } }) : later('the agent reads it'))} />
         <Row icon={MessagesSquare} title="Comments" right={comments ? `${comments} open` : undefined} next onPress={() => (store ? router.push({ pathname: '/comments/[projectId]', params: { projectId: id } }) : later('its comments come with it'))} />
-        <Row icon={BookOpen} title="Terminology" right="Computer" disabledWhy={`The project’s key terms. ${COMPUTER}`} />
-        <Row icon={Trash2} title="Recently deleted" right="Computer" disabledWhy={`Files deleted in the last 30 days. ${COMPUTER}`} />
+        <Row icon={BookOpen} title="Terminology" right={tw.terms(id) ? String(tw.terms(id)!.length) : undefined} next onPress={() => router.push({ pathname: '/terms/[projectId]', params: { projectId: id } })} />
+        <Row icon={Trash2} title="Recently deleted" next onPress={() => router.push({ pathname: '/deleted', params: { projectId: id } })} />
         <Row icon={Share} title="Export" next onPress={() => (store ? router.push({ pathname: '/export/[projectId]', params: { projectId: id } }) : later('export reads it'))} />
       </Group>
       <Group>
@@ -191,6 +221,7 @@ export default function Project() {
             <FileRow
               store={store}
               fileId={item.fileId}
+              name={nameOf(item.fileId)}
               expanded={!!openFiles[item.fileId]}
               onOpen={() => go(item.fileId)}
               onExpand={() => setOpenFiles({ ...openFiles, [item.fileId]: !openFiles[item.fileId] })}
@@ -202,7 +233,19 @@ export default function Project() {
           )
         }}
       />
-      <FileSheet sheet={fileSheet} store={store} fileId={menuFile} onOpen={(f) => go(f)} />
+      <FileSheet
+        sheet={fileSheet}
+        store={store}
+        fileId={menuFile}
+        name={menuFile ? nameOf(menuFile) : undefined}
+        group={menuFile ? groupOf(menuFile) : undefined}
+        why={fileWhy}
+        onOpen={(f) => go(f)}
+        onRename={renameFile}
+        onMove={moveFile}
+      />
+      {edit.sheet}
+      {choice.sheet}
     </View>
   )
 }
@@ -292,7 +335,7 @@ function fileNumbers(store: ProjectStore, fileId: string) {
   return { v, n }
 }
 
-function FileRow({ store, fileId, expanded, onOpen, onExpand, onMenu }: { store: ProjectStore; fileId: string; expanded: boolean; onOpen: () => void; onExpand: () => void; onMenu: () => void }) {
+function FileRow({ store, fileId, name, expanded, onOpen, onExpand, onMenu }: { store: ProjectStore; fileId: string; name?: string; expanded: boolean; onOpen: () => void; onExpand: () => void; onMenu: () => void }) {
   const f = store.project.files[fileId]
   if (!f) return null
   const st = store.fileState(fileId)
@@ -312,7 +355,7 @@ function FileRow({ store, fileId, expanded, onOpen, onExpand, onMenu }: { store:
         <IconBadge icon={FileText} tone="accent" size={40} />
         <View className="min-w-0 flex-1">
           <Text className="font-serif-strong text-[19px] leading-7 text-foreground" numberOfLines={1}>
-            {fileTitle(f)}
+            {name ?? fileTitle(f)}
           </Text>
           <Text className={`font-sans text-sm leading-5 ${st.kind === 'failed' ? 'text-warning' : 'text-muted'}`} numberOfLines={2}>
             {sub}
@@ -349,11 +392,15 @@ function ChapterRow({ store, chapterId, onPress }: { store: ProjectStore; chapte
 }
 
 /** A file's ⋯: its details, and what is done on a computer for now. */
-function FileSheet({ sheet, store, fileId, onOpen }: { sheet: React.RefObject<BottomSheetRef | null>; store?: ProjectStore; fileId?: string; onOpen: (fileId: string) => void }) {
+function FileSheet({ sheet, store, fileId, name, group, why, onOpen, onRename, onMove }: { sheet: React.RefObject<BottomSheetRef | null>; store?: ProjectStore; fileId?: string; name?: string; group?: string; why?: string; onOpen: (fileId: string) => void; onRename: (fileId: string, now: string) => void; onMove: (fileId: string) => void }) {
   const f = fileId ? store?.project.files[fileId] : undefined
   const nums = f && store && fileId ? fileNumbers(store, fileId) : { v: 0, n: 0 }
+  const close = (then: () => void) => {
+    void sheet.current?.dismiss()
+    then()
+  }
   return (
-    <Sheet sheetRef={sheet} title={f ? fileTitle(f) : 'File'} sub={f ? `${plural(nums.n, 'line')} · ${plural(f.chapterIds.length, 'chapter')}` : undefined}>
+    <Sheet sheetRef={sheet} title={f ? (name ?? fileTitle(f)) : 'File'} sub={f ? `${plural(nums.n, 'line')} · ${plural(f.chapterIds.length, 'chapter')}` : undefined}>
       {f && fileId ? (
         <Group>
           <Row
@@ -365,8 +412,8 @@ function FileSheet({ sheet, store, fileId, onOpen }: { sheet: React.RefObject<Bo
             }}
           />
           <Row icon={Info} title="Details" sub={`${nums.v} of ${nums.n} validated · ${f.sourceLanguage} → ${f.targetLanguage}`} />
-          <Row icon={Pencil} title="Rename" disabledWhy={`Renaming a file: ${COMPUTER.toLowerCase()}`} />
-          <Row icon={FolderInput} title="Move to a group" disabledWhy={`Groups are arranged ${COMPUTER.toLowerCase()}`} />
+          <Row icon={Pencil} title="Rename" disabledWhy={why} onPress={() => close(() => onRename(fileId, name ?? fileTitle(f)))} />
+          <Row icon={FolderInput} title="Move to a group" right={group} disabledWhy={why} onPress={() => close(() => onMove(fileId))} />
         </Group>
       ) : null}
     </Sheet>

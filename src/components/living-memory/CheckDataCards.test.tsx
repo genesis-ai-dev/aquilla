@@ -40,11 +40,12 @@ beforeEach(async () => {
 })
 afterEach(() => setHistoryScope(null, null))
 
-function renderCards() {
+function renderCards(extra: { project?: ProjectRecord; lane?: string } = {}) {
   const patch = vi.fn(async (_partial: ProjectWideSettings, _opts?: PatchOptions): Promise<PatchOutcome> => ({ kind: "ok" }))
   renderWithTooltips(
     <CheckDataCards
-      project={project}
+      project={extra.project ?? project}
+      lane={extra.lane}
       settings={{ projectFacts: [fact] }}
       canEdit
       sessionUsername="tester"
@@ -78,5 +79,21 @@ describe("CheckDataCards — the Checks pane's data cards save like settings", (
     expect(Object.keys(vi.mocked(patch).mock.calls[0][0])).toEqual(["languageProfile"])
     expect(await screen.findByTestId("save-status-languageProfile")).toHaveTextContent("Saved")
     await waitFor(() => expect(historyView().nextUndo?.labelParams).toMatchObject({ setting: "Language profile for checks" }))
+  })
+
+  // The quote samples come from the lane Living Memory is viewing, so the
+  // profile's defaults must be that lane's language too — never the project's
+  // main target language beside another lane's text.
+  it("offers the viewed lane's language defaults, not the project's main target language", () => {
+    const twoLanes = {
+      ...project,
+      lanes: [
+        { id: "aaaaaaaa", role: "target", legacyTag: "", language: "French", name: null, langCode: null },
+        { id: "bbbbbbbb", role: "target", legacyTag: "de", language: "German", name: null, langCode: null },
+      ],
+    } as unknown as ProjectRecord
+    renderCards({ project: twoLanes, lane: "de" })
+    expect(screen.getByRole("button", { name: /Use defaults for .German/ })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /Use defaults for French/ })).not.toBeInTheDocument()
   })
 })

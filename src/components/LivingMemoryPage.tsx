@@ -330,33 +330,37 @@ export function LivingMemoryPage({
 
   // The editor's lane switcher, over the same lanes: switching here switches
   // the editor's lane too (one shared lane, AQU-1509). Nothing to choose below
-  // two lanes, so nothing renders.
+  // two lanes, so nothing renders. The note under it says what a switch moves.
   const lanePicker =
     laneOptions && laneOptions.length >= 2 && onActiveLaneChange ? (
-      <LaneCombobox
-        options={laneOptions}
-        value={activeLane ?? ""}
-        onValueChange={onActiveLaneChange}
-        searchPlaceholder={t("editor.lane.searchPlaceholder")}
-        searchAriaLabel={t("editor.lane.searchAriaLabel")}
-        emptyText={t("editor.lane.searchEmpty")}
-        trigger={
-          <button
-            type="button"
-            data-testid="living-memory-lane-switcher"
-            data-active-lane={activeLane ?? ""}
-            aria-label={t("editor.lane.activeAria")}
-            className={laneSwitcherPillClassName}
-          >
-            {/* The editor pill's fallback when the lane is not (yet) listed. */}
-            {laneOptions.find((option) => option.value === (activeLane ?? ""))?.label ||
-              activeLane ||
-              project?.targetLanguage ||
-              t("editor.lane.setTargetLanguage")}
-            <ChevronDown className="h-2.5 w-2.5" />
-          </button>
-        }
-      />
+      <div className="flex min-w-0 flex-col items-start gap-0.5">
+        <LaneCombobox
+          options={laneOptions}
+          value={activeLane ?? ""}
+          onValueChange={onActiveLaneChange}
+          searchPlaceholder={t("editor.lane.searchPlaceholder")}
+          searchAriaLabel={t("editor.lane.searchAriaLabel")}
+          emptyText={t("editor.lane.searchEmpty")}
+          align="end"
+          trigger={
+            <button
+              type="button"
+              data-testid="living-memory-lane-switcher"
+              data-active-lane={activeLane ?? ""}
+              aria-label={t("editor.lane.activeAria")}
+              className={laneSwitcherPillClassName}
+            >
+              {/* The editor pill's fallback when the lane is not (yet) listed. */}
+              {laneOptions.find((option) => option.value === (activeLane ?? ""))?.label ||
+                activeLane ||
+                project?.targetLanguage ||
+                t("editor.lane.setTargetLanguage")}
+              <ChevronDown className="h-2.5 w-2.5" />
+            </button>
+          }
+        />
+        <p className="text-[10px] text-muted-foreground">{t("terminology.livingMemory.laneSwitchesEditor")}</p>
+      </div>
     ) : null
 
   const statusAndActions = (
@@ -508,6 +512,7 @@ export function LivingMemoryPage({
                         settings={settings}
                         canEdit={entriesReady && canEdit}
                         sampleTexts={quoteSampleTexts}
+                        lane={activeLane ?? ""}
                         sessionUsername={session?.username}
                         sessionJwt={session?.jwt}
                         patch={patchSettings}

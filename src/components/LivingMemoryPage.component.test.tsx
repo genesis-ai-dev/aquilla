@@ -529,6 +529,7 @@ describe("LivingMemoryPage — lane picker", () => {
       laneOptions: options(ROLE.MAINTAINER),
     })
     expect(screen.getByRole("combobox", { name: "Active language lane" })).toHaveTextContent("French")
+    expect(screen.getByText("Also switches the editor.")).toBeInTheDocument()
     unmount()
 
     renderPage("/project/proj-1/memory", {
@@ -537,6 +538,7 @@ describe("LivingMemoryPage — lane picker", () => {
       laneOptions: switcherLaneOptions({ ...laneInputs, lanes: [""], roleLevel: ROLE.MAINTAINER, scopedLanes: null }),
     })
     expect(screen.queryByRole("combobox", { name: "Active language lane" })).not.toBeInTheDocument()
+    expect(screen.queryByText("Also switches the editor.")).not.toBeInTheDocument()
   })
 
   it("switches the shared lane, and the Examples corpus is re-read in it", async () => {

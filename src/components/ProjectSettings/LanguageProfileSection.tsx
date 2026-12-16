@@ -59,8 +59,10 @@ const CONTINUATION_KEYS: Readonly<Record<QuoteContinuationStyle, MessageKey>> = 
 export interface LanguageProfileSectionProps {
   /** The stored `languageProfile` (the shared settings blob's value). */
   value: LanguageProfile | undefined
-  /** The project's target language, for "Use defaults for …". */
+  /** The language the defaults and prefills are looked up by. */
   targetLanguage: string
+  /** How "Use defaults for …" names that language; defaults to `targetLanguage`. */
+  targetLanguageLabel?: string
   /**
    * AQU-1733: the project's own translated text, in reading order, for "Use
    * the marks found in this project's text". The quotation system a project
@@ -76,7 +78,7 @@ export interface LanguageProfileSectionProps {
   patch: (partial: ProjectWideSettings) => Promise<PatchOutcome>
 }
 
-export function LanguageProfileSection({ value, targetLanguage, sampleTexts, canEdit, disabledTooltip, patch }: LanguageProfileSectionProps) {
+export function LanguageProfileSection({ value, targetLanguage, targetLanguageLabel, sampleTexts, canEdit, disabledTooltip, patch }: LanguageProfileSectionProps) {
   const t = useT()
   const format = useFormat()
   const profile = readLanguageProfile(value)
@@ -234,7 +236,7 @@ export function LanguageProfileSection({ value, targetLanguage, sampleTexts, can
               setDraft(draftFromQuoteMarks(defaults))
             }}
           >
-            {t("bibleData.profile.useDefaults", { language: format.isolate(targetLanguage) })}
+            {t("bibleData.profile.useDefaults", { language: format.isolate(targetLanguageLabel || targetLanguage) })}
           </Button>
         ) : null}
         <Button type="button" disabled={disabled} onClick={handleSave}>

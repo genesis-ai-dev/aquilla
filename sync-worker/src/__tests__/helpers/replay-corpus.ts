@@ -133,14 +133,85 @@ function canonicalValue(value: unknown): unknown {
   return value
 }
 
-/** Rows as a stable string: volatile columns dropped, keys sorted, rows
- *  sorted by their own JSON. Same engine on every run, so byte-stable. */
-export function canonicalRows(rows: Array<Record<string, unknown>>): string {
+/**
+ * Matches a plain Postgres constant default expression as formatted by
+ * `pg_get_expr(adbin, adrelid)`: NULL, boolean, numeric literal (optionally
+ * parenthesised for negatives like `(-1)`), or single-quoted literal (string,
+ * jsonb, enum, array literal like `'{}'::text[]`), each with optional type
+ * casts. Function calls (now(), nextval(), gen_random_uuid()), operators, and
+ * expressions do not match and are therefore always hashed.
+ */
+const TYPE_CAST = String.raw`(?:::(?:"[^"]+"|[a-z_][a-z0-9_]*)(?:\.(?:"[^"]+"|[a-z_][a-z0-9_]*))?(?: (?:varying|precision|with time zone|without time zone))*(?:\(\d+(?:,\s*\d+)?\))?(?:\[\])*)*`
+const NUMBER_LITERAL = String.raw`[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?`
+const CONSTANT_DEFAULT_RE = new RegExp(
+  `^(?:NULL|true|false|${NUMBER_LITERAL}|\\(\\s*${NUMBER_LITERAL}\\s*\\)|'(?:[^']|'')*')${TYPE_CAST}$`,
+  "i",
+)
+
+export function isConstantDefaultExpr(expr: string): boolean {
+  return CONSTANT_DEFAULT_RE.test(expr.trim())
+}
+
+/**
+ * Per-column canonical JSON for every column in `table` that has a constant
+ * SQL default (`null` when no DEFAULT is declared, or the evaluated literal
+ * when DEFAULT is a plain constant and the column is not generated). Columns
+ * with volatile/computed defaults or generated expressions are omitted from
+ * the map so their values are always hashed.
+ */
+export async function tableConstantDefaults(pg: PGlite, table: string): Promise<Record<string, string>> {
+  const result = await pg.query<{
+    column_name: string
+    generated: string
+    column_type: string
+    column_default: string | null
+  }>(
+    `SELECT a.attname AS column_name,
+            a.attgenerated AS generated,
+            format_type(a.atttypid, a.atttypmod) AS column_type,
+            pg_get_expr(d.adbin, d.adrelid) AS column_default
+       FROM pg_attribute a
+       LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+      WHERE a.attrelid = ($1::regclass)
+        AND a.attnum > 0
+        AND NOT a.attisdropped
+      ORDER BY a.attnum`,
+    [`public.${table}`],
+  )
+  const defaults: Record<string, string> = {}
+  for (const row of result.rows) {
+    if (VOLATILE_COLUMNS.has(row.column_name)) continue
+    if (row.generated) continue
+    if (row.column_default === null) {
+      defaults[row.column_name] = "null"
+      continue
+    }
+    if (!isConstantDefaultExpr(row.column_default)) continue
+    const evaluated = await pg.query<{ val: unknown }>(
+      `SELECT (${row.column_default})::${row.column_type} AS val`,
+    )
+    defaults[row.column_name] = JSON.stringify(canonicalValue(evaluated.rows[0]?.val ?? null))
+  }
+  return defaults
+}
+
+/** Rows as a stable string: volatile columns and (when `defaults` is passed)
+ *  columns whose value equals the column's constant SQL default are dropped,
+ *  keys sorted, rows sorted by their own JSON. Same engine on every run, so
+ *  byte-stable. Dropping constant defaults means adding an additive nullable
+ *  or constant-defaulted column leaves historical hashes unchanged unless an
+ *  event actually writes a non-default value into it. */
+export function canonicalRows(
+  rows: Array<Record<string, unknown>>,
+  defaults?: Record<string, string>,
+): string {
   const clean = rows.map((row) => {
     const out: Record<string, unknown> = {}
     for (const key of Object.keys(row).sort()) {
       if (VOLATILE_COLUMNS.has(key)) continue
-      out[key] = canonicalValue(row[key])
+      const value = canonicalValue(row[key])
+      if (defaults && key in defaults && JSON.stringify(value) === defaults[key]) continue
+      out[key] = value
     }
     return JSON.stringify(out)
   })
@@ -262,7 +333,8 @@ export async function replayCorpus(projectId: string, corpus: CorpusRows, option
     const ignoredColumns: string[] = []
     for (const table of OUTPUT_TABLES) {
       const { rows, ignored } = await projectionRows(testDb.pg, table, projectId, options.baselineColumns)
-      const canonical = canonicalRows(rows)
+      const defaults = await tableConstantDefaults(testDb.pg, table)
+      const canonical = canonicalRows(rows, defaults)
       tables[table] = canonical
       digest[table] = { rows: rows.length, sha256: sha256Hex(canonical) }
       ignoredColumns.push(...ignored)

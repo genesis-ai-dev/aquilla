@@ -843,6 +843,8 @@ export function mergeCellsWithAudio(
         // Two-step transcription: what ASR heard, and the AI-cleanup mark.
         ...(a.asrText != null ? { asrText: a.asrText } : {}),
         ...(a.asrModel != null ? { asrModel: a.asrModel } : {}),
+        // AQU-2698: the model that made the take, for "How this was made".
+        ...(a.voiceModel ? { voiceModel: a.voiceModel } : {}),
         ...(a.transcriptAi ? { transcriptAi: a.transcriptAi } : {}),
         // AQU-2733 review: whose words the transcript is.
         ...(a.transcriptByPerson != null ? { transcriptByPerson: a.transcriptByPerson } : {}),

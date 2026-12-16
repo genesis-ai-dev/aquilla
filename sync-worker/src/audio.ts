@@ -22,6 +22,7 @@
 // projects/{pid}/files/{fid}/, so wiping a file naturally wipes its audio.
 
 import { verifyTokenForFile, WRITE_ROLE_LEVEL } from "./auth"
+import { liveWriteGrantRefusal } from "./events/membership"
 import { loadAudioArtifactConflict, writeAudioArtifactRows } from "./audio-artifact"
 import { safeAudioContentType } from "./audio-content-type"
 import { handleAudioMultipart, parseAudioMultipartPhase } from "./audio-multipart"
@@ -215,6 +216,9 @@ export async function handleAudioRequest(
     if (verified.claims.role < WRITE_ROLE_LEVEL) {
       return withAudioCors(new Response("insufficient role", { status: 403 }))
     }
+    // [Pen test 2026-12-14] Still a member NOW, not only at mint time.
+    const revokedDelete = await liveWriteGrantRefusal(env.AQUILLA_PG, verified.claims, WRITE_ROLE_LEVEL)
+    if (revokedDelete) return withAudioCors(new Response(revokedDelete, { status: 403 }))
     // AQU-2682: within the caller's files, and only a recording no take has
     // ever named (the cleanup of an upload whose attach failed).
     const outOfScope = await fileScopeRefusal(env.AQUILLA_PG, verified.claims, projectId, fileId)
@@ -267,6 +271,9 @@ export async function handleAudioRequest(
     if (!env.AQUILLA_PG) {
       return withAudioCors(new Response("AQUILLA_PG binding not configured", { status: 500 }))
     }
+    // [Pen test 2026-12-14] Still a member NOW, not only at mint time.
+    const revoked = await liveWriteGrantRefusal(env.AQUILLA_PG, verified.claims, WRITE_ROLE_LEVEL)
+    if (revoked) return withAudioCors(new Response(revoked, { status: 403 }))
     // Within the caller's files.
     const outOfScope = await fileScopeRefusal(env.AQUILLA_PG, verified.claims, projectId, fileId)
     if (outOfScope) return withAudioCors(new Response(outOfScope, { status: 403 }))

@@ -136,3 +136,12 @@ export function formatName(t: string): string {
   const names: Record<string, string> = { usfm: 'Scripture (USFM)', docx: 'Word document', srt: 'Subtitles (SRT)', vtt: 'Subtitles (WebVTT)', sbv: 'Subtitles (SBV)', txt: 'Plain text', md: 'Markdown', csv: 'Spreadsheet (CSV)', tsv: 'Spreadsheet (TSV)', json: 'JSON', po: 'PO strings', properties: 'Properties strings', obs: 'Open Bible Stories', helloao: 'Published Bible' }
   return names[t] ?? t.toUpperCase()
 }
+
+/**
+ * The ticked books less those already sent (`sent` of `files`, in order, came in before an import stopped): trying
+ * again sends only the rest. A file with no book code can't be matched, so the ticks stay.
+ */
+export function withoutSent(ticked: ReadonlySet<string>, files: readonly { bookCode?: string }[], sent: number): Set<string> {
+  const done = new Set(files.slice(0, sent).map((f) => f.bookCode).filter((c): c is string => !!c))
+  return new Set([...ticked].filter((id) => !done.has(id)))
+}

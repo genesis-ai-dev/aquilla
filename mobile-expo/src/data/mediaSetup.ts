@@ -9,7 +9,7 @@
 // The track list is the website's own (lib/timeline/tracks.ts deriveTracksForFile, an import-free module): the rows
 // a file derives, with what it has stored merged over them.
 
-import { planCues, subtitleRefusal, type Cue } from './subtitles'
+import { planCues, subtitleStart, type Cue } from './subtitles'
 import { deriveTracksForFile, TRACK_KIND_LABELS, type PersistedTrackOverrides, type TimelineTrack } from '@/lib/timeline/tracks'
 import { nextFolderName, nextTrackName } from '@/lib/timeline/track-names'
 import { ServerError } from './server'
@@ -158,7 +158,7 @@ export class HttpMediaSetup implements MediaSetupApi {
 
   async addSubtitles(projectId: string, fileId: string, cues: Cue[]): Promise<number> {
     const token = await this.host.syncToken(projectId, '__offline_download__')
-    const cells: { cellId: string; side?: string; medium?: string | null; sequenceIndex?: number | null }[] = []
+    const cells: { cellId: string; side?: string; medium?: string | null; type?: string | null; value?: string | null; sequenceIndex?: number | null }[] = []
     let cursor: string | null | undefined
     let pages = 0
     do {
@@ -171,13 +171,22 @@ export class HttpMediaSetup implements MediaSetupApi {
       pages++
     } while (cursor && pages < 50)
     const source = [...new Map(cells.filter((c) => c.side !== 'target').map((c) => [c.cellId, c])).values()]
-    const why = subtitleRefusal(source)
-    if (why) throw new ServerError(why, 'refused', 409)
-    const tail = [...source].sort((a, b) => (a.sequenceIndex ?? 0) - (b.sequenceIndex ?? 0)).at(-1)?.cellId ?? null
-    const plan = planCues(cues, () => this.host.newId('cell'), tail, source.length)
+    // An import that stopped part way carries on after the cues already in (subtitleStart)
+    const start = subtitleStart(source, cues)
+    if ('refusal' in start) throw new ServerError(start.refusal, 'refused', 409)
+    const plan = planCues(cues.slice(start.from), () => this.host.newId('cell'), start.anchorCellId, start.sequenceIndex)
     // Sent in order, a batch at a time: each cue is anchored on the one before
-    for (let i = 0; i < plan.length; i += 100) await this.send(projectId, fileId, plan.slice(i, i + 100).map((p) => ({ kind: 'source.cell.create', payload: p, cellId: p.cellId })))
-    return plan.length
+    for (let i = 0; i < plan.length; i += 100) {
+      try {
+        await this.send(projectId, fileId, plan.slice(i, i + 100).map((p) => ({ kind: 'source.cell.create', payload: p, cellId: p.cellId })))
+      } catch (e) {
+        const isIn = start.from + i
+        if (isIn === 0) throw e
+        const why = e instanceof Error ? e.message : 'The connection dropped.'
+        throw new ServerError(`${isIn} of ${cues.length} subtitle lines came in (${why}). Add the same file again to send the rest.`, e instanceof ServerError ? e.kind : 'failed', e instanceof ServerError ? e.status : undefined)
+      }
+    }
+    return cues.length
   }
 
   private async send(projectId: string, fileId: string, list: { kind: string; payload: Record<string, unknown>; cellId?: string }[], retried = false): Promise<void> {

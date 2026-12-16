@@ -411,8 +411,14 @@ export class HttpServer implements AppServer {
     for (let i = 0; i < events.length; i += 400) {
       const r = await request<{ rejected?: { id: string; reason?: string }[] }>(`${this.syncBase}/events`, { method: 'POST', token, body: { events: events.slice(i, i + 400) }, retries: 2 })
       const bad = r.data.rejected?.[0]
-      if (bad) storage?.remove(key)
-      if (bad) throw new ServerError(i === 0 ? `The server didn’t take the new file (${bad.reason ?? 'refused'}).` : `Only part of the file came in (${bad.reason ?? 'refused'}). Delete it on a computer and try again.`, 'refused', 409)
+      if (!bad) continue
+      // The file itself refused: nothing is on the server, so a retry starts afresh. Any later refusal leaves part of
+      // the file there: the retry key stays, so trying again carries on into the same file instead of a second copy
+      if (r.data.rejected!.some((x) => x.id === events[0]!.id)) {
+        storage?.remove(key)
+        throw new ServerError(`The server didn’t take the new file (${bad.reason ?? 'refused'}).`, 'refused', 409)
+      }
+      throw new ServerError(`Only part of the file came in (${bad.reason ?? 'refused'}). Try again to send the rest into the same file.`, 'refused', 409)
     }
     storage?.remove(key)
     return { fileId, count: file.cells.length }

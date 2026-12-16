@@ -12,14 +12,14 @@ import { BookOpen, ChevronRight, CloudOff } from 'lucide-react-native'
 import { useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { bibleBooks, bibleFiles, bibleTranslations, filterTranslations, testamentOf, type BibleBook, type BibleTranslation } from '../../data/publishedBible'
-import { importFileOf } from '../../data/sourceParse'
+import { importFileOf, type ImportFile } from '../../data/sourceParse'
 import { useSession } from '../../state/app'
 import { Icon } from '../Icon'
 import { Hint } from '../rows'
 import { SearchBox } from '../settings/parts'
 import { useLoad } from '../settings/useLoad'
 import { notify } from '../toast'
-import { plural } from './logic'
+import { plural, withoutSent } from './logic'
 import { DoneMessage, Footer, ImportHeader, StepBar, StepTitle, useHardwareBack } from './StepBar'
 
 const STEPS = ['Translation', 'Books', 'Done'] as const
@@ -56,14 +56,18 @@ export function BibleImport({ projectId, onBack }: { projectId: string; onBack: 
   const send = async () => {
     if (!chosen || !ticked.size) return
     setSending('Downloading the translation…')
+    let files: ImportFile[] = []
     try {
       const parsed = await bibleFiles(chosen, ticked, new Map(all.map((b) => [b.id, b.order])))
-      const files = parsed.map(importFileOf)
+      files = parsed.map(importFileOf)
       setSending(`Sending ${plural(files.length, 'book')}…`)
       const r = await session.importFiles(projectId, files, (d, t) => setSending(t > 1 ? `Sending ${Math.min(d + 1, t)} of ${t} books…` : 'Sending…'))
       setDone({ files: r.files.length, lines: r.count, shown: r.shown })
       setStep(2)
     } catch (e) {
+      // Books already in are unticked, so trying again sends only the rest (never a second copy of a book)
+      const sent = (e as { sent?: number }).sent
+      if (sent) setTicked((t) => withoutSent(t, files, sent))
       notify(e instanceof Error ? e.message : 'The Bible didn’t come in.')
     } finally {
       setSending(undefined)

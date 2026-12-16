@@ -57,6 +57,23 @@ export function subtitleRefusal(cells: readonly { medium?: string | null }[]): s
   return null
 }
 
+/**
+ * Where a subtitle import starts (null: it can't, with why): a file with only its film line starts at the top; a file
+ * whose other lines are exactly the first cues of this same file, in order (an import that stopped part way) carries
+ * on after the last one that came in, so trying again never doubles a line.
+ */
+export function subtitleStart(
+  cells: readonly { cellId: string; medium?: string | null; type?: string | null; value?: string | null; sequenceIndex?: number | null }[],
+  cues: readonly Cue[],
+): { from: number; anchorCellId: string | null; sequenceIndex: number } | { refusal: string } {
+  const sorted = [...cells].sort((a, b) => (a.sequenceIndex ?? 0) - (b.sequenceIndex ?? 0))
+  const others = sorted.filter((c) => c.medium !== 'media')
+  if (!cells.some((c) => c.medium === 'media')) return { refusal: subtitleRefusal(cells)! }
+  const sameCues = others.length <= cues.length && others.every((c, i) => c.type === 'cue' && (c.value ?? '').replace(/<br\s*\/?>/gi, '\n') === cues[i]!.text)
+  if (others.length > 0 && !sameCues) return { refusal: subtitleRefusal(cells)! }
+  return { from: others.length, anchorCellId: sorted.at(-1)?.cellId ?? null, sequenceIndex: cells.length }
+}
+
 /** One source.cell.create payload per cue, each anchored on the one before (the website's planSubtitleSourceCells). */
 export function planCues(cues: readonly Cue[], newId: () => string, anchorCellId: string | null, startSequenceIndex: number) {
   let prev = anchorCellId

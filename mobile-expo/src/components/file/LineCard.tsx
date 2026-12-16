@@ -195,8 +195,12 @@ export function LineCard({ d }: { d: CardData }) {
       <ReanimatedSwipeable
         ref={swipe}
         friction={1.6}
-        leftThreshold={90}
-        rightThreshold={60}
+        // A swipe starts only after a clearly sideways drag of 36 dp (the default is 10), so a slightly
+        // slanted scroll is taken by the list, not the card. Opening also needs a longer pull than before.
+        dragOffsetFromLeft={36}
+        dragOffsetFromRight={-36}
+        leftThreshold={120}
+        rightThreshold={90}
         overshootLeft={false}
         overshootRight={false}
         containerStyle={{ borderRadius: 24 }}

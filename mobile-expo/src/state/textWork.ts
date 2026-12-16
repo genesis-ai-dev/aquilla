@@ -126,14 +126,41 @@ export class TextWork {
 
   private async send(projectId: string, fileId: string, events: ProjectEvent[]) {
     const http = this.http
-    if (http) return httpSender(http, request)(projectId, fileId, events)
-    // The sample: apply to its own lists, as a server would
-    for (const e of events) {
-      if (e.kind.startsWith('term.')) this.sample.terms[projectId] = termsWith(this.sample.terms[projectId] ?? [], [e])
-      if (e.kind === 'file.restore') this.sample.deleted[projectId] = (this.sample.deleted[projectId] ?? []).filter((f) => f.fileId !== e.fileId)
-      if (e.kind.startsWith('file.milestone.')) this.sample.milestones[`${projectId}/${e.fileId}`] = milestonesWith(this.sample.milestones[`${projectId}/${e.fileId}`] ?? [], [e])
+    let r: { rejected: { id: string; reason: string }[] } = { rejected: [] }
+    if (http) r = await httpSender(http, request)(projectId, fileId, events)
+    else {
+      // The sample: apply to its own lists, as a server would
+      for (const e of events) {
+        if (e.kind.startsWith('term.')) this.sample.terms[projectId] = termsWith(this.sample.terms[projectId] ?? [], [e])
+        if (e.kind === 'file.restore') this.sample.deleted[projectId] = (this.sample.deleted[projectId] ?? []).filter((f) => f.fileId !== e.fileId)
+        if (e.kind.startsWith('file.milestone.')) this.sample.milestones[`${projectId}/${e.fileId}`] = milestonesWith(this.sample.milestones[`${projectId}/${e.fileId}`] ?? [], [e])
+      }
     }
-    return { rejected: [] }
+    const refused = new Set(r.rejected.map((x) => x.id))
+    this.keepSent(projectId, events.filter((e) => !refused.has(e.id)))
+    return r
+  }
+
+  /**
+   * What the server took goes into the lists read before it (until the next read brings the server's own copy):
+   * a sent change leaves the waiting list, so without this a new term, a restored file or a milestone vanished from
+   * the screen the moment it was sent.
+   */
+  private keepSent(projectId: string, sent: ProjectEvent[]) {
+    if (sent.length === 0) return
+    const terms = sent.filter((e) => e.kind.startsWith('term.'))
+    if (terms.length && this.cache.terms[projectId]) this.cache.terms[projectId] = termsWith(this.cache.terms[projectId]!, terms)
+    const back = new Set(sent.filter((e) => e.kind === 'file.restore').map((e) => e.fileId))
+    if (back.size) {
+      if (this.cache.deleted[projectId]) this.cache.deleted[projectId] = this.cache.deleted[projectId]!.filter((f) => !back.has(f.fileId))
+      for (const [org, list] of Object.entries(this.cache.orgDeleted)) this.cache.orgDeleted[org] = list.filter((f) => f.projectId !== projectId || !back.has(f.fileId))
+    }
+    for (const e of sent) {
+      if (!e.kind.startsWith('file.milestone.')) continue
+      const k = `${projectId}/${e.fileId}`
+      if (this.cache.milestones[k]) this.cache.milestones[k] = milestonesWith(this.cache.milestones[k]!, [e])
+    }
+    this.save()
   }
 
   /** Sends what's waiting. Returns what the server refused, in plain words, for a toast. */

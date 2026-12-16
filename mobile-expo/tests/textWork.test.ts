@@ -51,6 +51,24 @@ describe('key terms', () => {
     expect(ev.author).toBe('ana')
     expect(ev.payload).toMatchObject({ sourceTerm: 'covenant', status: 'draft', renderings: [{ rendering: 'pacto', status: 'preferred' }, { rendering: 'alianza', status: 'admitted' }] })
   })
+  test('a term stays on the list once it is sent (until the next read brings the server’s copy)', async () => {
+    fakeNet((c) => (c.url.includes('/concepts') ? { concepts: [{ conceptId: 'c1', sourceTerm: 'law', renderings: [{ rendering: 'ley', status: 'preferred' }], status: 'active' }] } : { accepted: [], rejected: [] }))
+    const tw = http()
+    await tw.loadTerms('p1')
+    tw.addTerm('p1', 'covenant', ['pacto'], '', true)
+    await tw.flush()
+    expect(tw.events.pending('p1')).toHaveLength(0)
+    expect(tw.terms('p1')!.map((t) => t.sourceTerm).sort()).toEqual(['covenant', 'law'])
+  })
+  test('the sample keeps an added term on the list too', async () => {
+    const tw = new TextWork(new MemoryStorage(), () => new SampleServer(), () => true, () => 'alice')
+    await tw.loadTerms('s1')
+    const before = tw.terms('s1')!.length
+    tw.addTerm('s1', 'covenant', ['pacto'], '', true)
+    await tw.flush()
+    expect(tw.terms('s1')!.map((t) => t.sourceTerm)).toContain('covenant')
+    expect(tw.terms('s1')!).toHaveLength(before + 1)
+  })
   test('with no signal a change shows at once and waits on the phone', () => {
     fakeNet(() => ({}))
     const tw = http(false)

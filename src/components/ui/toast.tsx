@@ -388,7 +388,16 @@ function ToastTitle({ className, ...props }: ToastPrimitive.Title.Props) {
   return (
     <ToastPrimitive.Title
       data-slot="toast-title"
-      className={cn("text-sm font-medium", className)}
+      // AQU-2942: the card is a fixed 24rem and `ToastContent` is
+      // `overflow-hidden`, so anything wider than the column is CLIPPED, not
+      // scrolled — it cannot be read, and a title that is itself a control
+      // (the rule card's rule name opens the rule) cannot be reached. A title
+      // carries raw user content (a term, a file name, a rendering), which has
+      // no reason to contain a break opportunity, so `break-words` is what
+      // keeps it inside the card. `min-w-0` lets this flex/grid item shrink to
+      // its column in the first place; without it the item's `min-width: auto`
+      // keeps the intrinsic width and the break never happens.
+      className={cn("min-w-0 text-sm font-medium break-words", className)}
       {...props}
     />
   )
@@ -401,7 +410,9 @@ function ToastDescription({
   return (
     <ToastPrimitive.Description
       data-slot="toast-description"
-      className={cn("text-sm text-muted-foreground", className)}
+      // AQU-2942: same clip as the title — a reason line names the term and
+      // the rendering it wanted, verbatim from the project's own term base.
+      className={cn("min-w-0 text-sm break-words text-muted-foreground", className)}
       {...props}
     />
   )

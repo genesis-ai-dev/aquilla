@@ -124,6 +124,9 @@ interface Props {
   project: ProjectRecord
   fileId: string
   cellId: string
+  /** The line's name as the surface reads it ("GEN 1:1", "row 4"), for what a
+   *  screen reader hears on the approve check. Never the internal id. */
+  cellRef?: string
   /** Recorded AND generated (TTS) takes — one list (round 8c). */
   takes: AudioAttachmentOut[]
   /**
@@ -200,6 +203,7 @@ export function TakesStrip({
   project,
   fileId,
   cellId,
+  cellRef,
   takes,
   onLastTakeRemoved,
   selectedAudioId,
@@ -1207,7 +1211,7 @@ export function TakesStrip({
               ) : (
                 <AudioValidationControl
                   readOnly={voteReadOnly}
-                  cellRef={cellId}
+                  cellRef={cellRef ?? cellId}
                   takes={validationTakes}
                   currentUsername={author}
                   validationRequirement={audioValidation.validationRequirement}

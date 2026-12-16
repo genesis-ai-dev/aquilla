@@ -1,8 +1,8 @@
 // The disk-facing half of editing one Paratext book: read → derive → reconcile
 // with what Aquilla last saw (clobber classification), and the guarded write
-// with its proof and bookkeeping. No React here, so the per-book textarea page
-// (`use-paratext-book.ts`) and the mirrored-project editor (`use-paratext-mirror.ts`)
-// share one write path and one proof.
+// with its proof and bookkeeping. No React here; the mirrored-project
+// editor (`use-paratext-mirror.ts`) is the caller. The per-book page only reads
+// and does not come through here.
 
 import { deriveUnits, type UnitSet } from "./units"
 import { planWriteBack, type PendingEdit, type WriteBackConflict } from "./write-back"
@@ -22,7 +22,7 @@ export interface BookReconcile {
   units: UnitSet
   /** What Aquilla had reconciled with before this read; null on first open. */
   lastSeen: UnitSet | null
-  /** Pending edits the store holds for this book (textarea page only). */
+  /** Pending edits: the caller's, else those the store holds for this book. */
   pending: PendingEdit[]
   /** Units that need the user's decision (stale-revert, both-changed). */
   conflicts: ClassifiedUnit[]
@@ -34,8 +34,8 @@ export interface BookReconcile {
 /**
  * Read the book from disk and classify every change against the last-seen
  * unit set. `pending` lets the caller describe edits it holds outside the
- * store (the mirror diffs cells against last-seen); the textarea page passes
- * nothing and the store's pending edits are used.
+ * store (the mirror diffs cells against last-seen); without it the
+ * store's pending edits are used.
  *
  * Does NOT advance last-seen: the caller does once it has acted on
  * `theirs` and `conflicts`, so a crash between the two never loses a change.

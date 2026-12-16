@@ -38,6 +38,9 @@ import { TabPage } from '../../components/Screen'
 import { Sheet } from '../../components/Sheet'
 import { notify } from '../../components/toast'
 import { UpdateBanner } from '../../components/UpdateBanner'
+import { AssignSheet } from '../../components/manage/AssignSheet'
+import { NewOrgSheet, NewProjectSheet } from '../../components/manage/MakeSheets'
+import { useChoice } from '../../components/settings/parts'
 import { atLeast, DELIVERS_NAME, ROLE_NAME, type Assignment, type Place, type ProjectSummary } from '../../data/server'
 import { useApp, useSession } from '../../state/app'
 import { removeProjectRecordings } from '../../platform/audio'
@@ -64,6 +67,9 @@ type Sheets = {
   assigned: RefObject<BottomSheetRef | null>
   recent: RefObject<BottomSheetRef | null>
   row: RefObject<BottomSheetRef | null>
+  newProject: RefObject<BottomSheetRef | null>
+  newOrg: RefObject<BottomSheetRef | null>
+  assign: RefObject<BottomSheetRef | null>
 }
 
 export default function Home() {
@@ -82,6 +88,17 @@ export default function Home() {
     assigned: useRef<BottomSheetRef>(null),
     recent: useRef<BottomSheetRef>(null),
     row: useRef<BottomSheetRef>(null),
+    newProject: useRef<BottomSheetRef>(null),
+    newOrg: useRef<BottomSheetRef>(null),
+    assign: useRef<BottomSheetRef>(null),
+  }
+  const [assignFor, setAssignFor] = useState<string>()
+  // A sheet that opens from another sheet waits until that one has gone (presenting during its dismissal is ignored)
+  const thenOpen = useRef<(() => void) | undefined>(undefined)
+  const openNext = () => {
+    const f = thenOpen.current
+    thenOpen.current = undefined
+    f?.()
   }
   const prefs = session.prefs
   const org = session.org
@@ -198,7 +215,7 @@ export default function Home() {
         chevron
         onAction={() => sheets.filter.current?.present()}
         extra={
-          <Pressable accessibilityRole="button" accessibilityLabel="New project" onPress={() => notify('New projects are made on a computer for now: they need a source text, languages and a team.')} className="h-11 flex-row items-center gap-1 pl-3">
+          <Pressable accessibilityRole="button" accessibilityLabel="New project" onPress={() => void sheets.newProject.current?.present()} className="h-11 flex-row items-center gap-1 pl-3">
             <Icon icon={Plus} size={18} tone="accent" />
             <Text className="font-sans text-sm font-medium leading-5 text-accent">New</Text>
           </Pressable>
@@ -252,11 +269,23 @@ export default function Home() {
           ) : null
         }
       />
-      <OrgSheet sheets={sheets} />
+      <OrgSheet sheets={sheets} onNewOrg={() => (thenOpen.current = () => void sheets.newOrg.current?.present())} onDismissed={openNext} />
       <FilterSheet sheetRef={sheets.filter} />
       <AssignedSheet sheetRef={sheets.assigned} go={go} />
       <RecentSheet sheetRef={sheets.recent} go={go} />
-      <ProjectMenu sheetRef={sheets.row} projectId={menuFor} />
+      <ProjectMenu
+        sheetRef={sheets.row}
+        projectId={menuFor}
+        onAssign={(id) => {
+          setAssignFor(id)
+          thenOpen.current = () => void sheets.assign.current?.present()
+          void sheets.row.current?.dismiss()
+        }}
+        onDismissed={openNext}
+      />
+      <NewProjectSheet sheetRef={sheets.newProject} orgId={show === 'org' ? org?.id : undefined} />
+      <NewOrgSheet sheetRef={sheets.newOrg} />
+      <AssignSheet sheetRef={sheets.assign} projectId={assignFor} />
     </TabPage>
   )
 }
@@ -326,21 +355,21 @@ function ProjectRow({ x, showOrg, onMenu }: { x: ProjectSummary; showOrg: boolea
 }
 
 /** Organizations: switch, or go to this organization's pages. */
-function OrgSheet({ sheets }: { sheets: Sheets }) {
+function OrgSheet({ sheets, onNewOrg, onDismissed }: { sheets: Sheets; onNewOrg: () => void; onDismissed: () => void }) {
   const session = useSession()
   const router = useRouter()
   const org = session.org
   const all = session.prefs.homeShow === 'all'
   const value = all ? 'all' : (org?.id ?? '')
   const close = () => void sheets.org.current?.dismiss()
-  const goOrg = (path: '/org/[orgId]' | '/org/[orgId]/people' | '/org/[orgId]/settings') => {
+  const goOrg = (path: '/org/[orgId]' | '/org/[orgId]/people' | '/org/[orgId]/settings' | '/org/[orgId]/audit') => {
     if (!org) return
     close()
     router.push({ pathname: path, params: { orgId: org.id } })
   }
   const lead = org ? atLeast(org.role, 'maintainer') : false
   return (
-    <Sheet sheetRef={sheets.org} title="Organizations" sub="Switch, or go to this organization’s pages">
+    <Sheet sheetRef={sheets.org} title="Organizations" sub="Switch, or go to this organization’s pages" onDismissed={onDismissed}>
       <View className="gap-4">
         <Group>
           <View className="px-4 py-3">
@@ -382,7 +411,16 @@ function OrgSheet({ sheets }: { sheets: Sheets }) {
           </View>
         </Group>
         <Group>
-          <Row icon={Plus} title="New organization" disabledWhy="A new organization needs a name, an owner and billing; make it on a computer for now." />
+          <Row
+            icon={Plus}
+            title="New organization"
+            sub="You’ll be its Owner"
+            next
+            onPress={() => {
+              onNewOrg()
+              close()
+            }}
+          />
         </Group>
         {org ? (
           <Group label={org.name}>
@@ -408,7 +446,7 @@ function OrgSheet({ sheets }: { sheets: Sheets }) {
                 void sheets.filter.current?.present()
               }}
             />
-            {lead ? <Row icon={ClipboardList} title="Access audit" disabledWhy="The access audit is a long table; it opens on a computer." /> : null}
+            {lead ? <Row icon={ClipboardList} title="Access audit" sub="Everyone’s access in one list" next onPress={() => goOrg('/org/[orgId]/audit')} /> : null}
           </Group>
         ) : null}
       </View>
@@ -419,6 +457,19 @@ function OrgSheet({ sheets }: { sheets: Sheets }) {
 /** Show and sort projects; remembered on this phone. */
 function FilterSheet({ sheetRef }: { sheetRef: RefObject<BottomSheetRef | null> }) {
   const session = useSession()
+  const choice = useChoice()
+  const restore = (x: ProjectSummary) =>
+    choice.open({ title: `Restore ${x.name}?`, sub: 'It comes back on everyone’s Home, editable again', options: [{ key: 'keep', label: 'Keep it archived' }, { key: 'restore', label: 'Restore it' }] }, async (k) => {
+      if (k !== 'restore') return
+      if (!session.canReach) return notify('Restoring a project needs a connection.')
+      try {
+        await session.server.org.restoreProject(x.id)
+        await session.refresh()
+        notify(`${x.name} is back on Home.`)
+      } catch (e) {
+        notify(e instanceof Error ? e.message : 'It didn’t restore.')
+      }
+    })
   const prefs = session.prefs
   const org = session.org
   const archived = session.projects.filter((x) => x.archived && (prefs.homeShow === 'all' || x.orgId === org?.id))
@@ -434,6 +485,7 @@ function FilterSheet({ sheetRef }: { sheetRef: RefObject<BottomSheetRef | null> 
     ['shared', 'Shared with me from elsewhere'],
   ]
   return (
+    <>
     <Sheet
       sheetRef={sheetRef}
       title="Show and sort projects"
@@ -454,13 +506,21 @@ function FilterSheet({ sheetRef }: { sheetRef: RefObject<BottomSheetRef | null> 
         <Choice label="Whose" value={prefs.homeShow} options={whose} onChange={(v) => session.setPrefs({ homeShow: v })} />
         <Group label="Archived">
           {archived.map((x) => (
-            <Row key={x.id} icon={Archive} title={x.name} sub={`${x.targetLanguage} · read only`} />
+            <Row
+              key={x.id}
+              icon={Archive}
+              title={x.name}
+              sub={`${x.targetLanguage || 'Language not set'} · read only`}
+              trailing={atLeast(x.role, 'maintainer') ? <Button size="sm" variant="secondary" onPress={() => restore(x)}>Restore</Button> : undefined}
+            />
           ))}
           {archived.length === 0 ? <Row title="No archived projects here." /> : null}
         </Group>
-        {archived.length ? <Hint>Only the Owner restores an archived project, on a computer.</Hint> : null}
+        {archived.some((x) => !atLeast(x.role, 'maintainer')) ? <Hint>A project’s Maintainers and Owners restore it.</Hint> : null}
       </View>
     </Sheet>
+    {choice.sheet}
+    </>
   )
 }
 
@@ -547,9 +607,10 @@ function RecentSheet({ sheetRef, go }: { sheetRef: RefObject<BottomSheetRef | nu
 }
 
 /** A project row's ⋯: open it, keep it on this phone, and the computer-only actions greyed with why. */
-function ProjectMenu({ sheetRef, projectId }: { sheetRef: RefObject<BottomSheetRef | null>; projectId?: string }) {
+function ProjectMenu({ sheetRef, projectId, onAssign, onDismissed }: { sheetRef: RefObject<BottomSheetRef | null>; projectId?: string; onAssign: (projectId: string) => void; onDismissed: () => void }) {
   const session = useSession()
   const router = useRouter()
+  const choice = useChoice()
   const x = projectId ? session.projectById(projectId) : undefined
   if (!x) return <Sheet sheetRef={sheetRef} title="Project"><Hint>This project isn’t in your list any more.</Hint></Sheet>
   const lead = atLeast(x.role, 'project_lead')
@@ -558,13 +619,36 @@ function ProjectMenu({ sheetRef, projectId }: { sheetRef: RefObject<BottomSheetR
     void sheetRef.current?.dismiss()
     router.push({ pathname: '/project/[id]', params: { id: x.id } })
   }
+  const archive = () =>
+    choice.open({ title: `Archive ${x.name}?`, sub: 'It turns read-only; Maintainers can restore it', options: [{ key: 'keep', label: 'Keep it' }, { key: 'archive', label: 'Archive it' }] }, async (k) => {
+      if (k !== 'archive') return
+      if (!session.canReach) return notify('Archiving needs a connection; nothing was changed.')
+      try {
+        await session.server.manage.archiveProject(x.id)
+        void sheetRef.current?.dismiss()
+        await session.refresh()
+        notify(`${x.name} is archived. Restore it from Show and sort.`)
+      } catch (e) {
+        notify(e instanceof Error ? e.message : 'It wasn’t archived.')
+      }
+    })
   return (
-    <Sheet sheetRef={sheetRef} title={x.name} sub={`${x.targetLanguage} · ${DELIVERS_NAME[x.delivers]} · you are ${ROLE_NAME[x.role].toLowerCase()}`}>
+    <>
+    <Sheet sheetRef={sheetRef} onDismissed={onDismissed} title={x.name} sub={`${x.targetLanguage} · ${DELIVERS_NAME[x.delivers]} · you are ${ROLE_NAME[x.role].toLowerCase()}`}>
       <View className="gap-4">
         <Group>
           <Row icon={LayoutGrid} title="Open" sub="Its files, tools and people" next onPress={openIt} />
-          <Row icon={ClipboardList} title="Assign work" disabledWhy={lead ? 'Handing out work opens on a computer for now.' : 'Project leads and up hand out work.'} />
-          <Row icon={Users} title="Add a person" disabledWhy={lead ? 'Adding people opens on a computer for now.' : 'Project leads and up add people.'} />
+          <Row icon={ClipboardList} title="Assign work" next={lead} disabledWhy={lead ? undefined : 'Project leads and up hand out work.'} onPress={() => onAssign(x.id)} />
+          <Row
+            icon={Users}
+            title="Add a person"
+            next={lead}
+            disabledWhy={lead ? undefined : 'Project leads and up add people.'}
+            onPress={() => {
+              void sheetRef.current?.dismiss()
+              router.push({ pathname: '/project-settings/[projectId]/members', params: { projectId: x.id, add: '1' } })
+            }}
+          />
         </Group>
         <Group label="On this phone">
           <SwitchRow
@@ -585,9 +669,11 @@ function ProjectMenu({ sheetRef, projectId }: { sheetRef: RefObject<BottomSheetR
           />
         </Group>
         <Group>
-          <Row icon={Archive} title="Archive project" tone="danger" disabledWhy={x.role === 'owner' ? 'Archiving is done on a computer, where you can see what it affects.' : 'Only the Owner can archive a project.'} />
+          <Row icon={Archive} title="Archive project" tone="danger" disabledWhy={atLeast(x.role, 'maintainer') ? undefined : 'A project’s Maintainers and Owners archive it.'} onPress={archive} />
         </Group>
       </View>
     </Sheet>
+    {choice.sheet}
+    </>
   )
 }

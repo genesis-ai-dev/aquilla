@@ -9,6 +9,7 @@ import type { KeyValueStorage } from './storage'
 import { SampleTransport } from './transport'
 import { SampleAdmin } from './admin'
 import { SampleOrg } from './org'
+import { SampleManage } from './manage'
 import type { ProjectData } from './types'
 
 const HOUR = 3600_000
@@ -21,7 +22,8 @@ export class SampleServer implements AppServer {
   readonly kind = 'sample' as const
   readonly label = 'Sample, on this phone (no server)'
   readonly admin = new SampleAdmin()
-  readonly org = new SampleOrg()
+  readonly manage = new SampleManage()
+  readonly org = new SampleOrg(this.manage)
   private signedIn = false
 
   constructor(private readonly now: () => number = () => Date.now()) {}
@@ -50,16 +52,16 @@ export class SampleServer implements AppServer {
   }
 
   async listOrgs(): Promise<OrgSummary[]> {
-    return [
+    return this.manage.applyOrgs([
       { id: 'hope', name: 'Hope Translation Team', role: 'maintainer', color: '#0E6EAC' },
       { id: 'valley', name: 'Valley Readers', role: 'viewer', color: '#11804A' },
-    ]
+    ])
   }
 
   async listProjects(): Promise<ProjectSummary[]> {
     const t = this.now()
     const sample = makeSampleProject(t)
-    return [
+    return this.manage.applyProjects([
       {
         id: SAMPLE_PROJECT_ID,
         orgId: 'hope',
@@ -117,7 +119,7 @@ export class SampleServer implements AppServer {
         updatedAt: t - 50 * HOUR,
         files: [{ id: 'ps121', name: 'Psalms 121', lines: 8, validated: 2, translated: 3, group: 'Old Testament', kind: 'scripture' }],
       },
-    ]
+    ])
   }
 
   async projectFiles(projectId: string): Promise<FileSummary[]> {

@@ -4,10 +4,12 @@
 // views (Overview, Comments, Mine, Archived) are HeroUI Tabs. Logic as the NitroUI app's OrgScreen.
 
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
-import { Button, Card, Tabs } from 'heroui-native'
+import { Button, Card, Tabs, type BottomSheetRef } from 'heroui-native'
+import { AssignSheet } from '../../../components/manage/AssignSheet'
+import { NewProjectSheet } from '../../../components/manage/MakeSheets'
 import { CloseButton } from '../../../components/CloseButton'
 import { Archive, CheckCheck, ClipboardList, FilePlus, FolderInput, Layers, Mic, Pencil, Settings, Trash2, UserPlus, Users } from 'lucide-react-native'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { Icon } from '../../../components/Icon'
 import { Group, Hint, Row } from '../../../components/rows'
@@ -17,7 +19,7 @@ import { notify } from '../../../components/toast'
 import type { CommentRecord } from '../../../data/cells'
 import { fromWireMentions } from '../../../data/cells'
 import type { OrgMember, OrgWork } from '../../../data/org'
-import type { ProjectSummary } from '../../../data/server'
+import { atLeast, type ProjectSummary } from '../../../data/server'
 import { useApp, useSession } from '../../../state/app'
 import { openPlace } from '../../../state/open'
 
@@ -91,11 +93,15 @@ function Overview({ orgId, members, work, workError }: { orgId: string; members?
   const audioLines = sum(audioFiles.map(({ f }) => f.lines))
   const languages = new Set(projects.map((x) => x.targetLanguage).filter(Boolean))
   const hidden = (session.prefs.hiddenGettingStarted ?? []).includes(orgId)
+  const newProject = useRef<BottomSheetRef>(null)
+  const assign = useRef<BottomSheetRef>(null)
+  const leads = projects.some((x) => atLeast(x.role, 'project_lead'))
+  const handOut = () => (leads ? void assign.current?.present() : notify('Project leads and up hand out work; you lead no project here.'))
   const steps = [
-    { label: 'Make your first project', done: projects.length > 0, icon: FolderInput, go: () => notify('New projects are made on a computer for now.') },
+    { label: 'Make your first project', done: projects.length > 0, icon: FolderInput, go: () => void newProject.current?.present() },
     { label: 'Invite a teammate', done: (members?.length ?? 0) > 1, icon: UserPlus, go: () => router.push({ pathname: '/org/[orgId]/people', params: { orgId } }) },
     { label: 'Bring in a source text', done: lines > 0, icon: FilePlus, go: () => projects[0] && router.push({ pathname: '/project/[id]', params: { id: projects[0].id } }) },
-    { label: 'Hand out work', done: (work?.length ?? 0) > 0, icon: ClipboardList, go: () => notify('Handing out work is done on a computer for now.') },
+    { label: 'Hand out work', done: (work?.length ?? 0) > 0, icon: ClipboardList, go: handOut },
   ]
   const done = steps.filter((s) => s.done).length
   const now = Date.now()
@@ -149,8 +155,15 @@ function Overview({ orgId, members, work, workError }: { orgId: string; members?
           return <Row key={m.userId} title={`${displayName(m.username)}${m.isMe ? ' (you)' : ''}`} sub={`${mine.length ? `${plural(mine.length, 'assignment', 'assignments')}: ${mine.map((w) => w.label).join(', ')}` : 'Nothing assigned'}${late ? ` · ${late} overdue` : ''}`} />
         })}
       </Group>
+      {leads ? (
+        <Group>
+          <Row icon={ClipboardList} title="Assign work" sub="A file or chapters, to one person" next onPress={handOut} />
+        </Group>
+      ) : null}
       {workError ? <Hint>{workError}</Hint> : null}
       {!members ? <Hint>Getting the team…</Hint> : null}
+      <NewProjectSheet sheetRef={newProject} orgId={orgId} />
+      <AssignSheet sheetRef={assign} orgId={orgId} />
       <Group label="Usage this month">
         <Row icon={Mic} title="Audio minutes, AI words and plan" right="Computer" disabledWhy="Usage and billing are on the organization’s Plan page on a computer." />
       </Group>
@@ -230,8 +243,6 @@ function Mine({ orgId }: { orgId: string }) {
 
 function Archived({ orgId }: { orgId: string }) {
   const session = useSession()
-  const org = session.orgs.find((o) => o.id === orgId)
-  const isOwner = org?.role === 'owner'
   const archived = session.projects.filter((x) => x.orgId === orgId && x.archived)
   const restore = async (x: ProjectSummary) => {
     if (!session.canReach) return notify('Restoring a project needs a connection.')
@@ -251,8 +262,8 @@ function Archived({ orgId }: { orgId: string }) {
             key={x.id}
             icon={Archive}
             title={x.name}
-            sub={isOwner ? `${x.targetLanguage || 'Language not set'} · read-only` : 'The Owner restores it'}
-            trailing={isOwner ? <Button size="sm" variant="secondary" onPress={() => void restore(x)}>Restore</Button> : undefined}
+            sub={atLeast(x.role, 'maintainer') ? `${x.targetLanguage || 'Language not set'} · read-only` : 'Its Maintainers and Owners restore it'}
+            trailing={atLeast(x.role, 'maintainer') ? <Button size="sm" variant="secondary" onPress={() => void restore(x)}>Restore</Button> : undefined}
           />
         ))}
       </Group>

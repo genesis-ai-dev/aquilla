@@ -11,7 +11,8 @@ import { useState, type ReactElement } from 'react'
 import { View } from 'react-native'
 import { Group, Hint, Row, SwitchRow } from '../../../components/rows'
 import { roleChoice, SearchBox, SettingsPage, Stepper, useChoice, useTextEdit } from '../../../components/settings/parts'
-import { keepValue, keptValue, useLoad } from '../../../components/settings/useLoad'
+import { invalidate, keepValue, keptValue, useLoad } from '../../../components/settings/useLoad'
+import { displayName } from '../../../components/settings/parts'
 import { notify } from '../../../components/toast'
 import type { OrgSettings } from '../../../data/org'
 import { atLeast, ROLE_NAME, ROLE_ORDER } from '../../../data/server'
@@ -108,6 +109,34 @@ export default function OrgSettingsPage() {
         (e: unknown) => notify(e instanceof Error ? e.message : 'It didn’t rename.'),
       )
     })
+  const members = useLoad(`members:${orgId}`, () => session.server.org.members(orgId))
+  /** An Owner hands the organization to someone first (the server keeps at least one Owner), then leaves. */
+  const handOver = () => {
+    const others = (members.data ?? []).filter((m) => !m.isMe)
+    if (!others.length) return notify(members.loading ? 'Getting the members…' : 'Nobody else is in the organization to hand it to. Invite someone first.')
+    const owners = others.filter((m) => m.role === 'owner')
+    choice.open(
+      {
+        title: 'Hand over the organization',
+        sub: owners.length ? 'Someone is already an Owner; you can leave now too' : 'They become an Owner, then you can leave',
+        options: [...(owners.length ? [{ key: '__leave', label: 'Leave now', sub: `${owners.map((o) => displayName(o.username)).join(', ')} stays as Owner` }] : []), ...others.filter((m) => m.role !== 'owner').map((m) => ({ key: m.userId, label: displayName(m.username), sub: ROLE_NAME[m.role] }))],
+      },
+      async (k) => {
+        if (k === '__leave') return leave()
+        const to = others.find((m) => m.userId === k)
+        if (!to) return
+        if (!session.canReach) return notify('Handing over needs a connection; nothing was changed.')
+        try {
+          await session.server.manage.setOrgRole(orgId, to.username, 'owner')
+          invalidate(`members:${orgId}`)
+          notify(`${displayName(to.username)} is an Owner now.`)
+          setTimeout(leave, 400)
+        } catch (e) {
+          notify(e instanceof Error ? e.message : 'It didn’t go through.')
+        }
+      },
+    )
+  }
   const leave = () =>
     choice.open({ title: `Leave ${org?.name}?`, sub: 'You lose its projects until someone invites you again', options: [{ key: 'stay', label: 'Stay' }, { key: 'leave', label: 'Leave the organization' }] }, (k) => {
       if (k !== 'leave') return
@@ -127,7 +156,7 @@ export default function OrgSettingsPage() {
       rows: [
         ['Name', <Row key="name" icon={Building} title="Name" right={org?.name} next={isOwner} disabledWhy={isOwner ? undefined : 'The Owner renames the organization.'} onPress={rename} />],
         ['Teams', <Row key="teams" icon={Layers} title="Teams" next onPress={() => router.push({ pathname: '/org/[orgId]/teams', params: { orgId } })} />],
-        ['Leave the organization', <Row key="leave" icon={LogOut} tone="danger" title="Leave the organization" disabledWhy={isOwner ? 'An Owner can’t leave; hand it to another Owner on a computer first.' : undefined} onPress={leave} />],
+        ['Leave the organization', <Row key="leave" icon={LogOut} tone="danger" title="Leave the organization" sub={isOwner ? 'Hand it to someone first' : undefined} onPress={isOwner ? handOver : leave} />],
       ],
     },
     {

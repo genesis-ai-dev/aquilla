@@ -8,8 +8,8 @@
 import { PersonAvatar } from '../../../components/Avatar'
 import * as Clipboard from 'expo-clipboard'
 import { Stack, useLocalSearchParams } from 'expo-router'
-import { Button, ListGroup, type BottomSheetRef } from 'heroui-native'
-import { Ban, Calendar, ChevronDown, Copy, Eye, KeyRound, Languages, Link2, LogOut, Mail, Share as ShareIcon, ShieldCheck, Trash2, User, UserPlus } from 'lucide-react-native'
+import { Button, Checkbox, ListGroup, type BottomSheetRef } from 'heroui-native'
+import { Ban, Building2, Calendar, ChevronDown, Copy, Eye, KeyRound, Languages, Layers, Link2, LogOut, Mail, Share as ShareIcon, ShieldCheck, Trash2, User, UserPlus } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { Pressable, Share, Text, View } from 'react-native'
 import { Icon } from '../../../components/Icon'
@@ -18,18 +18,21 @@ import { Sheet, useSteps } from '../../../components/Sheet'
 import { ago, day, displayName, Field, roleChoice, SearchBox, SettingsPage, useChoice, useMyRole } from '../../../components/settings/parts'
 import { notify } from '../../../components/toast'
 import { inviteUrl, pinLinkUrl, type Member } from '../../../data/admin'
+import type { Grant } from '../../../data/manage'
+import { invalidate, useLoad } from '../../../components/settings/useLoad'
 import { atLeast, ROLE_LINE, ROLE_NAME, ROLE_ORDER } from '../../../data/server'
 import type { Role } from '../../../data/types'
 import { useAdmin, useSession } from '../../../state/app'
 
-type Step = 'member' | 'add' | 'newInvite' | 'invite' | 'newPin' | 'pin'
+type Step = 'member' | 'languages' | 'add' | 'newInvite' | 'invite' | 'newPin' | 'pin'
 
 export default function Members() {
-  const { projectId } = useLocalSearchParams<{ projectId: string }>()
+  const { projectId, add } = useLocalSearchParams<{ projectId: string; add?: string }>()
   const session = useSession()
   const admin = useAdmin()
   const choice = useChoice()
   const sheet = useRef<BottomSheetRef>(null)
+  const addedOnce = useRef(false)
   const [q, setQ] = useState('')
   const [only, setOnly] = useState<'everyone' | Role>('everyone')
   const [target, setTarget] = useState<{ step: Step; userId?: string; token?: string }>({ step: 'add' })
@@ -46,6 +49,13 @@ export default function Members() {
     setTarget({ step, ...extra })
     void sheet.current?.present()
   }
+  // Home's ⋯ → Add a person lands here with the add sheet open
+  useEffect(() => {
+    if (add !== '1' || addedOnce.current || !lead) return
+    addedOnce.current = true
+    const t = setTimeout(() => open('add'), 350)
+    return () => clearTimeout(t)
+  }, [add, lead]) // eslint-disable-line react-hooks/exhaustive-deps
   const changeRole = (m: Member) =>
     choice.open(roleChoice(mine, m.role, `Role for ${displayName(m.username)}`), async (k) => {
       const r = k as Role
@@ -153,9 +163,14 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
   const [email, setEmail] = useState('')
   const [pinFor, setPinFor] = useState<Member | undefined>(undefined)
   const [busy, setBusy] = useState(false)
+  const [laneSel, setLaneSel] = useState<string[] | undefined>(undefined)
   const mine = useMyRole(projectId)
   const lead = atLeast(mine, 'project_lead')
   const x = admin.project(projectId)
+  const orgId = session.projectById(projectId)?.orgId
+  const asked = steps.step === 'member' || steps.step === 'languages'
+  const memberLanes = useLoad(`member-lanes:${projectId}:${asked && lead ? (userId ?? '') : ''}`, () => (asked && lead && userId ? session.server.manage.memberLanes(projectId, userId) : Promise.resolve(undefined)))
+  const access = useLoad(`person-access:${orgId ?? ''}:${asked && lead ? (userId ?? '') : ''}`, () => (asked && lead && userId && orgId ? session.server.manage.personAccess(orgId, userId) : Promise.resolve(undefined)))
   // Each opening starts at the step the page asked for
   useEffect(() => {
     steps.reset(initial.step)
@@ -164,12 +179,35 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
     setWho('')
     setEmail('')
     setPinFor(undefined)
+    setLaneSel(undefined)
     setRole('contributor')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial])
   const close = () => void sheetRef.current?.dismiss()
   const ends: [string, number | null][] = [['In 7 days', 7], ['In 30 days', 30], ['In 90 days', 90], ['Never', null]]
   const pickRole = (title: string) => choice.open(roleChoice(mine, role, title), (k) => setRole(k as Role))
+  const removeWay = (m: Member, g: Grant) => {
+    const place = g.path[g.path.length - 1]?.name ?? 'there'
+    choice.open(
+      {
+        title: `Remove ${displayName(m.username)}’s way in?`,
+        sub: g.grant.type === 'org' ? `Out of ${place} and all its projects` : g.grant.type === 'team' ? `Out of the team ${place}` : `No more ${place}`,
+        options: [{ key: 'keep', label: 'Keep it' }, { key: 'remove', label: 'Remove' }],
+      },
+      async (k) => {
+        if (k !== 'remove' || !orgId || !userId) return
+        if (!session.canReach) return notify('Removing access needs a connection; nothing was changed.')
+        try {
+          await session.server.manage.removeGrant(orgId, userId, g.grant)
+          invalidate(`person-access:${orgId}:${userId}`)
+          void admin.load(projectId, { invites: lead })
+          notify(`${displayName(m.username)} no longer has access through ${place}.`)
+        } catch (e) {
+          notify(e instanceof Error ? e.message : 'It wasn’t removed.')
+        }
+      },
+    )
+  }
 
   let title = ''
   let sub: string | undefined
@@ -183,6 +221,11 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
     if (!m) body = <Hint>This person isn’t in the project any more.</Hint>
     else {
       const outranks = ROLE_ORDER.indexOf(m.role) > ROLE_ORDER.indexOf(mine) || (ROLE_ORDER.indexOf(m.role) >= ROLE_ORDER.indexOf(mine) && !m.isMe)
+      const allLanguages = atLeast(m.role, 'maintainer')
+      const names = (memberLanes.data?.laneIds ?? []).map((id) => memberLanes.data?.lanes.find((l) => l.id === id)?.name ?? id)
+      const langWords = allLanguages || !names.length ? 'Every language in the project' : names.join(', ')
+      // The ways in that aren't this project's own membership (that one is "Remove from this project" below)
+      const others = m.isMe || !lead ? [] : (access.data?.grants ?? []).filter((g: Grant) => g.grant.type === 'org' || g.grant.type === 'team' || (g.grant.type === 'lane' && g.path.some((p) => p.type === 'project' && p.id === projectId)))
       const remove = async () => {
         close()
         const err = await admin.remove(projectId, m)
@@ -193,9 +236,36 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
         <>
           <Group>
             <Row icon={ShieldCheck} title={`Role: ${ROLE_NAME[m.role]}`} sub={ROLE_LINE[m.role]} next={lead && !outranks && !m.isMe} disabledWhy={lead && !outranks && !m.isMe ? undefined : m.isMe ? 'Someone else changes your own role.' : lead ? 'Their role is as high as yours or higher.' : 'Project leads and above change roles.'} onPress={() => onRole(m)} />
-            <Row icon={Languages} title="Languages" sub={m.source && m.source !== 'direct' && m.source !== 'override' ? `Through the ${m.source === 'org' ? 'organization' : m.source}` : 'Every language in the project'} disabledWhy="Choosing languages per person is done on a computer for now." />
+            <Row
+              icon={Languages}
+              title="Languages"
+              sub={langWords}
+              next={lead && !allLanguages}
+              disabledWhy={allLanguages ? 'Maintainers and Owners work in every language.' : lead ? undefined : 'Project leads and up choose people’s languages.'}
+              onPress={() => {
+                setLaneSel(memberLanes.data?.laneIds ?? [])
+                steps.go('languages')
+              }}
+            />
           </Group>
-          {!m.isMe ? <Hint>Access through the organization, groups or links stays; those are removed on a computer.</Hint> : null}
+          {others.length ? (
+            <Group label="Other ways in">
+              {others.map((g) => (
+                <Row
+                  key={`${g.grant.type}:${g.grant.id}`}
+                  icon={g.grant.type === 'org' ? Building2 : g.grant.type === 'team' ? Layers : Languages}
+                  title={g.path[g.path.length - 1]?.name ?? 'Access'}
+                  sub={`${g.grant.type === 'org' ? 'The organization: every project in it' : g.grant.type === 'team' ? 'A team: its projects' : 'One language'} · ${ROLE_NAME[g.role]}`}
+                  trailing={
+                    <Button size="sm" variant="danger-soft" onPress={() => removeWay(m, g)}>
+                      Remove
+                    </Button>
+                  }
+                />
+              ))}
+            </Group>
+          ) : null}
+          {access.error && !m.isMe && lead ? <Hint>{access.error}</Hint> : null}
         </>
       )
       footer = m.isMe ? (
@@ -209,6 +279,53 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
         </Button>
       ) : undefined
     }
+  } else if (steps.step === 'languages') {
+    const m = x.members?.find((y) => y.userId === userId)
+    const lanes = memberLanes.data?.lanes ?? []
+    const sel = laneSel ?? memberLanes.data?.laneIds ?? []
+    title = 'Languages'
+    sub = m ? `What ${displayName(m.username)} works in` : undefined
+    const flip = (id: string) => setLaneSel(sel.includes(id) ? sel.filter((y) => y !== id) : [...sel, id])
+    const save = async () => {
+      if (!m || !userId) return
+      if (!session.canReach) return notify('Changing languages needs a connection. Your choice stays here.')
+      setBusy(true)
+      try {
+        await session.server.manage.setMemberLanes(projectId, userId, sel)
+        invalidate(`member-lanes:${projectId}:${userId}`)
+        steps.back()
+        notify(sel.length ? `${displayName(m.username)} works in ${sel.length === 1 ? 'one language' : `${sel.length} languages`} now.` : `${displayName(m.username)} works in every language now.`)
+      } catch (e) {
+        notify(e instanceof Error ? e.message : 'It didn’t change.')
+      } finally {
+        setBusy(false)
+      }
+    }
+    body = (
+      <>
+        <Group>
+          {lanes.map((l) => {
+            const on = sel.includes(l.id)
+            return (
+              <Pressable key={l.id} accessibilityRole="checkbox" accessibilityState={{ checked: on }} onPress={() => flip(l.id)} className="min-h-12 flex-row items-center gap-3 px-4 py-2 active:opacity-70">
+                <View pointerEvents="none">
+                  <Checkbox isSelected={on} />
+                </View>
+                <Text className="flex-1 font-sans text-base leading-6 text-foreground">{l.name}</Text>
+              </Pressable>
+            )
+          })}
+        </Group>
+        {memberLanes.loading && !memberLanes.data ? <Hint>Getting the languages…</Hint> : null}
+        {memberLanes.error ? <Hint>{memberLanes.error}</Hint> : null}
+        <Hint>None ticked: every language in the project, now and later.</Hint>
+      </>
+    )
+    footer = (
+      <Button className="flex-1" isDisabled={busy || !memberLanes.data} onPress={() => void save()}>
+        {busy ? 'Saving…' : 'Save'}
+      </Button>
+    )
   } else if (steps.step === 'add') {
     title = 'Add people'
     sub = 'Someone with an Aquilla account'

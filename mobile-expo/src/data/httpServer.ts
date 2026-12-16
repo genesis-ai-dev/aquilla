@@ -13,6 +13,7 @@ import { commentFromRecord, commentSig, fromWireMentions, mentionsUser, eventsFo
 import { checkConnection, hash53, jwtClaims, onReach, request, stableId, uuidv7, within } from './net'
 import { HttpAdmin } from './admin'
 import { HttpOrg } from './org'
+import { HttpManage } from './manage'
 import { ServerAgent } from './agentApi'
 import {
   ServerError,
@@ -89,6 +90,7 @@ export class HttpServer implements AppServer {
   /** People, links, settings and preferences (area 8). */
   readonly admin: HttpAdmin
   readonly org: HttpOrg
+  readonly manage: HttpManage
   private readonly syncTokens: SyncTokenCache = new Map()
 
   constructor(
@@ -98,6 +100,7 @@ export class HttpServer implements AppServer {
   ) {
     this.admin = new HttpAdmin(identityBase, () => this.token, () => this.username)
     this.org = new HttpOrg(identityBase, () => this.token, () => this.username)
+    this.manage = new HttpManage(identityBase, syncBase, () => this.token, () => this.username, (p, f) => this.syncToken(p, f))
   }
 
   // ---------------------------------------------------------------- session

@@ -44,6 +44,19 @@ export default function ProjectSettings() {
   const pickRole = (title: string, value: Role, options: Role[], onPick: (r: Role) => void) =>
     choice.open({ title, value, options: options.map((r) => ({ key: r, label: ROLE_NAME[r], sub: ROLE_LINE[r] })) }, (k) => onPick(k as Role))
   const computer = (why: string) => ({ right: 'Computer', disabledWhy: why })
+  const archive = () =>
+    choice.open({ title: `Archive ${name}?`, sub: 'It leaves everyone’s Home and turns read-only; a Maintainer can restore it', options: [{ key: 'keep', label: 'Keep it' }, { key: 'archive', label: 'Archive it' }] }, async (k) => {
+      if (k !== 'archive') return
+      if (!session.canReach) return notify('Archiving needs a connection; nothing was changed.')
+      try {
+        await session.server.manage.archiveProject(projectId)
+        await session.refresh()
+        router.dismissTo('/')
+        notify(`${name} is archived. Restore it from Home → Show and sort.`)
+      } catch (e) {
+        notify(e instanceof Error ? e.message : 'It wasn’t archived.')
+      }
+    })
 
   const deadline = x.settings && 'deadline' in x.settings.settings ? (x.settings.settings.deadline as string | null) : (project?.deadline ?? null)
   const editFloor = get<Role | 'none' | 'commenter'>('cellEditingFloor', 'contributor')
@@ -172,7 +185,7 @@ export default function ProjectSettings() {
             }}
           />,
         ],
-        ['Archive project', <Row key="archive" icon={Archive} title="Archive project" right="Computer" disabledWhy="Archiving hides the project from everyone, so a Maintainer or Owner does it on a computer." />],
+        ['Archive project', <Row key="archive" icon={Archive} tone="danger" title="Archive project" sub="Read-only, off everyone’s Home" disabledWhy={canWrite ? undefined : 'A project’s Maintainers and Owners archive it.'} onPress={archive} />],
       ],
     },
   ]

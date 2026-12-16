@@ -7,7 +7,7 @@ import { PersonAvatar } from '../../../components/Avatar'
 import { LegendList } from '@legendapp/list/react-native'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Button, ListGroup, type BottomSheetRef } from 'heroui-native'
-import { FileDown, Folder, History, Layers, Mail, ShieldCheck, UserPlus } from 'lucide-react-native'
+import { Building2, FileDown, Folder, History, Languages, Layers, Mail, ShieldCheck, UserPlus } from 'lucide-react-native'
 import { useRef, useState } from 'react'
 import { Share, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -18,6 +18,7 @@ import { ago, day, displayName, Field, roleChoice, SearchBox, useChoice } from '
 import { invalidate, keptValue, useLoad } from '../../../components/settings/useLoad'
 import { notify } from '../../../components/toast'
 import type { OrgInvite, OrgMember } from '../../../data/org'
+import type { Grant, HistoryEntry } from '../../../data/manage'
 import { atLeast, ROLE_NAME } from '../../../data/server'
 import type { Role } from '../../../data/types'
 import { useSession } from '../../../state/app'
@@ -83,7 +84,6 @@ export default function OrgPeople() {
       <Group>
         <Row icon={Layers} title="Teams" sub="Folders that group projects" next onPress={() => router.push({ pathname: '/org/[orgId]/teams', params: { orgId } })} />
         <Row icon={FileDown} title="Export the list" sub="Everyone and their roles (CSV)" next onPress={exportList} />
-        <Row icon={History} title="Access history" right="Computer" disabledWhy="Who was given or lost access, and when, opens on a computer." />
       </Group>
     </View>
   )
@@ -132,20 +132,89 @@ export default function OrgPeople() {
   )
 }
 
-/** One person: their role here and every project they're in. */
+const PLACE_ICON = { org: Building2, team: Layers, project: Folder, lane: Languages } as const
+const historyLine = (h: HistoryEntry) => {
+  const place = h.path[h.path.length - 1]?.name ?? 'somewhere'
+  const what = h.kind === 'granted' ? `Given ${h.after ? ROLE_NAME[h.after] : 'access'}` : h.kind === 'removed' ? 'Removed' : `${h.before ? ROLE_NAME[h.before] : '?'} → ${h.after ? ROLE_NAME[h.after] : '?'}`
+  return { title: `${what} · ${place}`, sub: `${day(Date.parse(h.at))}${h.by ? ` · by ${displayName(h.by)}` : ''}` }
+}
+
+/** One person: their organization role (the Owner changes it), how they get in, their history, and their projects. */
 function PersonSheet({ sheetRef, orgId, userId }: { sheetRef: React.RefObject<BottomSheetRef | null>; orgId: string; userId?: string }) {
   const session = useSession()
   const router = useRouter()
+  const choice = useChoice()
   const org = session.orgs.find((o) => o.id === orgId)
+  const isOwner = org?.role === 'owner'
+  const canEdit = !!org && atLeast(org.role, 'maintainer')
   const m = keptValue<OrgMember[]>(`members:${orgId}`)?.find((x) => x.userId === userId)
   const projects = useLoad(`person:${orgId}:${userId ?? ''}`, () => (userId ? session.server.org.memberProjects(orgId, userId) : Promise.resolve([])))
+  const access = useLoad(`person-access:${orgId}:${userId ?? ''}`, () => (userId ? session.server.manage.personAccess(orgId, userId) : Promise.resolve(undefined)))
+  const changeRole = () => {
+    if (!m) return
+    if (!isOwner) return notify('Only the organization’s Owner changes organization roles.')
+    if (m.isMe) return notify('Someone else changes your own organization role.')
+    choice.open({ ...roleChoice('owner', m.role, `${displayName(m.username)} in ${org?.name ?? 'the organization'}`), sub: 'Owner hands them the organization too' }, async (k) => {
+      const r = k as Role
+      if (r === m.role) return
+      if (!session.canReach) return notify('Changing a role needs a connection; nothing was changed.')
+      try {
+        await session.server.manage.setOrgRole(orgId, m.username, r)
+        invalidate(`members:${orgId}`)
+        invalidate(`person-access:${orgId}:${m.userId}`)
+        const was = m.role
+        notify(`${displayName(m.username)} is ${ROLE_NAME[r].toLowerCase()} in ${org?.name ?? 'the organization'} now.`, {
+          label: 'Undo',
+          run: () => void session.server.manage.setOrgRole(orgId, m.username, was).then(() => invalidate(`members:${orgId}`), (e: unknown) => notify(e instanceof Error ? e.message : 'Undo didn’t go through.')),
+        })
+      } catch (e) {
+        notify(e instanceof Error ? e.message : 'It didn’t change.')
+      }
+    })
+  }
+  const remove = (g: Grant) => {
+    if (!m) return
+    const place = g.path[g.path.length - 1]?.name ?? 'there'
+    choice.open(
+      { title: `Remove ${displayName(m.username)}’s way in?`, sub: g.grant.type === 'org' ? `Out of ${place} and all its projects` : `Out of ${place}`, options: [{ key: 'keep', label: 'Keep it' }, { key: 'remove', label: 'Remove' }] },
+      async (k) => {
+        if (k !== 'remove') return
+        if (!session.canReach) return notify('Removing access needs a connection; nothing was changed.')
+        try {
+          await session.server.manage.removeGrant(orgId, m.userId, g.grant)
+          invalidate(`person-access:${orgId}:${m.userId}`)
+          invalidate(`members:${orgId}`)
+          if (g.grant.type === 'org') void sheetRef.current?.dismiss()
+          notify(`${displayName(m.username)} no longer has access through ${place}.`)
+        } catch (e) {
+          notify(e instanceof Error ? e.message : 'It wasn’t removed.')
+        }
+      },
+    )
+  }
+  const history = access.data?.history ?? []
   return (
-    <Sheet sheetRef={sheetRef} title={m ? `${displayName(m.username)}${m.isMe ? ' (you)' : ''}` : 'Person'} sub={m?.email}>
+    <>
+    <Sheet sheetRef={sheetRef} title={m ? `${displayName(m.username)}${m.isMe ? ' (you)' : ''}` : 'Person'} sub={m?.email} detents={[0.6, 1]}>
       {m ? (
         <>
           <Group>
-            <Row icon={ShieldCheck} title={`${ROLE_NAME[m.role]} in ${org?.name ?? 'the organization'}`} sub={m.lastActiveAt ? `Last active ${ago(Date.parse(m.lastActiveAt))}` : 'Not active yet'} />
+            <Row icon={ShieldCheck} title={`${ROLE_NAME[m.role]} in ${org?.name ?? 'the organization'}`} sub={m.lastActiveAt ? `Last active ${ago(Date.parse(m.lastActiveAt))}` : 'Not active yet'} next={isOwner && !m.isMe} onPress={changeRole} />
           </Group>
+          {access.data?.grants.length ? (
+            <Group label="How they get in">
+              {access.data.grants.map((g) => (
+                <Row
+                  key={`${g.grant.type}:${g.grant.id}`}
+                  icon={PLACE_ICON[g.grant.type]}
+                  title={g.path[g.path.length - 1]?.name ?? 'Access'}
+                  sub={`${ROLE_NAME[g.role]}${g.grantedBy ? ` · by ${displayName(g.grantedBy)}` : ''}${g.grantedAt ? `, ${day(Date.parse(g.grantedAt))}` : ''}`}
+                  trailing={canEdit && !m.isMe ? <Button size="sm" variant="danger-soft" onPress={() => remove(g)}>Remove</Button> : undefined}
+                />
+              ))}
+            </Group>
+          ) : null}
+          {access.error ? <Hint>{access.error}</Hint> : null}
           <Group label="Where they can go">
             {(projects.data ?? []).map((x) => (
               <Row
@@ -163,12 +232,23 @@ function PersonSheet({ sheetRef, orgId, userId }: { sheetRef: React.RefObject<Bo
           </Group>
           {projects.error ? <Hint>{projects.error}</Hint> : null}
           {projects.data && projects.data.length === 0 ? <Hint>No project of their own; they reach projects through the organization role.</Hint> : null}
-          <Hint>A project role is changed in that project’s Members. Changing an organization role is done on a computer.</Hint>
+          {history.length ? (
+            <Group label="Access history">
+              {history.slice(0, 12).map((h, i) => {
+                const l = historyLine(h)
+                return <Row key={`${h.at}-${i}`} icon={History} title={l.title} sub={l.sub} />
+              })}
+            </Group>
+          ) : null}
+          {access.loading && !access.data ? <Hint>Getting their access…</Hint> : null}
+          <Hint>{isOwner ? 'A project role is changed in that project’s Members.' : 'The Owner changes organization roles; a project role is changed in that project’s Members.'}</Hint>
         </>
       ) : (
         <Hint>This person isn’t in the organization any more.</Hint>
       )}
     </Sheet>
+    {choice.sheet}
+    </>
   )
 }
 

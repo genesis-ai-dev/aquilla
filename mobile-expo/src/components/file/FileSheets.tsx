@@ -274,7 +274,7 @@ function FileMenu({ close, go, onReading }: { close: (then?: () => void) => void
     <>
       <Group label="Editor tools">
         <SwitchRow icon={WandSparkles} title="Draft as you read" value={s.draftAsYouRead} onChange={(v) => store.updateSettings({ draftAsYouRead: v })} />
-        <Row icon={ListChecks} title="Check file" disabledWhy={`Flags for empty lines, numbers and repeated words. ${COMPUTER}`} />
+        <Row icon={ListChecks} title="Check file" sub="Empty lines, numbers, repeated words, spelling" next onPress={() => close(() => router.push('/check'))} />
       </Group>
       <Group label="Run on this file">
         <Row icon={Sparkles} title="Draft next batch" right={plural(Math.min(10, emptyInFile.length), 'line', 'lines')} disabledWhy={noDraft} onPress={() => draft(emptyInFile.slice(0, 10).map((l) => l.id))} />

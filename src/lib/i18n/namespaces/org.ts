@@ -1733,6 +1733,14 @@ export const org = defineNamespace({
     "org.switcher.guestRole": "Guest",
     // Tag on the caller's own personal workspace row (pinned first; replaces the Owner role).
     "org.switcher.personalWorkspace": "Personal",
+    // AQU-2886: pinning an organization to the top of the switcher. The two
+    // commands are a right-click menu item and the accessible name of the pin
+    // control on the row; the group label heads the pinned section.
+    "org.switcher.pinToTop": "Pin to top",
+    "org.switcher.unpin": "Unpin",
+    "org.switcher.pinnedGroupLabel": "Pinned",
+    "org.switcher.pinAriaLabel": "Pin {org} to the top",
+    "org.switcher.unpinAriaLabel": "Unpin {org}",
     // Platform-admin chip on viaPlatformAdmin rows → org.orgSidebar.admin (identical text)
     // "All projects" → org.switcher.allProjects (identical text)
     // "Retry loading organizations" aria-label → org.switcher.retryOrganizationsAriaLabel (identical text)
@@ -1844,8 +1852,13 @@ export const org = defineNamespace({
     // setting that counts more cells, a line added, an edit that un-validated
     // one. It stays done (that is a person's call); this says what came back.
     "org.projectOverview.plan.markedDoneWithWork": "Marked done \u00b7 {work}",
-    "org.projectOverview.plan.doneBelowFullNudge":
-      "Validated is at {validated}%. Marking done records your judgment, not the numbers — the bars stay visible beside the mark.",
+    // AQU-2498 (review, Nov 9): the same pause, naming the half that is short.
+    "org.projectOverview.plan.doneShortText":
+      "Text validated is at {validated}%. Marking done records your judgment, not the numbers — the bars stay visible beside the mark.",
+    "org.projectOverview.plan.doneShortAudio":
+      "Audio validated is at {validated}%. Marking done records your judgment, not the numbers — the bars stay visible beside the mark.",
+    "org.projectOverview.plan.doneShortBoth":
+      "Text validated is at {text}%, audio at {audio}%. Marking done records your judgment, not the numbers — the bars stay visible beside the mark.",
     "org.projectOverview.plan.progress": "Progress",
     "org.projectOverview.plan.lastActivity": "Last activity {when}.",
     "org.projectOverview.plan.noActivity": "No activity yet.",
@@ -2901,6 +2914,16 @@ export const org = defineNamespace({
       "org.switcher.searchFailed": {
         description:
           "Empty-state copy in the org switcher when a server-side organization search failed. Distinct from the member-list load failure, which replaces the whole switcher with a retry affordance.",
+      },
+      "org.switcher.pinAriaLabel": {
+        description:
+          "AQU-2886: accessible name for the pin control on an org-switcher row, which lifts that organization into the pinned section at the top of the list. {org} is the organization's own name — never translated. The visible right-click menu item for the same action is org.switcher.pinToTop.",
+        placeholders: { org: "The organization's name, as it is shown on the row." },
+      },
+      "org.switcher.unpinAriaLabel": {
+        description:
+          "AQU-2886: accessible name for the same control on a row that is already pinned; pressing it returns the organization to its alphabetical place. {org} is the organization's own name — never translated.",
+        placeholders: { org: "The organization's name, as it is shown on the row." },
       },
       "org.laneChips.tooltip": {
         description:
@@ -4461,9 +4484,23 @@ export const org = defineNamespace({
           work: "What is left, already translated: one or two shortfall terms, e.g. '6 cells to translate' or '2 to translate \u00b7 3 to validate'.",
         },
       },
-      "org.projectOverview.plan.doneBelowFullNudge": {
-        description: "Shown when marking a unit done whose validated share is under 100%. Informative, not blocking — the mark is a judgment the numbers cannot make.",
-        placeholders: { validated: "Percent validated — a number." },
+      "org.projectOverview.plan.doneShortText": {
+        description:
+          "Shown on the plan's details panel when someone presses Mark done on a unit whose TEXT is not all validated, in a language where text counts toward done. Informative, not blocking — the mark is a judgment the numbers cannot make. 'The bars' are the TXT and AUD progress bars above it.",
+        placeholders: { validated: "Percent of the unit's lines whose text is validated — a number." },
+      },
+      "org.projectOverview.plan.doneShortAudio": {
+        description:
+          "The same note as doneShortText, for a unit whose RECORDINGS are not all validated (approved), in a language where audio counts toward done.",
+        placeholders: { validated: "Percent of the unit's lines whose recording is validated — a number." },
+      },
+      "org.projectOverview.plan.doneShortBoth": {
+        description:
+          "The same note as doneShortText, for a unit in a Text and audio language where both its text and its recordings are short.",
+        placeholders: {
+          text: "Percent of the unit's lines whose text is validated — a number.",
+          audio: "Percent of the unit's lines whose recording is validated — a number.",
+        },
       },
       "org.projectOverview.plan.progress": {
         description: "Section label above the four progress bars.",

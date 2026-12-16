@@ -70,7 +70,15 @@ Measured after the pass: one cell commit is 8 workspace renders (target 3); one 
    editor activates on `click` — and the chapter label does not change (traced 2026-11-20).
    Those three are separate browser events, so React cannot batch them; joining them means
    keeping the old cell active until the new one claims it, which changes what a mousedown
-   that never becomes a click leaves behind. The other five commits are not traced.
+   that never becomes a click leaves behind. *Traced 2026-12-16:* 8 → 6. Two commits came
+   from `TranslatedEditor`'s `setEditable` effect: TipTap emits an update by default, so
+   mounting the editor ran `onUpdate` with no edit and the row re-rendered (82 components)
+   150 ms later to receive its own text as `liveTargetText` (fixed: `setEditable(…, false)`).
+   *Left:* one workspace render of about 96 components on every activation —
+   `handleClaimCell` (`src/components/ProjectWorkspace.tsx`) sets `focusedCellId` and
+   `focusedCellCanonicalRef` when the editor focuses. Their readers are workspace-level hooks
+   (`useFocusLock`, `useFastIsoHealth`, the chat and agent context), so moving them into a
+   store read by selectors means moving those hooks too — design that with item 8.
 7. **The socket echo of the client's own `cell.audio.*` write asks for a whole-file audio read**
    (the own-echo branch in `src/components/ProjectWorkspace.tsx`): one `audio-attachments` GET
    per transcribe save. It is not a pure duplicate today: `saveTranscript`
@@ -250,6 +258,14 @@ From `scripts/perf/surfaces-probe.ts` (4× throttle, 2 files / 400 cells unless 
     refetch on the same return also re-emits the cells this tab committed, because the server's
     `validatorDecidedTs` stamps differ from the locally derived ones by about 0.6 s
     (`auditStatsEqual` in `src/hooks/useActiveCellStore.ts`).
+
+43. **A tab return sometimes renders 97 components from `AccountsProvider`.** One commit of the
+    `plain` tab return was rooted at `AccountsProvider` (`src/hooks/useAccounts.ts`) and rendered
+    97 components; in `glossary`, on the same code, the same commit rendered 1 (2026-12-15, two
+    runs). Not traced. The provider's refresh sets seven pieces of state, among them
+    `setAnalyticsRevision(value => value + 1)` on every refresh whether or not the session
+    changed, so the first thing to check is whether its context value changes identity when the
+    stored session is the same. Trace it before fixing: the two fixtures should not differ here.
 
 ## Needs a person, not the routine
 

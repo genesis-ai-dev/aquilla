@@ -716,6 +716,14 @@ export interface EventPayloads {
      */
     byPerson?: boolean
     /**
+     * AQU-2698: the model that made this take's audio (an ElevenLabs model
+     * id), sent by the client when the take is made. Kept in
+     * `cell_audio.voice_model`, fill-only: a re-attach never changes what made
+     * the audio, and one that swaps the audio (a new url) states its own or
+     * clears it.
+     */
+    voiceModel?: string
+    /**
      * AQU-2327: a version saved from the Station (or made by its Remove noise):
      * which kinds of change it holds, each once ('deleted', 'inserted',
      * 'noise'), and the cells it went on. Read back from the event log by the

@@ -1955,6 +1955,7 @@ export const editor = defineNamespace({
     "editor.dock.stateFull": "full screen",
     "editor.dock.fullNote": "Full screen hid {folded}. Restoring shows just those.",
     "editor.dock.fullOn": "Full screen is on",
+    "editor.dock.stillFolded": "Some still hidden",
     "editor.dock.fullInfoAria": "About full screen",
     "editor.dock.foldedTimeline": "the timeline",
     "editor.dock.foldedBottomLeft": "the bottom left",
@@ -3281,6 +3282,13 @@ export const editor = defineNamespace({
       one: "{count} repeated row has this text but isn't validated",
       other: "{count} repeated rows have this text but aren't validated",
     }, "count"),
+    // AQU-2923 — an InDesign paragraph can read the same as another and still
+    // be built differently. Auto-fill rebuilds the translation on each row's
+    // own layout; where it cannot, the row keeps what it had.
+    "editor.repetition.protectedSkipped": plural({
+      one: "Left {count} repeated row as it was: its InDesign layout can't hold this translation.",
+      other: "Left {count} repeated rows as they were: their InDesign layout can't hold this translation.",
+    }, "count"),
     "editor.repetition.validateAll": "Validate all",
     "editor.repetition.askEachTime": "Ask me each time",
     "editor.repetition.validateFailed": "Couldn't validate the repeated rows.",
@@ -3486,6 +3494,18 @@ export const editor = defineNamespace({
           "reference or timecode, so keep it very short.",
         placeholders: {
           number: "The row's number in the file, already formatted. Never empty.",
+        },
+      },
+      "editor.repetition.protectedSkipped": {
+        description:
+          "Toast after repetition auto-fill, naming rows it deliberately did " +
+          "not fill. The rows repeat the same sentence, but their InDesign " +
+          "(IDML) paragraph is put together differently — a line break or a " +
+          "locked run the other row has not — so the translation could not be " +
+          "placed without breaking the layout, and the row was left unchanged. " +
+          "'InDesign' is Adobe's product name: keep it as is.",
+        placeholders: {
+          count: "How many repeated rows were left unchanged. Always 1 or more.",
         },
       },
       "editor.repetition.unvalidatedRepeats": {
@@ -4517,6 +4537,14 @@ export const editor = defineNamespace({
         description:
           "The one short line at the top of the Panels menu while a panel is full screen, " +
           "beside its Restore button. Its (i) opens editor.dock.fullNote beneath it.",
+        maxLength: 24,
+      },
+      "editor.dock.stillFolded": {
+        description:
+          "In place of editor.dock.fullOn, the same short line at the top of the Panels menu " +
+          "once full screen has ended but some of what it hid is still hidden (one panel was " +
+          "shown again by hand, or the page was reloaded). Beside the same Restore button; its (i) " +
+          "opens editor.dock.fullNote, which lists what is still hidden.",
         maxLength: 24,
       },
       "editor.dock.restoreShort": {

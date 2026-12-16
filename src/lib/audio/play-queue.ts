@@ -366,12 +366,6 @@ export function useQueueProgress(): QueueProgress {
   return useSyncExternalStore(subscribeProgress, () => progress, () => progress)
 }
 
-/** One value read off the progress. A select that returns a primitive
- *  re-renders only when that value changes, not on every tick. */
-export function useQueueProgressValue<T>(select: (progress: QueueProgress) => T): T {
-  return useSyncExternalStore(subscribeProgress, () => select(progress), () => select(progress))
-}
-
 export function getQueueProgress(): QueueProgress { return progress }
 
 /** Subscribe to the whole transport, scoped to one file's cells. The scoping
@@ -882,7 +876,9 @@ let progCuedExplicit = false
 let progSuppressPause = 0
 /** FORTIFY: pause-during-a-cold-dubbing-load has no element to pause — this
  *  flag carries the cancellation across playAt's resolve so the load lands
- *  CUED instead of auto-playing after the user said stop. Reset by playAt. */
+ *  CUED instead of auto-playing after the user said stop. Set by playAt to
+ *  whether the open plays when it lands (AQU-2784: a cue's "loading" is not
+ *  "playing"). */
 let dubbingWantPlay = true
 
 const coordinatorController: ActiveAudioController = {
@@ -4746,7 +4742,9 @@ function adoptCell(
  *  missing clip there surfaces its "missing" state instead of skipping to a
  *  neighbour, which auto-advance is allowed to do. */
 async function playAt(index: number, opts: { atSeconds?: number; autoplay?: boolean; explicit?: boolean } = {}): Promise<void> {
-  dubbingWantPlay = true // each open starts wanting to play; pause-mid-load clears it
+  // AQU-2784: an open wants to play only when it was asked to; a cue
+  // (autoplay: false) lands paused. Pause-mid-load clears it.
+  dubbingWantPlay = opts.autoplay ?? true
   const ctx = activeContext
   if (!ctx) return
   const cell = ctx.cells[index]
@@ -5160,6 +5158,24 @@ export function seekQueueInCell(cellId: string, seconds: number): boolean {
 }
 
 /**
+ * AQU-2784: whether the queue is playing, or loading something that will
+ * play when it lands. "Loading" alone is not that: the Media view's restore
+ * of the last line cues it PAUSED, and on a file whose audio read lands late
+ * it seeks again while that cue is still opening — read as playing, the
+ * second seek started the recording by itself (on a book following the
+ * recordings, through the programme's seek). A gate waits with its own
+ * intent, a held line or film wait only while playing, and an open (playAt)
+ * with the one it was given.
+ */
+function playingOrAboutTo(): boolean {
+  if (state.kind === "playing") return true
+  if (state.kind !== "loading") return false
+  if (progGate) return progGate.wantPlay
+  if (progLead) return true
+  return dubbingWantPlay
+}
+
+/**
  * AQU-646: seek in FILE-TIMELINE seconds (== clip seconds for imported media
  * files). Locates the cell owning the target time, adopts/opens it, and
  * positions playback exactly there — the transport scrubber, ruler, and
@@ -5176,11 +5192,11 @@ export function seekQueueToTime(seconds: number, opts: { play?: boolean } = {}):
     // and the transport all speak that clock in audio-first. (When the
     // programme isn't driving — plain content playing through the dubbing
     // fallback — file-second seeking below applies as normal.)
-    progSeekTo(seconds, opts.play ?? (state.kind === "playing" || state.kind === "loading"))
+    progSeekTo(seconds, opts.play ?? playingOrAboutTo())
     return
   }
   const idx = state.cellIndex
-  const wantPlay = opts.play ?? (state.kind === "playing" || state.kind === "loading")
+  const wantPlay = opts.play ?? playingOrAboutTo()
   const plan = planSeek(ctx.cells, idx, currentAttachmentUrl, Math.max(0, seconds))
   if (plan.kind === "none") return
   if (!currentAudio) {

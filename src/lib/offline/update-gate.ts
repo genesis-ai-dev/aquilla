@@ -1,6 +1,6 @@
 // Install only after the queues drain, so an update can never cost unsent edits.
 import type { Store } from "@livestore/livestore"
-import { readOutboxCounts } from "@/lib/sync/outbox"
+import { readOutboxCounts, type VerificationHold } from "@/lib/sync/outbox"
 import { isInOutboxInstead } from "@/lib/sync/offline-stall-rescue"
 import { tables, type schema } from "./schema"
 
@@ -11,6 +11,7 @@ export interface OfflineQueueSnapshot {
   /** Rows in any status — pending, flushing or failed. */
   count: number
   failed: number
+  verificationHold?: VerificationHold
 }
 
 export const EMPTY_QUEUE: OfflineQueueSnapshot = { count: 0, failed: 0 }

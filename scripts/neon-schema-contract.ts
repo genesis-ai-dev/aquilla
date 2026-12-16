@@ -75,8 +75,22 @@ function identifiers(value: string): string[] {
   return value.split(",").map((item) => item.trim().replace(/^"|"$/g, "").toLowerCase()).filter(Boolean)
 }
 
-/** A column definition that Postgres will report as `is_nullable = 'NO'`. */
-const NOT_NULLABLE = /\b(?:NOT\s+NULL|PRIMARY\s+KEY)\b/i
+const NOT_NULLABLE =
+  /\b(?:NOT\s+NULL|PRIMARY\s+KEY|GENERATED\s+(?:ALWAYS|BY\s+DEFAULT)\s+AS\s+IDENTITY)\b/i
+const SERIAL_TYPE = /^(?:small|big)?serial[248]?\b/i
+
+/**
+ * Whether Postgres will report a column as `is_nullable = 'NO'`, given the
+ * text after the column's name. Two kinds are NOT NULL without saying so: an
+ * identity column and a serial type. Until `project_tts_entries.seq`
+ * (AQU-2940) every one of those in schema.sql was also a primary key, so
+ * reading only NOT NULL and PRIMARY KEY was enough. That column is neither,
+ * and `neon:apply:dev` refused a database that matched the schema.
+ */
+function declaredNotNull(afterName: string): boolean {
+  const definition = afterName.trim()
+  return NOT_NULLABLE.test(definition) || SERIAL_TYPE.test(definition)
+}
 
 /** Index of the `;` that ends the statement running through `from`, outside quotes. */
 function statementEnd(sql: string, from: number): number {
@@ -164,7 +178,7 @@ export function expectedSchemaContract(schemaSql: string, migrationSql: string[]
       const column = part.match(/^("?[A-Za-z_][A-Za-z0-9_]*"?)\s+([\s\S]+)$/)
       if (!column) continue
       const name = column[1].replaceAll('"', "").toLowerCase()
-      columns.set(name, { nullable: !NOT_NULLABLE.test(column[2]) })
+      columns.set(name, { nullable: !declaredNotNull(column[2]) })
     }
     for (const column of primaryKeyColumns) {
       const expected = columns.get(column)
@@ -178,7 +192,8 @@ export function expectedSchemaContract(schemaSql: string, migrationSql: string[]
   // column added to it is checked rather than dropped on the floor.
   for (const { table, name, def } of addedColumns(schemaSql)) {
     if (!tables.has(table)) tables.set(table, new Map())
-    tables.get(table)!.set(name, { nullable: !NOT_NULLABLE.test(def) })
+    // `def` starts with the column's name; the type follows it.
+    tables.get(table)!.set(name, { nullable: !declaredNotNull(def.replace(/^\S+\s+/, "")) })
   }
 
   for (const match of schema.matchAll(/\bCONSTRAINT\s+("?[A-Za-z_][A-Za-z0-9_]*"?)/gi)) {

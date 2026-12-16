@@ -286,10 +286,9 @@ export const REQUIRED_ROLE: Record<EventKind, number> = {
   'file.milestone.remove': ROLE.PROJECT_LEAD,
 
   // AQU-476: mirror-engine kinds are server-emitted only (link-sync.ts calls
-  // buildEventProjectionStmts directly in-process — never through the client
-  // POST /events → authorize() path, so this floor is never actually checked
-  // against a caller). Set to MAINTAINER as the nominal "no client may emit
-  // this" floor, matching project.link-source's own-authority precedent.
+  // buildEventProjectionStmts directly in-process). The floor below is
+  // nominal: a role floor cannot say "no client", so authorize() refuses
+  // these kinds outright — see SERVER_ONLY_KINDS at the foot of this file.
   'source.cell.mirror': ROLE.MAINTAINER,
   'file.mirror': ROLE.MAINTAINER,
   'link.cursor.advance': ROLE.MAINTAINER,
@@ -300,6 +299,32 @@ export const REQUIRED_ROLE: Record<EventKind, number> = {
   // (project_lead 500) at the route/UI layer, not here — a single repin's
   // event-kind floor stays reviewer.
   'target.cell.repin': ROLE.REVIEWER,
+}
+
+/**
+ * Kinds only the server writes. `link-sync.ts` builds the three mirror kinds
+ * in-process and auth-worker inserts `project.link-source` itself, so none of
+ * them has a legitimate caller on POST /events.
+ *
+ * A role floor is not enough to keep them off that route: a Maintainer's own
+ * sync token clears MAINTAINER, and a posted `source.cell.mirror` would then
+ * rewrite or tombstone a mirrored source cell past the live-mirror lock and
+ * the project's source-text floor, and a large `upstream.seq` would make every
+ * later real mirror of that cell a no-op. `authorize()` refuses the whole set
+ * before any floor is read.
+ *
+ * `file.revision` is server-written too; dispatch.ts has refused it since
+ * AQU-2459 and keeps doing so.
+ */
+export const SERVER_ONLY_KINDS: ReadonlySet<EventKind> = new Set<EventKind>([
+  'source.cell.mirror',
+  'file.mirror',
+  'link.cursor.advance',
+  'project.link-source',
+])
+
+export function isServerOnlyKind(kind: EventKind): boolean {
+  return SERVER_ONLY_KINDS.has(kind)
 }
 
 export function requiredRoleFor(kind: EventKind): number {

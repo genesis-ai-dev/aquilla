@@ -9,6 +9,7 @@
 // onto a line to assign it. The row's ⋯ menu (and a right-click) edits /
 // makes-narrator / deletes.
 
+import { projectElevenLabsModel } from "@/lib/audio/elevenlabs/settings"
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual"
 import { Check, MoreHorizontal, Pencil, Plus, Search, Star, Trash2, UserRound } from "lucide-react"
@@ -418,6 +419,7 @@ export function VoiceLibraryPanel({
           session={session}
           cells={cells ?? []}
           existingVoices={voices}
+          elevenLabsProjectModel={projectElevenLabsModel(settings)}
           onSave={saveVoice}
           onDelete={editing.kind === "edit" && canEditVoices ? () => deleteVoice(editing.voice) : undefined}
           onMakeDefault={editing.kind === "edit" && canEditVoices ? () => makeDefault(editing.voice) : undefined}

@@ -292,8 +292,6 @@
   "paratextBridge.copies.app.paratext10": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
   "paratextBridge.copies.app.wine": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
   "paratextBridge.mirror.badge": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
-  "paratextBridge.notes.count": ["fr"],
-  "paratextBridge.notes.toggle": ["fr"],
   "paratextBridge.project.folder": ["id","ms"],
   "projectDecisions.byline": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
   "projectDecisions.editAriaLabel": ["id"],

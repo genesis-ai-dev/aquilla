@@ -35,6 +35,7 @@ export const NEON_TARGET_COMMANDS = [
   "prune-phantom-voices",
   "fold-cast-by-character",
   "dub-conversion",
+  "move-tts-to-rows",
   "verify-lanes",
   "seed-extract",
   "scrub-integrations",
@@ -70,6 +71,8 @@ export function scriptFor(command: NeonTargetCommand): string {
   if (command === "fold-cast-by-character") return "scripts/neon-fold-cast-by-character.ts"
   // COMEANDSEE slice 2 (77.D): rename each episode's files to "· Subtitles" / "· Dub".
   if (command === "dub-conversion") return "scripts/neon-dub-conversion.ts"
+  // AQU-2940: move voices and cast out of the settings document into rows.
+  if (command === "move-tts-to-rows") return "scripts/neon-move-tts-to-rows.ts"
   if (command === "verify-lanes") return "scripts/neon-verify-lanes.ts"
   // AQU-1953: the dev-DB seed extract runs under neon-target so the source
   // branch is explicit and recorded (AQUILLA_NEON_TARGET) in seed.meta.json.
@@ -103,6 +106,7 @@ export function childArgs(command: NeonTargetCommand, passthrough: readonly stri
     command === "prune-phantom-voices" ||
     command === "fold-cast-by-character" ||
     command === "dub-conversion" ||
+    command === "move-tts-to-rows" ||
     command === "seed-extract" ||
     command === "scrub-integrations" ||
     command === "copy-dev-audio" ||

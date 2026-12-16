@@ -426,6 +426,7 @@ export const nav = defineNamespace({
     // -- OutboxInspectorPopover --
     "nav.outbox.popoverAriaLabel": "Pending changes",
     "nav.outbox.title": "Pending changes",
+    "nav.outbox.verificationDetail": "Some edits are saved on this device. Verify your admin access to send them.",
     "nav.outbox.waiting": "Waiting for admin verification",
     "nav.outbox.verifyToSync": "Verify to sync",
     "nav.outbox.allSynced": "All synced",
@@ -1782,6 +1783,7 @@ export const nav = defineNamespace({
       "nav.outbox.popoverAriaLabel": {
         description: "Accessible label for the whole outbox popover panel.",
       },
+      "nav.outbox.verificationDetail": { description: "App-wide notice when edits need admin verification before upload." },
       "nav.outbox.waiting": { description: "Sync status while queued edits need an admin code to send." },
       "nav.outbox.verifyToSync": { description: "Button beside the queue status for an admin to verify and send held edits." },
       "nav.outbox.title": {

@@ -63,9 +63,10 @@ export const workspace = defineNamespace({
     // Calm headline (readyToast) on top; the caveat is a secondary line so it reads
     // as an explanation, not an alarm (2026-11-05 desktop hot-bundle review).
     "workspace.update.stuckDetail": plural({
-      one: "{count} change hasn't reached the server yet. It stays saved on this device and sends after the restart.",
-      other: "{count} changes haven't reached the server yet. They stay saved on this device and send after the restart.",
+      one: "{count} change hasn't reached the server yet. It stays saved on this device.",
+      other: "{count} changes haven't reached the server yet. They stay saved on this device.",
     }),
+    "workspace.update.verificationDetail": "Admin verification is required to finish syncing. Restarting won't clear that requirement.",
     // Refused rows never resend, so don't promise they will.
     "workspace.update.refusedDetail": plural({
       one: "{count} change hasn't reached the server — it was refused, so it won't send on its own. It stays saved on this device.",
@@ -755,6 +756,9 @@ export const workspace = defineNamespace({
         description:
           "Action button on the 'update ready' toast; quits the desktop app, " +
           "installs the update and relaunches. Short imperative.",
+      },
+      "workspace.update.verificationDetail": {
+        description: "Additional update notice when queued edits need admin verification.",
       },
       "workspace.update.stuckDetail": {
         description:

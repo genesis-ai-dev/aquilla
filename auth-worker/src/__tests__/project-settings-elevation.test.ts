@@ -230,6 +230,16 @@ const WRITES: Record<
         splits: [{ cellId: "c1", sameKindAsFirst: ["c2"] }],
       }, jwt),
   },
+  // AQU-2940: per-item voice and cast edits write the tenant's voice rows. It
+  // is the same power as a `ttsSettings` save through PATCH /settings, on its
+  // own route, so it is gated the same way.
+  "POST /settings/tts": {
+    act: "change this project's voices",
+    call: (as, p, jwt) =>
+      call(as, "POST", `/api/v2/projects/${p}/settings/tts`, {
+        ops: [{ op: "voice.put", voice: { id: "v1", name: "Narrator" } }],
+      }, jwt),
+  },
 }
 
 /** Reads AQU-2003 leaves open to an un-elevated operator. */
@@ -320,6 +330,13 @@ describe("OPS-62 — project-settings and lane-row writes need elevation", () =>
       const split = await WRITES["POST /split-casts"].call("tenant-contributor", TENANT)
       expect(split.status).toBe(403)
       expect(await errorOf(split)).toBe("role >= project lead required")
+
+      // AQU-2940: new with the per-item route, and never the elevation wording.
+      const voices = await WRITES["POST /settings/tts"].call("tenant-contributor", TENANT)
+      expect(voices.status).toBe(403)
+      expect(await errorOf(voices)).toBe(
+        `role >= maintainer (${ROLE.MAINTAINER}) required, or a project lead on lanes they can write`,
+      )
     })
   })
 
@@ -355,6 +372,15 @@ describe("OPS-62 — project-settings and lane-row writes need elevation", () =>
       // what this asserts, not the 422.
       const split = await WRITES["POST /split-casts"].call("root", TENANT, jwt)
       expect(split.status).toBe(422)
+
+      const voices = await WRITES["POST /settings/tts"].call("root", TENANT, jwt)
+      expect(voices.status).toBe(200)
+      const voice = await env.AQUILLA_PG.prepare(
+        "SELECT voice ->> 'name' AS name FROM project_tts_voices WHERE project_id = ? AND voice_id = 'v1'",
+      )
+        .bind(TENANT)
+        .first<{ name: string }>()
+      expect(voice?.name).toBe("Narrator")
     })
   })
 

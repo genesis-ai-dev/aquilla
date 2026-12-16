@@ -9,9 +9,10 @@
 import { LegendList } from '@legendapp/list/react-native'
 import { Button, Checkbox, Spinner } from 'heroui-native'
 import { BookOpen, ChevronRight, CloudOff } from 'lucide-react-native'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { bibleBooks, bibleFiles, bibleTranslations, filterTranslations, testamentOf, type BibleBook, type BibleTranslation } from '../../data/publishedBible'
+import { Stopped } from '../../data/limit'
 import { importFileOf, type ImportFile } from '../../data/sourceParse'
 import { useSession } from '../../state/app'
 import { Icon } from '../Icon'
@@ -36,8 +37,14 @@ export function BibleImport({ projectId, onBack }: { projectId: string; onBack: 
   const books = useLoad(`helloao:books:${chosen?.id ?? ''}`, () => (chosen ? bibleBooks(chosen.id) : Promise.resolve([] as BibleBook[])))
   const name = session.projectById(projectId)?.name ?? ''
 
-  const back = () => (step === 0 || step === 2 ? onBack() : setStep(step - 1))
-  useHardwareBack(!sending, back)
+  // The download from bible.helloao.org can be stopped by going back; sending to the server can't
+  const download = useRef<AbortController | undefined>(undefined)
+  const [downloading, setDownloading] = useState(false)
+  const back = () => {
+    if (downloading) return download.current?.abort()
+    return step === 0 || step === 2 ? onBack() : setStep(step - 1)
+  }
+  useHardwareBack(!sending || downloading, back)
 
   const pick = (t: BibleTranslation) => {
     setChosen(t)
@@ -56,9 +63,17 @@ export function BibleImport({ projectId, onBack }: { projectId: string; onBack: 
   const send = async () => {
     if (!chosen || !ticked.size) return
     setSending('Downloading the translation…')
+    const ac = new AbortController()
+    download.current = ac
+    setDownloading(true)
     let files: ImportFile[] = []
     try {
-      const parsed = await bibleFiles(chosen, ticked, new Map(all.map((b) => [b.id, b.order])))
+      const parsed = await bibleFiles(chosen, ticked, new Map(all.map((b) => [b.id, b.order])), {
+        all,
+        signal: ac.signal,
+        onProgress: (d, t) => setSending(`Downloading chapter ${Math.min(d + 1, t)} of ${t}…`),
+      })
+      setDownloading(false)
       files = parsed.map(importFileOf)
       setSending(`Sending ${plural(files.length, 'book')}…`)
       const r = await session.importFiles(projectId, files, (d, t) => setSending(t > 1 ? `Sending ${Math.min(d + 1, t)} of ${t} books…` : 'Sending…'))
@@ -68,8 +83,10 @@ export function BibleImport({ projectId, onBack }: { projectId: string; onBack: 
       // Books already in are unticked, so trying again sends only the rest (never a second copy of a book)
       const sent = (e as { sent?: number }).sent
       if (sent) setTicked((t) => withoutSent(t, files, sent))
-      notify(e instanceof Error ? e.message : 'The Bible didn’t come in.')
+      if (!(e instanceof Stopped)) notify(e instanceof Error ? e.message : 'The Bible didn’t come in.')
     } finally {
+      setDownloading(false)
+      download.current = undefined
       setSending(undefined)
     }
   }
@@ -77,7 +94,7 @@ export function BibleImport({ projectId, onBack }: { projectId: string; onBack: 
   const shown = filterTranslations(list.data ?? [], typed)
   const header = (
     <>
-      <ImportHeader title="A published Bible" sub={chosen && step > 0 ? `${chosen.englishName || chosen.name} · ${name}` : name} onBack={sending ? undefined : back} />
+      <ImportHeader title="A published Bible" sub={chosen && step > 0 ? `${chosen.englishName || chosen.name} · ${name}` : name} onBack={sending && !downloading ? undefined : back} />
       <StepBar steps={STEPS} at={step} />
     </>
   )

@@ -11,8 +11,19 @@ export async function zipFiles(files: Record<string, string>): Promise<Uint8Arra
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })
 }
 
-/** A zip's members, by path. Throws a plain-words Error when the bytes aren't a zip. */
-export async function readZip(bytes: Uint8Array | ArrayBuffer): Promise<{ names: string[]; text: (name: string) => Promise<string | null> }> {
+/**
+ * The most a package may unpack to on a phone. A small .zip can unpack to gigabytes (a "zip bomb", or just a huge
+ * project); past this the phone says so instead of running out of memory.
+ */
+export const MAX_UNZIPPED_BYTES = 160 * 1024 * 1024
+
+const TOO_BIG = 'That package unpacks to more than a phone can hold. Import it on a computer.'
+
+/**
+ * A zip's members, by path. Throws a plain-words Error when the bytes aren't a zip, or when the members (as the zip
+ * declares them, then as they are actually read) add up to more than `limit` bytes.
+ */
+export async function readZip(bytes: Uint8Array | ArrayBuffer, limit = MAX_UNZIPPED_BYTES): Promise<{ names: string[]; text: (name: string) => Promise<string | null> }> {
   let zip: JSZip
   try {
     zip = await JSZip.loadAsync(bytes)
@@ -20,5 +31,19 @@ export async function readZip(bytes: Uint8Array | ArrayBuffer): Promise<{ names:
     throw new Error('That file isn’t a package the phone can open (it should be a .zip inside).')
   }
   const names = Object.keys(zip.files).filter((n) => !zip.files[n]!.dir)
-  return { names, text: async (name) => (zip.files[name] ? zip.files[name]!.async('string') : null) }
+  const declared = names.reduce((n, name) => n + ((zip.files[name] as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0), 0)
+  if (declared > limit) throw new Error(TOO_BIG)
+  // A zip can declare sizes it doesn't keep to: what is really read counts too
+  let read = 0
+  return {
+    names,
+    text: async (name) => {
+      const f = zip.files[name]
+      if (!f) return null
+      const t = await f.async('string')
+      read += t.length
+      if (read > limit) throw new Error(TOO_BIG)
+      return t
+    },
+  }
 }

@@ -8,8 +8,9 @@
 
 import { Button, Card, Spinner } from 'heroui-native'
 import { BookImage } from 'lucide-react-native'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ScrollView, View } from 'react-native'
+import { Stopped } from '../../data/limit'
 import { obsFile } from '../../data/obs'
 import { importFileOf } from '../../data/sourceParse'
 import { useSession } from '../../state/app'
@@ -26,25 +27,35 @@ export function ObsImport({ projectId, onBack }: { projectId: string; onBack: ()
   const [sending, setSending] = useState<string | undefined>(undefined)
   const [done, setDone] = useState<{ lines: number; shown: boolean } | undefined>(undefined)
   const name = session.projectById(projectId)?.name ?? ''
-  useHardwareBack(!sending, onBack)
+  // The download from Door43 can be stopped by going back; sending to the server can't
+  const download = useRef<AbortController | undefined>(undefined)
+  const [downloading, setDownloading] = useState(false)
+  const back = () => (downloading ? download.current?.abort() : onBack())
+  useHardwareBack(!sending || downloading, back)
 
   const send = async () => {
     setSending('Downloading the stories…')
+    const ac = new AbortController()
+    download.current = ac
+    setDownloading(true)
     try {
-      const parsed = await obsFile((p) => setSending(`Downloading story ${Math.min(p.done + 1, p.total)} of ${p.total}…`))
+      const parsed = await obsFile((p) => setSending(`Downloading story ${Math.min(p.done + 1, p.total)} of ${p.total}…`), undefined, ac.signal)
+      setDownloading(false)
       setSending('Sending…')
       const r = await session.importFiles(projectId, [importFileOf(parsed)])
       setDone({ lines: r.count, shown: r.shown })
     } catch (e) {
-      notify(e instanceof Error ? e.message : 'The stories didn’t come in.')
+      if (!(e instanceof Stopped)) notify(e instanceof Error ? e.message : 'The stories didn’t come in.')
     } finally {
+      setDownloading(false)
+      download.current = undefined
       setSending(undefined)
     }
   }
 
   return (
     <View className="flex-1 bg-background">
-      <ImportHeader title="Open Bible Stories" sub={name} onBack={sending ? undefined : onBack} />
+      <ImportHeader title="Open Bible Stories" sub={name} onBack={sending && !downloading ? undefined : back} />
       <StepBar steps={STEPS} at={done ? 1 : 0} />
       <ScrollView className="flex-1" contentContainerClassName="gap-3 px-4 pb-8 pt-1">
         {done ? (

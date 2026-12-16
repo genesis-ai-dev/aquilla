@@ -49,8 +49,35 @@ export interface ChatMessage {
   content: string
 }
 
+export interface CompleteOptions {
+  /** Output token ceiling sized for this batch, so providers do not reserve 16k tokens for a few strings. */
+  maxTokens?: number
+}
+
 /** Sends one prompt and returns the model's text. */
-export type Complete = (messages: ChatMessage[]) => Promise<string>
+export type Complete = (messages: ChatMessage[], options?: CompleteOptions) => Promise<string>
+
+/**
+ * Thrown when the model endpoint refuses the credentials, quota, or model id
+ * (HTTP 401/402/403/404). Retrying or sending more batches will keep failing,
+ * so the fill stops issuing requests and imports whatever already succeeded.
+ */
+export class FatalModelError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = "FatalModelError"
+    this.status = status
+  }
+}
+
+export interface FillUsage {
+  requests: number
+  promptTokens: number
+  completionTokens: number
+  /** Total USD cost reported by the provider (e.g. OpenRouter `usage.cost`), when present. */
+  costUsd?: number
+}
 
 export interface FillResult {
   locale: string
@@ -71,6 +98,10 @@ export interface FillOptions {
   batchesAtOnce?: number
   /** Called as each batch settles: how many have, of how many. */
   onBatch?: (done: number, total: number) => void
+  /** Stops remaining batches from starting once aborted (e.g. quota exhausted in another locale). */
+  signal?: AbortSignal
+  /** Notified when a batch hits a non-retryable FatalModelError so the caller can abort sibling locales. */
+  onFatalError?: (error: FatalModelError) => void
 }
 
 /** What `pnpm i18n:fill` was asked to do. */
@@ -148,7 +179,31 @@ const LOCALE_SCRIPT: Record<string, RegExp> = {
 }
 
 /** Strings per request. A request that fails loses this many, no more. */
-export const BATCH_SIZE = 40
+export const BATCH_SIZE = 60
+
+/** Default number of existing catalog translations shown as terminology context. */
+export const DEFAULT_PRIOR_ART_LIMIT = 35
+/** Smaller terminology context for validation retries of a few rejected strings. */
+const RETRY_PRIOR_ART_LIMIT = 12
+
+/**
+ * Output token ceiling for one batch. Non-Latin scripts (Burmese, Amharic,
+ * Thai, Bengali) can take several tokens per English character, so this leaves
+ * generous headroom while staying far below a flat 16,000-token reservation
+ * that triggers premature HTTP 402 credit rejections on small batches.
+ */
+export function maxTokensForBatch(batch: Array<{ leaf: string; english: string }>): number {
+  const chars = batch.reduce((sum, entry) => sum + entry.leaf.length + entry.english.length * 6 + 64, 0)
+  return Math.min(12_000, Math.max(1_024, Math.ceil(chars / 2)))
+}
+
+/** One-line summary of token usage and (when reported) provider USD cost. */
+export function formatUsage(usage: FillUsage): string {
+  const prompt = usage.promptTokens.toLocaleString("en-US")
+  const completion = usage.completionTokens.toLocaleString("en-US")
+  const cost = usage.costUsd !== undefined ? ` ($${usage.costUsd.toFixed(4)})` : ""
+  return `Usage: ${usage.requests} request(s), ${prompt} prompt + ${completion} completion tokens${cost}.`
+}
 
 /**
  * Read the command's arguments. Throws on anything it does not know: a run
@@ -335,7 +390,7 @@ export interface PriorArt {
  *   - for a rarer word, the strings that share it;
  *   - the strings beside each key, which are the same screen.
  */
-export function priorArt(leaves: string[], catalog: Catalog, limit = 80): PriorArt[] {
+export function priorArt(leaves: string[], catalog: Catalog, limit = DEFAULT_PRIOR_ART_LIMIT): PriorArt[] {
   const index = keysByWord()
   const asking = new Set(leaves.map((leaf) => parseLeafKey(leaf).key))
   const usable = (key: MessageKey) => !asking.has(key) && catalog[key] !== undefined
@@ -397,17 +452,13 @@ export function buildPrompt(
     ...(current !== undefined ? { current } : {}),
     ...(rejected[leaf] !== undefined ? { rejected: rejected[leaf] } : {}),
   }))
-  const user = JSON.stringify(
-    {
-      ...(Object.keys(rejected).length > 0
-        ? { retry: 'Your earlier answer for each of these was not usable; "rejected" says why. Answer again.' }
-        : {}),
-      existing,
-      strings,
-    },
-    null,
-    1,
-  )
+  const user = JSON.stringify({
+    ...(Object.keys(rejected).length > 0
+      ? { retry: 'Your earlier answer for each of these was not usable; "rejected" says why. Answer again.' }
+      : {}),
+    existing,
+    strings,
+  })
   return [
     { role: "system", content: system },
     { role: "user", content: user },
@@ -459,6 +510,7 @@ async function fillBatch(
   leaves: string[],
   catalog: Catalog,
   complete: Complete,
+  control: { abortReason: () => string | undefined; onFatal: (error: FatalModelError) => void },
 ): Promise<BatchOutcome> {
   const { locale } = packet
   const outcome: BatchOutcome = { translated: {}, kept: [], failed: [] }
@@ -468,16 +520,35 @@ async function fillBatch(
     note: packet.notes[leaf] ?? "",
     current: currentValue(catalog, leaf),
   }))
-  const existing = priorArt(leaves, catalog)
+  const abortedBeforeStart = control.abortReason()
+  if (abortedBeforeStart !== undefined) {
+    for (const { leaf } of batch) outcome.failed.push({ leaf, issue: `the request failed: ${abortedBeforeStart}` })
+    return outcome
+  }
   let pending = batch
   let rejected: Record<string, string> = {}
   for (let attempt = 0; attempt < 2 && pending.length > 0; attempt++) {
+    const aborted = control.abortReason()
+    if (aborted !== undefined) {
+      rejected = Object.fromEntries(pending.map(({ leaf }) => [leaf, `the request failed: ${aborted}`]))
+      break
+    }
+    const existing = priorArt(
+      pending.map((entry) => entry.leaf),
+      catalog,
+      attempt === 0 ? DEFAULT_PRIOR_ART_LIMIT : RETRY_PRIOR_ART_LIMIT,
+    )
     let reply: Record<string, string>
     try {
-      reply = parseReply(await complete(buildPrompt(locale, pending, existing, rejected)))
+      const maxTokens = maxTokensForBatch(pending)
+      reply = parseReply(await complete(buildPrompt(locale, pending, existing, rejected), { maxTokens }))
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
       rejected = Object.fromEntries(pending.map(({ leaf }) => [leaf, `the request failed: ${reason}`]))
+      if (error instanceof FatalModelError) {
+        control.onFatal(error)
+        break
+      }
       continue
     }
     const next: typeof pending = []
@@ -534,12 +605,25 @@ export async function fillPacket(
   const outcomes = new Array<BatchOutcome>(batches.length)
   let next = 0
   let done = 0
+  let localFatalReason: string | undefined
+  const control = {
+    abortReason: () => {
+      if (localFatalReason !== undefined) return localFatalReason
+      if (!options.signal?.aborted) return undefined
+      const reason = options.signal.reason
+      return reason instanceof Error ? reason.message : typeof reason === "string" ? reason : "aborted"
+    },
+    onFatal: (error: FatalModelError) => {
+      localFatalReason ??= error.message
+      options.onFatalError?.(error)
+    },
+  }
   const workers = Math.max(1, Math.min(Math.floor(options.batchesAtOnce ?? 1), batches.length))
   await Promise.all(
     Array.from({ length: workers }, async () => {
       while (next < batches.length) {
         const at = next++
-        outcomes[at] = await fillBatch(packet, batches[at], catalog, complete)
+        outcomes[at] = await fillBatch(packet, batches[at], catalog, complete, control)
         options.onBatch?.(++done, batches.length)
       }
     }),

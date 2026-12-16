@@ -78,7 +78,10 @@ describe("TTS provider normalization", () => {
       elevenLabs: { voiceId: "el123" },
     }
     const kept = normalizeVoiceForProvider(el, "elevenlabs")
-    expect(kept).toMatchObject({ provider: "elevenlabs", language: "es", elevenLabs: { voiceId: "el123", modelId: "eleven_multilingual_v2" } })
+    expect(kept).toMatchObject({ provider: "elevenlabs", language: "es", elevenLabs: { voiceId: "el123" } })
+    // AQU-2698: no model is written into the voice, so it follows the project's.
+    expect(kept.elevenLabs?.modelId).toBeUndefined()
+    expect(normalizeVoiceForProvider({ ...el, elevenLabs: { voiceId: "el123", modelId: "eleven_v4" } }, "elevenlabs").elevenLabs?.modelId).toBe("eleven_v4")
     expect(kept.voiceName).toBeUndefined()
     expect(kept.audioQuality).toBeUndefined()
     expect(isServerTtsProvider("elevenlabs")).toBe(true)

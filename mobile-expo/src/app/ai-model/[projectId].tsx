@@ -8,6 +8,7 @@
 import { Stack, useLocalSearchParams } from 'expo-router'
 import { Button } from 'heroui-native'
 import { useEffect, useState } from 'react'
+import { View } from 'react-native'
 import { Group, Hint } from '../../components/rows'
 import { Field, RadioCard, SettingsPage, useMyRole } from '../../components/settings/parts'
 import { notify } from '../../components/toast'
@@ -62,10 +63,11 @@ export default function AiModelPage() {
       {why ? (
         <Hint>{`${draftingWords(now)}. ${why}`}</Hint>
       ) : (
-        <Group>
+        // The fields stand on the page as in the app's other forms: inside a card the label lost its inset
+        <View className="gap-3">
           <Field label={f.provider === 'custom' ? 'Model' : 'Model (optional)'} value={f.model} onChange={(model) => setForm({ ...f, model })} placeholder={f.provider === 'custom' ? 'e.g. gpt-4o-mini' : 'Blank: Aquilla picks'} />
           {f.provider === 'custom' ? <Field label="Web address" value={f.endpoint} onChange={(endpoint) => setForm({ ...f, endpoint })} placeholder="https://api.example.com/v1" /> : null}
-        </Group>
+        </View>
       )}
       {problem && form ? <Hint>{problem}</Hint> : null}
       {f.provider === 'custom' ? <Hint>Your provider’s key isn’t kept on the server: each computer that drafts with it pastes its own key there.</Hint> : null}

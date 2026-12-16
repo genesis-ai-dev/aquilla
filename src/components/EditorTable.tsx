@@ -10964,6 +10964,7 @@ function EditorRow({
                     <RecordingTakes
                       project={project}
                       cell={cell}
+                      cellRef={cellRef}
                       linkedTakes={linkedTakes}
                       ttsSettings={ttsSettings}
                       voiceFromText={!audioOnlyLane}

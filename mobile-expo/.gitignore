@@ -44,3 +44,9 @@ example
 
 # EAS local credentials (points at the signing key in _scratch-keep; never commit)
 credentials.json
+
+# native build output of the app's own modules (Gradle writes it on every build)
+/modules/*/android/build
+/modules/*/android/.gradle
+/modules/*/android/.cxx
+/modules/*/ios/build

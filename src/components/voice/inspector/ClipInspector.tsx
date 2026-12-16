@@ -19,15 +19,18 @@ import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
 import { VoiceAvatar } from "@/components/voice/VoiceAvatar"
 import { LineTagChips } from "./LineTagChips"
+import { CharacterVoiceSettings } from "./CharacterVoiceSettings"
 import { categorizeAiError } from "@/lib/audio/ai-error"
 import {
-  DEFAULT_ELEVENLABS_MODEL,
-  ELEVENLABS_MODELS,
   ELEVENLABS_SPEED_MAX,
   ELEVENLABS_SPEED_MIN,
   elevenLabsLanguageCode,
+  elevenLabsModelName,
+  elevenLabsModelOf,
   elevenLabsModelReadsTags,
   elevenLabsSettingsOf,
+  isElevenLabsVoice,
+  withProjectElevenLabsModel,
 } from "@/lib/audio/elevenlabs/settings"
 import {
   lineDeliveryFor,
@@ -111,8 +114,10 @@ export function ClipInspector({
   const tunable = voiceTakesLineDelivery(speaker)
   const base = elevenLabsSettingsOf(speaker)
   const stored = lineDeliveryFor(settings, cell.id)
-  const modelId = speaker.elevenLabs?.modelId ?? DEFAULT_ELEVENLABS_MODEL
-  const modelName = ELEVENLABS_MODELS.find((m) => m.id === modelId)?.name ?? modelId
+  // The model the speaker uses NOW (its own, else the project's): what a
+  // regenerate would speak with. The take's own model is in its story.
+  const modelId = elevenLabsModelOf(speaker, settings)
+  const modelName = elevenLabsModelName(modelId)
   const readsTags = elevenLabsModelReadsTags(modelId)
   const text = (cell.translated ?? "").trim()
 
@@ -194,7 +199,8 @@ export function ClipInspector({
   const hearItFirst = () => void play("preview", async () => {
     if (!session || !speaker.elevenLabs) throw new Error("ElevenLabs (no key): connect your ElevenLabs API key to use this voice.")
     const delivery: LineDelivery = { ...stored, settings: scope === "line" ? ownKnobs(shown, base) : {} }
-    const spoken = withLineDelivery(scope === "line" ? speaker : { ...speaker, elevenLabs: { ...speaker.elevenLabs, settings: shown } }, text, delivery)
+    const voiced = withProjectElevenLabsModel(speaker, settings)
+    const spoken = withLineDelivery(scope === "line" ? voiced : { ...voiced, elevenLabs: { ...speaker.elevenLabs, modelId, settings: shown } }, text, delivery)
     const languageCode = elevenLabsLanguageCode(language)
     return previewElevenLabsTts({
       projectId,
@@ -254,12 +260,20 @@ export function ClipInspector({
           {story.kind !== "spoken" && story.reader == null && (
             <StoryRow n={1}>{story.recordedBy ? t("editor.voice.recordedBy", { name: story.recordedBy }) : t("audio.inspector.stepRecorded")}</StoryRow>
           )}
-          {story.reader && <StoryRow n={1}>{t("audio.inspector.stepSpoken", { name: story.reader.name })}</StoryRow>}
+          {story.reader && (
+            <StoryRow n={1} model={story.readerModel}>{t("audio.inspector.stepSpoken", { name: story.reader.name })}</StoryRow>
+          )}
           {story.kind === "revoiced" && (
-            <StoryRow n={2} strong>{t("audio.inspector.stepRevoiced", { name: story.character?.name ?? t("audio.inspector.removedVoice") })}</StoryRow>
+            <StoryRow n={2} strong model={story.characterModel}>
+              {t("audio.inspector.stepRevoiced", { name: story.character?.name ?? t("audio.inspector.removedVoice") })}
+            </StoryRow>
           )}
         </ol>
       </section>
+
+      {story.kind === "revoiced" && story.character && isElevenLabsVoice(story.character) && !story.character.libraryVoiceId && (
+        <CharacterVoiceSettings character={story.character} allVoices={allVoices} canEdit={canEdit} onSaveSettings={onSaveSettings} />
+      )}
 
       <section aria-label={t("audio.inspector.delivery")} className="space-y-3 border-b p-3">
         <SectionTitle>{t("audio.inspector.delivery")}</SectionTitle>
@@ -388,7 +402,8 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
   return <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>
 }
 
-function StoryRow({ n, strong, children }: { n: number; strong?: boolean; children: React.ReactNode }) {
+/** `model`: the model the take records for this step (AQU-2698), by ElevenLabs' own name. */
+function StoryRow({ n, strong, model, children }: { n: number; strong?: boolean; model?: string | null; children: React.ReactNode }) {
   return (
     <li className="flex items-center gap-2">
       <span
@@ -400,7 +415,10 @@ function StoryRow({ n, strong, children }: { n: number; strong?: boolean; childr
       >
         {n}
       </span>
-      <span>{children}</span>
+      <span>
+        {children}
+        {model && <span className="text-muted-foreground" data-testid="clip-inspector-step-model"> · {elevenLabsModelName(model)}</span>}
+      </span>
     </li>
   )
 }

@@ -510,6 +510,11 @@ export class HttpServer implements AppServer {
   get me() {
     return this.username
   }
+
+  /** The session's JWT, for the identity worker's own calls (speech recognition). */
+  sessionToken() {
+    return this.token
+  }
 }
 
 /** The server's reason for refusing a validation, as the phone says it. */

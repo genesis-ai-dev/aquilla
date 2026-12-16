@@ -4,6 +4,7 @@
 // connection. Recording works offline (Sam, Dec 7: Come and See wants phone recording): a take is a file on the
 // phone the moment Stop is tapped, and its upload waits in the outbox until the phone is back online.
 
+import { cantTranscribe, type TakeTranscript } from './transcribe'
 import type { KeyValueStorage } from './storage'
 import type { AudioPushResult, AudioTransport, RemoteTakes } from './transport'
 import { onNamedList, roleRank } from './permissions'
@@ -59,6 +60,8 @@ export type Take = {
   evenedDb?: number
   /** Placed from the Library: which Library recording it came from ("Where it is used"). */
   libraryId?: string
+  /** What the take says (Transcribe), as the server keeps it on the take. */
+  transcript?: import('./transcribe').TakeTranscript
   /**
    * The server refused it (a role, a project rule, a file too big or missing): why. The take stays on this phone,
    * visible with the reason, like refused text; it is never dropped by a later read of the server's takes.
@@ -1468,6 +1471,57 @@ export class AudioStore {
       write(this.storage, AUDIO_KEY, this.data)
       this.bump()
     }
+  }
+
+  // ---- Transcribe
+
+  /** Whether this server can transcribe (the sample pretends to). */
+  get canTranscribe() {
+    return !!this.transport.transcribe
+  }
+
+  /**
+   * What a take says, from the server's speech recognition, written onto the take (never into the translation).
+   * Resolves with why not when it can't run. An approved take keeps its words; a person's transcript is replaced
+   * only when `replacingPerson` (the screen asks first).
+   */
+  async transcribe(takeId: string, lineText: string, o: { replacingPerson?: boolean; onWindow?: (done: number, total: number) => void } = {}): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const take = this.take(takeId)
+    if (!take) return { ok: false, reason: 'This take isn’t here any more.' }
+    if (!this.canRecord) return { ok: false, reason: 'Transcribing is for Contributors and up.' }
+    const no = cantTranscribe(take, { replacingPerson: !!o.replacingPerson })
+    if (no) return { ok: false, reason: no }
+    if (!this.transport.transcribe) return { ok: false, reason: 'This server can’t transcribe from the phone.' }
+    try {
+      const transcript = await this.transport.transcribe(take, lineText, o.onWindow)
+      this.setTranscript(takeId, transcript)
+      return { ok: true }
+    } catch (e) {
+      return { ok: false, reason: e instanceof Error ? e.message : 'Transcribing failed.' }
+    }
+  }
+
+  /** A person's own wording of a take's transcript (marked as theirs, so a later Transcribe asks first). */
+  async saveTranscript(takeId: string, words: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const take = this.take(takeId)
+    if (!take) return { ok: false, reason: 'This take isn’t here any more.' }
+    if (!this.canRecord) return { ok: false, reason: 'Editing a transcript is for Contributors and up.' }
+    if (!this.transport.saveTranscript) return { ok: false, reason: 'This server can’t take transcripts from the phone.' }
+    try {
+      this.setTranscript(takeId, await this.transport.saveTranscript(take, words.trim()))
+      return { ok: true }
+    } catch (e) {
+      return { ok: false, reason: e instanceof Error ? e.message : 'The transcript didn’t save.' }
+    }
+  }
+
+  private setTranscript(takeId: string, transcript: TakeTranscript) {
+    for (const [lineId, list] of Object.entries(this.data.takes)) {
+      if (!list.some((t) => t.id === takeId)) continue
+      this.data.takes[lineId] = list.map((t) => (t.id === takeId ? { ...t, transcript } : t))
+    }
+    this.persist()
+    this.bump()
   }
 
   // ---- Sending

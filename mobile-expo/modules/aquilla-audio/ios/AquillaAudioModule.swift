@@ -176,6 +176,18 @@ public final class AquillaAudioModule: Module {
       }
     }
 
+    AsyncFunction("renderWav") { (partsJson: String, rate: Double, outPath: String, promise: Promise) in
+      self.io.async {
+        do {
+          let raw = (try JSONSerialization.jsonObject(with: Data(partsJson.utf8))) as? [[String: Any]] ?? []
+          let parts = raw.map { Render.Part(source: $0["source"] as? String ?? "", fromSec: ($0["fromSec"] as? NSNumber)?.doubleValue ?? 0, toSec: ($0["toSec"] as? NSNumber)?.doubleValue ?? 0) }
+          promise.resolve(try Render.wav(parts, rate: min(48000, max(8000, Int(rate))), outPath: outPath))
+        } catch {
+          promise.reject(self.fail("ERR_AQUILLA_AUDIO", error))
+        }
+      }
+    }
+
     AsyncFunction("duration") { (path: String, promise: Promise) in
       self.io.async { promise.resolve(Peaks.durationSec(path)) }
     }

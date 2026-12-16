@@ -26,8 +26,9 @@ import type { AudioStore } from '../data/audio'
 import type { FileMediaCache } from '../data/mediaSetup'
 import { ListenQueue } from '../data/listen'
 import { setFilePartUploader, setFileSizer, setFileUploader } from '../data/net'
+import { setTranscribeGlue } from '../data/transcribe'
 import { PeaksCache, peaksCache, setPeaksCache } from '../data/peaks'
-import { audio as nativeAudio, clearOrphanRecording, deleteFile, fileSize, filePeaks, orphanRecording, player, recordingsDir, uploadFile, uploadFilePart } from '../platform/audio'
+import { audio as nativeAudio, clearOrphanRecording, deleteFile, fileSize, transcribeGlue, filePeaks, orphanRecording, player, recordingsDir, uploadFile, uploadFilePart } from '../platform/audio'
 import { openPeaksStorage } from '../platform/storage'
 import { notify } from '../components/toast'
 import { linkAudioPrefs } from './audioPrefs'
@@ -77,6 +78,7 @@ export function createApp(): App {
   setFileUploader(uploadFile)
   setFilePartUploader(nativeAudio() ? (o) => uploadFilePart(o.url, o.method, o.path, o.offset, o.length, o.contentType, o.authorization) : undefined)
   setFileSizer(nativeAudio() ? fileSize : undefined)
+  setTranscribeGlue(transcribeGlue())
   const session = new SessionStore(storage, { recordingsDir, deleteFile })
   // Recordings a killed app left behind come back in their project when it opens
   session.collectOrphans(orphanRecording, clearOrphanRecording)

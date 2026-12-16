@@ -57,6 +57,12 @@ export declare class AquillaAudioModule extends NativeModule<Events> {
   recordingsDir(): string
   /** `count` peak levels (0–1) across a file (or an http(s) URL), decoded in small chunks on a background thread. */
   peaks(path: string, count: number): Promise<number[]>
+  /**
+   * One mono 16-bit WAV at `rate` Hz made from parts of recordings played one after another (`partsJson`: JSON of
+   * [{source, fromSec, toSec}], toSec 0 = the end; a source is a file path or an http(s) URL). Resolves with the
+   * seconds written. Transcription windows and recording over the middle of a take use it.
+   */
+  renderWav(partsJson: string, rate: number, outPath: string): Promise<number>
   /** Length in seconds, read from the file's header. */
   duration(path: string): Promise<number>
   fileSize(path: string): number

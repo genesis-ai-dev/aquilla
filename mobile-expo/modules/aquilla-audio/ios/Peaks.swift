@@ -97,7 +97,7 @@ enum Peaks {
     return URL(fileURLWithPath: s)
   }
 
-  private static func download(_ source: String) throws -> URL {
+  static func download(_ source: String) throws -> URL {
     guard let url = URL(string: source) else { throw AquillaAudioError.message("Not a URL") }
     let done = DispatchSemaphore(value: 0)
     var result: Result<URL, Error> = .failure(AquillaAudioError.message("No connection"))

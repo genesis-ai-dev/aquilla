@@ -70,7 +70,15 @@ Measured after the pass: one cell commit is 8 workspace renders (target 3); one 
    editor activates on `click` — and the chapter label does not change (traced 2026-11-20).
    Those three are separate browser events, so React cannot batch them; joining them means
    keeping the old cell active until the new one claims it, which changes what a mousedown
-   that never becomes a click leaves behind. The other five commits are not traced.
+   that never becomes a click leaves behind. *Traced 2026-12-16:* 8 → 6. Two commits came
+   from `TranslatedEditor`'s `setEditable` effect: TipTap emits an update by default, so
+   mounting the editor ran `onUpdate` with no edit and the row re-rendered (82 components)
+   150 ms later to receive its own text as `liveTargetText` (fixed: `setEditable(…, false)`).
+   *Left:* one workspace render of about 96 components on every activation —
+   `handleClaimCell` (`src/components/ProjectWorkspace.tsx`) sets `focusedCellId` and
+   `focusedCellCanonicalRef` when the editor focuses. Their readers are workspace-level hooks
+   (`useFocusLock`, `useFastIsoHealth`, the chat and agent context), so moving them into a
+   store read by selectors means moving those hooks too — design that with item 8.
 7. **The socket echo of the client's own `cell.audio.*` write asks for a whole-file audio read**
    (the own-echo branch in `src/components/ProjectWorkspace.tsx`): one `audio-attachments` GET
    per transcribe save. It is not a pure duplicate today: `saveTranscript`

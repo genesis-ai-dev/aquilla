@@ -82,6 +82,8 @@ export interface MakeSpeechPanelProps {
   onLineState?: (cellId: string, state: MakeSpeechLineState) => void
   /** Why a voice can't speak these lines right now; null when it can. Such a voice can't be picked. */
   blockerOf?: (voice: Voice) => VoiceBlocker | null
+  /** AQU-2698: the project's ElevenLabs model, which a voice with none of its own speaks with. */
+  projectModelId?: string
   onBack: () => void
 }
 
@@ -106,7 +108,7 @@ const STEP_KEYS = {
 } as const satisfies Record<string, MessageKey>
 
 export function MakeSpeechPanel({
-  projectId, voices, lines, selectedCellIds, picked, actions, onSaveDelivery, onLineState, blockerOf, onBack,
+  projectId, voices, lines, selectedCellIds, picked, actions, onSaveDelivery, onLineState, blockerOf, projectModelId, onBack,
 }: MakeSpeechPanelProps) {
   const t = useT()
   const { locale } = useI18n()
@@ -169,7 +171,7 @@ export function MakeSpeechPanel({
   // ── Delivery: how the reader says these lines ──
   const readerVoice = voices.find((v) => v.id === reader)
   const tunable = readerVoice && voiceTakesLineDelivery(readerVoice) ? readerVoice : null
-  const readsTags = tunable ? elevenLabsModelReadsTags(tunable.elevenLabs?.modelId ?? DEFAULT_ELEVENLABS_MODEL) : true
+  const readsTags = tunable ? elevenLabsModelReadsTags(tunable.elevenLabs?.modelId || projectModelId || DEFAULT_ELEVENLABS_MODEL) : true
   const [speed, setSpeed] = useState<number | null>(null)
   const [tags, setTags] = useState<string[]>([])
   const ownSpeed = tunable ? elevenLabsSettingsOf(tunable).speed : 1

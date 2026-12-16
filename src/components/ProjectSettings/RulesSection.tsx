@@ -36,7 +36,7 @@ interface RulesSettingsSectionProps {
   activeLane?: string
   onActiveLaneChange?: (lane: string) => void
   /** The page above owns the lane choice (Living Memory's header switcher):
-   *  the lane-scope box names the lane instead of offering its own picker. */
+   *  the lane-scope box has no lane control of its own. */
   laneChosenAbove?: boolean
   /** AQU-2342: style rules as rows of the one Checks list. */
   style?: StyleChecksBinding

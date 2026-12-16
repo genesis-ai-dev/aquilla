@@ -542,6 +542,14 @@ describe("LivingMemoryPage — lane picker", () => {
   it("switches the shared lane, and the Examples corpus is re-read in it", async () => {
     const user = userEvent.setup()
     const onActiveLaneChange = vi.fn()
+    const translatedIn: Record<string, string> = { fr: "Au commencement", de: "Im Anfang" }
+    vi.mocked(useLivingMemory).mockImplementation(({ lane }) => ({
+      cells: [makeCell({ translated: translatedIn[lane ?? ""] ?? "" })],
+      isLoading: false,
+      isEmpty: false,
+      isTruncated: false,
+      fileCount: 1,
+    }))
     function Harness() {
       const [lane, setLane] = useState("fr")
       return (
@@ -569,6 +577,10 @@ describe("LivingMemoryPage — lane picker", () => {
 
     expect(onActiveLaneChange).toHaveBeenCalledWith("de")
     expect(vi.mocked(useLivingMemory)).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: true, lane: "de" }))
+    // The pane shows the new lane's validated text, not the old one's.
+    fireEvent.click(screen.getByRole("button", { name: /Recent examples/i }))
+    expect(screen.getByText("Im Anfang")).toBeVisible()
+    expect(screen.queryByText("Au commencement")).not.toBeInTheDocument()
     expect(screen.getByRole("combobox", { name: "Active language lane" })).toHaveTextContent("German")
   })
 

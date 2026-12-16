@@ -107,14 +107,15 @@ describe("RulesSurface lane scope (AQU-1509)", () => {
   })
 
   // Living Memory's header owns the lane choice (over only the lanes this
-  // reader may open), so the box names the lane rather than offering a second
-  // picker over every lane.
-  it("names the lane without a picker when the page above owns the choice", () => {
+  // reader may open) and names the lane, so this box offers no second lane
+  // control (lane-first spec, AQU-2738) — the lane still drives what it lists.
+  it("has no lane control of its own when the page above owns the choice", () => {
     renderSurface({ activeLane: "fr", onActiveLaneChange: vi.fn(), laneChosenAbove: true })
     const panel = screen.getByTestId("rules-lane-scope")
     expect(within(panel).queryByRole("combobox")).not.toBeInTheDocument()
-    expect(within(panel).getByTestId("rules-lane-scope-name")).toHaveTextContent("French")
     expect(panel).not.toHaveTextContent("Switching language lanes here also switches the editor.")
+    expect(within(card("French rule")).getByText("This language lane: French")).toBeInTheDocument()
+    expect(screen.queryByText("Spanish rule")).not.toBeInTheDocument()
   })
 
   it("falls back to the default lane when the active lane no longer exists", () => {

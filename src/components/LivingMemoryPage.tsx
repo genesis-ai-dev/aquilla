@@ -162,8 +162,8 @@ interface LivingMemoryPageProps {
   /** The lanes the editor's switcher offers this reader, labelled and ordered
    *  as there (lane-limited members get only their lanes). When given, the
    *  page's header owns the lane choice: it shows the editor's switcher over
-   *  these lanes once there are two or more, and the Checks pane names its
-   *  lane rather than offering a second picker. */
+   *  these lanes once there are two or more, and the Checks pane has no lane
+   *  control of its own (lane-first spec, AQU-2738: one lane control). */
   laneOptions?: readonly LaneComboboxOption[]
 }
 
@@ -348,7 +348,11 @@ export function LivingMemoryPage({
             aria-label={t("editor.lane.activeAria")}
             className={laneSwitcherPillClassName}
           >
-            {laneOptions.find((option) => option.value === (activeLane ?? ""))?.label ?? activeLane}
+            {/* The editor pill's fallback when the lane is not (yet) listed. */}
+            {laneOptions.find((option) => option.value === (activeLane ?? ""))?.label ||
+              activeLane ||
+              project?.targetLanguage ||
+              t("editor.lane.setTargetLanguage")}
             <ChevronDown className="h-2.5 w-2.5" />
           </button>
         }

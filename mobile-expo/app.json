@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Aquilla (Expo)",
+    "name": "Aquilla",
     "slug": "aquilla",
     "owner": "eten-genesis",
     "version": "0.1.0",
@@ -20,7 +20,8 @@
     "android": {
       "package": "com.frontierrnd.aquilla.expo",
       "adaptiveIcon": {
-        "backgroundColor": "#FFFFFF",
+        "backgroundColor": "#2563EB",
+        "backgroundImage": "./assets/images/android-icon-background.png",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },

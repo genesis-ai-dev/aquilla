@@ -11,16 +11,17 @@ import { namedChoices, toggleName } from './pick'
 
 export function usePeoplePick() {
   const ref = useRef<BottomSheetRef>(null)
-  const [p, setP] = useState<{ title: string; sub: string; names: string[]; gone: string[] } | undefined>(undefined)
+  const [p, setP] = useState<{ title: string; sub: string; names: string[]; gone: string[]; clearLabel?: string; saveLabel?: string; note?: (n: number) => string; empty?: string } | undefined>(undefined)
   const [ticked, setTicked] = useState<string[]>([])
   const done = useRef<((names: string[]) => void) | undefined>(undefined)
   const [opened, setOpened] = useState(0)
   useEffect(() => {
     if (opened) void ref.current?.present()
   }, [opened])
-  const open = (o: { title: string; sub: string; members: string[]; saved: string[] }, onSave: (names: string[]) => void) => {
+  /** `clearLabel`, `saveLabel`, `note` and `empty` reword the sheet for another use (who else gets a new language). */
+  const open = (o: { title: string; sub: string; members: string[]; saved: string[]; clearLabel?: string; saveLabel?: string; note?: (n: number) => string; empty?: string }, onSave: (names: string[]) => void) => {
     done.current = onSave
-    setP({ title: o.title, sub: o.sub, names: namedChoices(o.members, o.saved), gone: o.saved.filter((n) => !o.members.includes(n)) })
+    setP({ title: o.title, sub: o.sub, names: namedChoices(o.members, o.saved), gone: o.saved.filter((n) => !o.members.includes(n)), clearLabel: o.clearLabel, saveLabel: o.saveLabel, note: o.note, empty: o.empty })
     setTicked(o.saved)
     setOpened((n) => n + 1)
   }
@@ -33,7 +34,7 @@ export function usePeoplePick() {
       footer={
         <>
           <Button variant="secondary" className="flex-1" onPress={() => setTicked([])}>
-            Anyone
+            {p?.clearLabel ?? 'Anyone'}
           </Button>
           <Button
             className="flex-1"
@@ -42,12 +43,12 @@ export function usePeoplePick() {
               done.current?.(ticked)
             }}
           >
-            Save
+            {p?.saveLabel ?? 'Save'}
           </Button>
         </>
       }
     >
-      {p && p.names.length === 0 ? <SheetText>No members yet. Add people in Members first.</SheetText> : null}
+      {p && p.names.length === 0 ? <SheetText>{p.empty ?? 'No members yet. Add people in Members first.'}</SheetText> : null}
       {p && p.names.length ? (
         <ListGroup>
           {p.names.map((n, i) => (
@@ -64,7 +65,7 @@ export function usePeoplePick() {
           ))}
         </ListGroup>
       ) : null}
-      <SheetText>{ticked.length ? `${ticked.length} ticked: only they can do this, if their role allows it.` : 'None ticked: anyone with the role can.'}</SheetText>
+      <SheetText>{p?.note ? p.note(ticked.length) : ticked.length ? `${ticked.length} ticked: only they can do this, if their role allows it.` : 'None ticked: anyone with the role can.'}</SheetText>
     </Sheet>
   )
   return { open, sheet }

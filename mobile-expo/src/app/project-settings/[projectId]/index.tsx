@@ -16,7 +16,7 @@ import { agentModeOf, draftingOf, draftingWords, presetName } from '../../../dat
 import { atLeast, ROLE_LINE, ROLE_NAME, ROLE_ORDER } from '../../../data/server'
 import type { Role } from '../../../data/types'
 import { useAdmin, useSession } from '../../../state/app'
-import { addLane, changeLane, lanes as readLanes, linkSource, sourceLink, unlinkSource, type Lane } from '../../../data/projectSetup'
+import { addLane, changeLane, DELIVERS, grantCandidates, lanes as readLanes, linkableLanes, linkSource, sourceLink, unlinkSource, type Delivers, type Lane } from '../../../data/projectSetup'
 
 const levelOf = (r: Role) => (ROLE_ORDER.indexOf(r) + 1) * 100
 const roleAtLevel = (n: unknown, fallback: Role): Role => (typeof n === 'number' && n >= 100 ? (ROLE_ORDER[Math.min(ROLE_ORDER.length, Math.floor(n / 100)) - 1] ?? fallback) : fallback)
@@ -87,9 +87,25 @@ export default function ProjectSettings() {
     edit.open({ title: lane.role === 'source' ? 'Source language' : 'Translation language', sub: 'Files and people stay as they are', value: lane.language, label: 'Language' }, (t) => {
       if (t && t !== lane.language) void run(() => changeLane(session.server, projectId, lane, t), `${t} now.`)
     })
+  // As the website's Languages form: the language, what it delivers, then who else gets it (people and teams on the
+  // other languages, none ticked: only Maintainers and up see it)
   const newLane = () =>
     edit.open({ title: 'Add a translation language', sub: 'A second translation of the same source', value: '', label: 'Language', placeholder: 'e.g. Quechua' }, (t) => {
-      if (t) void run(() => addLane(session.server, projectId, t), `${t} added.`)
+      if (!t) return
+      choice.open({ title: `${t} delivers`, sub: 'What counts as done in it', value: 'text', options: DELIVERS.map((d) => ({ key: d.key, label: d.label, sub: d.sub })) }, async (k) => {
+        const delivers = k as Delivers
+        const c = await grantCandidates(session.server, projectId)
+        const names = [...c.people.map((p) => p.username), ...c.teams.map((p) => `Team · ${p.name}`)]
+        if (names.length === 0) return void run(() => addLane(session.server, projectId, t, { delivers }), `${t} added.`)
+        people.open(
+          { title: `Who else gets ${t}`, sub: 'People and teams on the other languages', members: names, saved: [], clearLabel: 'Nobody', saveLabel: 'Add', note: (n) => (n ? `${n} ticked: each keeps the role they have on the other languages.` : 'None ticked: only Maintainers and Owners see it at first.') },
+          (picked) => {
+            const userIds = c.people.filter((p) => picked.includes(p.username)).map((p) => p.userId)
+            const teamIds = c.teams.filter((p) => picked.includes(`Team · ${p.name}`)).map((p) => p.groupId)
+            void run(() => addLane(session.server, projectId, t, { delivers, grants: { userIds, teamIds } }), `${t} added.`)
+          },
+        )
+      })
     })
   const others = session.projects.filter((p) => p.id !== projectId && !p.archived)
   const linkedName = linked ? (session.projectById(linked)?.name ?? 'Another project') : undefined
@@ -103,7 +119,16 @@ export default function ProjectSettings() {
       const p = session.projectById(pid)
       choice.open(
         { title: `Use ${p?.name ?? 'it'} as`, sub: 'What this project translates from', options: [{ key: 'source', label: 'Its source text', sub: p?.sourceLanguage || undefined }, { key: 'target', label: 'Its translation', sub: p?.targetLanguage || undefined }] },
-        (k) => void run(() => linkSource(session.server, projectId, pid, k as 'source' | 'target'), `Linked to ${p?.name ?? 'the project'}. Its files are coming in.`),
+        async (k) => {
+          const done = `Linked to ${p?.name ?? 'the project'}. Its files are coming in.`
+          if (k === 'source') return void run(() => linkSource(session.server, projectId, pid, 'source'), done)
+          // Its translation: which one, when it has several (the server won't guess)
+          const ls = await linkableLanes(session.server, pid)
+          if (ls.length <= 1) return void run(() => linkSource(session.server, projectId, pid, 'target', ls[0]?.id), done)
+          choice.open({ title: 'Which translation', sub: p?.name, options: ls.map((l) => ({ key: l.id, label: l.name || l.language, sub: l.name && l.name !== l.language ? l.language : undefined })) }, (laneId) =>
+            void run(() => linkSource(session.server, projectId, pid, 'target', laneId), done),
+          )
+        },
       )
     })
   }

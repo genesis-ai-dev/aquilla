@@ -811,6 +811,9 @@ export interface CellAudioAttachInput {
   slot: string
   mimeType?: string
   voiceId?: string
+  /** AQU-2698: the model that made this take's audio (an ElevenLabs model id).
+   *  Sent when the take is made; a re-attach leaves it out and the stored one stays. */
+  voiceModel?: string
   referenceAudioId?: string
   durationMs?: number
   /** AQU-646 round 8: the take's PERMANENT display name ("Take 3"). Omitted
@@ -921,6 +924,7 @@ export function cellAudioAttachEvent(input: CellAudioAttachInput): BuildEventInp
       slot: input.slot,
       ...(input.mimeType !== undefined ? { mimeType: input.mimeType } : {}),
       ...(input.voiceId !== undefined ? { voiceId: input.voiceId } : {}),
+      ...(input.voiceModel ? { voiceModel: input.voiceModel } : {}),
       ...(input.referenceAudioId !== undefined ? { referenceAudioId: input.referenceAudioId } : {}),
       ...(input.durationMs !== undefined ? { durationMs: intMs(input.durationMs) } : {}),
       ...(input.label !== undefined ? { label: input.label } : {}),

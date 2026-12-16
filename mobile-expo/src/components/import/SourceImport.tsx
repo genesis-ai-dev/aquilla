@@ -3,67 +3,97 @@
 // re-renders on every store change instead (useSession subscribes).
 
 // Area 9, a new source text on a phone (q222, m-io-from / m-io-preview), as the NitroUI app's screens/io/SourceImport:
-// What → From where → Check → Done. The phone reads USFM and plain "1:1 words" text itself; each verse becomes a source
-// line on the server, in order. Section headings are left out for now (the server's importers on a computer keep
-// them). Other sources (Google Drive, a published Bible, a film link, another project, Paratext, the specialist
-// importers) stay on a computer for now.
+// From where → Check → Done. Since Dec 16 a picked file is read by the website's own importers (data/sourceParse.ts):
+// USFM with its section headings and titles kept as their own lines, Word, subtitles with their timings, plain text,
+// Markdown, CSV/TSV, and a Paratext project's books from its .zip. Plain "1:1 words" text keeps the phone's own reader
+// and asks for the book. A published Bible (BibleImport), Open Bible Stories (ObsImport) and another project's source
+// (LinkProjectImport) start from here too.
 
 import { useRouter } from 'expo-router'
-import { Button, Card } from 'heroui-native'
-import { BookOpen, Check, CircleAlert, Copy, FileText, Film, FolderInput, Layers, Link2, Smartphone } from 'lucide-react-native'
-import { useState } from 'react'
+import { Button, Card, Spinner } from 'heroui-native'
+import { BookImage, BookOpen, Captions, Check, CircleAlert, Clock, Copy, FileText, Film, FolderInput, Heading, Layers, Link2, Smartphone, Users } from 'lucide-react-native'
+import { useEffect, useState } from 'react'
 import { ScrollView, Text, View } from 'react-native'
 import { byteSize } from '../../data/export'
-import { readTranslation, type ReadFile } from '../../data/importText'
-import { pickFiles } from '../../platform/files'
+import { importProblem, parsedCounts, readsBytes, sourceTypeOf } from '../../data/sourceParse'
+import { pickFiles, readBytes, readText } from '../../platform/files'
 import { useApp, useSession } from '../../state/app'
 import { openFile } from '../../state/open'
 import { Icon } from '../Icon'
 import { Group, Hint, Row } from '../rows'
-import { bytes, useTextEdit } from '../settings/parts'
+import { bytes, useChoice, useTextEdit } from '../settings/parts'
 import { notify } from '../toast'
-import { bookCode, bookNameOf, NO_PICKER, NO_VERSES, PASTED, pickedTextProblem, plural, sourceFileName } from './logic'
+import { BibleImport } from './BibleImport'
+import { LinkProjectImport } from './LinkProjectImport'
+import { bookCode, bookNameOf, filesToSend, formatName, NO_PICKER, PASTED, pickedLines, plural, readPickedSource, type PickedSource } from './logic'
+import { ObsImport } from './ObsImport'
 import { DoneMessage, Footer, ImportHeader, StepBar, StepTitle, useHardwareBack, usePaste } from './StepBar'
 
 const STEPS = ['What', 'From where', 'Check', 'Done'] as const
 
-export function SourceImport({ projectId, onBack }: { projectId: string; onBack: () => void }) {
+/** Where Import's Specialized list can send someone straight in. */
+export type SourceStart = 'phone' | 'paratext' | 'bible' | 'obs' | 'link'
+
+/** The picker's types: everything (the phone says plainly what it can't read), or a Paratext .zip. */
+const PICK_ANY = ['*/*']
+const PICK_ZIP = ['application/zip', 'application/x-zip-compressed', 'application/octet-stream', '*/*']
+
+export function SourceImport({ projectId, onBack, start }: { projectId: string; onBack: () => void; start?: SourceStart }) {
   const session = useSession()
   const { ui } = useApp()
   const router = useRouter()
   const paste = usePaste()
   const bookEdit = useTextEdit()
+  const more = useChoice()
+  const [sub, setSub] = useState<'bible' | 'obs' | 'link' | undefined>(start === 'bible' || start === 'obs' || start === 'link' ? start : undefined)
   const [step, setStep] = useState(1)
-  const [fileName, setFileName] = useState('')
-  const [size, setSize] = useState(0)
-  const [read, setRead] = useState<ReadFile | undefined>(undefined)
+  const [picked, setPicked] = useState<PickedSource | undefined>(undefined)
+  const [reading, setReading] = useState(false)
   const [book, setBook] = useState('')
-  const [sending, setSending] = useState(false)
-  const [done, setDone] = useState<{ fileId: string; count: number; shown: boolean } | undefined>(undefined)
+  const [sending, setSending] = useState<{ done: number; total: number } | undefined>(undefined)
+  const [done, setDone] = useState<{ fileId?: string; count: number; files: number; shown: boolean; name: string } | undefined>(undefined)
   const name = session.projectById(projectId)?.name ?? ''
 
   const back = () => (step === 1 || step === 3 ? onBack() : setStep(step - 1))
-  useHardwareBack(step !== 3 && !sending, back)
+  useHardwareBack(!sub && step !== 3 && !sending, back)
 
-  const took = (n: string, text: string) => {
-    const r = readTranslation(n, text)
-    if (!r.verses.length) return notify(NO_VERSES)
-    setFileName(n)
-    setSize(byteSize(text))
-    setRead(r)
-    setBook(r.book ?? '')
-    setStep(2)
+  const took = async (label: string, f: { text?: string; bytes?: Uint8Array; size: number }) => {
+    setReading(true)
+    try {
+      const p = await readPickedSource(label, f)
+      setPicked(p)
+      setBook(p.kind === 'verses' ? (p.read.book ?? '') : '')
+      setStep(2)
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'That file couldn’t be read.')
+    } finally {
+      setReading(false)
+    }
   }
-  const pastePrompt = () => paste.open({ title: 'Paste the source text', placeholder: '\\id MRK …', hint: 'USFM, or one verse per line like “1:1 words”.' }, (t) => took(PASTED, t))
-  const choose = async () => {
-    const picked = await pickFiles(['text/*', 'application/octet-stream', '*/*'], false)
-    if (picked === undefined) return notify(NO_PICKER, { label: 'Paste', run: pastePrompt })
-    const f = picked[0]
+  const pastePrompt = () =>
+    paste.open({ title: 'Paste the source text', placeholder: '\\id MRK …', hint: 'USFM, one verse per line like “1:1 words”, or any text.' }, (t) => void took(PASTED, { text: t, size: byteSize(t) }))
+  const choose = async (types: string[]) => {
+    const got = await pickFiles(types, false, false)
+    if (got === undefined) return notify(NO_PICKER, { label: 'Paste', run: pastePrompt })
+    const f = got[0]
     if (!f) return
-    const problem = pickedTextProblem(f)
+    const problem = importProblem(f.name)
     if (problem) return notify(problem)
-    took(f.name, f.text)
+    if (f.size > 64 * 1024 * 1024) return notify('That file is too big for a phone; import it on a computer.')
+    const binary = readsBytes(sourceTypeOf(f.name))
+    setReading(true)
+    const data = binary ? await readBytes(f.uri) : await readText(f.uri)
+    setReading(false)
+    if (data === undefined) return notify('This phone couldn’t read that file.')
+    return took(f.name, typeof data === 'string' ? { text: data, size: f.size } : { bytes: data, size: f.size })
   }
+  // A Specialized importer on Import's first page opens the right picker straight away
+  useEffect(() => {
+    if (start === 'phone') void choose(PICK_ANY)
+    if (start === 'paratext') void choose(PICK_ZIP)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   const askBook = () =>
     bookEdit.open({ title: 'Which book is it?', sub: 'Three letters, like GEN, RUT or MRK. The lines are named by it (Mark 1:1).', value: book, label: 'Book code', placeholder: 'MRK' }, (t) => {
       const code = bookCode(t)
@@ -71,28 +101,55 @@ export function SourceImport({ projectId, onBack }: { projectId: string; onBack:
       setBook(code)
     })
   const send = async () => {
-    if (!read) return
-    if (!book) return askBook()
-    setSending(true)
+    if (!picked) return
+    if (picked.kind === 'verses' && !book) return askBook()
+    const files = filesToSend(picked, book)
+    setSending({ done: 0, total: files.length })
     try {
-      const r = await session.importSource(projectId, { name: sourceFileName(fileName, book), bookCode: book, format: read.format, verses: read.verses })
-      setDone(r)
+      const r = await session.importFiles(projectId, files, (d, t) => setSending({ done: d, total: t }))
+      setDone({ fileId: r.files[0]?.fileId, count: r.count, files: r.files.length, shown: r.shown, name: files.length === 1 ? files[0]!.name : '' })
       setStep(3)
     } catch (e) {
+      // Files already in are dropped from the list, so trying again sends only the rest
+      const sent = (e as { sent?: number }).sent
+      if (sent && picked.kind === 'files') setPicked({ ...picked, files: picked.files.slice(sent) })
       notify(e instanceof Error ? e.message : 'The file didn’t go to the server.')
     } finally {
-      setSending(false)
+      setSending(undefined)
     }
   }
   const openIt = () => {
-    if (!done) return
+    if (!done?.fileId) return
     router.back()
     const store = session.project
     if (store && store.project.id === projectId && store.project.files[done.fileId]) void openFile(session, ui, router, store, done.fileId)
   }
+  const moreImporters = () =>
+    more.open(
+      {
+        title: 'More importers',
+        options: [
+          { key: 'obs', label: 'Open Bible Stories', sub: 'The 50 stories from Door43, with their pictures' },
+          { key: 'phone', label: 'Notes, Markdown, CSV or strings', sub: 'A .md, .csv, .tsv, .json, .po or .properties file' },
+          { key: 'door43', label: 'Door43 catalog', sub: 'Released resources by language', disabledWhy: 'Door43’s catalog is browsed on a computer for now; Open Bible Stories comes in here.' },
+          { key: 'xlsx', label: 'Excel with column mapping', sub: 'Pick which column is which', disabledWhy: 'Excel sheets are matched to columns on a computer. Save the sheet as CSV to import it here.' },
+          { key: 'team', label: 'Your team’s importers', sub: 'Importers built for this organization', disabledWhy: 'Your team’s own importers run on a computer.' },
+        ],
+      },
+      (k) => (k === 'obs' ? setSub('obs') : k === 'phone' ? void choose(PICK_ANY) : undefined),
+    )
 
-  const chapters = read ? new Set(read.verses.map((v) => v.chapter)).size : 0
-  const manyChapters = !!read && read.verses.some((x) => x.chapter !== read.verses[0]!.chapter)
+  if (sub === 'bible') return <BibleImport projectId={projectId} onBack={() => (start === 'bible' ? onBack() : setSub(undefined))} />
+  if (sub === 'obs') return <ObsImport projectId={projectId} onBack={() => (start === 'obs' ? onBack() : setSub(undefined))} />
+  if (sub === 'link') return <LinkProjectImport projectId={projectId} onBack={() => (start === 'link' ? onBack() : setSub(undefined))} />
+
+  const one = picked?.kind === 'files' && picked.files.length === 1 ? picked.files[0]! : undefined
+  const counts = one ? parsedCounts(one) : undefined
+  const verses = picked?.kind === 'verses' ? picked.read : undefined
+  const chapters = verses ? new Set(verses.verses.map((v) => v.chapter)).size : 0
+  const manyChapters = !!verses && verses.verses.some((x) => x.chapter !== verses.verses[0]!.chapter)
+  const preview = one ? one.strings.slice(0, 6) : undefined
+  const total = picked ? pickedLines(picked) : 0
 
   return (
     <View className="flex-1 bg-background">
@@ -103,73 +160,136 @@ export function SourceImport({ projectId, onBack }: { projectId: string; onBack:
           <>
             <StepTitle>Upload files</StepTitle>
             <Group>
-              <Row icon={Smartphone} title="This phone" sub="Files, Google Drive, Downloads" next onPress={() => void choose()} />
+              <Row icon={Smartphone} title="This phone" sub="USFM, Word, subtitles, text, Markdown, CSV" next onPress={() => void choose(PICK_ANY)} />
               <Row icon={Copy} title="Paste the text" sub="For when the file is in a message or email" next onPress={pastePrompt} />
-              <Row icon={BookOpen} title="A published Bible" sub="Open translations; pick the books" disabledWhy="Published Bibles come in on a computer for now." />
-              <Row icon={Film} title="A film or YouTube link" sub="It plays back; its captions or sound become lines" disabledWhy="Films come in on a computer for now." />
-              <Row icon={Link2} title="Another project" sub="Share its source, live or as a copy" disabledWhy="Sharing a project’s source is set up on a computer for now." />
+              <Row icon={BookOpen} title="A published Bible" sub="Open translations; pick the books" next onPress={() => setSub('bible')} />
+              <Row icon={Film} title="A film or YouTube link" sub="It plays back; its captions or sound become lines" disabledWhy="Films and YouTube links come in on a computer for now: the film is uploaded or linked there, and its captions or sound become lines." />
+              <Row icon={Link2} title="Another project" sub="Share its source, kept up to date" next onPress={() => setSub('link')} />
             </Group>
             <Group label="Other formats">
-              <Row icon={FolderInput} title="A Paratext project (.zip)" sub="Export books as USFM from Paratext for now" disabledWhy="Paratext projects come in on a computer." />
-              <Row icon={Layers} title="More importers" sub="Spreadsheets, Door43, notes, lexicons, your team’s" disabledWhy="The specialist importers run on a computer." />
+              <Row icon={FolderInput} title="A Paratext project (.zip)" sub="Every book, named in its own language" next onPress={() => void choose(PICK_ZIP)} />
+              <Row icon={Layers} title="More importers" sub="Open Bible Stories, notes, spreadsheets" next onPress={moreImporters} />
             </Group>
+            {reading ? (
+              <View className="flex-row items-center gap-2 px-1">
+                <Spinner size="sm" />
+                <Text className="font-sans text-sm leading-5 text-muted">Reading the file…</Text>
+              </View>
+            ) : null}
           </>
         ) : null}
 
-        {step === 2 && read ? (
+        {step === 2 && picked ? (
           <>
             <Card className="flex-row items-center gap-3.5">
               <Icon icon={FileText} size={24} tone="accent" />
               <View className="min-w-0 flex-1">
-                <Card.Title numberOfLines={1}>{fileName}</Card.Title>
-                <Card.Description>{`${read.format === 'usfm' ? 'Scripture (USFM)' : 'Plain text'} · ${bytes(size)} · ${plural(read.verses.length, 'line')}`}</Card.Description>
+                <Card.Title numberOfLines={1}>{picked.label}</Card.Title>
+                <Card.Description>
+                  {picked.kind === 'verses'
+                    ? `${picked.read.format === 'usfm' ? 'Scripture (USFM)' : 'Plain text'} · ${bytes(picked.size)} · ${plural(picked.read.verses.length, 'line')}`
+                    : picked.files.length > 1
+                      ? `${plural(picked.files.length, 'file')} · ${bytes(picked.size)} · ${plural(total, 'line')}`
+                      : `${formatName(picked.files[0]!.fileType)} · ${bytes(picked.size)} · ${plural(total, 'line')}`}
+                </Card.Description>
               </View>
             </Card>
-            <Group label="How it was read">
-              <Row
-                icon={Check}
-                title="Chapters and verses"
-                sub={`${plural(chapters, 'chapter')}, read from the ${read.format === 'usfm' ? 'chapter and verse marks' : 'numbers before each line'}`}
-                trailing={<Text className="font-sans text-sm font-semibold leading-5 text-accent">Sure</Text>}
-              />
-              <Row
-                icon={book ? BookOpen : CircleAlert}
-                title={book ? `${bookNameOf(book)} (${book})` : 'Which book?'}
-                sub={book ? (read.book ? 'From the file’s \\id line' : 'You named it') : 'The file doesn’t say; the lines are named by it'}
-                trailing={<Text className={`font-sans text-sm font-semibold leading-5 ${book ? 'text-accent' : 'text-warning'}`}>{book ? 'Change' : 'Check this'}</Text>}
-                onPress={askBook}
-              />
-            </Group>
-            <Hint>Section headings are left out on a phone; import on a computer to keep them as their own lines.</Hint>
-            <Group label="First lines">
-              {read.verses.slice(0, 6).map((v) => (
-                <View key={`${v.chapter}:${v.verse}`} className="flex-row gap-2 px-4 py-3">
-                  <Text className="font-sans text-sm font-semibold leading-6 text-accent">{manyChapters ? `${v.chapter}:${v.verse}` : String(v.verse)}</Text>
-                  <Text className="flex-1 font-sans text-base leading-6 text-foreground">{v.text}</Text>
-                </View>
-              ))}
-            </Group>
+
+            {verses ? (
+              <Group label="How it was read">
+                <Row
+                  icon={Check}
+                  title="Chapters and verses"
+                  sub={`${plural(chapters, 'chapter')}, read from the ${verses.format === 'usfm' ? 'chapter and verse marks' : 'numbers before each line'}`}
+                  trailing={<Text className="font-sans text-sm font-semibold leading-5 text-accent">Sure</Text>}
+                />
+                <Row
+                  icon={book ? BookOpen : CircleAlert}
+                  title={book ? `${bookNameOf(book)} (${book})` : 'Which book?'}
+                  sub={book ? (verses.book ? 'From the file’s \\id line' : 'You named it') : 'The file doesn’t say; the lines are named by it'}
+                  trailing={<Text className={`font-sans text-sm font-semibold leading-5 ${book ? 'text-accent' : 'text-warning'}`}>{book ? 'Change' : 'Check this'}</Text>}
+                  onPress={askBook}
+                />
+              </Group>
+            ) : null}
+
+            {one && counts ? (
+              <Group label="How it was read">
+                <Row icon={Check} title={plural(counts.lines, 'line')} sub={one.bookCode ? `${bookNameOf(one.bookCode)} (${one.bookCode})` : formatName(one.fileType)} />
+                {counts.headings ? <Row icon={Heading} title={`${plural(counts.headings, 'heading')} and titles`} sub="Kept as their own lines" /> : null}
+                {counts.cues ? <Row icon={Clock} title={`${plural(counts.cues, 'line')} with timings`} sub="Kept for subtitles and the timeline" /> : null}
+                {counts.speakers ? <Row icon={Users} title={plural(counts.speakers, 'speaker')} sub="Each line keeps who speaks it" /> : null}
+              </Group>
+            ) : null}
+
+            {picked.kind === 'files' && picked.files.length > 1 ? (
+              <Group label={plural(picked.files.length, 'new file')}>
+                {picked.files.map((f, i) => (
+                  <Row
+                    key={`${f.name}-${i}`}
+                    icon={f.fileType === 'usfm' ? BookOpen : f.fileType === 'srt' || f.fileType === 'vtt' ? Captions : f.fileType === 'docx' ? BookImage : FileText}
+                    title={f.name}
+                    sub={`${plural(f.strings.length, 'line')}${f.corpusMarker ? ` · ${f.corpusMarker === 'OT' ? 'Old Testament' : 'New Testament'}` : ''}`}
+                  />
+                ))}
+              </Group>
+            ) : null}
+
+            {verses ? (
+              <Group label="First lines">
+                {verses.verses.slice(0, 6).map((v) => (
+                  <View key={`${v.chapter}:${v.verse}`} className="flex-row gap-2 px-4 py-3">
+                    <Text className="font-sans text-sm font-semibold leading-6 text-accent">{manyChapters ? `${v.chapter}:${v.verse}` : String(v.verse)}</Text>
+                    <Text className="flex-1 font-sans text-base leading-6 text-foreground">{v.text}</Text>
+                  </View>
+                ))}
+              </Group>
+            ) : preview ? (
+              <Group label="First lines">
+                {preview.map((s, i) => {
+                  const heading = s.type === 'heading' || s.type === 'paratext'
+                  return (
+                    <View key={`${s.id}-${i}`} className="px-4 py-3">
+                      <Text className={`font-sans text-base leading-6 ${heading ? 'font-semibold text-accent' : 'text-foreground'}`} numberOfLines={3}>
+                        {s.original}
+                      </Text>
+                    </View>
+                  )
+                })}
+              </Group>
+            ) : null}
+            {!session.canReach ? <Hint>Importing needs a connection. What you picked stays here until you’re back online.</Hint> : null}
           </>
         ) : null}
 
         {step === 3 && done ? (
-          <DoneMessage title={`${plural(done.count, 'line')} imported`}>
-            {done.shown ? `${bookNameOf(book)} is a new file in ${name}, ready to translate.` : `${bookNameOf(book)} is on the server. It shows here once this phone’s changes have gone out and the project is opened again.`}
+          <DoneMessage title={done.files > 1 ? `${plural(done.files, 'file')} imported` : `${plural(done.count, 'line')} imported`}>
+            {done.shown
+              ? `${done.files > 1 ? `${plural(done.count, 'line')} in ${plural(done.files, 'new file')}` : `${done.name} is a new file`} in ${name}, ready to translate.`
+              : 'They are on the server. They show here once this phone’s changes have gone out and the project is opened again.'}
           </DoneMessage>
         ) : null}
       </ScrollView>
-      {step === 2 && read ? (
+      {step === 2 && picked ? (
         <Footer>
-          <Button size="lg" className="flex-1" isDisabled={sending} onPress={() => void send()}>
-            {sending ? 'Sending…' : `Import ${plural(read.verses.length, 'line')}`}
+          <Button size="lg" className="flex-1" isDisabled={!!sending || !session.canReach} onPress={() => void send()}>
+            {sending
+              ? sending.total > 1
+                ? `Sending ${Math.min(sending.done + 1, sending.total)} of ${sending.total}…`
+                : 'Sending…'
+              : !session.canReach
+                ? 'Needs a connection'
+                : picked.kind === 'files' && picked.files.length > 1
+                  ? `Import ${plural(picked.files.length, 'file')}`
+                  : `Import ${plural(total, 'line')}`}
           </Button>
         </Footer>
       ) : null}
       {step === 3 && done ? (
         <Footer>
-          {done.shown ? (
+          {done.shown && done.fileId ? (
             <Button size="lg" className="flex-1" onPress={openIt}>
-              {`Open ${bookNameOf(book)}`}
+              {done.files > 1 ? 'Open the first' : `Open ${done.name}`}
             </Button>
           ) : (
             <Button size="lg" variant="secondary" className="flex-1" onPress={() => router.back()}>
@@ -180,6 +300,7 @@ export function SourceImport({ projectId, onBack }: { projectId: string; onBack:
       ) : null}
       {paste.sheet}
       {bookEdit.sheet}
+      {more.sheet}
     </View>
   )
 }

@@ -52,6 +52,28 @@ export async function pickFiles(types: string[], multiple: boolean, readText = t
   return out
 }
 
+/** A picked file's words (UTF-8), or undefined when this build can't read files. */
+export async function readText(uri: string): Promise<string | undefined> {
+  const fs = load<Fs>(() => require('expo-file-system'))
+  if (!fs) return undefined
+  try {
+    return await new fs.File(uri).text()
+  } catch {
+    return undefined
+  }
+}
+
+/** A picked file's bytes (Word, a .zip), or undefined when this build can't read files. */
+export async function readBytes(uri: string): Promise<Uint8Array | undefined> {
+  const fs = load<Fs>(() => require('expo-file-system'))
+  if (!fs) return undefined
+  try {
+    return await new fs.File(uri).bytes()
+  } catch {
+    return undefined
+  }
+}
+
 /** A file path (no file:// scheme), for the native audio module that copies and uploads from paths. */
 export function pathOf(uri: string) {
   return decodeURI(uri.replace(/^file:\/\//, ''))

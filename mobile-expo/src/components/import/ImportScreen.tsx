@@ -28,21 +28,24 @@ import { bytes, RadioCard, SearchBox } from '../settings/parts'
 import { notify } from '../toast'
 import { chosenKind, counts, importKinds, matchWord, NO_PICKER, NO_VERSES, PASTED, pickedTextProblem, plural, shownMatches, tickAll, type ImportKind } from './logic'
 import { RecordingsImport } from './RecordingsImport'
-import { SourceImport } from './SourceImport'
+import { SourceImport, type SourceStart } from './SourceImport'
 import { DoneMessage, Footer, ImportHeader, StepBar, StepTitle, useHardwareBack, usePaste } from './StepBar'
 
 const STEPS = ['What', 'File', 'Into', 'Review', 'Done'] as const
 const COMPUTER = 'On the computer for now'
 
-/** The laptop's Specialized importers; none are on the phone yet. */
-const SPECIALIZED: [string, string, LucideIcon][] = [
-  ['Paratext project', 'A whole project, with its books', BookOpen],
-  ['Word document', 'DOCX, one line per paragraph', FileText],
-  ['Subtitles', 'SRT or VTT, with their timing', Captions],
-  ['Spreadsheet', 'CSV or TSV, a column per language', Table2],
-  ['Biblica IDML', 'InDesign stories', BookImage],
-  ['Open Bible Stories', 'Stories with their pictures', BookA],
-  ['Notes and markdown', 'Markdown files as lines', StickyNote],
+/**
+ * The laptop's Specialized importers. Since Dec 16 they run on the phone through the website's own readers, as new
+ * source text (SourceImport); `start` is where each one opens, and InDesign stays on a computer.
+ */
+const SPECIALIZED: { title: string; what: string; icon: LucideIcon; start?: SourceStart; computer?: string }[] = [
+  { title: 'Paratext project', what: 'A whole project (.zip), with its books', icon: BookOpen, start: 'paratext' },
+  { title: 'Word document', what: 'DOCX, with headings and footnotes', icon: FileText, start: 'phone' },
+  { title: 'Subtitles', what: 'SRT or VTT, with their timing', icon: Captions, start: 'phone' },
+  { title: 'Spreadsheet', what: 'CSV or TSV, a column per language', icon: Table2, start: 'phone' },
+  { title: 'Biblica IDML', what: 'InDesign stories', icon: BookImage, computer: 'InDesign files are read on a computer: they keep their layout for the way back.' },
+  { title: 'Open Bible Stories', what: 'The 50 stories from Door43, with pictures', icon: BookA, start: 'obs' },
+  { title: 'Notes and markdown', what: 'Markdown files as lines', icon: StickyNote, start: 'phone' },
 ]
 
 /**
@@ -53,6 +56,11 @@ export function ImportScreen({ projectId, fileId }: { projectId: string; fileId?
   const session = useSession()
   const router = useRouter()
   const [sub, setSub] = useState<'source' | 'recordings' | undefined>(undefined)
+  const [start, setStart] = useState<SourceStart | undefined>(undefined)
+  const openSub = (s: 'source' | 'recordings', from?: SourceStart) => {
+    setStart(from)
+    setSub(s)
+  }
   const open = session.open
   const store = session.project && session.project.project.id === projectId ? session.project : undefined
   const downloading = open.kind === 'downloading' && open.projectId === projectId
@@ -60,7 +68,7 @@ export function ImportScreen({ projectId, fileId }: { projectId: string; fileId?
     if (!store && !downloading) void session.openProject(projectId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session, projectId])
-  if (sub === 'source') return <SourceImport projectId={projectId} onBack={() => setSub(undefined)} />
+  if (sub === 'source') return <SourceImport projectId={projectId} start={start} onBack={() => setSub(undefined)} />
   if (!store)
     return (
       <View className="flex-1 bg-background">
@@ -73,10 +81,10 @@ export function ImportScreen({ projectId, fileId }: { projectId: string; fileId?
     )
   const startFile = fileId && store.project.files[fileId] ? fileId : undefined
   if (sub === 'recordings') return <RecordingsImport projectId={projectId} fileId={startFile} onBack={() => setSub(undefined)} />
-  return <ImportFlow store={store} projectId={projectId} startFile={startFile} onSub={setSub} />
+  return <ImportFlow store={store} projectId={projectId} startFile={startFile} onSub={openSub} />
 }
 
-function ImportFlow({ store, projectId, startFile, onSub }: { store: ProjectStore; projectId: string; startFile?: string; onSub: (s: 'source' | 'recordings') => void }) {
+function ImportFlow({ store, projectId, startFile, onSub }: { store: ProjectStore; projectId: string; startFile?: string; onSub: (s: 'source' | 'recordings', from?: SourceStart) => void }) {
   const session = useSession()
   const { ui } = useApp()
   const router = useRouter()
@@ -150,6 +158,9 @@ function ImportFlow({ store, projectId, startFile, onSub }: { store: ProjectStor
     canRecord: !!session.audio?.canRecord,
   })
   const chosen = chosenKind(kinds, kind)
+  // The specialized importers make new source files: who can't add source text sees why on each
+  const sourceWhy = kinds.find((k) => k.key === 'source')?.why
+  const source = (from: SourceStart) => () => (sourceWhy ? notify(sourceWhy) : onSub('source', from))
   const upload = () => {
     if (!chosen) return notify(kinds[1]!.why ?? 'You can’t import into this project.')
     if (chosen.key === 'translation') setStep(1)
@@ -263,15 +274,15 @@ function ImportFlow({ store, projectId, startFile, onSub }: { store: ProjectStor
               <Tile icon={Upload} title="Upload files" sub={chosen?.key === 'recordings' ? 'MP3, WAV, M4A…' : 'USFM, TXT…'} onPress={upload} />
               <Tile icon={CloudDownload} title="Google Drive" beta sub={COMPUTER} />
               <Tile icon={Library} title="eBible corpus" sub={COMPUTER} />
-              <Tile icon={Globe} title="Bible API" sub={COMPUTER} />
+              <Tile icon={Globe} title="Bible API" sub="Open translations, by book" onPress={source('bible')} />
               <Tile icon={Video} title="YouTube video" sub={COMPUTER} />
-              <Tile icon={Link2} title="From another project" sub={COMPUTER} />
+              <Tile icon={Link2} title="From another project" sub="Share its source" onPress={source('link')} />
             </View>
             <GroupLabel>Specialized</GroupLabel>
             <SearchBox value={filter} onChange={setFilter} placeholder="Filter importers" />
             <Group>
-              {SPECIALIZED.filter((x) => !filter.trim() || `${x[0]} ${x[1]}`.toLowerCase().includes(filter.trim().toLowerCase())).map(([title, what, icon]) => (
-                <Row key={title} icon={icon} title={title} sub={what} disabledWhy={`${what}. On the computer for now.`} />
+              {SPECIALIZED.filter((x) => !filter.trim() || `${x.title} ${x.what}`.toLowerCase().includes(filter.trim().toLowerCase())).map((x) => (
+                <Row key={x.title} icon={x.icon} title={x.title} sub={x.what} next={!x.computer && !sourceWhy} disabledWhy={x.computer ?? sourceWhy} onPress={x.start ? source(x.start) : undefined} />
               ))}
             </Group>
           </>
@@ -284,7 +295,7 @@ function ImportFlow({ store, projectId, startFile, onSub }: { store: ProjectStor
               <Row icon={FolderOpen} title="Choose a file on this phone" sub="USFM (.usfm, .sfm) or plain text (.txt)" next onPress={() => void choose()} />
               <Row icon={Copy} title="Paste the text" sub="For when the file is in a message or email" next onPress={pastePrompt} />
             </Group>
-            <Hint>Word, subtitles, IDML, Open Bible Stories and Door43 come in on a computer, where the server reads them.</Hint>
+            <Hint>A translation in Word, subtitles or another format is matched to lines on a computer for now. As new source text they come in here: Import → New source text.</Hint>
             {matching ? <Spinner size="sm" /> : null}
           </>
         ) : null}

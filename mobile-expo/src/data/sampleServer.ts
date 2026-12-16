@@ -165,6 +165,10 @@ export class SampleServer implements AppServer {
     throw new ServerError('The sample can’t make new files. Sign in to a server to import source text.', 'refused', 403)
   }
 
+  async importFile(): Promise<{ fileId: string; count: number }> {
+    throw new ServerError('The sample can’t make new files. Sign in to a server to import source text.', 'refused', 403)
+  }
+
   async acceptInvite(_token: string): Promise<void> {
     throw new ServerError('Invitations open on a real server, not in the sample.', 'refused', 400)
   }

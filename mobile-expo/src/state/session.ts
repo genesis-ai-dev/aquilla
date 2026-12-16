@@ -300,6 +300,64 @@ export class SessionStore {
     return { ...r, shown: again }
   }
 
+  /**
+   * Sends new source files read by the website's importers (a multi-book file or a Paratext project makes several),
+   * one after another, then reads the project again once so they show. A file already sent stays if a later one fails
+   * (the error says how many went), and trying again resends only into the same files.
+   */
+  async importFiles(projectId: string, files: import('../data/sourceParse').ImportFile[], onProgress?: (done: number, total: number) => void) {
+    if (!this.canReach) throw new ServerError('Importing source text needs a connection.', 'offline')
+    this.project?.flush()
+    const made: { fileId: string; count: number }[] = []
+    try {
+      for (const f of files) {
+        onProgress?.(made.length, files.length)
+        made.push(await this.server.importFile(projectId, f, this.storage))
+      }
+    } catch (e) {
+      if (made.length) {
+        await this.refresh().catch(() => undefined)
+        const msg = e instanceof Error ? e.message : 'The connection dropped.'
+        // `sent`: how many of the list are in, so trying again sends only the rest (never a second copy)
+        throw Object.assign(new ServerError(`${made.length} of ${files.length} files came in; the rest didn’t (${msg}). Try again to send the rest.`, e instanceof ServerError ? e.kind : 'failed'), { sent: made.length })
+      }
+      throw e
+    }
+    onProgress?.(files.length, files.length)
+    await this.refresh()
+    const again = this.removeKept(projectId).ok
+    if (again) await this.openProject(projectId)
+    return { files: made, count: made.reduce((n, f) => n + f.count, 0), shown: again }
+  }
+
+  /**
+   * Shares another project's source into this one, kept up to date (the website's "From another project"). Then reads
+   * the project again so the new files show. `filesIn` false: the link is saved but its files haven't arrived
+   * (bringLinkedFiles tries again).
+   */
+  async linkSource(projectId: string, sourceProjectId: string) {
+    if (!this.canReach) throw new ServerError('Sharing a source needs a connection.', 'offline')
+    if (!this.server.linkSource) throw new ServerError('The sample can’t share sources. Sign in to a server.', 'refused', 403)
+    this.project?.flush()
+    const r = await this.server.linkSource(projectId, sourceProjectId)
+    return { ...r, shown: r.filesIn ? await this.readAgain(projectId) : false }
+  }
+
+  /** Brings a linked source's files in again, when they didn't arrive with the link. */
+  async bringLinkedFiles(projectId: string) {
+    if (!this.canReach || !this.server.syncLink) return { filesIn: false, shown: false }
+    const filesIn = await this.server.syncLink(projectId)
+    return { filesIn, shown: filesIn ? await this.readAgain(projectId) : false }
+  }
+
+  /** After the server gained files: the project list again, and this project read again when nothing waits to send. */
+  private async readAgain(projectId: string) {
+    await this.refresh()
+    const again = this.removeKept(projectId).ok
+    if (again) await this.openProject(projectId)
+    return again
+  }
+
   /** Accepts an invitation link for the signed-in person; the project then shows on Home. */
   async acceptInvite(token: string) {
     if (!this.canReach) throw new ServerError('Opening an invitation needs a connection.', 'offline')

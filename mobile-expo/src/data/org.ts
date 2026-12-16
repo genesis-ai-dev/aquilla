@@ -198,7 +198,7 @@ export class HttpOrg implements OrgApi {
 /** The sample organization's people, work and settings, kept on the phone. */
 export class SampleOrg implements OrgApi {
   /** The sample's teams and archived projects live with what lane A's actions changed (data/manage.ts). */
-  constructor(private readonly changes?: { teamList(): OrgTeam[]; restore(projectId: string): void }) {}
+  constructor(private readonly changes?: { teamList(): OrgTeam[]; restore(projectId: string): void; memberRole(orgId: string, username: string, base: Role): Role }) {}
   private people: OrgMember[] = [
     { userId: '1', username: 'alice', email: 'alice@example.org', role: 'maintainer', isMe: true, lastActiveAt: new Date().toISOString() },
     { userId: '2', username: 'carol', email: 'carol@example.org', role: 'project_lead' },
@@ -209,9 +209,9 @@ export class SampleOrg implements OrgApi {
   private store: OrgSettings = { settings: { commentCreateMinRole: 200, commentResolveMinRole: 300, assignmentMinRole: 500, allowSelfAssignment: false, exportMinRole: 400, importMinRole: 500 }, version: 1, overrides: { countStructuralCells: 1 } }
   private wait = () => new Promise<void>((r) => setTimeout(r, 200))
 
-  async members() {
+  async members(orgId: string) {
     await this.wait()
-    return this.people.map((m) => ({ ...m }))
+    return this.people.map((m) => ({ ...m, role: this.changes ? this.changes.memberRole(orgId, m.username, m.role) : m.role }))
   }
   async memberProjects(_o: string, userId: string) {
     await this.wait()

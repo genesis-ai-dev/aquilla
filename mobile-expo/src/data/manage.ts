@@ -348,11 +348,19 @@ export class SampleManage implements ManageApi {
   applyOrgs(list: OrgSummary[]) {
     return [...list, ...this.orgs]
   }
+  private names = new Map<string, string>()
   applyProjects(list: ProjectSummary[]) {
+    for (const p of [...list, ...this.projects]) this.names.set(p.id, p.name)
     return [...list, ...this.projects].map((p) => ({ ...p, archived: this.archived.get(p.id) ?? p.archived, ...(this.managers.has(p.id) ? { managerName: this.managers.get(p.id) } : {}) }))
   }
   restore(projectId: string) {
     this.archived.set(projectId, false)
+  }
+  /** A person's organization role with the changes made here; you own an organization you made. */
+  memberRole(orgId: string, username: string, base: Role): Role {
+    const set = this.orgRoles.get(`${orgId}/${username}`)
+    if (set) return set
+    return username === 'alice' && this.orgs.some((o) => o.id === orgId) ? 'owner' : base
   }
 
   async createOrg(name: string) {
@@ -455,7 +463,7 @@ export class SampleManage implements ManageApi {
     if (!plan) return
     for (const a of plan.attach) {
       const t = this.teams.find((x) => x.id === a.teamId)
-      const name = this.teams.flatMap((x) => x.projects).find((p) => p.id === projectId)?.name ?? projectId
+      const name = this.names.get(projectId) ?? this.teams.flatMap((x) => x.projects).find((p) => p.id === projectId)?.name ?? projectId
       t?.projects.push({ id: projectId, name, roleLevel: a.roleLevel, ...(a.laneIds ? { laneIds: a.laneIds } : {}) })
     }
     for (const d of plan.detach) {
@@ -465,6 +473,6 @@ export class SampleManage implements ManageApi {
   }
   /** The sample's teams, as OrgApi.teams lists them. */
   teamList() {
-    return this.teams.map((t) => ({ id: t.id, name: t.name, members: 3, projects: t.projects.length }))
+    return this.teams.map((t) => ({ id: t.id, name: t.name, members: t.id === 't1' ? 3 : 0, projects: t.projects.length }))
   }
 }

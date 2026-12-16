@@ -50,10 +50,12 @@ import { CommentComposer, LineCommentsBody } from '../comments/LineComments'
 import { Icon } from '../Icon'
 import { Group, Hint, Row } from '../rows'
 import { Sheet, SheetText, useSteps } from '../Sheet'
-import { report } from '../toast'
+import { notify, report } from '../toast'
 import { copyLines, plural } from './copy'
+import { EndPicker, MilestoneForm, saveMilestone } from './Milestones'
+import { useTextWork } from '../../state/textWork'
 
-export type LineSheetStep = 'target' | 'source' | 'label' | 'labelName' | 'comments' | 'history' | 'bibles'
+export type LineSheetStep = 'target' | 'source' | 'label' | 'labelName' | 'comments' | 'history' | 'bibles' | 'milestone' | 'milestoneEnd'
 export type LineSheetHandle = { open(lineId: string, step: LineSheetStep): void }
 
 const LABELS = ['Poetry', 'Narrator', 'Speaker 1', 'Speaker 2', 'Quotation', 'Song', 'Prayer', 'Prophecy', 'Genealogy', 'List', 'Letter']
@@ -85,6 +87,8 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
   const [label, setLabel] = useState('')
   const [labelName, setLabelName] = useState('')
   const [reply, setReply] = useState<string | undefined>(undefined)
+  const tw = useTextWork()
+  const [ms, setMs] = useState({ name: '', start: '', end: '' })
 
   useImperativeHandle(ref, () => ({
     open(id, step) {
@@ -157,7 +161,54 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
       title = `Source of ${ref_}`
       sub = `${file.sourceLanguage}: ${quoteStart(line.source)}`
       detents = [0.6, 1]
-      body = <SourceMenu line={line} close={close} go={steps.go} />
+      body = (
+        <SourceMenu
+          line={line}
+          close={close}
+          go={(s) => {
+            if (s === 'milestone') {
+              const lines = store.chapterLines(line.chapterId)
+              setMs({ name: '', start: line.id, end: lines[lines.length - 1]?.id ?? line.id })
+            }
+            steps.go(s)
+          }}
+        />
+      )
+      break
+    case 'milestone':
+      title = 'New milestone'
+      sub = `From ${ref_} to the end of the chapter, unless you change it`
+      body = <MilestoneForm store={store} startId={ms.start} endId={ms.end} name={ms.name} setName={(name) => setMs({ ...ms, name })} onPickEnd={() => steps.go('milestoneEnd')} />
+      footer = (
+        <Button
+          className="flex-1"
+          isDisabled={!ms.name.trim()}
+          onPress={() => {
+            const r = saveMilestone(store, file.id, ms.name, ms.start, ms.end, tw)
+            notify(r.said)
+            if (r.ok) close()
+          }}
+        >
+          Save
+        </Button>
+      )
+      break
+    case 'milestoneEnd':
+      title = 'Ends at'
+      sub = ms.name || 'New milestone'
+      detents = [0.7, 1]
+      body = (
+        <EndPicker
+          store={store}
+          fileId={file.id}
+          startId={ms.start}
+          value={ms.end}
+          onPick={(end) => {
+            setMs({ ...ms, end })
+            steps.back()
+          }}
+        />
+      )
       break
     case 'label':
       title = 'Label'
@@ -248,7 +299,7 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
   }
 
   return (
-    <Sheet sheetRef={sheet} title={title} sub={sub} onBack={back} footer={footer} detents={detents} onDismissed={onDismissed}>
+    <Sheet sheetRef={sheet} title={title} sub={sub} onBack={back} footer={footer} detents={detents} onDismissed={onDismissed} scroll={steps.step !== 'milestoneEnd'}>
       {body}
     </Sheet>
   )
@@ -382,7 +433,7 @@ function SourceMenu({ line, close, go }: MenuProps) {
       </Group>
 
       <Group label="Marks">
-        <Row icon={Milestone} title="Set a new milestone…" disabledWhy={why('setMilestone') ?? `Milestones. ${COMPUTER}`} />
+        <Row icon={Milestone} title="Set a new milestone…" sub="Starting at this line" next disabledWhy={why('setMilestone')} onPress={() => go('milestone')} />
         <Row icon={Clock} title="Edit timestamps" disabledWhy="Subtitle files only." />
       </Group>
 

@@ -127,6 +127,8 @@ export interface AppServer {
   readonly org: import('./org').OrgApi
   /** Plain words for You → Version and Connection and data ("Local test server", "Sample, on this phone"). */
   readonly label: string
+  /** The website's agent for a project (Autopilot, changesets, attached files); real servers only. */
+  agentFor?(projectId: string): import('./agentApi').AgentBackend
 
   signIn(username: string, password: string): Promise<Session>
   /** A personal link's 4-digit PIN. Every failure reads the same (q203): wrong PIN, old link, locked link. */

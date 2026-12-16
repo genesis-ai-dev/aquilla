@@ -479,7 +479,7 @@ export class HttpServer implements AppServer {
 
   /** The website's agent for one project, signed in as this person. */
   agentFor(projectId: string, lane: () => string | undefined = () => undefined) {
-    return new ServerAgent(this.identityBase, () => this.token, projectId, lane)
+    return new ServerAgent(this.identityBase, () => this.token, projectId, lane, undefined, { base: this.syncBase, token: (fileId) => this.syncToken(projectId, fileId) })
   }
 
   transportFor(projectId: string, _data: ProjectData, storage: KeyValueStorage, db?: ProjectDb): SyncTransport {

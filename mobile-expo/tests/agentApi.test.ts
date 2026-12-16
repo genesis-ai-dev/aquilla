@@ -76,7 +76,9 @@ describe('agent over the server', () => {
     expect(r.text).toBe('Drafting the untranslated cells.')
     expect(r.proposals).toHaveLength(1)
     expect(r.proposals[0]!.changes).toEqual([{ lineId: 'f1|GEN 1:1', ref: 'GEN 1:1', before: '', text: 'En el principio', ai: true }])
-    expect(r.proposals[0]!.notOnPhone).toBe(2)
+    // the line the phone doesn't have is counted; cell.label is a kind neither app applies
+    expect(r.proposals[0]!.notOnPhone).toBe(1)
+    expect(r.proposals[0]!.unsupported).toBe(1)
   })
 
   test('no body stream: the whole answer is read and replayed', async () => {

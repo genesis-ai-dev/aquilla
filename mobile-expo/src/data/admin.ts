@@ -11,6 +11,7 @@
 //   - SampleAdmin keeps the same things on the phone for the sample.
 // Every list is cached on the phone by the caller (session.ts), so the screens show the last copy with no signal.
 
+import { writableSettings } from './agentSettings'
 import { request } from './net'
 import { isoTime } from './org'
 import { ROLE_ORDER, ServerError, roleFromWire } from './server'
@@ -118,7 +119,7 @@ export class HttpAdmin implements AdminApi {
 
   async saveSettings(projectId: string, settings: Record<string, unknown>, version: number): Promise<ProjectSettings> {
     try {
-      const r = await this.req<{ settings?: Record<string, unknown>; version?: number }>(`/api/v2/projects/${encodeURIComponent(projectId)}/settings`, { method: 'PUT', body: { settings, ifMatchVersion: version } })
+      const r = await this.req<{ settings?: Record<string, unknown>; version?: number }>(`/api/v2/projects/${encodeURIComponent(projectId)}/settings`, { method: 'PUT', body: { settings: writableSettings(settings), ifMatchVersion: version } })
       return { settings: r.data.settings ?? settings, version: r.data.version ?? version + 1 }
     } catch (e) {
       if (e instanceof ServerError && e.status === 409) throw new ServerError('Someone changed the settings at the same time. The newest are shown; make your change again.', 'refused', 409)

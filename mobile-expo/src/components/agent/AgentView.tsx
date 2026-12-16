@@ -5,10 +5,13 @@
 //   Conversation: suggested prompts while it is empty; each step listed while it works; Stop ends it and nothing
 //     changes; proposals arrive as cards with Read them / Discard / Apply (then Undo); other wordings keep the
 //     person's words first; AI drafts waiting for a person are cards with Accept, Edit and Reject.
-//   Document: on the computer for now.
+//   Document: the project's instructions, which the agent and every draft read (AgentDocument.tsx).
 //   Knowledge: what the agent remembers; proposals a project lead accepts or turns down; leads add notes.
-// The ⋯ opens the agent's menu (a bottom sheet): new chat, the next passage, past chats, copy the chat, what it does
-// by itself, Draft as you read, and where the AI comes from.
+// The ⋯ opens the agent's menu (a bottom sheet): new chat, the next passage, past chats, copy the chat, Autopilot and
+// what it does by itself (its own page), Draft as you read, and where the AI comes from (its own page).
+// The paperclip attaches files for the agent to read (sent to the server first, then with the question). A bigger
+// change the agent stages is a card: Look at it opens the plan, each validation in it is ticked one by one, then
+// Approve & apply, or Turn down.
 // The ask field and Send sit at the bottom, above the keyboard. Every list is a LegendList.
 
 import { bibleFont } from '../bibleFont'
@@ -46,12 +49,17 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { finding, MODE_LINE, MODE_NAME, type AgentMode, type AgentMsg } from '../../data/agent'
+import { finding, type AgentMsg } from '../../data/agent'
+import { changesetLines, MAX_ARTIFACT_BYTES, MAX_ARTIFACTS, notAppliedWords, testimonyKey, type AgentArtifact, type ChangesetApproval } from '../../data/agentApi'
+import { agentModeOf, draftingOf, draftingWords, presetName } from '../../data/agentSettings'
+import { pickFiles, readBytes } from '../../platform/files'
+import { AgentDocument } from './AgentDocument'
 import { atLeast, ROLE_NAME } from '../../data/server'
 import type { ProjectStore } from '../../data/store'
 import { lineState, shortRef, titleRef, type Line } from '../../data/types'
 import { agentFor, useAgent } from '../../state/agentState'
-import { useApp, useProject, useUi } from '../../state/app'
+import { useAdmin, useApp, useProject, useUi } from '../../state/app'
+import { CloseButton } from '../CloseButton'
 import { Icon, IconBadge } from '../Icon'
 import { Group, GroupLabel, Hint, Row, SwitchRow } from '../rows'
 import { Sheet, useSteps } from '../Sheet'
@@ -82,11 +90,18 @@ export function AgentView({ onShowLine }: Props) {
   const accentFg = useThemeColor('accent-foreground')
   const [tab, setTabState] = useState<Tab>(lastTab)
   const [text, setText] = useState('')
+  const [attached, setAttached] = useState<AgentArtifact[]>([])
+  const [uploading, setUploading] = useState<string | undefined>()
   const setTab = (t: Tab) => {
     lastTab = t
     setTabState(t)
   }
   const offline = store.status.kind === 'offline'
+  const admin = useAdmin()
+  // The project's agent settings (instructions, Autopilot, the AI model), for the menu and the Document tab
+  useEffect(() => {
+    void admin.load(store.project.id)
+  }, [admin, store.project.id])
   const hasWaiting = agent.msgs.some((m) => m.waiting)
   // A question asked offline is answered when the connection is back
   useEffect(() => {
@@ -105,9 +120,38 @@ export function AgentView({ onShowLine }: Props) {
   const send = (q?: string) => {
     const body = (q ?? text).trim()
     if (!body) return
-    agent.ask(body, ui.chapterId || undefined)
-    if (q === undefined) setText('')
+    agent.ask(body, ui.chapterId || undefined, q === undefined ? attached : undefined)
+    if (q === undefined) {
+      setText('')
+      setAttached([])
+    }
     setTab('chat')
+  }
+
+  // The paperclip: pick a file, send it to the server for the agent (the website's agent-artifacts), then it rides
+  // with the next question. Needs a connection; the question's words are kept whatever happens.
+  const attach = async () => {
+    const backend = agent.backend
+    if (!backend?.uploadArtifact) return notify('Attaching files works with a real server; the sample has none.')
+    if (!atLeast(store.me.role, 'contributor')) return notify(`Contributors and up attach files for the agent. You are ${ROLE_NAME[store.me.role].toLowerCase()}.`)
+    if (offline) return notify('Attaching a file needs a connection.')
+    if (attached.length >= MAX_ARTIFACTS) return notify(`${MAX_ARTIFACTS} files is the most one question can carry.`)
+    const picked = await pickFiles(['*/*'], false, false)
+    if (picked === undefined) return notify('This build can’t open the file picker.')
+    const f = picked[0]
+    if (!f) return
+    if (f.size > MAX_ARTIFACT_BYTES) return notify('That file is over 25 MB, the most the agent reads.')
+    setUploading(f.name)
+    try {
+      const bytes = await readBytes(f.uri)
+      if (!bytes) return notify('That file couldn’t be read on this phone.')
+      const a = await backend.uploadArtifact(f.name, f.mimeType, bytes)
+      setAttached((list) => [...list, a])
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'The file couldn’t be attached.')
+    } finally {
+      setUploading(undefined)
+    }
   }
 
   return (
@@ -135,16 +179,32 @@ export function AgentView({ onShowLine }: Props) {
       {tab === 'chat' ? (
         <ChatTab onAsk={send} onShowLine={showLine} />
       ) : tab === 'document' ? (
-        <View className="px-4 pt-2">
-          <Hint icon={FileText}>The agent’s working document (its plan and notes for this project) opens on the computer for now.</Hint>
-        </View>
+        <AgentDocument store={store} />
       ) : (
         <MemoryTab />
       )}
 
       {tab === 'chat' ? (
-        <View className="flex-row items-center gap-2 border-t border-separator bg-background px-3 pt-2" style={{ paddingBottom: insets.bottom + 8 }}>
-          <Button variant="ghost" size="md" isIconOnly accessibilityLabel="Attach a file" onPress={() => notify('Attaching a file for the agent is done on a computer for now.')}>
+        <View className="border-t border-separator bg-background px-3 pt-2" style={{ paddingBottom: insets.bottom + 8 }}>
+          {attached.length || uploading ? (
+            <View className="mb-2 overflow-hidden rounded-2xl bg-surface">
+              {attached.map((a, i) => (
+                <View key={a.artifactId} className={`min-h-11 flex-row items-center gap-2 pl-3 ${i ? 'border-t border-separator' : ''}`}>
+                  <Icon icon={Paperclip} size={18} />
+                  <Text className="flex-1 font-sans text-sm leading-5 text-foreground" numberOfLines={1}>{a.fileName}</Text>
+                  <CloseButton accessibilityLabel={`Remove ${a.fileName}`} onPress={() => setAttached((list) => list.filter((x) => x.artifactId !== a.artifactId))} />
+                </View>
+              ))}
+              {uploading ? (
+                <View className={`min-h-11 flex-row items-center gap-2 px-3 ${attached.length ? 'border-t border-separator' : ''}`}>
+                  <Icon icon={Clock} size={18} />
+                  <Text className="flex-1 font-sans text-sm leading-5 text-muted" numberOfLines={1}>{`Attaching ${uploading}…`}</Text>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+        <View className="flex-row items-center gap-2">
+          <Button variant="ghost" size="md" isIconOnly accessibilityLabel="Attach a file" isDisabled={!!uploading} onPress={() => void attach()}>
             <Icon icon={Paperclip} />
           </Button>
           <TextField className="flex-1">
@@ -164,10 +224,11 @@ export function AgentView({ onShowLine }: Props) {
               <Button.Label>Stop</Button.Label>
             </Button>
           ) : (
-            <Button isIconOnly accessibilityLabel="Send" isDisabled={!text.trim()} onPress={() => send()}>
+            <Button isIconOnly accessibilityLabel="Send" isDisabled={!text.trim() || !!uploading} onPress={() => send()}>
               <Send size={20} color={accentFg} strokeWidth={1.75} />
             </Button>
           )}
+        </View>
         </View>
       ) : null}
 
@@ -302,9 +363,9 @@ function AgentReply({ m, isTraceOpen, onTrace, onAsk, onShowLine }: { m: AgentMs
   const agent = agentFor(store)
   const card = m.card
   const say = (r: string | undefined, ok: string) => notify(r ?? ok)
-  const ids = card?.kind === 'drafts' ? card.lineIds : card?.kind === 'changes' ? card.changes.map((c) => c.lineId) : []
+  const ids = card?.kind === 'drafts' ? card.lineIds : card?.kind === 'changes' ? [...new Set(card.changes.map((c) => c.lineId))] : []
   const blocked = card?.kind === 'drafts' ? store.draftBlocked : undefined
-  const title = !card || card.kind === 'wording' ? '' : card.state === 'applied' ? (card.kind === 'drafts' ? card.title.replace(/^Add/, 'Added') : `Applied: ${card.title}`) : card.state === 'discarded' ? `${card.title}: discarded` : card.title
+  const title = !card || card.kind === 'wording' || card.kind === 'changeset' ? '' : card.state === 'applied' ? (card.kind === 'drafts' ? card.title.replace(/^Add/, 'Added') : `Applied: ${card.title}`) : card.state === 'discarded' ? `${card.title}: discarded` : card.title
   return (
     <View>
       <Card className="max-w-[86%] self-start px-4 py-2.5">
@@ -335,7 +396,7 @@ function AgentReply({ m, isTraceOpen, onTrace, onAsk, onShowLine }: { m: AgentMs
                 <View className="min-w-0 flex-1 gap-1">
                   <Text className="font-sans text-base font-semibold leading-6 text-foreground">{title}</Text>
                   <Text className="font-sans text-sm leading-5 text-muted">{card.refs}</Text>
-                  {card.kind === 'changes' && card.notOnPhone > 0 ? <Text className="font-sans text-sm leading-5 text-warning">{`${card.notOnPhone} more change${card.notOnPhone === 1 ? '' : 's'} can only be applied on a computer.`}</Text> : null}
+                  {card.kind === 'changes' && notAppliedWords(card.notOnPhone, card.unsupported) ? <Text className="font-sans text-sm leading-5 text-warning">{notAppliedWords(card.notOnPhone, card.unsupported)}</Text> : null}
                   {card.state === 'open' ? <Text className="font-sans text-sm leading-5 text-accent">{`Suggested ${new Date(card.at).toDateString() === new Date().toDateString() ? 'today' : 'earlier'} · open 7 days`}</Text> : null}
                   {card.state === 'open' && blocked ? <Text className="font-sans text-sm leading-5 text-warning">{blocked}</Text> : null}
                 </View>
@@ -369,6 +430,8 @@ function AgentReply({ m, isTraceOpen, onTrace, onAsk, onShowLine }: { m: AgentMs
                 </View>
               ) : null}
             </>
+          ) : card.kind === 'changeset' ? (
+            <ChangesetCardView msgId={m.id} />
           ) : (
             <WordingCard msgId={m.id} />
           )}
@@ -387,6 +450,125 @@ function AgentReply({ m, isTraceOpen, onTrace, onAsk, onShowLine }: { m: AgentMs
           ))}
         </Card>
       ) : null}
+    </View>
+  )
+}
+
+/**
+ * A bigger change the agent staged on the server (the website's LiveChangesetCard): Look at it reads the plan, each
+ * validation in it is ticked on its own (a person vouches for each one), then Approve & apply, or Turn down. Needs a
+ * connection; nothing changes until a person approves.
+ */
+function ChangesetCardView({ msgId }: { msgId: string }) {
+  const store = useProject()
+  const agent = useAgent(store)
+  const sheet = useRef<BottomSheetRef>(null)
+  const [plan, setPlan] = useState<ChangesetApproval | undefined>()
+  const [ticked, setTicked] = useState<Set<string>>(new Set())
+  const [busy, setBusy] = useState(false)
+  const card = agent.msgs.find((x) => x.id === msgId)?.card
+  if (!card || card.kind !== 'changeset') return null
+  const open = async () => {
+    setBusy(true)
+    const r = await agent.loadChangeset(msgId)
+    setBusy(false)
+    if (typeof r === 'string') return notify(r)
+    if (r.status !== 'staged') return
+    setPlan(r)
+    setTicked(new Set())
+    void sheet.current?.present()
+  }
+  const testimony = plan?.summary?.testimony ?? []
+  const allTicked = testimony.every((t) => ticked.has(testimonyKey(t)))
+  const lines = plan ? changesetLines(plan) : []
+  const lineIdOf = (fileId: string, cellId: string) => `${fileId}|${cellId}`
+  const refOf = (fileId: string, cellId: string) => {
+    const l = store.line(lineIdOf(fileId, cellId))
+    return l ? shortRef(store.chapter(l.chapterId), l) : cellId
+  }
+  return (
+    <View className="gap-2">
+      <View className="flex-row items-start gap-2.5">
+        <Icon icon={FileText} size={22} tone="accent" />
+        <View className="min-w-0 flex-1 gap-1">
+          <Text className="font-sans text-base font-semibold leading-6 text-foreground">{card.title}</Text>
+          <Text className="font-sans text-sm leading-5 text-muted">{card.note ?? `A bigger change to ${card.cellCount} line${card.cellCount === 1 ? '' : 's'}, waiting for a person to approve it`}</Text>
+        </View>
+      </View>
+      {card.state === 'open' ? (
+        <View className="flex-row gap-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            className="flex-1"
+            isDisabled={busy}
+            onPress={() =>
+              void agent.rejectChangeset(msgId).then((err) => notify(err ?? 'Turned down. Nothing changed.'))
+            }
+          >
+            Turn down
+          </Button>
+          <Button size="sm" className="flex-1" isDisabled={busy} onPress={() => void open()}>
+            {busy ? 'Reading…' : 'Look at it'}
+          </Button>
+        </View>
+      ) : null}
+      <Sheet
+        sheetRef={sheet}
+        title={card.title}
+        sub={plan?.expiresAt ? `Open until ${new Date(plan.expiresAt).toLocaleDateString([], { day: 'numeric', month: 'short' })}` : undefined}
+        detents={[0.7, 1]}
+        footer={
+          <>
+            <Button variant="secondary" className="flex-1" isDisabled={busy} onPress={() => void sheet.current?.dismiss()}>
+              Not now
+            </Button>
+            <Button
+              className="flex-1"
+              isDisabled={busy || !allTicked || !plan}
+              onPress={async () => {
+                if (!plan) return
+                setBusy(true)
+                const err = await agent.approveChangeset(msgId, plan.digest)
+                setBusy(false)
+                void sheet.current?.dismiss()
+                notify(err ?? 'Approved and applied.')
+              }}
+            >
+              {busy ? 'Applying…' : 'Approve & apply'}
+            </Button>
+          </>
+        }
+      >
+        <Group label="What it changes">
+          {lines.length ? lines.map((l) => <Row key={l} icon={Check} title={l} />) : <Row icon={FileText} title={`${card.cellCount} line${card.cellCount === 1 ? '' : 's'}`} />}
+        </Group>
+        {testimony.length ? (
+          <Group label="Validations: tick each one you vouch for">
+            {testimony.map((t) => {
+              const k = testimonyKey(t)
+              return (
+                <SwitchRow
+                  key={k}
+                  title={`${t.kind === 'cell.unvalidate' ? 'Remove validation' : 'Validate'} ${refOf(t.fileId, t.cellId)}`}
+                  sub={t.text}
+                  value={ticked.has(k)}
+                  onChange={(v) => {
+                    const next = new Set(ticked)
+                    if (v) next.add(k)
+                    else next.delete(k)
+                    setTicked(next)
+                  }}
+                />
+              )
+            })}
+          </Group>
+        ) : null}
+        {(plan?.summary?.warnings ?? []).map((w) => (
+          <Hint key={w.message} icon={CircleAlert}>{w.message}</Hint>
+        ))}
+        <Hint>Approving applies it under your name. Lines someone changed since it was prepared are left alone.</Hint>
+      </Sheet>
     </View>
   )
 }
@@ -637,7 +819,7 @@ function MemoryTab() {
 
 // ------------------------------------------------------------------ the ⋯ menu
 
-type MenuStep = 'menu' | 'chats' | 'mode'
+type MenuStep = 'menu' | 'chats'
 
 /** The agent's ⋯: chats, the next passage, what it does by itself, Draft as you read, where the AI comes from. */
 function AgentMenu({ sheetRef }: { sheetRef: React.RefObject<BottomSheetRef | null> }) {
@@ -645,8 +827,8 @@ function AgentMenu({ sheetRef }: { sheetRef: React.RefObject<BottomSheetRef | nu
   const { ui } = useApp()
   const agent = useAgent(store)
   const steps = useSteps<MenuStep>('menu')
-  const lead = atLeast(store.me.role, 'project_lead')
-  const maintainer = atLeast(store.me.role, 'maintainer')
+  const admin = useAdmin()
+  const router = useRouter()
   const close = () => void sheetRef.current?.dismiss()
   const askedThisWeek = agent.state.chats.flatMap((c) => c.msgs).filter((m) => m.who === 'me' && m.at > Date.now() - 7 * 86_400_000).length
   const onBack = steps.isRoot ? undefined : steps.back
@@ -677,39 +859,6 @@ function AgentMenu({ sheetRef }: { sheetRef: React.RefObject<BottomSheetRef | nu
             ))}
           </RadioGroup>
         </Group>
-      </Sheet>
-    )
-
-  if (steps.step === 'mode')
-    return (
-      <Sheet sheetRef={sheetRef} title="What it does by itself" sub={store.project.name} onBack={onBack} onDismissed={() => steps.reset()} detents={[0.6, 1]}>
-        <Group>
-          <RadioGroup
-            value={agent.state.mode}
-            onValueChange={(k) => {
-              agent.setMode(k as AgentMode)
-              steps.back()
-            }}
-            className="gap-0 px-4 py-3"
-          >
-            {(Object.keys(MODE_NAME) as AgentMode[]).map((k, i) => (
-              <View key={k}>
-                {i > 0 ? <Separator className="my-3" /> : null}
-                <RadioGroup.Item value={k}>
-                  <View className="flex-1">
-                    <Text className="font-sans text-base leading-6 text-foreground">{MODE_NAME[k]}</Text>
-                    <Text className="font-sans text-sm leading-5 text-muted">{MODE_LINE[k]}</Text>
-                  </View>
-                  <Radio />
-                </RadioGroup.Item>
-              </View>
-            ))}
-          </RadioGroup>
-        </Group>
-        <Group>
-          <Row icon={Sparkles} title="Autopilot" sub="Drafts and checks on its own" disabledWhy="Autopilot is set on a computer, where its runs can be watched." />
-        </Group>
-        <Hint>On this phone only for now: the desktop’s agent settings are kept on the server and changed on a computer.</Hint>
       </Sheet>
     )
 
@@ -751,15 +900,29 @@ function AgentMenu({ sheetRef }: { sheetRef: React.RefObject<BottomSheetRef | nu
         />
       </Group>
       <Group label="What it does by itself">
-        {lead ? (
-          <Row icon={SlidersHorizontal} title="What it does by itself" sub={MODE_NAME[agent.state.mode]} next onPress={() => steps.go('mode')} />
-        ) : (
-          <Row icon={SlidersHorizontal} title="What it does by itself" sub={MODE_NAME[agent.state.mode]} disabledWhy="Project leads choose this." />
-        )}
+        <Row
+          icon={SlidersHorizontal}
+          title="Autopilot and what it does by itself"
+          sub={`${admin.setting(store.project.id, 'autopilotEnabled', false) ? 'Autopilot on' : 'Autopilot off'} · ${presetName(agentModeOf({ agentMode: admin.setting(store.project.id, 'agentMode', undefined) }))}`}
+          next
+          onPress={() => {
+            close()
+            router.push({ pathname: '/autopilot/[projectId]', params: { projectId: store.project.id } })
+          }}
+        />
         <SwitchRow icon={BookOpen} title="Draft as you read" sub="Empty lines get a draft as you scroll" value={store.settings.draftAsYouRead} onChange={(v) => store.updateSettings({ draftAsYouRead: v })} />
       </Group>
       <Group label="Where the AI comes from">
-        <Row icon={Sparkles} title="Aquilla AI" sub="The team’s AI provider" disabledWhy={maintainer ? 'Changing the provider, keys and endpoints is done on a computer.' : 'The team’s AI provider is chosen by a Maintainer.'} />
+        <Row
+          icon={Sparkles}
+          title="AI model"
+          sub={draftingWords(draftingOf({ draftingSettings: admin.setting(store.project.id, 'draftingSettings', {}) }))}
+          next
+          onPress={() => {
+            close()
+            router.push({ pathname: '/ai-model/[projectId]', params: { projectId: store.project.id } })
+          }}
+        />
         <Row icon={Gauge} title="Asked this week, on this phone" right={String(askedThisWeek)} />
         <Row icon={Smartphone} title="AI on this phone, offline" disabledWhy="Not on phones: the models are 1 to 4 GB. Offline, questions wait on the phone and are answered when the connection is back." />
       </Group>

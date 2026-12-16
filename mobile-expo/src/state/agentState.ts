@@ -7,7 +7,7 @@
 
 import { useSyncExternalStore } from 'react'
 import { AGENT_KEY, freshState, think, uid, type AgentMode, type AgentMsg, type AgentState, type Card, type Memory } from '../data/agent'
-import { newSessionId, notePath, type AgentBackend, type RunEvent, type ServerMemory } from '../data/agentApi'
+import { changesOf, newSessionId, notePath, proposalTitle, type AgentArtifact, type AgentBackend, type ChangesetApproval, type ProposedChange, type RunEvent, type ServerMemory } from '../data/agentApi'
 import { ServerError, atLeast } from '../data/server'
 import type { ProjectStore } from '../data/store'
 
@@ -59,11 +59,11 @@ export class AgentController {
   }
 
   /** Asks a question. Offline, or while it works, the question waits its turn. */
-  ask(text: string, chapterId?: string) {
+  ask(text: string, chapterId?: string, artifacts?: AgentArtifact[]) {
     const body = text.trim()
     if (!body) return
     const offline = this.store.status.kind === 'offline'
-    this.chat.msgs.push({ id: uid(), who: 'me', text: body, at: Date.now(), waiting: offline || this.working !== undefined })
+    this.chat.msgs.push({ id: uid(), who: 'me', text: body, at: Date.now(), waiting: offline || this.working !== undefined, ...(artifacts?.length ? { artifacts: artifacts.map((a) => ({ artifactId: a.artifactId, fileName: a.fileName })) } : {}) })
     if (this.chat.title === 'Chat') this.chat.title = body.slice(0, 40)
     this.emit()
     if (!offline && this.working === undefined) this.run(chapterId)
@@ -125,17 +125,37 @@ export class AgentController {
       if (e.kind === 'memory') void this.loadMemory()
     }
     try {
-      const r = await backend.run({ text: q.text, sessionId: chat.sessionId, fileId, signal: abort.signal, hasLine: (id) => !!this.store.line(id), onEvent })
+      const r = await backend.run({ text: q.text, sessionId: chat.sessionId, fileId, artifacts: q.artifacts, signal: abort.signal, hasLine: (id) => !!this.store.line(id), onEvent })
       if (this.abort !== abort || r.stopped) return
+      // Lines in files the phone hasn't loaded yet: load those files, then read the proposals again, so their changes
+      // can be applied here instead of only being counted
+      const missing = new Set(r.proposals.flatMap((p) => (p.wire ? (changesOf(p.wire, (id) => !!this.store.line(id)).missingFiles ?? []) : [])))
+      const loadable = [...missing].filter((f) => this.store.pendingFiles().includes(f))
+      if (loadable.length) {
+        this.working = [...(this.working ?? []), `Loading ${loadable.length === 1 ? 'a file' : `${loadable.length} files`} the changes are in`]
+        this.emit()
+        for (const f of loadable) await this.store.loadFile(f)
+        if (this.abort !== abort) return
+        for (const p of r.proposals) {
+          if (!p.wire) continue
+          const again = changesOf(p.wire, (id) => !!this.store.line(id))
+          p.changes = again.changes
+          p.notOnPhone = again.notOnPhone
+          p.unsupported = again.unsupported
+          p.title = proposalTitle(p.wire, again.changes)
+        }
+      }
       const cards: Card[] = r.proposals.map((p) => {
         if (p.alternatives && p.changes.length) {
           const first = p.changes[0]!
           const line = this.store.line(first.lineId)
           return { kind: 'wording', lineId: first.lineId, current: line?.target ?? first.before, options: p.changes.map((c) => c.text).filter((t) => t && t !== line?.target), state: 'open', at }
         }
-        const refs = p.changes.slice(0, 4).map((c) => c.ref).join(', ') + (p.changes.length > 4 ? ` and ${p.changes.length - 4} more` : '')
-        return { kind: 'changes', title: p.title, changes: p.changes, refs: refs || 'Nothing on this phone', notOnPhone: p.notOnPhone, state: 'open', at }
+        const refs = [...new Set(p.changes.map((c) => c.ref))]
+        const refWords = refs.slice(0, 4).join(', ') + (refs.length > 4 ? ` and ${refs.length - 4} more` : '')
+        return { kind: 'changes', title: p.title, changes: p.changes, refs: refWords || 'Nothing on this phone', notOnPhone: p.notOnPhone, ...(p.unsupported ? { unsupported: p.unsupported } : {}), state: 'open', at }
       })
+      for (const c of r.changesets ?? []) cards.push({ kind: 'changeset', changesetId: c.changesetId, title: c.summary || `A bigger change to ${c.cellCount} line${c.cellCount === 1 ? '' : 's'}`, cellCount: c.cellCount, state: 'open', at })
       const text = r.text.trim() || r.error || (cards.length ? 'Here is what I suggest. Nothing changes until you apply.' : 'I have nothing to add.')
       const reply = { replyTo: q.id }
       chat.msgs.push({ id: uid(), who: 'agent', text: r.error && r.text.trim() ? `${r.text.trim()}\n\n${r.error}` : text, at: Date.now(), steps: r.steps.length ? r.steps : undefined, card: cards[0], ...reply } as AgentMsg & { replyTo: string })
@@ -186,12 +206,15 @@ export class AgentController {
       const r = this.store.draftWithAI(card.lineIds, 'empty-only')
       if (!r.ok) return r.reason
     } else if (card.kind === 'changes') {
-      const r = this.store.applyAgentChanges(card.changes, card.changes.length === 1 ? `Applied the agent’s change to ${card.changes[0]!.ref}` : `Applied the agent’s ${card.changes.length} changes`)
+      const r = this.applyChanges(card.changes)
       if (!r.ok) return r.reason
       card.state = 'applied'
-      card.undoLabel = this.store.undoEntries[0]?.label
+      card.undoLabels = r.labels
+      card.undoLabel = r.labels[r.labels.length - 1]
       this.emit()
-      return r.skipped ? `Applied ${r.count}. ${r.skipped} line${r.skipped === 1 ? '' : 's'} changed since the agent read ${r.skipped === 1 ? 'it' : 'them'}, so ${r.skipped === 1 ? 'it was' : 'they were'} left alone.` : undefined
+      return r.note
+    } else if (card.kind === 'changeset') {
+      return 'Look at this change first, then approve it.'
     } else {
       const text = card.options[option]
       if (text === undefined) return 'That wording is gone.'
@@ -206,6 +229,114 @@ export class AgentController {
     return undefined
   }
 
+  /**
+   * Applies a card's changes through the store, the way the website's apply.ts does: new words first (as AI drafts
+   * when the agent drafted them; a line whose words changed since the agent read it is left alone), then comments,
+   * then validations (each only where the project's rules allow it). Each part is its own undo step; the card keeps
+   * them all for its one Undo.
+   */
+  private applyChanges(changes: ProposedChange[]): { ok: true; labels: string[]; note?: string } | { ok: false; reason: string } {
+    const text = changes.filter((c) => !c.kind || c.kind === 'text')
+    const comments = changes.filter((c) => c.kind === 'comment')
+    const validate = changes.filter((c) => c.kind === 'validate')
+    const labels: string[] = []
+    const notes: string[] = []
+    const top = () => this.store.undoEntries[0]?.label
+    if (text.length) {
+      const r = this.store.applyAgentChanges(text, text.length === 1 ? `Applied the agent’s change to ${text[0]!.ref}` : `Applied the agent’s ${text.length} changes`)
+      if (!r.ok) {
+        if (!comments.length && !validate.length) return r
+        notes.push(r.reason)
+      } else {
+        labels.push(top()!)
+        if (r.skipped) notes.push(`${r.skipped} line${r.skipped === 1 ? '' : 's'} changed since the agent read ${r.skipped === 1 ? 'it' : 'them'}, so ${r.skipped === 1 ? 'it was' : 'they were'} left alone.`)
+      }
+    }
+    let commented = 0
+    for (const c of comments) {
+      const r = this.store.addComment(c.lineId, c.text)
+      if (r.ok) {
+        labels.push(top()!)
+        commented += 1
+      } else notes.push(r.reason)
+    }
+    if (validate.length) {
+      const r = this.store.validate(validate.map((v) => v.lineId))
+      if (r.ok) {
+        labels.push(top()!)
+        if ((r.count ?? 0) < validate.length) notes.push(`${validate.length - (r.count ?? 0)} line${validate.length - (r.count ?? 0) === 1 ? ' wasn’t' : 's weren’t'} validated (empty, or already validated by you).`)
+      } else notes.push(r.reason)
+    }
+    if (!labels.length) return { ok: false, reason: notes[0] ?? 'There’s nothing here the phone can apply.' }
+    if (commented && commented < comments.length) notes.push(`${comments.length - commented} comment${comments.length - commented === 1 ? '' : 's'} couldn’t be added.`)
+    return { ok: true, labels, note: notes.length ? `Applied. ${[...new Set(notes)].join(' ')}` : undefined }
+  }
+
+  /** The changeset as the approval page shows it (needs a connection). */
+  async loadChangeset(msgId: string): Promise<ChangesetApproval | string> {
+    const card = this.chat.msgs.find((x) => x.id === msgId)?.card
+    const backend = this.backend
+    if (!card || card.kind !== 'changeset') return 'This change is gone.'
+    if (!backend?.changeset) return 'This server can’t show bigger changes on the phone.'
+    if (this.store.status.kind === 'offline') return 'Looking at this change needs a connection.'
+    try {
+      const a = await backend.changeset(card.changesetId)
+      if (a.status !== 'staged') this.settleChangeset(card, a.status)
+      return a
+    } catch (e) {
+      return sayError(e)
+    }
+  }
+
+  private settleChangeset(card: Extract<Card, { kind: 'changeset' }>, status: string, applied?: number) {
+    if (status === 'committed') {
+      card.state = 'applied'
+      card.note = applied !== undefined ? `Applied to ${applied} line${applied === 1 ? '' : 's'}.` : 'Applied.'
+    } else if (status === 'discarded') {
+      card.state = 'discarded'
+      card.note = 'Turned down. Nothing changed.'
+    } else if (status === 'superseded') {
+      card.state = 'applied'
+      card.note = 'Someone already did this by hand.'
+    } else if (status === 'stale' || status === 'expired') {
+      card.state = 'stale'
+      card.note = status === 'expired' ? 'Nobody approved it in time, so it expired. Ask again.' : 'The lines changed since it was prepared. Ask again.'
+    }
+    this.emit()
+  }
+
+  /** Approve & apply (the person read the plan and ticked each validation). Returns a refusal in plain words. */
+  async approveChangeset(msgId: string, digest: string): Promise<string | undefined> {
+    const card = this.chat.msgs.find((x) => x.id === msgId)?.card
+    const backend = this.backend
+    if (!card || card.kind !== 'changeset' || !backend?.approveAndCommit) return 'This change is gone.'
+    if (this.store.status.kind === 'offline') return 'Approving needs a connection.'
+    try {
+      const r = await backend.approveAndCommit(card.changesetId, digest)
+      this.settleChangeset(card, r.status, r.appliedCount)
+      // The changed lines come back with the next sync
+      void this.store.syncNow()
+      return r.staleCount ? `${r.staleCount} line${r.staleCount === 1 ? '' : 's'} had changed, so ${r.staleCount === 1 ? 'it was' : 'they were'} left alone.` : undefined
+    } catch (e) {
+      if (e instanceof ServerError && (e.status === 409 || e.status === 428)) return 'The plan changed since you opened it. Close it and look again.'
+      return sayError(e)
+    }
+  }
+
+  async rejectChangeset(msgId: string): Promise<string | undefined> {
+    const card = this.chat.msgs.find((x) => x.id === msgId)?.card
+    const backend = this.backend
+    if (!card || card.kind !== 'changeset' || !backend?.rejectChangeset) return 'This change is gone.'
+    if (this.store.status.kind === 'offline') return 'Turning it down needs a connection.'
+    try {
+      await backend.rejectChangeset(card.changesetId)
+      this.settleChangeset(card, 'discarded')
+      return undefined
+    } catch (e) {
+      return sayError(e)
+    }
+  }
+
   discard(msgId: string) {
     const card = this.chat.msgs.find((x) => x.id === msgId)?.card
     if (!card || card.state !== 'open') return
@@ -216,10 +347,14 @@ export class AgentController {
   /** The card's one Undo. Refused when something else changed the project since. */
   undo(msgId: string): string | undefined {
     const card = this.chat.msgs.find((x) => x.id === msgId)?.card
-    if (!card || card.state !== 'applied' || !card.undoLabel) return undefined
-    if (!this.store.undoIf(card.undoLabel)) return 'Something else changed since, so this can’t be undone here. Use the file’s Undo history.'
+    if (!card || card.state !== 'applied' || card.kind === 'changeset' || !card.undoLabel) return undefined
+    const labels = card.kind === 'changes' && card.undoLabels?.length ? [...card.undoLabels].reverse() : [card.undoLabel]
+    // Only when the card's own steps are the newest ones (a card's Undo never undoes someone's later work)
+    if (labels.some((l, i) => this.store.undoEntries[i]?.label !== l)) return 'Something else changed since, so this can’t be undone here. Use the file’s Undo history.'
+    for (const l of labels) this.store.undoIf(l)
     card.state = 'open'
     card.undoLabel = undefined
+    if (card.kind === 'changes') card.undoLabels = undefined
     this.emit()
     return undefined
   }

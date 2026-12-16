@@ -17,8 +17,33 @@ import { plural } from './words'
 export type DraftsCard = { kind: 'drafts'; title: string; lineIds: string[]; refs: string; state: 'open' | 'applied' | 'discarded'; undoLabel?: string; at: number }
 export type WordingCard = { kind: 'wording'; lineId: string; current: string; options: string[]; state: 'open' | 'applied' | 'discarded'; chosen?: number; undoLabel?: string; at: number }
 /** What the server's agent proposed for lines on the phone (its staged proposal). */
-export type ChangesCard = { kind: 'changes'; title: string; changes: ProposedChange[]; refs: string; notOnPhone: number; state: 'open' | 'applied' | 'discarded'; undoLabel?: string; at: number }
-export type Card = DraftsCard | WordingCard | ChangesCard
+export type ChangesCard = {
+  kind: 'changes'
+  title: string
+  changes: ProposedChange[]
+  refs: string
+  /** Changes the website applies but this phone doesn't (counted on the card). */
+  notOnPhone: number
+  /** Changes of a kind neither app applies. */
+  unsupported?: number
+  state: 'open' | 'applied' | 'discarded'
+  undoLabel?: string
+  /** Every undo step the Apply made (new words, comments, validations), newest last; one Undo takes them all back. */
+  undoLabels?: string[]
+  at: number
+}
+/** A bigger change the agent staged on the server, for a person to approve (changeset.staged). */
+export type ChangesetCard = {
+  kind: 'changeset'
+  changesetId: string
+  title: string
+  cellCount: number
+  state: 'open' | 'applied' | 'discarded' | 'stale'
+  /** What happened, in plain words (applied N lines, or why it can't be applied). */
+  note?: string
+  at: number
+}
+export type Card = DraftsCard | WordingCard | ChangesCard | ChangesetCard
 
 export type AgentMsg = {
   id: string
@@ -31,6 +56,8 @@ export type AgentMsg = {
   follow?: string[]
   /** A question asked offline (or while it was busy): answered when it can be. */
   waiting?: boolean
+  /** Files attached to a question (already on the server), sent with it for the agent to read. */
+  artifacts?: { artifactId: string; fileName: string }[]
   stopped?: boolean
 }
 

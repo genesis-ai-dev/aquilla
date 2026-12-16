@@ -11,7 +11,7 @@
 // the answer downloads, so steps show as the server sends them. When a fetch has no body stream, the whole answer
 // is read with text() and the frames are replayed in order.
 
-import { plain, splitLineId, lineIdOf } from './cells'
+import { fromWireMentions, plain, splitLineId, lineIdOf } from './cells'
 import { request, uuidv7 } from './net'
 import { ServerError } from './server'
 import { plural } from './words'
@@ -35,7 +35,7 @@ export type AgentFrame =
   | { type: 'proposal'; proposal: WireProposal }
   | { type: 'progress'; label: string; done?: number; total?: number }
   | { type: 'memory.proposed'; memoryId: string; path: string; preview: string }
-  | { type: 'changeset.staged'; summary: string; cellCount: number }
+  | { type: 'changeset.staged'; changesetId: string; summary: string; cellCount: number; digest?: string; kinds?: string[] }
   | { type: 'budget.exhausted'; reason?: string }
   | { type: 'done'; runId: string; status: 'ok' | 'capped' | 'error' }
   | { type: 'error'; message: string }
@@ -72,16 +72,24 @@ export class SseReader {
 
 // ---------------------------------------------------------------- what the screens get
 
-/** One change the agent proposes for one line, ready for the store. */
-export type ProposedChange = { lineId: string; ref: string; before: string; text: string; ai: boolean }
+/**
+ * One change the agent proposes for one line, ready for the store. No `kind` (or 'text'): new words for the line
+ * (target.cell.commit, or target.cell.create on a line with no translation yet). 'comment': a comment on the line
+ * (comment.create; `text` is its body). 'validate': a validation of the line's words (cell.validate).
+ */
+export type ProposedChange = { kind?: 'text' | 'comment' | 'validate'; lineId: string; ref: string; before: string; text: string; ai: boolean }
+
+/** A bigger change the agent staged for a person to approve (changeset.staged; the website's LiveChangesetCard). */
+export type StagedChangeset = { changesetId: string; summary: string; cellCount: number }
 
 export type RunEvent =
   | { kind: 'step'; text: string }
   | { kind: 'text'; text: string }
-  | { kind: 'proposal'; title: string; changes: ProposedChange[]; alternatives: boolean; notOnPhone: number }
+  | { kind: 'proposal'; title: string; changes: ProposedChange[]; alternatives: boolean; notOnPhone: number; unsupported?: number; wire?: WireProposal }
+  | { kind: 'changeset'; changeset: StagedChangeset }
   | { kind: 'memory' }
 
-export type RunResult = { text: string; steps: string[]; proposals: Extract<RunEvent, { kind: 'proposal' }>[]; stopped: boolean; error?: string }
+export type RunResult = { text: string; steps: string[]; proposals: Extract<RunEvent, { kind: 'proposal' }>[]; changesets?: StagedChangeset[]; stopped: boolean; error?: string }
 
 export type ServerMemory = { id: string; path: string; content: string; status: 'proposed' | 'approved' | 'rejected' | 'archived'; createdBy: string | null; humanEdited?: boolean; version?: number; createdAt: string; updatedAt?: string }
 
@@ -103,30 +111,75 @@ export function stepText(kind: string, summary: string): string {
   return what ? `${verb} ${what}` : verb.replace(/ (for|on)$/, '')
 }
 
-/** Turns a staged proposal into changes on lines the phone has. Kinds other than a translation commit are counted. */
-export function changesOf(p: WireProposal, hasLine: (lineId: string) => boolean): { changes: ProposedChange[]; notOnPhone: number } {
+/** The kinds the website's Apply supports (src/lib/agent/role-floors.ts SUPPORTED_APPLY_KINDS). */
+export const WEBSITE_APPLY_KINDS = ['target.cell.commit', 'target.cell.create', 'source.cell.create', 'comment.create', 'cell.validate'] as const
+
+/**
+ * Turns a staged proposal into changes the phone applies through its store: new words (commit or create), comments
+ * on a line, and validations. Counted instead:
+ *   - `notOnPhone`: kinds the website applies but the phone doesn't (a new source line; a comment on a whole file or
+ *     the project), and lines the phone doesn't have;
+ *   - `unsupported`: kinds neither app applies (the website blocks those too);
+ *   - `missingFiles`: files whose lines the phone hasn't loaded yet (load them and ask again to apply those too).
+ */
+export function changesOf(
+  p: WireProposal,
+  hasLine: (lineId: string) => boolean,
+): { changes: ProposedChange[]; notOnPhone: number; unsupported?: number; missingFiles?: string[] } {
   const changes: ProposedChange[] = []
   let notOnPhone = 0
+  let unsupported = 0
+  const missing = new Set<string>()
   for (const e of p.events) {
-    if (e.kind !== 'target.cell.commit' || !e.fileId || !e.cellId) {
+    if (!(WEBSITE_APPLY_KINDS as readonly string[]).includes(e.kind)) {
+      unsupported += 1
+      continue
+    }
+    const scope = e.payload.scope as { kind?: string; fileId?: string; cellId?: string } | undefined
+    const fileId = e.fileId ?? scope?.fileId
+    const cellId = e.cellId ?? scope?.cellId
+    if (e.kind === 'source.cell.create' || !fileId || !cellId || (e.kind === 'comment.create' && scope && scope.kind !== 'cell')) {
       notOnPhone += 1
       continue
     }
-    const lineId = lineIdOf(e.fileId, e.cellId)
+    const lineId = lineIdOf(fileId, cellId)
     if (!hasLine(lineId)) {
       notOnPhone += 1
+      missing.add(fileId)
+      continue
+    }
+    const ref = e.display?.canonicalRef ?? splitLineId(lineId).cellId
+    if (e.kind === 'comment.create') {
+      const body = typeof e.payload.body === 'string' ? fromWireMentions(e.payload.body) : ''
+      if (!body.trim()) {
+        notOnPhone += 1
+        continue
+      }
+      changes.push({ kind: 'comment', lineId, ref, before: '', text: body, ai: true })
+      continue
+    }
+    if (e.kind === 'cell.validate') {
+      changes.push({ kind: 'validate', lineId, ref, before: '', text: '', ai: false })
       continue
     }
     const value = typeof e.payload.value === 'string' ? e.payload.value : e.display?.after ?? ''
     changes.push({
       lineId,
-      ref: e.display?.canonicalRef ?? splitLineId(lineId).cellId,
+      ref,
       before: plain(e.display?.before ?? ''),
       text: plain(value),
       ai: e.payload.ai_suggestion === true || e.payload.ai_draft !== undefined,
     })
   }
-  return { changes, notOnPhone }
+  return { changes, notOnPhone, ...(unsupported ? { unsupported } : {}), ...(missing.size ? { missingFiles: [...missing] } : {}) }
+}
+
+/** What the card says about the changes it can't apply here, or undefined when there are none. */
+export function notAppliedWords(notOnPhone: number, unsupported = 0): string | undefined {
+  const parts: string[] = []
+  if (notOnPhone > 0) parts.push(`${notOnPhone} more change${notOnPhone === 1 ? '' : 's'} (a new source line, or a note on a whole file) can be applied on a computer.`)
+  if (unsupported > 0) parts.push(`${unsupported} change${unsupported === 1 ? '' : 's'} of a kind Aquilla can’t apply yet, here or on a computer; ask the agent another way.`)
+  return parts.length ? parts.join(' ') : undefined
 }
 
 /**
@@ -135,7 +188,7 @@ export function changesOf(p: WireProposal, hasLine: (lineId: string) => boolean)
  */
 export function proposalTitle(p: WireProposal, changes: ProposedChange[]): string {
   if (changes.length === 0) return p.summary || 'Changes to check'
-  const what = p.alternatives ? 'Other wordings' : changes.every((c) => c.ai) ? 'Drafts' : 'Changes'
+  const what = p.alternatives ? 'Other wordings' : changes.every((c) => c.kind === 'comment') ? 'Comments' : changes.every((c) => c.kind === 'validate') ? 'Validations' : changes.every((c) => c.ai && !c.kind) ? 'Drafts' : 'Changes'
   const n = `${changes.length} line${changes.length === 1 ? '' : 's'}`
   const first = changes[0]!.ref
   const last = changes[changes.length - 1]!.ref
@@ -145,16 +198,83 @@ export function proposalTitle(p: WireProposal, changes: ProposedChange[]): strin
 export interface AgentBackend {
   readonly where: 'server'
   /** Asks one question in a chat; `onEvent` hears steps and cards as they arrive. Rejects only on a failed request. */
-  run(o: { text: string; sessionId: string; fileId?: string; cellId?: string; signal?: AbortSignal; hasLine: (lineId: string) => boolean; onEvent?: (e: RunEvent) => void }): Promise<RunResult>
+  run(o: { text: string; sessionId: string; fileId?: string; cellId?: string; artifacts?: AgentArtifact[]; signal?: AbortSignal; hasLine: (lineId: string) => boolean; onEvent?: (e: RunEvent) => void }): Promise<RunResult>
+  /** A file for the agent to read (POST /api/v2/projects/:id/agent-artifacts, raw bytes). */
+  uploadArtifact?(fileName: string, mimeType: string, bytes: Uint8Array): Promise<AgentArtifact>
+  changeset?(id: string): Promise<ChangesetApproval>
+  approveAndCommit?(id: string, digest: string): Promise<ChangesetCommit>
+  rejectChangeset?(id: string): Promise<void>
+  autopilot?(): Promise<AutopilotOverview | undefined>
+  startAutopilot?(): Promise<AutopilotStart>
+  controlRun?(runId: string, action: 'pause' | 'resume' | 'terminate'): Promise<void>
   memories(): Promise<ServerMemory[]>
   propose(path: string, content: string): Promise<ServerMemory>
   review(id: string, action: 'approve' | 'reject'): Promise<ServerMemory>
   edit(id: string, content: string): Promise<ServerMemory>
 }
 
+export type AgentArtifact = { artifactId: string; fileName: string; sizeBytes?: number }
+
+/** The most files one question may carry (the server's limit) and the largest one (25 MB). */
+export const MAX_ARTIFACTS = 10
+export const MAX_ARTIFACT_BYTES = 25 * 1024 * 1024
+
+/** A staged changeset as the approval page reads it (GET /api/v2/changesets/:id/approval). */
+export type ChangesetApproval = {
+  changesetId: string
+  status: string
+  digest: string
+  summary?: {
+    events?: { kind: string; count: number; label?: string; testimony?: boolean }[]
+    testimony?: { kind: string; fileId: string; cellId: string; text: string }[]
+    warnings?: { message: string }[]
+    structure?: { cellsAdded: number; cellsRemoved: number }
+    membershipChanges?: string[]
+    settingsChanges?: Record<string, string>
+  } | null
+  changes?: { items?: { cellId: string }[] } | null
+  expiresAt?: string
+}
+export type ChangesetCommit = { status: string; appliedCount?: number; staleCount?: number }
+
+/** One line per kind of change in a changeset, in the server's own words where it gives them. */
+export function changesetLines(a: ChangesetApproval): string[] {
+  const s = a.summary ?? {}
+  const out: string[] = []
+  for (const e of s.events ?? []) out.push(e.label ?? `${e.count} × ${e.kind}`)
+  for (const m of s.membershipChanges ?? []) out.push(m)
+  for (const [k, v] of Object.entries(s.settingsChanges ?? {})) out.push(`Setting ${k}: ${v}`)
+  if (s.structure) out.push(`${plural(s.structure.cellsAdded, 'line')} added, ${plural(s.structure.cellsRemoved, 'line')} removed`)
+  return out
+}
+
+/** Each validation in a changeset needs its own tick before Approve (the website's testimony rule). */
+export function testimonyKey(t: { kind: string; fileId: string; cellId: string }) {
+  return `${t.kind}|${t.fileId}|${t.cellId}`
+}
+
+export type AutopilotFile = { fileId: string; runId: string; status: string; doneSpans: number; totalSpans: number; failedSpans: number; proposedDrafts: number; appliedDrafts: number; lastError?: string | null; currentSpanLabel?: string | null }
+export type AutopilotOverview = { files: AutopilotFile[]; activeRuns: number; doneSpans: number; totalSpans: number; failedSpans: number; proposedDrafts: number; appliedDrafts: number }
+export type AutopilotStart = { started: { runId: string; fileId: string }[]; skipped: { fileId: string; reason: string }[]; deferred?: { count: number } }
+
+/** Whether any file is still working (the overview is read again every 4 s while one is). */
+export function autopilotBusy(o: AutopilotOverview | undefined): boolean {
+  return !!o?.files.some((f) => /^(running|pausing|queued|starting)$/.test(f.status))
+}
+
+/** The overview in one line ("12 of 40 passages done · 30 drafts waiting for a person"). */
+export function autopilotWords(o: AutopilotOverview | undefined): string {
+  if (!o || o.files.length === 0) return 'Not running'
+  const parts = [`${o.doneSpans} of ${plural(o.totalSpans, 'passage')} done`]
+  if (o.proposedDrafts) parts.push(`${plural(o.proposedDrafts, 'draft')} waiting for a person`)
+  if (o.failedSpans) parts.push(`${o.failedSpans} failed`)
+  return parts.join(' · ')
+}
+
 export const newSessionId = () => uuidv7()
 
 type StreamResponse = { ok: boolean; status: number; text(): Promise<string>; body?: { getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(): Promise<void> } } | null }
+type BytesFetch = (url: string, init: { method: string; headers: Record<string, string>; body: Uint8Array | ArrayBuffer }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>
 type StreamFetch = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) => Promise<StreamResponse>
 
 /** The website's agent, over the identity worker. */
@@ -170,6 +290,9 @@ export class ServerAgent implements AgentBackend {
      */
     private readonly lane: () => string | undefined = () => undefined,
     private readonly fetchImpl: StreamFetch = (url, init) => (globalThis as unknown as { fetch: StreamFetch }).fetch(url, init),
+    /** The sync worker, for committing an approved changeset with a project sync token. */
+    private readonly sync?: { base: string; token: (fileId: string) => Promise<string> },
+    private readonly bytesFetch: BytesFetch = (url, init) => (globalThis as unknown as { fetch: BytesFetch }).fetch(url, init),
   ) {}
 
   async run(o: Parameters<AgentBackend['run']>[0]): Promise<RunResult> {
@@ -207,16 +330,22 @@ export class ServerAgent implements AgentBackend {
           break
         case 'proposal': {
           const p = (f as { proposal: WireProposal }).proposal
-          const { changes, notOnPhone } = changesOf(p, o.hasLine)
-          emit({ kind: 'proposal', title: proposalTitle(p, changes), changes, alternatives: !!p.alternatives, notOnPhone })
+          const { changes, notOnPhone, unsupported } = changesOf(p, o.hasLine)
+          emit({ kind: 'proposal', title: proposalTitle(p, changes), changes, alternatives: !!p.alternatives, notOnPhone, ...(unsupported ? { unsupported } : {}), wire: p })
           break
         }
         case 'memory.proposed':
           emit({ kind: 'memory' })
           break
-        case 'changeset.staged':
-          emit({ kind: 'step', text: `Prepared a bigger change (${plural((f as { cellCount: number }).cellCount, 'line')}) to look over on a computer` })
+        case 'changeset.staged': {
+          const c = f as { changesetId?: string; summary?: string; cellCount?: number }
+          if (c.changesetId) {
+            const changeset = { changesetId: c.changesetId, summary: c.summary ?? '', cellCount: c.cellCount ?? 0 }
+            result.changesets = [...(result.changesets ?? []), changeset]
+            emit({ kind: 'changeset', changeset })
+          }
           break
+        }
         case 'budget.exhausted':
           result.error = (f as { reason?: string }).reason === 'weekly_allowance' ? 'Your organization’s AI allowance for this week is used up.' : 'This question reached its spending limit, so it stopped.'
           break
@@ -232,6 +361,7 @@ export class ServerAgent implements AgentBackend {
       projectId: this.projectId,
       sessionId: o.sessionId,
       messages: [{ role: 'user', content: o.text }],
+      ...(o.artifacts?.length ? { artifacts: o.artifacts.slice(0, MAX_ARTIFACTS).map((a) => ({ artifactId: a.artifactId, fileName: a.fileName })) } : {}),
       ...(o.fileId || this.lane() ? { context: { ...(o.fileId ? { fileId: o.fileId } : {}), ...(o.cellId ? { cellId: o.cellId } : {}), ...(this.lane() ? { lane: this.lane() } : {}) } } : {}),
     })
     let res: StreamResponse
@@ -285,6 +415,91 @@ export class ServerAgent implements AgentBackend {
       result.error = result.error ?? 'The connection dropped before the answer finished.'
     }
     return result
+  }
+
+  private v2<T>(path: string, o: { method?: 'GET' | 'POST'; body?: unknown } = {}) {
+    return request<T>(`${this.identityBase}/api/v2${path}`, { token: this.token(), method: o.method, body: o.body, timeoutMs: 30_000 })
+  }
+  private get project() {
+    return `/projects/${encodeURIComponent(this.projectId)}`
+  }
+
+  async uploadArtifact(fileName: string, mimeType: string, bytes: Uint8Array): Promise<AgentArtifact> {
+    if (bytes.byteLength === 0) throw new ServerError('That file is empty.', 'refused', 400)
+    if (bytes.byteLength > MAX_ARTIFACT_BYTES) throw new ServerError('That file is over 25 MB, the most the agent reads.', 'refused', 413)
+    let res: { ok: boolean; status: number; text(): Promise<string> }
+    try {
+      res = await this.bytesFetch(`${this.identityBase}/api/v2${this.project}/agent-artifacts`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${this.token()}`, 'x-artifact-name': encodeURIComponent(fileName), 'Content-Type': mimeType || 'application/octet-stream' },
+        body: bytes,
+      })
+    } catch {
+      throw new ServerError('Attaching a file needs a connection.', 'offline')
+    }
+    const text = await res.text().catch(() => '')
+    let data: { artifactId?: string; fileName?: string; sizeBytes?: number; error?: { code?: string; message?: string } | string; message?: string } = {}
+    try {
+      data = text ? JSON.parse(text) : {}
+    } catch {
+      data = {}
+    }
+    if (!res.ok || !data.artifactId) {
+      const message = typeof data.error === 'object' ? data.error?.message : data.message || (typeof data.error === 'string' ? data.error : undefined)
+      if (res.status === 401) throw new ServerError('Sign in again to attach a file.', 'auth', 401)
+      if (res.status === 403) throw new ServerError('Contributors and up attach files for the agent.', 'refused', 403)
+      throw new ServerError(message || `The file couldn’t be attached (${res.status}).`, res.status >= 500 ? 'failed' : 'refused', res.status)
+    }
+    return { artifactId: data.artifactId, fileName: data.fileName ?? fileName, sizeBytes: data.sizeBytes }
+  }
+
+  async changeset(id: string): Promise<ChangesetApproval> {
+    const r = await this.v2<ChangesetApproval>(`/changesets/${encodeURIComponent(id)}/approval`)
+    return r.data
+  }
+
+  /** Approve with the digest the approval page read, then commit it, as the website's Approve & apply does. */
+  async approveAndCommit(id: string, digest: string): Promise<ChangesetCommit> {
+    if (!this.sync) throw new ServerError('This server can’t apply bigger changes from the phone.', 'refused')
+    await this.v2(`/changesets/${encodeURIComponent(id)}/approve`, { method: 'POST', body: { digest } })
+    const token = await this.sync.token('__project__')
+    const r = await request<{ status?: string; receipt?: { appliedCount?: number; staleCount?: number }; changeset?: { status?: string; receipt?: { appliedCount?: number; staleCount?: number } } }>(
+      `${this.sync.base}/api/v1/changesets/${encodeURIComponent(this.projectId)}/${encodeURIComponent(id)}/commit?analytics=off`,
+      { method: 'POST', token, timeoutMs: 60_000 },
+    )
+    const c = r.data.changeset ?? r.data
+    return { status: c.status ?? 'committed', appliedCount: c.receipt?.appliedCount, staleCount: c.receipt?.staleCount }
+  }
+
+  async rejectChangeset(id: string): Promise<void> {
+    await this.v2(`/changesets/${encodeURIComponent(id)}/reject`, { method: 'POST' })
+  }
+
+  /** Undefined when this server has no Autopilot (404/501). */
+  async autopilot(): Promise<AutopilotOverview | undefined> {
+    try {
+      const r = await this.v2<Partial<AutopilotOverview>>(`${this.project}/contextual/overview`)
+      const d = r.data ?? {}
+      return { files: d.files ?? [], activeRuns: d.activeRuns ?? 0, doneSpans: d.doneSpans ?? 0, totalSpans: d.totalSpans ?? 0, failedSpans: d.failedSpans ?? 0, proposedDrafts: d.proposedDrafts ?? 0, appliedDrafts: d.appliedDrafts ?? 0 }
+    } catch (e) {
+      if (e instanceof ServerError && (e.status === 404 || e.status === 501)) return undefined
+      throw e
+    }
+  }
+
+  async startAutopilot(): Promise<AutopilotStart> {
+    try {
+      const r = await this.v2<Partial<AutopilotStart>>(`${this.project}/contextual/runs`, { method: 'POST', body: { scope: 'project' } })
+      return { started: r.data.started ?? [], skipped: r.data.skipped ?? [], deferred: r.data.deferred }
+    } catch (e) {
+      if (e instanceof ServerError && /start_throttled/.test(e.message)) throw new ServerError('Autopilot was started a moment ago. Try again in a minute.', 'refused', e.status)
+      if (e instanceof ServerError && e.status === 403) throw new ServerError('Contributors and up start Autopilot.', 'refused', 403)
+      throw e
+    }
+  }
+
+  async controlRun(runId: string, action: 'pause' | 'resume' | 'terminate'): Promise<void> {
+    await this.v2(`${this.project}/contextual/runs/${encodeURIComponent(runId)}/${action}`, { method: 'POST' })
   }
 
   private mem<T>(path: string, o: { method?: 'GET' | 'POST' | 'PATCH'; body?: unknown } = {}) {

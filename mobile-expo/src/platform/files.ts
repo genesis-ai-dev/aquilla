@@ -85,3 +85,14 @@ export async function shareFile(fileName: string, contents: string, mimeType: st
     return false
   }
 }
+
+/** A picked file's bytes (for sending it as it is), or undefined when this build can't read files. */
+export async function readBytes(uri: string): Promise<Uint8Array | undefined> {
+  const fs = load<Fs>(() => require('expo-file-system'))
+  if (!fs) return undefined
+  try {
+    return await new fs.File(uri).bytes()
+  } catch {
+    return undefined
+  }
+}

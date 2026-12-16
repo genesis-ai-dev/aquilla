@@ -210,7 +210,7 @@ export default function Overview() {
                 <Group className="mt-3">
                   <Row icon={User} title="Project manager" sub={summary?.managerName ? displayName(summary.managerName) : 'Not chosen'} onPress={summary?.managerName ? undefined : () => notify('A manager is chosen on a computer.')} />
                   <Row icon={Calendar} title="Deadline" sub={deadline ? day(Date.parse(deadline)) : 'None'} next onPress={() => router.push({ pathname: '/project-settings/[projectId]', params: { projectId } } as never)} />
-                  <Row icon={Bot} title="Autopilot" sub={`${admin.setting(projectId, 'autopilotEnabled', false) ? 'On' : 'Off'} · set up on a computer`} onPress={() => notify('What the agents may do by themselves is set up on a computer.')} />
+                  <Row icon={Bot} title="Autopilot" sub={admin.setting(projectId, 'autopilotEnabled', false) ? 'On' : 'Off'} next onPress={() => router.push({ pathname: '/autopilot/[projectId]', params: { projectId } })} />
                   <Row icon={Bot} title="Suggestions for the agent" sub={proposed ? `${proposed} note${proposed > 1 ? 's' : ''} it would like to remember` : 'None waiting'} next onPress={() => router.push({ pathname: '/agent', params: { projectId } } as never)} />
                 </Group>
               )

@@ -1,6 +1,7 @@
 'use no memo'
 // A project's Overview (as the NitroUI app's OverviewScreen): what needs you first, then the big numbers (each opens
-// how it is counted in place), the manager, deadline, Autopilot and the agent's suggestions, the language with its
+// how it is counted in place), Autopilot and the agent's suggestions (the manager and deadline moved into Project
+// settings, q305), the language with its
 // bars, the plan (every chapter, tap to open it), and the team. Worked out on the phone from the project as it was
 // downloaded, so it shows with no signal. Recording numbers come from the open project's takes (the audio store).
 // The ⋯ (a bottom sheet): People, Project settings, Bring in others' changes.
@@ -9,7 +10,7 @@ import { PersonAvatar } from '../../components/Avatar'
 import { LegendList } from '@legendapp/list/react-native'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Button, Card, type BottomSheetRef } from 'heroui-native'
-import { Bot, Calendar, Check, CheckCheck, ChevronRight, CircleAlert, CloudOff, Ellipsis, Info, Languages, Mic, Pencil, Plus, RefreshCw, Settings, Sparkles, User, Users, type LucideIcon } from 'lucide-react-native'
+import { Bot, Check, CheckCheck, ChevronRight, CircleAlert, CloudOff, Ellipsis, Info, Languages, Mic, Pencil, Plus, RefreshCw, Settings, Sparkles, Users, type LucideIcon } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -64,31 +65,7 @@ export default function Overview() {
   const assignRef = useRef<BottomSheetRef>(null)
   const choice = useChoice()
   const summary = session.projectById(projectId)
-  const maintainer = !!summary && atLeast(summary.role, 'maintainer')
   const lead = !!summary && atLeast(summary.role, 'project_lead')
-  /** The project manager (Maintainer and up, the server's rule): anyone in the project; they become at least a Project lead. */
-  const pickManager = () => {
-    if (!maintainer) return notify(summary?.managerName ? `${displayName(summary.managerName)} manages this project. A Maintainer or Owner changes it.` : 'A Maintainer or Owner chooses the manager.')
-    const people = x.members ?? []
-    if (!people.length) return notify(session.canReach ? 'Getting the people in this project…' : 'The people show once this phone has been online here.')
-    const current = people.find((m) => m.username === summary?.managerName)?.userId ?? 'none'
-    choice.open(
-      { title: 'Project manager', sub: 'They become at least a Project lead', value: current, options: [...people.map((m) => ({ key: m.userId, label: `${displayName(m.username)}${m.isMe ? ' (you)' : ''}`, sub: ROLE_NAME[m.role] })), { key: 'none', label: 'No manager' }] },
-      async (k) => {
-        if (k === current) return
-        if (!session.canReach) return notify('Choosing the manager needs a connection; nothing was changed.')
-        try {
-          await session.server.manage.setManager(projectId, k === 'none' ? null : k)
-          await session.refresh()
-          void admin.load(projectId)
-          const who = people.find((m) => m.userId === k)
-          notify(who ? `${displayName(who.username)} manages this project now.` : 'This project has no manager now.')
-        } catch (e) {
-          notify(e instanceof Error ? e.message : 'It didn’t change.')
-        }
-      },
-    )
-  }
   const store = session.project && session.project.project.id === projectId ? session.project : undefined
   const x = admin.project(projectId)
   useEffect(() => {
@@ -173,7 +150,6 @@ export default function Overview() {
   const allVerses = chapters.flatMap((c) => verseIds(c.id))
   const rec = audio ? audio.stats(allVerses) : { recorded: 0, approved: 0, toCheck: 0 }
   const hasAudio = summary?.delivers === 'audio' || summary?.delivers === 'both' || rec.recorded > 0
-  const deadline = x.settings && 'deadline' in x.settings.settings ? (x.settings.settings.deadline as string | null) : (summary?.deadline ?? null)
   const team = x.members ?? store.project.people.map((m) => ({ userId: m.id, username: m.name, role: m.role, isMe: m.id === store.me.id }))
   const needs: Need[] = [
     ...mine.map((a) => {
@@ -237,8 +213,6 @@ export default function Overview() {
             case 'facts':
               return (
                 <Group className="mt-3">
-                  <Row icon={User} title="Project manager" sub={summary?.managerName ? displayName(summary.managerName) : 'Not chosen'} next={maintainer} onPress={pickManager} />
-                  <Row icon={Calendar} title="Deadline" sub={deadline ? dayOf(deadline) : 'None'} next onPress={() => router.push({ pathname: '/project-settings/[projectId]', params: { projectId } } as never)} />
                   <Row icon={Bot} title="Autopilot" sub={admin.setting(projectId, 'autopilotEnabled', false) ? 'On' : 'Off'} next onPress={() => router.push({ pathname: '/autopilot/[projectId]', params: { projectId } })} />
                   <Row icon={Bot} title="Suggestions for the agent" sub={proposed ? `${proposed} note${proposed > 1 ? 's' : ''} it would like to remember` : 'None waiting'} next onPress={() => router.push({ pathname: '/agent', params: { projectId } } as never)} />
                 </Group>

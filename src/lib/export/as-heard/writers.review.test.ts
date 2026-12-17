@@ -383,7 +383,7 @@ describe("findings 6 and 7: every recorded line has a row in By line's lists", (
   })
 })
 
-describe("the Clips writer says what each file is, for a studio's session file", () => {
+describe("the Clips writer says what each file is", () => {
   it("path, track, place, length, rate and channels, line and character, one record per file", async () => {
     const tracks = [MAIN, { id: "trk-v2", slot: "trk-v2", name: "Voices 2", layer: false }]
     const cells = [
@@ -398,14 +398,11 @@ describe("the Clips writer says what each file is, for a studio's session file",
         path: "Target_audio/L0001_JHN_6_5_JESUS.wav", trackId: "target-audio", trackName: "Target audio",
         startSec: 10.25, timelineStartSec: 10.25, stamped: true, lengthSec: 1.5, sampleRate: 44100, channels: 2,
         lineNumber: 1, lineId: "a", reference: "JHN 6:5", piece: null, character: "JESUS", take: "Take 3", copied: false,
-        // AQU-2502 (review finding 2, Nov 9): the lines whose sound is in it.
-        lines: [{ lineNumber: 1, character: "JESUS", reference: "JHN 6:5", piece: null }],
       },
       {
         path: "Voices_2/L0002_PETER.wav", trackId: "trk-v2", trackName: "Voices 2",
         startSec: 20, timelineStartSec: 20, stamped: true, lengthSec: 1, sampleRate: 44100, channels: 2,
         lineNumber: 2, lineId: "b", reference: null, piece: null, character: "PETER", take: rec("b", "trk-v2"), copied: false,
-        lines: [{ lineNumber: 2, character: "PETER", reference: null, piece: null }],
       },
     ])
     expect(out.entries.map((e) => e.name)).toEqual(out.files!.map((f) => f.path))

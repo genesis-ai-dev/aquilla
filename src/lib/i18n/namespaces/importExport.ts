@@ -900,14 +900,6 @@ export const importExport = defineNamespace({
     // WAV either way (an export contains what you hear).
     "importExport.dialog.lineAudioWavHint":
       "For broadcast delivery. Off, a recording that plays whole at its recorded level is copied as it was saved, which may be compressed or at a lower sample rate; one that is trimmed, cut, has its own volume or fades, would pass full volume, or has damaged samples is written as WAV either way.",
-    // AQU-2502 (Sam, Nov 9): session files for studios, a proof of concept to
-    // show partners. One short line; the rest opens under its (i).
-    "importExport.dialog.lineSessionFiles": "Add session files for studio programs",
-    "importExport.dialog.lineSessionFilesInfo":
-      "Adds a session folder to the zip: a REAPER project, XML files that Premiere Pro and DaVinci Resolve open (one for each common frame rate), and Audacity labels, one file for each track. Each one puts every recording on its track at the time it plays here, so a studio does not have to place the files by hand. Every recording is written as WAV, which every studio program opens. The session files find the recordings beside their own folder, so keep the zip's files where they were unzipped. Audio only: the film is not included.",
-    // AQU-2502 (review finding 1, Nov 9): under the WAV box while session
-    // files hold it ticked.
-    "importExport.dialog.lineAudioWavForSession": "Studio programs need WAV.",
     // AQU-2489 (Sam, Nov 9, q13 and q22): the joined audio exports' format.
     "importExport.dialog.audioFormat": "Format",
     "importExport.dialog.audioFormatInfoLabel": "About this format",
@@ -983,12 +975,10 @@ export const importExport = defineNamespace({
       other: "None of the {count} recordings could be read, so the export would be empty.",
     }),
     // AQU-2488 (sixth review, Nov 11): By line with the WAV box ticked, when
-    // this browser could decode none of them. AQU-2502 (Nov 12): session
-    // files hold the WAV box ticked, so the way out names their box first,
-    // in one wording that is true with them on or off.
+    // this browser could decode none of them.
     "importExport.status.audioNoneReadableHere": plural({
-      one: "This browser could not read the {count} recording. Untick Convert to WAV (and Add session files, which needs it) to get it as it was saved, or try another browser.",
-      other: "This browser could not read any of the {count} recordings. Untick Convert to WAV (and Add session files, which needs it) to get them as they were saved, or try another browser.",
+      one: "This browser could not read the {count} recording. Untick Convert to WAV to get it as it was saved, or try another browser.",
+      other: "This browser could not read any of the {count} recordings. Untick Convert to WAV to get them as they were saved, or try another browser.",
     }),
     "importExport.status.audioNoneExportable": plural({
       one: "The {count} recording cannot be exported. Not approved: {withheld}. Could not be read: {unreadable}. With no place in this file: {unplaced}.",
@@ -1008,8 +998,8 @@ export const importExport = defineNamespace({
       other: "{count} recordings this browser could not read ({lines}) were copied as they were saved, not measured",
     }),
     "importExport.status.audioUnreadHereNotConverted": plural({
-      one: "{count} recording could not be read by this browser ({lines}), so it has no file: untick Convert to WAV (and Add session files, which needs it) to get it as it was saved, or try another browser",
-      other: "{count} recordings could not be read by this browser ({lines}), so they have no file: untick Convert to WAV (and Add session files, which needs it) to get them as they were saved, or try another browser",
+      one: "{count} recording could not be read by this browser ({lines}), so it has no file: untick Convert to WAV to get it as it was saved, or try another browser",
+      other: "{count} recordings could not be read by this browser ({lines}), so they have no file: untick Convert to WAV to get them as they were saved, or try another browser",
     }),
     // AQU-2488 (fifth review, Nov 10): what an audio export did to its sound,
     // after it finishes, so nobody has to open its list to learn it.
@@ -3249,19 +3239,6 @@ export const importExport = defineNamespace({
           "in the export anyway (trimmed, cut, its own volume or fades, turned down so it does not " +
           "pass full volume, or damaged samples silenced).",
       },
-      "importExport.dialog.lineSessionFiles": {
-        description:
-          "Checkbox on the Audio by line export, off until ticked. On, the downloaded zip also holds " +
-          "'session files': project files a recording studio opens in its own audio or video editing " +
-          "program, with every recording already placed. 'Studio programs' means such editing software. " +
-          "The choice is remembered with the rest of the export dialog.",
-      },
-      "importExport.dialog.lineAudioWavForSession": {
-        description:
-          "Short reason shown under the convert-to-WAV checkbox while the session-files checkbox is ticked: " +
-          "the WAV box is then held ticked, because the editing programs a studio opens the session in " +
-          "need every recording as a WAV file.",
-      },
       "importExport.dialog.audioFormat": {
         description: "Label of the file-format menu in the Audio export (Full episode, By character, By chapter). Its choices are the file kinds WAV, MP3 and M4A, shown as they are; small menus beside it hold the chosen kind's settings.",
       },
@@ -3312,12 +3289,6 @@ export const importExport = defineNamespace({
       },
       "importExport.dialog.audioFormatMp3Line": {
         description: "One short line under the format menus while MP3 is chosen: a mix that must line up with a film should be exported as WAV, not MP3. 'MP3' is implied; 'WAV' is a file kind: keep it.",
-      },
-      "importExport.dialog.lineSessionFilesInfo": {
-        description:
-          "Longer explanation that opens under the session-files checkbox when its (i) is clicked. " +
-          "REAPER, Premiere Pro, DaVinci Resolve and Audacity are product names: keep them as they are. " +
-          "'XML' and 'zip' are file kinds: keep them. 'Labels' are Audacity's markers, one per recording.",
       },
       "importExport.dialog.chapterStitchPreview": {
         description:
@@ -3444,10 +3415,8 @@ export const importExport = defineNamespace({
         description:
           "Part of the status message after an Audio by line export with \"Convert every recording to WAV\" ticked, only when it happened: " +
           "recordings this browser could not decode could not be converted, so they are not in the zip. It names the two ways out: " +
-          "untick the session-files box (its label \"Add session files for studio programs\" shortened to \"Add session files\"; while it is " +
-          "ticked it holds the WAV box ticked), then the WAV box (its label, \"Convert every recording to WAV\", shortened to \"Convert to WAV\"), " +
-          "to get them as they were saved; or export from another browser. When the session-files box is already unticked, only the WAV box " +
-          "needs unticking. Said apart from recordings that are missing.",
+          "untick the box (its label, \"Convert every recording to WAV\", shortened to \"Convert to WAV\") to get them as they were saved, " +
+          "or export from another browser. Said apart from recordings that are missing.",
         placeholders: {
           count: "Number of recordings this browser could not read.",
           lines: "The lines, comma-separated, each by its reference (\"JHN 6:5\") or its number (\"L3\").",
@@ -3456,10 +3425,8 @@ export const importExport = defineNamespace({
       "importExport.status.audioNoneReadableHere": {
         description:
           "Error-status message when an Audio by line export with \"Convert every recording to WAV\" ticked has nothing to write because " +
-          "this browser could decode none of the recordings, so none could be converted. It names the two ways out: untick the session-files box " +
-          "(its label \"Add session files for studio programs\" shortened to \"Add session files\"; while it is ticked it holds the WAV box ticked), " +
-          "then the WAV box (its label shortened to \"Convert to WAV\"), to get them as they were saved; or export from another browser. " +
-          "When the session-files box is already unticked, only the WAV box needs unticking.",
+          "this browser could decode none of the recordings, so none could be converted. It names the two ways out: untick the box (its label " +
+          "shortened to \"Convert to WAV\") to get them as they were saved, or export from another browser.",
         placeholders: { count: "Number of recordings, none of which this browser could read." },
       },
       "importExport.status.audioTurnedDown": {

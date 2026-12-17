@@ -22,7 +22,7 @@ import { useAccountAnalytics } from "@/hooks/useAccountAnalytics"
 // all camera angles.
 
 import { ExtensionExports } from "@/components/tools/ExtensionExports"
-import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useId, type ComponentType } from "react"
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, type ComponentType } from "react"
 import { flushSync } from "react-dom"
 import { Download, AlertTriangle, CheckCircle2, ChevronRight } from "lucide-react"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
@@ -39,7 +39,6 @@ import {
 } from "@/components/ui/alert-dialog"
 import { RichMessage } from "@/lib/i18n/RichMessage"
 import type { MessageKey } from "@/lib/i18n/messages/en"
-import type { FrameRateLabel } from "@/lib/parsers/frame-timecode"
 import {
   Dialog,
   DialogContent,
@@ -50,7 +49,6 @@ import {
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import {
   Select,
@@ -509,11 +507,6 @@ export interface ExportDialogProps {
   /** AQU-2488 (second review, Nov 9): the file has a film linked, whether or
    *  not its length is known. */
   filmLinked?: boolean
-  /**
-   * AQU-2502 (review finding 6, Nov 9): the linked film's frame rate, when it
-   * is known, so By line's session files say which of their XMLs matches it.
-   */
-  filmFrameRate?: FrameRateLabel | null
   getToken: (fileId: string) => Promise<string | null>
   /** Organization identifier used for internal/beta rollout allowlists. */
   orgId?: string
@@ -698,7 +691,6 @@ export function ExportDialog({
   timingMode,
   filmLengthSec,
   filmLinked = false,
-  filmFrameRate,
   getToken,
   orgId,
   onRepairIdmlCopy,
@@ -873,11 +865,6 @@ export function ExportDialog({
     if (!open) setEpisodePreviewUrl(null)
   }, [open])
 
-  /** AQU-2502, Audio by line only: add session files for studios (a REAPER
-   *  project, the XML Premiere and Resolve open, Audacity labels). */
-  const [lineSessionFiles, setLineSessionFiles] = useState(false)
-  const [sessionInfoOpen, toggleSessionInfo] = useInfoOpen()
-  const sessionInfoId = useId()
   /** Which audio deliverable the Audio card will produce. Mix tracks, a review
    *  folder, and a chapter stitch share a card and a button rather than
    *  competing as separate entries in the format list. */
@@ -930,7 +917,6 @@ export function ExportDialog({
       setMonoLoudness(remembered.monoLoudness)
       setAudioFormat(remembered.audioFormat)
       setEpisodeLayout(remembered.episodeLayout)
-      setLineSessionFiles(remembered.lineSessionFiles)
       // The remembered format is checked against what is actually on offer —
       // ids come and go with the file type and the build, and selecting one
       // that is no longer listed would leave the radio group with no selection
@@ -1184,7 +1170,6 @@ export function ExportDialog({
       lineAudioFormat,
       monoLoudness,
       episodeLayout,
-      lineSessionFiles,
       audioFormat,
     })
   }, [
@@ -1202,7 +1187,6 @@ export function ExportDialog({
     lineAudioFormat,
     monoLoudness,
     episodeLayout,
-    lineSessionFiles,
     audioFormat,
   ])
 
@@ -2201,9 +2185,6 @@ export function ExportDialog({
         // recording? With timing data?"). By default the stored bytes are
         // copied straight across, losslessly. AQU-1575: the WAV choice writes
         // every take again as 16-bit / 48 kHz / mono.
-        // AQU-2502 (review finding 1, Nov 9): session files write every take
-        // as WAV, whatever the WAV box was left at.
-        const lineWav = lineAudioFormat === "wav" || lineSessionFiles
         setStatus({ kind: "busy", msg: t("importExport.status.decodingAudio") })
         const perLine = await import("@/lib/export/audio-per-line")
         // AQU-2838 (slow machines): the zip is written file by file, but an
@@ -2218,8 +2199,7 @@ export function ExportDialog({
           settings: ttsSettings,
           resolveName: resolveCharacterName,
           tracks: exportTracks,
-          format: lineWav ? ("wav" as const) : ("original" as const),
-          sessionFiles: lineSessionFiles,
+          format: lineAudioFormat,
         }
         let lineParts: (string[] | null)[] = [null]
         if (!opts?.lineChoice) {
@@ -2277,10 +2257,7 @@ export function ExportDialog({
             scriptureNaming: isDubbingFile ? undefined : { projectName },
             fetchBytes: ({ projectId: pid, fileId, audioId, ext }) =>
               fetchCellAudio({ projectId: pid, fileId, audioId, ext, getSyncToken }),
-            format: lineWav ? "wav" : "original",
-            // AQU-2502: a session folder for a studio's program, when ticked.
-            sessionFiles: lineSessionFiles,
-            filmFrameRate: filmFrameRate ?? null,
+            format: lineAudioFormat,
             decode,
             signal: abort.signal,
           },
@@ -3020,55 +2997,17 @@ export function ExportDialog({
    *  as the WAV a broadcast studio asks for. Same checkbox shape as the
    *  chapter stitch's heading option, and remembered with it. */
   const renderLineFormatOption = () => (
-    <>
-      <label className="flex items-start gap-2 text-xs text-muted-foreground">
-        {/* AQU-2502 (review finding 1, Nov 9): with session files on, the box
-            shows ticked and is held, and says why. The person's own choice
-            is kept underneath and comes back when session files go off. */}
-        <Checkbox
-          data-testid="export-line-audio-wav"
-          checked={lineAudioFormat === "wav" || lineSessionFiles}
-          disabled={lineSessionFiles}
-          onCheckedChange={(c) => setLineAudioFormat(c === true ? "wav" : "original")}
-        />
-        <span className="flex flex-col gap-0.5">
-          <span className="text-foreground">{t("importExport.dialog.lineAudioWav")}</span>
-          <span>{t(lineSessionFiles ? "importExport.dialog.lineAudioWavForSession" : "importExport.dialog.lineAudioWavHint")}</span>
-        </span>
-      </label>
-      {/* AQU-2502 (Sam, Nov 9): session files for studios, beside the WAV
-          box and in its shape. One short line; the rest opens under it on a
-          click of its (i), never a hover (AQU-2260). The (i) sits outside
-          the label, as on the settings pages, so a click on it only opens
-          its text. */}
-      <div className="flex items-start gap-2 text-xs text-muted-foreground">
-        <Checkbox
-          id={`${sessionInfoId}-box`}
-          data-testid="export-line-session-files"
-          checked={lineSessionFiles}
-          onCheckedChange={(c) => setLineSessionFiles(c === true)}
-        />
-        <span className="flex min-w-0 flex-col">
-          <span className="flex items-center gap-1.5">
-            <label htmlFor={`${sessionInfoId}-box`} className="text-foreground">{t("importExport.dialog.lineSessionFiles")}</label>
-            <InfoToggle
-              open={sessionInfoOpen}
-              onToggle={toggleSessionInfo}
-              label={t("common.aboutAria", { name: t("importExport.dialog.lineSessionFiles") })}
-              controls={sessionInfoId}
-              testId="export-line-session-files-info"
-            />
-          </span>
-          <InfoReveal
-            open={sessionInfoOpen}
-            id={sessionInfoId}
-            testId="export-line-session-files-info-text"
-          >
-            {t("importExport.dialog.lineSessionFilesInfo")}
-          </InfoReveal>
-        </span>
-      </div>
-    </>
+    <label className="flex items-start gap-2 text-xs text-muted-foreground">
+      <Checkbox
+        data-testid="export-line-audio-wav"
+        checked={lineAudioFormat === "wav"}
+        onCheckedChange={(c) => setLineAudioFormat(c === true ? "wav" : "original")}
+      />
+      <span className="flex flex-col gap-0.5">
+        <span className="text-foreground">{t("importExport.dialog.lineAudioWav")}</span>
+        <span>{t("importExport.dialog.lineAudioWavHint")}</span>
+      </span>
+    </label>
   )
 
   /** How many verses will be stitched, and into how many chapter files. */

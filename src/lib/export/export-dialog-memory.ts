@@ -63,9 +63,6 @@ export interface ExportDialogMemory {
   /** AQU-2811: the full episode keeps lines from overlapping (a long take
    *  pushes the next line later) or keeps every line at its own time. */
   episodeLayout: EpisodeLayout
-  /** AQU-2502: Audio by line adds session files for studios (a REAPER
-   *  project, the XML Premiere and Resolve open, Audacity labels). */
-  lineSessionFiles: boolean
   /** AQU-2489 (Sam, Nov 9): the file format of the joined audio exports (Full
    *  episode, By character, By chapter), a format module id. Checked against
    *  what this browser can write where it is shown (AudioFormatOption). */
@@ -88,7 +85,6 @@ export const DEFAULT_EXPORT_MEMORY: ExportDialogMemory = {
   // second late after a run of long takes (Wendi, 2026-12-04: a line cued at
   // 1:03.05 exported at 1:04.22). A voice-only dub opts into "no-overlap".
   episodeLayout: "timed",
-  lineSessionFiles: false,
   audioFormat: "wav-16-48k-mono",
 }
 
@@ -148,7 +144,6 @@ export function normalizeExportMemory(raw: unknown): ExportDialogMemory {
     lineAudioFormat: oneOf(v.lineAudioFormat, LINE_AUDIO_FORMATS, DEFAULT_EXPORT_MEMORY.lineAudioFormat),
     monoLoudness: oneOf(v.monoLoudness, MONO_LOUDNESS, DEFAULT_EXPORT_MEMORY.monoLoudness),
     episodeLayout: oneOf(v.episodeLayout, EPISODE_LAYOUTS, DEFAULT_EXPORT_MEMORY.episodeLayout),
-    lineSessionFiles: bool(v.lineSessionFiles, false),
     // Only an id the format module knows; whether this browser can write it
     // is the dialog's call (shownAudioFormat), and an M4A stays remembered.
     audioFormat: typeof v.audioFormat === "string" && audioFormatById(v.audioFormat)

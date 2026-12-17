@@ -30,7 +30,6 @@
 
 import type { CellData } from "@/hooks/useCells"
 import type { ProjectTtsSettings } from "@/lib/parsers/types"
-import type { FrameRateLabel } from "@/lib/parsers/frame-timecode"
 import { parseFrontierAudioUrl } from "@/lib/audio/upload"
 import { hasClipLevel } from "@/lib/export/clip-level"
 import { asHeardCharacterOf, withStandInLengths, type ResolveCharacterName } from "./audio-by-character"
@@ -39,12 +38,10 @@ import { scriptureLines, scriptureNaming } from "./scripture-line-names"
 import { lineNumbersOf } from "./audio-line-labels"
 import { asHeardTracksFromCells, buildAsHeardList, type AsHeardTrack, type ExportTiming } from "./as-heard/list"
 import { throwIfAborted, type SkippedClip } from "./as-heard/render"
-import { exportAsHeard, inPlainWords, listEntries, measureJob, partCarrierOf, reportOf, type AsHeardExport, type AsHeardJob, type AsHeardReport, type MeasuredTakes } from "./as-heard/run"
-import { fileTitlePart, withoutPathParts, type AsHeardEntry, type ClipFileRecord } from "./as-heard/write"
-import { uniqueEntryNames } from "./as-heard/zip-store"
+import { exportAsHeard, inPlainWords, listEntries, measureJob, partCarrierOf, reportOf, type AsHeardJob, type AsHeardReport, type MeasuredTakes } from "./as-heard/run"
+import { fileTitlePart, withoutPathParts, type ClipFileRecord } from "./as-heard/write"
 import { exportFormatOf, type ExportFormat } from "./as-heard/encode"
 import { blobZipSink, ZipStreamWriter, type ZipSink } from "./zip-stream"
-import { sessionFiles } from "./session-files"
 
 /**
  * AQU-1575: what each take becomes in the zip. "original" copies a recording
@@ -89,14 +86,6 @@ export interface ExportPerLineArgs {
   approvalsNeeded?: number
   /** AQU-2488 / AQU-2489: the file format (a format module id or the format); WAV, 16-bit, 48 kHz, mono unless given. */
   audioFormat?: ExportFormat
-  /** AQU-2502 (Sam, Nov 9): session files for studios, in a `session/`
-   *  folder beside the clips: a REAPER project, the XML Premiere Pro and
-   *  DaVinci Resolve open, and Audacity labels (lib/export/session-files).
-   *  Absent or off: the zip is exactly what it was before they existed. */
-  sessionFiles?: boolean
-  /** AQU-2502 (review finding 6, Nov 9): the film's frame rate, when known,
-   *  so the session's README says which of its XMLs matches the film. */
-  filmFrameRate?: FrameRateLabel | null
   signal?: AbortSignal
   /**
    * AQU-2838: export only these lines (one part of a split export). Lines
@@ -129,30 +118,13 @@ export interface ExportPerLineResult<B extends Blob | null = Blob | null> extend
   silenced: number
   peakPcmBytes: number
   /** AQU-2488: every audio file in the zip, as plain data (its path, track,
-   *  place, length, rate and channels, line and character), for whatever is
-   *  written beside the clips (a studio's session file). */
+   *  place, length, rate and channels, line and character). */
   clipFiles: ClipFileRecord[]
-}
-
-/**
- * AQU-2502 (review finding 1, Nov 9): WITH SESSION FILES, EVERY TAKE IS A
- * WAV. A studio program may not open what a take was saved as (Premiere has
- * no WebM or Opus import; REAPER reads webm only through FFmpeg or VLC), and
- * a copied file's length is the length stored for the take, not its own.
- * So the session tick writes every take as the WAV box does, in a WAV
- * format: the asked-for one when it is a WAV, today's otherwise. Read by the
- * export, its measuring and its size estimate alike.
- */
-function withSessionWav<A extends Pick<ExportPerLineArgs, "format" | "audioFormat" | "sessionFiles">>(args: A): A {
-  if (args.sessionFiles !== true) return args
-  const audioFormat = exportFormatOf(args.audioFormat).container !== "wav" ? undefined : args.audioFormat
-  return { ...args, format: "wav", audioFormat }
 }
 
 /** The as-heard job By line runs: the one place its arguments are read, so
  *  measuring for a split export measures exactly what each part would. */
-function jobOf(given: ExportPerLineArgs): AsHeardJob {
-  const args = withSessionWav(given)
+function jobOf(args: ExportPerLineArgs): AsHeardJob {
   return {
     cells: args.cells, timing: args.timing, tracks: args.tracks ?? asHeardTracksFromCells(args.cells),
     exportSlots: args.exportSlots, includeOriginal: args.includeOriginal, keepSilentLines: args.keepSilentLines,
@@ -171,8 +143,7 @@ export async function exportAudioPerLine(args: ExportPerLineArgs): Promise<Expor
  * AQU-2838: the same, written to `sink` (a file the person picked), where
  * the result's `blob` is null. Without one, a Blob built in parts.
  */
-export async function exportAudioPerLineTo(sink: ZipSink | undefined, given: ExportPerLineArgs): Promise<ExportPerLineResult> {
-  const args = withSessionWav(given)
+export async function exportAudioPerLineTo(sink: ZipSink | undefined, args: ExportPerLineArgs): Promise<ExportPerLineResult> {
   // AQU-1461: an id in the file's name rides into every entry of the zip.
   const fileStem = args.fileBase ? stripInternalIds(args.fileBase).trim() : ""
   // AQU-2488 (third review, Nov 10): the file's own name whole, so two
@@ -193,21 +164,12 @@ export async function exportAudioPerLineTo(sink: ZipSink | undefined, given: Exp
     // AQU-2488 (Sam, Nov 10): THE WAV BOX CHANGES THE FILE FORMAT AND NOTHING
     // ELSE. Ticked or not, the list, the line numbers, the names and each WAV's
     // time stamp are the same; only how each take is written differs.
-    // AQU-2502: every name already in the zip, so the session folder's are
-    // named among them.
-    const written: string[] = []
     const exported = await exportAsHeard(
       jobOf(args),
       {
         shape: "clips", as: args.format === "wav" ? "encoded" : "original", prefix, scripture,
         onlyLineIds: args.onlyCells,
-        // AQU-2502 (review finding 5, Nov 9): with session files, every file's
-        // name is its own across the zip, for programs that relink by name.
-        ...(args.sessionFiles === true ? { uniqueAcrossTracks: true } : {}),
-        onEntry: (entry) => {
-          written.push(entry.name)
-          return zip.add(entry.name, entry.data)
-        },
+        onEntry: (entry) => zip.add(entry.name, entry.data),
       },
     )
     const files = exported.entries.length + (exported.streamed ?? 0)
@@ -219,17 +181,7 @@ export async function exportAudioPerLineTo(sink: ZipSink | undefined, given: Exp
       await zip.abort()
     } else {
       // The lists beside the audio, last: they describe every file above.
-      const lists = listEntries(exported)
-      for (const entry of lists) await zip.add(entry.name, entry.data)
-      // AQU-2502: the session folder goes after everything else in the zip,
-      // and only when asked for and there is a clip to place; otherwise the
-      // zip is made exactly as it always was.
-      if (args.sessionFiles) {
-        const taken = [...written, ...exported.entries.map((e) => e.name), ...lists.map((e) => e.name)]
-        const name = `${fileStem || "Aquilla export"} (${args.langCode})`
-        const about = { name, prefix, filmFrameRate: args.filmFrameRate ?? null }
-        for (const entry of sessionEntries(exported, args.tracks ?? asHeardTracksFromCells(args.cells), about, taken)) await zip.add(entry.name, entry.data)
-      }
+      for (const entry of listEntries(exported)) await zip.add(entry.name, entry.data)
       blob = await zip.finish()
     }
     // On every exported track (AQU-2488, review, Nov 9).
@@ -297,7 +249,7 @@ export function perLineBudgetBytes(touch = isTouchDevice()): number {
 export type PerLineShape = Pick<
   ExportPerLineArgs,
   | "cells" | "settings" | "resolveName" | "timing" | "tracks" | "exportSlots" | "includeOriginal" | "keepSilentLines"
-  | "format" | "onlyApproved" | "approvalsNeeded" | "audioFormat" | "sessionFiles"
+  | "format" | "onlyApproved" | "approvalsNeeded" | "audioFormat"
 >
 
 /** Bytes a second of a stored recording copied as saved: a WAV is counted as
@@ -311,8 +263,7 @@ const UNKNOWN_TAKE_SEC = 10
 const PER_FILE_BYTES = 200
 
 /** Each line's estimated bytes in the zip, by cell id. */
-function estimateByCell(given: PerLineShape): Map<string, number> {
-  const args = withSessionWav(given)
+function estimateByCell(args: PerLineShape): Map<string, number> {
   const tracks = args.tracks ?? asHeardTracksFromCells(args.cells)
   // The export's own list: a take nobody has measured is given its line's
   // length (the export decodes it to learn the real one).
@@ -463,27 +414,4 @@ export async function exportAudioPerLineInParts(
     told.push(await onePart(i, part))
   }
   return { ...mergePerLineResults(told), delivered }
-}
-
-/**
- * AQU-2502: the session folder's entries for a Clips export, named among
- * everything already in the zip (`taken`: the audio and the lists), through
- * the export's own `uniqueEntryNames`. AQU-2502 (review finding 2, Nov 9):
- * made from the writer's records alone (`ClipFileRecord`: path, place, stamp,
- * and every line whose sound is in the file), never from the manifest's rows.
- */
-function sessionEntries(
-  exported: AsHeardExport,
-  tracks: readonly AsHeardTrack[],
-  about: { name: string; prefix: string; filmFrameRate: FrameRateLabel | null },
-  taken: readonly string[],
-): AsHeardEntry[] {
-  const clips = exported.files ?? []
-  if (clips.length === 0) return []
-  const claim = uniqueEntryNames()
-  for (const entryName of taken) claim(entryName)
-  return sessionFiles({ ...about, clips, tracks, totalSec: exported.totalSec }, claim).map((file) => ({
-    name: file.name,
-    data: new Blob([file.text], { type: file.name.endsWith(".xml") ? "application/xml" : "text/plain;charset=utf-8" }),
-  }))
 }

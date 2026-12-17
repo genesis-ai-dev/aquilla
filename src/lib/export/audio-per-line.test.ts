@@ -1022,7 +1022,7 @@ describe("fetching ahead", () => {
 })
 
 // AQU-2595 (review, Nov 19): the language starts every name this export
-// writes (and, on the session-files branch, the session files' names too).
+// writes.
 // A "/", a "\" or a ".." in it never makes a folder or a step up.
 describe("a language name holding a slash, a backslash or '..' (AQU-2595)", () => {
   it.each(["a/b", "a\\b", "..", "x/../../y"])("keeps every file in its own place, with %s", async (langCode) => {

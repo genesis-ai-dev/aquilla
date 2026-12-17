@@ -24,13 +24,11 @@ import {
   Milestone,
   Settings,
   Sparkles,
-  SquareCheck,
   Tag,
   Undo2,
-  Users,
   WandSparkles,
 } from 'lucide-react-native'
-import { forwardRef, useImperativeHandle, useRef, useState, type ReactNode } from 'react'
+import { forwardRef, useImperativeHandle, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import type { ProjectStore } from '../../data/store'
 import { fileTitle, lineRef, lineState, shortRef, type PhoneSettings } from '../../data/types'
@@ -38,7 +36,7 @@ import { useApp, useProject, useUi } from '../../state/app'
 import { Icon } from '../Icon'
 import { ProgressBar } from '../ProgressBar'
 import { Group, Hint, Row, SwitchRow } from '../rows'
-import { Sheet, useSteps } from '../Sheet'
+import { Sheet, StepSheets, useSteps } from '../Sheet'
 import { SyncStatus } from '../SyncStatus'
 import { notify, report } from '../toast'
 import { copyLines, plural } from './copy'
@@ -48,8 +46,6 @@ import { useTextWork } from '../../state/textWork'
 export type FileSheetKind = 'chapters' | 'menu' | 'undo' | 'selection'
 type Step = FileSheetKind | 'settings' | 'milestones' | 'newMilestone' | 'milestoneEnd'
 export type FileSheetsHandle = { open(kind: FileSheetKind): void }
-
-const COMPUTER = 'On a computer for now.'
 
 function why(store: ProjectStore, a: Parameters<ProjectStore['can']>[0]) {
   return store.can(a) ? undefined : store.whyNot(a)
@@ -77,12 +73,13 @@ export const FileSheets = forwardRef<FileSheetsHandle, { onReading: () => void }
   const file = store.project.files[ui.fileId]
   if (!file) return null
 
+  const view = (step: Step, stepRef: RefObject<BottomSheetRef | null>) => {
   let title = ''
   let sub: string | undefined
   let body: ReactNode = null
   let footer: ReactNode = undefined
-  let detents: (number | 'auto')[] = ['auto', 1]
-  switch (steps.step) {
+  let detents: (number | 'auto')[] = ['auto']
+  switch (step) {
     case 'chapters': {
       const lines = file.chapterIds.reduce((n, c) => n + store.chapterLines(c, true).length, 0)
       title = fileTitle(file)
@@ -240,7 +237,6 @@ export const FileSheets = forwardRef<FileSheetsHandle, { onReading: () => void }
               })
             }
           />
-          <Row icon={Users} title="Harmonize…" disabledWhy={why(store, 'assignWork') ?? `Making lines consistent. ${COMPUTER}`} />
           <Row icon={ListChecks} title="Tick every line in this chapter" onPress={() => close(() => uiStore.tickAll(store.chapterLines(ui.chapterId).map((l) => l.id)))} />
         </Group>
       )
@@ -248,10 +244,12 @@ export const FileSheets = forwardRef<FileSheetsHandle, { onReading: () => void }
     }
   }
   return (
-    <Sheet sheetRef={sheet} title={title} sub={sub} onBack={steps.isRoot ? undefined : steps.back} footer={footer} detents={detents} scroll={steps.step !== 'milestoneEnd'}>
+    <Sheet sheetRef={stepRef} title={title} sub={sub} footer={footer} detents={detents} scroll={step !== 'milestoneEnd'}>
       {body}
     </Sheet>
   )
+  }
+  return <StepSheets steps={steps} sheetRef={sheet} render={view} />
 })
 
 function ago(at: number) {
@@ -346,6 +344,10 @@ function FileMenu({ close, go, onReading }: { close: (then?: () => void) => void
   const noDraft = why(store, 'draftAI') ?? (emptyInFile.length === 0 ? 'Every line already has a translation.' : undefined)
   return (
     <>
+      {/* Reading view first (q313): the first thing you see when the sheet opens */}
+      <Group>
+        <Row icon={BookOpen} title="Reading view" sub="The whole chapter as one page" onPress={() => close(onReading)} />
+      </Group>
       <Group label="Editor tools">
         <SwitchRow icon={WandSparkles} title="Draft as you read" value={s.draftAsYouRead} onChange={(v) => store.updateSettings({ draftAsYouRead: v })} />
         <Row icon={ListChecks} title="Check file" sub="Empty lines, numbers, repeated words, spelling" next onPress={() => close(() => router.push('/check'))} />
@@ -353,7 +355,6 @@ function FileMenu({ close, go, onReading }: { close: (then?: () => void) => void
       <Group label="Run on this file">
         <Row icon={Sparkles} title="Draft next batch" right={plural(Math.min(10, emptyInFile.length), 'line', 'lines')} disabledWhy={noDraft} onPress={() => draft(emptyInFile.slice(0, 10).map((l) => l.id))} />
         <Row icon={Sparkles} title="Draft all (review required)" disabledWhy={noDraft} onPress={() => draft(emptyInFile.map((l) => l.id))} />
-        <Row icon={SquareCheck} title="Batch validate text…" disabledWhy={why(store, 'validate') ?? 'Select lines, then Validate in the bar at the bottom.'} />
       </Group>
       <Group label="View & navigate">
         <Row icon={Settings} title="Editor settings" next onPress={() => go('settings')} />
@@ -371,7 +372,6 @@ function FileMenu({ close, go, onReading }: { close: (then?: () => void) => void
               : undefined
           }
         />
-        <Row icon={BookOpen} title="Reading view" onPress={() => close(onReading)} />
       </Group>
       <Group label="This file">
         <Row icon={Info} title="File details" sub={`${file.sourceLanguage} → ${file.targetLanguage}`} />

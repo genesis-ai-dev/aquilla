@@ -4,12 +4,16 @@
 // The day is handed back as YYYY-MM-DD in the phone's own time zone (the website stores the deadline that way).
 
 import { DateTimePicker } from '@expo/ui/community/datetime-picker'
-import { Button, useThemeColor, type BottomSheetRef } from 'heroui-native'
+import { Button, ListGroup, useThemeColor, type BottomSheetRef } from 'heroui-native'
+import type { LucideIcon } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
-import { Platform } from 'react-native'
+import { Platform, Pressable, Text } from 'react-native'
 import { useUniwind } from 'uniwind'
+import { Icon } from '../Icon'
 import { Sheet } from '../Sheet'
+import { notify } from '../toast'
 import { dayFrom, isoDay } from './pick'
+import { dayOf } from './parts'
 
 export { isoDay }
 
@@ -78,4 +82,31 @@ export function useDatePick(title: string) {
       </Sheet>
     )
   return { open, picker }
+}
+
+/**
+ * A date on a settings row (q303, as phone settings do): the label on the left, the day on the right. Tapping the row
+ * opens the phone's own date picker straight away; Clear takes the date off. `disabledWhy`: can't be changed here,
+ * and a tap says why.
+ */
+export function DateRow({ icon, title, value, onOpen, onClear, empty = 'None', disabledWhy }: { icon?: LucideIcon; title: string; value: string | null | undefined; onOpen: () => void; onClear?: () => void; empty?: string; disabledWhy?: string }) {
+  const off = disabledWhy !== undefined
+  return (
+    <ListGroup.Item onPress={() => (off ? notify(disabledWhy) : onOpen())} accessibilityHint="Opens the phone’s calendar">
+      {icon ? (
+        <ListGroup.ItemPrefix>
+          <Icon icon={icon} tone={off ? 'muted' : 'accent'} />
+        </ListGroup.ItemPrefix>
+      ) : null}
+      <ListGroup.ItemContent>
+        <ListGroup.ItemTitle>{title}</ListGroup.ItemTitle>
+      </ListGroup.ItemContent>
+      {value && onClear && !off ? (
+        <Pressable accessibilityRole="button" accessibilityLabel={`Clear ${title.toLowerCase()}`} hitSlop={8} onPress={onClear} className="h-11 justify-center px-2 active:opacity-60">
+          <Text className="font-sans text-sm leading-5 text-muted">Clear</Text>
+        </Pressable>
+      ) : null}
+      <Text className={`font-sans text-base font-medium leading-6 ${value ? (off ? 'text-muted' : 'text-accent') : 'text-muted'}`}>{value ? dayOf(value) : empty}</Text>
+    </ListGroup.Item>
+  )
 }

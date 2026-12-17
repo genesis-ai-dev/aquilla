@@ -1,7 +1,7 @@
 'use no memo'
 // Assign work (lane A, Dec 16): one bottom sheet, the website's Assign work dialog phone-shaped. Who, which file (and
-// which chapters, a nested step with ‹), which language when the project has several, translate or validate, and a
-// deadline (a quick one or an exact day from the phone's date picker, the same picker as the project deadline). Sent as the website sends it: an assignment.create event to the sync worker, awaited (data/manage.ts), so
+// which chapters, a step that opens as a sheet on top, q301), which language when the project has several, translate
+// or validate, and a deadline (a date row that opens the phone's own date picker, q303). Sent as the website sends it: an assignment.create event to the sync worker, awaited (data/manage.ts), so
 // the person sees it in their Assigned to you. Needs a connection and says so; the choices stay until it goes through.
 
 import { Button, type BottomSheetRef } from 'heroui-native'
@@ -13,11 +13,10 @@ import { roleLevel } from '../../data/admin'
 import { atLeast, ROLE_NAME, ROLE_ORDER } from '../../data/server'
 import { useSession } from '../../state/app'
 import { Group, Hint, Row } from '../rows'
-import { useDatePick } from '../settings/DatePick'
-import { day, displayName, useChoice } from '../settings/parts'
-import { dayFrom } from '../settings/pick'
+import { DateRow, useDatePick } from '../settings/DatePick'
+import { displayName, useChoice } from '../settings/parts'
 import { invalidate, useLoad } from '../settings/useLoad'
-import { Sheet, useSteps } from '../Sheet'
+import { Sheet, StepSheets, useSteps } from '../Sheet'
 import { notify } from '../toast'
 import { Tick } from '../choice'
 
@@ -123,15 +122,14 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
       <Hint>None ticked hands out the whole file.</Hint>
     </>
   )
-  const onChapters = steps.step === 'chapters'
-
+  const render = (step: 'form' | 'chapters', ref: RefObject<BottomSheetRef | null>) => {
+  const onChapters = step === 'chapters'
   return (
-    <>
       <Sheet
-        sheetRef={sheetRef}
+        sheetRef={ref}
         title={onChapters ? 'Chapters' : 'Assign work'}
         sub={onChapters ? file?.name : project?.name}
-        onBack={onChapters ? steps.back : undefined}
+        detents={onChapters ? [0.7, 1] : ['auto']}
         footer={
           onChapters ? (
             <Button className="flex-1" onPress={steps.back}>
@@ -210,34 +208,18 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
               ) : null}
             </Group>
             <Group label="When">
-              <Row
-                icon={Calendar}
-                title={deadline ? `Due ${day(dayFrom(deadline).getTime())}` : 'No deadline'}
-                next
-                onPress={() => {
-                  const quick = quickDeadlines(new Date())
-                  choice.open(
-                    {
-                      title: 'Deadline',
-                      value: deadline ?? 'none',
-                      options: [
-                        { key: 'pick', label: 'Pick a date…', sub: 'The phone’s calendar' },
-                        { key: 'none', label: 'No deadline' },
-                        ...quick.map((q) => ({ key: q.day, label: q.label, sub: day(dayFrom(q.day).getTime()) })),
-                      ],
-                    },
-                    (k) => {
-                      if (k === 'pick') datePick.open(deadline ?? quick[0]!.day, setDeadline)
-                      else setDeadline(k === 'none' ? null : k)
-                    },
-                  )
-                }}
-              />
+              <DateRow icon={Calendar} title="Deadline" value={deadline} onOpen={() => datePick.open(deadline ?? quickDeadlines(new Date())[0]!.day, setDeadline)} onClear={() => setDeadline(null)} />
             </Group>
             <Hint>They see it in Assigned to you, and it opens at the first line still to do.</Hint>
           </>
         ) : null}
       </Sheet>
+  )
+  }
+
+  return (
+    <>
+      <StepSheets steps={steps} sheetRef={sheetRef} render={render} />
       {choice.sheet}
       {datePick.picker}
     </>

@@ -18,7 +18,7 @@ import { player, usePlayback } from '../../platform/audio'
 import { useAudio, useProject } from '../../state/app'
 import { Icon } from '../Icon'
 import { Group, Hint, Row } from '../rows'
-import { Sheet } from '../Sheet'
+import { Sheet, StepSheets, useSteps } from '../Sheet'
 import { notify, report } from '../toast'
 
 type Item = { line: Line; take: Take }
@@ -38,7 +38,8 @@ export function TranscribeView({ chapterId }: { chapterId: string }) {
   const audio = useAudio()
   const sheet = useRef<BottomSheetRef>(null)
   const [open, setOpen] = useState<string | undefined>()
-  const [step, setStep] = useState<'menu' | 'edit'>('menu')
+  // Edit opens as a sheet on top of the recording's menu (q301)
+  const steps = useSteps<'menu' | 'edit'>('menu')
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState<{ done: number; total: number; line?: string } | undefined>()
   const [ask, setAsk] = useState<{ takeId: string; lineText: string } | undefined>()
@@ -78,7 +79,7 @@ export function TranscribeView({ chapterId }: { chapterId: string }) {
 
   const openItem = (x: Item) => {
     setOpen(x.take.id)
-    setStep('menu')
+    steps.reset('menu')
     setWhy(undefined)
     void sheet.current?.present()
   }
@@ -110,11 +111,14 @@ export function TranscribeView({ chapterId }: { chapterId: string }) {
         </Button>
       </View>
 
-      <Sheet
+      <StepSheets
+        steps={steps}
         sheetRef={sheet}
+        render={(step, ref) => (
+      <Sheet
+        sheetRef={ref}
         title={current ? `Recording of ${lineRef(chapter, current.line)}` : 'Recording'}
         sub={current ? `${current.take.name} · ${statusOf(current.take)}` : undefined}
-        onBack={step === 'edit' ? () => setStep('menu') : undefined}
         detents={['auto', 1]}
         footer={
           current && step === 'edit' ? (
@@ -124,7 +128,7 @@ export function TranscribeView({ chapterId }: { chapterId: string }) {
               onPress={() =>
                 void audio.saveTranscript(current.take.id, draft).then((r) => {
                   if (!r.ok) return setWhy(r.reason)
-                  setStep('menu')
+                  steps.back()
                   notify('Transcript saved as yours.')
                 })
               }
@@ -144,7 +148,7 @@ export function TranscribeView({ chapterId }: { chapterId: string }) {
               onEdit={() => {
                 setDraft(current.take.transcript?.words ?? '')
                 setWhy(undefined)
-                setStep('edit')
+                steps.go('edit')
               }}
               onTranscribe={() => {
                 if (current.take.transcript?.byPerson) return setAsk({ takeId: current.take.id, lineText: current.line.target })
@@ -172,6 +176,8 @@ export function TranscribeView({ chapterId }: { chapterId: string }) {
           )
         ) : null}
       </Sheet>
+        )}
+      />
 
       <Dialog isOpen={!!ask} onOpenChange={(v) => !v && setAsk(undefined)}>
         <Dialog.Portal>

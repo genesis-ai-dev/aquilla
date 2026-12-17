@@ -7,7 +7,7 @@ import type { BottomSheetRef } from 'heroui-native'
 import { Button, Tabs, TextField, Input } from 'heroui-native'
 import { AudioLines, BookMarked, Check, CheckCheck, CircleAlert, Headphones, Bell, ArrowRightToLine, Lock, Mic, Pause, Pencil, Play, Scissors, TextQuote, Timer, Trash2, TriangleAlert, Upload } from 'lucide-react-native'
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react'
-import { Text, View } from 'react-native'
+import { Pressable, Text, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { playEdits, playedLength, type Countdown, type Take } from '../../data/audio'
 import { lineRef } from '../../data/types'
@@ -15,7 +15,7 @@ import { player, usePlayback } from '../../platform/audio'
 import { useAudio, useProject, useSession } from '../../state/app'
 import { Icon } from '../Icon'
 import { Group, Hint, Row, SwitchRow } from '../rows'
-import { Sheet, SheetText, useSteps } from '../Sheet'
+import { Sheet, SheetText, StepSheets, useSteps } from '../Sheet'
 import { notify } from '../toast'
 import { useAudioColors } from './colors'
 import { Wave } from './Wave'
@@ -79,19 +79,22 @@ export const TakeSheets = forwardRef<TakeSheetsHandle, { onNewTake?: () => void;
     },
   }))
   const close = () => void sheet.current?.dismiss()
-  const back = steps.isRoot ? undefined : steps.back
-  switch (steps.step) {
+  // Each next step opens as a sheet on top (q301)
+  const render = (step: typeof steps.step, ref: SheetRef) => {
+  switch (step) {
     case 'takes':
-      return <TakesStep sheetRef={sheet} lineId={lineId} onTake={(id) => { setTakeId(id); steps.go('take') }} onNewTake={() => { close(); onNewTake?.() }} onUpload={() => { close(); onUpload?.() }} />
+      return <TakesStep sheetRef={ref} lineId={lineId} onTake={(id) => { setTakeId(id); steps.go('take') }} onNewTake={() => { close(); onNewTake?.() }} onUpload={() => { close(); onUpload?.() }} />
     case 'take':
-      return <TakeStep sheetRef={sheet} takeId={takeId} onBack={back} onRename={() => steps.go('rename')} close={close} />
+      return <TakeStep sheetRef={ref} takeId={takeId} onRename={() => steps.go('rename')} close={close} />
     case 'rename':
-      return <RenameStep sheetRef={sheet} takeId={takeId} onBack={steps.back} />
+      return <RenameStep sheetRef={ref} takeId={takeId} onBack={steps.back} />
     case 'settings':
-      return <SettingsStep sheetRef={sheet} locked={locked} />
+      return <SettingsStep sheetRef={ref} locked={locked} />
     case 'track':
-      return <TrackStep sheetRef={sheet} lineId={lineId} close={close} />
+      return <TrackStep sheetRef={ref} lineId={lineId} close={close} />
   }
+  }
+  return <StepSheets steps={steps} sheetRef={sheet} render={render} />
 })
 
 type SheetRef = React.RefObject<BottomSheetRef | null>
@@ -148,7 +151,14 @@ function TakeCard({ take, plays, onMenu }: { take: Take; plays: boolean; onMenu:
   const textChanged = take.textWhenRecorded !== undefined && line && take.textWhenRecorded !== line.target
   const send = audio.sendState(take.id)
   return (
-    <View className="gap-2 px-4 py-3">
+    // Hold the card for its menu (q302: long-press, no ⋯ on rows)
+    <Pressable
+      onLongPress={onMenu}
+      accessibilityHint="Hold for this take's options"
+      accessibilityActions={[{ name: 'longpress', label: 'Options' }]}
+      onAccessibilityAction={(e) => e.nativeEvent.actionName === 'longpress' && onMenu()}
+      className="gap-2 px-4 py-3"
+    >
       <View className="flex-row items-center gap-3">
         <Button isIconOnly variant="secondary" accessibilityLabel={play.isPlaying ? 'Pause' : 'Play'} onPress={play.toggle}>
           <Icon icon={play.isPlaying ? Pause : Play} size={18} tone="foreground" />
@@ -184,9 +194,6 @@ function TakeCard({ take, plays, onMenu }: { take: Take; plays: boolean; onMenu:
             {mine ? 'Mine' : 'Approve'}
           </Button>
         ) : null}
-        <Button size="sm" variant="ghost" onPress={onMenu}>
-          More
-        </Button>
       </View>
       {take.refused ? (
         <View className="flex-row items-center gap-2">
@@ -203,7 +210,7 @@ function TakeCard({ take, plays, onMenu }: { take: Take; plays: boolean; onMenu:
           <Text className="font-sans text-sm leading-5 text-warning">Text changed</Text>
         </View>
       ) : null}
-    </View>
+    </Pressable>
   )
 }
 

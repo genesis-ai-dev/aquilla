@@ -128,11 +128,18 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
     ui.reveal(next.id)
   }
 
+  // Always through StepSheets, so the sheet open() presents is the one that stays once the line is set
   if (!line) {
     return (
-      <Sheet sheetRef={sheet} title="Line" onDismissed={onDismissed}>
-        <Hint>This line isn’t in the file any more.</Hint>
-      </Sheet>
+      <StepSheets
+        steps={steps}
+        sheetRef={sheet}
+        render={(_, r) => (
+          <Sheet sheetRef={r} title="Line" onDismissed={r === sheet ? onDismissed : undefined}>
+            <Hint>This line isn’t in the file any more.</Hint>
+          </Sheet>
+        )}
+      />
     )
   }
   const chapter = store.chapter(line.chapterId)

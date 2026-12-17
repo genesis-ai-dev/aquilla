@@ -128,6 +128,9 @@ const StepLevel = createContext<Level | undefined>(undefined)
 export function useSteps<S extends string>(root: S) {
   const [stack, setStack] = useState<S[]>([root])
   const tops = useRef(new Map<number, RefObject<BottomSheetRef | null>>())
+  // Open from reset() until the root sheet is gone: a root step of another kind mounts a new sheet, which StepSheets
+  // presents again while this is set
+  const live = useRef(false)
   const top = stack.length - 1
   return {
     stack,
@@ -140,7 +143,11 @@ export function useSteps<S extends string>(root: S) {
       if (top > 0 && r?.current) void r.current.dismiss()
       else setStack((x) => (x.length > 1 ? x.slice(0, -1) : x))
     },
-    reset: (to: S = root) => setStack([to]),
+    reset: (to: S = root) => {
+      live.current = true
+      setStack([to])
+    },
+    live,
     /** For StepSheets: the sheet of each level above the root, and dropping every level from `n` up. */
     tops,
     truncate: (n: number) => setStack((x) => (x.length > n ? x.slice(0, Math.max(1, n)) : x)),
@@ -155,9 +162,15 @@ export type Steps<S extends string> = ReturnType<typeof useSteps<S>>
  */
 export function StepSheets<S extends string>({ steps, sheetRef, render }: { steps: Steps<S>; sheetRef: RefObject<BottomSheetRef | null>; render: (step: S, ref: RefObject<BottomSheetRef | null>) => ReactNode }) {
   const closeAll = () => void sheetRef.current?.dismiss()
+  const onGone = () => {
+    steps.live.current = false
+    steps.truncate(1)
+  }
   return (
     <>
-      <StepLevel.Provider value={{ stacked: false, onGone: () => steps.truncate(1), closeAll }}>{render(steps.stack[0]!, sheetRef)}</StepLevel.Provider>
+      <RootStep key={steps.stack[0]} live={steps.live} sheetRef={sheetRef}>
+        <StepLevel.Provider value={{ stacked: false, onGone, closeAll }}>{render(steps.stack[0]!, sheetRef)}</StepLevel.Provider>
+      </RootStep>
       {steps.stack.slice(1).map((s, i) => (
         <StackedStep key={`${i + 1}:${s}`} level={i + 1} steps={steps} closeAll={closeAll}>
           {(ref) => render(s, ref)}
@@ -165,6 +178,14 @@ export function StepSheets<S extends string>({ steps, sheetRef, render }: { step
       ))}
     </>
   )
+}
+
+/** The root step, keyed by its step: when the flow opens on a step of another kind, its new sheet mounts closed, so present it. */
+function RootStep({ live, sheetRef, children }: { live: RefObject<boolean>; sheetRef: RefObject<BottomSheetRef | null>; children: ReactNode }) {
+  useEffect(() => {
+    if (live.current) void sheetRef.current?.present()
+  }, [live, sheetRef])
+  return <>{children}</>
 }
 
 function StackedStep<S extends string>({ level, steps, closeAll, children }: { level: number; steps: Steps<S>; closeAll: () => void; children: (ref: RefObject<BottomSheetRef | null>) => ReactNode }) {

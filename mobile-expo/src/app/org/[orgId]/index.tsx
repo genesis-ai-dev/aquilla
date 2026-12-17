@@ -8,6 +8,7 @@ import { Button, Card, Tabs, type BottomSheetRef, Skeleton } from 'heroui-native
 import { AssignSheet } from '../../../components/manage/AssignSheet'
 import { NewProjectSheet } from '../../../components/manage/MakeSheets'
 import { CloseButton } from '../../../components/CloseButton'
+import { NumbersPending } from '../../../components/ProgressBar'
 import { Archive, CheckCheck, ClipboardList, FilePlus, FolderInput, Layers, Mic, Pencil, Settings, Trash2, UserPlus, Users } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
@@ -37,9 +38,11 @@ export default function Organization() {
   const id = org?.id ?? ''
   const members = useLoad(`members:${id}`, () => session.server.org.members(id))
   const work = useLoad(`work:${id}`, () => session.server.org.workload(id))
+  // Asks again when the connection comes back
   useEffect(() => {
+    if (!session.canReach) return
     for (const x of session.orgProjects(id)) void session.loadProgress(x.id)
-  }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, session.canReach]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!org) {
     return (
       <SettingsPage>
@@ -93,8 +96,11 @@ function Overview({ orgId, members, work, workError }: { orgId: string; members?
   const audioFiles = files.filter(({ x }) => x.delivers !== 'text')
   const audioLines = sum(audioFiles.map(({ f }) => f.lines))
   // Percentages wait for every project's numbers (q308)
-  const known = projects.every((x) => session.numbersOf(x.id) === 'known')
-  const pctOr = (a: number, b: number) => (known ? `${pct(a, b)}%` : undefined)
+  const states = projects.map((x) => session.numbersOf(x.id))
+  const known = states.every((x) => x === 'known')
+  // Offline, or a project whose numbers didn't load: a dash and one line saying so, never a skeleton forever
+  const stuck = !known && (!session.canReach || states.includes('failed'))
+  const pctOr = (a: number, b: number) => (known ? `${pct(a, b)}%` : stuck ? '—' : undefined)
   const languages = new Set(projects.map((x) => x.targetLanguage).filter(Boolean))
   const hidden = (session.prefs.hiddenGettingStarted ?? []).includes(orgId)
   const newProject = useRef<BottomSheetRef>(null)
@@ -145,10 +151,11 @@ function Overview({ orgId, members, work, workError }: { orgId: string; members?
           <Big tone="audio" value={pctOr(sum(audioFiles.map(({ f }) => f.approved ?? 0)), audioLines)} label="Audio approved" />
         </View>
       ) : null}
+      {stuck ? <NumbersPending state="failed" bars={0} offline={!session.canReach} /> : null}
 
       <Group label="Projects">
         {projects.map((x) => (
-          <Row key={x.id} title={x.name} sub={projectLine(x, session.filesOf(x.id), work ?? [], now, session.numbersOf(x.id) === 'known')} next onPress={() => router.push({ pathname: '/project/[id]', params: { id: x.id } })} />
+          <Row key={x.id} title={x.name} sub={projectLine(x, session.filesOf(x.id), work ?? [], now, session.numbersOf(x.id), session.canReach)} next onPress={() => router.push({ pathname: '/project/[id]', params: { id: x.id } })} />
         ))}
       </Group>
       {projects.length === 0 ? <Hint>No projects yet.</Hint> : null}
@@ -176,12 +183,12 @@ function Overview({ orgId, members, work, workError }: { orgId: string; members?
   )
 }
 
-function projectLine(x: ProjectSummary, files: { lines: number; validated: number }[], work: OrgWork[], now: number, known: boolean) {
+function projectLine(x: ProjectSummary, files: { lines: number; validated: number }[], work: OrgWork[], now: number, numbers: 'known' | 'loading' | 'failed', online: boolean) {
   const lines = sum(files.map((f) => f.lines))
   const done = pct(sum(files.map((f) => f.validated)), lines)
   const late = work.filter((w) => w.projectId === x.id && w.deadline && Date.parse(w.deadline) < now && w.done < w.total).length
   const due = x.deadline ? `due ${new Date(x.deadline).toLocaleDateString('en', { month: 'short', year: 'numeric' })}` : 'no deadline'
-  return [x.targetLanguage || 'Language not set', known ? `${done}% done` : 'progress loading…', late ? `${late} overdue` : x.paused ? 'paused' : due].join(' · ')
+  return [x.targetLanguage || 'Language not set', numbers === 'known' ? `${done}% done` : numbers === 'failed' || !online ? 'progress not loaded' : 'progress loading…', late ? `${late} overdue` : x.paused ? 'paused' : due].join(' · ')
 }
 
 function OrgComments({ orgId }: { orgId: string }) {

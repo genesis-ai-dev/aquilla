@@ -327,7 +327,7 @@ function ProjectRow({ x, showOrg, onMenu }: { x: ProjectSummary; showOrg: boolea
   const hasNumbers = session.progress[x.id] !== undefined
   useEffect(() => {
     if (!hasNumbers && session.canReach) void session.loadProgress(x.id)
-  }, [hasNumbers, session, x.id])
+  }, [hasNumbers, session, session.canReach, x.id])
   const s = projectNumbers(session.filesOf(x.id))
   const numbers = session.numbersOf(x.id)
   const pct = (a: number) => Math.round((a / Math.max(1, s.n)) * 100)

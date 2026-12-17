@@ -475,6 +475,8 @@ export class SessionStore {
   }
 
   async loadProgress(projectId: string) {
+    // A retry shows the skeleton again rather than the old "didn't load"
+    if (this.progressFailed.delete(projectId)) this.emit()
     try {
       this.progress[projectId] = await this.server.projectFiles(projectId)
       this.progressFailed.delete(projectId)

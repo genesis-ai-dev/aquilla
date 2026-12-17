@@ -31,7 +31,7 @@ export function NumbersPending({ state, bars, offline }: { state: 'loading' | 'f
   if (state === 'failed' || offline)
     return <Text className="font-sans text-sm leading-5 text-muted">{offline ? 'Progress shows when you’re back online' : 'Progress didn’t load. It tries again next time this opens.'}</Text>
   return (
-    <View className="gap-1.5" accessibilityLabel="Getting the progress">
+    <View className="gap-1.5" accessible accessibilityLabel="Getting the progress">
       {Array.from({ length: bars }, (_, i) => (
         <Skeleton key={i} className="h-1.5 rounded-full" />
       ))}

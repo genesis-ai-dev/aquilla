@@ -6,11 +6,15 @@ import type { ReactNode } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Icon } from './Icon'
+import { TitleSkeleton } from './Skeletons'
 
 /** `onTitlePress`: the title is a switcher (Home's organization), shown with a ⌄ beside it. */
-export function TabPage({ title, right, onTitlePress, titleLabel, children }: { title: string; right?: ReactNode; onTitlePress?: () => void; titleLabel?: string; children: ReactNode }) {
+export function TabPage({ title, right, onTitlePress, titleLabel, titleLoading, children }: { title: string; right?: ReactNode; onTitlePress?: () => void; titleLabel?: string; titleLoading?: boolean; children: ReactNode }) {
   const insets = useSafeAreaInsets()
-  const text = onTitlePress ? (
+  // A title that hasn't loaded (Home's organization) is a grey bar, not a made-up name
+  const text = titleLoading ? (
+    <TitleSkeleton />
+  ) : onTitlePress ? (
     // leading keeps descenders (g, y, p) inside the line on every phone font
     <Text className="shrink font-sans text-lg font-bold leading-7 text-foreground" numberOfLines={1}>
       {title}

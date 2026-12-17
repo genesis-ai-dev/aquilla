@@ -24,6 +24,7 @@ import { atLeast, ROLE_LINE, ROLE_NAME, ROLE_ORDER } from '../../../data/server'
 import type { Role } from '../../../data/types'
 import { useAdmin, useSession } from '../../../state/app'
 import { Tick } from '../../../components/choice'
+import { RowsSkeleton } from '../../../components/Skeletons'
 
 type Step = 'member' | 'languages' | 'add' | 'newInvite' | 'invite' | 'newPin' | 'pin'
 
@@ -90,8 +91,9 @@ export default function Members() {
         />
       </Group>
       {x.membersError ? <Hint>{x.membersError}</Hint> : null}
-      {!x.members && admin.loading.has(projectId) ? <Hint>Getting the people in this project…</Hint> : null}
-      {!x.members && !admin.loading.has(projectId) && !x.membersError ? <Hint>{session.canReach ? 'No people loaded yet.' : 'Offline: the list shows once this phone has been online here.'}</Hint> : null}
+      {/* Rows shaped like people until the list comes; never "no people" before it has */}
+      {!x.members && !x.membersError && session.canReach ? <RowsSkeleton rows={4} /> : null}
+      {!x.members && !x.membersError && !session.canReach ? <Hint>Offline: the list shows once this phone has been online here.</Hint> : null}
       {members.length ? (
         <ListGroup>
           {members.map((m) => {

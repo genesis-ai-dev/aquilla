@@ -24,6 +24,7 @@ import { useApp, useSession } from '../../state/app'
 import { openPlace } from '../../state/open'
 import { useIslandSpace } from '../../components/IslandTabs'
 import { holdMenu } from '../../components/hold'
+import { ListStateLine, RowsSkeleton } from '../../components/Skeletons'
 
 const KIND: Record<NoticeKind, { icon: LucideIcon; tone: 'accent' | 'success' | 'audio'; words: string }> = {
   mention: { icon: AtSign, tone: 'accent', words: 'Mentions' },
@@ -85,7 +86,7 @@ export default function Inbox() {
               </Group>
             ) : null}
             <Text className="px-1 font-sans text-sm leading-5 text-muted">
-              {`${show === 'unread' ? 'Unread' : 'Everything'}${kind !== 'any' ? ` · ${KIND[kind].words}` : ''} · ${session.unreadCount} unread`}
+              {`${show === 'unread' ? 'Unread' : 'Everything'}${kind !== 'any' ? ` · ${KIND[kind].words}` : ''}${session.noticesState === 'known' ? ` · ${session.unreadCount} unread` : ''}`}
             </Text>
           </View>
         }
@@ -126,6 +127,10 @@ export default function Inbox() {
           )
         }}
         ListEmptyComponent={
+          // Not "all caught up" before the server has answered
+          session.noticesState !== 'known' ? (
+            session.noticesState === 'loading' ? <View className="px-4"><RowsSkeleton rows={3} /></View> : <ListStateLine state={session.noticesState} what="Notifications" />
+          ) : (
           <View className="items-center gap-3">
             <Empty>{all.length === 0 ? 'You’re all caught up. Mentions, replies and work handed to you show up here.' : 'Nothing here with these filters.'}</Empty>
             {on > 0 ? (
@@ -140,6 +145,7 @@ export default function Inbox() {
               </Button>
             ) : null}
           </View>
+          )
         }
       />
 

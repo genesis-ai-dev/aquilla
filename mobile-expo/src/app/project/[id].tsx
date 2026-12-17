@@ -51,6 +51,7 @@ import { useChoice, useTextEdit } from '../../components/settings/parts'
 import { atLeast } from '../../data/server'
 import { useTextWork } from '../../state/textWork'
 import { holdMenu } from '../../components/hold'
+import { RowsSkeleton } from '../../components/Skeletons'
 
 type Item = { kind: 'group'; key: string; name: string; count: number; closed: boolean } | { kind: 'file'; key: string; fileId: string } | { kind: 'chapter'; key: string; fileId: string; chapterId: string }
 
@@ -147,6 +148,8 @@ export default function Project() {
         </Card>
       ) : null}
       {store && files.length === 0 ? <Hint>This project has no files yet.</Hint> : null}
+      {/* The file list until the project is open on this phone (a download shows its own card) */}
+      {!store && !(open.kind === 'failed' && open.projectId === id) && !(open.kind === 'downloading' && open.projectId === id) ? <RowsSkeleton rows={4} /> : null}
     </View>
   )
 

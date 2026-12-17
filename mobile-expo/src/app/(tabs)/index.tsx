@@ -49,6 +49,7 @@ import { openPlace } from '../../state/open'
 import type { Prefs } from '../../state/session'
 import { useIslandSpace } from '../../components/IslandTabs'
 import { holdMenu } from '../../components/hold'
+import { ContinueSkeleton, ListStateLine, ProjectCardSkeleton, RowsSkeleton } from '../../components/Skeletons'
 
 function greeting() {
   const h = new Date().getHours()
@@ -161,6 +162,7 @@ export default function Home() {
         </Card>
       ) : null}
 
+      {!ql && !first && session.listsState === 'loading' ? <ContinueSkeleton /> : null}
       {!ql && first ? (
         <Card className="gap-0 p-0">
           <Pressable accessibilityRole="button" onPress={() => go(first)} className="gap-1 px-4 pb-1 pt-4 active:opacity-80">
@@ -192,7 +194,9 @@ export default function Home() {
       {!ql ? (
         <View className="gap-2">
           <SectionHead title="Assigned to you" action={assigned.length > 2 ? `All ${assigned.length}` : undefined} onAction={() => sheets.assigned.current?.present()} />
-          {assigned.length ? (
+          {session.assignmentsState !== 'known' ? (
+            session.assignmentsState === 'loading' ? <RowsSkeleton rows={2} /> : <ListStateLine state={session.assignmentsState} what="Assignments" />
+          ) : assigned.length ? (
             <Group>
               {assigned.slice(0, 2).map((a) => (
                 <Row key={a.id} icon={WHAT_ICON[a.what]} badge={WHAT_TONE[a.what]} title={a.title} sub={a.sub} next onPress={() => go(a.to)} />
@@ -234,7 +238,8 @@ export default function Home() {
 
   return (
     <TabPage
-      title={show === 'all' ? 'All organizations' : (org?.name ?? 'No organization yet')}
+      title={show === 'all' ? 'All organizations' : (org?.name ?? (session.listsState === 'known' ? 'No organization yet' : 'Organizations'))}
+      titleLoading={show !== 'all' && !org && session.listsState === 'loading'}
       onTitlePress={() => sheets.org.current?.present()}
       titleLabel="Change organization"
       right={
@@ -268,9 +273,23 @@ export default function Home() {
           />
         )}
         ListEmptyComponent={
-          <Text className="p-8 text-center font-sans text-base leading-6 text-muted">
-            {ql ? `No project matches “${q}”.` : session.isRefreshing ? 'Loading your projects…' : show !== 'org' ? 'No project fits these filters.' : `No projects in ${org?.name ?? 'this organization'} yet.`}
-          </Text>
+          // Until the server has answered: cards shaped like projects, or one line offline (a failed load has the
+          // card above); never "No projects" before it knows
+          !ql && session.listsState !== 'known' ? (
+            session.listsState === 'loading' ? (
+              <View>
+                <ProjectCardSkeleton />
+                <ProjectCardSkeleton />
+                <ProjectCardSkeleton />
+              </View>
+            ) : session.listsState === 'offline' ? (
+              <ListStateLine state="offline" what="Your projects" />
+            ) : null
+          ) : (
+            <Text className="p-8 text-center font-sans text-base leading-6 text-muted">
+              {ql ? `No project matches “${q}”.` : show !== 'org' ? 'No project fits these filters.' : `No projects in ${org?.name ?? 'this organization'} yet.`}
+            </Text>
+          )
         }
         ListFooterComponent={
           session.listsAt && !session.canReach ? (

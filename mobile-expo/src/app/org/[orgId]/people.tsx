@@ -22,6 +22,7 @@ import type { Grant, HistoryEntry } from '../../../data/manage'
 import { atLeast, ROLE_NAME } from '../../../data/server'
 import type { Role } from '../../../data/types'
 import { useSession } from '../../../state/app'
+import { RowsSkeleton } from '../../../components/Skeletons'
 
 export default function OrgPeople() {
   const { orgId } = useLocalSearchParams<{ orgId: string }>()
@@ -115,7 +116,15 @@ export default function OrgPeople() {
             </ListGroup>
           </View>
         )}
-        ListEmptyComponent={<Text className="px-4 py-2 font-sans text-sm leading-5 text-muted">{!members.data && members.loading ? 'Getting the members…' : 'Nobody matches.'}</Text>}
+        ListEmptyComponent={
+          !members.data && members.loading ? (
+            <View className="px-4">
+              <RowsSkeleton rows={4} />
+            </View>
+          ) : (
+            <Text className="px-4 py-2 font-sans text-sm leading-5 text-muted">{!members.data && members.error ? members.error : 'Nobody matches.'}</Text>
+          )
+        }
       />
       {/* Give access sits in the thumb zone */}
       {canInvite ? (

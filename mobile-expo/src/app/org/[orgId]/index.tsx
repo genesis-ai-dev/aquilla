@@ -23,6 +23,7 @@ import type { OrgMember, OrgWork } from '../../../data/org'
 import { atLeast, type ProjectSummary } from '../../../data/server'
 import { useApp, useSession } from '../../../state/app'
 import { openPlace } from '../../../state/open'
+import { ListStateLine, RowsSkeleton } from '../../../components/Skeletons'
 
 type OrgTab = 'overview' | 'comments' | 'mine' | 'archived'
 
@@ -158,7 +159,7 @@ function Overview({ orgId, members, work, workError }: { orgId: string; members?
           <Row key={x.id} title={x.name} sub={projectLine(x, session.filesOf(x.id), work ?? [], now, session.numbersOf(x.id), session.canReach)} next onPress={() => router.push({ pathname: '/project/[id]', params: { id: x.id } })} />
         ))}
       </Group>
-      {projects.length === 0 ? <Hint>No projects yet.</Hint> : null}
+      {projects.length === 0 ? (session.listsState === 'known' ? <Hint>No projects yet.</Hint> : session.listsState === 'loading' ? <RowsSkeleton rows={2} icon={false} /> : <ListStateLine state={session.listsState} what="Projects" />) : null}
 
       <Group label="Team workload">
         {(members ?? []).map((m) => {
@@ -173,7 +174,7 @@ function Overview({ orgId, members, work, workError }: { orgId: string; members?
         </Group>
       ) : null}
       {workError ? <Hint>{workError}</Hint> : null}
-      {!members ? <Hint>Getting the team…</Hint> : null}
+      {!members && !workError ? <RowsSkeleton rows={3} icon={false} /> : null}
       <NewProjectSheet sheetRef={newProject} orgId={orgId} />
       <AssignSheet sheetRef={assign} orgId={orgId} />
       <Group label="Usage this month">
@@ -218,7 +219,7 @@ function OrgComments({ orgId }: { orgId: string }) {
         ))}
       </Group>
       {all.data && open.length === 0 ? <Hint>No open comments. Resolved ones stay in each project’s Comments.</Hint> : null}
-      {!all.data && all.loading ? <Hint>Getting comments…</Hint> : null}
+      {!all.data && all.loading ? <RowsSkeleton rows={3} /> : null}
     </>
   )
 }
@@ -248,7 +249,7 @@ function Mine({ orgId }: { orgId: string }) {
         })}
       </Group>
       {mine.data && mine.data.length === 0 ? <Hint>Nothing is assigned to you here. Work a lead hands you shows here and on Home.</Hint> : null}
-      {!mine.data && mine.loading ? <Hint>Getting your work…</Hint> : null}
+      {!mine.data && mine.loading ? <RowsSkeleton rows={2} /> : null}
     </>
   )
 }

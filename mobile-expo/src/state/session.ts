@@ -84,7 +84,17 @@ type Persisted = {
   kept: Record<string, { meId: string; at: number; bytes: number }>
   prefs: Prefs
   listsAt?: number
+  /** When the server last answered with the assignments, and with the Inbox (notices and invitations). */
+  assignmentsAt?: number
+  noticesAt?: number
 }
+
+/**
+ * Whether a list has come from the server yet (Sam Dec 17: skeletons until it has; never an empty-state sentence
+ * like "Nothing is assigned" before the server answered): 'known' once it has, ever, for this account; until then
+ * 'loading', or 'offline' / 'failed' with one plain line.
+ */
+export type ListState = 'known' | 'loading' | 'offline' | 'failed'
 
 const KEY = 'aquilla.session.v1'
 /** Where "Pretend there is no signal" is kept across a restart (app/state.tsx writes it). */
@@ -173,6 +183,11 @@ export class SessionStore {
       kept: {},
       ...saved,
       prefs: { ...defaultPrefs, ...saved.prefs },
+    }
+    // Saved by a build before these existed: the lists it kept came with the rest
+    if (this.p.listsAt !== undefined) {
+      this.p.assignmentsAt ??= this.p.listsAt
+      this.p.noticesAt ??= this.p.listsAt
     }
     const s = this.p.session
     this.server = s ? makeServer({ identity: s.server === 'sample' ? undefined : s.server, sync: s.syncBase, sample: s.server === 'sample' }) : new SampleServer()
@@ -279,6 +294,26 @@ export class SessionStore {
   }
   get listsAt() {
     return this.p.listsAt
+  }
+  /** A round of reading the lists has ended since the app opened (answered or not). */
+  private refreshedOnce = false
+  /** Known once the server has answered (ever, for this account); offline, or failed once a round ended without it. */
+  private listStateOf(at: number | undefined): ListState {
+    if (at !== undefined) return 'known'
+    if (!this.canReach) return 'offline'
+    return this.isRefreshing || !this.refreshedOnce ? 'loading' : 'failed'
+  }
+  /** Organizations and projects (Home's header and project cards, the organization page). */
+  get listsState(): ListState {
+    return this.listStateOf(this.p.listsAt)
+  }
+  /** Assigned to you. */
+  get assignmentsState(): ListState {
+    return this.listStateOf(this.p.assignmentsAt)
+  }
+  /** The Inbox: notices and invitations. */
+  get noticesState(): ListState {
+    return this.listStateOf(this.p.noticesAt)
   }
   /** Online as far as the phone can tell, and not pretending otherwise. */
   get canReach() {
@@ -408,7 +443,7 @@ export class SessionStore {
     if (!sameAccount) {
       // Another person on this phone: their lists, not the last person's
       this.closeProject()
-      this.p = { ...this.p, orgs: [], projects: [], notices: [], readNotices: [], deletedNotices: [], assignments: [], invitations: [], recent: [], kept: {}, orgId: undefined }
+      this.p = { ...this.p, orgs: [], projects: [], notices: [], readNotices: [], deletedNotices: [], assignments: [], invitations: [], recent: [], kept: {}, orgId: undefined, listsAt: undefined, assignmentsAt: undefined, noticesAt: undefined }
     }
     this.save()
     this.emit()
@@ -448,14 +483,18 @@ export class SessionStore {
       this.save()
       this.emit()
       // The rest can trail behind: none of it holds Home up
+      let inboxOk = true
+      let assignedOk = true
       const [notices, assignments, invitations] = await Promise.all([
-        this.server.notices().catch(() => this.p.notices),
-        this.server.assignments().catch(() => this.p.assignments),
-        this.server.invitations().catch(() => this.p.invitations),
+        this.server.notices().catch(() => ((inboxOk = false), this.p.notices)),
+        this.server.assignments().catch(() => ((assignedOk = false), this.p.assignments)),
+        this.server.invitations().catch(() => ((inboxOk = false), this.p.invitations)),
       ])
       this.p.notices = notices
       this.p.assignments = assignments
       this.p.invitations = invitations
+      if (assignedOk) this.p.assignmentsAt = Date.now()
+      if (inboxOk) this.p.noticesAt = Date.now()
       this.save()
       for (const p of this.orgProjects().slice(0, 12)) void this.loadProgress(p.id)
     } catch (e) {
@@ -466,6 +505,7 @@ export class SessionStore {
       }
     } finally {
       this.isRefreshing = false
+      this.refreshedOnce = true
       this.emit()
       if (this.refreshAgain) {
         this.refreshAgain = false

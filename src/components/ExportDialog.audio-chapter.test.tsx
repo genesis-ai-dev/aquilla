@@ -51,6 +51,7 @@ import { useProjectCells } from "@/hooks/useProjectCells"
 import { exportAudioByChapter } from "@/lib/export/audio-chapter"
 import { exportAudioByCharacter } from "@/lib/export/audio-by-character"
 import { exportAudioPerLine } from "@/lib/export/audio-per-line"
+import { DEFAULT_EXPORT_MEMORY, readExportMemory, writeExportMemory } from "@/lib/export/export-dialog-memory"
 
 const mockDownload = vi.mocked(downloadBlob)
 const mockProjectCells = vi.mocked(useProjectCells)
@@ -158,6 +159,22 @@ describe("chapter audio export (AQU-1201)", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
     await waitFor(() => expect(mockChapter).toHaveBeenCalledTimes(1))
     expect(mockChapter).toHaveBeenCalledWith(expect.objectContaining({ includeChapterHeadings: true }))
+  })
+
+  // AQU-2489 (review, Dec 16): what you see is what you get. A remembered M4A
+  // this browser cannot write shows as today's WAV, and WAV is what is
+  // exported; the memory keeps the M4A for a browser that can write it.
+  it("exports the format the menus show, not a remembered one this browser cannot write", async () => {
+    writeExportMemory("local", "p1", { ...DEFAULT_EXPORT_MEMORY, section: "fold", audioFormat: "m4a-48k-stereo" })
+    render(<ExportDialog {...BASE} />)
+    fireEvent.click(screen.getByText("Export to another format"))
+    fireEvent.click(screen.getByText("Chapter audio"))
+    await waitFor(() => expect(screen.getByTestId("export-audio-format-channels-select")).toBeInTheDocument())
+    expect(screen.getByTestId("export-audio-format").dataset.format).toBe("wav-16-48k-mono")
+    fireEvent.click(screen.getByRole("button", { name: /^Export$/i }))
+    await waitFor(() => expect(mockChapter).toHaveBeenCalledTimes(1))
+    expect(mockChapter).toHaveBeenCalledWith(expect.objectContaining({ format: "wav-16-48k-mono" }))
+    expect(readExportMemory("local", "p1").audioFormat).toBe("m4a-48k-stereo")
   })
 
   it("still exports by-character without going through the stitcher", async () => {

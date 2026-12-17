@@ -83,7 +83,7 @@ import { audioLineLabels } from "@/lib/export/audio-line-labels"
 import type { SkippedClip } from "@/lib/export/as-heard/render"
 import { trackVolumeOverrides, withTrackVolumes } from "@/lib/audio/track-volume"
 import { monoMeterHeldCount, withMonoLoudness } from "@/lib/export/mono-loudness"
-import { AudioFormatOption, DEFAULT_EXPORT_AUDIO_FORMAT } from "./AudioFormatOption"
+import { AudioFormatOption, DEFAULT_EXPORT_AUDIO_FORMAT, shownAudioFormat, useOfferedAudioFormats } from "./AudioFormatOption"
 import { MonoLoudnessOption } from "@/components/MonoLoudnessOption"
 import { EpisodeExportOptions } from "@/components/EpisodeExportOptions"
 import { downloadSourceFile, downloadProjectZip, fetchSourceSidecar, fetchRemovedCells } from "@/lib/sync/source-export"
@@ -854,6 +854,12 @@ export function ExportDialog({
   const [monoLoudness, setMonoLoudness] = useState<ExportDialogMemory["monoLoudness"]>("heard")
   // AQU-2489 (Sam, Nov 9, q13 and q22): the joined audio exports' file format.
   const [audioFormat, setAudioFormat] = useState<string>(DEFAULT_EXPORT_AUDIO_FORMAT)
+  // The saved id, resolved once against what this browser can write: the
+  // menus show it and every audio export writes it, so a remembered M4A this
+  // browser cannot write (or an id no longer offered) is today's WAV in both.
+  // The memory keeps the saved id until the person changes it.
+  const offeredFormats = useOfferedAudioFormats(open)
+  const exportAudioFormat = shownAudioFormat(offeredFormats, audioFormat).id
   const [episodeLayout, setEpisodeLayout] = useState<ExportDialogMemory["episodeLayout"]>("timed")
   // AQU-2811: the last full-episode preview, as an object URL. Dropped (and
   // revoked) on close and when the layout changes, so what plays is never an
@@ -1698,10 +1704,10 @@ export function ExportDialog({
         ? estimateEpisodeExport({
             cells: audioLineCells, settings: ttsSettings, resolveName: resolveCharacterName,
             timing: exportTiming, tracks: exportTracks, clockLengthSec: exportClockSec, ...audioApproval,
-            format: audioFormat,
+            format: exportAudioFormat,
           })
         : { clips: 0, durationSec: 0, bytes: 0, exportSec: 0 },
-    [open, audioFormat, audioLineCells, ttsSettings, resolveCharacterName, exportTiming, exportTracks, exportClockSec, audioApproval.onlyApproved, audioApproval.approvalsNeeded],
+    [open, exportAudioFormat, audioLineCells, ttsSettings, resolveCharacterName, exportTiming, exportTracks, exportClockSec, audioApproval.onlyApproved, audioApproval.approvalsNeeded],
   )
   /** "One file, about 52 minutes long (300 MB). Preparing it usually takes about 5 minutes." */
   const episodeEstimateText =
@@ -2103,7 +2109,7 @@ export function ExportDialog({
           fetchBytes: ({ projectId: pid, fileId, audioId, ext }) =>
             fetchCellAudio({ projectId: pid, fileId, audioId, ext, getSyncToken }),
           decode: decodeToMono48k,
-          format: audioFormat,
+          format: exportAudioFormat,
           onProgress: (d, tot) => {
             setStatus({ kind: "busy", msg: t("importExport.status.decodingCount", { done: d, total: tot }) })
             // Throttled to whole percentage points: an episode has hundreds of
@@ -2329,7 +2335,7 @@ export function ExportDialog({
           fetchBytes: ({ projectId: pid, fileId, audioId, ext }) =>
             fetchCellAudio({ projectId: pid, fileId, audioId, ext, getSyncToken }),
           decode: decodeToMono48k,
-          format: audioFormat,
+          format: exportAudioFormat,
           includeChapterHeadings,
           onProgress: (d, tot) =>
             setStatus({ kind: "busy", msg: t("importExport.status.decodingCount", { done: d, total: tot }) }),
@@ -3243,7 +3249,7 @@ export function ExportDialog({
                   </label>
                 ))}
               </RadioGroup>
-              {audioMode === "audio-by-line" ? renderLineFormatOption() : <AudioFormatOption value={audioFormat} onChange={setAudioFormat} />}
+              {audioMode === "audio-by-line" ? renderLineFormatOption() : <AudioFormatOption formats={offeredFormats} value={audioFormat} onChange={setAudioFormat} />}
               <MonoLoudnessOption value={monoLoudness} onChange={setMonoLoudness} heldCount={monoHeldCount} />
               {audioMode === "audio-episode" && renderEpisodeEstimate()}
               {/* The preview belongs WITH the button that acts on it. */}
@@ -3729,7 +3735,7 @@ export function ExportDialog({
           && effectiveScope === "file" && renderLineFormatOption()}
         {!isDubbingFile && (format === "audio-by-character" || format === "audio-episode" || format === "audio-chapter")
           // i18n-exempt "file" is an ExportScope tag, not copy
-          && effectiveScope === "file" && <AudioFormatOption value={audioFormat} onChange={setAudioFormat} />}
+          && effectiveScope === "file" && <AudioFormatOption formats={offeredFormats} value={audioFormat} onChange={setAudioFormat} />}
         {!isDubbingFile && (format === "audio-by-character" || format === "audio-episode" || format === "audio-by-line" || format === "audio-chapter")
           // i18n-exempt "file" is an ExportScope tag, not copy
           && effectiveScope === "file" && <MonoLoudnessOption value={monoLoudness} onChange={setMonoLoudness} heldCount={monoHeldCount} />}

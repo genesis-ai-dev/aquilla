@@ -3,8 +3,8 @@
 // 96 kbit/s mono and 128 or 192 kbit/s stereo, each at 48 or 44.1 kHz, its
 // encoder loaded only when an MP3 is exported; M4A where this browser can
 // write it. The list comes from the format module (lib/export/audio-format),
-// loaded when the Audio section opens, so the module stays out of the
-// window's own bundle; until then the one format is today's WAV.
+// loaded when the window opens, so the module stays out of the window's own
+// bundle; until then the one format is today's WAV.
 //
 // AQU-2489 (Sam, Dec 16: "WAV formats looks horrible"): not one menu of
 // eighteen spec lines any more, but a Format menu (WAV, MP3, M4A) and beside
@@ -52,10 +52,48 @@ export async function offeredAudioFormats(): Promise<OfferedAudioFormat[]> {
     .map((f) => ({ id: f.id, name: f.name, container: f.format.container, format: f.format, notes: f.notes }))
 }
 
+/** The one format on offer before the list has loaded: today's WAV. */
+const BEFORE_LOADED: readonly OfferedAudioFormat[] = [
+  { id: DEFAULT_EXPORT_AUDIO_FORMAT, name: "WAV", container: "wav", format: DEFAULT_FORMAT, notes: [] },
+]
+
+/**
+ * The formats on offer, loaded once `load` is true (the Export window loads
+ * them when it opens); null until then, and if the format module fails to load.
+ */
+export function useOfferedAudioFormats(load: boolean): readonly OfferedAudioFormat[] | null {
+  const [formats, setFormats] = useState<OfferedAudioFormat[] | null>(null)
+  useEffect(() => {
+    if (!load) return
+    let live = true
+    offeredAudioFormats().then((f) => { if (live) setFormats(f) }, () => { if (live) setFormats(null) })
+    return () => { live = false }
+  }, [load])
+  return formats
+}
+
+/**
+ * The format the Export window shows AND exports for a saved id: that id where
+ * it is on offer, otherwise today's WAV (a remembered M4A on a browser that
+ * cannot write it; an id no longer offered). What you see is what you get.
+ * The saved id itself is left alone, so the M4A comes back on a browser that
+ * can write it.
+ */
+export function shownAudioFormat(formats: readonly OfferedAudioFormat[] | null, value: string): OfferedAudioFormat {
+  const list = formats ?? BEFORE_LOADED
+  return list.find((f) => f.id === value) ?? list.find((f) => f.id === DEFAULT_EXPORT_AUDIO_FORMAT) ?? list[0] ?? BEFORE_LOADED[0]
+}
+
 /** The Format menu's words: file kinds, the same in every language. */
 const CONTAINER_NAMES: Record<AudioContainer, string> = { wav: "WAV", mp3: "MP3", m4a: "M4A" }
 
-export function AudioFormatOption({ value, onChange }: {
+/**
+ * The Format menu and its settings' menus. `formats` is the dialog's list
+ * (useOfferedAudioFormats), so the dialog exports exactly what this shows:
+ * both read `shownAudioFormat(formats, value)`.
+ */
+export function AudioFormatOption({ formats, value, onChange }: {
+  formats: readonly OfferedAudioFormat[] | null
   value: string
   onChange(next: string): void
 }) {
@@ -63,18 +101,8 @@ export function AudioFormatOption({ value, onChange }: {
   const { locale } = useI18n()
   const [open, toggle] = useInfoOpen()
   const baseId = useId()
-  const [formats, setFormats] = useState<OfferedAudioFormat[] | null>(null)
-  useEffect(() => {
-    let live = true
-    offeredAudioFormats().then((f) => { if (live) setFormats(f) }, () => { if (live) setFormats(null) })
-    return () => { live = false }
-  }, [])
-  const list: OfferedAudioFormat[] = formats ?? [
-    { id: DEFAULT_EXPORT_AUDIO_FORMAT, name: "WAV", container: "wav", format: DEFAULT_FORMAT, notes: [] },
-  ]
-  // A remembered format this browser cannot write (an M4A, on another
-  // browser) is today's WAV here; the memory keeps the person's choice.
-  const chosen = list.find((f) => f.id === value) ?? list.find((f) => f.id === DEFAULT_EXPORT_AUDIO_FORMAT) ?? list[0]
+  const list = formats ?? BEFORE_LOADED
+  const chosen = shownAudioFormat(formats, value)
   const containers = offeredContainers(list)
   const parts = shownParts(list, chosen)
   const hasNotes = chosen.notes.length > 0

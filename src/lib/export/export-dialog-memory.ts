@@ -18,6 +18,7 @@
 // build has to fall back to the default rather than select a format that is no
 // longer offered, or open a section that no longer renders.
 
+import { audioFormatById } from "@/lib/export/audio-format/formats"
 import { EPISODE_LAYOUTS, type EpisodeLayout } from "@/lib/export/episode-overrun"
 
 const STORAGE_KEY = "aq.exportdlg.v1"
@@ -148,7 +149,9 @@ export function normalizeExportMemory(raw: unknown): ExportDialogMemory {
     monoLoudness: oneOf(v.monoLoudness, MONO_LOUDNESS, DEFAULT_EXPORT_MEMORY.monoLoudness),
     episodeLayout: oneOf(v.episodeLayout, EPISODE_LAYOUTS, DEFAULT_EXPORT_MEMORY.episodeLayout),
     lineSessionFiles: bool(v.lineSessionFiles, false),
-    audioFormat: typeof v.audioFormat === "string" && /^(wav|mp3|m4a)-[a-z0-9-]+$/.test(v.audioFormat)
+    // Only an id the format module knows; whether this browser can write it
+    // is the dialog's call (shownAudioFormat), and an M4A stays remembered.
+    audioFormat: typeof v.audioFormat === "string" && audioFormatById(v.audioFormat)
       ? v.audioFormat
       : DEFAULT_EXPORT_MEMORY.audioFormat,
   }

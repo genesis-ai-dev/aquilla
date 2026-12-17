@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest"
 import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useState } from "react"
-import { AudioFormatOption, offeredAudioFormats } from "./AudioFormatOption"
+import { AudioFormatOption, offeredAudioFormats, shownAudioFormat, useOfferedAudioFormats } from "./AudioFormatOption"
 import { normalizeExportMemory } from "@/lib/export/export-dialog-memory"
 
 describe("the Export window's formats", () => {
@@ -25,8 +25,11 @@ describe("the Export window's formats", () => {
     expect((await offeredAudioFormats()).some((f) => f.container === "m4a")).toBe(false)
   })
 
-  it("remembers the chosen format, and falls back to today's WAV for anything else", () => {
+  it("remembers the chosen format (an M4A too), and falls back to today's WAV for anything else", () => {
     expect(normalizeExportMemory({ audioFormat: "mp3-64-48k-mono" }).audioFormat).toBe("mp3-64-48k-mono")
+    expect(normalizeExportMemory({ audioFormat: "m4a-48k-stereo" }).audioFormat).toBe("m4a-48k-stereo")
+    // The right shape, but no such format.
+    expect(normalizeExportMemory({ audioFormat: "wav-32-96k-mono" }).audioFormat).toBe("wav-16-48k-mono")
     expect(normalizeExportMemory({ audioFormat: 7 }).audioFormat).toBe("wav-16-48k-mono")
     expect(normalizeExportMemory({}).audioFormat).toBe("wav-16-48k-mono")
   })
@@ -34,7 +37,8 @@ describe("the Export window's formats", () => {
 
 function Harness({ initial, onChange }: { initial: string; onChange?: (id: string) => void }) {
   const [v, setV] = useState(initial)
-  return <AudioFormatOption value={v} onChange={(n) => { setV(n); onChange?.(n) }} />
+  const formats = useOfferedAudioFormats(true)
+  return <AudioFormatOption formats={formats} value={v} onChange={(n) => { setV(n); onChange?.(n) }} />
 }
 
 const triggerText = (testId: string) => screen.getByTestId(testId).textContent ?? ""
@@ -74,7 +78,11 @@ describe("the Format menu and its settings' menus (AQU-2489, Dec 16)", () => {
     expect(screen.getByTestId("export-audio-format-info").textContent).toContain("very slightly quieter")
   })
 
-  it("shows a remembered M4A this browser cannot write as today's WAV, and leaves the memory alone", async () => {
+  // What you see is what you get: the dialog exports shownAudioFormat too.
+  it("shows AND exports a remembered M4A this browser cannot write as today's WAV, and leaves the memory alone", async () => {
+    const offered = await offeredAudioFormats()
+    expect(shownAudioFormat(offered, "m4a-48k-stereo").id).toBe("wav-16-48k-mono")
+    expect(shownAudioFormat(offered, "mp3-64-48k-mono").id).toBe("mp3-64-48k-mono")
     const onChange = vi.fn()
     render(<Harness initial="m4a-48k-stereo" onChange={onChange} />)
     await loaded("wav-16-48k-mono")

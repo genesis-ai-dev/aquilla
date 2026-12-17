@@ -176,8 +176,6 @@ export const pa: Catalog = {
   "nav.workspaceActions.completeAll.confirmLabel": "ਸਭ ਦਾ ਖਰੜਾ",
   "nav.workspaceActions.batchValidate.label": "ਲਿਖਤ ਦੀ ਬੈਚ ਤਸਦੀਕ…",
   "nav.workspaceActions.batchValidateAudio.label": "ਆਡੀਓ ਦੀ ਬੈਚ ਤਸਦੀਕ…",
-  "nav.workspaceActions.batchValidateAudio.title": "ਇਸ ਫ਼ਾਈਲ ਦੀ ਹਰ ਟੇਕ ਦੀ ਤਸਦੀਕ ਕਰਨੀ ਹੈ?",
-  "nav.workspaceActions.batchValidateAudio.description": {"forms":{"one":"{takes} ਟੇਕ ਉੱਤੇ ਤੁਹਾਡੀ ਤਸਦੀਕ ਜੋੜਦਾ ਹੈ ਜਿਸ ਉੱਤੇ ਤੁਸੀਂ ਅਜੇ ਦਸਤਖ਼ਤ ਨਹੀਂ ਕੀਤੇ. ਬਣਾਈਆਂ ਆਵਾਜ਼ਾਂ ਛੱਡ ਦਿੱਤੀਆਂ ਜਾਂਦੀਆਂ ਹਨ.","other":"{takes} ਟੇਕਾਂ ਉੱਤੇ ਤੁਹਾਡੀ ਤਸਦੀਕ ਜੋੜਦਾ ਹੈ ਜਿਨ੍ਹਾਂ ਉੱਤੇ ਤੁਸੀਂ ਅਜੇ ਦਸਤਖ਼ਤ ਨਹੀਂ ਕੀਤੇ. ਬਣਾਈਆਂ ਆਵਾਜ਼ਾਂ ਛੱਡ ਦਿੱਤੀਆਂ ਜਾਂਦੀਆਂ ਹਨ."},"countVar":"takes"},
   "nav.workspaceActions.batchValidate.title": "ਲਿਖਤ ਦੀ ਬੈਚ ਤਸਦੀਕ",
   "nav.workspaceActions.batchValidate.willValidate": {"forms":{"one":"ਇਹ ਤੁਹਾਡੇ ਨਾਮ ਹੇਠ {count} ਯੋਗ ਸੈੱਲ ਦੀ ਤਸਦੀਕ ਕਰਦਾ ਹੈ — ਉਹ ਪੱਕੀ ਲਿਖਤ ਜਿਸ ਉੱਤੇ ਤੁਸੀਂ ਅਜੇ ਦਸਤਖ਼ਤ ਨਹੀਂ ਕੀਤੇ.","other":"ਇਹ ਤੁਹਾਡੇ ਨਾਮ ਹੇਠ {count} ਯੋਗ ਸੈੱਲਾਂ ਦੀ ਤਸਦੀਕ ਕਰਦਾ ਹੈ — ਉਹ ਪੱਕੀ ਲਿਖਤ ਜਿਸ ਉੱਤੇ ਤੁਸੀਂ ਅਜੇ ਦਸਤਖ਼ਤ ਨਹੀਂ ਕੀਤੇ."},"countVar":"count"},
   "nav.workspaceActions.batchValidate.nothingToValidate": "ਇਸ ਫ਼ਾਈਲ ਵਿੱਚ ਇਸ ਵੇਲੇ ਕੁਝ ਵੀ ਬੈਚ-ਤਸਦੀਕ ਨਹੀਂ ਹੋ ਸਕਦਾ.",

@@ -175,6 +175,11 @@ const UNCOVERED: Record<string, string> = {
   project_tools: "never granted to app_runtime (tools prototype)",
   project_tool_versions: "never granted to app_runtime (tools prototype)",
   project_tool_grants: "never granted to app_runtime (tools prototype)",
+  // 0230 (org-level files): direct project assignments for org_file_nodes.
+  // Same blanket reason as other new tables: never granted to app_runtime, so
+  // a policy written `TO app_runtime` would be inert. Read and written only
+  // through auth-worker/src/routes/org-files.ts after org/project role checks.
+  org_file_project_uses: "never granted to app_runtime",
 }
 
 describe("RLS coverage over project-scoped tables", () => {

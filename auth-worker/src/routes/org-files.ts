@@ -26,7 +26,7 @@ import {
   type OrgFilesPayload,
 } from "../../../shared/org-files"
 import { authMiddleware, type AuthHonoEnv } from "../middleware/auth"
-import { orgLevelWithoutUnelevatedAdmin } from "../services/elevation-gate"
+import { orgLevelWithoutUnelevatedAdmin, roleWithoutUnelevatedAdmin } from "../services/elevation-gate"
 import { getEffectiveOrgRole } from "../services/org-permissions"
 import { resolveProjectRoles } from "../services/project-permissions"
 import { ROLE } from "../types"
@@ -231,7 +231,10 @@ async function resolveViewerAccess(
   )
   const leadIds = new Set<string>()
   for (const project of projects) {
-    if ((roles.get(project.id)?.level ?? 0) >= ROLE.PROJECT_LEAD) {
+    const resolved = roles.get(project.id)
+    if (!resolved) continue
+    const effective = await roleWithoutUnelevatedAdmin(c, viewer, project.id, resolved)
+    if ((effective?.level ?? 0) >= ROLE.PROJECT_LEAD) {
       leadIds.add(project.id)
     }
   }

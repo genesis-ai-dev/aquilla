@@ -14,10 +14,7 @@ CREATE TABLE IF NOT EXISTS org_file_nodes (
     parent_id          TEXT,
     kind               TEXT NOT NULL CHECK (kind IN ('folder', 'file')),
     name               TEXT NOT NULL,
-    source_provider    TEXT CHECK (
-        source_provider IS NULL OR
-        source_provider IN ('google_drive', 'dropbox', 'box', 'local_folder')
-    ),
+    source_provider    TEXT CHECK (source_provider IS NULL OR source_provider IN ('google_drive', 'dropbox', 'box', 'local_folder')),
     source_external_id TEXT,
     source_status      TEXT NOT NULL DEFAULT 'connected' CHECK (source_status IN ('connected', 'lost')),
     save_back          BOOLEAN NOT NULL DEFAULT TRUE,

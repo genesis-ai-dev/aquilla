@@ -26,6 +26,7 @@ export const NEON_TARGET_COMMANDS = [
   "backfill-activity",
   "backfill-book-codes",
   "backfill-file-kinds",
+  "repair-codex-migration",
   "backfill-lanes",
   "backfill-lane-batch",
   "repair-lane-grants",
@@ -56,6 +57,8 @@ export function scriptFor(command: NeonTargetCommand): string {
   if (command === "backfill-book-codes") return "scripts/neon-backfill-book-codes.ts"
   // AQU-2211: give files the Codex migrator stamped `codex` the type they had in Codex.
   if (command === "backfill-file-kinds") return "scripts/neon-backfill-file-kinds.ts"
+  // Name, film and lane languages for Codex projects migrated before the migration set them.
+  if (command === "repair-codex-migration") return "scripts/neon-repair-codex-migration.ts"
   if (command === "backfill-lanes") return "scripts/neon-backfill-lanes.ts"
   if (command === "backfill-lane-batch") return "scripts/neon-backfill-lane-batch.ts"
   if (command === "repair-lane-grants") return "scripts/neon-repair-lane-grants.ts"
@@ -103,6 +106,7 @@ export function childArgs(command: NeonTargetCommand, passthrough: readonly stri
     command === "explicit-lane-grants" ||
     command === "repair-creator-owner-grants" ||
     command === "repair-cell-metadata" ||
+    command === "repair-codex-migration" ||
     command === "prune-phantom-voices" ||
     command === "fold-cast-by-character" ||
     command === "dub-conversion" ||

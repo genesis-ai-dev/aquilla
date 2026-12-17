@@ -102,6 +102,14 @@ function EditorBody() {
   const editingBy = ed.lockedBy
   const locked = ed.locked
   const canEdit = ed.canEdit
+  // Who validated these words, while the words are still the validated ones
+  const validatedBy =
+    !isSource && line && line.validations.length > 0 && text === line.target
+      ? (() => {
+          const names = line.validations.map((v) => (v.by === store.me.id ? 'you' : (store.person(v.by)?.name ?? v.by)))
+          return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+        })()
+      : undefined
   const go = (delta: number) => {
     const next = lines[at + delta]
     if (!next) return
@@ -267,6 +275,10 @@ function EditorBody() {
           <Text className="font-sans text-sm font-medium leading-5 text-muted">{`${file.targetLanguage} translation`}</Text>
           {editingBy ? (
             <Text className="shrink font-sans text-sm leading-5 text-warning" numberOfLines={1}>{`${editingBy} is editing this line`}</Text>
+          ) : validatedBy ? (
+            // q316 (Sam Dec 17): a quiet "Validated by Carol" while the words are as validated; changing them takes the
+            // validation off (the store clears it with the change), so this line goes as soon as they type
+            <Text className="shrink font-sans text-sm leading-5 text-success" numberOfLines={1}>{`Validated by ${validatedBy}`}</Text>
           ) : (
             <Text className={`font-sans text-sm leading-5 ${store.can('editTranslation') && storageKept ? 'text-success' : 'text-muted'}`}>{!store.can('editTranslation') ? 'Read only' : storageKept ? 'Saved' : 'Kept until the app closes'}</Text>
           )}

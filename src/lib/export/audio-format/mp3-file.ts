@@ -262,7 +262,7 @@ export function mp3InfoFrame(stream: Mp3Stream, counts: Mp3Counts | null): SinkB
  */
 export function id3v2TitleTag(title: string): SinkBytes | null {
   // A NUL ends a text frame early in some readers; nothing else is changed.
-  const text = title.replace(/\u0000/g, "")
+  const text = title.split("\u0000").join("")
   if (text.trim().length === 0) return null
   // Encoding 1 (UTF-16 with a byte-order mark), the mark (little-endian),
   // then the text; no terminator, which 2.3 does not need for one string.

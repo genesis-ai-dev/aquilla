@@ -63,7 +63,7 @@ export function formatStationTimeMs(x: number, fine = false): string {
   u -= m * 60 * scale
   const s = Math.floor(u / scale)
   const frac = String(u - s * scale).padStart(digits, "0")
-  const body = fine ? `${frac.slice(0, 3)} ${frac.slice(3)}` : frac
+  const body = fine ? `${frac.slice(0, 3)}\u2009${frac.slice(3)}` : frac
   return `${m}:${String(s).padStart(2, "0")}.${body}`
 }
 

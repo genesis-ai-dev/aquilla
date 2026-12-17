@@ -607,9 +607,9 @@ export function parseMp3(bytes: Uint8Array): ParsedMp3 {
       const flags = fv.getUint32(p + 4)
       info = { tag, flags }
       p += 8
-      if (flags & 1) (info.frames = fv.getUint32(p)), (p += 4)
-      if (flags & 2) (info.bytes = fv.getUint32(p)), (p += 4)
-      if (flags & 4) (info.toc = [...first.bytes.subarray(p, p + 100)]), (p += 100)
+      if (flags & 1) { info.frames = fv.getUint32(p); p += 4 }
+      if (flags & 2) { info.bytes = fv.getUint32(p); p += 4 }
+      if (flags & 4) { info.toc = [...first.bytes.subarray(p, p + 100)]; p += 100 }
       if (flags & 8) {
         info.quality = fv.getUint32(p)
         p += 4

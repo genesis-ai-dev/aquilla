@@ -12,6 +12,7 @@ import {
   orgPath,
   orgOverviewPath,
   orgProjectsPath,
+  orgFilesPath,
   parseOrgPath,
   ALL_ORGS_PARAM,
 } from "@/lib/navigation/org-paths"
@@ -169,6 +170,16 @@ export const OrgSidebar = memo(function OrgSidebar({ loading = false }: { loadin
               <NavIcon icon={NAV_PAGE_ICONS.projects} />
               {t("nav.projects")}
             </OrgNavLink>
+            {isAdmin && (
+              <OrgNavLink
+                to={orgFilesPath(activeOrgId)}
+                className={link}
+                data-tour="nav-files"
+              >
+                <NavIcon icon={NAV_PAGE_ICONS.files} />
+                {t("nav.dock.filesTab")}
+              </OrgNavLink>
+            )}
           </>
         ) : (
           // All organizations: single portfolio home (OrgHome). There is no

@@ -73,6 +73,10 @@ export function useThemeMode(): ThemeModeContextValue {
   return ctx
 }
 
+export function useThemeModeOptional(): ThemeModeContextValue | null {
+  return useContext(ThemeModeContext)
+}
+
 export function ThemeToggle({ className }: { className?: string }) {
   const { mode, resolved, setMode } = useThemeMode()
   const next: ThemeMode = mode === "light" ? "dark" : mode === "dark" ? "system" : "light"

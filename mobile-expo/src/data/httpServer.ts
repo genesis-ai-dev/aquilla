@@ -68,7 +68,7 @@ type PullScratch = { cells: ServerState['cells']; cursors: ServerState['cursors'
 
 type SyncTokenCache = Map<string, { token: string; until: number }>
 
-type WireProject = {
+export type WireProject = {
   id: string
   name: string
   orgId: number | string | null
@@ -745,7 +745,7 @@ export function placeholderFile(f: WireFile): FileInfo {
   }
 }
 
-function projectFromWire(p: WireProject): ProjectSummary {
+export function projectFromWire(p: WireProject): ProjectSummary {
   const files = p.files ?? []
   const lang = files.find((f) => f.declaredTargetLanguage)?.declaredTargetLanguage ?? ''
   const src = files.find((f) => f.declaredSourceLanguage)?.declaredSourceLanguage ?? ''
@@ -762,7 +762,7 @@ function projectFromWire(p: WireProject): ProjectSummary {
     paused: p.isActive === false,
     managerName: typeof p.pm === 'string' ? p.pm : (p.pm?.username ?? undefined),
     deadline: p.deadline ?? undefined,
-    files: files.map((f) => ({ id: f.id, name: f.name, lines: f.cellCount ?? 0, validated: 0, translated: 0, group: groupOf(f.name), kind: 'document' as const })),
+    files: files.map((f) => ({ id: f.id, name: f.name, lines: f.cellCount ?? 0, validated: 0, translated: 0, group: groupOf(f.name), kind: 'document' as const, counted: false })),
   }
 }
 

@@ -34,7 +34,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { Icon, IconBadge } from '../../components/Icon'
-import { ProgressBar, projectNumbers } from '../../components/ProgressBar'
+import { NumbersPending, ProgressBar, projectNumbers } from '../../components/ProgressBar'
 import { useRealRefresh } from '../../components/refresh'
 import { Group, Hint, Row, SwitchRow } from '../../components/rows'
 import { Sheet } from '../../components/Sheet'
@@ -254,9 +254,15 @@ export default function Project() {
 function ProjectBars({ projectId }: { projectId: string }) {
   const session = useSession()
   const x = session.projectById(projectId)
+  const numbers = session.numbersOf(projectId)
+  // A project opened straight from Recent or a link asks for its numbers here
+  useEffect(() => {
+    if (numbers !== 'known' && session.canReach) void session.loadProgress(projectId)
+  }, [numbers === 'known', session.canReach, session, projectId])
   if (!x) return null
   const s = projectNumbers(session.filesOf(projectId))
   const pct = (a: number) => Math.round((a / Math.max(1, s.n)) * 100)
+  if (numbers !== 'known') return <NumbersPending state={numbers} bars={x.delivers === 'both' ? 2 : 1} offline={!session.canReach} />
   return (
     <View className="gap-1.5">
       {x.delivers !== 'audio' ? <ProgressBar done={s.v} waiting={s.t - s.v} total={s.n} /> : null}

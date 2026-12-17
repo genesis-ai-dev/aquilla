@@ -32,7 +32,7 @@ import { Pressable, Text, View } from 'react-native'
 import { CheckList, Dropdown } from '../../components/choice'
 import { CloseButton } from '../../components/CloseButton'
 import { Icon } from '../../components/Icon'
-import { ProgressBar, projectNumbers } from '../../components/ProgressBar'
+import { NumbersPending, ProgressBar, projectNumbers } from '../../components/ProgressBar'
 import { usePullRefresh } from '../../components/refresh'
 import { Group, GroupLabel, Hint, Row, SwitchRow } from '../../components/rows'
 import { TabPage } from '../../components/Screen'
@@ -326,6 +326,7 @@ function ProjectRow({ x, showOrg, onMenu }: { x: ProjectSummary; showOrg: boolea
     if (!hasNumbers && session.canReach) void session.loadProgress(x.id)
   }, [hasNumbers, session, x.id])
   const s = projectNumbers(session.filesOf(x.id))
+  const numbers = session.numbersOf(x.id)
   const pct = (a: number) => Math.round((a / Math.max(1, s.n)) * 100)
   const kept = session.isKept(x.id)
   const open = session.open
@@ -352,14 +353,22 @@ function ProjectRow({ x, showOrg, onMenu }: { x: ProjectSummary; showOrg: boolea
             </Text>
           </View>
         ) : null}
-        <View className="mt-2 gap-1.5">
-          {x.delivers !== 'audio' ? <ProgressBar done={s.v} waiting={s.t - s.v} total={s.n} /> : null}
-          {x.delivers !== 'text' ? <ProgressBar done={s.aok} waiting={s.rec - s.aok} total={s.n} audio /> : null}
-        </View>
-        <View className="mt-1.5 flex-row flex-wrap gap-x-3">
-          {x.delivers !== 'audio' ? <Text className="font-sans text-sm font-semibold leading-5 text-accent">{`Text ${pct(s.v)}% validated`}</Text> : null}
-          {x.delivers !== 'text' ? <Text className="font-sans text-sm font-semibold leading-5 text-audio">{`Recordings ${pct(s.aok)}% approved`}</Text> : null}
-        </View>
+        {numbers !== 'known' ? (
+          <View className="mt-2">
+            <NumbersPending state={numbers} bars={x.delivers === 'both' ? 2 : 1} offline={!session.canReach} />
+          </View>
+        ) : (
+          <>
+            <View className="mt-2 gap-1.5">
+              {x.delivers !== 'audio' ? <ProgressBar done={s.v} waiting={s.t - s.v} total={s.n} /> : null}
+              {x.delivers !== 'text' ? <ProgressBar done={s.aok} waiting={s.rec - s.aok} total={s.n} audio /> : null}
+            </View>
+            <View className="mt-1.5 flex-row flex-wrap gap-x-3">
+              {x.delivers !== 'audio' ? <Text className="font-sans text-sm font-semibold leading-5 text-accent">{`Text ${pct(s.v)}% validated`}</Text> : null}
+              {x.delivers !== 'text' ? <Text className="font-sans text-sm font-semibold leading-5 text-audio">{`Recordings ${pct(s.aok)}% approved`}</Text> : null}
+            </View>
+          </>
+        )}
       </Pressable>
     </View>
   )

@@ -4,7 +4,7 @@
 // views (Overview, Comments, Mine, Archived) are HeroUI Tabs. Logic as the NitroUI app's OrgScreen.
 
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
-import { Button, Card, Tabs, type BottomSheetRef } from 'heroui-native'
+import { Button, Card, Tabs, type BottomSheetRef, Skeleton } from 'heroui-native'
 import { AssignSheet } from '../../../components/manage/AssignSheet'
 import { NewProjectSheet } from '../../../components/manage/MakeSheets'
 import { CloseButton } from '../../../components/CloseButton'
@@ -74,10 +74,11 @@ export default function Organization() {
   )
 }
 
-function Big({ value, label, tone }: { value: string; label: string; tone?: 'text' | 'audio' }) {
+/** One overview number; `value` undefined while it isn't known yet shows a skeleton, never 0% (q308). */
+function Big({ value, label, tone }: { value?: string; label: string; tone?: 'text' | 'audio' }) {
   return (
     <Card className="min-h-20 flex-1 gap-0.5 px-4 py-3">
-      <Text className={`font-serif-strong text-[28px] leading-10 ${tone === 'audio' ? 'text-progress-audio-validated' : tone === 'text' ? 'text-progress-text-validated' : 'text-foreground'}`}>{value}</Text>
+      {value === undefined ? <Skeleton className="my-1.5 h-7 w-16 rounded-md" /> : <Text className={`font-serif-strong text-[28px] leading-10 ${tone === 'audio' ? 'text-progress-audio-validated' : tone === 'text' ? 'text-progress-text-validated' : 'text-foreground'}`}>{value}</Text>}
       <Text className="font-sans text-sm leading-5 text-muted">{label}</Text>
     </Card>
   )
@@ -91,6 +92,9 @@ function Overview({ orgId, members, work, workError }: { orgId: string; members?
   const lines = sum(files.map(({ f }) => f.lines))
   const audioFiles = files.filter(({ x }) => x.delivers !== 'text')
   const audioLines = sum(audioFiles.map(({ f }) => f.lines))
+  // Percentages wait for every project's numbers (q308)
+  const known = projects.every((x) => session.numbersOf(x.id) === 'known')
+  const pctOr = (a: number, b: number) => (known ? `${pct(a, b)}%` : undefined)
   const languages = new Set(projects.map((x) => x.targetLanguage).filter(Boolean))
   const hidden = (session.prefs.hiddenGettingStarted ?? []).includes(orgId)
   const newProject = useRef<BottomSheetRef>(null)
@@ -132,19 +136,19 @@ function Overview({ orgId, members, work, workError }: { orgId: string; members?
         <Big value={String(members?.length ?? '—')} label="People" />
       </View>
       <View className="flex-row gap-3">
-        <Big tone="text" value={`${pct(sum(files.map(({ f }) => f.translated)), lines)}%`} label="Translated" />
-        <Big tone="text" value={`${pct(sum(files.map(({ f }) => f.validated)), lines)}%`} label="Validated" />
+        <Big tone="text" value={pctOr(sum(files.map(({ f }) => f.translated)), lines)} label="Translated" />
+        <Big tone="text" value={pctOr(sum(files.map(({ f }) => f.validated)), lines)} label="Validated" />
       </View>
       {audioLines ? (
         <View className="flex-row gap-3">
-          <Big tone="audio" value={`${pct(sum(audioFiles.map(({ f }) => f.recorded ?? 0)), audioLines)}%`} label="Recorded" />
-          <Big tone="audio" value={`${pct(sum(audioFiles.map(({ f }) => f.approved ?? 0)), audioLines)}%`} label="Audio approved" />
+          <Big tone="audio" value={pctOr(sum(audioFiles.map(({ f }) => f.recorded ?? 0)), audioLines)} label="Recorded" />
+          <Big tone="audio" value={pctOr(sum(audioFiles.map(({ f }) => f.approved ?? 0)), audioLines)} label="Audio approved" />
         </View>
       ) : null}
 
       <Group label="Projects">
         {projects.map((x) => (
-          <Row key={x.id} title={x.name} sub={projectLine(x, session.filesOf(x.id), work ?? [], now)} next onPress={() => router.push({ pathname: '/project/[id]', params: { id: x.id } })} />
+          <Row key={x.id} title={x.name} sub={projectLine(x, session.filesOf(x.id), work ?? [], now, session.numbersOf(x.id) === 'known')} next onPress={() => router.push({ pathname: '/project/[id]', params: { id: x.id } })} />
         ))}
       </Group>
       {projects.length === 0 ? <Hint>No projects yet.</Hint> : null}
@@ -172,12 +176,12 @@ function Overview({ orgId, members, work, workError }: { orgId: string; members?
   )
 }
 
-function projectLine(x: ProjectSummary, files: { lines: number; validated: number }[], work: OrgWork[], now: number) {
+function projectLine(x: ProjectSummary, files: { lines: number; validated: number }[], work: OrgWork[], now: number, known: boolean) {
   const lines = sum(files.map((f) => f.lines))
   const done = pct(sum(files.map((f) => f.validated)), lines)
   const late = work.filter((w) => w.projectId === x.id && w.deadline && Date.parse(w.deadline) < now && w.done < w.total).length
   const due = x.deadline ? `due ${new Date(x.deadline).toLocaleDateString('en', { month: 'short', year: 'numeric' })}` : 'no deadline'
-  return [x.targetLanguage || 'Language not set', `${done}% done`, late ? `${late} overdue` : x.paused ? 'paused' : due].join(' · ')
+  return [x.targetLanguage || 'Language not set', known ? `${done}% done` : 'progress loading…', late ? `${late} overdue` : x.paused ? 'paused' : due].join(' · ')
 }
 
 function OrgComments({ orgId }: { orgId: string }) {

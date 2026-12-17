@@ -53,6 +53,17 @@ export type FileSummary = {
   /** Group heading in the project ("Old Testament", "Sermons"). */
   group: string
   kind: 'scripture' | 'document' | 'timed'
+  /**
+   * false when the numbers above aren't known yet: the project list has only line counts, and the progress comes
+   * from the sync worker after (AppServer.projectFiles). Progress shows as a skeleton until then, never as 0% (q308).
+   */
+  counted?: boolean
+}
+
+/** Whether a project's progress is known (q308; Session.numbersOf): every file counted, else loading or failed. */
+export function numbersState(files: Pick<FileSummary, 'counted'>[], failed: boolean): 'known' | 'loading' | 'failed' {
+  if (files.every((f) => f.counted !== false)) return 'known'
+  return failed ? 'failed' : 'loading'
 }
 
 export type ProjectSummary = {

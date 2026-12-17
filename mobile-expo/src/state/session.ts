@@ -10,7 +10,7 @@ import { localDb, localDbOpening, whenLocalDb, type LocalDb, type ProjectDb } fr
 import { canProbe, checkConnection, onReach, setProbeUrl, within } from '../data/net'
 import { SampleServer, SAMPLE_PROJECT_ID } from '../data/sampleServer'
 import { importLaneOf } from '../data/sourceParse'
-import { ServerError, type AppServer, type Assignment, type FileSummary, type Invitation, type NewSourceFile, type Notice, type OrgSummary, type Place, type ProjectSummary, type Session } from '../data/server'
+import { numbersState, ServerError, type AppServer, type Assignment, type FileSummary, type Invitation, type NewSourceFile, type Notice, type OrgSummary, type Place, type ProjectSummary, type Session } from '../data/server'
 import type { KeyValueStorage } from '../data/storage'
 import { OUTBOX_KEY, PROJECT_KEY, ProjectStore, SETTINGS_KEY } from '../data/store'
 import { OUTBOX_JOURNAL_KEY } from '../data/persistence'
@@ -135,6 +135,7 @@ export class SessionStore {
   isRefreshing = false
   listError: string | undefined
   progress: Record<string, FileSummary[]> = {}
+  private progressFailed = new Set<string>()
   open: OpenState = { kind: 'none' }
   project: ProjectStore | undefined
   /** The open project's takes and their uploads (data/audio.ts); made with the project, in its corner of storage. */
@@ -476,10 +477,24 @@ export class SessionStore {
   async loadProgress(projectId: string) {
     try {
       this.progress[projectId] = await this.server.projectFiles(projectId)
+      this.progressFailed.delete(projectId)
       this.emit()
     } catch {
-      // Keeps the last numbers
+      // Keeps the last numbers; with none, the bars say so instead of staying a skeleton
+      if (!this.progress[projectId]) {
+        this.progressFailed.add(projectId)
+        this.emit()
+      }
     }
+  }
+
+  /**
+   * Whether a project's progress numbers are known (q308): 'known' once the sync worker has answered with each file's
+   * counts (or the server's list carries them, as the sample's does); 'loading' until then; 'failed' when asking
+   * didn't work and there are no numbers. Bars show a skeleton while 'loading', never a made-up 0%.
+   */
+  numbersOf(projectId: string): 'known' | 'loading' | 'failed' {
+    return numbersState(this.filesOf(projectId), this.progressFailed.has(projectId))
   }
 
   setOrg(orgId: string) {

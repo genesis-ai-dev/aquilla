@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- REQUEST_INSTALL_PACKAGES is NOT asked for here: only a test build adds it (app.config.js, EXPO_PUBLIC_TEST_BUILD=1).
+       Without it canSelfUpdate() is false and the app never offers an APK update. -->
+  <application>
+    <!-- Hands a downloaded APK (cache/updates/) to Android's installer -->
+    <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.aquillaupdate.files" android:exported="false" android:grantUriPermissions="true">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/aquillaupdate_files" />
+    </provider>
+  </application>
+</manifest>

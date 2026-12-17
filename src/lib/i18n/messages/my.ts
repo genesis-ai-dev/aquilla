@@ -6779,6 +6779,7 @@ export const my: Catalog = {
   "projectSettings.create.targetLanguagePlaceholder": "French၊ conversational Swahili၊ Traditional Han…",
   "projectSettings.create.additionalTargetPlaceholder": "နောက်တစ်ခု ထည့်ပါ…",
   "projectSettings.create.bulkTargetLanguagesHint": "ဘောက်စ် {max} ခုလုံး ပြည့်ပါပြီ။ ကျန်သော ဘာသာစကားများကို ကော်မာခြား၍ ဤနေရာတွင် ထည့်ပါ။",
+  "projectSettings.create.bulkTargetLanguagesPlaceholder": "ဆွာဟီလီ, ယိုရူဘာ, ဟော်ဆာ, တရုတ် (ရိုးရာစာလုံး)…",
   "projectSettings.create.bulkTargetLanguagesCount": {"forms":{"other":"ဘာသာစကားလိုင်း {count} ခု ထပ်တိုးမည်။"},"countVar":"count"},
   "projectSettings.create.languageHintAriaLabel": "ဤနေရာတွင် ဘာထည့်နိုင်သလဲ?",
   "projectSettings.create.languageHintTooltip": "ဘာသာစကားအမည် သို့မဟုတ် ဖော်ပြချက် ရိုက်ပါ (ဥပမာ \"Grade 7 English\"၊ \"conversational Swahili\")။ ကုဒ်ကို အမည်မှ ဖြည့်ပြီး၊ မှားလျှင် ပြင်နိုင်သည်။",

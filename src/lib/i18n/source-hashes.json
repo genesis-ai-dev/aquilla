@@ -9859,7 +9859,8 @@
     "org.files.settings.fileNameFallback": "879d92bdd5bb548f",
     "org.files.settings.adminsOnly": "bb855e12d4401d39",
     "org.files.settings.saveFailed": "450868ec83a059b2",
-    "org.files.connectDialog.body": "860aecfe47502836"
+    "org.files.connectDialog.body": "860aecfe47502836",
+    "projectSettings.create.bulkTargetLanguagesPlaceholder": "0f275d5eeb91a59f"
   },
   "my": {
     "knowledgeBase.title": "f56819a30de2c139",
@@ -19698,7 +19699,8 @@
     "org.files.settings.fileNameFallback": "879d92bdd5bb548f",
     "org.files.settings.adminsOnly": "bb855e12d4401d39",
     "org.files.settings.saveFailed": "450868ec83a059b2",
-    "org.files.connectDialog.body": "860aecfe47502836"
+    "org.files.connectDialog.body": "860aecfe47502836",
+    "projectSettings.create.bulkTargetLanguagesPlaceholder": "0f275d5eeb91a59f"
   },
   "ms": {
     "knowledgeBase.title": "f56819a30de2c139",

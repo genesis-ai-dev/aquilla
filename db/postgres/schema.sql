@@ -3520,7 +3520,7 @@ CREATE TABLE IF NOT EXISTS course_certificates (
 CREATE INDEX IF NOT EXISTS idx_course_certificates_user_id
     ON course_certificates (user_id);
 
--- 0230_org_files.sql: org-level source files tree and project subscriptions.
+-- 0231_org_files.sql: org-level source files tree and project subscriptions.
 CREATE TABLE IF NOT EXISTS org_file_nodes (
     id                 TEXT PRIMARY KEY,
     org_id             BIGINT NOT NULL,

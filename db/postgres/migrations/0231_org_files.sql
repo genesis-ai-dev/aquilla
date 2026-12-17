@@ -1,4 +1,4 @@
--- Migration 0230: Org-level source files tree and project subscriptions.
+-- Migration 0231: Org-level source files tree and project subscriptions.
 --
 -- Organization-owned folders and files live in `org_file_nodes`; projects
 -- receive files via `org_file_project_uses` (direct row or inherited from an

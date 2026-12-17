@@ -52,7 +52,7 @@ export default function You() {
   const org = session.org
   const switchOrg = () =>
     choice.open(
-      { title: 'Organization', value: org?.id, options: session.orgs.map((o) => ({ key: o.id, label: o.name, sub: `${ROLE_NAME[o.role]}${o.personal ? ' · personal' : ''}` })) },
+      { title: 'Organization', value: org?.id, options: session.orgs.map((o) => ({ key: o.id, lead: <OrgAvatar name={o.name} imageUrl={o.imageUrl} personal={o.personal} />, label: o.name, sub: `${ROLE_NAME[o.role]}${o.personal ? ' · personal' : ''}` })) },
       (k) => session.setOrg(k),
     )
 

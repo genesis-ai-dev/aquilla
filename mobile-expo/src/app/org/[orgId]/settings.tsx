@@ -6,9 +6,9 @@
 
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Button } from 'heroui-native'
-import { BookOpen, Building, Calendar, ChartBar, CheckCheck, ClipboardList, FileSpreadsheet, FileUp, Gauge, Hand, HardDriveDownload, Hash, KeyRound, Languages, Layers, ListChecks, LogOut, type LucideIcon, MessageSquare, Mic, Repeat, Upload, Users } from 'lucide-react-native'
+import { BookOpen, Calendar, ChartBar, CheckCheck, ClipboardList, FileSpreadsheet, FileUp, Gauge, Hand, HardDriveDownload, Hash, KeyRound, Languages, Layers, ListChecks, LogOut, type LucideIcon, MessageSquare, Mic, PenLine, Repeat, Upload, Users } from 'lucide-react-native'
 import { useState, type ReactElement } from 'react'
-import { View } from 'react-native'
+import { Platform, View } from 'react-native'
 import { Group, Hint, Row, SwitchRow } from '../../../components/rows'
 import { roleChoice, SearchBox, SettingsPage, Stepper, useChoice, useTextEdit } from '../../../components/settings/parts'
 import { invalidate, keepValue, keptValue, useLoad } from '../../../components/settings/useLoad'
@@ -16,7 +16,7 @@ import { displayName } from '../../../components/settings/parts'
 import { notify } from '../../../components/toast'
 import { ORG_IMAGE_MAX_BYTES, ORG_IMAGE_TYPES, type OrgSettings } from '../../../data/org'
 import { OrgAvatar } from '../../../components/Avatar'
-import { pickFiles, readBytes } from '../../../platform/files'
+import { dropPickedCopy, fileSize, pickFiles, readBytes } from '../../../platform/files'
 import { atLeast, ROLE_NAME, ROLE_ORDER } from '../../../data/server'
 import type { Role } from '../../../data/types'
 import { useSession } from '../../../state/app'
@@ -158,22 +158,28 @@ export default function OrgSettingsPage() {
   const tooBig = 'That picture is over 2 MB. Choose a smaller one.'
   const pickImage = async () => {
     if (!session.canReach) return notify('Changing the picture needs a connection.')
-    const files = await pickFiles(ORG_IMAGE_TYPES, false, false)
-    if (files === undefined) return notify('This build can’t open the phone’s files.')
-    const f = files[0]
-    if (!f) return
-    if (f.size > ORG_IMAGE_MAX_BYTES) return notify(tooBig)
-    const bytes = await readBytes(f.uri)
-    if (!bytes) return notify('The picture couldn’t be read.')
-    if (bytes.length > ORG_IMAGE_MAX_BYTES) return notify(tooBig)
+    // Busy from the first tap, so a second tap while the picker is open starts nothing
     setImageBusy(true)
+    let picked: string | undefined
     try {
-      await session.server.org.setImage(orgId, { bytes, type: f.mimeType || 'image/jpeg', name: f.name })
-      await session.refresh()
+      const files = await pickFiles(ORG_IMAGE_TYPES, false, false)
+      if (files === undefined) return notify('This build can’t open the phone’s files.')
+      const f = files[0]
+      if (!f) return
+      picked = f.uri
+      // The picker doesn't always know the size: ask the file before reading a possibly huge one into memory
+      const size = f.size || fileSize(f.uri)
+      if (size === undefined || size > ORG_IMAGE_MAX_BYTES) return notify(size === undefined ? 'The picture couldn’t be read.' : tooBig)
+      const bytes = await readBytes(f.uri)
+      if (!bytes) return notify('The picture couldn’t be read.')
+      if (bytes.length > ORG_IMAGE_MAX_BYTES) return notify(tooBig)
+      const url = await session.server.org.setImage(orgId, { bytes, type: f.mimeType || 'image/jpeg', name: f.name })
+      session.setOrgImage(orgId, url)
       notify('The organization has its picture now.')
     } catch (e) {
       notify(e instanceof Error ? e.message : 'It didn’t go through.')
     } finally {
+      if (picked) dropPickedCopy(picked)
       setImageBusy(false)
     }
   }
@@ -182,7 +188,7 @@ export default function OrgSettingsPage() {
     setImageBusy(true)
     try {
       await session.server.org.removeImage(orgId)
-      await session.refresh()
+      session.setOrgImage(orgId, null)
       notify('The organization shows its letters again.')
     } catch (e) {
       notify(e instanceof Error ? e.message : 'It didn’t go through.')
@@ -198,7 +204,8 @@ export default function OrgSettingsPage() {
         title: 'Organization picture',
         sub: 'A PNG, JPEG or WebP up to 2 MB, shown as a square',
         options: [
-          { key: 'pick', label: has ? 'Choose another picture' : 'Choose a picture', sub: 'From your photos or files' },
+          // Android's picker offers the gallery beside files; the iPhone's opens Files only
+          { key: 'pick', label: has ? 'Choose another picture' : 'Choose a picture', sub: Platform.OS === 'android' ? 'From your photos or files' : 'From your files' },
           ...(has ? [{ key: 'remove', label: 'Use its letters again', sub: 'The first letters of its name on a colour' }] : []),
         ],
       },
@@ -214,7 +221,7 @@ export default function OrgSettingsPage() {
     {
       title: 'The organization',
       rows: [
-        ['Name', <Row key="name" icon={Building} title="Name" right={org?.name} next={isOwner} disabledWhy={isOwner ? undefined : 'The Owner renames the organization.'} onPress={rename} />],
+        ['Name', <Row key="name" icon={PenLine} title="Name" right={org?.name} next={isOwner} disabledWhy={isOwner ? undefined : 'The Owner renames the organization.'} onPress={rename} />],
         ...(canImage && org
           ? ([['Picture', <Row key="image" lead={<OrgAvatar name={org.name} imageUrl={org.imageUrl} personal={org.personal} size="sm" />} title="Picture" sub="Shown beside its name" right={imageBusy ? 'Saving…' : undefined} next onPress={changeImage} />]] as [string, ReactElement][])
           : []),

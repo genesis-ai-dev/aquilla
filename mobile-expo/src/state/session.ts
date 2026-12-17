@@ -476,6 +476,18 @@ export class SessionStore {
 
   // ---------------------------------------------------------------- lists
 
+  /**
+   * q307: this phone changed an organization's picture (a URL, or null for its letters again). Shown at once, not
+   * after a refresh that may be skipped because one is already running; then the lists are read again.
+   */
+  setOrgImage(orgId: string, imageUrl: string | null) {
+    this.p.orgs = this.p.orgs.map((o) => (o.id === orgId ? { ...o, imageUrl } : o))
+    this.save()
+    this.emit()
+    if (this.isRefreshing) this.refreshAgain = true
+    else if (this.canReach) void this.refresh()
+  }
+
   async refresh(): Promise<void> {
     if (!this.p.session || this.isRefreshing) return
     if (this.pretendOffline) {

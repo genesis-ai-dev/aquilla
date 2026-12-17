@@ -50,7 +50,7 @@ export interface OrgApi {
   saveSettings(orgId: string, settings: Record<string, unknown>, version: number): Promise<OrgSettings>
   resetOverrides(orgId: string, key: string): Promise<void>
   rename(orgId: string, name: string): Promise<void>
-  /** q307: the organization's picture (PNG, JPEG or WebP, up to ORG_IMAGE_MAX_BYTES). Answers its new imageUrl path. */
+  /** q307: the organization's picture (PNG, JPEG or WebP, up to ORG_IMAGE_MAX_BYTES). Answers its new imageUrl, a full URL. */
   setImage(orgId: string, image: { bytes: Uint8Array; type: string; name: string }): Promise<string>
   /** Back to the organization's coloured letters. */
   removeImage(orgId: string): Promise<void>
@@ -77,6 +77,16 @@ export function multipartFile(field: string, file: { bytes: Uint8Array; type: st
   body.set(file.bytes, head.length)
   body.set(tail, head.length + file.bytes.length)
   return { body, contentType: `multipart/form-data; boundary=${boundary}` }
+}
+
+/** The identity server's refusals of a picture, in words (its codes, like permission_denied, mean nothing to people). */
+function imageError(e: unknown): unknown {
+  if (!(e instanceof ServerError) || e.status === undefined) return e
+  if (e.status === 415) return new ServerError('Choose a PNG, JPEG or WebP picture.', 'refused', 415)
+  if (e.status === 413) return new ServerError('That picture is over 2 MB. Choose a smaller one.', 'refused', 413)
+  if (e.status === 403) return new ServerError('Only the organization’s Owners and Admins change its picture.', 'refused', 403)
+  if (e.status === 400 || e.status >= 500) return new ServerError('The picture couldn’t be saved. Try again, or try another picture.', 'refused', e.status)
+  return e
 }
 
 /** The org settings the phone shows, and the slugs the server takes to reset projects that changed them. */
@@ -224,17 +234,19 @@ export class HttpOrg implements OrgApi {
         // A slow or metered connection still gets 2 MB through
         timeoutMs: 90_000,
       })
-      return r.data.imageUrl
+      const path = r.data.imageUrl
+      return /^https?:\/\//.test(path) ? path : `${this.identityBase}${path}`
     } catch (e) {
-      if (e instanceof ServerError && e.status === 415) throw new ServerError('Choose a PNG, JPEG or WebP picture.', 'refused', 415)
-      if (e instanceof ServerError && e.status === 413) throw new ServerError('That picture is over 2 MB. Choose a smaller one.', 'refused', 413)
-      if (e instanceof ServerError && e.status === 403) throw new ServerError('Only the organization’s Owners and Admins change its picture.', 'refused', 403)
-      throw e
+      throw imageError(e)
     }
   }
 
   async removeImage(orgId: string) {
-    await this.req(`/api/v2/orgs/${orgId}/image`, { method: 'DELETE' })
+    try {
+      await this.req(`/api/v2/orgs/${orgId}/image`, { method: 'DELETE' })
+    } catch (e) {
+      throw imageError(e)
+    }
   }
 
   async leave(orgId: string) {

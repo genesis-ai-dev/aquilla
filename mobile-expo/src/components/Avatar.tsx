@@ -4,8 +4,8 @@
 
 import { Image } from 'expo-image'
 import { Home } from 'lucide-react-native'
-import { useEffect, useState } from 'react'
-import { Text, View } from 'react-native'
+import { useState } from 'react'
+import { StyleSheet, Text, View } from 'react-native'
 import { Icon } from './Icon'
 import { orgColor, orgInitials } from '../data/orgMark'
 
@@ -57,8 +57,13 @@ export { orgColor, orgInitials }
 
 export function OrgAvatar({ name, imageUrl, personal, size = 'md' }: { name: string; imageUrl?: string | null; personal?: boolean; size?: OrgAvatarSize }) {
   const px = ORG_SIZE[size]
-  const [failed, setFailed] = useState(false)
-  useEffect(() => setFailed(false), [imageUrl])
+  // Kept by URL, so a new picture is tried afresh with no effect resetting state
+  const [failedUrl, setFailedUrl] = useState<string>()
+  const [loadedUrl, setLoadedUrl] = useState<string>()
+  const showImage = !!imageUrl && imageUrl !== failedUrl
+  // Once the picture is in, the letters and colour go (a logo with a transparent background shows only itself, as
+  // on the website); until then, or if it fails, they stay
+  const imageIn = showImage && loadedUrl === imageUrl
   // The website's rounded-md (about 5 px), opening up a little on the larger phone sizes
   const radius = Math.max(5, Math.round(px * 0.15))
   // The website's text-[10px] on its two small sizes, text-sm (14 px on 32) above
@@ -67,18 +72,26 @@ export function OrgAvatar({ name, imageUrl, personal, size = 'md' }: { name: str
     <View
       accessibilityElementsHidden
       importantForAccessibility="no"
-      className={`items-center justify-center overflow-hidden ${personal ? 'bg-default' : ''}`}
-      style={{ width: px, height: px, borderRadius: radius, ...(personal ? null : { backgroundColor: orgColor(name) }) }}
+      // The website's avatar has a hairline edge too; it keeps a picture close to the page colour visible
+      className={`items-center justify-center overflow-hidden border-border ${personal && !imageIn ? 'bg-default' : ''}`}
+      style={{ width: px, height: px, borderRadius: radius, borderWidth: StyleSheet.hairlineWidth, ...(personal || imageIn ? null : { backgroundColor: orgColor(name) }) }}
     >
-      {personal ? (
+      {imageIn ? null : personal ? (
         <Icon icon={Home} size={Math.round(px * 0.6)} tone="muted" />
       ) : (
         <Text className="font-sans font-semibold text-white" style={{ fontSize, lineHeight: Math.round(fontSize * 1.2) }}>
           {orgInitials(name)}
         </Text>
       )}
-      {imageUrl && !failed ? (
-        <Image source={{ uri: imageUrl }} style={{ position: 'absolute', width: px, height: px }} contentFit="cover" cachePolicy="disk" onError={() => setFailed(true)} />
+      {showImage ? (
+        <Image
+          source={{ uri: imageUrl }}
+          style={{ position: 'absolute', width: px, height: px }}
+          contentFit="cover"
+          cachePolicy="disk"
+          onLoad={() => setLoadedUrl(imageUrl)}
+          onError={() => setFailedUrl(imageUrl)}
+        />
       ) : null}
     </View>
   )

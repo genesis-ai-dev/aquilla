@@ -134,6 +134,7 @@ async function handleExternalMe(request: Request, env: ExternalReadsEnv): Promis
     orgId: cred.orgId,
     ...(cred.orgIds !== undefined ? { orgIds: cred.orgIds } : {}),
     projectId: cred.projectId,
+    ...(cred.canCreateProjects === true ? { canCreateProjects: true } : {}),
     credentialId: cred.credentialId,
     hints: {
       access:

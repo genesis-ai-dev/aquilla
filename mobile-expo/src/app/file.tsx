@@ -117,6 +117,13 @@ function File({ initialMode }: { initialMode: Mode }) {
     Keyboard.dismiss()
     setInPlace(undefined)
   }, [])
+  // Before anything else takes the line (an editor, the recorder, a line menu's action): save and let go now, so the
+  // card's later cleanup can't release a hold the next screen has taken
+  const leaveInPlace = useCallback(() => {
+    if (!hub.current?.e) return
+    hub.current.e.release()
+    setInPlace(undefined)
+  }, [])
   // Another chapter, mode, Select or the reading view: the card closes (its words are saved as it goes)
   useEffect(() => {
     setInPlace(undefined)
@@ -165,11 +172,20 @@ function File({ initialMode }: { initialMode: Mode }) {
         report(r, r.ok && r.validated ? `Validated ${ref}` : `Removed my validation of ${ref}`, () => store.undo())
       },
       draft: (lineId) => report(store.draftWithAI([lineId], 'empty-only'), 'AI drafted this line. Check it, then validate.', () => store.undo()),
-      comments: (lineId) => lineSheet.current?.open(lineId, 'comments'),
-      history: (lineId) => lineSheet.current?.open(lineId, 'history'),
+      comments: (lineId) => {
+        hub.current?.flush()
+        lineSheet.current?.open(lineId, 'comments')
+      },
+      history: (lineId) => {
+        hub.current?.flush()
+        lineSheet.current?.open(lineId, 'history')
+      },
       tick: (lineId) => uiStore.toggleTick(lineId),
       audio: (lineId, what) => {
-        if (what === 'record') return router.push({ pathname: '/record/[lineId]', params: { lineId } })
+        if (what === 'record') {
+          leaveInPlace()
+          return router.push({ pathname: '/record/[lineId]', params: { lineId } })
+        }
         // a card's play: this line's take, straight away, through Listen's queue (one line only), so the slim
         // player shows it and Open Listen goes on from there
         const listen = app.listen
@@ -179,14 +195,16 @@ function File({ initialMode }: { initialMode: Mode }) {
       },
       inPlace: hub.current ?? undefined,
     }),
-    [router, store, uiStore, app, session],
+    [router, store, uiStore, app, session, leaveInPlace],
   )
 
   // The rows: the chapter's hero, a start card for an untouched chapter, the lines (hidden runs folded), the end
   const all = store.chapterLines(chapter.id, true)
   const items: Item[] = [{ kind: 'hero', key: `hero:${chapter.id}` }]
   const verses = all.filter((l) => l.kind === 'verse')
-  if (verses.length > 0 && verses.every((l) => lineState(l) === 'empty')) items.push({ kind: 'start', key: `start:${chapter.id}`, firstLineId: verses[0]?.id, firstRef: `${chapter.number}:${verses[0]?.verse ?? 1}` })
+  // the start card writes the first verse that has a card on screen
+  const firstShown = verses.find((l) => !l.isHidden || settings.showHiddenLines) ?? verses[0]
+  if (verses.length > 0 && verses.every((l) => lineState(l) === 'empty')) items.push({ kind: 'start', key: `start:${chapter.id}`, firstLineId: firstShown?.id, firstRef: `${chapter.number}:${firstShown?.verse ?? 1}` })
   let hiddenRun: string[] = []
   const flushHidden = () => {
     if (hiddenRun.length > 0) items.push({ kind: 'hidden', key: `hidden:${hiddenRun[0]}`, count: hiddenRun.length })
@@ -235,10 +253,18 @@ function File({ initialMode }: { initialMode: Mode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal?.nonce])
 
+  // The line written in place lost its card (hidden, removed): close it, so no bar is left with nothing to type into
+  const inPlaceShown = !inPlace || items.some((x) => x.key === inPlace)
+  useEffect(() => {
+    if (!inPlaceShown) setInPlace(undefined)
+  }, [inPlaceShown])
   // Keep the card written in place just above the keyboard (after it comes up, and as the line grows)
+  const scrollTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(scrollTimer.current), [])
   const showInPlace = () => {
     const at = items.findIndex((x) => x.key === inPlace)
-    if (at >= 0) setTimeout(() => void list.current?.scrollToIndex({ index: at, animated: true, viewPosition: 1 }), 60)
+    clearTimeout(scrollTimer.current)
+    if (at >= 0) scrollTimer.current = setTimeout(() => void list.current?.scrollToIndex({ index: at, animated: true, viewPosition: 1 }), 60)
   }
   const showInPlaceRef = useRef(showInPlace)
   showInPlaceRef.current = showInPlace
@@ -410,7 +436,7 @@ function File({ initialMode }: { initialMode: Mode }) {
             />
           )
         ) : null}
-        <LineSheet ref={lineSheet} />
+        <LineSheet ref={lineSheet} beforeLeave={leaveInPlace} />
         <FileSheets ref={fileSheets} onReading={() => setReading(true)} />
       </KeyboardAvoidingView>
     </CardActionsContext.Provider>

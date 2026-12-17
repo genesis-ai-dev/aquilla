@@ -12,8 +12,8 @@
 
 import { Button, useThemeColor } from 'heroui-native'
 import { Maximize2 } from 'lucide-react-native'
-import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
-import { Pressable, Text, TextInput, useWindowDimensions, View } from 'react-native'
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
+import { Keyboard, Pressable, Text, TextInput, useWindowDimensions, View } from 'react-native'
 import type { ProjectStore } from '../../data/store'
 import { bibleFont } from '../bibleFont'
 import { EditorBar, EditorStatus, useLineEditing, writePlaceholder } from '../editor/useLineEditing'
@@ -56,6 +56,19 @@ export function InPlaceHalf({ e, actions, label, fontSize, lineHeight, isHeading
   const [placeholder, accent] = useThemeColor(['field-placeholder', 'accent'])
   const { height } = useWindowDimensions()
   const lastHeight = useRef(0)
+  // Return (or a tap on another card) unmounts the last card's box, which drops the keyboard: bring it back here
+  const canEdit = e.canEdit
+  const input = e.input
+  useEffect(() => {
+    if (!canEdit) return
+    // (Android keeps the new box focused with the keyboard down, so focus() alone does nothing: blur, then focus)
+    const t = setTimeout(() => {
+      if (input.current?.isFocused() && Keyboard.isVisible()) return
+      input.current?.blur()
+      setTimeout(() => input.current?.focus(), 50)
+    }, 200)
+    return () => clearTimeout(t)
+  }, [canEdit, input])
   // Long lines grow up to about eight lines (less on a short screen), then scroll inside the box
   const cap = Math.min(lineHeight * 8, Math.round(height * 0.3))
   return (
@@ -81,7 +94,8 @@ export function InPlaceHalf({ e, actions, label, fontSize, lineHeight, isHeading
           onSubmitEditing={() => actions.next()}
           onContentSizeChange={(ev) => {
             const h = ev.nativeEvent.contentSize.height
-            if (h > lastHeight.current && lastHeight.current > 0) actions.grew()
+            // only while the box itself grows; past the cap it scrolls inside and the card stays put
+            if (h > lastHeight.current && lastHeight.current > 0 && lastHeight.current < cap) actions.grew()
             lastHeight.current = h
           }}
           placeholder={writePlaceholder(store)}

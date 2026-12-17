@@ -83,7 +83,11 @@ function quoteStart(text: string) {
  * `inEditor`: the line editor's own ⋯. No Validate there (meeting Dec 14: validation lives on the line card, Done stays
  * in the editor) and no Edit translation (it is already open).
  */
-export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(function LineSheet({ inEditor }, ref) {
+/**
+ * `beforeLeave`: the file screen's card written in place (q324) saves and lets the line go before any row acts (an
+ * editor or the recorder opening, a line inserted, hidden or removed), so nothing else holds or changes it meanwhile.
+ */
+export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean; beforeLeave?: () => void }>(function LineSheet({ inEditor, beforeLeave }, ref) {
   const sheet = useRef<BottomSheetRef>(null)
   const { ui } = useApp()
   const store = useProject()
@@ -113,6 +117,7 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
   const line = lineId ? store.line(lineId) : undefined
   const close = (then?: () => void) => {
     void sheet.current?.dismiss()
+    if (then) beforeLeave?.()
     then?.()
   }
   const onDismissed = () => {

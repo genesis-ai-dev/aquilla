@@ -50,28 +50,26 @@ function EditorBody() {
   const lineSheet = useRef<LineSheetHandle>(null)
   // The editor's rules (components/editor/useLineEditing.tsx, the same a card written in place uses): saving, outside
   // changes, the lock, Undo, Draft and the bar above the keyboard
-  const e = useLineEditing(store, lineId, isSource)!
-  const { text, canEdit, locked } = e
+  const e = useLineEditing(store, lineId, isSource)
   const go = (delta: number) => {
     const next = lines[at + delta]
     if (!next) return
-    e.flush()
+    e?.flush()
     ui.reveal(next.id)
     router.setParams({ lineId: next.id, editSource: undefined })
   }
   const done = () => {
-    e.flush()
+    e?.flush()
     ui.reveal(lineId)
     router.back()
   }
   const openMenu = (step: 'target' | 'source') => {
     // the held words save first, so a change made in the sheet isn't wiped by a save landing after it
-    e.flush()
+    e?.flush()
     lineSheet.current?.open(lineId, step)
   }
-  const { rest, accept } = e
 
-  if (!line || !chapter || !file) {
+  if (!e || !line || !chapter || !file) {
     return (
       <View className="flex-1 items-center justify-center gap-4 bg-background px-8">
         <Stack.Screen options={{ headerShown: false }} />
@@ -81,6 +79,7 @@ function EditorBody() {
     )
   }
   const ref = titleRef(chapter, line)
+  const { text, canEdit, locked, rest, accept } = e
 
   return (
     // The phone draws edge to edge, so the window doesn't shrink for the keyboard: the page makes room itself and

@@ -43,8 +43,9 @@ function useLineEditingFor(store: ProjectStore, lineId: string | undefined, isSo
    * project's: typing within a few seconds is one step, so Undo took away a whole sentence, or reached a different
    * line. Here each finished word, deletion, paste or AI draft is a step, and Undo stays on this line.
    */
-  const steps = useRef<{ lineId: string; texts: string[] }>({ lineId: lineId ?? '', texts: [] })
-  if (lineId && steps.current.lineId !== lineId) steps.current = { lineId, texts: [] }
+  const steps = useRef<{ lineId: string; owner: LineEditor | null; texts: string[] }>({ lineId: lineId ?? '', owner: ed, texts: [] })
+  // A new line, or a new time writing (Done, then the same line again): Undo starts fresh, as the editor always did
+  if (lineId && (steps.current.lineId !== lineId || steps.current.owner !== ed)) steps.current = { lineId, owner: ed, texts: [] }
   const lastText = useRef(ed?.text ?? '')
 
   // Live: hold the line while it is written (store.beginEdit: presence, the hold, and the words it opened on). Leaving
@@ -52,7 +53,10 @@ function useLineEditingFor(store: ProjectStore, lineId: string | undefined, isSo
   useEffect(() => {
     if (!ed) return
     ed.open()
-    return () => ed.close()
+    return () => {
+      ed.close()
+      setShowWords(false)
+    }
   }, [ed])
   // Another line (‹ ›, Return, another card): save the one left, hold this one, show its words, clear "someone else
   // changed this"
@@ -159,7 +163,8 @@ function useLineEditingFor(store: ProjectStore, lineId: string | undefined, isSo
 
   return {
     ed,
-    lineId: lineId ?? '',
+    // the line the model holds now: a card takes over only once the words shown are its own (after moveTo)
+    lineId: ed?.lineId ?? '',
     text,
     sourceText: ed?.sourceText ?? '',
     canEdit,

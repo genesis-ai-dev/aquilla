@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest"
 import type {
   OrgFileNodeDto,
   OrgFileProjectDto,
+  OrgFileVersionDto,
 } from "../../../../shared/org-files"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { I18nProvider } from "@/lib/i18n/I18nProvider"
@@ -28,7 +29,11 @@ function makeNode(
     saveBack: true,
     adminsOnly: false,
     byteSize: null,
+    mimeType: null,
+    versionNumber: overrides.kind === "file" ? 1 : 0,
     updatedAt: "2026-12-16T00:00:00.000Z",
+    updatedByName: null,
+    archivedAt: null,
     uses: [],
     ...overrides,
   }
@@ -84,48 +89,72 @@ function Harness({
   nodes = SAMPLE_NODES,
   query = "",
   creatingFolder = false,
+  preloadedVersionsByNode,
   onToggleProject = vi.fn(),
   onOpenSettings = vi.fn(),
   onReconnect = vi.fn(),
   onMoveTo = vi.fn(),
   onCreateFolder = vi.fn(async () => {}),
   onCancelCreateFolder = vi.fn(),
+  onPreviewSource = vi.fn(),
+  onPreviewProjectExport = vi.fn(),
+  onReplaceFile = vi.fn(async () => {}),
+  onArchiveToggle = vi.fn(async () => {}),
+  onOpenDiff = vi.fn(),
 }: {
   nodes?: OrgFileNodeDto[]
   query?: string
   creatingFolder?: boolean
+  preloadedVersionsByNode?: Readonly<Record<string, readonly OrgFileVersionDto[]>>
   onToggleProject?: (nodeId: string, projectId: string, enabled: boolean) => void
   onOpenSettings?: (folderId: string) => void
   onReconnect?: (folderId: string) => void
   onMoveTo?: (nodeId: string, toParentId: string | null) => void
   onCreateFolder?: (name: string) => Promise<void>
   onCancelCreateFolder?: () => void
+  onPreviewSource?: (nodeId: string, versionNumber?: number) => void
+  onPreviewProjectExport?: (nodeId: string, projectId: string) => void
+  onReplaceFile?: (nodeId: string, file: File) => Promise<void>
+  onArchiveToggle?: (nodeId: string, archived: boolean) => Promise<void>
+  onOpenDiff?: (
+    node: OrgFileNodeDto,
+    versions: readonly OrgFileVersionDto[],
+    targetVersion: number,
+  ) => void
 }) {
   const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({
     bss: true,
     luke: true,
   })
   const [expandedAll, setExpandedAll] = useState<Record<string, boolean>>({})
+  const [expandedFileId, setExpandedFileId] = useState<string | null>(null)
   const [moveMenuNodeId, setMoveMenuNodeId] = useState<string | null>(null)
 
   return (
     <I18nProvider>
       <TooltipProvider>
         <OrgFilesTree
+          jwt="test-jwt"
+          orgId={1}
           nodes={nodes}
           projects={PROJECTS}
           query={query}
           canManage
           openFolders={openFolders}
           expandedAll={expandedAll}
+          expandedFileId={expandedFileId}
           creatingFolder={creatingFolder}
           drag={null}
           moveMenuNodeId={moveMenuNodeId}
+          preloadedVersionsByNode={preloadedVersionsByNode}
           onMoveMenuNodeIdChange={setMoveMenuNodeId}
           wasDragged={() => false}
           onRowPointerDown={() => {}}
           onToggleFolder={(id) =>
             setOpenFolders((prev) => ({ ...prev, [id]: !prev[id] }))
+          }
+          onToggleFile={(id) =>
+            setExpandedFileId((prev) => (prev === id ? null : id))
           }
           onShowAllInFolder={(id) =>
             setExpandedAll((prev) => ({ ...prev, [id]: true }))
@@ -136,6 +165,11 @@ function Harness({
           onMoveTo={onMoveTo}
           onCreateFolder={onCreateFolder}
           onCancelCreateFolder={onCancelCreateFolder}
+          onPreviewSource={onPreviewSource}
+          onPreviewProjectExport={onPreviewProjectExport}
+          onReplaceFile={onReplaceFile}
+          onArchiveToggle={onArchiveToggle}
+          onOpenDiff={onOpenDiff}
         />
       </TooltipProvider>
     </I18nProvider>
@@ -269,5 +303,107 @@ describe("OrgFilesTree", () => {
       .querySelector('[role="checkbox"]') as HTMLElement
     await user.click(adminsOnlyBox)
     expect(onUpdateSettings).toHaveBeenCalledWith("bss", { adminsOnly: true })
+  })
+
+  it("expands a file row to show source/export previews, version history with diff, and archive action", async () => {
+    const user = userEvent.setup()
+    const onPreviewSource = vi.fn()
+    const onPreviewProjectExport = vi.fn()
+    const onOpenDiff = vi.fn()
+    const onArchiveToggle = vi.fn(async () => {})
+
+    const versions: OrgFileVersionDto[] = [
+      {
+        id: "ver-2",
+        nodeId: "u1",
+        versionNumber: 2,
+        name: "Key-Biblical-Terms-Brief.md",
+        byteSize: 2048,
+        contentSha256: "abc",
+        mimeType: "text/markdown",
+        uploadedBy: 2,
+        uploadedByName: "alice",
+        uploadedAt: "2026-12-16T01:00:00.000Z",
+        diffSummary: {
+          added: 2,
+          updated: 1,
+          removed: 0,
+          unitCount: 12,
+          byteDelta: 512,
+          unchanged: false,
+        },
+      },
+      {
+        id: "ver-1",
+        nodeId: "u1",
+        versionNumber: 1,
+        name: "Key-Biblical-Terms-Brief.md",
+        byteSize: 1536,
+        contentSha256: "def",
+        mimeType: "text/markdown",
+        uploadedBy: 1,
+        uploadedByName: "ryder",
+        uploadedAt: "2026-12-15T01:00:00.000Z",
+        diffSummary: null,
+      },
+    ]
+
+    render(
+      <Harness
+        preloadedVersionsByNode={{ u1: versions }}
+        onPreviewSource={onPreviewSource}
+        onPreviewProjectExport={onPreviewProjectExport}
+        onOpenDiff={onOpenDiff}
+        onArchiveToggle={onArchiveToggle}
+      />,
+    )
+
+    await user.click(
+      screen.getByRole("button", { name: /^Key-Biblical-Terms-Brief\.md/ }),
+    )
+
+    expect(screen.getByText("Version history")).toBeInTheDocument()
+    expect(screen.getByText("alice")).toBeInTheDocument()
+    expect(screen.getByText("ryder")).toBeInTheDocument()
+    expect(screen.getByText("+2 · ~1 · -0")).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Preview source" }))
+    expect(onPreviewSource).toHaveBeenCalledWith("u1")
+
+    await user.click(screen.getByRole("button", { name: "Preview export" }))
+    expect(onPreviewProjectExport).toHaveBeenCalledWith("u1", "p-fr")
+
+    await user.click(screen.getByRole("button", { name: "View diff" }))
+    expect(onOpenDiff).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "u1" }),
+      versions,
+      2,
+    )
+
+    await user.click(screen.getByRole("button", { name: "Archive" }))
+    expect(onArchiveToggle).toHaveBeenCalledWith("u1", true)
+  })
+
+  it("shows Archived badge and Restore button on archived file rows", async () => {
+    const user = userEvent.setup()
+    const onArchiveToggle = vi.fn(async () => {})
+    const archivedNodes = SAMPLE_NODES.map((n) =>
+      n.id === "u1" ? { ...n, archivedAt: "2026-12-16T10:00:00.000Z" } : n,
+    )
+
+    render(
+      <Harness
+        nodes={archivedNodes}
+        preloadedVersionsByNode={{ u1: [] }}
+        onArchiveToggle={onArchiveToggle}
+      />,
+    )
+
+    expect(screen.getByText("Archived")).toBeInTheDocument()
+    await user.click(
+      screen.getByRole("button", { name: /^Key-Biblical-Terms-Brief\.md/ }),
+    )
+    await user.click(screen.getByRole("button", { name: "Restore" }))
+    expect(onArchiveToggle).toHaveBeenCalledWith("u1", false)
   })
 })

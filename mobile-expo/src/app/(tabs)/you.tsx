@@ -76,7 +76,7 @@ export default function You() {
         </Pressable>
 
         <Group label="Yours">
-          <Row icon={Settings} title="Preferences" sub={update.isAvailable ? 'Update available' : 'Theme, text size, recording'} next onPress={() => router.push('/preferences')} />
+          <Row icon={Settings} title="Preferences" sub={update.isAvailable ? update.title : 'Theme, text size, recording'} next onPress={() => router.push('/preferences')} />
           <SwitchRow icon={Gauge} title={saverRow.label} sub={saverRow.sub} value={saverRow.value} disabledWhy={saverRow.switchDisabled ? 'Your phone’s own Data Saver turns this on.' : undefined} onChange={(v) => setDataSaver(session, v)} />
         </Group>
 

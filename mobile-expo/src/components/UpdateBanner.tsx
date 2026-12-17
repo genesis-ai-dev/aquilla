@@ -1,132 +1,95 @@
 'use no memo'
-// App updates (meeting Dec 14: an Update button on Home when one is available, not only in Preferences; the old
-// update screen "looks horrible"). Two ways, one look:
-//   - Test builds (Dec 15): a new APK beside expo-latest.json on phone.sptc.dev, as the NitroUI test app does
-//     (data/selfUpdate.ts, modules/aquilla-update): Update downloads it and hands it to Android's installer.
-//   - Otherwise EAS Update through expo-updates: the phone checks on start and when asked; Update downloads the new
-//     version and restarts into it. Not set up on EAS yet: with nothing published, it says "Up to date" and never
-//     blocks the start. Dev builds (Metro) have no updates, so nothing shows there.
+// App updates over the air through EAS Update (Dec 17; data/appUpdate.ts has the rules). Home shows a small banner
+// only when there is something to do: "Update ready · Restart" once a new version has downloaded, or "Update
+// available · Download" while Data saver holds it back on mobile data. Preferences → Updates shows the same, and
+// otherwise which version is running. Dev builds (Metro) have no updates, so nothing shows there.
 
 import * as Updates from 'expo-updates'
-import { useSyncExternalStore } from 'react'
+import { useState } from 'react'
 import { useApp } from '../state/app'
-import type { UpdateState } from '../data/selfUpdate'
 import { Button, Card, Spinner } from 'heroui-native'
-import { Download } from 'lucide-react-native'
-import { Text, View } from 'react-native'
+import { Download, RefreshCw } from 'lucide-react-native'
+import { View } from 'react-native'
 import { Icon } from './Icon'
 import { notify } from './toast'
 
 export type AppUpdate = {
   /** False in dev builds and builds without updates. */
   isEnabled: boolean
+  /** A newer version is downloaded (Restart) or waiting to download (Download). */
   isAvailable: boolean
+  isReady: boolean
   isBusy: boolean
-  /** One short line for a row ("Checking…", "Up to date", "Downloading 40%"). */
+  /** "Update ready", "Update available" or "Check for updates". */
+  title: string
+  /** One short line ("Downloading 40%", "Up to date · 17 Dec, 14:05"). */
   line: string
+  /** The button's word: Restart or Download. */
+  action: string
   check: () => void
   update: () => void
 }
 
+const when = (d: Date) => d.toLocaleString('en', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })
+
+/** Which version is running: the one built into the APK, or an update (its time and the start of its id). */
+function running(u: Updates.UseUpdatesReturnType): string {
+  const c = u.currentlyRunning
+  if (c.isEmbeddedLaunch || !c.updateId) return 'built in'
+  return [c.createdAt ? when(c.createdAt) : '', c.updateId.slice(0, 8)].filter(Boolean).join(' · ')
+}
+
 export function useAppUpdate(): AppUpdate {
-  const eas = useEasUpdate()
-  const apk = useApkUpdate()
-  return apk.isEnabled ? apk : eas
-}
-
-const mb = (bytes: number) => `${Math.max(1, Math.round(bytes / 1048576))} MB`
-
-function apkLine(s: UpdateState): string {
-  switch (s.kind) {
-    case 'idle':
-      return 'Check for a new test build'
-    case 'checking':
-      return 'Checking…'
-    case 'current':
-      return 'Up to date'
-    case 'available':
-      return [s.latest.versionName, mb(s.latest.sizeBytes), s.latest.notes].filter(Boolean).join(' · ')
-    case 'downloading':
-      return s.progress > 0 ? `Downloading ${Math.round(s.progress * 100)}%` : 'Downloading…'
-    case 'ready':
-      return s.waitingForPermission ? 'Allow installs from Aquilla, then come back' : 'Downloaded. Tap Update to install'
-    case 'failed':
-      return s.message
-  }
-}
-
-/** Test builds: the APK beside expo-latest.json (state/app.tsx creates the store). */
-function useApkUpdate(): AppUpdate {
   const { updates } = useApp()
-  useSyncExternalStore(updates.subscribe, updates.getRevision)
-  const s = updates.get()
-  return {
-    isEnabled: updates.isEnabled,
-    isAvailable: updates.hasUpdate,
-    isBusy: s.kind === 'checking' || s.kind === 'downloading',
-    line: apkLine(s),
-    check: () => {
-      void updates.check().then(() => {
-        if (updates.get().kind === 'current') notify('You have the latest version.')
-      })
-    },
-    update: () => void updates.update(),
-  }
-}
-
-function useEasUpdate(): AppUpdate {
   const u = Updates.useUpdates()
+  const [asked, setAsked] = useState(false)
   const isEnabled = Updates.isEnabled && !__DEV__
-  const isAvailable = u.isUpdateAvailable || u.isUpdatePending
+  const isReady = u.isUpdatePending
+  const isAvailable = isReady || u.isUpdateAvailable
   const isBusy = u.isChecking || u.isDownloading || u.isRestarting
-  const created = u.availableUpdate?.createdAt
+  const title = isReady ? 'Update ready' : u.isUpdateAvailable ? 'Update available' : 'Check for updates'
   const line = !isEnabled
     ? 'Updates come with each new build'
     : u.isDownloading
       ? u.downloadProgress ? `Downloading ${Math.round(u.downloadProgress * 100)}%` : 'Downloading…'
-      : u.isChecking
+      : u.isChecking && asked
         ? 'Checking…'
-        : u.isUpdatePending
-          ? 'Downloaded. Restart to use it'
+        : isReady
+          ? 'Restart to use the new version'
           : u.isUpdateAvailable
-            ? created ? `New version from ${created.toLocaleDateString('en', { day: 'numeric', month: 'short' })}` : 'A new version is ready'
-            : u.checkError
+            ? 'Data saver is on: tap to download it'
+            : u.checkError && asked
               ? 'Couldn’t check. Try again'
-              : 'Up to date'
+              : `Up to date · ${running(u)}`
   const check = () => {
     if (!isEnabled) return notify('This build gets updates with each new build.')
-    Updates.checkForUpdateAsync().then(
-      (r) => {
-        if (!r.isAvailable) notify('You have the latest version.')
+    setAsked(true)
+    updates.checkNow().then(
+      (found) => {
+        if (!found) notify('You have the latest version.')
       },
       () => notify('Couldn’t check for updates. Try again with a connection.'),
     )
   }
   const update = () => {
-    if (!isEnabled) return
-    const go = u.isUpdatePending ? Promise.resolve() : Updates.fetchUpdateAsync().then(() => undefined)
-    go.then(
-      () => void Updates.reloadAsync(),
-      () => notify('The update didn’t download. Try again with a connection.'),
-    )
+    if (!isEnabled || isBusy) return
+    if (isReady) return void Updates.reloadAsync()
+    updates.downloadNow().catch(() => notify('The update didn’t download. Try again with a connection.'))
   }
-  return { isEnabled, isAvailable, isBusy, line, check, update }
+  return { isEnabled, isAvailable, isReady, isBusy, title, line, action: isReady ? 'Restart' : 'Download', check, update }
 }
 
-/** Home's card: only while an update is available. */
+/** Home's banner: only while a new version is ready or waiting to download. */
 export function UpdateBanner() {
   const u = useAppUpdate()
   if (!u.isEnabled || !u.isAvailable) return null
   return (
-    <Card variant="secondary" className="flex-row items-center gap-3">
-      <Icon icon={Download} tone="accent" />
+    <Card variant="secondary" className="flex-row items-center gap-3 py-2.5">
+      <Icon icon={u.isReady ? RefreshCw : Download} tone="accent" />
       <View className="flex-1">
-        <Card.Title className="leading-6">Update available</Card.Title>
-        <Text className="font-sans text-sm leading-5 text-muted" numberOfLines={1}>
-          {u.line}
-        </Text>
+        <Card.Title className="leading-6">{u.title}</Card.Title>
       </View>
-      {u.isBusy ? <Spinner size="sm" /> : <Button size="sm" onPress={u.update}>Update</Button>}
+      {u.isBusy ? <Spinner size="sm" /> : <Button size="sm" variant="secondary" onPress={u.update}>{u.action}</Button>}
     </Card>
   )
 }

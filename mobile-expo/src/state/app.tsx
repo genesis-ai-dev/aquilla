@@ -18,9 +18,9 @@ import { openSocket } from '../platform/liveSocket'
 import { watchNetwork } from '../platform/network'
 import { AdminState, useAdminState } from './admin'
 import { watchAppState } from './lifecycle'
-import { SessionStore, TEST_UPDATE_URL } from './session'
-import { UpdateStore } from '../data/selfUpdate'
-import { appVersionCode, canSelfUpdate, downloadUpdate, installUpdate, updateProgress } from '../../modules/aquilla-update'
+import * as Updates from 'expo-updates'
+import { SessionStore } from './session'
+import { UpdateChecks } from '../data/appUpdate'
 import { startPhoneDb } from '../sync/expo'
 import { UiStore, type UiState } from './ui'
 import type { AudioStore } from '../data/audio'
@@ -50,8 +50,8 @@ export type App = {
    * pull-to-refresh. Takes that arrive draw their waveform from the server's stored copy or the file (data/peaks.ts).
    */
   refreshTakes: () => Promise<void>
-  /** Test builds' APK self-update (data/selfUpdate.ts); isEnabled is false in every other build. */
-  readonly updates: UpdateStore
+  /** Over-the-air updates (data/appUpdate.ts); does nothing in dev builds. */
+  readonly updates: UpdateChecks
 }
 
 /** The fonts "Use phone's font" switches between (the expo-font plugin links Geist natively). */
@@ -89,28 +89,18 @@ export function createApp(): App {
   // The Live socket closes in the background and opens again (with one full sync) on coming back
   watchAppState(session, (l) => AppState.addEventListener('change', l))
   const ui = new UiStore()
-  // Test builds only: a newer APK beside expo-latest.json shows as "Update available" on Home and in Preferences.
-  // EAS Update (components/UpdateBanner.tsx) stays for builds without it.
-  const updates = new UpdateStore({
-    url: TEST_UPDATE_URL,
-    canSelfUpdate,
-    currentVersion: appVersionCode,
-    fetchJson: (url) => fetch(`${url}?t=${Date.now()}`).then((r) => r.json()),
-    download: downloadUpdate,
-    progress: updateProgress,
-    install: installUpdate,
+  // Updates over the air (data/appUpdate.ts): asks on start and on coming back to the front, at most once an hour;
+  // downloads unless Data saver holds back; Home and Preferences offer Restart (components/UpdateBanner.tsx)
+  const updates = new UpdateChecks({
+    isEnabled: Updates.isEnabled && !__DEV__,
+    check: () => Updates.checkForUpdateAsync(),
+    download: () => Updates.fetchUpdateAsync(),
     holdsBack: () => holdingBack(),
   })
-  if (updates.isEnabled) {
-    void updates.maybeCheck()
-    AppState.addEventListener('change', (state) => {
-      if (state !== 'active') return
-      // back from Android's "Allow from this source": carry on installing
-      const u = updates.get()
-      if (u.kind === 'ready' && u.waitingForPermission) updates.install()
-      else void updates.maybeCheck()
-    })
-  }
+  void updates.maybeCheck()
+  AppState.addEventListener('change', (state) => {
+    if (state === 'active') void updates.maybeCheck()
+  })
   const admin = new AdminState(storage, () => session.server, () => session.canReach, () => session.me?.username ?? '')
   // Key terms, deleted files, a file's name, group and milestones (state/textWork.ts)
   setTextWork(new TextWork(storage, () => session.server, () => session.canReach, () => session.me?.username ?? ''))
@@ -167,7 +157,10 @@ export function createApp(): App {
   let online = session.canReach
   session.subscribe(() => {
     const now = holdingBack()
-    if ((held && !now) || (!online && session.canReach)) peaksCache().retry()
+    if ((held && !now) || (!online && session.canReach)) {
+      peaksCache().retry()
+      void updates.maybeCheck()
+    }
     held = now
     online = session.canReach
     const a = session.audio
@@ -190,7 +183,10 @@ export function createApp(): App {
   })
   phoneData.subscribe(() => {
     const now = holdingBack()
-    if (held && !now) peaksCache().retry()
+    if (held && !now) {
+      peaksCache().retry()
+      void updates.maybeCheck()
+    }
     held = now
   })
   if (session.isSignedIn) {

@@ -141,9 +141,9 @@ export default function Preferences() {
           <Row
             key="upd"
             icon={RefreshCw}
-            title={update.isAvailable ? 'Update available' : 'Check for updates'}
+            title={update.title}
             sub={update.line}
-            trailing={update.isAvailable ? <Button size="sm" isDisabled={update.isBusy} onPress={update.update}>Update</Button> : undefined}
+            trailing={update.isAvailable ? <Button size="sm" isDisabled={update.isBusy} onPress={update.update}>{update.action}</Button> : undefined}
             onPress={update.isAvailable ? update.update : update.check}
           />,
         ],

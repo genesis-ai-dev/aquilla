@@ -28,6 +28,10 @@ async function publishedToken() {
 const catalog = (token: string) => call(`/${token}/api/available_translations.json`)
 const sql = (text: string) => data.db.prepare(text).run()
 
+const setOptIn = (value: unknown) => data.db.prepare(`INSERT INTO project_settings (project_id, settings) VALUES ('p', ?)
+  ON CONFLICT (project_id) DO UPDATE SET settings = EXCLUDED.settings`)
+  .bind(JSON.stringify(value === undefined ? {} : { publishedBiblesEnabled: value })).run()
+
 const cell = (cell_id: string, side: string, value: string, ref: string, anchor: string | null, extra: object = {}) =>
   ({ project_id: "p", file_id: "f", cell_id, side, lane_id: side === "source" ? "aaaa0000" : MALAY, value, canonical_ref: ref,
     anchor_cell_id: anchor, event_id: `${cell_id}-${side}`, last_edit_at: 1, ...extra })
@@ -66,6 +70,7 @@ afterAll(async () => { await data.close() })
 beforeEach(async () => {
   await sql("UPDATE projects SET archived_at = NULL, is_active = TRUE, org_id = NULL WHERE id = 'p'")
   await sql("UPDATE project_members SET role_level = 700 WHERE project_id = 'p' AND user_id = 1")
+  await setOptIn(true)
 })
 
 describe("published Bibles", () => {
@@ -74,6 +79,15 @@ describe("published Bibles", () => {
     const off = { ...env, PUBLISHED_BIBLES_ENABLED: undefined }
     expect((await call(`/${token}/api/available_translations.json`, undefined, undefined, off)).status).toBe(404)
     expect((await call("", owner, { projectId: "p", fileId: "f", laneId: MALAY, name: "X" }, off)).status).toBe(404)
+  })
+  it("needs the project's own opt-in, for new links and existing ones", async () => {
+    const token = await publishedToken()
+    for (const off of [undefined, false, "true"]) {
+      await setOptIn(off)
+      expect((await publish()).status).toBe(403)
+      expect((await catalog(token)).status).toBe(404)
+    }
+    expect((await call(`/${token}/revoke`, owner, {})).status).toBe(200) // stopping never needs it
   })
   it("lets a reader with no account follow the links from catalog to chapter, in document order", async () => {
     const token = await publishedToken()

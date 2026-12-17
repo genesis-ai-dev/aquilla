@@ -1,11 +1,12 @@
 'use no memo'
 // App updates over the air through EAS Update (Dec 17; data/appUpdate.ts has the rules). Home shows a small banner
 // only when there is something to do: "Update ready · Restart" once a new version has downloaded, or "Update
-// available · Download" while Data saver holds it back on mobile data. Preferences → Updates shows the same, and
+// available · Download" while Data saver holds it back on mobile data ("Try again" when a download failed); a
+// download going ahead by itself shows nothing. Preferences → Updates shows the same, and
 // otherwise which version is running. Dev builds (Metro) have no updates, so nothing shows there.
 
 import * as Updates from 'expo-updates'
-import { useState } from 'react'
+import { useSyncExternalStore } from 'react'
 import { useApp } from '../state/app'
 import { Button, Card, Spinner } from 'heroui-native'
 import { Download, RefreshCw } from 'lucide-react-native'
@@ -24,7 +25,7 @@ export type AppUpdate = {
   title: string
   /** One short line ("Downloading 40%", "Up to date · 17 Dec, 14:05"). */
   line: string
-  /** The button's word: Restart or Download. */
+  /** The button's word: Restart, Download or Try again. */
   action: string
   check: () => void
   update: () => void
@@ -42,28 +43,32 @@ function running(u: Updates.UseUpdatesReturnType): string {
 export function useAppUpdate(): AppUpdate {
   const { updates } = useApp()
   const u = Updates.useUpdates()
-  const [asked, setAsked] = useState(false)
+  const waiting = useSyncExternalStore(updates.subscribe, updates.getWaiting)
   const isEnabled = Updates.isEnabled && !__DEV__
   const isReady = u.isUpdatePending
-  const isAvailable = isReady || u.isUpdateAvailable
+  // a download going ahead by itself stays quiet; the banner shows once it's ready, or when it needs a tap
+  const isAvailable = isReady || (u.isUpdateAvailable && !!waiting)
   const isBusy = u.isChecking || u.isDownloading || u.isRestarting
-  const title = isReady ? 'Update ready' : u.isUpdateAvailable ? 'Update available' : 'Check for updates'
+  const title = isReady ? 'Update ready' : isAvailable ? 'Update available' : 'Check for updates'
   const line = !isEnabled
     ? 'Updates come with each new build'
     : u.isDownloading
       ? u.downloadProgress ? `Downloading ${Math.round(u.downloadProgress * 100)}%` : 'Downloading…'
-      : u.isChecking && asked
+      : u.isChecking
         ? 'Checking…'
         : isReady
           ? 'Restart to use the new version'
-          : u.isUpdateAvailable
-            ? 'Data saver is on: tap to download it'
-            : u.checkError && asked
-              ? 'Couldn’t check. Try again'
-              : `Up to date · ${running(u)}`
+          : isAvailable && waiting === 'failed'
+            ? 'Couldn’t download. Tap to try again'
+            : isAvailable
+              ? 'Data saver is on: tap to download it'
+              : u.checkError
+                ? 'Couldn’t check. Try again'
+                : u.lastCheckForUpdateTimeSinceRestart
+                  ? `Up to date · ${running(u)}`
+                  : `Running ${running(u)}`
   const check = () => {
     if (!isEnabled) return notify('This build gets updates with each new build.')
-    setAsked(true)
     updates.checkNow().then(
       (found) => {
         if (!found) notify('You have the latest version.')
@@ -73,10 +78,11 @@ export function useAppUpdate(): AppUpdate {
   }
   const update = () => {
     if (!isEnabled || isBusy) return
-    if (isReady) return void Updates.reloadAsync()
+    if (isReady) return void Updates.reloadAsync().catch(() => notify('Couldn’t restart. Close and open the app to use the new version.'))
     updates.downloadNow().catch(() => notify('The update didn’t download. Try again with a connection.'))
   }
-  return { isEnabled, isAvailable, isReady, isBusy, title, line, action: isReady ? 'Restart' : 'Download', check, update }
+  const action = isReady ? 'Restart' : waiting === 'failed' ? 'Try again' : 'Download'
+  return { isEnabled, isAvailable, isReady, isBusy, title, line, action, check, update }
 }
 
 /** Home's banner: only while a new version is ready or waiting to download. */

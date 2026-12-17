@@ -13,6 +13,7 @@ function checks(over: Partial<UpdateDeps> & { available?: boolean; held?: boolea
     },
     download: async () => {
       calls.push('download')
+      return { isNew: true }
     },
     holdsBack: () => state.held,
     now: () => state.t,
@@ -73,7 +74,7 @@ describe('UpdateChecks', () => {
         calls.push('check')
         throw new Error('offline')
       },
-      download: async () => undefined,
+      download: async () => ({ isNew: true }),
       holdsBack: () => false,
     })
     await c.maybeCheck()
@@ -94,6 +95,7 @@ describe('UpdateChecks', () => {
       download: async () => {
         calls.push('download')
         if (fail) throw new Error('cut off')
+        return { isNew: true }
       },
       holdsBack: () => false,
       now: () => t,
@@ -131,7 +133,79 @@ describe('Check for updates (by hand)', () => {
   test('nothing new: false; offline: throws so the screen can say so', async () => {
     const { c } = checks({ available: false })
     expect(await c.checkNow()).toBe(false)
-    const off = new UpdateChecks({ isEnabled: true, check: async () => Promise.reject(new Error('offline')), download: async () => undefined, holdsBack: () => false })
+    const off = new UpdateChecks({ isEnabled: true, check: async () => Promise.reject(new Error('offline')), download: async () => ({ isNew: true }), holdsBack: () => false })
     await expect(off.checkNow()).rejects.toThrow('offline')
+  })
+})
+
+describe('what the banner shows', () => {
+  test('held back by Data saver, then a failed download, then downloaded', async () => {
+    let fail = true
+    const state = { held: true }
+    const c = new UpdateChecks({
+      isEnabled: true,
+      check: async () => ({ isAvailable: true }),
+      download: async () => {
+        if (fail) throw new Error('cut off')
+        return { isNew: true }
+      },
+      holdsBack: () => state.held,
+    })
+    let changes = 0
+    c.subscribe(() => changes++)
+    await c.maybeCheck()
+    expect(c.getWaiting()).toBe('held')
+    await expect(c.downloadNow()).rejects.toThrow('cut off')
+    expect(c.getWaiting()).toBe('failed')
+    fail = false
+    await c.downloadNow()
+    expect(c.getWaiting()).toBeUndefined()
+    expect(changes).toBe(3)
+  })
+
+  test('a check by hand while the start check runs waits for it instead of saying "latest"', async () => {
+    let release: () => void = () => undefined
+    const calls: string[] = []
+    const c = new UpdateChecks({
+      isEnabled: true,
+      check: async () => {
+        calls.push('check')
+        if (calls.length === 1) await new Promise<void>((r) => (release = r))
+        return { isAvailable: true }
+      },
+      download: async () => {
+        calls.push('download')
+        return { isNew: true }
+      },
+      holdsBack: () => false,
+    })
+    const start = c.maybeCheck()
+    const byHand = c.checkNow()
+    release()
+    await start
+    expect(await byHand).toBe(true)
+    expect(calls).toEqual(['check', 'download'])
+  })
+
+  test('a download with nothing new keeps checking as usual', async () => {
+    const calls: string[] = []
+    let t = 0
+    const c = new UpdateChecks({
+      isEnabled: true,
+      check: async () => {
+        calls.push('check')
+        return { isAvailable: true }
+      },
+      download: async () => {
+        calls.push('download')
+        return { isNew: false }
+      },
+      holdsBack: () => false,
+      now: () => t,
+    })
+    await c.maybeCheck()
+    t += CHECK_EVERY_MS
+    await c.maybeCheck()
+    expect(calls).toEqual(['check', 'download', 'check', 'download'])
   })
 })

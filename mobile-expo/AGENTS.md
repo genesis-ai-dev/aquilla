@@ -36,14 +36,17 @@ reference for behaviour, logic and tests; don't copy its NitroUI workarounds.
   `EXPO_PUBLIC_*`, and the channel header is part of the runtime fingerprint):
   `EXPO_PUBLIC_TEST_BUILD=1 bunx eas-cli update --channel preview --environment preview --platform android -m "<what's new>"`.
   Check that the runtime version it prints is the one in the installed APK
-  (`EXPO_PUBLIC_TEST_BUILD=1 bunx expo-updates runtimeversion:resolve --platform android`). Never publish to
-  `production` without Sam.
+  (`EXPO_PUBLIC_TEST_BUILD=1 bunx expo-updates runtimeversion:resolve --platform android`). Variables set on EAS for
+  the `preview` environment override the shell's; none are set today, so keep it that way (or set
+  `EXPO_PUBLIC_TEST_BUILD=1` there too). Never publish to `production` without Sam.
+- Testers still on an APK from before Dec 17 (APK self-update, no OTA) can't get OTA updates; the last APK published
+  on phone.sptc.dev (versionCode 263511239) is the first with them.
 - **Native changes need a new APK** (a new or upgraded native package, `modules/`, `app.json`/`app.config.js`/plugin
   changes, an SDK upgrade): the runtime fingerprint changes, and no OTA update reaches the old build. Build a signed
-  release APK locally: `export EXPO_PUBLIC_TEST_BUILD=1 AQUILLA_VERSION_CODE=$(date +%y%j%H%M)`, then
-  `rm -rf android && CI=1 bunx expo prebuild --platform android --no-install` and
-  `cd android && JAVA_HOME=/opt/homebrew/opt/openjdk@17 ./gradlew assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
-  -PaquillaSigning=<_scratch-keep/phone-expo/signing/keystore.properties>`. The key lives only there (never commit
+  release APK locally, in a subshell so the test env can't leak into a later `eas update` for production:
+  `(export EXPO_PUBLIC_TEST_BUILD=1 AQUILLA_VERSION_CODE=$(date +%y%j%H%M); rm -rf android && CI=1 bunx expo prebuild
+  --platform android --no-install && cd android && JAVA_HOME=/opt/homebrew/opt/openjdk@17 ./gradlew assembleRelease
+  -PreactNativeArchitectures=armeabi-v7a,arm64-v8a -PaquillaSigning=<_scratch-keep/phone-expo/signing/keystore.properties>)`. The key lives only there (never commit
   it); every APK must be signed with it, or phones can't install over the old one. Same package
   `com.frontierrnd.aquilla.expo`; versionCode always higher.
 - **Getting that APK to testers (recommended): `eas upload`.** It uploads a locally built APK to EAS and returns a

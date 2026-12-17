@@ -1,0 +1,19 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "paths": {
+      // The repo's shared code (one copy for web, desktop and phone), as the website imports it.
+      "@/*": ["../src/*"],
+      // This app's own code.
+      "~/*": ["./src/*"],
+      // Packages the website's own code (../src) imports, resolved from this app's node_modules (the repo root's
+      // node_modules isn't installed in a phone worktree). Metro does the same through nodeModulesPaths.
+      "jszip": ["./node_modules/jszip"],
+      // Type only: the website's CellData without its hook file's React and IndexedDB imports (src/types/webCellData.d.ts).
+      "@/hooks/useCells": ["./src/types/webCellData.d.ts"],
+      "uuid": ["./node_modules/uuid"]
+    }
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "modules/**/*.ts", ".expo/types/**/*.ts", "expo-env.d.ts"]
+}

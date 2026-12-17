@@ -1,0 +1,78 @@
+diff --git a/dist/leader-thread/LeaderPersistence.js b/dist/leader-thread/LeaderPersistence.js
+index 1355aadf0b38869ee97f12ff8b6fd224c95f5c13..a1d8ee3a80b71cf3bec8a92f6c9f2b97e1fa5f08 100644
+--- a/dist/leader-thread/LeaderPersistence.js
++++ b/dist/leader-thread/LeaderPersistence.js
+@@ -24,9 +24,12 @@ export const make = ({ materializeEvent }) => Effect.gen(function* () {
+         const { hash } = yield* materializeEvent(event, { syncMetadata });
+         return LiveStoreEvent.Client.MaterializerHash.make({ eventNum: event.seqNum, hash });
+     }));
+-    const persistLocal = ({ events }) => withCoordinatedTransactions({ dbState, dbEventlog }, Effect.gen(function* () {
++    const persistLocal = ({ events, discardJournal = false }) => withCoordinatedTransactions({ dbState, dbEventlog }, Effect.gen(function* () {
+         const materializerHashes = yield* materializeEvents(events);
+         const persistedStateHead = yield* stateHead.get.pipe(Effect.mapError((cause) => MaterializeError.make({ cause })));
++        // Aquilla patch: no backend → no rebase can ever need these changesets (each holds the rows it wrote)
++        if (discardJournal === true)
++            yield* materializationJournal.discardUpTo(persistedStateHead);
+         return {
+             _tag: 'local-persist',
+             persistedEvents: events,
+diff --git a/dist/leader-thread/LeaderSyncProcessor.js b/dist/leader-thread/LeaderSyncProcessor.js
+index 1452f31883d8ffbb7105ca75a9db2435cbe9b731..15f408ca9958fa5e15d5d34969ced7bdfdae300d 100644
+--- a/dist/leader-thread/LeaderSyncProcessor.js
++++ b/dist/leader-thread/LeaderSyncProcessor.js
+@@ -205,7 +205,8 @@ export const make = Effect.fnUntraced(function* ({ schema, runtime, initialBlock
+         if (events.length !== merge.newEvents.length) {
+             return yield* stopForSyncFailure(new Error('Local push was not retained as pending'));
+         }
+-        const persistExit = yield* persistence.persistLocal({ events }).pipe(Effect.exit);
++        // Aquilla patch: with no backend nothing waits to be pushed or can be rebased: drop the journal entries too
++        const persistExit = yield* persistence.persistLocal({ events, discardJournal: syncBackend === undefined }).pipe(Effect.exit);
+         if (Exit.isFailure(persistExit) === true)
+             return yield* stopForSyncFailure(Cause.squash(persistExit.cause));
+         const receipt = persistExit.value;
+@@ -216,8 +217,14 @@ export const make = Effect.fnUntraced(function* ({ schema, runtime, initialBlock
+                 receipt,
+             });
+         }
++        // Aquilla patch: with no backend the events are final once persisted. Keeping them "pending" held every event
++        // of the session in memory (and re-validated the whole list on each commit); the sessions also never dropped
++        // their own journal, since the global head they are told stayed at the root.
++        const settledSyncState = syncBackend === undefined
++            ? new SyncState.SyncState({ pending: [], upstreamHead: merge.newSyncState.localHead, localHead: merge.newSyncState.localHead })
++            : merge.newSyncState;
+         yield* publish({
+-            syncState: merge.newSyncState,
++            syncState: settledSyncState,
+             payload: SyncState.PayloadUpstreamAdvance.make({ newEvents: receipt.persistedEvents }),
+             materializerHashes: receipt.materializerHashes,
+         });
+diff --git a/dist/leader-thread/make-leader-thread-layer.js b/dist/leader-thread/make-leader-thread-layer.js
+index ff984dbf9ee8cfff34589e2fa0e21f76fb3e2e77..f55d0650b2ec839526db5b32e06073b3da6ad29c 100644
+--- a/dist/leader-thread/make-leader-thread-layer.js
++++ b/dist/leader-thread/make-leader-thread-layer.js
+@@ -84,7 +84,7 @@ export const makeLeaderThreadLayer = ({ schema, storeId, clientId, syncPayloadSc
+             devtoolsLatch: devtoolsContext.enabled === true ? devtoolsContext.syncBackendLatch : undefined,
+             span,
+         },
+-        initialSyncState: getInitialSyncState({ dbEventlog, dbEventlogMissing }),
++        initialSyncState: getInitialSyncState({ dbEventlog, dbEventlogMissing, backendEnabled: syncBackend !== undefined }),
+         initialBlockingSyncContext,
+         onError: syncOptions?.onSyncError ?? 'ignore',
+         onBackendIdMismatch: syncOptions?.onBackendIdMismatch ?? 'reset',
+@@ -133,9 +133,15 @@ const hasEventlogTables = (db) => {
+     const tableNames = new Set(db.select(sql `select name from sqlite_master`).map((_) => _.name));
+     return ReadonlyArray.every(SystemTables.eventlogSystemTables, (_) => tableNames.has(_.sqliteDef.name));
+ };
+-const getInitialSyncState = ({ dbEventlog, dbEventlogMissing, }) => {
++const getInitialSyncState = ({ dbEventlog, dbEventlogMissing, backendEnabled = true, }) => {
+     const initialBackendHead = dbEventlogMissing === true ? EventSequenceNumber.Client.ROOT.global : Eventlog.getBackendHeadFromDb(dbEventlog);
+     const initialLocalHead = dbEventlogMissing === true ? EventSequenceNumber.Client.ROOT : Eventlog.getClientHeadFromDb(dbEventlog);
++    // Aquilla patch: with no sync backend nothing is ever pushed or rebased, so no event is "pending". Without this,
++    // every boot read the WHOLE eventlog (all argsJson) into memory and kept it as pending for the app's lifetime
++    // (the phone ran out of memory opening a big project's log; all its events are client-only at global 0).
++    if (backendEnabled === false) {
++        return SyncState.make({ localHead: initialLocalHead, upstreamHead: initialLocalHead, pending: [] });
++    }
+     if (initialBackendHead > initialLocalHead.global) {
+         return shouldNeverHappen(`During boot the backend head (${initialBackendHead}) should never be greater than the local head (${initialLocalHead.global})`);
+     }

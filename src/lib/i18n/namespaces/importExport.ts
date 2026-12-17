@@ -913,6 +913,18 @@ export const importExport = defineNamespace({
     "importExport.dialog.audioFormatInfoLabel": "About this format",
     "importExport.dialog.audioFormatMp3Info":
       "An MP3 comes out very slightly quieter than the WAV, so it can't clip in a player. In some players an MP3 starts a few hundredths of a second late, so export a mix that has to line up with picture as WAV.",
+    // AQU-2489 (Sam, Dec 16): the format's settings, each its own small menu
+    // beside Format, and the MP3's one visible line.
+    "importExport.dialog.audioFormatBitDepth": "Bit depth",
+    "importExport.dialog.audioFormatSampleRate": "Sample rate",
+    "importExport.dialog.audioFormatChannels": "Channels",
+    "importExport.dialog.audioFormatQuality": "Quality",
+    "importExport.dialog.audioFormatMono": "Mono",
+    "importExport.dialog.audioFormatStereo": "Stereo",
+    "importExport.dialog.audioFormatBits": "{n}-bit",
+    "importExport.dialog.audioFormatKhz": "{n} kHz",
+    "importExport.dialog.audioFormatKbps": "{n} kbit/s",
+    "importExport.dialog.audioFormatMp3Line": "For a mix under picture, use WAV.",
     "importExport.dialog.chapterStitchPreview":
       "{clips} verses recorded · {chapters} chapters",
     "importExport.status.stitchingChapterAudio": "Stitching chapter audio…",
@@ -3251,13 +3263,55 @@ export const importExport = defineNamespace({
           "need every recording as a WAV file.",
       },
       "importExport.dialog.audioFormat": {
-        description: "Label of the file-format menu in the Audio export (Full episode, By character, By chapter). Its choices are technical names such as 'WAV, 24-bit, 48 kHz, stereo', shown as they are.",
+        description: "Label of the file-format menu in the Audio export (Full episode, By character, By chapter). Its choices are the file kinds WAV, MP3 and M4A, shown as they are; small menus beside it hold the chosen kind's settings.",
       },
       "importExport.dialog.audioFormatInfoLabel": {
         description: "Screen-reader name of the (i) beside 'Format'; it opens a note about the chosen format.",
       },
       "importExport.dialog.audioFormatMp3Info": {
         description: "Note that opens under the (i) when an MP3 format is chosen. 'MP3' and 'WAV' are file kinds: keep them.",
+      },
+      "importExport.dialog.audioFormatBitDepth": {
+        description: "Label of the small menu beside 'Format' that chooses a WAV file's bit depth (16-bit or 24-bit). The usual audio term.",
+        maxLength: 14,
+      },
+      "importExport.dialog.audioFormatSampleRate": {
+        description: "Label of the small menu beside 'Format' that chooses the audio file's sample rate (48 kHz or 44.1 kHz). The usual audio term.",
+        maxLength: 14,
+      },
+      "importExport.dialog.audioFormatChannels": {
+        description: "Label of the small menu beside 'Format' that chooses mono or stereo audio. The usual audio term.",
+        maxLength: 14,
+      },
+      "importExport.dialog.audioFormatQuality": {
+        description: "Label of the small menu beside 'Format' that chooses an MP3's bit rate (64, 96, 128 or 192 kbit/s): higher sounds better and makes a bigger file.",
+        maxLength: 14,
+      },
+      "importExport.dialog.audioFormatMono": {
+        description: "A choice in the Channels menu of the audio export: one channel. The usual audio term.",
+        maxLength: 12,
+      },
+      "importExport.dialog.audioFormatStereo": {
+        description: "A choice in the Channels menu of the audio export: two channels, left and right. The usual audio term.",
+        maxLength: 12,
+      },
+      "importExport.dialog.audioFormatBits": {
+        description: "A choice in the Bit depth menu of the audio export, like '24-bit'.",
+        placeholders: { n: "The bit depth, 16 or 24." },
+        maxLength: 12,
+      },
+      "importExport.dialog.audioFormatKhz": {
+        description: "A choice in the Sample rate menu of the audio export, like '44.1 kHz'. 'kHz' is the unit symbol.",
+        placeholders: { n: "The rate in kilohertz, 48 or 44.1, already written in the reader's number format." },
+        maxLength: 12,
+      },
+      "importExport.dialog.audioFormatKbps": {
+        description: "A choice in the Quality menu of an MP3 export, like '128 kbit/s'. 'kbit/s' is the unit symbol (kilobits a second).",
+        placeholders: { n: "The bit rate in kilobits a second: 64, 96, 128 or 192." },
+        maxLength: 14,
+      },
+      "importExport.dialog.audioFormatMp3Line": {
+        description: "One short line under the format menus while MP3 is chosen: a mix that must line up with a film should be exported as WAV, not MP3. 'MP3' is implied; 'WAV' is a file kind: keep it.",
       },
       "importExport.dialog.lineSessionFilesInfo": {
         description:

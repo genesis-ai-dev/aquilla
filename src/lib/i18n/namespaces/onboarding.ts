@@ -584,6 +584,11 @@ export const onboarding = defineNamespace({
       "Off by default: the agent sees a stable anonymous ID per person instead of a name, so it can tell edits apart without knowing who made them. Turn this on and every name it reads is sent to whichever AI service you paste the token into, and kept in that service's logs. Only an owner of the selected organization or project can turn it on.",
     "onboarding.apiTokens.piiRequiresOwner":
       "Select an organization or project you own to enable this.",
+    "onboarding.apiTokens.canCreateProjectsLabel": "Allow creating new projects automatically",
+    "onboarding.apiTokens.canCreateProjectsDescription":
+      "Off by default: creating a new project always asks for browser approval. Turn this on to let an org-wide act token create projects inside the selected organization unattended.",
+    "onboarding.apiTokens.canCreateProjectsRequiresOrgOwnerAct":
+      "Select an organization you own (no single project) with Write access and Act mode to enable this.",
     "onboarding.apiTokens.nameRequired": "Give this token a name.",
     "onboarding.apiTokens.mintFailed": "Failed to mint token.",
     "onboarding.apiTokens.mintingButton": "Minting…",
@@ -815,6 +820,18 @@ export const onboarding = defineNamespace({
         description:
           "Body paragraph of the 'Instructions for your agent' dialog, explaining what the pasted prompt does.",
         placeholders: { mode: "The token's access mode, 'ask' or 'act'. Not translated — a literal API value." },
+      },
+      "onboarding.apiTokens.canCreateProjectsLabel": {
+        description:
+          "Checkbox label in the New API Token dialog allowing an org-wide act token to create new projects in its scoped organization without per-project approval.",
+      },
+      "onboarding.apiTokens.canCreateProjectsDescription": {
+        description:
+          "Helper text under the autonomous project-creation checkbox when enabled, explaining the default ask-mode safeguard and what opting in permits.",
+      },
+      "onboarding.apiTokens.canCreateProjectsRequiresOrgOwnerAct": {
+        description:
+          "Helper text under the disabled autonomous project-creation checkbox telling the user which token settings (organization you own, no single project, Write access, Act mode) are needed to turn it on.",
       },
       "onboarding.credits.dialSummary": {
         description:

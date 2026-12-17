@@ -85,7 +85,9 @@ export default function Project() {
     const mine = tw.fileGroup(id, fileId)
     return mine !== undefined ? mine || 'Files' : summaries.find((f) => f.id === fileId)?.group || 'Files'
   }
-  const nameOf = (fileId: string) => tw.fileName(id, fileId)
+  // A file leads with the name the computer shows first, its stored name (q318, Sam Dec 17), or the one given on this
+  // phone; the other name (the book in the translation, "Gohu") sits under it when it differs
+  const nameOf = (fileId: string) => tw.fileName(id, fileId) ?? summaries.find((f) => f.id === fileId)?.name
   const role = summary?.role ?? store?.me.role ?? 'viewer'
   const fileWhy = atLeast(role, 'contributor') ? undefined : `Contributors and up rename and group files. You are ${ROLE_NAME[role].toLowerCase()} here.`
   const renameFile = (fileId: string, now: string) =>
@@ -340,6 +342,9 @@ function FileRow({ store, fileId, name, expanded, onOpen, onExpand, onMenu }: { 
   const st = store.fileState(fileId)
   const { v, n } = fileNumbers(store, fileId)
   const many = f.chapterIds.length > 1
+  const title = name ?? fileTitle(f)
+  // The other name, when it says something the title doesn't
+  const other = [fileTitle(f), f.book].find((n) => n && n.trim().toLowerCase() !== title.trim().toLowerCase())
   const sub =
     st.kind === 'loading'
       ? 'Getting its lines…'
@@ -347,14 +352,15 @@ function FileRow({ store, fileId, name, expanded, onOpen, onExpand, onMenu }: { 
         ? 'Lines come next · tap to get them now'
         : st.kind === 'failed'
           ? `${st.message} Tap to try again.`
-          : `${many ? `${f.chapterIds.length} chapters · ` : ''}${n ? Math.round((v / n) * 100) : 0}% validated`
+          : `${other ? `${other} · ` : ''}${many ? `${f.chapterIds.length} chapters · ` : ''}${n ? Math.round((v / n) * 100) : 0}% validated`
   return (
     <View className="mx-4 mb-2 flex-row items-center rounded-3xl bg-surface shadow-surface">
       <Pressable accessibilityRole="button" onPress={onOpen} onLongPress={onMenu} accessibilityHint="Hold for the file’s menu" className={`min-w-0 flex-1 flex-row items-center gap-3 rounded-3xl py-3 pl-4 active:bg-default ${many ? '' : 'pr-4'}`}>
         <IconBadge icon={FileText} tone="accent" size={40} />
         <View className="min-w-0 flex-1">
-          <Text className="font-serif-strong text-[19px] leading-7 text-foreground" numberOfLines={1}>
-            {name ?? fileTitle(f)}
+          {/* A long name wraps to a second line, then ends in … */}
+          <Text className="font-serif-strong text-[19px] leading-7 text-foreground" numberOfLines={2}>
+            {title}
           </Text>
           <Text className={`font-sans text-sm leading-5 ${st.kind === 'failed' ? 'text-warning' : 'text-muted'}`} numberOfLines={2}>
             {sub}

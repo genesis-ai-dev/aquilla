@@ -124,8 +124,25 @@ describe("PUT /api/v2/orgs/:orgId/image", () => {
     expect((await app.request(second, {}, env)).status).toBe(200)
   })
 
-  it("answers 404 for an org that does not exist", async () => {
-    expect((await upload("owner", PNG, { orgId: 999 })).status).toBe(404)
+  it("answers 403 for an org that does not exist, as for one that is not yours", async () => {
+    expect((await upload("owner", PNG, { orgId: 999 })).status).toBe(403)
+    expect((await remove("owner", 999)).status).toBe(403)
+  })
+
+  it("works through the /identity prefix the deployed worker is routed under", async () => {
+    // The prefix strip re-dispatches with the request's ExecutionContext.
+    const ctx = { waitUntil: () => undefined, passThroughOnException: () => undefined, props: {} } as unknown as ExecutionContext
+    const form = new FormData()
+    form.set("file", new File([PNG], "logo.png", { type: "image/png" }))
+    const res = await app.request(
+      `/identity/api/v2/orgs/${FIXTURE_ORG_ID}/image`,
+      { method: "PUT", headers: { Authorization: `Bearer ${await jwtFor("owner")}` }, body: form },
+      env,
+      ctx,
+    )
+    expect(res.status).toBe(200)
+    const { imageUrl } = (await res.json()) as { imageUrl: string }
+    expect((await app.request(`/identity${imageUrl}`, {}, env, ctx)).status).toBe(200)
   })
 })
 
@@ -138,6 +155,33 @@ describe("DELETE /api/v2/orgs/:orgId/image", () => {
     expect((await app.request(url, {}, env)).status).toBe(404)
     // Removing when there is none is fine.
     expect((await remove("owner")).status).toBe(200)
+  })
+})
+
+describe("the org's other reads and its deletion", () => {
+  it("GET /orgs/me carries the personal workspace's image", async () => {
+    const url = ((await (await upload("personal", PNG, { orgId: PERSONAL_ORG_ID })).json()) as { imageUrl: string }).imageUrl
+    const me = await app.request("/api/v2/orgs/me", { headers: authHeader(await jwtFor("personal")) }, env)
+    expect(((await me.json()) as { imageUrl: string | null }).imageUrl).toBe(url)
+  })
+
+  it("deleting an org deletes its picture from storage", async () => {
+    const orgId = 50 // no projects, so it can be deleted
+    await env.AQUILLA_PG.prepare("INSERT INTO organizations (id, name, owner_user_id, billing_scope) VALUES (?, 'Short-lived', 1, 'team')").bind(orgId).run()
+    await env.AQUILLA_PG.prepare("INSERT INTO org_members (org_id, user_id, role_level, granted_by) VALUES (?, 1, 700, 1)").bind(orgId).run()
+    const url = ((await (await upload("owner", PNG, { orgId })).json()) as { imageUrl: string }).imageUrl
+    const key = url.slice(url.lastIndexOf("/") + 1)
+    expect(await env.SNAPSHOTS!.get(`org-images/${orgId}/${key}`)).not.toBeNull()
+    const del = await app.request(`/api/v2/orgs/${orgId}`, { method: "DELETE", headers: authHeader(await jwtFor("owner")) }, env)
+    expect(del.status).toBe(200)
+    expect(await env.SNAPSHOTS!.get(`org-images/${orgId}/${key}`)).toBeNull()
+  })
+
+  it("a replaced picture's object is deleted from storage", async () => {
+    const first = ((await (await upload("owner", PNG)).json()) as { imageUrl: string }).imageUrl
+    await upload("owner", JPEG)
+    const key = first.slice(first.lastIndexOf("/") + 1)
+    expect(await env.SNAPSHOTS!.get(`org-images/${FIXTURE_ORG_ID}/${key}`)).toBeNull()
   })
 })
 

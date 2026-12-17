@@ -20,7 +20,7 @@
  * caps the size.
  */
 import { Hono, type Context } from "hono"
-import { declaresOversizeBody, readBytesWithLimit } from "../../../shared/http-body-limit"
+import { declaresOversizeBody } from "../../../shared/http-body-limit"
 import { authMiddleware, type AuthHonoEnv } from "../middleware/auth"
 import { orgLevelWithoutUnelevatedAdmin } from "../services/elevation-gate"
 import { getEffectiveOrgRole } from "../services/org-permissions"
@@ -46,8 +46,50 @@ export function sniffImageExt(bytes: Uint8Array): ImageExt | null {
   return null
 }
 
-function r2Key(orgId: number, key: string): string {
-  return `org-images/${orgId}/${key}`
+/** `{R2_KEY_PREFIX/}org-images/<orgId>/<key>`, the prefix as every other auth-worker key takes it. */
+function r2Key(env: Env, orgId: number, key: string): string {
+  const p = env.R2_KEY_PREFIX?.trim().replace(/^\/+|\/+$/g, "") ?? ""
+  return `${p ? `${p}/` : ""}org-images/${orgId}/${key}`
+}
+
+/** The multipart envelope around a file at the cap. */
+const MAX_FORM_BYTES = MAX_ORG_IMAGE_BYTES + 64 * 1024
+
+/**
+ * The form's `file`, read once through a byte counter that stops past the cap
+ * even when no Content-Length was declared (knowledge.ts readPdfForm's
+ * pattern), so an oversized body is never buffered whole.
+ */
+async function readImageForm(
+  headers: Headers,
+  body: ReadableStream<Uint8Array> | null,
+): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; status: 400 | 413; error: string }> {
+  const tooBig = { ok: false as const, status: 413 as const, error: "file_too_large" }
+  if (declaresOversizeBody(headers, MAX_FORM_BYTES)) return tooBig
+  let seen = 0
+  let overCap = false
+  const capped = body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, ctrl) {
+      seen += chunk.byteLength
+      if (seen > MAX_FORM_BYTES) {
+        overCap = true
+        ctrl.error(new Error("form exceeds its limit"))
+        return
+      }
+      ctrl.enqueue(chunk)
+    },
+  }))
+  let file: ReturnType<FormData["get"]>
+  try {
+    const form = await new Response(capped ?? null, { headers: { "content-type": headers.get("content-type") ?? "" } }).formData()
+    file = form.get("file")
+  } catch {
+    return overCap ? tooBig : { ok: false, status: 400, error: "invalid_multipart" }
+  }
+  if (!file || typeof file === "string") return { ok: false, status: 400, error: "file_required" }
+  if (file.size === 0) return { ok: false, status: 400, error: "empty_file" }
+  if (file.size > MAX_ORG_IMAGE_BYTES) return tooBig
+  return { ok: true, bytes: new Uint8Array(await file.arrayBuffer()) }
 }
 
 /** The path both apps load an org's image from (they put their identity server's origin in front). */
@@ -92,6 +134,21 @@ async function currentKey(env: Env, orgId: number): Promise<{ found: boolean; ke
   return { found: row != null, key: row?.image_key ?? null }
 }
 
+/**
+ * Sets the org's key and answers the one it replaced, in one statement: the
+ * row lock makes two uploads at once see each other's key, so each deletes
+ * exactly the object it replaced and none is left behind. undefined = no org.
+ */
+async function swapKey(env: Env, orgId: number, key: string | null): Promise<{ old: string | null } | undefined> {
+  const row = await env.AQUILLA_PG.prepare(
+    `UPDATE organizations o SET image_key = ?, updated_at = now()
+       FROM (SELECT id, image_key FROM organizations WHERE id = ? FOR UPDATE) prev
+      WHERE o.id = prev.id
+      RETURNING prev.image_key AS old_key`,
+  ).bind(key, orgId).first<{ old_key: string | null }>()
+  return row ? { old: row.old_key ?? null } : undefined
+}
+
 const route = new Hono<AuthHonoEnv>()
 
 // PUBLIC: registered before anything authed at this mount (index.ts mounts this
@@ -106,7 +163,7 @@ route.get("/:orgId/image/:key", async (c) => {
   // if its object outlived the delete.
   const { key: current } = await currentKey(c.env, orgId)
   if (current !== key) return c.json({ error: "not_found" }, 404)
-  const obj = await c.env.SNAPSHOTS.get(r2Key(orgId, key))
+  const obj = await c.env.SNAPSHOTS.get(r2Key(c.env, orgId, key))
   if (!obj) return c.json({ error: "not_found" }, 404)
   const ext = key.slice(key.lastIndexOf(".") + 1) as ImageExt
   return new Response(await obj.arrayBuffer(), {
@@ -121,65 +178,58 @@ route.get("/:orgId/image/:key", async (c) => {
   })
 })
 
+// Permission first, then existence: a signed-in stranger gets 403 for every
+// org id, real or not, and learns nothing from the difference.
 route.put("/:orgId/image", authMiddleware, async (c) => {
   const orgId = parseOrgId(c.req.param("orgId"))
   if (orgId == null) return c.json({ error: "invalid_org" }, 400)
-  const { found, key: oldKey } = await currentKey(c.env, orgId)
-  if (!found) return c.json({ error: "not_found" }, 404)
   if (!(await canManageImage(c, orgId))) return c.json({ error: "permission_denied" }, 403)
   if (!c.env.SNAPSHOTS) return c.json({ error: "storage_unavailable" }, 503)
 
-  // Room for the multipart envelope around a 2 MB file.
-  if (declaresOversizeBody(c.req.raw.headers, MAX_ORG_IMAGE_BYTES + 64 * 1024)) {
-    return c.json({ error: "file_too_large", maxBytes: MAX_ORG_IMAGE_BYTES }, 413)
+  const read = await readImageForm(c.req.raw.headers, c.req.raw.body)
+  if (!read.ok) {
+    return read.status === 413
+      ? c.json({ error: read.error, maxBytes: MAX_ORG_IMAGE_BYTES }, 413)
+      : c.json({ error: read.error }, 400)
   }
-  let form: FormData
-  try {
-    form = await c.req.formData()
-  } catch {
-    return c.json({ error: "invalid_multipart" }, 400)
-  }
-  const file = form.get("file")
-  if (!(file instanceof File)) return c.json({ error: "file_required" }, 400)
-  if (file.size === 0) return c.json({ error: "empty_file" }, 400)
-  if (file.size > MAX_ORG_IMAGE_BYTES) return c.json({ error: "file_too_large", maxBytes: MAX_ORG_IMAGE_BYTES }, 413)
-  const read = await readBytesWithLimit(
-    new Headers({ "content-length": String(file.size) }),
-    file.stream() as unknown as ReadableStream<Uint8Array>,
-    MAX_ORG_IMAGE_BYTES,
-  )
-  if (!read.ok) return c.json({ error: "file_too_large", maxBytes: MAX_ORG_IMAGE_BYTES }, 413)
   const ext = sniffImageExt(read.bytes)
   if (!ext) return c.json({ error: "unsupported_type", allowed: ["image/png", "image/jpeg", "image/webp"] }, 415)
 
   const key = `${crypto.randomUUID()}.${ext}`
-  await c.env.SNAPSHOTS.put(r2Key(orgId, key), read.bytes, { httpMetadata: { contentType: EXT_TYPE[ext] } })
-  await c.env.AQUILLA_PG.prepare("UPDATE organizations SET image_key = ?, updated_at = now() WHERE id = ?")
-    .bind(key, orgId)
-    .run()
-  // The old picture goes once the new one is in place; a failed delete only
-  // leaves an object nothing points at (the GET serves the current key only).
-  if (oldKey) await c.env.SNAPSHOTS.delete(r2Key(orgId, oldKey)).catch(() => undefined)
+  const objectKey = r2Key(c.env, orgId, key)
+  await c.env.SNAPSHOTS.put(objectKey, read.bytes, { httpMetadata: { contentType: EXT_TYPE[ext] } })
+  let swapped: { old: string | null } | undefined
+  try {
+    swapped = await swapKey(c.env, orgId, key)
+  } catch (err) {
+    // Nothing points at the new object: let it go rather than leave it behind.
+    await c.env.SNAPSHOTS.delete(objectKey).catch(() => undefined)
+    throw err
+  }
+  if (!swapped) {
+    await c.env.SNAPSHOTS.delete(objectKey).catch(() => undefined)
+    return c.json({ error: "not_found" }, 404)
+  }
+  // A failed delete only leaves an object nothing points at (the GET serves
+  // the current key only).
+  if (swapped.old) await c.env.SNAPSHOTS.delete(r2Key(c.env, orgId, swapped.old)).catch(() => undefined)
   return c.json({ imageUrl: orgImageUrl(orgId, key) })
 })
 
 route.delete("/:orgId/image", authMiddleware, async (c) => {
   const orgId = parseOrgId(c.req.param("orgId"))
   if (orgId == null) return c.json({ error: "invalid_org" }, 400)
-  const { found, key: oldKey } = await currentKey(c.env, orgId)
-  if (!found) return c.json({ error: "not_found" }, 404)
   if (!(await canManageImage(c, orgId))) return c.json({ error: "permission_denied" }, 403)
-  await c.env.AQUILLA_PG.prepare("UPDATE organizations SET image_key = NULL, updated_at = now() WHERE id = ?")
-    .bind(orgId)
-    .run()
-  if (oldKey && c.env.SNAPSHOTS) await c.env.SNAPSHOTS.delete(r2Key(orgId, oldKey)).catch(() => undefined)
+  const swapped = await swapKey(c.env, orgId, null)
+  if (!swapped) return c.json({ error: "not_found" }, 404)
+  if (swapped.old && c.env.SNAPSHOTS) await c.env.SNAPSHOTS.delete(r2Key(c.env, orgId, swapped.old)).catch(() => undefined)
   return c.json({ imageUrl: null })
 })
 
 /** Removes an org's stored image (org delete); never throws. */
 export async function deleteOrgImageObject(env: Env, orgId: number, key: string | null): Promise<void> {
   if (!key || !env.SNAPSHOTS) return
-  await env.SNAPSHOTS.delete(r2Key(orgId, key)).catch(() => undefined)
+  await env.SNAPSHOTS.delete(r2Key(env, orgId, key)).catch(() => undefined)
 }
 
 export default route

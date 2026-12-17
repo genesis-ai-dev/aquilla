@@ -5,14 +5,18 @@ import { centredSquare, ORG_IMAGE_MAX_BYTES, orgImageProblem, prepareOrgImage } 
 
 describe("orgImageProblem", () => {
   it("takes PNG, JPEG and WebP up to the server's cap", () => {
-    expect(orgImageProblem({ type: "image/png", size: 10 })).toBeNull()
-    expect(orgImageProblem({ type: "image/jpeg", size: ORG_IMAGE_MAX_BYTES })).toBeNull()
-    expect(orgImageProblem({ type: "image/webp", size: 1 })).toBeNull()
+    expect(orgImageProblem({ type: "image/png", size: 10, name: "a.png" })).toBeNull()
+    expect(orgImageProblem({ type: "image/jpeg", size: ORG_IMAGE_MAX_BYTES, name: "a.jpg" })).toBeNull()
+    expect(orgImageProblem({ type: "image/webp", size: 1, name: "a.webp" })).toBeNull()
+  })
+  it("goes by the name when the browser gave the file no type", () => {
+    expect(orgImageProblem({ type: "", size: 10, name: "Logo.JPEG" })).toBeNull()
+    expect(orgImageProblem({ type: "", size: 10, name: "logo.gif" })).toBe("unsupported_type")
   })
   it("names what is wrong with anything else", () => {
-    expect(orgImageProblem({ type: "image/svg+xml", size: 10 })).toBe("unsupported_type")
-    expect(orgImageProblem({ type: "image/gif", size: 10 })).toBe("unsupported_type")
-    expect(orgImageProblem({ type: "image/png", size: ORG_IMAGE_MAX_BYTES + 1 })).toBe("file_too_large")
+    expect(orgImageProblem({ type: "image/svg+xml", size: 10, name: "a.png" })).toBe("unsupported_type")
+    expect(orgImageProblem({ type: "image/gif", size: 10, name: "a.gif" })).toBe("unsupported_type")
+    expect(orgImageProblem({ type: "image/png", size: ORG_IMAGE_MAX_BYTES + 1, name: "a.png" })).toBe("file_too_large")
   })
 })
 

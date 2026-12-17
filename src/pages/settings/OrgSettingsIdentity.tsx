@@ -30,6 +30,7 @@ import { orgImageSrc } from "@/lib/frontier/org-image-src"
 import { ORG_IMAGE_ACCEPT, prepareOrgImage } from "@/lib/org-image-resize"
 import { ROLE } from "@/lib/frontier/roles"
 import { useSubmitError } from "@/lib/forms/submit-error"
+import { UserError } from "@/lib/errors/user-error"
 import { orgHomePath, orgOverviewPath } from "@/lib/navigation/org-paths"
 import { ORG_SETTINGS_SECTION_DESCRIPTIONS, ORG_SETTINGS_SECTION_TITLES } from "./constants"
 import { OrgSettingsDetailPage } from "./OrgSettingsDetailPage"
@@ -95,8 +96,6 @@ export function OrgSettingsIdentity() {
     try {
       const image = await prepareOrgImage(file)
       await uploadOrgImage(jwt, activeOrgId, image.blob, image.fileName)
-      await refresh()
-      toast.add({ type: "success", title: t("settings.orgIdentity.imageUpdated") })
     } catch (err) {
       const reason = err instanceof OrgImageRejectedError ? err.reason : err instanceof Error ? err.message : ""
       setImageError(
@@ -104,11 +103,18 @@ export function OrgSettingsIdentity() {
           ? t("settings.orgIdentity.imageWrongType")
           : reason === "file_too_large"
             ? t("settings.orgIdentity.imageTooLarge")
-            : t("settings.orgIdentity.imageFailed"),
+            : err instanceof UserError && err.status === 403
+              ? t("settings.orgIdentity.imageNotAllowed")
+              : t("settings.orgIdentity.imageFailed"),
       )
-    } finally {
       setImageBusy(false)
+      return
     }
+    // Saved: say so now. Re-reading the org list is separate, so a slow or
+    // dropped connection there doesn't turn a saved picture into an error.
+    toast.add({ type: "success", title: t("settings.orgIdentity.imageUpdated") })
+    setImageBusy(false)
+    void refresh().catch(() => undefined)
   }
 
   async function handleImageRemove() {
@@ -117,13 +123,18 @@ export function OrgSettingsIdentity() {
     setImageError(null)
     try {
       await removeOrgImage(jwt, activeOrgId)
-      await refresh()
-      toast.add({ type: "success", title: t("settings.orgIdentity.imageRemoved") })
-    } catch {
-      setImageError(t("settings.orgIdentity.imageFailed"))
-    } finally {
+    } catch (err) {
+      setImageError(
+        err instanceof UserError && err.status === 403
+          ? t("settings.orgIdentity.imageNotAllowed")
+          : t("settings.orgIdentity.imageFailed"),
+      )
       setImageBusy(false)
+      return
     }
+    toast.add({ type: "success", title: t("settings.orgIdentity.imageRemoved") })
+    setImageBusy(false)
+    void refresh().catch(() => undefined)
   }
 
   async function handleDelete() {
@@ -231,6 +242,10 @@ export function OrgSettingsIdentity() {
             </Field>
           }
         />
+        {/* Only against a server that has org images: it sends imageUrl on
+            every org, null when there is none. An older one sends no key,
+            and Upload would only fail. */}
+        {activeOrg && "imageUrl" in activeOrg ? (
         <SettingsRow
           label={t("settings.orgIdentity.imageLabel")}
           description={t("settings.orgIdentity.imageDescription")}
@@ -296,6 +311,7 @@ export function OrgSettingsIdentity() {
             </div>
           }
         />
+        ) : null}
       </SettingsGroup>
 
       {canDelete || canLeave ? (

@@ -13,15 +13,24 @@ export const ORG_IMAGE_SIZE = 256
 /** Mirrors auth-worker's MAX_ORG_IMAGE_BYTES. */
 export const ORG_IMAGE_MAX_BYTES = 2 * 1024 * 1024
 export const ORG_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"] as const
-export const ORG_IMAGE_ACCEPT = ORG_IMAGE_TYPES.join(",")
+const ORG_IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp"]
+// Extensions too: some Android pickers and Windows hand over a file with no type.
+export const ORG_IMAGE_ACCEPT = [...ORG_IMAGE_TYPES, ...ORG_IMAGE_EXTENSIONS].join(",")
 
 export type PreparedOrgImage = { blob: Blob; fileName: string }
 
 export type OrgImageProblem = "unsupported_type" | "file_too_large"
 
+/** A PNG, JPEG or WebP by its type, or by its name when the browser gave it no type (the server checks the bytes). */
+function looksLikeOrgImage(file: Pick<File, "type" | "name">): boolean {
+  if (file.type) return (ORG_IMAGE_TYPES as readonly string[]).includes(file.type)
+  const name = file.name.toLowerCase()
+  return ORG_IMAGE_EXTENSIONS.some((ext) => name.endsWith(ext))
+}
+
 /** Why this file can't become the org's image as it is, or null when it can be sent untouched. */
-export function orgImageProblem(file: Pick<File, "type" | "size">): OrgImageProblem | null {
-  if (!(ORG_IMAGE_TYPES as readonly string[]).includes(file.type)) return "unsupported_type"
+export function orgImageProblem(file: Pick<File, "type" | "size" | "name">): OrgImageProblem | null {
+  if (!looksLikeOrgImage(file)) return "unsupported_type"
   if (file.size > ORG_IMAGE_MAX_BYTES) return "file_too_large"
   return null
 }
@@ -34,7 +43,8 @@ export function centredSquare(width: number, height: number): [number, number, n
 
 async function decode(file: Blob): Promise<{ source: CanvasImageSource; width: number; height: number; close: () => void }> {
   if (typeof createImageBitmap === "function") {
-    const bitmap = await createImageBitmap(file)
+    // EXIF orientation applied, so a phone photo isn't sideways
+    const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" })
     return { source: bitmap, width: bitmap.width, height: bitmap.height, close: () => bitmap.close() }
   }
   const url = URL.createObjectURL(file)
@@ -61,7 +71,7 @@ function toBlob(canvas: HTMLCanvasElement, type: string): Promise<Blob | null> {
 export async function prepareOrgImage(file: File): Promise<PreparedOrgImage> {
   // Only pictures; the shrink would also turn a GIF or HEIC into a PNG, but the
   // settings row promises PNG, JPEG or WebP and the server keeps to the same three.
-  if (!(ORG_IMAGE_TYPES as readonly string[]).includes(file.type)) throw new Error("unsupported_type")
+  if (!looksLikeOrgImage(file)) throw new Error("unsupported_type")
   try {
     const picture = await decode(file)
     try {
@@ -73,10 +83,10 @@ export async function prepareOrgImage(file: File): Promise<PreparedOrgImage> {
       const [sx, sy, side] = centredSquare(picture.width, picture.height)
       ctx.imageSmoothingQuality = "high"
       ctx.drawImage(picture.source, sx, sy, side, side, 0, 0, ORG_IMAGE_SIZE, ORG_IMAGE_SIZE)
-      const webp = await toBlob(canvas, "image/webp")
-      if (webp && webp.type === "image/webp") return { blob: webp, fileName: "org-image.webp" }
-      const png = await toBlob(canvas, "image/png")
-      if (png) return { blob: png, fileName: "org-image.png" }
+      // A browser that can't write WebP hands back a PNG instead
+      const out = await toBlob(canvas, "image/webp")
+      if (out?.type === "image/webp") return { blob: out, fileName: "org-image.webp" }
+      if (out?.type === "image/png") return { blob: out, fileName: "org-image.png" }
     } finally {
       picture.close()
     }

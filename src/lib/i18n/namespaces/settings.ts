@@ -486,6 +486,8 @@ export const settings = defineNamespace({
     "settings.orgIdentity.imageWrongType": "Choose a PNG, JPEG or WebP picture.",
     "settings.orgIdentity.imageTooLarge": "That picture is too large. Choose one under 2 MB.",
     "settings.orgIdentity.imageFailed": "Couldn't change the organization image.",
+    "settings.orgIdentity.imageNotAllowed":
+      "Only the organization's Owners and Admins change its image. A platform admin needs an elevated session.",
     "settings.orgIdentity.deleteOrganization": "Delete organization",
     "settings.orgIdentity.deleteRowDescription":
       "Permanently delete this organization and everything that belongs only to it. Projects must be removed first.",

@@ -356,7 +356,9 @@ export function OrgProjectsDataTable({
     [jwt, author, embedded, archivedProjectIds, roleByProjectId, allowSelfAssignment, assignmentMinRole],
   )
 
-  // q307: each org's own image beside its name, from the orgs already loaded.
+  // q307: each org's own image beside its name, from the orgs already loaded
+  // (memberships). A project shared from a guest org, or one seen through the
+  // operator catalog, keeps its initials.
   const memberOrgs = useActiveOrgOptional()?.orgs
   const orgImageById = useMemo(
     () => new Map((memberOrgs ?? []).map((o) => [o.id, o.imageUrl ?? null] as const)),

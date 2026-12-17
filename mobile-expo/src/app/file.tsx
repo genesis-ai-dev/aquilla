@@ -15,13 +15,15 @@ import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-rou
 import { Button, Spinner, Tabs } from 'heroui-native'
 import { AudioWaveform, Bot, Captions, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, EyeOff, History, Pencil, Search, Sparkles } from 'lucide-react-native'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { BackHandler, Pressable, Text, View } from 'react-native'
+import { BackHandler, Keyboard, KeyboardAvoidingView, Pressable, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AgentView } from '../components/agent/AgentView'
 import { CardActionsContext, LineCard, type CardActions, type CardData } from '../components/file/LineCard'
 import { copyLines, plural } from '../components/file/copy'
 import { FileSheets, type FileSheetsHandle } from '../components/file/FileSheets'
 import { LineSheet, type LineSheetHandle } from '../components/file/LineSheet'
+import { InPlaceSession } from '../components/file/InPlace'
+import { InPlaceHub, type InPlaceActions } from '../components/file/inPlaceHub'
 import { TranscribeView } from '../components/audio/TranscribeView'
 import { ReadingView } from '../components/file/ReadingView'
 import { Icon } from '../components/Icon'
@@ -107,6 +109,18 @@ function File({ initialMode }: { initialMode: Mode }) {
   const file = store.file(ui.fileId)
   const settings = store.settings
   const selecting = ui.selection !== undefined
+  // q324: the one line written in place on its card (undefined: none). The session beside the list holds it.
+  const [inPlace, setInPlace] = useState<string | undefined>()
+  const hub = useRef<InPlaceHub>(null)
+  if (!hub.current) hub.current = new InPlaceHub()
+  const endInPlace = useCallback(() => {
+    Keyboard.dismiss()
+    setInPlace(undefined)
+  }, [])
+  // Another chapter, mode, Select or the reading view: the card closes (its words are saved as it goes)
+  useEffect(() => {
+    setInPlace(undefined)
+  }, [ui.chapterId, mode, selecting, reading])
 
   // Live: the others see which file the phone has open
   useEffect(() => {
@@ -117,6 +131,10 @@ function File({ initialMode }: { initialMode: Mode }) {
   useFocusEffect(
     useCallback(() => {
       const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        if (hub.current?.e) {
+          endInPlace()
+          return true
+        }
         if (uiStore.get().selection) {
           uiStore.stopSelecting()
           return true
@@ -128,13 +146,18 @@ function File({ initialMode }: { initialMode: Mode }) {
         return false
       })
       return () => sub.remove()
-    }, [uiStore, reading]),
+    }, [uiStore, reading, endInPlace]),
   )
 
   const actions = useMemo<CardActions>(
     () => ({
-      open: (lineId) => router.push({ pathname: '/editor/[lineId]', params: { lineId } }),
-      menu: (lineId, half) => lineSheet.current?.open(lineId, half),
+      // q324: a tap writes in place on the card; the full-screen editor is its expand button and the line's menu
+      open: (lineId) => setInPlace(lineId),
+      menu: (lineId, half) => {
+        // the words held on a card written in place save first, so the sheet acts on them
+        hub.current?.flush()
+        lineSheet.current?.open(lineId, half)
+      },
       toggleValidation: (lineId) => {
         const r = store.toggleValidation(lineId)
         const line = store.line(lineId)
@@ -154,6 +177,7 @@ function File({ initialMode }: { initialMode: Mode }) {
         else if (listen?.isPlaying(lineId)) listen.toggle()
         else void listen?.play(lineId, { playOn: false })
       },
+      inPlace: hub.current ?? undefined,
     }),
     [router, store, uiStore, app, session],
   )
@@ -211,6 +235,38 @@ function File({ initialMode }: { initialMode: Mode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal?.nonce])
 
+  // Keep the card written in place just above the keyboard (after it comes up, and as the line grows)
+  const showInPlace = () => {
+    const at = items.findIndex((x) => x.key === inPlace)
+    if (at >= 0) setTimeout(() => void list.current?.scrollToIndex({ index: at, animated: true, viewPosition: 1 }), 60)
+  }
+  const showInPlaceRef = useRef(showInPlace)
+  showInPlaceRef.current = showInPlace
+  useEffect(() => {
+    if (!inPlace) return
+    showInPlaceRef.current()
+    const sub = Keyboard.addListener('keyboardDidShow', () => showInPlaceRef.current())
+    return () => sub.remove()
+  }, [inPlace])
+  const inPlaceActions: InPlaceActions = {
+    done: endInPlace,
+    expand: () => {
+      const lineId = hub.current?.e?.lineId
+      if (!lineId) return
+      // save and let the line go first, so the full-screen editor holds it with the same words
+      hub.current?.e?.release()
+      setInPlace(undefined)
+      router.push({ pathname: '/editor/[lineId]', params: { lineId } })
+    },
+    next: () => {
+      const lines = store.chapterLines(chapter.id)
+      const next = lines[lines.findIndex((l) => l.id === inPlace) + 1]
+      if (next) setInPlace(next.id)
+      else endInPlace()
+    },
+    grew: () => showInPlaceRef.current(),
+  }
+
   const ids = file.chapterIds
   const at = ids.indexOf(chapter.id)
   const step = (delta: number) => {
@@ -260,7 +316,9 @@ function File({ initialMode }: { initialMode: Mode }) {
 
   return (
     <CardActionsContext.Provider value={actions}>
-      <View className="flex-1 bg-background" style={{ paddingTop: insets.top }}>
+      {/* The phone draws edge to edge, so the window doesn't shrink for the keyboard: while a card is written in
+          place the page makes room itself, and the bar sits on the keyboard */}
+      <KeyboardAvoidingView behavior="padding" enabled={!!inPlace} className="flex-1 bg-background" style={{ paddingTop: insets.top }}>
         <Stack.Screen options={{ headerShown: false }} />
         {header}
         {selecting || reading ? null : (
@@ -308,13 +366,14 @@ function File({ initialMode }: { initialMode: Mode }) {
             estimatedItemSize={220}
             recycleItems
             extraData={store.getRevision()}
-            contentContainerStyle={{ paddingTop: 4, paddingBottom: insets.bottom + 96 }}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ paddingTop: 4, paddingBottom: inPlace ? 12 : insets.bottom + 96 }}
             renderItem={({ item }) => {
               switch (item.kind) {
                 case 'hero':
                   return <Hero store={store} chapterId={chapter.id} />
                 case 'start':
-                  return <StartCard store={store} chapterTitle={chapter.title} firstRef={item.firstRef} onStart={() => item.firstLineId && router.push({ pathname: '/editor/[lineId]', params: { lineId: item.firstLineId } })} chapterId={chapter.id} />
+                  return <StartCard store={store} chapterTitle={chapter.title} firstRef={item.firstRef} onStart={() => item.firstLineId && setInPlace(item.firstLineId)} chapterId={chapter.id} />
                 case 'line':
                   return <LineCard d={item.d} />
                 case 'hidden':
@@ -332,8 +391,9 @@ function File({ initialMode }: { initialMode: Mode }) {
           />
         )}
 
-        {mode === 'text' && !reading && !selecting ? <MiniPlayer bottom={12 + 64 + 8} /> : null}
-        {mode === 'text' && !reading ? (
+        <InPlaceSession store={store} lineId={inPlace} hub={hub.current} actions={inPlaceActions} />
+        {mode === 'text' && !reading && !selecting && !inPlace ? <MiniPlayer bottom={12 + 64 + 8} /> : null}
+        {mode === 'text' && !reading && !inPlace ? (
           selecting ? (
             <SelectionBar onMore={() => fileSheets.current?.open('selection')} />
           ) : (
@@ -352,7 +412,7 @@ function File({ initialMode }: { initialMode: Mode }) {
         ) : null}
         <LineSheet ref={lineSheet} />
         <FileSheets ref={fileSheets} onReading={() => setReading(true)} />
-      </View>
+      </KeyboardAvoidingView>
     </CardActionsContext.Provider>
   )
 }

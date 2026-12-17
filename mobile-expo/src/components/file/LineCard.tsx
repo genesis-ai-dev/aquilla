@@ -4,7 +4,8 @@
 // each half opens a different menu). Validation lives here (meeting Dec 14: not in the editor), in two places:
 //   - the state words in the card's footer ("Not validated yet" → tap validates; "Validated" → tap removes mine)
 //   - swipe right on the card → Validate / Remove (the panel says which)
-// Swipe left → Comment. Tap → the line editor. Long-press a half → that half's menu sheet. While selecting, a tap
+// Swipe left → Comment. Tap → write the translation in place on the card (q324, components/file/InPlace.tsx; its
+// expand button opens the full-screen editor). Long-press a half → that half's menu sheet. While selecting, a tap
 // ticks the line. The swipe is gesture-handler's own Swipeable (no custom animation).
 // A very long source scrolls inside its half (meeting Dec 14: large source lines must be readable in full).
 
@@ -22,6 +23,8 @@ import { Icon } from '../Icon'
 import { ConflictNote } from './ConflictNote'
 import { Tick } from '../choice'
 import { holdMenu } from '../hold'
+import { InPlaceHalf, useInPlace } from './InPlace'
+import type { InPlaceHub } from './inPlaceHub'
 
 export type CardData = {
   line: Line
@@ -56,6 +59,8 @@ export type CardActions = {
   tick(lineId: string): void
   /** The card's play (this line's take, through Listen's queue) and mic (the recorder). */
   audio(lineId: string, what: 'play' | 'record'): void
+  /** The card written in place, if any (q324). */
+  inPlace?: InPlaceHub
 }
 
 export const CardActionsContext = createContext<CardActions | undefined>(undefined)
@@ -90,7 +95,10 @@ export function LineCard({ d }: { d: CardData }) {
   const targetLine = Math.round(targetSize * (isHeading ? 1.45 : 1.6))
   const st = STATE[d.state]
   const open = () => (d.isTicking ? a.tick(id) : a.open(id))
-  const ring = d.isTicked || d.focus !== undefined
+  // Being written in place: the translation half is the text box (one card at a time; only this card re-renders)
+  const inPlace = useInPlace(a.inPlace, id)
+  const editing = inPlace && a.inPlace?.actions && !d.isTicking ? inPlace : undefined
+  const ring = d.isTicked || (d.focus !== undefined && !editing)
   const sourceText = line.source || 'No source text yet.'
 
   const sourceBody = (
@@ -129,6 +137,16 @@ export function LineCard({ d }: { d: CardData }) {
       </Pressable>
 
       {/* Translation half */}
+      {editing ? (
+        <>
+          <InPlaceHalf e={editing} actions={a.inPlace!.actions!} label={d.showLabels ? line.label : undefined} fontSize={targetSize} lineHeight={targetLine} isHeading={isHeading} />
+          {line.conflict ? (
+            <View className="px-4 pb-3">
+              <ConflictNote lineId={id} compact onResolved={editing.reload} />
+            </View>
+          ) : null}
+        </>
+      ) : (
       <Pressable
         onPress={open}
         onLongPress={() => a.menu(id, 'target')}
@@ -198,10 +216,12 @@ export function LineCard({ d }: { d: CardData }) {
           </View>
         )}
       </Pressable>
+      )}
     </View>
   )
 
-  if (d.isTicking || isHeading) return <View className="mx-3 mb-3">{card}</View>
+  // Written in place: no swipe (a sideways drag selects words)
+  if (d.isTicking || isHeading || editing) return <View className="mx-3 mb-3">{card}</View>
 
   return (
     <View className="mx-3 mb-3">

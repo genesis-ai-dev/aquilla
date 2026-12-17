@@ -131,3 +131,22 @@ export function withContainer(list: readonly FormatChoice[], chosen: FormatChoic
   )
   return next?.id ?? chosen.id
 }
+
+/**
+ * The format id after Channels changes, as withPart, except that an MP3 takes
+ * back the Quality last chosen for those channels (`lastBitrate`, kept by the
+ * control while it is open), so 64 kbit/s mono, made stereo and mono again, is
+ * 64 again. Channels never chosen before snap to the nearest Quality.
+ */
+export function withChannels(
+  list: readonly FormatChoice[],
+  chosen: FormatChoice,
+  channels: number,
+  lastBitrate: ReadonlyMap<number, number>,
+): string {
+  const id = withPart(list, chosen, "channels", channels)
+  const next = list.find((f) => f.id === id)
+  const bitrate = lastBitrate.get(channels)
+  if (!next || bitrate === undefined || !partChoices(list, next, "bitrate").includes(bitrate)) return id
+  return withPart(list, next, "bitrate", bitrate)
+}

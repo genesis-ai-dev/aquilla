@@ -7,6 +7,7 @@ import {
   partChoices,
   partValue,
   shownParts,
+  withChannels,
   withContainer,
   withPart,
   type FormatChoice,
@@ -74,6 +75,16 @@ describe("the format's menus (AQU-2489, Dec 16)", () => {
     expect(withPart(all, pick("mp3-96-44k-mono"), "channels", 2)).toBe("mp3-128-44k-stereo")
     expect(withPart(all, pick("mp3-128-48k-stereo"), "channels", 1)).toBe("mp3-96-48k-mono")
     expect(withPart(all, pick("mp3-192-44k-stereo"), "channels", 1)).toBe("mp3-96-44k-mono")
+  })
+
+  it("switching an MP3's channels back restores the Quality last chosen for them; never-chosen channels snap", () => {
+    const last = new Map<number, number>()
+    expect(withChannels(all, pick("mp3-64-48k-mono"), 2, last)).toBe("mp3-128-48k-stereo")
+    last.set(1, 64000)
+    expect(withChannels(all, pick("mp3-128-48k-stereo"), 1, last)).toBe("mp3-64-48k-mono")
+    last.set(2, 192000)
+    expect(withChannels(all, pick("mp3-64-48k-mono"), 2, last)).toBe("mp3-192-48k-stereo")
+    expect(withChannels(all, pick("wav-16-48k-mono"), 2, last)).toBe("wav-16-48k-stereo")
   })
 
   it("switching format keeps sample rate and channels, and takes the new kind's suggestion for the rest", () => {

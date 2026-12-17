@@ -100,6 +100,17 @@ describe("the Format menu and its settings' menus (AQU-2489, Dec 16)", () => {
     await waitFor(() => expect(triggerText("export-audio-format-bitrate-select")).toContain("128 kbit/s"))
   })
 
+  it("MP3 64 kbit/s mono, made stereo and mono again, is 64 kbit/s again", async () => {
+    const onChange = vi.fn()
+    render(<Harness initial="mp3-64-48k-mono" onChange={onChange} />)
+    await loaded("mp3-64-48k-mono")
+    for (const n of [2, 1]) {
+      await userEvent.click(screen.getByTestId("export-audio-format-channels-select"))
+      await act(async () => { await userEvent.click(await screen.findByTestId(`export-audio-format-channels-${n}`)) })
+    }
+    expect(onChange.mock.calls.map((c) => c[0])).toEqual(["mp3-128-48k-stereo", "mp3-64-48k-mono"])
+  })
+
   it("switching Format from WAV to MP3 keeps the sample rate and channels", async () => {
     const onChange = vi.fn()
     render(<Harness initial="wav-24-44k-stereo" onChange={onChange} />)

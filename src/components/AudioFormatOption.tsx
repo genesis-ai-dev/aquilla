@@ -15,7 +15,7 @@
 // some players start it a little late) sit behind a click (i), never a hover
 // (AQU-2260), and settings show one visible line at most (Sam, Oct 29).
 
-import { useEffect, useId, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { InfoReveal, InfoToggle, useInfoOpen } from "@/components/ui/info-tip"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
@@ -25,6 +25,7 @@ import {
   partChoices,
   partValue,
   shownParts,
+  withChannels,
   withContainer,
   withPart,
   type AudioContainer,
@@ -103,6 +104,15 @@ export function AudioFormatOption({ formats, value, onChange }: {
   const baseId = useId()
   const list = formats ?? BEFORE_LOADED
   const chosen = shownAudioFormat(formats, value)
+  // The MP3 Quality last chosen for each channel count while this is open, so
+  // switching Channels there and back restores it.
+  const lastBitrate = useRef(new Map<number, number>())
+  const change = (p: AudioFormatPart, v: number) => {
+    if (p !== "channels") return onChange(withPart(list, chosen, p, v))
+    const rate = partValue(chosen.format, "bitrate")
+    if (rate !== undefined) lastBitrate.current.set(chosen.format.channels, rate)
+    onChange(withChannels(list, chosen, v, lastBitrate.current))
+  }
   const containers = offeredContainers(list)
   const parts = shownParts(list, chosen)
   const hasNotes = chosen.notes.length > 0
@@ -161,7 +171,7 @@ export function AudioFormatOption({ formats, value, onChange }: {
               <span id={labelId} className="flex h-5 items-center text-muted-foreground">{partLabel(p)}</span>
               <Select
                 value={current}
-                onValueChange={(v) => { if (typeof v === "string") onChange(withPart(list, chosen, p, Number(v))) }}
+                onValueChange={(v) => { if (typeof v === "string") change(p, Number(v)) }}
                 items={choices.map((c) => ({ value: String(c), label: choiceLabel(p, c) }))}
               >
                 <SelectTrigger size="sm" className="w-auto min-w-[5.5rem]" aria-labelledby={labelId} data-testid={`export-audio-format-${p}-select`}>

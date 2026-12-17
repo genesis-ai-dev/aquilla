@@ -5,9 +5,10 @@
 // Not ported yet: the "link or PIN from your team" card and its number pad (stage 2).
 
 import { Image } from 'expo-image'
-import { Button, FieldError, Input, Label, TextField, useToast } from 'heroui-native'
+import { Button, FieldError, Input, Label, TextField, useThemeColor, useToast } from 'heroui-native'
+import { Eye, EyeOff } from 'lucide-react-native'
 import { useState } from 'react'
-import { KeyboardAvoidingView, ScrollView, Text, View } from 'react-native'
+import { KeyboardAvoidingView, Pressable, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ServerError } from '../data/server'
 import { useSession } from '../state/app'
@@ -29,6 +30,8 @@ export default function SignIn() {
   const [server] = useState<ServerChoice>(() => takeNextServer(policy.start))
   const [user, setUser] = useState('')
   const [pw, setPw] = useState('')
+  const [showPw, setShowPw] = useState(false)
+  const muted = useThemeColor('muted')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const sample = server.id === 'sample'
@@ -69,7 +72,19 @@ export default function SignIn() {
               </TextField>
               <TextField isInvalid={!!error}>
                 <Label>Password</Label>
-                <Input value={pw} onChangeText={setPw} secureTextEntry textContentType="password" autoComplete="password" returnKeyType="go" onSubmitEditing={() => void go()} />
+                {/* Sam, Dec 17: the eye beside the password shows and hides it. */}
+                <View className="justify-center">
+                  <Input value={pw} onChangeText={setPw} secureTextEntry={!showPw} textContentType="password" autoComplete="password" autoCapitalize="none" autoCorrect={false} returnKeyType="go" onSubmitEditing={() => void go()} style={{ paddingRight: 48 }} />
+                  <Pressable
+                    onPress={() => setShowPw((v) => !v)}
+                    accessibilityRole="button"
+                    accessibilityLabel={showPw ? 'Hide password' : 'Show password'}
+                    hitSlop={8}
+                    className="absolute right-1 h-11 w-11 items-center justify-center"
+                  >
+                    {showPw ? <EyeOff size={20} color={muted} /> : <Eye size={20} color={muted} />}
+                  </Pressable>
+                </View>
                 <FieldError>{error}</FieldError>
               </TextField>
             </>

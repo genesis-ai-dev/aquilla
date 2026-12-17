@@ -120,13 +120,22 @@ export function RadioCard<K extends string>({ value, options, onChange, isDisabl
 export function DropdownRow<K extends string>({ icon, title, value, options, onChange, disabledWhy }: { icon?: LucideIcon; title: string; value: K; options: { key: K; label: string }[]; onChange: (k: K) => void; disabledWhy?: string }) {
   const right = options.find((o) => o.key === value)?.label
   if (disabledWhy !== undefined) return <Row icon={icon} title={title} right={right} disabledWhy={disabledWhy} />
+  return <DropdownRowBody icon={icon} title={title} right={right} value={value} options={options} onChange={onChange} />
+}
+
+function DropdownRowBody<K extends string>({ icon, title, right, value, options, onChange }: { icon?: LucideIcon; title: string; right?: string; value: K; options: { key: K; label: string }[]; onChange: (k: K) => void }) {
+  // The menu's host sizes itself to what it wraps, so the row is given the group's full width (measured) to keep
+  // its value at the right edge like every other row
+  const [width, setWidth] = useState(0)
   return (
-    <Dropdown value={value} options={options} onChange={onChange} title={title}>
-      {/* The menu's own trigger takes the tap; the row only draws */}
-      <View pointerEvents="none">
-        <Row icon={icon} title={title} right={right} trailing={<Icon icon={ChevronsUpDown} size={16} />} onPress={() => undefined} />
-      </View>
-    </Dropdown>
+    <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+      <Dropdown value={value} options={options} onChange={onChange} title={title}>
+        {/* The menu's own trigger takes the tap; the row only draws */}
+        <View pointerEvents="none" style={width ? { width } : undefined}>
+          <Row icon={icon} title={title} right={right} trailing={<Icon icon={ChevronsUpDown} size={16} />} onPress={() => undefined} />
+        </View>
+      </Dropdown>
+    </View>
   )
 }
 

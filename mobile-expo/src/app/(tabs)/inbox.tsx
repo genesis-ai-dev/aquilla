@@ -75,7 +75,7 @@ export default function Inbox() {
         recycleItems
         refreshing={real.refreshing}
         onRefresh={() => void real.refresh()}
-        contentContainerStyle={{ paddingBottom: islandSpace }}
+        contentContainerStyle={{ paddingBottom: islandSpace + 56 }}
         ListHeaderComponent={
           <View className="gap-2 px-4 pb-2">
             {invitations.length > 0 ? (
@@ -138,8 +138,8 @@ export default function Inbox() {
         }
       />
 
-      {/* Thumb zone: Filters and the Inbox's ⋯ */}
-      <View className="absolute inset-x-0 bottom-0 flex-row gap-3 bg-background px-4 pb-3 pt-2">
+      {/* Thumb zone: Filters and the Inbox's ⋯, floating just above the tab island (q292) */}
+      <View className="absolute inset-x-0 flex-row gap-3 px-4" style={{ bottom: islandSpace - 8 }}>
         <Button variant="secondary" className="flex-1" onPress={() => void filterSheet.current?.present()}>
           <Icon icon={ListFilter} tone="accent" size={18} />
           <Button.Label>{on > 0 ? `Filters (${on} on)` : 'Filters'}</Button.Label>

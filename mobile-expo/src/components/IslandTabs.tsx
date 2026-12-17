@@ -62,24 +62,26 @@ function BottomBlur({ target }: { target: Target }) {
   const insets = useSafeAreaInsets()
   const toast = useToastShown()
   const background = useThemeColor('background')
+  const dark = useColorScheme() === 'dark'
   const base = Math.max(insets.bottom, ISLAND_GAP) + ISLAND_HEIGHT + 20
   const style = useAnimatedStyle(() => ({ height: withTiming(base + (toast ? TOAST_ROOM : 0), { duration: 220 }) }), [base, toast])
   return (
     <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, right: 0, bottom: 0, overflow: 'hidden' }, style]}>
-      {/* The blur fills the lower part; the tint above it fades to nothing, so the band has no hard top edge */}
+      {/* The blur fills the lower part; the tint over it fades to nothing above, and is strongest where the blur
+          begins, so the band has no hard top edge (every blur tint adds a colour layer) */}
       <BlurView
         blurTarget={target}
         blurMethod="dimezisBlurViewSdk31Plus"
-        intensity={18}
-        tint="default"
-        style={{ position: 'absolute', left: 0, right: 0, bottom: 0, top: 24 }}
+        intensity={14}
+        tint={dark ? 'dark' : 'light'}
+        style={{ position: 'absolute', left: 0, right: 0, bottom: 0, top: '45%' }}
       />
       <Svg style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }} preserveAspectRatio="none">
         <Defs>
           <LinearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
             <Stop offset="0" stopColor={background} stopOpacity={0} />
-            <Stop offset="0.35" stopColor={background} stopOpacity={0.55} />
-            <Stop offset="1" stopColor={background} stopOpacity={0.35} />
+            <Stop offset="0.45" stopColor={background} stopOpacity={0.65} />
+            <Stop offset="1" stopColor={background} stopOpacity={0.45} />
           </LinearGradient>
         </Defs>
         <Rect x="0" y="0" width="100%" height="100%" fill="url(#fade)" />
@@ -145,6 +147,8 @@ const IslandButton = forwardRef<ComponentRef<typeof Pressable>, TabTriggerSlotPr
       accessibilityState={{ selected: !!isFocused }}
       accessibilityLabel={badge ? `${label}, ${badge} unread` : label}
       className={`h-12 min-w-20 items-center justify-center gap-0.5 rounded-full px-4 ${isFocused ? 'bg-accent-soft' : ''}`}
+      // The icon over its name (the trigger's slot would otherwise lay them side by side)
+      style={{ flexDirection: 'column' }}
     >
       <View>
         <Glyph size={22} color={isFocused ? accent : muted} strokeWidth={isFocused ? 2.1 : 1.75} />

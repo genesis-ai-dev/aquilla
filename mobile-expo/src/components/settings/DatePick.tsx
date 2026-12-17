@@ -106,7 +106,10 @@ export function DateRow({ icon, title, value, onOpen, onClear, empty = 'None', d
           <Text className="font-sans text-sm leading-5 text-muted">Clear</Text>
         </Pressable>
       ) : null}
-      <Text className={`font-sans text-base font-medium leading-6 ${value ? (off ? 'text-muted' : 'text-accent') : 'text-muted'}`}>{value ? dayOf(value) : empty}</Text>
+      {/* The day in the accent once set, in the same size as every row's value */}
+      <Text className={`font-sans text-sm leading-5 ${value && !off ? 'font-medium text-accent' : 'text-muted'}`} numberOfLines={1}>
+        {value ? dayOf(value) : empty}
+      </Text>
     </ListGroup.Item>
   )
 }

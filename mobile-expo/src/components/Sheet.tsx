@@ -57,6 +57,9 @@ export function Sheet({ sheetRef, title, sub, onBack: ownBack, closeX, footer, d
   useEffect(() => {
     body.current?.scrollTo({ y: 0, animated: false })
   }, [title, body])
+  // A sheet drawn inside this one's body is not a step of this flow. (Only the body: HeroUI finds the sticky
+  // header and footer among BottomSheet.Content's direct children, so nothing may wrap Content itself.)
+  const content = <StepLevel.Provider value={undefined}>{children}</StepLevel.Provider>
   return (
     <BottomSheet
       ref={sheetRef}
@@ -78,8 +81,6 @@ export function Sheet({ sheetRef, title, sub, onBack: ownBack, closeX, footer, d
       footerOptions={{ position: 'absolute' }}
       style={{ flex: 1 }}
     >
-      {/* A sheet drawn inside this one's body is not a step of this flow */}
-      <StepLevel.Provider value={undefined}>
       <BottomSheet.Content className="flex-1 px-0 pb-0">
         <BottomSheet.Header isSticky className="flex-row items-center gap-1 px-4 pb-2">
           {onBack ? (
@@ -102,10 +103,10 @@ export function Sheet({ sheetRef, title, sub, onBack: ownBack, closeX, footer, d
         </BottomSheet.Header>
         {scroll ? (
           <ScrollView ref={body} className="flex-1" contentContainerClassName="gap-3 px-4 pb-6 pt-1" keyboardShouldPersistTaps="handled" nestedScrollEnabled>
-            {children}
+            {content}
           </ScrollView>
         ) : (
-          <View className="flex-1">{children}</View>
+          <View className="flex-1">{content}</View>
         )}
         {footer ? (
           <BottomSheet.Footer isSticky className="flex-row gap-3 bg-overlay px-4 pb-4 pt-2">
@@ -113,7 +114,6 @@ export function Sheet({ sheetRef, title, sub, onBack: ownBack, closeX, footer, d
           </BottomSheet.Footer>
         ) : null}
       </BottomSheet.Content>
-      </StepLevel.Provider>
     </BottomSheet>
   )
 }

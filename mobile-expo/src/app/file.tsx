@@ -275,11 +275,14 @@ function File({ initialMode }: { initialMode: Mode }) {
             >
               <Tabs.List className="w-full">
                 <Tabs.Indicator />
+                {/* Four equal slots that never change size, each with its icon over its name (q312): only the
+                    indicator moves, so it can't chase a tab that grows as it is picked (the old morph went wrong
+                    on Transcribe, the longest name) */}
                 {MODES.map((m) => (
-                  <Tabs.Trigger key={m.key} value={m.key} className={m.key === mode ? 'flex-[1.8]' : 'flex-1'} accessibilityLabel={m.label}>
-                    <View className="flex-row items-center gap-1.5">
+                  <Tabs.Trigger key={m.key} value={m.key} className="flex-1 px-0.5 py-1" accessibilityLabel={m.label}>
+                    <View className="items-center gap-0.5">
                       <Icon icon={m.icon} size={18} tone={m.key === mode ? 'foreground' : 'muted'} />
-                      {m.key === mode ? <Tabs.Label>{m.label}</Tabs.Label> : null}
+                      <Tabs.Label numberOfLines={1} className="text-xs leading-4">{m.label}</Tabs.Label>
                     </View>
                   </Tabs.Trigger>
                 ))}

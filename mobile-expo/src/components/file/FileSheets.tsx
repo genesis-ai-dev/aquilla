@@ -318,7 +318,7 @@ function Chapters({ find, setFind, close }: { find: string; setFind: (s: string)
               <View className="flex-1">
                 <ProgressBar done={s.validated} waiting={s.translated + s.ai} total={s.total} />
               </View>
-              <Text className={`w-11 text-right font-sans text-sm font-semibold leading-5 ${v === 100 ? 'text-success' : 'text-muted'}`}>{`${v}%`}</Text>
+              <Text className={`w-11 text-right font-sans text-sm font-semibold leading-5 ${v === 100 ? 'text-progress-text-validated' : 'text-muted'}`}>{`${v}%`}</Text>
             </Pressable>
           )
         })}

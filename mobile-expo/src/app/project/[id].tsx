@@ -379,7 +379,7 @@ function ChapterRow({ store, chapterId, onPress }: { store: ProjectStore; chapte
       <Text className="min-w-0 flex-1 font-serif text-base leading-6 text-foreground" numberOfLines={1}>
         {c.title}
       </Text>
-      <Text className={`font-sans text-sm leading-5 ${st.total && st.validated === st.total ? 'text-success' : 'text-muted'}`}>{`${st.validated}/${st.total}`}</Text>
+      <Text className={`font-sans text-sm leading-5 ${st.total && st.validated === st.total ? 'font-semibold text-progress-text-validated' : 'text-muted'}`}>{`${st.validated}/${st.total}`}</Text>
       <View className="w-14">
         <ProgressBar done={st.validated} waiting={0} total={st.total} />
       </View>

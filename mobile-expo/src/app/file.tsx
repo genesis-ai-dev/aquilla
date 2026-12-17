@@ -355,8 +355,9 @@ function File({ initialMode }: { initialMode: Mode }) {
 }
 
 /**
- * The chapter's name large (Literata), its line-by-line meter in the line states' own colours (green validated, pale
- * green to check, violet AI draft: Sam kept these on the work screen), the counts in words, and, once the chapter has
+ * The chapter's name large (Literata), its line-by-line meter in text progress blue (q311, Sam Dec 17: text progress is
+ * blue everywhere, as on Home, Overview, the chapter list and the computer: dark blue validated, pale blue translated
+ * and waiting for a check, violet AI draft), the counts in words, and, once the chapter has
  * recordings, a second plum meter with its own counts (the NitroUI design).
  */
 function Hero({ store, chapterId }: { store: ProjectStore; chapterId: string }) {
@@ -367,7 +368,7 @@ function Hero({ store, chapterId }: { store: ProjectStore; chapterId: string }) 
     .filter((l) => !l.isHidden && l.kind === 'verse')
     .map(lineState)
   const meter = meterOf(states)
-  const colour: Record<LineState, string> = { validated: 'bg-state-validated', translated: 'bg-state-check', ai: 'bg-state-ai', empty: 'bg-surface-tertiary' }
+  const colour: Record<LineState, string> = { validated: 'bg-progress-text-validated', translated: 'bg-progress-text-translated', ai: 'bg-state-ai', empty: 'bg-surface-tertiary' }
   const rest: string[] = []
   if (d.translated > 0) rest.push(`${d.translated} to check`)
   if (d.ai > 0) rest.push(`${d.ai} AI ${d.ai === 1 ? 'draft' : 'drafts'}`)
@@ -385,7 +386,7 @@ function Hero({ store, chapterId }: { store: ProjectStore; chapterId: string }) 
         <Text className="font-sans text-[15px] leading-5 text-muted">{`0 of ${d.total} translated`}</Text>
       ) : (
         <Text className="font-sans text-[15px] leading-6 text-muted">
-          <Text className="font-semibold text-success">{`${d.validated} of ${d.total} validated`}</Text>
+          <Text className="font-semibold text-progress-text-validated">{`${d.validated} of ${d.total} validated`}</Text>
           {rest.length ? `, ${rest.join(', ')}` : ''}
         </Text>
       )}

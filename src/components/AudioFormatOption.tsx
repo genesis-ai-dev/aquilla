@@ -103,7 +103,7 @@ export function AudioFormatOption({ value, onChange }: {
     <div className="flex flex-col gap-1.5 text-xs" data-testid="export-audio-format" data-format={chosen.id}>
       <div className="flex flex-wrap items-end gap-x-2 gap-y-2">
         <div className="flex min-w-0 flex-col gap-1">
-          <span className="inline-flex items-center gap-1 text-foreground">
+          <span className="flex h-5 items-center gap-1 text-foreground">
             <span id={formatLabelId} className="font-medium">{t("importExport.dialog.audioFormat")}</span>
             {hasNotes ? (
               <InfoToggle open={open} onToggle={toggle} label={t("importExport.dialog.audioFormatInfoLabel")} controls={infoId} testId="export-audio-format-info-toggle" />
@@ -130,7 +130,7 @@ export function AudioFormatOption({ value, onChange }: {
           const labelId = `${baseId}-${p}`
           return (
             <div key={p} className="flex min-w-0 flex-col gap-1" data-testid={`export-audio-format-part-${p}`}>
-              <span id={labelId} className="text-muted-foreground">{partLabel(p)}</span>
+              <span id={labelId} className="flex h-5 items-center text-muted-foreground">{partLabel(p)}</span>
               <Select
                 value={current}
                 onValueChange={(v) => { if (typeof v === "string") onChange(withPart(list, chosen, p, Number(v))) }}

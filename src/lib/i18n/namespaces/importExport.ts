@@ -912,7 +912,7 @@ export const importExport = defineNamespace({
     "importExport.dialog.audioFormat": "Format",
     "importExport.dialog.audioFormatInfoLabel": "About this format",
     "importExport.dialog.audioFormatMp3Info":
-      "An MP3 comes out very slightly quieter than the WAV, so it can't clip in a player. In some players an MP3 starts a few hundredths of a second late, so export a mix that has to line up with picture as WAV.",
+      "An MP3 comes out very slightly quieter than the WAV, so it can't clip in a player. Some players also start an MP3 a few hundredths of a second late, enough to drift off the picture.",
     // AQU-2489 (Sam, Dec 16): the format's settings, each its own small menu
     // beside Format, and the MP3's one visible line.
     "importExport.dialog.audioFormatBitDepth": "Bit depth",
@@ -3269,7 +3269,7 @@ export const importExport = defineNamespace({
         description: "Screen-reader name of the (i) beside 'Format'; it opens a note about the chosen format.",
       },
       "importExport.dialog.audioFormatMp3Info": {
-        description: "Note that opens under the (i) when an MP3 format is chosen. 'MP3' and 'WAV' are file kinds: keep them.",
+        description: "Note that opens under the (i) when MP3 is chosen: why the line above it says to use WAV for a mix under picture. 'MP3' and 'WAV' are file kinds: keep them.",
       },
       "importExport.dialog.audioFormatBitDepth": {
         description: "Label of the small menu beside 'Format' that chooses a WAV file's bit depth (16-bit or 24-bit). The usual audio term.",

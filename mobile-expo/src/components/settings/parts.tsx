@@ -1,17 +1,19 @@
 'use no memo'
 // Parts the You tab, Preferences, Project settings, people and organization pages share: the page body, a stepper,
-// a search box, the "pick one" sheet and the "type a value" sheet (both bottom sheets, so every choice opens from the
-// bottom like every other menu), the role choice, and a few word helpers. HeroUI parts only.
+// a search box, the "pick one" sheet (a checkmark on the chosen row, q296) and the "type a value" sheet, the short
+// choice as a dropdown row (q298), the role choice, and a few word helpers.
 
-import { Button, Description, Input, Label, Radio, RadioGroup, SearchField, Separator, Surface, TextField, type BottomSheetRef } from 'heroui-native'
-import { Info, Minus, Plus } from 'lucide-react-native'
+import { Button, Input, Label, SearchField, TextField, type BottomSheetRef } from 'heroui-native'
+import { ChevronsUpDown, Minus, Plus, type LucideIcon } from 'lucide-react-native'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Pressable, ScrollView, Text, View } from 'react-native'
+import { ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ROLE_LINE, ROLE_NAME, ROLE_ORDER } from '../../data/server'
 import type { Role } from '../../data/types'
 import { useSession } from '../../state/app'
+import { CheckList, Dropdown } from '../choice'
 import { Icon } from '../Icon'
+import { Row } from '../rows'
 import { Sheet } from '../Sheet'
 import { notify } from '../toast'
 
@@ -103,37 +105,28 @@ export function Stepper({ value, min, max, step = 1, format, isDisabled, onChang
   )
 }
 
-/** Radio choices on one card (HeroUI RadioGroup), the label and its short line on the left, the circle on the right. */
+/**
+ * Pick one, on one card (q296): the label and its short line on the left, a checkmark on the chosen row (no radio
+ * circles). A choice that isn't available here stays readable with an (i), and a tap says why.
+ */
 export function RadioCard<K extends string>({ value, options, onChange, isDisabled }: { value: K; options: { key: K; label: string; sub?: string; disabledWhy?: string }[]; onChange: (k: K) => void; isDisabled?: boolean }) {
+  return <CheckList value={value} options={options} onChange={onChange} isDisabled={isDisabled} />
+}
+
+/**
+ * A settings row whose value is a short choice (q298: 2–5 options, no explanations): tapping it opens the phone's own
+ * small dropdown next to it, the chosen option ticked, instead of a bottom sheet.
+ */
+export function DropdownRow<K extends string>({ icon, title, value, options, onChange, disabledWhy }: { icon?: LucideIcon; title: string; value: K; options: { key: K; label: string }[]; onChange: (k: K) => void; disabledWhy?: string }) {
+  const right = options.find((o) => o.key === value)?.label
+  if (disabledWhy !== undefined) return <Row icon={icon} title={title} right={right} disabledWhy={disabledWhy} />
   return (
-    <Surface className="rounded-3xl px-4 py-3">
-      <RadioGroup value={value} onValueChange={(k) => onChange(k as K)} isDisabled={isDisabled}>
-        {options.map((o, i) => (
-          <View key={o.key}>
-            {i > 0 ? <Separator className="my-3" /> : null}
-            {o.disabledWhy !== undefined ? (
-              // Not available here: stays readable (greyed choices made screens look shut), with an (i) in place of
-              // the circle; a tap says why (the same rule as the rows)
-              <Pressable accessibilityRole="button" accessibilityHint={o.disabledWhy} onPress={() => notify(o.disabledWhy!)} className="flex-row items-center gap-3 active:opacity-70">
-                <View className="flex-1">
-                  <Text className="font-sans text-base font-medium leading-6 text-foreground">{o.label}</Text>
-                  {o.sub ? <Text className="font-sans text-sm leading-5 text-muted">{o.sub}</Text> : null}
-                </View>
-                <Icon icon={Info} size={20} />
-              </Pressable>
-            ) : (
-              <RadioGroup.Item value={o.key}>
-                <View className="flex-1">
-                  <Label className="leading-6">{o.label}</Label>
-                  {o.sub ? <Description className="leading-5">{o.sub}</Description> : null}
-                </View>
-                <Radio />
-              </RadioGroup.Item>
-            )}
-          </View>
-        ))}
-      </RadioGroup>
-    </Surface>
+    <Dropdown value={value} options={options} onChange={onChange} title={title}>
+      {/* The menu's own trigger takes the tap; the row only draws */}
+      <View pointerEvents="none">
+        <Row icon={icon} title={title} right={right} trailing={<Icon icon={ChevronsUpDown} size={16} />} onPress={() => undefined} />
+      </View>
+    </Dropdown>
   )
 }
 

@@ -8,7 +8,7 @@ import { useRouter } from 'expo-router'
 import type { BottomSheetRef } from 'heroui-native'
 import { Button, Slider, Tabs } from 'heroui-native'
 import { ArrowLeftRight, AudioLines, Check, Clock, Eye, EyeOff, FileText, Film, Gauge, Headphones, Layers, Library, Link as LinkIcon, Mic, Plus, Volume2, VolumeX, X } from 'lucide-react-native'
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react'
+import { forwardRef, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react'
 import { Text, View } from 'react-native'
 import { sizeWords, type Take } from '../../data/audio'
 import { fmtClock, layout, type TimingMode, type TLine } from '../../data/timeline'
@@ -16,7 +16,7 @@ import { useAudio, useDataSaver, useFileMedia, useProject } from '../../state/ap
 import { filmLabel, isYouTube } from '../../data/mediaSetup'
 import { AddTrackStep, SourcesStep, FilmStep, TrackEditStep, TracksStep, useSetupRights } from './SetupSheets'
 import { Group, Hint, Row, SwitchRow } from '../rows'
-import { Sheet, SheetText, useSteps } from '../Sheet'
+import { Sheet, SheetText, StepSheets, useSteps } from '../Sheet'
 import { notify } from '../toast'
 import { Icon } from '../Icon'
 
@@ -78,14 +78,7 @@ export const MediaSheets = forwardRef<MediaSheetsHandle, { chapterId: string }>(
   const store = useProject()
   const fileId = store.chapter(chapterId).fileId
   const timed = store.chapterLines(chapterId, true).some((l) => l.startMs !== undefined)
-  // Each step is its own sheet, so moving to a step of another kind (Media → Tracks, Add a track, the film, Sources)
-  // mounts a new one that starts closed: present it while the sheet is in use
-  const inUse = useRef(false)
-  useEffect(() => {
-    if (inUse.current) void sheet.current?.present()
-  }, [steps.step])
   const open = (s: Step) => {
-    inUse.current = true
     steps.reset(s)
     void sheet.current?.present()
   }
@@ -101,26 +94,24 @@ export const MediaSheets = forwardRef<MediaSheetsHandle, { chapterId: string }>(
     },
     hidden: () => open('hidden'),
   }))
-  const close = () => {
-    inUse.current = false
-    void sheet.current?.dismiss()
-  }
+  const close = () => void sheet.current?.dismiss()
   const back = steps.isRoot ? undefined : steps.back
-  switch (steps.step) {
+  const render = (step: Step, ref: SheetRef) => {
+  switch (step) {
     case 'menu':
-      return <MenuStep sheetRef={sheet} chapterId={chapterId} close={close} go={steps.go} />
+      return <MenuStep sheetRef={ref} chapterId={chapterId} close={close} go={steps.go} />
     case 'move':
-      return <MoveStep sheetRef={sheet} takeId={takeId} />
+      return <MoveStep sheetRef={ref} takeId={takeId} />
     case 'track':
-      return <TrackStep sheetRef={sheet} chapterId={chapterId} track={track} close={close} onEvenOut={() => steps.go('evenout')} onSetup={() => steps.go('tracks')} />
+      return <TrackStep sheetRef={ref} chapterId={chapterId} track={track} close={close} onEvenOut={() => steps.go('evenout')} onSetup={() => steps.go('tracks')} />
     case 'hidden':
-      return <HiddenStep sheetRef={sheet} chapterId={chapterId} close={close} />
+      return <HiddenStep sheetRef={ref} chapterId={chapterId} close={close} />
     case 'evenout':
-      return <EvenOutStep sheetRef={sheet} chapterId={chapterId} onBack={back} close={close} />
+      return <EvenOutStep sheetRef={ref} chapterId={chapterId} onBack={back} close={close} />
     case 'tracks':
       return (
         <TracksStep
-          sheetRef={sheet}
+          sheetRef={ref}
           fileId={fileId}
           timed={timed}
           onBack={back}
@@ -132,14 +123,16 @@ export const MediaSheets = forwardRef<MediaSheetsHandle, { chapterId: string }>(
         />
       )
     case 'trackEdit':
-      return <TrackEditStep key={setupTrack} sheetRef={sheet} fileId={fileId} timed={timed} trackId={setupTrack} onBack={back} />
+      return <TrackEditStep key={setupTrack} sheetRef={ref} fileId={fileId} timed={timed} trackId={setupTrack} onBack={back} />
     case 'addTrack':
-      return <AddTrackStep sheetRef={sheet} fileId={fileId} timed={timed} onBack={back} />
+      return <AddTrackStep sheetRef={ref} fileId={fileId} timed={timed} onBack={back} />
     case 'film':
-      return <FilmStep sheetRef={sheet} fileId={fileId} onBack={back} />
+      return <FilmStep sheetRef={ref} fileId={fileId} onBack={back} />
     case 'sources':
-      return <SourcesStep sheetRef={sheet} fileId={fileId} onBack={back} />
+      return <SourcesStep sheetRef={ref} fileId={fileId} onBack={back} />
   }
+  }
+  return <StepSheets steps={steps} sheetRef={sheet} render={render} />
 })
 
 type SheetRef = React.RefObject<BottomSheetRef | null>

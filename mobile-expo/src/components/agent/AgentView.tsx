@@ -18,7 +18,7 @@ import { bibleFont } from '../bibleFont'
 import { LegendList } from '@legendapp/list/react-native'
 import * as Clipboard from 'expo-clipboard'
 import { useRouter } from 'expo-router'
-import { Button, Card, Input, Radio, RadioGroup, Separator, Tabs, TextField, useThemeColor, type BottomSheetRef } from 'heroui-native'
+import { Button, Card, Input, Separator, Tabs, TextField, useThemeColor, type BottomSheetRef } from 'heroui-native'
 import {
   ArrowRight,
   Brain,
@@ -40,7 +40,6 @@ import {
   RotateCcw,
   Send,
   SlidersHorizontal,
-  Smartphone,
   Sparkles,
   Square,
   User,
@@ -62,7 +61,8 @@ import { useAdmin, useApp, useProject, useUi } from '../../state/app'
 import { CloseButton } from '../CloseButton'
 import { Icon, IconBadge } from '../Icon'
 import { Group, GroupLabel, Hint, Row, SwitchRow } from '../rows'
-import { Sheet, useSteps } from '../Sheet'
+import { Sheet, StepSheets, useSteps } from '../Sheet'
+import { CheckList } from '../choice'
 import { notify } from '../toast'
 
 type Tab = 'chat' | 'document' | 'memory'
@@ -831,39 +831,23 @@ function AgentMenu({ sheetRef }: { sheetRef: React.RefObject<BottomSheetRef | nu
   const router = useRouter()
   const close = () => void sheetRef.current?.dismiss()
   const askedThisWeek = agent.state.chats.flatMap((c) => c.msgs).filter((m) => m.who === 'me' && m.at > Date.now() - 7 * 86_400_000).length
-  const onBack = steps.isRoot ? undefined : steps.back
-
-  if (steps.step === 'chats')
+  const render = (step: MenuStep, ref: React.RefObject<BottomSheetRef | null>) => {
+  if (step === 'chats')
     return (
-      <Sheet sheetRef={sheetRef} title="Past chats" sub="On this phone" onBack={onBack} onDismissed={() => steps.reset()} detents={[0.6, 1]}>
-        <Group>
-          <RadioGroup
-            value={agent.state.current}
-            onValueChange={(id) => {
-              agent.openChat(id)
-              close()
-            }}
-            className="gap-0 px-4 py-3"
-          >
-            {agent.state.chats.map((c, i) => (
-              <View key={c.id}>
-                {i > 0 ? <Separator className="my-3" /> : null}
-                <RadioGroup.Item value={c.id}>
-                  <View className="flex-1">
-                    <Text className="font-sans text-base leading-6 text-foreground" numberOfLines={1}>{c.title}</Text>
-                    <Text className="font-sans text-sm leading-5 text-muted">{`${c.msgs.length} message${c.msgs.length === 1 ? '' : 's'} · ${new Date(c.at).toDateString().slice(4, 10)}`}</Text>
-                  </View>
-                  <Radio />
-                </RadioGroup.Item>
-              </View>
-            ))}
-          </RadioGroup>
-        </Group>
+      <Sheet sheetRef={ref} title="Past chats" sub="On this phone" detents={[0.6, 1]}>
+        <CheckList
+          value={agent.state.current}
+          options={agent.state.chats.map((c) => ({ key: c.id, label: c.title, sub: `${c.msgs.length} message${c.msgs.length === 1 ? '' : 's'} · ${new Date(c.at).toDateString().slice(4, 10)}` }))}
+          onChange={(id) => {
+            agent.openChat(id)
+            close()
+          }}
+        />
       </Sheet>
     )
 
   return (
-    <Sheet sheetRef={sheetRef} title="Agent" sub={store.project.name} onDismissed={() => steps.reset()} detents={[0.6, 1]}>
+    <Sheet sheetRef={ref} title="Agent" sub={store.project.name} detents={[0.6, 1]}>
       <Group>
         <Row
           icon={Plus}
@@ -924,8 +908,9 @@ function AgentMenu({ sheetRef }: { sheetRef: React.RefObject<BottomSheetRef | nu
           }}
         />
         <Row icon={Gauge} title="Asked this week, on this phone" right={String(askedThisWeek)} />
-        <Row icon={Smartphone} title="AI on this phone, offline" disabledWhy="Not on phones: the models are 1 to 4 GB. Offline, questions wait on the phone and are answered when the connection is back." />
       </Group>
     </Sheet>
   )
+  }
+  return <StepSheets steps={steps} sheetRef={sheetRef} render={render} />
 }

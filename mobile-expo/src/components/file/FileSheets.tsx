@@ -42,6 +42,7 @@ import { notify, report } from '../toast'
 import { copyLines, plural } from './copy'
 import { EndPicker, MilestoneForm, MilestoneList, saveMilestone } from './Milestones'
 import { useTextWork } from '../../state/textWork'
+import { DropdownRow } from '../settings/parts'
 
 export type FileSheetKind = 'chapters' | 'menu' | 'undo' | 'selection'
 type Step = FileSheetKind | 'settings' | 'milestones' | 'newMilestone' | 'milestoneEnd'
@@ -392,10 +393,6 @@ function EditorSettings() {
   const store = useProject()
   const s = store.settings
   const set = (patch: Partial<PhoneSettings>) => store.updateSettings(patch)
-  const cycle = <K extends 'keyTerms' | 'footnotes' | 'textDirection'>(key: K, values: readonly PhoneSettings[K][]) => {
-    const i = values.indexOf(s[key])
-    set({ [key]: values[(i + 1) % values.length] } as Partial<PhoneSettings>)
-  }
   const switches: [keyof PhoneSettings, string][] = [
     ['lineNumbers', 'Line numbers'],
     ['lineLabels', 'Line labels'],
@@ -430,9 +427,9 @@ function EditorSettings() {
         ))}
       </Group>
       <Group label="Choices">
-        <Row icon={Tag} title="Key terms" right={s.keyTerms} onPress={() => cycle('keyTerms', ['Focused line', 'All lines', 'Off'])} />
-        <Row icon={Flag} title="Footnotes" right={s.footnotes} onPress={() => cycle('footnotes', ['Hidden', 'Shown'])} />
-        <Row icon={ArrowLeftRight} title="Text direction" right={s.textDirection} onPress={() => cycle('textDirection', ['Automatic', 'Left to right', 'Right to left'])} />
+        <DropdownRow icon={Tag} title="Key terms" value={s.keyTerms} options={(['Focused line', 'All lines', 'Off'] as const).map((k) => ({ key: k, label: k }))} onChange={(k) => set({ keyTerms: k })} />
+        <DropdownRow icon={Flag} title="Footnotes" value={s.footnotes} options={(['Hidden', 'Shown'] as const).map((k) => ({ key: k, label: k }))} onChange={(k) => set({ footnotes: k })} />
+        <DropdownRow icon={ArrowLeftRight} title="Text direction" value={s.textDirection} options={(['Automatic', 'Left to right', 'Right to left'] as const).map((k) => ({ key: k, label: k }))} onChange={(k) => set({ textDirection: k })} />
       </Group>
     </>
   )

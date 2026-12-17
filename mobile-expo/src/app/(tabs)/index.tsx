@@ -1,12 +1,12 @@
 'use no memo'
 // Home (q199, meeting Dec 14): the organization (its name opens the organization sheet), a greeting, an Update card
-// when one is waiting, Pick up where you left off, Assigned to you, and the organization's projects. Show and sort
-// open in a bottom sheet. Only the selected organization's projects are on the page; another organization's
+// when one is waiting, Pick up where you left off, Assigned to you, and the organization's projects. The sort is a
+// small dropdown (q298) whose last row, More filters, opens a sheet with whose projects show and the archived ones. Only the selected organization's projects are on the page; another organization's
 // progress loads when its row comes into view ("All organizations"), never every organization's at once.
 
 import { LegendList } from '@legendapp/list/react-native'
 import { useRouter } from 'expo-router'
-import { Button, Card, Radio, RadioGroup, SearchField, Spinner, type BottomSheetRef } from 'heroui-native'
+import { Button, Card, SearchField, Spinner, type BottomSheetRef } from 'heroui-native'
 import {
   Archive,
   BookOpen,
@@ -30,6 +30,7 @@ import {
 } from 'lucide-react-native'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Pressable, Text, View } from 'react-native'
+import { CheckList, Dropdown } from '../../components/choice'
 import { CloseButton } from '../../components/CloseButton'
 import { Icon } from '../../components/Icon'
 import { ProgressBar, projectNumbers } from '../../components/ProgressBar'
@@ -59,6 +60,12 @@ function ago(at: number) {
 }
 
 const SORT_WORD: Record<Prefs['homeSort'], string> = { recent: 'Recent', updated: 'Changed', name: 'A–Z', progress: 'Most done' }
+const SORTS: [Prefs['homeSort'], string][] = [
+  ['recent', 'Recently opened'],
+  ['updated', 'Last changed'],
+  ['name', 'A to Z'],
+  ['progress', 'Most done first'],
+]
 const WHAT_ICON: Record<Assignment['what'], LucideIcon> = { translate: Pencil, validate: Check, record: Mic }
 const WHAT_TONE: Record<Assignment['what'], 'accent' | 'success' | 'audio'> = { translate: 'accent', validate: 'success', record: 'audio' }
 
@@ -214,7 +221,12 @@ export default function Home() {
         title="Projects"
         action={`${showWord} · ${SORT_WORD[prefs.homeSort]}`}
         chevron
-        onAction={() => sheets.filter.current?.present()}
+        // The four sort orders in a small dropdown (q298); whose projects and the archived ones behind More filters
+        menu={(trigger) => (
+          <Dropdown value={prefs.homeSort} options={SORTS.map(([key, label]) => ({ key, label }))} onChange={(k) => session.setPrefs({ homeSort: k })} title="Sort projects" extra={{ label: 'More filters…', run: () => void sheets.filter.current?.present() }}>
+            {trigger}
+          </Dropdown>
+        )}
         extra={
           <Pressable accessibilityRole="button" accessibilityLabel="New project" onPress={() => void sheets.newProject.current?.present()} className="h-11 flex-row items-center gap-1 pl-3">
             <Icon icon={Plus} size={18} tone="accent" />
@@ -291,14 +303,21 @@ export default function Home() {
   )
 }
 
-function SectionHead({ title, action, chevron, onAction, extra }: { title: string; action?: string; chevron?: boolean; onAction?: () => void; extra?: React.ReactNode }) {
+/** `menu`: the action is a dropdown's trigger (the dropdown takes the tap), not a button of its own. */
+function SectionHead({ title, action, chevron, onAction, extra, menu }: { title: string; action?: string; chevron?: boolean; onAction?: () => void; extra?: React.ReactNode; menu?: (trigger: React.ReactNode) => React.ReactNode }) {
+  const words = (
+    <>
+      <Text className="font-sans text-sm font-medium leading-5 text-accent">{action}</Text>
+      {chevron ? <Icon icon={ChevronDown} size={16} tone="accent" /> : null}
+    </>
+  )
   return (
     <View className="min-h-11 flex-row items-center pt-2">
       <Text className="flex-1 font-sans text-sm font-medium leading-5 text-muted">{title}</Text>
-      {action ? (
+      {action && menu ? menu(<View className="h-11 flex-row items-center gap-1">{words}</View>) : null}
+      {action && !menu ? (
         <Pressable accessibilityRole="button" onPress={onAction} className="h-11 flex-row items-center gap-1 active:opacity-70">
-          <Text className="font-sans text-sm font-medium leading-5 text-accent">{action}</Text>
-          {chevron ? <Icon icon={ChevronDown} size={16} tone="accent" /> : null}
+          {words}
         </Pressable>
       ) : null}
       {extra}
@@ -406,47 +425,21 @@ function OrgSheet({ sheets, onNewOrg, onDismissed }: { sheets: Sheets; onNewOrg:
         ) : null}
         {ql && orgs.length === 0 ? <Hint>{`No organization matches “${q.trim()}”.`}</Hint> : null}
         {orgs.length ? (
-        <Group>
-          <View className="px-4 py-3">
-            <RadioGroup
-              value={value}
-              onValueChange={(v) => {
-                if (v === 'all') session.setPrefs({ homeShow: 'all' })
-                else session.setOrg(v)
-                close()
-              }}
-              className="gap-4"
-            >
-              {orgs.map((o) => {
-                const n = session.projects.filter((x) => x.orgId === o.id && !x.archived).length
-                return (
-                  <RadioGroup.Item key={o.id} value={o.id}>
-                    <View className="flex-1 flex-row items-center gap-3">
-                      <Icon icon={o.personal ? CircleUser : Building2} tone="accent" />
-                      <View className="flex-1">
-                        <Text className="font-sans text-base leading-6 text-foreground">{o.personal ? `${o.name} (personal)` : o.name}</Text>
-                        <Text className="font-sans text-sm leading-5 text-muted">{`${ROLE_NAME[o.role]} · ${n} project${n === 1 ? '' : 's'}`}</Text>
-                      </View>
-                    </View>
-                    <Radio />
-                  </RadioGroup.Item>
-                )
-              })}
-              {ql ? null : (
-              <RadioGroup.Item value="all">
-                <View className="flex-1 flex-row items-center gap-3">
-                  <Icon icon={LayoutGrid} tone="accent" />
-                  <View className="flex-1">
-                    <Text className="font-sans text-base leading-6 text-foreground">All organizations</Text>
-                    <Text className="font-sans text-sm leading-5 text-muted">Every project you can reach</Text>
-                  </View>
-                </View>
-                <Radio />
-              </RadioGroup.Item>
-              )}
-            </RadioGroup>
-          </View>
-        </Group>
+        <CheckList
+          value={value}
+          onChange={(v) => {
+            if (v === 'all') session.setPrefs({ homeShow: 'all' })
+            else session.setOrg(v)
+            close()
+          }}
+          options={[
+            ...orgs.map((o) => {
+              const n = session.projects.filter((x) => x.orgId === o.id && !x.archived).length
+              return { key: o.id, icon: o.personal ? CircleUser : Building2, label: o.personal ? `${o.name} (personal)` : o.name, sub: `${ROLE_NAME[o.role]} · ${n} project${n === 1 ? '' : 's'}` }
+            }),
+            ...(ql ? [] : [{ key: 'all', icon: LayoutGrid, label: 'All organizations', sub: 'Every project you can reach' }]),
+          ]}
+        />
         ) : null}
         {ql ? null : (
         <Group>
@@ -494,7 +487,7 @@ function OrgSheet({ sheets, onNewOrg, onDismissed }: { sheets: Sheets; onNewOrg:
   )
 }
 
-/** Show and sort projects; remembered on this phone. */
+/** More filters (q298): whose projects show, and the archived ones to restore; remembered on this phone. */
 function FilterSheet({ sheetRef }: { sheetRef: RefObject<BottomSheetRef | null> }) {
   const session = useSession()
   const choice = useChoice()
@@ -513,12 +506,6 @@ function FilterSheet({ sheetRef }: { sheetRef: RefObject<BottomSheetRef | null> 
   const prefs = session.prefs
   const org = session.org
   const archived = session.projects.filter((x) => x.archived && (prefs.homeShow === 'all' || x.orgId === org?.id))
-  const sorts: [Prefs['homeSort'], string][] = [
-    ['recent', 'Recently opened'],
-    ['updated', 'Last changed'],
-    ['name', 'A to Z'],
-    ['progress', 'Most done first'],
-  ]
   const whose: [Prefs['homeShow'], string][] = [
     ['org', `${org?.name ?? 'This organization'}’s projects`],
     ['all', 'Every organization’s projects'],
@@ -528,7 +515,7 @@ function FilterSheet({ sheetRef }: { sheetRef: RefObject<BottomSheetRef | null> 
     <>
     <Sheet
       sheetRef={sheetRef}
-      title="Show and sort projects"
+      title="More filters"
       sub="Remembered on this phone"
       footer={
         <>
@@ -542,7 +529,6 @@ function FilterSheet({ sheetRef }: { sheetRef: RefObject<BottomSheetRef | null> 
       }
     >
       <View className="gap-4">
-        <Choice label="Sort" value={prefs.homeSort} options={sorts} onChange={(v) => session.setPrefs({ homeSort: v })} />
         <Choice label="Whose" value={prefs.homeShow} options={whose} onChange={(v) => session.setPrefs({ homeShow: v })} />
         <Group label="Archived">
           {archived.map((x) => (
@@ -568,17 +554,7 @@ function Choice<T extends string>({ label, value, options, onChange }: { label: 
   return (
     <View>
       <GroupLabel>{label}</GroupLabel>
-      <Group>
-        <View className="px-4 py-3">
-          <RadioGroup value={value} onValueChange={(v) => onChange(v as T)} className="gap-4">
-            {options.map(([k, l]) => (
-              <RadioGroup.Item key={k} value={k}>
-                {l}
-              </RadioGroup.Item>
-            ))}
-          </RadioGroup>
-        </View>
-      </Group>
+      <CheckList value={value} options={options.map(([key, l]) => ({ key, label: l }))} onChange={onChange} />
     </View>
   )
 }

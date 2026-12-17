@@ -1,14 +1,14 @@
 'use no memo'
 // A line's sheet (option B, components/Sheet.tsx): the translation's ⋯ or the source's ⋯ (status first, then every
-// action in words), with nested steps inside the same sheet — Label (pick → name → Save), Comments, Edit history and
-// Other Bibles — so Back steps back and the step's buttons ride above the keyboard. The card stays outlined while
+// action in words), with next steps that open as sheets on top (q301) — Label (pick → name → Save), Comments, Edit
+// history and Other Bibles — so Back takes the top one away and the step's buttons ride above the keyboard. The card stays outlined while
 // the sheet is open. Rows and wording as the NitroUI app's LineSheets.tsx.
 //
 // Edit history is ONE view (meeting Dec 14: it had shown the line split across views): every version of the
 // translation and every validation, newest first, in a single timeline.
 
 import { bibleFont } from '../bibleFont'
-import { Button, Input, Label, Radio, RadioGroup, Separator, TextField, type BottomSheetRef } from 'heroui-native'
+import { Button, Input, Label, TextField, type BottomSheetRef } from 'heroui-native'
 import {
   ArrowDown,
   ArrowUp,
@@ -40,7 +40,7 @@ import {
   Users,
   WandSparkles,
 } from 'lucide-react-native'
-import { forwardRef, useImperativeHandle, useRef, useState, type ReactNode } from 'react'
+import { forwardRef, useImperativeHandle, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import type { ProjectStore } from '../../data/store'
@@ -50,7 +50,8 @@ import { useApp, useDataSaver, useProject, useSession } from '../../state/app'
 import { CommentComposer, LineCommentsBody } from '../comments/LineComments'
 import { Icon } from '../Icon'
 import { Group, Hint, Row } from '../rows'
-import { Sheet, SheetText, useSteps } from '../Sheet'
+import { Sheet, SheetText, StepSheets, useSteps } from '../Sheet'
+import { CheckList } from '../choice'
 import { notify, report } from '../toast'
 import { copyLines, plural } from './copy'
 import { EndPicker, MilestoneForm, saveMilestone } from './Milestones'
@@ -139,14 +140,13 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
   const chapter = store.chapter(line.chapterId)
   const file = store.file(chapter.fileId)
   const ref_ = shortRef(chapter, line)
-  const back = steps.isRoot ? undefined : steps.back
-
+  const render = (step: LineSheetStep, stepRef: RefObject<BottomSheetRef | null>) => {
   let title = ''
   let sub: string | undefined
   let body: ReactNode = null
   let footer: ReactNode = undefined
-  let detents: (number | 'auto')[] = ['auto', 1]
-  switch (steps.step) {
+  let detents: (number | 'auto')[] = ['auto']
+  switch (step) {
     case 'target':
       title = `Translation of ${ref_}`
       sub = line.target ? `${file.targetLanguage}: ${quoteStart(line.target)}` : file.targetLanguage
@@ -350,19 +350,7 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
       sub = `What kind of line ${ref_} is`
       detents = [0.6, 1]
       body = (
-        <Group>
-          <RadioGroup value={label} onValueChange={setLabel} className="gap-0 px-4 py-3">
-            {[...LABELS, 'other'].map((l, i) => (
-              <View key={l}>
-                {i > 0 ? <Separator className="my-3" /> : null}
-                <RadioGroup.Item value={l}>
-                  <Text className="flex-1 font-sans text-base leading-6 text-foreground">{l === 'other' ? 'Something else…' : l}</Text>
-                  <Radio />
-                </RadioGroup.Item>
-              </View>
-            ))}
-          </RadioGroup>
-        </Group>
+        <CheckList value={label} options={[...LABELS, 'other'].map((l) => ({ key: l, label: l === 'other' ? 'Something else…' : l }))} onChange={setLabel} />
       )
       footer = (
         <>
@@ -481,10 +469,12 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
   }
 
   return (
-    <Sheet sheetRef={sheet} title={title} sub={sub} onBack={back} footer={footer} detents={detents} onDismissed={onDismissed} scroll={steps.step !== 'milestoneEnd'}>
+    <Sheet sheetRef={stepRef} title={title} sub={sub} footer={footer} detents={detents} onDismissed={stepRef === sheet ? onDismissed : undefined} scroll={step !== 'milestoneEnd'}>
       {body}
     </Sheet>
   )
+  }
+  return <StepSheets steps={steps} sheetRef={sheet} render={render} />
 })
 
 type MenuProps = { line: Line; close: (then?: () => void) => void; go: (s: LineSheetStep) => void; inEditor?: boolean }

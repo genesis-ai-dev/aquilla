@@ -3,7 +3,7 @@
 // Notifications, Data (Data saver on the phone's real network, what's kept on this phone), Updates, and for admin
 // accounts the server. Recording and timeline choices are the website's own (GET/PATCH /api/v2/auth/me/preferences
 // through state/admin.ts), so they follow you to the computer; they save on the phone first.
-// Meeting Dec 14: one short line per setting at most, no info buttons; Theme is a RadioGroup; Data saver is a real
+// Meeting Dec 14: one short line per setting at most, no info buttons; Theme is a pick-one card; Data saver is a real
 // switch; "Use phone's font"; the dev-server switch for admins only, also in production builds.
 
 import { Stack } from 'expo-router'
@@ -181,7 +181,7 @@ export default function Preferences() {
   )
 }
 
-/** Theme: follows the phone unless overridden. A RadioGroup (meeting Dec 14). */
+/** Theme: follows the phone unless overridden. A checkmark on the chosen row (q296). */
 function ThemeChoice() {
   const session = useSession()
   return (

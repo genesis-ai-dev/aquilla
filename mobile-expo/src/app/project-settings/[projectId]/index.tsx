@@ -10,7 +10,7 @@ import { ALargeSmall, Archive, AudioLines, BadgeCheck, BookMarked, BookOpen, Cal
 import { useEffect, useState, type ReactElement } from 'react'
 import { Group, Hint, Row, SwitchRow } from '../../../components/rows'
 import { DateRow, useDatePick } from '../../../components/settings/DatePick'
-import { dayOf, displayName, SearchBox, SettingsPage, Stepper, useChoice, useMyRole, useTextEdit } from '../../../components/settings/parts'
+import { dayOf, displayName, DropdownRow, SearchBox, SettingsPage, Stepper, useChoice, useMyRole, useTextEdit } from '../../../components/settings/parts'
 import { usePeoplePick } from '../../../components/settings/PeoplePick'
 import { notify } from '../../../components/toast'
 import { agentModeOf, draftingOf, draftingWords, presetName } from '../../../data/agentSettings'
@@ -205,14 +205,14 @@ export default function ProjectSettings() {
         ['Skip USFM front matter', <SwitchRow key="front" icon={FileUp} title="Skip USFM front matter" sub="When importing" disabledWhy={locked} value={get('importExcludeFrontMatter', false)} onChange={(v) => set('importExcludeFrontMatter', v, v ? 'Front matter is skipped on import.' : 'Front matter comes in on import.')} />],
         [
           'Split lines by',
-          <Row
+          <DropdownRow
             key="split"
             icon={Scissors}
             title="Split lines by"
-            right={get<string>('importCellUnit', 'sentence') === 'paragraph' ? 'Paragraph' : 'Sentence'}
-            next={!locked}
+            value={get<string>('importCellUnit', 'sentence') === 'paragraph' ? 'paragraph' : 'sentence'}
+            options={[{ key: 'sentence', label: 'Sentence' }, { key: 'paragraph', label: 'Paragraph' }]}
             disabledWhy={locked}
-            onPress={() => choice.open({ title: 'Split lines by', sub: 'When importing', value: get<string>('importCellUnit', 'sentence'), options: [{ key: 'sentence', label: 'Sentence' }, { key: 'paragraph', label: 'Paragraph' }] }, (k) => set('importCellUnit', k, `New imports split by ${k}.`))}
+            onChange={(k) => set('importCellUnit', k, `New imports split by ${k}.`)}
           />,
         ],
         ['Bible data', <SwitchRow key="bible" icon={BookMarked} title="Bible data" sub="Names, places, cross-references" disabledWhy={locked} value={get('bibleResourcesEnabled', true)} onChange={(v) => set('bibleResourcesEnabled', v, v ? 'Bible data on.' : 'Bible data off.')} />],

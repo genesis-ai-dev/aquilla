@@ -25,7 +25,7 @@ import { useRecorder, type RecProblem } from '../audio/useRecorder'
 import { Icon } from '../Icon'
 import { Group, Hint, Row } from '../rows'
 import { SearchBox } from '../settings/parts'
-import { Sheet, SheetText, useSteps } from '../Sheet'
+import { Sheet, SheetText, StepSheets, useSteps } from '../Sheet'
 import { notify } from '../toast'
 import { findLines, foundLabel, libKey, librarySource, newRecordingName, ONLY_CONTRIBUTORS, playsNowWords, refOf, SERVER_VOICES, usedWords } from './libraryWords'
 
@@ -122,17 +122,18 @@ export const LibrarySheets = forwardRef<LibrarySheetsHandle, { startChapterId?: 
   }))
 
   const back = steps.isRoot ? undefined : steps.back
-  switch (steps.step) {
+  const render = (step: Step, ref: SheetRef) => {
+  switch (step) {
     case 'clip':
-      return <ClipStep sheetRef={sheet} id={recId} onBack={back} onPlace={() => steps.go('place')} onRename={() => steps.go('rename')} close={close} />
+      return <ClipStep sheetRef={ref} id={recId} onBack={back} onPlace={() => steps.go('place')} onRename={() => steps.go('rename')} close={close} />
     case 'rename':
-      return <RenameStep key={recId} sheetRef={sheet} id={recId} onBack={back} done={steps.isRoot ? close : steps.back} />
+      return <RenameStep key={recId} sheetRef={ref} id={recId} onBack={back} done={steps.isRoot ? close : steps.back} />
     case 'place':
-      return <PlaceStep key={recId} sheetRef={sheet} id={recId} onBack={back} startChapterId={startChapterId} onLine={(l) => placeOrAsk(recId, l, true)} />
+      return <PlaceStep key={recId} sheetRef={ref} id={recId} onBack={back} startChapterId={startChapterId} onLine={(l) => placeOrAsk(recId, l, true)} />
     case 'ask':
       return (
         <AskStep
-          sheetRef={sheet}
+          sheetRef={ref}
           id={recId}
           lineId={lineId}
           onBack={back}
@@ -144,12 +145,14 @@ export const LibrarySheets = forwardRef<LibrarySheetsHandle, { startChapterId?: 
         />
       )
     case 'voice':
-      return <VoiceStep sheetRef={sheet} id={voiceId} close={close} />
+      return <VoiceStep sheetRef={ref} id={voiceId} close={close} />
     case 'add':
-      return <AddStep sheetRef={sheet} onRecord={() => steps.go('record')} close={close} />
+      return <AddStep sheetRef={ref} onRecord={() => steps.go('record')} close={close} />
     case 'record':
-      return <RecordStep sheetRef={sheet} onBack={back} close={close} />
+      return <RecordStep sheetRef={ref} onBack={back} close={close} />
   }
+  }
+  return <StepSheets steps={steps} sheetRef={sheet} render={render} />
 })
 
 /** A recording's menu: Play, Place on a line, Rename, where it is used, Delete from the Library. */

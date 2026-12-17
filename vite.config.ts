@@ -283,6 +283,10 @@ export default defineConfig(({ mode }) => ({
             "worker/**",
             // The Zapier app has its own package.json + jest suite (cd zapier && npm test).
             "zapier/**",
+            // The phone apps (mobile-expo/, and the earlier mobile/) run their own suites with bun test
+            // (cd mobile-expo && bun test); their tests import bun:test.
+            "mobile/**",
+            "mobile-expo/**",
             // Parity-run acceptance/roundtrip suites run via `pnpm parity:score` /
             // `pnpm roundtrip:score` with parity/vitest.config.ts — rows there are
             // red by design until implemented, so they must not fail the default

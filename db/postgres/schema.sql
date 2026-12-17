@@ -1996,6 +1996,10 @@ CREATE TABLE IF NOT EXISTS api_credentials (
     -- sees stable per-project pseudonyms instead of usernames. Only an OWNER
     -- of the credential's scope may mint one with it on.
     pii          BOOLEAN NOT NULL DEFAULT false,
+    -- 0230: opt-IN autonomous CreateProject inside the credential's scoped org.
+    -- Default false — CreateProject stays ask-mode unless an org OWNER explicitly
+    -- grants this on an org-scoped act write credential.
+    can_create_projects BOOLEAN NOT NULL DEFAULT false,
     -- AQU-1242 (0113): may this token change anything at all? Orthogonal to
     -- `mode`, which is the autonomy dial for writes that ARE permitted. 'read'
     -- makes every write surface answer scope_denied; 'write' (the default, so
@@ -3526,3 +3530,48 @@ CREATE TABLE IF NOT EXISTS course_certificates (
 
 CREATE INDEX IF NOT EXISTS idx_course_certificates_user_id
     ON course_certificates (user_id);
+
+-- 0231_org_files.sql: org-level source files tree and project subscriptions.
+CREATE TABLE IF NOT EXISTS org_file_nodes (
+    id                 TEXT PRIMARY KEY,
+    org_id             BIGINT NOT NULL,
+    parent_id          TEXT,
+    kind               TEXT NOT NULL CHECK (kind IN ('folder', 'file')),
+    name               TEXT NOT NULL,
+    source_provider    TEXT CHECK (source_provider IS NULL OR source_provider IN ('google_drive', 'dropbox', 'box', 'local_folder')),
+    source_external_id TEXT,
+    source_status      TEXT NOT NULL DEFAULT 'connected' CHECK (source_status IN ('connected', 'lost')),
+    save_back          BOOLEAN NOT NULL DEFAULT TRUE,
+    admins_only        BOOLEAN NOT NULL DEFAULT FALSE,
+    r2_key             TEXT,
+    byte_size          BIGINT,
+    content_sha256     TEXT,
+    mime_type          TEXT,
+    created_by         BIGINT NOT NULL,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    deleted_at         TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_file_nodes_org_parent
+    ON org_file_nodes (org_id, parent_id)
+    WHERE deleted_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_org_file_nodes_org_active
+    ON org_file_nodes (org_id, updated_at DESC)
+    WHERE deleted_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS org_file_project_uses (
+    node_id    TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    org_id     BIGINT NOT NULL,
+    added_by   BIGINT NOT NULL,
+    added_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (node_id, project_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_file_project_uses_org
+    ON org_file_project_uses (org_id, node_id);
+
+CREATE INDEX IF NOT EXISTS idx_org_file_project_uses_project
+    ON org_file_project_uses (project_id);

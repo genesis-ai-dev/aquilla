@@ -1,0 +1,39 @@
+// A tab's page: the theme background, safe-area top, and a large title row: a big Literata title ("Inbox", "You"),
+// or, when the title is a switcher (Home's organization), a bold name with a ⌄. No custom animation.
+
+import { ChevronDown } from 'lucide-react-native'
+import type { ReactNode } from 'react'
+import { Pressable, Text, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { Icon } from './Icon'
+
+/** `onTitlePress`: the title is a switcher (Home's organization), shown with a ⌄ beside it. */
+export function TabPage({ title, right, onTitlePress, titleLabel, children }: { title: string; right?: ReactNode; onTitlePress?: () => void; titleLabel?: string; children: ReactNode }) {
+  const insets = useSafeAreaInsets()
+  const text = onTitlePress ? (
+    // leading keeps descenders (g, y, p) inside the line on every phone font
+    <Text className="shrink font-sans text-lg font-bold leading-7 text-foreground" numberOfLines={1}>
+      {title}
+    </Text>
+  ) : (
+    <Text className="shrink font-serif-strong text-[34px] leading-[48px] text-foreground" numberOfLines={1}>
+      {title}
+    </Text>
+  )
+  return (
+    <View className="flex-1 bg-background" style={{ paddingTop: insets.top }}>
+      <View className="flex-row items-center gap-3 px-4 pb-2 pt-3">
+        {onTitlePress ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={titleLabel} onPress={onTitlePress} className="min-h-11 min-w-0 flex-1 flex-row items-center gap-1 active:opacity-70">
+            {text}
+            <Icon icon={ChevronDown} />
+          </Pressable>
+        ) : (
+          <View className="min-w-0 flex-1">{text}</View>
+        )}
+        {right}
+      </View>
+      {children}
+    </View>
+  )
+}

@@ -309,7 +309,6 @@
   "projectSettings.audioMedia.strategyManualName": ["es","id","pt"],
   "projectSettings.breadcrumbEditor": ["es","id","pt"],
   "projectSettings.checking.pause": ["fr"],
-  "projectSettings.create.bulkTargetLanguagesPlaceholder": ["my","th"],
   "projectSettings.create.destinationPersonal": ["es"],
   "projectSettings.gitSync.minutesAbbrev": ["es","fr","ms","pt"],
   "projectSettings.group.aiLabel": ["am","ha","id","ms","my","pa","sw","th","zh-Hans","zh-Hant"],

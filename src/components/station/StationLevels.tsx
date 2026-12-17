@@ -76,6 +76,8 @@ export function heldDb(db: number, step = 0.1): number {
   const r = Math.min(LINE_MAX_DB, Math.round(db / step) * step)
   return Math.round(r * 10) / 10 || 0
 }
+/** The scale steps that show their number; the rest are bare marks. */
+const LABELLED_TICKS: ReadonlySet<number> = new Set([12, 0, -12, -Infinity])
 const tickLabel = (db: number) => (db === -Infinity ? "−∞" : db > 0 ? `+${db}` : db < 0 ? `−${-db}` : "0")
 /** "−6 to 0 dB": the line's range, as the corner readout shows it. */
 function rangeText(points: readonly GainPoint[]): string {
@@ -374,12 +376,19 @@ export function StationLevels({ ed, lane, hover, editable: canEdit = true }: { e
   return (
     <>
       {/* The line scale's ticks at the lane's left edge. */}
-      {LINE_SCALE_TICKS.map((db) => (
-        <span key={db} aria-hidden className="pointer-events-none absolute left-0 z-[3]" style={{ top: `${levelTopPct(db)}%` }}>
-          <span className="absolute left-0 h-px w-[5px] bg-foreground/50" />
-          <span className="absolute top-[-6px] left-[7px] font-mono text-[9px] leading-3 text-foreground/50">{tickLabel(db)}</span>
-        </span>
-      ))}
+      {/* Sam, Dec 17: "too dense, make this less busy". Every step keeps a faint
+          mark; only +12, 0, −12 and −∞ carry a number (+24 sat on the ruler's time). */}
+      {LINE_SCALE_TICKS.map((db) => {
+        const labelled = LABELLED_TICKS.has(db)
+        return (
+          <span key={db} aria-hidden className="pointer-events-none absolute left-0 z-[3]" style={{ top: `${levelTopPct(db)}%` }}>
+            <span className={cn("absolute left-0 h-px", labelled ? "w-[5px] bg-foreground/50" : "w-[3px] bg-foreground/25")} />
+            {labelled ? (
+              <span className="absolute top-[-6px] left-[7px] font-mono text-[9px] leading-3 text-foreground/50">{tickLabel(db)}</span>
+            ) : null}
+          </span>
+        )
+      })}
       {/* Item 22 / board 75: the volume line. Thin and quiet at rest; 1.5 px
           over the lane. An 11 px band along it takes the pointer. */}
       <svg

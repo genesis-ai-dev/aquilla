@@ -224,10 +224,10 @@ export default function ProjectSettings() {
         ...(langs ?? [{ id: 'src', role: 'source' as const, language: project?.sourceLanguage ?? '', name: '', archived: false }, { id: 'tgt', role: 'target' as const, language: project?.targetLanguage ?? '', name: '', archived: false }])
           .filter((l) => !l.archived)
           .map((l): [string, ReactElement] => [
-            l.role === 'source' ? 'Source' : 'Target',
+            l.role === 'source' ? 'Source' : 'Translation',
             <Row key={l.id} icon={Languages} title={l.role === 'source' ? 'Source' : 'Translation'} right={l.language || 'Not set'} next={!leadWhy && !!langs} disabledWhy={leadWhy ?? (langs ? undefined : online('Changing a language') ?? 'Getting the languages…')} onPress={() => editLane(l)} />,
           ]),
-        ['Add a language target', <Row key="addlang" icon={Languages} title="Add a translation language" next={!leadWhy} disabledWhy={leadWhy ?? online('Adding a language')} onPress={newLane} />],
+        ['Add a translation language', <Row key="addlang" icon={Languages} title="Add a translation language" next={!leadWhy} disabledWhy={leadWhy ?? online('Adding a language')} onPress={newLane} />],
       ],
     },
     {

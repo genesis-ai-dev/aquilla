@@ -28,7 +28,7 @@ export const languageName = (s: string) => s.replace(/\s*\(.*\)\s*$/, '')
 /** The timeline's row names, the website's own (q314); a name given on a computer or in Tracks (the file's track overrides) wins. */
 export function trackNames(file: { targetLanguage: string; sourceLanguage: string }, overrides?: Record<string, { name?: string }>): Record<TrackId, string> {
   const named = (id: string) => (overrides?.[id]?.name?.trim() ? overrides[id]!.name! : undefined)
-  return { lines: 'Lines', dub: named('target-audio') ?? 'Target audio', src: named('source-audio') ?? 'Source audio', film: 'Film' }
+  return { lines: 'Lines', dub: named('target-audio') ?? 'Translation audio', src: named('source-audio') ?? 'Source audio', film: 'Film' }
 }
 
 /** The Timing choice per chapter, for this session (switching moves and deletes nothing). */

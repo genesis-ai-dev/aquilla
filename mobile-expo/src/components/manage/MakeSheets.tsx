@@ -103,7 +103,7 @@ export function NewProjectSheet({ sheetRef, orgId }: { sheetRef: RefObject<Botto
               />
             </Group>
             <Field label="Source language" value={source} onChange={setSource} placeholder="English" />
-            <Field label="Target language" value={target} onChange={setTarget} placeholder="The language you translate into" />
+            <Field label="Translation language" value={target} onChange={setTarget} placeholder="The language you translate into" />
             <Group label="It delivers">
               <Row
                 icon={Layers}

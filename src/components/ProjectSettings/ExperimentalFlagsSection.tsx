@@ -11,8 +11,9 @@
 //     what was wrong: every member of every project was one click from
 //     revealing an experiment, and the choice never left their browser.
 //
-//   • Smart Extensions and Smart edits are project-wide and server-stored the
-//     same way, at the ordinary settings floor (maintainer). Smart edits are
+//   • Smart Extensions, Smart edits and Public Bible links are project-wide
+//     and server-stored the same way, at the ordinary settings floor
+//     (maintainer). Smart edits are
 //     the one switch here that is ON unless someone turns it off.
 //
 //   • Everything from the `src/lib/features/flags.ts` registry stays
@@ -47,6 +48,8 @@ export function ExperimentalFlagsSection({
   onSetSmartExtensionsEnabled,
   smartEditsEnabled,
   onSetSmartEditsEnabled,
+  publishedBiblesEnabled,
+  onSetPublishedBiblesEnabled,
 }: {
   projectId: string
   /** Server-hydrated record from the parent's read hook. Used only to upsert
@@ -69,6 +72,9 @@ export function ExperimentalFlagsSection({
   /** The project-wide smart edits switch (Maintainer+). Absent → on. */
   smartEditsEnabled?: boolean
   onSetSmartEditsEnabled?: (enabled: boolean) => void
+  /** AQU-2969: the project-wide Public Bible links switch (Maintainer+). */
+  publishedBiblesEnabled?: boolean
+  onSetPublishedBiblesEnabled?: (enabled: boolean) => void
 }) {
   const { t } = useI18n()
   // Tagged with the project they belong to: the settings route reuses this
@@ -124,6 +130,9 @@ export function ExperimentalFlagsSection({
     && (roleLevel == null || roleLevel >= SETTINGS_EDIT_ROLE_FLOOR)
 
   const canToggleSmartEdits = Boolean(onSetSmartEditsEnabled)
+    && (roleLevel == null || roleLevel >= SETTINGS_EDIT_ROLE_FLOOR)
+
+  const canTogglePublished = Boolean(onSetPublishedBiblesEnabled)
     && (roleLevel == null || roleLevel >= SETTINGS_EDIT_ROLE_FLOOR)
 
   // Legacy registry entries are read-only grandfathers — never offered as a
@@ -185,6 +194,22 @@ export function ExperimentalFlagsSection({
             </DisabledFieldTooltip>
           }
         />
+        <SettingsRow
+          saveId="publishedBiblesEnabled"
+          label={<label htmlFor="experimental-published-bibles">{t("projectSettings.published.flagLabel")}</label>}
+          description={t("projectSettings.published.flagDescription")}
+          control={
+            <DisabledFieldTooltip disabled={!canTogglePublished} tooltip={t("extensions.flag.roleHint")}>
+              <Switch
+                id="experimental-published-bibles"
+                checked={publishedBiblesEnabled ?? false}
+                disabled={!canTogglePublished}
+                onCheckedChange={(checked) => onSetPublishedBiblesEnabled?.(checked)}
+                aria-label={t("projectSettings.published.flagLabel")}
+              />
+            </DisabledFieldTooltip>
+          }
+        />
         {deviceFlags.map(([key, def]) => (
           <SettingsRow
             key={key}
@@ -202,7 +227,7 @@ export function ExperimentalFlagsSection({
         ))}
       </SettingsGroup>
       {flags?.communityChecking === true && <CheckingLinkCreator key={projectId} projectId={projectId} />}
-      {flags?.publishedBibles === true && <PublishedBiblesPanel key={`published-${projectId}`} projectId={projectId} />}
+      {publishedBiblesEnabled === true && canTogglePublished && <PublishedBiblesPanel key={`published-${projectId}`} projectId={projectId} />}
       <p className="mt-2 px-4 text-xs text-muted-foreground">
         {t("autopilot.settings.experimentalDescription")}
       </p>

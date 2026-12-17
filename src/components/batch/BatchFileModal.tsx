@@ -8,18 +8,15 @@
  * AQU-2507: cells with an open check flag get the same treatment — counted,
  * named, left out by default, and taken only when the reader ticks the box.
  */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { Check, ChevronRight } from "lucide-react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { ChevronRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
 } from "@/components/ui/dialog"
-import { Field, FieldContent, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
+import { Field, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
-import { SearchSelect } from "@/components/ui/search-select"
-import { Toggle } from "@/components/ui/toggle"
 import { useT } from "@/lib/i18n/I18nProvider"
 import {
   classifyBatchDraft,
@@ -41,8 +38,9 @@ import {
   type BatchValidateSummary,
   type SummarizeOptions,
 } from "@/lib/review/batch-validate-summary"
-import { WHOLE_BOOK, applyChapterScope, chapterAfterWholeBook } from "@/lib/review/batch-scope"
+import { WHOLE_BOOK, applyChapterScope } from "@/lib/review/batch-scope"
 import { cn } from "@/lib/utils"
+import { ChapterScopeField, EmptyValidateStatus, OptionRow } from "./batch-dialog-parts"
 
 export type BatchFileModalRequest =
   | { kind: "validate" }
@@ -98,8 +96,6 @@ export function BatchFileModal({
   const [refreshAi, setRefreshAi] = useState(false)
   const [scope, setScope] = useState<"next" | "all">(request.kind === "draft" ? request.scope : "all")
   const [chapter, setChapter] = useState(initialChapter)
-  // The chapter "Whole book" hands back when it is turned off again.
-  const [chapterBeforeWhole, setChapterBeforeWhole] = useState<string | null>(null)
   // Reset once per opening. A later change to the chapter in view (the table
   // reports it as the reader scrolls) must not wipe a choice already made.
   const openedFor = useRef<BatchFileModalRequest | null>(null)
@@ -119,7 +115,6 @@ export function BatchFileModal({
     setRefreshAi(false)
     setScope(request.kind === "draft" ? request.scope : "all")
     setChapter(chapters.includes(initialChapter) ? initialChapter : (chapters[0] ?? WHOLE_BOOK))
-    setChapterBeforeWhole(null)
   }, [open, request, chapters, initialChapter])
 
   const scopedValidate = useMemo(
@@ -236,24 +231,6 @@ export function BatchFileModal({
 
   const signatureCopy = signatureCheckboxCopy(validateOptions.validationCount ?? 1)
   const showDraftScope = request.kind === "draft" && draftIncludedCount > batchSize
-  // A whole Bible is a thousand chapters. SearchSelect mounts only the rows
-  // in view; a plain Select mounted every one and the menu stalled on open.
-  // The whole book is the button beside the list, not a row at the end of it:
-  // the last of fifty rows (or of a thousand) was a scroll away from a reader
-  // who wanted the book.
-  const chapterOptions = useMemo(
-    () => chapters.map((label) => ({ value: label, label })),
-    [chapters],
-  )
-  const wholeBook = chapter === WHOLE_BOOK
-  const setWholeBook = (on: boolean) => {
-    if (on) {
-      setChapterBeforeWhole(chapter)
-      setChapter(WHOLE_BOOK)
-    } else {
-      setChapter(chapterAfterWholeBook(chapters, chapterBeforeWhole))
-    }
-  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -266,35 +243,12 @@ export function BatchFileModal({
             </DialogDescription>
           )}
         </DialogHeader>
-        {(bookName || chapters.length > 0) && (
-          <div className="flex flex-col gap-2">
-            {bookName && (
-              <p className="text-sm font-medium text-foreground">{bookName}</p>
-            )}
-            {chapters.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2">
-                <Toggle
-                  variant="outline"
-                  pressed={wholeBook}
-                  onPressedChange={setWholeBook}
-                  className="aria-pressed:border-primary aria-pressed:bg-primary/20"
-                >
-                  {wholeBook && <Check data-icon="inline-start" aria-hidden />}
-                  {t("editor.batchFile.wholeBook")}
-                </Toggle>
-                {/* With the whole book on, the list shows its own name and
-                    choosing a chapter from it narrows the run again. */}
-                <SearchSelect
-                  aria-label={t("editor.batchFile.chapterLabel")}
-                  options={chapterOptions}
-                  value={wholeBook ? null : chapter}
-                  onValueChange={setChapter}
-                  placeholder={t("editor.batchFile.chapterLabel")}
-                />
-              </div>
-            )}
-          </div>
-        )}
+        <ChapterScopeField
+          bookName={bookName}
+          chapters={chapters}
+          chapter={chapter}
+          onChapterChange={setChapter}
+        />
         {emptyValidate && <EmptyValidateStatus copy={emptyValidate} />}
         {request.kind === "validate" && !validateGroups.blocked && (
           <FieldSet>
@@ -479,51 +433,4 @@ function emptyValidateCopy(
     : batchValidateSkipClauses(summary, t, BATCH_VALIDATE_SKIP_REASONS, false)
   const shown = lines.length > 0 ? lines : [t("editor.batchValidate.nothingEligibleNoReason")]
   return { headline, lines: shown, announcement: [headline, ...shown].join(". ") }
-}
-
-function EmptyValidateStatus({
-  copy,
-}: {
-  copy: { headline: string; lines: string[] }
-}) {
-  return (
-    <div role="status" className="text-sm font-medium text-foreground">
-      <p>{copy.headline}</p>
-      {copy.lines.length === 1 ? (
-        <p className="mt-1">{copy.lines[0]}</p>
-      ) : (
-        <ul className="mt-1.5 list-disc space-y-0.5 ps-4">
-          {copy.lines.map((line) => <li key={line}>{line}</li>)}
-        </ul>
-      )}
-    </div>
-  )
-}
-
-function OptionRow({
-  id, checked, disabled, onCheckedChange, label, help, children,
-}: {
-  id: string
-  checked: boolean
-  disabled?: boolean
-  onCheckedChange: (checked: boolean) => void
-  label: string
-  help: string
-  children?: ReactNode
-}) {
-  return (
-    <Field orientation="horizontal" data-disabled={disabled ? true : undefined}>
-      <Checkbox
-        id={id}
-        checked={checked}
-        disabled={disabled}
-        onCheckedChange={(value) => onCheckedChange(value === true)}
-      />
-      <FieldContent>
-        <FieldLabel htmlFor={id}>{label}</FieldLabel>
-        <FieldDescription>{help}</FieldDescription>
-        {children}
-      </FieldContent>
-    </Field>
-  )
 }

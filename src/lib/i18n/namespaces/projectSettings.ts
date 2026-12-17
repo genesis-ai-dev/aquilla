@@ -16,7 +16,7 @@ import { defineNamespace, plural } from "./types"
 export const projectSettings = defineNamespace({
   keys: {
     "projectSettings.published.flagLabel": "Public Bible links (experimental)",
-    "projectSettings.published.flagDescription": "Publish one translated book so that anyone with the link can read it in Seed Bible.",
+    "projectSettings.published.flagDescription": "Publish one translated book so that anyone with the link can read it in Seed Bible. This applies to the whole project. Turning it off stops every link until you turn it on again.",
     "projectSettings.published.title": "Public Bible links",
     "projectSettings.published.warning": "Anyone with the link can read the translation, including drafts and verses nobody has approved. New edits appear there straight away. Seed Bible also receives the link. The source text is not published.",
     "projectSettings.published.loading": "Loading files…",

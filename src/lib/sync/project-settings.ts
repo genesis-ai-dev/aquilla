@@ -327,6 +327,13 @@ export interface ProjectWideSettings {
    */
   smartEditsEnabled?: boolean
   /**
+   * AQU-2969: whether this project may publish a book at a public link that
+   * Seed Bible can open. Absent / false = no new links, and existing ones stop
+   * working until it is on again. Maintainer (600)+, the ordinary settings
+   * floor; sync-worker enforces it (sync-worker/src/published/route.ts).
+   */
+  publishedBiblesEnabled?: boolean
+  /**
    * AQU-186: minimum role level required to trigger a harmonization sweep on
    * this project. Default (absent) = project_lead (500). Configurable up to
    * maintainer (600); lowering below project_lead is not allowed (hard floor).

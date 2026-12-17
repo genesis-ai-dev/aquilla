@@ -3007,6 +3007,8 @@ function ProjectSettingsPage({ modal = false }: ProjectSettingsProps) {
             }}
             smartEditsEnabled={sharedSettingsBlob.smartEditsEnabled}
             onSetSmartEditsEnabled={(enabled) => { void commit.recordedPatch()({ smartEditsEnabled: enabled }) }}
+            publishedBiblesEnabled={sharedSettingsBlob.publishedBiblesEnabled}
+            onSetPublishedBiblesEnabled={(enabled) => { void commit.recordedPatch()({ publishedBiblesEnabled: enabled }) }}
           />
         )}
           </div>

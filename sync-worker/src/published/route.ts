@@ -1,6 +1,8 @@
 // A public, read-only copy of one translated file, in the JSON format Seed
 // Bible reads. Publishing is an export anyone on the internet can read, so:
 //   - the whole feature is off unless PUBLISHED_BIBLES_ENABLED is "true";
+//   - the project must opt in (`publishedBiblesEnabled`), checked when a link is
+//     made and on every public read, so turning it off takes its links down;
 //   - making a link takes Maintainer, or the org's export floor if higher;
 //   - the creator must still clear that bar on EVERY public read, so a removed
 //     or demoted creator's links stop working, as do archived projects' links;
@@ -56,6 +58,13 @@ async function mayPublish(db: AquillaDb, projectId: string, userId: number): Pro
     resolveExportFloor(db, projectId),
   ])
   return status === "ok" && roleLevel !== null && roleLevel >= Math.max(ROLE.MAINTAINER, floor)
+}
+
+/** The project's own opt-in. Absent, false or anything but a real `true` is off. */
+async function isEnabled(db: AquillaDb, projectId: string): Promise<boolean> {
+  return await db.prepare(`SELECT 1 AS on_now FROM project_settings
+    WHERE project_id = ? AND (settings::jsonb)->'publishedBiblesEnabled' = 'true'::jsonb`)
+    .bind(projectId).first() !== null
 }
 
 /** The file's lines in document order, hidden and deleted ones left out. */
@@ -161,6 +170,9 @@ async function manage(request: Request, url: URL, env: PublishedEnv, db: Aquilla
       .map((lane) => ({ laneId: lane.id, name: laneDisplayName(laneIdentity(lane)) }))
     return Response.json({ published: results, languages })
   }
+  if (!await isEnabled(db, projectId)) {
+    return jsonError("Turn on Public Bible links in this project's settings first.", 403)
+  }
   const { fileId, laneId, name } = parsed.data
   const file = await db.prepare("SELECT name FROM files WHERE project_id = ? AND id = ? AND deleted_at IS NULL")
     .bind(projectId, fileId).first<{ name: string }>()
@@ -211,7 +223,7 @@ export async function handlePublishedRequest(
   }
 
   if (request.method !== "GET") return jsonError("Method not allowed", 405)
-  if (row.revoked_at !== null || !await mayPublish(db, row.project_id, Number(row.created_by))) return gone()
+  if (row.revoked_at !== null || !await isEnabled(db, row.project_id) || !await mayPublish(db, row.project_id, Number(row.created_by))) return gone()
   const lane = (await targetLanes(db, row.project_id)).find((candidate) => candidate.id === row.lane_id)
   if (!lane) return gone()
   const meta = translationMeta(row, lane, mountPrefix)

@@ -3,7 +3,7 @@
 // on top (or the film with the line's words under it), the big time readout with "Line 2 of 45", then the timeline:
 // the laptop's ruler and lanes (Lines, the voice's takes; the source lane is off until turned on in ⋯). The playhead
 // stays still in the middle and the tracks slide; pinch zooms; a picked clip gets big grips. At the bottom, in the
-// thumb zone: ‹ Previous · Record · Play · Timing · Next ›, or with a clip picked, its tools in words.
+// thumb zone: ‹ Previous · Record · Play · More · Next ›, or with a clip picked, its tools in words.
 //
 // Weak phones: the tracks are one native canvas (modules/aquilla-audio TimelineView) that draws only what is on
 // screen and moves itself between the clock's ticks; React re-renders only the small time readout on a tick.
@@ -11,7 +11,7 @@
 import { bibleFont } from '../bibleFont'
 import { useRouter } from 'expo-router'
 import { useThemeColor } from 'heroui-native'
-import { Check, ChevronLeft, ChevronRight, Crop, Layers, Link, Mic, MoveHorizontal, Pause, Play, Redo2, Scissors, Timer, Trash2, Undo2, Unlink, X } from 'lucide-react-native'
+import { Check, ChevronLeft, ChevronRight, Crop, Ellipsis, Layers, Link, Mic, MoveHorizontal, Pause, Play, Redo2, Scissors, Trash2, Undo2, Unlink, X } from 'lucide-react-native'
 import { CloseButton } from '../CloseButton'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
@@ -350,7 +350,7 @@ function TimeRow({ clock, L, picked, hidden, onHidden }: { clock: MediaClock; L:
   )
 }
 
-/** Nothing picked: ‹ Previous · Record · Play · Timing · Next › in a bar at the bottom. */
+/** Nothing picked: ‹ Previous · Record · Play · More · Next › in a bar at the bottom (q314: “More”, the ⋯ Text mode uses too). */
 function TimelineDock({ clock, L, onJump, onTiming, onRecord }: { clock: MediaClock; L: Layout; onJump: (d: -1 | 1) => void; onTiming: () => void; onRecord: () => void }) {
   const c = useAudioColors()
   const audio = useAudio()
@@ -369,7 +369,7 @@ function TimelineDock({ clock, L, onJump, onTiming, onRecord }: { clock: MediaCl
       <Pressable accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} onPress={() => clock.toggle()} className="mx-1 h-12 w-12 items-center justify-center rounded-full" style={{ backgroundColor: c.head }}>
         {playing ? <Pause size={22} color={c.onHead} /> : <Play size={22} color={c.onHead} />}
       </Pressable>
-      {item(Timer, 'Timing', onTiming)}
+      {item(Ellipsis, 'More', onTiming)}
       {item(ChevronRight, 'Next', () => onJump(1))}
     </View>
   )

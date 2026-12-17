@@ -5,7 +5,7 @@
 --                                 ms to the microsecond (1234.567; never
 --                                 whole ms only) on the take's RECORDING clock (the
 --                                 trim's clock), strictly increasing, each
---                                 at most +6 dB, or "db": null for silence
+--                                 at most +24 dB, or "db": null for silence
 --                                 (−∞; JSON has no −Infinity), at most 500;
 --                                 straight in dB between points (to a −80 dB
 --                                 floor next to silence). NULL = no

@@ -89,8 +89,7 @@ export function fileTitlePart(name: string, fallback = "unnamed"): string {
 /**
  * The most UTF-8 bytes the file's own name takes in an entry's name: one
  * fixed budget. It leaves 80 of a name part's 200 (`MAX_ENTRY_PART_BYTES`)
- * for what follows it: `_hi_L0047p2_JHN_6_5_यीशु.wav` is 34, and a session
- * file's `_hi_session_23.976fps.xml` 25. A longer rest (a 60-byte reference
+ * for what follows it: `_hi_L0047p2_JHN_6_5_यीशु.wav` is 34. A longer rest (a 60-byte reference
  * and a 60-byte character) is cut from its end by the zip's last safety
  * (`safeEntryPath`), as any name too long always was.
  */

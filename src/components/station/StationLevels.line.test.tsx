@@ -42,9 +42,10 @@ describe("the volume line (AQU-2668, board 75)", () => {
     expect(line.getAttribute("stroke-width")).toBe("1")
     expect(line.getAttribute("class")).toContain("opacity-50")
     for (const p of screen.queryAllByTestId("station-volume-point")) expect(p.className).toContain("opacity-0")
-    // The fader scale's ticks at the lane's edge.
-    expect(screen.getByText("−∞")).toBeTruthy()
-    expect(screen.getByText("−20")).toBeTruthy()
+    // The fader scale's ticks at the lane's edge: only +12, 0, −12 and −∞ are
+    // numbered (Sam, Dec 17); the other steps are faint marks with no number.
+    for (const n of ["+12", "0", "−12", "−∞"]) expect(screen.getByText(n)).toBeTruthy()
+    expect(screen.queryByText("−20")).toBeNull()
   })
 
   it("a take with no points shows nothing at rest, as today", () => {

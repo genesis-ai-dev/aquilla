@@ -127,7 +127,7 @@ export function MediaView({ chapterId, historyOpen, onCloseHistory }: { chapterI
     () =>
       JSON.stringify(
         buildModel(L, {
-          targetName: file.targetLanguage || 'Recordings',
+          targetName: names.dub,
           approved: (t) => audio.isApproved(t),
           peaksFor: (t) => {
             const pk = audio.waveform(t)
@@ -198,22 +198,22 @@ export function MediaView({ chapterId, historyOpen, onCloseHistory }: { chapterI
     if (!take || !done) return
     if (take.free) {
       const at = take.free.at
-      if (kind === 'move') record('Moved', audio.setFreePlace(id, value), () => audio.setFreePlace(id, value), `Free clip moved to ${fmtClock(value)}.`)
+      if (kind === 'move') record('Move take', audio.setFreePlace(id, value), () => audio.setFreePlace(id, value), `Free clip moved to ${fmtClock(value)}.`)
       else {
         const trim: [number, number] = kind === 'start' ? [value, take.trim[1]] : [take.trim[0], value]
         const to = kind === 'start' ? at + (value - take.trim[0]) : at
-        record('Trimmed', audio.trimInPlace(id, trim, to), () => audio.trimInPlace(id, trim, to), 'Free clip trimmed.')
+        record('Trim take', audio.trimInPlace(id, trim, to), () => audio.trimInPlace(id, trim, to), 'Free clip trimmed.')
       }
       return
     }
     if (!s) return
     if (kind === 'move') {
       const off = Math.round((value - s.start) * 100) / 100
-      record('Moved', audio.setPlacement(id, off), () => audio.setPlacement(id, off), `${take.name} moved to ${off >= 0 ? '+' : ''}${off.toFixed(1)} s in its line.`)
+      record('Move take', audio.setPlacement(id, off), () => audio.setPlacement(id, off), `${take.name} moved to ${off >= 0 ? '+' : ''}${off.toFixed(1)} s in its line.`)
     } else {
       const trim: [number, number] = kind === 'start' ? [value, take.trim[1]] : [take.trim[0], value]
       const offset = kind === 'start' ? (take.offset ?? 0) + (value - take.trim[0]) : (take.offset ?? 0)
-      record('Trimmed', audio.trimInPlace(id, trim, offset), () => audio.trimInPlace(id, trim, offset), 'Trimmed. A trimmed recording needs approving again.')
+      record('Trim take', audio.trimInPlace(id, trim, offset), () => audio.trimInPlace(id, trim, offset), 'Trimmed. A trimmed recording needs approving again.')
     }
   }
 
@@ -419,7 +419,7 @@ function ClipTools(props: {
             if (!placed) return
             const at = take.trim[0] + (t - placed.at)
             const r = audio.split(take.id, at)
-            if (r) record('Split', r.undo, () => audio.split(take.id, at)?.undo, 'Split in two at the playhead. Both parts need approving.')
+            if (r) record('Cut take', r.undo, () => audio.split(take.id, at)?.undo, 'Split in two at the playhead. Both parts need approving.')
           },
           { isDisabled: !inside || !audio.canRecord },
         )}
@@ -438,7 +438,7 @@ function ClipTools(props: {
                 { on: !mine },
               )
             : tool(Check, 'Approve', () => notify('Approving is for Reviewers and up.'), { isDisabled: true })}
-        {tool(Crop, 'Trim…', props.onTrim, { isDisabled: !audio.canRecord })}
+        {tool(Crop, 'Station', props.onTrim, { isDisabled: !audio.canRecord })}
         {tool(MoveHorizontal, 'Move…', props.onMove, { isDisabled: !audio.canRecord })}
       </View>
       <View className="flex-row gap-0.5">
@@ -501,7 +501,7 @@ function HistoryCard({ history, onUndo, onRedo, onClose }: { history: History; o
         <CloseButton onPress={onClose} />
       </View>
       {recent.length === 0 ? (
-        <Text className="ml-2.5 mt-0.5 font-sans text-xs leading-4 text-muted">No timeline changes yet.</Text>
+        <Text className="ml-2.5 mt-0.5 font-sans text-xs leading-4 text-muted">Nothing to undo yet.</Text>
       ) : (
         recent.map((ch, i) => (
           <Text key={i} className={`ml-2.5 mt-1 font-sans text-xs leading-4 ${i === 0 ? 'text-foreground' : 'text-muted'}`} numberOfLines={1}>

@@ -333,7 +333,7 @@ function PlayerPanel({ line, lines, onAskUnheard, onTakes, onSpeed }: { line: Li
   const at = lines.findIndex((l) => l.id === line.id)
   const next = listen.neighbour(line.id, 1)
   const button = approveButton(audio, take, !!listen.neighbour(line.id, 1, audio.settings.skipEmpty))
-  const who = take ? (take.by === 'ai' ? 'AI voice' : (store.person(take.by)?.name ?? take.by)) : ''
+  const who = take ? (take.by === 'ai' ? 'Generated voice' : (store.person(take.by)?.name ?? take.by)) : ''
   const textChanged = take?.textWhenRecorded !== undefined && take.textWhenRecorded !== line.target
   const stateTone = words.tone === 'approved' ? 'audio' : words.tone === 'check' ? 'warning' : 'muted'
 
@@ -404,9 +404,9 @@ function PlayerPanel({ line, lines, onAskUnheard, onTakes, onSpeed }: { line: Li
         <Pressable accessibilityRole="button" accessibilityLabel="Next" disabled={!next} onPress={() => listen.next()} className={`h-14 w-14 items-center justify-center ${next ? '' : 'opacity-30'}`}>
           <Icon icon={SkipForward} size={28} tone="foreground" />
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Repeat line" onPress={() => listen.setRepeat(!ls.repeat)} className={`h-14 w-16 items-center justify-center gap-0.5 rounded-xl ${ls.repeat ? 'bg-audio/15' : ''}`}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Loop" onPress={() => listen.setRepeat(!ls.repeat)} className={`h-14 w-16 items-center justify-center gap-0.5 rounded-xl ${ls.repeat ? 'bg-audio/15' : ''}`}>
           <Icon icon={Repeat} size={19} tone={ls.repeat ? 'audio' : 'muted'} />
-          <Text className={`font-sans text-[10px] leading-3 ${ls.repeat ? 'text-audio' : 'text-muted'}`}>Repeat line</Text>
+          <Text className={`font-sans text-[10px] leading-3 ${ls.repeat ? 'text-audio' : 'text-muted'}`}>Loop</Text>
         </Pressable>
       </View>
 
@@ -437,7 +437,7 @@ function ListenOptions({ sheetRef, speedRef, chapterId }: { sheetRef: React.RefO
   const s = audio.settings
   const set = (p: Parameters<typeof audio.setSettings>[0]) => audio.setSettings(p)
   const speed = (
-      <Sheet sheetRef={speedRef} title="Speed" sub="Takes, source and film together">
+      <Sheet sheetRef={speedRef} title="Playback speed" sub="Takes, source and film together">
         <Group>
           {SPEEDS.map((r) => (
             <Row
@@ -460,9 +460,9 @@ function ListenOptions({ sheetRef, speedRef, chapterId }: { sheetRef: React.RefO
       <Group label="Yours, on this phone">
         <SwitchRow icon={ListOrdered} title="Skip lines with nothing to play" sub={s.skipEmpty ? 'Goes straight to the next recorded line' : 'Off: playing stops there so you can record it'} value={s.skipEmpty} onChange={(v) => set({ skipEmpty: v })} />
         <SwitchRow icon={CheckCheck} title="Approve, then play the next" sub="Checks a chapter in one go" value={s.approveThenNext} onChange={(v) => set({ approveThenNext: v })} />
-        <SwitchRow icon={MapPin} title="Follow the line that plays" sub="Keeps it at the top" value={s.follow} onChange={(v) => set({ follow: v })} />
-        <SwitchRow icon={Gauge} title="Full-quality voices" sub={s.fullQuality ? 'On: original files' : 'Off: smaller files, start faster'} value={s.fullQuality} onChange={(v) => set({ fullQuality: v })} />
-        <Row icon={Gauge} title="Speed" right={`${s.speed}×`} next onPress={() => void speedRef.current?.present()} />
+        <SwitchRow icon={MapPin} title="Follow playhead" sub="Keeps it at the top" value={s.follow} onChange={(v) => set({ follow: v })} />
+        <SwitchRow icon={Gauge} title="Play generated voices at original quality" sub={s.fullQuality ? 'On: original files' : 'Off: smaller files, start faster'} value={s.fullQuality} onChange={(v) => set({ fullQuality: v })} />
+        <Row icon={Gauge} title="Playback speed" right={`${s.speed}×`} next onPress={() => void speedRef.current?.present()} />
       </Group>
     </Sheet>
     {speed}

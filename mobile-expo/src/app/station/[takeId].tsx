@@ -89,7 +89,7 @@ function Station() {
   }
   const line = store.line(take.lineId)
   const chapter = line ? store.chapter(line.chapterId) : undefined
-  const who = take.by === 'ai' ? 'AI voice' : (store.person(take.by)?.name ?? take.by)
+  const who = take.by === 'ai' ? 'Generated voice' : (store.person(take.by)?.name ?? take.by)
   const canEdit = audio.canRecord
   const dur = take.durationSec
 
@@ -161,7 +161,7 @@ function Station() {
       <Stack.Screen options={{ headerShown: false }} />
       <View className="flex-row items-center gap-2 px-4 pb-2 pt-1">
         <View className="min-w-0 flex-1">
-          <Text className="font-sans text-lg font-semibold leading-7 text-foreground">Edit take</Text>
+          <Text className="font-sans text-lg font-semibold leading-7 text-foreground">Station</Text>
           <Text className="font-sans text-sm leading-5 text-muted" numberOfLines={1}>
             {`${take.name} · ${line && chapter ? lineRef(chapter, line) : ''} · version ${take.version ?? 1} · ${who}`}
           </Text>
@@ -175,10 +175,10 @@ function Station() {
             <Tabs.List className="w-full">
               <Tabs.Indicator />
               <Tabs.Trigger value="keep" className="flex-1">
-                <Tabs.Label>Keep a part</Tabs.Label>
+                <Tabs.Label>Keep this</Tabs.Label>
               </Tabs.Trigger>
               <Tabs.Trigger value="delete" className="flex-1">
-                <Tabs.Label>Delete a part</Tabs.Label>
+                <Tabs.Label>Delete this</Tabs.Label>
               </Tabs.Trigger>
             </Tabs.List>
           </Tabs>
@@ -256,7 +256,7 @@ function Station() {
               <Row icon={RotateCcw} title="Clear: back to the whole take" onPress={() => setEdits({ ...edits, trim: [0, dur], cut: undefined })} />
             </Group>
             <Group label="Cut">
-              <Row icon={Scissors} title="Cut in two at the playhead" sub="Both parts stay on this line, each approved on its own" disabledWhy="Cutting a take into pieces approved one by one isn’t on the phone yet. Delete a part works now." />
+              <Row icon={Scissors} title="Split at the playhead" sub="Both parts stay on this line, each approved on its own" disabledWhy="Cutting a take into pieces approved one by one isn’t on the phone yet. Delete a part works now." />
               <Row
                 icon={Mic}
                 tone="audio"
@@ -287,7 +287,7 @@ function Station() {
               />
               <SwitchRow title="Fade in" value={!!edits.fadeIn} onChange={(v) => setEdits({ ...edits, fadeIn: v })} />
               <SwitchRow title="Fade out" value={!!edits.fadeOut} onChange={(v) => setEdits({ ...edits, fadeOut: v })} />
-              <Row icon={AudioLines} title="Even out the loudness" sub="To match the other takes" onPress={evenOut} />
+              <Row icon={AudioLines} title="Even out" sub="To match the other takes" onPress={evenOut} />
             </Group>
             <Group>
               <Row
@@ -312,7 +312,7 @@ function Station() {
             icon={approved ? CheckCheck : Circle}
             title={approved ? `Approved by ${take.approvals.map((a) => (a.by === audio.me ? 'you' : (store.person(a.by)?.name ?? a.by))).join(' and ')}` : 'Not approved yet'}
             sub={dirty ? 'Saving a change clears approvals' : undefined}
-            right={audio.canApprove ? (mine ? 'Remove mine' : 'Approve') : undefined}
+            right={audio.canApprove ? (mine ? 'Remove my approval' : 'Approve') : undefined}
             onPress={
               audio.canApprove
                 ? () => {
@@ -325,7 +325,7 @@ function Station() {
           />
         </Group>
 
-        <Group label="History of this take">
+        <Group label="History">
           {(dirty ? [{ what: `Not saved yet: ${describeEdits(start, edits)}`, by: audio.me, at: Date.now() }, ...take.history] : take.history).map((h, i) => (
             <Row key={i} icon={History} title={h.what} sub={`${store.person(h.by)?.name ?? h.by}, ${new Date(h.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`} />
           ))}
@@ -353,13 +353,13 @@ function Station() {
               }}
             >
               <Icon icon={Trash2} size={18} tone="danger-foreground" />
-              <Button.Label>Delete the part</Button.Label>
+              <Button.Label>Delete this</Button.Label>
             </Button>
           </>
         ) : dirty ? (
           <>
             <Button size="lg" className="flex-1" variant="secondary" onPress={() => save(true)}>
-              Save as new
+              Save as new version
             </Button>
             <Button size="lg" className="flex-1" onPress={() => save(false)}>
               Save

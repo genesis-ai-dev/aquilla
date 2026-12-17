@@ -413,7 +413,7 @@ function Recorder() {
               <Text className="font-sans text-xs font-medium uppercase leading-4 text-muted">Read aloud</Text>
             </Pressable>
             {store.can('editTranslation') && hasTarget ? (
-              <Pressable accessibilityRole="button" accessibilityLabel="Edit the translation" onPress={editLine} className="h-8 w-8 items-center justify-center">
+              <Pressable accessibilityRole="button" accessibilityLabel="Edit this text" onPress={editLine} className="h-8 w-8 items-center justify-center">
                 <Icon icon={Pencil} size={15} />
               </Pressable>
             ) : null}
@@ -451,7 +451,7 @@ function Recorder() {
           <Text className="font-sans text-sm font-semibold leading-5 text-foreground">Takes</Text>
           <Text className="font-mono text-sm leading-5 text-muted">{` ${takes.length}`}</Text>
           <View className="flex-1" />
-          <Pressable accessibilityRole="button" accessibilityLabel="Every take of this line" onPress={() => !busy && sheets.current?.takes(line.id)} className="h-10 w-10 items-center justify-center">
+          <Pressable accessibilityRole="button" accessibilityLabel="Show all takes" onPress={() => !busy && sheets.current?.takes(line.id)} className="h-10 w-10 items-center justify-center">
             <Icon icon={Layers} size={18} />
           </Pressable>
           {audioStore.tracks.length > 1 && canRecord ? (
@@ -467,7 +467,7 @@ function Recorder() {
             <Text className="font-mono text-[10px] leading-4 text-muted">{settings.wav ? 'WAV' : 'COMPRESSED'}</Text>
           </View>
           {canRecord ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Recording settings" onPress={() => sheets.current?.settings(!!got)} className="h-10 w-10 items-center justify-center">
+            <Pressable accessibilityRole="button" accessibilityLabel="Recorder settings" onPress={() => sheets.current?.settings(!!got)} className="h-10 w-10 items-center justify-center">
               <Icon icon={SlidersHorizontal} size={18} />
             </Pressable>
           ) : null}
@@ -491,7 +491,7 @@ function Recorder() {
         <Dialog.Portal>
           <Dialog.Overlay />
           <Dialog.Content>
-            <Dialog.Title>Unsaved take</Dialog.Title>
+            <Dialog.Title>Keep this take?</Dialog.Title>
             <Dialog.Description>{`${ref}, ${(trim[1] - trim[0]).toFixed(1)} s, not saved yet. Discarding it can’t be undone.`}</Dialog.Description>
             <View className="mt-4 flex-row gap-3">
               <Button
@@ -504,7 +504,7 @@ function Recorder() {
                   go?.()
                 }}
               >
-                Discard
+                Throw it away
               </Button>
               <Button
                 className="flex-1"
@@ -610,7 +610,7 @@ function TakeRow({ take, plays, onMenu }: { take: Take; plays: boolean; onMenu: 
         <Text className="font-sans text-xs leading-4 text-muted">{`${playedLength(take).toFixed(1)}s`}</Text>
         {send === 'refused' ? <Icon icon={CircleAlert} size={14} tone="danger" /> : send !== 'sent' ? <Icon icon={Cloud} size={14} /> : null}
       </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel={mine ? 'Take back my approval' : 'Approve'} onPress={approve} className="h-12 w-10 items-center justify-center">
+      <Pressable accessibilityRole="button" accessibilityLabel={mine ? 'Remove my approval' : 'Approve this take'} onPress={approve} className="h-12 w-10 items-center justify-center">
         <Icon icon={CheckCheck} size={18} tone={approved ? 'success' : 'muted'} />
       </Pressable>
       {!plays && audio.canRecord ? (

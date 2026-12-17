@@ -8,7 +8,6 @@
 // A very long source scrolls inside its half (meeting Dec 14: large source lines must be readable in full).
 
 import { bibleFont } from '../bibleFont'
-import { Checkbox } from 'heroui-native'
 import { CheckCheck, Circle, Ellipsis, MessageSquare, MessageSquarePlus, Mic, Pause, Pencil, Play, Sparkles, Users } from 'lucide-react-native'
 import { createContext, useContext, useRef, useSyncExternalStore } from 'react'
 import { listenKey } from '../../data/listen'
@@ -20,6 +19,7 @@ import { openThreads } from '../../data/types'
 import { readable } from '../../data/footnotes'
 import { Icon } from '../Icon'
 import { ConflictNote } from './ConflictNote'
+import { Tick } from '../choice'
 
 export type CardData = {
   line: Line
@@ -104,7 +104,7 @@ export function LineCard({ d }: { d: CardData }) {
       <Pressable onPress={open} onLongPress={() => a.menu(id, 'source')} className={`flex-row gap-1 py-3 pl-4 pr-1 ${d.focus === 'source' || d.isTicked ? 'bg-default' : 'bg-line-source'}`}>
         {d.isTicking ? (
           <View className="pr-2 pt-0.5">
-            <Checkbox isSelected={d.isTicked} onSelectedChange={() => a.tick(id)} />
+            <Tick on={d.isTicked} onChange={() => a.tick(id)} />
           </View>
         ) : null}
         <View className="min-w-0 flex-1">

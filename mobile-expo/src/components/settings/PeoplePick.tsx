@@ -3,11 +3,12 @@
 // website offers (its MemberMultiSelect): the project's members by username, plus any name already saved that has
 // since left the project (kept ticked, so saving never drops someone silently). None ticked = anyone with the role.
 
-import { Button, Checkbox, ListGroup, Separator, type BottomSheetRef } from 'heroui-native'
+import { Button, ListGroup, Separator, type BottomSheetRef } from 'heroui-native'
 import { useEffect, useRef, useState } from 'react'
 import { View } from 'react-native'
 import { Sheet, SheetText } from '../Sheet'
 import { namedChoices, toggleName } from './pick'
+import { Tick } from '../choice'
 
 export function usePeoplePick() {
   const ref = useRef<BottomSheetRef>(null)
@@ -59,7 +60,7 @@ export function usePeoplePick() {
                   <ListGroup.ItemTitle>{n}</ListGroup.ItemTitle>
                   {p.gone.includes(n) ? <ListGroup.ItemDescription>No longer a member</ListGroup.ItemDescription> : null}
                 </ListGroup.ItemContent>
-                <Checkbox isSelected={ticked.includes(n)} onSelectedChange={(on) => setTicked((t) => toggleName(t, n, on))} />
+                <Tick on={ticked.includes(n)} onChange={(on) => setTicked((t) => toggleName(t, n, on))} />
               </ListGroup.Item>
             </View>
           ))}

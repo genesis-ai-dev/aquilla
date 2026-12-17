@@ -4,7 +4,7 @@
 // deadline (a quick one or an exact day from the phone's date picker, the same picker as the project deadline). Sent as the website sends it: an assignment.create event to the sync worker, awaited (data/manage.ts), so
 // the person sees it in their Assigned to you. Needs a connection and says so; the choices stay until it goes through.
 
-import { Button, Checkbox, type BottomSheetRef } from 'heroui-native'
+import { Button, type BottomSheetRef } from 'heroui-native'
 import { BookOpen, Calendar, CheckCheck, FolderOpen, Languages, Pencil, User } from 'lucide-react-native'
 import { useEffect, useState, type RefObject } from 'react'
 import { Pressable, Text, View } from 'react-native'
@@ -19,6 +19,7 @@ import { dayFrom } from '../settings/pick'
 import { invalidate, useLoad } from '../settings/useLoad'
 import { Sheet, useSteps } from '../Sheet'
 import { notify } from '../toast'
+import { Tick } from '../choice'
 
 /** `projectId` fixes the project (a project's ⋯ or overview); without it the sheet asks which, from `orgId`'s. */
 export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObject<BottomSheetRef | null>; projectId?: string; orgId?: string }) {
@@ -110,7 +111,7 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
           return (
             <Pressable key={c} accessibilityRole="checkbox" accessibilityState={{ checked: on }} onPress={flip} className="min-h-12 flex-row items-center gap-3 px-4 py-2 active:opacity-70">
               <View pointerEvents="none">
-                <Checkbox isSelected={on} />
+                <Tick on={on} />
               </View>
               <Text className="flex-1 font-sans text-base leading-6 text-foreground">{`Chapter ${c}`}</Text>
             </Pressable>

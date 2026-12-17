@@ -32,7 +32,9 @@ reference for behaviour, logic and tests; don't copy its NitroUI workarounds.
   "Update ready · Restart" on Home and in Preferences; it never restarts by itself, but the next cold start uses the
   new version (`src/data/appUpdate.ts`, `src/components/UpdateBanner.tsx`; expo-updates' own launch check is off:
   `checkAutomatically: ON_ERROR_RECOVERY`). Preferences → Updates shows the running update's time and id.
-- Publish to testers from a committed, clean tree, with the SAME env the APK was built with (Expo inlines
+- Publish to testers from a committed, clean tree (`eas update --non-interactive` does NOT refuse a dirty tree: it
+  bundles whatever is on disk, other agents' unfinished work included; check `git status` first, or publish from a
+  `git archive <commit>` copy with node_modules symlinked in and `EAS_NO_VCS=1`), with the SAME env the APK was built with (Expo inlines
   `EXPO_PUBLIC_*`, and the channel header is part of the runtime fingerprint):
   `EXPO_PUBLIC_TEST_BUILD=1 bunx eas-cli update --channel preview --environment preview --platform android -m "<what's new>"`.
   Check that the runtime version it prints is the one in the installed APK

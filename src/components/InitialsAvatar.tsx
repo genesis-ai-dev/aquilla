@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from "react"
-import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { cn } from "@/lib/utils"
 import { colorFromName, initialsFromName } from "@/lib/avatar-utils"
 
@@ -40,6 +40,9 @@ type InitialsAvatarProps = {
   menuSafe?: boolean
   /** Preserved text/icon color inside menu items. Defaults to white for colored fallbacks. */
   menuSafeColor?: string
+  /** q307: an uploaded picture (an org's image). The initials (or `children`)
+   *  show until it loads and stay if it fails. */
+  imageSrc?: string
   children?: ReactNode
 }
 
@@ -52,6 +55,7 @@ export function InitialsAvatar({
   fallbackClassName,
   menuSafe = false,
   menuSafeColor,
+  imageSrc,
   children,
 }: InitialsAvatarProps) {
   const circle = shape === "circle"
@@ -77,6 +81,13 @@ export function InitialsAvatar({
         className,
       )}
     >
+      {imageSrc ? (
+        <AvatarImage
+          src={imageSrc}
+          alt=""
+          className={cn(circle && "rounded-full")}
+        />
+      ) : null}
       <AvatarFallback
         className={cn(circle && "rounded-full", fallbackClassName)}
         style={usesColoredFallback ? { backgroundColor: bg } : undefined}

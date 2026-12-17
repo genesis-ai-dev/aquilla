@@ -11,6 +11,7 @@ import { Check, UserPlus, Users, CloudDownload, CloudOff, HardDriveDownload } fr
 import type { CloudProjectSummary } from "@/lib/sync/cloud-projects"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { useOfflineStore } from "@/context/OfflineStoreContext"
+import { useActiveOrgOptional } from "@/context/OrgContext"
 import {
   downloadProjectOffline,
   removeOfflineProject,
@@ -355,6 +356,13 @@ export function OrgProjectsDataTable({
     [jwt, author, embedded, archivedProjectIds, roleByProjectId, allowSelfAssignment, assignmentMinRole],
   )
 
+  // q307: each org's own image beside its name, from the orgs already loaded.
+  const memberOrgs = useActiveOrgOptional()?.orgs
+  const orgImageById = useMemo(
+    () => new Map((memberOrgs ?? []).map((o) => [o.id, o.imageUrl ?? null] as const)),
+    [memberOrgs],
+  )
+
   const columns = useMemo<ColumnDef<OrgProjectRow>[]>(
     () => {
       const cols: ColumnDef<OrgProjectRow>[] = [
@@ -408,6 +416,7 @@ export function OrgProjectsDataTable({
               >
                 <OrgWithAvatar
                   name={row.original.orgName}
+                  imageUrl={row.original.orgId != null ? orgImageById.get(row.original.orgId) : null}
                   size="xs"
                   className="w-full max-w-full"
                   nameClassName="font-normal"
@@ -715,6 +724,7 @@ export function OrgProjectsDataTable({
       locale,
       embedded,
       viewerUsername,
+      orgImageById,
       t,
     ],
   )

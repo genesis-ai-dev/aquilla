@@ -158,7 +158,9 @@ in two narrower places: a miss, and the replays.
    use, Astra, or agent-browser). For each checklist item, do the clicks a
    person would do, then judge the *effect* on the screen the PR named.
    Screenshot each item. Follow **Effect, not control** below. Judge
-   against the copied checklist, not against "the page still loads."
+   against the copied checklist, not against "the page still loads." An
+   item that needs a comment, or any other action on one cell, starts at
+   **Reaching a cell's own actions** below.
 
 4. **Run the regression replays** against the same preview
    (`AQUILLA_BASE=<preview> sh e2e/journeys/streak.sh <slug> 3` per story),
@@ -385,6 +387,67 @@ the note says what was staged.
 Persistence claims get a reload. Appearance claims get navigation without
 reload *and* a reload. The 626 miss was an appearance claim treated as a
 click claim.
+
+## Reaching a cell's own actions
+
+**Add comment is inside the row's own `⋯`, and it is not in the page until
+that `⋯` is open.** So is every other icon in that popup, **Add footnote**
+and **Edit history** among them. A search of the page for one comes back
+empty on a row that has it. PR 2410 got a **BLOCKED** 0/5 this way: the
+walker had built its project and imported five verses, then opened three
+other things and reported that no control starts a comment.
+
+The editor has three look-alike buttons, and only the last one is it:
+
+| Accessible name | Where | What it opens |
+| --- | --- | --- |
+| `More actions`, nothing after it | page header | actions on the whole project, such as **Validate books…** |
+| `Cell actions` | source side of a row | the source text: copy, edit, milestone, hide |
+| `More actions · Translation for <cell>` | target side of a row | the row's own actions, **Add comment** among them |
+
+The last one is `[data-slot="cell-action-rail-overflow"]`, one per row.
+**Open cell details**, beside it, opens a panel under the row and does not
+bring these actions out.
+
+To put a comment on a cell:
+
+1. Wait for a row, `[data-cell-id]`, before you count or click anything. The
+   header and sidebar draw first: on PR 2410 a count taken three seconds
+   after load read 0 on a file with five rows. Right after an import, give
+   it one more second: the first row is replaced as the import lands, and
+   that closes a popup you opened on it.
+2. Click the row's `⋯`, then **Add comment** in the popup. On a cell that
+   already has an open comment the same button is named `1 open comment`.
+3. The panel is `[data-testid="comments-drawer"]`. Its text box is named
+   `New thread`; `Leave a comment…` is only the placeholder. **Post** is an
+   icon button, disabled until there is text.
+4. The comment shows in the panel, and the row gains a badge that stays
+   without a hover. The project's list is `/project/<projectId>/comments`.
+
+In Playwright, for the first three rows:
+
+```js
+const rows = page.locator('[data-cell-id]')
+await rows.first().waitFor()
+for (let i = 0; i < 3; i++) {
+  await rows.nth(i).locator('[data-slot="cell-action-rail-overflow"]').click()
+  await page.getByRole('button', { name: 'Add comment', exact: true }).click()
+  const drawer = page.getByTestId('comments-drawer')
+  await drawer.getByRole('textbox', { name: 'New thread' }).fill(`walk comment ${i + 1}`)
+  await drawer.getByRole('button', { name: 'Post', exact: true }).click()
+  await drawer.getByText(`walk comment ${i + 1}`, { exact: true }).waitFor()
+}
+```
+
+**List buttons by accessible name, never by their text.** The row's buttons
+are icons, so `innerText` is empty for all of them and a list built from it
+leaves them out without a word.
+
+"No such control" is a claim about the app, so it needs the same evidence as
+any other. Before you write it, name the buttons you opened. If the row's `⋯`
+is not one of them, the item is not walked yet. With a checkout, the tested
+path is `openRowAction` in `e2e/helpers/page-objects/Workspace.ts`; where
+this section and that function disagree, follow the function.
 
 ## Walking a role claim
 

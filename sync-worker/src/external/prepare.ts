@@ -1304,13 +1304,15 @@ async function prepareCreateProject(
     createProject: { projectId: definitiveProjectId, orgId },
   }
 
-  // CreateProject is human-approved by design (spec §2, §3 "ask-mode only, by
-  // construction"): FORCE the staged changeset to ask-mode regardless of the
-  // credential's or request's mode, so every agent-initiated project creation
-  // passes through /approve/:id. Org-scoped act tokens (which the mint endpoint
-  // still permits) keep act for their OTHER commands — only CreateProject is
-  // pinned to ask here. `autonomyMode` is intentionally ignored on this path.
-  void autonomyMode
+  // CreateProject is human-approved by default (spec §2, §3): force ask-mode
+  // unless an org OWNER explicitly granted `canCreateProjects` on this
+  // org-scoped act credential AND the new project targets that exact org.
+  const canAutoCreate =
+    autonomyMode === 'act' &&
+    cred.canCreateProjects === true &&
+    cred.orgId != null &&
+    targetOrgStr === cred.orgId
+  const effectiveMode: 'ask' | 'act' = canAutoCreate ? 'act' : 'ask'
 
   // Effect summary the /approve page renders (blind-approval fix): the command
   // kind plus the definitive facts a human needs to authorize a project create.
@@ -1330,7 +1332,7 @@ async function prepareCreateProject(
       : {}),
     warnings: [],
   }
-  return stageReceiptOnlyChangeset(db, cred, urlProjectId, id, 'ask', cmd, plannedIds, summary, env)
+  return stageReceiptOnlyChangeset(db, cred, urlProjectId, id, effectiveMode, cmd, plannedIds, summary, env)
 }
 
 /** An org's display name for an approval summary; a nameless org reads as

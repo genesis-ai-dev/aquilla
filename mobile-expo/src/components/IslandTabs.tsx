@@ -73,17 +73,6 @@ function useKeyboardShown() {
   return shown
 }
 
-/** [top of the band in %, blur intensity]: a gentle ramp from nothing at the top to full at the bottom. */
-// Android's blur view (Dimezis BlurView) always lays a faint grain over its blur, whatever the intensity, so the top of
-// the first band is a small step in grain; it starts where the tint above it is already ~55%, which hides that step.
-const BLUR_STEPS: readonly (readonly [number, number])[] = [
-  [30, 2],
-  [46, 4],
-  [61, 7],
-  [75, 11],
-  [88, 14],
-]
-// Five bands, not more: each is a live blur, and weak phones pay for every one.
 
 function BottomBlur({ target }: { target: Target }) {
   const insets = useSafeAreaInsets()
@@ -98,23 +87,17 @@ function BottomBlur({ target }: { target: Target }) {
           begins, so the band has no hard top edge (every blur tint adds a colour layer) */}
       {/* Sam, Dec 17: one blur that starts at 45% left a hard line. The blur now ramps up in small steps (each band
           starts a little lower and blurs a little more), so no step is strong enough to read as an edge. */}
-      {BLUR_STEPS.map(([top, intensity]) => (
-        <BlurView
-          key={top}
-          blurTarget={target}
-          blurMethod="dimezisBlurViewSdk31Plus"
-          intensity={intensity}
-          tint={dark ? 'dark' : 'light'}
-          style={{ position: 'absolute', left: 0, right: 0, bottom: 0, top: `${top}%` }}
-        />
-      ))}
+      {/* Sam, Dec 17: the band behind the island showed a hard line where its blur began. Android's blur library lays
+          a grain texture over every blur it draws, so any blurred band has a visible top edge however softly it ramps.
+          So the band is a colour fade only (no live blur); the island keeps its own blur. A truly progressive blur
+          needs a masked native view and a new install. */}
       <Svg style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }} preserveAspectRatio="none">
         <Defs>
           <LinearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
             <Stop offset="0" stopColor={background} stopOpacity={0} />
-            <Stop offset="0.3" stopColor={background} stopOpacity={0.55} />
-            <Stop offset="0.65" stopColor={background} stopOpacity={0.6} />
-            <Stop offset="1" stopColor={background} stopOpacity={0.65} />
+            <Stop offset="0.35" stopColor={background} stopOpacity={0.45} />
+            <Stop offset="0.7" stopColor={background} stopOpacity={0.75} />
+            <Stop offset="1" stopColor={background} stopOpacity={0.85} />
           </LinearGradient>
         </Defs>
         <Rect x="0" y="0" width="100%" height="100%" fill="url(#fade)" />

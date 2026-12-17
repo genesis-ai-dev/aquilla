@@ -44,7 +44,7 @@ interface PendingRow {
   username: string | null
 }
 
-function toIso(v: unknown): string {
+export function toIso(v: unknown): string {
   if (v instanceof Date) return v.toISOString()
   return new Date(v as string).toISOString()
 }

@@ -50,7 +50,11 @@ export function importTermbaseFile(fileName: string, text: string): Concept[] {
   }
 }
 
-function sameSourceTerm(a: Concept, b: Concept): boolean {
+/** Two entries are for the same source term (respecting case sensitivity). */
+export function sameSourceTerm(
+  a: Pick<Concept, "sourceTerm" | "caseSensitive">,
+  b: Pick<Concept, "sourceTerm" | "caseSensitive">,
+): boolean {
   const x = a.sourceTerm.trim()
   const y = b.sourceTerm.trim()
   return a.caseSensitive || b.caseSensitive ? x === y : x.toLowerCase() === y.toLowerCase()

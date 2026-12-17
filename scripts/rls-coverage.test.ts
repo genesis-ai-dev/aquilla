@@ -129,6 +129,7 @@ const UNCOVERED: Record<string, string> = {
   // AQU-1249: anonymous guests redeem a link by its token with no user in
   // context, so 0034's per-user policy shape cannot apply (as mcp_oauth_codes).
   checking_links: "never granted to app_runtime — rows are credentials, redeemed by token with no user context (0162)",
+  published_bibles: "never granted to app_runtime — rows are credentials, read by token with no user context (0229)",
   project_brief_history: "never granted to app_runtime",
   project_brief_proposals: "never granted to app_runtime",
   project_briefs: "never granted to app_runtime",

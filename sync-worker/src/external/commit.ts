@@ -47,6 +47,8 @@ import { isOrgMemberCommand, type OrgMemberCommand } from './commands-org-member
 import { commitOrgMember } from './org-members-engine'
 import { commitMemoryCommand, isMemoryCommand } from './commands-memory'
 import { commitStyleRuleCommand, isStyleRuleCommand } from './commands-style-rules'
+import { isKnowledgeDocCommand } from './commands-knowledge-doc'
+import { commitKnowledgeDocCommand } from './knowledge-doc-engine'
 import { commitEmitEvents } from './emit-events-engine'
 import { commitCellFields } from './cell-fields-engine'
 import { isCellFieldCommand, type CellFieldCommand } from './commands-cell-fields'
@@ -362,6 +364,12 @@ export async function commitChangesetCore(
   const styleRuleCmd = cs.commands.find(isStyleRuleCommand)
   if (styleRuleCmd) {
     return commitStyleRuleCommand(db, cred, cs, styleRuleCmd, channel)
+  }
+
+  // AQU-2968 AddKnowledgeDocument: receipt-only; re-checks its MAINTAINER floor.
+  const knowledgeDocCmd = cs.commands.find(isKnowledgeDocCommand)
+  if (knowledgeDocCmd) {
+    return commitKnowledgeDocCommand(db, env, cred, cs, knowledgeDocCmd, channel)
   }
 
   // ── Live role/membership precheck (§2) ────────────────────────────────────

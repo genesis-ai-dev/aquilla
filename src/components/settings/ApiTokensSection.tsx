@@ -582,6 +582,7 @@ function MintTokenDialog({
   const [projectId, setProjectId] = useState("")
   const [expiry, setExpiry] = useState<ExpiryPresetId>("90d")
   const [pii, setPii] = useState(false)
+  const [canCreateProjects, setCanCreateProjects] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Re-entrancy guard: `busy` state only disables the submit button after a
@@ -626,18 +627,26 @@ function MintTokenDialog({
     [t],
   )
   const selectedProject = projectOptions.find((p) => p.id === projectId) ?? null
-  // Act mode requires a project scope where the caller is >= MAINTAINER —
-  // disabled (not just server-rejected) until that's true, per spec §1.
+  const selectedOrg = orgOptions.find((o) => String(o.id) === orgId) ?? null
+  // Act mode requires a scoped project OR org where the caller is >= MAINTAINER.
   const readOnly = access === "read"
   const canAct =
-    !readOnly && selectedProject != null && selectedProject.role.level >= ROLE.MAINTAINER
+    !readOnly &&
+    ((selectedProject != null && selectedProject.role.level >= ROLE.MAINTAINER) ||
+      (selectedProject == null && selectedOrg != null && selectedOrg.role.level >= ROLE.MAINTAINER))
   // AQU-1180: exposing translator names to an agent is a decision about other
   // people's safety, so it takes an OWNER of the scope — mirrors the server's
   // permission_denied rule rather than letting the user discover it on submit.
-  const selectedOrg = orgOptions.find((o) => String(o.id) === orgId) ?? null
   const canPii =
     (selectedProject != null && selectedProject.role.level >= ROLE.OWNER) ||
     (selectedProject == null && selectedOrg != null && selectedOrg.role.level >= ROLE.OWNER)
+  // Autonomous CreateProject requires an org-scoped act write token minted by an org OWNER.
+  const canAllowCreateProjects =
+    !readOnly &&
+    mode === "act" &&
+    selectedProject == null &&
+    selectedOrg != null &&
+    selectedOrg.role.level >= ROLE.OWNER
 
   useEffect(() => {
     if (open) return
@@ -648,6 +657,7 @@ function MintTokenDialog({
     setProjectId("")
     setExpiry("90d")
     setPii(false)
+    setCanCreateProjects(false)
     setError(null)
     setBusy(false)
   }, [open])
@@ -667,6 +677,8 @@ function MintTokenDialog({
   useEffect(() => {
     if (!canPii) setPii(false)
   }, [canPii])
+
+  const effectiveCanCreateProjects = canAllowCreateProjects && canCreateProjects
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
@@ -689,6 +701,7 @@ function MintTokenDialog({
         projectId: projectId || undefined,
         expiresAt: expiryToIso(expiry),
         pii: pii || undefined,
+        canCreateProjects: effectiveCanCreateProjects || undefined,
       })
       onMinted(result)
       setOpen(false)
@@ -848,6 +861,27 @@ function MintTokenDialog({
                     {canPii
                       ? t("onboarding.apiTokens.piiDescription")
                       : t("onboarding.apiTokens.piiRequiresOwner")}
+                  </FieldDescription>
+                </label>
+              </div>
+            </Field>
+
+            <Field>
+              <div className={`flex items-start gap-2.5 text-sm ${!canAllowCreateProjects ? "opacity-50" : ""}`}>
+                <Checkbox
+                  id="token-can-create-projects"
+                  data-testid="token-can-create-projects"
+                  checked={effectiveCanCreateProjects}
+                  onCheckedChange={(checked) => setCanCreateProjects(checked === true)}
+                  disabled={!canAllowCreateProjects}
+                  className="mt-0.5"
+                />
+                <label htmlFor="token-can-create-projects">
+                  <strong>{t("onboarding.apiTokens.canCreateProjectsLabel")}</strong>
+                  <FieldDescription>
+                    {canAllowCreateProjects
+                      ? t("onboarding.apiTokens.canCreateProjectsDescription")
+                      : t("onboarding.apiTokens.canCreateProjectsRequiresOrgOwnerAct")}
                   </FieldDescription>
                 </label>
               </div>

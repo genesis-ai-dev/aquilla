@@ -86,7 +86,7 @@ Use get_skill for the translation workflow cookbook.`
 
 const descriptions: Record<string, string> = {
   list_terms: 'Read the project termbase: concepts, preferred and forbidden renderings, status and matching options. ' +
-    'Use before translation edits and terminology analysis. This tool performs no terminology writes.',
+    'Use before translation edits and terminology analysis. This tool performs no terminology writes; prepare_set_terms does.',
   patch_settings: 'Stage requested project setting changes with the existing per-key permission checks. ' +
     'Read current settings first and supply the base version. Permission or approval requirements cannot be bypassed.',
   prepare_set_brief: 'Stage the project translation brief as answers to its named sections, within the ' +
@@ -156,6 +156,6 @@ export const CHATGPT_TOOLS: McpToolDef[] = [
 // list to the tool list.
 export const CHATGPT_COMMAND_KINDS = new Set([
   'SetTranslation', 'PlanImport', 'PatchSettings',
-  'SetBrief', 'RegenerateBriefSummary', 'PatchOrthographyExceptions',
+  'SetBrief', 'RegenerateBriefSummary', 'PatchOrthographyExceptions', 'AddKnowledgeDocument',
   ...Object.keys(OPERATIONS),
 ])

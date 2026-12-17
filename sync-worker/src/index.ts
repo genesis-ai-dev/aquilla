@@ -1,5 +1,6 @@
 import { handleMigratePersonalProjectRequest } from "./events/migrate-personal-project-route"
 import { handleCheckingRequest } from "./checking/route"
+import { handlePublishedRequest } from "./published/route"
 // Aquilla sync worker.
 //
 // AD-1 keeps realtime state transient and project-scoped: ProjectSync owns
@@ -184,6 +185,8 @@ declare global {
       ENVIRONMENT?: string
       /** AQU-730. Unset locally and in e2e; dev and prod set it in wrangler. */
       LANE_READ_WALL?: string
+      /** "true" turns on public Bible links (src/published/route.ts). Local only for now. */
+      PUBLISHED_BIBLES_ENABLED?: string
       /** Base URL of the identity worker in the same deployment environment. */
       AUTH_WORKER_URL?: string
       /** Exact Worker namespace selected by the deployment profile. */
@@ -468,6 +471,12 @@ const worker = {
     if (checkingResponse) {
       checkingResponse.headers.set("Cache-Control", "no-store")
       return withCors(checkingResponse, request)
+    }
+    const publishedResponse = await handlePublishedRequest(request, env, mountPrefix)
+    if (publishedResponse) {
+      // Revoking has to take effect on the next read.
+      publishedResponse.headers.set("Cache-Control", "no-store")
+      return withCors(publishedResponse, request)
     }
     const audioResponse = await handleAudioRequest(request, env)
     if (audioResponse) return audioResponse

@@ -22,6 +22,8 @@ AUTH_WORKER_URL = "http://127.0.0.1:8788"
 # SPA host for the ask-mode approval deep link (external/prepare.ts
 # approvalUrlFor). Local dev stack serves the SPA via Vite on 5173.
 BASE_URL = "http://localhost:5173"
+# Prototype: public Bible links for Seed Bible. Unset in every deployed env.
+PUBLISHED_BIBLES_ENABLED = "true"
 # AQU-1352 P1: shadow-compare the access_grants resolver (logs parity mismatches; answers unchanged).
 ACCESS_GRANTS_RESOLVER = "shadow"
 

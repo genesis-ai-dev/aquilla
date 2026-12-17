@@ -95,6 +95,9 @@ describe('command catalog — invariants', () => {
         projectId: 'p',
         decisions: [{ ruleId: 'r1', action: 'approve', ifMatchVersion: 1 }],
       },
+      AddKnowledgeDocument: {
+        kind: 'AddKnowledgeDocument', projectId: 'p', artifactId: 'a', title: 'Guide', documentType: 'style_guide',
+      },
       InsertCell: { kind: 'InsertCell', fileId: 'f', value: 'v' },
       DeleteCell: { kind: 'DeleteCell', fileId: 'f', cellId: 'c' },
       SplitCell: { kind: 'SplitCell', fileId: 'f', cellId: 'c', offset: 3, targets: 'blank' },

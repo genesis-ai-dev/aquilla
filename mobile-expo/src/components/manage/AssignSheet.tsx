@@ -127,6 +127,7 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
   return (
       <Sheet
         sheetRef={ref}
+        closeX
         title={onChapters ? 'Chapters' : 'Assign work'}
         sub={onChapters ? file?.name : project?.name}
         detents={onChapters ? [0.7, 1] : ['auto']}

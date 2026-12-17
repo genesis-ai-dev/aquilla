@@ -30,7 +30,7 @@ export type SheetProps = {
    * takes the sheet away); outside it (a sheet that swaps its own content) it shows ‹ and catches Android Back.
    */
   onBack?: () => void
-  /** Shows the X on a sheet that isn't part of StepSheets (a big sheet with steps of its own). */
+  /** Shows the X: a big sheet with steps (q300). Sheets stacked on another in a step flow show it anyway. */
   closeX?: boolean
   /** The step's buttons, kept above the keyboard. */
   footer?: ReactNode
@@ -50,7 +50,9 @@ export function Sheet({ sheetRef, title, sub, onBack: ownBack, closeX, footer, d
   const level = useContext(StepLevel)
   // In a step flow every step is its own sheet: no ‹, and the sheet is dismissible like any other
   const onBack = level ? undefined : ownBack
-  const showX = closeX || level !== undefined
+  // The X (q300) only on a big sheet with steps (its owner passes closeX) and on a sheet stacked on another, where
+  // it closes the whole flow at once; short menus close by a drag down or a tap above
+  const showX = closeX || level?.stacked === true
   const ownScroll = useRef<ComponentRef<typeof ScrollView>>(null)
   const body = scrollRef ?? ownScroll
   // A new step starts at its top, not where the last step was scrolled to

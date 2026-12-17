@@ -21,6 +21,7 @@ import { readable } from '../../data/footnotes'
 import { Icon } from '../Icon'
 import { ConflictNote } from './ConflictNote'
 import { Tick } from '../choice'
+import { holdMenu } from '../hold'
 
 export type CardData = {
   line: Line
@@ -105,7 +106,9 @@ export function LineCard({ d }: { d: CardData }) {
       <Pressable
         onPress={open}
         onLongPress={() => a.menu(id, 'source')}
+        accessibilityRole="button"
         accessibilityHint="Hold for the source’s menu"
+        {...holdMenu(() => a.menu(id, 'source'))}
         className={`flex-row gap-1 py-3 pl-4 pr-4 active:bg-default ${d.focus === 'source' || d.isTicked ? 'bg-default' : 'bg-line-source'}`}
       >
         {d.isTicking ? (
@@ -129,7 +132,9 @@ export function LineCard({ d }: { d: CardData }) {
       <Pressable
         onPress={open}
         onLongPress={() => a.menu(id, 'target')}
+        accessibilityRole="button"
         accessibilityHint="Hold for the translation’s menu"
+        {...holdMenu(() => a.menu(id, 'target'))}
         className={`pl-4 pr-1 pt-3 active:bg-default ${d.focus === 'target' ? 'bg-default' : ''}`}
       >
         {d.showLabels && line.label ? <Text className="pb-1 font-sans text-xs font-medium leading-4 text-muted">{line.label}</Text> : null}

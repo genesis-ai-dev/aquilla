@@ -130,8 +130,8 @@ function DropdownRowBody<K extends string>({ icon, title, right, value, options,
   return (
     <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
       <Dropdown value={value} options={options} onChange={onChange} title={title}>
-        {/* The menu's own trigger takes the tap; the row only draws */}
-        <View pointerEvents="none" style={width ? { width } : undefined}>
+        {/* The menu's own trigger takes the tap; the row only draws, read out as one button (the row's own press is hidden) */}
+        <View pointerEvents="none" accessible accessibilityRole="button" accessibilityLabel={right ? `${title}, ${right}` : title} style={width ? { width } : undefined}>
           <Row icon={icon} title={title} right={right} trailing={<Icon icon={ChevronsUpDown} size={16} />} onPress={() => undefined} />
         </View>
       </Dropdown>

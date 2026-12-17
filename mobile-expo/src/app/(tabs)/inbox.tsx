@@ -23,6 +23,7 @@ import { ROLE_NAME, type Notice, type NoticeKind } from '../../data/server'
 import { useApp, useSession } from '../../state/app'
 import { openPlace } from '../../state/open'
 import { useIslandSpace } from '../../components/IslandTabs'
+import { holdMenu } from '../../components/hold'
 
 const KIND: Record<NoticeKind, { icon: LucideIcon; tone: 'accent' | 'success' | 'audio'; words: string }> = {
   mention: { icon: AtSign, tone: 'accent', words: 'Mentions' },
@@ -101,6 +102,10 @@ export default function Inbox() {
                   void noticeSheet.current?.present()
                 }}
                 accessibilityHint="Hold for its actions"
+                {...holdMenu(() => {
+                  setNoticeId(n.id)
+                  void noticeSheet.current?.present()
+                })}
                 className="min-w-0 flex-1 flex-row gap-3 rounded-3xl py-4 pl-4 pr-4 active:bg-default"
               >
                 <IconBadge icon={k.icon} tone={k.tone} />

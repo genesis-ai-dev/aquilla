@@ -143,7 +143,7 @@ export function MediaView({ chapterId, historyOpen, onCloseHistory }: { chapterI
         }),
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [L, c, theme.join(), film, audio.getRevision(), sourceLane],
+    [L, c, theme.join(), film, audio.getRevision(), sourceLane, names.dub],
   )
 
   const pickedTake = selected ? audio.take(selected) : undefined

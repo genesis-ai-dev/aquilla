@@ -73,6 +73,8 @@ export const FileSheets = forwardRef<FileSheetsHandle, { onReading: () => void }
   }
   const file = store.project.files[ui.fileId]
   if (!file) return null
+  // The name the website shows leads, as on the project page (q318)
+  const name = tw.fileName(store.project.id, ui.fileId) ?? fileTitle(file)
 
   const view = (step: Step, stepRef: RefObject<BottomSheetRef | null>) => {
   let title = ''
@@ -83,7 +85,7 @@ export const FileSheets = forwardRef<FileSheetsHandle, { onReading: () => void }
   switch (step) {
     case 'chapters': {
       const lines = file.chapterIds.reduce((n, c) => n + store.chapterLines(c, true).length, 0)
-      title = fileTitle(file)
+      title = name
       sub = `${store.project.name}, ${plural(lines, 'line', 'lines')}`
       detents = [0.7, 1]
       body = <Chapters find={find} setFind={setFind} close={close} />
@@ -97,7 +99,7 @@ export const FileSheets = forwardRef<FileSheetsHandle, { onReading: () => void }
     }
     case 'milestones': {
       title = 'Milestones'
-      sub = fileTitle(file)
+      sub = name
       detents = [0.7, 1]
       body = (
         <MilestoneList
@@ -167,7 +169,7 @@ export const FileSheets = forwardRef<FileSheetsHandle, { onReading: () => void }
       break
     case 'menu':
       title = 'File options'
-      sub = fileTitle(file)
+      sub = name
       detents = [0.7, 1]
       body = <FileMenu close={close} go={steps.go} onReading={onReading} />
       break

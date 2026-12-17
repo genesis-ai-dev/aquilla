@@ -5,7 +5,7 @@
 
 import type { BottomSheetRef } from 'heroui-native'
 import { Button, Tabs, TextField, Input } from 'heroui-native'
-import { AudioLines, BookMarked, Check, CheckCheck, CircleAlert, Headphones, Bell, ArrowRightToLine, Lock, Mic, Pause, Pencil, Play, Scissors, TextQuote, Timer, Trash2, TriangleAlert, Upload } from 'lucide-react-native'
+import { AudioLines, BookMarked, Check, CheckCheck, CircleAlert, Headphones, Bell, ArrowRightToLine, Lock, Mic, Pause, Pencil, Play, Scissors, Timer, Trash2, TriangleAlert, Upload } from 'lucide-react-native'
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { useRouter } from 'expo-router'
@@ -19,6 +19,7 @@ import { Sheet, SheetText, StepSheets, useSteps } from '../Sheet'
 import { notify } from '../toast'
 import { useAudioColors } from './colors'
 import { Wave } from './Wave'
+import { holdMenu } from '../hold'
 
 export type TakeSheetsHandle = {
   takes(lineId: string): void
@@ -155,8 +156,7 @@ function TakeCard({ take, plays, onMenu }: { take: Take; plays: boolean; onMenu:
     <Pressable
       onLongPress={onMenu}
       accessibilityHint="Hold for this take's options"
-      accessibilityActions={[{ name: 'longpress', label: 'Options' }]}
-      onAccessibilityAction={(e) => e.nativeEvent.actionName === 'longpress' && onMenu()}
+      {...holdMenu(onMenu)}
       className="gap-2 px-4 py-3"
     >
       <View className="flex-row items-center gap-3">
@@ -281,9 +281,6 @@ function TakeStep({ sheetRef, takeId, onBack, onRename, close }: { sheetRef: She
           }}
         />
         {audio.canRecord ? <Row icon={Pencil} title="Rename…" onPress={onRename} /> : null}
-      </Group>
-      <Group label="Matches the text">
-        <Row icon={TextQuote} title="Not transcribed" sub="Each kept take is checked against the text once it reaches the server" />
       </Group>
       {audio.canRecord ? (
         <Group label="More">

@@ -11,8 +11,8 @@ import { BlurTargetView, BlurView } from 'expo-blur'
 import { TabList, TabSlot, TabTrigger, Tabs, type TabTriggerSlotProps } from 'expo-router/ui'
 import { useThemeColor } from 'heroui-native'
 import { House, Inbox, UserRound, type LucideIcon } from 'lucide-react-native'
-import { forwardRef, useRef, type ComponentRef } from 'react'
-import { Platform, Pressable, Text, View, useColorScheme } from 'react-native'
+import { forwardRef, useEffect, useRef, useState, type ComponentRef } from 'react'
+import { Keyboard, Platform, Pressable, Text, View, useColorScheme } from 'react-native'
 import Animated, { useAnimatedStyle, withTiming } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg'
@@ -38,13 +38,15 @@ const TABS: { name: string; href: '/' | '/inbox' | '/you'; label: string; icon: 
 
 export function IslandTabs({ unread }: { unread: number }) {
   const target = useRef<ComponentRef<typeof View>>(null)
+  const typing = useKeyboardShown()
   return (
     <Tabs style={{ flex: 1 }}>
       <BlurTargetView ref={target} style={{ flex: 1 }}>
         <TabSlot />
       </BlurTargetView>
-      <BottomBlur target={target} />
-      <Island target={target} unread={unread} />
+      {/* The window resizes for the keyboard (Android), so the island would ride up over the results: hide it */}
+      {typing ? null : <BottomBlur target={target} />}
+      {typing ? null : <Island target={target} unread={unread} />}
       {/* The routes the tabs switch between; the island above draws the buttons */}
       <TabList style={{ display: 'none' }}>
         {TABS.map((t) => (
@@ -58,6 +60,19 @@ export function IslandTabs({ unread }: { unread: number }) {
 type Target = React.RefObject<ComponentRef<typeof View> | null>
 
 /** The soft blur at the bottom edge: a blurred band that fades out upward, taller while a toast shows. */
+function useKeyboardShown() {
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setShown(true))
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setShown(false))
+    return () => {
+      show.remove()
+      hide.remove()
+    }
+  }, [])
+  return shown
+}
+
 function BottomBlur({ target }: { target: Target }) {
   const insets = useSafeAreaInsets()
   const toast = useToastShown()

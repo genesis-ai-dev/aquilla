@@ -8,7 +8,7 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Button, Dialog, Tabs, type BottomSheetRef } from 'heroui-native'
 import { RecordOverSheet } from '../../components/audio/RecordOver'
-import { AudioLines, BookMarked, CheckCheck, ChevronLeft, ChevronRight, Circle, Eye, History, Mic, Minus, Pause, Play, Plus, Repeat, RotateCcw, Scissors, Trash2, Undo2 } from 'lucide-react-native'
+import { AudioLines, BookMarked, CheckCheck, ChevronLeft, ChevronRight, Circle, Eye, History, Mic, Minus, Pause, Play, Plus, Repeat, RotateCcw, Trash2, Undo2 } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { BackHandler, Pressable, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -256,7 +256,6 @@ function Station() {
               <Row icon={RotateCcw} title="Clear: back to the whole take" onPress={() => setEdits({ ...edits, trim: [0, dur], cut: undefined })} />
             </Group>
             <Group label="Cut">
-              <Row icon={Scissors} title="Split at the playhead" sub="Both parts stay on this line, each approved on its own" disabledWhy="Cutting a take into pieces approved one by one isn’t on the phone yet. Delete a part works now." />
               <Row
                 icon={Mic}
                 tone="audio"

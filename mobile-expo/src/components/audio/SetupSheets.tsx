@@ -33,7 +33,7 @@ export function useSetupRights(fileId: string) {
   const projectId = session.media?.projectId ?? ''
   const trackEditing = admin.setting<boolean>(projectId, 'allowTrackEditing', true) !== false
   const noServer = !session.media ? 'Tracks and the film are set on a computer with this server.' : undefined
-  const names = noServer ?? (rank >= ROLE.MAINTAINER ? undefined : 'Track names and colours are set by Maintainers.')
+  const names = noServer ?? (rank >= ROLE.MAINTAINER ? undefined : 'Track names and colors are set by Maintainers.')
   const structure = names ?? (trackEditing ? undefined : 'This project doesn’t allow adding, moving or removing tracks. A Maintainer can turn on track editing in Project settings.')
   const film = noServer ?? (rank >= ROLE.PROJECT_LEAD ? undefined : 'The film is linked by Project leads and up.')
   const lines = noServer ?? (store.can('importSource') ? undefined : store.whyNot('importSource'))
@@ -169,7 +169,7 @@ export function TrackEditStep({ sheetRef, fileId, timed, trackId, onBack }: { sh
         </Group>
       ) : (
         <Group label="Color">
-          <Row icon={Palette} title="Color" disabledWhy="Only recording tracks have a colour." />
+          <Row icon={Palette} title="Color" disabledWhy="Only recording tracks have a color." />
         </Group>
       )}
       {track.kind !== 'folder' ? (

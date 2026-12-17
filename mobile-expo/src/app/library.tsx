@@ -34,6 +34,8 @@ import { notify } from '../components/toast'
 import { sizeWords, type LibraryRecording } from '../data/audio'
 import { player } from '../platform/audio'
 import { useAudio, useProject, useSession } from '../state/app'
+import { holdMenu } from '../components/hold'
+import { Dropdown } from '../components/choice'
 
 /** The filters, kept for this session so coming back finds them as they were. */
 let kept: LibraryFilters = { kind: 'everything', placed: 'any' }
@@ -90,10 +92,9 @@ function Library() {
   }
 
   const add = () => (audio.canRecord ? sheets.current?.add() : notify('Adding to the Library is for Contributors and up.'))
-  const kindChoice = () =>
-    choice.open({ title: 'Show', value: f.kind, options: (Object.keys(KIND_WORDS) as KindFilter[]).map((k) => ({ key: k, label: KIND_WORDS[k] })) }, (k) => setFilters({ kind: k as KindFilter }))
-  const placedChoice = () =>
-    choice.open({ title: 'Recordings', value: f.placed, options: (Object.keys(PLACED_WORDS) as PlacedFilter[]).map((k) => ({ key: k, label: PLACED_WORDS[k] })) }, (k) => setFilters({ placed: k as PlacedFilter }))
+  // Short choices open a small dropdown next to the button (q298)
+  const kindOptions = (Object.keys(KIND_WORDS) as KindFilter[]).map((k) => ({ key: k, label: KIND_WORDS[k] }))
+  const placedOptions = (Object.keys(PLACED_WORDS) as PlacedFilter[]).map((k) => ({ key: k, label: PLACED_WORDS[k] }))
 
   return (
     <View className="flex-1 bg-background" style={{ paddingTop: insets.top }}>
@@ -112,8 +113,16 @@ function Library() {
       <View className="gap-1 px-4 pb-1">
         <SearchBox value={query} onChange={setQuery} placeholder={picking ? 'Find a recording' : 'Voices and recordings'} />
         <View className="flex-row flex-wrap gap-x-2">
-          {picking ? null : <FilterButton label={KIND_WORDS[f.kind]} onPress={kindChoice} />}
-          {f.kind !== 'voices' || picking ? <FilterButton label={PLACED_WORDS[f.placed]} onPress={placedChoice} /> : null}
+          {picking ? null : (
+            <Dropdown title="Show" value={f.kind} options={kindOptions} onChange={(k) => setFilters({ kind: k })}>
+              <FilterButton label={KIND_WORDS[f.kind]} />
+            </Dropdown>
+          )}
+          {f.kind !== 'voices' || picking ? (
+            <Dropdown title="Recordings" value={f.placed} options={placedOptions} onChange={(k) => setFilters({ placed: k })}>
+              <FilterButton label={PLACED_WORDS[f.placed]} />
+            </Dropdown>
+          ) : null}
         </View>
       </View>
       <LegendList
@@ -197,12 +206,13 @@ function Header({ title, sub, onBack, right }: { title: string; sub?: string; on
   )
 }
 
-function FilterButton({ label, onPress }: { label: string; onPress: () => void }) {
+/** A filter's trigger; the dropdown around it takes the tap. */
+function FilterButton({ label }: { label: string }) {
   return (
-    <Button variant="ghost" size="sm" onPress={onPress}>
-      <Button.Label>{label}</Button.Label>
+    <View accessible accessibilityRole="button" accessibilityLabel={label} className="h-9 flex-row items-center gap-1 px-3">
+      <Text className="font-sans text-sm font-medium leading-5 text-accent">{label}</Text>
       <Icon icon={ChevronDown} size={16} tone="accent" />
-    </Button>
+    </View>
   )
 }
 
@@ -221,7 +231,7 @@ function RecordingCard({ r, byName, action, onMenu, onPlace }: { r: LibraryRecor
   const used = usedWords(r.id)
   return (
     // Hold the card for its menu (q302: no ⋯ on cards)
-    <Pressable onLongPress={onMenu} accessibilityHint="Hold for the recording’s menu" className="mb-3 gap-2 rounded-3xl bg-surface px-4 pb-1 pt-3.5 active:bg-default">
+    <Pressable onLongPress={onMenu} accessibilityRole="button" accessibilityHint="Hold for the recording’s menu" {...holdMenu(onMenu)} className="mb-3 gap-2 rounded-3xl bg-surface px-4 pb-1 pt-3.5 active:bg-default">
       <View className="flex-row items-center gap-3">
         <Button isIconOnly variant="secondary" accessibilityLabel={playing ? 'Pause' : 'Play'} onPress={() => playLibrary(r, playing)}>
           <Icon icon={playing ? Pause : Play} size={18} tone="foreground" />

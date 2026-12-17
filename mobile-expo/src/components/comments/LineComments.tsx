@@ -24,6 +24,7 @@ import { Icon } from '../Icon'
 import { Hint } from '../rows'
 import { notify, report } from '../toast'
 import { ago, nameOf } from './format'
+import { holdMenu } from '../hold'
 
 // ------------------------------------------------------------------ who the composer answers, and unsent words
 
@@ -214,6 +215,7 @@ export function ThreadCard({ lineId, headId, compact, onReply }: ThreadProps) {
         onLongPress={() => setMenuFor(menuFor === m.id ? undefined : m.id)}
         disabled={isEditing}
         accessibilityHint="Hold for the message’s actions"
+        {...holdMenu(() => setMenuFor(menuFor === m.id ? undefined : m.id))}
         className={`flex-row gap-3 rounded-xl active:bg-default ${isHead ? '' : 'ml-10 mt-3'}`}
       >
         <Person store={store} id={m.author} />

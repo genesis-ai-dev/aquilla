@@ -50,6 +50,7 @@ import { plural } from '../../data/words'
 import { useChoice, useTextEdit } from '../../components/settings/parts'
 import { atLeast } from '../../data/server'
 import { useTextWork } from '../../state/textWork'
+import { holdMenu } from '../../components/hold'
 
 type Item = { kind: 'group'; key: string; name: string; count: number; closed: boolean } | { kind: 'file'; key: string; fileId: string } | { kind: 'chapter'; key: string; fileId: string; chapterId: string }
 
@@ -361,7 +362,7 @@ function FileRow({ store, fileId, name, expanded, onOpen, onExpand, onMenu }: { 
           : `${other ? `${other} · ` : ''}${many ? `${f.chapterIds.length} chapters · ` : ''}${n ? Math.round((v / n) * 100) : 0}% validated`
   return (
     <View className="mx-4 mb-2 flex-row items-center rounded-3xl bg-surface shadow-surface">
-      <Pressable accessibilityRole="button" onPress={onOpen} onLongPress={onMenu} accessibilityHint="Hold for the file’s menu" className={`min-w-0 flex-1 flex-row items-center gap-3 rounded-3xl py-3 pl-4 active:bg-default ${many ? '' : 'pr-4'}`}>
+      <Pressable accessibilityRole="button" onPress={onOpen} onLongPress={onMenu} accessibilityHint="Hold for the file’s menu" {...holdMenu(onMenu)} className={`min-w-0 flex-1 flex-row items-center gap-3 rounded-3xl py-3 pl-4 active:bg-default ${many ? '' : 'pr-4'}`}>
         <IconBadge icon={FileText} tone="accent" size={40} />
         <View className="min-w-0 flex-1">
           {/* A long name wraps to a second line, then ends in … */}

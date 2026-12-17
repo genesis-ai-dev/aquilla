@@ -14,7 +14,7 @@ import type { BottomSheetRef } from 'heroui-native'
 import { Text, View } from 'react-native'
 import { Group, GroupLabel, Hint, Row, SwitchRow } from '../components/rows'
 import { Sheet } from '../components/Sheet'
-import { bytes, plural, RadioCard, SearchBox, SettingsPage, Stepper, useChoice } from '../components/settings/parts'
+import { bytes, DropdownRow, plural, RadioCard, SearchBox, SettingsPage, Stepper, useChoice } from '../components/settings/parts'
 import { notify } from '../components/toast'
 import { useAppUpdate } from '../components/UpdateBanner'
 import { isPlatformAdmin } from '../data/adminAccount'
@@ -70,7 +70,7 @@ export default function Preferences() {
       (k) => {
         if (k === serverId) return
         setNextServer(k as (typeof SERVERS)[number]['id'])
-        // kept, so Sign in shows the picker for this admin on any build
+        // kept, so this admin's next sign-in goes to the chosen server (Sign in itself never shows servers, q321)
         setAdminServerChoice(k as (typeof SERVERS)[number]['id'])
         void session.signOut()
       },
@@ -92,7 +92,7 @@ export default function Preferences() {
     {
       name: 'Recording',
       rows: [
-        ['Countdown before recording', <Row key="cd" icon={Timer} title="Countdown" right={COUNTDOWN.find((c) => c.key === pref('recorder.countdown', 'normal'))?.label} next onPress={() => choice.open({ title: 'Countdown before recording', value: pref('recorder.countdown', 'normal'), options: COUNTDOWN }, (k) => setPref('recorder.countdown', k))} />],
+        ['Countdown before recording', <DropdownRow key="cd" icon={Timer} title="Countdown" value={pref('recorder.countdown', 'normal')} options={COUNTDOWN} onChange={(k) => setPref('recorder.countdown', k)} />],
         ['Beep on each count', <SwitchRow key="beep" icon={Bell} title="Beep on each count" sub="Silent when the phone is" value={pref('recorder.countdownBeep', true)} onChange={(v) => setPref('recorder.countdownBeep', v)} />],
         ['Next line after keeping', <SwitchRow key="next" icon={ListChecks} title="Next line after keeping" value={pref('recorder.moveOnAfterSaving.v2', false)} onChange={(v) => setPref('recorder.moveOnAfterSaving.v2', v)} />],
         ['Keep the takes list open', <SwitchRow key="takes" icon={AudioLines} title="Keep the takes list open" value={pref('recorder.keepTakesDrawerOpen', true)} onChange={(v) => setPref('recorder.keepTakesDrawerOpen', v)} />],

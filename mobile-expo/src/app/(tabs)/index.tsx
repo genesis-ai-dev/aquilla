@@ -48,6 +48,7 @@ import { removeProjectRecordings } from '../../platform/audio'
 import { openPlace } from '../../state/open'
 import type { Prefs } from '../../state/session'
 import { useIslandSpace } from '../../components/IslandTabs'
+import { holdMenu } from '../../components/hold'
 
 function greeting() {
   const h = new Date().getHours()
@@ -308,7 +309,7 @@ function SectionHead({ title, action, chevron, onAction, extra, menu }: { title:
   return (
     <View className="min-h-11 flex-row items-center pt-2">
       <Text className="flex-1 font-sans text-sm font-medium leading-5 text-muted">{title}</Text>
-      {action && menu ? menu(<View className="h-11 flex-row items-center gap-1">{words}</View>) : null}
+      {action && menu ? menu(<View accessible accessibilityRole="button" accessibilityLabel={`${title}: ${action}`} className="h-11 flex-row items-center gap-1">{words}</View>) : null}
       {action && !menu ? (
         <Pressable accessibilityRole="button" onPress={onAction} className="h-11 flex-row items-center gap-1 active:opacity-70">
           {words}
@@ -343,6 +344,7 @@ function ProjectRow({ x, showOrg, onMenu }: { x: ProjectSummary; showOrg: boolea
         // Hold for the project's menu (q302: no ⋯ on rows)
         onLongPress={onMenu}
         accessibilityHint="Hold for the project’s menu"
+        {...holdMenu(onMenu)}
         className="min-w-0 flex-1 rounded-3xl py-4 pl-4 pr-4 active:bg-default"
       >
         <Text className="font-sans text-[17px] font-semibold leading-6 text-foreground" numberOfLines={2}>{x.name}</Text>

@@ -90,7 +90,17 @@ export default function Inbox() {
           const k = KIND[n.kind]
           return (
             <View className="mx-4 mb-3 flex-row items-start rounded-3xl bg-surface shadow-surface">
-              <Pressable accessibilityRole="button" onPress={() => openNotice(n)} className="min-w-0 flex-1 flex-row gap-3 py-4 pl-4 active:opacity-70">
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => openNotice(n)}
+                // Hold for the notification's actions (q302: no ⋯ on rows)
+                onLongPress={() => {
+                  setNoticeId(n.id)
+                  void noticeSheet.current?.present()
+                }}
+                accessibilityHint="Hold for its actions"
+                className="min-w-0 flex-1 flex-row gap-3 rounded-3xl py-4 pl-4 pr-4 active:bg-default"
+              >
                 <IconBadge icon={k.icon} tone={k.tone} />
                 <View className="min-w-0 flex-1">
                   <Text className={`font-sans text-base leading-6 text-foreground ${n.read ? '' : 'font-semibold'}`}>{n.text}</Text>
@@ -104,17 +114,6 @@ export default function Inbox() {
                     {!n.read ? <View accessibilityLabel="Unread" className="h-2 w-2 rounded-full bg-accent" /> : null}
                   </View>
                 </View>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Notification actions"
-                onPress={() => {
-                  setNoticeId(n.id)
-                  void noticeSheet.current?.present()
-                }}
-                className="mr-1 mt-2 h-11 w-11 items-center justify-center active:opacity-60"
-              >
-                <Icon icon={Ellipsis} />
               </Pressable>
             </View>
           )

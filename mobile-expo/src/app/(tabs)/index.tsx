@@ -16,7 +16,6 @@ import {
   CircleAlert,
   CircleUser,
   ClipboardList,
-  Ellipsis,
   HardDriveDownload,
   LayoutGrid,
   Mic,
@@ -337,7 +336,10 @@ function ProjectRow({ x, showOrg, onMenu }: { x: ProjectSummary; showOrg: boolea
       <Pressable
         accessibilityRole="button"
         onPress={() => router.push({ pathname: '/project/[id]', params: { id: x.id } })}
-        className="min-w-0 flex-1 py-4 pl-4 active:opacity-80"
+        // Hold for the project's menu (q302: no ⋯ on rows)
+        onLongPress={onMenu}
+        accessibilityHint="Hold for the project’s menu"
+        className="min-w-0 flex-1 rounded-3xl py-4 pl-4 pr-4 active:bg-default"
       >
         <Text className="font-sans text-[17px] font-semibold leading-6 text-foreground" numberOfLines={2}>{x.name}</Text>
         <Text className="mt-0.5 font-sans text-sm leading-5 text-muted" numberOfLines={1}>{sub}</Text>
@@ -358,9 +360,6 @@ function ProjectRow({ x, showOrg, onMenu }: { x: ProjectSummary; showOrg: boolea
           {x.delivers !== 'audio' ? <Text className="font-sans text-sm font-semibold leading-5 text-accent">{`Text ${pct(s.v)}% validated`}</Text> : null}
           {x.delivers !== 'text' ? <Text className="font-sans text-sm font-semibold leading-5 text-audio">{`Recordings ${pct(s.aok)}% approved`}</Text> : null}
         </View>
-      </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel={`${x.name} options`} onPress={onMenu} className="mr-1 mt-2 h-11 w-11 items-center justify-center">
-        <Icon icon={Ellipsis} />
       </Pressable>
     </View>
   )

@@ -1,14 +1,15 @@
 'use no memo'
-// One line = one card (mock-up .card): the source on the tinted half above, the translation below, each half with its
-// own ⋯. Validation lives here (meeting Dec 14: not in the editor), in two places:
+// One line = one card (mock-up .card): the source on the tinted half above, the translation below. Each half has its
+// own menu, opened by holding that half (q302, Sam Dec 17: no ⋯ on the card; only the half you press reacts, since
+// each half opens a different menu). Validation lives here (meeting Dec 14: not in the editor), in two places:
 //   - the state words in the card's footer ("Not validated yet" → tap validates; "Validated" → tap removes mine)
 //   - swipe right on the card → Validate / Remove (the panel says which)
-// Swipe left → Comment. Tap → the line editor. Long-press a half → that half's ⋯ sheet. While selecting, a tap
+// Swipe left → Comment. Tap → the line editor. Long-press a half → that half's menu sheet. While selecting, a tap
 // ticks the line. The swipe is gesture-handler's own Swipeable (no custom animation).
 // A very long source scrolls inside its half (meeting Dec 14: large source lines must be readable in full).
 
 import { bibleFont } from '../bibleFont'
-import { CheckCheck, Circle, Ellipsis, MessageSquare, MessageSquarePlus, Mic, Pause, Pencil, Play, Sparkles, Users } from 'lucide-react-native'
+import { CheckCheck, Circle, MessageSquare, MessageSquarePlus, Mic, Pause, Pencil, Play, Sparkles, Users } from 'lucide-react-native'
 import { createContext, useContext, useRef, useSyncExternalStore } from 'react'
 import { listenKey } from '../../data/listen'
 import { player } from '../../platform/audio'
@@ -101,7 +102,12 @@ export function LineCard({ d }: { d: CardData }) {
   const card = (
     <View className={`overflow-hidden rounded-3xl bg-surface shadow-surface ${ring ? 'border-2 border-accent' : 'border-2 border-surface'}`}>
       {/* Source half */}
-      <Pressable onPress={open} onLongPress={() => a.menu(id, 'source')} className={`flex-row gap-1 py-3 pl-4 pr-1 ${d.focus === 'source' || d.isTicked ? 'bg-default' : 'bg-line-source'}`}>
+      <Pressable
+        onPress={open}
+        onLongPress={() => a.menu(id, 'source')}
+        accessibilityHint="Hold for the source’s menu"
+        className={`flex-row gap-1 py-3 pl-4 pr-4 active:bg-default ${d.focus === 'source' || d.isTicked ? 'bg-default' : 'bg-line-source'}`}
+      >
         {d.isTicking ? (
           <View className="pr-2 pt-0.5">
             <Tick on={d.isTicked} onChange={() => a.tick(id)} />
@@ -117,11 +123,15 @@ export function LineCard({ d }: { d: CardData }) {
             sourceBody
           )}
         </View>
-        <MoreButton label="Source menu" onPress={() => a.menu(id, 'source')} />
       </Pressable>
 
       {/* Translation half */}
-      <Pressable onPress={open} onLongPress={() => a.menu(id, 'target')} className={`pl-4 pr-1 pt-3 ${d.focus === 'target' ? 'bg-default' : ''}`}>
+      <Pressable
+        onPress={open}
+        onLongPress={() => a.menu(id, 'target')}
+        accessibilityHint="Hold for the translation’s menu"
+        className={`pl-4 pr-1 pt-3 active:bg-default ${d.focus === 'target' ? 'bg-default' : ''}`}
+      >
         {d.showLabels && line.label ? <Text className="pb-1 font-sans text-xs font-medium leading-4 text-muted">{line.label}</Text> : null}
         <View className="flex-row">
           <View className="min-w-0 flex-1 pr-3">
@@ -137,7 +147,6 @@ export function LineCard({ d }: { d: CardData }) {
             )}
             {d.showBackTranslation && !isHeading ? <Text className="pt-1.5 font-sans text-sm leading-5 text-muted">{line.backTranslation ?? 'No back-translation yet.'}</Text> : null}
           </View>
-          {isHeading ? <MoreButton label="Translation menu" onPress={() => a.menu(id, 'target')} /> : null}
         </View>
 
         {line.conflict ? (
@@ -148,7 +157,7 @@ export function LineCard({ d }: { d: CardData }) {
         {isHeading ? (
           <View className="h-3" />
         ) : (
-          // The footer: the state in coloured words (tap to validate), comments, someone else's change, ⋯
+          // The footer: the state in coloured words (tap to validate), comments, someone else's change, play, record
           <View className="h-12 flex-row items-center gap-3">
             <Pressable
               accessibilityRole="button"
@@ -178,10 +187,9 @@ export function LineCard({ d }: { d: CardData }) {
             ) : null}
             <View className="flex-1" />
             <CardPlay lineId={id} onPress={() => a.audio(id, 'play')} />
-            <Pressable accessibilityRole="button" accessibilityLabel="Record this line" onPress={() => a.audio(id, 'record')} hitSlop={2} className="h-10 w-10 items-center justify-center active:opacity-60">
+            <Pressable accessibilityRole="button" accessibilityLabel="Record this line" onPress={() => a.audio(id, 'record')} hitSlop={2} className="mr-2 h-10 w-10 items-center justify-center active:opacity-60">
               <Icon icon={Mic} size={20} />
             </Pressable>
-            <MoreButton label="Translation menu" onPress={() => a.menu(id, 'target')} />
           </View>
         )}
       </Pressable>
@@ -235,14 +243,6 @@ export function LineCard({ d }: { d: CardData }) {
         {card}
       </ReanimatedSwipeable>
     </View>
-  )
-}
-
-function MoreButton({ label, onPress }: { label: string; onPress: () => void }) {
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={4} className="h-10 w-11 items-center justify-center active:opacity-60">
-      <Icon icon={Ellipsis} size={22} />
-    </Pressable>
   )
 }
 

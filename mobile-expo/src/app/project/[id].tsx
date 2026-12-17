@@ -18,7 +18,6 @@ import {
   ChevronDown,
   ChevronRight,
   CircleAlert,
-  Ellipsis,
   FileText,
   FolderInput,
   HardDriveDownload,
@@ -351,7 +350,7 @@ function FileRow({ store, fileId, name, expanded, onOpen, onExpand, onMenu }: { 
           : `${many ? `${f.chapterIds.length} chapters · ` : ''}${n ? Math.round((v / n) * 100) : 0}% validated`
   return (
     <View className="mx-4 mb-2 flex-row items-center rounded-3xl bg-surface shadow-surface">
-      <Pressable accessibilityRole="button" onPress={onOpen} className="min-w-0 flex-1 flex-row items-center gap-3 py-3 pl-4 active:opacity-70">
+      <Pressable accessibilityRole="button" onPress={onOpen} onLongPress={onMenu} accessibilityHint="Hold for the file’s menu" className={`min-w-0 flex-1 flex-row items-center gap-3 rounded-3xl py-3 pl-4 active:bg-default ${many ? '' : 'pr-4'}`}>
         <IconBadge icon={FileText} tone="accent" size={40} />
         <View className="min-w-0 flex-1">
           <Text className="font-serif-strong text-[19px] leading-7 text-foreground" numberOfLines={1}>
@@ -368,9 +367,6 @@ function FileRow({ store, fileId, name, expanded, onOpen, onExpand, onMenu }: { 
           <Icon icon={expanded ? ChevronDown : ChevronRight} />
         </Pressable>
       ) : null}
-      <Pressable accessibilityRole="button" accessibilityLabel="File menu" onPress={onMenu} className="mr-1 h-12 w-11 items-center justify-center">
-        <Icon icon={Ellipsis} />
-      </Pressable>
     </View>
   )
 }

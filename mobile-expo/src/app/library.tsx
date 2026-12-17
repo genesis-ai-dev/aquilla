@@ -19,7 +19,7 @@
 import { LegendList } from '@legendapp/list/react-native'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Button } from 'heroui-native'
-import { ChevronDown, ChevronLeft, Ellipsis, MapPin, Pause, Play, Plus, Sparkles } from 'lucide-react-native'
+import { ChevronDown, ChevronLeft, MapPin, Pause, Play, Plus, Sparkles } from 'lucide-react-native'
 import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -220,7 +220,8 @@ function RecordingCard({ r, byName, action, onMenu, onPlace }: { r: LibraryRecor
   })
   const used = usedWords(r.id)
   return (
-    <View className="mb-3 gap-2 rounded-3xl bg-surface px-4 pb-1 pt-3.5">
+    // Hold the card for its menu (q302: no ⋯ on cards)
+    <Pressable onLongPress={onMenu} accessibilityHint="Hold for the recording’s menu" className="mb-3 gap-2 rounded-3xl bg-surface px-4 pb-1 pt-3.5 active:bg-default">
       <View className="flex-row items-center gap-3">
         <Button isIconOnly variant="secondary" accessibilityLabel={playing ? 'Pause' : 'Play'} onPress={() => playLibrary(r, playing)}>
           <Icon icon={playing ? Pause : Play} size={18} tone="foreground" />
@@ -233,9 +234,6 @@ function RecordingCard({ r, byName, action, onMenu, onPlace }: { r: LibraryRecor
             {`${byName}, ${shortDate(r.at)} · ${r.durationSec.toFixed(1)} s · ${sizeWords(r.sizeBytes)}`}
           </Text>
         </View>
-        <Button isIconOnly variant="ghost" accessibilityLabel="More" onPress={onMenu}>
-          <Icon icon={Ellipsis} size={22} />
-        </Button>
       </View>
       <Wave levels={audio.waveform(r)} height={40} progress={progress} />
       <View className="min-h-11 flex-row items-center gap-2">
@@ -247,6 +245,6 @@ function RecordingCard({ r, byName, action, onMenu, onPlace }: { r: LibraryRecor
           <Button.Label>{action === 'add' ? 'Add to this line' : 'Place on a line'}</Button.Label>
         </Button>
       </View>
-    </View>
+    </Pressable>
   )
 }

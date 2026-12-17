@@ -169,7 +169,13 @@ export function AudioFormatOption({ formats, value, onChange }: {
           return (
             <div key={p} className="flex min-w-0 flex-col gap-1" data-testid={`export-audio-format-part-${p}`}>
               <span id={labelId} className="flex h-5 items-center text-muted-foreground">{partLabel(p)}</span>
+              {/* Keyed by its choices, so a menu whose choices change under it
+                  (MP3 Quality, as Channels switches) starts afresh. Otherwise
+                  Base UI's Select reports a change of its own (to nothing, or
+                  to the new list's first), and 96 kbit/s mono, made stereo and
+                  mono again, came back as 64 in the browser. */}
               <Select
+                key={choices.join(",")}
                 value={current}
                 onValueChange={(v) => { if (typeof v === "string") change(p, Number(v)) }}
                 items={choices.map((c) => ({ value: String(c), label: choiceLabel(p, c) }))}

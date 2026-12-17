@@ -323,8 +323,11 @@ async function readPdfParagraphs(
   const pageLimit = budgetMs != null ? Math.min(pageBudgetMs, budgetMs) : pageBudgetMs
   let deadline = started + (budgetMs ?? READ_BUDGET_MS)
   let pageDeadline = Infinity
+  // Called only once the nearer limit has run out, so the nearer one is the one
+  // to blame. (Reading the clock instead mislabels a page's limit: Node's
+  // timers can fire a fraction of a millisecond before it.)
   const tooComplex = () =>
-    new PdfReadError("too-complex", performance.now() > pageDeadline
+    new PdfReadError("too-complex", pageDeadline <= deadline
       ? `PDF page took over ${pageLimit} ms to read`
       : `PDF took over ${Math.round(deadline - started)} ms to read`)
   // AQU-2551 (browser run): pdf.js's own destroy() waits for its worker, and a

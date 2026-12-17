@@ -176,8 +176,6 @@ export const th: Catalog = {
   "nav.workspaceActions.completeAll.confirmLabel": "ร่างทั้งหมด",
   "nav.workspaceActions.batchValidate.label": "ตรวจสอบยืนยันข้อความเป็นชุด…",
   "nav.workspaceActions.batchValidateAudio.label": "ตรวจสอบยืนยันเสียงเป็นชุด…",
-  "nav.workspaceActions.batchValidateAudio.title": "ตรวจสอบยืนยันทุกเทกในไฟล์นี้หรือไม่?",
-  "nav.workspaceActions.batchValidateAudio.description": {"forms":{"other":"เพิ่มการตรวจสอบยืนยันของคุณให้ {takes} เทกที่คุณยังไม่ได้รับรอง เสียงที่สร้างขึ้นจะถูกข้ามไป"},"countVar":"count"},
   "nav.workspaceActions.batchValidate.title": "ตรวจสอบยืนยันข้อความเป็นชุด",
   "nav.workspaceActions.batchValidate.willValidate": {"forms":{"other":"การดำเนินการนี้จะตรวจสอบ {count} เซลล์ที่เข้าเงื่อนไขในนามของคุณ ซึ่งเป็นข้อความที่บันทึกแล้วและคุณยังไม่ได้รับรอง"},"countVar":"count"},
   "nav.workspaceActions.batchValidate.nothingToValidate": "ขณะนี้ไม่มีรายการในไฟล์นี้ที่ตรวจสอบยืนยันเป็นชุดได้",

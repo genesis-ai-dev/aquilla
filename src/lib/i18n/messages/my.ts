@@ -176,8 +176,6 @@ export const my: Catalog = {
   "nav.workspaceActions.completeAll.confirmLabel": "အားလုံး မူကြမ်းဆွဲရန်",
   "nav.workspaceActions.batchValidate.label": "စာသားများကို အစုလိုက် အတည်ပြုရန်…",
   "nav.workspaceActions.batchValidateAudio.label": "အသံများကို အစုလိုက် အတည်ပြုရန်…",
-  "nav.workspaceActions.batchValidateAudio.title": "ဤဖိုင်ရှိ အသံသွင်းမှုအားလုံးကို အတည်ပြုမလား။",
-  "nav.workspaceActions.batchValidateAudio.description": {"forms":{"other":"သင် မအတည်ပြုရသေးသော အသံသွင်းမှု {takes} ခုတွင် သင်၏ အတည်ပြုချက်ကို ထည့်မည်။ ထုတ်လုပ်ထားသော အသံများကို ကျော်သွားမည်။"},"countVar":"count"},
   "nav.workspaceActions.batchValidate.title": "စာသားများကို အစုလိုက် အတည်ပြုရန်",
   "nav.workspaceActions.batchValidate.willValidate": {"forms":{"other":"၎င်းသည် သင်၏အမည်ဖြင့် အရည်အချင်းပြည့်မီသော ဆဲလ် {count} ခုကို စိစစ်မည် — သင် အတည်မပြုရသေးသော သိမ်းပြီးစာသားများ ဖြစ်သည်။"},"countVar":"count"},
   "nav.workspaceActions.batchValidate.nothingToValidate": "ဤဖိုင်တွင် ယခု အစုလိုက် အတည်ပြုနိုင်သည့် အရာ မရှိပါ။",

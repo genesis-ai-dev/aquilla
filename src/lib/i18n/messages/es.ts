@@ -174,8 +174,6 @@ export const es: Catalog = {
   "nav.workspaceActions.completeAll.confirmLabel": "Generar todos",
   "nav.workspaceActions.batchValidate.label": "Validar texto en lote…",
   "nav.workspaceActions.batchValidateAudio.label": "Validar audio en lote…",
-  "nav.workspaceActions.batchValidateAudio.title": "¿Validar todas las tomas del archivo?",
-  "nav.workspaceActions.batchValidateAudio.description": {"forms":{"one":"Se incluye tu validación en {takes} toma que todavía no has validado. Se omiten las voces generadas.","many":"Se incluye tu validación en {takes} tomas que todavía no has validado. Se omiten las voces generadas.","other":"Se incluye tu validación en {takes} tomas que todavía no has validado. Se omiten las voces generadas."},"countVar":"takes"},
   "nav.workspaceActions.batchValidate.title": "Validar texto en lote",
   "nav.workspaceActions.batchValidate.willValidate": {"forms":{"one":"Esto valida {count} celda elegible a tu nombre — texto guardado que todavía no has validado.","many":"Esto valida {count} celdas elegibles a tu nombre — texto guardado que todavía no has validado.","other":"Esto valida {count} celdas elegibles a tu nombre — texto guardado que todavía no has validado."},"countVar":"count"},
   "nav.workspaceActions.batchValidate.nothingToValidate": "Nada en este archivo se puede validar en lote por ahora.",

@@ -176,8 +176,6 @@ export const zh_Hant: Catalog = {
   "nav.workspaceActions.completeAll.confirmLabel": "全部草擬",
   "nav.workspaceActions.batchValidate.label": "批次驗證文字…",
   "nav.workspaceActions.batchValidateAudio.label": "批次驗證錄音…",
-  "nav.workspaceActions.batchValidateAudio.title": "要驗證此檔案中的所有錄音嗎？",
-  "nav.workspaceActions.batchValidateAudio.description": {"forms":{"other":"將為你尚未簽核的 {takes} 段錄音加上你的驗證。系統生成的語音會略過。"},"countVar":"count"},
   "nav.workspaceActions.batchValidate.title": "批次驗證文字",
   "nav.workspaceActions.batchValidate.willValidate": {"forms":{"other":"這會以你的名義驗證 {count} 個符合條件的單元格，也就是你已提交但尚未簽核的文字。"},"countVar":"count"},
   "nav.workspaceActions.batchValidate.nothingToValidate": "此檔案目前沒有可批次驗證的內容。",

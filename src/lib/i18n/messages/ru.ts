@@ -177,8 +177,6 @@ export const ru: Catalog = {
   "nav.workspaceActions.completeAll.confirmLabel": "Создать все",
   "nav.workspaceActions.batchValidate.label": "Пакетное подтверждение текста…",
   "nav.workspaceActions.batchValidateAudio.label": "Пакетное подтверждение аудио…",
-  "nav.workspaceActions.batchValidateAudio.title": "Подтвердить все дубли в этом файле?",
-  "nav.workspaceActions.batchValidateAudio.description": {"forms":{"one":"Добавляет ваше подтверждение к {takes} дублю, который вы ещё не подтвердили. Сгенерированные голоса пропускаются.","few":"Добавляет ваше подтверждение к {takes} дублям, которые вы ещё не подтвердили. Сгенерированные голоса пропускаются.","many":"Добавляет ваше подтверждение к {takes} дублям, которые вы ещё не подтвердили. Сгенерированные голоса пропускаются.","other":"Добавляет ваше подтверждение к {takes} дублям, которые вы ещё не подтвердили. Сгенерированные голоса пропускаются."},"countVar":"count"},
   "nav.workspaceActions.batchValidate.title": "Пакетное подтверждение текста",
   "nav.workspaceActions.batchValidate.willValidate": {"forms":{"one":"Будет подтверждена {count} подходящая ячейка под вашим именем — сохранённый текст, который вы ещё не подтвердили.","few":"Будут подтверждены {count} подходящие ячейки под вашим именем — сохранённый текст, который вы ещё не подтвердили.","many":"Будет подтверждено {count} подходящих ячеек под вашим именем — сохранённый текст, который вы ещё не подтвердили.","other":"Будет подтверждено {count} подходящей ячейки под вашим именем — сохранённый текст, который вы ещё не подтвердили."},"countVar":"count"},
   "nav.workspaceActions.batchValidate.nothingToValidate": "В этом файле сейчас нечего утверждать пакетно.",

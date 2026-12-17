@@ -176,8 +176,6 @@ export const ha: Catalog = {
   "nav.workspaceActions.completeAll.confirmLabel": "Ku yi daftarin duka",
   "nav.workspaceActions.batchValidate.label": "Ku tabbatar da rubutu da yawa…",
   "nav.workspaceActions.batchValidateAudio.label": "Ku tabbatar da sauti da yawa…",
-  "nav.workspaceActions.batchValidateAudio.title": "A tabbatar da kowace ɗauka a wannan fayil?",
-  "nav.workspaceActions.batchValidateAudio.description": {"forms":{"one":"Yana ƙara tabbatarwarku ga ɗauka {takes} da ba ku tabbatar da ita ba tukuna. An tsallake muryoyin da aka ƙirƙira.","other":"Yana ƙara tabbatarwarku ga ɗaukoki {takes} da ba ku tabbatar da su ba tukuna. An tsallake muryoyin da aka ƙirƙira."},"countVar":"takes"},
   "nav.workspaceActions.batchValidate.title": "Tabbatar da rubutu da yawa",
   "nav.workspaceActions.batchValidate.willValidate": {"forms":{"one":"Wannan yana tabbatar da ƙwaya {count} da ta dace a sunanku — rubutu da aka aikata da ba ku tabbatar da shi ba tukuna.","other":"Wannan yana tabbatar da ƙwayoyi {count} da suka dace a sunanku — rubutu da aka aikata da ba ku tabbatar da shi ba tukuna."},"countVar":"count"},
   "nav.workspaceActions.batchValidate.nothingToValidate": "Babu abin da za a iya tabbatarwa da yawa a wannan fayil a yanzu.",

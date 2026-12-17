@@ -170,8 +170,6 @@ export const fr: Catalog = {
   "nav.workspaceActions.completeAll.confirmLabel": "Tout ébaucher",
   "nav.workspaceActions.batchValidate.label": "Valider le texte en lot…",
   "nav.workspaceActions.batchValidateAudio.label": "Valider l'audio en lot…",
-  "nav.workspaceActions.batchValidateAudio.title": "Valider chaque prise de ce fichier ?",
-  "nav.workspaceActions.batchValidateAudio.description": {"forms":{"one":"Ajoute votre validation à {takes} prise que vous n'avez pas encore approuvée. Les voix générées sont ignorées.","many":"Ajoute votre validation à {takes} prises que vous n'avez pas encore approuvées. Les voix générées sont ignorées.","other":"Ajoute votre validation à {takes} prises que vous n'avez pas encore approuvées. Les voix générées sont ignorées."},"countVar":"count"},
   "nav.workspaceActions.batchValidate.title": "Valider le texte en lot",
   "nav.workspaceActions.batchValidate.willValidate": {"forms":{"one":"Cette action valide {count} cellule éligible en votre nom : du texte enregistré que vous n’avez pas encore validé.","many":"Cette action valide {count} de cellules éligibles en votre nom : du texte enregistré que vous n’avez pas encore validé.","other":"Cette action valide {count} cellules éligibles en votre nom : du texte enregistré que vous n’avez pas encore validé."},"countVar":"count"},
   "nav.workspaceActions.batchValidate.nothingToValidate": "Rien dans ce fichier ne peut être validé en lot pour le moment.",

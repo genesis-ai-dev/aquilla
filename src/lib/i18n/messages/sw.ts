@@ -176,8 +176,6 @@ export const sw: Catalog = {
   "nav.workspaceActions.completeAll.confirmLabel": "Tengeneza rasimu zote",
   "nav.workspaceActions.batchValidate.label": "Thibitisha maandishi kwa wingi…",
   "nav.workspaceActions.batchValidateAudio.label": "Thibitisha sauti kwa wingi…",
-  "nav.workspaceActions.batchValidateAudio.title": "Thibitisha kila toleo katika faili hii?",
-  "nav.workspaceActions.batchValidateAudio.description": {"forms":{"one":"Inaongeza uthibitishaji wako kwa toleo {takes} ambalo bado hujalithibitisha. Sauti zilizotengenezwa zinarukwa.","other":"Inaongeza uthibitishaji wako kwa matoleo {takes} ambayo bado hujayathibitisha. Sauti zilizotengenezwa zinarukwa."},"countVar":"takes"},
   "nav.workspaceActions.batchValidate.title": "Thibitisha maandishi kwa wingi",
   "nav.workspaceActions.batchValidate.willValidate": {"forms":{"one":"Hatua hii inathibitisha kwa jina lako seli {count} inayostahiki — maandishi yaliyohifadhiwa ambayo bado hujayathibitisha.","other":"Hatua hii inathibitisha kwa jina lako seli {count} zinazostahiki — maandishi yaliyohifadhiwa ambayo bado hujayathibitisha."},"countVar":"count"},
   "nav.workspaceActions.batchValidate.nothingToValidate": "Hakuna chochote katika faili hii kinachoweza kuthibitishwa kwa wingi kwa sasa.",

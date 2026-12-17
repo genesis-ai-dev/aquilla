@@ -176,8 +176,6 @@ export const ur: Catalog = {
   "nav.workspaceActions.completeAll.confirmLabel": "سب کے مسودے",
   "nav.workspaceActions.batchValidate.label": "متن کی اجتماعی تصدیق…",
   "nav.workspaceActions.batchValidateAudio.label": "آڈیو کی اجتماعی تصدیق…",
-  "nav.workspaceActions.batchValidateAudio.title": "اس فائل کے ہر ٹیک کی تصدیق کریں؟",
-  "nav.workspaceActions.batchValidateAudio.description": {"forms":{"one":"آپ کی تصدیق اس {takes} ٹیک پر لگتی ہے جس کی آپ نے ابھی تصدیق نہیں کی۔ تیار شدہ آوازیں چھوڑ دی جاتی ہیں۔","other":"آپ کی تصدیق ان {takes} ٹیکوں پر لگتی ہے جن کی آپ نے ابھی تصدیق نہیں کی۔ تیار شدہ آوازیں چھوڑ دی جاتی ہیں۔"},"countVar":"takes"},
   "nav.workspaceActions.batchValidate.title": "متن کی اجتماعی تصدیق",
   "nav.workspaceActions.batchValidate.willValidate": {"forms":{"one":"اس سے آپ کے نام پر {count} اہل خانے کی تصدیق ہوتی ہے — وہ محفوظ متن جس کی آپ نے ابھی تصدیق نہیں کی۔","other":"اس سے آپ کے نام پر {count} اہل خانوں کی تصدیق ہوتی ہے — وہ محفوظ متن جس کی آپ نے ابھی تصدیق نہیں کی۔"},"countVar":"count"},
   "nav.workspaceActions.batchValidate.nothingToValidate": "اس فائل میں ابھی کچھ بھی اجتماعی تصدیق کے قابل نہیں۔",

@@ -33,6 +33,9 @@ describe("neon-target hands the backfill its flags", () => {
       .toEqual(["scripts/neon-backfill-book-codes.ts", "--apply", "--verbose"])
     expect(childArgs("backfill-file-kinds", ["--only", "47", "--apply"]))
       .toEqual(["scripts/neon-backfill-file-kinds.ts", "--only", "47", "--apply"])
+    // The Codex migration repair's --apply is its write gate, like the backfills'.
+    expect(childArgs("repair-codex-migration", ["--only", "47", "--apply"]))
+      .toEqual(["scripts/neon-repair-codex-migration.ts", "--only", "47", "--apply"])
     // AQU-1240: the lane backfill takes --apply / --project / --limit the same way.
     expect(childArgs("backfill-lanes", ["--apply", "--project", "p1", "--limit", "5"]))
       .toEqual(["scripts/neon-backfill-lanes.ts", "--apply", "--project", "p1", "--limit", "5"])

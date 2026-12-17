@@ -74,12 +74,14 @@ function useKeyboardShown() {
 }
 
 /** [top of the band in %, blur intensity]: a gentle ramp from nothing at the top to full at the bottom. */
+// Android's blur view (Dimezis BlurView) always lays a faint grain over its blur, whatever the intensity, so the top of
+// the first band is a small step in grain; it starts where the tint above it is already ~55%, which hides that step.
 const BLUR_STEPS: readonly (readonly [number, number])[] = [
-  [15, 1],
-  [35, 3],
-  [55, 7],
-  [72, 11],
-  [86, 14],
+  [30, 2],
+  [46, 4],
+  [61, 7],
+  [75, 11],
+  [88, 14],
 ]
 // Five bands, not more: each is a live blur, and weak phones pay for every one.
 
@@ -110,9 +112,9 @@ function BottomBlur({ target }: { target: Target }) {
         <Defs>
           <LinearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
             <Stop offset="0" stopColor={background} stopOpacity={0} />
-            <Stop offset="0.35" stopColor={background} stopOpacity={0.25} />
-            <Stop offset="0.7" stopColor={background} stopOpacity={0.5} />
-            <Stop offset="1" stopColor={background} stopOpacity={0.55} />
+            <Stop offset="0.3" stopColor={background} stopOpacity={0.55} />
+            <Stop offset="0.65" stopColor={background} stopOpacity={0.6} />
+            <Stop offset="1" stopColor={background} stopOpacity={0.65} />
           </LinearGradient>
         </Defs>
         <Rect x="0" y="0" width="100%" height="100%" fill="url(#fade)" />

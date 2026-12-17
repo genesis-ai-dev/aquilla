@@ -43,8 +43,9 @@ export default function Members() {
   const x = admin.project(projectId)
   const project = session.projectById(projectId)
   useEffect(() => {
-    void admin.load(projectId, { invites: lead })
-  }, [admin, projectId, lead])
+    // Asks again when the connection comes back (a page opened offline would otherwise wait forever)
+    if (session.canReach) void admin.load(projectId, { invites: lead })
+  }, [admin, projectId, lead, session.canReach])
   const members = (x.members ?? []).filter((m) => (only === 'everyone' || m.role === only) && (!q || `${m.username} ${m.email ?? ''}`.toLowerCase().includes(q.toLowerCase())))
   const notLead = `Project leads and above. You are ${ROLE_NAME[mine].toLowerCase()} here.`
   const open = (step: Step, extra: { userId?: string; token?: string } = {}) => {
@@ -92,7 +93,8 @@ export default function Members() {
       </Group>
       {x.membersError ? <Hint>{x.membersError}</Hint> : null}
       {/* Rows shaped like people until the list comes; never "no people" before it has */}
-      {!x.members && !x.membersError && session.canReach ? <RowsSkeleton rows={4} /> : null}
+      {admin.error && !x.members ? <Hint>{admin.error}</Hint> : null}
+      {!x.members && !x.membersError && !admin.error && session.canReach ? <RowsSkeleton rows={4} /> : null}
       {!x.members && !x.membersError && !session.canReach ? <Hint>Offline: the list shows once this phone has been online here.</Hint> : null}
       {members.length ? (
         <ListGroup>

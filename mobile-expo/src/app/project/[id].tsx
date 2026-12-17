@@ -149,7 +149,13 @@ export default function Project() {
       ) : null}
       {store && files.length === 0 ? <Hint>This project has no files yet.</Hint> : null}
       {/* The file list until the project is open on this phone (a download shows its own card) */}
-      {!store && !(open.kind === 'failed' && open.projectId === id) && !(open.kind === 'downloading' && open.projectId === id) ? <RowsSkeleton rows={4} /> : null}
+      {!store && (open.kind === 'none' || (open.kind === 'open' && open.projectId === id)) ? <RowsSkeleton rows={4} /> : null}
+      {/* Another project was opened over this page: its files come back with one tap, not an endless skeleton */}
+      {open.kind !== 'none' && open.projectId !== id ? (
+        <Button variant="secondary" onPress={() => void session.openProject(id)}>
+          Open this project’s files
+        </Button>
+      ) : null}
     </View>
   )
 

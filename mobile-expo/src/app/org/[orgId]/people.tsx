@@ -121,9 +121,9 @@ export default function OrgPeople() {
             <View className="px-4">
               <RowsSkeleton rows={4} />
             </View>
-          ) : (
-            <Text className="px-4 py-2 font-sans text-sm leading-5 text-muted">{!members.data && members.error ? members.error : 'Nobody matches.'}</Text>
-          )
+          ) : members.data ? (
+            <Text className="px-4 py-2 font-sans text-sm leading-5 text-muted">Nobody matches.</Text>
+          ) : null
         }
       />
       {/* Give access sits in the thumb zone */}

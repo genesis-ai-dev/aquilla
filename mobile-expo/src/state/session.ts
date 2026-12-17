@@ -87,6 +87,8 @@ type Persisted = {
   /** When the server last answered with the assignments, and with the Inbox (notices and invitations). */
   assignmentsAt?: number
   noticesAt?: number
+  /** Set once the markers above were filled in from an older save */
+  listMarks?: 1
 }
 
 /**
@@ -184,10 +186,13 @@ export class SessionStore {
       ...saved,
       prefs: { ...defaultPrefs, ...saved.prefs },
     }
-    // Saved by a build before these existed: the lists it kept came with the rest
-    if (this.p.listsAt !== undefined) {
-      this.p.assignmentsAt ??= this.p.listsAt
-      this.p.noticesAt ??= this.p.listsAt
+    // Saved by a build before these existed: the lists it kept came with the rest (once; later saves keep their own)
+    if (this.p.listMarks === undefined) {
+      if (this.p.listsAt !== undefined) {
+        this.p.assignmentsAt ??= this.p.listsAt
+        this.p.noticesAt ??= this.p.listsAt
+      }
+      this.p.listMarks = 1
     }
     const s = this.p.session
     this.server = s ? makeServer({ identity: s.server === 'sample' ? undefined : s.server, sync: s.syncBase, sample: s.server === 'sample' }) : new SampleServer()
@@ -297,11 +302,15 @@ export class SessionStore {
   }
   /** A round of reading the lists has ended since the app opened (answered or not). */
   private refreshedOnce = false
+  /** Bumped when another person signs in, so a round started for the last one doesn't write into theirs. */
+  private sessionGen = 0
   /** Known once the server has answered (ever, for this account); offline, or failed once a round ended without it. */
   private listStateOf(at: number | undefined): ListState {
     if (at !== undefined) return 'known'
     if (!this.canReach) return 'offline'
-    return this.isRefreshing || !this.refreshedOnce ? 'loading' : 'failed'
+    // Once a round has ended without it, later rounds (the timer, coming back online) keep saying so instead of
+    // flickering back to skeletons every time; a pull-to-refresh shows its own spinner
+    return this.refreshedOnce ? 'failed' : 'loading'
   }
   /** Organizations and projects (Home's header and project cards, the organization page). */
   get listsState(): ListState {
@@ -444,7 +453,11 @@ export class SessionStore {
       // Another person on this phone: their lists, not the last person's
       this.closeProject()
       this.p = { ...this.p, orgs: [], projects: [], notices: [], readNotices: [], deletedNotices: [], assignments: [], invitations: [], recent: [], kept: {}, orgId: undefined, listsAt: undefined, assignmentsAt: undefined, noticesAt: undefined }
+      this.refreshedOnce = false
+      this.sessionGen++
     }
+    // A round still running belongs to the last sign-in: ask again once it ends
+    if (this.isRefreshing) this.refreshAgain = true
     this.save()
     this.emit()
     void this.refresh()
@@ -471,10 +484,12 @@ export class SessionStore {
     }
     this.isRefreshing = true
     this.emit()
+    const gen = this.sessionGen
     try {
       await this.server.refresh()
       this.keepToken()
       const [orgs, projects] = await Promise.all([this.server.listOrgs(), this.server.listProjects()])
+      if (gen !== this.sessionGen) return
       this.p.orgs = orgs
       this.p.projects = projects
       if (!orgs.some((o) => o.id === this.p.orgId)) this.p.orgId = (orgs.find((o) => !o.personal) ?? orgs[0])?.id
@@ -490,6 +505,7 @@ export class SessionStore {
         this.server.assignments().catch(() => ((assignedOk = false), this.p.assignments)),
         this.server.invitations().catch(() => ((inboxOk = false), this.p.invitations)),
       ])
+      if (gen !== this.sessionGen) return
       this.p.notices = notices
       this.p.assignments = assignments
       this.p.invitations = invitations
@@ -498,6 +514,7 @@ export class SessionStore {
       this.save()
       for (const p of this.orgProjects().slice(0, 12)) void this.loadProgress(p.id)
     } catch (e) {
+      if (gen !== this.sessionGen) return
       if (e instanceof ServerError && e.kind === 'auth') {
         this.listError = 'Your session ended. Sign in again; nothing on this phone is lost.'
       } else {
@@ -505,7 +522,7 @@ export class SessionStore {
       }
     } finally {
       this.isRefreshing = false
-      this.refreshedOnce = true
+      if (gen === this.sessionGen) this.refreshedOnce = true
       this.emit()
       if (this.refreshAgain) {
         this.refreshAgain = false

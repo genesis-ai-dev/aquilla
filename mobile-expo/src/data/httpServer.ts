@@ -286,12 +286,14 @@ export class HttpServer implements AppServer {
     const projects = (await this.listProjects()).filter((p) => !p.archived).slice(0, 12)
     const out: Notice[] = []
     const me = this.username.toLowerCase()
+    let failed = 0
     await Promise.all(
       projects.map(async (p) => {
         let comments: CommentRecord[] = []
         try {
           comments = await this.comments(p.id)
         } catch {
+          failed++
           return
         }
         const mine = new Set(comments.filter((c) => c.authorId === me || (c.authorLabel ?? '').toLowerCase() === me).map((c) => c.commentId))
@@ -315,6 +317,8 @@ export class HttpServer implements AppServer {
         }
       }),
     )
+    // Nothing found while some projects didn't answer is not "all caught up"
+    if (failed > 0 && out.length === 0) throw new Error('The inbox did not load')
     return out.sort((a, b) => b.at - a.at).slice(0, 200)
   }
 
@@ -322,9 +326,10 @@ export class HttpServer implements AppServer {
   async assignments(): Promise<Assignment[]> {
     const orgs = await this.listOrgs()
     const out: Assignment[] = []
+    let failed = 0
     await Promise.all(
       orgs.map(async (o) => {
-        const mine = await this.org.mine(o.id).catch(() => [])
+        const mine = await this.org.mine(o.id).catch(() => (failed++, []))
         for (const a of mine) {
           const left = a.total - a.done
           out.push({
@@ -339,6 +344,8 @@ export class HttpServer implements AppServer {
         }
       }),
     )
+    // Nothing found while some organizations didn't answer is not "nothing assigned"
+    if (failed > 0 && out.length === 0) throw new Error('Assignments did not load')
     return out
   }
 

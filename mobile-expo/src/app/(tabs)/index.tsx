@@ -194,14 +194,14 @@ export default function Home() {
       {!ql ? (
         <View className="gap-2">
           <SectionHead title="Assigned to you" action={assigned.length > 2 ? `All ${assigned.length}` : undefined} onAction={() => sheets.assigned.current?.present()} />
-          {session.assignmentsState !== 'known' ? (
-            session.assignmentsState === 'loading' ? <RowsSkeleton rows={2} /> : <ListStateLine state={session.assignmentsState} what="Assignments" />
-          ) : assigned.length ? (
+          {assigned.length ? (
             <Group>
               {assigned.slice(0, 2).map((a) => (
                 <Row key={a.id} icon={WHAT_ICON[a.what]} badge={WHAT_TONE[a.what]} title={a.title} sub={a.sub} next onPress={() => go(a.to)} />
               ))}
             </Group>
+          ) : session.assignmentsState !== 'known' ? (
+            session.assignmentsState === 'loading' ? <RowsSkeleton rows={2} /> : <ListStateLine state={session.assignmentsState} what="Assignments" />
           ) : (
             <Hint>{`Nothing is assigned to you in ${show === 'all' ? 'any organization' : (org?.name ?? 'this organization')}.`}</Hint>
           )}

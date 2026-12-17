@@ -68,8 +68,8 @@ export function ProjectCardSkeleton({ inset = true }: { inset?: boolean }) {
 }
 
 /** Offline or failed, before the list ever came: one plain line. Nothing while loading or known. */
-export function ListStateLine({ state, what }: { state: ListState; what: string }) {
+export function ListStateLine({ state, what, pull = true }: { state: ListState; what: string; pull?: boolean }) {
   if (state === 'offline') return <Text className="px-4 py-2 font-sans text-sm leading-5 text-muted">{`${what} show when you’re back online.`}</Text>
-  if (state === 'failed') return <Text className="px-4 py-2 font-sans text-sm leading-5 text-muted">{`${what} didn’t load. Pull down to try again.`}</Text>
+  if (state === 'failed') return <Text className="px-4 py-2 font-sans text-sm leading-5 text-muted">{`${what} didn’t load.${pull ? ' Pull down to try again.' : ''}`}</Text>
   return null
 }

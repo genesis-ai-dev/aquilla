@@ -70,7 +70,7 @@ export default function Organization() {
           ))}
         </Tabs.List>
       </Tabs>
-      {tab === 'overview' ? <Overview orgId={id} members={members.data} work={work.data} workError={work.error} /> : null}
+      {tab === 'overview' ? <Overview orgId={id} members={members.data} membersLoading={members.loading} membersError={members.error} work={work.data} workError={work.error} /> : null}
       {tab === 'comments' ? <OrgComments orgId={id} /> : null}
       {tab === 'mine' ? <Mine orgId={id} /> : null}
       {tab === 'archived' ? <Archived orgId={id} /> : null}
@@ -88,7 +88,21 @@ function Big({ value, label, tone }: { value?: string; label: string; tone?: 'te
   )
 }
 
-function Overview({ orgId, members, work, workError }: { orgId: string; members?: OrgMember[]; work?: OrgWork[]; workError?: string }) {
+function Overview({
+  orgId,
+  members,
+  membersLoading,
+  membersError,
+  work,
+  workError,
+}: {
+  orgId: string
+  members?: OrgMember[]
+  membersLoading: boolean
+  membersError?: string
+  work?: OrgWork[]
+  workError?: string
+}) {
   const session = useSession()
   const router = useRouter()
   const projects = session.orgProjects(orgId)
@@ -159,7 +173,7 @@ function Overview({ orgId, members, work, workError }: { orgId: string; members?
           <Row key={x.id} title={x.name} sub={projectLine(x, session.filesOf(x.id), work ?? [], now, session.numbersOf(x.id), session.canReach)} next onPress={() => router.push({ pathname: '/project/[id]', params: { id: x.id } })} />
         ))}
       </Group>
-      {projects.length === 0 ? (session.listsState === 'known' ? <Hint>No projects yet.</Hint> : session.listsState === 'loading' ? <RowsSkeleton rows={2} icon={false} /> : <ListStateLine state={session.listsState} what="Projects" />) : null}
+      {projects.length === 0 ? (session.listsState === 'known' ? <Hint>No projects yet.</Hint> : session.listsState === 'loading' ? <RowsSkeleton rows={2} icon={false} /> : <ListStateLine state={session.listsState} what="Projects" pull={false} />) : null}
 
       <Group label="Team workload">
         {(members ?? []).map((m) => {
@@ -174,7 +188,8 @@ function Overview({ orgId, members, work, workError }: { orgId: string; members?
         </Group>
       ) : null}
       {workError ? <Hint>{workError}</Hint> : null}
-      {!members && !workError ? <RowsSkeleton rows={3} icon={false} /> : null}
+      {!members && membersError ? <Hint>{membersError}</Hint> : null}
+      {!members && membersLoading ? <RowsSkeleton rows={3} icon={false} /> : null}
       <NewProjectSheet sheetRef={newProject} orgId={orgId} />
       <AssignSheet sheetRef={assign} orgId={orgId} />
       <Group label="Usage this month">

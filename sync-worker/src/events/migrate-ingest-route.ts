@@ -39,6 +39,7 @@ import type { EventKind } from './types'
 import { isAuthorizedAdminBearer } from '../lib/admin-auth'
 import { dataTargetTagsFromEvents, ensureProjectLanes } from '../../../db/shared/lanes'
 import { linkTeamsToLaneStmts } from '../../../db/shared/lane-grants'
+import { decideLaneRepair, type LaneRow } from '../../../src/lib/migrate/lane-fill'
 
 // Keep each ingest transaction short so it commits and releases its locks
 // quickly — large batches hold a write transaction open longer and serialise
@@ -334,10 +335,20 @@ export async function handleMigrateIngestRequest(
     const laneLanguages = laneLanguagesOf(body)
     const dataTargetTags = dataTargetTagsFromEvents(body.events)
     if (laneLanguages?.target && !dataTargetTags.includes('')) dataTargetTags.push('')
-    await ensureProjectLanes(db, body.projectId, {
-      ...(laneLanguages ? { languages: laneLanguages } : {}),
-      dataTargetTags,
-    })
+    await ensureProjectLanes(db, body.projectId, { dataTargetTags })
+    // Then the languages, by the one-time repair's rules (src/lib/migrate/lane-fill):
+    // only a blank lane is filled, and never with a name another lane already
+    // has — a lane a person named or gave a language keeps it.
+    if (laneLanguages) {
+      const lanes = (
+        await db
+          .prepare(`SELECT id, role, language, name, legacy_tag FROM lanes WHERE project_id = ?`)
+          .bind(body.projectId)
+          .all<LaneRow>()
+      ).results ?? []
+      const { asks } = decideLaneRepair(lanes, laneLanguages)
+      if (asks.length > 0) await ensureProjectLanes(db, body.projectId, { lanes: asks })
+    }
     // AQU-2355: a lane created later reaches nobody below Maintainer, and a
     // team attachment lists its lanes. Codex attaches each project to its
     // GitLab team before the sweep creates the lanes, so the import names that

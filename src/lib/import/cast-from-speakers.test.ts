@@ -68,16 +68,23 @@ describe("buildCastAdditions", () => {
     expect(write.castAssignments).toMatchObject({ "character:NARRATOR": narrator.id, c2: narrator.id })
   })
 
-  it("keeps the first voice when the library already holds a case-only twin", () => {
+  it("a voice with exactly the speaker's name wins over a case-only twin, so an earlier migration's NARRATOR keeps its lines", () => {
+    // Migrated before case-blind matching: the project has its own "NARRATOR"
+    // voice, which someone may have set up. A re-sweep must not move its lines.
     const existing: ProjectTtsSettings = {
       voices: [
         { id: "v-narrator", name: "Narrator", color: "#000" },
         { id: "v-shout", name: "NARRATOR", color: "#111" },
       ],
     }
-    const result = buildCastAdditions([{ cellId: "c1", speaker: "NARRATOR" }], existing, () => "x")
+    const result = buildCastAdditions(
+      [{ cellId: "c1", speaker: "NARRATOR" }, { cellId: "c2", speaker: "narrator" }],
+      existing,
+      () => "x",
+    )
     expect(result.voices.map((v) => v.id)).toEqual(["v-narrator", "v-shout"])
-    expect(result.castAssignments).toEqual({ c1: "v-narrator" })
+    // No exact match for "narrator": the first case-only match (the built-in) wins.
+    expect(result.castAssignments).toEqual({ c1: "v-shout", c2: "v-narrator" })
   })
 })
 

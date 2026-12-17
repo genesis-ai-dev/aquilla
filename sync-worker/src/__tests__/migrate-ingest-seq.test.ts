@@ -561,6 +561,23 @@ describe("migrate-ingest seq pre-allocation (AQU-1005)", () => {
       ])
     })
 
+    it("leaves the default lane blank when a person already has a lane called that, and keeps a lane a person named", async () => {
+      await handleMigrateIngestRequest(ingestRequest([fileCreate, cellCreate("s1", "cell-1", "Hello"), commit]), env())
+      // A lead added a "French" lane by hand and named the source lane.
+      await t.pg.query(
+        `INSERT INTO lanes (id, project_id, role, language, legacy_tag, position) VALUES ('fr000001', $1, 'target', 'French', 'French', 5)`,
+        [PROJECT],
+      )
+      await t.pg.query(`UPDATE lanes SET name = 'Studio script' WHERE project_id=$1 AND role='source'`, [PROJECT])
+      const res = await handleMigrateIngestRequest(ingestRequest([cellCreate("s2", "cell-2", "More")], { laneLanguages }), env())
+      expect(res?.status).toBe(200)
+      expect((await lanes()).map((l) => ({ ...l, language: l.language ?? "" }))).toEqual([
+        { role: "source", legacy_tag: null, language: "" },
+        { role: "target", legacy_tag: "", language: "" },
+        { role: "target", legacy_tag: "French", language: "French" },
+      ])
+    })
+
     it("without laneLanguages, lanes are made exactly as before", async () => {
       await handleMigrateIngestRequest(ingestRequest([fileCreate]), env())
       expect(await lanes()).toEqual([{ role: "source", legacy_tag: null, language: "" }])

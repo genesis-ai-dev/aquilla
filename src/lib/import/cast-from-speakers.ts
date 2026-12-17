@@ -1,5 +1,5 @@
 import type { CharacterResolution, ProjectTtsSettings, Voice } from "@/lib/parsers/types"
-import { VOICE_PALETTE, getVoiceLibrary } from "@/lib/audio/voices"
+import { VOICE_PALETTE, getVoiceLibrary, voiceLookup } from "@/lib/audio/voices"
 import { buildCharacterCastWrite, type CharacterCastWrite } from "@/lib/audio/character-cast"
 
 export interface SpeakerAssignment {
@@ -92,10 +92,10 @@ export function castLikeSpeakers(pairs: readonly SpeakerAssignment[]): SpeakerAs
 /**
  * Given parsed (cellId, speaker) pairs and the current settings, mint one Voice
  * per *new* distinct speaker name (trimmed) and build the cellId→voiceId
- * assignment map. Names already in the cast are reused, matched without regard
- * to case: subtitle scripts write speakers in capitals, so a "NARRATOR" label
- * joins the built-in "Narrator" preset instead of minting a second narrator
- * beside it. A new voice keeps the label as written. `mintId` is injected for
+ * assignment map. Names already in the cast are reused (see `voiceLookup`):
+ * subtitle scripts write speakers in capitals, so a "NARRATOR" label joins the
+ * built-in "Narrator" preset instead of minting a second narrator beside it,
+ * unless the project already has a voice named exactly "NARRATOR". A new voice keeps the label as written. `mintId` is injected for
  * testability (production passes uuidv7).
  *
  * Seeds the voice list from `getVoiceLibrary(settings)` so that a project that
@@ -108,22 +108,18 @@ export function buildCastAdditions(
   mintId: () => string,
 ): CastAdditions {
   const voices: Voice[] = [...getVoiceLibrary(settings)]
-  const key = (name: string) => name.trim().toLowerCase()
-  const byName = new Map<string, string>() // lower-cased name → voiceId
-  // First voice wins a case-only clash, so the built-in preset (library[0])
-  // keeps the name over a later "NARRATOR" someone already added.
-  for (const v of voices) if (!byName.has(key(v.name))) byName.set(key(v.name), v.id)
+  const lookup = voiceLookup(voices)
 
   const castAssignments: Record<string, string> = {}
   for (const { cellId, speaker } of pairs) {
     const name = speaker?.trim()
     if (!name) continue
-    let voiceId = byName.get(key(name))
+    let voiceId = lookup.get(name)
     if (!voiceId) {
       voiceId = mintId()
       const color = VOICE_PALETTE[voices.length % VOICE_PALETTE.length]
       voices.push({ id: voiceId, name, color })
-      byName.set(key(name), voiceId)
+      lookup.add(name, voiceId)
     }
     castAssignments[cellId] = voiceId
   }

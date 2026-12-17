@@ -170,8 +170,6 @@ export const id: Catalog = {
   "nav.workspaceActions.completeAll.confirmLabel": "Buat draf semua",
   "nav.workspaceActions.batchValidate.label": "Validasi teks sekaligus…",
   "nav.workspaceActions.batchValidateAudio.label": "Validasi audio sekaligus…",
-  "nav.workspaceActions.batchValidateAudio.title": "Validasi semua take di berkas ini?",
-  "nav.workspaceActions.batchValidateAudio.description": {"forms":{"other":"Menambahkan validasi Anda pada {takes} take yang belum Anda setujui. Suara buatan dilewati."},"countVar":"count"},
   "nav.workspaceActions.batchValidate.title": "Validasi teks sekaligus",
   "nav.workspaceActions.batchValidate.willValidate": {"forms":{"other":"Tindakan ini memvalidasi {count} sel yang memenuhi syarat atas nama Anda — teks tersimpan yang belum Anda setujui."},"countVar":"count"},
   "nav.workspaceActions.batchValidate.nothingToValidate": "Saat ini tidak ada yang dapat divalidasi sekaligus di berkas ini.",

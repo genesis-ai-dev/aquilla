@@ -175,8 +175,6 @@ export const pt: Catalog = {
   "nav.workspaceActions.completeAll.confirmLabel": "Gerar todos",
   "nav.workspaceActions.batchValidate.label": "Validar texto em lote…",
   "nav.workspaceActions.batchValidateAudio.label": "Validar áudio em lote…",
-  "nav.workspaceActions.batchValidateAudio.title": "Validar todas as tomadas do arquivo?",
-  "nav.workspaceActions.batchValidateAudio.description": {"forms":{"one":"Sua validação é adicionada a {takes} tomada que você ainda não validou. As vozes geradas são ignoradas.","many":"Sua validação é adicionada a {takes} tomadas que você ainda não validou. As vozes geradas são ignoradas.","other":"Sua validação é adicionada a {takes} tomadas que você ainda não validou. As vozes geradas são ignoradas."},"countVar":"takes"},
   "nav.workspaceActions.batchValidate.title": "Validar texto em lote",
   "nav.workspaceActions.batchValidate.willValidate": {"forms":{"one":"Isso valida {count} célula elegível em seu nome — texto salvo que você ainda não validou.","many":"Isso valida {count} células elegíveis em seu nome — texto salvo que você ainda não validou.","other":"Isso valida {count} células elegíveis em seu nome — texto salvo que você ainda não validou."},"countVar":"count"},
   "nav.workspaceActions.batchValidate.nothingToValidate": "Nada neste arquivo pode ser validado em lote agora.",

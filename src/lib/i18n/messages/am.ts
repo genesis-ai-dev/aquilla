@@ -176,8 +176,6 @@ export const am: Catalog = {
   "nav.workspaceActions.completeAll.confirmLabel": "ሁሉንም ረቂቅ ያዘጋጁ",
   "nav.workspaceActions.batchValidate.label": "ጽሑፍን በጅምላ ያረጋግጡ…",
   "nav.workspaceActions.batchValidateAudio.label": "ድምጽን በጅምላ ያረጋግጡ…",
-  "nav.workspaceActions.batchValidateAudio.title": "በዚህ ፋይል ውስጥ ያለውን እያንዳንዱን ቀረጻ ያረጋግጡ?",
-  "nav.workspaceActions.batchValidateAudio.description": {"forms":{"one":"እስካሁን ባላረጋገጡት {takes} ቀረጻ ላይ ማረጋገጫዎን ይጨምራል። የተፈጠሩ ድምጾች ይታለፋሉ።","other":"እስካሁን ባላረጋገጡት {takes} ቀረጻዎች ላይ ማረጋገጫዎን ይጨምራል። የተፈጠሩ ድምጾች ይታለፋሉ።"},"countVar":"takes"},
   "nav.workspaceActions.batchValidate.title": "ጽሑፍን በጅምላ ያረጋግጡ",
   "nav.workspaceActions.batchValidate.willValidate": {"forms":{"one":"ይህ በስምዎ {count} ብቁ ሕዋስ ያረጋግጣል — እስካሁን ያላረጋገጡት የተቀመጠ ጽሑፍ።","other":"ይህ በስምዎ {count} ብቁ ሕዋሳት ያረጋግጣል — እስካሁን ያላረጋገጡት የተቀመጠ ጽሑፍ።"},"countVar":"count"},
   "nav.workspaceActions.batchValidate.nothingToValidate": "በዚህ ፋይል ውስጥ አሁን በጅምላ ሊረጋገጥ የሚችል ነገር የለም።",

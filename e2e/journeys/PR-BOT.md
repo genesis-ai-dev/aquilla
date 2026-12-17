@@ -422,7 +422,14 @@ To put a comment on a cell:
    `New thread`; `Leave a comment…` is only the placeholder. **Post** is an
    icon button, disabled until there is text.
 4. The comment shows in the panel, and the row gains a badge that stays
-   without a hover. The project's list is `/project/<projectId>/comments`.
+   without a hover. Both appear before the comment has reached the server.
+5. Wait for `Synced` in the header before you load another page. The
+   project's list, `/project/<projectId>/comments`, reads the server once as
+   it opens. Open it while the header still says `Queued 2` and it lacks
+   those two comments, and goes on lacking them after the header turns to
+   `Synced`. A second walk of PR 2410 saw one comment of three this way, and
+   ran out of time on it. If the list is short, press its **Refresh** button
+   before you judge it.
 
 In Playwright, for the first three rows:
 
@@ -437,6 +444,7 @@ for (let i = 0; i < 3; i++) {
   await drawer.getByRole('button', { name: 'Post', exact: true }).click()
   await drawer.getByText(`walk comment ${i + 1}`, { exact: true }).waitFor()
 }
+await page.getByText('Synced', { exact: true }).first().waitFor()
 ```
 
 **List buttons by accessible name, never by their text.** The row's buttons

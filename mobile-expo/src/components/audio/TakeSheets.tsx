@@ -5,7 +5,7 @@
 
 import type { BottomSheetRef } from 'heroui-native'
 import { Button, Tabs, TextField, Input } from 'heroui-native'
-import { AudioLines, BookMarked, Check, CheckCheck, CircleAlert, Headphones, Bell, ArrowRightToLine, Lock, Mic, Pause, Pencil, Play, Scissors, Sparkles, TextQuote, Timer, Trash2, TriangleAlert, Upload, UserCheck, WandSparkles } from 'lucide-react-native'
+import { AudioLines, BookMarked, Check, CheckCheck, CircleAlert, Headphones, Bell, ArrowRightToLine, Lock, Mic, Pause, Pencil, Play, Scissors, TextQuote, Timer, Trash2, TriangleAlert, Upload } from 'lucide-react-native'
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 import { useRouter } from 'expo-router'
@@ -223,7 +223,6 @@ function TakeStep({ sheetRef, takeId, onBack, onRename, close }: { sheetRef: She
   }
   const who = take.by === 'ai' ? 'AI voice' : (store.person(take.by)?.name ?? take.by)
   const plays = audio.playing(take.lineId)?.id === take.id
-  const later = (what: string) => () => notify(`${what} runs on the server and comes with the AI and Voices work.`)
   const mine = audio.approvedByMe(take)
   return (
     <Sheet sheetRef={sheetRef} detents={[0.7, 1]} title={take.name} sub={`${who} · ${shortDate(take.at)} · ${playedLength(take).toFixed(1)} s`} onBack={onBack}>
@@ -281,9 +280,8 @@ function TakeStep({ sheetRef, takeId, onBack, onRename, close }: { sheetRef: She
       </Group>
       {audio.canRecord ? (
         <Group label="More">
-          <Row icon={Sparkles} title="Make the AI voice again" onPress={later('Making the AI voice again')} />
-          <Row icon={WandSparkles} title="Change into another voice" onPress={later('Changing the voice')} />
-          <Row icon={AudioLines} title="Remove background noise" sub="Adds a cleaned copy; the original stays" onPress={later('Removing noise')} />
+          {/* Making the AI voice again, changing the voice, removing noise and training a voice are hidden until the
+              phone can run them (q315) */}
           <Row
             icon={BookMarked}
             title="Keep in the Library"
@@ -296,7 +294,6 @@ function TakeStep({ sheetRef, takeId, onBack, onRename, close }: { sheetRef: She
               }
             }}
           />
-          {take.by !== 'ai' ? <Row icon={UserCheck} title="Train a voice from this" onPress={later('Training a voice')} /> : null}
           <Row
             icon={Trash2}
             tone="danger"

@@ -12,7 +12,7 @@
 
 import { useRouter } from 'expo-router'
 import { Button, Input, Label, ListGroup, TextField, type BottomSheetRef } from 'heroui-native'
-import { BookOpen, Check, ChevronDown, ChevronUp, FileText, Gauge, Languages, MapPin, Mic, Pause, Pencil, Play, Plus, RotateCcw, Sparkles, Square, Trash2, Upload, AudioLines, Wand2 } from 'lucide-react-native'
+import { BookOpen, Check, ChevronDown, ChevronUp, Gauge, Languages, MapPin, Mic, Pause, Pencil, Play, Plus, RotateCcw, Square, Trash2, Upload, AudioLines, Wand2 } from 'lucide-react-native'
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type RefObject } from 'react'
 import { Text, View } from 'react-native'
 import { clock, lengthLimitSec, sizeWords } from '../../data/audio'
@@ -27,7 +27,7 @@ import { Group, Hint, Row } from '../rows'
 import { SearchBox } from '../settings/parts'
 import { Sheet, SheetText, StepSheets, useSteps } from '../Sheet'
 import { notify } from '../toast'
-import { findLines, foundLabel, libKey, librarySource, newRecordingName, ONLY_CONTRIBUTORS, playsNowWords, refOf, SERVER_VOICES, usedWords } from './libraryWords'
+import { findLines, foundLabel, libKey, librarySource, newRecordingName, ONLY_CONTRIBUTORS, playsNowWords, refOf, usedWords } from './libraryWords'
 
 export type LibrarySheetsHandle = {
   /** A recording's menu. */
@@ -377,7 +377,6 @@ function VoiceStep({ sheetRef, id, close }: { sheetRef: SheetRef; id: string; cl
   const from = v.from ? (store.person(v.from)?.name ?? v.from) : undefined
   const lines = audio.voiceLines(v.id)
   const playing = playback.key === libKey(v.id) && playback.isPlaying
-  const later = () => notify(SERVER_VOICES)
   return (
     <Sheet sheetRef={sheetRef} detents={[0.7, 1]} title={v.name} sub={`${from ? `AI voice, from ${from}` : 'AI voice'}${v.role ? ` · ${v.role}` : ''}`}>
       <Group>
@@ -388,17 +387,17 @@ function VoiceStep({ sheetRef, id, close }: { sheetRef: SheetRef; id: string; cl
           onPress={() => v.sample && playLibrary({ id: v.id, file: v.sample, durationSec: 0, name: `${v.name} sample` }, playing)}
         />
         <Row icon={AudioLines} title="Lines it speaks" right={lines.length ? `${lines.length}` : 'None yet'} />
-        <Row icon={Sparkles} title="Speak lines with this voice" next onPress={later} />
       </Group>
+      {/* Speaking lines, and changing speed, delivery, quality or the description, are hidden until the phone can run
+          them (q315); what the voice is stays readable */}
       <Group label="How it sounds">
-        <Row icon={Gauge} title="Speed" right={v.speed} next onPress={later} />
-        <Row icon={Wand2} title="Delivery" right={v.delivery} next onPress={later} />
-        <Row icon={AudioLines} title="Audio quality" right={v.quality} next onPress={later} />
+        <Row icon={Gauge} title="Speed" right={v.speed} />
+        <Row icon={Wand2} title="Delivery" right={v.delivery} />
+        <Row icon={AudioLines} title="Audio quality" right={v.quality} />
         <Row icon={Languages} title="Language" right={v.language} />
         <Row icon={BookOpen} title="Made with" sub={from ? `${from}’s recordings` : v.description} />
       </Group>
       <Group label="Voice">
-        <Row icon={FileText} title="Edit the description" sub={v.description} next onPress={later} />
         {audio.canRecord ? (
           <Row
             tone="danger"
@@ -421,7 +420,6 @@ function VoiceStep({ sheetRef, id, close }: { sheetRef: SheetRef; id: string; cl
 /** Add to the Library: a recording (record now, or a file from this phone) or a voice. */
 function AddStep({ sheetRef, onRecord, close }: { sheetRef: SheetRef; onRecord: () => void; close: () => void }) {
   const audio = useAudio()
-  const later = () => notify(SERVER_VOICES)
   const fromPhone = async () => {
     const a = nativeAudio()
     if (!a) return notify('This phone can’t open audio files in the app yet.')
@@ -446,11 +444,6 @@ function AddStep({ sheetRef, onRecord, close }: { sheetRef: SheetRef; onRecord: 
         <Row icon={Upload} title="From this phone" sub="An audio file; it says its size" onPress={() => void fromPhone()} />
       </Group>
       <Hint>Takes can come from a line too: a take’s More menu has Keep in the Library.</Hint>
-      <Group label="A voice">
-        <Row icon={Sparkles} title="New AI voice" sub="Describe it, or pick a ready-made one" next onPress={later} />
-        <Row icon={Sparkles} title="Copy a voice from a recording" next onPress={later} />
-        <Row icon={Sparkles} title="Train from a speaker’s takes" next onPress={later} />
-      </Group>
     </Sheet>
   )
 }

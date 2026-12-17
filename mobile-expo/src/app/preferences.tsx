@@ -8,7 +8,7 @@
 
 import { Stack } from 'expo-router'
 import { Button } from 'heroui-native'
-import { AArrowUp, ALargeSmall, AudioLines, Bell, Brain, Crosshair, Film, Gauge, Globe, HardDrive, Languages, ListChecks, Magnet, Mail, Mic, RefreshCw, Server, ShieldCheck, Smartphone, Timer, Volume2, WifiOff } from 'lucide-react-native'
+import { AArrowUp, ALargeSmall, AudioLines, Bell, Brain, Crosshair, Film, Gauge, HardDrive, Languages, ListChecks, Magnet, Mail, Mic, RefreshCw, Server, ShieldCheck, Smartphone, Timer, Volume2, WifiOff } from 'lucide-react-native'
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import type { BottomSheetRef } from 'heroui-native'
 import { Text, View } from 'react-native'
@@ -31,7 +31,6 @@ const COUNTDOWN = [
   { key: 'normal', label: '3 seconds' },
   { key: 'slow', label: '5 seconds' },
 ]
-const LANGUAGES = ['English', 'Español', 'Français', 'Português', 'Bahasa Indonesia', 'العربية']
 
 export default function Preferences() {
   const session = useSession()
@@ -84,7 +83,6 @@ export default function Preferences() {
       rows: [
         ['Text size', <Row key="size" icon={AArrowUp} title="Text size" trailing={<Stepper value={Math.round(prefs.textSize * 100)} min={80} max={150} step={10} format={(v) => `${v}%`} onChange={setSize} />} />],
         ["Use phone's font", <SwitchRow key="font" icon={ALargeSmall} title="Use phone’s font" sub="Instead of Aquilla’s" value={!!prefs.systemFont} onChange={(v) => session.setPrefs({ systemFont: v })} />],
-        ['App language', <Row key="lang" icon={Globe} title="App language" right="English" next onPress={() => choice.open({ title: 'App language', sub: 'The app’s words, not your project', value: 'English', options: LANGUAGES.map((l) => ({ key: l, label: l })) }, (k) => k !== 'English' && notify('The phone app is in English for now; the website has the others.'))} />],
       ],
     },
     {

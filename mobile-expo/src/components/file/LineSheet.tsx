@@ -31,7 +31,6 @@ import {
   Milestone,
   Paperclip,
   Pencil,
-  Scissors,
   Sparkles,
   Split,
   SquareCheck,
@@ -67,7 +66,6 @@ export type LineSheetHandle = { open(lineId: string, step: LineSheetStep): void 
 
 const LABELS = ['Poetry', 'Narrator', 'Speaker 1', 'Speaker 2', 'Quotation', 'Song', 'Prayer', 'Prophecy', 'Genealogy', 'List', 'Letter']
 const NO_AUDIO = 'Audio opens once the project has finished loading.'
-const COMPUTER = 'On a computer for now.'
 
 function day(at: number) {
   const d = new Date(at)
@@ -596,7 +594,6 @@ function SourceMenu({ line, close, go }: MenuProps) {
         <Row icon={ArrowUp} title="Insert a line above" disabledWhy={linesWhy} onPress={() => close(() => run(store.insertLine(line.id, 'above'), 'Inserted a line above'))} />
         <Row icon={ArrowDown} title="Insert a line below" disabledWhy={linesWhy} onPress={() => close(() => run(store.insertLine(line.id, 'below'), 'Inserted a line below'))} />
         <Row icon={Split} title="Split at quotes" disabledWhy={linesWhy} onPress={() => close(() => run(store.splitAtQuotes(line.id), 'Split at the quotation'))} />
-        <Row icon={Scissors} title="Split into lines…" disabledWhy={linesWhy ?? `It cuts a line’s source recording at its pauses, so it comes with the audio work. ${COMPUTER} Split at quotes works here.`} />
         <Row icon={EyeOff} title="Hide this line" disabledWhy={why('hideLine')} onPress={() => close(() => run(store.setHidden(line.id, true), 'Hid the line'))} />
         <Row icon={Trash2} title="Remove this line" tone="danger" disabledWhy={linesWhy} onPress={() => close(() => run(store.removeLine(line.id), 'Removed the line'))} />
       </Group>

@@ -8,14 +8,14 @@
 //     bar against the line's window in the film;
 //   - "Takes N" and the takes (play, the waveform, name, approve, use this take, delete);
 //   - and, fixed at the bottom in the thumb zone: Record (Stop while recording, Cancel during the count-in; Retake and
-//     Save after a take), with Generate voice and Upload above it while idle.
+//     Save after a take), with Upload above it while idle (Generate voice hidden until it works, q315).
 // Every take is a file on the phone first and uploads later, so recording works offline.
 
 import { readable } from '../../data/footnotes'
 import { bibleFont } from '../../components/bibleFont'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Button, Dialog } from 'heroui-native'
-import { Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Cloud, Info, Layers, Lock, Maximize2, Mic, MicOff, Pause, Pencil, Play, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles, Square, Trash2, Upload } from 'lucide-react-native'
+import { Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Cloud, Info, Layers, Lock, Maximize2, Mic, MicOff, Pause, Pencil, Play, RefreshCw, RotateCcw, SlidersHorizontal, Square, Trash2, Upload } from 'lucide-react-native'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { BackHandler, Pressable, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -190,7 +190,6 @@ function Recorder() {
       notify('That file couldn’t be read as audio.')
     }
   }
-  const generate = () => notify('Making an AI voice take is part of the Voices and Library work; it opens here when that is built.')
   const listenBack = () => {
     if (!got) return
     if (reviewing) player.pause()
@@ -325,12 +324,7 @@ function Recorder() {
         <View className="gap-2">
           {R.phase === 'idle' ? (
             <View className="flex-row gap-2">
-              {hasTarget ? (
-                <Button size="sm" variant="outline" className="flex-1" onPress={generate}>
-                  <Icon icon={Sparkles} size={16} tone="muted" />
-                  <Button.Label>Generate voice</Button.Label>
-                </Button>
-              ) : null}
+              {/* Generate voice is hidden until the phone can make an AI voice take (q315) */}
               <Button size="sm" variant="outline" className="flex-1" onPress={() => void upload()}>
                 <Icon icon={Upload} size={16} tone="muted" />
                 <Button.Label>Upload</Button.Label>

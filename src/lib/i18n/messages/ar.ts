@@ -176,8 +176,6 @@ export const ar: Catalog = {
   "nav.workspaceActions.completeAll.confirmLabel": "صياغة الكل",
   "nav.workspaceActions.batchValidate.label": "التحقق من النص دفعة واحدة…",
   "nav.workspaceActions.batchValidateAudio.label": "التحقق من الصوت دفعة واحدة…",
-  "nav.workspaceActions.batchValidateAudio.title": "التحقق من كل تسجيل في هذا الملف؟",
-  "nav.workspaceActions.batchValidateAudio.description": {"forms":{"zero":"تضيف تحققك إلى {takes} من التسجيلات التي لم تتحقق منها بعد. يتم تخطي الأصوات المولَّدة.","one":"تضيف تحققك إلى {takes} من التسجيلات التي لم تتحقق منها بعد. يتم تخطي الأصوات المولَّدة.","two":"تضيف تحققك إلى {takes} من التسجيلات التي لم تتحقق منها بعد. يتم تخطي الأصوات المولَّدة.","few":"تضيف تحققك إلى {takes} من التسجيلات التي لم تتحقق منها بعد. يتم تخطي الأصوات المولَّدة.","many":"تضيف تحققك إلى {takes} من التسجيلات التي لم تتحقق منها بعد. يتم تخطي الأصوات المولَّدة.","other":"تضيف تحققك إلى {takes} من التسجيلات التي لم تتحقق منها بعد. يتم تخطي الأصوات المولَّدة."},"countVar":"count"},
   "nav.workspaceActions.batchValidate.title": "التحقق من النص دفعة واحدة",
   "nav.workspaceActions.batchValidate.willValidate": {"forms":{"zero":"سيتحقق هذا من {count} خلية مؤهلة باسمك — نص محفوظ لم تتحقق منه بعد.","one":"سيتحقق هذا من {count} خلية مؤهلة باسمك — نص محفوظ لم تتحقق منه بعد.","two":"سيتحقق هذا من خليتين مؤهلتين ({count}) باسمك — نص محفوظ لم تتحقق منه بعد.","few":"سيتحقق هذا من {count} خلايا مؤهلة باسمك — نص محفوظ لم تتحقق منه بعد.","many":"سيتحقق هذا من {count} خلية مؤهلة باسمك — نص محفوظ لم تتحقق منه بعد.","other":"سيتحقق هذا من {count} خلية مؤهلة باسمك — نص محفوظ لم تتحقق منه بعد."},"countVar":"count"},
   "nav.workspaceActions.batchValidate.nothingToValidate": "لا يمكن التحقق دفعة واحدة من أي شيء في هذا الملف الآن.",

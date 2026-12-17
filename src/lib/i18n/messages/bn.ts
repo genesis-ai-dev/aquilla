@@ -176,8 +176,6 @@ export const bn: Catalog = {
   "nav.workspaceActions.completeAll.confirmLabel": "সব খসড়া করুন",
   "nav.workspaceActions.batchValidate.label": "টেক্সট ব্যাচ যাচাই…",
   "nav.workspaceActions.batchValidateAudio.label": "অডিও ব্যাচ যাচাই…",
-  "nav.workspaceActions.batchValidateAudio.title": "এই ফাইলের প্রতিটি টেক যাচাই করবেন?",
-  "nav.workspaceActions.batchValidateAudio.description": {"forms":{"one":"আপনি এখনো সই করেননি এমন {takes}টি টেকে আপনার যাচাই যোগ করে। তৈরি করা কণ্ঠ বাদ যায়।","other":"আপনি এখনো সই করেননি এমন {takes}টি টেকে আপনার যাচাই যোগ করে। তৈরি করা কণ্ঠ বাদ যায়।"},"countVar":"takes"},
   "nav.workspaceActions.batchValidate.title": "টেক্সট ব্যাচ যাচাই",
   "nav.workspaceActions.batchValidate.willValidate": {"forms":{"one":"এটি আপনার নামে {count}টি যোগ্য সেল যাচাই করে — যে প্রতিশ্রুতিবদ্ধ টেক্সটে আপনি এখনো সই করেননি।","other":"এটি আপনার নামে {count}টি যোগ্য সেল যাচাই করে — যে প্রতিশ্রুতিবদ্ধ টেক্সটে আপনি এখনো সই করেননি।"},"countVar":"count"},
   "nav.workspaceActions.batchValidate.nothingToValidate": "এই ফাইলে এখন ব্যাচ যাচাই করার মতো কিছু নেই।",

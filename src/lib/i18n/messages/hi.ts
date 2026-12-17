@@ -176,8 +176,6 @@ export const hi: Catalog = {
   "nav.workspaceActions.completeAll.confirmLabel": "सभी का मसौदा",
   "nav.workspaceActions.batchValidate.label": "पाठ एक साथ जाँचें…",
   "nav.workspaceActions.batchValidateAudio.label": "ऑडियो एक साथ जाँचें…",
-  "nav.workspaceActions.batchValidateAudio.title": "इस फ़ाइल का हर टेक जाँचें?",
-  "nav.workspaceActions.batchValidateAudio.description": {"forms":{"one":"उस {takes} टेक पर आपकी जाँच जोड़ता है जिस पर आपने अभी स्वीकृति नहीं दी। बनी आवाज़ें छोड़ दी जाती हैं।","other":"उन {takes} टेकों पर आपकी जाँच जोड़ता है जिन पर आपने अभी स्वीकृति नहीं दी। बनी आवाज़ें छोड़ दी जाती हैं।"},"countVar":"takes"},
   "nav.workspaceActions.batchValidate.title": "पाठ एक साथ जाँचें",
   "nav.workspaceActions.batchValidate.willValidate": {"forms":{"one":"यह आपके नाम से {count} योग्य कक्ष जाँचता है — प्रतिबद्ध पाठ जिस पर आपने अभी स्वीकृति नहीं दी।","other":"यह आपके नाम से {count} योग्य कक्ष जाँचता है — प्रतिबद्ध पाठ जिस पर आपने अभी स्वीकृति नहीं दी।"},"countVar":"count"},
   "nav.workspaceActions.batchValidate.nothingToValidate": "इस फ़ाइल में अभी कुछ भी एक साथ नहीं जाँचा जा सकता।",

@@ -176,8 +176,6 @@ export const zh_Hans: Catalog = {
   "nav.workspaceActions.completeAll.confirmLabel": "全部草拟",
   "nav.workspaceActions.batchValidate.label": "批量验证文本…",
   "nav.workspaceActions.batchValidateAudio.label": "批量验证音频…",
-  "nav.workspaceActions.batchValidateAudio.title": "验证此文件中的所有录音？",
-  "nav.workspaceActions.batchValidateAudio.description": {"forms":{"other":"将为 {takes} 条您尚未签核的录音添加您的验证。生成的语音会被跳过。"},"countVar":"count"},
   "nav.workspaceActions.batchValidate.title": "批量验证文本",
   "nav.workspaceActions.batchValidate.willValidate": {"forms":{"other":"这将以您的名义验证 {count} 个符合条件的单元格——即您尚未签核的已提交文本。"},"countVar":"count"},
   "nav.workspaceActions.batchValidate.nothingToValidate": "此文件中目前没有可批量验证的内容。",

@@ -175,8 +175,6 @@ export const ms: Catalog = {
   "nav.workspaceActions.completeAll.confirmLabel": "Draf Semua",
   "nav.workspaceActions.batchValidate.label": "Sahkan teks secara kelompok…",
   "nav.workspaceActions.batchValidateAudio.label": "Sahkan audio secara kelompok…",
-  "nav.workspaceActions.batchValidateAudio.title": "Sahkan setiap rakaman dalam fail ini?",
-  "nav.workspaceActions.batchValidateAudio.description": {"forms":{"other":"Menambah pengesahan anda pada {takes} rakaman yang belum anda sahkan. Suara janaan dilangkau."},"countVar":"count"},
   "nav.workspaceActions.batchValidate.title": "Sahkan teks secara kelompok",
   "nav.workspaceActions.batchValidate.willValidate": {"forms":{"other":"Ini mengesahkan {count} sel yang layak atas nama anda — teks tersimpan yang belum anda sahkan."},"countVar":"count"},
   "nav.workspaceActions.batchValidate.nothingToValidate": "Tiada apa-apa dalam fail ini yang boleh disahkan secara kelompok sekarang.",

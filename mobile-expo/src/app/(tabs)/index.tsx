@@ -47,6 +47,7 @@ import { useApp, useSession } from '../../state/app'
 import { removeProjectRecordings } from '../../platform/audio'
 import { openPlace } from '../../state/open'
 import type { Prefs } from '../../state/session'
+import { useIslandSpace } from '../../components/IslandTabs'
 
 function greeting() {
   const h = new Date().getHours()
@@ -80,6 +81,7 @@ type Sheets = {
 }
 
 export default function Home() {
+  const islandSpace = useIslandSpace()
   const session = useSession()
   const { ui } = useApp()
   const router = useRouter()
@@ -252,7 +254,8 @@ export default function Home() {
         ListHeaderComponent={header}
         refreshing={real.refreshing}
         onRefresh={() => void real.refresh()}
-        contentContainerStyle={{ paddingBottom: 24 }}
+        // The list runs under the floating island; its end leaves room to scroll clear of it
+        contentContainerStyle={{ paddingBottom: islandSpace }}
         renderItem={({ item }) => (
           <ProjectRow
             x={item}

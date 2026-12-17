@@ -23,6 +23,7 @@ import { dataSaverRow, setDataSaver } from '../../data/dataSaver'
 import { ROLE_NAME } from '../../data/server'
 import { useApp, useDataSaver, useSession } from '../../state/app'
 import { TEST_BUILD } from '../../platform/testBuild'
+import { useIslandSpace } from '../../components/IslandTabs'
 
 const MESSAGES: [string, string][] = [
   ['Session ended. Nothing you typed is lost.', 'Sign in'],
@@ -36,6 +37,7 @@ const MESSAGES: [string, string][] = [
 ]
 
 export default function You() {
+  const islandSpace = useIslandSpace()
   const session = useSession()
   const { storageKept } = useApp()
   const router = useRouter()
@@ -56,7 +58,7 @@ export default function You() {
 
   return (
     <TabPage title="You">
-      <ScrollView contentContainerClassName="gap-4 px-4 pb-10 pt-1">
+      <ScrollView contentContainerClassName="gap-4 px-4 pt-1" contentContainerStyle={{ paddingBottom: islandSpace }}>
         {/* The account: tap for the account sheet (switch, server, Log out) */}
         <Pressable accessibilityRole="button" accessibilityLabel="Account" onPress={() => void account.current?.present()}>
           <Card className="flex-row items-center gap-3">

@@ -22,6 +22,7 @@ import { notify } from '../../components/toast'
 import { ROLE_NAME, type Notice, type NoticeKind } from '../../data/server'
 import { useApp, useSession } from '../../state/app'
 import { openPlace } from '../../state/open'
+import { useIslandSpace } from '../../components/IslandTabs'
 
 const KIND: Record<NoticeKind, { icon: LucideIcon; tone: 'accent' | 'success' | 'audio'; words: string }> = {
   mention: { icon: AtSign, tone: 'accent', words: 'Mentions' },
@@ -34,6 +35,7 @@ type Show = 'all' | 'unread'
 type Kind = 'any' | NoticeKind
 
 export default function Inbox() {
+  const islandSpace = useIslandSpace()
   const session = useSession()
   const real = usePullRefresh()
   const { ui } = useApp()
@@ -73,7 +75,7 @@ export default function Inbox() {
         recycleItems
         refreshing={real.refreshing}
         onRefresh={() => void real.refresh()}
-        contentContainerStyle={{ paddingBottom: 96 }}
+        contentContainerStyle={{ paddingBottom: islandSpace }}
         ListHeaderComponent={
           <View className="gap-2 px-4 pb-2">
             {invitations.length > 0 ? (

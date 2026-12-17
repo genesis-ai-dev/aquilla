@@ -412,8 +412,13 @@ describe("auth-worker /api/v2/orgs/:orgId/files", () => {
 
     await db
       .prepare(
-        `INSERT INTO files (id, project_id, name, kind, event_id, updated_at)
-         VALUES ('pf-1', 'p1', 'Luke-Study-01.docx', 'docx', 'ev-f1', 100)`,
+        `INSERT INTO files (id, project_id, name, kind, event_id, updated_at, meta)
+         VALUES ('pf-1', 'p1', 'Renamed-In-Project.docx', 'docx', 'ev-f1', 100, ?)`,
+      )
+      .bind(
+        JSON.stringify({
+          aquillaImport: { origin: { kind: "org-file", orgId: 1, nodeId: "org-doc", versionNumber: 1 } },
+        }),
       )
       .run()
 

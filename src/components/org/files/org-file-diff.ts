@@ -41,6 +41,7 @@ function makeCellData(args: {
   originalHtml?: string
   translated?: string
   translatedHtml?: string
+  context?: string
   type?: string | null
   globalReferences?: string[]
   hidden?: boolean
@@ -54,7 +55,7 @@ function makeCellData(args: {
     ...(args.originalHtml !== undefined ? { originalHtml: args.originalHtml } : {}),
     translated,
     ...(args.translatedHtml !== undefined ? { translatedHtml: args.translatedHtml } : {}),
-    context: "",
+    context: args.context ?? "",
     group: args.globalReferences?.[0] ?? "",
     ...(args.globalReferences ? { globalReferences: args.globalReferences } : {}),
     type: args.type ?? "text",
@@ -135,6 +136,7 @@ export async function parseOrgFileBytesToPreviewData(
               fileId: fileName,
               original: s.original,
               originalHtml: s.originalHtml,
+              context: s.context,
               type: s.type,
               globalReferences: s.globalReferences,
               metadata,

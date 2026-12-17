@@ -2258,6 +2258,10 @@ export const org = defineNamespace({
     "org.files.preview.notLinkedYet": "Not translated in {project} yet — showing source",
     "org.files.preview.error": "Couldn't load preview.",
     "org.files.preview.unsupported": "Preview isn't available for this file type. Use Download to inspect it.",
+    "org.files.searchProjects": "Filter projects…",
+    "org.files.linkedToProject": "Added {file} to {project}.",
+    "org.files.linkedManyToProject": "Added {count} files to {project}.",
+    "org.files.linkToProjectFailed": "Added to project list, but couldn't import: {files}.",
 
   },
   context: {
@@ -5477,6 +5481,19 @@ export const org = defineNamespace({
       },
       "org.files.preview.error": { description: "Error text when loading the file preview fails." },
       "org.files.preview.unsupported": { description: "Message shown when a file type has no inline preview." },
+      "org.files.searchProjects": { description: "Placeholder inside the searchable Use in projects combobox." },
+      "org.files.linkedToProject": {
+        description: "Toast confirmation after adding and importing one org file into a project.",
+        placeholders: { file: "The file name.", project: "The project name." },
+      },
+      "org.files.linkedManyToProject": {
+        description: "Toast confirmation after adding and importing multiple org files from a folder into a project.",
+        placeholders: { count: "Number of imported files.", project: "The project name." },
+      },
+      "org.files.linkToProjectFailed": {
+        description: "Error toast when linking succeeded in settings but importing one or more org files into the project failed.",
+        placeholders: { files: "Comma-separated list of file names that failed to import." },
+      },
     },
   },
   surfaces: [],

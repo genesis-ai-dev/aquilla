@@ -20,6 +20,7 @@ import {
   fileExtension,
   hasAdminsOnlyAncestorOrSelf,
   orgFileStem,
+  parseOrgFileLink,
   projectChipColorIndex,
   refuseMove,
   sanitizeOrgFileName,
@@ -102,6 +103,7 @@ interface RawProjectFileRow {
   name: string
   kind: string | null
   source_virtual: boolean
+  meta: string | null
 }
 
 interface RawSourceCellRow {
@@ -893,7 +895,7 @@ route.get("/:orgId/files/:nodeId/projects/:projectId/export-preview", authMiddle
 
   const { results: projectFiles } = await db
     .prepare(
-      `SELECT id, name, kind, source_virtual
+      `SELECT id, name, kind, source_virtual, meta
          FROM files
         WHERE project_id = ? AND deleted_at IS NULL
         ORDER BY updated_at DESC NULLS LAST, id ASC`,
@@ -905,6 +907,11 @@ route.get("/:orgId/files/:nodeId/projects/:projectId/export-preview", authMiddle
   const lowerTarget = targetNode.name.toLowerCase()
   const stemTarget = orgFileStem(targetNode.name)
   const matchedFile =
+    candidates.find((f) => {
+      const meta = parseJsonRecord(parseJsonValue(f.meta))
+      const origin = parseJsonRecord(meta?.aquillaImport)?.origin
+      return parseOrgFileLink(origin)?.nodeId === nodeId
+    }) ??
     candidates.find((f) => f.name.toLowerCase() === lowerTarget) ??
     candidates.find((f) => orgFileStem(f.name) === stemTarget) ??
     null

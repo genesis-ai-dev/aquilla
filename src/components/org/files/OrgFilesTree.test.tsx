@@ -211,19 +211,22 @@ describe("OrgFilesTree", () => {
     const popover = await screen.findByText("Use in projects")
     const container = popover.parentElement!
 
-    const frenchRow = within(container).getByText("French").closest("label")!
+    const frenchRow = within(container).getByText("French").closest('[data-slot="command-item"]') as HTMLElement
     const frenchBox = within(frenchRow).getByRole("checkbox")
     expect(frenchBox).toHaveAttribute("aria-checked", "true")
     expect(frenchBox).toHaveAttribute("aria-disabled", "true")
     expect(within(frenchRow).getByText("from Bible-Study-S…")).toBeInTheDocument()
 
-    const lingalaRow = within(container).getByText("Lingala").closest("label")!
+    const lingalaRow = within(container).getByText("Lingala").closest('[data-slot="command-item"]') as HTMLElement
     const lingalaBox = within(lingalaRow).getByRole("checkbox")
     expect(lingalaBox).toHaveAttribute("aria-checked", "true")
     expect(lingalaBox).toHaveAttribute("aria-disabled", "true")
     expect(within(lingalaRow).getByText("from Luke")).toBeInTheDocument()
 
-    const spanishRow = within(container).getByText("Spanish").closest("label")!
+    await user.type(within(container).getByPlaceholderText("Filter projects…"), "span")
+    expect(within(container).queryByText("French")).not.toBeInTheDocument()
+
+    const spanishRow = within(container).getByText("Spanish").closest('[data-slot="command-item"]') as HTMLElement
     const spanishCheckbox = within(spanishRow).getByRole("checkbox")
     expect(spanishCheckbox).not.toHaveAttribute("aria-disabled", "true")
     await user.click(spanishCheckbox)

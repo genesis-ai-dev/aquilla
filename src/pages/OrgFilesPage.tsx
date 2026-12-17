@@ -19,6 +19,10 @@ import {
 import { OrgFilesTree } from "@/components/org/files/OrgFilesTree"
 import { computeOrgFileVersionDiff } from "@/components/org/files/org-file-diff"
 import {
+  collectOrgFilesForProjectLink,
+  syncOrgFilesToProject,
+} from "@/components/org/files/org-file-project-link"
+import {
   createOrgFolder,
   fetchOrgFileContent,
   moveOrgFileNode,
@@ -41,11 +45,13 @@ import { LoadingPanel } from "@/components/ui/loading-overlay"
 import { Page, PageHeader } from "@/components/ui/page"
 import { toast } from "@/components/ui/toast"
 import { useOrgFiles } from "@/hooks/useOrgFiles"
+import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { useI18n } from "@/lib/i18n/I18nProvider"
 import { formatCount } from "@/lib/i18n/format"
 
 export function OrgFilesPage() {
   const { t, locale } = useI18n()
+  const { session } = useFrontierSession()
   const [showArchived, setShowArchived] = useState(false)
   const state = useOrgFiles({ includeArchived: showArchived })
   const [query, setQuery] = useState("")
@@ -192,6 +198,44 @@ export function OrgFilesPage() {
           n.id === nodeId ? { ...n, uses: serverUses } : n,
         ),
       }))
+      if (enabled) {
+        const filesToLink = collectOrgFilesForProjectLink(ready.data.nodes, nodeId)
+        if (filesToLink.length > 0) {
+          const project = ready.data.projects.find((p) => p.id === projectId)
+          const projectLabel = project?.name ?? projectId
+          const author = session?.username?.trim() || "org-admin"
+          const syncResult = await syncOrgFilesToProject({
+            jwt: ready.jwt,
+            orgId: ready.orgId,
+            projectId,
+            projectName: project?.name,
+            author,
+            files: filesToLink,
+          })
+          if (syncResult.failed.length > 0) {
+            toast.add({
+              type: "error",
+              title: t("org.files.linkToProjectFailed", {
+                files: syncResult.failed.join(", "),
+              }),
+            })
+          } else if (syncResult.linked > 0) {
+            toast.add({
+              type: "success",
+              title:
+                syncResult.linked === 1 && filesToLink.length === 1
+                  ? t("org.files.linkedToProject", {
+                      file: filesToLink[0].name,
+                      project: projectLabel,
+                    })
+                  : t("org.files.linkedManyToProject", {
+                      count: formatCount(syncResult.linked, locale),
+                      project: projectLabel,
+                    }),
+            })
+          }
+        }
+      }
     } catch {
       ready.setPayload((prev) => ({ ...prev, nodes: snapshot }))
       toast.add({

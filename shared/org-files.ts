@@ -372,3 +372,37 @@ export function formatOrgFileBytes(bytes: number | null): string {
   const mb = kb / 1024
   return `${mb.toFixed(1)} MB`
 }
+
+/** Provenance stamp written to `files.meta.aquillaImport.origin` when an org file is linked into a project. */
+export interface OrgFileLinkMeta {
+  orgId: number
+  nodeId: string
+  versionNumber?: number
+}
+
+/** Extract validated org-file link metadata from `aquillaImport.origin`, or undefined if absent/invalid. */
+export function parseOrgFileLink(origin: unknown): OrgFileLinkMeta | undefined {
+  if (!origin || typeof origin !== "object" || Array.isArray(origin)) {
+    return undefined
+  }
+  const rec = origin as Record<string, unknown>
+  if (rec.kind !== "org-file") return undefined
+  const orgId =
+    typeof rec.orgId === "number" && Number.isInteger(rec.orgId) && rec.orgId > 0
+      ? rec.orgId
+      : null
+  const nodeId =
+    typeof rec.nodeId === "string" && rec.nodeId.trim() ? rec.nodeId.trim() : null
+  if (orgId == null || !nodeId) return undefined
+  const versionNumber =
+    typeof rec.versionNumber === "number" &&
+    Number.isInteger(rec.versionNumber) &&
+    rec.versionNumber >= 1
+      ? rec.versionNumber
+      : undefined
+  return {
+    orgId,
+    nodeId,
+    ...(versionNumber !== undefined ? { versionNumber } : {}),
+  }
+}

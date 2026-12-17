@@ -14,7 +14,9 @@ import { roleChoice, SearchBox, SettingsPage, Stepper, useChoice, useTextEdit } 
 import { invalidate, keepValue, keptValue, useLoad } from '../../../components/settings/useLoad'
 import { displayName } from '../../../components/settings/parts'
 import { notify } from '../../../components/toast'
-import type { OrgSettings } from '../../../data/org'
+import { ORG_IMAGE_MAX_BYTES, ORG_IMAGE_TYPES, type OrgSettings } from '../../../data/org'
+import { OrgAvatar } from '../../../components/Avatar'
+import { pickFiles, readBytes } from '../../../platform/files'
 import { atLeast, ROLE_NAME, ROLE_ORDER } from '../../../data/server'
 import type { Role } from '../../../data/types'
 import { useSession } from '../../../state/app'
@@ -56,6 +58,10 @@ export default function OrgSettingsPage() {
   const s = loaded.data
   const isOwner = org?.role === 'owner'
   const canDefaults = !!org && atLeast(org.role, 'maintainer')
+  // q307: Owners and Admins change the picture, and only once the server sends pictures (imageUrl null or a URL; a
+  // server without them leaves it undefined, and the row stays away)
+  const canImage = !!org && atLeast(org.role, 'maintainer') && org.imageUrl !== undefined
+  const [imageBusy, setImageBusy] = useState(false)
 
   const save = async (key: string, value: unknown, label: string) => {
     if (!s) return
@@ -149,12 +155,69 @@ export default function OrgSettingsPage() {
       )
     })
 
+  const tooBig = 'That picture is over 2 MB. Choose a smaller one.'
+  const pickImage = async () => {
+    if (!session.canReach) return notify('Changing the picture needs a connection.')
+    const files = await pickFiles(ORG_IMAGE_TYPES, false, false)
+    if (files === undefined) return notify('This build can’t open the phone’s files.')
+    const f = files[0]
+    if (!f) return
+    if (f.size > ORG_IMAGE_MAX_BYTES) return notify(tooBig)
+    const bytes = await readBytes(f.uri)
+    if (!bytes) return notify('The picture couldn’t be read.')
+    if (bytes.length > ORG_IMAGE_MAX_BYTES) return notify(tooBig)
+    setImageBusy(true)
+    try {
+      await session.server.org.setImage(orgId, { bytes, type: f.mimeType || 'image/jpeg', name: f.name })
+      await session.refresh()
+      notify('The organization has its picture now.')
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'It didn’t go through.')
+    } finally {
+      setImageBusy(false)
+    }
+  }
+  const removeImage = async () => {
+    if (!session.canReach) return notify('Changing the picture needs a connection.')
+    setImageBusy(true)
+    try {
+      await session.server.org.removeImage(orgId)
+      await session.refresh()
+      notify('The organization shows its letters again.')
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'It didn’t go through.')
+    } finally {
+      setImageBusy(false)
+    }
+  }
+  const changeImage = () => {
+    if (!org || imageBusy) return
+    const has = !!org.imageUrl
+    choice.open(
+      {
+        title: 'Organization picture',
+        sub: 'A PNG, JPEG or WebP up to 2 MB, shown as a square',
+        options: [
+          { key: 'pick', label: has ? 'Choose another picture' : 'Choose a picture', sub: 'From your photos or files' },
+          ...(has ? [{ key: 'remove', label: 'Use its letters again', sub: 'The first letters of its name on a colour' }] : []),
+        ],
+      },
+      (k) => {
+        if (k === 'pick') void pickImage()
+        if (k === 'remove') void removeImage()
+      },
+    )
+  }
+
   const notOwner = isOwner ? (saving ? 'Saving…' : undefined) : 'Only the organization’s Owner changes this.'
   const sections: { title: string; rows: [string, ReactElement][] }[] = [
     {
       title: 'The organization',
       rows: [
         ['Name', <Row key="name" icon={Building} title="Name" right={org?.name} next={isOwner} disabledWhy={isOwner ? undefined : 'The Owner renames the organization.'} onPress={rename} />],
+        ...(canImage && org
+          ? ([['Picture', <Row key="image" lead={<OrgAvatar name={org.name} imageUrl={org.imageUrl} personal={org.personal} size="sm" />} title="Picture" sub="Shown beside its name" right={imageBusy ? 'Saving…' : undefined} next onPress={changeImage} />]] as [string, ReactElement][])
+          : []),
         ['Teams', <Row key="teams" icon={Layers} title="Teams" next onPress={() => router.push({ pathname: '/org/[orgId]/teams', params: { orgId } })} />],
         ['Leave the organization', <Row key="leave" icon={LogOut} tone="danger" title="Leave the organization" sub={isOwner ? 'Hand it to someone first' : undefined} onPress={isOwner ? handOver : leave} />],
       ],

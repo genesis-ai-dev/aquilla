@@ -9,7 +9,7 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { ALargeSmall, Archive, AudioLines, BadgeCheck, BookMarked, BookOpen, Calendar, ChartColumn, FileUp, FlaskConical, GitBranch, Languages, LayoutGrid, Link2, MessageSquare, Mic, Pencil, Quote, Scissors, ShieldCheck, Smartphone, Sparkles, User, Users } from 'lucide-react-native'
 import { useEffect, useState, type ReactElement } from 'react'
 import { Group, Hint, Row, SwitchRow } from '../../../components/rows'
-import { DateRow, useDatePick } from '../../../components/settings/DatePick'
+import { DateRow, monthsFromNow, useDatePick } from '../../../components/settings/DatePick'
 import { dayOf, displayName, DropdownRow, SearchBox, SettingsPage, Stepper, useChoice, useMyRole, useTextEdit } from '../../../components/settings/parts'
 import { usePeoplePick } from '../../../components/settings/PeoplePick'
 import { notify } from '../../../components/toast'
@@ -295,6 +295,8 @@ export default function ProjectSettings() {
             disabledWhy={locked}
             onOpen={() => datePick.open(deadline, (iso) => void saveDeadline(iso))}
             onClear={() => void saveDeadline(null)}
+            quick={monthsFromNow([1, 3, 6, 12])}
+            onQuick={(d) => void saveDeadline(d)}
           />,
         ],
         ['Archive project', <Row key="archive" icon={Archive} tone="danger" title="Archive project" sub="Read-only, off everyone’s Home" disabledWhy={canWrite ? undefined : 'A project’s Maintainers and Owners archive it.'} onPress={archive} />],

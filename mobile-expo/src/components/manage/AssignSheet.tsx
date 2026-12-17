@@ -14,7 +14,7 @@ import { atLeast, ROLE_NAME, ROLE_ORDER } from '../../data/server'
 import { useSession } from '../../state/app'
 import { Group, Hint, Row } from '../rows'
 import { DateRow, useDatePick } from '../settings/DatePick'
-import { displayName, useChoice } from '../settings/parts'
+import { dayOf, displayName, useChoice } from '../settings/parts'
 import { invalidate, useLoad } from '../settings/useLoad'
 import { Sheet, StepSheets, useSteps } from '../Sheet'
 import { notify } from '../toast'
@@ -209,7 +209,7 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
               ) : null}
             </Group>
             <Group label="When">
-              <DateRow icon={Calendar} title="Deadline" value={deadline} onOpen={() => datePick.open(deadline ?? quickDeadlines(new Date())[0]!.day, setDeadline)} onClear={() => setDeadline(null)} />
+              <DateRow icon={Calendar} title="Deadline" value={deadline} onOpen={() => datePick.open(deadline ?? quickDeadlines(new Date())[0]!.day, setDeadline)} onClear={() => setDeadline(null)} quick={quickDeadlines(new Date()).map((q) => ({ label: `${q.label} (${dayOf(q.day)})`, day: q.day }))} onQuick={setDeadline} />
             </Group>
             <Hint>They see it in Assigned to you, and it opens at the first line still to do.</Hint>
           </>

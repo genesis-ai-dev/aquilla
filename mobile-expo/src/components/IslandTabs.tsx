@@ -153,7 +153,7 @@ function Island({ target, unread }: { target: Target; unread: number }) {
 }
 
 const IslandButton = forwardRef<ComponentRef<typeof Pressable>, TabTriggerSlotProps & { label: string; icon: LucideIcon; badge?: string }>(function IslandButton({ isFocused, label, icon: Glyph, badge, ...props }, ref) {
-  const [accent, muted, danger, dangerFg] = useThemeColor(['accent', 'muted', 'danger', 'danger-foreground'])
+  const [accent, muted, accentFg] = useThemeColor(['accent', 'muted', 'accent-foreground'])
   return (
     <Pressable
       ref={ref}
@@ -167,9 +167,10 @@ const IslandButton = forwardRef<ComponentRef<typeof Pressable>, TabTriggerSlotPr
     >
       <View>
         <Glyph size={22} color={isFocused ? accent : muted} strokeWidth={isFocused ? 2.1 : 1.75} />
+        {/* The unread count in the app's blue: red is kept for real problems */}
         {badge ? (
-          <View style={{ position: 'absolute', top: -4, right: -10, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, backgroundColor: danger, alignItems: 'center', justifyContent: 'center' }}>
-            <Text style={{ color: dangerFg, fontSize: 11, lineHeight: 14, fontWeight: '700' }}>{badge}</Text>
+          <View style={{ position: 'absolute', top: -4, right: -10, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, backgroundColor: accent, alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ color: accentFg, fontSize: 11, lineHeight: 14, fontWeight: '700' }}>{badge}</Text>
           </View>
         ) : null}
       </View>

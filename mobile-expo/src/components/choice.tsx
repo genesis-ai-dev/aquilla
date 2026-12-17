@@ -7,7 +7,7 @@
 //   - Dropdown (q298): 2–5 short options with no explanations open the phone's own small menu next to the control,
 //     not a bottom sheet (Expo UI's MenuView: Material's dropdown on Android, the system menu on iPhone).
 
-import { MenuView } from '@expo/ui/community/menu'
+import { AppMenu as MenuView } from './menu/AppMenu'
 import { Separator } from 'heroui-native'
 import { Check, Info, type LucideIcon } from 'lucide-react-native'
 import type { ReactNode } from 'react'

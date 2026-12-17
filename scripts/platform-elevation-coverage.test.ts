@@ -410,6 +410,7 @@ const LEDGER: Record<string, LedgerState> = {
   "org-access-person.ts": "decides", // The inspector supplies the roster’s live elevation check.
   "org-access-lanes.ts": "decides", // AQU-2322 (one lane grant row at a time; projectElevationDenial after the visibility gate)
   "org-access.ts": "decides", // AQU-2318 follow-up (pending invites on the access tree, gated like the invite lists)
+  "org-files.ts": "decides", // orgLevelWithoutUnelevatedAdmin + roleWithoutUnelevatedAdmin on org files tree & project subscriptions
   "org-settings.ts": "decides", // D7 (the org's live vendor keys)
   "orgs.ts": "decides",
   "project-members.ts": "decides", // AQU-1322's original eleven
@@ -845,8 +846,9 @@ describe("the platform-elevation census is an assertion, not a document (OPS-52)
     // 12-14: AQU-2940 adds project-tts-settings.ts, deciding on arrival: it
     // writes one voice or cast item at a time, and takes the de-escalated role
     // before the gates the settings PATCH applies to ttsSettings; 38 of 61.
+    // 12-16: org-files.ts added, deciding on arrival (orgLevelWithoutUnelevatedAdmin + roleWithoutUnelevatedAdmin); 39 of 62.
     expect({ decides: tally("decides"), delegates: tally("delegates"), undecided: tally("undecided") })
-      .toEqual({ decides: 30, delegates: 8, undecided: 23 })
+      .toEqual({ decides: 31, delegates: 8, undecided: 23 })
     expect(tally("decides") + tally("delegates") + tally("undecided")).toBe(
       Object.keys(LEDGER).length,
     )

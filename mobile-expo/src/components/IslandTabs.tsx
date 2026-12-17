@@ -73,6 +73,16 @@ function useKeyboardShown() {
   return shown
 }
 
+/** [top of the band in %, blur intensity]: a gentle ramp from nothing at the top to full at the bottom. */
+const BLUR_STEPS: readonly (readonly [number, number])[] = [
+  [15, 1],
+  [35, 3],
+  [55, 7],
+  [72, 11],
+  [86, 14],
+]
+// Five bands, not more: each is a live blur, and weak phones pay for every one.
+
 function BottomBlur({ target }: { target: Target }) {
   const insets = useSafeAreaInsets()
   const toast = useToastShown()
@@ -84,19 +94,25 @@ function BottomBlur({ target }: { target: Target }) {
     <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, right: 0, bottom: 0, overflow: 'hidden' }, style]}>
       {/* The blur fills the lower part; the tint over it fades to nothing above, and is strongest where the blur
           begins, so the band has no hard top edge (every blur tint adds a colour layer) */}
-      <BlurView
-        blurTarget={target}
-        blurMethod="dimezisBlurViewSdk31Plus"
-        intensity={14}
-        tint={dark ? 'dark' : 'light'}
-        style={{ position: 'absolute', left: 0, right: 0, bottom: 0, top: '45%' }}
-      />
+      {/* Sam, Dec 17: one blur that starts at 45% left a hard line. The blur now ramps up in small steps (each band
+          starts a little lower and blurs a little more), so no step is strong enough to read as an edge. */}
+      {BLUR_STEPS.map(([top, intensity]) => (
+        <BlurView
+          key={top}
+          blurTarget={target}
+          blurMethod="dimezisBlurViewSdk31Plus"
+          intensity={intensity}
+          tint={dark ? 'dark' : 'light'}
+          style={{ position: 'absolute', left: 0, right: 0, bottom: 0, top: `${top}%` }}
+        />
+      ))}
       <Svg style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }} preserveAspectRatio="none">
         <Defs>
           <LinearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
             <Stop offset="0" stopColor={background} stopOpacity={0} />
-            <Stop offset="0.45" stopColor={background} stopOpacity={0.65} />
-            <Stop offset="1" stopColor={background} stopOpacity={0.45} />
+            <Stop offset="0.35" stopColor={background} stopOpacity={0.25} />
+            <Stop offset="0.7" stopColor={background} stopOpacity={0.5} />
+            <Stop offset="1" stopColor={background} stopOpacity={0.55} />
           </LinearGradient>
         </Defs>
         <Rect x="0" y="0" width="100%" height="100%" fill="url(#fade)" />

@@ -174,7 +174,7 @@ function MenuStep({ sheetRef, chapterId, close, go: goStep }: { sheetRef: SheetR
         <Row icon={Library} tone="audio" title="Library" sub="Voices and recordings for every project" next onPress={go(() => router.push({ pathname: '/library', params: { chapterId } }))} />
       </Group>
       <Group label="Tracks">
-        <Row icon={Layers} title="Tracks" sub="Add, rename, colour or group them" next onPress={() => goStep('tracks')} />
+        <Row icon={Layers} title="Tracks" sub="Add, rename, color or group them" next onPress={() => goStep('tracks')} />
         <Row icon={Plus} title="Add track" next disabledWhy={rights.structure} onPress={() => goStep('addTrack')} />
       </Group>
       <Group label="Sources">
@@ -303,7 +303,7 @@ function TrackStep({ sheetRef, chapterId, track, close, onEvenOut, onSetup }: { 
         </View>
       ) : null}
       <Group label="Tracks">
-        <Row icon={Layers} title="Add, rename, colour or group tracks" next onPress={onSetup} />
+        <Row icon={Layers} title="Add, rename, color or group tracks" next onPress={onSetup} />
       </Group>
       {id === 'src' ? <Hint>The source recordings play where a line has no recording of its own, or when this track is soloed. One recording plays at a time.</Hint> : null}
     </Sheet>

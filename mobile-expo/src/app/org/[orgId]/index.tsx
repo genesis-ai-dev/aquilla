@@ -126,18 +126,19 @@ function Overview({ orgId, members, work, workError }: { orgId: string; members?
           ))}
         </Card>
       ) : null}
+      {/* Projects and people first, then the two text cards side by side, then the two audio cards (q322) */}
       <View className="flex-row gap-3">
         <Big value={String(projects.length)} label={`${projects.length === 1 ? 'Project' : 'Projects'}, ${plural(languages.size, 'language', 'languages')}`} />
-        <Big tone="text" value={`${pct(sum(files.map(({ f }) => f.translated)), lines)}%`} label="Translated" />
+        <Big value={String(members?.length ?? '—')} label="People" />
       </View>
       <View className="flex-row gap-3">
+        <Big tone="text" value={`${pct(sum(files.map(({ f }) => f.translated)), lines)}%`} label="Translated" />
         <Big tone="text" value={`${pct(sum(files.map(({ f }) => f.validated)), lines)}%`} label="Validated" />
-        {audioLines ? <Big tone="audio" value={`${pct(sum(audioFiles.map(({ f }) => f.recorded ?? 0)), audioLines)}%`} label="Recorded" /> : <Big value={String(members?.length ?? '—')} label="People" />}
       </View>
       {audioLines ? (
         <View className="flex-row gap-3">
+          <Big tone="audio" value={`${pct(sum(audioFiles.map(({ f }) => f.recorded ?? 0)), audioLines)}%`} label="Recorded" />
           <Big tone="audio" value={`${pct(sum(audioFiles.map(({ f }) => f.approved ?? 0)), audioLines)}%`} label="Audio approved" />
-          <Big value={String(members?.length ?? '—')} label="People" />
         </View>
       ) : null}
 

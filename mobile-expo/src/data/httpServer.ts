@@ -225,16 +225,22 @@ export class HttpServer implements AppServer {
     const out: OrgSummary[] = []
     let cursor: string | null | undefined
     do {
-      const r = await request<{ orgs: { id: number | string; name: string; role: { level: number; name: string }; personal?: boolean }[]; nextCursor?: string | null }>(
+      const r = await request<{ orgs: { id: number | string; name: string; role: { level: number; name: string }; personal?: boolean; imageUrl?: string | null }[]; nextCursor?: string | null }>(
         `${this.identityBase}/api/v2/orgs?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
         { token: this.token },
       )
       // A personal workspace is the caller's own (the server's findPersonalOrg matches on owner): Owner there, whatever
       // an older membership row says (Sam was shown "Contributor" in his Personal Projects, Dec 15)
-      for (const o of r.data.orgs) out.push({ id: String(o.id), name: o.name, role: o.personal ? 'owner' : roleFromWire(o.role?.name, o.role?.level), personal: o.personal })
+      for (const o of r.data.orgs) out.push({ id: String(o.id), name: o.name, role: o.personal ? 'owner' : roleFromWire(o.role?.name, o.role?.level), personal: o.personal, imageUrl: this.orgImageUrl(o.imageUrl) })
       cursor = r.data.nextCursor
     } while (cursor)
     return out
+  }
+
+  /** The org image path the identity server sends, as a URL the phone can load (it keeps null and undefined apart). */
+  private orgImageUrl(path: string | null | undefined): string | null | undefined {
+    if (typeof path !== 'string') return path === null ? null : undefined
+    return /^https?:\/\//.test(path) ? path : `${this.identityBase}${path}`
   }
 
   async listProjects(): Promise<ProjectSummary[]> {

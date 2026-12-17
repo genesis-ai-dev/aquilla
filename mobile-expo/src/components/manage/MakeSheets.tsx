@@ -11,6 +11,7 @@ import { canMakeProjectIn } from '../../data/manage'
 import { uuidv7 } from '../../data/net'
 import { DELIVERS_NAME, ROLE_NAME, type Delivers } from '../../data/server'
 import { useSession } from '../../state/app'
+import { OrgAvatar } from '../Avatar'
 import { Group, Hint, Row } from '../rows'
 import { Field, useChoice } from '../settings/parts'
 import { Sheet } from '../Sheet'
@@ -79,6 +80,7 @@ export function NewProjectSheet({ sheetRef, orgId }: { sheetRef: RefObject<Botto
             <Group label="Where">
               <Row
                 icon={Building2}
+                lead={org ? <OrgAvatar name={org.name} imageUrl={org.imageUrl} personal={org.personal} size="sm" /> : undefined}
                 title={org ? (org.personal ? `${org.name} (personal)` : org.name) : 'Choose'}
                 sub={org ? `You are ${ROLE_NAME[org.role].toLowerCase()} there` : undefined}
                 next
@@ -89,6 +91,7 @@ export function NewProjectSheet({ sheetRef, orgId }: { sheetRef: RefObject<Botto
                       value: where,
                       options: session.orgs.map((o) => ({
                         key: o.id,
+                        lead: <OrgAvatar name={o.name} imageUrl={o.imageUrl} personal={o.personal} />,
                         label: o.personal ? `${o.name} (personal)` : o.name,
                         sub: ROLE_NAME[o.role],
                         disabledWhy: canMakeProjectIn(o) ? undefined : `You are ${ROLE_NAME[o.role].toLowerCase()} in ${o.name}. Its Maintainers and Owners make projects.`,

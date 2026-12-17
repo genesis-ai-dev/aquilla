@@ -38,6 +38,11 @@ export type OrgSummary = {
   personal?: boolean
   /** The organization's own colour for its mark on Home. */
   color?: string
+  /**
+   * The organization's own image (q307), a full URL. null: the server knows about images and this organization has
+   * none (its initials show). undefined: the server doesn't send images yet, so nobody is offered an upload.
+   */
+  imageUrl?: string | null
 }
 
 export type FileSummary = {

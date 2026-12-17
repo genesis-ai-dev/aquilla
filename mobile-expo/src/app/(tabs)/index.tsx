@@ -10,11 +10,9 @@ import { Button, Card, SearchField, Spinner, type BottomSheetRef } from 'heroui-
 import {
   Archive,
   BookOpen,
-  Building2,
   Check,
   ChevronDown,
   CircleAlert,
-  CircleUser,
   ClipboardList,
   HardDriveDownload,
   LayoutGrid,
@@ -41,6 +39,7 @@ import { notify } from '../../components/toast'
 import { UpdateBanner } from '../../components/UpdateBanner'
 import { AssignSheet } from '../../components/manage/AssignSheet'
 import { NewOrgSheet, NewProjectSheet } from '../../components/manage/MakeSheets'
+import { OrgAvatar } from '../../components/Avatar'
 import { useChoice } from '../../components/settings/parts'
 import { atLeast, DELIVERS_NAME, ROLE_NAME, type Assignment, type Place, type ProjectSummary } from '../../data/server'
 import { useApp, useSession } from '../../state/app'
@@ -240,6 +239,7 @@ export default function Home() {
     <TabPage
       title={show === 'all' ? 'All organizations' : (org?.name ?? (session.listsState === 'known' ? 'No organization yet' : 'Organizations'))}
       titleLoading={show !== 'all' && !org && session.listsState === 'loading'}
+      titleLead={show !== 'all' && org ? <OrgAvatar name={org.name} imageUrl={org.imageUrl} personal={org.personal} size="sm" /> : undefined}
       onTitlePress={() => sheets.org.current?.present()}
       titleLabel="Change organization"
       right={
@@ -456,7 +456,7 @@ function OrgSheet({ sheets, onNewOrg }: { sheets: Sheets; onNewOrg: () => void }
           options={[
             ...orgs.map((o) => {
               const n = session.projects.filter((x) => x.orgId === o.id && !x.archived).length
-              return { key: o.id, icon: o.personal ? CircleUser : Building2, label: o.personal ? `${o.name} (personal)` : o.name, sub: `${ROLE_NAME[o.role]} · ${n} project${n === 1 ? '' : 's'}` }
+              return { key: o.id, lead: <OrgAvatar name={o.name} imageUrl={o.imageUrl} personal={o.personal} />, label: o.personal ? `${o.name} (personal)` : o.name, sub: `${ROLE_NAME[o.role]} · ${n} project${n === 1 ? '' : 's'}` }
             }),
             ...(ql ? [] : [{ key: 'all', icon: LayoutGrid, label: 'All organizations', sub: 'Every project you can reach' }]),
           ]}

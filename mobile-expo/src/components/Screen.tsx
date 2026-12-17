@@ -8,8 +8,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Icon } from './Icon'
 import { TitleSkeleton } from './Skeletons'
 
-/** `onTitlePress`: the title is a switcher (Home's organization), shown with a ⌄ beside it. */
-export function TabPage({ title, right, onTitlePress, titleLabel, titleLoading, children }: { title: string; right?: ReactNode; onTitlePress?: () => void; titleLabel?: string; titleLoading?: boolean; children: ReactNode }) {
+/** `onTitlePress`: the title is a switcher (Home's organization), shown with a ⌄ beside it; `titleLead` goes before it (the organization's mark). */
+export function TabPage({ title, right, onTitlePress, titleLabel, titleLoading, titleLead, children }: { title: string; right?: ReactNode; onTitlePress?: () => void; titleLabel?: string; titleLoading?: boolean; titleLead?: ReactNode; children: ReactNode }) {
   const insets = useSafeAreaInsets()
   // A title that hasn't loaded (Home's organization) is a grey bar, not a made-up name
   const text = titleLoading ? (
@@ -29,6 +29,7 @@ export function TabPage({ title, right, onTitlePress, titleLabel, titleLoading, 
       <View className="flex-row items-center gap-3 px-4 pb-2 pt-3">
         {onTitlePress ? (
           <Pressable accessibilityRole="button" accessibilityLabel={titleLabel} onPress={onTitlePress} className="min-h-11 min-w-0 flex-1 flex-row items-center gap-1 active:opacity-70">
+            {titleLead && !titleLoading ? <View className="mr-1.5">{titleLead}</View> : null}
             {text}
             <Icon icon={ChevronDown} />
           </Pressable>

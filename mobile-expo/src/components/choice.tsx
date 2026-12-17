@@ -30,7 +30,7 @@ export function Tick({ on, onChange, label }: { on: boolean; onChange?: (on: boo
   )
 }
 
-export type CheckOption<K extends string> = { key: K; label: string; sub?: string; icon?: LucideIcon; disabledWhy?: string }
+export type CheckOption<K extends string> = { key: K; label: string; sub?: string; icon?: LucideIcon; /** Drawn in the icon's place (an organization's own mark). */ lead?: ReactNode; disabledWhy?: string }
 
 /**
  * Pick one (q296): each option a row, a checkmark on the chosen one. A row that can't be chosen here stays readable,
@@ -51,7 +51,7 @@ export function CheckList<K extends string>({ value, options, onChange, isDisabl
           onPress={() => (off ? notify(o.disabledWhy!) : onChange(o.key))}
           className="min-h-12 flex-row items-center gap-3 px-4 py-3 active:bg-default"
         >
-          {o.icon ? <Icon icon={o.icon} tone={off ? 'muted' : 'accent'} /> : null}
+          {o.lead ?? (o.icon ? <Icon icon={o.icon} tone={off ? 'muted' : 'accent'} /> : null)}
           <View className="min-w-0 flex-1">
             <Text className={`font-sans text-base leading-6 ${isDisabled ? 'text-muted' : 'text-foreground'} ${chosen ? 'font-medium' : ''}`}>{o.label}</Text>
             {o.sub ? <Text className="font-sans text-sm leading-5 text-muted">{o.sub}</Text> : null}

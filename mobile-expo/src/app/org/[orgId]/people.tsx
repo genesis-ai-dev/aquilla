@@ -3,7 +3,7 @@
 // role and every project they're in), Give access (an email and a role, in a sheet with Send above the keyboard), and
 // the list as a spreadsheet. Changes need a connection and say so. Logic as the NitroUI app's OrgPeopleScreen.
 
-import { PersonAvatar } from '../../../components/Avatar'
+import { OrgAvatar, PersonAvatar } from '../../../components/Avatar'
 import { LegendList } from '@legendapp/list/react-native'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Button, ListGroup, type BottomSheetRef } from 'heroui-native'
@@ -216,6 +216,7 @@ function PersonSheet({ sheetRef, orgId, userId }: { sheetRef: React.RefObject<Bo
                 <Row
                   key={`${g.grant.type}:${g.grant.id}`}
                   icon={PLACE_ICON[g.grant.type]}
+                  lead={g.grant.type === 'org' && org ? <OrgAvatar name={org.name} imageUrl={org.imageUrl} personal={org.personal} size="sm" /> : undefined}
                   title={g.path[g.path.length - 1]?.name ?? 'Access'}
                   sub={`${ROLE_NAME[g.role]}${g.grantedBy ? ` · by ${displayName(g.grantedBy)}` : ''}${g.grantedAt ? `, ${day(Date.parse(g.grantedAt))}` : ''}`}
                   trailing={canEdit && !m.isMe ? <Button size="sm" variant="danger-soft" onPress={() => remove(g)}>Remove</Button> : undefined}

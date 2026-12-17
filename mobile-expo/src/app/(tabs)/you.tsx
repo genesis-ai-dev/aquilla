@@ -8,10 +8,10 @@
 import Constants from 'expo-constants'
 import { useRouter } from 'expo-router'
 import { Button, Card, type BottomSheetRef } from 'heroui-native'
-import { BookOpen, Building, ChevronRight, CircleUser, Gauge, Info, Layers, LifeBuoy, LogOut, Mail, MessageCircleQuestionMark, MessageSquare, Repeat, Settings, TriangleAlert, WifiOff } from 'lucide-react-native'
+import { BookOpen, ChevronRight, CircleUser, Gauge, Info, Layers, LifeBuoy, LogOut, Mail, MessageCircleQuestionMark, MessageSquare, Repeat, Settings, TriangleAlert, WifiOff } from 'lucide-react-native'
 import { useRef } from 'react'
 import { Linking, Pressable, ScrollView, Text, View } from 'react-native'
-import { PersonAvatar } from '../../components/Avatar'
+import { OrgAvatar, PersonAvatar } from '../../components/Avatar'
 import { Icon } from '../../components/Icon'
 import { Group, Hint, Row, SwitchRow } from '../../components/rows'
 import { TabPage } from '../../components/Screen'
@@ -82,7 +82,7 @@ export default function You() {
 
         {org ? (
           <Group label={org.name}>
-            <Row icon={Building} title="Organization" sub="Overview, people, settings" next onPress={() => router.push({ pathname: '/org/[orgId]', params: { orgId: org.id } })} />
+            <Row lead={<OrgAvatar name={org.name} imageUrl={org.imageUrl} personal={org.personal} size="sm" />} title="Organization" sub="Overview, people, settings" next onPress={() => router.push({ pathname: '/org/[orgId]', params: { orgId: org.id } })} />
             {session.orgs.length > 1 ? <Row icon={Repeat} title="Switch organization" right={`${session.orgs.length}`} next onPress={switchOrg} /> : null}
           </Group>
         ) : null}

@@ -109,7 +109,7 @@ export function Stepper({ value, min, max, step = 1, format, isDisabled, onChang
  * Pick one, on one card (q296): the label and its short line on the left, a checkmark on the chosen row (no radio
  * circles). A choice that isn't available here stays readable with an (i), and a tap says why.
  */
-export function RadioCard<K extends string>({ value, options, onChange, isDisabled }: { value: K; options: { key: K; label: string; sub?: string; disabledWhy?: string }[]; onChange: (k: K) => void; isDisabled?: boolean }) {
+export function RadioCard<K extends string>({ value, options, onChange, isDisabled }: { value: K; options: { key: K; label: string; sub?: string; disabledWhy?: string; lead?: ReactNode }[]; onChange: (k: K) => void; isDisabled?: boolean }) {
   return <CheckList value={value} options={options} onChange={onChange} isDisabled={isDisabled} />
 }
 
@@ -141,7 +141,7 @@ function DropdownRowBody<K extends string>({ icon, title, right, value, options,
 
 // ---------------------------------------------------------------- pick one, type a value (bottom sheets)
 
-export type ChoiceOption = { key: string; label: string; sub?: string; disabledWhy?: string }
+export type ChoiceOption = { key: string; label: string; sub?: string; disabledWhy?: string; /** In the icon's place (an organization's mark). */ lead?: ReactNode }
 export type ChoiceParams = { title: string; sub?: string; value?: string; options: ChoiceOption[] }
 
 /**

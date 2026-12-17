@@ -5,7 +5,7 @@
 // and the step's button stays above the keyboard. Changes to who can get in need a connection and say so.
 // Logic as the NitroUI app's PeopleScreen and its sheets.
 
-import { PersonAvatar } from '../../../components/Avatar'
+import { OrgAvatar, PersonAvatar } from '../../../components/Avatar'
 import * as Clipboard from 'expo-clipboard'
 import { Stack, useLocalSearchParams } from 'expo-router'
 import { Button, ListGroup, type BottomSheetRef } from 'heroui-native'
@@ -173,6 +173,7 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
   const lead = atLeast(mine, 'project_lead')
   const x = admin.project(projectId)
   const orgId = session.projectById(projectId)?.orgId
+  const projectOrg = session.orgs.find((o) => o.id === orgId)
   const asked = steps.stack.includes('member') || steps.stack.includes('languages')
   const memberLanes = useLoad(`member-lanes:${projectId}:${asked && lead ? (userId ?? '') : ''}`, () => (asked && lead && userId ? session.server.manage.memberLanes(projectId, userId) : Promise.resolve(undefined)))
   const access = useLoad(`person-access:${orgId ?? ''}:${asked && lead ? (userId ?? '') : ''}`, () => (asked && lead && userId && orgId ? session.server.manage.personAccess(orgId, userId) : Promise.resolve(undefined)))
@@ -270,6 +271,7 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
                 <Row
                   key={`${g.grant.type}:${g.grant.id}`}
                   icon={g.grant.type === 'org' ? Building2 : g.grant.type === 'team' ? Layers : Languages}
+                  lead={g.grant.type === 'org' ? <OrgAvatar name={projectOrg?.name ?? g.path[g.path.length - 1]?.name ?? '?'} imageUrl={projectOrg?.imageUrl} personal={projectOrg?.personal} size="sm" /> : undefined}
                   title={g.path[g.path.length - 1]?.name ?? 'Access'}
                   sub={`${g.grant.type === 'org' ? 'The organization: every project in it' : g.grant.type === 'team' ? 'A team: its projects' : 'One language'} · ${ROLE_NAME[g.role]}`}
                   trailing={

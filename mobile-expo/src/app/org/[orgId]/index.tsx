@@ -20,12 +20,26 @@ import { notify } from '../../../components/toast'
 import type { CommentRecord } from '../../../data/cells'
 import { fromWireMentions } from '../../../data/cells'
 import type { OrgMember, OrgWork } from '../../../data/org'
-import { atLeast, type ProjectSummary } from '../../../data/server'
-import { useApp, useSession } from '../../../state/app'
+import { atLeast, type OrgSummary, type ProjectSummary } from '../../../data/server'
+import { titleFont, useApp, useSession } from '../../../state/app'
+import { OrgAvatar } from '../../../components/Avatar'
 import { openPlace } from '../../../state/open'
 import { ListStateLine, RowsSkeleton } from '../../../components/Skeletons'
 
 type OrgTab = 'overview' | 'comments' | 'mine' | 'archived'
+
+/** The page title: the organization's mark (its image, or its coloured letters) before its name, in the header's font. */
+function OrgTitle({ org }: { org: OrgSummary }) {
+  const session = useSession()
+  return (
+    <View className="max-w-full shrink flex-row items-center gap-2.5">
+      <OrgAvatar name={org.name} imageUrl={org.imageUrl} personal={org.personal} size="sm" />
+      <Text className="shrink text-foreground" style={{ fontFamily: titleFont(session.prefs.systemFont), fontSize: 21 }} numberOfLines={1}>
+        {org.name}
+      </Text>
+    </View>
+  )
+}
 
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0)
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
@@ -54,7 +68,7 @@ export default function Organization() {
   }
   return (
     <SettingsPage>
-      <Stack.Screen options={{ headerShown: true, title: org.name }} />
+      <Stack.Screen options={{ headerShown: true, title: org.name, headerTitle: () => <OrgTitle org={org} /> }} />
       <Group>
         <Row icon={Users} title="People and access" sub="Members, invitations" next onPress={() => router.push({ pathname: '/org/[orgId]/people', params: { orgId: id } })} />
         <Row icon={Settings} title="Organization settings" sub="Who can do what, new projects" next onPress={() => router.push({ pathname: '/org/[orgId]/settings', params: { orgId: id } })} />

@@ -572,6 +572,46 @@ describe("flushNow", () => {
       adapter.close()
     })
 
+    // WHY: found walking the fix in the desktop app — the winner came in over
+    // the live socket while the pull failed, and the editor, still untold,
+    // would have chained the next edit on the loser.
+    it("tells the editor as soon as a live frame lands the winner, without waiting for a pull", async () => {
+      seedStaleCell()
+      const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) =>
+        init?.method === "POST" ? staleResponse() : new Response("boom", { status: 503 }))
+      // Every pull fails, the one the socket's open runs included.
+      vi.mocked(catchUpProject).mockRejectedValue(new Error("offline again"))
+      const adapter = createOfflineSyncAdapter({
+        projectId: "proj1", store, mintToken: okMint, baseUrl: "https://sync.example.com",
+        webSocketCtor: FakeWsCtor, fetchImpl: fetchImpl as unknown as typeof fetch, frameCoalesceMs: 0,
+      })
+      await drainMicrotasks()
+      const ws = FakeWebSocket.instances[0]
+      ws.open()
+
+      const heard: unknown[] = []
+      const unsubscribe = subscribeStaleSiblings((entries) => heard.push(...entries))
+      await adapter.flushNow()
+      await waitFor(() => vi.mocked(catchUpProject).mock.calls.length > 0)
+      await landFrames()
+      expect(heard).toEqual([])
+
+      ws.receive({
+        t: "event.applied", id: "w1", kind: "target.cell.commit", project: "proj1", file: "file1",
+        rows: [{
+          cellId: "GEN 1:1", side: "target", targetLang: "", value: "theirs, online", valueHtml: null,
+          eventId: "w1", sourceEventId: null, validated: false, aiDrafted: false, sequenceIndex: 0,
+          canonicalRef: "GEN 1:1",
+        }],
+      })
+      await waitFor(() => heard.length > 0)
+      expect(heard).toEqual([{ id: "q1", fileId: "file1", cellId: "GEN 1:1" }])
+      expect(targetRow()).toMatchObject({ eventId: "w1" })
+      unsubscribe()
+      adapter.close()
+      vi.mocked(catchUpProject).mockImplementation(async () => ({ filesChecked: 0, rowsChanged: 0 }) as Awaited<ReturnType<typeof catchUpProject>>)
+    })
+
     // WHY: a queued validation holds the lane but is accepted, never stale,
     // so nothing announced the loser it held back (review of #2402).
     it("announces a held cell once the write holding it leaves the queue", async () => {

@@ -84,6 +84,8 @@ interface StaleWrite {
   fileId: string | null
   cellId: string | null
   payload: unknown
+  /** The head the write chained on; a local row past it means the winner landed. */
+  parentId?: string | null
 }
 
 /** Matches buildProjectAwareMinter's signature (src/lib/sync/cqrs-bridge.ts) —
@@ -343,11 +345,39 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       notifyLanded(writes)
       return
     }
-    // Told only once a pull has actually landed the winners (runCatchUp):
-    // told now, the editor would drop its pending head and re-read the
-    // pre-offline row, then chain the next edit on the loser again.
+    // Told only once the winner is in the local copy — after a pull that
+    // succeeded, or sooner if a live frame brought it: told before, the editor
+    // would drop its pending head, re-read the pre-offline row and chain the
+    // next edit on the loser again.
     for (const write of writes) unlandedLosers.set(write.id, write)
+    releaseLandedLosers()
     void catchUpNow()
+  }
+
+  /** Whether the copy's row for `write`'s cell and lane has moved past the head it chained on. */
+  function winnerLanded(write: StaleWrite & { id: string }): boolean {
+    if (!write.fileId || !write.cellId || write.parentId === undefined) return false
+    const lane = write.payload as { laneId?: unknown; targetLang?: unknown } | null
+    const laneKey = localLaneKey(
+      typeof lane?.laneId === "string" ? lane.laneId : null,
+      typeof lane?.targetLang === "string" ? lane.targetLang : "",
+    )
+    const head = store.query(
+      tables.cells
+        .select("eventId")
+        .where({ projectId, fileId: write.fileId, cellId: write.cellId, side: "target", laneKey })
+        .first(),
+    )
+    return head != null && head !== write.parentId && head !== write.id
+  }
+
+  /** Announces the unlanded losers whose winner reached the copy some other way (a live frame). */
+  function releaseLandedLosers(): void {
+    if (unlandedLosers.size === 0 || closed) return
+    const landed = [...unlandedLosers.values()].filter(winnerLanded)
+    if (landed.length === 0) return
+    for (const write of landed) unlandedLosers.delete(write.id)
+    notifyLanded(landed)
   }
 
   /**
@@ -504,6 +534,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       ...syncedRowsEvents(frames),
     ]
     if (toCommit.length > 0) store.commit(...toCommit)
+    releaseLandedLosers()
     // Resolved writes count as uploads, as they do from the flush response.
     if (dequeued.length > 0) recordOfflineUpload(projectId)
     // After the dequeue commit, so the catch-up no longer protects those cells.
@@ -720,6 +751,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       ...syncedRowsEvents([...buffered.frames, ...frames]),
     ]
     if (toCommit.length > 0) store.commit(...toCommit)
+    releaseLandedLosers()
     if (accepted > 0) recordOfflineUpload(projectId)
     if (needsCatchUp([...buffered.frames, ...frames])) void catchUpNow()
     // After the dequeue commit: landing the winners must no longer treat
@@ -810,6 +842,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
     } catch (err) {
       // Best-effort: the next reconnect retries. Reads stay on the local copy.
       console.warn(`[offline] catch-up failed for project ${projectId}`, err)
+      releaseLandedLosers()
       return false
     }
     // The winners of stale writes whose targeted read failed are now local.

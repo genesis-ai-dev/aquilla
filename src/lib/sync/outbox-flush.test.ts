@@ -1430,9 +1430,53 @@ describe("flushOutboxBatch", () => {
     // Round 1: parents first, all together, all refused.
     await flushOutboxBatch(deps)
     expect(bodies[0]).toEqual(["parent", "poison", "other"])
-    // Round 2: the poison has burnt an attempt, so it goes alone.
+    // Round 2: the poison has burnt an attempt, so it is isolated — after
+    // the write it chains on, which goes alone first.
     await flushOutboxBatch(deps)
-    expect(bodies[1]).toEqual(["poison"])
+    expect(bodies[1]).toEqual(["parent"])
+    // Round 3: the poison alone.
+    await flushOutboxBatch(deps)
+    expect(bodies[2]).toEqual(["poison"])
+  })
+
+  // WHY: a batch refused whole burns an attempt on every record in it, the
+  // innocent ones too. Isolating such a child posted it before its parent
+  // (an old device clock queued it first), so it came back stale and the
+  // user's newer text was lost (review of #2402).
+  it("AQU-1368: an innocent refused head goes out after the parent it chains on", async () => {
+    await enqueueOutboxEvent(makeEvent("child", "f1", { parentId: "parent" }))
+    await enqueueOutboxEvent(makeEvent("parent", "f1"))
+    await enqueueOutboxEvent(makeEvent("poison", "f1", { cellId: "cell-2" }))
+
+    const bodies: string[][] = []
+    const serverHeads = new Set<string>()
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const events: CqrsRawEvent[] = JSON.parse(init.body as string).events
+      bodies.push(events.map((e) => e.id))
+      if (events.some((e) => e.id === "poison")) {
+        return jsonResponse({
+          accepted: [],
+          rejected: events.map((e) => ({ id: e.id, status: 500, reason: "DB batch failed" })),
+        })
+      }
+      // Like the server: a child whose parent never landed comes back stale.
+      const stale = events.filter((e) => e.parentId && !serverHeads.has(e.parentId))
+      for (const e of events) if (!stale.includes(e)) serverHeads.add(e.id)
+      return jsonResponse({
+        accepted: events.filter((e) => !stale.includes(e)).map((e) => ({ id: e.id })),
+        rejected: [],
+        stale: stale.map((e) => ({ id: e.id })),
+      })
+    })
+    const deps = { getTokenForFile: TOKEN_FN, fetchImpl: fetchMock as unknown as typeof fetch }
+
+    await flushOutboxBatch(deps)
+    expect(bodies[0]).toEqual(["parent", "child", "poison"])
+    await flushOutboxBatch(deps)
+    expect(bodies[1]).toEqual(["parent"])
+    await flushOutboxBatch(deps)
+    expect(bodies[2]).toEqual(["child"])
+    expect(serverHeads.has("child")).toBe(true)
   })
 
   it("AQU-1368: a transient failure does NOT trigger single-event isolation (no throughput regression)", async () => {

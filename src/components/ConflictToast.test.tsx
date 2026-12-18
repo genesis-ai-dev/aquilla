@@ -64,7 +64,10 @@ describe("ConflictToast", () => {
     expect(getConflicts().size).toBe(1)
   })
 
-  it("comes back when a new conflict arrives after a dismissal", async () => {
+  // WHY: the count and names covered every stored conflict, so one new loss
+  // read as "31 translations couldn't sync" and named lines already seen
+  // (review of #2402).
+  it("comes back for a new conflict after a dismissal, counting and naming only the new one", async () => {
     const user = userEvent.setup()
     renderConflictToast()
     mark("GEN 1:1")
@@ -73,7 +76,9 @@ describe("ConflictToast", () => {
     await waitFor(() => expect(document.querySelector('[data-slot="toast"]')).toBeNull())
 
     mark("GEN 1:2")
-    expect(await screen.findByText(/2 translations couldn't sync/)).toBeInTheDocument()
+    expect(await screen.findByText(/1 translation couldn't sync/)).toBeInTheDocument()
+    expect(screen.getByText(/Look for the warning sign on GEN 1:2\./)).toBeInTheDocument()
+    expect(screen.queryByText(/GEN 1:1/)).toBeNull()
   })
 
   // WHY: a dismissal covered the line for good, so another offline write lost

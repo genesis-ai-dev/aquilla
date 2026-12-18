@@ -70,6 +70,14 @@ const CELL_READ_CHUNK = 100
 /** Per targeted read of stale writes' winners; past it the background pull lands them. */
 const LAND_WINNERS_TIMEOUT_MS = 15_000
 
+/**
+ * Rows per page of a targeted read — sync-worker's maximum. Its default (500)
+ * pages a 100-cell read of a project with several lanes, and a cell missing
+ * from the rows reads as deleted to `landCellRows`; `nextCursor` is followed
+ * regardless.
+ */
+const CELL_READ_LIMIT = 2_000
+
 /** A queued write the server logged stale; `payload` names its lane. */
 interface StaleWrite {
   id?: string
@@ -126,8 +134,8 @@ export interface OfflineSyncAdapter {
   isConnected(): boolean
   /** Flush the local event_queue now, outside the normal on-reconnect trigger. */
   flushNow(): Promise<void>
-  /** Pull everything that changed on the server since the last catch-up. */
-  catchUpNow(): Promise<void>
+  /** Pull everything that changed on the server since the last catch-up; whether it completed. */
+  catchUpNow(): Promise<boolean>
   close(): void
 }
 
@@ -335,7 +343,43 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       notifyLanded(writes)
       return
     }
-    void catchUpNow().then(() => notifyLanded(writes))
+    // Told only once a pull has actually landed the winners (runCatchUp):
+    // told now, the editor would drop its pending head and re-read the
+    // pre-offline row, then chain the next edit on the loser again.
+    for (const write of writes) unlandedLosers.set(write.id, write)
+    void catchUpNow()
+  }
+
+  /**
+   * Losers not yet announced, by queued write id:
+   *  - `unlandedLosers`: the targeted read failed; the next pull that
+   *    succeeds lands their winners and announces them.
+   *  - `heldLosers`: a write still queued in the same cell and lane kept the
+   *    winner from landing. Announced (after a fresh read) once that lane's
+   *    queue drains — the queued write may be accepted rather than come back
+   *    stale (a validation never does), and nothing else would announce them.
+   */
+  const unlandedLosers = new Map<string, StaleWrite & { id: string }>()
+  const heldLosers = new Map<string, StaleWrite & { id: string; fileId: string; cellId: string }>()
+
+  function releaseDrainedLosers(): void {
+    if (heldLosers.size === 0 || closed) return
+    const byFile = new Map<string, (StaleWrite & { id: string; fileId: string; cellId: string })[]>()
+    for (const write of heldLosers.values()) {
+      const group = byFile.get(write.fileId)
+      if (group) group.push(write)
+      else byFile.set(write.fileId, [write])
+    }
+    const drained: (StaleWrite & { id: string })[] = []
+    for (const [fileId, group] of byFile) {
+      const held = heldByQueuedWrites(store, projectId, fileId, group)
+      for (const write of group) {
+        if (held.has(heldKey(write.cellId, write.payload))) continue
+        heldLosers.delete(write.id)
+        drained.push(write)
+      }
+    }
+    if (drained.length > 0) void announceStale(drained)
   }
 
   /** `notifyStaleSiblings` for the writes whose winner the copy now shows. */
@@ -354,7 +398,10 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
     for (const [fileId, group] of byFile) {
       const held = heldByQueuedWrites(store, projectId, fileId, group)
       for (const write of group) {
-        if (held.has(heldKey(write.cellId, write.payload))) continue
+        if (held.has(heldKey(write.cellId, write.payload))) {
+          heldLosers.set(write.id, write)
+          continue
+        }
         entries.push({ id: write.id, fileId, cellId: write.cellId })
       }
     }
@@ -379,19 +426,27 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       const cellIds = [...cellSet]
       const rows: CellRow[] = []
       for (let i = 0; i < cellIds.length; i += CELL_READ_CHUNK) {
-        const params = new URLSearchParams({ cellIds: cellIds.slice(i, i + CELL_READ_CHUNK).join(",") })
+        const chunk = cellIds.slice(i, i + CELL_READ_CHUNK).join(",")
         // Bounded: the flush awaits this, and a hung read would stall the queue.
+        // One deadline per chunk, its pages included.
         const abort = new AbortController()
         const timer = setTimeout(() => abort.abort(), LAND_WINNERS_TIMEOUT_MS)
         try {
-          const res = await fetchFn(
-            `${baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/cells?${params}`,
-            { headers: { Authorization: `Bearer ${token}` }, signal: abort.signal },
-          )
-          if (!res.ok) return false
-          const body = (await res.json()) as { cells?: unknown }
-          if (!Array.isArray(body.cells)) return false
-          rows.push(...(body.cells as CellRow[]))
+          let cursor: string | null = null
+          do {
+            const params = new URLSearchParams({ cellIds: chunk, limit: String(CELL_READ_LIMIT) })
+            if (cursor !== null) params.set("cursor", cursor)
+            const res = await fetchFn(
+              `${baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/cells?${params}`,
+              { headers: { Authorization: `Bearer ${token}` }, signal: abort.signal },
+            )
+            if (!res.ok) return false
+            const body = (await res.json()) as { cells?: unknown; nextCursor?: unknown }
+            if (!Array.isArray(body.cells)) return false
+            rows.push(...(body.cells as CellRow[]))
+            // A cell left on an unread page would be removed as deleted.
+            cursor = typeof body.nextCursor === "string" && body.nextCursor !== "" ? body.nextCursor : null
+          } while (cursor !== null)
         } finally {
           clearTimeout(timer)
         }
@@ -742,22 +797,32 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
   // Serialized like flushes; a request made while one runs coalesces into a
   // single follow-up run, since the in-flight one may have read before the
   // change that prompted the new request.
-  let catchUpRunning: Promise<void> | null = null
-  let catchUpFollowUp: Promise<void> | null = null
+  let catchUpRunning: Promise<boolean> | null = null
+  let catchUpFollowUp: Promise<boolean> | null = null
 
-  async function runCatchUp(): Promise<void> {
-    if (closed) return
+  /** Whether the pull completed, so the local copy is level with the server. */
+  async function runCatchUp(): Promise<boolean> {
+    if (closed) return false
     const token = await getToken()
-    if (!token || closed) return
+    if (!token || closed) return false
     try {
       await catchUpProject(store, projectId, token, options.catchUpDeps)
     } catch (err) {
       // Best-effort: the next reconnect retries. Reads stay on the local copy.
       console.warn(`[offline] catch-up failed for project ${projectId}`, err)
+      return false
     }
+    // The winners of stale writes whose targeted read failed are now local.
+    // A lane with a write still queued was skipped; notifyLanded holds those.
+    if (unlandedLosers.size > 0 && !closed) {
+      const writes = [...unlandedLosers.values()]
+      unlandedLosers.clear()
+      notifyLanded(writes)
+    }
+    return true
   }
 
-  function catchUpNow(): Promise<void> {
+  function catchUpNow(): Promise<boolean> {
     if (!catchUpRunning) {
       catchUpRunning = runCatchUp().finally(() => {
         catchUpRunning = null
@@ -784,6 +849,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       // Also while a flush runs: a rescued row it held returning to pending
       // is what lets the row be released.
       rescuedRows.release()
+      releaseDrainedLosers()
       if (flushInFlight) return
       armFlush(flushDebounceMs)
     },

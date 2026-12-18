@@ -278,6 +278,25 @@ function isPlatformViewToken(mint: TokenMintResult): boolean {
   return mint.role?.source === "platform" && mint.role.level < ROLE.CONTRIBUTOR
 }
 
+/**
+ * The write the head (`records[0]`) chains on, transitively, that has no
+ * queued dependency of its own in `records` — the head itself when it chains
+ * on nothing queued here.
+ */
+function oldestQueuedAncestor(records: readonly OutboxRecord[]): OutboxRecord {
+  const byId = new Map(records.map((r) => [r.id, r]))
+  const seen = new Set<string>()
+  let current = records[0]
+  for (;;) {
+    seen.add(current.id)
+    const parent = dependencyIds(current.event)
+      .map((id) => byId.get(id))
+      .find((r): r is OutboxRecord => r !== undefined && !seen.has(r.id))
+    if (!parent) return current
+    current = parent
+  }
+}
+
 function groupOldestFileFirst(records: OutboxRecord[]): OutboxRecord[] {
   if (records.length === 0) return []
   // AQU-1368: ISOLATE A HEAD THE SERVER HAS ALREADY REFUSED.
@@ -511,9 +530,13 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
   //
   // The AQU-1368 check comes first: a head the server already refused is
   // posted alone. Reordering first could put another record ahead of it,
-  // and then the refused one would go out inside a full batch again.
+  // and then the refused one would go out inside a full batch again. Alone,
+  // but not ahead of a queued write it chains on: a batch refused whole
+  // bumps attempts on innocent children too, and posting one before its
+  // parent would only come back stale. Its oldest queued ancestor goes
+  // alone instead; the head follows in a later round.
   const batch = (records[0].attempts ?? 0) > 0
-    ? [records[0]]
+    ? [oldestQueuedAncestor(records)]
     : groupOldestFileFirst(orderDependenciesFirst(records, (r) => r.id, (r) => dependencyIds(r.event)))
   const fileId = batch[0].event.fileId
   if (!fileId) {

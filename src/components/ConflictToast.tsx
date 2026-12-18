@@ -30,23 +30,27 @@ export function ConflictToast(): null {
   const [acknowledged, setAcknowledged] = useState<ReadonlySet<string>>(() => new Set())
 
   useEffect(() => {
-    if (![...conflicts.values()].some((c) => !acknowledged.has(acknowledgement(c)))) {
+    // Counted and named: only what the user hasn't dismissed. The lines they
+    // already saw keep their badges; reporting them again would bury the new
+    // one ("31 couldn't sync" for one new conflict).
+    const unseen = [...conflicts.values()].filter((c) => !acknowledged.has(acknowledgement(c)))
+    if (unseen.length === 0) {
       toast.close(CONFLICT_TOAST_ID)
       return
     }
     // Only a line's reference means anything to a person; its id is a UUID.
     // Lines without one are counted, not named.
-    const labels = [...conflicts.values()]
+    const labels = unseen
       .sort((a, b) => a.at - b.at)
       .flatMap((c) => (c.label ? [c.label] : []))
       .slice(0, NAMED_CELLS)
     const named = labels.join(", ")
-    const more = conflicts.size - labels.length
+    const more = unseen.length - labels.length
     toast.add({
       id: CONFLICT_TOAST_ID,
       type: "warning",
       timeout: 0,
-      title: t("workspace.offline.conflictToast", { count: conflicts.size }),
+      title: t("workspace.offline.conflictToast", { count: unseen.length }),
       description:
         labels.length === 0
           ? t("workspace.offline.conflictToastCellsUnnamed")

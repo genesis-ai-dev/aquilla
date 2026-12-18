@@ -62,8 +62,11 @@ export function OfflineShutdownGuard(): null {
           await whenOutboxWritesSettled(WRITES_SETTLE_MS).catch(() => {})
           const current = storeRef.current
           if (current) {
-            // One deadline for both waits: the sync wait gets what's left.
-            const remaining = Math.max(deadline - Date.now(), SHUTDOWN_BUDGET_MS - WRITES_SETTLE_MS)
+            // One deadline for both waits: the sync wait gets what's left,
+            // and nothing past it. A floor here would eat the second kept for
+            // the store's own shutdown when the editor flush ran long, and
+            // Rust cutting that off can cost the whole copy, not one write.
+            const remaining = Math.max(0, deadline - Date.now())
             await shutdownOfflineStoreGracefully(current, remaining).catch(() => {
               // Best-effort — Rust's own 6s timeout is the real backstop,
               // so a failed flush here still must not hang the confirm.

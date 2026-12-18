@@ -27,15 +27,16 @@ export function bibleLine(sans: boolean, px: number): number {
 
 /**
  * The style that goes over a Bible text's font-serif* class. Serif: nothing, unless the text has letters Literata
- * lacks, then the whole line in the phone's serif (so it never mixes two typefaces). Sans: Geist, semibold for the
- * strong face and slanted for the italic one (Literata has a font file for each; Geist takes a weight); a line
- * with letters Literata lacks goes to the phone's sans, as the serif one goes to the phone's serif.
+ * lacks, then the whole line in the phone's serif, in the face's weight and slant (so it never mixes two typefaces).
+ * Sans: Geist, semibold for the strong face and slanted for the italic one (Literata has a font file for each; Geist
+ * takes a weight); a line with letters Literata lacks goes to the phone's sans, as the serif one goes to the phone's
+ * serif.
  */
 export function bibleFace(sans: boolean, face: BibleFace, text: string | undefined, phone: PhoneFaces): FontStyle | undefined {
   const outside = outsideLiterata(text)
-  if (!sans) return outside ? { fontFamily: phone.serif } : undefined
+  if (!sans && !outside) return undefined
   // Weight and slant only where Literata had a face for them: a class's own italic or font-semibold still shows
-  const style: FontStyle = { fontFamily: outside ? phone.sans : 'Geist' }
+  const style: FontStyle = { fontFamily: !sans ? phone.serif : outside ? phone.sans : 'Geist' }
   if (face === 'strong') style.fontWeight = '600'
   if (face === 'italic') style.fontStyle = 'italic'
   return style

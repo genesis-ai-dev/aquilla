@@ -222,7 +222,7 @@ function ReadThrough() {
         {after.map((l) => (
           <View key={l.id} className="flex-row gap-2.5">
             <Text className="font-sans text-sm font-semibold leading-5 text-accent">{String(l.verse ?? '')}</Text>
-            <Text className="flex-1 font-sans text-base leading-6 text-muted">{l.target || l.source}</Text>
+            <Text className="flex-1 font-serif text-base text-muted" style={[{ lineHeight: bible.line(24) }, bible.font(l.target || l.source, 'regular')]}>{l.target || l.source}</Text>
           </View>
         ))}
       </View>
@@ -259,7 +259,7 @@ function ReadThrough() {
                 ) : (
                   <Text className="font-serif text-[17px] text-slate" style={[{ lineHeight: bible.line(28) }, bible.font(text, 'regular')]}>{text}</Text>
                 )}
-                {showSource && l.target ? <Text className="mt-1.5 font-sans text-sm leading-5 text-muted">{l.source}</Text> : null}
+                {showSource && l.target ? <Text className="mt-1.5 font-serif text-sm text-muted" style={[{ lineHeight: bible.line(20) }, bible.font(l.source, 'regular')]}>{l.source}</Text> : null}
                 {on ? null : (
                   <Pressable accessibilityRole="button" onPress={() => setFrom(i)} className="h-9 justify-center self-start">
                     <Text className="font-sans text-sm font-semibold leading-5 text-audio">{audio.playing(l.id) ? 'Start here (has a take)' : 'Start here'}</Text>

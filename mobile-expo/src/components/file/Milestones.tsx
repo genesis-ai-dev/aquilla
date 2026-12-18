@@ -87,7 +87,7 @@ export function EndPicker({ store, fileId, startId, value, onPick }: { store: Pr
       keyExtractor={(l) => l.id}
       estimatedItemSize={52}
       recycleItems
-      extraData={bible.sans}
+      extraData={`${value}|${bible.sans}`}
       initialScrollIndex={Math.max(0, lines.findIndex((l) => l.id === value))}
       contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 96 }}
       renderItem={({ item }) => (

@@ -640,6 +640,7 @@ function WordingCard({ msgId }: { msgId: string }) {
  */
 function DraftCards({ drafts, onShowLine }: { drafts: Line[]; onShowLine: (lineId: string) => void }) {
   const store = useProject()
+  const bible = useBibleType()
   const router = useRouter()
   const [shown, setShown] = useState(5)
   const clean = drafts.filter((l) => !finding(l))
@@ -666,8 +667,8 @@ function DraftCards({ drafts, onShowLine }: { drafts: Line[]; onShowLine: (lineI
               <Icon icon={Sparkles} size={15} tone="accent" />
               <Text className="flex-1 font-sans text-sm font-medium leading-5 text-accent" numberOfLines={1}>{`Draft · ${titleRef(ch, l)}`}</Text>
             </View>
-            <Text className="font-sans text-sm leading-5 text-muted" numberOfLines={2}>{l.source}</Text>
-            <Text className="font-sans text-base leading-6 text-foreground">{l.target}</Text>
+            <Text className="font-serif text-sm text-muted" style={[{ lineHeight: bible.line(20) }, bible.font(l.source, 'regular')]} numberOfLines={2}>{l.source}</Text>
+            <Text className="font-serif-text text-base text-foreground" style={[{ lineHeight: bible.line(24) }, bible.font(l.target)]}>{l.target}</Text>
             {f ? (
               <View className="flex-row items-center gap-1.5">
                 <Icon icon={CircleAlert} size={15} tone="warning" />

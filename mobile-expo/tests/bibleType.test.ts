@@ -11,7 +11,9 @@ const PHONE = { serif: 'serif', sans: 'sans-serif' }
 describe('Bible text font', () => {
   test('serif (the default) leaves Literata alone, and sends letters Literata lacks to the phone’s serif', () => {
     expect(bibleFace(false, 'text', 'In the beginning', PHONE)).toBeUndefined()
-    expect(bibleFace(false, 'strong', 'Ɔbɛ', PHONE)).toEqual({ fontFamily: 'serif' })
+    expect(bibleFace(false, 'text', 'Ɔbɛ', PHONE)).toEqual({ fontFamily: 'serif' })
+    expect(bibleFace(false, 'strong', 'Ɔbɛ', PHONE)).toEqual({ fontFamily: 'serif', fontWeight: '600' })
+    expect(bibleFace(false, 'italic', 'Ɔbɛ', PHONE)).toEqual({ fontFamily: 'serif', fontStyle: 'italic' })
   })
   test('Match interface: Geist, semibold for headings, italic for a heading’s source; the phone’s sans for letters Literata lacks', () => {
     expect(bibleFace(true, 'text', 'In the beginning', PHONE)).toEqual({ fontFamily: 'Geist' })

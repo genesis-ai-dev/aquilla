@@ -90,7 +90,7 @@ export default function TermsPage() {
           <Pressable accessibilityRole="button" onPress={() => open(item)} className="mb-2.5 active:opacity-80">
             <Card className="gap-0.5">
               <View className="flex-row items-center gap-2">
-                <Text className="min-w-0 flex-1 font-serif text-base font-semibold text-foreground" style={[{ lineHeight: bible.line(24) }, bible.font(item.sourceTerm, 'regular')]} numberOfLines={1}>
+                <Text className="min-w-0 flex-1 font-serif-strong text-base text-foreground" style={[{ lineHeight: bible.line(24) }, bible.font(item.sourceTerm, 'strong')]} numberOfLines={1}>
                   {item.sourceTerm}
                 </Text>
                 {item.status === 'draft' ? <Text className="font-sans text-sm leading-5 text-warning">Suggested</Text> : item.status === 'deprecated' ? <Text className="font-sans text-sm leading-5 text-muted">Retired</Text> : null}

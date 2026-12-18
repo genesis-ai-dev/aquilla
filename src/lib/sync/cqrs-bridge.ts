@@ -7,7 +7,6 @@
 // events-emit.ts now.
 
 import {
-  makeSyncTokenFetcher,
   makeSyncTokenMinter,
   type ProjectBootstrap,
   type SyncTokenCallbacks,
@@ -63,6 +62,29 @@ export function getCqrsOutboxBridge(): CqrsOutboxBridge | null {
   return bridge
 }
 
+/**
+ * Per-file minter for one project that keeps the mint's HTTP status, so a
+ * caller can tell a refused mint (403: removed from the project) from one
+ * that could not reach the server. Caches a minter per file.
+ */
+export function buildFileScopedTokenMinter(
+  getJwt: () => string | null,
+  projectId: string,
+  bootstrap: ProjectBootstrap = {},
+  apiUrl?: string,
+  callbacks: SyncTokenCallbacks = {},
+): (fileId: string, opts?: SyncTokenMintOptions) => Promise<SyncTokenMintResult> {
+  const cache = new Map<string, (opts?: SyncTokenMintOptions) => Promise<SyncTokenMintResult>>()
+  return (fileId: string, opts?: SyncTokenMintOptions) => {
+    let mint = cache.get(fileId)
+    if (!mint) {
+      mint = makeSyncTokenMinter(getJwt, projectId, fileId, bootstrap, apiUrl, callbacks)
+      cache.set(fileId, mint)
+    }
+    return mint(opts)
+  }
+}
+
 export function buildFileScopedTokenFetcher(
   getJwt: () => string | null,
   projectId: string,
@@ -70,22 +92,8 @@ export function buildFileScopedTokenFetcher(
   apiUrl?: string,
   callbacks: SyncTokenCallbacks = {},
 ): (fileId: string) => Promise<string | null> {
-  const cache = new Map<string, () => Promise<string | null>>()
-  return (fileId: string) => {
-    let fetcher = cache.get(fileId)
-    if (!fetcher) {
-      fetcher = makeSyncTokenFetcher(
-        getJwt,
-        projectId,
-        fileId,
-        bootstrap,
-        apiUrl,
-        callbacks,
-      )
-      cache.set(fileId, fetcher)
-    }
-    return fetcher()
-  }
+  const mint = buildFileScopedTokenMinter(getJwt, projectId, bootstrap, apiUrl, callbacks)
+  return async (fileId: string) => (await mint(fileId)).token
 }
 
 /**

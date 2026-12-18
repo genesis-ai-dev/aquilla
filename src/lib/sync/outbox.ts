@@ -888,30 +888,42 @@ export async function peekOutboxBatch(
   limit: number,
   scope?: OutboxOwnerScope,
 ): Promise<OutboxRecord[]> {
-  const ownerKey = ownerForScope(scope)
   try {
-    const db = await openDb()
-    return await new Promise((resolve, reject) => {
-      const out: OutboxRecord[] = []
-      const tx = db.transaction(STORE, "readonly")
-      tx.onerror = () => reject(tx.error ?? new Error("peek tx failed"))
-      const store = tx.objectStore(STORE)
-      const idx = store.index("enqueuedAt")
-      const req = idx.openCursor()
-      req.onsuccess = () => {
-        const cursor = req.result
-        if (!cursor || out.length >= limit) {
-          resolve(out)
-          return
-        }
-        const record = cursor.value as OutboxRecord
-        if (belongsToOwner(record, ownerKey)) out.push(record)
-        cursor.continue()
-      }
-    })
+    return await readOutboxBatch(limit, scope)
   } catch {
     return []
   }
+}
+
+/**
+ * {@link peekOutboxBatch} that throws when IndexedDB cannot be read, for a
+ * caller that must tell an empty outbox from one it could not see (the
+ * offline search: a missed pending edit would be found by its old text).
+ */
+export async function readOutboxBatch(
+  limit: number,
+  scope?: OutboxOwnerScope,
+): Promise<OutboxRecord[]> {
+  const ownerKey = ownerForScope(scope)
+  const db = await openDb()
+  return await new Promise((resolve, reject) => {
+    const out: OutboxRecord[] = []
+    const tx = db.transaction(STORE, "readonly")
+    tx.onerror = () => reject(tx.error ?? new Error("peek tx failed"))
+    const store = tx.objectStore(STORE)
+    const idx = store.index("enqueuedAt")
+    const req = idx.openCursor()
+    req.onsuccess = () => {
+      const cursor = req.result
+      if (!cursor || out.length >= limit) {
+        resolve(out)
+        return
+      }
+      const record = cursor.value as OutboxRecord
+      if (belongsToOwner(record, ownerKey)) out.push(record)
+      cursor.continue()
+    }
+  })
 }
 
 /** Rows one shared read fetches; the largest any reactive reader asks for. */

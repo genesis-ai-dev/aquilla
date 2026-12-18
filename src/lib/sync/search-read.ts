@@ -122,18 +122,26 @@ export async function fetchProjectParallelPassages(
  * caught and warned — a single bad project does not poison the whole fan-out.
  *
  * `limit` is per project, so the total is the sum of each project's.
+ *
+ * `onProjectFailure` hears of each project that could not be answered: `err`
+ * is null when no token could be had, else what the fetch threw. The desktop
+ * app uses it to answer the current project from its downloaded copy.
  */
 export async function fetchParallelPassages(
   q: string,
   opts: { projectIds: string[]; side?: "source" | "target"; limit?: number },
   getToken: (projectId: string) => Promise<string | null>,
+  onProjectFailure?: (projectId: string, err: unknown) => void,
 ): Promise<SearchPage<ParallelPassageResult>> {
   const none: SearchPage<ParallelPassageResult> = { results: [], total: 0, totalIsLowerBound: false }
 
   const perProject = opts.projectIds.map(async (projectId) => {
     try {
       const token = await getToken(projectId)
-      if (!token) return none
+      if (!token) {
+        onProjectFailure?.(projectId, null)
+        return none
+      }
       return await fetchProjectParallelPassages(
         projectId,
         q,
@@ -142,6 +150,7 @@ export async function fetchParallelPassages(
       )
     } catch (err) {
       console.warn(`[fetchParallelPassages] fetch failed for project ${projectId}:`, err)
+      onProjectFailure?.(projectId, err)
       return none
     }
   })

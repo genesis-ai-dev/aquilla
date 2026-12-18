@@ -27,8 +27,8 @@ export function dropCatalogKeys(text: string, keys: Iterable<string>): string
 
 /**
  * `ours` with the entries `theirs` has for `keys`, each after the nearest
- * entry above it in `theirs` that `ours` also has. `restored` lists what
- * went in; a key `ours` already carries, or `theirs` lacks, is not in it.
+ * entry above it in `theirs` that `ours` keeps. Replaces an existing entry
+ * when its value or position differs; `restored` lists what changed.
  */
 export function restoreCatalogKeys(ours: string, theirs: string, keys: Iterable<string>): { text: string; restored: string[] }
 

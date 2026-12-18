@@ -10,7 +10,13 @@ import { isHiddenTimelineFile, type FileReference } from "@/lib/parsers/types"
 import type { SearchPage } from "@/lib/sync/search-read-types"
 import { useOfflineStore } from "@/context/OfflineStoreContext"
 import { desktopConnectivity } from "@/lib/offline/connectivity"
-import { isServerRefusal, offlineSearchRunner, tokenOrRefusal, type TokenMinter } from "@/lib/offline/search-fallback"
+import {
+  isServerRefusal,
+  offlineSearchRunner,
+  tokenOrRefusal,
+  type SearchAccount,
+  type TokenMinter,
+} from "@/lib/offline/search-fallback"
 import {
   EMPTY,
   createSearchStore,
@@ -44,8 +50,12 @@ export interface UseWorkspaceSearchOptions {
    *  site in ProjectWorkspace). */
   files?: FileReference[]
   enabled?: boolean
-  /** The signed-in author: the downloaded copy's queue may hold another account's edits. */
-  author?: string
+  /**
+   * Whose unsent edits the downloaded copy lays over its rows: the device's
+   * queues hold every account's. Unset while the session is still loading:
+   * the copy then gives no answer.
+   */
+  account?: SearchAccount
 }
 
 interface SearchOptionsApi {
@@ -152,7 +162,7 @@ export function useWorkspaceSearchController(
   const options: UseWorkspaceSearchOptions = Array.isArray(filesOrOpts)
     ? { files: filesOrOpts, projectId: optsLegacy.projectId ?? null, getToken: optsLegacy.getToken }
     : filesOrOpts ?? { projectId: null }
-  const { projectId, getToken, mintToken, files, enabled = true, author } = options
+  const { projectId, getToken, mintToken, files, enabled = true, account } = options
 
   const [store] = useState(createSearchStore)
   const { store: offlineStore } = useOfflineStore()
@@ -163,7 +173,7 @@ export function useWorkspaceSearchController(
   const tokenFetcherRef = useRef(getToken)
   const minterRef = useRef(mintToken)
   const enabledRef = useRef(enabled)
-  const authorRef = useRef(author)
+  const accountRef = useRef(account)
   const generationRef = useRef(0)
 
   // Mirror props into refs inside an effect so `search()` (called later from
@@ -177,8 +187,8 @@ export function useWorkspaceSearchController(
     minterRef.current = mintToken
     enabledRef.current = enabled
     offlineStoreRef.current = offlineStore
-    authorRef.current = author
-  }, [projectId, files, getToken, mintToken, enabled, offlineStore, author])
+    accountRef.current = account
+  }, [projectId, files, getToken, mintToken, enabled, offlineStore, account])
 
   /**
    * Desktop app: a project with a downloaded copy can be searched without the
@@ -186,7 +196,7 @@ export function useWorkspaceSearchController(
    * the answer (its ranking, virtual source files); the local copy is used
    * when the app knows it is offline, or when the server could not be asked.
    */
-  const localSearch = useCallback((pid: string) => offlineSearchRunner(offlineStoreRef.current, pid, authorRef.current), [])
+  const localSearch = useCallback((pid: string) => offlineSearchRunner(offlineStoreRef.current, pid, accountRef.current), [])
 
   // Reset ready when the project changes — switching projects requires a
   // fresh first-search to mark ready again. A layout effect, so the previous

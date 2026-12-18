@@ -5,6 +5,7 @@
 import { SyncTokenError, type SyncTokenMintResult } from "@/lib/sync/sync-token"
 import type { SearchPage } from "@/lib/sync/search-read-types"
 import { readOutboxBatch } from "@/lib/sync/outbox"
+import { listSessions } from "@/lib/frontier/session-store"
 import { resolveOfflineStore } from "./offline-reads"
 import { searchOfflineProject, type OfflineSearchOptions, type PendingEvent } from "./offline-search"
 
@@ -14,17 +15,31 @@ import { searchOfflineProject, type OfflineSearchOptions, type PendingEvent } fr
  */
 export type OfflineSearchRun = (
   q: string,
-  opts: Omit<OfflineSearchOptions, "outbox" | "author">,
+  opts: Omit<OfflineSearchOptions, "outbox" | "isOwnAuthor">,
   stale?: () => boolean,
 ) => Promise<SearchPage | null>
 
 /**
- * This account's outbox events for the project, as the search lays them.
- * Throws when the outbox cannot be read: the search then gives no answer
- * rather than one that finds offline-edited cells by their old text.
+ * Whose unsent edits the search lays over the copy. One device keeps one
+ * outbox and one offline store for every account signed in on it, so both
+ * hold other accounts' edits.
  */
-async function projectOutbox(projectId: string): Promise<PendingEvent[]> {
-  const records = await readOutboxBatch(Number.POSITIVE_INFINITY)
+export interface SearchAccount {
+  /** The outbox owner: the session's `sessionKey`, null signed out (local mode). */
+  ownerKey: string | null
+  /** The signed-in username, null signed out. */
+  username: string | null
+}
+
+/**
+ * This account's outbox events for the project, as the search lays them.
+ * The owner is passed, never left to the outbox's published owner: until that
+ * is hydrated the outbox admits every account's records. Throws when the
+ * outbox cannot be read: the search then gives no answer rather than one that
+ * finds offline-edited cells by their old text.
+ */
+async function projectOutbox(projectId: string, ownerKey: string | null): Promise<PendingEvent[]> {
+  const records = await readOutboxBatch(Number.POSITIVE_INFINITY, { ownerKey })
   const out: PendingEvent[] = []
   for (const r of records) {
     if (r.event.projectId !== projectId) continue
@@ -42,17 +57,32 @@ async function projectOutbox(projectId: string): Promise<PendingEvent[]> {
 }
 
 /**
+ * Which rows of the store's queue are this account's. The queue keeps only
+ * the author name each edit was written under. Signed in, that is the
+ * session's username. Signed out, it is the Preferences name of the moment,
+ * which can change between the edit and the search: every row then counts
+ * except those written under a stored account's username.
+ */
+async function ownAuthorTest(account: SearchAccount): Promise<(author: string) => boolean> {
+  const { username } = account
+  if (username !== null) return (author) => author === username
+  const accounts = new Set((await listSessions()).map((s) => s.username))
+  return (author) => !accounts.has(author)
+}
+
+/**
  * A runner over the project's downloaded copy, or null when there is none to
- * search (no copy, not the desktop app, or a store shutting down). It lays
- * the IndexedDB outbox over the copy as well as the store's own queue: many
- * offline edits wait there (offline-search.ts).
+ * search (no copy, not the desktop app, a store shutting down) or the account
+ * is not known yet (its pending edits could not be told from another
+ * account's). It lays the IndexedDB outbox over the copy as well as the
+ * store's own queue: many offline edits wait there (offline-search.ts).
  */
 export function offlineSearchRunner(
   offlineStore: Parameters<typeof resolveOfflineStore>[0],
   projectId: string,
-  /** The signed-in author: the store's queue may hold another account's edits. */
-  author?: string,
+  account: SearchAccount | undefined,
 ): OfflineSearchRun | null {
+  if (!account) return null
   let local: ReturnType<typeof resolveOfflineStore>
   try {
     local = resolveOfflineStore(offlineStore, projectId)
@@ -64,9 +94,9 @@ export function offlineSearchRunner(
   if (!local) return null
   const store = local
   return async (q, opts, stale) => {
-    const outbox = await projectOutbox(projectId)
+    const [outbox, isOwnAuthor] = await Promise.all([projectOutbox(projectId, account.ownerKey), ownAuthorTest(account)])
     if (stale?.()) return null
-    return searchOfflineProject(store, projectId, q, { ...opts, outbox, author })
+    return searchOfflineProject(store, projectId, q, { ...opts, outbox, isOwnAuthor })
   }
 }
 
@@ -82,8 +112,16 @@ export function isServerRefusal(err: unknown): boolean {
   return isRefusalStatus(status)
 }
 
+/**
+ * A 401 is not a refusal either: it says the session expired (or its cached
+ * token did), not that the project was taken away, and the desktop app reads
+ * the downloaded copy with an expired session everywhere else. That holds for
+ * a 401 from the token mint and from the search itself alike.
+ */
 function isRefusalStatus(status: unknown): boolean {
-  return typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429
+  return (
+    typeof status === "number" && status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429
+  )
 }
 
 export type TokenMinter = (fileId: string) => Promise<SyncTokenMintResult>
@@ -95,9 +133,7 @@ export type TokenMinter = (fileId: string) => Promise<SyncTokenMintResult>
  * reads as a refusal — so it does not fall through to the downloaded copy the
  * way an unreachable server does. A bare `getToken` cannot tell them apart.
  *
- * A 401 is not a refusal: it says the session expired, not that the project
- * was taken away, and the desktop app reads the downloaded copy with an
- * expired session everywhere else. It gives null, so the copy answers.
+ * A 401 (session expired) is not a refusal: it gives null, so the copy answers.
  */
 export async function tokenOrRefusal(
   fileId: string,
@@ -107,7 +143,7 @@ export async function tokenOrRefusal(
   if (mintToken) {
     const minted = await mintToken(fileId)
     if (minted.token) return minted.token
-    if (minted.status !== 401 && isRefusalStatus(minted.status)) {
+    if (isRefusalStatus(minted.status)) {
       throw new SyncTokenError(minted.status as number, "sync-token mint refused")
     }
     return null

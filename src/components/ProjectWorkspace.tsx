@@ -1998,11 +1998,21 @@ export function ProjectWorkspace() {
   // Prefer the Frontier session username (authenticated identity) over the
   // project-level username setting. Validation entries and edit history
   // should attribute to the actual signed-in user.
-  const { session: frontierSession } = useFrontierSession()
+  const { session: frontierSession, loading: sessionLoading } = useFrontierSession()
   // AQU-2259: signed out, the name set in Preferences (it used to be a
   // per-project field in Project settings, which still counts when unset).
   const localAuthorName = useLocalAuthorName()
   const currentUsername = authorNameFor(frontierSession?.username, project?.username, localAuthorName)
+  // Offline Find & Replace lays this account's unsent edits over the
+  // downloaded copy, by the outbox owner and the session's username, never by
+  // `currentUsername`: signed out that is the Preferences name of the moment.
+  // Unset while the session loads, so the copy cannot answer for the wrong one.
+  const searchAccount = useMemo(
+    () => sessionLoading
+      ? undefined
+      : { ownerKey: frontierSession ? sessionKey(frontierSession) : null, username: frontierSession?.username ?? null },
+    [sessionLoading, frontierSession],
+  )
   // Desktop: lets an offline launch reopen this project (OfflineLaunchResume).
   useRememberLastWorkspace(projectId, frontierSession?.username)
   // Smart Extensions: an installed `editor` extension may replace the
@@ -7239,7 +7249,7 @@ export function ProjectWorkspace() {
     // transcripts in it whether or not this client lists the files, so the
     // hook has to be able to RECOGNISE a sibling to drop its hits — hand it
     // the already-hidden list and it would only see an unknown file id.
-  } = useWorkspaceSearchController({ projectId: project?.id ?? null, getToken: getTokenForFile, mintToken: mintTokenForFile, files: hydratedProject?.files || [], author: currentUsername })
+  } = useWorkspaceSearchController({ projectId: project?.id ?? null, getToken: getTokenForFile, mintToken: mintTokenForFile, files: hydratedProject?.files || [], account: searchAccount })
 
   // Merge: AD-14 (this branch) retired the composite-health `penalties` path.
   // Comments handlers take main's Phase 2c-gamma rip — threads/messages lived

@@ -218,15 +218,16 @@ describe("searchOfflineProject", () => {
       expect(ids(searchOfflineProject(store, "p1", "light", { side: "source" }))).toEqual(["c1:source", "c4:source"])
     })
 
-    it("leave out another account's unsent edits when the author is given", () => {
+    it("leave out the queued rows the account test says are another account's", () => {
       pair("c1", 0, "s", "stored text")
       pair("c2", 1, "s", "stored text")
       queue("target.cell.commit", "c1", { value: "someone else's draft" }, 1, undefined, "f1", "other")
       queue("target.cell.commit", "c2", { value: "my draft" }, 2)
-      expect(searchOfflineProject(store, "p1", "draft", { author: "me" }).results.map((r) => r.value)).toEqual([
+      const isOwnAuthor = (author: string) => author === "me"
+      expect(searchOfflineProject(store, "p1", "draft", { isOwnAuthor }).results.map((r) => r.value)).toEqual([
         "my draft",
       ])
-      expect(searchOfflineProject(store, "p1", "stored", { author: "me" }).results.map((r) => r.cellId)).toEqual(["c1"])
+      expect(searchOfflineProject(store, "p1", "stored", { isOwnAuthor }).results.map((r) => r.cellId)).toEqual(["c1"])
     })
 
     it("place a source cell created offline after the cell it was anchored on", () => {

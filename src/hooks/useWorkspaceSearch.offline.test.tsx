@@ -12,6 +12,7 @@ import { useWorkspaceSearch } from "./useWorkspaceSearch"
 import { fetchParallelPassages, fetchProjectSearch } from "@/lib/sync/search-read"
 import { events, schema } from "@/lib/offline/schema"
 import type { SyncTokenMintResult } from "@/lib/sync/sync-token"
+import type { SearchAccount } from "@/lib/offline/search-fallback"
 
 vi.mock("@/lib/sync/search-read", () => ({
   fetchProjectSearch: vi.fn(),
@@ -27,13 +28,18 @@ vi.mock("@/lib/offline/connectivity", () => ({
   desktopConnectivity: { current: () => online.value },
 }))
 
-const outbox = vi.hoisted(() => ({ records: [] as unknown[], reads: 0, fail: false }))
+const outbox = vi.hoisted(() => ({ records: [] as unknown[], reads: 0, fail: false, scopes: [] as unknown[] }))
 vi.mock("@/lib/sync/outbox", () => ({
-  readOutboxBatch: async () => {
+  readOutboxBatch: async (_limit: number, scope?: unknown) => {
     outbox.reads++
+    outbox.scopes.push(scope)
     if (outbox.fail) throw new Error("IDB blocked")
     return outbox.records
   },
+}))
+const sessions = vi.hoisted(() => ({ usernames: [] as string[] }))
+vi.mock("@/lib/frontier/session-store", () => ({
+  listSessions: async () => sessions.usernames.map((username) => ({ key: username, username })),
 }))
 
 let store: Store<typeof schema>
@@ -46,6 +52,8 @@ beforeEach(async () => {
   outbox.records = []
   outbox.reads = 0
   outbox.fail = false
+  outbox.scopes = []
+  sessions.usernames = []
   store = await createStorePromise({ schema, storeId: `hook-search-${++seq}`, adapter: makeInMemoryAdapter() })
   store.commit(events.offlineProjectStatusSet({ projectId: "p1", status: "ready", syncedAt: new Date(), queueDepth: 0 }))
   for (const [side, value] of [["source", "Let there be light"], ["target", "Er zij licht"]] as const) {
@@ -69,13 +77,25 @@ function renderSearch(opts: {
   withStore?: boolean
   getToken?: () => Promise<string | null>
   mintToken?: () => Promise<SyncTokenMintResult>
+  account?: SearchAccount | null
 } = {}) {
   offline.store = opts.withStore === false ? null : store
+  const account = opts.account === null ? undefined : opts.account ?? { ownerKey: "me-key", username: "me" }
   return renderHook(({ projectId }) => useWorkspaceSearch({
     projectId,
     getToken: opts.getToken ?? (async () => "jwt"),
     mintToken: opts.mintToken,
+    account,
   }), { initialProps: { projectId: "p1" } })
+}
+
+function queueCommit(id: string, value: string, author: string, clientTs: number) {
+  store.commit(
+    events.eventQueued({
+      id, projectId: "p1", fileId: "f1", cellId: "c1", kind: "target.cell.commit", payload: { value },
+      parentId: null, author, schemaVersion: 1, clientTs: new Date(clientTs), createdAt: new Date(clientTs),
+    }),
+  )
 }
 
 function outboxCommit(id: string, projectId: string, value: string, clientTs: number) {
@@ -174,6 +194,66 @@ describe("useWorkspaceSearch offline fallback", () => {
     const { result } = renderSearch({ getToken: async () => null })
     await act(async () => { await result.current.search("licht") })
     expect(fetchProjectSearch).not.toHaveBeenCalled()
+    expect(result.current.results.map((r) => r.cellId)).toEqual(["c1"])
+  })
+
+  it("reads the outbox for the signed-in account, never the outbox's own (maybe unhydrated) owner", async () => {
+    online.value = false
+    const { result } = renderSearch({ account: { ownerKey: "acct-b", username: "bea" } })
+    await act(async () => { await result.current.search("licht", { side: "target" }) })
+    expect(outbox.scopes).toEqual([{ ownerKey: "acct-b" }])
+  })
+
+  it("gives no answer from the copy while the account is not known yet", async () => {
+    online.value = false
+    const { result } = renderSearch({ account: null })
+    await act(async () => { await result.current.search("licht", { side: "target" }) })
+    expect(outbox.reads).toBe(0)
+    expect(result.current).toMatchObject({ results: [], loading: false })
+  })
+
+  it("signed in: lays only the session username's queued edits", async () => {
+    online.value = false
+    queueCommit("q1", "Er zij lichtjes", "someone", 1)
+    const { result } = renderSearch({ account: { ownerKey: "me-key", username: "me" } })
+    await act(async () => { await result.current.search("lichtjes", { side: "target" }) })
+    expect(result.current.results).toEqual([])
+  })
+
+  it("signed out: keeps edits made under an earlier Preferences name, drops a stored account's", async () => {
+    online.value = false
+    sessions.usernames = ["other-account"]
+    // Written as "Pat"; the Preferences name has since become "Patricia".
+    queueCommit("q1", "Er zij lichtjes", "Pat", 1)
+    const { result } = renderSearch({ account: { ownerKey: null, username: null } })
+    await act(async () => { await result.current.search("lichtjes", { side: "target" }) })
+    expect(result.current.results.map((r) => r.translated)).toEqual(["Er zij lichtjes"])
+    expect(outbox.scopes.at(-1)).toEqual({ ownerKey: null })
+
+    queueCommit("q2", "Er zij lichtstralen", "other-account", 2)
+    await act(async () => { await result.current.search("lichtstralen", { side: "target" }) })
+    expect(result.current.results).toEqual([])
+    // The stored account's later edit does not hide the local one either.
+    await act(async () => { await result.current.search("lichtjes", { side: "target" }) })
+    expect(result.current.results.map((r) => r.translated)).toEqual(["Er zij lichtjes"])
+  })
+
+  it("falls back when the search itself says the session expired (401)", async () => {
+    vi.mocked(fetchProjectSearch).mockRejectedValue(Object.assign(new Error("unauthorized"), { status: 401 }))
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const { result } = renderSearch()
+    await act(async () => { await result.current.search("licht") })
+    expect(result.current.results.map((r) => r.cellId)).toEqual(["c1"])
+  })
+
+  it("answers passages from the copy when the server says this project's session expired (401)", async () => {
+    vi.mocked(fetchParallelPassages).mockImplementation(async (_q, opts, _getToken, onFailure) => {
+      for (const id of opts.projectIds) onFailure?.(id, Object.assign(new Error("unauthorized"), { status: 401 }))
+      return { results: [], total: 0, totalIsLowerBound: false }
+    })
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const { result } = renderSearch()
+    await act(async () => { await result.current.searchParallelPassages("there be light", { side: "source" }) })
     expect(result.current.results.map((r) => r.cellId)).toEqual(["c1"])
   })
 

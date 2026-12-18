@@ -62,11 +62,14 @@ export interface OfflineSearchOptions {
   /** This project's events still in the IndexedDB outbox, any order. */
   outbox?: ReadonlyArray<PendingEvent>
   /**
-   * The signed-in author. The offline store is one per device and survives an
-   * account switch, so its queue can hold another account's unsent edits:
-   * only this author's are laid over the copy. Unset lays every queued row.
+   * Whether a row in the store's queue, by its `author`, is this account's.
+   * The offline store is one per device and survives an account switch, so
+   * its queue can hold another account's unsent edits, and the queue records
+   * no account, only the author name (search-fallback.ts decides from it).
+   * Unset lays every queued row. The outbox needs no such test: the caller
+   * reads it for one account.
    */
-  author?: string
+  isOwnAuthor?: (author: string) => boolean
 }
 
 /** An event waiting to sync, from either queue. */
@@ -216,18 +219,14 @@ function queuedEdits(
   projectId: string,
   fileId: string | undefined,
   outbox: ReadonlyArray<PendingEvent>,
-  author: string | undefined,
+  isOwnAuthor: ((author: string) => boolean) | undefined,
 ): Queued {
-  const where = {
-    projectId,
-    ...(fileId ? { fileId } : {}),
-    // Another account's unsent edits are not this account's text. (The
-    // IndexedDB outbox is already read for the active account only.)
-    ...(author !== undefined ? { author } : {}),
-  }
-  const queued = store.query(
-    tables.eventQueue.select("id", "fileId", "cellId", "kind", "payload", "status", "clientTs").where(where),
-  )
+  const where = { projectId, ...(fileId ? { fileId } : {}) }
+  // Another account's unsent edits are not this account's text. (The
+  // IndexedDB outbox is read for this account only.)
+  const queued = store
+    .query(tables.eventQueue.select("id", "fileId", "cellId", "kind", "payload", "status", "clientTs", "author").where(where))
+    .filter((e) => !isOwnAuthor || isOwnAuthor(e.author))
   // The outbox copy wins: a rescued event is flushed (and refused) from there.
   const byId = new Map<string, PendingEvent>()
   for (const e of outbox) {
@@ -235,7 +234,9 @@ function queuedEdits(
     byId.set(e.id, e)
   }
   for (const e of queued) {
-    if (!byId.has(e.id)) byId.set(e.id, { ...e, clientTs: e.clientTs.getTime() })
+    if (byId.has(e.id)) continue
+    const { id, fileId: f, cellId, kind, payload, status } = e
+    byId.set(id, { id, fileId: f, cellId, kind, payload, status, clientTs: e.clientTs.getTime() })
   }
   const ordered = [...byId.values()].sort(
     (a, b) => a.clientTs - b.clientTs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
@@ -444,7 +445,7 @@ export function searchOfflineProject(
       .where(where),
   ) as ReadonlyArray<Row>
   const excluded = opts.excludeFileIds
-  const rows = rowsWithQueue(stored, queuedEdits(store, projectId, opts.fileId, opts.outbox ?? [], opts.author)).filter(
+  const rows = rowsWithQueue(stored, queuedEdits(store, projectId, opts.fileId, opts.outbox ?? [], opts.isOwnAuthor)).filter(
     (row) => !excluded?.has(row.fileId),
   )
 

@@ -12,6 +12,7 @@ import { useStoragePressure } from "@/hooks/useStoragePressure"
 import { useOpfsAvailability } from "@/hooks/useOpfsAvailability"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { dismissBanner } from "./dismiss-banner"
 import { useTopBannerDrag } from "@/hooks/useMacTitlebarOverlay"
 
 const DISMISS_KEY_PREFIX = "aq:storage-full-banner-dismissed:"
@@ -64,14 +65,14 @@ export function StorageFullBanner() {
   }
 
   return (
-    <div {...titlebarDrag} className="flex items-center justify-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800 dark:border-amber-900/40 dark:bg-amber-950 dark:text-amber-200">
+    <div key={key} {...titlebarDrag} className="flex items-center justify-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-900 dark:text-amber-100">
       <HardDrive className="h-3.5 w-3.5 shrink-0" />
       <span>{t("error.storageNearlyFull.message")}</span>
       <button
         type="button"
-        onClick={handleDismiss}
+        onClick={event => dismissBanner(event.currentTarget, handleDismiss)}
         aria-label={t("common.dismiss")}
-        className="ms-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-amber-700/70 transition-colors hover:bg-amber-100 hover:text-amber-900 dark:text-amber-300/70 dark:hover:bg-amber-900/40 dark:hover:text-amber-100"
+        className="ms-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-amber-700/70 transition-colors hover:bg-amber-100 hover:text-amber-900 dark:text-amber-200 dark:hover:bg-amber-900/40 dark:hover:text-amber-100"
       >
         <X className="h-3 w-3" />
       </button>

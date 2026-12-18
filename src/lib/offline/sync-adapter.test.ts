@@ -205,6 +205,8 @@ describe("createOfflineSyncAdapter", () => {
 
     expect(store.query(tables.eventQueue.select().where({ id: "q1" }).first())).toBeUndefined()
     expect(getConflicts().has(cellRowId("proj1", "file1", "GEN 1:1", "target", DEFAULT_LANE_KEY))).toBe(true)
+    // Once the winner has been read into the local copy (or the pull ran).
+    await waitFor(() => heard.length > 0)
     expect(heard).toEqual([{ id: "q1", fileId: "file1", cellId: "GEN 1:1" }])
     unsubscribe()
 
@@ -356,6 +358,81 @@ describe("flushNow", () => {
 
     unsubscribe()
     adapter.close()
+  })
+
+  describe("a stale write's winner reaches the local copy before the editor hears of the loss", () => {
+    // The editor re-reads a cell from the local copy on desktop, and a queued
+    // write never touches the copy's row. Told before the winner landed, it
+    // found the row as it was before going offline (`h0`), showed that older
+    // text and chained the next edit on `h0` — logged stale again.
+    function seedStaleCell(): void {
+      store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
+      store.commit(events.cellSynced({
+        projectId: "proj1", fileId: "file1", cellId: "GEN 1:1", side: "target", targetLang: "", laneId: null,
+        value: "before going offline", valueHtml: null, eventId: "h0", sourceEventId: null,
+        validated: false, aiDrafted: false, sequenceIndex: 0, canonicalRef: "GEN 1:1", hidden: false,
+      }))
+      store.commit(events.eventQueued({
+        id: "q1", projectId: "proj1", fileId: "file1", cellId: "GEN 1:1", kind: "target.cell.commit",
+        payload: { value: "mine, offline" }, parentId: "h0", author: "dev@local.test", schemaVersion: 1,
+        clientTs: new Date(), createdAt: new Date(),
+      }))
+    }
+    const staleResponse = () => new Response(JSON.stringify({
+      accepted: [{ id: "q1" }], rejected: [], stale: [{ id: "q1", fileId: "file1", cellId: "GEN 1:1" }],
+    }), { status: 200 })
+    const targetRow = () => store.query(
+      tables.cells.select().where({ id: cellRowId("proj1", "file1", "GEN 1:1", "target", DEFAULT_LANE_KEY) }).first(),
+    )
+
+    it("reads the cell's winning row and lands it first", async () => {
+      seedStaleCell()
+      const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") return staleResponse()
+        expect(url).toContain("/projects/proj1/files/file1/cells?cellIds=GEN+1%3A1")
+        return new Response(JSON.stringify({
+          cells: [{
+            cellId: "GEN 1:1", side: "target", targetLang: "", value: "theirs, online", valueHtml: null,
+            eventId: "w1", sourceEventId: null, validated: false, aiDrafted: false, sequenceIndex: 0,
+            canonicalRef: "GEN 1:1",
+          }],
+        }), { status: 200 })
+      })
+      const adapter = createOfflineSyncAdapter({
+        projectId: "proj1", store, mintToken: okMint, baseUrl: "https://sync.example.com",
+        webSocketCtor: FakeWsCtor, fetchImpl: fetchImpl as unknown as typeof fetch,
+      })
+      await drainMicrotasks()
+
+      const seenOnNotice: unknown[] = []
+      const unsubscribe = subscribeStaleSiblings(() => seenOnNotice.push(targetRow()?.eventId))
+      await adapter.flushNow()
+
+      expect(seenOnNotice).toEqual(["w1"])
+      expect(targetRow()).toMatchObject({ value: "theirs, online", eventId: "w1" })
+      unsubscribe()
+      adapter.close()
+    })
+
+    it("falls back to the full pull when the targeted read fails, still before telling the editor", async () => {
+      seedStaleCell()
+      const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) =>
+        init?.method === "POST" ? staleResponse() : new Response("boom", { status: 503 }))
+      const adapter = createOfflineSyncAdapter({
+        projectId: "proj1", store, mintToken: okMint, baseUrl: "https://sync.example.com",
+        webSocketCtor: FakeWsCtor, fetchImpl: fetchImpl as unknown as typeof fetch,
+      })
+      await drainMicrotasks()
+      vi.mocked(catchUpProject).mockClear()
+
+      const pulledBeforeNotice: boolean[] = []
+      const unsubscribe = subscribeStaleSiblings(() => pulledBeforeNotice.push(vi.mocked(catchUpProject).mock.calls.length > 0))
+      await adapter.flushNow()
+
+      expect(pulledBeforeNotice).toEqual([true])
+      unsubscribe()
+      adapter.close()
+    })
   })
 
   // A sync token is scoped to one file and the server 403s events for any
@@ -722,7 +799,9 @@ describe("flush triggering", () => {
         expect(store.query(tables.eventQueue.select("id", "status"))).toEqual([{ id: "q1", status: "failed" }])
         expect(conflicted).toBe(false)
       }
-      expect(fetchImpl).not.toHaveBeenCalled()
+      // Never sent from the offline queue (a stale one's winner is read, not posted).
+      expect(fetchImpl.mock.calls.filter((call) => (call as unknown[])[1]
+        && ((call as unknown[])[1] as RequestInit).method === "POST")).toEqual([])
     } finally {
       adapter.close()
       forgetStallRescueForTests()

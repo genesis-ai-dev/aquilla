@@ -49,11 +49,12 @@ import {
 import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
 import { anyRescuedFromOfflineQueue, isRescuedFromOfflineQueue } from "@/lib/sync/offline-stall-rescue"
 import type { OutboxEventKind, OutboxPayloadFor, OutboxRawEvent } from "@/lib/sync/outbox-types"
+import type { CellRow } from "@/lib/sync/cells-read-types"
 import { dependencyIds, orderDependenciesFirst } from "@/lib/sync/dependency-order"
 import { notifyStaleSiblings } from "@/lib/sync/stale-siblings"
 import { cellRowId, events, localLaneKey, tables, type schema } from "./schema"
 import { markConflict } from "./conflicts"
-import { catchUpProject, sameAsLocal, toCellSyncedArgs, type CatchUpDeps } from "./catch-up"
+import { catchUpProject, landCellRows, sameAsLocal, toCellSyncedArgs, type CatchUpDeps } from "./catch-up"
 import { markProjectAvailable, withAccessTracking } from "./project-access"
 import { desktopConnectivity, type ConnectivitySource } from "./connectivity"
 import { createRescuedRows, indexedDbOutbox, type RescueOutbox } from "./rescued-rows"
@@ -62,6 +63,9 @@ export type { RescueOutbox } from "./rescued-rows"
 
 /** Events per POST. sync-worker refuses more than 500 (413); a week offline can queue thousands. */
 export const MAX_FLUSH_BATCH = 200
+
+/** Cell ids per targeted read; sync-worker refuses more than 100 (cells-read-route.ts). */
+const CELL_READ_CHUNK = 100
 
 /** Matches buildProjectAwareMinter's signature (src/lib/sync/cqrs-bridge.ts) —
  *  callers typically pass that function directly. */
@@ -174,7 +178,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
   const outbox = options.outbox ?? indexedDbOutbox
   const rescuedRows = createRescuedRows(store, projectId, outbox, (rows) => {
     for (const row of rows) markRowConflict(row)
-    announceStale(rows)
+    void announceStale(rows)
   })
 
   const connectivity = options.connectivity ?? desktopConnectivity
@@ -285,14 +289,64 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
    * Queued writes the server logged stale, now out of the queue: the editor
    * drops the losing text and forgets it as the cell's pending head
    * (ProjectWorkspace's subscribeStaleSiblings) — otherwise every later edit
-   * to the cell chains on the loser and is logged stale too — and a catch-up
-   * lands the winner in the local copy.
+   * to the cell chains on the loser and is logged stale too.
+   *
+   * The winner lands in the local copy FIRST. The editor re-reads the cell
+   * from this copy (useCells' revalidateCell reads the local store on
+   * desktop), and a queued write never touched the copy's row: told before
+   * the winner landed, it found the row as it stood before going offline,
+   * showed that older text, and chained the next edit on its head — which
+   * the server logged stale again. A targeted read is one request; the full
+   * pull is the fallback when it fails, since it lands the winner too.
    */
-  function announceStale(rows: readonly { id?: string; fileId: string | null; cellId: string | null }[]): void {
+  async function announceStale(
+    rows: readonly { id?: string; fileId: string | null; cellId: string | null }[],
+    known?: { fileId: string; token: string },
+  ): Promise<void> {
     const entries = rows.flatMap((row) => (row.id ? [{ id: row.id, fileId: row.fileId, cellId: row.cellId }] : []))
     if (entries.length === 0) return
+    let landed = false
+    try {
+      landed = await landWinners(entries, known)
+    } catch (err) {
+      console.warn(`[offline] could not read the cells whose offline edits lost in project ${projectId}`, err)
+    }
+    if (!landed) await catchUpNow()
     notifyStaleSiblings(entries)
-    void catchUpNow()
+  }
+
+  /** The server's current rows for these cells, into the local copy (catch-up.ts's landCellRows). */
+  async function landWinners(
+    entries: readonly { fileId: string | null; cellId: string | null }[],
+    known?: { fileId: string; token: string },
+  ): Promise<boolean> {
+    const byFile = new Map<string, Set<string>>()
+    for (const { fileId, cellId } of entries) {
+      if (!fileId || !cellId) continue
+      const cells = byFile.get(fileId)
+      if (cells) cells.add(cellId)
+      else byFile.set(fileId, new Set([cellId]))
+    }
+    for (const [fileId, cellSet] of byFile) {
+      const token = known?.fileId === fileId ? known.token : (await mintToken(projectId, fileId)).token
+      if (!token || closed) return false
+      const cellIds = [...cellSet]
+      const rows: CellRow[] = []
+      for (let i = 0; i < cellIds.length; i += CELL_READ_CHUNK) {
+        const params = new URLSearchParams({ cellIds: cellIds.slice(i, i + CELL_READ_CHUNK).join(",") })
+        const res = await fetchFn(
+          `${baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/cells?${params}`,
+          { headers: { Authorization: `Bearer ${token}` } },
+        )
+        if (!res.ok) return false
+        const body = (await res.json()) as { cells?: unknown }
+        if (!Array.isArray(body.cells)) return false
+        rows.push(...(body.cells as CellRow[]))
+      }
+      if (closed) return false
+      landCellRows(store, projectId, fileId, cellIds, rows)
+    }
+    return true
   }
 
   /**
@@ -361,7 +415,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       if (!queued) return
       store.commit(events.eventDequeued({ id: msg.id }))
       markRowConflict(queued)
-      announceStale([queued])
+      void announceStale([queued])
     }
   }
 
@@ -559,10 +613,11 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
     ]
     if (toCommit.length > 0) store.commit(...toCommit)
     if (accepted > 0) recordOfflineUpload(projectId)
-    // After the dequeue commit: the catch-up it starts must no longer treat
-    // these cells as protected by a queued edit.
-    if (staleRows.length > 0) announceStale(staleRows)
-    else if (needsCatchUp([...buffered.frames, ...frames])) void catchUpNow()
+    if (needsCatchUp([...buffered.frames, ...frames])) void catchUpNow()
+    // After the dequeue commit: landing the winners must no longer treat
+    // these cells as protected by a queued edit. Awaited, so the next batch
+    // goes up only once the editor has dropped the losing heads.
+    if (staleRows.length > 0) await announceStale(staleRows, { fileId, token: mint.token })
     return "ok"
   }
 

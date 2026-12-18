@@ -211,6 +211,23 @@ function replaceCells(
   return { rowsChanged: upserts.length + removals.length, skipped }
 }
 
+/**
+ * Lands the server's current rows for a few cells under the same rules as a
+ * delta (a lane with a queued write is left alone; a row the server no longer
+ * has goes), without moving the file's cursor: the next delta still covers
+ * these cells and finds them unchanged. For a targeted read outside the pull,
+ * such as the winners of writes that came back stale (sync-adapter.ts).
+ */
+export function landCellRows(
+  store: OfflineStore,
+  projectId: string,
+  fileId: string,
+  cellIds: readonly string[],
+  serverRows: readonly CellRow[],
+): number {
+  return replaceCells(store, projectId, fileId, cellIds, serverRows).rowsChanged
+}
+
 function readCursor(store: OfflineStore, projectId: string, fileId: string) {
   return store.query(tables.syncCursors.select().where({ id: syncCursorId(projectId, fileId) }).first())
 }

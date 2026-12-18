@@ -819,5 +819,62 @@ describe("buildReleaseBranch against a scratch repo", () => {
       ])
       nothingInProgress()
     })
+
+    // 2026-12-17: #2407 added a key at the end of a block in both English and
+    // catalogs; #2413 (catalog-only) moved it up into canonical order; #2419
+    // later reworded it at that canonical position. When #2413 was partially
+    // picked ahead of #2407 and finished after #2407 landed, restoreCatalogKeys
+    // previously left #2407's misplaced line alone and committed #2413 empty,
+    // causing #2419 (and every i18n commit after it) to conflict.
+    it("repositions a key added by the held PR when finishing a partial pick, so later catalog edits pick cleanly", () => {
+      // Enough intervening keys that moving WAITING from bottom to top is two
+      // separate hunks (>3 context lines apart), matching #2407 + #2413 where
+      // git cherry-pick applied the insertion cleanly ahead of #2407.
+      const middle = ["nav.outbox.a", "nav.outbox.b", "nav.outbox.c", "nav.outbox.d", "nav.outbox.allSynced"]
+      commit("extra nav keys", {
+        [NAV]: namespace("nav", ["nav.outbox.title", ...middle]),
+        [FR]: catalog("fr", ["common.save", "nav.outbox.title", ...middle]),
+        [HASHES]: hashes(["common.save", "nav.outbox.title", ...middle]),
+      })
+      git("tag", "-f", "2026.09.28.01")
+
+      // #1 (held): adds English key AND an initial catalog entry at the bottom of the block.
+      mergedPr(1, {
+        [NAV]: namespace("nav", ["nav.outbox.title", WAITING, ...middle]),
+        [FR]: catalog("fr", ["common.save", "nav.outbox.title", ...middle, WAITING]),
+        [HASHES]: hashes(["common.save", "nav.outbox.title", ...middle, WAITING]),
+      })
+      // #2 (catalog-only, like #2413): moves WAITING up into canonical order.
+      const canonical = ["common.save", "nav.outbox.title", WAITING, ...middle]
+      mergedPr(2, { [FR]: catalog("fr", canonical) })
+      // #3 (ready filler so cut 1 actually ships).
+      mergedPr(3, { "docs/three.md": "3\n" })
+
+      const first = planned([1])
+      const built1 = cut(first)
+      expect(built1.picked.map((p) => p.number)).toEqual([3])
+      expect(built1.partial.map((p) => [p.number, p.leftOut])).toEqual([[2, { keys: [WAITING], needs: ["#1"] }]])
+      git("tag", "2026.09.29.01", built1.sha)
+
+      // #4 (catalog-only, like #2419): rewords WAITING at its canonical position.
+      const reworded = catalogModuleText("fr", [
+        `  "common.save": "fr for common.save",`,
+        `  "nav.outbox.title": "fr for nav.outbox.title",`,
+        `  ${JSON.stringify(WAITING)}: "fr updated",`,
+        ...middle.map((k) => `  ${JSON.stringify(k)}: ${JSON.stringify(`fr for ${k}`)},`),
+      ])
+      mergedPr(4, { [FR]: reworded })
+
+      // #1 is now ready: #1 lands, #2 finishes by moving WAITING into canonical
+      // order, and #4 picks cleanly right after with zero conflict.
+      const second = planned([])
+      expect(second.prs.map((p) => p.number)).toEqual([1, 2, 4])
+      const built2 = cut(second)
+      expect(built2.picked.map((p) => p.number)).toEqual([1, 2, 4])
+      expect(built2.unpicked).toEqual([])
+      expect(built2.partial).toEqual([])
+      expect(show(built2.sha, FR)).toBe(reworded)
+      nothingInProgress()
+    })
   })
 })

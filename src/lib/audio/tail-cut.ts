@@ -38,13 +38,22 @@ export function tailCutWav(bytes: Uint8Array, endSec: number): Uint8Array | null
   return out
 }
 
-/** Where a PCM WAV's audio sits: its header bytes, and its frames' size and rate. */
-function wavLayout(bytes: Uint8Array): { dataStart: number; dataBytes: number; sizeAt: number; sampleRate: number; blockAlign: number; pcm16: boolean } | null {
+/**
+ * Where a PCM WAV's audio sits: its header bytes, and its frames' size and rate.
+ *
+ * AQU-2501 (stage 1): `fileBytes` is the whole file's length when `bytes` is
+ * only its head (a recording read a window at a time, memory-windows.ts):
+ * the audio then runs as far as its header says, and to the end of the file
+ * where the header was written before the length was known (Infinity when
+ * that length is not known either).
+ */
+export function wavLayout(bytes: Uint8Array, fileBytes = bytes.length): { dataStart: number; dataBytes: number; sizeAt: number; sampleRate: number; blockAlign: number; pcm16: boolean; format: number } | null {
   if (bytes.length < 44 || tag(bytes, 0) !== "RIFF" || tag(bytes, 8) !== "WAVE") return null
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   let sampleRate = 0
   let blockAlign = 0
   let pcm16 = false
+  let format = 0
   for (let off = 12; off + 8 <= bytes.length; ) {
     const id = tag(bytes, off)
     const size = dv.getUint32(off + 4, true)
@@ -52,15 +61,18 @@ function wavLayout(bytes: Uint8Array): { dataStart: number; dataBytes: number; s
       if (off + 24 > bytes.length) return null
       sampleRate = dv.getUint32(off + 12, true)
       blockAlign = dv.getUint16(off + 20, true)
+      format = dv.getUint16(off + 8, true)
+      // AQU-2501 (stage 1 review, finding 5): an extensible header names its
+      // real format in its sub-format's first two bytes.
+      if (format === 0xfffe && size >= 40 && off + 34 <= bytes.length) format = dv.getUint16(off + 32, true)
       // AQU-2432: 16-bit integer PCM (plain, or extensible) can be mixed by bytes.
-      const format = dv.getUint16(off + 8, true)
       pcm16 = (format === 1 || format === 0xfffe) && dv.getUint16(off + 22, true) === 16
     } else if (id === "data") {
       if (!sampleRate || !blockAlign) return null
       const dataStart = off + 8
-      const declared = size === 0 || size === 0xffffffff ? bytes.length - dataStart : size
-      const avail = Math.min(declared, bytes.length - dataStart)
-      return { dataStart, dataBytes: avail - (avail % blockAlign), sizeAt: off + 4, sampleRate, blockAlign, pcm16 }
+      const declared = size === 0 || size === 0xffffffff ? fileBytes - dataStart : size
+      const avail = Math.min(declared, fileBytes - dataStart)
+      return { dataStart, dataBytes: avail - (avail % blockAlign), sizeAt: off + 4, sampleRate, blockAlign, pcm16, format }
     }
     off += 8 + size + (size & 1)
   }

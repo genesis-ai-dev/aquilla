@@ -118,6 +118,20 @@ describe("an overlap on a book (AQU-2432)", () => {
     ]
     expect(bookLineOverlaps(timed).size).toBe(0)
   })
+
+  // AQU-2503: the timeline and the transport no longer lay a hidden line out,
+  // but these exports are not changed by that. Data egress ships hidden lines
+  // as it always did, so a verse pulled over a hidden verse's take is still
+  // mixed over THAT take, as before.
+  it("a hidden verse is still laid out here: the export is unchanged", () => {
+    const V1 = "audio-v1-1700000000-take.wav", V2 = "audio-v2-1700000000-take.wav", V3 = "audio-v3-1700000000-take.wav"
+    const cells = [
+      verse("v1", { [V1]: { type: "audio", url: `frontier-audio://${V1}`, durationMs: 2000 } }),
+      verse("v2", { [V2]: { type: "audio", url: `frontier-audio://${V2}`, durationMs: 1000 } }, { hidden: true }),
+      verse("v3", { [V3]: { type: "audio", url: `frontier-audio://${V3}`, durationMs: 1000, recordingsOffsetMs: -500 } }),
+    ]
+    expect([...bookLineOverlaps(cells)]).toEqual([["v3", { afterCellId: "v2", ms: 500 }]])
+  })
 })
 
 // AQU-2432 (Sam, Nov 9): a drag against a verse NOBODY HAS RECORDED sets that

@@ -18,6 +18,7 @@
 // "pdf-text-required", which a page from before the change can still meet.
 
 import { AUTH_BASE } from "./auth"
+import { fetchWithTimeout } from "../sync/fetch-timeout"
 import { t } from "../i18n/standalone"
 import type { MessageKey } from "../i18n/messages/en"
 
@@ -41,11 +42,14 @@ export async function parseDocumentFile(file: File, jwt: string): Promise<string
   const form = new FormData()
   form.append("file", file)
 
-  const res = await fetch(`${AUTH_BASE}/api/v2/parse-document`, {
+  // AQU-2836: timed on progress (the file goes up, then the worker reads it):
+  // the upload fails only when nothing moves for 60 s; the worker's reading
+  // has until the 5-minute limit for the whole request.
+  const res = await fetchWithTimeout(`${AUTH_BASE}/api/v2/parse-document`, {
     method: "POST",
     headers: { Authorization: `Bearer ${jwt}` },
     body: form,
-  })
+  }, { stallMs: 60_000, totalMs: 5 * 60_000, answerMs: 5 * 60_000 })
 
   let body: { text?: string; error?: string; code?: string } = {}
   try {

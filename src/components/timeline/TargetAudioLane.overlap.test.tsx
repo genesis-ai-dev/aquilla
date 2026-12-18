@@ -72,6 +72,41 @@ const left = (el: HTMLElement) => parseFloat(el.style.left) / PX
 const width = (el: HTMLElement) => parseFloat(el.style.width) / PX
 
 describe("a take pulled back over the take before it, following the recordings (AQU-2432)", () => {
+  // AQU-2503 (Sam, Nov 9; DECISIONS 8a): "Bring it back without room" pulls
+  // the next take back over the whole of the returning one. Drawn from where
+  // the earlier take ends, two takes of the same length left the later one
+  // nothing to draw: it is never narrower than the marker's tab, at the end.
+  it("over the whole of an equal take, it is still drawn, red, a tab wide at the end of it (AQU-2503)", () => {
+    renderScene([line("l4", 0, 3, { durationMs: 3_000 }), line("l5", 3, 6, { durationMs: 3_000, recordingsOffsetMs: -3_000 })])
+    const lee = screen.getByTestId("tl-target-l5")
+    expect(lee).toHaveAttribute("data-overflow", "overlap")
+    expect(lee.className).toContain("bg-red-100")
+    expect(parseFloat(lee.style.width)).toBeGreaterThanOrEqual(12)
+    expect(left(lee) + width(lee)).toBeCloseTo(3, 2)
+    // Hovering still draws it whole.
+    fireEvent.pointerEnter(lee)
+    expect(left(lee)).toBeCloseTo(0, 2)
+    expect(width(lee)).toBeCloseTo(3, 2)
+  })
+
+  // Browser pass (Nov 10), 2a: after "Bring it back without room" the
+  // returning line has no box of its own — the next line's box sits over its
+  // take — and the next line's take is a red tab too narrow for its name.
+  // Each says, on a hover, which take it is and whose.
+  it("each take, the narrow one too, says on a hover which take it is and which line it is of", () => {
+    const named = (c: CellData, label: string, cellLabel: string) =>
+      ({ ...c, cellLabel, attachments: { ...c.attachments, [takeId(c.id)]: { ...c.attachments![takeId(c.id)], label } } }) as CellData
+    renderScene([
+      named(line("l3", 0, 3, { durationMs: 3_000 }), "Take 3", "Line 3"),
+      named(line("l4", 3, 6, { durationMs: 3_000, recordingsOffsetMs: -3_000 }), "Take 4", "Line 4"),
+    ])
+    const narrow = screen.getByTestId("tl-target-l4")
+    expect(parseFloat(narrow.style.width)).toBeLessThan(20)
+    expect(screen.queryByTestId("tl-target-l4-name")).toBeNull()
+    expect(narrow).toHaveAttribute("title", "Take 4, Line 4")
+    expect(screen.getByTestId("tl-target-l3")).toHaveAttribute("title", "Take 3, Line 3")
+  })
+
   it("is red and drawn from where the earlier take ends, with the arrow strip at its start; the earlier one is drawn whole", () => {
     renderScene(scene(-600))
     const lee = screen.getByTestId("tl-target-l5")

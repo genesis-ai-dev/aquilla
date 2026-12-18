@@ -22,7 +22,7 @@ import { MIN_SLOT_PX, useHotSlot } from "./slot-hover"
 import { subtitleSpanSec } from "@/lib/timeline/lane-timing"
 import { TimelineCard, type TimelineCardProps } from "./TimelineCard"
 import { EmptyLineMarker } from "./EmptyLineMarker"
-import { emptyLineMarkers } from "@/lib/timeline/line-markers"
+import { emptyLineMarkers, placeMarkerTabs, type EmptyLineMarkerSpec } from "@/lib/timeline/line-markers"
 import type { SelectMods } from "./selection"
 import { CueLinkOverlay, type LaneLinkOverlay } from "./CueLinkOverlay"
 import type { TimelineLayout } from "@/lib/timeline/layout"
@@ -80,6 +80,12 @@ export interface TimelineLaneProps {
    *  direct child of the lane's root, so the lane is its containing block
    *  (that one is sticky, and stays within the lane it is in). */
   emptyPrompt?: ReactNode
+  /** AQU-2503 (drawing 6): where hidden lines live — handed to the Lines row
+   *  only for a lead with "Show hidden cells" on (lib/timeline/line-markers,
+   *  `hiddenLineMarkers`). Their tabs sit beside this row's room markers. */
+  hiddenMarkers?: readonly EmptyLineMarkerSpec[]
+  /** AQU-2503: "Show cell" from a hidden line's marker. */
+  onShowHidden?(cellId: string): void
   /** AQU-2426: per-card extras on the Source audio row (its menu, its notice). */
   cardExtras?: (cell: CellData) => Pick<TimelineCardProps, "recordingMenu" | "notice"> | null
 }
@@ -107,6 +113,8 @@ export function TimelineLane({
   onRemove,
   linkOverlay,
   emptyPrompt,
+  hiddenMarkers,
+  onShowHidden,
   cardExtras,
 }: TimelineLaneProps) {
   const t = useT()
@@ -181,8 +189,10 @@ export function TimelineLane({
   // the next line's box, so the line would vanish from its own rows. It is
   // drawn as the marker the takes row shows instead (lib/timeline/line-markers
   // says which lines; a hidden line keeps the faded box it has always had).
-  const lineMarkers = emptyLineMarkers({ cells, programme: layout?.programme, pxPerSec, viewStartSec, viewEndSec })
-  const markedCellIds = new Set(lineMarkers.map((m) => m.cell.id))
+  const roomMarkers = emptyLineMarkers({ cells, programme: layout?.programme, pxPerSec, viewStartSec, viewEndSec })
+  const markedCellIds = new Set(roomMarkers.map((m) => m.cell.id))
+  // AQU-2503: and a lead's hidden-line markers, side by side with them.
+  const lineMarkers = hiddenMarkers && hiddenMarkers.length > 0 ? placeMarkerTabs([...roomMarkers, ...hiddenMarkers]) : roomMarkers
 
   // Snap candidates per card: every OTHER visible card's effective edges, plus
   // (for a media subtitle card) its own frozen section edges — dragging back
@@ -299,6 +309,7 @@ export function TimelineLane({
           selected={selectedId === marker.cell.id}
           onSelect={onSelect}
           onSeek={onSeek}
+          onShowHidden={onShowHidden}
         />
       ))}
       {linkOverlay && (

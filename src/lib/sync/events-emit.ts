@@ -897,8 +897,13 @@ function playedDuration(input: CellAudioAttachInput): { durationMs?: number } {
   return { durationMs: end - start }
 }
 
-export async function emitCellAudioAttach(input: CellAudioAttachInput): Promise<string> {
-  const analytics = posthog.scope(undefined, input.author)
+/**
+ * AQU-2837: the event `emitCellAudioAttach` writes, for a caller that queues
+ * several in one batch (`enqueueEvents`, all or nothing). Refuses a source
+ * clip below Project Lead, as the emitter does. The caller then runs
+ * `afterCellAudioAttach` for each, once the batch is queued.
+ */
+export function cellAudioAttachEvent(input: CellAudioAttachInput): BuildEventInput<"cell.audio.attach"> {
   // AQU-1565 follow-up: the server refuses `role: "source"` below Project Lead
   // (authorize.ts). Refuse it here too, before the outbox, so a certain 403
   // never sits in the durable queue.
@@ -906,7 +911,7 @@ export async function emitCellAudioAttach(input: CellAudioAttachInput): Promise<
   if (input.role === "source" && !canAttachSourceAudio(roleLevel)) {
     throw new InsufficientRoleError("cell.audio.attach", roleLevel ?? 0, SOURCE_AUDIO_ATTACH_FLOOR)
   }
-  const { eventId } = await enqueueEvent({
+  return {
     kind: "cell.audio.attach",
     projectId: input.projectId,
     fileId: input.fileId,
@@ -937,7 +942,18 @@ export async function emitCellAudioAttach(input: CellAudioAttachInput): Promise<
       ...targetLaneFields(input),
     },
     clientTs: input.clientTs,
-  })
+  }
+}
+
+export async function emitCellAudioAttach(input: CellAudioAttachInput): Promise<string> {
+  const analytics = posthog.scope(undefined, input.author)
+  const { eventId } = await enqueueEvent(cellAudioAttachEvent(input))
+  afterCellAudioAttach(input, analytics)
+  return eventId
+}
+
+/** What an attach does once it is queued: its telemetry, and auto-even's note. */
+export function afterCellAudioAttach(input: CellAudioAttachInput, analytics = posthog.scope(undefined, input.author)): void {
   // AQU-1572: only the ORIGINATING gesture reports; a derived re-attach passes
   // no origin and so cannot double-count a clip. After the enqueue, because a
   // throw here aborts the attach (attach-file deletes the orphaned R2 object).
@@ -962,7 +978,6 @@ export async function emitCellAudioAttach(input: CellAudioAttachInput): Promise<
   // or clear), which changes no audio; nor an attach that asks to stay quiet
   // (bulk upload, whose finish says how to even the track instead).
   if (!input.wordsOnly && !input.skipAutoEven) noteLocalTakeChange([{ cellId: input.cellId, audioId: input.audioId }], "new")
-  return eventId
 }
 
 export interface CellAudioRenameInput {
@@ -1023,7 +1038,14 @@ export interface CellAudioTrimInput {
  * always, is what makes a clear expressible without making silence dangerous.
  */
 export async function emitCellAudioTrim(input: CellAudioTrimInput): Promise<string> {
-  const { eventId } = await enqueueEvent({
+  const { eventId } = await enqueueEvent(cellAudioTrimEvent(input))
+  afterCellAudioTrim(input)
+  return eventId
+}
+
+/** AQU-2837: the event `emitCellAudioTrim` writes, for a batch. */
+export function cellAudioTrimEvent(input: CellAudioTrimInput): BuildEventInput<"cell.audio.trim"> {
+  return {
     kind: "cell.audio.trim",
     projectId: input.projectId,
     fileId: input.fileId,
@@ -1037,10 +1059,12 @@ export async function emitCellAudioTrim(input: CellAudioTrimInput): Promise<stri
       ...targetLaneFields(input),
     },
     clientTs: input.clientTs,
-  })
-  // Review M1: this tab trimmed the take; auto-even may measure it again.
+  }
+}
+
+/** Once a trim is queued: auto-even may measure the take again (review M1). */
+export function afterCellAudioTrim(input: Pick<CellAudioTrimInput, "cellId" | "audioId">): void {
   noteLocalTakeChange([{ cellId: input.cellId, audioId: input.audioId }], "changed")
-  return eventId
 }
 
 export interface CellAudioGainInput {
@@ -1388,7 +1412,13 @@ export interface CellRetimeInput {
 /** Emit a `cell.retime` — move/stretch a timeline cell. Non-chain-mutating;
  *  the projection updates start_ms/end_ms on both the source and target rows. */
 export async function emitCellRetime(input: CellRetimeInput): Promise<string> {
-  const { eventId } = await enqueueEvent({
+  const { eventId } = await enqueueEvent(cellRetimeEvent(input))
+  return eventId
+}
+
+/** AQU-2837: the event `emitCellRetime` writes, for a batch. */
+export function cellRetimeEvent(input: CellRetimeInput): BuildEventInput<"cell.retime"> {
+  return {
     kind: "cell.retime",
     projectId: input.projectId,
     fileId: input.fileId,
@@ -1397,8 +1427,7 @@ export async function emitCellRetime(input: CellRetimeInput): Promise<string> {
     author: input.author,
     payload: { startMs: intMs(input.startMs), endMs: intMs(input.endMs) },
     clientTs: input.clientTs,
-  })
-  return eventId
+  }
 }
 
 export interface CellLaneRetimeInput {
@@ -1979,7 +2008,13 @@ export interface SourceCellCreateInput {
 export async function emitSourceCellCreate(
   input: SourceCellCreateInput,
 ): Promise<string> {
-  const { eventId } = await enqueueEvent({
+  const { eventId } = await enqueueEvent(sourceCellCreateEvent(input))
+  return eventId
+}
+
+/** AQU-2837: the event `emitSourceCellCreate` writes, for a batch. */
+export function sourceCellCreateEvent(input: SourceCellCreateInput): BuildEventInput<"source.cell.create"> {
+  return {
     kind: "source.cell.create",
     projectId: input.projectId,
     fileId: input.fileId,
@@ -2004,8 +2039,7 @@ export async function emitSourceCellCreate(
     },
     ...(input.id !== undefined ? { id: input.id } : {}),
     clientTs: input.clientTs,
-  })
-  return eventId
+  }
 }
 
 export interface SourceCellReorderInput {
@@ -2030,7 +2064,13 @@ export interface SourceCellReorderInput {
  * delete would silently reorder the document.
  */
 export async function emitSourceCellReorder(input: SourceCellReorderInput): Promise<string> {
-  const { eventId } = await enqueueEvent({
+  const { eventId } = await enqueueEvent(sourceCellReorderEvent(input))
+  return eventId
+}
+
+/** AQU-2837: the event `emitSourceCellReorder` writes, for a batch. */
+export function sourceCellReorderEvent(input: SourceCellReorderInput): BuildEventInput<"source.cell.reorder"> {
+  return {
     kind: "source.cell.reorder",
     projectId: input.projectId,
     fileId: input.fileId,
@@ -2039,8 +2079,7 @@ export async function emitSourceCellReorder(input: SourceCellReorderInput): Prom
     author: input.author,
     payload: { anchorCellId: input.anchorCellId },
     clientTs: input.clientTs,
-  })
-  return eventId
+  }
 }
 
 export interface SourceCellDeleteInput {

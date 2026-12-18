@@ -2,7 +2,7 @@
 // phase 1b reuses it to even out takes). Built on the ONE long-lived output
 // context (output-context.ts says why there is only one):
 //
-//     element ─▶ take gain (its volume, its fades) ─▶ track gain ─▶ main volume ─▶ peak guard ─▶ out
+//     element ─▶ take gain (its volume, its fades) ─▶ track gain ─▶ main volume ─▶ peak guard (its make-up undone) ─▶ hard limit ─▶ out
 //
 // Why a graph at all: an <audio> element's `volume` can only turn a take DOWN
 // (it stops at 1), iPhone and iPad ignore it entirely, and a fade has to land
@@ -33,6 +33,17 @@ export interface ClipLevel {
 }
 
 export const FLAT_LEVEL: ClipLevel = { gainDb: 0, fadeInSec: 0, fadeOutSec: 0, startSec: 0, endSec: null }
+
+/**
+ * AQU-2501 (stage 2 review, finding 12): a sound stopped or started in the
+ * middle of its waveform — a hold, a Pause, a join where a take is not at its
+ * own start — steps from one level to another in a single sample, which is
+ * heard as a click. Ramping over this long instead (a few milliseconds, far
+ * under anything heard as a fade) removes the click. It never moves a start:
+ * a start fades in from its own sample, and a stop fades out to its own
+ * sample (or, one asked for now, over the next few ms).
+ */
+export const EDGE_FADE_SEC = 0.005
 
 /** A take's stored level (CodexCellAttachment fields), or null when it has none.
  *  AQU-2664: its volume is the take's gain (take-gain.ts) — its own volume plus
@@ -69,12 +80,16 @@ const isParts = (l: ClipLevels): l is readonly ClipLevel[] => Array.isArray(l)
  * Null when every piece plays as recorded.
  */
 export function joinedLevelsOf(
-  pieces: readonly { start: number; end: number; gapBeforeSec?: number; att: Parameters<typeof clipLevelOf>[0] }[],
+  pieces: readonly { start: number; end: number; gapBeforeSec?: number; overlapBeforeSec?: number; att: Parameters<typeof clipLevelOf>[0] }[],
 ): readonly ClipLevel[] | null {
   let at = 0
   let any = false
   const out = pieces.map((p) => {
-    at += p.gapBeforeSec != null && p.gapBeforeSec > 0 ? p.gapBeforeSec : 0
+    // As the joined copy places it (tail-cut `spanPlaces`): after the silence
+    // left before it, or pulled back over the piece before (AQU-2432).
+    const gap = p.gapBeforeSec != null && p.gapBeforeSec > 0 ? p.gapBeforeSec : 0
+    const overlap = p.overlapBeforeSec != null && p.overlapBeforeSec > 0 ? p.overlapBeforeSec : 0
+    at = Math.max(0, at + gap - overlap)
     const own = clipLevelOf(p.att)
     if (own) any = true
     const level: ClipLevel = { ...(own ?? FLAT_LEVEL), startSec: at, endSec: at + (p.end - p.start) }
@@ -110,13 +125,117 @@ interface Route {
   level: ClipLevels | null
 }
 
+/**
+ * The peak guard's attack: fast, so a raised take or two overlapping never clip.
+ * AQU-2471 (browser pass 2, Nov 9): the fastest the engine takes (1 ms). At
+ * 3 ms, against the engine's 6 ms look-ahead, a peak rising from a released
+ * guard was not pulled down in time: ten voices at 0.2 each (1.67 summed)
+ * left 0.6–1.5% of their samples on the hard limit, about every 100 ms.
+ */
+const GUARD_ATTACK_SEC = 0.001
+/** The guard's curve (also what its automatic make-up gain is worked from). */
+const GUARD_THRESHOLD_DB = -1
+const GUARD_RATIO = 20
+/**
+ * AQU-2471 (browser pass 2, Nov 9): a compressor node applies an automatic
+ * MAKE-UP GAIN to everything it passes (the Web Audio spec: the 0.6 power of
+ * one over its gain on a full-scale sound): +0.57 dB with this threshold and
+ * ratio. It lifted a sum the guard held at −0.73 dB to −0.16 dB, leaving a
+ * peak nothing to spare under full scale, and played every sound under the
+ * threshold 0.57 dB above its own level (and above a player straight to the
+ * output, and an export). This gain, right after the guard, undoes it.
+ */
+const GUARD_MAKEUP_UNDONE = Math.pow(10, (0.6 * GUARD_THRESHOLD_DB * (1 - 1 / GUARD_RATIO)) / 20)
+/**
+ * AQU-2471 (browser pass, Nov 9): how long a newly made peak guard is given to
+ * settle. See `settleGuard`. Measured against the real engine (an offline
+ * render): 80 ms is enough; this leaves it room.
+ */
+const GUARD_SETTLE_SEC = 0.15
+/** The guard's attack while it settles: the slowest the node allows. */
+const GUARD_SETTLING_ATTACK_SEC = 1
+
+/**
+ * AQU-2471 (review, Nov 9): the mixer's LAST stage, after the peak guard and
+ * always on: a plain hard limit at full scale. Nothing ever leaves the mixer
+ * above it.
+ *
+ * The guard alone did not promise that. While it settles (`settleGuard`) its
+ * attack is slow, so a sound over full scale in that window went out as it
+ * came — 2.13 for a sound at twice full scale, in the offline render of this
+ * mixer — and settled it still lets 1.03 to 1.07 through. The guard stays the
+ * thing that holds a loud passage down smoothly; this only catches what gets
+ * past it, so it is silent in ordinary playback (the same render: the first
+ * clip still starts at full level, and nothing over full scale goes out).
+ *
+ * The slow-attack window is still needed with it: the same render with the
+ * guard fed silence from the moment it is made but no slow attack faded a clip
+ * that started with the mixer (0.29 of its level in its first 10 ms, 0.58 for
+ * one 20 ms later). So both stay.
+ *
+ * A WaveShaperNode does exactly this with a two-point curve: inside ±1 the
+ * curve is the straight line from −1 to 1 (the sound as it is), and the spec
+ * holds anything past either end at that end. No oversampling: it adds no
+ * delay. A context without one plays unlimited, as before.
+ */
+function hardLimit(ctx: AudioContext): WaveShaperNode | null {
+  if (typeof ctx.createWaveShaper !== "function") return null
+  try {
+    const limit = ctx.createWaveShaper()
+    limit.curve = new Float32Array([-1, 1])
+    limit.oversample = "none"
+    return limit
+  } catch {
+    return null
+  }
+}
+
+/**
+ * AQU-2471 (browser pass, Nov 9): the first clip after a quiet stretch faded in
+ * — its first 10 ms at 32% of its level, a tenth of a second to reach full.
+ *
+ * The cause is the peak guard. A compressor's level detector starts CLOSED (at
+ * zero) and opens over about a tenth of a second of running; and a browser does
+ * not run a compressor at all while nothing is feeding it, once the context is
+ * more than a second or two old. The guard is made when the first sound needs
+ * the mixer, so on a context that had already run a while (Play pressed 1.5 s
+ * or more before the first clip from memory) it had never run when that clip's
+ * first sample arrived, and opened ON the clip. A player through the mixer hid
+ * it: it feeds the guard from the moment it is routed, long before it sounds.
+ *
+ * So a guard is run from the moment it is made, on digital silence, and while
+ * its detector opens its attack is held slow: the detector's climb from zero
+ * then pulls nothing down, and a sound that starts with the guard — the worst
+ * case — is at full level from its first sample (within 0.06 dB, with no step).
+ * After GUARD_SETTLE_SEC the attack is fast again and it guards as before.
+ * Both are timed on the context's clock, so a context that is asleep when the
+ * guard is made settles it when it wakes.
+ */
+function settleGuard(ctx: AudioContext, guard: DynamicsCompressorNode): void {
+  const now = ctx.currentTime
+  if (typeof guard.attack.setValueAtTime === "function") {
+    guard.attack.setValueAtTime(GUARD_SETTLING_ATTACK_SEC, now)
+    guard.attack.setValueAtTime(GUARD_ATTACK_SEC, now + GUARD_SETTLE_SEC)
+  }
+  if (typeof ctx.createBuffer !== "function" || typeof ctx.createBufferSource !== "function") return
+  try {
+    const rate = ctx.sampleRate || 48000
+    const silence = ctx.createBufferSource()
+    // A new buffer is all zeros. Twice the settle time: it must not run out first.
+    silence.buffer = ctx.createBuffer(1, Math.ceil(rate * GUARD_SETTLE_SEC * 2), rate)
+    silence.connect(guard)
+    silence.start(now)
+  } catch {
+    // It plays, as it did: only the very first sound may come in soft.
+  }
+}
+
 let graph: Graph | null = null
 let masterVolume = 1
 const trackDb = new Map<string, number>()
 const routes = new WeakMap<HTMLMediaElement, Route>()
-/** AQU-2494 (review, Nov 9), as AQU-2471 has it: players sent straight to the
- *  output only because the context was asleep when they were wired, and where
- *  they would go. */
+/** AQU-2471 (review, Nov 9): players sent straight to the output only because
+ *  the context was asleep when they were wired, and where they would go. */
 const routeLater = new WeakMap<HTMLMediaElement, { trackKey: string; level: ClipLevels | null }>()
 
 function ensureGraph(): Graph | null {
@@ -130,19 +249,28 @@ function ensureGraph(): Graph | null {
   let guard: DynamicsCompressorNode | null = null
   if (typeof ctx.createDynamicsCompressor === "function") {
     guard = ctx.createDynamicsCompressor()
-    guard.threshold.value = -1
+    guard.threshold.value = GUARD_THRESHOLD_DB
     guard.knee.value = 0
-    guard.ratio.value = 20
-    guard.attack.value = 0.003
+    guard.ratio.value = GUARD_RATIO
+    guard.attack.value = GUARD_ATTACK_SEC
     guard.release.value = 0.1
   }
   const master = ctx.createGain()
   master.gain.value = masterVolume
+  // AQU-2471 (review, Nov 9): …and after it, always, the hard limit.
+  const limit = hardLimit(ctx)
+  const out: AudioNode = limit ?? ctx.destination
+  if (limit) limit.connect(ctx.destination)
   if (guard) {
     master.connect(guard)
-    guard.connect(ctx.destination)
+    // AQU-2471 (browser pass 2, Nov 9): its make-up gain undone on the way out.
+    const makeup = ctx.createGain()
+    makeup.gain.value = GUARD_MAKEUP_UNDONE
+    guard.connect(makeup)
+    makeup.connect(out)
+    settleGuard(ctx, guard)
   } else {
-    master.connect(ctx.destination)
+    master.connect(out)
   }
   graph = { ctx, master, guard, tracks: new Map() }
   return graph
@@ -178,24 +306,30 @@ export function isMixed(el: HTMLMediaElement | null | undefined): boolean {
   return Boolean(el && routes.has(el))
 }
 
-/** The schedule for an element's take gain from where it is now. */
-function schedule(el: HTMLMediaElement, r: Route, ctx: AudioContext): void {
-  const p = r.clip.gain
-  const now = ctx.currentTime
+/**
+ * A take gain's schedule from one moment of its clip: at context time `now`
+ * the clip is at `pos`, moving at `rate` unless `paused`. Shared by a routed
+ * element (now = this instant) and, AQU-2471, a clip played from memory, whose
+ * `now` can be the moment still to come that it is scheduled to start at.
+ */
+export function scheduleClipLevel(
+  p: AudioParam,
+  at: { now: number; pos: number; rate: number; paused: boolean; muted: boolean },
+  l: ClipLevels | null,
+): void {
+  const { now, pos } = at
   p.cancelScheduledValues(now)
-  if (el.muted) {
+  if (at.muted) {
     p.setValueAtTime(0, now)
     return
   }
-  const l = r.level
   if (!l) {
     p.setValueAtTime(1, now)
     return
   }
-  const pos = el.currentTime
-  const rate = el.playbackRate || 1
+  const rate = at.rate || 1
   p.setValueAtTime(levelAt(pos, l), now)
-  if (el.paused) return
+  if (at.paused) return
   // AQU-2494 (review, Nov 9): part by part for a joined copy. A later part
   // starts at its own level — a step where it begins, never a ramp across
   // from the part before it.
@@ -210,6 +344,15 @@ function schedule(el: HTMLMediaElement, r: Route, ctx: AudioContext): void {
   }
 }
 
+/** The schedule for an element's take gain from where it is now. */
+function schedule(el: HTMLMediaElement, r: Route, ctx: AudioContext): void {
+  scheduleClipLevel(
+    r.clip.gain,
+    { now: ctx.currentTime, pos: el.currentTime, rate: el.playbackRate || 1, paused: el.paused, muted: el.muted },
+    r.level,
+  )
+}
+
 /**
  * Send an element through the mixer, on `trackKey`'s gain, with a take's
  * level (null = as recorded). False when it can't be (no AudioContext, or
@@ -217,13 +360,14 @@ function schedule(el: HTMLMediaElement, r: Route, ctx: AudioContext): void {
  * An element can feed only one source node ever, so this is once per element;
  * calling it again just changes the level.
  *
- * AQU-2494 (review, Nov 9), the same option as AQU-2471's: `unlessAsleep` —
- * also false when the mixer's context is not running ("suspended": Safari
- * outside a tap; "interrupted": an iPad after a phone call). An element wired
- * into a context that is asleep says it is playing and is silent for as long
- * as the context sleeps. Left alone it plays straight to the output and is
- * heard (`playUnmixed`); the context is asked to wake, and the element goes
- * into the mixer at its next pause once it runs (`mixIfAwake`).
+ * AQU-2471 (browser pass, Nov 9): `unlessAsleep` — also false when the mixer's
+ * context is not running ("suspended": Safari outside a tap; "interrupted": an
+ * iPad after a phone call). An element wired into a context that is asleep
+ * says it is playing and never moves: silence, for as long as the context
+ * sleeps. Left alone it plays straight to the output and is heard; the context
+ * is asked to wake, and the next element is sent through it once it has.
+ * (Review, Nov 9: a context that is only WAKING is waited for first, a moment
+ * — `mixerWakeWait` — so this is for one that will not wake.)
  */
 export function mixElement(
   el: HTMLMediaElement,
@@ -254,6 +398,8 @@ function routeElement(
   if (!g || typeof g.ctx.createMediaElementSource !== "function") return false
   if (opts?.unlessAsleep && g.ctx.state !== "running") {
     if (typeof g.ctx.resume === "function") void g.ctx.resume().catch(() => { /* needs a tap: it plays direct meanwhile */ })
+    // AQU-2471 (review, Nov 9): direct only because the context is asleep — it
+    // goes into the mixer at its next pause once the context runs (`mixIfAwake`).
     routeLater.set(el, { trackKey, level })
     return false
   }
@@ -269,7 +415,7 @@ function routeElement(
   const r: Route = { source, clip, level }
   routes.set(el, r)
   el.volume = 1
-  applyMuted(el)
+  applyMuted(el) // AQU-2471 (review, Nov 9): through the mixer, its track's mute only
   const resched = () => {
     if (g.ctx.state === "suspended") void g.ctx.resume().catch(() => {})
     schedule(el, r, g.ctx)
@@ -279,15 +425,18 @@ function routeElement(
   return true
 }
 
-// ── AQU-2494 (review, Nov 9): a context that is waking, or one that will not ──
-// The same as AQU-2471's (sam/aqu-2471-players-and-memory-clips), so the two
-// meet as one. On Safari the first Play of a page finds the context asleep, and
-// it wakes within about a tenth of a second of being asked inside a tap. A
-// player about to be wired while the context is not running waits for it, but
-// never longer than MIXER_WAKE_WAIT_MS from when it was first asked; it goes
-// straight to the output only if the context is still not running then (an
-// iPad after a phone call, Safari outside a tap). Once a wake has failed,
-// players go straight to the output at once, until the next Play asks again.
+// ── AQU-2471 (review, Nov 9): a context that is waking, or one that will not ──
+// On Safari the first Play of every page finds the context asleep, and it wakes
+// within about a tenth of a second of being asked (70–160 ms in the evidence
+// pass). A player wired in that moment used to be sent straight to the output
+// for its whole length — no take volume, stepped fades, no peak guard, and on
+// an iPhone or iPad no main volume either — for a context that was about to
+// run. So a player that is about to be wired while the context is not running
+// waits for it, but never longer than MIXER_WAKE_WAIT_MS from when it was first
+// asked; it goes straight to the output only if the context is still not
+// running then (an iPad after a phone call, Safari outside a tap). Its sound
+// starts that much later; nothing is silent. Once a wake has failed, players
+// go straight to the output at once, until the next Play asks again.
 
 /** How long a player waits for a context that is waking (about a quarter of a second). */
 export const MIXER_WAKE_WAIT_MS = 250
@@ -361,15 +510,13 @@ export function mixerWakeWait(src: string): Promise<void> | null {
   return askToWake(ctx)
 }
 
-// ── AQU-2494 (review, Nov 9): an element that is NOT through the mixer ──────
-// AQU-2471's direct player, taking a joined copy's per-piece levels as well.
+// ── AQU-2471 (browser pass, Nov 9): an element that is NOT through the mixer ──
 // A player that plays straight to the output (the mixer's context is asleep,
 // or its sound is a stream the mixer cannot take) has only its own `volume`
 // to stand in for the mixer. That carries the main volume and the take's own
 // level as far as `volume` goes: it turns a take down and shapes its fades in
-// small steps, but it CANNOT RAISE ONE ABOVE AS RECORDED (a player's volume
-// stops at 1), and iPhone and iPad ignore it (they honour `muted`, below).
-// Never used for an element in the mixer.
+// small steps, it cannot raise one above as recorded (it stops at 1), and
+// iPhone and iPad ignore it. Never used for an element in the mixer.
 
 interface Unmixed {
   level: ClipLevels
@@ -509,8 +656,11 @@ function stopStepping(u: Unmixed): void {
  * Give an element that plays straight to the output the main volume and its
  * take's level (null = as recorded), kept up as it plays. A take with fades is
  * stepped along them while it plays; the stepping stops by itself when the
- * element pauses, ends or is let go. The level for where it is is set NOW,
- * before it starts, so its first sample is at the fade's own starting level.
+ * element pauses, ends or is let go.
+ *
+ * AQU-2471 (review, Nov 9): the level for where it is is set NOW, before it
+ * starts, so its first sample is at the fade's own starting level; it is then
+ * stepped every UNMIXED_FADE_STEP_MS inside a fade and left alone between them.
  */
 export function playUnmixed(el: HTMLMediaElement, level: ClipLevels | null, mainVolume: number): void {
   if (routes.has(el)) return
@@ -535,8 +685,8 @@ export function playUnmixed(el: HTMLMediaElement, level: ClipLevels | null, main
   const u: Unmixed = { level, main, timer: null, wake: null }
   unmixed.set(el, u)
   const apply = (): void => {
-    // Moved into the mixer since (`mixIfAwake`): its take gain carries the
-    // level now, and the player stays at 1.
+    // (Review, Nov 9): moved into the mixer since (`mixIfAwake`): its take
+    // gain carries the level now, and the player stays at 1.
     if (unmixed.get(el) !== u) {
       stopStepping(u)
       return
@@ -577,11 +727,13 @@ export function playUnmixed(el: HTMLMediaElement, level: ClipLevels | null, main
 }
 
 /**
- * A player that went straight to the output only because the context was
- * asleep when it was wired is moved into the mixer HERE: at a pause, once the
- * context is running. Paused, the move can neither click nor jump in level;
- * while it plays it is never moved. Its take's level goes onto its take gain
- * and the player goes back to 1. True when it moved.
+ * AQU-2471 (review, Nov 9): a player that went straight to the output only
+ * because the context was asleep when it was wired — a master can be a whole
+ * recording, so it must not stay outside the mixer for good — is moved into
+ * the mixer HERE: at a pause (the person's, or the one the transport makes
+ * between lines), once the context is running. Paused, the move can neither
+ * click nor jump in level; while it plays it is never moved. Its take's level
+ * goes onto its take gain and the player goes back to 1. True when it moved.
  */
 export function mixIfAwake(el: HTMLMediaElement): boolean {
   const later = routeLater.get(el)
@@ -593,14 +745,17 @@ export function mixIfAwake(el: HTMLMediaElement): boolean {
   unmixed.delete(el)
   const moved = mixElement(el, later.trackKey, later.level)
   applyMuted(el)
+  // (Review, Nov 27): the context runs: a later sleep is given its moment to
+  // wake again, never taken as one that would not (`mixerWakeWait`).
+  if (wouldNotWake === graph.ctx) wouldNotWake = null
   return moved
 }
 
 /**
- * A player takes a main volume of `mainVolume`: 1 through the mixer (the
+ * A queue player takes a main volume of `mainVolume`: 1 through the mixer (the
  * mixer's main volume is its volume), and otherwise the main volume, with its
- * take's level when it carries one (`playUnmixed`) — and muted while that is 0
- * (`setPlayerMuted`).
+ * take's level when it carries one (`playUnmixed`) — and (review, Nov 9) muted
+ * while that is 0 (`setPlayerMuted`).
  */
 export function setPlayerVolume(el: HTMLMediaElement, mainVolume: number): void {
   if (routes.has(el)) {
@@ -617,28 +772,32 @@ export function setPlayerVolume(el: HTMLMediaElement, mainVolume: number): void 
   applyTrackSilence(el)
 }
 
-// ── AQU-2494 (review, Nov 9): mute, for a player straight to the output ─────
-// As AQU-2471's. The playback bar's speaker button is the main volume at 0.
-// Through the mixer that is the mixer's own volume and silences every device.
-// A player straight to the output has only its `volume`, which iPhone and iPad
-// ignore; they do honour `muted`. So such a player is MUTED whenever the level
-// it should be at is zero — the main volume at 0, or its track muted — and
-// un-muted when it is not. Only players registered here (`setPlayerMuted`)
-// are touched: any other player's mute is its owner's.
+// ── AQU-2471 (review, Nov 9): mute, for a player straight to the output ─────
+// The playback bar's speaker button is the main volume at 0. Through the mixer
+// that is the mixer's own volume and silences every device. A player straight
+// to the output had only its `volume`, and iPhone and iPad ignore a player's
+// volume: there it played on at full level. They do honour `muted`. So such a
+// player is MUTED whenever the level it should be at is zero — the main volume
+// at 0, or its track muted — on every platform, and un-muted when it is not.
+// A turned-down level that is not zero (the main volume at a half, a take
+// turned down) cannot be honoured by a direct player on iOS: there it plays at
+// full level until it goes through the mixer.
 
-/** Each registered player's own track mute, as its owner last set it. */
+/** Each registered player's own track mute (mute, solo), as its owner last set
+ *  it (AQU-2494: players outside the queue register too). */
 const trackMuted = new WeakMap<HTMLMediaElement, boolean>()
 /** The main volume a player straight to the output was last given. */
 const directMain = new WeakMap<HTMLMediaElement, number>()
 
 function applyMuted(el: HTMLMediaElement): void {
   const track = trackMuted.get(el)
+  // Not a registered player: its mute is its owner's.
   if (track == null) return
   el.muted = track || (!routes.has(el) && ((directMain.get(el) ?? masterVolume) <= 0 || mutedForTrack.has(el)))
 }
 
-/** Mute or un-mute a player for its track. A player straight to the output
- *  stays muted while the main volume is 0 as well. */
+/** Mute or un-mute a queue player for its track (mute, solo). A player
+ *  straight to the output stays muted while the main volume is 0 as well. */
 export function setPlayerMuted(el: HTMLMediaElement, muted: boolean): void {
   trackMuted.set(el, muted)
   applyMuted(el)

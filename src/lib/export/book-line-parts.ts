@@ -92,7 +92,9 @@ export interface BookLineOverlap {
  */
 export function bookLineOverlaps(cells: readonly CellData[]): Map<string, BookLineOverlap> {
   const out = new Map<string, BookLineOverlap>()
-  const { lines, untimed } = programmeLines(cells)
+  // AQU-2503: hidden lines are laid out here as they always were — whichever
+  // lines an export ships (data egress ships hidden ones) are its own to say.
+  const { lines, untimed } = programmeLines(cells, { keepHidden: true })
   if (!untimed) return out
   const prog = buildProgramme(lines, { standInLenSec: standInEstimator(lines), layerSlots: [] })
   let prev: { cellId: string; endSec: number } | null = null

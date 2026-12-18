@@ -21,6 +21,21 @@ const textClasses: Record<InitialsAvatarSize, string> = {
 }
 
 /**
+ * q307: an <img> has no text baseline, so where the avatar sits inline
+ * (OrgWithAvatar in a table cell) a picture lined up by its bottom edge and
+ * its row grew 3 px taller than a row with letters. This invisible, zero-width
+ * character, set like the initials, gives a picture the letters' baseline.
+ */
+const imageBaselineClasses: Record<InitialsAvatarSize, string> = {
+  xs: "before:text-[10px]",
+  sm: "before:text-[10px]",
+  default: "before:text-sm",
+  lg: "before:text-sm",
+}
+// leading-none after the size: tailwind-merge drops a leading set before a text size.
+const IMAGE_BASELINE = "before:invisible before:w-0 before:self-center before:font-semibold before:content-['.']"
+
+/**
  * Inline color on the initials node survives menu/combobox descendant paint
  * (`focus:**:text-accent-foreground`, `data-highlighted:**:text-accent-foreground`).
  * Class color on the fallback alone is not enough — those selectors set `color`
@@ -78,6 +93,7 @@ export function InitialsAvatar({
         sizeClasses[size],
         // Default matches sidebar (rounded-md on Avatar). Circle is opt-in.
         circle && "rounded-full after:rounded-full",
+        imageSrc && [IMAGE_BASELINE, imageBaselineClasses[size], "before:leading-none"],
         className,
       )}
     >

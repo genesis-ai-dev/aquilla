@@ -702,6 +702,7 @@ import {
 } from "@/lib/richtext/idml-editor"
 import { shouldAutoValidateHumanEdit } from "@/lib/review/auto-validation"
 import { textValidationScope, textVoteGate } from "@/lib/review/text-validation-policy"
+import { getValidateOnImport } from "@/lib/import/validate-on-import"
 import { useConcepts } from "@/hooks/useConcepts"
 import { useSubscribedConcepts } from "@/hooks/useSubscribedConcepts"
 import { resolveTermbaseEditFloor } from "@/lib/terminology/glossary-view"
@@ -23098,8 +23099,14 @@ export function ProjectWorkspace() {
           alignReimportedIdml={alignReimportedIdml}
           onImported={handleImported}
           onTargetBooksImported={ids => {
-            if (canValidateBooks) booksDialogRef.current?.afterImport({ projectId: project.id, lane: activeLane, ids })
+            // AQU-2997: an import that validated its own text has nothing left to offer here.
+            if (canValidateBooks && !getValidateOnImport()) {
+              booksDialogRef.current?.afterImport({ projectId: project.id, lane: activeLane, ids })
+            }
           }}
+          validateOnImportBlocked={
+            textValidationScope(project, { roleLevel: project.syncRole?.level ?? null, username: currentUsername }).reason
+          }
           sourceCells={importSourceCells}
           ttsSettings={tts.settings}
           onCastUpdated={(patch) => tts.saveTts(patch)}

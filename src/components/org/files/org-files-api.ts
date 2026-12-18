@@ -136,19 +136,3 @@ export async function updateOrgFolderSettings(
   const data = (await res.json()) as { node: OrgFileNodeDto }
   return data.node
 }
-
-export async function deleteOrgFileNode(
-  jwt: string,
-  orgId: number,
-  nodeId: string,
-  apiUrl: string = FRONTIER_API_URL,
-): Promise<void> {
-  const res = await fetch(
-    `${apiUrl}/api/v2/orgs/${orgId}/files/${encodeURIComponent(nodeId)}`,
-    {
-      method: "DELETE",
-      headers: { Authorization: `Bearer ${jwt}` },
-    },
-  )
-  await throwIfError(res)
-}

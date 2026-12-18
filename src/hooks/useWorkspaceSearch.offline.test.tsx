@@ -27,6 +27,14 @@ vi.mock("@/lib/offline/connectivity", () => ({
   desktopConnectivity: { current: () => online.value },
 }))
 
+const outbox = vi.hoisted(() => ({ records: [] as unknown[], reads: 0 }))
+vi.mock("@/lib/sync/outbox", () => ({
+  peekOutboxBatch: async () => {
+    outbox.reads++
+    return outbox.records
+  },
+}))
+
 let store: Store<typeof schema>
 let seq = 0
 
@@ -34,6 +42,8 @@ beforeEach(async () => {
   vi.mocked(fetchProjectSearch).mockReset()
   vi.mocked(fetchParallelPassages).mockReset()
   online.value = null
+  outbox.records = []
+  outbox.reads = 0
   store = await createStorePromise({ schema, storeId: `hook-search-${++seq}`, adapter: makeInMemoryAdapter() })
   store.commit(events.offlineProjectStatusSet({ projectId: "p1", status: "ready", syncedAt: new Date(), queueDepth: 0 }))
   for (const [side, value] of [["source", "Let there be light"], ["target", "Er zij licht"]] as const) {
@@ -59,11 +69,21 @@ function renderSearch(opts: {
   mintToken?: () => Promise<SyncTokenMintResult>
 } = {}) {
   offline.store = opts.withStore === false ? null : store
-  return renderHook(() => useWorkspaceSearch({
-    projectId: "p1",
+  return renderHook(({ projectId }) => useWorkspaceSearch({
+    projectId,
     getToken: opts.getToken ?? (async () => "jwt"),
     mintToken: opts.mintToken,
-  }))
+  }), { initialProps: { projectId: "p1" } })
+}
+
+function outboxCommit(id: string, projectId: string, value: string, clientTs: number) {
+  return {
+    id, enqueuedAt: clientTs, attempts: 0, lastAttemptAt: null, lastError: null, status: "pending",
+    event: {
+      id, schemaVersion: 1, kind: "target.cell.commit", projectId, fileId: "f1", cellId: "c1",
+      parentId: null, author: "me", payload: { value }, clientTs,
+    },
+  }
 }
 
 describe("useWorkspaceSearch offline fallback", () => {
@@ -78,6 +98,58 @@ describe("useWorkspaceSearch offline fallback", () => {
       ["c1", "Er zij licht", "Let there be light"],
     ])
     expect(result.current).toMatchObject({ total: 1, ready: true, loading: false })
+  })
+
+  it("lays edits waiting in the IndexedDB outbox over the downloaded copy", async () => {
+    online.value = false
+    // A commit that fell back to the outbox (store still booting), and one for another project.
+    outbox.records = [outboxCommit("o1", "p1", "Er zij lichtjes", 1), outboxCommit("o2", "p2", "nope", 2)]
+    const { result } = renderSearch()
+    await act(async () => { await result.current.search("licht", { side: "target" }) })
+    expect(result.current.results).toEqual([])
+    await act(async () => { await result.current.search("lichtjes", { side: "target" }) })
+    expect(result.current.results.map((r) => r.translated)).toEqual(["Er zij lichtjes"])
+  })
+
+  it("does not scan the copy for a search a newer one replaced while the server failed", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    let failFirst: (err: unknown) => void = () => {}
+    vi.mocked(fetchProjectSearch)
+      .mockImplementationOnce(() => new Promise((_, reject) => { failFirst = reject }))
+      .mockResolvedValueOnce(serverPage)
+    const { result } = renderSearch()
+    let first: Promise<void> = Promise.resolve()
+    await act(async () => {
+      first = result.current.search("licht")
+      await Promise.resolve()
+    })
+    await act(async () => { await result.current.search("light") })
+    const scans = vi.spyOn(store, "query")
+    await act(async () => {
+      failFirst(new TypeError("Load failed"))
+      await first
+    })
+    expect(scans).not.toHaveBeenCalled()
+    expect(outbox.reads).toBe(0)
+    expect(result.current.results.map((r) => r.cellId)).toEqual(["s1"])
+  })
+
+  it("drops a search still running when the project changes", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    let failFirst: (err: unknown) => void = () => {}
+    vi.mocked(fetchProjectSearch).mockImplementationOnce(() => new Promise((_, reject) => { failFirst = reject }))
+    const { result, rerender } = renderSearch()
+    let first: Promise<void> = Promise.resolve()
+    await act(async () => {
+      first = result.current.search("licht")
+      await Promise.resolve()
+    })
+    rerender({ projectId: "p2" })
+    await act(async () => {
+      failFirst(new TypeError("Load failed"))
+      await first
+    })
+    expect(result.current).toMatchObject({ results: [], ready: false })
   })
 
   it("keeps asking the server while online", async () => {

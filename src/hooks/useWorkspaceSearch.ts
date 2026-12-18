@@ -258,8 +258,11 @@ export function useWorkspaceSearchController(
   // Reset ready when the project changes — switching projects requires a
   // fresh first-search to mark ready again. A layout effect, so the previous
   // project's hits are gone before the new project's first paint; on mount it
-  // finds the store already empty and announces nothing.
+  // finds the store already empty and announces nothing. It also retires any
+  // search still in flight, so the old project's answer (from the server or
+  // its downloaded copy) cannot land in the new project's panel.
   useLayoutEffect(() => {
+    generationRef.current += 1
     store.set({ ready: false, ...EMPTY })
   }, [projectId, store])
 
@@ -280,19 +283,25 @@ export function useWorkspaceSearchController(
     store.set({ loading: true })
     const sideParam = opts.side === "both" ? undefined : opts.side
     const local = localSearch(pid)
-    const runLocal = () => local?.(cleaned, {
-      side: sideParam,
-      fileId: opts.fileId,
-      limit: opts.limit,
-      matchCase: opts.caseSensitive,
-      wholeWord: opts.matchWord,
-      useRegexp: opts.useRegexp,
-      excludeFileIds: audioCueFileIds(filesRef.current),
-    }) ?? null
+    const stale = () => generationRef.current !== gen
+    // The scan reads every row of the project on the main thread: never run
+    // it for a search a newer one has already replaced.
+    const runLocal = async () => {
+      if (!local || stale()) return null
+      return local(cleaned, {
+        side: sideParam,
+        fileId: opts.fileId,
+        limit: opts.limit,
+        matchCase: opts.caseSensitive,
+        wholeWord: opts.matchWord,
+        useRegexp: opts.useRegexp,
+        excludeFileIds: audioCueFileIds(filesRef.current),
+      }, stale)
+    }
     try {
       let page: SearchPage | null = null
       if (local && desktopConnectivity.current() === false) {
-        page = runLocal()
+        page = await runLocal()
       } else {
         try {
           // The project-scope sync-token is minted per file; pick any file in
@@ -322,7 +331,7 @@ export function useWorkspaceSearchController(
           if (!local || isServerRefusal(err)) throw err
           console.warn("[useWorkspaceSearch] server search failed; searching the offline copy:", err)
         }
-        page ??= runLocal()
+        page ??= await runLocal()
       }
       if (generationRef.current !== gen) return
       if (!page) {
@@ -380,20 +389,24 @@ export function useWorkspaceSearchController(
       // it, as in `search()`. Only this project is on disk: other projects in
       // the list go unanswered offline, and the total then says so.
       const local = projectIds.includes(pid) ? localSearch(pid) : null
-      const runLocal = (): SearchPage<ParallelPassageResult> => {
-        const own = local?.(cleaned, {
-          side: opts.side,
-          limit: opts.limit,
-          phrase: true,
-          excludeFileIds: audioCueFileIds(filesRef.current),
-        })
+      const stale = () => generationRef.current !== gen
+      const runLocal = async (): Promise<SearchPage<ParallelPassageResult>> => {
+        // As in `search()`: no scan for a search already replaced.
+        const own = local && !stale()
+          ? await local(cleaned, {
+            side: opts.side,
+            limit: opts.limit,
+            phrase: true,
+            excludeFileIds: audioCueFileIds(filesRef.current),
+          }, stale)
+          : null
         if (!own) return NO_PAGE
         return { ...own, results: own.results.map((r) => ({ ...r, pairedValue: r.pairedValue ?? null, projectId: pid })) }
       }
       try {
         let page: SearchPage<ParallelPassageResult>
         if (local && desktopConnectivity.current() === false) {
-          const own = runLocal()
+          const own = await runLocal()
           page = { ...own, totalIsLowerBound: own.totalIsLowerBound || projectIds.some((id) => id !== pid) }
         } else {
           // Build a token getter that uses the first file in the project as the
@@ -409,8 +422,11 @@ export function useWorkspaceSearchController(
                   return tokenOrRefusal(scopeFile, mint, fetchToken)
                 }
                 // For foreign projects we have no file list — attempt with a
-                // sentinel; the server mints project-scoped tokens off projectId.
-                // The minter is scoped to the current project, so not it.
+                // sentinel. Both `fetchToken` and `mint` are bound to the
+                // current project (ProjectWorkspace), so this token is for
+                // `pid`, and a foreign project refuses it unless the caller
+                // passed a project-aware fetcher. Not the minter: its
+                // refusal would read as this project's.
                 return fetchToken ? fetchToken("any") : null
               }
             : async (_id: string) => null as string | null
@@ -426,7 +442,7 @@ export function useWorkspaceSearchController(
           )
           if (ownUnanswered && local) {
             console.warn("[useWorkspaceSearch] passages search failed for this project; searching the offline copy")
-            const own = runLocal()
+            const own = await runLocal()
             page = {
               results: [...fetched.results, ...own.results],
               total: fetched.total + own.total,

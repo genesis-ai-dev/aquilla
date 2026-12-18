@@ -17,10 +17,14 @@
 //    whatever punctuation or spacing sits between them.
 // Ranking is simpler than `ts_rank`: more hits first, then document order.
 //
-// Edits waiting in the offline queue (`event_queue`) are not in `cells` until
-// they sync, so they are laid over the rows here, source and target alike, as
-// useCells lays the outbox over its reads. Otherwise a cell edited offline would be found by its old
-// text, and Replace would build its change from that old text.
+// Edits waiting to sync are not in `cells` yet, so they are laid over the rows
+// here, source and target alike, as useCells lays the outbox over its reads.
+// They wait in two places: LiveStore's `event_queue` holds the kinds routed to
+// it (target commits, validations), and the IndexedDB outbox holds the rest
+// (source and file events) plus any target commit made while the store was
+// booting, shut down or stalled. The caller reads the outbox (it is async) and
+// passes it in `outbox`. Missing either, a cell edited offline would be found
+// by its old text, and Replace would build its change from that old text.
 //
 // Left out, as on the server: parked cells (the flag lives on the source row
 // and hides both sides), empty values, and the hidden companion files the
@@ -52,6 +56,20 @@ export interface OfflineSearchOptions {
   phrase?: boolean
   /** Files whose cells never count (hidden companion files). */
   excludeFileIds?: ReadonlySet<string>
+  /** This project's events still in the IndexedDB outbox, any order. */
+  outbox?: ReadonlyArray<PendingEvent>
+}
+
+/** An event waiting to sync, from either queue. */
+export interface PendingEvent {
+  id: string
+  fileId?: string | null
+  cellId?: string | null
+  kind: string
+  payload: unknown
+  status: string
+  /** Wallclock at emit (ms): the order the flushers send in. */
+  clientTs: number
 }
 
 interface Row {
@@ -68,6 +86,8 @@ interface Row {
 interface Hit {
   row: Row
   matches: TextMatch[]
+  /** The translation this hit is paired with, when the search fans out by lane. */
+  pairedTarget?: Row | null
 }
 
 /** Words of a default search, split the way the server's sanitizer does. */
@@ -151,16 +171,32 @@ interface Queued {
 }
 
 /**
- * The queue's net effect, oldest first so the last write wins. Failed
- * (refused) events are skipped, as the editor does.
+ * Both queues' net effect, in the order the flushers send them (`clientTs`,
+ * then id, as `byQueueOrder` in sync-adapter.ts) so the write that lands last
+ * wins here too. An event in both (rescued from the store to the outbox) counts
+ * once, as the outbox has it. Failed (refused) events are skipped, as the editor does.
  */
-function queuedEdits(store: Store<typeof schema>, projectId: string, fileId?: string): Queued {
+function queuedEdits(
+  store: Store<typeof schema>,
+  projectId: string,
+  fileId: string | undefined,
+  outbox: ReadonlyArray<PendingEvent>,
+): Queued {
   const where = fileId ? { projectId, fileId } : { projectId }
   const queued = store.query(
-    tables.eventQueue.select("id", "fileId", "cellId", "kind", "payload", "status", "createdAt").where(where),
+    tables.eventQueue.select("id", "fileId", "cellId", "kind", "payload", "status", "clientTs").where(where),
   )
-  const ordered = [...queued].sort(
-    (a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  // The outbox copy wins: a rescued event is flushed (and refused) from there.
+  const byId = new Map<string, PendingEvent>()
+  for (const e of outbox) {
+    if (fileId && e.fileId !== fileId) continue
+    byId.set(e.id, e)
+  }
+  for (const e of queued) {
+    if (!byId.has(e.id)) byId.set(e.id, { ...e, clientTs: e.clientTs.getTime() })
+  }
+  const ordered = [...byId.values()].sort(
+    (a, b) => a.clientTs - b.clientTs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   )
   const edits = new Map<string, QueuedEdit>()
   const deletedFiles = new Set<string>()
@@ -300,17 +336,24 @@ export function searchOfflineProject(
       .where(where),
   ) as ReadonlyArray<Row>
   const excluded = opts.excludeFileIds
-  const rows = rowsWithQueue(stored, queuedEdits(store, projectId, opts.fileId)).filter(
+  const rows = rowsWithQueue(stored, queuedEdits(store, projectId, opts.fileId, opts.outbox ?? [])).filter(
     (row) => !excluded?.has(row.fileId),
   )
 
   // Source rows carry the parked flag, the verse address and the order.
   const sources = new Map<string, Row>()
   const targets = new Map<string, Row>()
+  const lanesOf = new Map<string, Row[]>()
   for (const row of rows) {
     const key = cellKey(row.fileId, row.cellId)
-    if (row.side === "source") sources.set(key, row)
-    else if (!targets.has(key) || (row.value && !targets.get(key)?.value)) targets.set(key, row)
+    if (row.side === "source") {
+      sources.set(key, row)
+      continue
+    }
+    if (!targets.has(key) || (row.value && !targets.get(key)?.value)) targets.set(key, row)
+    const lanes = lanesOf.get(key)
+    if (lanes) lanes.push(row)
+    else lanesOf.set(key, [row])
   }
 
   const hits: Hit[] = []
@@ -342,12 +385,21 @@ export function searchOfflineProject(
     return a.row.side === b.row.side ? 0 : a.row.side === "source" ? -1 : 1
   })
 
-  const page = hits.slice(0, limit)
+  // The server's passages search pairs by join, not by subselect: a source hit
+  // comes back once per translation of it (one per lane, each with its own
+  // pair; once with no pair when there is none), and the count and the limit
+  // see every one (queryScopedExactPage). Its text fallback, for scripts the
+  // word index cannot search, pairs one translation as the other searches do.
+  const fanOut = opts.phrase && !patternMode && !needsSubstringSearch(q.trim())
+  const all: Hit[] = fanOut ? hits.flatMap((h) => byLane(h, lanesOf)) : hits
+  const page = all.slice(0, limit)
   const positions = positionsFor(sources, new Set(page.map((h) => h.row.fileId)))
-  const results: SearchResult[] = page.map(({ row, matches }) => {
+  const results: SearchResult[] = page.map(({ row, matches, pairedTarget }) => {
     const key = cellKey(row.fileId, row.cellId)
     const source = sources.get(key)
-    const paired = row.side === "source" ? targets.get(key) : source
+    const paired = row.side === "source"
+      ? (pairedTarget !== undefined ? pairedTarget : targets.get(key))
+      : source
     return {
       cellId: row.cellId,
       fileId: row.fileId,
@@ -362,7 +414,17 @@ export function searchOfflineProject(
       position: positions.get(key) ?? null,
     }
   })
-  return { results, total: hits.length, totalIsLowerBound: false }
+  return { results, total: all.length, totalIsLowerBound: false }
+}
+
+/** One source hit per translation of it, lanes in a stable order. */
+function byLane(hit: Hit, lanesOf: Map<string, Row[]>): Hit[] {
+  if (hit.row.side !== "source") return [hit]
+  const lanes = lanesOf.get(cellKey(hit.row.fileId, hit.row.cellId))
+  if (!lanes || lanes.length === 0) return [{ ...hit, pairedTarget: null }]
+  return [...lanes]
+    .sort((a, b) => (a.targetLang < b.targetLang ? -1 : a.targetLang > b.targetLang ? 1 : 0))
+    .map((lane) => ({ ...hit, pairedTarget: lane }))
 }
 
 /** 1-based place among each file's visible source cells, as the server numbers them. */

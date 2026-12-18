@@ -145,6 +145,7 @@ describe("searchOfflineProject", () => {
         }),
       )
       if (status) store.commit(events.eventQueueStatusSet({ id, status }))
+      return id
     }
 
     it("are searched by their new text, not the stored one, and the latest wins", () => {
@@ -217,6 +218,63 @@ describe("searchOfflineProject", () => {
       expect(ids(searchOfflineProject(store, "p1", "light"))).toEqual(["c1:source", "d1:source"])
     })
 
+    it("follow the flush order (clientTs), not the order they were queued in", () => {
+      pair("c1", 0, "s", "start")
+      const at = (id: string, value: string, clientTs: number, createdAt: number) => store.commit(
+        events.eventQueued({
+          id, projectId: "p1", fileId: "f1", cellId: "c1", kind: "target.cell.commit", payload: { value },
+          parentId: null, author: "me", schemaVersion: 1, clientTs: new Date(clientTs), createdAt: new Date(createdAt),
+        }),
+      )
+      // Made second, queued first (a rescued or re-routed event).
+      at("z-late", "flushed last", 2, 1)
+      at("a-early", "flushed first", 1, 2)
+      expect(searchOfflineProject(store, "p1", "flushed").results.map((r) => r.value)).toEqual(["flushed last"])
+    })
+
+    describe("from the IndexedDB outbox", () => {
+      const pending = (
+        id: string, kind: string, cellId: string | null, payload: Record<string, unknown>, clientTs: number,
+        extra: { status?: string; fileId?: string } = {},
+      ) => ({ id, kind, cellId, payload, clientTs, fileId: extra.fileId ?? "f1", status: extra.status ?? "pending" })
+
+      it("are searched by their new text, so Replace does not build from the old one", () => {
+        pair("c1", 0, "teh light", "bulk eedit 2")
+        const outbox = [
+          pending("o1", "source.cell.commit", "c1", { value: "the light" }, 1),
+          pending("o2", "target.cell.commit", "c1", { value: "bulk edit two" }, 2),
+        ]
+        expect(searchOfflineProject(store, "p1", "teh", { outbox }).results).toEqual([])
+        expect(searchOfflineProject(store, "p1", "eedit", { outbox }).results).toEqual([])
+        expect(searchOfflineProject(store, "p1", "two", { outbox }).results[0]).toMatchObject({
+          value: "bulk edit two", pairedValue: "the light",
+        })
+      })
+
+      it("interleave with the store's queue by clientTs", () => {
+        pair("c1", 0, "s", "start")
+        queue("target.cell.commit", "c1", { value: "from store" }, 2)
+        const outbox = [pending("o1", "target.cell.commit", "c1", { value: "from outbox" }, 1)]
+        expect(searchOfflineProject(store, "p1", "from", { outbox }).results.map((r) => r.value)).toEqual(["from store"])
+      })
+
+      it("take the outbox copy of an event in both queues, refused or not", () => {
+        pair("c1", 0, "s", "light")
+        const id = queue("target.cell.commit", "c1", { value: "dark" }, 1)
+        const outbox = [pending(id, "target.cell.commit", "c1", { value: "dark" }, 1, { status: "failed" })]
+        expect(ids(searchOfflineProject(store, "p1", "light", { outbox }))).toEqual(["c1:target"])
+      })
+
+      it("drop a file deleted offline, and keep to the file asked for", () => {
+        pair("c1", 0, "light", "t")
+        seed({ fileId: "f2", cellId: "d1", side: "source", value: "light", sequenceIndex: 0 })
+        const deleted = [pending("o1", "file.delete", null, {}, 1, { fileId: "f2" })]
+        expect(ids(searchOfflineProject(store, "p1", "light", { outbox: deleted }))).toEqual(["c1:source"])
+        const elsewhere = [pending("o2", "source.cell.commit", "d1", { value: "dark" }, 1, { fileId: "f2" })]
+        expect(ids(searchOfflineProject(store, "p1", "light", { fileId: "f1", outbox: elsewhere }))).toEqual(["c1:source"])
+      })
+    })
+
     it("give a source cell created offline its verse address", () => {
       queue("source.cell.create", "c9", { value: "new light", sequenceIndex: 0, canonicalRef: "GEN 1:5" }, 1)
       expect(searchOfflineProject(store, "p1", "light").results[0]).toMatchObject({ cellId: "c9", canonicalRef: "GEN 1:5" })
@@ -250,6 +308,36 @@ describe("searchOfflineProject", () => {
     pair("c2", 1, "s", "light\n and  dark")
     pair("c3", 2, "s", "lightand")
     expect(ids(searchOfflineProject(store, "p1", "Light and", { phrase: true }))).toEqual(["c1:target", "c2:target"])
+  })
+
+  describe("in a project with several lanes", () => {
+    beforeEach(() => {
+      pair("c1", 0, "there be light", "er zij licht")
+      seed({ cellId: "c1", side: "target", value: "que la lumière soit", sequenceIndex: 0, targetLang: "fr" })
+      seed({ cellId: "c2", side: "source", value: "there be light again", sequenceIndex: 1 })
+    })
+
+    it("returns a passages source hit once per lane, each with its own pair, as the server's join does", () => {
+      const page = searchOfflineProject(store, "p1", "there be light", { phrase: true, side: "source" })
+      expect(page.results.map((r) => [r.cellId, r.pairedValue])).toEqual([
+        ["c1", "er zij licht"],
+        ["c1", "que la lumière soit"],
+        ["c2", null],
+      ])
+      expect(page.total).toBe(3)
+    })
+
+    it("counts the lane rows against the limit", () => {
+      const page = searchOfflineProject(store, "p1", "there be light", { phrase: true, side: "source", limit: 1 })
+      expect(page.results.map((r) => r.pairedValue)).toEqual(["er zij licht"])
+      expect(page.total).toBe(3)
+    })
+
+    it("keeps one hit per source cell in the other searches, as the server's subselect does", () => {
+      expect(searchOfflineProject(store, "p1", "light", { side: "source" }).results.map((r) => r.cellId)).toEqual([
+        "c1", "c2",
+      ])
+    })
   })
 
   it("returns nothing for an all-punctuation phrase", () => {

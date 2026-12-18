@@ -4,17 +4,49 @@
 
 import { SyncTokenError, type SyncTokenMintResult } from "@/lib/sync/sync-token"
 import type { SearchPage } from "@/lib/sync/search-read-types"
+import { peekOutboxBatch } from "@/lib/sync/outbox"
 import { resolveOfflineStore } from "./offline-reads"
-import { searchOfflineProject, type OfflineSearchOptions } from "./offline-search"
+import { searchOfflineProject, type OfflineSearchOptions, type PendingEvent } from "./offline-search"
+
+/**
+ * Searches the downloaded copy. Resolves null when `stale()` says the search
+ * was superseded while the outbox was read: the scan is the costly part.
+ */
+export type OfflineSearchRun = (
+  q: string,
+  opts: Omit<OfflineSearchOptions, "outbox">,
+  stale?: () => boolean,
+) => Promise<SearchPage | null>
+
+/** This account's outbox events for the project, as the search lays them. */
+async function projectOutbox(projectId: string): Promise<PendingEvent[]> {
+  const records = await peekOutboxBatch(Number.POSITIVE_INFINITY)
+  const out: PendingEvent[] = []
+  for (const r of records) {
+    if (r.event.projectId !== projectId) continue
+    out.push({
+      id: r.event.id,
+      fileId: r.event.fileId,
+      cellId: r.event.cellId,
+      kind: r.event.kind,
+      payload: r.event.payload,
+      status: r.status,
+      clientTs: r.event.clientTs,
+    })
+  }
+  return out
+}
 
 /**
  * A runner over the project's downloaded copy, or null when there is none to
- * search (no copy, not the desktop app, or a store shutting down).
+ * search (no copy, not the desktop app, or a store shutting down). It lays
+ * the IndexedDB outbox over the copy as well as the store's own queue: many
+ * offline edits wait there (offline-search.ts).
  */
 export function offlineSearchRunner(
   offlineStore: Parameters<typeof resolveOfflineStore>[0],
   projectId: string,
-): ((q: string, opts: OfflineSearchOptions) => SearchPage) | null {
+): OfflineSearchRun | null {
   let local: ReturnType<typeof resolveOfflineStore>
   try {
     local = resolveOfflineStore(offlineStore, projectId)
@@ -25,7 +57,11 @@ export function offlineSearchRunner(
   }
   if (!local) return null
   const store = local
-  return (q, opts) => searchOfflineProject(store, projectId, q, opts)
+  return async (q, opts, stale) => {
+    const outbox = await projectOutbox(projectId)
+    if (stale?.()) return null
+    return searchOfflineProject(store, projectId, q, { ...opts, outbox })
+  }
 }
 
 /**

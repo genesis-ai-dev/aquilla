@@ -107,6 +107,8 @@ export function CellAudioPlayControl({
           disabled={loading}
           className={cn(
             "relative flex h-6 w-6 items-center justify-center rounded-lg",
+            // Phones: taps land on a 32px square around it.
+            "phone:after:absolute phone:after:-inset-1 phone:after:content-['']",
             "transition-[transform,color,background-color] duration-150 ease-out",
             "active:scale-[0.88] disabled:cursor-not-allowed disabled:opacity-30 hover:bg-muted/80",
             playing

@@ -191,6 +191,25 @@ describe("dropCatalogKeys and restoreCatalogKeys", () => {
     expect(text).toBe(catalog(dev))
   })
 
+  it("repositions a key ours already carries at a different place without duplicating it", () => {
+    // Mirrors #2407 + #2413: the held feature PR added the key at the bottom
+    // of a block, and the catalog-only PR moved it into canonical order.
+    const ours = catalog(["common.save", "common.retry", "nav.outbox.title", "nav.outbox.allSynced", "nav.outbox.waiting"])
+    const theirs = catalog(["common.save", "common.retry", "nav.outbox.title", "nav.outbox.waiting", "nav.outbox.allSynced"])
+    const { text, restored } = restoreCatalogKeys(ours, theirs, ["nav.outbox.waiting"])
+    expect(restored).toEqual(["nav.outbox.waiting"])
+    expect(text).toBe(theirs)
+    expect(catalogKeysIn(text).filter((k) => k === "nav.outbox.waiting")).toHaveLength(1)
+  })
+
+  it("replaces a key ours already carries with an older translation value", () => {
+    const ours = catalogModuleText("fr", [entry("common.save"), entry("nav.outbox.waiting", "old translation"), entry("nav.outbox.allSynced")])
+    const theirs = catalogModuleText("fr", [entry("common.save"), entry("nav.outbox.waiting", "new translation"), entry("nav.outbox.allSynced")])
+    const { text, restored } = restoreCatalogKeys(ours, theirs, ["nav.outbox.waiting"])
+    expect(restored).toEqual(["nav.outbox.waiting"])
+    expect(text).toBe(theirs)
+  })
+
   it("opens an empty catalog to take its first entries", () => {
     expect(restoreCatalogKeys(catalog([]), catalog(["common.save"]), ["common.save"]).text).toBe(catalog(["common.save"]))
   })

@@ -1,0 +1,122 @@
+﻿total paragraphs 12421
+
+--- from 20 (20) ---
+   20 intro:ie       "" ""¶
+   21 head:s1        "Пролог"¶
+   22 text:p_dc1     <cv:dc:1> <cv:dc_sp: > "<?ACE 3?>" <cv:v1:1> <cv:v1_sp: > <meta:c:1:> <meta:v:1> "В земле Уц жил чел" <meta:v:1> " " <cv:v:2> <cv:v_sp: > <meta:v:2> "У него родилось се" <meta:v:2> " " <cv:v:3> <cv:v_sp: > <meta:v:3
+   23 text:p         <cv:v:4> <cv:v_sp: > <meta:v:4> "Его сыновья сходил" <meta:v:4> " " <cv:v:5> <cv:v_sp: > <meta:v:5> "Когда время пиров " <add:за ними> " и освящал их. Ран" <meta:v:5> ""¶
+   24 intro:ipi      <bd:1:1–5> " " <k_xt:Job> " had everything th" <k_xt:God> ". He did what God " <k_xt:sacrifices> ". He did this when" <k_xt:sinned> ". He even did it w" <k_xt:pure> " and " <k_xt:clean> ". This would allow"¶
+   25 intro:imi      <k:Job:> " The main person i"¶ <k:God:> " " <xt:Genesis 1:1 > "."¶ <k:Sacrifice:> " " <xt:Genesis 15:1> "."¶
+
+--- from 64 (64) ---
+   64 text:p         <cv:v:7> <cv:v_sp: > <meta:v:7> "Сатана ушел от Гос" <meta:v:7> " " <cv:v:8> <cv:v_sp: > <meta:v:8> "Тогда " <add:Иов> " взял черепок от г" <meta:v:8> ""¶ <cv:v:9> <cv:v_sp: > <meta:v:9> "Жена сказала ему:"¶
+   65 text:p_sd      "— Ты всё еще держи" <meta:v:9> ""¶
+   66 text:p         <cv:v:10> <cv:v_sp: > <meta:v:10> "Он ответил ей:"¶
+   67 text:p_sd      "— Ты говоришь как "¶
+   68 text:p         "Во всем этом Иов н" <meta:v:10> ""¶
+   69 intro:ipi      <bd:1:6 – 2:10> " God wanted Satan " <k_xt:devil> ". Satan brought a " <k_xt:test> " Job. He was sure " <k_xt:name> " of the " <k_xt_nd:Lord> " even in his sadne"¶
+   70 intro:imi      <k:Devil:> " " <xt:Genesis 3:1–> "."¶ <k:Test:> " " <xt:Genesis 21:1> "."¶ <k:Name:> " " <xt:Genesis 4:1 > "."¶ <k_nd:Lord> <k::> " " <xt:Genesis 4:1 > "."¶
+   71 b_head         ""¶
+
+--- from 125 (125) ---
+  125 text:q1        "	" <cv:v:25> "	" <meta:v:25> "Чего я боялся, то "¶
+  126 text:q2        "		чего страшился, " <meta:v:25> ""¶
+  127 text:q1        "	" <cv:v:26> "	" <meta:v:26> "Нет мне ни мира, н"¶
+  128 text:q2        "		нет мне отдыха, " <meta:c:3:> <meta:v:26> ""¶
+  129 intro:ipi      <bd:2:11 – 3:26> " Job&apos;s friend" <k_xt:seven> " days. They waited" <k_xt:poem> ". Job described ho" <k_xt:peace> " or " <k_xt:rest> ". He wished that h"¶
+  130 intro:imi      <k:Seven:> " " <xt:Genesis 1:1 > "."¶
+  131 intro:imi      <k:Poem:> " " <xt:Genesis 1:1 > "."¶ <k:Peace:> " " <xt:Genesis 1:1 > "."¶ <k:Rest:> " " <xt:Genesis 1:1 > "."¶
+  132 b_head         ""¶
+
+--- from 2444 (2444) ---
+ 2444 intro:io1      "Book 1 " <ior:(Psalms 1 – > ".Book 2 "¶ <ior:(Psalms 42 –> "."¶ "Book 3 " <ior:(Psalms 73 –> ".Book 4 "¶ <ior:(Psalms 90 –> ".Book 5 "¶ <ior:(Psalms 107 > "."¶
+ 2445 intro:ie       "" ""¶
+ 2446 head:ms        "Книга I"¶
+ 2447 head:mr_h      "Пс. 1–40"¶
+ 2448 intro:im       "Psalms 1 through 4" <xt:Psalm 41:13> ". Books 2, 3 and 4"¶
+ 2449 head:cl_h      "Псалом 1"¶
+ 2450 b_poetry       ""¶
+ 2451 text:q1        "	" <cv:v:1> "	" <meta:c:1:> <meta:v:1> "Блажен человек,"¶
+
+--- from 2464 (2464) ---
+ 2464 text:q1        "	" <cv:v:5> "	" <meta:v:5> "Поэтому не устоят "¶
+ 2465 text:q2        "		и грешники — в с" <meta:v:5> ""¶
+ 2466 b              ""¶
+ 2467 text:q1        "	" <cv:v:6> "	" <meta:v:6> "Ведь Господь охран"¶
+ 2468 text:q2        "		а путь нечестивы" <meta:c:1:> <meta:v:6> ""¶
+ 2469 intro:ipi      <bd:1:1–6> " Psalm 1 is a " <k_xt:poem> " about " <k_xt:God> "&apos;" <k_xt:s> " blessings, promis" <k_xt:Israelites> ", obeying God mean" <k_xt_nd:Lord> ". This was the " <k_xt:Mount Sinai > " recorded in the " <k_
+ 2470 intro:imi      <k:Poem:> " " <xt:Genesis 1:1 > "."¶ <k:God:> " " <xt:Genesis 1:1 > "."¶ <k:Israel:> " " <xt:Genesis 32:1> "."¶ <k_nd:Lord> <k::> " " <xt:Genesis 4:1 > "."¶ <k:Mount Sinai > " " <xt:Exodus 19:1 > "."¶ <k:Law of Mose
+ 2471 intro:imi      <k:Covenant ble> " " <xt:Leviticus 26> "."¶ <k:God> "&apos;" <k:s people:> " " <xt:Exodus 3:1 –> "."¶ <k:Judgement:> " " <xt:Genesis 6:1 > "."¶ <k:Jesus:> " " <xt:Genesis 3:1–> "." ""¶
+
+--- from 2686 (2686) ---
+ 2686 text:q2        "		" <add:всё> ", что наполняет ст" <meta:v:9> ""¶
+ 2687 b              ""¶
+ 2688 text:q1        "	" <cv:v:10> "	" <meta:v:10> "Господи, наш Влады"¶
+ 2689 text:q2        "		как величественн" <meta:c:8:> <meta:v:10> ""¶
+ 2690 intro:ipi      <bd:8:1–9> " Psalm 8 praises G" <k_xt:heavens> ". This includes th" <k_xt:heavenly wor> " and " <k_xt:spiritual be> " like " <k_xt:angels> ". The heavens also" <k_xt:work> " God gave it to do" <k_xt:glory> ". It&apo
+ 2691 intro:imi      <k:Heaven:> " " <xt:Genesis 1:1 > "."¶ <k:Heavenly wor> " A way of talking " <k_xt:Spiritual be> " " <xt:Joshua 5:13 > ". " <k_xt:Evil spiritu> " " <xt:Genesis 3:1–> "). The heavenly wo"¶ <k:Spiritual be> " " <xt:Jo
+ 2692 head:cl        "Псалом 9" <notes:f_sp: > <notes:f_call:>+FN ""¶
+ 2693 head:d_h       <cv:v:1> <cv:v_sp: > <meta:c:9:> <meta:v:1> "Дирижеру хора. На " <meta:v:1> ""¶
+ 2694 text:q1        "	" <cv:v:2> "	" <meta:v:2> "Буду славить Тебя,"¶
+ 2695 text:q2        "		расскажу о всех " <meta:v:2> ""¶
+ 2696 text:q1        "	" <cv:v:3> "	" <meta:v:3> "Буду радоваться и "¶
+ 2697 text:q2        "		в песнях имя Тво" <notes:f_sp: > <notes:f_call:>+FN "." <meta:v:3> ""¶
+ 2698 b              ""¶
+ 2699 text:q1        "	" <cv:v:4> "	" <meta:v:4> "Враги мои обратили"¶
+ 2700 text:q2        "		пошатнулись они " <meta:v:4> ""¶
+ 2701 text:q1        "	" <cv:v:5> "	" <meta:v:5> "Ты поддержал меня "¶
+
+--- from 4146 (4146) ---
+ 4146 text:q1        "	" <cv:v:12> "	" <meta:v:12> "Из того я узнаю, ч"¶
+ 4147 text:q2        "		если враг мой не" <meta:v:12> ""¶
+ 4148 text:q1        "	" <cv:v:13> "	" <meta:v:13> "а меня Ты поддержи"¶
+ 4149 text:q2        "		и поставишь пере" <meta:v:13> ""¶
+ 4150 bb             ""¶
+ 4151 b              ""¶
+ 4152 text:q1        "	" <cv:v:14> "	" <meta:v:14> "Благословен Господ"¶
+ 4153 text:q2        "		от века и до век"¶
+ 4154 text:qc        "Аминь и аминь!" <meta:c:40:> <meta:v:14> ""¶
+ 4155 b_head         ""¶
+ 4156 head:ms        "Книга II"¶
+ 4157 head:mr_h      "Пс. 41–71"¶
+ 4158 intro:im       "Psalms 42 through " <xt:Psalm 72:18–> "."¶
+ 4159 head:cl_h      "Псалом 41" <notes:f_sp: > <notes:f_call:>+FN ""¶
+
+--- from 7118 (7118) ---
+ 7118 text:q2        "		от века и до век"¶
+ 7119 b              ""¶
+ 7120 text:q1        "		И весь народ ска" <notes:f_sp: > <notes:f_call:>+FN "»"¶
+ 7121 b              ""¶
+ 7122 text:q1        "		Аллилуйя!" <meta:c:105:> <meta:v:48> ""¶
+ 7123 intro:ipi      <bd:105:1 – 106:> " Psalms 105 and 10" <k_xt:Bible> ". Those in Psalm 1" <k_xt:covenants> ", " <k_xt:miracles> " and laws led the " <k_xt:teach their > " about God. Psalm " <k_xt:Canaan> ". They were to obe" <k_xt:k
+ 7124 intro:imi      <k:Bible:> " " <xt:Genesis 1:1 > "."¶ <k:Covenant:> " " <xt:Genesis 8:15> "."¶ <k:Miracles:> " " <xt:Exodus 3:1 –> "."¶ <k:Teach their > " " <xt:Exodus 11:1 > "."¶ <k:Canaan:> " " <xt:Genesis 12:1> "."¶ <k:Kingdom o
+ 7125 b_head         ""¶
+ 7126 head:ms        "Книга V"¶
+ 7127 head:mr_h      "Пс. 106–150"¶
+ 7128 intro:im       "Psalms 107 through"¶
+ 7129 head:cl_h      "Псалом 106"¶
+
+--- from 7540 (7540) ---
+ 7540 text:q2        "		перед всем Его н" <meta:v:9> ""¶
+ 7541 text:q1        "	" <cv:v:10> "	" <meta:v:10> "во дворах дома Гос"¶
+ 7542 text:q2        "		посреди тебя, Ие"¶
+ 7543 b              ""¶
+ 7544 text:q1        "		Аллилуйя!" <meta:c:115:> <meta:v:10> ""¶
+ 7545 intro:ipi      <bd:116:1–19> " Psalm 116 is a po"¶
+ 7546 head:cl        "Псалом 116"¶
+ 7547 text:q1        "	" <cv:v:1> "	" <meta:c:116:> <meta:v:1> "Славьте Господа, в"¶
+ 7548 text:q2        "		Пойте хвалу Ему," <meta:v:1> ""¶
+ 7549 text:q1        "	" <cv:v:2> "	" <meta:v:2> "Потому что велика "¶
+
+--- from 12410 (12410) ---
+12410 text:q2        "		позволь и мне ус" <meta:v:13> ""¶
+12411 b_head         ""¶
+12412 head:sp        "Она."¶
+12413 text:q1        "	" <cv:v:14> "	" <meta:v:14> "Спеши, возлюбленны"¶
+12414 text:q2        "		скачи, словно га"¶
+12415 text:q1        "		или как молодой "¶
+12416 text:q2        "		в горах, где про" <meta:c:8:> <meta:v:14> ""¶
+12417 intro:ipi      <bd:1:1 – 8:14> " The woman is the " <k_xt:shepherds> ". For hundreds of " <k_xt:Israel> ". The woman and th" <k_xt:creation> " like animals, gar"¶
+12418 intro:imi      <k:Shepherd:> " " <xt:Genesis 28:1> "."¶ <k:Israel:> " " <xt:Genesis 32:1> "."¶ <k:Creation:> " " <xt:Genesis 1:1 > "." ""¶
+12419 meta:eot       "<?ACE 3?>"¶
+12420 $ID/NormalParagraphStyle ""

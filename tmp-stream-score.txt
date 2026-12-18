@@ -1,0 +1,12 @@
+=== tmp-export-3-JOB-SNG.idml
+{"study":4705,"bible":4799,"export":4799} issues 0
+  study paragraph styles with a different count in the export: 0
+  English psalm headings left: 0
+=== C:\Users\marti\Downloads\3- JOB-SNG.idml
+{"study":4705,"bible":4799,"export":4688} issues 112
+  Should Be Added (88): PSA 24:1, PSA 24:2, PSA 24:3, PSA 24:4, PSA 24:5, PSA 24:6, PSA 24:7, PSA 24:8, PSA 24:9, PSA 24:10, PSA 24:11, PSA 24:12
+  Missing from Export (23): PSA 52:1, PSA 52:2, PSA 52:3, PSA 52:5, PSA 52:6, PSA 52:7, PSA 74:1, PSA 74:2, PSA 74:3, PSA 74:4, PSA 74:5, PSA 74:7
+  Added (Wrong Text) (1): PSA 62:13
+  study paragraph styles with a different count in the export: 1
+    bb: study 5, export 0
+  English psalm headings left: 0

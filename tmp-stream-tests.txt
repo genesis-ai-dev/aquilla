@@ -1,0 +1,10 @@
+﻿
+> aquilla@0.2.4 test C:\Users\marti\Desktop\FrontierRnD\Aquilla\aquilla
+> vitest run "src/partner-integrations/biblica/bible-swap" "--testNamePattern" "^(?!portuguese volume)"
+
+
+ RUN  v5.1.0 C:/Users/marti/Desktop/FrontierRnD/Aquilla/aquilla
+
+ ❯ |app| src/partner-integrations/biblica/bible-swap/scripts/validatorHarness.test.ts (2 tests | 1 failed) 1154ms
+   ❯ validator harness fidelity (2)
+     × matches the DOM implementation verse-for-verse: 18JOB-22SNG_portuguese.idml 1146ms

@@ -259,7 +259,7 @@ export function OrgFileDiffDialog({
                   >
                     <TabsList>
                       <TabsTrigger value="all">
-                        {t("org.files.diff.filterAll")}
+                        {t("org.orgHome.statusFilter.all")}
                       </TabsTrigger>
                       <TabsTrigger value="changed">
                         {t("org.files.diff.changedCount", { count: changes.updated })}

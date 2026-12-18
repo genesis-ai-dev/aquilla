@@ -2242,7 +2242,7 @@ export const org = defineNamespace({
     "org.files.diff.addedCount": "{count} added",
     "org.files.diff.removedCount": "{count} removed",
     "org.files.diff.sizeDelta": "{delta} size",
-    "org.files.diff.filterAll": "All",
+    // "All" filter tab → org.orgHome.statusFilter.all (same resting filter value)
     "org.files.diff.binaryUnavailable": "Text diff isn't available for this file type.",
     "org.files.diff.noChanges": "Both versions are identical.",
     "org.files.diff.noTextChanges": "File bytes changed, with no extractable text differences.",
@@ -5450,7 +5450,6 @@ export const org = defineNamespace({
         description: "Badge showing the byte size difference between two file versions.",
         placeholders: { delta: "Formatted byte delta such as +4.0 KB." },
       },
-      "org.files.diff.filterAll": { description: "Filter tab showing all changed, added, and removed units in the diff dialog." },
       "org.files.diff.binaryUnavailable": { description: "Notice shown in the diff dialog for binary formats that do not support unit-level text diffs." },
       "org.files.diff.noChanges": { description: "Message when two versions are byte-for-byte identical." },
       "org.files.diff.noTextChanges": { description: "Message when file bytes changed without changing extracted text units." },

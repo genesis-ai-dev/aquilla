@@ -55,10 +55,18 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
   const assignFloor = useLoad(`assign-floor:${pid ?? ''}`, () => (pid && leadRole ? session.server.admin.settings(pid).then((r) => r.orgPolicy?.assignmentMinRole ?? roleLevel('project_lead')) : Promise.resolve(roleLevel('project_lead'))))
   const floorLevel = assignFloor.data ?? (assignFloor.error ? roleLevel('project_lead') : undefined)
   const lead = leadRole && floorLevel !== undefined && roleLevel(project.role) >= floorLevel
+  // The form shows from the first draw for anyone whose project role can hand out work, while the organization's
+  // floor is still being asked (Assign waits for it). Swapping a short "Checking…" line for the whole form as the
+  // sheet rose left Android's sheet footer where the short sheet's bottom had been: the Assign button sat over the
+  // Translate row on the first open of each project (phone-round2, bug-assign-overlap). Only a floor that turns out
+  // higher swaps the form for the hint.
+  const showForm = leadRole && (floorLevel === undefined || lead)
   const floorName = floorLevel !== undefined ? (ROLE_ORDER[floorLevel / 100 - 1] ?? 'project_lead') : 'project_lead'
   const choosable = session.projects.filter((x) => !x.archived && (!orgId || x.orgId === orgId) && atLeast(x.role, 'project_lead'))
-  const members = useLoad(`assign-people:${pid ?? ''}`, () => (pid && lead ? session.server.admin.members(pid) : Promise.resolve([])))
-  const lanes = useLoad(`assign-lanes:${pid ?? ''}`, () => (pid && lead ? session.server.manage.lanes(pid) : Promise.resolve([] as Lane[])))
+  // Asked alongside the floor, not after it. (They used to wait for it under the same key, so the empty answer given
+  // before the floor came in was kept: the first open of a project found nobody to hand work to.)
+  const members = useLoad(`assign-people:${pid ?? ''}:${leadRole ? 'lead' : '-'}`, () => (pid && leadRole ? session.server.admin.members(pid) : Promise.resolve([])))
+  const lanes = useLoad(`assign-lanes:${pid ?? ''}:${leadRole ? 'lead' : '-'}`, () => (pid && leadRole ? session.server.manage.lanes(pid) : Promise.resolve([] as Lane[])))
   const chapterList = useLoad(`assign-chapters:${pid ?? ''}:${fileId ?? ''}`, () => (pid && fileId ? session.server.manage.chapters(pid, fileId) : Promise.resolve([] as string[])))
   const files = pid ? session.filesOf(pid) : []
   useEffect(() => {
@@ -158,11 +166,10 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
             />
           </Group>
         ) : null}
-        {!onChapters && project && leadRole && floorLevel === undefined ? <Hint>Checking who hands out work here…</Hint> : null}
-        {!onChapters && project && !lead && (!leadRole || floorLevel !== undefined) ? (
+        {!onChapters && project && !showForm ? (
           <Hint>{`${leadRole ? 'This organization keeps handing out work for ' : ''}${ROLE_NAME[floorName as keyof typeof ROLE_NAME]}s and up${leadRole ? '.' : ' hand out work.'} You are ${ROLE_NAME[project.role].toLowerCase()} here.`}</Hint>
         ) : null}
-        {!onChapters && project && lead ? (
+        {!onChapters && project && showForm ? (
           <>
             <Group label="Work">
               <Row
@@ -187,12 +194,13 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
               <Row
                 icon={User}
                 title={person ? displayName(person.username) : 'Who'}
-                sub={person ? ROLE_NAME[person.role] : members.loading ? 'Getting the people…' : undefined}
+                // No "Getting the people…" line under it: a line that comes and goes changes the sheet's height
+                sub={person ? ROLE_NAME[person.role] : undefined}
                 next
                 onPress={() =>
                   people.length
                     ? choice.open({ title: 'Who does it', value: who, options: people.map((m) => ({ key: m.userId, label: `${displayName(m.username)}${m.isMe ? ' (you)' : ''}`, sub: ROLE_NAME[m.role] })) }, setWho)
-                    : notify(members.error ?? (kind === 'validate' ? 'Nobody here can validate yet: it needs Reviewer or above.' : 'Nobody here can translate yet: it needs Contributor or above.'))
+                    : notify(members.loading ? 'Getting the people…' : (members.error ?? (kind === 'validate' ? 'Nobody here can validate yet: it needs Reviewer or above.' : 'Nobody here can translate yet: it needs Contributor or above.')))
                 }
               />
             </Group>

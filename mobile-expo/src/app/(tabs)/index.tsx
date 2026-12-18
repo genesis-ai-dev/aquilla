@@ -45,7 +45,7 @@ import { atLeast, DELIVERS_NAME, ROLE_NAME, type Assignment, type Place, type Pr
 import { useApp, useSession } from '../../state/app'
 import { removeProjectRecordings } from '../../platform/audio'
 import { openPlace } from '../../state/open'
-import type { Prefs } from '../../state/session'
+import { LIST_FAILED_LINE, type Prefs } from '../../state/session'
 import { useIslandSpace } from '../../components/IslandTabs'
 import { holdMenu } from '../../components/hold'
 import { ContinueSkeleton, ListStateLine, ProjectCardSkeleton, RowsSkeleton } from '../../components/Skeletons'
@@ -148,12 +148,14 @@ export default function Home() {
         <Text className="pb-1 pt-2 font-display text-[36px] leading-[51px] text-foreground">{session.me?.name?.trim() ? `${greeting()},\n${session.me.name.trim()}` : greeting()}</Text>
       )}
       <UpdateBanner />
-      {session.listError ? (
+      {/* The failed card: whenever the lists failed with the server reachable (Projects below leans on it, so it never
+          stands blank); offline, the offline lines say it instead */}
+      {session.sessionEnded || (session.canReach && (session.listError || session.listsState === 'failed')) ? (
         <Card variant="secondary" className="flex-row items-center gap-3">
           <Icon icon={CircleAlert} tone="warning" />
           <View className="flex-1">
             <Card.Title className="leading-6">The list didn’t load</Card.Title>
-            <Card.Description>{session.listError}</Card.Description>
+            <Card.Description>{session.listError ?? LIST_FAILED_LINE}</Card.Description>
           </View>
           <Button size="sm" variant="secondary" onPress={() => (session.sessionEnded ? void session.signOut() : void session.refresh())}>
             {session.sessionEnded ? 'Sign in' : 'Retry'}
@@ -274,7 +276,7 @@ export default function Home() {
         )}
         ListEmptyComponent={
           // Until the server has answered: cards shaped like projects, or one line offline (a failed load has the
-          // card above); never "No projects" before it knows
+          // card above, which shows whenever listsState is 'failed'); never "No projects" before it knows
           !ql && session.listsState !== 'known' ? (
             session.listsState === 'loading' ? (
               <View>

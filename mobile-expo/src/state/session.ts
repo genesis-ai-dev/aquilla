@@ -106,6 +106,15 @@ type Persisted = {
  */
 export type ListState = 'known' | 'loading' | 'offline' | 'failed'
 
+/** The failed-load card's line: plain words, never the server's own ("Internal server error"); Retry sits beside it. */
+export const LIST_FAILED_LINE = 'Something went wrong on the server.'
+const LIST_SLOW_LINE = 'The server didn’t answer in time.'
+
+/** Why the lists didn't load, for that card: a server that never answered, or one that failed; no server detail. */
+export function listFailedLine(e: unknown): string {
+  return e instanceof ServerError && e.kind === 'failed' && e.status === undefined ? LIST_SLOW_LINE : LIST_FAILED_LINE
+}
+
 const KEY = 'aquilla.session.v1'
 /** Where "Pretend there is no signal" is kept across a restart (app/state.tsx writes it). */
 export const PRETEND_OFFLINE_KEY = 'aquilla.pretendOffline'
@@ -153,6 +162,7 @@ export class SessionStore {
   /** The connection came back while the lists were already being read: read them again when that round ends. */
   private refreshAgain = false
   isRefreshing = false
+  /** Why the lists last failed to load, in plain words (the session ended, or the server failed); cleared when they load. */
   listError: string | undefined
   progress: Record<string, FileSummary[]> = {}
   private progressFailed = new Set<string>()
@@ -320,7 +330,11 @@ export class SessionStore {
   get listsAt() {
     return this.p.listsAt
   }
-  /** A round of reading the lists has ended since the app opened (answered or not). */
+  /**
+   * A round of reading the lists has ended since the app opened with the server reachable (answered or not). A round
+   * cut short by no connection doesn't count: coming back online then asks again with skeletons, not "didn't load"
+   * (phone-round2 q308: Projects stood blank for 90 s after airplane mode).
+   */
   private refreshedOnce = false
   /** Bumped when another person signs in, so a round started for the last one doesn't write into theirs. */
   private sessionGen = 0
@@ -517,6 +531,7 @@ export class SessionStore {
     this.isRefreshing = true
     this.emit()
     const gen = this.sessionGen
+    let cutOff = false
     try {
       await this.server.refresh()
       this.keepToken()
@@ -549,12 +564,15 @@ export class SessionStore {
       if (gen !== this.sessionGen) return
       if (e instanceof ServerError && e.kind === 'auth') {
         this.listError = 'Your session ended. Sign in again; nothing on this phone is lost.'
+      } else if (e instanceof ServerError && e.kind === 'offline') {
+        // No connection is not a failed load: the offline lines say it, and the last real failure (if any) stays
+        cutOff = true
       } else {
-        this.listError = e instanceof ServerError && e.kind === 'offline' ? undefined : e instanceof Error ? e.message : 'The list didn’t load.'
+        this.listError = listFailedLine(e)
       }
     } finally {
       this.isRefreshing = false
-      if (gen === this.sessionGen) this.refreshedOnce = true
+      if (gen === this.sessionGen && !cutOff) this.refreshedOnce = true
       this.emit()
       if (this.refreshAgain) {
         this.refreshAgain = false

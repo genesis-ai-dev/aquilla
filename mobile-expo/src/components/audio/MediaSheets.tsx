@@ -8,7 +8,7 @@ import { useRouter } from 'expo-router'
 import type { BottomSheetRef } from 'heroui-native'
 import { Button, Slider, Tabs } from 'heroui-native'
 import { ArrowLeftRight, AudioLines, Check, Clock, Eye, EyeOff, FileText, Film, Gauge, Headphones, Layers, Library, Link as LinkIcon, Mic, Plus, Volume2, VolumeX, X } from 'lucide-react-native'
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react'
+import { forwardRef, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react'
 import { Text, View } from 'react-native'
 import { sizeWords, type Take } from '../../data/audio'
 import { fmtClock, layout, type TimingMode, type TLine } from '../../data/timeline'
@@ -16,7 +16,7 @@ import { useAudio, useDataSaver, useFileMedia, useProject } from '../../state/ap
 import { filmLabel, isYouTube } from '../../data/mediaSetup'
 import { AddTrackStep, SourcesStep, FilmStep, TrackEditStep, TracksStep, useSetupRights } from './SetupSheets'
 import { Group, Hint, Row, SwitchRow } from '../rows'
-import { Sheet, SheetText, useSteps } from '../Sheet'
+import { Sheet, SheetText, StepSheets, useSteps } from '../Sheet'
 import { notify } from '../toast'
 import { Icon } from '../Icon'
 
@@ -25,10 +25,10 @@ export type TrackId = 'lines' | 'dub' | 'src' | 'film'
 
 export const languageName = (s: string) => s.replace(/\s*\(.*\)\s*$/, '')
 
-/** The timeline's row names; a name given on a computer or in Tracks (the file's track overrides) wins. */
+/** The timeline's row names, the website's own (q314); a name given on a computer or in Tracks (the file's track overrides) wins. */
 export function trackNames(file: { targetLanguage: string; sourceLanguage: string }, overrides?: Record<string, { name?: string }>): Record<TrackId, string> {
   const named = (id: string) => (overrides?.[id]?.name?.trim() ? overrides[id]!.name! : undefined)
-  return { lines: 'Lines', dub: named('target-audio') ?? file.targetLanguage, src: named('source-audio') ?? languageName(file.sourceLanguage), film: 'Film pictures' }
+  return { lines: 'Lines', dub: named('target-audio') ?? 'Translation audio', src: named('source-audio') ?? 'Source audio', film: 'Film' }
 }
 
 /** The Timing choice per chapter, for this session (switching moves and deletes nothing). */
@@ -78,14 +78,7 @@ export const MediaSheets = forwardRef<MediaSheetsHandle, { chapterId: string }>(
   const store = useProject()
   const fileId = store.chapter(chapterId).fileId
   const timed = store.chapterLines(chapterId, true).some((l) => l.startMs !== undefined)
-  // Each step is its own sheet, so moving to a step of another kind (Media → Tracks, Add a track, the film, Sources)
-  // mounts a new one that starts closed: present it while the sheet is in use
-  const inUse = useRef(false)
-  useEffect(() => {
-    if (inUse.current) void sheet.current?.present()
-  }, [steps.step])
   const open = (s: Step) => {
-    inUse.current = true
     steps.reset(s)
     void sheet.current?.present()
   }
@@ -101,26 +94,24 @@ export const MediaSheets = forwardRef<MediaSheetsHandle, { chapterId: string }>(
     },
     hidden: () => open('hidden'),
   }))
-  const close = () => {
-    inUse.current = false
-    void sheet.current?.dismiss()
-  }
+  const close = () => void sheet.current?.dismiss()
   const back = steps.isRoot ? undefined : steps.back
-  switch (steps.step) {
+  const render = (step: Step, ref: SheetRef) => {
+  switch (step) {
     case 'menu':
-      return <MenuStep sheetRef={sheet} chapterId={chapterId} close={close} go={steps.go} />
+      return <MenuStep sheetRef={ref} chapterId={chapterId} close={close} go={steps.go} />
     case 'move':
-      return <MoveStep sheetRef={sheet} takeId={takeId} />
+      return <MoveStep sheetRef={ref} takeId={takeId} />
     case 'track':
-      return <TrackStep sheetRef={sheet} chapterId={chapterId} track={track} close={close} onEvenOut={() => steps.go('evenout')} onSetup={() => steps.go('tracks')} />
+      return <TrackStep sheetRef={ref} chapterId={chapterId} track={track} close={close} onEvenOut={() => steps.go('evenout')} onSetup={() => steps.go('tracks')} />
     case 'hidden':
-      return <HiddenStep sheetRef={sheet} chapterId={chapterId} close={close} />
+      return <HiddenStep sheetRef={ref} chapterId={chapterId} close={close} />
     case 'evenout':
-      return <EvenOutStep sheetRef={sheet} chapterId={chapterId} onBack={back} close={close} />
+      return <EvenOutStep sheetRef={ref} chapterId={chapterId} onBack={back} close={close} />
     case 'tracks':
       return (
         <TracksStep
-          sheetRef={sheet}
+          sheetRef={ref}
           fileId={fileId}
           timed={timed}
           onBack={back}
@@ -132,14 +123,16 @@ export const MediaSheets = forwardRef<MediaSheetsHandle, { chapterId: string }>(
         />
       )
     case 'trackEdit':
-      return <TrackEditStep key={setupTrack} sheetRef={sheet} fileId={fileId} timed={timed} trackId={setupTrack} onBack={back} />
+      return <TrackEditStep key={setupTrack} sheetRef={ref} fileId={fileId} timed={timed} trackId={setupTrack} onBack={back} />
     case 'addTrack':
-      return <AddTrackStep sheetRef={sheet} fileId={fileId} timed={timed} onBack={back} />
+      return <AddTrackStep sheetRef={ref} fileId={fileId} timed={timed} onBack={back} />
     case 'film':
-      return <FilmStep sheetRef={sheet} fileId={fileId} onBack={back} />
+      return <FilmStep sheetRef={ref} fileId={fileId} onBack={back} />
     case 'sources':
-      return <SourcesStep sheetRef={sheet} fileId={fileId} onBack={back} />
+      return <SourcesStep sheetRef={ref} fileId={fileId} onBack={back} />
   }
+  }
+  return <StepSheets steps={steps} sheetRef={sheet} render={render} />
 })
 
 type SheetRef = React.RefObject<BottomSheetRef | null>
@@ -164,15 +157,15 @@ function MenuStep({ sheetRef, chapterId, close, go: goStep }: { sheetRef: SheetR
     <Sheet sheetRef={sheetRef} detents={[0.7, 1]} title="Media" sub={chapter.title}>
       {timed ? (
         <>
-          <Group label="Timing">
-            <Row icon={Film} title="Follow the original" sub="Each line lasts what the film says; a long recording runs over" right={total('original')} trailing={mode === 'original' ? <Icon icon={Check} tone="accent" /> : undefined} onPress={() => mediaModes.set(chapterId, 'original')} />
-            <Row icon={AudioLines} title="Follow the recordings" sub="Lines stretch to fit their recordings; the film waits on its last picture" right={total('recordings')} trailing={mode === 'recordings' ? <Icon icon={Check} tone="accent" /> : undefined} onPress={() => mediaModes.set(chapterId, 'recordings')} />
+          <Group label="What decides how long each line is">
+            <Row icon={Film} title="Follows source" sub="Each line lasts what the film says; a long recording runs over" right={total('original')} trailing={mode === 'original' ? <Icon icon={Check} tone="accent" /> : undefined} onPress={() => mediaModes.set(chapterId, 'original')} />
+            <Row icon={AudioLines} title="Follows recordings" sub="Lines stretch to fit their recordings; the film waits on its last picture" right={total('recordings')} trailing={mode === 'recordings' ? <Icon icon={Check} tone="accent" /> : undefined} onPress={() => mediaModes.set(chapterId, 'recordings')} />
           </Group>
           <Hint>Switching moves and deletes nothing.</Hint>
         </>
       ) : (
-        <Group label="Timing">
-          <Row icon={Clock} title="Follows the recordings" sub={`No film or timed original here, so each line lasts as long as its recording (${total('recordings')} in all).`} />
+        <Group label="What decides how long each line is">
+          <Row icon={Clock} title="Follows recordings" sub={`No film or timed original here, so each line lasts as long as its recording (${total('recordings')} in all).`} />
         </Group>
       )}
       <Group label="Listen and record">
@@ -181,10 +174,10 @@ function MenuStep({ sheetRef, chapterId, close, go: goStep }: { sheetRef: SheetR
         <Row icon={Library} tone="audio" title="Library" sub="Voices and recordings for every project" next onPress={go(() => router.push({ pathname: '/library', params: { chapterId } }))} />
       </Group>
       <Group label="Tracks">
-        <Row icon={Layers} title="Tracks" sub="Add, rename, colour or group them" next onPress={() => goStep('tracks')} />
-        <Row icon={Plus} title="Add a new track" next disabledWhy={rights.structure} onPress={() => goStep('addTrack')} />
+        <Row icon={Layers} title="Tracks" sub="Add, rename, color or group them" next onPress={() => goStep('tracks')} />
+        <Row icon={Plus} title="Add track" next disabledWhy={rights.structure} onPress={() => goStep('addTrack')} />
       </Group>
-      <Group label="Film and sources">
+      <Group label="Sources">
         {film ? (
           <Row icon={Film} title={film.name} sub={film.sizeBytes ? `Playback only · ${sizeWords(film.sizeBytes)} · ${fmtClock(film.durationSec)}` : 'Playback only'} />
         ) : linked ? (
@@ -192,13 +185,13 @@ function MenuStep({ sheetRef, chapterId, close, go: goStep }: { sheetRef: SheetR
         ) : (
           <Row icon={Film} title="No film" sub="This chapter has no film" />
         )}
-        <Row icon={LinkIcon} title={film || linked ? 'Change or remove the film' : 'Add a film'} next disabledWhy={rights.film} onPress={() => goStep('film')} />
+        <Row icon={LinkIcon} title={film || linked ? 'Change or clear the film…' : 'Link a film'} next disabledWhy={rights.film} onPress={() => goStep('film')} />
         <Row icon={FileText} title="Source lines, captions, subtitles, characters" next onPress={() => goStep('sources')} />
       </Group>
-      <Group label="Playing">
+      <Group label="Timeline settings">
         <SwitchRow icon={AudioLines} title="Source audio lane" sub="Shows the source recording under the takes" value={audio.settings.sourceLane} onChange={(v) => audio.setSettings({ sourceLane: v })} />
         <SwitchRow icon={Volume2} title="The film's sound" value={audio.settings.filmSound} onChange={(v) => audio.setSettings({ filmSound: v })} />
-        <SwitchRow icon={ArrowLeftRight} title="Snap to edges" sub="A moved or trimmed clip snaps to line edges, the playhead and other clips" value={audio.settings.snap} onChange={(v) => audio.setSettings({ snap: v })} />
+        <SwitchRow icon={ArrowLeftRight} title="Snap to neighboring edges" sub="A moved or trimmed clip snaps to line edges, the playhead and other clips" value={audio.settings.snap} onChange={(v) => audio.setSettings({ snap: v })} />
       </Group>
       <Hint>{saver.holdBack ? 'Data saver is on: the film shows a still until you load it.' : saver.on ? 'Data saver is on, but this is Wi-Fi: the film loads when the view opens.' : 'Data saver is off: the film loads when the view opens.'}</Hint>
     </Sheet>
@@ -279,16 +272,16 @@ function TrackStep({ sheetRef, chapterId, track, close, onEvenOut, onSetup }: { 
         ) : null}
         {isAudio ? (
           timed ? (
-            <SwitchRow icon={Clock} title="Sets the timing" sub={id === 'dub' ? 'Lines last at least as long as this track' : 'Lines last what the original says'} value={setsTiming} onChange={(v) => mediaModes.set(chapterId, (id === 'dub') === v ? 'recordings' : 'original')} />
+            <SwitchRow icon={Clock} title="Sets line lengths" sub={id === 'dub' ? 'Lines last at least as long as this track' : 'Lines last what the original says'} value={setsTiming} onChange={(v) => mediaModes.set(chapterId, (id === 'dub') === v ? 'recordings' : 'original')} />
           ) : (
-            <Row icon={Clock} title="Sets the timing" sub="Each line lasts as long as its recording" disabledWhy="This chapter has no film or timed original, so the recordings always set the timing." />
+            <Row icon={Clock} title="Sets line lengths" sub="Each line lasts as long as its recording" disabledWhy="This chapter has no film or timed original, so the recordings always set the timing." />
           )
         ) : null}
-        {id === 'dub' ? <Row icon={Gauge} title="Even out loudness" sub="Makes quiet and loud takes match" next onPress={onEvenOut} /> : null}
+        {id === 'dub' ? <Row icon={Gauge} title="Even out loudness" sub="Sets every take to the same loudness. The recordings don’t change." next onPress={onEvenOut} /> : null}
         <Row
           icon={mix.hidden ? Eye : EyeOff}
-          title={mix.hidden ? 'Show this track' : 'Hide this track for me'}
-          sub="Only on this phone"
+          title={mix.hidden ? 'Show track' : 'Hide track'}
+          sub="Hidden for you, on this device"
           onPress={() => {
             set({ hidden: !mix.hidden })
             close()
@@ -310,7 +303,7 @@ function TrackStep({ sheetRef, chapterId, track, close, onEvenOut, onSetup }: { 
         </View>
       ) : null}
       <Group label="Tracks">
-        <Row icon={Layers} title="Add, rename, colour or group tracks" next onPress={onSetup} />
+        <Row icon={Layers} title="Add, rename, color or group tracks" next onPress={onSetup} />
       </Group>
       {id === 'src' ? <Hint>The source recordings play where a line has no recording of its own, or when this track is soloed. One recording plays at a time.</Hint> : null}
     </Sheet>
@@ -323,7 +316,7 @@ function HiddenStep({ sheetRef, chapterId, close }: { sheetRef: SheetRef; chapte
   const names = trackNames(file)
   const hidden = (Object.keys(names) as TrackId[]).filter((k) => audio.mix(k).hidden)
   return (
-    <Sheet sheetRef={sheetRef} title="Hidden tracks" sub="Hidden only on this phone">
+    <Sheet sheetRef={sheetRef} title="Hidden tracks" sub="Hidden for you, on this device">
       <Group>
         {hidden.map((k) => (
           <Row
@@ -383,7 +376,7 @@ function EvenOutStep({ sheetRef, chapterId, onBack, close }: { sheetRef: SheetRe
     <Sheet
       sheetRef={sheetRef}
       title="Even out loudness"
-      sub="Makes quiet and loud takes match"
+      sub="Sets every take to the same loudness. The recordings don’t change."
       onBack={onBack}
       footer={
         <Button
@@ -421,7 +414,7 @@ function EvenOutStep({ sheetRef, chapterId, onBack, close }: { sheetRef: SheetRe
         <Text className="px-1 font-sans text-sm leading-5 text-muted">{TARGETS.find((x) => x.lufs === lufs)!.words}</Text>
       </View>
       {evened.length > 0 ? (
-        <Group label="Evened out already">
+        <Group label="Evened out">
           <Row
             tone="danger"
             icon={X}

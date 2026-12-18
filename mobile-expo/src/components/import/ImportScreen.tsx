@@ -10,7 +10,7 @@
 
 import { LegendList } from '@legendapp/list/react-native'
 import { useRouter } from 'expo-router'
-import { Button, Card, Checkbox, Spinner, Tabs } from 'heroui-native'
+import { Button, Card, Spinner, Tabs } from 'heroui-native'
 import type { LucideIcon } from 'lucide-react-native'
 import { BookA, BookImage, BookOpen, Captions, Check, CloudDownload, Copy, FileText, FolderOpen, Globe, Languages, Library, Link2, StickyNote, Table2, Undo2, Upload, Video } from 'lucide-react-native'
 import { useEffect, useState } from 'react'
@@ -30,6 +30,7 @@ import { chosenKind, counts, importKinds, matchWord, NO_PICKER, NO_VERSES, PASTE
 import { RecordingsImport } from './RecordingsImport'
 import { SourceImport, type SourceStart } from './SourceImport'
 import { DoneMessage, Footer, ImportHeader, StepBar, StepTitle, useHardwareBack, usePaste } from './StepBar'
+import { Tick } from '../choice'
 
 const STEPS = ['What', 'File', 'Into', 'Review', 'Done'] as const
 const COMPUTER = 'On the computer for now'
@@ -239,7 +240,7 @@ function ImportFlow({ store, projectId, startFile, onSub }: { store: ProjectStor
               <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: on, disabled: same }} disabled={same} onPress={() => toggle(m.line.id)} className="mx-4 mb-2 active:opacity-80">
                 <Card className="gap-1.5">
                   <View className="flex-row items-center gap-2.5">
-                    {same ? <Icon icon={Check} size={18} /> : <Checkbox isSelected={on} onSelectedChange={() => toggle(m.line.id)} />}
+                    {same ? <Icon icon={Check} size={18} /> : <Tick on={on} />}
                     <Text className="flex-1 font-sans text-base font-semibold leading-6 text-accent">{`${fileTitle(target)} ${m.chapter}:${m.line.verse}`}</Text>
                     <Text className={`font-sans text-sm leading-5 ${m.kind === 'different' ? 'text-warning' : 'text-muted'}`}>{matchWord(m)}</Text>
                   </View>

@@ -68,7 +68,7 @@ type PullScratch = { cells: ServerState['cells']; cursors: ServerState['cursors'
 
 type SyncTokenCache = Map<string, { token: string; until: number }>
 
-type WireProject = {
+export type WireProject = {
   id: string
   name: string
   orgId: number | string | null
@@ -225,16 +225,22 @@ export class HttpServer implements AppServer {
     const out: OrgSummary[] = []
     let cursor: string | null | undefined
     do {
-      const r = await request<{ orgs: { id: number | string; name: string; role: { level: number; name: string }; personal?: boolean }[]; nextCursor?: string | null }>(
+      const r = await request<{ orgs: { id: number | string; name: string; role: { level: number; name: string }; personal?: boolean; imageUrl?: string | null }[]; nextCursor?: string | null }>(
         `${this.identityBase}/api/v2/orgs?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
         { token: this.token },
       )
       // A personal workspace is the caller's own (the server's findPersonalOrg matches on owner): Owner there, whatever
       // an older membership row says (Sam was shown "Contributor" in his Personal Projects, Dec 15)
-      for (const o of r.data.orgs) out.push({ id: String(o.id), name: o.name, role: o.personal ? 'owner' : roleFromWire(o.role?.name, o.role?.level), personal: o.personal })
+      for (const o of r.data.orgs) out.push({ id: String(o.id), name: o.name, role: o.personal ? 'owner' : roleFromWire(o.role?.name, o.role?.level), personal: o.personal, imageUrl: this.orgImageUrl(o.imageUrl) })
       cursor = r.data.nextCursor
     } while (cursor)
     return out
+  }
+
+  /** The org image path the identity server sends, as a URL the phone can load (it keeps null and undefined apart). */
+  private orgImageUrl(path: string | null | undefined): string | null | undefined {
+    if (typeof path !== 'string') return path === null ? null : undefined
+    return /^https?:\/\//.test(path) ? path : `${this.identityBase}${path}`
   }
 
   async listProjects(): Promise<ProjectSummary[]> {
@@ -286,12 +292,14 @@ export class HttpServer implements AppServer {
     const projects = (await this.listProjects()).filter((p) => !p.archived).slice(0, 12)
     const out: Notice[] = []
     const me = this.username.toLowerCase()
+    let failed = 0
     await Promise.all(
       projects.map(async (p) => {
         let comments: CommentRecord[] = []
         try {
           comments = await this.comments(p.id)
         } catch {
+          failed++
           return
         }
         const mine = new Set(comments.filter((c) => c.authorId === me || (c.authorLabel ?? '').toLowerCase() === me).map((c) => c.commentId))
@@ -315,6 +323,8 @@ export class HttpServer implements AppServer {
         }
       }),
     )
+    // Nothing found while some projects didn't answer is not "all caught up"
+    if (failed > 0 && out.length === 0) throw new Error('The inbox did not load')
     return out.sort((a, b) => b.at - a.at).slice(0, 200)
   }
 
@@ -322,9 +332,10 @@ export class HttpServer implements AppServer {
   async assignments(): Promise<Assignment[]> {
     const orgs = await this.listOrgs()
     const out: Assignment[] = []
+    let failed = 0
     await Promise.all(
       orgs.map(async (o) => {
-        const mine = await this.org.mine(o.id).catch(() => [])
+        const mine = await this.org.mine(o.id).catch(() => (failed++, []))
         for (const a of mine) {
           const left = a.total - a.done
           out.push({
@@ -339,6 +350,8 @@ export class HttpServer implements AppServer {
         }
       }),
     )
+    // Nothing found while some organizations didn't answer is not "nothing assigned"
+    if (failed > 0 && out.length === 0) throw new Error('Assignments did not load')
     return out
   }
 
@@ -745,7 +758,7 @@ export function placeholderFile(f: WireFile): FileInfo {
   }
 }
 
-function projectFromWire(p: WireProject): ProjectSummary {
+export function projectFromWire(p: WireProject): ProjectSummary {
   const files = p.files ?? []
   const lang = files.find((f) => f.declaredTargetLanguage)?.declaredTargetLanguage ?? ''
   const src = files.find((f) => f.declaredSourceLanguage)?.declaredSourceLanguage ?? ''
@@ -762,7 +775,7 @@ function projectFromWire(p: WireProject): ProjectSummary {
     paused: p.isActive === false,
     managerName: typeof p.pm === 'string' ? p.pm : (p.pm?.username ?? undefined),
     deadline: p.deadline ?? undefined,
-    files: files.map((f) => ({ id: f.id, name: f.name, lines: f.cellCount ?? 0, validated: 0, translated: 0, group: groupOf(f.name), kind: 'document' as const })),
+    files: files.map((f) => ({ id: f.id, name: f.name, lines: f.cellCount ?? 0, validated: 0, translated: 0, group: groupOf(f.name), kind: 'document' as const, counted: false })),
   }
 }
 

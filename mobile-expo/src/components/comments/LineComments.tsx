@@ -8,10 +8,10 @@
 // a new thread, or replies to the thread whose Reply was tapped (it says "Replying to …" with an X). A message's ⋯
 // opens its actions in place under it, so there is never a sheet on top of a sheet.
 
-import { bibleFont } from '../bibleFont'
+import { useBibleType } from '../bibleFont'
 import * as Clipboard from 'expo-clipboard'
 import { Button, Input, TextField, useThemeColor } from 'heroui-native'
-import { AtSign, Check, CheckCheck, CircleAlert, Clock, Ellipsis, Link2, MessageSquare, Pencil, RotateCcw, Send, Trash2 } from 'lucide-react-native'
+import { AtSign, Check, CheckCheck, CircleAlert, Clock, Link2, MessageSquare, Pencil, RotateCcw, Send, Trash2 } from 'lucide-react-native'
 import { useState, useSyncExternalStore } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { ROLE_NAME } from '../../data/server'
@@ -24,6 +24,7 @@ import { Icon } from '../Icon'
 import { Hint } from '../rows'
 import { notify, report } from '../toast'
 import { ago, nameOf } from './format'
+import { holdMenu } from '../hold'
 
 // ------------------------------------------------------------------ who the composer answers, and unsent words
 
@@ -208,7 +209,15 @@ export function ThreadCard({ lineId, headId, compact, onReply }: ThreadProps) {
   const message = (m: Comment, isHead: boolean) => {
     const isEditing = editing?.id === m.id
     return (
-      <View key={m.id} className={`flex-row gap-3 ${isHead ? '' : 'ml-10 mt-3'}`}>
+      // Hold a message for its actions (q302: no ⋯ on rows); only the held message reacts
+      <Pressable
+        key={m.id}
+        onLongPress={() => setMenuFor(menuFor === m.id ? undefined : m.id)}
+        disabled={isEditing}
+        accessibilityHint="Hold for the message’s actions"
+        {...holdMenu(() => setMenuFor(menuFor === m.id ? undefined : m.id))}
+        className={`flex-row gap-3 rounded-xl active:bg-default ${isHead ? '' : 'ml-10 mt-3'}`}
+      >
         <Person store={store} id={m.author} />
         <View className="min-w-0 flex-1">
           <View className="flex-row items-center gap-2">
@@ -222,15 +231,6 @@ export function ThreadCard({ lineId, headId, compact, onReply }: ThreadProps) {
                 <Text className="font-sans text-xs leading-4 text-success">Resolved</Text>
               </View>
             ) : null}
-            <View className="flex-1" />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Message actions"
-              onPress={() => setMenuFor(menuFor === m.id ? undefined : m.id)}
-              className="h-9 w-11 items-end justify-center active:opacity-60"
-            >
-              <Icon icon={Ellipsis} size={19} />
-            </Pressable>
           </View>
           {isEditing ? (
             <View className="mt-1 gap-2">
@@ -260,7 +260,7 @@ export function ThreadCard({ lineId, headId, compact, onReply }: ThreadProps) {
           )}
           {menuFor === m.id ? menu(m, isHead) : null}
         </View>
-      </View>
+      </Pressable>
     )
   }
 
@@ -309,6 +309,7 @@ export function ThreadCard({ lineId, headId, compact, onReply }: ThreadProps) {
 /** The line's source and translation, then its threads (open first; resolved behind "Show resolved"). */
 export function LineCommentsBody({ lineId }: { lineId: string }) {
   const store = useProject()
+  const bible = useBibleType()
   const [showResolved, setShowResolved] = useState(false)
   const line = store.line(lineId)
   if (!line) return <Hint>This line is gone.</Hint>
@@ -319,8 +320,8 @@ export function LineCommentsBody({ lineId }: { lineId: string }) {
   return (
     <View className="gap-3">
       <View className="gap-1.5 rounded-2xl bg-surface shadow-surface px-4 py-3">
-        <Text className="font-serif text-[15px] leading-6 text-slate" style={bibleFont(line.source)}>{line.source}</Text>
-        <Text className={`${line.target ? 'font-serif-text text-foreground' : 'font-sans text-muted'} text-base leading-7`} style={bibleFont(line.target)}>{line.target || 'Not translated yet'}</Text>
+        <Text className="font-serif text-[15px] text-slate" style={[{ lineHeight: bible.line(24) }, bible.font(line.source, 'regular')]}>{line.source}</Text>
+        <Text className={`${line.target ? 'font-serif-text text-foreground' : 'font-sans text-muted'} text-base`} style={[{ lineHeight: line.target ? bible.line(28) : 28 }, line.target ? bible.font(line.target) : undefined]}>{line.target || 'Not translated yet'}</Text>
       </View>
       {shown.map((t) => (
         <ThreadCard key={t.head.id} lineId={lineId} headId={t.head.id} />

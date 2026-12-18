@@ -10,7 +10,7 @@ import { localDb, localDbOpening, whenLocalDb, type LocalDb, type ProjectDb } fr
 import { canProbe, checkConnection, onReach, setProbeUrl, within } from '../data/net'
 import { SampleServer, SAMPLE_PROJECT_ID } from '../data/sampleServer'
 import { importLaneOf } from '../data/sourceParse'
-import { ServerError, type AppServer, type Assignment, type FileSummary, type Invitation, type NewSourceFile, type Notice, type OrgSummary, type Place, type ProjectSummary, type Session } from '../data/server'
+import { numbersState, ServerError, type AppServer, type Assignment, type FileSummary, type Invitation, type NewSourceFile, type Notice, type OrgSummary, type Place, type ProjectSummary, type Session } from '../data/server'
 import type { KeyValueStorage } from '../data/storage'
 import { OUTBOX_KEY, PROJECT_KEY, ProjectStore, SETTINGS_KEY } from '../data/store'
 import { OUTBOX_JOURNAL_KEY } from '../data/persistence'
@@ -26,14 +26,13 @@ import { SampleAudioTransport } from '../data/transport'
 /** What the audio store needs from the phone (native/audio.ts); tests pass nothing. */
 export type AudioDeps = { recordingsDir: () => string; deleteFile: (path: string) => void }
 
-export type ServerChoice = { id: 'aquilla' | 'dev' | 'local' | 'sample'; label: string; identity?: string; sync?: string }
+export type ServerChoice = { id: 'aquilla' | 'dev' | 'local'; label: string; identity?: string; sync?: string }
 
 /** Where the phone can sign in. The local test server runs on the Mac (MAC_HOST: 10.0.2.2 from the Android emulator, localhost from the iOS simulator). */
 export const SERVERS: ServerChoice[] = [
   { id: 'aquilla', label: 'Aquilla', identity: 'https://api.aquilla.app/identity', sync: 'https://api.aquilla.app/sync' },
   { id: 'dev', label: 'Aquilla dev', identity: 'https://api.dev.aquilla.app/identity', sync: 'https://api.dev.aquilla.app/sync' },
   { id: 'local', label: 'Local test server', identity: `http://${MAC_HOST}:9301`, sync: `http://${MAC_HOST}:9302` },
-  { id: 'sample', label: 'Sample, no server' },
 ]
 
 /** While offline, the app asks the signed-in server's sync worker (/health) on its own until it answers (net.ts). */
@@ -41,8 +40,13 @@ function probeFor(server: AppServer) {
   setProbeUrl(server instanceof HttpServer ? `${server.syncBase}/health` : undefined)
 }
 
-export function makeServer(choice: { identity?: string; sync?: string; label?: string; sample?: boolean }): AppServer {
-  if (choice.sample || !choice.identity || !choice.sync) return new SampleServer()
+/**
+ * The server for a choice. The sample is no longer a server anyone can pick (q326, Sam Dec 18: "leave out the sample
+ * entirely"); a choice without addresses still makes the on-phone sample, which only the tests use (their fixture),
+ * and it stands in while signed out.
+ */
+export function makeServer(choice: { identity?: string; sync?: string; label?: string }): AppServer {
+  if (!choice.identity || !choice.sync) return new SampleServer()
   return new HttpServer(choice.identity, choice.sync, choice.label ?? 'Aquilla')
 }
 
@@ -61,8 +65,12 @@ export type Prefs = {
   notifyEmail: boolean
   audioLoad: 'tap' | 'around' | 'all'
   saveMobileData: boolean
-  /** "Use phone's font": the phone's own font instead of Aquilla's (design/type.ts). Kept on this phone. */
-  systemFont?: boolean
+  /**
+   * Preferences → Match interface (q325): the Bible text in the interface's sans (Geist) instead of Literata, like
+   * Claude's Response font. Off by default. Kept on this phone. It replaced "Use phone's font" (systemFont), which
+   * set everything in the phone's own fonts; that meant something else, so its saved value is dropped, not carried.
+   */
+  matchInterface?: boolean
   /** Organizations whose Getting started card was closed with its ×. */
   hiddenGettingStarted?: string[]
 }
@@ -84,6 +92,27 @@ type Persisted = {
   kept: Record<string, { meId: string; at: number; bytes: number }>
   prefs: Prefs
   listsAt?: number
+  /** When the server last answered with the assignments, and with the Inbox (notices and invitations). */
+  assignmentsAt?: number
+  noticesAt?: number
+  /** Set once the markers above were filled in from an older save */
+  listMarks?: 1
+}
+
+/**
+ * Whether a list has come from the server yet (Sam Dec 17: skeletons until it has; never an empty-state sentence
+ * like "Nothing is assigned" before the server answered): 'known' once it has, ever, for this account; until then
+ * 'loading', or 'offline' / 'failed' with one plain line.
+ */
+export type ListState = 'known' | 'loading' | 'offline' | 'failed'
+
+/** The failed-load card's line: plain words, never the server's own ("Internal server error"); Retry sits beside it. */
+export const LIST_FAILED_LINE = 'Something went wrong on the server.'
+const LIST_SLOW_LINE = 'The server didn’t answer in time.'
+
+/** Why the lists didn't load, for that card: a server that never answered, or one that failed; no server detail. */
+export function listFailedLine(e: unknown): string {
+  return e instanceof ServerError && e.kind === 'failed' && e.status === undefined ? LIST_SLOW_LINE : LIST_FAILED_LINE
 }
 
 const KEY = 'aquilla.session.v1'
@@ -133,8 +162,10 @@ export class SessionStore {
   /** The connection came back while the lists were already being read: read them again when that round ends. */
   private refreshAgain = false
   isRefreshing = false
+  /** Why the lists last failed to load, in plain words (the session ended, or the server failed); cleared when they load. */
   listError: string | undefined
   progress: Record<string, FileSummary[]> = {}
+  private progressFailed = new Set<string>()
   open: OpenState = { kind: 'none' }
   project: ProjectStore | undefined
   /** The open project's takes and their uploads (data/audio.ts); made with the project, in its corner of storage. */
@@ -173,8 +204,28 @@ export class SessionStore {
       ...saved,
       prefs: { ...defaultPrefs, ...saved.prefs },
     }
+    // Saved by a build before these existed: the lists it kept came with the rest (once; later saves keep their own)
+    if (this.p.listMarks === undefined) {
+      if (this.p.listsAt !== undefined) {
+        this.p.assignmentsAt ??= this.p.listsAt
+        this.p.noticesAt ??= this.p.listsAt
+      }
+      this.p.listMarks = 1
+    }
+    // "Use phone's font" is gone (q325): its saved value meant the phone's own fonts, not Match interface
+    if ('systemFont' in this.p.prefs) {
+      delete (this.p.prefs as Prefs & { systemFont?: boolean }).systemFont
+      this.save()
+    }
+    // The sample was a server people could pick until Dec 18 (q326): anyone still on it starts signed out, and
+    // Sign in opens on Aquilla (platform/testBuild.ts forgets an admin's choice of it). Their lists were the made-up
+    // organization's; the next sign-in, a different account, replaces them.
+    if (this.p.session?.server === 'sample') {
+      this.p.session = undefined
+      this.save()
+    }
     const s = this.p.session
-    this.server = s ? makeServer({ identity: s.server === 'sample' ? undefined : s.server, sync: s.syncBase, sample: s.server === 'sample' }) : new SampleServer()
+    this.server = s ? makeServer({ identity: s.server, sync: s.syncBase }) : new SampleServer()
     if (s) this.server.resume(s)
     probeFor(this.server)
     onReach((ok) => {
@@ -279,6 +330,34 @@ export class SessionStore {
   get listsAt() {
     return this.p.listsAt
   }
+  /**
+   * A round of reading the lists has ended since the app opened with the server reachable (answered or not). A round
+   * cut short by no connection doesn't count: coming back online then asks again with skeletons, not "didn't load"
+   * (phone-round2 q308: Projects stood blank for 90 s after airplane mode).
+   */
+  private refreshedOnce = false
+  /** Bumped when another person signs in, so a round started for the last one doesn't write into theirs. */
+  private sessionGen = 0
+  /** Known once the server has answered (ever, for this account); offline, or failed once a round ended without it. */
+  private listStateOf(at: number | undefined): ListState {
+    if (at !== undefined) return 'known'
+    if (!this.canReach) return 'offline'
+    // Once a round has ended without it, later rounds (the timer, coming back online) keep saying so instead of
+    // flickering back to skeletons every time; a pull-to-refresh shows its own spinner
+    return this.refreshedOnce ? 'failed' : 'loading'
+  }
+  /** Organizations and projects (Home's header and project cards, the organization page). */
+  get listsState(): ListState {
+    return this.listStateOf(this.p.listsAt)
+  }
+  /** Assigned to you. */
+  get assignmentsState(): ListState {
+    return this.listStateOf(this.p.assignmentsAt)
+  }
+  /** The Inbox: notices and invitations. */
+  get noticesState(): ListState {
+    return this.listStateOf(this.p.noticesAt)
+  }
   /** Online as far as the phone can tell, and not pretending otherwise. */
   get canReach() {
     return this.isOnline && !this.pretendOffline
@@ -287,7 +366,7 @@ export class SessionStore {
   // ---------------------------------------------------------------- signing in and out
 
   async signIn(choice: ServerChoice, username: string, password: string) {
-    const server = makeServer({ identity: choice.identity, sync: choice.sync, label: choice.label, sample: choice.id === 'sample' })
+    const server = makeServer({ identity: choice.identity, sync: choice.sync, label: choice.label })
     const session = await server.signIn(username, password)
     this.startSession(server, session)
   }
@@ -393,7 +472,7 @@ export class SessionStore {
   }
 
   async redeemPin(choice: ServerChoice, linkToken: string, pin: string) {
-    const server = makeServer({ identity: choice.identity, sync: choice.sync, label: choice.label, sample: choice.id === 'sample' })
+    const server = makeServer({ identity: choice.identity, sync: choice.sync, label: choice.label })
     const session = await server.redeemPin(linkToken, pin)
     this.startSession(server, session)
     return session.onlyProjectId
@@ -407,8 +486,12 @@ export class SessionStore {
     if (!sameAccount) {
       // Another person on this phone: their lists, not the last person's
       this.closeProject()
-      this.p = { ...this.p, orgs: [], projects: [], notices: [], readNotices: [], deletedNotices: [], assignments: [], invitations: [], recent: [], kept: {}, orgId: undefined }
+      this.p = { ...this.p, orgs: [], projects: [], notices: [], readNotices: [], deletedNotices: [], assignments: [], invitations: [], recent: [], kept: {}, orgId: undefined, listsAt: undefined, assignmentsAt: undefined, noticesAt: undefined }
+      this.refreshedOnce = false
+      this.sessionGen++
     }
+    // A round still running belongs to the last sign-in: ask again once it ends
+    if (this.isRefreshing) this.refreshAgain = true
     this.save()
     this.emit()
     void this.refresh()
@@ -427,6 +510,18 @@ export class SessionStore {
 
   // ---------------------------------------------------------------- lists
 
+  /**
+   * q307: this phone changed an organization's picture (a URL, or null for its letters again). Shown at once, not
+   * after a refresh that may be skipped because one is already running; then the lists are read again.
+   */
+  setOrgImage(orgId: string, imageUrl: string | null) {
+    this.p.orgs = this.p.orgs.map((o) => (o.id === orgId ? { ...o, imageUrl } : o))
+    this.save()
+    this.emit()
+    if (this.isRefreshing) this.refreshAgain = true
+    else if (this.canReach) void this.refresh()
+  }
+
   async refresh(): Promise<void> {
     if (!this.p.session || this.isRefreshing) return
     if (this.pretendOffline) {
@@ -435,10 +530,13 @@ export class SessionStore {
     }
     this.isRefreshing = true
     this.emit()
+    const gen = this.sessionGen
+    let cutOff = false
     try {
       await this.server.refresh()
       this.keepToken()
       const [orgs, projects] = await Promise.all([this.server.listOrgs(), this.server.listProjects()])
+      if (gen !== this.sessionGen) return
       this.p.orgs = orgs
       this.p.projects = projects
       if (!orgs.some((o) => o.id === this.p.orgId)) this.p.orgId = (orgs.find((o) => !o.personal) ?? orgs[0])?.id
@@ -447,24 +545,34 @@ export class SessionStore {
       this.save()
       this.emit()
       // The rest can trail behind: none of it holds Home up
+      let inboxOk = true
+      let assignedOk = true
       const [notices, assignments, invitations] = await Promise.all([
-        this.server.notices().catch(() => this.p.notices),
-        this.server.assignments().catch(() => this.p.assignments),
-        this.server.invitations().catch(() => this.p.invitations),
+        this.server.notices().catch(() => ((inboxOk = false), this.p.notices)),
+        this.server.assignments().catch(() => ((assignedOk = false), this.p.assignments)),
+        this.server.invitations().catch(() => ((inboxOk = false), this.p.invitations)),
       ])
+      if (gen !== this.sessionGen) return
       this.p.notices = notices
       this.p.assignments = assignments
       this.p.invitations = invitations
+      if (assignedOk) this.p.assignmentsAt = Date.now()
+      if (inboxOk) this.p.noticesAt = Date.now()
       this.save()
       for (const p of this.orgProjects().slice(0, 12)) void this.loadProgress(p.id)
     } catch (e) {
+      if (gen !== this.sessionGen) return
       if (e instanceof ServerError && e.kind === 'auth') {
         this.listError = 'Your session ended. Sign in again; nothing on this phone is lost.'
+      } else if (e instanceof ServerError && e.kind === 'offline') {
+        // No connection is not a failed load: the offline lines say it, and the last real failure (if any) stays
+        cutOff = true
       } else {
-        this.listError = e instanceof ServerError && e.kind === 'offline' ? undefined : e instanceof Error ? e.message : 'The list didn’t load.'
+        this.listError = listFailedLine(e)
       }
     } finally {
       this.isRefreshing = false
+      if (gen === this.sessionGen && !cutOff) this.refreshedOnce = true
       this.emit()
       if (this.refreshAgain) {
         this.refreshAgain = false
@@ -474,12 +582,28 @@ export class SessionStore {
   }
 
   async loadProgress(projectId: string) {
+    // A retry shows the skeleton again rather than the old "didn't load"
+    if (this.progressFailed.delete(projectId)) this.emit()
     try {
       this.progress[projectId] = await this.server.projectFiles(projectId)
+      this.progressFailed.delete(projectId)
       this.emit()
     } catch {
-      // Keeps the last numbers
+      // Keeps the last numbers; with none, the bars say so instead of staying a skeleton
+      if (!this.progress[projectId]) {
+        this.progressFailed.add(projectId)
+        this.emit()
+      }
     }
+  }
+
+  /**
+   * Whether a project's progress numbers are known (q308): 'known' once the sync worker has answered with each file's
+   * counts (or the server's list carries them, as the sample's does); 'loading' until then; 'failed' when asking
+   * didn't work and there are no numbers. Bars show a skeleton while 'loading', never a made-up 0%.
+   */
+  numbersOf(projectId: string): 'known' | 'loading' | 'failed' {
+    return numbersState(this.filesOf(projectId), this.progressFailed.has(projectId))
   }
 
   setOrg(orgId: string) {
@@ -947,10 +1071,3 @@ export class SessionStore {
     this.emit()
   }
 }
-
-/**
- * Test builds' update check: latest.json beside the newest test APK (data/selfUpdate.ts). Set at build time with
- * EXPO_PUBLIC_UPDATE_URL (Expo inlines it), e.g. https://phone.sptc.dev/expo-latest.json; empty, which hides the
- * feature, in every other build. It also needs REQUEST_INSTALL_PACKAGES, which only a test build's manifest asks for.
- */
-export const TEST_UPDATE_URL: string = process.env.EXPO_PUBLIC_UPDATE_URL ?? ''

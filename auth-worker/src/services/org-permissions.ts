@@ -1045,15 +1045,6 @@ export async function listOrgGroupsPage(
 }
 
 /** Groups in an org, with counts and whether the viewer is a member. */
-export async function listOrgGroups(
-  env: Env,
-  orgId: number,
-  viewerId: number,
-): Promise<OrgGroupSummary[]> {
-  const { groups } = await listOrgGroupsPage(env, orgId, viewerId, null, { memberOnly: false })
-  return groups
-}
-
 /** ISO-8601 for JSON; Hyperdrive may hand back a Date or a timestamp string. */
 function timestampIso(value: string | Date | null | undefined): string | null {
   if (value == null) return null
@@ -2988,11 +2979,6 @@ export const DEFAULT_TERMBASE_EDIT_MIN_ROLE = 500 // ROLE.PROJECT_LEAD
  * only translated content opts out, and a project may still override it.
  */
 export const DEFAULT_COUNT_STRUCTURAL_CELLS = true
-
-export async function getOrgCountStructuralCells(env: Env, orgId: number): Promise<boolean> {
-  const settings = await loadOrgSettingsBlob(env, orgId)
-  return countStructuralCellsFromSettings(settings)
-}
 
 function countStructuralCellsFromSettings(settings: Record<string, unknown>): boolean {
   const raw = settings.countStructuralCells

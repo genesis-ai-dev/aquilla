@@ -24,13 +24,11 @@ import {
   Milestone,
   Settings,
   Sparkles,
-  SquareCheck,
   Tag,
   Undo2,
-  Users,
   WandSparkles,
 } from 'lucide-react-native'
-import { forwardRef, useImperativeHandle, useRef, useState, type ReactNode } from 'react'
+import { forwardRef, useImperativeHandle, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import type { ProjectStore } from '../../data/store'
 import { fileTitle, lineRef, lineState, shortRef, type PhoneSettings } from '../../data/types'
@@ -38,18 +36,17 @@ import { useApp, useProject, useUi } from '../../state/app'
 import { Icon } from '../Icon'
 import { ProgressBar } from '../ProgressBar'
 import { Group, Hint, Row, SwitchRow } from '../rows'
-import { Sheet, useSteps } from '../Sheet'
+import { Sheet, StepSheets, useSteps } from '../Sheet'
 import { SyncStatus } from '../SyncStatus'
 import { notify, report } from '../toast'
 import { copyLines, plural } from './copy'
 import { EndPicker, MilestoneForm, MilestoneList, saveMilestone } from './Milestones'
 import { useTextWork } from '../../state/textWork'
+import { DropdownRow } from '../settings/parts'
 
 export type FileSheetKind = 'chapters' | 'menu' | 'undo' | 'selection'
 type Step = FileSheetKind | 'settings' | 'milestones' | 'newMilestone' | 'milestoneEnd'
 export type FileSheetsHandle = { open(kind: FileSheetKind): void }
-
-const COMPUTER = 'On a computer for now.'
 
 function why(store: ProjectStore, a: Parameters<ProjectStore['can']>[0]) {
   return store.can(a) ? undefined : store.whyNot(a)
@@ -76,16 +73,19 @@ export const FileSheets = forwardRef<FileSheetsHandle, { onReading: () => void }
   }
   const file = store.project.files[ui.fileId]
   if (!file) return null
+  // The name the website shows leads, as on the project page (q318)
+  const name = tw.fileName(store.project.id, ui.fileId) ?? fileTitle(file)
 
+  const view = (step: Step, stepRef: RefObject<BottomSheetRef | null>) => {
   let title = ''
   let sub: string | undefined
   let body: ReactNode = null
   let footer: ReactNode = undefined
-  let detents: (number | 'auto')[] = ['auto', 1]
-  switch (steps.step) {
+  let detents: (number | 'auto')[] = ['auto']
+  switch (step) {
     case 'chapters': {
       const lines = file.chapterIds.reduce((n, c) => n + store.chapterLines(c, true).length, 0)
-      title = fileTitle(file)
+      title = name
       sub = `${store.project.name}, ${plural(lines, 'line', 'lines')}`
       detents = [0.7, 1]
       body = <Chapters find={find} setFind={setFind} close={close} />
@@ -99,7 +99,7 @@ export const FileSheets = forwardRef<FileSheetsHandle, { onReading: () => void }
     }
     case 'milestones': {
       title = 'Milestones'
-      sub = fileTitle(file)
+      sub = name
       detents = [0.7, 1]
       body = (
         <MilestoneList
@@ -169,7 +169,7 @@ export const FileSheets = forwardRef<FileSheetsHandle, { onReading: () => void }
       break
     case 'menu':
       title = 'File options'
-      sub = fileTitle(file)
+      sub = name
       detents = [0.7, 1]
       body = <FileMenu close={close} go={steps.go} onReading={onReading} />
       break
@@ -240,7 +240,6 @@ export const FileSheets = forwardRef<FileSheetsHandle, { onReading: () => void }
               })
             }
           />
-          <Row icon={Users} title="Harmonize…" disabledWhy={why(store, 'assignWork') ?? `Making lines consistent. ${COMPUTER}`} />
           <Row icon={ListChecks} title="Tick every line in this chapter" onPress={() => close(() => uiStore.tickAll(store.chapterLines(ui.chapterId).map((l) => l.id)))} />
         </Group>
       )
@@ -248,10 +247,12 @@ export const FileSheets = forwardRef<FileSheetsHandle, { onReading: () => void }
     }
   }
   return (
-    <Sheet sheetRef={sheet} title={title} sub={sub} onBack={steps.isRoot ? undefined : steps.back} footer={footer} detents={detents} scroll={steps.step !== 'milestoneEnd'}>
+    <Sheet sheetRef={stepRef} title={title} sub={sub} footer={footer} detents={detents} scroll={step !== 'milestoneEnd'}>
       {body}
     </Sheet>
   )
+  }
+  return <StepSheets steps={steps} sheetRef={sheet} render={view} />
 })
 
 function ago(at: number) {
@@ -284,7 +285,7 @@ function Chapters({ find, setFind, close }: { find: string; setFind: (s: string)
           [String(Math.round(stats.health / 10)), 'health'],
         ].map(([n, w]) => (
           <View key={w} className="flex-1 rounded-2xl bg-surface px-4 py-3 shadow-surface">
-            <Text className="font-serif-strong text-[26px] leading-[37px] text-foreground">{n}</Text>
+            <Text className="font-sans text-[26px] font-semibold leading-8 text-foreground">{n}</Text>
             <Text className="font-sans text-xs leading-4 text-muted">{w}</Text>
           </View>
         ))}
@@ -311,7 +312,7 @@ function Chapters({ find, setFind, close }: { find: string; setFind: (s: string)
           return (
             <Pressable key={c.id} accessibilityRole="button" accessibilityState={{ selected: here }} onPress={() => goChapter(c.id)} className={`min-h-14 flex-row items-center gap-3 px-4 py-2 ${here ? 'bg-accent-soft' : ''}`}>
               <View className="w-28">
-                <Text className={`${here ? 'font-serif-strong' : 'font-serif'} text-[17px] leading-6 text-foreground`} numberOfLines={1}>
+                <Text className={`font-sans ${here ? 'font-semibold' : ''} text-[17px] leading-6 text-foreground`} numberOfLines={1}>
                   {c.title}
                 </Text>
                 <Text className="font-sans text-xs leading-4 text-muted">{plural(s.total, 'line', 'lines')}</Text>
@@ -319,7 +320,7 @@ function Chapters({ find, setFind, close }: { find: string; setFind: (s: string)
               <View className="flex-1">
                 <ProgressBar done={s.validated} waiting={s.translated + s.ai} total={s.total} />
               </View>
-              <Text className={`w-11 text-right font-sans text-sm font-semibold leading-5 ${v === 100 ? 'text-success' : 'text-muted'}`}>{`${v}%`}</Text>
+              <Text className={`w-11 text-right font-sans text-sm font-semibold leading-5 ${v === 100 ? 'text-progress-text-validated' : 'text-muted'}`}>{`${v}%`}</Text>
             </Pressable>
           )
         })}
@@ -346,6 +347,10 @@ function FileMenu({ close, go, onReading }: { close: (then?: () => void) => void
   const noDraft = why(store, 'draftAI') ?? (emptyInFile.length === 0 ? 'Every line already has a translation.' : undefined)
   return (
     <>
+      {/* Reading view first (q313): the first thing you see when the sheet opens */}
+      <Group>
+        <Row icon={BookOpen} title="Reading view" sub="The whole chapter as one page" onPress={() => close(onReading)} />
+      </Group>
       <Group label="Editor tools">
         <SwitchRow icon={WandSparkles} title="Draft as you read" value={s.draftAsYouRead} onChange={(v) => store.updateSettings({ draftAsYouRead: v })} />
         <Row icon={ListChecks} title="Check file" sub="Empty lines, numbers, repeated words, spelling" next onPress={() => close(() => router.push('/check'))} />
@@ -353,7 +358,6 @@ function FileMenu({ close, go, onReading }: { close: (then?: () => void) => void
       <Group label="Run on this file">
         <Row icon={Sparkles} title="Draft next batch" right={plural(Math.min(10, emptyInFile.length), 'line', 'lines')} disabledWhy={noDraft} onPress={() => draft(emptyInFile.slice(0, 10).map((l) => l.id))} />
         <Row icon={Sparkles} title="Draft all (review required)" disabledWhy={noDraft} onPress={() => draft(emptyInFile.map((l) => l.id))} />
-        <Row icon={SquareCheck} title="Batch validate text…" disabledWhy={why(store, 'validate') ?? 'Select lines, then Validate in the bar at the bottom.'} />
       </Group>
       <Group label="View & navigate">
         <Row icon={Settings} title="Editor settings" next onPress={() => go('settings')} />
@@ -371,7 +375,6 @@ function FileMenu({ close, go, onReading }: { close: (then?: () => void) => void
               : undefined
           }
         />
-        <Row icon={BookOpen} title="Reading view" onPress={() => close(onReading)} />
       </Group>
       <Group label="This file">
         <Row icon={Info} title="File details" sub={`${file.sourceLanguage} → ${file.targetLanguage}`} />
@@ -392,10 +395,6 @@ function EditorSettings() {
   const store = useProject()
   const s = store.settings
   const set = (patch: Partial<PhoneSettings>) => store.updateSettings(patch)
-  const cycle = <K extends 'keyTerms' | 'footnotes' | 'textDirection'>(key: K, values: readonly PhoneSettings[K][]) => {
-    const i = values.indexOf(s[key])
-    set({ [key]: values[(i + 1) % values.length] } as Partial<PhoneSettings>)
-  }
   const switches: [keyof PhoneSettings, string][] = [
     ['lineNumbers', 'Line numbers'],
     ['lineLabels', 'Line labels'],
@@ -430,9 +429,9 @@ function EditorSettings() {
         ))}
       </Group>
       <Group label="Choices">
-        <Row icon={Tag} title="Key terms" right={s.keyTerms} onPress={() => cycle('keyTerms', ['Focused line', 'All lines', 'Off'])} />
-        <Row icon={Flag} title="Footnotes" right={s.footnotes} onPress={() => cycle('footnotes', ['Hidden', 'Shown'])} />
-        <Row icon={ArrowLeftRight} title="Text direction" right={s.textDirection} onPress={() => cycle('textDirection', ['Automatic', 'Left to right', 'Right to left'])} />
+        <DropdownRow icon={Tag} title="Key terms" value={s.keyTerms} options={(['Focused line', 'All lines', 'Off'] as const).map((k) => ({ key: k, label: k }))} onChange={(k) => set({ keyTerms: k })} />
+        <DropdownRow icon={Flag} title="Footnotes" value={s.footnotes} options={(['Hidden', 'Shown'] as const).map((k) => ({ key: k, label: k }))} onChange={(k) => set({ footnotes: k })} />
+        <DropdownRow icon={ArrowLeftRight} title="Text direction" value={s.textDirection} options={(['Automatic', 'Left to right', 'Right to left'] as const).map((k) => ({ key: k, label: k }))} onChange={(k) => set({ textDirection: k })} />
       </Group>
     </>
   )

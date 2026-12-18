@@ -183,8 +183,8 @@ export function buildModel(
   // heights from the approved "in between" mock-up (phone-notes-1212, #tl), in points: each lane keeps its height
   if (!opts.hidden.includes('lines')) rows.push({ id: 'lines', kind: 'lines', name: 'Lines', h: 42 })
   if (!opts.hidden.includes('dub')) rows.push({ id: 'dub', kind: 'audio', name: opts.targetName, h: 64 })
-  if (hasSrc && !opts.hidden.includes('src')) rows.push({ id: 'src', kind: 'audio', name: opts.sourceName ?? 'Original', h: 44 })
-  if (opts.film && !opts.hidden.includes('film')) rows.push({ id: 'film', kind: 'film', name: 'Film pictures', h: 32 })
+  if (hasSrc && !opts.hidden.includes('src')) rows.push({ id: 'src', kind: 'audio', name: opts.sourceName ?? 'Source audio', h: 44 })
+  if (opts.film && !opts.hidden.includes('film')) rows.push({ id: 'film', kind: 'film', name: 'Film', h: 32 })
   const clips: ModelClip[] = []
   const peaked = (t: Take) => opts.peaksFor(t)
   for (const s of L.st) {

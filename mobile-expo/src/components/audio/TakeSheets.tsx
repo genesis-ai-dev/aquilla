@@ -5,9 +5,9 @@
 
 import type { BottomSheetRef } from 'heroui-native'
 import { Button, Tabs, TextField, Input } from 'heroui-native'
-import { AudioLines, BookMarked, Check, CheckCheck, CircleAlert, Headphones, Bell, ArrowRightToLine, Lock, Mic, Pause, Pencil, Play, Scissors, Sparkles, TextQuote, Timer, Trash2, TriangleAlert, Upload, UserCheck, WandSparkles } from 'lucide-react-native'
+import { AudioLines, BookMarked, Check, CheckCheck, CircleAlert, Headphones, Bell, ArrowRightToLine, Lock, Mic, Pause, Pencil, Play, Scissors, Timer, Trash2, TriangleAlert, Upload } from 'lucide-react-native'
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react'
-import { Text, View } from 'react-native'
+import { Pressable, Text, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { playEdits, playedLength, type Countdown, type Take } from '../../data/audio'
 import { lineRef } from '../../data/types'
@@ -15,10 +15,11 @@ import { player, usePlayback } from '../../platform/audio'
 import { useAudio, useProject, useSession } from '../../state/app'
 import { Icon } from '../Icon'
 import { Group, Hint, Row, SwitchRow } from '../rows'
-import { Sheet, SheetText, useSteps } from '../Sheet'
+import { Sheet, SheetText, StepSheets, useSteps } from '../Sheet'
 import { notify } from '../toast'
 import { useAudioColors } from './colors'
 import { Wave } from './Wave'
+import { holdMenu } from '../hold'
 
 export type TakeSheetsHandle = {
   takes(lineId: string): void
@@ -79,19 +80,22 @@ export const TakeSheets = forwardRef<TakeSheetsHandle, { onNewTake?: () => void;
     },
   }))
   const close = () => void sheet.current?.dismiss()
-  const back = steps.isRoot ? undefined : steps.back
-  switch (steps.step) {
+  // Each next step opens as a sheet on top (q301)
+  const render = (step: typeof steps.step, ref: SheetRef) => {
+  switch (step) {
     case 'takes':
-      return <TakesStep sheetRef={sheet} lineId={lineId} onTake={(id) => { setTakeId(id); steps.go('take') }} onNewTake={() => { close(); onNewTake?.() }} onUpload={() => { close(); onUpload?.() }} />
+      return <TakesStep sheetRef={ref} lineId={lineId} onTake={(id) => { setTakeId(id); steps.go('take') }} onNewTake={() => { close(); onNewTake?.() }} onUpload={() => { close(); onUpload?.() }} />
     case 'take':
-      return <TakeStep sheetRef={sheet} takeId={takeId} onBack={back} onRename={() => steps.go('rename')} close={close} />
+      return <TakeStep sheetRef={ref} takeId={takeId} onRename={() => steps.go('rename')} close={close} />
     case 'rename':
-      return <RenameStep sheetRef={sheet} takeId={takeId} onBack={steps.back} />
+      return <RenameStep sheetRef={ref} takeId={takeId} onBack={steps.back} />
     case 'settings':
-      return <SettingsStep sheetRef={sheet} locked={locked} />
+      return <SettingsStep sheetRef={ref} locked={locked} />
     case 'track':
-      return <TrackStep sheetRef={sheet} lineId={lineId} close={close} />
+      return <TrackStep sheetRef={ref} lineId={lineId} close={close} />
   }
+  }
+  return <StepSheets steps={steps} sheetRef={sheet} render={render} />
 })
 
 type SheetRef = React.RefObject<BottomSheetRef | null>
@@ -116,7 +120,7 @@ function TakesStep({ sheetRef, lineId, onTake, onNewTake, onUpload }: { sheetRef
           <>
             <Button className="flex-[1.6] bg-audio" onPress={onNewTake}>
               <Icon icon={Mic} size={18} tone="audio-foreground" />
-              <Button.Label>New take</Button.Label>
+              <Button.Label>Record</Button.Label>
             </Button>
             <Button className="flex-1" variant="secondary" onPress={onUpload}>
               <Icon icon={Upload} size={18} tone="foreground" />
@@ -143,12 +147,18 @@ function TakeCard({ take, plays, onMenu }: { take: Take; plays: boolean; onMenu:
   const play = usePlayTake(take)
   const approved = audio.isApproved(take)
   const mine = audio.approvedByMe(take)
-  const who = take.by === 'ai' ? 'AI voice' : (store.person(take.by)?.name ?? take.by)
+  const who = take.by === 'ai' ? 'Generated voice' : (store.person(take.by)?.name ?? take.by)
   const line = store.line(take.lineId)
   const textChanged = take.textWhenRecorded !== undefined && line && take.textWhenRecorded !== line.target
   const send = audio.sendState(take.id)
   return (
-    <View className="gap-2 px-4 py-3">
+    // Hold the card for its menu (q302: long-press, no ⋯ on rows)
+    <Pressable
+      onLongPress={onMenu}
+      accessibilityHint="Hold for this take's options"
+      {...holdMenu(onMenu)}
+      className="gap-2 px-4 py-3"
+    >
       <View className="flex-row items-center gap-3">
         <Button isIconOnly variant="secondary" accessibilityLabel={play.isPlaying ? 'Pause' : 'Play'} onPress={play.toggle}>
           <Icon icon={play.isPlaying ? Pause : Play} size={18} tone="foreground" />
@@ -184,9 +194,6 @@ function TakeCard({ take, plays, onMenu }: { take: Take; plays: boolean; onMenu:
             {mine ? 'Mine' : 'Approve'}
           </Button>
         ) : null}
-        <Button size="sm" variant="ghost" onPress={onMenu}>
-          More
-        </Button>
       </View>
       {take.refused ? (
         <View className="flex-row items-center gap-2">
@@ -200,10 +207,10 @@ function TakeCard({ take, plays, onMenu }: { take: Take; plays: boolean; onMenu:
       {textChanged ? (
         <View className="flex-row items-center gap-2">
           <Icon icon={TriangleAlert} size={16} tone="warning" />
-          <Text className="font-sans text-sm leading-5 text-warning">Text changed since this was recorded</Text>
+          <Text className="font-sans text-sm leading-5 text-warning">Text changed</Text>
         </View>
       ) : null}
-    </View>
+    </Pressable>
   )
 }
 
@@ -221,9 +228,8 @@ function TakeStep({ sheetRef, takeId, onBack, onRename, close }: { sheetRef: She
       </Sheet>
     )
   }
-  const who = take.by === 'ai' ? 'AI voice' : (store.person(take.by)?.name ?? take.by)
+  const who = take.by === 'ai' ? 'Generated voice' : (store.person(take.by)?.name ?? take.by)
   const plays = audio.playing(take.lineId)?.id === take.id
-  const later = (what: string) => () => notify(`${what} runs on the server and comes with the AI and Voices work.`)
   const mine = audio.approvedByMe(take)
   return (
     <Sheet sheetRef={sheetRef} detents={[0.7, 1]} title={take.name} sub={`${who} · ${shortDate(take.at)} · ${playedLength(take).toFixed(1)} s`} onBack={onBack}>
@@ -239,7 +245,7 @@ function TakeStep({ sheetRef, takeId, onBack, onRename, close }: { sheetRef: She
         {audio.canRecord ? (
           <Row
             icon={Check}
-            title={plays ? 'This take plays' : 'Use this take'}
+            title={plays ? 'Active take' : 'Use this take'}
             sub={plays ? 'It is the one heard for the line' : 'Make it the one that plays'}
             onPress={
               plays
@@ -255,7 +261,7 @@ function TakeStep({ sheetRef, takeId, onBack, onRename, close }: { sheetRef: She
         {audio.canApprove ? (
           <Row
             icon={CheckCheck}
-            title={mine ? 'Take back my approval' : 'Approve'}
+            title={mine ? 'Remove my approval' : 'Approve this take'}
             onPress={() => {
               const why = mine ? undefined : audio.whyNotApprove(take)
               if (why) notify(why)
@@ -266,7 +272,7 @@ function TakeStep({ sheetRef, takeId, onBack, onRename, close }: { sheetRef: She
         ) : null}
         <Row
           icon={Scissors}
-          title="Trim, cut and volume"
+          title="Edit in the Station"
           sub={audio.canRecord ? 'Edit this take' : 'Listen only'}
           next
           onPress={() => {
@@ -274,16 +280,12 @@ function TakeStep({ sheetRef, takeId, onBack, onRename, close }: { sheetRef: She
             router.push({ pathname: '/station/[takeId]', params: { takeId: take.id } })
           }}
         />
-        {audio.canRecord ? <Row icon={Pencil} title="Rename" next onPress={onRename} /> : null}
-      </Group>
-      <Group label="Does it say the text?">
-        <Row icon={TextQuote} title="Not checked yet" sub="Each kept take is checked against the text once it reaches the server" />
+        {audio.canRecord ? <Row icon={Pencil} title="Rename…" onPress={onRename} /> : null}
       </Group>
       {audio.canRecord ? (
         <Group label="More">
-          <Row icon={Sparkles} title="Make the AI voice again" onPress={later('Making the AI voice again')} />
-          <Row icon={WandSparkles} title="Change into another voice" onPress={later('Changing the voice')} />
-          <Row icon={AudioLines} title="Remove background noise" sub="Adds a cleaned copy; the original stays" onPress={later('Removing noise')} />
+          {/* Making the AI voice again, changing the voice, removing noise and training a voice are hidden until the
+              phone can run them (q315) */}
           <Row
             icon={BookMarked}
             title="Keep in the Library"
@@ -296,7 +298,6 @@ function TakeStep({ sheetRef, takeId, onBack, onRename, close }: { sheetRef: She
               }
             }}
           />
-          {take.by !== 'ai' ? <Row icon={UserCheck} title="Train a voice from this" onPress={later('Training a voice')} /> : null}
           <Row
             icon={Trash2}
             tone="danger"
@@ -353,11 +354,11 @@ function SettingsStep({ sheetRef, locked }: { sheetRef: SheetRef; locked: boolea
   const s = audio.settings
   const set = (p: Parameters<typeof audio.setSettings>[0]) => audio.setSettings(p)
   return (
-    <Sheet sheetRef={sheetRef} title="Recording settings" sub={session.isSignedIn && session.server.kind === 'http' ? 'Yours, on every device' : 'Yours, on this phone'}>
+    <Sheet sheetRef={sheetRef} title="Recorder settings" sub={session.isSignedIn && session.server.kind === 'http' ? 'Yours, on every device' : 'Yours, on this phone'}>
       <View className="gap-2">
         <View className="flex-row items-center gap-2 px-1">
           <Icon icon={Timer} size={18} />
-          <Text className="font-sans text-base leading-6 text-foreground">Countdown before it records</Text>
+          <Text className="font-sans text-base leading-6 text-foreground">Countdown</Text>
         </View>
         <Tabs value={s.countdown} onValueChange={(v) => set({ countdown: v as Countdown })}>
           <Tabs.List className="w-full">
@@ -371,8 +372,8 @@ function SettingsStep({ sheetRef, locked }: { sheetRef: SheetRef; locked: boolea
         </Tabs>
       </View>
       <Group>
-        <SwitchRow icon={Bell} title="Beep on each number" sub={s.countdown === 'off' ? 'Countdown is off' : 'A soft tick'} value={s.countBeep} onChange={(v) => set({ countBeep: v })} />
-        <SwitchRow icon={ArrowRightToLine} title="Next line after Save" value={s.nextAfterKeep} onChange={(v) => set({ nextAfterKeep: v })} />
+        <SwitchRow icon={Bell} title="Countdown beep" sub={s.countdown === 'off' ? 'Countdown is off' : 'A soft tick'} value={s.countBeep} onChange={(v) => set({ countBeep: v })} />
+        <SwitchRow icon={ArrowRightToLine} title="Move on after saving a recording" value={s.nextAfterKeep} onChange={(v) => set({ nextAfterKeep: v })} />
         <SwitchRow
           icon={Headphones}
           title="Full quality (WAV)"

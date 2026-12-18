@@ -7,7 +7,7 @@
 
 import { LegendList } from '@legendapp/list/react-native'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
-import { Button, Card, Checkbox, SearchField, Tabs } from 'heroui-native'
+import { Button, Card, SearchField, Tabs } from 'heroui-native'
 import { BookMarked, BookOpen, ChevronDown, Replace as ReplaceIcon, TextSearch } from 'lucide-react-native'
 import { useEffect, useMemo, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
@@ -20,6 +20,7 @@ import { useApp, useSession, useUi } from '../state/app'
 import { fileTitle } from '../data/types'
 import { scopeLines, type SearchScope } from '../data/searchScope'
 import { showChapter } from '../state/open'
+import { Tick } from '../components/choice'
 
 const PAGE = 50
 type Tab = 'search' | 'passages' | 'replace' | 'bible'
@@ -271,7 +272,7 @@ export default function SearchPage() {
 function CheckWord({ label, on, onChange }: { label: string; on: boolean; onChange: (v: boolean) => void }) {
   return (
     <Pressable onPress={() => onChange(!on)} className="h-11 flex-row items-center gap-2" accessibilityRole="checkbox" accessibilityState={{ checked: on }}>
-      <Checkbox isSelected={on} onSelectedChange={onChange} />
+      <Tick on={on} />
       <Text className="font-sans text-sm leading-5 text-foreground">{label}</Text>
     </Pressable>
   )
@@ -311,7 +312,7 @@ function ResultCard({ r, onPress, ticked }: { r: SearchResult | Replacement; onP
         <View className="flex-row items-center gap-1.5">
           <Text className="font-sans text-sm font-semibold leading-5 text-accent">{r.ref}</Text>
           {field ? <Text className="flex-1 font-sans text-xs leading-4 text-muted">{field}</Text> : <View className="flex-1" />}
-          {ticked !== undefined ? <Checkbox isSelected={ticked} onSelectedChange={onPress} /> : null}
+          {ticked !== undefined ? <Tick on={ticked} onChange={() => onPress()} /> : null}
         </View>
         <Runs runs={r.runs} />
       </Card>

@@ -7,6 +7,7 @@
 //       GET /api/v2/orgs/:id/groups (teams)
 //       GET/PUT /api/v2/orgs/:id/settings (versioned), POST …/settings/:slug/reset-project-overrides
 //       PATCH /api/v2/orgs/:id (rename, owners), DELETE /api/v2/projects/:id/archive (restore, owners)
+//       PUT/DELETE /api/v2/orgs/:id/image (q307: the organization's own picture, Owners and Admins)
 //   - SampleOrg keeps the same things on the phone for the sample.
 
 import { request } from './net'
@@ -49,8 +50,43 @@ export interface OrgApi {
   saveSettings(orgId: string, settings: Record<string, unknown>, version: number): Promise<OrgSettings>
   resetOverrides(orgId: string, key: string): Promise<void>
   rename(orgId: string, name: string): Promise<void>
+  /** q307: the organization's picture (PNG, JPEG or WebP, up to ORG_IMAGE_MAX_BYTES). Answers its new imageUrl, a full URL. */
+  setImage(orgId: string, image: { bytes: Uint8Array; type: string; name: string }): Promise<string>
+  /** Back to the organization's coloured letters. */
+  removeImage(orgId: string): Promise<void>
   leave(orgId: string): Promise<void>
   restoreProject(projectId: string): Promise<void>
+}
+
+/** The identity server's cap on an organization picture (auth-worker MAX_ORG_IMAGE_BYTES). */
+export const ORG_IMAGE_MAX_BYTES = 2 * 1024 * 1024
+export const ORG_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp']
+
+/**
+ * A multipart/form-data body with one file field, as bytes, so the upload goes through `request` (its timeout, its
+ * error messages) like every other call; the website sends the same thing from a FormData.
+ */
+export function multipartFile(field: string, file: { bytes: Uint8Array; type: string; name: string }): { body: Uint8Array; contentType: string } {
+  const boundary = `----aquilla${Math.random().toString(16).slice(2)}${Date.now().toString(16)}`
+  const safeName = file.name.replace(/["\r\n\\]/g, '_') || 'image'
+  const enc = new TextEncoder()
+  const head = enc.encode(`--${boundary}\r\nContent-Disposition: form-data; name="${field}"; filename="${safeName}"\r\nContent-Type: ${file.type}\r\n\r\n`)
+  const tail = enc.encode(`\r\n--${boundary}--\r\n`)
+  const body = new Uint8Array(head.length + file.bytes.length + tail.length)
+  body.set(head, 0)
+  body.set(file.bytes, head.length)
+  body.set(tail, head.length + file.bytes.length)
+  return { body, contentType: `multipart/form-data; boundary=${boundary}` }
+}
+
+/** The identity server's refusals of a picture, in words (its codes, like permission_denied, mean nothing to people). */
+function imageError(e: unknown): unknown {
+  if (!(e instanceof ServerError) || e.status === undefined) return e
+  if (e.status === 415) return new ServerError('Choose a PNG, JPEG or WebP picture.', 'refused', 415)
+  if (e.status === 413) return new ServerError('That picture is over 2 MB. Choose a smaller one.', 'refused', 413)
+  if (e.status === 403) return new ServerError('Only the organization’s Owners and Admins change its picture.', 'refused', 403)
+  if (e.status === 400 || e.status >= 500) return new ServerError('The picture couldn’t be saved. Try again, or try another picture.', 'refused', e.status)
+  return e
 }
 
 /** The org settings the phone shows, and the slugs the server takes to reset projects that changed them. */
@@ -186,6 +222,33 @@ export class HttpOrg implements OrgApi {
     await this.req(`/api/v2/orgs/${orgId}`, { method: 'PATCH', body: { name } })
   }
 
+  async setImage(orgId: string, image: { bytes: Uint8Array; type: string; name: string }) {
+    const { body, contentType } = multipartFile('file', image)
+    try {
+      const r = await request<{ imageUrl: string }>(`${this.identityBase}/api/v2/orgs/${orgId}/image`, {
+        token: this.token(),
+        method: 'PUT',
+        headers: { 'Content-Type': contentType },
+        rawBody: body,
+        retries: 0,
+        // A slow or metered connection still gets 2 MB through
+        timeoutMs: 90_000,
+      })
+      const path = r.data.imageUrl
+      return /^https?:\/\//.test(path) ? path : `${this.identityBase}${path}`
+    } catch (e) {
+      throw imageError(e)
+    }
+  }
+
+  async removeImage(orgId: string) {
+    try {
+      await this.req(`/api/v2/orgs/${orgId}/image`, { method: 'DELETE' })
+    } catch (e) {
+      throw imageError(e)
+    }
+  }
+
   async leave(orgId: string) {
     await this.req(`/api/v2/orgs/${orgId}/members/me`, { method: 'DELETE' })
   }
@@ -261,6 +324,13 @@ export class SampleOrg implements OrgApi {
     this.store.overrides = { ...this.store.overrides, [key]: 0 }
   }
   async rename() {
+    await this.wait()
+  }
+  async setImage(): Promise<string> {
+    await this.wait()
+    throw new ServerError('The sample organization keeps its letters.', 'refused', 400)
+  }
+  async removeImage() {
     await this.wait()
   }
   async leave() {

@@ -8,14 +8,14 @@
 //     bar against the line's window in the film;
 //   - "Takes N" and the takes (play, the waveform, name, approve, use this take, delete);
 //   - and, fixed at the bottom in the thumb zone: Record (Stop while recording, Cancel during the count-in; Retake and
-//     Save after a take), with Generate voice and Upload above it while idle.
+//     Save after a take), with Upload above it while idle (Generate voice hidden until it works, q315).
 // Every take is a file on the phone first and uploads later, so recording works offline.
 
 import { readable } from '../../data/footnotes'
-import { bibleFont } from '../../components/bibleFont'
+import { useBibleType } from '../../components/bibleFont'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Button, Dialog } from 'heroui-native'
-import { Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Cloud, Info, Layers, Lock, Maximize2, Mic, MicOff, Pause, Pencil, Play, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles, Square, Trash2, Upload } from 'lucide-react-native'
+import { Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Cloud, Info, Layers, Lock, Maximize2, Mic, MicOff, Pause, Pencil, Play, RefreshCw, RotateCcw, SlidersHorizontal, Square, Trash2, Upload } from 'lucide-react-native'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { BackHandler, Pressable, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -47,6 +47,7 @@ export default function RecordPage() {
 }
 
 function Recorder() {
+  const bible = useBibleType()
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const c = useAudioColors()
@@ -190,7 +191,6 @@ function Recorder() {
       notify('That file couldn’t be read as audio.')
     }
   }
-  const generate = () => notify('Making an AI voice take is part of the Voices and Library work; it opens here when that is built.')
   const listenBack = () => {
     if (!got) return
     if (reviewing) player.pause()
@@ -325,12 +325,7 @@ function Recorder() {
         <View className="gap-2">
           {R.phase === 'idle' ? (
             <View className="flex-row gap-2">
-              {hasTarget ? (
-                <Button size="sm" variant="outline" className="flex-1" onPress={generate}>
-                  <Icon icon={Sparkles} size={16} tone="muted" />
-                  <Button.Label>Generate voice</Button.Label>
-                </Button>
-              ) : null}
+              {/* Generate voice is hidden until the phone can make an AI voice take (q315) */}
               <Button size="sm" variant="outline" className="flex-1" onPress={() => void upload()}>
                 <Icon icon={Upload} size={16} tone="muted" />
                 <Button.Label>Upload</Button.Label>
@@ -407,7 +402,7 @@ function Recorder() {
         {showSource ? (
           <View className="px-4 pb-2 pt-3">
             <Text className="font-sans text-xs font-medium uppercase leading-4 text-muted">Source</Text>
-            <Text className="mt-0.5 font-serif text-[15px] leading-6 text-slate" numberOfLines={5}>
+            <Text className="mt-0.5 font-serif text-[15px] text-slate" style={[{ lineHeight: bible.line(24) }, bible.font(line.source, 'regular')]} numberOfLines={5}>
               {line.source || '—'}
             </Text>
           </View>
@@ -419,7 +414,7 @@ function Recorder() {
               <Text className="font-sans text-xs font-medium uppercase leading-4 text-muted">Read aloud</Text>
             </Pressable>
             {store.can('editTranslation') && hasTarget ? (
-              <Pressable accessibilityRole="button" accessibilityLabel="Edit the translation" onPress={editLine} className="h-8 w-8 items-center justify-center">
+              <Pressable accessibilityRole="button" accessibilityLabel="Edit this text" onPress={editLine} className="h-8 w-8 items-center justify-center">
                 <Icon icon={Pencil} size={15} />
               </Pressable>
             ) : null}
@@ -431,7 +426,7 @@ function Recorder() {
             ) : null}
           </View>
           {hasTarget ? (
-            <Text className="mb-3 mt-1 font-serif-text text-foreground" style={[{ fontSize: readSize, lineHeight: Math.round(readSize * 1.4) }, bibleFont(line.target)]}>
+            <Text className="mb-3 mt-1 font-serif-text text-foreground" style={[{ fontSize: readSize, lineHeight: bible.line(Math.round(readSize * 1.4)) }, bible.font(line.target)]}>
               {readable(line.target, false)}
             </Text>
           ) : (
@@ -457,7 +452,7 @@ function Recorder() {
           <Text className="font-sans text-sm font-semibold leading-5 text-foreground">Takes</Text>
           <Text className="font-mono text-sm leading-5 text-muted">{` ${takes.length}`}</Text>
           <View className="flex-1" />
-          <Pressable accessibilityRole="button" accessibilityLabel="Every take of this line" onPress={() => !busy && sheets.current?.takes(line.id)} className="h-10 w-10 items-center justify-center">
+          <Pressable accessibilityRole="button" accessibilityLabel="Show all takes" onPress={() => !busy && sheets.current?.takes(line.id)} className="h-10 w-10 items-center justify-center">
             <Icon icon={Layers} size={18} />
           </Pressable>
           {audioStore.tracks.length > 1 && canRecord ? (
@@ -473,7 +468,7 @@ function Recorder() {
             <Text className="font-mono text-[10px] leading-4 text-muted">{settings.wav ? 'WAV' : 'COMPRESSED'}</Text>
           </View>
           {canRecord ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Recording settings" onPress={() => sheets.current?.settings(!!got)} className="h-10 w-10 items-center justify-center">
+            <Pressable accessibilityRole="button" accessibilityLabel="Recorder settings" onPress={() => sheets.current?.settings(!!got)} className="h-10 w-10 items-center justify-center">
               <Icon icon={SlidersHorizontal} size={18} />
             </Pressable>
           ) : null}
@@ -497,7 +492,7 @@ function Recorder() {
         <Dialog.Portal>
           <Dialog.Overlay />
           <Dialog.Content>
-            <Dialog.Title>Unsaved take</Dialog.Title>
+            <Dialog.Title>Keep this take?</Dialog.Title>
             <Dialog.Description>{`${ref}, ${(trim[1] - trim[0]).toFixed(1)} s, not saved yet. Discarding it can’t be undone.`}</Dialog.Description>
             <View className="mt-4 flex-row gap-3">
               <Button
@@ -510,7 +505,7 @@ function Recorder() {
                   go?.()
                 }}
               >
-                Discard
+                Throw it away
               </Button>
               <Button
                 className="flex-1"
@@ -616,7 +611,7 @@ function TakeRow({ take, plays, onMenu }: { take: Take; plays: boolean; onMenu: 
         <Text className="font-sans text-xs leading-4 text-muted">{`${playedLength(take).toFixed(1)}s`}</Text>
         {send === 'refused' ? <Icon icon={CircleAlert} size={14} tone="danger" /> : send !== 'sent' ? <Icon icon={Cloud} size={14} /> : null}
       </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel={mine ? 'Take back my approval' : 'Approve'} onPress={approve} className="h-12 w-10 items-center justify-center">
+      <Pressable accessibilityRole="button" accessibilityLabel={mine ? 'Remove my approval' : 'Approve this take'} onPress={approve} className="h-12 w-10 items-center justify-center">
         <Icon icon={CheckCheck} size={18} tone={approved ? 'success' : 'muted'} />
       </Pressable>
       {!plays && audio.canRecord ? (

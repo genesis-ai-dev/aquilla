@@ -33,7 +33,7 @@ export function useSetupRights(fileId: string) {
   const projectId = session.media?.projectId ?? ''
   const trackEditing = admin.setting<boolean>(projectId, 'allowTrackEditing', true) !== false
   const noServer = !session.media ? 'Tracks and the film are set on a computer with this server.' : undefined
-  const names = noServer ?? (rank >= ROLE.MAINTAINER ? undefined : 'Track names and colours are set by Maintainers.')
+  const names = noServer ?? (rank >= ROLE.MAINTAINER ? undefined : 'Track names and colors are set by Maintainers.')
   const structure = names ?? (trackEditing ? undefined : 'This project doesn’t allow adding, moving or removing tracks. A Maintainer can turn on track editing in Project settings.')
   const film = noServer ?? (rank >= ROLE.PROJECT_LEAD ? undefined : 'The film is linked by Project leads and up.')
   const lines = noServer ?? (store.can('importSource') ? undefined : store.whyNot('importSource'))
@@ -135,7 +135,7 @@ export function TrackEditStep({ sheetRef, fileId, timed, trackId, onBack }: { sh
       footer={
         rights.names ? undefined : (
           <Button className="flex-1" isDisabled={!!problem || name === track.name || busy} onPress={() => void send([{ trackId: track.id, patch: { name } }], `Renamed to “${name}”.`)}>
-            Save the name
+            Save
           </Button>
         )
       }
@@ -146,12 +146,12 @@ export function TrackEditStep({ sheetRef, fileId, timed, trackId, onBack }: { sh
         </Group>
       ) : (
         <TextField>
-          <Input value={name} onChangeText={setName} placeholder="Track name" returnKeyType="done" className="font-sans" />
+          <Input value={name} onChangeText={setName} placeholder="Name" returnKeyType="done" className="font-sans" />
         </TextField>
       )}
       {why || (name !== track.name && problem) ? <Text className="font-sans text-sm leading-5 text-danger">{why ?? problem}</Text> : null}
       {colourable(track) ? (
-        <Group label="Colour">
+        <Group label="Color">
           {TRACK_COLORS.map((c) => (
             <Row
               key={c.id}
@@ -168,21 +168,21 @@ export function TrackEditStep({ sheetRef, fileId, timed, trackId, onBack }: { sh
           ))}
         </Group>
       ) : (
-        <Group label="Colour">
-          <Row icon={Palette} title="Colour" disabledWhy="Only recording tracks have a colour." />
+        <Group label="Color">
+          <Row icon={Palette} title="Color" disabledWhy="Only recording tracks have a color." />
         </Group>
       )}
       {track.kind !== 'folder' ? (
         <Group label="Folder">
           {track.groupId ? (
-            <Row icon={FolderOutput} title="Take it out of the folder" disabledWhy={rights.structure} onPress={() => !busy && void send([{ trackId: track.id, patch: { groupId: null, order: orderAfter(tracks, null) } }], 'Taken out of the folder.')} />
+            <Row icon={FolderOutput} title="Take out of folder" disabledWhy={rights.structure} onPress={() => !busy && void send([{ trackId: track.id, patch: { groupId: null, order: orderAfter(tracks, null) } }], 'Taken out of the folder.')} />
           ) : null}
           {folders
             .filter((f) => f.id !== track.groupId)
             .map((f) => (
-              <Row key={f.id} icon={FolderInput} title={`Move into ${f.name}`} disabledWhy={rights.structure} onPress={() => !busy && void send([{ trackId: track.id, patch: { groupId: f.id, order: orderAfter(tracks, f.id) } }], `Moved into ${f.name}.`)} />
+              <Row key={f.id} icon={FolderInput} title={`Move to ${f.name}`} disabledWhy={rights.structure} onPress={() => !busy && void send([{ trackId: track.id, patch: { groupId: f.id, order: orderAfter(tracks, f.id) } }], `Moved into ${f.name}.`)} />
             ))}
-          {folders.length === 0 && !track.groupId ? <Row icon={FolderInput} title="Move into a folder" disabledWhy={rights.structure ?? 'There are no folders yet. Add one in Tracks.'} /> : null}
+          {folders.length === 0 && !track.groupId ? <Row icon={FolderInput} title="Move to a folder" disabledWhy={rights.structure ?? 'There are no folders yet. Add one in Tracks.'} /> : null}
         </Group>
       ) : null}
       {added ? (
@@ -190,7 +190,7 @@ export function TrackEditStep({ sheetRef, fileId, timed, trackId, onBack }: { sh
           <Row
             icon={Trash2}
             tone="danger"
-            title={track.kind === 'folder' ? 'Remove the folder' : 'Remove this track'}
+            title={track.kind === 'folder' ? 'Delete folder' : 'Delete track'}
             sub={track.kind === 'folder' ? 'Its tracks stay, outside it' : 'Its recordings are removed on a computer'}
             disabledWhy={rights.structure ?? (track.kind === 'audio' ? 'A track with recordings is removed on a computer, where you can see what goes with it.' : undefined)}
             onPress={() =>
@@ -240,15 +240,15 @@ export function AddTrackStep({ sheetRef, fileId, timed, onBack }: { sheetRef: Sh
       onBack={onBack}
       footer={
         <Button className="flex-1" isDisabled={!!problem || !!rights.structure || busy} onPress={() => void add()}>
-          Add the track
+          Add track
         </Button>
       }
     >
       <TextField>
-        <Input value={name} onChangeText={setName} placeholder="Track name" returnKeyType="done" className="font-sans" />
+        <Input value={name} onChangeText={setName} placeholder="Name" returnKeyType="done" className="font-sans" />
       </TextField>
       {why || problem || rights.structure ? <Text className="font-sans text-sm leading-5 text-danger">{why ?? problem ?? rights.structure}</Text> : null}
-      <Group label="Its clips line up with">
+      <Group label="Line it up with">
         {lineTracks.map((t) => (
           <Row key={t.id} title={t.name} trailing={follows === t.id ? <Icon icon={Check} tone="accent" /> : undefined} onPress={() => setFollows(t.id)} />
         ))}
@@ -283,7 +283,7 @@ export function FilmStep({ sheetRef, fileId, onBack }: { sheetRef: SheetRef; fil
   return (
     <Sheet
       sheetRef={sheetRef}
-      title={current ? 'Change or remove the film' : 'Add a film'}
+      title={current ? 'Change the linked film' : 'Link a film'}
       sub="Playback only, for timing and recording"
       onBack={onBack}
       footer={
@@ -295,7 +295,7 @@ export function FilmStep({ sheetRef, fileId, onBack }: { sheetRef: SheetRef; fil
               </Button>
             ) : null}
             <Button className="flex-1" isDisabled={!!problem || url.trim() === current || busy} onPress={() => void set(url.trim())}>
-              {current ? 'Use this film' : 'Link the film'}
+              Save
             </Button>
           </>
         )
@@ -308,7 +308,7 @@ export function FilmStep({ sheetRef, fileId, onBack }: { sheetRef: SheetRef; fil
       ) : null}
       {rights.film ? (
         <Group>
-          <Row icon={LinkIcon} title={current ? 'Change the film' : 'Link a film'} disabledWhy={rights.film} />
+          <Row icon={LinkIcon} title={current ? 'Change film' : 'Link a film'} disabledWhy={rights.film} />
         </Group>
       ) : (
         <TextField>

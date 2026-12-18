@@ -5,17 +5,17 @@
 // and the step's button stays above the keyboard. Changes to who can get in need a connection and say so.
 // Logic as the NitroUI app's PeopleScreen and its sheets.
 
-import { PersonAvatar } from '../../../components/Avatar'
+import { OrgAvatar, PersonAvatar } from '../../../components/Avatar'
 import * as Clipboard from 'expo-clipboard'
 import { Stack, useLocalSearchParams } from 'expo-router'
-import { Button, Checkbox, ListGroup, type BottomSheetRef } from 'heroui-native'
+import { Button, ListGroup, type BottomSheetRef } from 'heroui-native'
 import { Ban, Building2, Calendar, ChevronDown, Copy, Eye, KeyRound, Languages, Layers, Link2, LogOut, Mail, Share as ShareIcon, ShieldCheck, Trash2, User, UserPlus } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { Pressable, Share, Text, View } from 'react-native'
 import { Icon } from '../../../components/Icon'
 import { Group, Hint, Row } from '../../../components/rows'
-import { Sheet, useSteps } from '../../../components/Sheet'
-import { ago, day, displayName, Field, roleChoice, SearchBox, SettingsPage, useChoice, useMyRole } from '../../../components/settings/parts'
+import { Sheet, StepSheets, useSteps } from '../../../components/Sheet'
+import { ago, day, displayName, DropdownRow, Field, roleChoice, SearchBox, SettingsPage, useChoice, useMyRole } from '../../../components/settings/parts'
 import { notify } from '../../../components/toast'
 import { inviteUrl, pinLinkUrl, type Member } from '../../../data/admin'
 import type { Grant } from '../../../data/manage'
@@ -23,6 +23,8 @@ import { invalidate, useLoad } from '../../../components/settings/useLoad'
 import { atLeast, ROLE_LINE, ROLE_NAME, ROLE_ORDER } from '../../../data/server'
 import type { Role } from '../../../data/types'
 import { useAdmin, useSession } from '../../../state/app'
+import { Tick } from '../../../components/choice'
+import { RowsSkeleton } from '../../../components/Skeletons'
 
 type Step = 'member' | 'languages' | 'add' | 'newInvite' | 'invite' | 'newPin' | 'pin'
 
@@ -41,8 +43,9 @@ export default function Members() {
   const x = admin.project(projectId)
   const project = session.projectById(projectId)
   useEffect(() => {
-    void admin.load(projectId, { invites: lead })
-  }, [admin, projectId, lead])
+    // Asks again when the connection comes back (a page opened offline would otherwise wait forever)
+    if (session.canReach) void admin.load(projectId, { invites: lead })
+  }, [admin, projectId, lead, session.canReach])
   const members = (x.members ?? []).filter((m) => (only === 'everyone' || m.role === only) && (!q || `${m.username} ${m.email ?? ''}`.toLowerCase().includes(q.toLowerCase())))
   const notLead = `Project leads and above. You are ${ROLE_NAME[mine].toLowerCase()} here.`
   const open = (step: Step, extra: { userId?: string; token?: string } = {}) => {
@@ -89,8 +92,10 @@ export default function Members() {
         />
       </Group>
       {x.membersError ? <Hint>{x.membersError}</Hint> : null}
-      {!x.members && admin.loading.has(projectId) ? <Hint>Getting the people in this project…</Hint> : null}
-      {!x.members && !admin.loading.has(projectId) && !x.membersError ? <Hint>{session.canReach ? 'No people loaded yet.' : 'Offline: the list shows once this phone has been online here.'}</Hint> : null}
+      {/* Rows shaped like people until the list comes; never "no people" before it has */}
+      {admin.error && !x.members ? <Hint>{admin.error}</Hint> : null}
+      {!x.members && !x.membersError && !admin.error && session.canReach ? <RowsSkeleton rows={4} /> : null}
+      {!x.members && !x.membersError && !session.canReach ? <Hint>Offline: the list shows once this phone has been online here.</Hint> : null}
       {members.length ? (
         <ListGroup>
           {members.map((m) => {
@@ -149,7 +154,7 @@ export default function Members() {
   )
 }
 
-/** The one sheet for a member and for adding people and links, in nested steps. */
+/** The sheets for a member and for adding people and links: each next step opens as a sheet on top (q301). */
 function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React.RefObject<BottomSheetRef | null>; projectId: string; initial: { step: Step; userId?: string; token?: string }; onRole: (m: Member) => void }) {
   const session = useSession()
   const admin = useAdmin()
@@ -168,7 +173,8 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
   const lead = atLeast(mine, 'project_lead')
   const x = admin.project(projectId)
   const orgId = session.projectById(projectId)?.orgId
-  const asked = steps.step === 'member' || steps.step === 'languages'
+  const projectOrg = session.orgs.find((o) => o.id === orgId)
+  const asked = steps.stack.includes('member') || steps.stack.includes('languages')
   const memberLanes = useLoad(`member-lanes:${projectId}:${asked && lead ? (userId ?? '') : ''}`, () => (asked && lead && userId ? session.server.manage.memberLanes(projectId, userId) : Promise.resolve(undefined)))
   const access = useLoad(`person-access:${orgId ?? ''}:${asked && lead ? (userId ?? '') : ''}`, () => (asked && lead && userId && orgId ? session.server.manage.personAccess(orgId, userId) : Promise.resolve(undefined)))
   // Each opening starts at the step the page asked for
@@ -209,12 +215,13 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
     )
   }
 
+  const render = (step: Step, ref: React.RefObject<BottomSheetRef | null>) => {
   let title = ''
   let sub: string | undefined
   let footer: React.ReactNode
   let body: React.ReactNode
 
-  if (steps.step === 'member') {
+  if (step === 'member') {
     const m = x.members?.find((y) => y.userId === userId)
     title = m ? `${displayName(m.username)}${m.isMe ? ' (you)' : ''}` : 'Member'
     sub = m?.email
@@ -264,6 +271,7 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
                 <Row
                   key={`${g.grant.type}:${g.grant.id}`}
                   icon={g.grant.type === 'org' ? Building2 : g.grant.type === 'team' ? Layers : Languages}
+                  lead={g.grant.type === 'org' ? <OrgAvatar name={projectOrg?.name ?? g.path[g.path.length - 1]?.name ?? '?'} imageUrl={projectOrg?.imageUrl} personal={projectOrg?.personal} size="sm" /> : undefined}
                   title={g.path[g.path.length - 1]?.name ?? 'Access'}
                   sub={`${g.grant.type === 'org' ? 'The organization: every project in it' : g.grant.type === 'team' ? 'A team: its projects' : 'One language'} · ${ROLE_NAME[g.role]}`}
                   trailing={
@@ -289,7 +297,7 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
         </Button>
       ) : undefined
     }
-  } else if (steps.step === 'languages') {
+  } else if (step === 'languages') {
     const m = x.members?.find((y) => y.userId === userId)
     const lanes = memberLanes.data?.lanes ?? []
     const sel = laneSel ?? memberLanes.data?.laneIds ?? []
@@ -319,7 +327,7 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
             return (
               <Pressable key={l.id} accessibilityRole="checkbox" accessibilityState={{ checked: on }} onPress={() => flip(l.id)} className="min-h-12 flex-row items-center gap-3 px-4 py-2 active:opacity-70">
                 <View pointerEvents="none">
-                  <Checkbox isSelected={on} />
+                  <Tick on={on} />
                 </View>
                 <Text className="flex-1 font-sans text-base leading-6 text-foreground">{l.name}</Text>
               </Pressable>
@@ -336,7 +344,7 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
         {busy ? 'Saving…' : 'Save'}
       </Button>
     )
-  } else if (steps.step === 'add') {
+  } else if (step === 'add') {
     title = 'Add people'
     sub = 'Someone with an Aquilla account'
     const add = async () => {
@@ -363,7 +371,7 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
         {busy ? 'Adding…' : 'Add'}
       </Button>
     )
-  } else if (steps.step === 'newInvite') {
+  } else if (step === 'newInvite') {
     title = 'New invitation link'
     sub = 'Anyone who opens it joins with this role'
     const make = async () => {
@@ -378,7 +386,7 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
       <>
         <Group>
           <Row icon={ShieldCheck} title={`Role: ${ROLE_NAME[role]}`} sub={ROLE_LINE[role]} next onPress={() => pickRole('Role')} />
-          <Row icon={Calendar} title="Ends" right={ends.find((e) => e[1] === days)?.[0]} next onPress={() => choice.open({ title: 'The link ends', value: String(days), options: ends.map(([l, d]) => ({ key: String(d), label: l })) }, (k) => setDays(k === 'null' ? null : Number(k)))} />
+          <DropdownRow icon={Calendar} title="Ends" value={String(days)} options={ends.map(([l, d]) => ({ key: String(d), label: l }))} onChange={(k) => setDays(k === 'null' ? null : Number(k))} />
         </Group>
         <Field label="Only for this email (optional)" value={email} onChange={setEmail} keyboard="email-address" placeholder="name@example.org" />
         <Hint>With an email, only that person can use it, and the server sends it to them.</Hint>
@@ -389,7 +397,7 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
         {busy ? 'Making…' : 'Make the link'}
       </Button>
     )
-  } else if (steps.step === 'invite') {
+  } else if (step === 'invite') {
     const l = x.invites?.find((y) => y.token === token)
     title = 'Invitation link'
     sub = l ? `${ROLE_NAME[l.role]} · ${l.expiresAt ? `ends ${day(Date.parse(l.expiresAt))}` : 'never ends'}` : undefined
@@ -424,7 +432,7 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
         <Button.Label>Copy the link</Button.Label>
       </Button>
     ) : undefined
-  } else if (steps.step === 'newPin') {
+  } else if (step === 'newPin') {
     title = 'A link for one person'
     sub = 'Opens only this project, after a 4-digit PIN'
     const people = (x.members ?? []).filter((m) => !m.isMe)
@@ -496,10 +504,15 @@ function PeopleSheet({ sheetRef, projectId, initial, onRole }: { sheetRef: React
   }
 
   return (
+    <Sheet sheetRef={ref} title={title} sub={sub} footer={footer}>
+      {body}
+    </Sheet>
+  )
+  }
+
+  return (
     <>
-      <Sheet sheetRef={sheetRef} title={title} sub={sub} footer={footer} onBack={steps.isRoot ? undefined : steps.back}>
-        {body}
-      </Sheet>
+      <StepSheets steps={steps} sheetRef={sheetRef} render={render} />
       {choice.sheet}
     </>
   )

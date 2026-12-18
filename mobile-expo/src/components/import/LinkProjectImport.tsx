@@ -132,7 +132,7 @@ export function LinkProjectImport({ projectId, onBack }: { projectId: string; on
             >
               <Icon icon={FolderKanban} size={20} tone="accent" />
               <View className="min-w-0 flex-1">
-                <Text className="font-serif-strong text-base leading-6 text-foreground" numberOfLines={1}>
+                <Text className="font-sans text-base font-semibold leading-6 text-foreground" numberOfLines={1}>
                   {p.name}
                 </Text>
                 <Text className="font-sans text-sm leading-5 text-muted" numberOfLines={1}>

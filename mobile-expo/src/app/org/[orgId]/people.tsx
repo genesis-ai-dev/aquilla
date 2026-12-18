@@ -3,7 +3,7 @@
 // role and every project they're in), Give access (an email and a role, in a sheet with Send above the keyboard), and
 // the list as a spreadsheet. Changes need a connection and say so. Logic as the NitroUI app's OrgPeopleScreen.
 
-import { PersonAvatar } from '../../../components/Avatar'
+import { OrgAvatar, PersonAvatar } from '../../../components/Avatar'
 import { LegendList } from '@legendapp/list/react-native'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Button, ListGroup, type BottomSheetRef } from 'heroui-native'
@@ -22,6 +22,7 @@ import type { Grant, HistoryEntry } from '../../../data/manage'
 import { atLeast, ROLE_NAME } from '../../../data/server'
 import type { Role } from '../../../data/types'
 import { useSession } from '../../../state/app'
+import { RowsSkeleton } from '../../../components/Skeletons'
 
 export default function OrgPeople() {
   const { orgId } = useLocalSearchParams<{ orgId: string }>()
@@ -115,7 +116,15 @@ export default function OrgPeople() {
             </ListGroup>
           </View>
         )}
-        ListEmptyComponent={<Text className="px-4 py-2 font-sans text-sm leading-5 text-muted">{!members.data && members.loading ? 'Getting the members…' : 'Nobody matches.'}</Text>}
+        ListEmptyComponent={
+          !members.data && members.loading ? (
+            <View className="px-4">
+              <RowsSkeleton rows={4} />
+            </View>
+          ) : members.data ? (
+            <Text className="px-4 py-2 font-sans text-sm leading-5 text-muted">Nobody matches.</Text>
+          ) : null
+        }
       />
       {/* Give access sits in the thumb zone */}
       {canInvite ? (
@@ -207,6 +216,7 @@ function PersonSheet({ sheetRef, orgId, userId }: { sheetRef: React.RefObject<Bo
                 <Row
                   key={`${g.grant.type}:${g.grant.id}`}
                   icon={PLACE_ICON[g.grant.type]}
+                  lead={g.grant.type === 'org' && org ? <OrgAvatar name={org.name} imageUrl={org.imageUrl} personal={org.personal} size="sm" /> : undefined}
                   title={g.path[g.path.length - 1]?.name ?? 'Access'}
                   sub={`${ROLE_NAME[g.role]}${g.grantedBy ? ` · by ${displayName(g.grantedBy)}` : ''}${g.grantedAt ? `, ${day(Date.parse(g.grantedAt))}` : ''}`}
                   trailing={canEdit && !m.isMe ? <Button size="sm" variant="danger-soft" onPress={() => remove(g)}>Remove</Button> : undefined}

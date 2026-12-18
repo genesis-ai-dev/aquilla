@@ -18,7 +18,6 @@ import {
   ChevronDown,
   ChevronRight,
   CircleAlert,
-  Ellipsis,
   FileText,
   FolderInput,
   HardDriveDownload,
@@ -35,7 +34,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { Icon, IconBadge } from '../../components/Icon'
-import { ProgressBar, projectNumbers } from '../../components/ProgressBar'
+import { NumbersPending, ProgressBar, projectNumbers } from '../../components/ProgressBar'
 import { useRealRefresh } from '../../components/refresh'
 import { Group, Hint, Row, SwitchRow } from '../../components/rows'
 import { Sheet } from '../../components/Sheet'
@@ -51,6 +50,8 @@ import { plural } from '../../data/words'
 import { useChoice, useTextEdit } from '../../components/settings/parts'
 import { atLeast } from '../../data/server'
 import { useTextWork } from '../../state/textWork'
+import { holdMenu } from '../../components/hold'
+import { RowsSkeleton } from '../../components/Skeletons'
 
 type Item = { kind: 'group'; key: string; name: string; count: number; closed: boolean } | { kind: 'file'; key: string; fileId: string } | { kind: 'chapter'; key: string; fileId: string; chapterId: string }
 
@@ -86,7 +87,9 @@ export default function Project() {
     const mine = tw.fileGroup(id, fileId)
     return mine !== undefined ? mine || 'Files' : summaries.find((f) => f.id === fileId)?.group || 'Files'
   }
-  const nameOf = (fileId: string) => tw.fileName(id, fileId)
+  // A file leads with the name the computer shows first, its stored name (q318, Sam Dec 17), or the one given on this
+  // phone; the other name (the book in the translation, "Gohu") sits under it when it differs
+  const nameOf = (fileId: string) => tw.fileName(id, fileId) ?? summaries.find((f) => f.id === fileId)?.name
   const role = summary?.role ?? store?.me.role ?? 'viewer'
   const fileWhy = atLeast(role, 'contributor') ? undefined : `Contributors and up rename and group files. You are ${ROLE_NAME[role].toLowerCase()} here.`
   const renameFile = (fileId: string, now: string) =>
@@ -145,6 +148,14 @@ export default function Project() {
         </Card>
       ) : null}
       {store && files.length === 0 ? <Hint>This project has no files yet.</Hint> : null}
+      {/* The file list until the project is open on this phone (a download shows its own card) */}
+      {!store && (open.kind === 'none' || (open.kind === 'open' && open.projectId === id)) ? <RowsSkeleton rows={4} /> : null}
+      {/* Another project was opened over this page: its files come back with one tap, not an endless skeleton */}
+      {open.kind !== 'none' && open.projectId !== id ? (
+        <Button variant="secondary" onPress={() => void session.openProject(id)}>
+          Open this project’s files
+        </Button>
+      ) : null}
     </View>
   )
 
@@ -253,9 +264,15 @@ export default function Project() {
 function ProjectBars({ projectId }: { projectId: string }) {
   const session = useSession()
   const x = session.projectById(projectId)
+  const numbers = session.numbersOf(projectId)
+  // A project opened straight from Recent or a link asks for its numbers here
+  useEffect(() => {
+    if (numbers !== 'known' && session.canReach) void session.loadProgress(projectId)
+  }, [numbers === 'known', session.canReach, session, projectId])
   if (!x) return null
   const s = projectNumbers(session.filesOf(projectId))
   const pct = (a: number) => Math.round((a / Math.max(1, s.n)) * 100)
+  if (numbers !== 'known') return <NumbersPending state={numbers} bars={x.delivers === 'both' ? 2 : 1} offline={!session.canReach} />
   return (
     <View className="gap-1.5">
       {x.delivers !== 'audio' ? <ProgressBar done={s.v} waiting={s.t - s.v} total={s.n} /> : null}
@@ -341,6 +358,9 @@ function FileRow({ store, fileId, name, expanded, onOpen, onExpand, onMenu }: { 
   const st = store.fileState(fileId)
   const { v, n } = fileNumbers(store, fileId)
   const many = f.chapterIds.length > 1
+  const title = name ?? fileTitle(f)
+  // The other name, when it says something the title doesn't
+  const other = [fileTitle(f), f.book].find((n) => n && n.trim().toLowerCase() !== title.trim().toLowerCase())
   const sub =
     st.kind === 'loading'
       ? 'Getting its lines…'
@@ -348,14 +368,15 @@ function FileRow({ store, fileId, name, expanded, onOpen, onExpand, onMenu }: { 
         ? 'Lines come next · tap to get them now'
         : st.kind === 'failed'
           ? `${st.message} Tap to try again.`
-          : `${many ? `${f.chapterIds.length} chapters · ` : ''}${n ? Math.round((v / n) * 100) : 0}% validated`
+          : `${other ? `${other} · ` : ''}${many ? `${f.chapterIds.length} chapters · ` : ''}${n ? Math.round((v / n) * 100) : 0}% validated`
   return (
     <View className="mx-4 mb-2 flex-row items-center rounded-3xl bg-surface shadow-surface">
-      <Pressable accessibilityRole="button" onPress={onOpen} className="min-w-0 flex-1 flex-row items-center gap-3 py-3 pl-4 active:opacity-70">
+      <Pressable accessibilityRole="button" onPress={onOpen} onLongPress={onMenu} accessibilityHint="Hold for the file’s menu" {...holdMenu(onMenu)} className={`min-w-0 flex-1 flex-row items-center gap-3 rounded-3xl py-3 pl-4 active:bg-default ${many ? '' : 'pr-4'}`}>
         <IconBadge icon={FileText} tone="accent" size={40} />
         <View className="min-w-0 flex-1">
-          <Text className="font-serif-strong text-[19px] leading-7 text-foreground" numberOfLines={1}>
-            {name ?? fileTitle(f)}
+          {/* A long name wraps to a second line, then ends in … */}
+          <Text className="font-sans text-[19px] font-semibold leading-[26px] text-foreground" numberOfLines={2}>
+            {title}
           </Text>
           <Text className={`font-sans text-sm leading-5 ${st.kind === 'failed' ? 'text-warning' : 'text-muted'}`} numberOfLines={2}>
             {sub}
@@ -368,9 +389,6 @@ function FileRow({ store, fileId, name, expanded, onOpen, onExpand, onMenu }: { 
           <Icon icon={expanded ? ChevronDown : ChevronRight} />
         </Pressable>
       ) : null}
-      <Pressable accessibilityRole="button" accessibilityLabel="File menu" onPress={onMenu} className="mr-1 h-12 w-11 items-center justify-center">
-        <Icon icon={Ellipsis} />
-      </Pressable>
     </View>
   )
 }
@@ -380,10 +398,10 @@ function ChapterRow({ store, chapterId, onPress }: { store: ProjectStore; chapte
   const st = store.chapterStats(chapterId)
   return (
     <Pressable accessibilityRole="button" onPress={onPress} className="mx-4 mb-2 ml-12 min-h-12 flex-row items-center gap-3 rounded-2xl bg-surface px-4 active:opacity-70">
-      <Text className="min-w-0 flex-1 font-serif text-base leading-6 text-foreground" numberOfLines={1}>
+      <Text className="min-w-0 flex-1 font-sans text-base leading-6 text-foreground" numberOfLines={1}>
         {c.title}
       </Text>
-      <Text className={`font-sans text-sm leading-5 ${st.total && st.validated === st.total ? 'text-success' : 'text-muted'}`}>{`${st.validated}/${st.total}`}</Text>
+      <Text className={`font-sans text-sm leading-5 ${st.total && st.validated === st.total ? 'font-semibold text-progress-text-validated' : 'text-muted'}`}>{`${st.validated}/${st.total}`}</Text>
       <View className="w-14">
         <ProgressBar done={st.validated} waiting={0} total={st.total} />
       </View>

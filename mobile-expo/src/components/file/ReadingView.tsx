@@ -10,7 +10,7 @@
 //
 // Tap a verse: the full-screen editor (Done comes back here). Long-press a verse: the ⋯ of the text you're reading.
 
-import { bibleFont } from '../bibleFont'
+import { useBibleType } from '../bibleFont'
 import { LegendList } from '@legendapp/list/react-native'
 import { useRouter } from 'expo-router'
 import { Tabs } from 'heroui-native'
@@ -30,6 +30,7 @@ type Item = { kind: 'title' } | { kind: 'line'; line: Line; isFirstVerse: boolea
 
 export function ReadingView({ store, chapterId }: { store: ProjectStore; chapterId: string }) {
   useProject()
+  const bible = useBibleType()
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const lineSheet = useRef<LineSheetHandle>(null)
@@ -46,7 +47,7 @@ export function ReadingView({ store, chapterId }: { store: ProjectStore; chapter
   if (untranslated) items.push({ kind: 'note' })
 
   const textSize = 18 * scale
-  const textLine = Math.round(textSize * 1.6)
+  const textLine = bible.line(Math.round(textSize * 1.6))
 
   const renderLine = (l: Line, isFirstVerse: boolean) => {
     const isEmpty = translation && lineState(l) === 'empty'
@@ -57,7 +58,7 @@ export function ReadingView({ store, chapterId }: { store: ProjectStore; chapter
     if (l.kind === 'heading') {
       return (
         <Pressable accessibilityRole="button" onPress={open} onLongPress={menu} className="pb-2 pt-4">
-          <Text className={`font-serif-strong ${isEmpty ? 'italic text-muted' : 'text-foreground'}`} style={{ fontSize: 19 * scale, lineHeight: Math.round(19 * scale * 1.45) }}>
+          <Text className={`font-serif-strong ${isEmpty ? 'italic text-muted' : 'text-foreground'}`} style={[{ fontSize: 19 * scale, lineHeight: bible.line(Math.round(19 * scale * 1.45)) }, bible.font(text, 'strong')]}>
             {text}
           </Text>
         </Pressable>
@@ -67,10 +68,10 @@ export function ReadingView({ store, chapterId }: { store: ProjectStore; chapter
       const drop = 52 * scale
       return (
         <Pressable accessibilityRole="button" accessibilityHint="Opens the editor; hold for the line's options" onPress={open} onLongPress={menu} className="mb-0.5 flex-row gap-3">
-          <Text className="font-serif-strong text-accent" style={{ fontSize: drop, lineHeight: Math.round(drop * 1.05), marginTop: 2 }}>
+          <Text className="font-serif-strong text-accent" style={[{ fontSize: drop, lineHeight: Math.round(drop * 1.05), marginTop: 2 }, bible.font(undefined, 'strong')]}>
             {String(chapter.number)}
           </Text>
-          <Text className={`flex-1 font-serif-text ${textClass}`} style={[{ fontSize: textSize, lineHeight: textLine }, bibleFont(text)]}>
+          <Text className={`flex-1 font-serif-text ${textClass}`} style={[{ fontSize: textSize, lineHeight: textLine }, bible.font(text)]}>
             {text}
           </Text>
         </Pressable>
@@ -78,7 +79,7 @@ export function ReadingView({ store, chapterId }: { store: ProjectStore; chapter
     }
     return (
       <Pressable accessibilityRole="button" accessibilityHint="Opens the editor; hold for the line's options" onPress={open} onLongPress={menu} className="mb-0.5">
-        <Text className={`font-serif-text ${textClass}`} style={[{ fontSize: textSize, lineHeight: textLine }, bibleFont(text)]}>
+        <Text className={`font-serif-text ${textClass}`} style={[{ fontSize: textSize, lineHeight: textLine }, bible.font(text)]}>
           <Text className="font-sans font-semibold not-italic text-accent" style={{ fontSize: Math.round(12 * scale) }}>{`${l.verse ?? ''} `}</Text>
           {text}
         </Text>
@@ -106,7 +107,7 @@ export function ReadingView({ store, chapterId }: { store: ProjectStore; chapter
         keyExtractor={(it) => (it.kind === 'line' ? `${it.line.id}.${view}` : `${it.kind}.${view}`)}
         getItemType={(it) => it.kind}
         estimatedItemSize={80}
-        extraData={`${view}|${scale}|${store.getRevision()}`}
+        extraData={`${view}|${scale}|${bible.sans}|${store.getRevision()}`}
         contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 12, paddingBottom: insets.bottom + 28 }}
         renderItem={({ item }) =>
           item.kind === 'title' ? (

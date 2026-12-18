@@ -74,6 +74,29 @@ export async function readBytes(uri: string): Promise<Uint8Array | undefined> {
   }
 }
 
+/** A picked file's size in bytes, or undefined when this build can't tell (the picker doesn't always say). */
+export function fileSize(uri: string): number | undefined {
+  const fs = load<Fs>(() => require('expo-file-system'))
+  if (!fs) return undefined
+  try {
+    return new fs.File(uri).size ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Lets go of the copy the picker put in the cache folder, once it has been sent. Never throws. */
+export function dropPickedCopy(uri: string) {
+  const fs = load<Fs>(() => require('expo-file-system'))
+  if (!fs) return
+  try {
+    const f = new fs.File(uri)
+    if (f.exists) f.delete()
+  } catch {
+    // Only a cache copy: the phone clears its cache folder itself
+  }
+}
+
 /** A file path (no file:// scheme), for the native audio module that copies and uploads from paths. */
 export function pathOf(uri: string) {
   return decodeURI(uri.replace(/^file:\/\//, ''))

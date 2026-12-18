@@ -1,15 +1,16 @@
 'use no memo'
-// Project settings: one page in groups (General, Languages, Who can do what, Validation, AI, Linked to, Project) with
+// Project settings: one page in groups (General, Languages, Who can do what, Validation, AI, Linked to, Project: the
+// manager, the deadline on a date row (q303, q305), Archive) with
 // a search. Meeting Dec 14: no blue section links at the top, one short line per setting, no info buttons. Changes
 // save as they're made: on the phone first, with Undo, then one versioned write (Maintainers and up). Anyone else sees
 // every setting greyed with why. Set-ups done only on a computer show "Computer". Members are a row in General.
 
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
-import { ALargeSmall, Archive, AudioLines, BadgeCheck, BookMarked, BookOpen, Calendar, ChartColumn, FileUp, FlaskConical, GitBranch, Languages, LayoutGrid, Link2, MessageSquare, Mic, Pencil, Quote, Scissors, ShieldCheck, Smartphone, Sparkles, Users } from 'lucide-react-native'
+import { ALargeSmall, Archive, AudioLines, BadgeCheck, BookMarked, BookOpen, Calendar, ChartColumn, FileUp, FlaskConical, GitBranch, Languages, LayoutGrid, Link2, MessageSquare, Mic, Pencil, Quote, Scissors, ShieldCheck, Smartphone, Sparkles, User, Users } from 'lucide-react-native'
 import { useEffect, useState, type ReactElement } from 'react'
 import { Group, Hint, Row, SwitchRow } from '../../../components/rows'
-import { isoDay, useDatePick } from '../../../components/settings/DatePick'
-import { day, dayOf, SearchBox, SettingsPage, Stepper, useChoice, useMyRole, useTextEdit } from '../../../components/settings/parts'
+import { DateRow, monthsFromNow, useDatePick } from '../../../components/settings/DatePick'
+import { dayOf, displayName, DropdownRow, SearchBox, SettingsPage, Stepper, useChoice, useMyRole, useTextEdit } from '../../../components/settings/parts'
 import { usePeoplePick } from '../../../components/settings/PeoplePick'
 import { notify } from '../../../components/toast'
 import { agentModeOf, draftingOf, draftingWords, presetName } from '../../../data/agentSettings'
@@ -134,6 +135,34 @@ export default function ProjectSettings() {
   }
 
   const deadline = x.settings && 'deadline' in x.settings.settings ? (x.settings.settings.deadline as string | null) : (project?.deadline ?? null)
+  const saveDeadline = async (k: string | null) => {
+    const err = await admin.setDeadline(projectId, k)
+    notify(err ?? (k ? `Deadline ${dayOf(k)}.` : 'No deadline now.'))
+  }
+  /** The project manager (Maintainer and up, the server's rule): anyone in the project; they become at least a Project lead. */
+  const maintainerHere = !!project && atLeast(project.role, 'maintainer')
+  const pickManager = () => {
+    if (!maintainerHere) return notify(project?.managerName ? `${displayName(project.managerName)} manages this project. A Maintainer or Owner changes it.` : 'A Maintainer or Owner chooses the manager.')
+    const members = x.members ?? []
+    if (!members.length) return notify(session.canReach ? 'Getting the people in this project…' : 'The people show once this phone has been online here.')
+    const current = members.find((m) => m.username === project?.managerName)?.userId ?? 'none'
+    choice.open(
+      { title: 'Project manager', sub: 'They become at least a Project lead', value: current, options: [...members.map((m) => ({ key: m.userId, label: `${displayName(m.username)}${m.isMe ? ' (you)' : ''}`, sub: ROLE_NAME[m.role] })), { key: 'none', label: 'No manager' }] },
+      async (k) => {
+        if (k === current) return
+        if (!session.canReach) return notify('Choosing the manager needs a connection; nothing was changed.')
+        try {
+          await session.server.manage.setManager(projectId, k === 'none' ? null : k)
+          await session.refresh()
+          void admin.load(projectId)
+          const who = members.find((m) => m.userId === k)
+          notify(who ? `${displayName(who.username)} manages this project now.` : 'This project has no manager now.')
+        } catch (e) {
+          notify(e instanceof Error ? e.message : 'It didn’t change.')
+        }
+      },
+    )
+  }
   // Unset follows the organization's default; unset there too = no one adds or removes lines (the website's reading)
   const orgEditFloor = x.settings?.orgMediaDefaults?.cellEditingFloor
   const editFloor = get<Role | 'none' | 'commenter'>('cellEditingFloor', typeof orgEditFloor === 'string' ? (orgEditFloor as Role | 'none') : 'none')
@@ -176,14 +205,14 @@ export default function ProjectSettings() {
         ['Skip USFM front matter', <SwitchRow key="front" icon={FileUp} title="Skip USFM front matter" sub="When importing" disabledWhy={locked} value={get('importExcludeFrontMatter', false)} onChange={(v) => set('importExcludeFrontMatter', v, v ? 'Front matter is skipped on import.' : 'Front matter comes in on import.')} />],
         [
           'Split lines by',
-          <Row
+          <DropdownRow
             key="split"
             icon={Scissors}
             title="Split lines by"
-            right={get<string>('importCellUnit', 'sentence') === 'paragraph' ? 'Paragraph' : 'Sentence'}
-            next={!locked}
+            value={get<string>('importCellUnit', 'sentence') === 'paragraph' ? 'paragraph' : 'sentence'}
+            options={[{ key: 'sentence', label: 'Sentence' }, { key: 'paragraph', label: 'Paragraph' }]}
             disabledWhy={locked}
-            onPress={() => choice.open({ title: 'Split lines by', sub: 'When importing', value: get<string>('importCellUnit', 'sentence'), options: [{ key: 'sentence', label: 'Sentence' }, { key: 'paragraph', label: 'Paragraph' }] }, (k) => set('importCellUnit', k, `New imports split by ${k}.`))}
+            onChange={(k) => set('importCellUnit', k, `New imports split by ${k}.`)}
           />,
         ],
         ['Bible data', <SwitchRow key="bible" icon={BookMarked} title="Bible data" sub="Names, places, cross-references" disabledWhy={locked} value={get('bibleResourcesEnabled', true)} onChange={(v) => set('bibleResourcesEnabled', v, v ? 'Bible data on.' : 'Bible data off.')} />],
@@ -195,10 +224,10 @@ export default function ProjectSettings() {
         ...(langs ?? [{ id: 'src', role: 'source' as const, language: project?.sourceLanguage ?? '', name: '', archived: false }, { id: 'tgt', role: 'target' as const, language: project?.targetLanguage ?? '', name: '', archived: false }])
           .filter((l) => !l.archived)
           .map((l): [string, ReactElement] => [
-            l.role === 'source' ? 'Source' : 'Target',
+            l.role === 'source' ? 'Source' : 'Translation',
             <Row key={l.id} icon={Languages} title={l.role === 'source' ? 'Source' : 'Translation'} right={l.language || 'Not set'} next={!leadWhy && !!langs} disabledWhy={leadWhy ?? (langs ? undefined : online('Changing a language') ?? 'Getting the languages…')} onPress={() => editLane(l)} />,
           ]),
-        ['Add a language target', <Row key="addlang" icon={Languages} title="Add a translation language" next={!leadWhy} disabledWhy={leadWhy ?? online('Adding a language')} onPress={newLane} />],
+        ['Add a translation language', <Row key="addlang" icon={Languages} title="Add a translation language" next={!leadWhy} disabledWhy={leadWhy ?? online('Adding a language')} onPress={newLane} />],
       ],
     },
     {
@@ -253,27 +282,21 @@ export default function ProjectSettings() {
     {
       title: 'Project',
       rows: [
+        // The manager and the deadline live here, not on Overview (q305, Sam Dec 17; the website moves them too, its
+        // own ticket)
+        ['Project manager', <Row key="manager" icon={User} title="Project manager" right={project?.managerName ? displayName(project.managerName) : 'Not chosen'} next={maintainerHere} onPress={pickManager} />],
         [
           'Deadline',
-          <Row
+          <DateRow
             key="deadline"
             icon={Calendar}
             title="Deadline"
-            right={deadline ? dayOf(deadline) : 'None'}
-            next={!locked}
+            value={deadline}
             disabledWhy={locked}
-            onPress={() => {
-              const now = new Date()
-              const save = async (k: string | null) => {
-                const err = await admin.setDeadline(projectId, k)
-                notify(err ?? (k ? `Deadline ${dayOf(k)}.` : 'No deadline now.'))
-              }
-              const opts: [string, string | null][] = [['Pick a date…', 'pick'], ['None', null], ...[1, 3, 6, 12].map((m): [string, string] => { const d = new Date(now.getFullYear(), now.getMonth() + m, now.getDate()); return [`In ${m} month${m > 1 ? 's' : ''} (${day(d.getTime())})`, isoDay(d)] })]
-              choice.open({ title: 'Deadline', value: String(deadline), options: opts.map(([l, v]) => ({ key: String(v), label: l })) }, (k) => {
-                if (k === 'pick') datePick.open(deadline, (iso) => void save(iso))
-                else void save(k === 'null' ? null : k)
-              })
-            }}
+            onOpen={() => datePick.open(deadline, (iso) => void saveDeadline(iso))}
+            onClear={() => void saveDeadline(null)}
+            quick={monthsFromNow([1, 3, 6, 12])}
+            onQuick={(d) => void saveDeadline(d)}
           />,
         ],
         ['Archive project', <Row key="archive" icon={Archive} tone="danger" title="Archive project" sub="Read-only, off everyone’s Home" disabledWhy={canWrite ? undefined : 'A project’s Maintainers and Owners archive it.'} onPress={archive} />],

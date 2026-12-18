@@ -14,11 +14,11 @@
 // Approve & apply, or Turn down.
 // The ask field and Send sit at the bottom, above the keyboard. Every list is a LegendList.
 
-import { bibleFont } from '../bibleFont'
+import { useBibleType } from '../bibleFont'
 import { LegendList } from '@legendapp/list/react-native'
 import * as Clipboard from 'expo-clipboard'
 import { useRouter } from 'expo-router'
-import { Button, Card, Input, Radio, RadioGroup, Separator, Tabs, TextField, useThemeColor, type BottomSheetRef } from 'heroui-native'
+import { Button, Card, Input, Separator, Tabs, TextField, useThemeColor, type BottomSheetRef } from 'heroui-native'
 import {
   ArrowRight,
   Brain,
@@ -40,7 +40,6 @@ import {
   RotateCcw,
   Send,
   SlidersHorizontal,
-  Smartphone,
   Sparkles,
   Square,
   User,
@@ -62,7 +61,8 @@ import { useAdmin, useApp, useProject, useUi } from '../../state/app'
 import { CloseButton } from '../CloseButton'
 import { Icon, IconBadge } from '../Icon'
 import { Group, GroupLabel, Hint, Row, SwitchRow } from '../rows'
-import { Sheet, useSteps } from '../Sheet'
+import { Sheet, StepSheets, useSteps } from '../Sheet'
+import { CheckList } from '../choice'
 import { notify } from '../toast'
 
 type Tab = 'chat' | 'document' | 'memory'
@@ -305,7 +305,7 @@ function Intro({ starters, onAsk }: { starters: string[]; onAsk: (q: string) => 
     <View className="px-1 pt-4">
       <View className="flex-row items-center gap-3">
         <IconBadge icon={Sparkles} tone="ai" size={44} />
-        <Text className="flex-1 font-serif-strong text-[24px] leading-[34px] text-foreground">{`Ask about ${store.project.name}`}</Text>
+        <Text className="flex-1 font-sans text-[24px] font-semibold leading-8 text-foreground">{`Ask about ${store.project.name}`}</Text>
       </View>
       <Pressable onPress={() => setWhy((w) => !w)} className="mb-4 mt-2" accessibilityRole="button">
         <Text className="font-sans text-sm leading-5 text-muted">It suggests; you decide.</Text>
@@ -576,6 +576,7 @@ function ChangesetCardView({ msgId }: { msgId: string }) {
 /** Another wording for a person's line: their words as they are, first; the agent's below, each with Use this. */
 function WordingCard({ msgId }: { msgId: string }) {
   const store = useProject()
+  const bible = useBibleType()
   const agent = useAgent(store)
   const m = agent.msgs.find((x) => x.id === msgId)
   const card = m?.card
@@ -591,7 +592,7 @@ function WordingCard({ msgId }: { msgId: string }) {
       <Text className="font-sans text-base font-semibold leading-6 text-foreground">{`${shortRef(ch, line)}: other wordings`}</Text>
       <View className="rounded-2xl bg-surface shadow-surface p-3">
         <Text className="font-sans text-xs leading-4 text-muted">{`${who}’s words, as they are`}</Text>
-        <Text className="mt-1 font-serif-text text-[17px] leading-7 text-foreground" style={bibleFont(card.current)}>{card.current}</Text>
+        <Text className="mt-1 font-serif-text text-[17px] text-foreground" style={[{ lineHeight: bible.line(28) }, bible.font(card.current)]}>{card.current}</Text>
       </View>
       {changed ? (
         <View className="gap-1.5">
@@ -639,6 +640,7 @@ function WordingCard({ msgId }: { msgId: string }) {
  */
 function DraftCards({ drafts, onShowLine }: { drafts: Line[]; onShowLine: (lineId: string) => void }) {
   const store = useProject()
+  const bible = useBibleType()
   const router = useRouter()
   const [shown, setShown] = useState(5)
   const clean = drafts.filter((l) => !finding(l))
@@ -665,8 +667,8 @@ function DraftCards({ drafts, onShowLine }: { drafts: Line[]; onShowLine: (lineI
               <Icon icon={Sparkles} size={15} tone="accent" />
               <Text className="flex-1 font-sans text-sm font-medium leading-5 text-accent" numberOfLines={1}>{`Draft · ${titleRef(ch, l)}`}</Text>
             </View>
-            <Text className="font-sans text-sm leading-5 text-muted" numberOfLines={2}>{l.source}</Text>
-            <Text className="font-sans text-base leading-6 text-foreground">{l.target}</Text>
+            <Text className="font-serif text-sm text-muted" style={[{ lineHeight: bible.line(20) }, bible.font(l.source, 'regular')]} numberOfLines={2}>{l.source}</Text>
+            <Text className="font-serif-text text-base text-foreground" style={[{ lineHeight: bible.line(24) }, bible.font(l.target)]}>{l.target}</Text>
             {f ? (
               <View className="flex-row items-center gap-1.5">
                 <Icon icon={CircleAlert} size={15} tone="warning" />
@@ -831,39 +833,23 @@ function AgentMenu({ sheetRef }: { sheetRef: React.RefObject<BottomSheetRef | nu
   const router = useRouter()
   const close = () => void sheetRef.current?.dismiss()
   const askedThisWeek = agent.state.chats.flatMap((c) => c.msgs).filter((m) => m.who === 'me' && m.at > Date.now() - 7 * 86_400_000).length
-  const onBack = steps.isRoot ? undefined : steps.back
-
-  if (steps.step === 'chats')
+  const render = (step: MenuStep, ref: React.RefObject<BottomSheetRef | null>) => {
+  if (step === 'chats')
     return (
-      <Sheet sheetRef={sheetRef} title="Past chats" sub="On this phone" onBack={onBack} onDismissed={() => steps.reset()} detents={[0.6, 1]}>
-        <Group>
-          <RadioGroup
-            value={agent.state.current}
-            onValueChange={(id) => {
-              agent.openChat(id)
-              close()
-            }}
-            className="gap-0 px-4 py-3"
-          >
-            {agent.state.chats.map((c, i) => (
-              <View key={c.id}>
-                {i > 0 ? <Separator className="my-3" /> : null}
-                <RadioGroup.Item value={c.id}>
-                  <View className="flex-1">
-                    <Text className="font-sans text-base leading-6 text-foreground" numberOfLines={1}>{c.title}</Text>
-                    <Text className="font-sans text-sm leading-5 text-muted">{`${c.msgs.length} message${c.msgs.length === 1 ? '' : 's'} · ${new Date(c.at).toDateString().slice(4, 10)}`}</Text>
-                  </View>
-                  <Radio />
-                </RadioGroup.Item>
-              </View>
-            ))}
-          </RadioGroup>
-        </Group>
+      <Sheet sheetRef={ref} title="Past chats" sub="On this phone" detents={[0.6, 1]}>
+        <CheckList
+          value={agent.state.current}
+          options={agent.state.chats.map((c) => ({ key: c.id, label: c.title, sub: `${c.msgs.length} message${c.msgs.length === 1 ? '' : 's'} · ${new Date(c.at).toDateString().slice(4, 10)}` }))}
+          onChange={(id) => {
+            agent.openChat(id)
+            close()
+          }}
+        />
       </Sheet>
     )
 
   return (
-    <Sheet sheetRef={sheetRef} title="Agent" sub={store.project.name} onDismissed={() => steps.reset()} detents={[0.6, 1]}>
+    <Sheet sheetRef={ref} title="Agent" sub={store.project.name} detents={[0.6, 1]}>
       <Group>
         <Row
           icon={Plus}
@@ -924,8 +910,9 @@ function AgentMenu({ sheetRef }: { sheetRef: React.RefObject<BottomSheetRef | nu
           }}
         />
         <Row icon={Gauge} title="Asked this week, on this phone" right={String(askedThisWeek)} />
-        <Row icon={Smartphone} title="AI on this phone, offline" disabledWhy="Not on phones: the models are 1 to 4 GB. Offline, questions wait on the phone and are answered when the connection is back." />
       </Group>
     </Sheet>
   )
+  }
+  return <StepSheets steps={steps} sheetRef={sheetRef} render={render} />
 }

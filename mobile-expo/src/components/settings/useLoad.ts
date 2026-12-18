@@ -25,7 +25,8 @@ export function keepValue(key: string, v: unknown) {
 export function useLoad<T>(key: string, load: () => Promise<T>) {
   const session = useSession()
   const [, bump] = useState(0)
-  const [state, setState] = useState<{ loading: boolean; error?: string }>({ loading: false })
+  // Loading from the first draw when nothing is kept yet, so a page never says "nobody" before it asked
+  const [state, setState] = useState<{ loading: boolean; error?: string }>(() => ({ loading: !kept.has(key) }))
   const reload = () => {
     if (!session.canReach) return setState({ loading: false, error: kept.has(key) ? undefined : 'Offline: this shows when you’re back online.' })
     setState({ loading: true })

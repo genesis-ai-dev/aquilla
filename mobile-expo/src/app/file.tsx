@@ -15,13 +15,15 @@ import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-rou
 import { Button, Spinner, Tabs } from 'heroui-native'
 import { AudioWaveform, Bot, Captions, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, EyeOff, History, Pencil, Search, Sparkles } from 'lucide-react-native'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { BackHandler, Pressable, Text, View } from 'react-native'
+import { BackHandler, Keyboard, KeyboardAvoidingView, Pressable, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AgentView } from '../components/agent/AgentView'
 import { CardActionsContext, LineCard, type CardActions, type CardData } from '../components/file/LineCard'
 import { copyLines, plural } from '../components/file/copy'
 import { FileSheets, type FileSheetsHandle } from '../components/file/FileSheets'
 import { LineSheet, type LineSheetHandle } from '../components/file/LineSheet'
+import { InPlaceSession } from '../components/file/InPlace'
+import { InPlaceHub, type InPlaceActions } from '../components/file/inPlaceHub'
 import { TranscribeView } from '../components/audio/TranscribeView'
 import { ReadingView } from '../components/file/ReadingView'
 import { Icon } from '../components/Icon'
@@ -107,6 +109,25 @@ function File({ initialMode }: { initialMode: Mode }) {
   const file = store.file(ui.fileId)
   const settings = store.settings
   const selecting = ui.selection !== undefined
+  // q324: the one line written in place on its card (undefined: none). The session beside the list holds it.
+  const [inPlace, setInPlace] = useState<string | undefined>()
+  const hub = useRef<InPlaceHub>(null)
+  if (!hub.current) hub.current = new InPlaceHub()
+  const endInPlace = useCallback(() => {
+    Keyboard.dismiss()
+    setInPlace(undefined)
+  }, [])
+  // Before anything else takes the line (an editor, the recorder, a line menu's action): save and let go now, so the
+  // card's later cleanup can't release a hold the next screen has taken
+  const leaveInPlace = useCallback(() => {
+    if (!hub.current?.e) return
+    hub.current.e.release()
+    setInPlace(undefined)
+  }, [])
+  // Another chapter, mode, Select or the reading view: the card closes (its words are saved as it goes)
+  useEffect(() => {
+    setInPlace(undefined)
+  }, [ui.chapterId, mode, selecting, reading])
 
   // Live: the others see which file the phone has open
   useEffect(() => {
@@ -117,6 +138,10 @@ function File({ initialMode }: { initialMode: Mode }) {
   useFocusEffect(
     useCallback(() => {
       const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        if (hub.current?.e) {
+          endInPlace()
+          return true
+        }
         if (uiStore.get().selection) {
           uiStore.stopSelecting()
           return true
@@ -128,13 +153,18 @@ function File({ initialMode }: { initialMode: Mode }) {
         return false
       })
       return () => sub.remove()
-    }, [uiStore, reading]),
+    }, [uiStore, reading, endInPlace]),
   )
 
   const actions = useMemo<CardActions>(
     () => ({
-      open: (lineId) => router.push({ pathname: '/editor/[lineId]', params: { lineId } }),
-      menu: (lineId, half) => lineSheet.current?.open(lineId, half),
+      // q324: a tap writes in place on the card; the full-screen editor is its expand button and the line's menu
+      open: (lineId) => setInPlace(lineId),
+      menu: (lineId, half) => {
+        // the words held on a card written in place save first, so the sheet acts on them
+        hub.current?.flush()
+        lineSheet.current?.open(lineId, half)
+      },
       toggleValidation: (lineId) => {
         const r = store.toggleValidation(lineId)
         const line = store.line(lineId)
@@ -142,11 +172,20 @@ function File({ initialMode }: { initialMode: Mode }) {
         report(r, r.ok && r.validated ? `Validated ${ref}` : `Removed my validation of ${ref}`, () => store.undo())
       },
       draft: (lineId) => report(store.draftWithAI([lineId], 'empty-only'), 'AI drafted this line. Check it, then validate.', () => store.undo()),
-      comments: (lineId) => lineSheet.current?.open(lineId, 'comments'),
-      history: (lineId) => lineSheet.current?.open(lineId, 'history'),
+      comments: (lineId) => {
+        hub.current?.flush()
+        lineSheet.current?.open(lineId, 'comments')
+      },
+      history: (lineId) => {
+        hub.current?.flush()
+        lineSheet.current?.open(lineId, 'history')
+      },
       tick: (lineId) => uiStore.toggleTick(lineId),
       audio: (lineId, what) => {
-        if (what === 'record') return router.push({ pathname: '/record/[lineId]', params: { lineId } })
+        if (what === 'record') {
+          leaveInPlace()
+          return router.push({ pathname: '/record/[lineId]', params: { lineId } })
+        }
         // a card's play: this line's take, straight away, through Listen's queue (one line only), so the slim
         // player shows it and Open Listen goes on from there
         const listen = app.listen
@@ -154,15 +193,18 @@ function File({ initialMode }: { initialMode: Mode }) {
         else if (listen?.isPlaying(lineId)) listen.toggle()
         else void listen?.play(lineId, { playOn: false })
       },
+      inPlace: hub.current ?? undefined,
     }),
-    [router, store, uiStore, app, session],
+    [router, store, uiStore, app, session, leaveInPlace],
   )
 
   // The rows: the chapter's hero, a start card for an untouched chapter, the lines (hidden runs folded), the end
   const all = store.chapterLines(chapter.id, true)
   const items: Item[] = [{ kind: 'hero', key: `hero:${chapter.id}` }]
   const verses = all.filter((l) => l.kind === 'verse')
-  if (verses.length > 0 && verses.every((l) => lineState(l) === 'empty')) items.push({ kind: 'start', key: `start:${chapter.id}`, firstLineId: verses[0]?.id, firstRef: `${chapter.number}:${verses[0]?.verse ?? 1}` })
+  // the start card writes the first verse that has a card on screen
+  const firstShown = verses.find((l) => !l.isHidden || settings.showHiddenLines) ?? verses[0]
+  if (verses.length > 0 && verses.every((l) => lineState(l) === 'empty')) items.push({ kind: 'start', key: `start:${chapter.id}`, firstLineId: firstShown?.id, firstRef: `${chapter.number}:${firstShown?.verse ?? 1}` })
   let hiddenRun: string[] = []
   const flushHidden = () => {
     if (hiddenRun.length > 0) items.push({ kind: 'hidden', key: `hidden:${hiddenRun[0]}`, count: hiddenRun.length })
@@ -211,6 +253,46 @@ function File({ initialMode }: { initialMode: Mode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal?.nonce])
 
+  // The line written in place lost its card (hidden, removed): close it, so no bar is left with nothing to type into
+  const inPlaceShown = !inPlace || items.some((x) => x.key === inPlace)
+  useEffect(() => {
+    if (!inPlaceShown) setInPlace(undefined)
+  }, [inPlaceShown])
+  // Keep the card written in place just above the keyboard (after it comes up, and as the line grows)
+  const scrollTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(scrollTimer.current), [])
+  const showInPlace = () => {
+    const at = items.findIndex((x) => x.key === inPlace)
+    clearTimeout(scrollTimer.current)
+    if (at >= 0) scrollTimer.current = setTimeout(() => void list.current?.scrollToIndex({ index: at, animated: true, viewPosition: 1 }), 60)
+  }
+  const showInPlaceRef = useRef(showInPlace)
+  showInPlaceRef.current = showInPlace
+  useEffect(() => {
+    if (!inPlace) return
+    showInPlaceRef.current()
+    const sub = Keyboard.addListener('keyboardDidShow', () => showInPlaceRef.current())
+    return () => sub.remove()
+  }, [inPlace])
+  const inPlaceActions: InPlaceActions = {
+    done: endInPlace,
+    expand: () => {
+      const lineId = hub.current?.e?.lineId
+      if (!lineId) return
+      // save and let the line go first, so the full-screen editor holds it with the same words
+      hub.current?.e?.release()
+      setInPlace(undefined)
+      router.push({ pathname: '/editor/[lineId]', params: { lineId } })
+    },
+    next: () => {
+      const lines = store.chapterLines(chapter.id)
+      const next = lines[lines.findIndex((l) => l.id === inPlace) + 1]
+      if (next) setInPlace(next.id)
+      else endInPlace()
+    },
+    grew: () => showInPlaceRef.current(),
+  }
+
   const ids = file.chapterIds
   const at = ids.indexOf(chapter.id)
   const step = (delta: number) => {
@@ -239,7 +321,7 @@ function File({ initialMode }: { initialMode: Mode }) {
         <Icon icon={ChevronLeft} size={26} tone="foreground" />
       </Pressable>
       <View className="min-w-0 flex-1">
-        <Text className="font-serif-strong text-[20px] leading-7 text-foreground" numberOfLines={1}>
+        <Text className="font-sans text-[20px] font-semibold leading-7 text-foreground" numberOfLines={1}>
           {reading ? `Reading ${chapter.title}` : chapter.title}
         </Text>
         <Text className="font-sans text-sm leading-5 text-muted" numberOfLines={1}>
@@ -260,7 +342,9 @@ function File({ initialMode }: { initialMode: Mode }) {
 
   return (
     <CardActionsContext.Provider value={actions}>
-      <View className="flex-1 bg-background" style={{ paddingTop: insets.top }}>
+      {/* The phone draws edge to edge, so the window doesn't shrink for the keyboard: while a card is written in
+          place the page makes room itself, and the bar sits on the keyboard */}
+      <KeyboardAvoidingView behavior="padding" enabled={!!inPlace} className="flex-1 bg-background" style={{ paddingTop: insets.top }}>
         <Stack.Screen options={{ headerShown: false }} />
         {header}
         {selecting || reading ? null : (
@@ -275,11 +359,14 @@ function File({ initialMode }: { initialMode: Mode }) {
             >
               <Tabs.List className="w-full">
                 <Tabs.Indicator />
+                {/* Four equal slots that never change size, each with its icon over its name (q312): only the
+                    indicator moves, so it can't chase a tab that grows as it is picked (the old morph went wrong
+                    on Transcribe, the longest name) */}
                 {MODES.map((m) => (
-                  <Tabs.Trigger key={m.key} value={m.key} className={m.key === mode ? 'flex-[1.8]' : 'flex-1'} accessibilityLabel={m.label}>
-                    <View className="flex-row items-center gap-1.5">
+                  <Tabs.Trigger key={m.key} value={m.key} className="flex-1 px-0.5 py-1" accessibilityLabel={m.label}>
+                    <View className="items-center gap-0.5">
                       <Icon icon={m.icon} size={18} tone={m.key === mode ? 'foreground' : 'muted'} />
-                      {m.key === mode ? <Tabs.Label>{m.label}</Tabs.Label> : null}
+                      <Tabs.Label numberOfLines={1} className="text-xs leading-4">{m.label}</Tabs.Label>
                     </View>
                   </Tabs.Trigger>
                 ))}
@@ -305,13 +392,14 @@ function File({ initialMode }: { initialMode: Mode }) {
             estimatedItemSize={220}
             recycleItems
             extraData={store.getRevision()}
-            contentContainerStyle={{ paddingTop: 4, paddingBottom: insets.bottom + 96 }}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ paddingTop: 4, paddingBottom: inPlace ? 12 : insets.bottom + 96 }}
             renderItem={({ item }) => {
               switch (item.kind) {
                 case 'hero':
                   return <Hero store={store} chapterId={chapter.id} />
                 case 'start':
-                  return <StartCard store={store} chapterTitle={chapter.title} firstRef={item.firstRef} onStart={() => item.firstLineId && router.push({ pathname: '/editor/[lineId]', params: { lineId: item.firstLineId } })} chapterId={chapter.id} />
+                  return <StartCard store={store} chapterTitle={chapter.title} firstRef={item.firstRef} onStart={() => item.firstLineId && setInPlace(item.firstLineId)} chapterId={chapter.id} />
                 case 'line':
                   return <LineCard d={item.d} />
                 case 'hidden':
@@ -329,8 +417,9 @@ function File({ initialMode }: { initialMode: Mode }) {
           />
         )}
 
-        {mode === 'text' && !reading && !selecting ? <MiniPlayer bottom={12 + 64 + 8} /> : null}
-        {mode === 'text' && !reading ? (
+        <InPlaceSession store={store} lineId={inPlace} hub={hub.current} actions={inPlaceActions} />
+        {mode === 'text' && !reading && !selecting && !inPlace ? <MiniPlayer bottom={12 + 64 + 8} /> : null}
+        {mode === 'text' && !reading && !inPlace ? (
           selecting ? (
             <SelectionBar onMore={() => fileSheets.current?.open('selection')} />
           ) : (
@@ -347,16 +436,17 @@ function File({ initialMode }: { initialMode: Mode }) {
             />
           )
         ) : null}
-        <LineSheet ref={lineSheet} />
+        <LineSheet ref={lineSheet} beforeLeave={leaveInPlace} />
         <FileSheets ref={fileSheets} onReading={() => setReading(true)} />
-      </View>
+      </KeyboardAvoidingView>
     </CardActionsContext.Provider>
   )
 }
 
 /**
- * The chapter's name large (Literata), its line-by-line meter in the line states' own colours (green validated, pale
- * green to check, violet AI draft: Sam kept these on the work screen), the counts in words, and, once the chapter has
+ * The chapter's name large (Literata, one of the two serif display titles, q325), its line-by-line meter in text progress blue (q311, Sam Dec 17: text progress is
+ * blue everywhere, as on Home, Overview, the chapter list and the computer: dark blue validated, pale blue translated
+ * and waiting for a check, violet AI draft), the counts in words, and, once the chapter has
  * recordings, a second plum meter with its own counts (the NitroUI design).
  */
 function Hero({ store, chapterId }: { store: ProjectStore; chapterId: string }) {
@@ -367,14 +457,14 @@ function Hero({ store, chapterId }: { store: ProjectStore; chapterId: string }) 
     .filter((l) => !l.isHidden && l.kind === 'verse')
     .map(lineState)
   const meter = meterOf(states)
-  const colour: Record<LineState, string> = { validated: 'bg-state-validated', translated: 'bg-state-check', ai: 'bg-state-ai', empty: 'bg-surface-tertiary' }
+  const colour: Record<LineState, string> = { validated: 'bg-progress-text-validated', translated: 'bg-progress-text-translated', ai: 'bg-state-ai', empty: 'bg-surface-tertiary' }
   const rest: string[] = []
   if (d.translated > 0) rest.push(`${d.translated} to check`)
   if (d.ai > 0) rest.push(`${d.ai} AI ${d.ai === 1 ? 'draft' : 'drafts'}`)
   if (d.empty > 0 && d.empty < d.total) rest.push(`${d.empty} empty`)
   return (
     <View className="px-5 pb-4 pt-1">
-      <Text className="font-serif-strong text-[36px] leading-[51px] text-foreground">{c.title}</Text>
+      <Text className="font-display text-[36px] leading-[51px] text-foreground">{c.title}</Text>
       <View className="mb-1.5 mt-2 h-2 flex-row gap-[3px]">
         {meter.map((s, i) => (
           <View key={i} className={`flex-1 rounded-full ${colour[s]}`} />
@@ -385,7 +475,7 @@ function Hero({ store, chapterId }: { store: ProjectStore; chapterId: string }) 
         <Text className="font-sans text-[15px] leading-5 text-muted">{`0 of ${d.total} translated`}</Text>
       ) : (
         <Text className="font-sans text-[15px] leading-6 text-muted">
-          <Text className="font-semibold text-success">{`${d.validated} of ${d.total} validated`}</Text>
+          <Text className="font-semibold text-progress-text-validated">{`${d.validated} of ${d.total} validated`}</Text>
           {rest.length ? `, ${rest.join(', ')}` : ''}
         </Text>
       )}
@@ -463,7 +553,7 @@ function StartCard({ store, chapterTitle, firstRef, onStart, chapterId }: { stor
   return (
     <View className="mx-3 mb-3 gap-3 rounded-3xl bg-surface p-4 shadow-surface">
       <View className="gap-1">
-        <Text className="font-serif-strong text-[21px] leading-[30px] text-foreground">{`Nothing in ${chapterTitle} is translated yet`}</Text>
+        <Text className="font-sans text-[21px] font-semibold leading-7 text-foreground">{`Nothing in ${chapterTitle} is translated yet`}</Text>
         <Text className="font-sans text-sm leading-5 text-muted">Write the first line yourself, or let AI draft the chapter for you to check.</Text>
       </View>
       <View className="flex-row gap-2">
@@ -526,7 +616,7 @@ function Dock(props: {
       <DockButton icon={ChevronLeft} label="Previous chapter" onPress={props.onPrev} />
       <Pressable accessibilityRole="button" accessibilityLabel={`${props.chapterName}, chapters`} onPress={props.onChapters} className="min-w-0 flex-1 items-center justify-center py-1.5">
         <View className="flex-row items-center gap-0.5">
-          <Text className="shrink font-serif-strong text-[17px] leading-6 text-foreground" numberOfLines={1}>
+          <Text className="shrink font-sans text-[17px] font-semibold leading-6 text-foreground" numberOfLines={1}>
             {props.chapterName}
           </Text>
           <Icon icon={ChevronDown} size={16} />

@@ -21,7 +21,6 @@
       },
       "env": {
         "EXPO_PUBLIC_TEST_BUILD": "1",
-        "EXPO_PUBLIC_UPDATE_URL": "https://phone.sptc.dev/expo-latest.json",
         "AQUILLA_VERSION_CODE": "263501032"
       }
     },

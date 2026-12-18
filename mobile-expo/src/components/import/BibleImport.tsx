@@ -7,7 +7,7 @@
 // ticks the books (the whole Bible, a testament, or single books) and each book becomes its own file.
 
 import { LegendList } from '@legendapp/list/react-native'
-import { Button, Checkbox, Spinner } from 'heroui-native'
+import { Button, Spinner } from 'heroui-native'
 import { BookOpen, ChevronRight, CloudOff } from 'lucide-react-native'
 import { useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
@@ -22,6 +22,7 @@ import { useLoad } from '../settings/useLoad'
 import { notify } from '../toast'
 import { plural, withoutSent } from './logic'
 import { DoneMessage, Footer, ImportHeader, StepBar, StepTitle, useHardwareBack } from './StepBar'
+import { Tick } from '../choice'
 
 const STEPS = ['Translation', 'Books', 'Done'] as const
 
@@ -182,7 +183,7 @@ export function BibleImport({ projectId, onBack }: { projectId: string; onBack: 
           const on = ticked.has(b.id)
           return (
             <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: on }} onPress={() => toggle(b.id)} className="mx-4 mb-2 flex-row items-center gap-3 rounded-3xl bg-surface px-4 py-3 shadow-surface active:opacity-80">
-              <Checkbox isSelected={on} onSelectedChange={() => toggle(b.id)} />
+              <Tick on={on} />
               <Text className="flex-1 font-sans text-base leading-6 text-foreground" numberOfLines={1}>
                 {b.commonName || b.name}
               </Text>

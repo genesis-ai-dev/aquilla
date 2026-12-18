@@ -4,10 +4,11 @@
 // views (Overview, Comments, Mine, Archived) are HeroUI Tabs. Logic as the NitroUI app's OrgScreen.
 
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
-import { Button, Card, Tabs, type BottomSheetRef } from 'heroui-native'
+import { Button, Card, Tabs, type BottomSheetRef, Skeleton } from 'heroui-native'
 import { AssignSheet } from '../../../components/manage/AssignSheet'
 import { NewProjectSheet } from '../../../components/manage/MakeSheets'
 import { CloseButton } from '../../../components/CloseButton'
+import { NumbersPending } from '../../../components/ProgressBar'
 import { Archive, CheckCheck, ClipboardList, FilePlus, FolderInput, Layers, Mic, Pencil, Settings, Trash2, UserPlus, Users } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
@@ -19,11 +20,25 @@ import { notify } from '../../../components/toast'
 import type { CommentRecord } from '../../../data/cells'
 import { fromWireMentions } from '../../../data/cells'
 import type { OrgMember, OrgWork } from '../../../data/org'
-import { atLeast, type ProjectSummary } from '../../../data/server'
-import { useApp, useSession } from '../../../state/app'
+import { atLeast, type OrgSummary, type ProjectSummary } from '../../../data/server'
+import { TITLE_FONT, useApp, useSession } from '../../../state/app'
+import { OrgAvatar } from '../../../components/Avatar'
 import { openPlace } from '../../../state/open'
+import { ListStateLine, RowsSkeleton } from '../../../components/Skeletons'
 
 type OrgTab = 'overview' | 'comments' | 'mine' | 'archived'
+
+/** The page title: the organization's mark (its image, or its coloured letters) before its name, in the header's font. */
+function OrgTitle({ org }: { org: OrgSummary }) {
+  return (
+    <View className="max-w-full shrink flex-row items-center gap-2.5">
+      <OrgAvatar name={org.name} imageUrl={org.imageUrl} personal={org.personal} size="sm" />
+      <Text className="shrink text-foreground" style={{ ...TITLE_FONT, fontSize: 21 }} numberOfLines={1}>
+        {org.name}
+      </Text>
+    </View>
+  )
+}
 
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0)
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
@@ -37,9 +52,11 @@ export default function Organization() {
   const id = org?.id ?? ''
   const members = useLoad(`members:${id}`, () => session.server.org.members(id))
   const work = useLoad(`work:${id}`, () => session.server.org.workload(id))
+  // Asks again when the connection comes back
   useEffect(() => {
+    if (!session.canReach) return
     for (const x of session.orgProjects(id)) void session.loadProgress(x.id)
-  }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, session.canReach]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!org) {
     return (
       <SettingsPage>
@@ -50,7 +67,7 @@ export default function Organization() {
   }
   return (
     <SettingsPage>
-      <Stack.Screen options={{ headerShown: true, title: org.name }} />
+      <Stack.Screen options={{ headerShown: true, title: org.name, headerTitle: () => <OrgTitle org={org} /> }} />
       <Group>
         <Row icon={Users} title="People and access" sub="Members, invitations" next onPress={() => router.push({ pathname: '/org/[orgId]/people', params: { orgId: id } })} />
         <Row icon={Settings} title="Organization settings" sub="Who can do what, new projects" next onPress={() => router.push({ pathname: '/org/[orgId]/settings', params: { orgId: id } })} />
@@ -66,7 +83,7 @@ export default function Organization() {
           ))}
         </Tabs.List>
       </Tabs>
-      {tab === 'overview' ? <Overview orgId={id} members={members.data} work={work.data} workError={work.error} /> : null}
+      {tab === 'overview' ? <Overview orgId={id} members={members.data} membersLoading={members.loading} membersError={members.error} work={work.data} workError={work.error} /> : null}
       {tab === 'comments' ? <OrgComments orgId={id} /> : null}
       {tab === 'mine' ? <Mine orgId={id} /> : null}
       {tab === 'archived' ? <Archived orgId={id} /> : null}
@@ -74,16 +91,31 @@ export default function Organization() {
   )
 }
 
-function Big({ value, label, tone }: { value: string; label: string; tone?: 'text' | 'audio' }) {
+/** One overview number; `value` undefined while it isn't known yet shows a skeleton, never 0% (q308). */
+function Big({ value, label, tone }: { value?: string; label: string; tone?: 'text' | 'audio' }) {
   return (
     <Card className="min-h-20 flex-1 gap-0.5 px-4 py-3">
-      <Text className={`font-serif-strong text-[28px] leading-10 ${tone === 'audio' ? 'text-progress-audio-validated' : tone === 'text' ? 'text-progress-text-validated' : 'text-foreground'}`}>{value}</Text>
+      {value === undefined ? <Skeleton className="my-1.5 h-7 w-16 rounded-md" /> : <Text className={`font-sans text-[28px] font-semibold leading-9 ${tone === 'audio' ? 'text-progress-audio-validated' : tone === 'text' ? 'text-progress-text-validated' : 'text-foreground'}`}>{value}</Text>}
       <Text className="font-sans text-sm leading-5 text-muted">{label}</Text>
     </Card>
   )
 }
 
-function Overview({ orgId, members, work, workError }: { orgId: string; members?: OrgMember[]; work?: OrgWork[]; workError?: string }) {
+function Overview({
+  orgId,
+  members,
+  membersLoading,
+  membersError,
+  work,
+  workError,
+}: {
+  orgId: string
+  members?: OrgMember[]
+  membersLoading: boolean
+  membersError?: string
+  work?: OrgWork[]
+  workError?: string
+}) {
   const session = useSession()
   const router = useRouter()
   const projects = session.orgProjects(orgId)
@@ -91,6 +123,12 @@ function Overview({ orgId, members, work, workError }: { orgId: string; members?
   const lines = sum(files.map(({ f }) => f.lines))
   const audioFiles = files.filter(({ x }) => x.delivers !== 'text')
   const audioLines = sum(audioFiles.map(({ f }) => f.lines))
+  // Percentages wait for every project's numbers (q308)
+  const states = projects.map((x) => session.numbersOf(x.id))
+  const known = states.every((x) => x === 'known')
+  // Offline, or a project whose numbers didn't load: a dash and one line saying so, never a skeleton forever
+  const stuck = !known && (!session.canReach || states.includes('failed'))
+  const pctOr = (a: number, b: number) => (known ? `${pct(a, b)}%` : stuck ? '—' : undefined)
   const languages = new Set(projects.map((x) => x.targetLanguage).filter(Boolean))
   const hidden = (session.prefs.hiddenGettingStarted ?? []).includes(orgId)
   const newProject = useRef<BottomSheetRef>(null)
@@ -126,27 +164,29 @@ function Overview({ orgId, members, work, workError }: { orgId: string; members?
           ))}
         </Card>
       ) : null}
+      {/* Projects and people first, then the two text cards side by side, then the two audio cards (q322) */}
       <View className="flex-row gap-3">
         <Big value={String(projects.length)} label={`${projects.length === 1 ? 'Project' : 'Projects'}, ${plural(languages.size, 'language', 'languages')}`} />
-        <Big tone="text" value={`${pct(sum(files.map(({ f }) => f.translated)), lines)}%`} label="Translated" />
+        <Big value={String(members?.length ?? '—')} label="People" />
       </View>
       <View className="flex-row gap-3">
-        <Big tone="text" value={`${pct(sum(files.map(({ f }) => f.validated)), lines)}%`} label="Validated" />
-        {audioLines ? <Big tone="audio" value={`${pct(sum(audioFiles.map(({ f }) => f.recorded ?? 0)), audioLines)}%`} label="Recorded" /> : <Big value={String(members?.length ?? '—')} label="People" />}
+        <Big tone="text" value={pctOr(sum(files.map(({ f }) => f.translated)), lines)} label="Translated" />
+        <Big tone="text" value={pctOr(sum(files.map(({ f }) => f.validated)), lines)} label="Validated" />
       </View>
       {audioLines ? (
         <View className="flex-row gap-3">
-          <Big tone="audio" value={`${pct(sum(audioFiles.map(({ f }) => f.approved ?? 0)), audioLines)}%`} label="Audio approved" />
-          <Big value={String(members?.length ?? '—')} label="People" />
+          <Big tone="audio" value={pctOr(sum(audioFiles.map(({ f }) => f.recorded ?? 0)), audioLines)} label="Recorded" />
+          <Big tone="audio" value={pctOr(sum(audioFiles.map(({ f }) => f.approved ?? 0)), audioLines)} label="Audio approved" />
         </View>
       ) : null}
+      {stuck ? <NumbersPending state="failed" bars={0} offline={!session.canReach} /> : null}
 
       <Group label="Projects">
         {projects.map((x) => (
-          <Row key={x.id} title={x.name} sub={projectLine(x, session.filesOf(x.id), work ?? [], now)} next onPress={() => router.push({ pathname: '/project/[id]', params: { id: x.id } })} />
+          <Row key={x.id} title={x.name} sub={projectLine(x, session.filesOf(x.id), work ?? [], now, session.numbersOf(x.id), session.canReach)} next onPress={() => router.push({ pathname: '/project/[id]', params: { id: x.id } })} />
         ))}
       </Group>
-      {projects.length === 0 ? <Hint>No projects yet.</Hint> : null}
+      {projects.length === 0 ? (session.listsState === 'known' ? <Hint>No projects yet.</Hint> : session.listsState === 'loading' ? <RowsSkeleton rows={2} icon={false} /> : <ListStateLine state={session.listsState} what="Projects" pull={false} />) : null}
 
       <Group label="Team workload">
         {(members ?? []).map((m) => {
@@ -161,7 +201,8 @@ function Overview({ orgId, members, work, workError }: { orgId: string; members?
         </Group>
       ) : null}
       {workError ? <Hint>{workError}</Hint> : null}
-      {!members ? <Hint>Getting the team…</Hint> : null}
+      {!members && membersError ? <Hint>{membersError}</Hint> : null}
+      {!members && membersLoading ? <RowsSkeleton rows={3} icon={false} /> : null}
       <NewProjectSheet sheetRef={newProject} orgId={orgId} />
       <AssignSheet sheetRef={assign} orgId={orgId} />
       <Group label="Usage this month">
@@ -171,12 +212,12 @@ function Overview({ orgId, members, work, workError }: { orgId: string; members?
   )
 }
 
-function projectLine(x: ProjectSummary, files: { lines: number; validated: number }[], work: OrgWork[], now: number) {
+function projectLine(x: ProjectSummary, files: { lines: number; validated: number }[], work: OrgWork[], now: number, numbers: 'known' | 'loading' | 'failed', online: boolean) {
   const lines = sum(files.map((f) => f.lines))
   const done = pct(sum(files.map((f) => f.validated)), lines)
   const late = work.filter((w) => w.projectId === x.id && w.deadline && Date.parse(w.deadline) < now && w.done < w.total).length
   const due = x.deadline ? `due ${new Date(x.deadline).toLocaleDateString('en', { month: 'short', year: 'numeric' })}` : 'no deadline'
-  return [x.targetLanguage || 'Language not set', `${done}% done`, late ? `${late} overdue` : x.paused ? 'paused' : due].join(' · ')
+  return [x.targetLanguage || 'Language not set', numbers === 'known' ? `${done}% done` : numbers === 'failed' || !online ? 'progress not loaded' : 'progress loading…', late ? `${late} overdue` : x.paused ? 'paused' : due].join(' · ')
 }
 
 function OrgComments({ orgId }: { orgId: string }) {
@@ -206,7 +247,7 @@ function OrgComments({ orgId }: { orgId: string }) {
         ))}
       </Group>
       {all.data && open.length === 0 ? <Hint>No open comments. Resolved ones stay in each project’s Comments.</Hint> : null}
-      {!all.data && all.loading ? <Hint>Getting comments…</Hint> : null}
+      {!all.data && all.loading ? <RowsSkeleton rows={3} /> : null}
     </>
   )
 }
@@ -236,7 +277,7 @@ function Mine({ orgId }: { orgId: string }) {
         })}
       </Group>
       {mine.data && mine.data.length === 0 ? <Hint>Nothing is assigned to you here. Work a lead hands you shows here and on Home.</Hint> : null}
-      {!mine.data && mine.loading ? <Hint>Getting your work…</Hint> : null}
+      {!mine.data && mine.loading ? <RowsSkeleton rows={2} /> : null}
     </>
   )
 }

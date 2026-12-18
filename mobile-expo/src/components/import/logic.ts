@@ -15,7 +15,7 @@ export type KindChoice = { key: ImportKind; title: string; sub: string; why?: st
 export function importKinds(o: { sample: boolean; importSourceWhy?: string; editTranslationWhy?: string; canRecord: boolean }): KindChoice[] {
   return [
     { key: 'source', title: 'New source text', sub: 'Adds new files to translate from.', why: o.sample ? 'The sample can’t make new files. Sign in to a server to import source text.' : o.importSourceWhy },
-    { key: 'translation', title: 'A translation', sub: 'Target text for a file already in this project.', why: o.editTranslationWhy },
+    { key: 'translation', title: 'A translation', sub: 'The translation of a file already in this project.', why: o.editTranslationWhy },
     { key: 'recordings', title: 'Recordings', sub: 'Audio for lines here, matched by file name.', why: o.canRecord ? undefined : 'Adding recordings needs Contributor or above.' },
   ]
 }

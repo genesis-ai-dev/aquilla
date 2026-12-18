@@ -1,14 +1,14 @@
 'use no memo'
 // A line's sheet (option B, components/Sheet.tsx): the translation's ⋯ or the source's ⋯ (status first, then every
-// action in words), with nested steps inside the same sheet — Label (pick → name → Save), Comments, Edit history and
-// Other Bibles — so Back steps back and the step's buttons ride above the keyboard. The card stays outlined while
+// action in words), with next steps that open as sheets on top (q301) — Label (pick → name → Save), Comments, Edit
+// history and Other Bibles — so Back takes the top one away and the step's buttons ride above the keyboard. The card stays outlined while
 // the sheet is open. Rows and wording as the NitroUI app's LineSheets.tsx.
 //
 // Edit history is ONE view (meeting Dec 14: it had shown the line split across views): every version of the
 // translation and every validation, newest first, in a single timeline.
 
-import { bibleFont } from '../bibleFont'
-import { Button, Input, Label, Radio, RadioGroup, Separator, TextField, type BottomSheetRef } from 'heroui-native'
+import { useBibleType } from '../bibleFont'
+import { Button, Input, Label, TextField, type BottomSheetRef } from 'heroui-native'
 import {
   ArrowDown,
   ArrowUp,
@@ -31,7 +31,6 @@ import {
   Milestone,
   Paperclip,
   Pencil,
-  Scissors,
   Sparkles,
   Split,
   SquareCheck,
@@ -40,7 +39,7 @@ import {
   Users,
   WandSparkles,
 } from 'lucide-react-native'
-import { forwardRef, useImperativeHandle, useRef, useState, type ReactNode } from 'react'
+import { forwardRef, useImperativeHandle, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import type { ProjectStore } from '../../data/store'
@@ -50,7 +49,8 @@ import { useApp, useDataSaver, useProject, useSession } from '../../state/app'
 import { CommentComposer, LineCommentsBody } from '../comments/LineComments'
 import { Icon } from '../Icon'
 import { Group, Hint, Row } from '../rows'
-import { Sheet, SheetText, useSteps } from '../Sheet'
+import { Sheet, SheetText, StepSheets, useSteps } from '../Sheet'
+import { CheckList } from '../choice'
 import { notify, report } from '../toast'
 import { copyLines, plural } from './copy'
 import { EndPicker, MilestoneForm, saveMilestone } from './Milestones'
@@ -66,7 +66,6 @@ export type LineSheetHandle = { open(lineId: string, step: LineSheetStep): void 
 
 const LABELS = ['Poetry', 'Narrator', 'Speaker 1', 'Speaker 2', 'Quotation', 'Song', 'Prayer', 'Prophecy', 'Genealogy', 'List', 'Letter']
 const NO_AUDIO = 'Audio opens once the project has finished loading.'
-const COMPUTER = 'On a computer for now.'
 
 function day(at: number) {
   const d = new Date(at)
@@ -84,7 +83,11 @@ function quoteStart(text: string) {
  * `inEditor`: the line editor's own ⋯. No Validate there (meeting Dec 14: validation lives on the line card, Done stays
  * in the editor) and no Edit translation (it is already open).
  */
-export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(function LineSheet({ inEditor }, ref) {
+/**
+ * `beforeLeave`: the file screen's card written in place (q324) saves and lets the line go before any row acts (an
+ * editor or the recorder opening, a line inserted, hidden or removed), so nothing else holds or changes it meanwhile.
+ */
+export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean; beforeLeave?: () => void }>(function LineSheet({ inEditor, beforeLeave }, ref) {
   const sheet = useRef<BottomSheetRef>(null)
   const { ui } = useApp()
   const store = useProject()
@@ -114,6 +117,7 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
   const line = lineId ? store.line(lineId) : undefined
   const close = (then?: () => void) => {
     void sheet.current?.dismiss()
+    if (then) beforeLeave?.()
     then?.()
   }
   const onDismissed = () => {
@@ -129,24 +133,30 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
     ui.reveal(next.id)
   }
 
+  // Always through StepSheets, so the sheet open() presents is the one that stays once the line is set
   if (!line) {
     return (
-      <Sheet sheetRef={sheet} title="Line" onDismissed={onDismissed}>
-        <Hint>This line isn’t in the file any more.</Hint>
-      </Sheet>
+      <StepSheets
+        steps={steps}
+        sheetRef={sheet}
+        render={(_, r) => (
+          <Sheet sheetRef={r} title="Line" onDismissed={r === sheet ? onDismissed : undefined}>
+            <Hint>This line isn’t in the file any more.</Hint>
+          </Sheet>
+        )}
+      />
     )
   }
   const chapter = store.chapter(line.chapterId)
   const file = store.file(chapter.fileId)
   const ref_ = shortRef(chapter, line)
-  const back = steps.isRoot ? undefined : steps.back
-
+  const render = (step: LineSheetStep, stepRef: RefObject<BottomSheetRef | null>) => {
   let title = ''
   let sub: string | undefined
   let body: ReactNode = null
   let footer: ReactNode = undefined
-  let detents: (number | 'auto')[] = ['auto', 1]
-  switch (steps.step) {
+  let detents: (number | 'auto')[] = ['auto']
+  switch (step) {
     case 'target':
       title = `Translation of ${ref_}`
       sub = line.target ? `${file.targetLanguage}: ${quoteStart(line.target)}` : file.targetLanguage
@@ -350,19 +360,7 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
       sub = `What kind of line ${ref_} is`
       detents = [0.6, 1]
       body = (
-        <Group>
-          <RadioGroup value={label} onValueChange={setLabel} className="gap-0 px-4 py-3">
-            {[...LABELS, 'other'].map((l, i) => (
-              <View key={l}>
-                {i > 0 ? <Separator className="my-3" /> : null}
-                <RadioGroup.Item value={l}>
-                  <Text className="flex-1 font-sans text-base leading-6 text-foreground">{l === 'other' ? 'Something else…' : l}</Text>
-                  <Radio />
-                </RadioGroup.Item>
-              </View>
-            ))}
-          </RadioGroup>
-        </Group>
+        <CheckList value={label} options={[...LABELS, 'other'].map((l) => ({ key: l, label: l === 'other' ? 'Something else…' : l }))} onChange={setLabel} />
       )
       footer = (
         <>
@@ -481,10 +479,12 @@ export const LineSheet = forwardRef<LineSheetHandle, { inEditor?: boolean }>(fun
   }
 
   return (
-    <Sheet sheetRef={sheet} title={title} sub={sub} onBack={back} footer={footer} detents={detents} onDismissed={onDismissed} scroll={steps.step !== 'milestoneEnd'}>
+    <Sheet sheetRef={stepRef} title={title} sub={sub} footer={footer} detents={detents} onDismissed={stepRef === sheet ? onDismissed : undefined} scroll={step !== 'milestoneEnd'}>
       {body}
     </Sheet>
   )
+  }
+  return <StepSheets steps={steps} sheetRef={sheet} render={render} />
 })
 
 type MenuProps = { line: Line; close: (then?: () => void) => void; go: (s: LineSheetStep) => void; inEditor?: boolean }
@@ -606,7 +606,6 @@ function SourceMenu({ line, close, go }: MenuProps) {
         <Row icon={ArrowUp} title="Insert a line above" disabledWhy={linesWhy} onPress={() => close(() => run(store.insertLine(line.id, 'above'), 'Inserted a line above'))} />
         <Row icon={ArrowDown} title="Insert a line below" disabledWhy={linesWhy} onPress={() => close(() => run(store.insertLine(line.id, 'below'), 'Inserted a line below'))} />
         <Row icon={Split} title="Split at quotes" disabledWhy={linesWhy} onPress={() => close(() => run(store.splitAtQuotes(line.id), 'Split at the quotation'))} />
-        <Row icon={Scissors} title="Split into lines…" disabledWhy={linesWhy ?? `It cuts a line’s source recording at its pauses, so it comes with the audio work. ${COMPUTER} Split at quotes works here.`} />
         <Row icon={EyeOff} title="Hide this line" disabledWhy={why('hideLine')} onPress={() => close(() => run(store.setHidden(line.id, true), 'Hid the line'))} />
         <Row icon={Trash2} title="Remove this line" tone="danger" disabledWhy={linesWhy} onPress={() => close(() => run(store.removeLine(line.id), 'Removed the line'))} />
       </Group>
@@ -688,6 +687,7 @@ function LineWalk({ store, line, onWalk }: { store: ProjectStore; line: Line; on
 /** Every version and every validation of the line, newest first, in one list. */
 function HistoryTimeline({ line }: { line: Line }) {
   const store = useProject()
+  const bible = useBibleType()
   const canRestore = store.can('editTranslation') && !store.editingBy(line.id)
   type Entry = { at: number; key: string; kind: 'version'; version: Line['history'][number]; isCurrent: boolean } | { at: number; key: string; kind: 'validated'; by: string }
   const entries: Entry[] = [
@@ -721,7 +721,7 @@ function HistoryTimeline({ line }: { line: Line }) {
                 </Button>
               ) : null}
             </View>
-            <Text className="font-serif-text text-base leading-7 text-foreground" style={bibleFont(v.text)}>{v.text || '(empty)'}</Text>
+            <Text className="font-serif-text text-base text-foreground" style={[{ lineHeight: bible.line(28) }, bible.font(v.text)]}>{v.text || '(empty)'}</Text>
           </View>
         )
       })}

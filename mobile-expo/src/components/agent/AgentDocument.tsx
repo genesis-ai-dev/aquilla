@@ -71,7 +71,7 @@ export function AgentDocument({ store }: { store: ProjectStore }) {
           <Card className="gap-2">
             <Text className="font-sans text-base font-semibold leading-6 text-warning">Someone saved other words while you were writing</Text>
             <Text className="font-sans text-sm leading-5 text-muted">Theirs:</Text>
-            <Text className="font-serif-text text-[16px] leading-6 text-foreground">{theirs || '(empty)'}</Text>
+            <Text className="font-sans text-[16px] leading-6 text-foreground">{theirs || '(empty)'}</Text>
             <View className="flex-row gap-2">
               <Button
                 size="sm"
@@ -98,12 +98,12 @@ export function AgentDocument({ store }: { store: ProjectStore }) {
               placeholder="Keep sentences short; use “Yahweh” for LORD…"
               multiline
               textAlignVertical="top"
-              className="min-h-64 font-serif-text text-[17px] leading-7"
+              className="min-h-64 font-sans text-[17px] leading-7"
             />
           </TextField>
         ) : (
           <Card>
-            <Text className="font-serif-text text-[17px] leading-7 text-foreground">{saved || 'No instructions yet.'}</Text>
+            <Text className="font-sans text-[17px] leading-7 text-foreground">{saved || 'No instructions yet.'}</Text>
           </Card>
         )}
         {!canEdit ? <Hint>{why}</Hint> : null}

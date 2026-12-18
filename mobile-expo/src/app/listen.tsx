@@ -5,12 +5,12 @@
 // state. Playing lives in the ListenQueue (data/listen.ts), so it carries on in the slim player when this is left.
 
 import { readable } from '../data/footnotes'
-import { bibleFont } from '../components/bibleFont'
+import { useBibleType } from '../components/bibleFont'
 import { LegendList } from '@legendapp/list/react-native'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import type { BottomSheetRef } from 'heroui-native'
 import { Button, Dialog, Tabs } from 'heroui-native'
-import { CheckCheck, ChevronLeft, ChevronRight, Circle, Ellipsis, Gauge, Info, ListChecks, ListOrdered, MapPin, Mic, Pause, Play, Repeat, SkipBack, SkipForward, Sparkles, Undo2 } from 'lucide-react-native'
+import { Check, CheckCheck, ChevronLeft, ChevronRight, Circle, Ellipsis, Gauge, Info, ListOrdered, MapPin, Mic, Pause, Play, Repeat, SkipBack, SkipForward, Undo2 } from 'lucide-react-native'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -55,7 +55,7 @@ function Listen() {
   const ls = listen.get()
   const takeSheets = useRef<TakeSheetsHandle>(null)
   const options = useRef<BottomSheetRef>(null)
-  const [optionsStep, setOptionsStep] = useState<'options' | 'speed'>('options')
+  const speedSheet = useRef<BottomSheetRef>(null)
   const [askUnheard, setAskUnheard] = useState(false)
 
   useEffect(() => {
@@ -80,15 +80,9 @@ function Listen() {
 
   const synced = store.status.kind === 'synced' && audio.status.waiting === 0
   const statusWords = synced ? 'synced' : !store.isOnline ? `offline, ${store.waitingCount + audio.status.waiting} waiting` : 'saving…'
-  const modes: { key: ListenMode; label: string }[] = [
-    { key: 'takes', label: `${file.targetLanguage} takes` },
-    { key: 'source', label: file.sourceLanguage.replace(/\s*\(.*\)$/, '') },
-    { key: 'both', label: 'Both' },
-  ]
-  const setMode = (m: ListenMode) => {
-    listen.setMode(m)
-    if (m !== 'takes') notify(`This file has no ${modes[1]!.label} recording yet, so Listen plays the ${file.targetLanguage} takes.`)
-  }
+  // Only the takes for now: a source recording isn't playable here yet, so its tab and Both stay hidden (q315)
+  const modes: { key: ListenMode; label: string }[] = [{ key: 'takes', label: `${file.targetLanguage} takes` }]
+  const setMode = (m: ListenMode) => listen.setMode(m)
   const approveNow = (id: string) => {
     const take = audio.playing(id)
     const r = listen.approve(id)
@@ -107,7 +101,7 @@ function Listen() {
           <Icon icon={ChevronLeft} size={26} tone="foreground" />
         </Pressable>
         <View className="min-w-0 flex-1">
-          <Text className="font-serif-strong text-[21px] leading-[30px] text-foreground">Listen</Text>
+          <Text className="font-sans text-[21px] font-semibold leading-7 text-foreground">Listen</Text>
           <View className="flex-row items-center gap-1.5">
             <View className={`h-2 w-2 rounded-full ${synced ? 'bg-success' : store.isOnline ? 'bg-muted' : 'bg-warning'}`} />
             <Text className="font-sans text-sm leading-5 text-muted" numberOfLines={1}>{`${chapter.title} · ${statusWords}`}</Text>
@@ -116,16 +110,15 @@ function Listen() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Listening options"
-          onPress={() => {
-            setOptionsStep('options')
-            void options.current?.present()
-          }}
+          onPress={() => void options.current?.present()}
           className="h-12 w-12 items-center justify-center"
         >
           <Icon icon={Ellipsis} size={22} tone="foreground" />
         </Pressable>
       </View>
 
+      {/* The source and Both tabs come back once the file can have a source recording (q315: hidden until they work) */}
+      {modes.length > 1 ? (
       <View className="px-3 pb-2">
         <Tabs value={ls.mode} onValueChange={(v) => setMode(v as ListenMode)}>
           <Tabs.List className="w-full">
@@ -138,6 +131,7 @@ function Listen() {
           </Tabs.List>
         </Tabs>
       </View>
+      ) : null}
 
       <LegendList
         data={items}
@@ -149,7 +143,7 @@ function Listen() {
         renderItem={({ item }) => (item.kind === 'card' ? <LineCardBig lineId={lineId} /> : item.kind === 'meter' ? <ChapterMeter chapterId={chapter.id} /> : <LineRow line={item.line!} first={!!item.first} last={!!item.last} current={ls.lineId === item.line!.id} />)}
       />
 
-      <PlayerPanel line={line} lines={lines} onAskUnheard={() => setAskUnheard(true)} onTakes={() => takeSheets.current?.takes(line.id)} onSpeed={() => { setOptionsStep('speed'); void options.current?.present() }} />
+      <PlayerPanel line={line} lines={lines} onAskUnheard={() => setAskUnheard(true)} onTakes={() => takeSheets.current?.takes(line.id)} onSpeed={() => void speedSheet.current?.present()} />
 
       <Dialog isOpen={askUnheard} onOpenChange={setAskUnheard}>
         <Dialog.Portal>
@@ -168,7 +162,7 @@ function Listen() {
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog>
-      <ListenOptions sheetRef={options} step={optionsStep} onStep={setOptionsStep} chapterId={chapter.id} />
+      <ListenOptions sheetRef={options} speedRef={speedSheet} chapterId={chapter.id} />
       <TakeSheets ref={takeSheets} onNewTake={() => router.push({ pathname: '/record/[lineId]', params: { lineId: line.id } })} onUpload={() => router.push({ pathname: '/record/[lineId]', params: { lineId: line.id } })} />
     </View>
   )
@@ -177,6 +171,7 @@ function Listen() {
 /** The line card: reference and "line 5 of 10", the source, the text state with its own button, the translation large. */
 function LineCardBig({ lineId }: { lineId: string }) {
   const store = useProject()
+  const bible = useBibleType()
   const listen = useListen()!
   const [showAll, setShowAll] = useState(false)
   const isPlaying = useIsPlaying(lineId)
@@ -212,7 +207,7 @@ function LineCardBig({ lineId }: { lineId: string }) {
             <Icon icon={ChevronRight} size={20} />
           </Pressable>
         </View>
-        <Text className="font-serif text-base leading-6 text-slate" numberOfLines={showAll || !longSource ? undefined : 2}>
+        <Text className="font-serif text-base text-slate" style={[{ lineHeight: bible.line(24) }, bible.font(line.source, 'regular')]} numberOfLines={showAll || !longSource ? undefined : 2}>
           {line.source}
         </Text>
         {longSource ? (
@@ -238,7 +233,7 @@ function LineCardBig({ lineId }: { lineId: string }) {
         </View>
       )}
       <View className="h-px bg-separator" />
-      <Text className="px-4 pb-5 pt-3 font-serif-text text-[23px] leading-9 text-foreground" style={bibleFont(hasText ? line.target : line.source)}>{hasText ? readable(line.target, false) : line.source}</Text>
+      <Text className="px-4 pb-5 pt-3 font-serif-text text-[23px] text-foreground" style={[{ lineHeight: bible.line(36) }, bible.font(hasText ? line.target : line.source)]}>{hasText ? readable(line.target, false) : line.source}</Text>
     </View>
   )
 }
@@ -290,6 +285,7 @@ function Legend({ className, label }: { className: string; label: string }) {
 /** One line: its number, its words on one line, and its recording state with the take's length. */
 function LineRow({ line, first, last, current }: { line: Line; first: boolean; last: boolean; current: boolean }) {
   const store = useProject()
+  const bible = useBibleType()
   const audio = useAudio()
   const listen = useListen()!
   const take = audio.playing(line.id)
@@ -303,7 +299,7 @@ function LineRow({ line, first, last, current }: { line: Line; first: boolean; l
     >
       <Text className="w-8 font-sans text-base font-semibold leading-6 text-audio">{line.kind === 'heading' ? 'H' : String(line.verse ?? '')}</Text>
       <View className="min-w-0 flex-1">
-        <Text className="font-serif-text text-[17px] leading-7 text-foreground" style={bibleFont(line.target.trim() ? line.target : line.source)} numberOfLines={1}>
+        <Text className="font-serif-text text-[17px] text-foreground" style={[{ lineHeight: bible.line(28) }, bible.font(line.target.trim() ? line.target : line.source)]} numberOfLines={1}>
           {line.target.trim() ? readable(line.target, false) : line.source}
         </Text>
         <View className="mt-0.5 flex-row items-center gap-1">
@@ -339,7 +335,7 @@ function PlayerPanel({ line, lines, onAskUnheard, onTakes, onSpeed }: { line: Li
   const at = lines.findIndex((l) => l.id === line.id)
   const next = listen.neighbour(line.id, 1)
   const button = approveButton(audio, take, !!listen.neighbour(line.id, 1, audio.settings.skipEmpty))
-  const who = take ? (take.by === 'ai' ? 'AI voice' : (store.person(take.by)?.name ?? take.by)) : ''
+  const who = take ? (take.by === 'ai' ? 'Generated voice' : (store.person(take.by)?.name ?? take.by)) : ''
   const textChanged = take?.textWhenRecorded !== undefined && take.textWhenRecorded !== line.target
   const stateTone = words.tone === 'approved' ? 'audio' : words.tone === 'check' ? 'warning' : 'muted'
 
@@ -410,9 +406,9 @@ function PlayerPanel({ line, lines, onAskUnheard, onTakes, onSpeed }: { line: Li
         <Pressable accessibilityRole="button" accessibilityLabel="Next" disabled={!next} onPress={() => listen.next()} className={`h-14 w-14 items-center justify-center ${next ? '' : 'opacity-30'}`}>
           <Icon icon={SkipForward} size={28} tone="foreground" />
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Repeat line" onPress={() => listen.setRepeat(!ls.repeat)} className={`h-14 w-16 items-center justify-center gap-0.5 rounded-xl ${ls.repeat ? 'bg-audio/15' : ''}`}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Loop" onPress={() => listen.setRepeat(!ls.repeat)} className={`h-14 w-16 items-center justify-center gap-0.5 rounded-xl ${ls.repeat ? 'bg-audio/15' : ''}`}>
           <Icon icon={Repeat} size={19} tone={ls.repeat ? 'audio' : 'muted'} />
-          <Text className={`font-sans text-[10px] leading-3 ${ls.repeat ? 'text-audio' : 'text-muted'}`}>Repeat line</Text>
+          <Text className={`font-sans text-[10px] leading-3 ${ls.repeat ? 'text-audio' : 'text-muted'}`}>Loop</Text>
         </Pressable>
       </View>
 
@@ -433,8 +429,8 @@ function PlayerPanel({ line, lines, onAskUnheard, onTakes, onSpeed }: { line: Li
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
-/** Listening options and Speed, in the one sheet (Speed is a step of its own when opened from the player). */
-function ListenOptions({ sheetRef, step, onStep, chapterId }: { sheetRef: React.RefObject<BottomSheetRef | null>; step: 'options' | 'speed'; onStep: (s: 'options' | 'speed') => void; chapterId: string }) {
+/** Listening options, and Speed as a sheet of its own: on top of the options (q301), or straight from the player. */
+function ListenOptions({ sheetRef, speedRef, chapterId }: { sheetRef: React.RefObject<BottomSheetRef | null>; speedRef: React.RefObject<BottomSheetRef | null>; chapterId: string }) {
   const store = useProject()
   const audio = useAudio()
   const listen = useListen()
@@ -442,40 +438,36 @@ function ListenOptions({ sheetRef, step, onStep, chapterId }: { sheetRef: React.
   const file = store.file(chapter.fileId)
   const s = audio.settings
   const set = (p: Parameters<typeof audio.setSettings>[0]) => audio.setSettings(p)
-  const unrecorded = store.chapterLines(chapter.id).filter((l) => !audio.playing(l.id)).length
-  if (step === 'speed') {
-    return (
-      <Sheet sheetRef={sheetRef} title="Speed" sub="Takes, source and film together">
+  const speed = (
+      <Sheet sheetRef={speedRef} title="Playback speed" sub="Takes, source and film together">
         <Group>
           {SPEEDS.map((r) => (
             <Row
               key={r}
               title={`${r}×`}
               sub={r === 1 ? 'Normal' : undefined}
-              trailing={s.speed === r ? <Icon icon={CheckCheck} tone="audio" /> : undefined}
+              trailing={s.speed === r ? <Icon icon={Check} tone="audio" /> : undefined}
               onPress={() => {
                 listen?.setSpeed(r)
-                void sheetRef.current?.dismiss()
+                void speedRef.current?.dismiss()
               }}
             />
           ))}
         </Group>
       </Sheet>
-    )
-  }
+  )
   return (
+    <>
     <Sheet sheetRef={sheetRef} title="Listening" sub={`${chapter.title} · ${file.targetLanguage}`}>
       <Group label="Yours, on this phone">
         <SwitchRow icon={ListOrdered} title="Skip lines with nothing to play" sub={s.skipEmpty ? 'Goes straight to the next recorded line' : 'Off: playing stops there so you can record it'} value={s.skipEmpty} onChange={(v) => set({ skipEmpty: v })} />
         <SwitchRow icon={CheckCheck} title="Approve, then play the next" sub="Checks a chapter in one go" value={s.approveThenNext} onChange={(v) => set({ approveThenNext: v })} />
-        <SwitchRow icon={MapPin} title="Follow the line that plays" sub="Keeps it at the top" value={s.follow} onChange={(v) => set({ follow: v })} />
-        <SwitchRow icon={Gauge} title="Full-quality voices" sub={s.fullQuality ? 'On: original files' : 'Off: smaller files, start faster'} value={s.fullQuality} onChange={(v) => set({ fullQuality: v })} />
-        <Row icon={Gauge} title="Speed" right={`${s.speed}×`} next onPress={() => onStep('speed')} />
-      </Group>
-      <Group label="This chapter">
-        <Row icon={ListChecks} title="Check every take against the text" sub="Runs on the server; comes with the transcription work" onPress={() => notify('Checking takes against the text runs on the server and comes with the transcription work.')} />
-        <Row icon={Sparkles} title="AI voice for lines with no recording" sub={unrecorded === 1 ? '1 line' : `${unrecorded} lines`} onPress={() => notify('AI voice takes come with the Voices and Library work.')} />
+        <SwitchRow icon={MapPin} title="Follow playhead" sub="Keeps it at the top" value={s.follow} onChange={(v) => set({ follow: v })} />
+        <SwitchRow icon={Gauge} title="Play generated voices at original quality" sub={s.fullQuality ? 'On: original files' : 'Off: smaller files, start faster'} value={s.fullQuality} onChange={(v) => set({ fullQuality: v })} />
+        <Row icon={Gauge} title="Playback speed" right={`${s.speed}×`} next onPress={() => void speedRef.current?.present()} />
       </Group>
     </Sheet>
+    {speed}
+    </>
   )
 }

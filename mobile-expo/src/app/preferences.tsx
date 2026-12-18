@@ -3,18 +3,18 @@
 // Notifications, Data (Data saver on the phone's real network, what's kept on this phone), Updates, and for admin
 // accounts the server. Recording and timeline choices are the website's own (GET/PATCH /api/v2/auth/me/preferences
 // through state/admin.ts), so they follow you to the computer; they save on the phone first.
-// Meeting Dec 14: one short line per setting at most, no info buttons; Theme is a RadioGroup; Data saver is a real
+// Meeting Dec 14: one short line per setting at most, no info buttons; Theme is a pick-one card; Data saver is a real
 // switch; "Use phone's font"; the dev-server switch for admins only, also in production builds.
 
 import { Stack } from 'expo-router'
 import { Button } from 'heroui-native'
-import { AArrowUp, ALargeSmall, AudioLines, Bell, Brain, Crosshair, Film, Gauge, Globe, HardDrive, Languages, ListChecks, Magnet, Mail, Mic, RefreshCw, Server, ShieldCheck, Smartphone, Timer, Volume2, WifiOff } from 'lucide-react-native'
+import { AArrowUp, ALargeSmall, AudioLines, Bell, Brain, Crosshair, Film, Gauge, HardDrive, Languages, ListChecks, Magnet, Mail, Mic, RefreshCw, Server, ShieldCheck, Smartphone, Timer, Volume2, WifiOff } from 'lucide-react-native'
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import type { BottomSheetRef } from 'heroui-native'
 import { Text, View } from 'react-native'
 import { Group, GroupLabel, Hint, Row, SwitchRow } from '../components/rows'
 import { Sheet } from '../components/Sheet'
-import { bytes, plural, RadioCard, SearchBox, SettingsPage, Stepper, useChoice } from '../components/settings/parts'
+import { bytes, DropdownRow, plural, RadioCard, SearchBox, SettingsPage, Stepper, useChoice } from '../components/settings/parts'
 import { notify } from '../components/toast'
 import { useAppUpdate } from '../components/UpdateBanner'
 import { isPlatformAdmin } from '../data/adminAccount'
@@ -31,7 +31,6 @@ const COUNTDOWN = [
   { key: 'normal', label: '3 seconds' },
   { key: 'slow', label: '5 seconds' },
 ]
-const LANGUAGES = ['English', 'Español', 'Français', 'Português', 'Bahasa Indonesia', 'العربية']
 
 export default function Preferences() {
   const session = useSession()
@@ -71,7 +70,7 @@ export default function Preferences() {
       (k) => {
         if (k === serverId) return
         setNextServer(k as (typeof SERVERS)[number]['id'])
-        // kept, so Sign in shows the picker for this admin on any build
+        // kept, so this admin's next sign-in goes to the chosen server (Sign in itself never shows servers, q321)
         setAdminServerChoice(k as (typeof SERVERS)[number]['id'])
         void session.signOut()
       },
@@ -83,8 +82,8 @@ export default function Preferences() {
       name: 'Look',
       rows: [
         ['Text size', <Row key="size" icon={AArrowUp} title="Text size" trailing={<Stepper value={Math.round(prefs.textSize * 100)} min={80} max={150} step={10} format={(v) => `${v}%`} onChange={setSize} />} />],
-        ["Use phone's font", <SwitchRow key="font" icon={ALargeSmall} title="Use phone’s font" sub="Instead of Aquilla’s" value={!!prefs.systemFont} onChange={(v) => session.setPrefs({ systemFont: v })} />],
-        ['App language', <Row key="lang" icon={Globe} title="App language" right="English" next onPress={() => choice.open({ title: 'App language', sub: 'The app’s words, not your project', value: 'English', options: LANGUAGES.map((l) => ({ key: l, label: l })) }, (k) => k !== 'English' && notify('The phone app is in English for now; the website has the others.'))} />],
+        // q325: the Bible text in the interface's sans, like Claude's Response font; off by default (Bible text serif)
+        ['Match interface font Bible text', <SwitchRow key="font" icon={ALargeSmall} title="Match interface" sub="Bible text in the menus’ font" value={!!prefs.matchInterface} onChange={(v) => session.setPrefs({ matchInterface: v })} />],
       ],
     },
     {
@@ -94,7 +93,7 @@ export default function Preferences() {
     {
       name: 'Recording',
       rows: [
-        ['Countdown before recording', <Row key="cd" icon={Timer} title="Countdown" right={COUNTDOWN.find((c) => c.key === pref('recorder.countdown', 'normal'))?.label} next onPress={() => choice.open({ title: 'Countdown before recording', value: pref('recorder.countdown', 'normal'), options: COUNTDOWN }, (k) => setPref('recorder.countdown', k))} />],
+        ['Countdown before recording', <DropdownRow key="cd" icon={Timer} title="Countdown" value={pref('recorder.countdown', 'normal')} options={COUNTDOWN} onChange={(k) => setPref('recorder.countdown', k)} />],
         ['Beep on each count', <SwitchRow key="beep" icon={Bell} title="Beep on each count" sub="Silent when the phone is" value={pref('recorder.countdownBeep', true)} onChange={(v) => setPref('recorder.countdownBeep', v)} />],
         ['Next line after keeping', <SwitchRow key="next" icon={ListChecks} title="Next line after keeping" value={pref('recorder.moveOnAfterSaving.v2', false)} onChange={(v) => setPref('recorder.moveOnAfterSaving.v2', v)} />],
         ['Keep the takes list open', <SwitchRow key="takes" icon={AudioLines} title="Keep the takes list open" value={pref('recorder.keepTakesDrawerOpen', true)} onChange={(v) => setPref('recorder.keepTakesDrawerOpen', v)} />],
@@ -143,9 +142,9 @@ export default function Preferences() {
           <Row
             key="upd"
             icon={RefreshCw}
-            title={update.isAvailable ? 'Update available' : 'Check for updates'}
+            title={update.title}
             sub={update.line}
-            trailing={update.isAvailable ? <Button size="sm" isDisabled={update.isBusy} onPress={update.update}>Update</Button> : undefined}
+            trailing={update.isAvailable ? <Button size="sm" isDisabled={update.isBusy} onPress={update.update}>{update.action}</Button> : undefined}
             onPress={update.isAvailable ? update.update : update.check}
           />,
         ],
@@ -181,7 +180,7 @@ export default function Preferences() {
   )
 }
 
-/** Theme: follows the phone unless overridden. A RadioGroup (meeting Dec 14). */
+/** Theme: follows the phone unless overridden. A checkmark on the chosen row (q296). */
 function ThemeChoice() {
   const session = useSession()
   return (

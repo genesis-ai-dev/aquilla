@@ -2,6 +2,7 @@ import { sessionClaims } from "./session-claims"
 import { suspendAnalytics } from "@/lib/analytics-boundary"
 import { openDB } from "idb"
 import type { FrontierSession } from "./types"
+import { forgetOrgDirectory } from "@/lib/offline/org-directory-cache"
 
 const DB = "frontier"
 const STORE = "session"
@@ -412,12 +413,19 @@ export function peekSessionJwt(): string | null {
 /** Remove only the credential revoked by an email change, never a newer login. */
 export async function removeSessionByJwt(jwt: string): Promise<void> {
   suspendAnalytics()
-  return mutateEnvelope((env) => {
+  // Signing an account out forgets its offline org lists, as `useAccounts.remove`
+  // does: org names must not outlive the last session that could see them.
+  let signedOut: string[] = []
+  await mutateEnvelope((env) => {
     const keys = Object.keys(env.sessions).filter(key => env.sessions[key].jwt === jwt)
     if (!keys.length) return false
+    const usernames = new Set(keys.map(key => env.sessions[key].username))
     for (const key of keys) delete env.sessions[key]
     if (env.active && keys.includes(env.active)) env.active = Object.keys(env.sessions)[0] ?? null
+    const remaining = new Set(Object.values(env.sessions).map(s => s.username))
+    signedOut = [...usernames].filter(u => !remaining.has(u))
   })
+  for (const username of signedOut) forgetOrgDirectory(username)
 }
 
 export async function loadActiveSession(): Promise<FrontierSession | null> {

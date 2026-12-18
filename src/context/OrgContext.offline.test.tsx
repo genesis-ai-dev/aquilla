@@ -258,6 +258,28 @@ describe("OrgProvider offline fallback (desktop)", () => {
     expect(screen.getByTestId("projects").textContent).toBe("Shared")
   })
 
+  it("drops the last online directory when a retry gets the org list back but no directory", async () => {
+    await dropMidSession()
+
+    // Both answers land before React commits: the directory's failure must
+    // already see that the retry left the cache when `/orgs` answered.
+    let answerOrgs: (orgs: unknown) => void = () => {}
+    let answerDirectory: (r: unknown) => void = () => {}
+    listMyOrgs.mockReturnValue(new Promise((resolve) => { answerOrgs = resolve }))
+    fetchAccessibleProjects.mockReturnValue(new Promise((resolve) => { answerDirectory = resolve }))
+    reportConnectivity(true)
+    await waitFor(() => expect(fetchAccessibleProjects).toHaveBeenCalledTimes(2))
+    await act(async () => {
+      answerOrgs([memberOrg])
+      await Promise.resolve()
+      answerDirectory({ ok: false, reason: "unreachable" })
+    })
+    await waitFor(() => expect(screen.getByTestId("settled").textContent).toBe("yes"))
+    expect(screen.getByTestId("offline").textContent).toBe("no")
+    expect(screen.getByTestId("projects-error").textContent).not.toBe("none")
+    expect(screen.getByTestId("projects").textContent).toBe("")
+  })
+
   it("drops the last online directory when a retry gets an auth answer", async () => {
     await dropMidSession()
 

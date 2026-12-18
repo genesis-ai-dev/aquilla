@@ -53,7 +53,12 @@ export function useOfflineOrgState({ jwt, username }: { jwt: string | null; user
   useEffect(() => { cacheOwnerRef.current = cacheOwner }, [cacheOwner])
 
   const setOrgsFromCache = useCallback((fromCache: boolean) => {
-    setCacheOwner(fromCache ? username : null)
+    const owner = fromCache ? username : null
+    // Also the ref, at once: a fetch that settles before React commits (the
+    // directory failing just after `/orgs` answered in the same retry) must
+    // see that the retry has left the cache, not the value from the last commit.
+    cacheOwnerRef.current = owner
+    setCacheOwner(owner)
   }, [username])
   const isRetryingFromCache = useCallback(
     () => cacheOwnerRef.current != null && cacheOwnerRef.current === username,

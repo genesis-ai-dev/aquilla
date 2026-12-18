@@ -106,32 +106,82 @@ export function dropCatalogKeys(text, keys) {
 
 /**
  * `ours` with the entries `theirs` has for `keys`, each put after the
- * nearest entry above it in `theirs` that `ours` also has, which is the
- * order the importer writes (English key order). A key `ours` already
- * carries is left alone, and one `theirs` lacks is not invented.
- * `restored` lists what went in.
+ * nearest entry above it in `theirs` that `ours` keeps (every key outside
+ * `keys`), which is the order the importer writes (English key order).
+ * When `ours` already carries a key from an earlier PR at a different
+ * position or with an older translation (e.g. a feature PR that added an
+ * initial entry before a fill PR moved or reworded it), `theirs`'s entry
+ * replaces it in `theirs`'s position so the key is never written twice.
+ * A key `ours` already carries identically in the same position, or one
+ * `theirs` lacks, is left alone. `restored` lists what changed.
  */
 export function restoreCatalogKeys(ours, theirs, keys) {
   const wanted = new Set(keys)
-  const present = new Set(catalogKeysIn(ours))
+  const toPlace = new Set()
+  for (const line of theirs.split("\n")) {
+    const key = catalogEntryKey(line)
+    if (key !== undefined && wanted.has(key)) toPlace.add(key)
+  }
+  if (!toPlace.size) return { text: ours, restored: [] }
+
+  const stripped = dropCatalogKeys(ours, toPlace)
+  const surviving = new Set(catalogKeysIn(stripped))
+
+  // Record where each key in `toPlace` already sits in `ours` (relative to
+  // surviving keys) so we only report keys whose text or position changed.
+  const oursLine = new Map()
+  const oursAnchor = new Map()
+  const oursOrder = new Map()
+  let prevSurviving
+  for (const line of ours.split("\n")) {
+    const key = catalogEntryKey(line)
+    if (key === undefined) continue
+    if (surviving.has(key)) {
+      prevSurviving = key
+    } else if (toPlace.has(key)) {
+      oursLine.set(key, line)
+      oursAnchor.set(key, prevSurviving)
+      if (!oursOrder.has(prevSurviving)) oursOrder.set(prevSurviving, [])
+      oursOrder.get(prevSurviving).push(key)
+    }
+  }
+
   // anchor key (undefined: before the first entry) → entry lines to put after it
   const after = new Map()
-  const restored = []
+  const theirsOrder = new Map()
+  const placed = []
   let anchor
   for (const line of theirs.split("\n")) {
     const key = catalogEntryKey(line)
     if (key === undefined) continue
-    if (present.has(key)) {
+    if (surviving.has(key)) {
       anchor = key
-    } else if (wanted.has(key)) {
+    } else if (toPlace.has(key)) {
       if (!after.has(anchor)) after.set(anchor, [])
       after.get(anchor).push(line)
-      restored.push(key)
+      if (oursAnchor.get(key) === anchor) {
+        if (!theirsOrder.has(anchor)) theirsOrder.set(anchor, [])
+        theirsOrder.get(anchor).push(key)
+      }
+      placed.push({ key, line, anchor })
     }
   }
+
+  const restored = []
+  for (const { key, line, anchor: keyAnchor } of placed) {
+    if (!oursLine.has(key) || oursLine.get(key) !== line || oursAnchor.get(key) !== keyAnchor) {
+      restored.push(key)
+      continue
+    }
+    const existingTheirs = theirsOrder.get(keyAnchor) ?? []
+    const stayed = new Set(existingTheirs)
+    const existingOurs = (oursOrder.get(keyAnchor) ?? []).filter((k) => stayed.has(k))
+    if (existingOurs.indexOf(key) !== existingTheirs.indexOf(key)) restored.push(key)
+  }
   if (!restored.length) return { text: ours, restored }
+
   const out = []
-  for (const line of ours.split("\n")) {
+  for (const line of stripped.split("\n")) {
     // An empty catalog opens and closes on one line; it is opened up to take entries.
     if (/: Catalog = \{\}$/.test(line)) {
       out.push(line.slice(0, -1), ...(after.get(undefined) ?? []), "}")

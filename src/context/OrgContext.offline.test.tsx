@@ -7,6 +7,8 @@ import { UserError } from "@/lib/errors/user-error"
 import { readOrgDirectory, rememberOrgDirectory } from "@/lib/offline/org-directory-cache"
 import { CONNECTIVITY_UNKNOWN_WAIT_MS, resetConnectivityWaitForTests } from "@/lib/offline/connectivity-wait"
 import { OFFLINE_CONFIRM_MS } from "@/hooks/useOfflineOrgSync"
+import { clearSessionExpired, onSessionExpired } from "@/lib/errors/session-expired-signal"
+import { clearSession, saveSession } from "@/lib/frontier/session-store"
 
 // Desktop: the org lists fall back to the last online load when the server
 // can't be reached, so an offline launch can still reach downloaded projects.
@@ -667,6 +669,29 @@ describe("OrgProvider offline fallback (desktop)", () => {
       expect(screen.getByTestId("orgs").textContent).toBe("Acme")
     })
 
+    it("doesn't raise session-expired over the cached view, only once the probe reads online", async () => {
+      // The signal hides the org switcher and offers a sign-in that can't work
+      // offline; the cached view exists to keep the switcher working.
+      await saveSession(sessionState.session)
+      const expired = vi.fn()
+      const unsubscribe = onSessionExpired(expired)
+      try {
+        currentConnectivity = false
+        renderProvider()
+        await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("yes"))
+        await act(async () => {})
+        expect(expired).not.toHaveBeenCalled()
+
+        reportConnectivity(true)
+        await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("no"))
+        await waitFor(() => expect(expired).toHaveBeenCalledWith(EXPIRED_JWT))
+      } finally {
+        unsubscribe()
+        await clearSession()
+        clearSessionExpired()
+      }
+    })
+
     it("stops waiting once the first probe is overdue", async () => {
       // A probe that never reports must not leave the loading overlay up for
       // good; the session then gets sign-in (ExpiredSessionGate), as on the web.
@@ -702,6 +727,26 @@ describe("OrgProvider offline fallback (desktop)", () => {
     await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("yes"))
     expect(screen.getByTestId("orgs").textContent).toBe("Acme")
     expect(screen.getByTestId("error").textContent).toBe("none")
+  })
+
+  it("leaves the cached view for sign-in when the token lapses while the probe doesn't read offline", async () => {
+    // The cached view came from a timeout (the probe reads online). At `exp`
+    // the expired-cache mode stays "skip", so only the expiry itself can
+    // re-run the loads; without that, the stale offline view stays up.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    // isJwtExpired allows 30 s of skew: this one lapses 2 s from now.
+    const exp = Math.floor(Date.now() / 1000) + 32
+    sessionState.session.jwt = `header.${btoa(JSON.stringify({ exp }))}.sig`
+    currentConnectivity = true
+    rememberOrgDirectory("anna", { orgs: [memberOrg], guestOrgs: [] })
+    listMyOrgs.mockRejectedValue(new TypeError("Failed to fetch"))
+    fetchAccessibleProjects.mockResolvedValue({ ok: false, reason: "unreachable" })
+    renderProvider()
+    await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("yes"))
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
+    await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("no"))
+    expect(screen.getByTestId("orgs").textContent).toBe("")
   })
 
   it("retries on a timer when the probe never reports a change", async () => {

@@ -190,10 +190,14 @@ export const DIRECTORY_MAX_WAIT_FACTOR = 4
  * `timeoutMs` aborts a request that gets no answer in time and reports it as
  * `unreachable`, the same as a refused connection. Without it a stalled
  * network (captive portal, Wi-Fi with no route) holds the request until the
- * browser's own timeout, about a minute in WebKit. It covers only the wait for
- * the response headers: once the server has answered, the network is up, and
- * a large directory that is slow to download must not be reported as
- * offline.
+ * browser's own timeout, about a minute in WebKit. Its deadline covers only
+ * the wait for the response headers: once the server has answered, the
+ * network is up, and a large directory that is slow to download must not be
+ * reported as offline. The body read is still watched, though: every
+ * `timeoutMs` it asks `keepWaiting`, and aborts once that turns false — a
+ * link that drops mid-body would otherwise hold the request, and every retry
+ * that joins it, until the browser gives up. Without `keepWaiting` the body
+ * read is not bounded.
  *
  * The server can't send headers until it has built the directory, so a slow
  * build also runs into `timeoutMs`. `keepWaiting` tells the two apart: when
@@ -235,9 +239,21 @@ export async function fetchAccessibleProjectsResult(
       signal: controller?.signal,
     })
     if (timer != null) clearTimeout(timer)
+    timer = null
     if (!res.ok) {
       const reason = res.status === 401 ? "unauthenticated" : res.status === 403 ? "forbidden" : "error"
       return { ok: false, reason, status: res.status }
+    }
+    // The server answered: no deadline on the body, but stop waiting on it
+    // once the server reads unreachable (the link dropped mid-download).
+    if (controller && timeoutMs != null && keepWaiting) {
+      const watch = () => {
+        timer = setTimeout(() => {
+          if (keepWaiting()) watch()
+          else controller.abort()
+        }, timeoutMs)
+      }
+      watch()
     }
     const body = (await res.json()) as { projects?: CloudProjectSummary[] }
     return { ok: true, projects: body.projects ?? [] }

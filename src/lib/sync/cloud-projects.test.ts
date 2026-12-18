@@ -213,6 +213,57 @@ describe("fetchAccessibleProjects", () => {
     }
   })
 
+  it("keeps reading a slow body while keepWaiting says the server is reachable", async () => {
+    vi.useFakeTimers()
+    try {
+      global.fetch = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => ({
+        ok: true,
+        status: 200,
+        json: () =>
+          new Promise((resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
+            setTimeout(() => resolve({ projects: [{ id: 7 }] }), 15_000 * DIRECTORY_MAX_WAIT_FACTOR * 2)
+          }),
+      })) as unknown as typeof fetch
+      const pending = fetchAccessibleProjectsResult("jwt", undefined, API, undefined, {
+        timeoutMs: 15_000,
+        keepWaiting: () => true,
+      })
+      await vi.advanceTimersByTimeAsync(15_000 * DIRECTORY_MAX_WAIT_FACTOR * 2)
+      expect(await pending).toEqual({ ok: true, projects: [{ id: 7 }] })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("aborts a body read once keepWaiting turns false (link dropped mid-download)", async () => {
+    vi.useFakeTimers()
+    try {
+      global.fetch = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => ({
+        ok: true,
+        status: 200,
+        json: () =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
+          }),
+      })) as unknown as typeof fetch
+      let reachable = true
+      let settled = false
+      const pending = fetchAccessibleProjectsResult("jwt", undefined, API, undefined, {
+        timeoutMs: 15_000,
+        keepWaiting: () => reachable,
+      })
+      void pending.then(() => { settled = true })
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(settled).toBe(false)
+      reachable = false
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(await pending).toEqual({ ok: false, reason: "unreachable" })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("sends no abort signal without timeoutMs", async () => {
     const fetchMock = mockFetch(200, { projects: [] })
     global.fetch = fetchMock as unknown as typeof fetch

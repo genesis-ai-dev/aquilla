@@ -243,7 +243,11 @@ export function OrgProvider({ children }: { children: ReactNode }) {
       }
       setResolvedOrgJwt(jwt)
       setLoading(false)
-      void notifySessionExpiredIfCurrent(jwt)
+      // Not while the cached view stands in: the signal hides the org switcher
+      // the cache exists to keep working, and its sign-in can't work offline.
+      // Once the probe reads online the mode turns "skip", this re-runs with
+      // "none", and the signal goes out then.
+      if (outcome.kind === "none") void notifySessionExpiredIfCurrent(jwt)
       return outcome.kind === "cache" ? outcome.value : []
     }
     const retryingFromCache = isRetryingFromCache()

@@ -109,8 +109,19 @@ export function useOfflineOrgSync({
   // covers a reconnect; the timer covers a failure the probe never saw (a blip
   // between its polls, a timeout, a captive portal) — or a reconnect retry
   // that failed — after which no change event will come.
+  //
+  // A token that expires while the cached view is up gets one reload instead,
+  // which re-decides from the probe: the cache stays only while it reads
+  // offline, otherwise sign-in follows. Nothing else re-runs the loads then —
+  // the expired-cache mode they key on is "skip" both before `exp` and after
+  // it when the probe doesn't read offline (the cached view came from a
+  // timeout or a captive portal), so they would stay on the cached lists.
   useEffect(() => {
-    if (!offline || !jwt || jwtExpired) return
+    if (!offline || !jwt) return
+    if (jwtExpired) {
+      void retryOrgLoad()
+      return
+    }
     const unsubscribe = serverReachability.subscribe((online) => {
       if (online) void retryOrgLoad()
     })

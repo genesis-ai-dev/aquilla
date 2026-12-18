@@ -196189,6 +196189,25 @@
     "importExport.localFolder.thisComputerUnlinkAria": "16e457295d3c377c",
     "projectSettings.section.localFolderSync": "a9c30b0abfd3b7fd",
     "workspace.update.verificationDetail": "4b3f2c009f70a536",
-    "paratextBridge.book.empty": "d054d9dd0da47949"
+    "paratextBridge.book.empty": "d054d9dd0da47949",
+    "projectSettings.published.flagLabel": "33862bcd6777e91f",
+    "projectSettings.published.flagDescription": "e13a1e60557da8bf",
+    "projectSettings.published.title": "6cc63233c4bc4643",
+    "projectSettings.published.warning": "635b086756d8d590",
+    "projectSettings.published.loading": "4aed40d2ff15066d",
+    "projectSettings.published.file": "50009ce1da4d15e1",
+    "projectSettings.published.filePlaceholder": "3e10c3cd6e0d1448",
+    "projectSettings.published.languagePlaceholder": "f8416d793a642faa",
+    "projectSettings.published.name": "b94641b4fd8d7d6e",
+    "projectSettings.published.nameHelp": "d6755f7b3f413f26",
+    "projectSettings.published.publish": "859390eb495b2ead",
+    "projectSettings.published.urlLabel": "e669a01c61e885b0",
+    "projectSettings.published.copy": "dbf362d4f210c780",
+    "projectSettings.published.copied": "8d525e5f158b9afe",
+    "projectSettings.published.copyFailed": "46959c1715cf49d2",
+    "projectSettings.published.open": "d976fe4294fb4b49",
+    "projectSettings.published.stop": "076347ea70aa00ed",
+    "projectSettings.published.signIn": "30cbe77a2c1b5fa1",
+    "projectSettings.published.failed": "4def98c892406e31"
   }
 }

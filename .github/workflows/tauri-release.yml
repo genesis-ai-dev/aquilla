@@ -120,6 +120,12 @@ jobs:
           VITE_SYNC_WORKER_HOST: api.aquilla.app/sync
           VITE_CHAT_BASE: https://api.aquilla.app/chat
 
+      # The actual hosted tree, temporary keys and a loopback-only feed.
+      # Exercise each host before any smoke rebuild or installer signing.
+      - name: Rehearse a signed desktop asset update
+        if: matrix.target != 'x86_64-apple-darwin' && hashFiles('src-tauri/src/hot_bundle/incremental.rs') != ''
+        run: pnpm exec tsx scripts/rehearse-desktop-index.ts dist
+
       # e2e/tauri/smoke.spec.ts ("Plan 3") — native-shell smoke suite, release-gate only (not
       # a push gate, see AGENTS.md/docs/superpowers). Builds a debug binary with the
       # e2e-webdriver feature (embedded WebDriver server, see src-tauri/src/lib.rs) and the

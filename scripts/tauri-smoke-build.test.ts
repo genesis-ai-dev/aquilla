@@ -12,6 +12,15 @@ describe("native smoke build isolation (AQU-2640)", () => {
   it.each(["tauri-build.yml", "tauri-release.yml"])("%s preserves local smoke config and hosted installers", name => {
     const workflow = parse(read(`.github/workflows/${name}`))
     const steps = Object.values(workflow.jobs).flatMap(job => (job as { steps?: Step[] }).steps ?? [])
+    const hosted = steps.findIndex(step => step.run === "pnpm run build:hosted")
+    const rehearsal = steps.findIndex(step => step.run === "pnpm exec tsx scripts/rehearse-desktop-index.ts dist")
+    const packageStep = steps.findIndex(step =>
+      step.name === "Build unsigned installers" || step.name === "Build e2e binary")
+    expect(hosted).toBeGreaterThanOrEqual(0)
+    expect(rehearsal).toBeGreaterThan(hosted)
+    expect(packageStep).toBeGreaterThan(rehearsal)
+    expect(steps[rehearsal].env).toBeUndefined()
+    expect(steps[rehearsal].if).toContain("src-tauri/src/hot_bundle/incremental.rs")
     const build = steps.find(step => step.name === "Build e2e binary")!
     // Tauri merges configuration left-to-right. The former final unsigned
     // override erased the local build command and embedded production assets.

@@ -3,15 +3,15 @@
 // on top (or the film with the line's words under it), the big time readout with "Line 2 of 45", then the timeline:
 // the laptop's ruler and lanes (Lines, the voice's takes; the source lane is off until turned on in ⋯). The playhead
 // stays still in the middle and the tracks slide; pinch zooms; a picked clip gets big grips. At the bottom, in the
-// thumb zone: ‹ Previous · Record · Play · Timing · Next ›, or with a clip picked, its tools in words.
+// thumb zone: ‹ Previous · Record · Play · More · Next ›, or with a clip picked, its tools in words.
 //
 // Weak phones: the tracks are one native canvas (modules/aquilla-audio TimelineView) that draws only what is on
 // screen and moves itself between the clock's ticks; React re-renders only the small time readout on a tick.
 
-import { bibleFont } from '../bibleFont'
+import { useBibleType } from '../bibleFont'
 import { useRouter } from 'expo-router'
 import { useThemeColor } from 'heroui-native'
-import { Check, ChevronLeft, ChevronRight, Crop, Layers, Link, Mic, MoveHorizontal, Pause, Play, Redo2, Scissors, Timer, Trash2, Undo2, Unlink, X } from 'lucide-react-native'
+import { Check, ChevronLeft, ChevronRight, Crop, Ellipsis, Layers, Link, Mic, MoveHorizontal, Pause, Play, Redo2, Scissors, Trash2, Undo2, Unlink, X } from 'lucide-react-native'
 import { CloseButton } from '../CloseButton'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
@@ -127,7 +127,7 @@ export function MediaView({ chapterId, historyOpen, onCloseHistory }: { chapterI
     () =>
       JSON.stringify(
         buildModel(L, {
-          targetName: file.targetLanguage || 'Recordings',
+          targetName: names.dub,
           approved: (t) => audio.isApproved(t),
           peaksFor: (t) => {
             const pk = audio.waveform(t)
@@ -143,7 +143,7 @@ export function MediaView({ chapterId, historyOpen, onCloseHistory }: { chapterI
         }),
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [L, c, theme.join(), film, audio.getRevision(), sourceLane],
+    [L, c, theme.join(), film, audio.getRevision(), sourceLane, names.dub],
   )
 
   const pickedTake = selected ? audio.take(selected) : undefined
@@ -198,22 +198,22 @@ export function MediaView({ chapterId, historyOpen, onCloseHistory }: { chapterI
     if (!take || !done) return
     if (take.free) {
       const at = take.free.at
-      if (kind === 'move') record('Moved', audio.setFreePlace(id, value), () => audio.setFreePlace(id, value), `Free clip moved to ${fmtClock(value)}.`)
+      if (kind === 'move') record('Move take', audio.setFreePlace(id, value), () => audio.setFreePlace(id, value), `Free clip moved to ${fmtClock(value)}.`)
       else {
         const trim: [number, number] = kind === 'start' ? [value, take.trim[1]] : [take.trim[0], value]
         const to = kind === 'start' ? at + (value - take.trim[0]) : at
-        record('Trimmed', audio.trimInPlace(id, trim, to), () => audio.trimInPlace(id, trim, to), 'Free clip trimmed.')
+        record('Trim take', audio.trimInPlace(id, trim, to), () => audio.trimInPlace(id, trim, to), 'Free clip trimmed.')
       }
       return
     }
     if (!s) return
     if (kind === 'move') {
       const off = Math.round((value - s.start) * 100) / 100
-      record('Moved', audio.setPlacement(id, off), () => audio.setPlacement(id, off), `${take.name} moved to ${off >= 0 ? '+' : ''}${off.toFixed(1)} s in its line.`)
+      record('Move take', audio.setPlacement(id, off), () => audio.setPlacement(id, off), `${take.name} moved to ${off >= 0 ? '+' : ''}${off.toFixed(1)} s in its line.`)
     } else {
       const trim: [number, number] = kind === 'start' ? [value, take.trim[1]] : [take.trim[0], value]
       const offset = kind === 'start' ? (take.offset ?? 0) + (value - take.trim[0]) : (take.offset ?? 0)
-      record('Trimmed', audio.trimInPlace(id, trim, offset), () => audio.trimInPlace(id, trim, offset), 'Trimmed. A trimmed recording needs approving again.')
+      record('Trim take', audio.trimInPlace(id, trim, offset), () => audio.trimInPlace(id, trim, offset), 'Trimmed. A trimmed recording needs approving again.')
     }
   }
 
@@ -296,6 +296,7 @@ function modelColors(c: AudioColors, theme: string[]): Record<string, string> {
 /** The film (with the line's words under it) or, with no film, the verse under the playhead. */
 function TopPanel({ clock, L, chapterTitle, film, mode, small }: { clock: MediaClock; L: Layout; chapterTitle: string; film: ReturnType<ReturnType<typeof useAudio>['film']>; mode: TimingMode; small: boolean }) {
   const [t] = useClock(clock)
+  const bible = useBibleType()
   const s = stretchAt(L, t)
   const shown = s ?? L.st.find((x) => x.start > t) ?? L.st[L.st.length - 1]
   if (film) {
@@ -316,7 +317,7 @@ function TopPanel({ clock, L, chapterTitle, film, mode, small }: { clock: MediaC
       <Text className="font-sans text-xs leading-4 text-muted" numberOfLines={1}>
         {ref}
       </Text>
-      <Text className="mt-0.5 font-serif-text text-[17px] leading-7 text-foreground" style={bibleFont(shown ? shown.line.text || shown.line.source : '')} numberOfLines={small ? 1 : 2}>
+      <Text className="mt-0.5 font-serif-text text-[17px] text-foreground" style={[{ lineHeight: bible.line(28) }, bible.font(shown ? shown.line.text || shown.line.source : '')]} numberOfLines={small ? 1 : 2}>
         {shown ? shown.line.text || shown.line.source : ''}
       </Text>
     </View>
@@ -350,7 +351,7 @@ function TimeRow({ clock, L, picked, hidden, onHidden }: { clock: MediaClock; L:
   )
 }
 
-/** Nothing picked: ‹ Previous · Record · Play · Timing · Next › in a bar at the bottom. */
+/** Nothing picked: ‹ Previous · Record · Play · More · Next › in a bar at the bottom (q314: “More”, the ⋯ Text mode uses too). */
 function TimelineDock({ clock, L, onJump, onTiming, onRecord }: { clock: MediaClock; L: Layout; onJump: (d: -1 | 1) => void; onTiming: () => void; onRecord: () => void }) {
   const c = useAudioColors()
   const audio = useAudio()
@@ -369,7 +370,7 @@ function TimelineDock({ clock, L, onJump, onTiming, onRecord }: { clock: MediaCl
       <Pressable accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} onPress={() => clock.toggle()} className="mx-1 h-12 w-12 items-center justify-center rounded-full" style={{ backgroundColor: c.head }}>
         {playing ? <Pause size={22} color={c.onHead} /> : <Play size={22} color={c.onHead} />}
       </Pressable>
-      {item(Timer, 'Timing', onTiming)}
+      {item(Ellipsis, 'More', onTiming)}
       {item(ChevronRight, 'Next', () => onJump(1))}
     </View>
   )
@@ -419,7 +420,7 @@ function ClipTools(props: {
             if (!placed) return
             const at = take.trim[0] + (t - placed.at)
             const r = audio.split(take.id, at)
-            if (r) record('Split', r.undo, () => audio.split(take.id, at)?.undo, 'Split in two at the playhead. Both parts need approving.')
+            if (r) record('Cut take', r.undo, () => audio.split(take.id, at)?.undo, 'Split in two at the playhead. Both parts need approving.')
           },
           { isDisabled: !inside || !audio.canRecord },
         )}
@@ -438,7 +439,7 @@ function ClipTools(props: {
                 { on: !mine },
               )
             : tool(Check, 'Approve', () => notify('Approving is for Reviewers and up.'), { isDisabled: true })}
-        {tool(Crop, 'Trim…', props.onTrim, { isDisabled: !audio.canRecord })}
+        {tool(Crop, 'Station', props.onTrim, { isDisabled: !audio.canRecord })}
         {tool(MoveHorizontal, 'Move…', props.onMove, { isDisabled: !audio.canRecord })}
       </View>
       <View className="flex-row gap-0.5">
@@ -501,7 +502,7 @@ function HistoryCard({ history, onUndo, onRedo, onClose }: { history: History; o
         <CloseButton onPress={onClose} />
       </View>
       {recent.length === 0 ? (
-        <Text className="ml-2.5 mt-0.5 font-sans text-xs leading-4 text-muted">No timeline changes yet.</Text>
+        <Text className="ml-2.5 mt-0.5 font-sans text-xs leading-4 text-muted">Nothing to undo yet.</Text>
       ) : (
         recent.map((ch, i) => (
           <Text key={i} className={`ml-2.5 mt-1 font-sans text-xs leading-4 ${i === 0 ? 'text-foreground' : 'text-muted'}`} numberOfLines={1}>

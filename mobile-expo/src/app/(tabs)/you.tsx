@@ -1,20 +1,21 @@
 'use no memo'
 // You: who is signed in and where. Tapping the account opens the account sheet (meeting Dec 14: Log out lives with
-// the account, not as a button of its own), with a "Log out?" step inside it. Then Preferences (with a dot when an
+// the account, not as a button of its own), with a "Log out?" sheet on top of it. Rows for things not built yet (the
+// tour, Discord, a second account) are hidden until they work (q315). Then Preferences (with a dot when an
 // update is ready), Data saver as a real switch, the organization (its page and settings, switching), help, and
 // Testing (the bottom-sheet comparison and the example messages).
 
 import Constants from 'expo-constants'
 import { useRouter } from 'expo-router'
 import { Button, Card, type BottomSheetRef } from 'heroui-native'
-import { BookOpen, Building, ChevronRight, CircleUser, Compass, Gauge, Info, Layers, LifeBuoy, LogOut, Mail, MessageCircleQuestionMark, MessageSquare, Repeat, Settings, TriangleAlert, UserPlus, Users, WifiOff } from 'lucide-react-native'
+import { BookOpen, ChevronRight, CircleUser, Gauge, Info, Layers, LifeBuoy, LogOut, Mail, MessageCircleQuestionMark, MessageSquare, Repeat, Settings, TriangleAlert, WifiOff } from 'lucide-react-native'
 import { useRef } from 'react'
 import { Linking, Pressable, ScrollView, Text, View } from 'react-native'
-import { PersonAvatar } from '../../components/Avatar'
+import { OrgAvatar, PersonAvatar } from '../../components/Avatar'
 import { Icon } from '../../components/Icon'
 import { Group, Hint, Row, SwitchRow } from '../../components/rows'
 import { TabPage } from '../../components/Screen'
-import { Sheet, useSteps } from '../../components/Sheet'
+import { Sheet, StepSheets, useSteps } from '../../components/Sheet'
 import { useChoice } from '../../components/settings/parts'
 import { notify } from '../../components/toast'
 import { useAppUpdate } from '../../components/UpdateBanner'
@@ -22,6 +23,7 @@ import { dataSaverRow, setDataSaver } from '../../data/dataSaver'
 import { ROLE_NAME } from '../../data/server'
 import { useApp, useDataSaver, useSession } from '../../state/app'
 import { TEST_BUILD } from '../../platform/testBuild'
+import { useIslandSpace } from '../../components/IslandTabs'
 
 const MESSAGES: [string, string][] = [
   ['Session ended. Nothing you typed is lost.', 'Sign in'],
@@ -35,6 +37,7 @@ const MESSAGES: [string, string][] = [
 ]
 
 export default function You() {
+  const islandSpace = useIslandSpace()
   const session = useSession()
   const { storageKept } = useApp()
   const router = useRouter()
@@ -49,13 +52,13 @@ export default function You() {
   const org = session.org
   const switchOrg = () =>
     choice.open(
-      { title: 'Organization', value: org?.id, options: session.orgs.map((o) => ({ key: o.id, label: o.name, sub: `${ROLE_NAME[o.role]}${o.personal ? ' · personal' : ''}` })) },
+      { title: 'Organization', value: org?.id, options: session.orgs.map((o) => ({ key: o.id, lead: <OrgAvatar name={o.name} imageUrl={o.imageUrl} personal={o.personal} />, label: o.name, sub: `${ROLE_NAME[o.role]}${o.personal ? ' · personal' : ''}` })) },
       (k) => session.setOrg(k),
     )
 
   return (
     <TabPage title="You">
-      <ScrollView contentContainerClassName="gap-4 px-4 pb-10 pt-1">
+      <ScrollView contentContainerClassName="gap-4 px-4 pt-1" contentContainerStyle={{ paddingBottom: islandSpace }}>
         {/* The account: tap for the account sheet (switch, server, Log out) */}
         <Pressable accessibilityRole="button" accessibilityLabel="Account" onPress={() => void account.current?.present()}>
           <Card className="flex-row items-center gap-3">
@@ -73,13 +76,13 @@ export default function You() {
         </Pressable>
 
         <Group label="Yours">
-          <Row icon={Settings} title="Preferences" sub={update.isAvailable ? 'Update available' : 'Theme, text size, recording'} next onPress={() => router.push('/preferences')} />
+          <Row icon={Settings} title="Preferences" sub={update.isAvailable ? update.title : 'Theme, text size, recording'} next onPress={() => router.push('/preferences')} />
           <SwitchRow icon={Gauge} title={saverRow.label} sub={saverRow.sub} value={saverRow.value} disabledWhy={saverRow.switchDisabled ? 'Your phone’s own Data Saver turns this on.' : undefined} onChange={(v) => setDataSaver(session, v)} />
         </Group>
 
         {org ? (
           <Group label={org.name}>
-            <Row icon={Building} title="Organization" sub="Overview, people, settings" next onPress={() => router.push({ pathname: '/org/[orgId]', params: { orgId: org.id } })} />
+            <Row lead={<OrgAvatar name={org.name} imageUrl={org.imageUrl} personal={org.personal} size="sm" />} title="Organization" sub="Overview, people, settings" next onPress={() => router.push({ pathname: '/org/[orgId]', params: { orgId: org.id } })} />
             {session.orgs.length > 1 ? <Row icon={Repeat} title="Switch organization" right={`${session.orgs.length}`} next onPress={switchOrg} /> : null}
           </Group>
         ) : null}
@@ -88,7 +91,6 @@ export default function You() {
           <Row icon={BookOpen} title="Help and guides" onPress={() => void Linking.openURL('https://aquilla.app/help').catch(() => notify('Help opens in the browser.'))} />
           <Row icon={MessageCircleQuestionMark} title="Send feedback" next onPress={() => void feedback.current?.present()} />
           <Row icon={LifeBuoy} title="Contact support" sub="support@aquilla.app" onPress={() => void Linking.openURL('mailto:support@aquilla.app').catch(() => notify('Write to support@aquilla.app from your email app.'))} />
-          <Row icon={Compass} title="Take the tour" sub="Coming with the next build" onPress={() => notify('The tour comes with the next build.')} />
           <Row icon={Info} title="Version" right={`${Constants.expoConfig?.version ?? ''} · Beta`} />
         </Group>
 
@@ -108,7 +110,6 @@ export default function You() {
       <Sheet sheetRef={feedback} title="Send feedback" sub="What works, what doesn’t">
         <Group>
           <Row icon={Mail} title="Email the team" sub="feedback@aquilla.app" onPress={() => void Linking.openURL('mailto:feedback@aquilla.app').catch(() => notify('Write to feedback@aquilla.app from your email app.'))} />
-          <Row icon={Users} title="Join our Discord" onPress={() => notify('Discord opens in the browser.')} />
         </Group>
       </Sheet>
       <Sheet sheetRef={messages} title="Messages the app can show" sub="Tap one to see it">
@@ -131,22 +132,19 @@ export default function You() {
   )
 }
 
-/** The account dropdown: who, where, another account, and Log out (asks first, in a step of the same sheet). */
+/** The account sheet: who, where, and Log out (asks first, in a sheet on top, q301). */
 function AccountSheet({ sheetRef }: { sheetRef: React.RefObject<BottomSheetRef | null> }) {
   const session = useSession()
   const steps = useSteps<'account' | 'logout'>('account')
   const me = session.me
   const waiting = session.project?.waitingCount ?? 0
-  const logout = steps.step === 'logout'
-  return (
-    <Sheet
-      sheetRef={sheetRef}
-      title={logout ? 'Log out?' : 'Account'}
-      sub={logout ? (waiting ? 'Your changes are saved on this phone' : 'You can log back in any time') : 'Signed in on this phone'}
-      onBack={logout ? steps.back : undefined}
-      onDismissed={() => steps.reset()}
-      footer={
-        logout ? (
+  const render = (step: 'account' | 'logout', ref: React.RefObject<BottomSheetRef | null>) =>
+    step === 'logout' ? (
+      <Sheet
+        sheetRef={ref}
+        title="Log out?"
+        sub={waiting ? 'Your changes are saved on this phone' : 'You can log back in any time'}
+        footer={
           <>
             <Button variant="secondary" className="flex-1" onPress={steps.back}>
               Cancel
@@ -155,30 +153,32 @@ function AccountSheet({ sheetRef }: { sheetRef: React.RefObject<BottomSheetRef |
               Log out
             </Button>
           </>
-        ) : (
+        }
+      >
+        <Hint icon={waiting ? TriangleAlert : undefined}>
+          {waiting ? `${waiting} change${waiting === 1 ? ' hasn’t' : 's haven’t'} been sent yet. They send when you log back in on this phone.` : 'Projects kept on this phone stay here for when you log back in.'}
+        </Hint>
+      </Sheet>
+    ) : (
+      <Sheet
+        sheetRef={ref}
+        title="Account"
+        sub="Signed in on this phone"
+        footer={
           <Button variant="secondary" className="flex-1 bg-surface shadow-surface" onPress={() => steps.go('logout')}>
             <Icon icon={LogOut} tone="danger" size={18} />
             <Button.Label className="font-semibold text-danger">Log out</Button.Label>
           </Button>
-        )
-      }
-    >
-      {logout ? (
-        <Hint icon={waiting ? TriangleAlert : undefined}>
-          {waiting ? `${waiting} change${waiting === 1 ? ' hasn’t' : 's haven’t'} been sent yet. They send when you log back in on this phone.` : 'Projects kept on this phone stay here for when you log back in.'}
-        </Hint>
-      ) : (
-        <>
-          <Group>
-            <Row icon={CircleUser} title={me?.name ?? ''} sub={me?.email || me?.username} right="Signed in" />
-            <Row icon={UserPlus} title="Add another account" disabledWhy="One account at a time for now: log out, then sign in with the other." />
-          </Group>
-          <Group label="Sign-in">
-            <Row title="Username" right={me?.username} />
-            <Row title="Server" right={session.server.label} />
-          </Group>
-        </>
-      )}
-    </Sheet>
-  )
+        }
+      >
+        <Group>
+          <Row icon={CircleUser} title={me?.name ?? ''} sub={me?.email || me?.username} right="Signed in" />
+        </Group>
+        <Group label="Sign-in">
+          <Row title="Username" right={me?.username} />
+          <Row title="Server" right={session.server.label} />
+        </Group>
+      </Sheet>
+    )
+  return <StepSheets steps={steps} sheetRef={sheetRef} render={render} />
 }

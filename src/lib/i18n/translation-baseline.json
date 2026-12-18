@@ -141,7 +141,6 @@
   "editor.station.version": ["fr"],
   "editor.sync.ping": ["id","ms"],
   "editor.sync.qualityFair": ["ms","pt"],
-  "editor.timeline.badgeCharactersBoth": ["am","ar","bn","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur","zh-Hans","zh-Hant"],
   "editor.timeline.bluetoothPill": ["am","ar","es","fr","ha","hi","id","ms","my","pa","pt","ru","sw","th","ur"],
   "editor.timeline.colorCyan": ["fr"],
   "editor.timeline.colorMagenta": ["es","fr","id","ms","pt"],

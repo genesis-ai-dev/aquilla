@@ -12,22 +12,9 @@ export const importExport = defineNamespace({
     "importExport.mediaPreview.embedded": "Embedded captions {number}",
     "importExport.mediaPreview.embeddedLanguage": "Embedded captions {number} ({language})",
     "importExport.captionTrack.attach": "Attach captions",
-    "importExport.captionTrack.enableTracks": "Enable track editing in Project settings",
     "importExport.captionTrack.title": "Attach captions to {name}",
-    "importExport.captionTrack.description": "Add captions as a new text track, or replace the content in an existing track.",
     "importExport.captionTrack.file": "Caption file",
-    "importExport.captionTrack.destination": "Destination track",
-    "importExport.captionTrack.new": "New caption track",
-    "importExport.captionTrack.name": "Track name",
-    "importExport.captionTrack.overwrite": plural({
-      one: "{count} segment in this track will be overwritten.",
-      other: "{count} segments in this track will be overwritten.",
-    }),
-    "importExport.captionTrack.consent": "Overwrite the existing content in this track",
-    "importExport.captionTrack.add": "Add caption track",
-    "importExport.captionTrack.replace": "Overwrite caption track",
     "importExport.captionTrack.invalidFile": "Choose a VTT, SRT, or SBV caption file.",
-    "importExport.captionTrack.saveFailed": "Couldn't save this caption track.",
     // AQU-1566: on a linked video with no rows the same dialog adds the
     // captions as the file's own rows, so it asks for no track.
     "importExport.captionTrack.rowsDescription":
@@ -36,6 +23,15 @@ export const importExport = defineNamespace({
     "importExport.captionTrack.addAsRows": "Add captions as rows",
     "importExport.captionTrack.rowsExist": "Someone already added rows to this file. They're showing now.",
     "importExport.captionTrack.rowsFailed": "Couldn't add these captions as rows. Try again.",
+    // Sam, Dec 11: Attach captions (a timeline-only caption track) is retired
+    // for References. A caption file comes in as its own file, beside the open
+    // one, and is linked to it as a reference.
+    "importExport.captionReference.menu": "Add captions as a reference…",
+    "importExport.captionReference.title": "Add captions as a reference to {name}",
+    "importExport.captionReference.description":
+      "The caption file comes in as its own file, in the same folder as {name}, and is linked to it as a reference.",
+    "importExport.captionReference.add": "Add as a reference",
+    "importExport.captionReference.failed": "Couldn't add these captions as a reference. Try again.",
     "importExport.mediaPreview.title": "Import {name}",
     "importExport.mediaPreview.description": "Review wording and timing before importing. Your original files are preserved.",
     "importExport.mediaPreview.textSource": "Text source",
@@ -1901,6 +1897,7 @@ export const importExport = defineNamespace({
     "importExport.recordingChoice.transcribeAndImport": "Transcribe and import",
     "importExport.recordingChoice.findsLines": "It finds the lines from the words, at sentence ends and real pauses, and fills in each line's text.",
     "importExport.recordingChoice.later": "You can import the recording whole now and transcribe it later.",
+    // COMEANDSEE slice 2 (board 78): a dubbing episode's files dropped together.
   },
   context: {
     _context: {
@@ -2089,8 +2086,7 @@ export const importExport = defineNamespace({
       },
       "importExport.captionTrack.addAsRows": {
         description:
-          "Confirm button of that dialog in the same case. Replaces " +
-          "importExport.captionTrack.add.",
+          "Confirm button of that dialog in the same case.",
         maxLength: 32,
       },
       "importExport.captionTrack.rowsExist": {
@@ -2105,13 +2101,36 @@ export const importExport = defineNamespace({
           "other reason (the connection, or the file changed). Pressing the button " +
           "again retries without adding anything twice.",
       },
-      "importExport.captionTrack.overwrite": {
+      "importExport.captionReference.menu": {
         description:
-          "Warning above the overwrite-consent checkbox, shown once the chosen destination is an existing caption track, stating how much content replacing it would discard. Count-governed.",
+          "Item in the open file's ⋯ menu: choose a caption file (VTT, SRT or SBV); it is imported as its own " +
+          "file in the project and linked to the open file as a reference (shown read-only beside its lines). " +
+          "The ellipsis means a dialog follows.",
+        maxLength: 40,
+      },
+      "importExport.captionReference.title": {
+        description:
+          "Heading of the dialog opened by that menu item, naming the open file the captions will be linked to.",
         placeholders: {
-          count:
-            "Number of segments already in the destination track; also governs the plural form.",
+          name: "The open file's name — literal data, not translated.",
         },
+      },
+      "importExport.captionReference.description": {
+        description:
+          "Subtitle of that dialog: what happens to the chosen caption file.",
+        placeholders: {
+          name: "The open file's name — literal data, not translated.",
+        },
+      },
+      "importExport.captionReference.add": {
+        description:
+          "Confirm button at the end of that dialog's review of the captions' wording and timing.",
+        maxLength: 32,
+      },
+      "importExport.captionReference.failed": {
+        description:
+          "Error in that dialog when the caption file could not be imported. The reviewed captions stay in the " +
+          "dialog so the person can press the button again.",
       },
       "importExport.scriptAlignment.title": {
         description:
@@ -5668,6 +5687,11 @@ export const importExport = defineNamespace({
       "importExport.recordingChoice.transcribeAndImport": { description: "Primary button of the cost step: import the recording(s) and transcribe them, finding their lines.", maxLength: 32 },
       "importExport.recordingChoice.findsLines": { description: "Note in the cost step: what transcribing does to the recording." },
       "importExport.recordingChoice.later": { description: "Added after the reason transcription isn't available, in the last import step." },
+      // COMEANDSEE slice 2 (board 78): the dubbing-episode import preview. An
+      // episode of a dubbed film arrives as a subtitle file, a dubbing cue file
+      // (what is actually SAID in the film, each cue naming its speaker), a
+      // subtitle character sheet and the film. One import makes two linked files
+      // from them: "<episode> · Subtitles" (text) and "<episode> · Dub" (audio).
       "importExport.landing.localFolder.title": { description: "Card title in the Import dialog for linking a local folder on the user's computer for live source sync and translation write-back.", maxLength: 32 },
       "importExport.landing.localFolder.hint": { description: "Short muted qualifier next to the Local folder sync card title in the Import dialog.", maxLength: 20 },
       "importExport.landing.localFolder.description": { description: "One-sentence description on the Local folder sync card in the Import dialog explaining live source watching and translation write-back." },

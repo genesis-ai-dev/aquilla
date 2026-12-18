@@ -8,6 +8,7 @@ export const audio = defineNamespace({
     // NewVoiceModal — create/edit a voice (TTS engine config, a ready-made
     // character, or a voice trained from a real person's recordings).
     "audio.newVoice.createLabel": "New voice",
+    "audio.voices.importCharacterSheet": "Import character sheet",
     "audio.newVoice.titleEdit": "Edit voice",
     "audio.newVoice.tabTts": "TTS voice",
     "audio.newVoice.tabClone": "Clone voice",
@@ -256,6 +257,10 @@ export const audio = defineNamespace({
     "audio.recordingModal.readAloudLabel": "Read aloud",
     "audio.recordingModal.editTextTooltip": "Edit this text",
     "audio.recordingModal.notTranslated": "not translated",
+    // COMEANDSEE slice 2 (board 81 C): a line with no text and none paired.
+    "audio.recordingModal.generateWith": "Generate with {voice}",
+    "audio.recordingModal.originPulled": "pulled from a reference",
+    "audio.recordingModal.originTrimmed": "pulled from a reference, then trimmed",
     "audio.recordingModal.countingHint": "Recording starts in…",
     "audio.recordingModal.countingGo": "GO",
     "audio.recordingModal.recordingStatus": "Recording",
@@ -305,20 +310,20 @@ export const audio = defineNamespace({
     "audio.recordingModal.lineCounterVeryShort":
       "{index} / {total} · window {seconds}s · very short",
     "audio.tts.voicedSeveral": plural({
-      one: "Voiced {count} heard line",
-      other: "Voiced {count} heard lines",
+      one: "Voiced {count} paired line",
+      other: "Voiced {count} paired lines",
     }),
     "audio.tts.voicedSeveralDetail":
-      "This subtitle is performed by several heard lines, so each one was given the whole subtitle. Trim them to fit.",
+      "This line is paired with several lines, so each one was given its whole text. Trim them to fit.",
     "audio.tts.mixedCharacters": plural({
-      one: "{count} heard line had more than one character",
-      other: "{count} heard lines had more than one character",
+      one: "{count} paired line had more than one character",
+      other: "{count} paired lines had more than one character",
     }),
     "audio.tts.mixedCharactersDetail":
       "Each was voiced as the character on its first line. Check them if the wrong voice would matter.",
     "audio.tts.siblingFailed": plural({
-      one: "{count} heard line could not be voiced",
-      other: "{count} heard lines could not be voiced",
+      one: "{count} paired line could not be voiced",
+      other: "{count} paired lines could not be voiced",
     }),
     "audio.tts.siblingFailedDetail":
       "The clip you played was saved. Delete it and press the button again to retry the rest.",
@@ -1062,6 +1067,7 @@ export const audio = defineNamespace({
           "the filled-star button in the voice editor's footer (no visible label). " +
           "Noun, not a verb.",
       },
+      "audio.voices.importCharacterSheet": { description: "Link-style button under 'New voice' in the Voices panel: imports a spreadsheet that says which character speaks each line (and whether the camera is on them), matched to the file's lines by time.", maxLength: 32 },
       "audio.newVoice.createLabel": {
         description:
           "Label meaning 'start creating a new voice'. Used twice with the same " +
@@ -2127,6 +2133,22 @@ export const audio = defineNamespace({
           "caption. Clicking it closes the recorder and puts the cursor in this line's " +
           "translation in the editor, so a mistake in the script can be fixed right away.",
       },
+      "audio.recordingModal.generateWith": {
+        description:
+          "Button beside Upload in the recording window: make this line's take with a synthetic voice instead " +
+          "of recording it, reading the text shown above.",
+        placeholders: { voice: "The voice's name, e.g. Hadi" },
+      },
+      "audio.recordingModal.originPulled": {
+        description:
+          "Small note under the text to read in the recording window: the line's own words were pulled (copied) " +
+          "from the paired lines of a reference file (another file shown beside this one) and not changed since.",
+      },
+      "audio.recordingModal.originTrimmed": {
+        description:
+          "Small note under the text to read in the recording window: the line's own words were pulled (copied) " +
+          "from the paired lines of a reference file and then edited, usually shortened to fit the line.",
+      },
       "audio.recordingModal.notTranslated": {
         description:
           "Italic placeholder shown instead of the read-aloud script when the line " +
@@ -2259,8 +2281,8 @@ export const audio = defineNamespace({
       "audio.tts.voicedSeveral": {
         description:
           "Toast title after one press of a line's voice button generated more " +
-          "than one clip, which happens when the subtitle is performed by " +
-          "several heard lines (about 8% of lines). Only one clip can be played " +
+          "than one clip, which happens when the line is paired with " +
+          "several lines of another file. Only one clip can be played " +
           "back, so without this the rest are invisible work. The count is how " +
           "many were actually written, not how many were attempted.",
         placeholders: { count: "How many clips were generated. Always 2 or more." },
@@ -2268,18 +2290,18 @@ export const audio = defineNamespace({
       "audio.tts.voicedSeveralDetail": {
         description:
           "Toast body for the above: why there is more than one clip, and what " +
-          "to do about it — each clip says the whole subtitle rather than just " +
+          "to do about it — each clip says the whole line rather than just " +
           "its own line's share, so they need trimming.",
       },
       "audio.tts.mixedCharacters": {
         description:
-          "Toast title after a bulk voice generation, when a heard line was " +
-          "performed by subtitle lines with DIFFERENT characters assigned. " +
-          "Measured on the client's own episode: 96 heard lines cover two or " +
-          "more subtitles, of which 5 disagree about the character. The run " +
+          "Toast title after a bulk voice generation, when a paired line was " +
+          "paired with lines of another file that have DIFFERENT characters assigned. " +
+          "Measured on a real episode: 96 such lines cover two or " +
+          "more lines, of which 5 disagree about the character. The run " +
           "generates in the first line's character (Sam's ruling) and reports " +
           "the rest here rather than silently choosing.",
-        placeholders: { count: "How many heard lines had disagreeing characters." },
+        placeholders: { count: "How many paired lines had disagreeing characters." },
       },
       "audio.tts.mixedCharactersDetail": {
         description:
@@ -2289,11 +2311,11 @@ export const audio = defineNamespace({
       "audio.tts.siblingFailed": {
         description:
           "Error toast after one press of a line's voice button, when the " +
-          "subtitle is performed by several heard lines and some of the extra " +
+          "line is paired with several lines of another file and some of the extra " +
           "clips failed to generate. The primary clip succeeded (the user just " +
           "heard it), so without this the failure is invisible and those lines " +
-          "stay silent in the dub.",
-        placeholders: { count: "How many heard lines failed." },
+          "stay silent.",
+        placeholders: { count: "How many paired lines failed." },
       },
       "audio.tts.siblingFailedDetail": {
         description:

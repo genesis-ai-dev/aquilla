@@ -399,6 +399,11 @@ export interface CellCommitInput {
    * undo commits carry no such tag).
    */
   propagatedFromCellId?: string
+  /**
+   * COMEANDSEE slice 2 (board 80 I): a Dub pull's provenance — the Subtitles
+   * file and the exact text pulled (`pulled_from` on the wire; see outbox-types).
+   */
+  pulledFrom?: { fileId: string; text: string }
   /** Aquilla Tools: the tool that made this write (provenance, see outbox-types). */
   toolOrigin?: OutboxPayloadFor<"target.cell.commit">["tool_origin"]
   /** Aquilla Tools: this commit compensates a tool's write ("revert since T"). */
@@ -454,6 +459,7 @@ function targetCellCommitEventInput(
       ...(input.propagatedFromCellId !== undefined
         ? { propagated_from_cell_id: input.propagatedFromCellId }
         : {}),
+      ...(input.pulledFrom ? { pulled_from: { fileId: input.pulledFrom.fileId, text: input.pulledFrom.text } } : {}),
       ...(input.toolOrigin ? { tool_origin: input.toolOrigin } : {}),
       ...(input.revertOfTool ? { revert_of_tool: input.revertOfTool } : {}),
     },
@@ -1480,6 +1486,79 @@ export async function emitFileVideoSet(input: FileVideoSetInput): Promise<string
     parentId: null,
     author: input.author,
     payload: { coreMediaUrl: input.coreMediaUrl },
+    clientTs: input.clientTs,
+  })
+  return eventId
+}
+
+export interface FileDeliversSetInput {
+  projectId: string
+  fileId: string
+  /** The file's own Delivers; null clears it (the file follows its language). */
+  delivers: "text" | "audio" | "text_and_audio" | null
+  author: string
+  clientTs?: number
+}
+
+/** Emit a `file.delivers.set`: a file's own Delivers over its language's
+ *  (question 276, Sam, Dec 10). Project lead floor: the server rejects lower roles. */
+export async function emitFileDeliversSet(input: FileDeliversSetInput): Promise<string> {
+  const { eventId } = await enqueueEvent({
+    kind: "file.delivers.set",
+    projectId: input.projectId,
+    fileId: input.fileId,
+    parentId: null,
+    author: input.author,
+    payload: { delivers: input.delivers },
+    clientTs: input.clientTs,
+  })
+  return eventId
+}
+
+export interface FileTimebaseSetInput {
+  projectId: string
+  fileId: string
+  /** The correction the file's line times now carry; null removes it. */
+  timebase: { fromFps?: string; toFps?: string; scale: number } | null
+  author: string
+  clientTs?: number
+}
+
+/** Emit a `file.timebase.set`: record (or remove) the timebase correction a
+ *  file's line times carry (Sam, Dec 11). Floor of a line retime. */
+export async function emitFileTimebaseSet(input: FileTimebaseSetInput): Promise<string> {
+  const { eventId } = await enqueueEvent({
+    kind: "file.timebase.set",
+    projectId: input.projectId,
+    fileId: input.fileId,
+    parentId: null,
+    author: input.author,
+    payload: { timebase: input.timebase },
+    clientTs: input.clientTs,
+  })
+  return eventId
+}
+
+export interface FileReferencesSetInput {
+  projectId: string
+  fileId: string
+  /** The file's added references, the whole list (ids of other files of the
+   *  same project); [] removes them all. */
+  references: readonly string[]
+  author: string
+  clientTs?: number
+}
+
+/** Emit a `file.references.set`: the other files this file shows beside its
+ *  own lines as read-only rows. Project lead floor. */
+export async function emitFileReferencesSet(input: FileReferencesSetInput): Promise<string> {
+  const { eventId } = await enqueueEvent({
+    kind: "file.references.set",
+    projectId: input.projectId,
+    fileId: input.fileId,
+    parentId: null,
+    author: input.author,
+    payload: { references: [...input.references] },
     clientTs: input.clientTs,
   })
   return eventId

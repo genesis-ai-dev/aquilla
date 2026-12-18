@@ -12,7 +12,7 @@
 import { projectElevenLabsModel } from "@/lib/audio/elevenlabs/settings"
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual"
-import { Check, MoreHorizontal, Pencil, Plus, Search, Star, Trash2 } from "lucide-react"
+import { Check, MoreHorizontal, Pencil, Plus, Search, Star, Trash2, UserRound } from "lucide-react"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { Button } from "@/components/ui/button"
 import { VoiceAvatar } from "@/components/voice/VoiceAvatar"
@@ -120,6 +120,14 @@ interface Props {
    * `seq` is a new request.
    */
   createRequest?: { mode: "tts" | "clone" | "character" | "train"; seq: number } | null
+  /**
+   * COMEANDSEE batch 2 (M5, board 9; Sam's Oct 22 placement): "Import
+   * character sheet" lives here, under New voice: a sheet names who speaks
+   * each line, which is casting. Absent = not offered (no file open).
+   */
+  onImportCharacters?: () => void
+  /** False greys it out with the same reason Sources gave. */
+  canImportCharacters?: boolean
 }
 
 /** What the focused modal is doing right now. */
@@ -131,6 +139,7 @@ type Editing =
 export function VoiceLibraryPanel({
   targetLanguage, targetLanes, archivedLanes, settings, laneId, onSettingsChange, projectId, fileId, session,
   selectedVoiceId, onSelectVoice, castStats, cells, roleLevel, leadsManageVoices = false, onNewVoice, createRequest,
+  onImportCharacters, canImportCharacters = true,
 }: Props) {
   const t = useT()
   const [voices, setVoices] = useState<Voice[]>([])
@@ -374,6 +383,24 @@ export function VoiceLibraryPanel({
             {t("audio.newVoice.createLabel")}
           </Button>
         </AppTooltip>
+        {onImportCharacters && (
+          <AppTooltip
+            content={canImportCharacters ? undefined : t("editor.timeline.sourcesCharactersMaintainerOnly")}
+            disabledTriggerClassName="w-full"
+          >
+            <Button
+              type="button"
+              size="sm"
+              className="mt-1.5 w-full"
+              disabled={!canImportCharacters}
+              onClick={onImportCharacters}
+              data-testid="voices-import-characters"
+            >
+              <UserRound data-icon="inline-start" />
+              {t("audio.voices.importCharacterSheet")}
+            </Button>
+          </AppTooltip>
+        )}
       </div>
 
       {editing.kind !== "closed" && (

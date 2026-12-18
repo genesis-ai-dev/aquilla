@@ -24,7 +24,6 @@ import { TimelineCard, type TimelineCardProps } from "./TimelineCard"
 import { EmptyLineMarker } from "./EmptyLineMarker"
 import { emptyLineMarkers } from "@/lib/timeline/line-markers"
 import type { SelectMods } from "./selection"
-import { CueLinkOverlay, type LaneLinkOverlay } from "./CueLinkOverlay"
 import type { TimelineLayout } from "@/lib/timeline/layout"
 import type { CellData } from "@/hooks/useCells"
 import { useT } from "@/lib/i18n/I18nProvider"
@@ -36,7 +35,7 @@ export interface TimelineLaneProps {
   /** AQU-646 stage 2: "target-subtitle" draws the same cells as "subtitle" with
    *  their translation on the chip — a third variant so the row is
    *  distinguishable in the DOM, and so TimelineCard keeps the text policy. */
-  variant: "subtitle" | "dialogue" | "target-subtitle"
+  variant: "subtitle" | "dialogue" | "target-subtitle" | "reference"
   /** SUB-53: resolves where each card sits — the frozen file clock in dubbing
    *  mode, the laid-out programme in audio-first. Absent = dubbing. */
   layout?: TimelineLayout
@@ -46,6 +45,10 @@ export interface TimelineLaneProps {
   selectedId: string | null
   /** AQU-928: the rest of the section selection (batch scope), primary aside. */
   multiSelectedIds?: ReadonlySet<string>
+  /** COMEANDSEE batch 1 (D2): cards that wear the selection ring without being
+   *  the selection — a reference lane's subtitles paired with the selected
+   *  heard line. */
+  ringedIds?: ReadonlySet<string>
   editable: boolean
   /** Round 6: whether cards in this lane may be retimed at all. */
   retimable: boolean
@@ -71,9 +74,6 @@ export interface TimelineLaneProps {
   /** Take back a line. The lane decides nothing — it asks this per cell. */
   canRemove?(cell: CellData): boolean
   onRemove?(cellId: string): void
-  /** Stage 4: linking mode is ON for this lane. Absent — the normal case —
-   *  renders no overlay, so a click cannot mean anything new. */
-  linkOverlay?: LaneLinkOverlay
   /** Sam's D3 (2026-10-05): drawn inside the lane, over everything, while it
    *  has no cells — the Source text lane of an empty linked video says "No
    *  captions yet · Attach captions" here. The caller positions it; it is a
@@ -93,6 +93,7 @@ export function TimelineLane({
   viewEndSec,
   selectedId,
   multiSelectedIds,
+  ringedIds,
   editable,
   retimable,
   canRetimeCell,
@@ -105,7 +106,6 @@ export function TimelineLane({
   onAddLine,
   canRemove,
   onRemove,
-  linkOverlay,
   emptyPrompt,
   cardExtras,
 }: TimelineLaneProps) {
@@ -273,7 +273,7 @@ export function TimelineLane({
           pxPerSec={pxPerSec}
           laneStartSec={0}
           variant={variant}
-          selected={selectedId === c.id}
+          selected={selectedId === c.id || Boolean(ringedIds?.has(c.id))}
           multiSelected={multiSelectedIds?.has(c.id)}
           editable={editable}
           retimable={cardRetimable}
@@ -301,16 +301,6 @@ export function TimelineLane({
           onSeek={onSeek}
         />
       ))}
-      {linkOverlay && (
-        <CueLinkOverlay
-          items={visible.map((c) => {
-            const s = spanOf(c)
-            return { id: c.id, startSec: s.start, endSec: s.end }
-          })}
-          pxPerSec={pxPerSec}
-          {...linkOverlay}
-        />
-      )}
       {cells.length === 0 && emptyPrompt}
     </div>
     </SlotTooltipScope>

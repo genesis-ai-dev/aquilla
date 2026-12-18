@@ -11,11 +11,14 @@
  */
 
 import {
+  effectiveDelivers,
+  laneCounting,
   laneCountsAudio,
   laneCountsText,
   laneMeasure,
   type LaneDelivers,
   type LaneMeasure,
+  type LaneTallies,
 } from "../lanes/lane-delivers"
 
 /** No work for this long is stalled. The admin directory's SQL uses the same window. */
@@ -38,6 +41,95 @@ type LaneActivity = {
   audioCells?: number
   validatedAudioCells?: number
   bothValidatedCells?: number
+  /** Question 276: the language counted file by file; see `laneCountedByFile`. */
+  byFile?: LaneFileCounted | null
+}
+
+/**
+ * Question 276 (Sam, Dec 10): a language counted FILE BY FILE, each file by
+ * its own Delivers over the language's (`effectiveDelivers`). The server sends
+ * it only when some file counts differently from its language; every reader
+ * below takes its figures from `laneFigures`, so the dashboard, the overview
+ * and Monday all count a file the same way.
+ */
+export interface LaneFileCounted {
+  /** The lines done, by what each file delivers. */
+  measure: LaneMeasure
+  /** The text figures of the files that deliver text. */
+  text: { total: number; filled: number; validated: number }
+  /** The done measure of the files that deliver text. */
+  textMeasure: LaneMeasure
+  /** Does any file count its recordings? */
+  countsAudio: boolean
+  /** Does any file count its text? */
+  countsText: boolean
+}
+
+const NO_MEASURE: LaneMeasure = { total: 0, started: 0, done: 0, headline: 0 }
+
+function addMeasure(a: LaneMeasure, b: LaneMeasure): LaneMeasure {
+  return { total: a.total + b.total, started: a.started + b.started, done: a.done + b.done, headline: a.headline + b.headline }
+}
+
+/**
+ * One language's files, each with its own Delivers (null = follows the
+ * language) and its tallies, counted file by file. Null when every file counts
+ * as its language does, so nothing about such a language moves.
+ */
+export function laneCountedByFile(
+  language: LaneDelivers | null | undefined,
+  files: Iterable<{ own: LaneDelivers | null | undefined; tallies: LaneTallies }>,
+): LaneFileCounted | null {
+  const out: LaneFileCounted = {
+    measure: NO_MEASURE,
+    text: { total: 0, filled: 0, validated: 0 },
+    textMeasure: NO_MEASURE,
+    countsAudio: false,
+    countsText: false,
+  }
+  let differs = false
+  for (const { own, tallies } of files) {
+    const delivers = effectiveDelivers(own, language)
+    if (laneCounting(delivers) !== laneCounting(language)) differs = true
+    const m = laneMeasure(delivers, tallies)
+    out.measure = addMeasure(out.measure, m)
+    if (laneCountsAudio(delivers)) out.countsAudio = true
+    if (laneCountsText(delivers)) {
+      out.countsText = true
+      out.text = {
+        total: out.text.total + tallies.total,
+        filled: out.text.filled + tallies.filled,
+        validated: out.text.validated + tallies.validated,
+      }
+      out.textMeasure = addMeasure(out.textMeasure, m)
+    }
+  }
+  return differs ? out : null
+}
+
+/** A language's figures: counted file by file when the server says so, else by its own Delivers. */
+export function laneFigures(lane: LaneActivity): LaneFileCounted {
+  if (lane.byFile) return lane.byFile
+  const total = lane.totalCells ?? 0
+  const measure = laneMeasure(lane.delivers, {
+    total,
+    filled: lane.filledCells ?? 0,
+    validated: lane.validatedCells ?? 0,
+    audioTotal: lane.audioTotalCells ?? total,
+    recorded: lane.audioCells ?? 0,
+    audioApproved: lane.validatedAudioCells ?? 0,
+    bothApproved: lane.bothValidatedCells ?? 0,
+  })
+  const countsText = laneCountsText(lane.delivers)
+  return {
+    measure,
+    text: countsText
+      ? { total, filled: lane.filledCells ?? 0, validated: lane.validatedCells ?? 0 }
+      : { total: 0, filled: 0, validated: 0 },
+    textMeasure: countsText ? measure : NO_MEASURE,
+    countsAudio: laneCountsAudio(lane.delivers),
+    countsText,
+  }
 }
 
 /** The target languages of a row; the source lane rides along for its label only. */
@@ -52,27 +144,18 @@ function targetLanes<L extends LaneActivity>(p: { lanes?: readonly L[] | null })
  * yet) keeps the project-wide figures it always had, to the cell.
  */
 export function portfolioCountsByLanguage<L extends LaneActivity>(p: { lanes?: readonly L[] | null }): boolean {
-  return targetLanes(p).some((lane) => laneCountsAudio(lane.delivers))
+  return targetLanes(p).some((lane) => laneFigures(lane).countsAudio)
 }
 
 /** Does any language of this project deliver text? A project with no languages yet does. */
 export function portfolioDeliversText<L extends LaneActivity>(p: { lanes?: readonly L[] | null }): boolean {
   const targets = targetLanes(p)
-  return targets.length === 0 || targets.some((lane) => laneCountsText(lane.delivers))
+  return targets.length === 0 || targets.some((lane) => laneFigures(lane).countsText)
 }
 
 /** One language measured by what it delivers (src/lib/lanes/lane-delivers.ts). */
 export function portfolioLaneMeasure(lane: LaneActivity): LaneMeasure {
-  const total = lane.totalCells ?? 0
-  return laneMeasure(lane.delivers, {
-    total,
-    filled: lane.filledCells ?? 0,
-    validated: lane.validatedCells ?? 0,
-    audioTotal: lane.audioTotalCells ?? total,
-    recorded: lane.audioCells ?? 0,
-    audioApproved: lane.validatedAudioCells ?? 0,
-    bothApproved: lane.bothValidatedCells ?? 0,
-  })
+  return laneFigures(lane).measure
 }
 
 /**
@@ -111,10 +194,10 @@ export function portfolioText<L extends LaneActivity>(
   let filled = 0
   let validated = 0
   for (const lane of targetLanes(p)) {
-    if (!laneCountsText(lane.delivers)) continue
-    total += lane.totalCells ?? 0
-    filled += lane.filledCells ?? 0
-    validated += lane.validatedCells ?? 0
+    const text = laneFigures(lane).text
+    total += text.total
+    filled += text.filled
+    validated += text.validated
   }
   return { total, filled, validated }
 }
@@ -133,15 +216,8 @@ export function portfolioTextMeasure<L extends LaneActivity>(
   if (!portfolioCountsByLanguage(p)) {
     return { total: p.totalCells, started: p.filledCells, done: p.validatedCells, headline: p.filledCells }
   }
-  const sum: LaneMeasure = { total: 0, started: 0, done: 0, headline: 0 }
-  for (const lane of targetLanes(p)) {
-    if (!laneCountsText(lane.delivers)) continue
-    const m = portfolioLaneMeasure(lane)
-    sum.total += m.total
-    sum.started += m.started
-    sum.done += m.done
-    sum.headline += m.headline
-  }
+  let sum = NO_MEASURE
+  for (const lane of targetLanes(p)) sum = addMeasure(sum, laneFigures(lane).textMeasure)
   return sum
 }
 

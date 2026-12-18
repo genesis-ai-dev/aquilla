@@ -108,7 +108,7 @@ const cue = {
 
 type ReadAloudFor = ComponentProps<typeof AudioRecordingModal>["readAloudFor"]
 
-function renderModal(readAloudFor?: ReadAloudFor) {
+function renderModal(readAloudFor?: ReadAloudFor, onGenerate?: ComponentProps<typeof AudioRecordingModal>["onGenerate"]) {
   renderWithTooltips(
     <AudioRecordingModal
       open
@@ -118,6 +118,7 @@ function renderModal(readAloudFor?: ReadAloudFor) {
       username="sam"
       onActiveCellChange={() => {}}
       readAloudFor={readAloudFor}
+      onGenerate={onGenerate}
       onClose={() => {}}
     />,
   )
@@ -398,5 +399,35 @@ describe("the edit-text pencil", () => {
     renderModal(() => ({ text: "Paie-moi" }))
     expect(screen.getByTestId("rec-read-aloud")).toHaveTextContent("Paie-moi")
     expect(screen.queryByTestId("rec-edit-text")).toBeNull()
+  })
+})
+
+// COMEANDSEE batch 2 (board 81 A/B): the window on a line paired with a
+// reference — the same on every file.
+describe("on a line with a reference", () => {
+  beforeEach(() => localStorage.clear())
+
+  it("says when the line's own words were pulled from a reference, then trimmed (M6)", () => {
+    renderModal(() => ({ text: "لا أريدك أن توقظ الآخرين.", origin: "trimmed" }))
+    expect(screen.getByTestId("rec-text-origin")).toHaveTextContent("pulled from a reference, then trimmed")
+  })
+
+  it("adds no note for a paired line's words", () => {
+    renderModal(() => ({ text: "يا معلّم؟" }))
+    expect(screen.queryByTestId("rec-text-origin")).toBeNull()
+  })
+
+  it("offers Generate with the line's voice, reading the words shown (D6)", () => {
+    const onGenerate = vi.fn(async () => true)
+    renderModal(() => ({ text: "يا معلّم؟", generateVoice: "Hadi" }), onGenerate)
+    const button = screen.getByTestId("rec-generate")
+    expect(button).toHaveTextContent("Generate with Hadi")
+    fireEvent.click(button)
+    expect(onGenerate).toHaveBeenCalledWith("cue-1", "يا معلّم؟")
+  })
+
+  it("offers no Generate on a line with nothing to read", () => {
+    renderModal(() => ({ text: "", generateVoice: "Hadi" }), vi.fn(async () => true))
+    expect(screen.queryByTestId("rec-generate")).toBeNull()
   })
 })

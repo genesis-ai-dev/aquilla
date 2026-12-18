@@ -1,0 +1,22 @@
+-- Migration 0232: cells.pulled_text, what a Pull linked text put on a Dub line.
+--
+-- COMEANDSEE slice 2, board 80 row I ("subtitle changed · Pull again"). A Dub
+-- line pulled from its linked subtitles keeps the exact text it was given, so
+-- the app can tell "the subtitle changed since" (the record differs from the
+-- subtitles' text now) from "you edited it" (the line differs from the record).
+--
+-- Written by the target.cell.commit projection (event-projection.ts, all three
+-- target-commit paths): the commit's `pulled_from.text` when the payload
+-- carries `pulled_from`; NULL when the committed value is empty after trim
+-- (an Undo of the pull, or a cleared line); otherwise left as it was (a
+-- person's edit keeps the record). Read by the cells read route as
+-- `pulledText` on target rows.
+--
+-- Target rows only in practice; NULL everywhere else. Nullable with no
+-- default, so adding it rewrites no rows (metadata-only). Idempotent.
+--
+-- Apply BEFORE deploying the sync-worker that writes it: the target.cell.commit
+-- statements name this column. An older worker never writes it, and an older
+-- app never sends `pulled_from`, so the column simply stays NULL.
+
+ALTER TABLE cells ADD COLUMN IF NOT EXISTS pulled_text TEXT;

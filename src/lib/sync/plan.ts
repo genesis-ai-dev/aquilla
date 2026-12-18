@@ -51,6 +51,8 @@ export interface PlanUnit {
    * a worker that predates it, which reads as none.
    */
   bothValidatedCount?: number
+  /** Question 276: the file's own Delivers (files.meta); absent when it follows its language. */
+  delivers?: "text" | "audio" | "text_and_audio" | null
   lastEditAt: number | null
   targetDate: string | null
   doneAt: number | null

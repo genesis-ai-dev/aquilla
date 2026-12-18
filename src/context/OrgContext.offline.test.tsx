@@ -259,6 +259,18 @@ describe("OrgProvider offline fallback (desktop)", () => {
     expect(screen.getByTestId("projects").textContent).toBe("Shared")
   })
 
+  it("drops the held directory when a retry from the offline view gets an auth answer for it", async () => {
+    await dropMidSession()
+
+    listMyOrgs.mockRejectedValue(new TypeError("Failed to fetch"))
+    fetchAccessibleProjects.mockResolvedValue({ ok: false, reason: "forbidden" })
+    reportConnectivity(true)
+    await waitFor(() => expect(fetchAccessibleProjects).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByTestId("settled").textContent).toBe("yes"))
+    expect(screen.getByTestId("offline").textContent).toBe("yes")
+    expect(screen.getByTestId("projects").textContent).toBe("")
+  })
+
   it("drops the last online directory when a retry gets the org list back but no directory", async () => {
     await dropMidSession()
 
@@ -358,9 +370,11 @@ describe("OrgProvider offline fallback (desktop)", () => {
 
     await act(async () => { await vi.advanceTimersByTimeAsync(OFFLINE_CONFIRM_MS / 2) })
     await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("yes"))
-    // The failure wiped the directory; the guest orgs come from the cache.
+    // The failure wiped the directory; the guest orgs come from the cache,
+    // and held pages still get the last list the server answered.
     expect(screen.getByTestId("guests").textContent).toBe("Guesthouse")
     expect(screen.getByTestId("orgs").textContent).toBe("Acme")
+    expect(screen.getByTestId("projects").textContent).toBe("Shared")
   })
 
   it("switches when the connection drops while the directory is still loading", async () => {

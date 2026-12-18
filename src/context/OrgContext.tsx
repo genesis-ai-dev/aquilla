@@ -78,11 +78,11 @@ interface OrgContextValue {
   /**
    * Desktop: the server couldn't be reached (or the session has lapsed), so
    * `orgs` / `guestOrgs` are the lists last loaded online (org-directory-cache.ts).
-   * Org pages show only what's downloaded. `accessibleProjects` is empty when
-   * the directory load failed; when the connection drops mid-session it keeps
-   * the last online answer, deliberately — a page held open across the drop
-   * (OrgRouteGate `onlinePath`, OrgProjectsPage's New project hold) still
-   * reads it. Don't list projects from it without checking `offline`.
+   * Org pages show only what's downloaded. While offline, `accessibleProjects`
+   * is the directory's last server answer this session (empty after an offline
+   * launch), deliberately — a page held open across a drop (OrgRouteGate
+   * `onlinePath`, OrgProjectsPage's New project hold) still reads it. Don't
+   * list projects from it without checking `offline`.
    */
   offline: boolean
   /**
@@ -110,6 +110,7 @@ const OrgContext = createContext<OrgContextValue | null>(null)
 
 /** One empty list, so a failed directory with no cache doesn't re-run effects on every render. */
 const NO_GUEST_ORGS: GuestOrg[] = []
+const NO_PROJECTS: CloudProjectSummary[] = []
 
 /**
  * Desktop: how long the project directory may take before it counts as
@@ -143,6 +144,13 @@ export function OrgProvider({ children }: { children: ReactNode }) {
   const [accessibleProjects, setAccessibleProjects] = useState<CloudProjectSummary[]>([])
   const [accessibleProjectsLoading, setAccessibleProjectsLoading] = useState(true)
   const [accessibleProjectsError, setAccessibleProjectsError] = useState<string | null>(null)
+  // Desktop: the directory's last server answer, for this account. Shown in
+  // place of `accessibleProjects` only while `offline`, to the pages held open
+  // across a drop (OrgRouteGate `onlinePath`, the New project hold). Kept
+  // apart so a failed retry never leaves a stale list in front of the online
+  // pages, whichever of `/orgs` and the directory answers first.
+  const [lastOnlineProjects, setLastOnlineProjects] =
+    useState<{ jwt: string; projects: CloudProjectSummary[] } | null>(null)
   const [resolvedProjectsJwt, setResolvedProjectsJwt] = useState<string | null>(null)
   // Desktop offline fallbacks: the org list and the guest orgs come from the
   // last online load instead of the server (see `offline` above).
@@ -161,11 +169,6 @@ export function OrgProvider({ children }: { children: ReactNode }) {
   useEffect(() => { currentJwtRef.current = jwt }, [jwt])
   const orgRequestRef = useRef(0)
   const projectsRequestRef = useRef(0)
-  // The last directory request failed during a retry from the cached view
-  // and kept the last online list for the pages held open across the drop.
-  // That list is only good while the view stays cached: `refresh` drops it
-  // when `/orgs` answers and takes the view back online.
-  const keptStaleDirectoryRef = useRef(false)
   // Route changes update org scope in the dedicated effect below; they must
   // not recreate `refresh` and refetch the membership directory. Keep the
   // latest path in a ref so an explicit/account-driven refresh can still
@@ -250,13 +253,8 @@ export function OrgProvider({ children }: { children: ReactNode }) {
       setOrgLookupEpoch((epoch) => epoch + 1)
       setOrgsFromCache(false)
       // Leaving the cached view: the online pages must wait for a directory
-      // request that is still out rather than paint it as empty…
+      // request that is still out rather than paint it as empty.
       if (retryingFromCache && projectsInFlightRef.current) setAccessibleProjectsLoading(true)
-      // …and must not paint one this retry already failed to reload as current.
-      if (retryingFromCache && keptStaleDirectoryRef.current) {
-        keptStaleDirectoryRef.current = false
-        setAccessibleProjects([])
-      }
       return list
     } catch (e) {
       if (orgRequestRef.current !== requestId) return []
@@ -300,6 +298,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
       projectsRequestRef.current += 1
       projectsInFlightRef.current = null
       setAccessibleProjects([])
+      setLastOnlineProjects(null)
       setAccessibleProjectsError(null)
       setCachedGuestOrgs(null)
       setResolvedProjectsJwt(null)
@@ -332,7 +331,6 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     if (pending?.jwt === jwt) return pending.promise
 
     const requestId = ++projectsRequestRef.current
-    keptStaleDirectoryRef.current = false
     const retryingFromCache = isRetryingFromCache()
     // `cachedGuestOrgs` stays until the server answers (see `orgsFromCache`).
     if (!retryingFromCache) setAccessibleProjectsLoading(true)
@@ -360,6 +358,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
         const projects = result.projects
         if (projectsRequestRef.current !== requestId) return []
         setAccessibleProjects(projects)
+        setLastOnlineProjects({ jwt, projects })
         setCachedGuestOrgs(null)
         return projects
       } catch (e) {
@@ -368,15 +367,11 @@ export function OrgProvider({ children }: { children: ReactNode }) {
         // no shared projects" — guest orgs and shared projects just vanished.
         if (projectsRequestRef.current === requestId) {
           // The error is still recorded; it is masked while `offline` and
-          // shows if the org list leaves the cache.
-          // A retry from the offline view that got no real answer keeps the
-          // last online list: a page held open across the drop (`onlinePath`,
-          // the New project hold) still reads it (see `offline`).
-          if (retryingFromCache && isRetryingFromCache() && keepsCachedView(e, true)) {
-            keptStaleDirectoryRef.current = true
-          } else {
-            setAccessibleProjects([])
-          }
+          // shows if the org list leaves the cache. The list is always
+          // dropped: pages held open across a drop read `lastOnlineProjects`,
+          // which only an auth answer (the account lost access) clears.
+          setAccessibleProjects([])
+          if (!keepsCachedView(e, true)) setLastOnlineProjects(null)
           setCachedGuestOrgs(decideGuestOrgsOnFailure(e, cached?.guestOrgs ?? null))
           setAccessibleProjectsError(e instanceof Error ? e.message : String(e))
         }
@@ -535,13 +530,16 @@ export function OrgProvider({ children }: { children: ReactNode }) {
   // consumers cannot paint an old directory merely because they forgot to
   // honor the accompanying loading flag perfectly.
   const visibleOrgs = orgsReady ? orgs : []
-  const visibleAccessibleProjects = projectsReady ? accessibleProjects : []
+  const visibleAccessibleProjects = !projectsReady ? NO_PROJECTS
+    : !offline ? accessibleProjects
+    : lastOnlineProjects?.jwt === jwt ? lastOnlineProjects.projects
+    : NO_PROJECTS
   // Every project list in the app is drawn from this directory, so it is what
   // a page opened from one of them can paint before its own read answers
   // (see project-record-seed.ts). Masked the same way: never the last account's.
   useEffect(() => {
-    rememberListedProjects(projectsReady ? accessibleProjects : [])
-  }, [projectsReady, accessibleProjects])
+    rememberListedProjects(visibleAccessibleProjects)
+  }, [visibleAccessibleProjects])
   const visibleGuestOrgs = orgsReady && projectsReady ? guestOrgs : []
   const resolvedMemberOrg = visibleOrgs.find((org) => org.id === activeOrgId) ?? null
   // A confirmed membership is safe as soon as the org directory resolves.

@@ -7239,7 +7239,7 @@ export function ProjectWorkspace() {
     // transcripts in it whether or not this client lists the files, so the
     // hook has to be able to RECOGNISE a sibling to drop its hits — hand it
     // the already-hidden list and it would only see an unknown file id.
-  } = useWorkspaceSearchController({ projectId: project?.id ?? null, getToken: getTokenForFile, mintToken: mintTokenForFile, files: hydratedProject?.files || [] })
+  } = useWorkspaceSearchController({ projectId: project?.id ?? null, getToken: getTokenForFile, mintToken: mintTokenForFile, files: hydratedProject?.files || [], author: currentUsername })
 
   // Merge: AD-14 (this branch) retired the composite-health `penalties` path.
   // Comments handlers take main's Phase 2c-gamma rip — threads/messages lived

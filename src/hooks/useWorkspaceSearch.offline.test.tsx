@@ -27,10 +27,11 @@ vi.mock("@/lib/offline/connectivity", () => ({
   desktopConnectivity: { current: () => online.value },
 }))
 
-const outbox = vi.hoisted(() => ({ records: [] as unknown[], reads: 0 }))
+const outbox = vi.hoisted(() => ({ records: [] as unknown[], reads: 0, fail: false }))
 vi.mock("@/lib/sync/outbox", () => ({
-  peekOutboxBatch: async () => {
+  readOutboxBatch: async () => {
     outbox.reads++
+    if (outbox.fail) throw new Error("IDB blocked")
     return outbox.records
   },
 }))
@@ -44,6 +45,7 @@ beforeEach(async () => {
   online.value = null
   outbox.records = []
   outbox.reads = 0
+  outbox.fail = false
   store = await createStorePromise({ schema, storeId: `hook-search-${++seq}`, adapter: makeInMemoryAdapter() })
   store.commit(events.offlineProjectStatusSet({ projectId: "p1", status: "ready", syncedAt: new Date(), queueDepth: 0 }))
   for (const [side, value] of [["source", "Let there be light"], ["target", "Er zij licht"]] as const) {
@@ -180,6 +182,23 @@ describe("useWorkspaceSearch offline fallback", () => {
     const { result } = renderSearch({ mintToken: async () => ({ token: null, status: 403 }) })
     await act(async () => { await result.current.search("licht") })
     expect(fetchProjectSearch).not.toHaveBeenCalled()
+    expect(result.current).toMatchObject({ results: [], loading: false })
+  })
+
+  it("falls back when the mint says the session expired (401): the project was not taken away", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const { result } = renderSearch({ mintToken: async () => ({ token: null, status: 401 }) })
+    await act(async () => { await result.current.search("licht") })
+    expect(fetchProjectSearch).not.toHaveBeenCalled()
+    expect(result.current.results.map((r) => r.cellId)).toEqual(["c1"])
+  })
+
+  it("gives no answer when the outbox cannot be read, rather than one missing pending edits", async () => {
+    online.value = false
+    outbox.fail = true
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const { result } = renderSearch()
+    await act(async () => { await result.current.search("licht", { side: "target" }) })
     expect(result.current).toMatchObject({ results: [], loading: false })
   })
 

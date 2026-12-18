@@ -1,13 +1,8 @@
-// Phase 2b: project-wide search hits the sync-worker's FTS5-backed
-// `cells_fts` index. Pre-Phase 2b this hook owned a JS-side substring index
-// (`WorkspaceIndex`) built by walking every cell off each file's Y.Doc —
-// that path is dead now that cells live on the server. The shape callers
-// consume is preserved (results, search, clear, ready, loading) so the
-// search UI compiles unchanged; new server-only fields (rank, snippet) are
-// exposed alongside.
+// Project-wide search, answered by the sync-worker (Postgres); in the desktop
+// app, by the downloaded copy when the server cannot be asked (search-fallback.ts).
 
 import { fileDisplayName } from "@/lib/file-display-name"
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { fetchProjectSearch, fetchParallelPassages } from "@/lib/sync/search-read"
 import type { ParallelPassageResult, SearchResult } from "@/lib/sync/search-read-types"
 import type { MatchField } from "@/lib/search/workspace-index"
@@ -16,6 +11,16 @@ import type { SearchPage } from "@/lib/sync/search-read-types"
 import { useOfflineStore } from "@/context/OfflineStoreContext"
 import { desktopConnectivity } from "@/lib/offline/connectivity"
 import { isServerRefusal, offlineSearchRunner, tokenOrRefusal, type TokenMinter } from "@/lib/offline/search-fallback"
+import {
+  EMPTY,
+  createSearchStore,
+  totalAfterDrops,
+  useWorkspaceSearchState,
+  type WorkspaceSearchSnapshot,
+  type WorkspaceSearchStore,
+} from "./workspace-search-store"
+
+export { useWorkspaceSearchState, type WorkspaceSearchSnapshot, type WorkspaceSearchStore }
 
 export type { WorkspaceSearchResult } from "@/lib/search/workspace-index"
 import type { WorkspaceSearchResult } from "@/lib/search/workspace-index"
@@ -39,6 +44,8 @@ export interface UseWorkspaceSearchOptions {
    *  site in ProjectWorkspace). */
   files?: FileReference[]
   enabled?: boolean
+  /** The signed-in author: the downloaded copy's queue may hold another account's edits. */
+  author?: string
 }
 
 interface SearchOptionsApi {
@@ -111,82 +118,6 @@ function makePassageResult(
   return { ...base, paired: row.pairedValue }
 }
 
-/** What a search surface draws: the hits, whether a fetch is in flight, and the "ready" sentinel. */
-export interface WorkspaceSearchSnapshot {
-  results: WorkspaceSearchResult[]
-  /**
-   * How many the search matched before the server cut `results` at the limit
-   * asked for (AQU-2732). Equal to `results.length` when nothing was cut.
-   */
-  total: number
-  /** `total` is a floor: there are at least that many, and may be more. */
-  totalIsLowerBound: boolean
-  loading: boolean
-  ready: boolean
-}
-
-/**
- * Where the search state lives (AQU-2654). It is a store rather than React
- * state of the component that owns the search, because that component is the
- * project workspace: as `useState` there, every keystroke in the search box
- * re-rendered the whole workspace twice (once for `loading`, once for the
- * results). The surfaces that draw results subscribe with
- * {@link useWorkspaceSearchState}; the owner only holds the handle.
- */
-export interface WorkspaceSearchStore {
-  getSnapshot: () => WorkspaceSearchSnapshot
-  subscribe: (listener: () => void) => () => void
-}
-
-interface WritableSearchStore extends WorkspaceSearchStore {
-  /** One transition, announced once — and not at all when nothing changed. */
-  set: (patch: Partial<WorkspaceSearchSnapshot>) => void
-}
-
-const NO_RESULTS: WorkspaceSearchResult[] = []
-/** An emptied list: the hits and the count of them go together. */
-const EMPTY = { results: NO_RESULTS, total: 0, totalIsLowerBound: false } as const
-
-/**
- * The total for the list a surface is handed. Rows this client dropped from
- * the page were counted by the server, so they come off the total; and it is
- * never less than the list.
- */
-function totalAfterDrops(serverTotal: number, received: number, kept: number): number {
-  return Math.max(kept, serverTotal - (received - kept))
-}
-
-function createSearchStore(): WritableSearchStore {
-  let snapshot: WorkspaceSearchSnapshot = { ...EMPTY, loading: false, ready: false }
-  const listeners = new Set<() => void>()
-  return {
-    getSnapshot: () => snapshot,
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
-    set(patch) {
-      const next = { ...snapshot, ...patch }
-      if (
-        next.results === snapshot.results
-        && next.total === snapshot.total
-        && next.totalIsLowerBound === snapshot.totalIsLowerBound
-        && next.loading === snapshot.loading
-        && next.ready === snapshot.ready
-      ) return
-      snapshot = next
-      for (const listener of [...listeners]) listener()
-    },
-  }
-}
-
-/** Subscribe a search surface to the store it was handed. */
-export function useWorkspaceSearchState(store: WorkspaceSearchStore): WorkspaceSearchSnapshot {
-  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
-}
-
 export interface WorkspaceSearchController {
   buildIndex: () => Promise<void>
   rebuild: () => Promise<void>
@@ -221,7 +152,7 @@ export function useWorkspaceSearchController(
   const options: UseWorkspaceSearchOptions = Array.isArray(filesOrOpts)
     ? { files: filesOrOpts, projectId: optsLegacy.projectId ?? null, getToken: optsLegacy.getToken }
     : filesOrOpts ?? { projectId: null }
-  const { projectId, getToken, mintToken, files, enabled = true } = options
+  const { projectId, getToken, mintToken, files, enabled = true, author } = options
 
   const [store] = useState(createSearchStore)
   const { store: offlineStore } = useOfflineStore()
@@ -232,6 +163,7 @@ export function useWorkspaceSearchController(
   const tokenFetcherRef = useRef(getToken)
   const minterRef = useRef(mintToken)
   const enabledRef = useRef(enabled)
+  const authorRef = useRef(author)
   const generationRef = useRef(0)
 
   // Mirror props into refs inside an effect so `search()` (called later from
@@ -245,7 +177,8 @@ export function useWorkspaceSearchController(
     minterRef.current = mintToken
     enabledRef.current = enabled
     offlineStoreRef.current = offlineStore
-  }, [projectId, files, getToken, mintToken, enabled, offlineStore])
+    authorRef.current = author
+  }, [projectId, files, getToken, mintToken, enabled, offlineStore, author])
 
   /**
    * Desktop app: a project with a downloaded copy can be searched without the
@@ -253,7 +186,7 @@ export function useWorkspaceSearchController(
    * the answer (its ranking, virtual source files); the local copy is used
    * when the app knows it is offline, or when the server could not be asked.
    */
-  const localSearch = useCallback((pid: string) => offlineSearchRunner(offlineStoreRef.current, pid), [])
+  const localSearch = useCallback((pid: string) => offlineSearchRunner(offlineStoreRef.current, pid, authorRef.current), [])
 
   // Reset ready when the project changes — switching projects requires a
   // fresh first-search to mark ready again. A layout effect, so the previous

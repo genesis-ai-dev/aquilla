@@ -82,6 +82,32 @@ describe("searchOfflineProject", () => {
     expect(ids(searchOfflineProject(store, "p1", "创造"))).toEqual(["c1:target"])
   })
 
+  it("matches every space-separated piece as text once any of the query needs it, as the server does", () => {
+    pair("c1", 0, "s", "Davidson 一切銅器皿")
+    pair("c2", 1, "s", "器皿,天地 together")
+    pair("c3", 2, "s", "天地 and 器皿 apart")
+    // Latin pieces are text too: David is inside Davidson.
+    expect(ids(searchOfflineProject(store, "p1", "David 器皿"))).toEqual(["c1:target"])
+    // Punctuation stays inside a piece: 器皿,天地 is one piece, not two words.
+    expect(ids(searchOfflineProject(store, "p1", "器皿,天地"))).toEqual(["c2:target"])
+  })
+
+  it("puts cells holding the whole text query first", () => {
+    pair("c1", 0, "s", "天地 天地 器皿")
+    pair("c2", 1, "s", "器皿 天地")
+    expect(ids(searchOfflineProject(store, "p1", "器皿 天地"))).toEqual(["c2:target", "c1:target"])
+  })
+
+  it("orders hits by chapter and verse when cells have no place of their own", () => {
+    // A Codex-migrated project: every cell at the same place; ids sort 12:13 first.
+    pair("a", 0, "light", "t", { ref: "2KI 12:13" })
+    pair("b", 0, "light", "t", { ref: "2KI 4:10" })
+    pair("c", 0, "light", "t", { ref: "2KI 4:3" })
+    expect(ids(searchOfflineProject(store, "p1", "light", { side: "source" }))).toEqual([
+      "c:source", "b:source", "a:source",
+    ])
+  })
+
   it("uses the shared matcher for match case, whole word and regexp", () => {
     pair("c1", 0, "s", "God said")
     pair("c2", 1, "s", "the god of")
@@ -135,13 +161,13 @@ describe("searchOfflineProject", () => {
     let n = 0
     function queue(
       kind: string, cellId: string | null, payload: Record<string, unknown>, at: number,
-      status?: "failed", fileId = "f1",
+      status?: "failed", fileId = "f1", author = "me",
     ) {
       const id = `q${++n}`
       store.commit(
         events.eventQueued({
           id, projectId: "p1", fileId, cellId, kind, payload, parentId: null,
-          author: "me", schemaVersion: 1, clientTs: new Date(at), createdAt: new Date(at),
+          author, schemaVersion: 1, clientTs: new Date(at), createdAt: new Date(at),
         }),
       )
       if (status) store.commit(events.eventQueueStatusSet({ id, status }))
@@ -190,6 +216,29 @@ describe("searchOfflineProject", () => {
       queue("source.cell.create", "c4", { value: "new light", sequenceIndex: 9 }, 4)
       expect(searchOfflineProject(store, "p1", "teh").results).toEqual([])
       expect(ids(searchOfflineProject(store, "p1", "light", { side: "source" }))).toEqual(["c1:source", "c4:source"])
+    })
+
+    it("leave out another account's unsent edits when the author is given", () => {
+      pair("c1", 0, "s", "stored text")
+      pair("c2", 1, "s", "stored text")
+      queue("target.cell.commit", "c1", { value: "someone else's draft" }, 1, undefined, "f1", "other")
+      queue("target.cell.commit", "c2", { value: "my draft" }, 2)
+      expect(searchOfflineProject(store, "p1", "draft", { author: "me" }).results.map((r) => r.value)).toEqual([
+        "my draft",
+      ])
+      expect(searchOfflineProject(store, "p1", "stored", { author: "me" }).results.map((r) => r.cellId)).toEqual(["c1"])
+    })
+
+    it("place a source cell created offline after the cell it was anchored on", () => {
+      pair("c1", 10, "light one", "t1")
+      pair("c2", 11, "light two", "t2")
+      queue("source.cell.create", "n1", { value: "light new", anchorCellId: "c1" }, 1)
+      queue("source.cell.create", "n2", { value: "light newer", anchorCellId: "n1" }, 2)
+      queue("source.cell.create", "h0", { value: "light head", anchorCellId: null }, 3)
+      const page = searchOfflineProject(store, "p1", "light", { side: "source" })
+      expect(page.results.map((r) => [r.cellId, r.position])).toEqual([
+        ["h0", 1], ["c1", 2], ["n1", 3], ["n2", 4], ["c2", 5],
+      ])
     })
 
     it("drop the translations of a source cell deleted offline, in every lane", () => {

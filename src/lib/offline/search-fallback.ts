@@ -4,7 +4,7 @@
 
 import { SyncTokenError, type SyncTokenMintResult } from "@/lib/sync/sync-token"
 import type { SearchPage } from "@/lib/sync/search-read-types"
-import { peekOutboxBatch } from "@/lib/sync/outbox"
+import { readOutboxBatch } from "@/lib/sync/outbox"
 import { resolveOfflineStore } from "./offline-reads"
 import { searchOfflineProject, type OfflineSearchOptions, type PendingEvent } from "./offline-search"
 
@@ -14,13 +14,17 @@ import { searchOfflineProject, type OfflineSearchOptions, type PendingEvent } fr
  */
 export type OfflineSearchRun = (
   q: string,
-  opts: Omit<OfflineSearchOptions, "outbox">,
+  opts: Omit<OfflineSearchOptions, "outbox" | "author">,
   stale?: () => boolean,
 ) => Promise<SearchPage | null>
 
-/** This account's outbox events for the project, as the search lays them. */
+/**
+ * This account's outbox events for the project, as the search lays them.
+ * Throws when the outbox cannot be read: the search then gives no answer
+ * rather than one that finds offline-edited cells by their old text.
+ */
 async function projectOutbox(projectId: string): Promise<PendingEvent[]> {
-  const records = await peekOutboxBatch(Number.POSITIVE_INFINITY)
+  const records = await readOutboxBatch(Number.POSITIVE_INFINITY)
   const out: PendingEvent[] = []
   for (const r of records) {
     if (r.event.projectId !== projectId) continue
@@ -46,6 +50,8 @@ async function projectOutbox(projectId: string): Promise<PendingEvent[]> {
 export function offlineSearchRunner(
   offlineStore: Parameters<typeof resolveOfflineStore>[0],
   projectId: string,
+  /** The signed-in author: the store's queue may hold another account's edits. */
+  author?: string,
 ): OfflineSearchRun | null {
   let local: ReturnType<typeof resolveOfflineStore>
   try {
@@ -60,7 +66,7 @@ export function offlineSearchRunner(
   return async (q, opts, stale) => {
     const outbox = await projectOutbox(projectId)
     if (stale?.()) return null
-    return searchOfflineProject(store, projectId, q, { ...opts, outbox })
+    return searchOfflineProject(store, projectId, q, { ...opts, outbox, author })
   }
 }
 
@@ -85,9 +91,13 @@ export type TokenMinter = (fileId: string) => Promise<SyncTokenMintResult>
 /**
  * A sync token for `fileId`, or null when none could be had. With a minter
  * that keeps the mint's status, a refused mint (403 after removal from the
- * project, 401) throws a {@link SyncTokenError}, which {@link isServerRefusal}
+ * project) throws a {@link SyncTokenError}, which {@link isServerRefusal}
  * reads as a refusal — so it does not fall through to the downloaded copy the
  * way an unreachable server does. A bare `getToken` cannot tell them apart.
+ *
+ * A 401 is not a refusal: it says the session expired, not that the project
+ * was taken away, and the desktop app reads the downloaded copy with an
+ * expired session everywhere else. It gives null, so the copy answers.
  */
 export async function tokenOrRefusal(
   fileId: string,
@@ -97,7 +107,9 @@ export async function tokenOrRefusal(
   if (mintToken) {
     const minted = await mintToken(fileId)
     if (minted.token) return minted.token
-    if (isRefusalStatus(minted.status)) throw new SyncTokenError(minted.status as number, "sync-token mint refused")
+    if (minted.status !== 401 && isRefusalStatus(minted.status)) {
+      throw new SyncTokenError(minted.status as number, "sync-token mint refused")
+    }
     return null
   }
   return getToken ? getToken(fileId) : null

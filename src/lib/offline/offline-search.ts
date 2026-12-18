@@ -11,11 +11,14 @@
 //    matcher the server's pattern search uses;
 //  - default (no toggles): every word of the query must appear as a whole
 //    word, case-insensitively (the server's `plainto_tsquery('simple', …)`).
-//    Words in a script the word index cannot search are matched as text, as
-//    the server does (`needsSubstringSearch`);
+//    A query with anything in a script the word index cannot search
+//    (`needsSubstringSearch`) is a text search instead, as on the server:
+//    every space-separated piece must appear as text, and cells holding the
+//    whole query come first;
 //  - passages: the query's words in order as one phrase (`phraseto_tsquery`),
 //    whatever punctuation or spacing sits between them.
-// Ranking is simpler than `ts_rank`: more hits first, then document order.
+// Ranking is simpler than `ts_rank`: more hits first, then document order
+// (file, place in it, then chapter and verse of the reference).
 //
 // Edits waiting to sync are not in `cells` yet, so they are laid over the rows
 // here, source and target alike, as useCells lays the outbox over its reads.
@@ -58,6 +61,12 @@ export interface OfflineSearchOptions {
   excludeFileIds?: ReadonlySet<string>
   /** This project's events still in the IndexedDB outbox, any order. */
   outbox?: ReadonlyArray<PendingEvent>
+  /**
+   * The signed-in author. The offline store is one per device and survives an
+   * account switch, so its queue can hold another account's unsent edits:
+   * only this author's are laid over the copy. Unset lays every queued row.
+   */
+  author?: string
 }
 
 /** An event waiting to sync, from either queue. */
@@ -88,11 +97,27 @@ interface Hit {
   matches: TextMatch[]
   /** The translation this hit is paired with, when the search fans out by lane. */
   pairedTarget?: Row | null
+  /** A text search of several pieces: the cell holds the whole query as typed. */
+  whole?: boolean
 }
 
 /** Words of a default search, split the way the server's sanitizer does. */
 function queryWords(q: string): string[] {
   return q.split(/[^\p{L}\p{M}\p{N}_]+/u).filter((w) => w.length > 0)
+}
+
+/** The server's cap on the pieces of a text search (MAX_TEXT_TERMS in scoped-search.ts). */
+const MAX_TEXT_TERMS = 16
+
+/**
+ * The pieces of a text search: what was typed between spaces, repeats
+ * dropped, as the server's `textSearchTerms` reads a query in a script the
+ * word index cannot search. Punctuation stays inside a piece.
+ */
+function textSearchTerms(q: string): string[] {
+  const trimmed = q.trim()
+  if (trimmed === "") return []
+  return [...new Set(trimmed.split(/\s+/))].slice(0, MAX_TEXT_TERMS)
 }
 
 type Matcher = (value: string) => TextMatch[]
@@ -120,9 +145,14 @@ function compileMatcher(q: string, words: string[], opts: OfflineSearchOptions):
     // they need no escaping.
     return compileTextMatcher(words.join(String.raw`[^\p{L}\p{M}\p{N}_]+`), { useRegexp: true, wholeWord: true })
   }
+  // The server sends the WHOLE query to its text search when any of it is in
+  // such a script (queryScopedSearchPage): every space-separated piece, Latin
+  // ones too, is then matched as text, not as a word.
+  const substring = needsSubstringSearch(q)
+  const pieces = substring ? textSearchTerms(q) : words
   const perWord: Matcher[] = []
-  for (const word of words) {
-    const m = compileTextMatcher(word, { wholeWord: !needsSubstringSearch(word) })
+  for (const piece of pieces) {
+    const m = compileTextMatcher(piece, { wholeWord: !substring })
     if (m) perWord.push(m)
   }
   if (perWord.length === 0) return null
@@ -156,6 +186,11 @@ interface QueuedEdit {
   /** A source cell created offline: its place in the file and its address. */
   sequenceIndex?: number
   canonicalRef?: string | null
+  /**
+   * A source cell created offline: the cell it follows (null: the file's
+   * head). Its place when the create carried no `sequenceIndex`.
+   */
+  anchorCellId?: string | null
   /** A queued park / unpark of a source cell. */
   hidden?: boolean
 }
@@ -181,8 +216,15 @@ function queuedEdits(
   projectId: string,
   fileId: string | undefined,
   outbox: ReadonlyArray<PendingEvent>,
+  author: string | undefined,
 ): Queued {
-  const where = fileId ? { projectId, fileId } : { projectId }
+  const where = {
+    projectId,
+    ...(fileId ? { fileId } : {}),
+    // Another account's unsent edits are not this account's text. (The
+    // IndexedDB outbox is already read for the active account only.)
+    ...(author !== undefined ? { author } : {}),
+  }
   const queued = store.query(
     tables.eventQueue.select("id", "fileId", "cellId", "kind", "payload", "status", "clientTs").where(where),
   )
@@ -218,6 +260,7 @@ function queuedEdits(
       sequenceIndex?: unknown
       canonicalRef?: unknown
       hidden?: unknown
+      anchorCellId?: unknown
     }
     const side = e.kind.startsWith("source.") ? "source" : e.kind.startsWith("target.") ? "target" : null
     if (!side) continue
@@ -235,6 +278,9 @@ function queuedEdits(
         deleted: false,
         ...(typeof payload.sequenceIndex === "number" ? { sequenceIndex: payload.sequenceIndex } : {}),
         ...(typeof payload.canonicalRef === "string" ? { canonicalRef: payload.canonicalRef } : {}),
+        ...(verb === "cell.create" && (typeof payload.anchorCellId === "string" || payload.anchorCellId === null)
+          ? { anchorCellId: payload.anchorCellId }
+          : {}),
       })
     } else if (verb === "cell.delete") {
       // Keep what was queued before: an undo (`source.cell.restore`) puts the
@@ -283,18 +329,22 @@ function rowsWithQueue(stored: ReadonlyArray<Row>, { edits: queued, deletedFiles
   const created = [...queued].filter(
     ([key, q]) => !seen.has(key) && !q.deleted && typeof q.value === "string" && !gone(q.fileId, q.cellId),
   )
-  for (const [, q] of created.filter(([, q]) => q.side === "source")) {
+  const createdSources = new Map(
+    created.filter(([, q]) => q.side === "source").map(([, q]) => [cellKey(q.fileId, q.cellId), q]),
+  )
+  const placeOf = placesForCreated(createdSources, sourceOf)
+  for (const [key, q] of createdSources) {
     const row: Row = {
       fileId: q.fileId,
       cellId: q.cellId,
       side: "source",
       targetLang: "",
       value: q.value ?? null,
-      sequenceIndex: q.sequenceIndex ?? 0,
+      sequenceIndex: placeOf(key),
       canonicalRef: q.canonicalRef ?? null,
       hidden: q.hidden ?? false,
     }
-    sourceOf.set(cellKey(q.fileId, q.cellId), row)
+    sourceOf.set(key, row)
     out.push(row)
   }
   for (const [, q] of created.filter(([, q]) => q.side === "target")) {
@@ -311,6 +361,64 @@ function rowsWithQueue(stored: ReadonlyArray<Row>, { edits: queued, deletedFiles
     })
   }
   return out
+}
+
+/** How far after its anchor a cell created offline sorts: far less than one stored step. */
+const AFTER_ANCHOR = 1 / 1024
+
+/**
+ * Where a source cell created offline sorts in its file. Its own
+ * `sequenceIndex` when the create carried one; else just after the cell it was
+ * anchored on (stored, or itself created offline), or before the file's first
+ * cell when it was made the head. The editor orders by the anchor chain, which
+ * this follows for the usual case of a line inserted after another.
+ */
+function placesForCreated(
+  created: ReadonlyMap<string, QueuedEdit>,
+  stored: ReadonlyMap<string, Row>,
+): (key: string) => number {
+  const memo = new Map<string, number>()
+  const resolving = new Set<string>()
+  const headOf = new Map<string, number>()
+  for (const row of stored.values()) {
+    const head = headOf.get(row.fileId)
+    if (head === undefined || row.sequenceIndex < head) headOf.set(row.fileId, row.sequenceIndex)
+  }
+  const place = (key: string): number => {
+    const known = memo.get(key)
+    if (known !== undefined) return known
+    const q = created.get(key)
+    if (!q) return stored.get(key)?.sequenceIndex ?? 0
+    let at: number
+    if (q.sequenceIndex !== undefined) at = q.sequenceIndex
+    else if (q.anchorCellId === null || q.anchorCellId === undefined || resolving.has(key)) {
+      at = (headOf.get(q.fileId) ?? 0) - AFTER_ANCHOR
+    } else {
+      resolving.add(key)
+      at = place(cellKey(q.fileId, q.anchorCellId)) + AFTER_ANCHOR
+      resolving.delete(key)
+    }
+    memo.set(key, at)
+    return at
+  }
+  return place
+}
+
+/**
+ * Chapter and verse of a reference (`2KI 12:13` → [12, 13]), as the server's
+ * REF_CHAPTER_SQL / REF_VERSE_SQL read it; null for a bare book code or none.
+ */
+function chapterVerse(ref: string | null | undefined): [number, number] | null {
+  const m = ref ? /(\d{1,6}):(\d{1,6})/.exec(ref) : null
+  return m ? [Number(m[1]), Number(m[2])] : null
+}
+
+/** Nulls last, as `NULLS LAST` sorts them. */
+function compareNullable(a: number | undefined, b: number | undefined): number {
+  if (a === b) return 0
+  if (a === undefined) return 1
+  if (b === undefined) return -1
+  return a - b
 }
 
 /**
@@ -336,7 +444,7 @@ export function searchOfflineProject(
       .where(where),
   ) as ReadonlyArray<Row>
   const excluded = opts.excludeFileIds
-  const rows = rowsWithQueue(stored, queuedEdits(store, projectId, opts.fileId, opts.outbox ?? [])).filter(
+  const rows = rowsWithQueue(stored, queuedEdits(store, projectId, opts.fileId, opts.outbox ?? [], opts.author)).filter(
     (row) => !excluded?.has(row.fileId),
   )
 
@@ -356,13 +464,19 @@ export function searchOfflineProject(
     else lanesOf.set(key, [row])
   }
 
+  // The server's text search ranks cells holding the whole query as typed
+  // first, when it has several pieces (queryScopedTextPage).
+  const textSearch = !patternMode && !opts.phrase && needsSubstringSearch(q)
+  const wholeQuery = textSearch && textSearchTerms(q).length > 1 ? q.trim().toLowerCase() : null
+
   const hits: Hit[] = []
   for (const row of rows) {
     if (!row.value) continue
     if (opts.side && row.side !== opts.side) continue
     if (sources.get(cellKey(row.fileId, row.cellId))?.hidden) continue
     const matches = matcher(row.value)
-    if (matches.length > 0) hits.push({ row, matches })
+    if (matches.length === 0) continue
+    hits.push({ row, matches, ...(wholeQuery ? { whole: row.value.toLowerCase().includes(wholeQuery) } : {}) })
   }
 
   // Document order: by the file's place in the project (its id when the local
@@ -373,7 +487,20 @@ export function searchOfflineProject(
   }
   const fileRank = (id: string) => fileOrder.get(id) ?? Number.MAX_SAFE_INTEGER
   const order = (h: Hit) => sources.get(cellKey(h.row.fileId, h.row.cellId))?.sequenceIndex ?? h.row.sequenceIndex
+  // Then chapter and verse of the reference the hit shows (the source row's,
+  // else its own), as the server does: a project migrated from Codex has the
+  // same place on every cell, and its hits would otherwise come back in
+  // stored-row order (2 Kings 12:13 before 4:3).
+  const refOf = new Map<Hit, [number, number] | null>()
+  const ref = (h: Hit) => {
+    if (!refOf.has(h)) {
+      const source = sources.get(cellKey(h.row.fileId, h.row.cellId))
+      refOf.set(h, chapterVerse(source?.canonicalRef?.trim() || h.row.canonicalRef))
+    }
+    return refOf.get(h) ?? null
+  }
   hits.sort((a, b) => {
+    if (a.whole !== b.whole) return a.whole ? -1 : 1
     if (!patternMode && b.matches.length !== a.matches.length) return b.matches.length - a.matches.length
     if (a.row.fileId !== b.row.fileId) {
       const byFile = fileRank(a.row.fileId) - fileRank(b.row.fileId)
@@ -382,6 +509,11 @@ export function searchOfflineProject(
     }
     const byPlace = order(a) - order(b)
     if (byPlace !== 0) return byPlace
+    const ra = ref(a)
+    const rb = ref(b)
+    const byRef = compareNullable(ra?.[0], rb?.[0]) || compareNullable(ra?.[1], rb?.[1])
+    if (byRef !== 0) return byRef
+    if (a.row.cellId !== b.row.cellId) return a.row.cellId < b.row.cellId ? -1 : 1
     return a.row.side === b.row.side ? 0 : a.row.side === "source" ? -1 : 1
   })
 

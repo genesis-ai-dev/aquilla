@@ -5,7 +5,7 @@
 // taps). A transcript a person wrote is replaced only after asking; an approved take keeps its words.
 // "Transcribe all" sits at the bottom in thumb reach; it needs a connection and says so.
 
-import { bibleFont } from '../bibleFont'
+import { useBibleType } from '../bibleFont'
 import { LegendList } from '@legendapp/list/react-native'
 import { Button, Dialog, Input, TextField, type BottomSheetRef } from 'heroui-native'
 import { AudioLines, Captions, CheckCheck, Pause, Pencil, Play, RefreshCw, Type } from 'lucide-react-native'
@@ -33,6 +33,7 @@ function statusOf(take: Take): string {
 }
 
 export function TranscribeView({ chapterId }: { chapterId: string }) {
+  const bible = useBibleType()
   const insets = useSafeAreaInsets()
   const store = useProject()
   const audio = useAudio()
@@ -168,7 +169,7 @@ export function TranscribeView({ chapterId }: { chapterId: string }) {
           ) : (
             <>
               <TextField>
-                <Input value={draft} onChangeText={setDraft} multiline autoFocus className="min-h-24 font-serif-text text-base leading-6" style={bibleFont(draft)} />
+                <Input value={draft} onChangeText={setDraft} multiline autoFocus className="min-h-24 font-serif-text text-base" style={[{ lineHeight: bible.line(24) }, bible.font(draft)]} />
               </TextField>
               {why ? <Text className="font-sans text-sm leading-5 text-danger">{why}</Text> : null}
               <Hint>Saved as yours: a later Transcribe asks before it replaces your words.</Hint>
@@ -213,6 +214,7 @@ export function TranscribeView({ chapterId }: { chapterId: string }) {
 }
 
 function Card({ item, chapterTitle, onPress }: { item: Item; chapterTitle: string; onPress: () => void }) {
+  const bible = useBibleType()
   const t = item.take.transcript
   return (
     <Pressable accessibilityRole="button" onPress={onPress} className="gap-1.5 rounded-2xl bg-surface px-4 py-3 shadow-surface active:opacity-70">
@@ -224,7 +226,7 @@ function Card({ item, chapterTitle, onPress }: { item: Item; chapterTitle: strin
         {item.take.approvals.length > 0 ? <Icon icon={CheckCheck} size={16} tone="success" /> : null}
       </View>
       {t ? (
-        <Text className="font-serif-text text-base leading-6 text-foreground" style={bibleFont(t.words)}>
+        <Text className="font-serif-text text-base text-foreground" style={[{ lineHeight: bible.line(24) }, bible.font(t.words)]}>
           {t.words}
         </Text>
       ) : null}
@@ -240,6 +242,7 @@ function Card({ item, chapterTitle, onPress }: { item: Item; chapterTitle: strin
 }
 
 function ItemMenu({ item, why, offline, can, onEdit, onTranscribe, onUse }: { item: Item; why?: string; offline: boolean; can?: string; onEdit: () => void; onTranscribe: () => void; onUse: () => void }) {
+  const bible = useBibleType()
   const audio = useAudio()
   const store = useProject()
   const playback = usePlayback()
@@ -251,7 +254,7 @@ function ItemMenu({ item, why, offline, can, onEdit, onTranscribe, onUse }: { it
     <>
       {t ? (
         <View className="gap-1 rounded-2xl bg-surface px-4 py-3">
-          <Text className="font-serif-text text-base leading-6 text-foreground" style={bibleFont(t.words)}>
+          <Text className="font-serif-text text-base text-foreground" style={[{ lineHeight: bible.line(24) }, bible.font(t.words)]}>
             {t.words}
           </Text>
           {t.heard && t.heard !== t.words ? <Text className="font-sans text-sm leading-5 text-muted">{`Heard: ${t.heard}`}</Text> : null}

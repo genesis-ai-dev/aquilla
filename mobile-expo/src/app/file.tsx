@@ -321,7 +321,7 @@ function File({ initialMode }: { initialMode: Mode }) {
         <Icon icon={ChevronLeft} size={26} tone="foreground" />
       </Pressable>
       <View className="min-w-0 flex-1">
-        <Text className="font-serif-strong text-[20px] leading-7 text-foreground" numberOfLines={1}>
+        <Text className="font-sans text-[20px] font-semibold leading-7 text-foreground" numberOfLines={1}>
           {reading ? `Reading ${chapter.title}` : chapter.title}
         </Text>
         <Text className="font-sans text-sm leading-5 text-muted" numberOfLines={1}>
@@ -444,7 +444,7 @@ function File({ initialMode }: { initialMode: Mode }) {
 }
 
 /**
- * The chapter's name large (Literata), its line-by-line meter in text progress blue (q311, Sam Dec 17: text progress is
+ * The chapter's name large (Literata, one of the two serif display titles, q325), its line-by-line meter in text progress blue (q311, Sam Dec 17: text progress is
  * blue everywhere, as on Home, Overview, the chapter list and the computer: dark blue validated, pale blue translated
  * and waiting for a check, violet AI draft), the counts in words, and, once the chapter has
  * recordings, a second plum meter with its own counts (the NitroUI design).
@@ -464,7 +464,7 @@ function Hero({ store, chapterId }: { store: ProjectStore; chapterId: string }) 
   if (d.empty > 0 && d.empty < d.total) rest.push(`${d.empty} empty`)
   return (
     <View className="px-5 pb-4 pt-1">
-      <Text className="font-serif-strong text-[36px] leading-[51px] text-foreground">{c.title}</Text>
+      <Text className="font-display text-[36px] leading-[51px] text-foreground">{c.title}</Text>
       <View className="mb-1.5 mt-2 h-2 flex-row gap-[3px]">
         {meter.map((s, i) => (
           <View key={i} className={`flex-1 rounded-full ${colour[s]}`} />
@@ -553,7 +553,7 @@ function StartCard({ store, chapterTitle, firstRef, onStart, chapterId }: { stor
   return (
     <View className="mx-3 mb-3 gap-3 rounded-3xl bg-surface p-4 shadow-surface">
       <View className="gap-1">
-        <Text className="font-serif-strong text-[21px] leading-[30px] text-foreground">{`Nothing in ${chapterTitle} is translated yet`}</Text>
+        <Text className="font-sans text-[21px] font-semibold leading-7 text-foreground">{`Nothing in ${chapterTitle} is translated yet`}</Text>
         <Text className="font-sans text-sm leading-5 text-muted">Write the first line yourself, or let AI draft the chapter for you to check.</Text>
       </View>
       <View className="flex-row gap-2">
@@ -616,7 +616,7 @@ function Dock(props: {
       <DockButton icon={ChevronLeft} label="Previous chapter" onPress={props.onPrev} />
       <Pressable accessibilityRole="button" accessibilityLabel={`${props.chapterName}, chapters`} onPress={props.onChapters} className="min-w-0 flex-1 items-center justify-center py-1.5">
         <View className="flex-row items-center gap-0.5">
-          <Text className="shrink font-serif-strong text-[17px] leading-6 text-foreground" numberOfLines={1}>
+          <Text className="shrink font-sans text-[17px] font-semibold leading-6 text-foreground" numberOfLines={1}>
             {props.chapterName}
           </Text>
           <Icon icon={ChevronDown} size={16} />

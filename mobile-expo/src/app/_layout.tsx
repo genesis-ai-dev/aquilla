@@ -14,7 +14,7 @@ import { useEffect, useLayoutEffect, useState } from 'react'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { useUniwind } from 'uniwind'
 import { ToastBridge } from '../components/toast'
-import { AppProvider, createApp, titleFont, useSession } from '../state/app'
+import { AppProvider, createApp, TITLE_FONT, useSession } from '../state/app'
 import { useNavTheme } from '../components/theme'
 import { sweepProjectRecordings } from '../platform/audio'
 
@@ -62,8 +62,8 @@ function Routes() {
           contentStyle: { backgroundColor: nav.background },
           headerStyle: { backgroundColor: nav.background },
           headerShadowVisible: false,
-          // Page titles in Literata, as the NitroUI design set them
-          headerTitleStyle: { fontFamily: titleFont(session.prefs.systemFont), fontSize: 21 },
+          // Page titles in the interface's sans (q325: only the Bible text and two display titles are serif)
+          headerTitleStyle: { ...TITLE_FONT, fontSize: 21 },
           headerTintColor: nav.text,
           // iOS writes the last screen's name beside the back arrow ("(tabs)" from Home); the arrow alone, as on Android
           headerBackButtonDisplayMode: 'minimal',

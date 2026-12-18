@@ -14,7 +14,7 @@
 // Approve & apply, or Turn down.
 // The ask field and Send sit at the bottom, above the keyboard. Every list is a LegendList.
 
-import { bibleFont } from '../bibleFont'
+import { useBibleType } from '../bibleFont'
 import { LegendList } from '@legendapp/list/react-native'
 import * as Clipboard from 'expo-clipboard'
 import { useRouter } from 'expo-router'
@@ -305,7 +305,7 @@ function Intro({ starters, onAsk }: { starters: string[]; onAsk: (q: string) => 
     <View className="px-1 pt-4">
       <View className="flex-row items-center gap-3">
         <IconBadge icon={Sparkles} tone="ai" size={44} />
-        <Text className="flex-1 font-serif-strong text-[24px] leading-[34px] text-foreground">{`Ask about ${store.project.name}`}</Text>
+        <Text className="flex-1 font-sans text-[24px] font-semibold leading-8 text-foreground">{`Ask about ${store.project.name}`}</Text>
       </View>
       <Pressable onPress={() => setWhy((w) => !w)} className="mb-4 mt-2" accessibilityRole="button">
         <Text className="font-sans text-sm leading-5 text-muted">It suggests; you decide.</Text>
@@ -576,6 +576,7 @@ function ChangesetCardView({ msgId }: { msgId: string }) {
 /** Another wording for a person's line: their words as they are, first; the agent's below, each with Use this. */
 function WordingCard({ msgId }: { msgId: string }) {
   const store = useProject()
+  const bible = useBibleType()
   const agent = useAgent(store)
   const m = agent.msgs.find((x) => x.id === msgId)
   const card = m?.card
@@ -591,7 +592,7 @@ function WordingCard({ msgId }: { msgId: string }) {
       <Text className="font-sans text-base font-semibold leading-6 text-foreground">{`${shortRef(ch, line)}: other wordings`}</Text>
       <View className="rounded-2xl bg-surface shadow-surface p-3">
         <Text className="font-sans text-xs leading-4 text-muted">{`${who}’s words, as they are`}</Text>
-        <Text className="mt-1 font-serif-text text-[17px] leading-7 text-foreground" style={bibleFont(card.current)}>{card.current}</Text>
+        <Text className="mt-1 font-serif-text text-[17px] text-foreground" style={[{ lineHeight: bible.line(28) }, bible.font(card.current)]}>{card.current}</Text>
       </View>
       {changed ? (
         <View className="gap-1.5">

@@ -21,7 +21,7 @@ import type { CommentRecord } from '../../../data/cells'
 import { fromWireMentions } from '../../../data/cells'
 import type { OrgMember, OrgWork } from '../../../data/org'
 import { atLeast, type OrgSummary, type ProjectSummary } from '../../../data/server'
-import { titleFont, useApp, useSession } from '../../../state/app'
+import { TITLE_FONT, useApp, useSession } from '../../../state/app'
 import { OrgAvatar } from '../../../components/Avatar'
 import { openPlace } from '../../../state/open'
 import { ListStateLine, RowsSkeleton } from '../../../components/Skeletons'
@@ -30,11 +30,10 @@ type OrgTab = 'overview' | 'comments' | 'mine' | 'archived'
 
 /** The page title: the organization's mark (its image, or its coloured letters) before its name, in the header's font. */
 function OrgTitle({ org }: { org: OrgSummary }) {
-  const session = useSession()
   return (
     <View className="max-w-full shrink flex-row items-center gap-2.5">
       <OrgAvatar name={org.name} imageUrl={org.imageUrl} personal={org.personal} size="sm" />
-      <Text className="shrink text-foreground" style={{ fontFamily: titleFont(session.prefs.systemFont), fontSize: 21 }} numberOfLines={1}>
+      <Text className="shrink text-foreground" style={{ ...TITLE_FONT, fontSize: 21 }} numberOfLines={1}>
         {org.name}
       </Text>
     </View>
@@ -96,7 +95,7 @@ export default function Organization() {
 function Big({ value, label, tone }: { value?: string; label: string; tone?: 'text' | 'audio' }) {
   return (
     <Card className="min-h-20 flex-1 gap-0.5 px-4 py-3">
-      {value === undefined ? <Skeleton className="my-1.5 h-7 w-16 rounded-md" /> : <Text className={`font-serif-strong text-[28px] leading-10 ${tone === 'audio' ? 'text-progress-audio-validated' : tone === 'text' ? 'text-progress-text-validated' : 'text-foreground'}`}>{value}</Text>}
+      {value === undefined ? <Skeleton className="my-1.5 h-7 w-16 rounded-md" /> : <Text className={`font-sans text-[28px] font-semibold leading-9 ${tone === 'audio' ? 'text-progress-audio-validated' : tone === 'text' ? 'text-progress-text-validated' : 'text-foreground'}`}>{value}</Text>}
       <Text className="font-sans text-sm leading-5 text-muted">{label}</Text>
     </Card>
   )

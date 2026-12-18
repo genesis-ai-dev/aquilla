@@ -8,7 +8,7 @@
 // a new thread, or replies to the thread whose Reply was tapped (it says "Replying to …" with an X). A message's ⋯
 // opens its actions in place under it, so there is never a sheet on top of a sheet.
 
-import { bibleFont } from '../bibleFont'
+import { useBibleType } from '../bibleFont'
 import * as Clipboard from 'expo-clipboard'
 import { Button, Input, TextField, useThemeColor } from 'heroui-native'
 import { AtSign, Check, CheckCheck, CircleAlert, Clock, Link2, MessageSquare, Pencil, RotateCcw, Send, Trash2 } from 'lucide-react-native'
@@ -309,6 +309,7 @@ export function ThreadCard({ lineId, headId, compact, onReply }: ThreadProps) {
 /** The line's source and translation, then its threads (open first; resolved behind "Show resolved"). */
 export function LineCommentsBody({ lineId }: { lineId: string }) {
   const store = useProject()
+  const bible = useBibleType()
   const [showResolved, setShowResolved] = useState(false)
   const line = store.line(lineId)
   if (!line) return <Hint>This line is gone.</Hint>
@@ -319,8 +320,8 @@ export function LineCommentsBody({ lineId }: { lineId: string }) {
   return (
     <View className="gap-3">
       <View className="gap-1.5 rounded-2xl bg-surface shadow-surface px-4 py-3">
-        <Text className="font-serif text-[15px] leading-6 text-slate" style={bibleFont(line.source)}>{line.source}</Text>
-        <Text className={`${line.target ? 'font-serif-text text-foreground' : 'font-sans text-muted'} text-base leading-7`} style={bibleFont(line.target)}>{line.target || 'Not translated yet'}</Text>
+        <Text className="font-serif text-[15px] text-slate" style={[{ lineHeight: bible.line(24) }, bible.font(line.source, 'regular')]}>{line.source}</Text>
+        <Text className={`${line.target ? 'font-serif-text text-foreground' : 'font-sans text-muted'} text-base`} style={[{ lineHeight: line.target ? bible.line(28) : 28 }, line.target ? bible.font(line.target) : undefined]}>{line.target || 'Not translated yet'}</Text>
       </View>
       {shown.map((t) => (
         <ThreadCard key={t.head.id} lineId={lineId} headId={t.head.id} />

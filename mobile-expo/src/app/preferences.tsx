@@ -82,7 +82,8 @@ export default function Preferences() {
       name: 'Look',
       rows: [
         ['Text size', <Row key="size" icon={AArrowUp} title="Text size" trailing={<Stepper value={Math.round(prefs.textSize * 100)} min={80} max={150} step={10} format={(v) => `${v}%`} onChange={setSize} />} />],
-        ["Use phone's font", <SwitchRow key="font" icon={ALargeSmall} title="Use phone’s font" sub="Instead of Aquilla’s" value={!!prefs.systemFont} onChange={(v) => session.setPrefs({ systemFont: v })} />],
+        // q325: the Bible text in the interface's sans, like Claude's Response font; off by default (Bible text serif)
+        ['Match interface font Bible text', <SwitchRow key="font" icon={ALargeSmall} title="Match interface" sub="Bible text in the menus’ font" value={!!prefs.matchInterface} onChange={(v) => session.setPrefs({ matchInterface: v })} />],
       ],
     },
     {

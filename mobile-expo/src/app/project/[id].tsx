@@ -375,7 +375,7 @@ function FileRow({ store, fileId, name, expanded, onOpen, onExpand, onMenu }: { 
         <IconBadge icon={FileText} tone="accent" size={40} />
         <View className="min-w-0 flex-1">
           {/* A long name wraps to a second line, then ends in … */}
-          <Text className="font-serif-strong text-[19px] leading-7 text-foreground" numberOfLines={2}>
+          <Text className="font-sans text-[19px] font-semibold leading-[26px] text-foreground" numberOfLines={2}>
             {title}
           </Text>
           <Text className={`font-sans text-sm leading-5 ${st.kind === 'failed' ? 'text-warning' : 'text-muted'}`} numberOfLines={2}>
@@ -398,7 +398,7 @@ function ChapterRow({ store, chapterId, onPress }: { store: ProjectStore; chapte
   const st = store.chapterStats(chapterId)
   return (
     <Pressable accessibilityRole="button" onPress={onPress} className="mx-4 mb-2 ml-12 min-h-12 flex-row items-center gap-3 rounded-2xl bg-surface px-4 active:opacity-70">
-      <Text className="min-w-0 flex-1 font-serif text-base leading-6 text-foreground" numberOfLines={1}>
+      <Text className="min-w-0 flex-1 font-sans text-base leading-6 text-foreground" numberOfLines={1}>
         {c.title}
       </Text>
       <Text className={`font-sans text-sm leading-5 ${st.total && st.validated === st.total ? 'font-semibold text-progress-text-validated' : 'text-muted'}`}>{`${st.validated}/${st.total}`}</Text>

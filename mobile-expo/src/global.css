@@ -8,8 +8,10 @@
  * navy with lighter navy cards), Aquilla blue #0E6EAC / #92BDE2, validated green, plum for audio, violet for AI.
  * Bottom sheets (overlay) are tinted so their white groups stand out. Role names are HeroUI's; the Aquilla-only ones
  * (audio, ai, slate, the line states, the progress palette) are declared below and used as Tailwind colours.
- * Fonts: Geist (the website's) for the interface; Literata (bundled, assets/fonts) for titles, big numbers and Bible
- * text, as the NitroUI design set them. Both are linked natively by the expo-font plugin (app.json).
+ * Fonts (q325, Sam Dec 18, the Claude app's split): Literata (bundled, assets/fonts) for the Bible text and for two
+ * display titles, Home's greeting and the big chapter title (font-display); Geist (the website's) for everything else,
+ * headers, sheet titles and big numbers included. Preferences → Match interface sets the Bible text in Geist too
+ * (components/bibleFont.ts). Both are linked natively by the expo-font plugin (app.json).
  */
 
 @theme {
@@ -19,11 +21,13 @@
   /* Fields and radio circles get a visible edge: on white cards an unchosen radio was invisible */
   --field-border-width: 1.5px;
   --font-sans: 'Geist';
-  /* Literata: titles, big numbers and every piece of Bible text, as the NitroUI phone design set them (Dec 15) */
+  /* Literata: every piece of Bible text (components/bibleFont.ts lays Geist over it with Match interface on) */
   --font-serif: 'Literata-Regular';
   --font-serif-text: 'Literata-Text';
   --font-serif-strong: 'Literata-Semibold';
   --font-serif-italic: 'Literata-Italic';
+  /* Literata always: Home's greeting and the big chapter title, the only serif titles (q325) */
+  --font-display: 'Literata-Semibold';
 }
 
 @layer theme {

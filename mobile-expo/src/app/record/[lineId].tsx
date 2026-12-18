@@ -12,7 +12,7 @@
 // Every take is a file on the phone first and uploads later, so recording works offline.
 
 import { readable } from '../../data/footnotes'
-import { bibleFont } from '../../components/bibleFont'
+import { useBibleType } from '../../components/bibleFont'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Button, Dialog } from 'heroui-native'
 import { Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Cloud, Info, Layers, Lock, Maximize2, Mic, MicOff, Pause, Pencil, Play, RefreshCw, RotateCcw, SlidersHorizontal, Square, Trash2, Upload } from 'lucide-react-native'
@@ -47,6 +47,7 @@ export default function RecordPage() {
 }
 
 function Recorder() {
+  const bible = useBibleType()
   const insets = useSafeAreaInsets()
   const router = useRouter()
   const c = useAudioColors()
@@ -401,7 +402,7 @@ function Recorder() {
         {showSource ? (
           <View className="px-4 pb-2 pt-3">
             <Text className="font-sans text-xs font-medium uppercase leading-4 text-muted">Source</Text>
-            <Text className="mt-0.5 font-serif text-[15px] leading-6 text-slate" numberOfLines={5}>
+            <Text className="mt-0.5 font-serif text-[15px] text-slate" style={[{ lineHeight: bible.line(24) }, bible.font(line.source, 'regular')]} numberOfLines={5}>
               {line.source || '—'}
             </Text>
           </View>
@@ -425,7 +426,7 @@ function Recorder() {
             ) : null}
           </View>
           {hasTarget ? (
-            <Text className="mb-3 mt-1 font-serif-text text-foreground" style={[{ fontSize: readSize, lineHeight: Math.round(readSize * 1.4) }, bibleFont(line.target)]}>
+            <Text className="mb-3 mt-1 font-serif-text text-foreground" style={[{ fontSize: readSize, lineHeight: bible.line(Math.round(readSize * 1.4)) }, bible.font(line.target)]}>
               {readable(line.target, false)}
             </Text>
           ) : (

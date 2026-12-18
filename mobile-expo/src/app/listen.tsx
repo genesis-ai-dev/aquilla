@@ -5,7 +5,7 @@
 // state. Playing lives in the ListenQueue (data/listen.ts), so it carries on in the slim player when this is left.
 
 import { readable } from '../data/footnotes'
-import { bibleFont } from '../components/bibleFont'
+import { useBibleType } from '../components/bibleFont'
 import { LegendList } from '@legendapp/list/react-native'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import type { BottomSheetRef } from 'heroui-native'
@@ -101,7 +101,7 @@ function Listen() {
           <Icon icon={ChevronLeft} size={26} tone="foreground" />
         </Pressable>
         <View className="min-w-0 flex-1">
-          <Text className="font-serif-strong text-[21px] leading-[30px] text-foreground">Listen</Text>
+          <Text className="font-sans text-[21px] font-semibold leading-7 text-foreground">Listen</Text>
           <View className="flex-row items-center gap-1.5">
             <View className={`h-2 w-2 rounded-full ${synced ? 'bg-success' : store.isOnline ? 'bg-muted' : 'bg-warning'}`} />
             <Text className="font-sans text-sm leading-5 text-muted" numberOfLines={1}>{`${chapter.title} · ${statusWords}`}</Text>
@@ -171,6 +171,7 @@ function Listen() {
 /** The line card: reference and "line 5 of 10", the source, the text state with its own button, the translation large. */
 function LineCardBig({ lineId }: { lineId: string }) {
   const store = useProject()
+  const bible = useBibleType()
   const listen = useListen()!
   const [showAll, setShowAll] = useState(false)
   const isPlaying = useIsPlaying(lineId)
@@ -206,7 +207,7 @@ function LineCardBig({ lineId }: { lineId: string }) {
             <Icon icon={ChevronRight} size={20} />
           </Pressable>
         </View>
-        <Text className="font-serif text-base leading-6 text-slate" numberOfLines={showAll || !longSource ? undefined : 2}>
+        <Text className="font-serif text-base text-slate" style={[{ lineHeight: bible.line(24) }, bible.font(line.source, 'regular')]} numberOfLines={showAll || !longSource ? undefined : 2}>
           {line.source}
         </Text>
         {longSource ? (
@@ -232,7 +233,7 @@ function LineCardBig({ lineId }: { lineId: string }) {
         </View>
       )}
       <View className="h-px bg-separator" />
-      <Text className="px-4 pb-5 pt-3 font-serif-text text-[23px] leading-9 text-foreground" style={bibleFont(hasText ? line.target : line.source)}>{hasText ? readable(line.target, false) : line.source}</Text>
+      <Text className="px-4 pb-5 pt-3 font-serif-text text-[23px] text-foreground" style={[{ lineHeight: bible.line(36) }, bible.font(hasText ? line.target : line.source)]}>{hasText ? readable(line.target, false) : line.source}</Text>
     </View>
   )
 }
@@ -284,6 +285,7 @@ function Legend({ className, label }: { className: string; label: string }) {
 /** One line: its number, its words on one line, and its recording state with the take's length. */
 function LineRow({ line, first, last, current }: { line: Line; first: boolean; last: boolean; current: boolean }) {
   const store = useProject()
+  const bible = useBibleType()
   const audio = useAudio()
   const listen = useListen()!
   const take = audio.playing(line.id)
@@ -297,7 +299,7 @@ function LineRow({ line, first, last, current }: { line: Line; first: boolean; l
     >
       <Text className="w-8 font-sans text-base font-semibold leading-6 text-audio">{line.kind === 'heading' ? 'H' : String(line.verse ?? '')}</Text>
       <View className="min-w-0 flex-1">
-        <Text className="font-serif-text text-[17px] leading-7 text-foreground" style={bibleFont(line.target.trim() ? line.target : line.source)} numberOfLines={1}>
+        <Text className="font-serif-text text-[17px] text-foreground" style={[{ lineHeight: bible.line(28) }, bible.font(line.target.trim() ? line.target : line.source)]} numberOfLines={1}>
           {line.target.trim() ? readable(line.target, false) : line.source}
         </Text>
         <View className="mt-0.5 flex-row items-center gap-1">

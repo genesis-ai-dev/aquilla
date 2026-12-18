@@ -8,7 +8,7 @@
 // Weak phones: the tracks are one native canvas (modules/aquilla-audio TimelineView) that draws only what is on
 // screen and moves itself between the clock's ticks; React re-renders only the small time readout on a tick.
 
-import { bibleFont } from '../bibleFont'
+import { useBibleType } from '../bibleFont'
 import { useRouter } from 'expo-router'
 import { useThemeColor } from 'heroui-native'
 import { Check, ChevronLeft, ChevronRight, Crop, Ellipsis, Layers, Link, Mic, MoveHorizontal, Pause, Play, Redo2, Scissors, Trash2, Undo2, Unlink, X } from 'lucide-react-native'
@@ -296,6 +296,7 @@ function modelColors(c: AudioColors, theme: string[]): Record<string, string> {
 /** The film (with the line's words under it) or, with no film, the verse under the playhead. */
 function TopPanel({ clock, L, chapterTitle, film, mode, small }: { clock: MediaClock; L: Layout; chapterTitle: string; film: ReturnType<ReturnType<typeof useAudio>['film']>; mode: TimingMode; small: boolean }) {
   const [t] = useClock(clock)
+  const bible = useBibleType()
   const s = stretchAt(L, t)
   const shown = s ?? L.st.find((x) => x.start > t) ?? L.st[L.st.length - 1]
   if (film) {
@@ -316,7 +317,7 @@ function TopPanel({ clock, L, chapterTitle, film, mode, small }: { clock: MediaC
       <Text className="font-sans text-xs leading-4 text-muted" numberOfLines={1}>
         {ref}
       </Text>
-      <Text className="mt-0.5 font-serif-text text-[17px] leading-7 text-foreground" style={bibleFont(shown ? shown.line.text || shown.line.source : '')} numberOfLines={small ? 1 : 2}>
+      <Text className="mt-0.5 font-serif-text text-[17px] text-foreground" style={[{ lineHeight: bible.line(28) }, bible.font(shown ? shown.line.text || shown.line.source : '')]} numberOfLines={small ? 1 : 2}>
         {shown ? shown.line.text || shown.line.source : ''}
       </Text>
     </View>

@@ -12,6 +12,7 @@ import { BookOpen } from 'lucide-react-native'
 import { useEffect, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { useBibleType } from '../../components/bibleFont'
 import { Hint } from '../../components/rows'
 import { ago, SearchBox, useMyRole } from '../../components/settings/parts'
 import { Sheet, SheetText } from '../../components/Sheet'
@@ -23,6 +24,7 @@ import { useTextWork, type Term } from '../../state/textWork'
 export default function TermsPage() {
   const { projectId } = useLocalSearchParams<{ projectId: string }>()
   const session = useSession()
+  const bible = useBibleType()
   const tw = useTextWork()
   const insets = useSafeAreaInsets()
   const mine = useMyRole(projectId)
@@ -81,18 +83,19 @@ export default function TermsPage() {
         keyExtractor={(t) => t.id}
         estimatedItemSize={72}
         recycleItems
+        extraData={bible.sans}
         style={{ flex: 1 }}
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16 }}
         renderItem={({ item }) => (
           <Pressable accessibilityRole="button" onPress={() => open(item)} className="mb-2.5 active:opacity-80">
             <Card className="gap-0.5">
               <View className="flex-row items-center gap-2">
-                <Text className="min-w-0 flex-1 font-serif text-base font-semibold leading-6 text-foreground" numberOfLines={1}>
+                <Text className="min-w-0 flex-1 font-serif text-base font-semibold text-foreground" style={[{ lineHeight: bible.line(24) }, bible.font(item.sourceTerm, 'regular')]} numberOfLines={1}>
                   {item.sourceTerm}
                 </Text>
                 {item.status === 'draft' ? <Text className="font-sans text-sm leading-5 text-warning">Suggested</Text> : item.status === 'deprecated' ? <Text className="font-sans text-sm leading-5 text-muted">Retired</Text> : null}
               </View>
-              <Text className="font-serif-text text-base leading-6 text-accent" numberOfLines={1}>
+              <Text className="font-serif-text text-base text-accent" style={[{ lineHeight: bible.line(24) }, bible.font(item.renderings.map((r) => r.rendering).join(' '))]} numberOfLines={1}>
                 {item.renderings.filter((r) => r.status !== 'forbidden').map((r) => r.rendering).join(', ') || 'No rendering yet'}
               </Text>
             </Card>

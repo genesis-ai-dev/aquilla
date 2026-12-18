@@ -26,14 +26,13 @@ import { SampleAudioTransport } from '../data/transport'
 /** What the audio store needs from the phone (native/audio.ts); tests pass nothing. */
 export type AudioDeps = { recordingsDir: () => string; deleteFile: (path: string) => void }
 
-export type ServerChoice = { id: 'aquilla' | 'dev' | 'local' | 'sample'; label: string; identity?: string; sync?: string }
+export type ServerChoice = { id: 'aquilla' | 'dev' | 'local'; label: string; identity?: string; sync?: string }
 
 /** Where the phone can sign in. The local test server runs on the Mac (MAC_HOST: 10.0.2.2 from the Android emulator, localhost from the iOS simulator). */
 export const SERVERS: ServerChoice[] = [
   { id: 'aquilla', label: 'Aquilla', identity: 'https://api.aquilla.app/identity', sync: 'https://api.aquilla.app/sync' },
   { id: 'dev', label: 'Aquilla dev', identity: 'https://api.dev.aquilla.app/identity', sync: 'https://api.dev.aquilla.app/sync' },
   { id: 'local', label: 'Local test server', identity: `http://${MAC_HOST}:9301`, sync: `http://${MAC_HOST}:9302` },
-  { id: 'sample', label: 'Sample, no server' },
 ]
 
 /** While offline, the app asks the signed-in server's sync worker (/health) on its own until it answers (net.ts). */
@@ -41,8 +40,13 @@ function probeFor(server: AppServer) {
   setProbeUrl(server instanceof HttpServer ? `${server.syncBase}/health` : undefined)
 }
 
-export function makeServer(choice: { identity?: string; sync?: string; label?: string; sample?: boolean }): AppServer {
-  if (choice.sample || !choice.identity || !choice.sync) return new SampleServer()
+/**
+ * The server for a choice. The sample is no longer a server anyone can pick (q326, Sam Dec 18: "leave out the sample
+ * entirely"); a choice without addresses still makes the on-phone sample, which only the tests use (their fixture),
+ * and it stands in while signed out.
+ */
+export function makeServer(choice: { identity?: string; sync?: string; label?: string }): AppServer {
+  if (!choice.identity || !choice.sync) return new SampleServer()
   return new HttpServer(choice.identity, choice.sync, choice.label ?? 'Aquilla')
 }
 
@@ -61,8 +65,12 @@ export type Prefs = {
   notifyEmail: boolean
   audioLoad: 'tap' | 'around' | 'all'
   saveMobileData: boolean
-  /** "Use phone's font": the phone's own font instead of Aquilla's (design/type.ts). Kept on this phone. */
-  systemFont?: boolean
+  /**
+   * Preferences → Match interface (q325): the Bible text in the interface's sans (Geist) instead of Literata, like
+   * Claude's Response font. Off by default. Kept on this phone. It replaced "Use phone's font" (systemFont), which
+   * set everything in the phone's own fonts; that meant something else, so its saved value is dropped, not carried.
+   */
+  matchInterface?: boolean
   /** Organizations whose Getting started card was closed with its ×. */
   hiddenGettingStarted?: string[]
 }
@@ -194,8 +202,20 @@ export class SessionStore {
       }
       this.p.listMarks = 1
     }
+    // "Use phone's font" is gone (q325): its saved value meant the phone's own fonts, not Match interface
+    if ('systemFont' in this.p.prefs) {
+      delete (this.p.prefs as Prefs & { systemFont?: boolean }).systemFont
+      this.save()
+    }
+    // The sample was a server people could pick until Dec 18 (q326): anyone still on it starts signed out, and
+    // Sign in opens on Aquilla (platform/testBuild.ts forgets an admin's choice of it). Their lists were the made-up
+    // organization's; the next sign-in, a different account, replaces them.
+    if (this.p.session?.server === 'sample') {
+      this.p.session = undefined
+      this.save()
+    }
     const s = this.p.session
-    this.server = s ? makeServer({ identity: s.server === 'sample' ? undefined : s.server, sync: s.syncBase, sample: s.server === 'sample' }) : new SampleServer()
+    this.server = s ? makeServer({ identity: s.server, sync: s.syncBase }) : new SampleServer()
     if (s) this.server.resume(s)
     probeFor(this.server)
     onReach((ok) => {
@@ -332,7 +352,7 @@ export class SessionStore {
   // ---------------------------------------------------------------- signing in and out
 
   async signIn(choice: ServerChoice, username: string, password: string) {
-    const server = makeServer({ identity: choice.identity, sync: choice.sync, label: choice.label, sample: choice.id === 'sample' })
+    const server = makeServer({ identity: choice.identity, sync: choice.sync, label: choice.label })
     const session = await server.signIn(username, password)
     this.startSession(server, session)
   }
@@ -438,7 +458,7 @@ export class SessionStore {
   }
 
   async redeemPin(choice: ServerChoice, linkToken: string, pin: string) {
-    const server = makeServer({ identity: choice.identity, sync: choice.sync, label: choice.label, sample: choice.id === 'sample' })
+    const server = makeServer({ identity: choice.identity, sync: choice.sync, label: choice.label })
     const session = await server.redeemPin(linkToken, pin)
     this.startSession(server, session)
     return session.onlyProjectId

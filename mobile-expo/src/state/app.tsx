@@ -7,7 +7,7 @@
 // font". Data saver reads the phone's real transport (platform/network.ts).
 
 import { createContext, useContext, useEffect, useSyncExternalStore, type ReactNode } from 'react'
-import { Appearance, AppState, Platform } from 'react-native'
+import { Appearance, AppState } from 'react-native'
 import { Uniwind } from 'uniwind'
 import { combineDataSaver, phoneData, type DataSaver } from '../data/dataSaver'
 import { setSocketOpener } from '../data/live'
@@ -39,7 +39,7 @@ export type App = {
   ui: UiStore
   admin: AdminState
   storageKept: boolean
-  /** Applies Theme and the font, and keeps them applied. Called once from the root's layout effect: applying them
+  /** Applies Theme, and keeps it applied. Called once from the root's layout effect: applying it
    *  while the root renders would update every Text during that render. */
   start: () => void
   /** What Listen and a card's play button play in the open project (data/listen.ts); undefined with no project open. */
@@ -54,17 +54,8 @@ export type App = {
   readonly updates: UpdateChecks
 }
 
-/** The fonts "Use phone's font" switches between (the expo-font plugin links Geist natively). */
-const BRAND_FONT = 'Geist'
-const PHONE_FONT = Platform.OS === 'ios' ? 'System' : 'sans-serif'
-/** "Use phone's font" turns Literata into the phone's own serif too (as NitroUI did: titles and Bible text). */
-export const PHONE_SERIF = Platform.OS === 'ios' ? 'Georgia' : 'serif'
-const PHONE_SERIF_STRONG = Platform.OS === 'ios' ? 'Georgia-Bold' : 'serif'
-const PHONE_SERIF_ITALIC = Platform.OS === 'ios' ? 'Georgia-Italic' : 'serif'
-/** The page-title face for headers the native stack draws (it can't read the CSS variables). */
-export function titleFont(systemFont: boolean | undefined): string {
-  return systemFont ? PHONE_SERIF_STRONG : 'Literata-Semibold'
-}
+/** The page-title face for headers the native stack draws (it can't read the CSS variables): the interface's sans (q325). */
+export const TITLE_FONT = { fontFamily: 'Geist', fontWeight: '600' } as const
 
 export function createApp(): App {
   setSocketOpener(openSocket)
@@ -108,7 +99,6 @@ export function createApp(): App {
 
   // Preferences → Theme: the app's colours (Uniwind) and the phone's own parts (status bar, sheets, keyboard)
   let theme: string | undefined
-  let font: boolean | undefined
   const applyLook = () => {
     const t = session.prefs.theme
     if (t !== theme) {
@@ -120,15 +110,7 @@ export function createApp(): App {
         // the app's own colours still follow the choice
       }
     }
-    const f = !!session.prefs.systemFont
-    if (f !== font) {
-      font = f
-      const vars = f
-        ? { '--font-sans': PHONE_FONT, '--font-serif': PHONE_SERIF, '--font-serif-text': PHONE_SERIF, '--font-serif-strong': PHONE_SERIF_STRONG, '--font-serif-italic': PHONE_SERIF_ITALIC }
-        : { '--font-sans': BRAND_FONT, '--font-serif': 'Literata-Regular', '--font-serif-text': 'Literata-Text', '--font-serif-strong': 'Literata-Semibold', '--font-serif-italic': 'Literata-Italic' }
-      Uniwind.updateCSSVariables('light', vars)
-      Uniwind.updateCSSVariables('dark', vars)
-    }
+    // Preferences → Match interface (q325) changes only the Bible text: components/bibleFont.ts
   }
   let started = false
   const start = () => {

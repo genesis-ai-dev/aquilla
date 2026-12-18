@@ -285,7 +285,7 @@ function Chapters({ find, setFind, close }: { find: string; setFind: (s: string)
           [String(Math.round(stats.health / 10)), 'health'],
         ].map(([n, w]) => (
           <View key={w} className="flex-1 rounded-2xl bg-surface px-4 py-3 shadow-surface">
-            <Text className="font-serif-strong text-[26px] leading-[37px] text-foreground">{n}</Text>
+            <Text className="font-sans text-[26px] font-semibold leading-8 text-foreground">{n}</Text>
             <Text className="font-sans text-xs leading-4 text-muted">{w}</Text>
           </View>
         ))}
@@ -312,7 +312,7 @@ function Chapters({ find, setFind, close }: { find: string; setFind: (s: string)
           return (
             <Pressable key={c.id} accessibilityRole="button" accessibilityState={{ selected: here }} onPress={() => goChapter(c.id)} className={`min-h-14 flex-row items-center gap-3 px-4 py-2 ${here ? 'bg-accent-soft' : ''}`}>
               <View className="w-28">
-                <Text className={`${here ? 'font-serif-strong' : 'font-serif'} text-[17px] leading-6 text-foreground`} numberOfLines={1}>
+                <Text className={`font-sans ${here ? 'font-semibold' : ''} text-[17px] leading-6 text-foreground`} numberOfLines={1}>
                   {c.title}
                 </Text>
                 <Text className="font-sans text-xs leading-4 text-muted">{plural(s.total, 'line', 'lines')}</Text>

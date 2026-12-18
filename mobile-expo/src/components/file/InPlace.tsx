@@ -15,7 +15,7 @@ import { Maximize2 } from 'lucide-react-native'
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { Keyboard, Pressable, Text, TextInput, useWindowDimensions, View } from 'react-native'
 import type { ProjectStore } from '../../data/store'
-import { bibleFont } from '../bibleFont'
+import { useBibleType } from '../bibleFont'
 import { EditorBar, EditorStatus, useLineEditing, writePlaceholder } from '../editor/useLineEditing'
 import type { LineEditing } from '../editor/useLineEditing'
 import { Icon } from '../Icon'
@@ -52,6 +52,7 @@ export function InPlaceHalf({ e, actions, label, fontSize, lineHeight, isHeading
   isHeading: boolean
 }) {
   const { session, storageKept } = useApp()
+  const bible = useBibleType()
   const store = session.project!
   const [placeholder, accent] = useThemeColor(['field-placeholder', 'accent'])
   const { height } = useWindowDimensions()
@@ -104,11 +105,11 @@ export function InPlaceHalf({ e, actions, label, fontSize, lineHeight, isHeading
           selectionColor={accent}
           accessibilityLabel="Translation"
           className={`${isHeading ? 'font-serif-strong' : 'font-serif-text'} p-0 text-foreground`}
-          style={[{ fontSize, lineHeight, maxHeight: cap, textAlignVertical: 'top' }, bibleFont(e.text)]}
+          style={[{ fontSize, lineHeight, maxHeight: cap, textAlignVertical: 'top' }, bible.font(e.text, isHeading ? 'strong' : 'text')]}
         />
         {e.rest ? (
           <Pressable accessibilityRole="button" accessibilityLabel="Accept the suggested words" disabled={!e.canEdit} onPress={e.accept} className="py-1 active:opacity-60">
-            <Text className="font-serif text-muted" style={{ fontSize: fontSize * 0.9, lineHeight: Math.round(fontSize * 0.9 * 1.5) }} numberOfLines={2}>
+            <Text className="font-serif text-muted" style={[{ fontSize: fontSize * 0.9, lineHeight: bible.line(Math.round(fontSize * 0.9 * 1.5)) }, bible.font(e.rest, 'regular')]} numberOfLines={2}>
               {`…${e.rest.trimStart()}`}
             </Text>
           </Pressable>

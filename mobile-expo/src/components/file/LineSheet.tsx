@@ -7,7 +7,7 @@
 // Edit history is ONE view (meeting Dec 14: it had shown the line split across views): every version of the
 // translation and every validation, newest first, in a single timeline.
 
-import { bibleFont } from '../bibleFont'
+import { useBibleType } from '../bibleFont'
 import { Button, Input, Label, TextField, type BottomSheetRef } from 'heroui-native'
 import {
   ArrowDown,
@@ -687,6 +687,7 @@ function LineWalk({ store, line, onWalk }: { store: ProjectStore; line: Line; on
 /** Every version and every validation of the line, newest first, in one list. */
 function HistoryTimeline({ line }: { line: Line }) {
   const store = useProject()
+  const bible = useBibleType()
   const canRestore = store.can('editTranslation') && !store.editingBy(line.id)
   type Entry = { at: number; key: string; kind: 'version'; version: Line['history'][number]; isCurrent: boolean } | { at: number; key: string; kind: 'validated'; by: string }
   const entries: Entry[] = [
@@ -720,7 +721,7 @@ function HistoryTimeline({ line }: { line: Line }) {
                 </Button>
               ) : null}
             </View>
-            <Text className="font-serif-text text-base leading-7 text-foreground" style={bibleFont(v.text)}>{v.text || '(empty)'}</Text>
+            <Text className="font-serif-text text-base text-foreground" style={[{ lineHeight: bible.line(28) }, bible.font(v.text)]}>{v.text || '(empty)'}</Text>
           </View>
         )
       })}

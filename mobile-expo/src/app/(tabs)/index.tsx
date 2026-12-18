@@ -145,7 +145,7 @@ export default function Home() {
           </SearchField.Group>
         </SearchField>
       ) : (
-        <Text className="pb-1 pt-2 font-serif-strong text-[36px] leading-[51px] text-foreground">{session.me?.name?.trim() ? `${greeting()},\n${session.me.name.trim()}` : greeting()}</Text>
+        <Text className="pb-1 pt-2 font-display text-[36px] leading-[51px] text-foreground">{session.me?.name?.trim() ? `${greeting()},\n${session.me.name.trim()}` : greeting()}</Text>
       )}
       <UpdateBanner />
       {session.listError ? (
@@ -166,7 +166,7 @@ export default function Home() {
         <Card className="gap-0 p-0">
           <Pressable accessibilityRole="button" onPress={() => go(first)} className="gap-1 px-4 pb-1 pt-4 active:opacity-80">
             <Text className="font-sans text-sm font-medium leading-5 text-muted">Pick up where you left off</Text>
-            <Text className="font-serif-strong text-[25px] leading-9 text-foreground" numberOfLines={1}>{first.title}</Text>
+            <Text className="font-sans text-[25px] font-semibold leading-8 text-foreground" numberOfLines={1}>{first.title}</Text>
             <Text className="font-sans text-sm leading-5 text-muted" numberOfLines={1}>
               {`${first.projectName}${first.total ? ` · ${first.validated ?? 0} of ${first.total} validated` : ''}`}
             </Text>

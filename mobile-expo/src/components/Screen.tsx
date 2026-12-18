@@ -1,4 +1,4 @@
-// A tab's page: the theme background, safe-area top, and a large title row: a big Literata title ("Inbox", "You"),
+// A tab's page: the theme background, safe-area top, and a large title row: a big title in the interface sans ("Inbox", "You"),
 // or, when the title is a switcher (Home's organization), a bold name with a ⌄. No custom animation.
 
 import { ChevronDown } from 'lucide-react-native'
@@ -20,7 +20,7 @@ export function TabPage({ title, right, onTitlePress, titleLabel, titleLoading, 
       {title}
     </Text>
   ) : (
-    <Text className="shrink font-serif-strong text-[34px] leading-[48px] text-foreground" numberOfLines={1}>
+    <Text className="shrink font-sans text-[34px] font-semibold leading-[42px] text-foreground" numberOfLines={1}>
       {title}
     </Text>
   )

@@ -9,7 +9,7 @@
 // ticks the line. The swipe is gesture-handler's own Swipeable (no custom animation).
 // A very long source scrolls inside its half (meeting Dec 14: large source lines must be readable in full).
 
-import { bibleFont } from '../bibleFont'
+import { useBibleType } from '../bibleFont'
 import { CheckCheck, Circle, MessageSquare, MessageSquarePlus, Mic, Pause, Pencil, Play, Sparkles, Users } from 'lucide-react-native'
 import { createContext, useContext, useRef, useSyncExternalStore } from 'react'
 import { listenKey } from '../../data/listen'
@@ -83,16 +83,17 @@ const LONG_SOURCE = 420
 
 export function LineCard({ d }: { d: CardData }) {
   const a = useActions()
+  const bible = useBibleType()
   const swipe = useRef<SwipeableMethods>(null)
   const line = d.line
   const id = line.id
   const isHeading = line.kind === 'heading'
-  // Bible text in Literata, as the NitroUI design set it: the source a size smaller in slate, the translation larger;
-  // a heading's source in italic and its translation in the semibold
+  // Bible text in Literata (or the interface's sans with Match interface on, q325): the source a size smaller in
+  // slate, the translation larger; a heading's source in italic and its translation in the semibold
   const fontSize = 16.5 * d.scale
-  const lineHeight = Math.round(fontSize * 1.58)
+  const lineHeight = bible.line(Math.round(fontSize * 1.58))
   const targetSize = (isHeading ? 21 : 19.5) * d.scale
-  const targetLine = Math.round(targetSize * (isHeading ? 1.45 : 1.6))
+  const targetLine = bible.line(Math.round(targetSize * (isHeading ? 1.45 : 1.6)))
   const st = STATE[d.state]
   const open = () => (d.isTicking ? a.tick(id) : a.open(id))
   // Being written in place: the translation half is the text box (one card at a time; only this card re-renders)
@@ -102,7 +103,7 @@ export function LineCard({ d }: { d: CardData }) {
   const sourceText = line.source || 'No source text yet.'
 
   const sourceBody = (
-    <Text className={`${isHeading ? 'font-serif-italic' : 'font-serif'} text-slate`} style={[{ fontSize, lineHeight }, bibleFont(sourceText)]}>
+    <Text className={`${isHeading ? 'font-serif-italic' : 'font-serif'} text-slate`} style={[{ fontSize, lineHeight }, bible.font(sourceText, isHeading ? 'italic' : 'regular')]}>
       {d.showNumbers && !isHeading ? <Text className="font-sans font-bold text-accent" style={{ fontSize: 15 * d.scale }}>{`${d.number}  `}</Text> : null}
       {sourceText}
     </Text>
@@ -164,7 +165,7 @@ export function LineCard({ d }: { d: CardData }) {
                 <Text className="font-sans text-base leading-6 text-muted">{isHeading ? 'Tap to write the heading' : 'Tap to write the translation'}</Text>
               </View>
             ) : (
-              <Text className={`${isHeading ? 'font-serif-strong' : 'font-serif-text'} text-foreground`} style={[{ fontSize: targetSize, lineHeight: targetLine }, bibleFont(line.target)]}>
+              <Text className={`${isHeading ? 'font-serif-strong' : 'font-serif-text'} text-foreground`} style={[{ fontSize: targetSize, lineHeight: targetLine }, bible.font(line.target, isHeading ? 'strong' : 'text')]}>
                 {readable(line.target, !!d.showFootnotes)}
               </Text>
             )}

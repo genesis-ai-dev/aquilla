@@ -63,7 +63,7 @@ export function makeSampleAudio(dir: string, now = Date.now()): AudioData {
     // Psalms 2 stands in for a timed file (a read-along film): each verse has its place and length in the film
     windows: samplePs2Windows(),
     // English recordings of the source for Psalms 2 (made with the Mac's own voice; tools/audio-samples/source-*.m4a),
-    // so its timeline has all four tracks: Lines, Orrin, English, Film pictures
+    // so its timeline has all four tracks: Lines, Translation audio, Source audio, Film
     sources: Object.fromEntries([3.24, 4.06, 3.76, 4.06, 3.73, 3.32, 4.65, 5.2, 3.69, 4.26, 3.45, 6.04].map((dur, i) => [
       `ps2.${i + 1}`,
       { file: `${dir}/source-ps2.${i + 1}.m4a`, url: `sample://sources/ps2.${i + 1}`, durationSec: dur, peaks: samplePeaks(700 + i * 13, Math.round(dur * 20)) },

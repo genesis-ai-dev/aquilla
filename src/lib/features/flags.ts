@@ -32,11 +32,6 @@ export const FLAGS: Record<string, FeatureFlagDefinition> = {
     descriptionKey: "projectSettings.checking.flagDescription",
     default: false,
   },
-  publishedBibles: {
-    labelKey: "projectSettings.published.flagLabel",
-    descriptionKey: "projectSettings.published.flagDescription",
-    default: false,
-  },
   contextualTranslation: {
     labelKey: "autopilot.settings.controlsLabel",
     descriptionKey: "autopilot.settings.controlsDescription",

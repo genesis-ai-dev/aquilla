@@ -331,7 +331,8 @@ describe("the bulk audio actions leave hidden lines out (review, finding 3)", ()
 
   it("Validate all recordings: its count and its run", () => {
     has("audioCueCells ?? withoutHiddenLines(mergeCellsWithAudio(readAtVersion(cellStoreVersion, getActiveCells), audioValidationByCellId))")
-    has("const cells = audioCueCells ?? withoutHiddenLines(mergeCellsWithAudio(getActiveCells(), audioValidationByCellId))")
+    // The run reads its lines again after the outbox settles (useBatchAudioValidation's `readLines`).
+    has("return withoutHiddenLines(mergeCellsWithAudio(audioCues && audioCueCells ? audioCues : getActiveCells(), new Map(Object.entries(cells))))")
   })
 
   it("Transcribe all recordings and Change voice for all: their runs", () => {

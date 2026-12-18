@@ -10,6 +10,7 @@ import { describe, it, expect } from "vitest"
 import app from "../index"
 import { seedUser, jwtFor, authHeader } from "./helpers/db"
 import { ROLE } from "../types"
+import { MAX_AGENT_ARTIFACT_BYTES } from "../routes/agent-artifacts"
 
 const PROJECT = "proj-artifact"
 
@@ -133,6 +134,25 @@ describe("agent artifact upload", () => {
 
     const res = await upload(PROJECT, jwt, undefined, { "x-artifact-name": "empty.txt" }, new FakeBucket())
     expect(res.status).toBe(400)
+  })
+
+  it("rejects an oversized body with 413 before it is buffered or stored", async () => {
+    await seedUser(1, "owner")
+    await seedUser(2, "contrib")
+    await seedProject(PROJECT, 1)
+    await grant(PROJECT, 2, ROLE.CONTRIBUTOR)
+    const jwt = await jwtFor("contrib")
+    const bucket = new FakeBucket()
+
+    const res = await upload(
+      PROJECT,
+      jwt,
+      new Uint8Array(MAX_AGENT_ARTIFACT_BYTES + 1),
+      { "x-artifact-name": "huge.bin" },
+      bucket,
+    )
+    expect(res.status).toBe(413)
+    expect(bucket.store.size).toBe(0)
   })
 
   it("returns 503 when the SNAPSHOTS bucket is not configured", async () => {

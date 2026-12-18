@@ -1,11 +1,16 @@
 import { useEffect, useState } from "react"
 import { toast } from "@/components/ui/toast"
 import { useT } from "@/lib/i18n/I18nProvider"
-import { useConflictDetails } from "@/lib/offline/conflicts"
+import { useConflictDetails, type OfflineConflict } from "@/lib/offline/conflicts"
 
 const CONFLICT_TOAST_ID = "offline-conflicts"
 /** Lines named in the toast before it switches to "and N others". */
 const NAMED_CELLS = 3
+
+/** What a dismissal covers: a line, as of its latest lost write. */
+function acknowledgement(conflict: OfflineConflict): string {
+  return `${conflict.key}#${conflict.eventIds.at(-1) ?? ""}`
+}
 
 /**
  * Invisible mount that surfaces one summary toast whenever offline writes
@@ -20,11 +25,12 @@ export function ConflictToast(): null {
   const conflicts = useConflictDetails()
   const t = useT()
   // The conflicts standing when the user last dismissed the toast; it comes
-  // back only for one that isn't among them.
+  // back only for one that isn't among them — a new line, or another of the
+  // user's writes lost on a line already shown.
   const [acknowledged, setAcknowledged] = useState<ReadonlySet<string>>(() => new Set())
 
   useEffect(() => {
-    if (![...conflicts.keys()].some((key) => !acknowledged.has(key))) {
+    if (![...conflicts.values()].some((c) => !acknowledged.has(acknowledgement(c)))) {
       toast.close(CONFLICT_TOAST_ID)
       return
     }
@@ -50,7 +56,7 @@ export function ConflictToast(): null {
       actionProps: {
         children: t("workspace.offline.conflictDismiss"),
         onClick: () => {
-          setAcknowledged(new Set(conflicts.keys()))
+          setAcknowledged(new Set([...conflicts.values()].map(acknowledgement)))
           toast.close(CONFLICT_TOAST_ID)
         },
       },

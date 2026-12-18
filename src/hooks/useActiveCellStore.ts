@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { FLUSH_PENDING_EDITS_EVENT } from "@/lib/sync/pending-edits"
 import type { CellData } from "./useCells"
 import { buildCellData, PAINT_COALESCE_MS } from "./useCells"
 import type { CellAuditStats } from "./useCellsAuditStats"
@@ -3742,7 +3743,12 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
     if (typeof window === "undefined") return
     const flushAll = () => { void flushCellsCacheWrites() }
     window.addEventListener("pagehide", flushAll)
-    return () => window.removeEventListener("pagehide", flushAll)
+    // The desktop quit keeps the window visible until the process exits.
+    window.addEventListener(FLUSH_PENDING_EDITS_EVENT, flushAll)
+    return () => {
+      window.removeEventListener("pagehide", flushAll)
+      window.removeEventListener(FLUSH_PENDING_EDITS_EVENT, flushAll)
+    }
   }, [])
 
   useEffect(() => {

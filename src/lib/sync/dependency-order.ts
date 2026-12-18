@@ -19,7 +19,8 @@ export function orderDependenciesFirst<T>(
   const byId = new Map<string, T>()
   for (const item of items) byId.set(idOf(item), item)
   const out: T[] = []
-  // `visiting` guards a malformed cycle: those items keep their given order.
+  // `visiting` guards a malformed cycle (impossible with real ids): the walk
+  // stops there instead of recursing forever, and the cycle's order is arbitrary.
   const state = new Map<string, "visiting" | "done">()
   const visit = (item: T): void => {
     const id = idOf(item)

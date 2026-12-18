@@ -76,6 +76,21 @@ describe("ConflictToast", () => {
     expect(await screen.findByText(/2 translations couldn't sync/)).toBeInTheDocument()
   })
 
+  // WHY: a dismissal covered the line for good, so another offline write lost
+  // on a line already shown went unannounced (review of #2402).
+  it("comes back when another write loses on a line already dismissed", async () => {
+    const user = userEvent.setup()
+    renderConflictToast()
+    const key = "proj1|file1|GEN 1:1|target|"
+    markConflict(key, { projectId: "proj1", fileId: "file1", cellId: "GEN 1:1", label: "GEN 1:1", eventId: "e1", value: "a" })
+    await screen.findByText(/1 translation couldn't sync/)
+    await user.click(screen.getByRole("button", { name: /dismiss/i }))
+    await waitFor(() => expect(document.querySelector('[data-slot="toast"]')).toBeNull())
+
+    markConflict(key, { projectId: "proj1", fileId: "file1", cellId: "GEN 1:1", label: "GEN 1:1", eventId: "e2", value: "b" })
+    expect(await screen.findByText(/1 translation couldn't sync/)).toBeInTheDocument()
+  })
+
   it("closes the toast once the conflict set drains back to empty on its own", async () => {
     renderConflictToast()
     mark("GEN 1:1")

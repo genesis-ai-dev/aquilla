@@ -145,6 +145,28 @@ describe("account boundary", () => {
     expect(localStorage.length).toBe(0)
   })
 
+  // WHY: a conflict reported before the account resolved lived in memory
+  // only, and the resolution then replaced the list with the stored one —
+  // dropping the user's only pointer to their lost text (review of #2402).
+  it("keeps conflicts marked before the account is known, under the account it resolves to", () => {
+    resetClientLocalStorageOwnerForTests()
+    __resetConflictsForTests()
+    markConflict("k1", { projectId: "p", fileId: "f", cellId: "c", value: "x" })
+
+    setClientLocalStorageOwner("alice")
+    expect([...getConflicts()]).toEqual(["k1"])
+    __reloadConflictsForTests()
+    expect(getConflictDetails().get("k1")?.value).toBe("x")
+  })
+
+  it("does not hand one account's in-between conflicts to the next account", () => {
+    getConflicts()
+    resetClientLocalStorageOwnerForTests()
+    markConflict("k1", { projectId: "p", fileId: "f", cellId: "c", value: "alice's" })
+    setClientLocalStorageOwner("bob")
+    expect(getConflicts().size).toBe(0)
+  })
+
   it("never stores the list under an unscoped key", () => {
     markConflict("k1", { projectId: "p", fileId: "f", cellId: "c", value: "x" })
     const stored = Object.keys(localStorage).filter((key) => key.includes("offline-conflicts"))

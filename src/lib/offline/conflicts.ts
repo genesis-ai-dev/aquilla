@@ -69,6 +69,8 @@ let entries: ReadonlyMap<string, OfflineConflict> = new Map()
 let keys: ReadonlySet<string> = new Set()
 /** The account `entries` belong to; `undefined` = not resolved yet. */
 let loadedFor: string | null | undefined
+/** Whether an account (or the signed-out owner) has been in force this launch. */
+let everResolved = false
 
 function storageKey(owner: string | null | undefined): string | null {
   return owner === undefined ? null : localStorageKeyForOwner(owner, STORAGE_KEY)
@@ -97,8 +99,22 @@ function load(owner: string | null | undefined): ReadonlyMap<string, OfflineConf
 function syncOwner(): void {
   const owner = getClientLocalStorageOwner()
   if (owner === loadedFor) return
+  // Only the launch's first resolution: after an account has been in force,
+  // an unknown owner is a transition, and what was marked then may be the
+  // previous account's.
+  const wasUnresolved = loadedFor === undefined && !everResolved
+  if (owner !== undefined) everResolved = true
+  const pending = entries
   loadedFor = owner
   entries = load(owner)
+  // Marked before the account was known (memory only): they were this
+  // session's, and the account it resolves to is that session's account.
+  if (wasUnresolved && pending.size > 0 && owner !== undefined) {
+    const merged = new Map(entries)
+    for (const [key, entry] of pending) if (!merged.has(key)) merged.set(key, entry)
+    entries = merged
+    persist()
+  }
   keys = new Set(entries.keys())
 }
 
@@ -216,6 +232,7 @@ export function __resetConflictsForTests(): void {
   entries = new Map()
   keys = new Set()
   loadedFor = getClientLocalStorageOwner()
+  everResolved = loadedFor !== undefined
   listeners.clear()
   try {
     localStorage.removeItem(LEGACY_STORAGE_KEY)

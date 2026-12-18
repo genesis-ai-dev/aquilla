@@ -348,6 +348,7 @@ describe("flushNow", () => {
     // WHY: the editor must hear it, or it keeps the losing text and chains the
     // cell's next edit on the loser, which is then logged stale too (found in
     // the desktop app, 2026-12-15).
+    await waitFor(() => heard.length > 0)
     expect(heard).toEqual([{ id: "q1", fileId: "file1", cellId: "GEN 1:1" }])
     // And the conflict keeps the offline text so the badge can quote it.
     // With the lane it was made in (default here), and the reference the
@@ -429,7 +430,79 @@ describe("flushNow", () => {
       const unsubscribe = subscribeStaleSiblings(() => pulledBeforeNotice.push(vi.mocked(catchUpProject).mock.calls.length > 0))
       await adapter.flushNow()
 
+      await waitFor(() => pulledBeforeNotice.length > 0)
       expect(pulledBeforeNotice).toEqual([true])
+      unsubscribe()
+      adapter.close()
+    })
+
+    // WHY: after a month offline the full pull can take minutes; the rest of
+    // the queue must not wait behind it (review of #2402).
+    it("doesn't hold the queue while the fallback pull runs", async () => {
+      seedStaleCell()
+      const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) =>
+        init?.method === "POST" ? staleResponse() : new Response("boom", { status: 503 }))
+      let finishPull: () => void = () => {}
+      vi.mocked(catchUpProject).mockImplementation(() => new Promise((resolve) => {
+        finishPull = () => resolve({ filesChecked: 0, rowsChanged: 0 } as Awaited<ReturnType<typeof catchUpProject>>)
+      }))
+      const adapter = createOfflineSyncAdapter({
+        projectId: "proj1", store, mintToken: okMint, baseUrl: "https://sync.example.com",
+        webSocketCtor: FakeWsCtor, fetchImpl: fetchImpl as unknown as typeof fetch,
+      })
+      await drainMicrotasks()
+
+      const heard: unknown[] = []
+      const unsubscribe = subscribeStaleSiblings((entries) => heard.push(...entries))
+      await adapter.flushNow()
+      // The flush is done; the editor hears only once the pull has landed the winner.
+      expect(heard).toEqual([])
+      finishPull()
+      await waitFor(() => heard.length > 0)
+      expect(heard).toEqual([{ id: "q1", fileId: "file1", cellId: "GEN 1:1" }])
+      unsubscribe()
+      adapter.close()
+      vi.mocked(catchUpProject).mockImplementation(async () => ({ filesChecked: 0, rowsChanged: 0 }) as Awaited<ReturnType<typeof catchUpProject>>)
+    })
+
+    // WHY: a write still queued in the cell's lane is the editor's newer
+    // pending head, and the landing skipped the cell — announcing the loss
+    // there wiped text typed after it and showed the pre-offline row
+    // (review of #2402). It comes back stale in its own turn.
+    it("leaves out a cell that still has a write queued in the same lane", async () => {
+      seedStaleCell()
+      const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          // Typed while the POST was in flight, chained on the loser.
+          store.commit(events.eventQueued({
+            id: "q2", projectId: "proj1", fileId: "file1", cellId: "GEN 1:1", kind: "target.cell.commit",
+            payload: { value: "typed after" }, parentId: "q1", author: "dev@local.test", schemaVersion: 1,
+            clientTs: new Date(), createdAt: new Date(),
+          }))
+          return staleResponse()
+        }
+        return new Response(JSON.stringify({
+          cells: [{
+            cellId: "GEN 1:1", side: "target", targetLang: "", value: "theirs, online", valueHtml: null,
+            eventId: "w1", sourceEventId: null, validated: false, aiDrafted: false, sequenceIndex: 0,
+            canonicalRef: "GEN 1:1",
+          }],
+        }), { status: 200 })
+      })
+      const adapter = createOfflineSyncAdapter({
+        projectId: "proj1", store, mintToken: okMint, baseUrl: "https://sync.example.com",
+        webSocketCtor: FakeWsCtor, fetchImpl: fetchImpl as unknown as typeof fetch,
+        flushDebounceMs: 60_000,
+      })
+      await drainMicrotasks()
+
+      const heard: unknown[] = []
+      const unsubscribe = subscribeStaleSiblings((entries) => heard.push(...entries))
+      await adapter.flushNow()
+
+      expect(heard).toEqual([])
+      // Still a conflict: the badge is how the user gets the offline text back.
+      expect(getConflicts().has(cellRowId("proj1", "file1", "GEN 1:1", "target", DEFAULT_LANE_KEY))).toBe(true)
       unsubscribe()
       adapter.close()
     })

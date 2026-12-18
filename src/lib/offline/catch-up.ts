@@ -228,6 +228,36 @@ export function landCellRows(
   return replaceCells(store, projectId, fileId, cellIds, serverRows).rowsChanged
 }
 
+/**
+ * Which of `writes` still have a write queued in the same cell and lane —
+ * the lanes `landCellRows` leaves alone, so their winner has not landed.
+ * Returned as `cellId|lane` keys (`heldKey`).
+ */
+export function heldByQueuedWrites(
+  store: OfflineStore,
+  projectId: string,
+  fileId: string,
+  writes: readonly { cellId: string; payload: unknown }[],
+): Set<string> {
+  if (writes.length === 0) return new Set()
+  const queued = new Set(
+    store.query(tables.eventQueue.select("cellId", "payload").where({ projectId, fileId }))
+      .filter((r): r is typeof r & { cellId: string } => r.cellId !== null)
+      .map((r) => protectionKey(r.cellId, queuedLaneTag(r.payload))),
+  )
+  const held = new Set<string>()
+  for (const write of writes) {
+    const key = heldKey(write.cellId, write.payload)
+    if (queued.has(key)) held.add(key)
+  }
+  return held
+}
+
+/** The key `heldByQueuedWrites` reports a queued write's cell and lane under. */
+export function heldKey(cellId: string, payload: unknown): string {
+  return protectionKey(cellId, queuedLaneTag(payload))
+}
+
 function readCursor(store: OfflineStore, projectId: string, fileId: string) {
   return store.query(tables.syncCursors.select().where({ id: syncCursorId(projectId, fileId) }).first())
 }

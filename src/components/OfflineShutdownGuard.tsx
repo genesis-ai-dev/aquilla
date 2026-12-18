@@ -7,6 +7,15 @@ import { flushPendingEdits } from "@/lib/sync/pending-edits"
 
 const PREPARE_SHUTDOWN_EVENT = "offline://prepare-shutdown"
 const CONFIRM_SHUTDOWN_COMMAND = "confirm_offline_shutdown"
+/**
+ * The whole JS side of the handshake: settling in-flight writes plus the
+ * drain's sync wait. Rust exits at 6s (shutdown_guard.rs SHUTDOWN_TIMEOUT);
+ * the remaining second is for the store's own shutdown, which releases its
+ * OPFS lock — cut off there, the next launch can come up without its data.
+ */
+const SHUTDOWN_BUDGET_MS = 5_000
+/** Longest the in-flight writes may take out of that budget. */
+const WRITES_SETTLE_MS = 2_000
 
 /**
  * Invisible mount: the JS side of the graceful-shutdown handshake with
@@ -48,11 +57,14 @@ export function OfflineShutdownGuard(): null {
           // Text still inside an editor's idle debounce goes to its queue
           // first; then wait for those writes to land in the store, which
           // the drain below can only see once they have.
+          const deadline = Date.now() + SHUTDOWN_BUDGET_MS
           flushPendingEdits()
-          await whenOutboxWritesSettled().catch(() => {})
+          await whenOutboxWritesSettled(WRITES_SETTLE_MS).catch(() => {})
           const current = storeRef.current
           if (current) {
-            await shutdownOfflineStoreGracefully(current).catch(() => {
+            // One deadline for both waits: the sync wait gets what's left.
+            const remaining = Math.max(deadline - Date.now(), SHUTDOWN_BUDGET_MS - WRITES_SETTLE_MS)
+            await shutdownOfflineStoreGracefully(current, remaining).catch(() => {
               // Best-effort — Rust's own 6s timeout is the real backstop,
               // so a failed flush here still must not hang the confirm.
             })

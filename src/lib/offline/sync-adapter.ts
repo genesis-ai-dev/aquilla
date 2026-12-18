@@ -54,7 +54,7 @@ import { dependencyIds, orderDependenciesFirst } from "@/lib/sync/dependency-ord
 import { notifyStaleSiblings } from "@/lib/sync/stale-siblings"
 import { cellRowId, events, localLaneKey, tables, type schema } from "./schema"
 import { markConflict } from "./conflicts"
-import { catchUpProject, landCellRows, sameAsLocal, toCellSyncedArgs, type CatchUpDeps } from "./catch-up"
+import { catchUpProject, heldByQueuedWrites, heldKey, landCellRows, sameAsLocal, toCellSyncedArgs, type CatchUpDeps } from "./catch-up"
 import { markProjectAvailable, withAccessTracking } from "./project-access"
 import { desktopConnectivity, type ConnectivitySource } from "./connectivity"
 import { createRescuedRows, indexedDbOutbox, type RescueOutbox } from "./rescued-rows"
@@ -66,6 +66,17 @@ export const MAX_FLUSH_BATCH = 200
 
 /** Cell ids per targeted read; sync-worker refuses more than 100 (cells-read-route.ts). */
 const CELL_READ_CHUNK = 100
+
+/** Per targeted read of stale writes' winners; past it the background pull lands them. */
+const LAND_WINNERS_TIMEOUT_MS = 15_000
+
+/** A queued write the server logged stale; `payload` names its lane. */
+interface StaleWrite {
+  id?: string
+  fileId: string | null
+  cellId: string | null
+  payload: unknown
+}
 
 /** Matches buildProjectAwareMinter's signature (src/lib/sync/cqrs-bridge.ts) —
  *  callers typically pass that function directly. */
@@ -298,20 +309,55 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
    * showed that older text, and chained the next edit on its head — which
    * the server logged stale again. A targeted read is one request; the full
    * pull is the fallback when it fails, since it lands the winner too.
+   *
+   * A cell that still has a write queued in the same lane is left out: the
+   * landing skipped it, so the copy still holds the old row, and that queued
+   * write is the editor's newer pending head — dropping it would wipe text
+   * typed after the loser. It comes back stale in its turn (it chains on the
+   * loser) and is announced then.
+   *
+   * The fallback pull runs in the background: after a month offline it can
+   * take minutes, and the queue must keep moving meanwhile.
    */
   async function announceStale(
-    rows: readonly { id?: string; fileId: string | null; cellId: string | null }[],
+    rows: readonly StaleWrite[],
     known?: { fileId: string; token: string },
   ): Promise<void> {
-    const entries = rows.flatMap((row) => (row.id ? [{ id: row.id, fileId: row.fileId, cellId: row.cellId }] : []))
-    if (entries.length === 0) return
+    const writes = rows.filter((row): row is StaleWrite & { id: string } => !!row.id)
+    if (writes.length === 0) return
     let landed = false
     try {
-      landed = await landWinners(entries, known)
+      landed = await landWinners(writes, known)
     } catch (err) {
       console.warn(`[offline] could not read the cells whose offline edits lost in project ${projectId}`, err)
     }
-    if (!landed) await catchUpNow()
+    if (landed) {
+      notifyLanded(writes)
+      return
+    }
+    void catchUpNow().then(() => notifyLanded(writes))
+  }
+
+  /** `notifyStaleSiblings` for the writes whose winner the copy now shows. */
+  function notifyLanded(writes: readonly (StaleWrite & { id: string })[]): void {
+    if (closed) return
+    type Located = StaleWrite & { id: string; fileId: string; cellId: string }
+    const byFile = new Map<string, Located[]>()
+    for (const write of writes) {
+      if (!write.fileId || !write.cellId) continue
+      const located: Located = { ...write, fileId: write.fileId, cellId: write.cellId }
+      const group = byFile.get(located.fileId)
+      if (group) group.push(located)
+      else byFile.set(located.fileId, [located])
+    }
+    const entries: { id: string; fileId: string | null; cellId: string | null }[] = []
+    for (const [fileId, group] of byFile) {
+      const held = heldByQueuedWrites(store, projectId, fileId, group)
+      for (const write of group) {
+        if (held.has(heldKey(write.cellId, write.payload))) continue
+        entries.push({ id: write.id, fileId, cellId: write.cellId })
+      }
+    }
     notifyStaleSiblings(entries)
   }
 
@@ -334,14 +380,21 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       const rows: CellRow[] = []
       for (let i = 0; i < cellIds.length; i += CELL_READ_CHUNK) {
         const params = new URLSearchParams({ cellIds: cellIds.slice(i, i + CELL_READ_CHUNK).join(",") })
-        const res = await fetchFn(
-          `${baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/cells?${params}`,
-          { headers: { Authorization: `Bearer ${token}` } },
-        )
-        if (!res.ok) return false
-        const body = (await res.json()) as { cells?: unknown }
-        if (!Array.isArray(body.cells)) return false
-        rows.push(...(body.cells as CellRow[]))
+        // Bounded: the flush awaits this, and a hung read would stall the queue.
+        const abort = new AbortController()
+        const timer = setTimeout(() => abort.abort(), LAND_WINNERS_TIMEOUT_MS)
+        try {
+          const res = await fetchFn(
+            `${baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/cells?${params}`,
+            { headers: { Authorization: `Bearer ${token}` }, signal: abort.signal },
+          )
+          if (!res.ok) return false
+          const body = (await res.json()) as { cells?: unknown }
+          if (!Array.isArray(body.cells)) return false
+          rows.push(...(body.cells as CellRow[]))
+        } finally {
+          clearTimeout(timer)
+        }
       }
       if (closed) return false
       landCellRows(store, projectId, fileId, cellIds, rows)
@@ -616,7 +669,8 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
     if (needsCatchUp([...buffered.frames, ...frames])) void catchUpNow()
     // After the dequeue commit: landing the winners must no longer treat
     // these cells as protected by a queued edit. Awaited, so the next batch
-    // goes up only once the editor has dropped the losing heads.
+    // goes up only once the editor has dropped the losing heads — unless the
+    // targeted read fails, when the pull that lands them runs in the background.
     if (staleRows.length > 0) await announceStale(staleRows, { fileId, token: mint.token })
     return "ok"
   }

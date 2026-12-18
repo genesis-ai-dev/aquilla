@@ -79,8 +79,34 @@ describe("OfflineShutdownGuard", () => {
       await new Promise((r) => setTimeout(r, 0))
     })
 
-    expect(shutdownGracefully).toHaveBeenCalledWith(mockStore, undefined)
+    expect(shutdownGracefully).toHaveBeenCalledWith(mockStore, expect.any(Number))
     expect(invoke).toHaveBeenCalledWith("confirm_offline_shutdown")
+  })
+
+  // WHY: Rust exits at 6 s (shutdown_guard.rs). Waiting for in-flight writes
+  // and then giving the drain its own full 5 s could run past that and cut
+  // the store's shutdown off mid-way, the OPFS lock case a clean quit exists
+  // to avoid (review of #2402). Both waits share one 5 s budget.
+  it("gives the drain only what the write settle left of the budget", async () => {
+    tauriRuntime = true
+    mockStore = { id: "fake-store" }
+    let now = 1_000_000
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
+    settled.mockImplementationOnce(async () => {
+      now += 1_500
+    })
+    try {
+      render(<OfflineShutdownGuard />)
+      await act(async () => {})
+      await act(async () => {
+        eventHandler?.()
+        await new Promise((r) => setTimeout(r, 0))
+      })
+    } finally {
+      clock.mockRestore()
+    }
+
+    expect(shutdownGracefully).toHaveBeenCalledWith(mockStore, 3_500)
   })
 
   // WHY: Cmd+Q keeps the window visible, so pagehide never fires before exit;

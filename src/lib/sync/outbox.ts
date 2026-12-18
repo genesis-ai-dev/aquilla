@@ -205,6 +205,16 @@ export function holdOutboxNotifications(): () => void {
 /** Advances on every in-process outbox write, held or not (see peekOutboxShared). */
 let outboxChangeVersion = 0
 
+/**
+ * {@link outboxChangeVersion}, for a reader that keeps what it read until the
+ * outbox changes (the offline search reads it on every keystroke). Every write
+ * in this module advances it; the desktop app has one window, so no other
+ * process writes this IndexedDB behind it.
+ */
+export function getOutboxChangeVersion(): number {
+  return outboxChangeVersion
+}
+
 function notifyOutboxChanged(): void {
   outboxChangeVersion++
   if (notifyHolds > 0) {

@@ -230,15 +230,25 @@ describe("searchOfflineProject", () => {
       expect(searchOfflineProject(store, "p1", "stored", { isOwnAuthor }).results.map((r) => r.cellId)).toEqual(["c1"])
     })
 
-    it("place a source cell created offline after the cell it was anchored on", () => {
+    it("place a source cell created offline by its sequenceIndex, as the server stores it", () => {
       pair("c1", 10, "light one", "t1")
       pair("c2", 11, "light two", "t2")
-      queue("source.cell.create", "n1", { value: "light new", anchorCellId: "c1" }, 1)
-      queue("source.cell.create", "n2", { value: "light newer", anchorCellId: "n1" }, 2)
+      queue("source.cell.create", "n1", { value: "light new", anchorCellId: "c1", sequenceIndex: 10.5 }, 1)
+      const page = searchOfflineProject(store, "p1", "light", { side: "source" })
+      expect(page.results.map((r) => [r.cellId, r.position])).toEqual([["c1", 1], ["n1", 2], ["c2", 3]])
+    })
+
+    it("put a created cell with no sequenceIndex last, by cell id, as the server orders a NULL place", () => {
+      pair("c1", 10, "light one", "t1")
+      pair("c2", 11, "light two", "t2")
+      // Created B then C on the same anchor: the editor's chain reads c1, C, B;
+      // the server (and so this) reads its NULL places last, in cell-id order.
+      queue("source.cell.create", "nB", { value: "light b", anchorCellId: "c1" }, 1)
+      queue("source.cell.create", "nC", { value: "light c", anchorCellId: "c1" }, 2)
       queue("source.cell.create", "h0", { value: "light head", anchorCellId: null }, 3)
       const page = searchOfflineProject(store, "p1", "light", { side: "source" })
       expect(page.results.map((r) => [r.cellId, r.position])).toEqual([
-        ["h0", 1], ["c1", 2], ["n1", 3], ["n2", 4], ["c2", 5],
+        ["c1", 1], ["c2", 2], ["h0", 3], ["nB", 4], ["nC", 5],
       ])
     })
 
@@ -257,6 +267,13 @@ describe("searchOfflineProject", () => {
       expect(ids(searchOfflineProject(store, "p1", "light"))).toEqual(["c1:source"])
       expect(searchOfflineProject(store, "p1", "light").results[0].value).toBe("the light")
       expect(ids(searchOfflineProject(store, "p1", "licht"))).toEqual(["c1:target"])
+    })
+
+    it("leave a restored cell out when its removal had already synced, as the editor does", () => {
+      pair("c2", 1, "light", "licht")
+      // c1's removal synced: the copy holds no row for it, and no queued edit.
+      queue("source.cell.restore", "c1", { deleteEventId: "gone" }, 1)
+      expect(ids(searchOfflineProject(store, "p1", "light"))).toEqual(["c2:source"])
     })
 
     it("leave out a file deleted offline, and bring it back when it is restored", () => {

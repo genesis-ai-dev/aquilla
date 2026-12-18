@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { fetchProjectSearch, SearchReadError } from "./search-read"
+import { fetchParallelPassages, fetchProjectSearch, SearchReadError } from "./search-read"
 
 vi.mock("./sync-worker-url", () => ({
   syncWorkerHttpOrigin: () => "https://sync.example.com",
@@ -101,5 +101,46 @@ describe("fetchProjectSearch", () => {
     const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0] as string
     expect(url).not.toContain("side=")
     expect(url).not.toContain("limit=")
+  })
+})
+
+describe("fetchParallelPassages", () => {
+  const row = (cellId: string) => ({ cellId, fileId: "f1", side: "source" as const, value: "v", snippet: "v", rank: 1, pairedValue: null })
+  /** Projects named in `failing` answer 502; the rest one row named after the project. */
+  function serve(failing: string[]) {
+    global.fetch = vi.fn().mockImplementation(async (url: string) => {
+      const id = /projects\/([^/]+)\//.exec(url)?.[1] ?? ""
+      if (failing.includes(id)) return new Response("{}", { status: 502 })
+      return new Response(JSON.stringify({ results: [row(`row-${id}`)], total: 1 }), { status: 200 })
+    }) as unknown as typeof fetch
+  }
+
+  it("puts a fallback's page in the unanswered project's place", async () => {
+    serve(["p1"])
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const page = await fetchParallelPassages("q", { projectIds: ["p0", "p1", "p2"] }, async () => "jwt", async (id) => ({
+      results: [{ ...row(`local-${id}`), projectId: id }],
+      total: 1,
+      totalIsLowerBound: false,
+    }))
+    expect(page.results.map((r) => r.cellId)).toEqual(["row-p0", "local-p1", "row-p2"])
+    expect(page.total).toBe(3)
+  })
+
+  it("keeps the other projects when the fallback throws, and asks it with null when there is no token", async () => {
+    serve(["p1"])
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const asked: Array<[string, unknown]> = []
+    const page = await fetchParallelPassages(
+      "q",
+      { projectIds: ["p0", "p1", "p2"] },
+      async (id) => (id === "p2" ? null : "jwt"),
+      async (id, err) => {
+        asked.push([id, err])
+        throw new Error("IDB blocked")
+      },
+    )
+    expect(page.results.map((r) => r.cellId)).toEqual(["row-p0"])
+    expect(asked.map(([id, err]) => [id, err === null]).sort()).toEqual([["p1", false], ["p2", true]])
   })
 })

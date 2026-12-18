@@ -253,7 +253,9 @@ export function useWorkspaceSearchController(
           // the projectId; the fileId in the token is unused on these reads.
           const scopeFile = opts.fileId ?? filesRef.current?.[0]?.id ?? "any"
           // A refused mint throws (tokenOrRefusal), so it is not mistaken
-          // for an unreachable server below.
+          // for an unreachable server below. Null: the mint could not reach
+          // the server, or no session to mint with (signed out, expired);
+          // the rest of the desktop app reads the copy then too.
           const token = await tokenOrRefusal(scopeFile, mint, fetchToken)
           if (token) {
             page = await fetchProjectSearch(
@@ -374,26 +376,19 @@ export function useWorkspaceSearchController(
               }
             : async (_id: string) => null as string | null
 
-          let ownUnanswered = false
-          const fetched = await fetchParallelPassages(
+          // This project's copy answers in its place in the fan-out, so the
+          // page keeps the order (and per-project limit) the server's has; a
+          // copy that cannot be read leaves this project out, not the others.
+          page = await fetchParallelPassages(
             cleaned,
             { projectIds, side: opts.side, limit: opts.limit },
             tokenGetter,
-            (id, err) => {
-              if (id === pid && !isServerRefusal(err)) ownUnanswered = true
+            async (id, err) => {
+              if (id !== pid || !local || isServerRefusal(err)) return null
+              console.warn("[useWorkspaceSearch] passages search failed for this project; searching the offline copy")
+              return runLocal()
             },
           )
-          if (ownUnanswered && local) {
-            console.warn("[useWorkspaceSearch] passages search failed for this project; searching the offline copy")
-            const own = await runLocal()
-            page = {
-              results: [...fetched.results, ...own.results],
-              total: fetched.total + own.total,
-              totalIsLowerBound: fetched.totalIsLowerBound || own.totalIsLowerBound,
-            }
-          } else {
-            page = fetched
-          }
         }
         if (generationRef.current !== gen) return
         // Cross-project, so `files` only knows the current one — but that is

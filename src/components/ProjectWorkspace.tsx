@@ -2004,14 +2004,17 @@ export function ProjectWorkspace() {
   const localAuthorName = useLocalAuthorName()
   const currentUsername = authorNameFor(frontierSession?.username, project?.username, localAuthorName)
   // Offline Find & Replace lays this account's unsent edits over the
-  // downloaded copy, by the outbox owner and the session's username, never by
-  // `currentUsername`: signed out that is the Preferences name of the moment.
+  // downloaded copy, by the outbox owner and the session's username. Signed
+  // out, `currentUsername` is the name of the moment: it counts, beside every
+  // name no stored account holds (search-fallback.ts).
   // Unset while the session loads, so the copy cannot answer for the wrong one.
   const searchAccount = useMemo(
     () => sessionLoading
       ? undefined
-      : { ownerKey: frontierSession ? sessionKey(frontierSession) : null, username: frontierSession?.username ?? null },
-    [sessionLoading, frontierSession],
+      : frontierSession
+        ? { ownerKey: sessionKey(frontierSession), username: frontierSession.username }
+        : { ownerKey: null, username: null, localAuthor: currentUsername },
+    [sessionLoading, frontierSession, currentUsername],
   )
   // Desktop: lets an offline launch reopen this project (OfflineLaunchResume).
   useRememberLastWorkspace(projectId, frontierSession?.username)

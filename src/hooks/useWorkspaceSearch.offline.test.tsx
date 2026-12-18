@@ -28,8 +28,9 @@ vi.mock("@/lib/offline/connectivity", () => ({
   desktopConnectivity: { current: () => online.value },
 }))
 
-const outbox = vi.hoisted(() => ({ records: [] as unknown[], reads: 0, fail: false, scopes: [] as unknown[] }))
+const outbox = vi.hoisted(() => ({ records: [] as unknown[], reads: 0, fail: false, scopes: [] as unknown[], version: 0 }))
 vi.mock("@/lib/sync/outbox", () => ({
+  getOutboxChangeVersion: () => outbox.version,
   readOutboxBatch: async (_limit: number, scope?: unknown) => {
     outbox.reads++
     outbox.scopes.push(scope)
@@ -53,6 +54,8 @@ beforeEach(async () => {
   outbox.reads = 0
   outbox.fail = false
   outbox.scopes = []
+  // A new outbox for each test: the search keeps a read until it changes.
+  outbox.version++
   sessions.usernames = []
   store = await createStorePromise({ schema, storeId: `hook-search-${++seq}`, adapter: makeInMemoryAdapter() })
   store.commit(events.offlineProjectStatusSet({ projectId: "p1", status: "ready", syncedAt: new Date(), queueDepth: 0 }))
@@ -87,6 +90,46 @@ function renderSearch(opts: {
     mintToken: opts.mintToken,
     account,
   }), { initialProps: { projectId: "p1" } })
+}
+
+type PassagePage = Awaited<ReturnType<typeof fetchParallelPassages>>
+const NONE: PassagePage = { results: [], total: 0, totalIsLowerBound: false }
+
+/**
+ * fetchParallelPassages as the real one fans out: each project's page in the
+ * order given; a project `answer` fails (throws, or null for no token) asks
+ * the caller's fallback for its page, and a fallback that throws leaves it out.
+ */
+function fanOut(answer: (id: string, getToken: (id: string) => Promise<string | null>) => Promise<PassagePage | null>) {
+  vi.mocked(fetchParallelPassages).mockImplementation(async (_q, opts, getToken, answerUnanswered) => {
+    const fallback = async (id: string, err: unknown) => {
+      try {
+        return (await answerUnanswered?.(id, err)) ?? NONE
+      } catch {
+        return NONE
+      }
+    }
+    const pages = await Promise.all(opts.projectIds.map(async (id) => {
+      try {
+        return (await answer(id, getToken)) ?? (await fallback(id, null))
+      } catch (err) {
+        return fallback(id, err)
+      }
+    }))
+    return {
+      results: pages.flatMap((p) => p.results),
+      total: pages.reduce((n, p) => n + p.total, 0),
+      totalIsLowerBound: pages.some((p) => p.totalIsLowerBound),
+    }
+  })
+}
+
+function passage(projectId: string, cellId: string): PassagePage {
+  return {
+    results: [{ cellId, fileId: "f9", side: "source", value: "light", snippet: "light", rank: 1, pairedValue: null, projectId }],
+    total: 1,
+    totalIsLowerBound: false,
+  }
 }
 
 function queueCommit(id: string, value: string, author: string, clientTs: number) {
@@ -190,11 +233,68 @@ describe("useWorkspaceSearch offline fallback", () => {
     expect(result.current.results.map((r) => r.cellId)).toEqual(["c1"])
   })
 
-  it("falls back when no token can be minted", async () => {
+  it("gives no answer, as online, when a bare token fetcher has none: it cannot say it was not refused", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
     const { result } = renderSearch({ getToken: async () => null })
     await act(async () => { await result.current.search("licht") })
     expect(fetchProjectSearch).not.toHaveBeenCalled()
+    expect(result.current).toMatchObject({ results: [], loading: false })
+  })
+
+  it("reads the outbox once while it does not change, again once it does", async () => {
+    online.value = false
+    outbox.records = [outboxCommit("o1", "p1", "Er zij lichtjes", 1)]
+    const { result } = renderSearch()
+    await act(async () => { await result.current.search("licht", { side: "target" }) })
+    await act(async () => { await result.current.search("lichtjes", { side: "target" }) })
+    expect(outbox.reads).toBe(1)
+    expect(result.current.results.map((r) => r.translated)).toEqual(["Er zij lichtjes"])
+    outbox.records = [outboxCommit("o2", "p1", "Er zij lichtstralen", 2)]
+    outbox.version++
+    await act(async () => { await result.current.search("lichtstralen", { side: "target" }) })
+    expect(outbox.reads).toBe(2)
+    expect(result.current.results.map((r) => r.translated)).toEqual(["Er zij lichtstralen"])
+  })
+
+  it("reads the outbox again after a read that failed", async () => {
+    online.value = false
+    outbox.fail = true
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const { result } = renderSearch()
+    await act(async () => { await result.current.search("licht", { side: "target" }) })
+    outbox.fail = false
+    await act(async () => { await result.current.search("licht", { side: "target" }) })
+    expect(outbox.reads).toBe(2)
     expect(result.current.results.map((r) => r.cellId)).toEqual(["c1"])
+  })
+
+  it("keeps the other projects' passages when this project's copy cannot be read", async () => {
+    outbox.fail = true
+    fanOut(async (id) => {
+      if (id === "p1") throw new TypeError("Load failed")
+      return passage(id, "x2")
+    })
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const { result } = renderSearch()
+    await act(async () => {
+      await result.current.searchParallelPassages("there be light", { side: "source", projectIds: ["p1", "p2"] })
+    })
+    expect(result.current.results.map((r) => r.cellId)).toEqual(["x2"])
+    expect(result.current.loading).toBe(false)
+  })
+
+  it("puts this project's passages from the copy where the server's would have been", async () => {
+    fanOut(async (id) => {
+      if (id === "p1") throw new TypeError("Load failed")
+      return passage(id, `x-${id}`)
+    })
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const { result } = renderSearch()
+    await act(async () => {
+      await result.current.searchParallelPassages("there be light", { side: "source", projectIds: ["p0", "p1", "p2"] })
+    })
+    expect(result.current.results.map((r) => r.cellId)).toEqual(["x-p0", "c1", "x-p2"])
+    expect(result.current.total).toBe(3)
   })
 
   it("reads the outbox for the signed-in account, never the outbox's own (maybe unhydrated) owner", async () => {
@@ -218,6 +318,15 @@ describe("useWorkspaceSearch offline fallback", () => {
     const { result } = renderSearch({ account: { ownerKey: "me-key", username: "me" } })
     await act(async () => { await result.current.search("lichtjes", { side: "target" }) })
     expect(result.current.results).toEqual([])
+  })
+
+  it("signed out: keeps edits under the current name even when a stored account has that username", async () => {
+    online.value = false
+    sessions.usernames = ["anna"]
+    queueCommit("q1", "Er zij lichtjes", "anna", 1)
+    const { result } = renderSearch({ account: { ownerKey: null, username: null, localAuthor: "anna" } })
+    await act(async () => { await result.current.search("lichtjes", { side: "target" }) })
+    expect(result.current.results.map((r) => r.translated)).toEqual(["Er zij lichtjes"])
   })
 
   it("signed out: keeps edits made under an earlier Preferences name, drops a stored account's", async () => {
@@ -247,10 +356,7 @@ describe("useWorkspaceSearch offline fallback", () => {
   })
 
   it("answers passages from the copy when the server says this project's session expired (401)", async () => {
-    vi.mocked(fetchParallelPassages).mockImplementation(async (_q, opts, _getToken, onFailure) => {
-      for (const id of opts.projectIds) onFailure?.(id, Object.assign(new Error("unauthorized"), { status: 401 }))
-      return { results: [], total: 0, totalIsLowerBound: false }
-    })
+    fanOut(async () => { throw Object.assign(new Error("unauthorized"), { status: 401 }) })
     vi.spyOn(console, "warn").mockImplementation(() => {})
     const { result } = renderSearch()
     await act(async () => { await result.current.searchParallelPassages("there be light", { side: "source" }) })
@@ -290,17 +396,8 @@ describe("useWorkspaceSearch offline fallback", () => {
   })
 
   it("does not answer passages from the downloaded copy when the token mint is refused", async () => {
-    // The real fan-out: a token getter that throws reaches onProjectFailure with the error.
-    vi.mocked(fetchParallelPassages).mockImplementation(async (_q, opts, getToken, onFailure) => {
-      for (const id of opts.projectIds) {
-        try {
-          if (!(await getToken(id))) onFailure?.(id, null)
-        } catch (err) {
-          onFailure?.(id, err)
-        }
-      }
-      return { results: [], total: 0, totalIsLowerBound: false }
-    })
+    // A token getter that throws reaches the fallback with the error.
+    fanOut(async (id, getToken) => ((await getToken(id)) ? NONE : null))
     vi.spyOn(console, "warn").mockImplementation(() => {})
     const { result } = renderSearch({ mintToken: async () => ({ token: null, status: 403 }) })
     await act(async () => { await result.current.searchParallelPassages("there be light", { side: "source" }) })
@@ -343,10 +440,7 @@ describe("useWorkspaceSearch offline fallback", () => {
   })
 
   it("answers a passages search from the downloaded copy when connectivity is unknown and the server fails", async () => {
-    vi.mocked(fetchParallelPassages).mockImplementation(async (_q, opts, _getToken, onFailure) => {
-      for (const id of opts.projectIds) onFailure?.(id, new TypeError("Load failed"))
-      return { results: [], total: 0, totalIsLowerBound: false }
-    })
+    fanOut(async () => { throw new TypeError("Load failed") })
     vi.spyOn(console, "warn").mockImplementation(() => {})
     const { result } = renderSearch()
     await act(async () => { await result.current.searchParallelPassages("there be light", { side: "source" }) })
@@ -354,10 +448,7 @@ describe("useWorkspaceSearch offline fallback", () => {
   })
 
   it("does not answer passages from the downloaded copy when the server refuses this project", async () => {
-    vi.mocked(fetchParallelPassages).mockImplementation(async (_q, opts, _getToken, onFailure) => {
-      for (const id of opts.projectIds) onFailure?.(id, Object.assign(new Error("forbidden"), { status: 403 }))
-      return { results: [], total: 0, totalIsLowerBound: false }
-    })
+    fanOut(async () => { throw Object.assign(new Error("forbidden"), { status: 403 }) })
     const { result } = renderSearch()
     await act(async () => { await result.current.searchParallelPassages("there be light", { side: "source" }) })
     expect(result.current.results).toEqual([])

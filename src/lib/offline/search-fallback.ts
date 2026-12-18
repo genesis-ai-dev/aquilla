@@ -4,7 +4,7 @@
 
 import { SyncTokenError, type SyncTokenMintResult } from "@/lib/sync/sync-token"
 import type { SearchPage } from "@/lib/sync/search-read-types"
-import { readOutboxBatch } from "@/lib/sync/outbox"
+import { getOutboxChangeVersion, readOutboxBatch, type OutboxRecord } from "@/lib/sync/outbox"
 import { listSessions } from "@/lib/frontier/session-store"
 import { resolveOfflineStore } from "./offline-reads"
 import { searchOfflineProject, type OfflineSearchOptions, type PendingEvent } from "./offline-search"
@@ -29,6 +29,31 @@ export interface SearchAccount {
   ownerKey: string | null
   /** The signed-in username, null signed out. */
   username: string | null
+  /**
+   * Signed out: the name edits are written under now (Preferences, else the
+   * project's). Unset signed in.
+   */
+  localAuthor?: string | null
+}
+
+/**
+ * The last full read of one owner's outbox, kept until the outbox changes: the
+ * search runs on every keystroke, and a device that has been offline a while
+ * holds thousands of records. Only a read that saw no write while it ran is
+ * kept (its version is the one it started at).
+ */
+let outboxRead: { ownerKey: string | null; version: number; records: Promise<OutboxRecord[]> } | null = null
+
+function ownerOutbox(ownerKey: string | null): Promise<OutboxRecord[]> {
+  const version = getOutboxChangeVersion()
+  if (outboxRead && outboxRead.ownerKey === ownerKey && outboxRead.version === version) return outboxRead.records
+  const read = { ownerKey, version, records: readOutboxBatch(Number.POSITIVE_INFINITY, { ownerKey }) }
+  outboxRead = read
+  // A failed read is not kept: the next search tries again.
+  read.records.catch(() => {
+    if (outboxRead === read) outboxRead = null
+  })
+  return read.records
 }
 
 /**
@@ -39,7 +64,7 @@ export interface SearchAccount {
  * finds offline-edited cells by their old text.
  */
 async function projectOutbox(projectId: string, ownerKey: string | null): Promise<PendingEvent[]> {
-  const records = await readOutboxBatch(Number.POSITIVE_INFINITY, { ownerKey })
+  const records = await ownerOutbox(ownerKey)
   const out: PendingEvent[] = []
   for (const r of records) {
     if (r.event.projectId !== projectId) continue
@@ -58,16 +83,24 @@ async function projectOutbox(projectId: string, ownerKey: string | null): Promis
 
 /**
  * Which rows of the store's queue are this account's. The queue keeps only
- * the author name each edit was written under. Signed in, that is the
- * session's username. Signed out, it is the Preferences name of the moment,
- * which can change between the edit and the search: every row then counts
- * except those written under a stored account's username.
+ * the author name each edit was written under.
+ *
+ * Signed in, that is the session's username. The flusher sends every queued
+ * row with this session's token, and the server accepts a row exactly when
+ * its author is the token's username, whichever server the row was first
+ * written for: so a row under this username is one that lands as this
+ * account's, and is laid here as it will be online.
+ *
+ * Signed out, it is the name of the moment, which can change between the edit
+ * and the search: a row counts when it is under the current name, or under no
+ * stored account's username. One under another account's name is that
+ * account's, unless it is also the current name.
  */
 async function ownAuthorTest(account: SearchAccount): Promise<(author: string) => boolean> {
-  const { username } = account
+  const { username, localAuthor } = account
   if (username !== null) return (author) => author === username
   const accounts = new Set((await listSessions()).map((s) => s.username))
-  return (author) => !accounts.has(author)
+  return (author) => author === localAuthor || !accounts.has(author)
 }
 
 /**
@@ -106,11 +139,18 @@ export function offlineSearchRunner(
  * must not answer in its place: it may hold lanes the server now refuses,
  * and Replace would build writes from them. Timeouts and rate limits are not
  * refusals.
+ *
+ * Nor is a 5xx: it is no answer, like an unreachable server. For a downloaded
+ * project the editor shows the copy online too (useCells reads it, not the
+ * server), so search answering from it shows the text the editor shows,
+ * where the server's failure would show an empty panel over it.
  */
 export function isServerRefusal(err: unknown): boolean {
+  if (err instanceof NoTokenError) return true
   const status = err instanceof Error ? (err as Error & { status?: unknown }).status : undefined
   return isRefusalStatus(status)
 }
+
 
 /**
  * A 401 is not a refusal either: it says the session expired (or its cached
@@ -127,6 +167,17 @@ function isRefusalStatus(status: unknown): boolean {
 export type TokenMinter = (fileId: string) => Promise<SyncTokenMintResult>
 
 /**
+ * No token from a bare `getToken`, which cannot say why: it may be a refusal,
+ * so the copy does not answer, as online no token gives no results.
+ */
+export class NoTokenError extends Error {
+  constructor() {
+    super("no sync token")
+    this.name = "NoTokenError"
+  }
+}
+
+/**
  * A sync token for `fileId`, or null when none could be had. With a minter
  * that keeps the mint's status, a refused mint (403 after removal from the
  * project) throws a {@link SyncTokenError}, which {@link isServerRefusal}
@@ -134,6 +185,10 @@ export type TokenMinter = (fileId: string) => Promise<SyncTokenMintResult>
  * way an unreachable server does. A bare `getToken` cannot tell them apart.
  *
  * A 401 (session expired) is not a refusal: it gives null, so the copy answers.
+ *
+ * With only a bare `getToken`, a null cannot be told from a refusal, so it
+ * throws {@link NoTokenError} rather than letting the copy answer: online,
+ * no token gives no results, and so it does here.
  */
 export async function tokenOrRefusal(
   fileId: string,
@@ -148,5 +203,7 @@ export async function tokenOrRefusal(
     }
     return null
   }
-  return getToken ? getToken(fileId) : null
+  const token = getToken ? await getToken(fileId) : null
+  if (token === null) throw new NoTokenError()
+  return token
 }

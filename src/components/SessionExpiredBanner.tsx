@@ -2,7 +2,7 @@
  * AQU-293: In-place session-expiry banner.
  *
  * Subscribes to the session-expired signal (src/lib/errors/session-expired-signal.ts).
- * When the active credential is rejected, shows a fixed top banner with a
+ * When the active credential is rejected, shows a sticky top banner with a
  * credential-scoped, in-place login dialog. It is suppressed on /login itself.
  *
  * AQU-884: the banner persists across navigation. It used to clear itself on
@@ -45,7 +45,7 @@ export function SessionExpiredBanner() {
       role="alert"
       aria-live="assertive"
       {...titlebarDrag}
-      className="fixed top-0 start-0 end-0 z-50 mac-titlebar-clear flex items-center justify-between gap-2 bg-amber-50 border-b border-amber-200 px-4 py-2 text-sm text-amber-900 dark:bg-amber-950/80 dark:border-amber-800 dark:text-amber-100"
+      className="flex items-center justify-between gap-2 bg-amber-50 border-b border-amber-200 px-4 py-2 text-sm text-amber-900 dark:bg-amber-950 dark:border-amber-800 dark:text-amber-100"
     >
       <span>
         {t("auth.sessionExpired.message")}{" "}

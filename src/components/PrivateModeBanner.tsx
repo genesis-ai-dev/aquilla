@@ -68,7 +68,7 @@ export function PrivateModeBanner() {
   }
 
   return (
-    <div {...titlebarDrag} className="fixed top-0 start-0 end-0 z-40 mac-titlebar-clear flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800 dark:border-amber-900/40 dark:bg-amber-950/40 dark:text-amber-200">
+    <div {...titlebarDrag} className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800 dark:border-amber-900/40 dark:bg-amber-950 dark:text-amber-200">
       {/* The message owns the free space so the dismiss control is pinned to the
           bar's end edge at every width (AQU-2483) — wrapping text can no longer
           drag it inline after the last word. */}

@@ -50,6 +50,21 @@ export async function webviewReachesServer(
 }
 
 /**
+ * One unbroken stretch of the published reading being offline. A new object
+ * each time the reading turns offline, so callers can tell stretches apart by
+ * identity (two can start in the same millisecond).
+ */
+export interface OfflineEpisode {
+  /** `Date.now()` when the reading turned offline. */
+  readonly since: number
+}
+
+export interface ServerReachability extends ConnectivitySource {
+  /** The stretch of offline readings in progress; `null` while not offline. */
+  offlineEpisode(): OfflineEpisode | null
+}
+
+/**
  * {@link serverReachability} over any probe and check (tests inject both).
  * Starts listening to `raw` on first use and keeps listening, as the probe does.
  */
@@ -57,7 +72,7 @@ export function createServerReachability(
   raw: ConnectivitySource,
   check: () => Promise<boolean>,
   recheckMs: number = WEBVIEW_RECHECK_MS,
-): ConnectivitySource {
+): ServerReachability {
   let started = false
   let rawOnline: boolean | null = null
   // The web view's answer while the probe reads offline. Until the first one
@@ -68,6 +83,7 @@ export function createServerReachability(
   let episode = 0
   let recheck: ReturnType<typeof setInterval> | null = null
   let published: boolean | null = null
+  let offlineStretch: OfflineEpisode | null = null
   const listeners = new Set<(online: boolean | null) => void>()
 
   const effective = (): boolean | null => (rawOnline === false ? verified : rawOnline)
@@ -75,6 +91,7 @@ export function createServerReachability(
     const next = effective()
     if (next === published) return
     published = next
+    offlineStretch = next === false ? { since: Date.now() } : null
     for (const listener of [...listeners]) listener(next)
   }
   const runCheck = (id: number) => {
@@ -112,6 +129,10 @@ export function createServerReachability(
       start()
       return effective()
     },
+    offlineEpisode() {
+      start()
+      return offlineStretch
+    },
     subscribe(listener) {
       start()
       listeners.add(listener)
@@ -123,7 +144,7 @@ export function createServerReachability(
 }
 
 /** Desktop: the probe's reading, with "offline" confirmed by the web view. `null` = unknown. */
-export const serverReachability: ConnectivitySource = createServerReachability(
+export const serverReachability: ServerReachability = createServerReachability(
   desktopConnectivity,
   () => webviewReachesServer(),
 )

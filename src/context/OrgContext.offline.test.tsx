@@ -30,16 +30,21 @@ vi.mock("@/lib/offline/is-tauri", () => ({ isTauriRuntime: () => true }))
 
 const connectivityListeners = new Set<(online: boolean | null) => void>()
 let currentConnectivity: boolean | null = null
+// Like the real store: a new stretch each time the reading turns offline.
+let currentEpisode: { since: number } | null = null
 // Declarations, not consts: vi.mock is hoisted above them.
 function currentFake() {
   return currentConnectivity
+}
+function episodeFake() {
+  return currentConnectivity === false ? currentEpisode : null
 }
 function subscribeFake(listener: (online: boolean | null) => void) {
   connectivityListeners.add(listener)
   return () => { connectivityListeners.delete(listener) }
 }
 vi.mock("@/lib/offline/server-reachability", () => ({
-  serverReachability: { current: currentFake, subscribe: subscribeFake },
+  serverReachability: { current: currentFake, subscribe: subscribeFake, offlineEpisode: episodeFake },
   useServerReachability: () => useSyncExternalStore(subscribeFake, currentFake),
 }))
 
@@ -58,6 +63,7 @@ vi.mock("@/hooks/useJwtExpired", async (importActual) => {
 })
 
 function reportConnectivity(online: boolean | null) {
+  if (online === false && currentConnectivity !== false) currentEpisode = { since: Date.now() }
   currentConnectivity = online
   act(() => { for (const listener of [...connectivityListeners]) listener(online) })
 }
@@ -119,6 +125,7 @@ beforeEach(() => {
   fetchAccessibleProjects.mockReset()
   connectivityListeners.clear()
   currentConnectivity = null
+  currentEpisode = null
   sessionState.session = { jwt: LIVE_JWT, username: "anna", createdAt: "x" }
   jwtExpiredOverride.value = null
   vi.useRealTimers()
@@ -324,10 +331,34 @@ describe("OrgProvider offline fallback (desktop)", () => {
     await waitFor(() => expect(screen.getByTestId("projects").textContent).toBe(""))
   })
 
+  it("stays on the server's view when the server answers during the confirm window", async () => {
+    // The reading says unreachable, the server just answered: the reading is
+    // wrong. Until it changes, it must not take the view offline.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    listMyOrgs.mockResolvedValue([memberOrg])
+    fetchAccessibleProjects.mockResolvedValue({ ok: true, projects: [guestProject] })
+    reportConnectivity(true)
+    renderProvider()
+    await waitFor(() => expect(readOrgDirectory("anna")).not.toBeNull())
+
+    reportConnectivity(false)
+    await act(async () => { await vi.advanceTimersByTimeAsync(OFFLINE_CONFIRM_MS / 2) })
+    act(() => { screen.getByTestId("refresh-projects").click() })
+    await waitFor(() => expect(fetchAccessibleProjects).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByTestId("settled").textContent).toBe("yes"))
+    await act(async () => { await vi.advanceTimersByTimeAsync(OFFLINE_CONFIRM_MS) })
+    expect(screen.getByTestId("offline").textContent).toBe("no")
+
+    // A later drop is a new reading, and counts.
+    reportConnectivity(true)
+    reportConnectivity(false)
+    await act(async () => { await vi.advanceTimersByTimeAsync(OFFLINE_CONFIRM_MS) })
+    await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("yes"))
+  })
+
   it("keeps counting toward the switch when the lists reload during the confirm window", async () => {
-    // A reload in the window re-runs the watcher; the probe only reports
-    // changes, so a watcher that dropped its timer then would never hear
-    // "offline" again and the session would stay on failing online pages.
+    // A reload in the window re-runs the watcher; the switch must land when
+    // the first reading's window ends, not a full window after the reload.
     vi.useFakeTimers({ shouldAdvanceTime: true })
     listMyOrgs.mockResolvedValue([memberOrg])
     fetchAccessibleProjects.mockResolvedValue({ ok: true, projects: [guestProject] })
@@ -341,11 +372,10 @@ describe("OrgProvider offline fallback (desktop)", () => {
     fetchAccessibleProjects.mockReturnValueOnce(new Promise((resolve) => { resolveReload = resolve }))
     act(() => { screen.getByTestId("refresh-projects").click() })
     await waitFor(() => expect(screen.getByTestId("settled").textContent).toBe("no"))
-    await act(async () => { resolveReload({ ok: true, projects: [guestProject] }) })
+    await act(async () => { resolveReload({ ok: false, reason: "unreachable" }) })
     await waitFor(() => expect(screen.getByTestId("settled").textContent).toBe("yes"))
     expect(screen.getByTestId("offline").textContent).toBe("no")
 
-    // The switch lands when the first reading's window ends, not a full window later.
     await act(async () => { await vi.advanceTimersByTimeAsync(OFFLINE_CONFIRM_MS / 2) })
     await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("yes"))
   })

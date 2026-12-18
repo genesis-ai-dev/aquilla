@@ -71,6 +71,29 @@ describe("createServerReachability", () => {
     expect(seen).toEqual([false])
   })
 
+  it("marks each stretch of offline readings with its own episode", async () => {
+    const probe = fakeProbe(true)
+    const web = fakeCheck()
+    const reachability = createServerReachability(probe.source, web.check)
+    expect(reachability.offlineEpisode()).toBeNull()
+
+    probe.set(false)
+    // Not offline until the web view confirms it.
+    expect(reachability.offlineEpisode()).toBeNull()
+    await web.answer(false)
+    const first = reachability.offlineEpisode()
+    expect(first).not.toBeNull()
+    expect(first?.since).toBeTypeOf("number")
+
+    probe.set(true)
+    expect(reachability.offlineEpisode()).toBeNull()
+    probe.set(false)
+    await web.answer(false)
+    const second = reachability.offlineEpisode()
+    expect(second).not.toBeNull()
+    expect(second).not.toBe(first)
+  })
+
   it("stays unknown at launch until the web view confirms an offline probe", async () => {
     const probe = fakeProbe(null)
     const web = fakeCheck()

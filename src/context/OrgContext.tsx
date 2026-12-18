@@ -9,7 +9,7 @@ import { UserError } from "@/lib/errors/user-error"
 import { notifySessionExpiredIfCurrent } from "@/lib/frontier/session-expiry"
 import { rememberListedProjects } from "@/lib/sync/project-record-seed"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
-import { serverReachability } from "@/lib/offline/server-reachability"
+import { serverReachability, type OfflineEpisode } from "@/lib/offline/server-reachability"
 import {
   currentExpiredCacheMode,
   decideExpiredSession,
@@ -169,6 +169,11 @@ export function OrgProvider({ children }: { children: ReactNode }) {
   useEffect(() => { currentJwtRef.current = jwt }, [jwt])
   const orgRequestRef = useRef(0)
   const projectsRequestRef = useRef(0)
+  // Desktop: the offline stretch the server last answered in (see
+  // useOfflineOrgSync's switch). An answer while the probe reads offline says
+  // the reading is wrong, so that stretch must not take the view offline.
+  const serverAnsweredInRef = useRef<OfflineEpisode | null>(null)
+  const serverAnsweredIn = useCallback(() => serverAnsweredInRef.current, [])
   // Route changes update org scope in the dedicated effect below; they must
   // not recreate `refresh` and refetch the membership directory. Keep the
   // latest path in a ref so an explicit/account-driven refresh can still
@@ -247,6 +252,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     try {
       const list = await listMyOrgs(jwt)
       if (orgRequestRef.current !== requestId) return []
+      if (isTauriRuntime()) serverAnsweredInRef.current = serverReachability.offlineEpisode()
       applyOrgs(list)
       // Only a server answer re-asks looked-up orgs; the cached lists say
       // nothing new about them.
@@ -357,6 +363,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
         }
         const projects = result.projects
         if (projectsRequestRef.current !== requestId) return []
+        if (isTauriRuntime()) serverAnsweredInRef.current = serverReachability.offlineEpisode()
         setAccessibleProjects(projects)
         setLastOnlineProjects({ jwt, projects })
         setCachedGuestOrgs(null)
@@ -430,6 +437,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     orgs,
     guestOrgs: accessibleProjectsError != null ? (cachedGuestOrgs ?? NO_GUEST_ORGS) : guestOrgs,
     retryOrgLoad,
+    serverAnsweredIn,
     enterOfflineView,
   })
 

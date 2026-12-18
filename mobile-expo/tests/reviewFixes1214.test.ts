@@ -133,6 +133,11 @@ describe('2. nothing lost when LiveStore opens late', () => {
     LOCAL_DB_WAIT.ms = 30
     setLocalDb(undefined)
     setLocalDbOpening(new Promise((r) => setTimeout(() => r(local), 150)))
+    // A session saved on "sample" starts signed out since Dec 18 (q326): keep this one as the fixture under another
+    // name (no sync address still means the on-phone sample), so the restart resumes it
+    const saved = JSON.parse(storage.get('aquilla.session.v1')!) as { session: { server: string } }
+    saved.session.server = 'test-fixture'
+    storage.set('aquilla.session.v1', JSON.stringify(saved))
     const second = new SessionStore(storage)
     // No signal either: the copy on the phone is the only way it opens
     second.pretendAllowed = true

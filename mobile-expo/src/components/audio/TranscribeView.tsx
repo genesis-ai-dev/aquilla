@@ -5,7 +5,7 @@
 // taps). A transcript a person wrote is replaced only after asking; an approved take keeps its words.
 // "Transcribe all" sits at the bottom in thumb reach; it needs a connection and says so.
 
-import { bibleFont } from '../bibleFont'
+import { useBibleType } from '../bibleFont'
 import { LegendList } from '@legendapp/list/react-native'
 import { Button, Dialog, Input, TextField, type BottomSheetRef } from 'heroui-native'
 import { AudioLines, Captions, CheckCheck, Pause, Pencil, Play, RefreshCw, Type } from 'lucide-react-native'
@@ -18,7 +18,7 @@ import { player, usePlayback } from '../../platform/audio'
 import { useAudio, useProject } from '../../state/app'
 import { Icon } from '../Icon'
 import { Group, Hint, Row } from '../rows'
-import { Sheet } from '../Sheet'
+import { Sheet, StepSheets, useSteps } from '../Sheet'
 import { notify, report } from '../toast'
 
 type Item = { line: Line; take: Take }
@@ -33,12 +33,14 @@ function statusOf(take: Take): string {
 }
 
 export function TranscribeView({ chapterId }: { chapterId: string }) {
+  const bible = useBibleType()
   const insets = useSafeAreaInsets()
   const store = useProject()
   const audio = useAudio()
   const sheet = useRef<BottomSheetRef>(null)
   const [open, setOpen] = useState<string | undefined>()
-  const [step, setStep] = useState<'menu' | 'edit'>('menu')
+  // Edit opens as a sheet on top of the recording's menu (q301)
+  const steps = useSteps<'menu' | 'edit'>('menu')
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState<{ done: number; total: number; line?: string } | undefined>()
   const [ask, setAsk] = useState<{ takeId: string; lineText: string } | undefined>()
@@ -78,7 +80,7 @@ export function TranscribeView({ chapterId }: { chapterId: string }) {
 
   const openItem = (x: Item) => {
     setOpen(x.take.id)
-    setStep('menu')
+    steps.reset('menu')
     setWhy(undefined)
     void sheet.current?.present()
   }
@@ -110,11 +112,14 @@ export function TranscribeView({ chapterId }: { chapterId: string }) {
         </Button>
       </View>
 
-      <Sheet
+      <StepSheets
+        steps={steps}
         sheetRef={sheet}
+        render={(step, ref) => (
+      <Sheet
+        sheetRef={ref}
         title={current ? `Recording of ${lineRef(chapter, current.line)}` : 'Recording'}
         sub={current ? `${current.take.name} · ${statusOf(current.take)}` : undefined}
-        onBack={step === 'edit' ? () => setStep('menu') : undefined}
         detents={['auto', 1]}
         footer={
           current && step === 'edit' ? (
@@ -124,7 +129,7 @@ export function TranscribeView({ chapterId }: { chapterId: string }) {
               onPress={() =>
                 void audio.saveTranscript(current.take.id, draft).then((r) => {
                   if (!r.ok) return setWhy(r.reason)
-                  setStep('menu')
+                  steps.back()
                   notify('Transcript saved as yours.')
                 })
               }
@@ -144,7 +149,7 @@ export function TranscribeView({ chapterId }: { chapterId: string }) {
               onEdit={() => {
                 setDraft(current.take.transcript?.words ?? '')
                 setWhy(undefined)
-                setStep('edit')
+                steps.go('edit')
               }}
               onTranscribe={() => {
                 if (current.take.transcript?.byPerson) return setAsk({ takeId: current.take.id, lineText: current.line.target })
@@ -164,7 +169,7 @@ export function TranscribeView({ chapterId }: { chapterId: string }) {
           ) : (
             <>
               <TextField>
-                <Input value={draft} onChangeText={setDraft} multiline autoFocus className="min-h-24 font-serif-text text-base leading-6" style={bibleFont(draft)} />
+                <Input value={draft} onChangeText={setDraft} multiline autoFocus className="min-h-24 font-serif-text text-base" style={[{ lineHeight: bible.line(24) }, bible.font(draft)]} />
               </TextField>
               {why ? <Text className="font-sans text-sm leading-5 text-danger">{why}</Text> : null}
               <Hint>Saved as yours: a later Transcribe asks before it replaces your words.</Hint>
@@ -172,6 +177,8 @@ export function TranscribeView({ chapterId }: { chapterId: string }) {
           )
         ) : null}
       </Sheet>
+        )}
+      />
 
       <Dialog isOpen={!!ask} onOpenChange={(v) => !v && setAsk(undefined)}>
         <Dialog.Portal>
@@ -207,6 +214,7 @@ export function TranscribeView({ chapterId }: { chapterId: string }) {
 }
 
 function Card({ item, chapterTitle, onPress }: { item: Item; chapterTitle: string; onPress: () => void }) {
+  const bible = useBibleType()
   const t = item.take.transcript
   return (
     <Pressable accessibilityRole="button" onPress={onPress} className="gap-1.5 rounded-2xl bg-surface px-4 py-3 shadow-surface active:opacity-70">
@@ -218,7 +226,7 @@ function Card({ item, chapterTitle, onPress }: { item: Item; chapterTitle: strin
         {item.take.approvals.length > 0 ? <Icon icon={CheckCheck} size={16} tone="success" /> : null}
       </View>
       {t ? (
-        <Text className="font-serif-text text-base leading-6 text-foreground" style={bibleFont(t.words)}>
+        <Text className="font-serif-text text-base text-foreground" style={[{ lineHeight: bible.line(24) }, bible.font(t.words)]}>
           {t.words}
         </Text>
       ) : null}
@@ -234,6 +242,7 @@ function Card({ item, chapterTitle, onPress }: { item: Item; chapterTitle: strin
 }
 
 function ItemMenu({ item, why, offline, can, onEdit, onTranscribe, onUse }: { item: Item; why?: string; offline: boolean; can?: string; onEdit: () => void; onTranscribe: () => void; onUse: () => void }) {
+  const bible = useBibleType()
   const audio = useAudio()
   const store = useProject()
   const playback = usePlayback()
@@ -245,7 +254,7 @@ function ItemMenu({ item, why, offline, can, onEdit, onTranscribe, onUse }: { it
     <>
       {t ? (
         <View className="gap-1 rounded-2xl bg-surface px-4 py-3">
-          <Text className="font-serif-text text-base leading-6 text-foreground" style={bibleFont(t.words)}>
+          <Text className="font-serif-text text-base text-foreground" style={[{ lineHeight: bible.line(24) }, bible.font(t.words)]}>
             {t.words}
           </Text>
           {t.heard && t.heard !== t.words ? <Text className="font-sans text-sm leading-5 text-muted">{`Heard: ${t.heard}`}</Text> : null}

@@ -1,22 +1,19 @@
 'use no memo'
 // Home (q199, meeting Dec 14): the organization (its name opens the organization sheet), a greeting, an Update card
-// when one is waiting, Pick up where you left off, Assigned to you, and the organization's projects. Show and sort
-// open in a bottom sheet. Only the selected organization's projects are on the page; another organization's
+// when one is waiting, Pick up where you left off, Assigned to you, and the organization's projects. The sort is a
+// small dropdown (q298) whose last row, More filters, opens a sheet with whose projects show and the archived ones. Only the selected organization's projects are on the page; another organization's
 // progress loads when its row comes into view ("All organizations"), never every organization's at once.
 
 import { LegendList } from '@legendapp/list/react-native'
 import { useRouter } from 'expo-router'
-import { Button, Card, Radio, RadioGroup, SearchField, Spinner, type BottomSheetRef } from 'heroui-native'
+import { Button, Card, SearchField, Spinner, type BottomSheetRef } from 'heroui-native'
 import {
   Archive,
   BookOpen,
-  Building2,
   Check,
   ChevronDown,
   CircleAlert,
-  CircleUser,
   ClipboardList,
-  Ellipsis,
   HardDriveDownload,
   LayoutGrid,
   Mic,
@@ -25,13 +22,15 @@ import {
   Search,
   Settings,
   Users,
+  X,
   type LucideIcon,
 } from 'lucide-react-native'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Pressable, Text, View } from 'react-native'
+import { CheckList, Dropdown } from '../../components/choice'
 import { CloseButton } from '../../components/CloseButton'
 import { Icon } from '../../components/Icon'
-import { ProgressBar, projectNumbers } from '../../components/ProgressBar'
+import { NumbersPending, ProgressBar, projectNumbers } from '../../components/ProgressBar'
 import { usePullRefresh } from '../../components/refresh'
 import { Group, GroupLabel, Hint, Row, SwitchRow } from '../../components/rows'
 import { TabPage } from '../../components/Screen'
@@ -40,12 +39,16 @@ import { notify } from '../../components/toast'
 import { UpdateBanner } from '../../components/UpdateBanner'
 import { AssignSheet } from '../../components/manage/AssignSheet'
 import { NewOrgSheet, NewProjectSheet } from '../../components/manage/MakeSheets'
+import { OrgAvatar } from '../../components/Avatar'
 import { useChoice } from '../../components/settings/parts'
 import { atLeast, DELIVERS_NAME, ROLE_NAME, type Assignment, type Place, type ProjectSummary } from '../../data/server'
 import { useApp, useSession } from '../../state/app'
 import { removeProjectRecordings } from '../../platform/audio'
 import { openPlace } from '../../state/open'
-import type { Prefs } from '../../state/session'
+import { LIST_FAILED_LINE, type Prefs } from '../../state/session'
+import { useIslandSpace } from '../../components/IslandTabs'
+import { holdMenu } from '../../components/hold'
+import { ContinueSkeleton, ListStateLine, ProjectCardSkeleton, RowsSkeleton } from '../../components/Skeletons'
 
 function greeting() {
   const h = new Date().getHours()
@@ -58,6 +61,12 @@ function ago(at: number) {
 }
 
 const SORT_WORD: Record<Prefs['homeSort'], string> = { recent: 'Recent', updated: 'Changed', name: 'A–Z', progress: 'Most done' }
+const SORTS: [Prefs['homeSort'], string][] = [
+  ['recent', 'Recently opened'],
+  ['updated', 'Last changed'],
+  ['name', 'A to Z'],
+  ['progress', 'Most done first'],
+]
 const WHAT_ICON: Record<Assignment['what'], LucideIcon> = { translate: Pencil, validate: Check, record: Mic }
 const WHAT_TONE: Record<Assignment['what'], 'accent' | 'success' | 'audio'> = { translate: 'accent', validate: 'success', record: 'audio' }
 
@@ -73,6 +82,7 @@ type Sheets = {
 }
 
 export default function Home() {
+  const islandSpace = useIslandSpace()
   const session = useSession()
   const { ui } = useApp()
   const router = useRouter()
@@ -93,13 +103,6 @@ export default function Home() {
     assign: useRef<BottomSheetRef>(null),
   }
   const [assignFor, setAssignFor] = useState<string>()
-  // A sheet that opens from another sheet waits until that one has gone (presenting during its dismissal is ignored)
-  const thenOpen = useRef<(() => void) | undefined>(undefined)
-  const openNext = () => {
-    const f = thenOpen.current
-    thenOpen.current = undefined
-    f?.()
-  }
   const prefs = session.prefs
   const org = session.org
   const show = prefs.homeShow
@@ -142,15 +145,17 @@ export default function Home() {
           </SearchField.Group>
         </SearchField>
       ) : (
-        <Text className="pb-1 pt-2 font-serif-strong text-[36px] leading-[51px] text-foreground">{session.me?.name?.trim() ? `${greeting()},\n${session.me.name.trim()}` : greeting()}</Text>
+        <Text className="pb-1 pt-2 font-display text-[36px] leading-[51px] text-foreground">{session.me?.name?.trim() ? `${greeting()},\n${session.me.name.trim()}` : greeting()}</Text>
       )}
       <UpdateBanner />
-      {session.listError ? (
+      {/* The failed card: whenever the lists failed with the server reachable (Projects below leans on it, so it never
+          stands blank); offline, the offline lines say it instead */}
+      {session.sessionEnded || (session.canReach && (session.listError || session.listsState === 'failed')) ? (
         <Card variant="secondary" className="flex-row items-center gap-3">
           <Icon icon={CircleAlert} tone="warning" />
           <View className="flex-1">
             <Card.Title className="leading-6">The list didn’t load</Card.Title>
-            <Card.Description>{session.listError}</Card.Description>
+            <Card.Description>{session.listError ?? LIST_FAILED_LINE}</Card.Description>
           </View>
           <Button size="sm" variant="secondary" onPress={() => (session.sessionEnded ? void session.signOut() : void session.refresh())}>
             {session.sessionEnded ? 'Sign in' : 'Retry'}
@@ -158,11 +163,12 @@ export default function Home() {
         </Card>
       ) : null}
 
+      {!ql && !first && session.listsState === 'loading' ? <ContinueSkeleton /> : null}
       {!ql && first ? (
         <Card className="gap-0 p-0">
           <Pressable accessibilityRole="button" onPress={() => go(first)} className="gap-1 px-4 pb-1 pt-4 active:opacity-80">
             <Text className="font-sans text-sm font-medium leading-5 text-muted">Pick up where you left off</Text>
-            <Text className="font-serif-strong text-[25px] leading-9 text-foreground" numberOfLines={1}>{first.title}</Text>
+            <Text className="font-sans text-[25px] font-semibold leading-8 text-foreground" numberOfLines={1}>{first.title}</Text>
             <Text className="font-sans text-sm leading-5 text-muted" numberOfLines={1}>
               {`${first.projectName}${first.total ? ` · ${first.validated ?? 0} of ${first.total} validated` : ''}`}
             </Text>
@@ -195,6 +201,8 @@ export default function Home() {
                 <Row key={a.id} icon={WHAT_ICON[a.what]} badge={WHAT_TONE[a.what]} title={a.title} sub={a.sub} next onPress={() => go(a.to)} />
               ))}
             </Group>
+          ) : session.assignmentsState !== 'known' ? (
+            session.assignmentsState === 'loading' ? <RowsSkeleton rows={2} /> : <ListStateLine state={session.assignmentsState} what="Assignments" />
           ) : (
             <Hint>{`Nothing is assigned to you in ${show === 'all' ? 'any organization' : (org?.name ?? 'this organization')}.`}</Hint>
           )}
@@ -213,7 +221,12 @@ export default function Home() {
         title="Projects"
         action={`${showWord} · ${SORT_WORD[prefs.homeSort]}`}
         chevron
-        onAction={() => sheets.filter.current?.present()}
+        // The four sort orders in a small dropdown (q298); whose projects and the archived ones behind More filters
+        menu={(trigger) => (
+          <Dropdown value={prefs.homeSort} options={SORTS.map(([key, label]) => ({ key, label }))} onChange={(k) => session.setPrefs({ homeSort: k })} title="Sort projects" extra={{ label: 'More filters…', run: () => void sheets.filter.current?.present() }}>
+            {trigger}
+          </Dropdown>
+        )}
         extra={
           <Pressable accessibilityRole="button" accessibilityLabel="New project" onPress={() => void sheets.newProject.current?.present()} className="h-11 flex-row items-center gap-1 pl-3">
             <Icon icon={Plus} size={18} tone="accent" />
@@ -226,7 +239,9 @@ export default function Home() {
 
   return (
     <TabPage
-      title={show === 'all' ? 'All organizations' : (org?.name ?? 'No organization yet')}
+      title={show === 'all' ? 'All organizations' : (org?.name ?? (session.listsState === 'known' ? 'No organization yet' : 'Organizations'))}
+      titleLoading={show !== 'all' && !org && session.listsState === 'loading'}
+      titleLead={show !== 'all' && org ? <OrgAvatar name={org.name} imageUrl={org.imageUrl} personal={org.personal} size="sm" /> : undefined}
       onTitlePress={() => sheets.org.current?.present()}
       titleLabel="Change organization"
       right={
@@ -247,7 +262,8 @@ export default function Home() {
         ListHeaderComponent={header}
         refreshing={real.refreshing}
         onRefresh={() => void real.refresh()}
-        contentContainerStyle={{ paddingBottom: 24 }}
+        // The list runs under the floating island; its end leaves room to scroll clear of it
+        contentContainerStyle={{ paddingBottom: islandSpace }}
         renderItem={({ item }) => (
           <ProjectRow
             x={item}
@@ -259,9 +275,23 @@ export default function Home() {
           />
         )}
         ListEmptyComponent={
-          <Text className="p-8 text-center font-sans text-base leading-6 text-muted">
-            {ql ? `No project matches “${q}”.` : session.isRefreshing ? 'Loading your projects…' : show !== 'org' ? 'No project fits these filters.' : `No projects in ${org?.name ?? 'this organization'} yet.`}
-          </Text>
+          // Until the server has answered: cards shaped like projects, or one line offline (a failed load has the
+          // card above, which shows whenever listsState is 'failed'); never "No projects" before it knows
+          !ql && session.listsState !== 'known' ? (
+            session.listsState === 'loading' ? (
+              <View>
+                <ProjectCardSkeleton />
+                <ProjectCardSkeleton />
+                <ProjectCardSkeleton />
+              </View>
+            ) : session.listsState === 'offline' ? (
+              <ListStateLine state="offline" what="Your projects" />
+            ) : null
+          ) : (
+            <Text className="p-8 text-center font-sans text-base leading-6 text-muted">
+              {ql ? `No project matches “${q}”.` : show !== 'org' ? 'No project fits these filters.' : `No projects in ${org?.name ?? 'this organization'} yet.`}
+            </Text>
+          )
         }
         ListFooterComponent={
           session.listsAt && !session.canReach ? (
@@ -269,7 +299,8 @@ export default function Home() {
           ) : null
         }
       />
-      <OrgSheet sheets={sheets} onNewOrg={() => (thenOpen.current = () => void sheets.newOrg.current?.present())} onDismissed={openNext} />
+      {/* A next step opens as a sheet on top of the one it came from (q301) */}
+      <OrgSheet sheets={sheets} onNewOrg={() => void sheets.newOrg.current?.present()} />
       <FilterSheet sheetRef={sheets.filter} />
       <AssignedSheet sheetRef={sheets.assigned} go={go} />
       <RecentSheet sheetRef={sheets.recent} go={go} />
@@ -278,10 +309,8 @@ export default function Home() {
         projectId={menuFor}
         onAssign={(id) => {
           setAssignFor(id)
-          thenOpen.current = () => void sheets.assign.current?.present()
-          void sheets.row.current?.dismiss()
+          requestAnimationFrame(() => void sheets.assign.current?.present())
         }}
-        onDismissed={openNext}
       />
       <NewProjectSheet sheetRef={sheets.newProject} orgId={show === 'org' ? org?.id : undefined} />
       <NewOrgSheet sheetRef={sheets.newOrg} />
@@ -290,14 +319,21 @@ export default function Home() {
   )
 }
 
-function SectionHead({ title, action, chevron, onAction, extra }: { title: string; action?: string; chevron?: boolean; onAction?: () => void; extra?: React.ReactNode }) {
+/** `menu`: the action is a dropdown's trigger (the dropdown takes the tap), not a button of its own. */
+function SectionHead({ title, action, chevron, onAction, extra, menu }: { title: string; action?: string; chevron?: boolean; onAction?: () => void; extra?: React.ReactNode; menu?: (trigger: React.ReactNode) => React.ReactNode }) {
+  const words = (
+    <>
+      <Text className="font-sans text-sm font-medium leading-5 text-accent">{action}</Text>
+      {chevron ? <Icon icon={ChevronDown} size={16} tone="accent" /> : null}
+    </>
+  )
   return (
     <View className="min-h-11 flex-row items-center pt-2">
       <Text className="flex-1 font-sans text-sm font-medium leading-5 text-muted">{title}</Text>
-      {action ? (
+      {action && menu ? menu(<View accessible accessibilityRole="button" accessibilityLabel={`${title}: ${action}`} className="h-11 flex-row items-center gap-1">{words}</View>) : null}
+      {action && !menu ? (
         <Pressable accessibilityRole="button" onPress={onAction} className="h-11 flex-row items-center gap-1 active:opacity-70">
-          <Text className="font-sans text-sm font-medium leading-5 text-accent">{action}</Text>
-          {chevron ? <Icon icon={ChevronDown} size={16} tone="accent" /> : null}
+          {words}
         </Pressable>
       ) : null}
       {extra}
@@ -313,8 +349,9 @@ function ProjectRow({ x, showOrg, onMenu }: { x: ProjectSummary; showOrg: boolea
   const hasNumbers = session.progress[x.id] !== undefined
   useEffect(() => {
     if (!hasNumbers && session.canReach) void session.loadProgress(x.id)
-  }, [hasNumbers, session, x.id])
+  }, [hasNumbers, session, session.canReach, x.id])
   const s = projectNumbers(session.filesOf(x.id))
+  const numbers = session.numbersOf(x.id)
   const pct = (a: number) => Math.round((a / Math.max(1, s.n)) * 100)
   const kept = session.isKept(x.id)
   const open = session.open
@@ -325,7 +362,11 @@ function ProjectRow({ x, showOrg, onMenu }: { x: ProjectSummary; showOrg: boolea
       <Pressable
         accessibilityRole="button"
         onPress={() => router.push({ pathname: '/project/[id]', params: { id: x.id } })}
-        className="min-w-0 flex-1 py-4 pl-4 active:opacity-80"
+        // Hold for the project's menu (q302: no ⋯ on rows)
+        onLongPress={onMenu}
+        accessibilityHint="Hold for the project’s menu"
+        {...holdMenu(onMenu)}
+        className="min-w-0 flex-1 rounded-3xl py-4 pl-4 pr-4 active:bg-default"
       >
         <Text className="font-sans text-[17px] font-semibold leading-6 text-foreground" numberOfLines={2}>{x.name}</Text>
         <Text className="mt-0.5 font-sans text-sm leading-5 text-muted" numberOfLines={1}>{sub}</Text>
@@ -338,24 +379,29 @@ function ProjectRow({ x, showOrg, onMenu }: { x: ProjectSummary; showOrg: boolea
             </Text>
           </View>
         ) : null}
-        <View className="mt-2 gap-1.5">
-          {x.delivers !== 'audio' ? <ProgressBar done={s.v} waiting={s.t - s.v} total={s.n} /> : null}
-          {x.delivers !== 'text' ? <ProgressBar done={s.aok} waiting={s.rec - s.aok} total={s.n} audio /> : null}
-        </View>
-        <View className="mt-1.5 flex-row flex-wrap gap-x-3">
-          {x.delivers !== 'audio' ? <Text className="font-sans text-sm font-semibold leading-5 text-accent">{`Text ${pct(s.v)}% validated`}</Text> : null}
-          {x.delivers !== 'text' ? <Text className="font-sans text-sm font-semibold leading-5 text-audio">{`Recordings ${pct(s.aok)}% approved`}</Text> : null}
-        </View>
-      </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel={`${x.name} options`} onPress={onMenu} className="mr-1 mt-2 h-11 w-11 items-center justify-center">
-        <Icon icon={Ellipsis} />
+        {numbers !== 'known' ? (
+          <View className="mt-2">
+            <NumbersPending state={numbers} bars={x.delivers === 'both' ? 2 : 1} offline={!session.canReach} />
+          </View>
+        ) : (
+          <>
+            <View className="mt-2 gap-1.5">
+              {x.delivers !== 'audio' ? <ProgressBar done={s.v} waiting={s.t - s.v} total={s.n} /> : null}
+              {x.delivers !== 'text' ? <ProgressBar done={s.aok} waiting={s.rec - s.aok} total={s.n} audio /> : null}
+            </View>
+            <View className="mt-1.5 flex-row flex-wrap gap-x-3">
+              {x.delivers !== 'audio' ? <Text className="font-sans text-sm font-semibold leading-5 text-accent">{`Text ${pct(s.v)}% validated`}</Text> : null}
+              {x.delivers !== 'text' ? <Text className="font-sans text-sm font-semibold leading-5 text-audio">{`Recordings ${pct(s.aok)}% approved`}</Text> : null}
+            </View>
+          </>
+        )}
       </Pressable>
     </View>
   )
 }
 
 /** Organizations: switch, or go to this organization's pages. */
-function OrgSheet({ sheets, onNewOrg, onDismissed }: { sheets: Sheets; onNewOrg: () => void; onDismissed: () => void }) {
+function OrgSheet({ sheets, onNewOrg }: { sheets: Sheets; onNewOrg: () => void }) {
   const session = useSession()
   const router = useRouter()
   const org = session.org
@@ -368,61 +414,68 @@ function OrgSheet({ sheets, onNewOrg, onDismissed }: { sheets: Sheets; onNewOrg:
     router.push({ pathname: path, params: { orgId: org.id } })
   }
   const lead = org ? atLeast(org.role, 'maintainer') : false
+  // Search (as in Linear's workspace list): the magnifier in the title row opens a field above the list; typing narrows
+  // the organizations by name or role, and the rest of the sheet steps aside until the search is cleared or closed
+  const [searching, setSearching] = useState(false)
+  const [q, setQ] = useState('')
+  const ql = q.trim().toLowerCase()
+  const orgs = ql ? session.orgs.filter((o) => `${o.name} ${ROLE_NAME[o.role]}${o.personal ? ' personal' : ''}`.toLowerCase().includes(ql)) : session.orgs
+  const stopSearch = () => {
+    setSearching(false)
+    setQ('')
+  }
   return (
-    <Sheet sheetRef={sheets.org} title="Organizations" sub="Switch, or go to this organization’s pages" onDismissed={onDismissed}>
+    <Sheet
+      sheetRef={sheets.org}
+      title="Organizations"
+      sub="Switch, or go to this organization’s pages"
+      onDismissed={stopSearch}
+      action={
+        <Button variant="ghost" size="sm" isIconOnly accessibilityLabel={searching ? 'Close search' : 'Search organizations'} onPress={() => (searching ? stopSearch() : setSearching(true))}>
+          <Icon icon={searching ? X : Search} tone="foreground" size={20} />
+        </Button>
+      }
+    >
       <View className="gap-4">
-        <Group>
-          <View className="px-4 py-3">
-            <RadioGroup
-              value={value}
-              onValueChange={(v) => {
-                if (v === 'all') session.setPrefs({ homeShow: 'all' })
-                else session.setOrg(v)
-                close()
-              }}
-              className="gap-4"
-            >
-              {session.orgs.map((o) => {
-                const n = session.projects.filter((x) => x.orgId === o.id && !x.archived).length
-                return (
-                  <RadioGroup.Item key={o.id} value={o.id}>
-                    <View className="flex-1 flex-row items-center gap-3">
-                      <Icon icon={o.personal ? CircleUser : Building2} tone="accent" />
-                      <View className="flex-1">
-                        <Text className="font-sans text-base leading-6 text-foreground">{o.personal ? `${o.name} (personal)` : o.name}</Text>
-                        <Text className="font-sans text-sm leading-5 text-muted">{`${ROLE_NAME[o.role]} · ${n} project${n === 1 ? '' : 's'}`}</Text>
-                      </View>
-                    </View>
-                    <Radio />
-                  </RadioGroup.Item>
-                )
-              })}
-              <RadioGroup.Item value="all">
-                <View className="flex-1 flex-row items-center gap-3">
-                  <Icon icon={LayoutGrid} tone="accent" />
-                  <View className="flex-1">
-                    <Text className="font-sans text-base leading-6 text-foreground">All organizations</Text>
-                    <Text className="font-sans text-sm leading-5 text-muted">Every project you can reach</Text>
-                  </View>
-                </View>
-                <Radio />
-              </RadioGroup.Item>
-            </RadioGroup>
-          </View>
-        </Group>
+        {searching ? (
+          <SearchField value={q} onChange={setQ}>
+            <SearchField.Group>
+              <SearchField.SearchIcon />
+              <SearchField.Input placeholder="Organization name or your role" autoFocus />
+              <SearchField.ClearButton />
+            </SearchField.Group>
+          </SearchField>
+        ) : null}
+        {ql && orgs.length === 0 ? <Hint>{`No organization matches “${q.trim()}”.`}</Hint> : null}
+        {orgs.length ? (
+        <CheckList
+          value={value}
+          onChange={(v) => {
+            if (v === 'all') session.setPrefs({ homeShow: 'all' })
+            else session.setOrg(v)
+            close()
+          }}
+          options={[
+            ...orgs.map((o) => {
+              const n = session.projects.filter((x) => x.orgId === o.id && !x.archived).length
+              return { key: o.id, lead: <OrgAvatar name={o.name} imageUrl={o.imageUrl} personal={o.personal} />, label: o.personal ? `${o.name} (personal)` : o.name, sub: `${ROLE_NAME[o.role]} · ${n} project${n === 1 ? '' : 's'}` }
+            }),
+            ...(ql ? [] : [{ key: 'all', icon: LayoutGrid, label: 'All organizations', sub: 'Every project you can reach' }]),
+          ]}
+        />
+        ) : null}
+        {ql ? null : (
         <Group>
           <Row
             icon={Plus}
             title="New organization"
             sub="You’ll be its Owner"
             next
-            onPress={() => {
-              onNewOrg()
-              close()
-            }}
+            onPress={onNewOrg}
           />
         </Group>
-        {org ? (
+        )}
+        {org && !ql ? (
           <Group label={org.name}>
             <Row icon={LayoutGrid} title="Overview" next onPress={() => goOrg('/org/[orgId]')} />
             <Row icon={Users} title="People and access" next onPress={() => goOrg('/org/[orgId]/people')} />
@@ -454,7 +507,7 @@ function OrgSheet({ sheets, onNewOrg, onDismissed }: { sheets: Sheets; onNewOrg:
   )
 }
 
-/** Show and sort projects; remembered on this phone. */
+/** More filters (q298): whose projects show, and the archived ones to restore; remembered on this phone. */
 function FilterSheet({ sheetRef }: { sheetRef: RefObject<BottomSheetRef | null> }) {
   const session = useSession()
   const choice = useChoice()
@@ -473,12 +526,6 @@ function FilterSheet({ sheetRef }: { sheetRef: RefObject<BottomSheetRef | null> 
   const prefs = session.prefs
   const org = session.org
   const archived = session.projects.filter((x) => x.archived && (prefs.homeShow === 'all' || x.orgId === org?.id))
-  const sorts: [Prefs['homeSort'], string][] = [
-    ['recent', 'Recently opened'],
-    ['updated', 'Last changed'],
-    ['name', 'A to Z'],
-    ['progress', 'Most done first'],
-  ]
   const whose: [Prefs['homeShow'], string][] = [
     ['org', `${org?.name ?? 'This organization'}’s projects`],
     ['all', 'Every organization’s projects'],
@@ -488,7 +535,7 @@ function FilterSheet({ sheetRef }: { sheetRef: RefObject<BottomSheetRef | null> 
     <>
     <Sheet
       sheetRef={sheetRef}
-      title="Show and sort projects"
+      title="More filters"
       sub="Remembered on this phone"
       footer={
         <>
@@ -502,7 +549,6 @@ function FilterSheet({ sheetRef }: { sheetRef: RefObject<BottomSheetRef | null> 
       }
     >
       <View className="gap-4">
-        <Choice label="Sort" value={prefs.homeSort} options={sorts} onChange={(v) => session.setPrefs({ homeSort: v })} />
         <Choice label="Whose" value={prefs.homeShow} options={whose} onChange={(v) => session.setPrefs({ homeShow: v })} />
         <Group label="Archived">
           {archived.map((x) => (
@@ -528,17 +574,7 @@ function Choice<T extends string>({ label, value, options, onChange }: { label: 
   return (
     <View>
       <GroupLabel>{label}</GroupLabel>
-      <Group>
-        <View className="px-4 py-3">
-          <RadioGroup value={value} onValueChange={(v) => onChange(v as T)} className="gap-4">
-            {options.map(([k, l]) => (
-              <RadioGroup.Item key={k} value={k}>
-                {l}
-              </RadioGroup.Item>
-            ))}
-          </RadioGroup>
-        </View>
-      </Group>
+      <CheckList value={value} options={options.map(([key, l]) => ({ key, label: l }))} onChange={onChange} />
     </View>
   )
 }
@@ -607,7 +643,7 @@ function RecentSheet({ sheetRef, go }: { sheetRef: RefObject<BottomSheetRef | nu
 }
 
 /** A project row's ⋯: open it, keep it on this phone, and the computer-only actions greyed with why. */
-function ProjectMenu({ sheetRef, projectId, onAssign, onDismissed }: { sheetRef: RefObject<BottomSheetRef | null>; projectId?: string; onAssign: (projectId: string) => void; onDismissed: () => void }) {
+function ProjectMenu({ sheetRef, projectId, onAssign }: { sheetRef: RefObject<BottomSheetRef | null>; projectId?: string; onAssign: (projectId: string) => void }) {
   const session = useSession()
   const router = useRouter()
   const choice = useChoice()
@@ -634,7 +670,7 @@ function ProjectMenu({ sheetRef, projectId, onAssign, onDismissed }: { sheetRef:
     })
   return (
     <>
-    <Sheet sheetRef={sheetRef} onDismissed={onDismissed} title={x.name} sub={`${x.targetLanguage} · ${DELIVERS_NAME[x.delivers]} · you are ${ROLE_NAME[x.role].toLowerCase()}`}>
+    <Sheet sheetRef={sheetRef} title={x.name} sub={`${x.targetLanguage} · ${DELIVERS_NAME[x.delivers]} · you are ${ROLE_NAME[x.role].toLowerCase()}`}>
       <View className="gap-4">
         <Group>
           <Row icon={LayoutGrid} title="Open" sub="Its files, tools and people" next onPress={openIt} />

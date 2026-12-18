@@ -3,6 +3,7 @@
 // no-op / null outside Tauri, and `@tauri-apps/api/*` is imported dynamically so
 // nothing Tauri reaches the browser bundle — same convention as connectivity.ts.
 import { isTauriRuntime } from "./is-tauri"
+import type { VolumeReport } from "./update-space"
 
 /** A newer web bundle the shell has downloaded, verified and staged for the next launch. */
 export interface StagedBundle {
@@ -113,5 +114,26 @@ export function subscribeBundleEvent<Name extends BundleEventName>(
   return () => {
     cancelled = true
     unlisten?.()
+  }
+}
+
+/**
+ * Free space on each volume an update writes to, as the shell reports it
+ * (AQU-2982). `[]` outside Tauri and on any failure — including a shell that
+ * predates the command, which is the usual reason it fails. An unreported
+ * volume is not gated (see `update-space.ts` → `evaluateUpdateSpace`), so an
+ * older shell keeps updating exactly as it did.
+ *
+ * The browser origin's own quota is not in here; `readOriginVolume` reads that
+ * from the Storage API, on desktop and in the browser alike.
+ */
+export async function getUpdateVolumes(): Promise<VolumeReport[]> {
+  if (!isTauriRuntime()) return []
+  try {
+    const { invoke } = await import("@tauri-apps/api/core")
+    return (await invoke<VolumeReport[]>("update_space_report")) ?? []
+  } catch (error) {
+    console.warn("[bundle] shell reported no volume capacity", error)
+    return []
   }
 }

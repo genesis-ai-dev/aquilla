@@ -26,6 +26,14 @@ interface Options {
   /** The shell is too old for the newest bundle; the caller runs its shell update check. Pass a stable callback. */
   onShellOutdated: () => void
   recheckMs?: number
+  /**
+   * AQU-2982: hold the check while a volume the update writes to is short of
+   * space or cannot be sized. Nothing is cancelled or discarded — the shell
+   * keeps whatever it has already downloaded and verified — so unpausing lets
+   * the next check carry on from there. `bundle://staged` is still listened
+   * for: a bundle the shell staged before the disk filled is still good.
+   */
+  paused?: boolean
 }
 
 /**
@@ -42,12 +50,13 @@ export function useStagedHotBundle({
   online,
   onShellOutdated,
   recheckMs = BUNDLE_RECHECK_MS,
+  paused = false,
 }: Options): StagedBundle | null {
   const t = useT()
   const [staged, setStaged] = useState<StagedBundle | null>(null)
 
   useEffect(() => {
-    if (!isTauriRuntime() || online !== true) return
+    if (!isTauriRuntime() || online !== true || paused) return
     let cancelled = false
     const check = () => {
       source
@@ -63,7 +72,7 @@ export function useStagedHotBundle({
       cancelled = true
       clearInterval(timer)
     }
-  }, [source, online, recheckMs])
+  }, [source, online, recheckMs, paused])
 
   useEffect(() => {
     if (!isTauriRuntime()) return

@@ -73,18 +73,20 @@ export function isSessionGuardedPath(pathname: string): boolean {
 export function ExpiredSessionGate() {
   const { active, loading } = useAccounts()
   const location = useLocation()
-  // Desktop, unless the server reads reachable: re-renders at `exp`, so a
-  // session that lapses on the offline org view is caught then, not on
-  // whatever render happens next. Otherwise (the web, and the desktop app
-  // online) the gate keeps its old timing — checked on render, i.e. on the
-  // next navigation — so an idle window is not pulled away from a half-filled
-  // form at `exp`; its next request meets the session-expired banner instead.
-  // A connection that drops after `exp` starts the timer, which reads expired
-  // at once, so the offline view still takes over then.
+  // Desktop, measured offline: re-renders at `exp`, so a session that lapses
+  // on the offline org view is caught then (and held there, below) rather
+  // than on whatever render happens next. Otherwise — the web, the desktop app
+  // online, and a reading still unknown — the gate keeps its old timing:
+  // checked on render, i.e. at boot and on each navigation, so a window that
+  // is (or may be) online is not pulled away from a half-filled form at
+  // `exp`; its next request meets the session-expired banner instead. A
+  // connection that drops after `exp` starts the timer, which reads expired at
+  // once, so the offline view still takes over then; one that comes back
+  // re-renders this with `online` true and the expiry is checked again.
   const online = useServerReachability()
-  const atExp = isTauriRuntime() && online !== true
+  const atExp = isTauriRuntime() && online === false
   const expiredAtExp = useJwtExpired(atExp ? (active?.jwt ?? null) : null)
-  const expired = atExp ? expiredAtExp : isJwtExpired(active?.jwt)
+  const expired = atExp ? expiredAtExp : expiredOnPath(location.pathname, active?.jwt ?? null)
 
   const candidateJwt =
     !loading && active && expired && isSessionGuardedPath(location.pathname)
@@ -166,6 +168,16 @@ function ConfirmedExpiredRedirect({
   // already shows the form for it. Omitting the flag lets a token refreshed by
   // another tab between confirmation and navigation recover automatically.
   return <Navigate to={loginPath({ next })} replace />
+}
+
+/**
+ * {@link isJwtExpired} with the path as an operand, so the React Compiler can't
+ * memoize the answer on the JWT alone: expiry is a function of the clock, and
+ * a navigation is when the gate re-checks it.
+ */
+function expiredOnPath(pathname: string, jwt: string | null): boolean {
+  if (typeof pathname !== "string") throw new Error("unreachable: pathname is a string")
+  return isJwtExpired(jwt)
 }
 
 function within(decision: Promise<boolean>, ms: number): Promise<boolean> {

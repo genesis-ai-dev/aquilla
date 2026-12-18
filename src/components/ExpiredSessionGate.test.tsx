@@ -224,13 +224,13 @@ describe("ExpiredSessionGate (AQU-885)", () => {
     expect(screen.getByTestId("path").textContent).toBe("/orgs/3/settings/identity")
   })
 
-  it("desktop, server not reading reachable: acts on a session that lapses mid-visit when it lapses", async () => {
+  it("desktop, measured offline: acts on a session that lapses mid-visit when it lapses", async () => {
     // Expiry is a matter of the clock; nothing else re-renders the gate then.
+    // With no org lists cached there is no offline view to hold, so it is sign-in.
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       desktop = true
-      connectivity = null
-      connectivityWaitOver = true
+      connectivity = false
       // isJwtExpired allows 30 s of skew: this one lapses 2 s from now.
       accountsValue = { active: session(fakeJwt(32)), loading: false }
       renderAt("/orgs/all")
@@ -241,6 +241,53 @@ describe("ExpiredSessionGate (AQU-885)", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it("desktop, measured offline: keeps working when the session lapses mid-visit with org lists cached", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      desktop = true
+      connectivity = false
+      rememberOrgs()
+      accountsValue = { active: session(fakeJwt(32)), loading: false }
+      renderAt("/orgs/all")
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+      expect(screen.getByText("app shell")).toBeInTheDocument()
+      expect(screen.queryByText(/^login page/)).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("desktop, reading never reported: leaves an open page alone when its session lapses, as online", async () => {
+    // An older shell (or a probe that never reaches Rust) may be online; a
+    // half-filled form must not be unmounted at `exp` just because the reading
+    // is unknown.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      desktop = true
+      connectivity = null
+      connectivityWaitOver = true
+      accountsValue = { active: session(fakeJwt(32)), loading: false }
+      renderAt("/orgs/3/settings/identity")
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+      expect(screen.getByText("app shell")).toBeInTheDocument()
+      expect(screen.queryByText(/^login page/)).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("desktop, offline launch at the landing route: goes to the org page it resumes to", async () => {
+    // `/` itself has no offline view: AppEntry only shows a loader for an
+    // expired session, so holding there would spin until the connection returns.
+    accountsValue = { active: session(fakeJwt(-60)), loading: false }
+    rememberOrgs()
+    desktop = true
+    connectivity = false
+    renderAt("/")
+    await waitFor(() => expect(screen.getByTestId("path").textContent).toBe("/orgs/all"))
+    expect(screen.queryByText(/^login page/)).not.toBeInTheDocument()
   })
 
   it("desktop, online: leaves an open page alone when its session lapses, as on the web", async () => {
@@ -332,9 +379,13 @@ describe("ExpiredSessionGate (AQU-885)", () => {
 
 describe("offlineOrgViewPath", () => {
   it("keeps the pages that list downloaded projects where they are", () => {
-    for (const p of ["/", "/app", "/orgs", "/orgs/all", "/orgs/3", "/orgs/3/", "/orgs/3/overview", "/orgs/3/projects"]) {
+    for (const p of ["/orgs", "/orgs/all", "/orgs/3", "/orgs/3/", "/orgs/3/overview", "/orgs/3/projects"]) {
       expect(offlineOrgViewPath(p)).toBe(p)
     }
+  })
+
+  it("sends the landing routes to the org page they resume to", () => {
+    for (const p of ["/", "/app"]) expect(offlineOrgViewPath(p)).toBe("/orgs/all")
   })
 
   it("moves the other org pages to that org's projects page", () => {

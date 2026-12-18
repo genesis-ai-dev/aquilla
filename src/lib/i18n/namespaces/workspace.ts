@@ -38,8 +38,16 @@ export const workspace = defineNamespace({
       one: "{count} translation couldn't sync — it was changed elsewhere while you were offline.",
       other: "{count} translations couldn't sync — they were changed elsewhere while you were offline.",
     }),
+    "workspace.offline.conflictToastCells": "Look for the warning sign on {cells}.",
+    "workspace.offline.conflictToastCellsMore": plural({
+      one: "Look for the warning sign on {cells} and {count} other.",
+      other: "Look for the warning sign on {cells} and {count} others.",
+    }),
+    "workspace.offline.conflictToastCellsUnnamed": "Look for the warning sign beside each affected line.",
     "workspace.offline.conflictDismiss": "Dismiss",
-    "workspace.offline.conflictIndicatorTooltip": "This translation couldn't sync — it was changed elsewhere while you were offline. Review and re-apply your edit.",
+    "workspace.offline.conflictIndicatorTooltip": "This translation couldn't sync — it was changed elsewhere while you were offline. Your version is kept in this line's history, where you can restore it.",
+    "workspace.offline.conflictYourVersion": "Your version",
+    "workspace.offline.conflictOpenHistory": "Open history",
     // Tauri offline mode: the local store's leader worker stopped persisting
     // writes (src/lib/offline/leader-watchdog.ts). Restarting the app fixes it.
     "workspace.offline.leaderStalledToast": "Your recent changes aren't being saved on this device. Restart the app to fix this — changes made since it started may be lost.",
@@ -650,11 +658,44 @@ export const workspace = defineNamespace({
           "Title of the toast shown in the Tauri desktop app when one or more " +
           "translations queued while offline lost to a newer edit from someone " +
           "else on reconnect (AD-2 head CAS). Paired with a 'Dismiss' action " +
-          "(workspace.offline.conflictDismiss) that clears the whole batch at " +
-          "once. Full sentence with a period. States the cause, not blame.",
+          "(workspace.offline.conflictDismiss) that hides the toast; each line keeps " +
+          "its warning sign. Full sentence with a period. States the cause, not blame.",
         placeholders: {
           count: "How many translations couldn't sync.",
         },
+      },
+      "workspace.offline.conflictToastCells": {
+        description:
+          "Second line of the offline-conflict toast (workspace.offline.conflictToast), " +
+          "naming the lines whose offline edit lost, so the user can find them. " +
+          "Full sentence with a period.",
+        placeholders: {
+          cells: "Comma-separated line references, e.g. 'GEN 1:1, GEN 1:3'.",
+        },
+      },
+      "workspace.offline.conflictToastCellsMore": {
+        description:
+          "Same as workspace.offline.conflictToastCells when more lines lost than " +
+          "the toast lists by name. Full sentence with a period.",
+        placeholders: {
+          cells: "Comma-separated line references, e.g. 'GEN 1:1, GEN 1:3, GEN 2:4'.",
+          count: "How many further lines are not named.",
+        },
+      },
+      "workspace.offline.conflictToastCellsUnnamed": {
+        description:
+          "Replaces workspace.offline.conflictToastCells when none of the affected " +
+          "lines has a reference (such as a verse number) to name. Full sentence with a period.",
+      },
+      "workspace.offline.conflictYourVersion": {
+        description:
+          "Label above the user's own offline text in the note that opens from the " +
+          "warning sign on a line whose offline edit lost to someone else's. Short noun phrase.",
+      },
+      "workspace.offline.conflictOpenHistory": {
+        description:
+          "Button in that note; opens the line's edit history, where the user can " +
+          "restore their offline version. Short imperative.",
       },
       "workspace.offline.leaderStalledToast": {
         description:

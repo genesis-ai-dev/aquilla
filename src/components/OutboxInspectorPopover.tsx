@@ -515,7 +515,10 @@ export function OutboxInspectorPopover({ trigger, records, pendingCount, onRetry
                           )}
                           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
                             <span className="tabular-nums">
-                              {formatRelativeTime(rec.enqueuedAt, now, t)}
+                              {/* Queue stamps never run backwards, so after a device
+                                  clock correction they can sit ahead of now
+                                  (monotonic-clock.ts); never say "in 3 years". */}
+                              {formatRelativeTime(Math.min(rec.enqueuedAt, now), now, t)}
                             </span>
                             {rec.event.cellId && (
                               <>

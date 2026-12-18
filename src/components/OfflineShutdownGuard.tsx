@@ -2,15 +2,27 @@ import { useEffect, useRef } from "react"
 import { useOfflineStore } from "@/context/OfflineStoreContext"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { shutdownOfflineStoreGracefully } from "@/lib/offline/shutdown"
+import { whenOutboxWritesSettled } from "@/lib/sync/outbox"
+import { flushPendingEdits } from "@/lib/sync/pending-edits"
 
 const PREPARE_SHUTDOWN_EVENT = "offline://prepare-shutdown"
 const CONFIRM_SHUTDOWN_COMMAND = "confirm_offline_shutdown"
+/**
+ * The whole JS side of the handshake: settling in-flight writes plus the
+ * drain's sync wait. Rust exits at 6s (shutdown_guard.rs SHUTDOWN_TIMEOUT);
+ * the remaining second is for the store's own shutdown, which releases its
+ * OPFS lock — cut off there, the next launch can come up without its data.
+ */
+const SHUTDOWN_BUDGET_MS = 5_000
+/** Longest the in-flight writes may take out of that budget. */
+const WRITES_SETTLE_MS = 2_000
 
 /**
  * Invisible mount: the JS side of the graceful-shutdown handshake with
  * src-tauri/src/shutdown_guard.rs. Rust prevents the real window
  * close/app quit and emits `offline://prepare-shutdown`, then holds up
- * exiting until either this confirms or 6s elapse. On receipt, flushes the
+ * exiting until either this confirms or 6s elapse. On receipt, commits any
+ * text still inside an editor's idle debounce, then flushes the
  * offline store's pending writes to the leader (see shutdown.ts for why
  * that can't be skipped) before telling Rust it's safe to actually exit.
  *
@@ -42,9 +54,20 @@ export function OfflineShutdownGuard(): null {
       if (cancelled) return
       unlisten = await listen(PREPARE_SHUTDOWN_EVENT, () => {
         void (async () => {
+          // Text still inside an editor's idle debounce goes to its queue
+          // first; then wait for those writes to land in the store, which
+          // the drain below can only see once they have.
+          const deadline = Date.now() + SHUTDOWN_BUDGET_MS
+          flushPendingEdits()
+          await whenOutboxWritesSettled(WRITES_SETTLE_MS).catch(() => {})
           const current = storeRef.current
           if (current) {
-            await shutdownOfflineStoreGracefully(current).catch(() => {
+            // One deadline for both waits: the sync wait gets what's left,
+            // and nothing past it. A floor here would eat the second kept for
+            // the store's own shutdown when the editor flush ran long, and
+            // Rust cutting that off can cost the whole copy, not one write.
+            const remaining = Math.max(0, deadline - Date.now())
+            await shutdownOfflineStoreGracefully(current, remaining).catch(() => {
               // Best-effort — Rust's own 6s timeout is the real backstop,
               // so a failed flush here still must not hang the confirm.
             })

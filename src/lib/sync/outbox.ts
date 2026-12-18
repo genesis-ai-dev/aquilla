@@ -14,6 +14,7 @@
  * SPA's write path (the vast majority of real traffic) is unaffected.
  */
 
+import { monotonicNow, monotonicStamps } from "./monotonic-clock"
 import { ELEVATION_HOLD_REASON, type CqrsRawEvent } from "./outbox-types"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import {
@@ -400,6 +401,26 @@ export async function lookupOutboxIds(ids: readonly string[]): Promise<ReadonlyS
  */
 const writeDestinations = new Map<string, Promise<ReadonlySet<string>>>()
 
+/**
+ * Resolves once every write already started in this page has reached its
+ * queue (the offline store's, or IndexedDB) or failed — or after `timeoutMs`.
+ * The desktop quit handshake waits on this between flushing open editors and
+ * draining the offline store, so an edit typed just before quitting is in the
+ * store before the store is asked whether it has persisted everything.
+ */
+export async function whenOutboxWritesSettled(timeoutMs = 2_000): Promise<void> {
+  const inFlight = [...new Set(writeDestinations.values())]
+  if (inFlight.length === 0) return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([
+    Promise.allSettled(inFlight),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, timeoutMs)
+    }),
+  ])
+  clearTimeout(timer)
+}
+
 /** `lookupOutboxIds` on an already-open database (recovery runs before openDb resolves). */
 async function lookupOutboxIdsIn(db: IDBDatabase, ids: readonly string[]): Promise<ReadonlySet<string>> {
   const found = new Set<string>()
@@ -557,7 +578,7 @@ export async function enqueueOutboxEvent(event: CqrsRawEvent, scope?: OutboxOwne
   // Capture before any await. A transition that lands during one must not
   // reclassify an edit initiated by the previous account.
   const ownerKey = ownerForScope(scope)
-  const rec = toOutboxRecord(event, ownerKey, Date.now())
+  const rec = toOutboxRecord(event, ownerKey, monotonicNow())
   // pagehide cannot await the offline store, openDb or a transaction. Persist
   // the same event synchronously first, preserving the account that
   // initiated this write.
@@ -598,8 +619,10 @@ export async function enqueueOutboxEvents(
   // seconds for the offline store, and an account switch in that window must
   // not reassign these edits to the next account.
   const ownerKey = activeOwnerKey
-  const now = Date.now()
-  const records = events.map((event) => toOutboxRecord(event, ownerKey, now))
+  // One stamp per record, increasing: queue order is batch order even if the
+  // device clock later runs backwards (monotonic-clock.ts).
+  const stamps = monotonicStamps(events.length)
+  const records = events.map((event, i) => toOutboxRecord(event, ownerKey, stamps[i]))
   // Journal the whole batch as one entry, so pagehide recovery restores all of
   // it or none (a commit is never replayed without its create). Too big a
   // batch (replace-all, import) stays out of localStorage, which it could fill.

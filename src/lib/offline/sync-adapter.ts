@@ -49,9 +49,10 @@ import {
 import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
 import { anyRescuedFromOfflineQueue, isRescuedFromOfflineQueue } from "@/lib/sync/offline-stall-rescue"
 import type { OutboxEventKind, OutboxPayloadFor, OutboxRawEvent } from "@/lib/sync/outbox-types"
+import { dependencyIds, orderDependenciesFirst } from "@/lib/sync/dependency-order"
 import { cellRowId, events, localLaneKey, tables, type schema } from "./schema"
-import { markConflict } from "./conflicts"
 import { catchUpProject, sameAsLocal, toCellSyncedArgs, type CatchUpDeps } from "./catch-up"
+import { createStaleLosers } from "./stale-losers"
 import { markProjectAvailable, withAccessTracking } from "./project-access"
 import { desktopConnectivity, type ConnectivitySource } from "./connectivity"
 import { createRescuedRows, indexedDbOutbox, type RescueOutbox } from "./rescued-rows"
@@ -109,8 +110,8 @@ export interface OfflineSyncAdapter {
   isConnected(): boolean
   /** Flush the local event_queue now, outside the normal on-reconnect trigger. */
   flushNow(): Promise<void>
-  /** Pull everything that changed on the server since the last catch-up. */
-  catchUpNow(): Promise<void>
+  /** Pull everything that changed on the server since the last catch-up; whether it completed. */
+  catchUpNow(): Promise<boolean>
   close(): void
 }
 
@@ -170,15 +171,26 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
   const frameCoalesceMs = options.frameCoalesceMs ?? 100
   // Rows rescued into IndexedDB when the leader stalled (rescued-rows.ts).
   const outbox = options.outbox ?? indexedDbOutbox
+  let closed = false
+  // Queued writes the server logged stale (stale-losers.ts).
+  const staleLosers = createStaleLosers({
+    projectId,
+    store,
+    mintToken,
+    baseUrl,
+    fetchFn,
+    isClosed: () => closed,
+    catchUpNow: () => catchUpNow(),
+  })
   const rescuedRows = createRescuedRows(store, projectId, outbox, (rows) => {
-    for (const row of rows) markRowConflict(row)
+    for (const row of rows) staleLosers.markConflict(row)
+    void staleLosers.announce(rows)
   })
 
   const connectivity = options.connectivity ?? desktopConnectivity
   // Unknown (no probe yet, or web) counts as online: try, and let a failure back off.
   const isOffline = (): boolean => connectivity.current() === false
 
-  let closed = false
   let flushInFlight = false
   let flushTimer: ReturnType<typeof setTimeout> | null = null
   let flushRetryDelay = minFlushRetryMs
@@ -237,27 +249,6 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
   }
 
   /**
-   * AQU-1614: the local lane key of the target row a queued write belongs to.
-   * The queued payload carries the lane TAG, so prefer the lane key of the
-   * local row already standing in that lane (which may be keyed by `lanes.id`
-   * once AQU-1616's backfill has run) and fall back to the tag key.
-   */
-  function queuedTargetLaneKey(fileId: string, cellId: string, payload: unknown): string {
-    const tag = (payload as { targetLang?: unknown } | null | undefined)?.targetLang
-    const targetLang = typeof tag === "string" ? tag : ""
-    const existing = store.query(
-      tables.cells.select().where({ projectId, fileId, cellId, side: "target", targetLang }).first(),
-    )
-    return existing?.laneKey ?? localLaneKey(null, targetLang)
-  }
-
-  /** A queued write the server logged stale: badge its cell (conflicts.ts). */
-  function markRowConflict(row: { fileId: string | null; cellId: string | null; payload: unknown }): void {
-    if (!row.fileId || !row.cellId) return
-    markConflict(cellRowId(projectId, row.fileId, row.cellId, "target", queuedTargetLaneKey(row.fileId, row.cellId, row.payload)))
-  }
-
-  /**
    * Whether any frame reports a change its rows don't carry, which a catch-up
    * then fetches (dropped, it left the local copy stale until the next
    * reconnect):
@@ -304,6 +295,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       ...syncedRowsEvents(frames),
     ]
     if (toCommit.length > 0) store.commit(...toCommit)
+    staleLosers.releaseLanded()
     // Resolved writes count as uploads, as they do from the flush response.
     if (dequeued.length > 0) recordOfflineUpload(projectId)
     // After the dequeue commit, so the catch-up no longer protects those cells.
@@ -322,7 +314,8 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       const queued = store.query(tables.eventQueue.select().where({ id: msg.id }).first())
       if (!queued) return
       store.commit(events.eventDequeued({ id: msg.id }))
-      markRowConflict(queued)
+      staleLosers.markConflict(queued)
+      void staleLosers.announce([queued])
     }
   }
 
@@ -386,6 +379,9 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       store.query(tables.eventQueue.select().where({ projectId, status: "pending" })) as readonly EventQueueRow[]
     ).filter((row) => !isRescuedFromOfflineQueue(row.id)).toSorted(byQueueOrder)
     if (pending.length === 0) return "idle"
+    // Timestamps can run backwards (a reset device clock); a write must still
+    // go up after the queued write it chains on, or it comes back stale.
+    const ordered = orderDependenciesFirst(pending, (row) => row.id, dependencyIds)
 
     const file = store.query(tables.files.select().where({ projectId }).first())
     if (!file) return "retry"
@@ -394,7 +390,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
     // other file with 403 "token scoped to different file". So each file's
     // rows go up in their own POSTs under their own token.
     const byFile = new Map<string, EventQueueRow[]>()
-    for (const r of pending) {
+    for (const r of ordered) {
       const fileId = r.fileId ?? file.id
       const group = byFile.get(fileId)
       if (group) group.push(r)
@@ -459,6 +455,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
     // and a handful of batched events rather than one per write and per row.
     const dequeued: string[] = []
     const failed: string[] = []
+    const staleRows: EventQueueRow[] = []
     let accepted = 0
     for (const id of ids) {
       // Check stale FIRST: per CLAUDE.md's AD-2 head-CAS contract, a stale
@@ -471,7 +468,10 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       if (stale) {
         dequeued.push(id)
         const row = rowById.get(id)
-        if (row) markRowConflict(row)
+        if (row) {
+          staleLosers.markConflict(row)
+          staleRows.push(row)
+        }
         continue
       }
       if (acceptedIds.has(id)) {
@@ -512,8 +512,14 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       ...syncedRowsEvents([...buffered.frames, ...frames]),
     ]
     if (toCommit.length > 0) store.commit(...toCommit)
+    staleLosers.releaseLanded()
     if (accepted > 0) recordOfflineUpload(projectId)
     if (needsCatchUp([...buffered.frames, ...frames])) void catchUpNow()
+    // After the dequeue commit: landing the winners must no longer treat
+    // these cells as protected by a queued edit. Awaited, so the next batch
+    // goes up only once the editor has dropped the losing heads — unless the
+    // targeted read fails, when the pull that lands them runs in the background.
+    if (staleRows.length > 0) await staleLosers.announce(staleRows, { fileId, token: mint.token })
     return "ok"
   }
 
@@ -584,22 +590,31 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
   // Serialized like flushes; a request made while one runs coalesces into a
   // single follow-up run, since the in-flight one may have read before the
   // change that prompted the new request.
-  let catchUpRunning: Promise<void> | null = null
-  let catchUpFollowUp: Promise<void> | null = null
+  let catchUpRunning: Promise<boolean> | null = null
+  let catchUpFollowUp: Promise<boolean> | null = null
 
-  async function runCatchUp(): Promise<void> {
-    if (closed) return
+  /** Whether the pull completed, so the local copy is level with the server. */
+  async function runCatchUp(): Promise<boolean> {
+    if (closed) return false
+    // Before anything is read: a loser dequeued after this may sit in a file
+    // the pull reads first, with its lane still protected.
+    const losers = staleLosers.beforePull()
     const token = await getToken()
-    if (!token || closed) return
+    if (!token || closed) return false
     try {
       await catchUpProject(store, projectId, token, options.catchUpDeps)
     } catch (err) {
       // Best-effort: the next reconnect retries. Reads stay on the local copy.
       console.warn(`[offline] catch-up failed for project ${projectId}`, err)
+      staleLosers.releaseLanded()
+      return false
     }
+    // The winners of stale writes whose targeted read failed are now local.
+    staleLosers.pullLanded(losers)
+    return true
   }
 
-  function catchUpNow(): Promise<void> {
+  function catchUpNow(): Promise<boolean> {
     if (!catchUpRunning) {
       catchUpRunning = runCatchUp().finally(() => {
         catchUpRunning = null
@@ -626,6 +641,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       // Also while a flush runs: a rescued row it held returning to pending
       // is what lets the row be released.
       rescuedRows.release()
+      staleLosers.releaseDrained()
       if (flushInFlight) return
       armFlush(flushDebounceMs)
     },

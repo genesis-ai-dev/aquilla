@@ -450,6 +450,7 @@ import {
   type TargetPresenceSelection,
 } from "@/lib/sync/presence-store"
 import { flushOutboxBatch, flushOutboxUntilSettled, subscribeStaleSiblings, subscribeAppliedEvents, subscribeRejected, type ForbiddenEntry } from "@/lib/sync/outbox-flush"
+import { staleCellsToDrop } from "@/lib/sync/stale-siblings"
 import { laneWriteRejections } from "@/lib/sync/lane-write-rejections"
 import { settleOwnEvent } from "@/lib/sync/settle-own-event"
 import { createLiveApplier } from "@/lib/sync/live-apply"
@@ -2929,13 +2930,15 @@ export function ProjectWorkspace() {
   useEffect(() => {
     if (!activeFileId) return
     return subscribeStaleSiblings((entries) => {
-      for (const entry of entries) {
-        if (!entry.cellId || entry.fileId !== activeFileId) continue
-        const key = laneCellKey(entry.cellId)
+      // A cell whose pending head is a newer edit keeps its text (staleCellsToDrop).
+      const cells = staleCellsToDrop(entries, activeFileId, (cellId) =>
+        pendingTargetCommitHeadsRef.current.get(laneCellKey(cellId))?.eventId)
+      for (const cellId of cells) {
+        const key = laneCellKey(cellId)
         pendingTargetCommitHeadsRef.current.delete(key)
         pendingCompletionEventIdRef.current.delete(key)
-        cellStore.clearOptimisticForCell(entry.cellId)
-        revalidateCell(entry.cellId)
+        cellStore.clearOptimisticForCell(cellId)
+        revalidateCell(cellId)
       }
     })
   }, [activeFileId, cellStore, laneCellKey, revalidateCell])

@@ -6,6 +6,7 @@ import { revealInList, usePhoneTyping } from "./usePhoneTyping"
 /** A fake visual viewport whose height a test sets, as a keyboard would. */
 class FakeViewport extends EventTarget {
   height = 844
+  width = 390
   pageTop = 0
   scale = 1
   setHeight(h: number) {
@@ -16,6 +17,13 @@ class FakeViewport extends EventTarget {
   zoom(scale: number) {
     this.scale = scale
     this.height = 844 / scale
+    this.width = 390 / scale
+    this.dispatchEvent(new Event("resize"))
+  }
+  /** Turning the phone: width and height change in one resize. */
+  rotate(width: number, height: number) {
+    this.width = width
+    this.height = height
     this.dispatchEvent(new Event("resize"))
   }
   /** Safari panning the page to show the caret. */
@@ -27,6 +35,8 @@ class FakeViewport extends EventTarget {
 
 let vv: FakeViewport
 let phone = true
+/** The layout viewport's height (`clientHeight`). */
+let layoutHeight = 844
 
 function Harness() {
   const ref = useRef<HTMLDivElement | null>(null)
@@ -53,9 +63,10 @@ async function flush() {
 beforeEach(() => {
   vv = new FakeViewport()
   phone = true
+  layoutHeight = 844
   vi.stubGlobal("visualViewport", vv)
   // The layout viewport: the full screen, kept while the keyboard is up.
-  Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, get: () => 844 })
+  Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, get: () => layoutHeight })
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: query.includes("orientation") ? true : phone,
     media: query,
@@ -98,6 +109,20 @@ describe("usePhoneTyping", () => {
     act(() => vv.setHeight(844))
     expect(frame.dataset.typing).toBe("no")
     expect(frame.style.height).toBe("")
+  })
+
+  it("starts over after a rotation, so landscape is not taken for the keyboard", async () => {
+    const { frame, box } = setup()
+    act(() => box.focus())
+    await flush()
+    // Landscape on a small phone: the whole screen is now 390px tall.
+    layoutHeight = 390
+    act(() => vv.rotate(844, 390))
+    expect(frame.dataset.typing).toBe("no")
+    act(() => vv.rotate(844, 200))
+    expect(frame.dataset.typing).toBe("yes")
+    act(() => vv.rotate(844, 390))
+    expect(frame.dataset.typing).toBe("no")
   })
 
   it("comes back when the box loses focus", async () => {

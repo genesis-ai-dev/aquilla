@@ -85,31 +85,32 @@ export function usePhoneTyping(frameRef: RefObject<HTMLElement | null>): boolean
 
   // Is the keyboard up? The full-screen height is the taller of the layout
   // viewport (iOS and current Android keep it when the keyboard opens) and
-  // the tallest visible height seen since the last rotation (older Android
-  // shrinks the layout viewport too). Not the height when the box took
-  // focus: the keyboard may already be up then (from search, or a rotation).
+  // the tallest visible height seen at this width (older Android shrinks the
+  // layout viewport too). Not the height when the box took focus: the
+  // keyboard may already be up then (from search, or a rotation). A new
+  // width is a rotation (a keyboard never changes the width, a pinch-zoom
+  // only by its scale), so the tallest height starts over there, whatever
+  // order the browser reports the rotation's events in.
   useEffect(() => {
     const vv = window.visualViewport
     if (!vv) return
-    const portrait = window.matchMedia("(orientation: portrait)")
+    const unzoomedWidth = () => Math.round(vv.width * (vv.scale || 1))
+    let width = unzoomedWidth()
     let tallest = unzoomedHeight(vv)
     const measure = () => {
       const h = unzoomedHeight(vv)
+      const w = unzoomedWidth()
+      if (w !== width) {
+        width = w
+        tallest = h
+      }
       tallest = Math.max(tallest, h)
       const full = Math.max(tallest, document.documentElement.clientHeight)
       setKeyboardUp(h < full - KEYBOARD_MIN_PX)
     }
-    const rotated = () => {
-      tallest = unzoomedHeight(vv)
-      measure()
-    }
     measure()
     vv.addEventListener("resize", measure)
-    portrait.addEventListener("change", rotated)
-    return () => {
-      vv.removeEventListener("resize", measure)
-      portrait.removeEventListener("change", rotated)
-    }
+    return () => vv.removeEventListener("resize", measure)
   }, [])
 
   useEffect(() => {

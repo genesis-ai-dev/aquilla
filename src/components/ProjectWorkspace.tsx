@@ -160,17 +160,21 @@ import {
 import { fetchContextualDrafts } from "@/lib/contextual/transport"
 import { ContextualRunPillMount } from "./contextual/ContextualRunPill"
 import type { CellData } from "@/hooks/useCells"
+import { useBatchAudioValidation } from "@/hooks/useBatchAudioValidation"
 import { useFileAudioAttachments, mergeCellsWithAudio } from "@/hooks/useFileAudioAttachments"
 import { consumeMediaImportSeed, type MediaImportSeed } from "@/lib/audio/auto-transcribe"
 import { warmFileDubs } from "@/lib/audio/warm-dubs"
 import { effectiveSourceText, projectedSourceValue, sourceCommitFields } from "@/lib/cell-text"
 import {
   editorCellHref,
+  editorCommentHref,
   focusedCommentFromSearchParams,
   openCommentsCellFromSearchParams,
   resolveDeepLinkLaneSelection,
   searchWithoutCommentDeepLink,
 } from "./project-workspace-lane-deeplink"
+import { commentWalkPosition, stepCommentWalk } from "@/lib/comments/comment-walk"
+import { getCommentWalk, useCommentWalk } from "@/hooks/useCommentWalk"
 import {
   restoreMayPark, stepPendingScroll, viewMayPark,
   type PendingCellScroll, type PendingScrollAttempt,
@@ -325,7 +329,7 @@ import { clearedToastText, ranToastText } from "@/lib/audio/even-out-toasts"
 import { flushEvenOutWrites } from "@/lib/audio/even-out-flush"
 import type { CodexCellAttachment } from "@/lib/codex-editor/types"
 import { takeStory } from "@/lib/audio/take-story"
-import { injectOptimisticAudioTrim,
+import { injectOptimisticAudioTrim, type AttachmentEditField,
   injectOptimisticAudioPlace, injectOptimisticAudioAttachment, injectOptimisticAudioRemove, injectOptimisticAudioDeselect,
   notifyAudioAttachmentsChanged } from "@/lib/audio/audio-attachments-bus"
 import { attachmentOutFrom, canCutAt, levelsAfterCut, newPieceAudioId, pieceLabels } from "@/lib/audio/cut-take"
@@ -428,6 +432,7 @@ import { createVideoSeekStore } from "@/components/timeline/video-seek-store"
 import { createPlayingCueStore, type PlayingCueStore } from "@/components/editor-playing-cue"
 import type { ChangeVoiceMenuState } from "@/components/timeline/TargetAudioLane"
 import { takeMenuRefusals } from "@/components/timeline/take-menu-refusals"
+import { stationChangeVoiceRefusal } from "@/components/station/station-change-voice"
 import { applyPresenceFrame, applyLockClaimed, applyLockReleased } from "@/lib/sync/cell-lock-state"
 import { canAttachSourceAudio, canPerform, canSetTrackVolume, canImportSourceFiles, importDenialFloor, canOpenAssignUi, canSwitchLanes, laneDelegateLanes, scopedLanesFor, canDownloadOriginals, resolveExportFloor, canMutateComment, commentFloorsFrom } from "@/lib/sync/role-policy"
 import { laneComboboxOptions } from "@/components/lane-options"
@@ -501,6 +506,7 @@ import { useTranscriptionProvider } from "@/lib/audio/transcription-preference"
 import { setMicHeld } from "@/lib/audio/mic-hold"
 import { startOutputDeviceWatch } from "@/lib/audio/output-device-watch"
 import { AgentDockPanel } from "./AgentDockPanel"
+import { bibleSummaryFor } from "@/lib/summary-prompts"
 import { AgentMiniChat } from "./agent/AgentMiniChat"
 import type { ContextChip } from "@/lib/agent/context-chip"
 import { CheckFindingsDrawer } from "./CheckFindingsDrawer"
@@ -508,7 +514,7 @@ import { FileChapterToolbar, type FileChapterToolbarProps } from "./FileChapterT
 import { runDeterministicCheck, type CheckRunResult } from "@/lib/check/deterministic-check"
 import { useBibleChecks } from "@/hooks/useBibleChecks"
 import { SearchDockPanel } from "./SearchDockPanel"
-import { SearchResultsView } from "./search/SearchResultsView"
+import { SearchResultsView, UnderSearchResults } from "./search/SearchResultsView"
 import { LeftDock } from "./LeftDock"
 import { useWorkspaceDockTabs } from "@/hooks/useWorkspaceDockTabs"
 import { useFileFilterFocus } from "@/hooks/useFileFilterFocus"
@@ -580,8 +586,9 @@ import { setVideoDurationSec, useVideoDurationSec } from "@/lib/timeline/video-d
 import { uiSlotRef } from "@/lib/ui-slots"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { MediaPanelsMenu } from "@/components/timeline/MediaPanelsMenu"
-import { mediaFileKind, startingLayout } from "@/components/timeline/media-layout-start"
+import { isScriptureBook, mediaFileKind, startingLayout } from "@/components/timeline/media-layout-start"
 import { useMediaDock } from "@/components/timeline/useMediaDock"
+import { MEDIA_VIEW_BODY_CLASS } from "@/components/timeline/media-dock-layout"
 import { MediaDockBody } from "@/components/timeline/MediaDockBody"
 import { StationMenuItems } from "@/components/station/StationHistory"
 import type { StationHost, StationTake } from "@/components/station/station-host"
@@ -717,6 +724,7 @@ import { assignedFileIds } from "@/lib/assignments/assigned-files"
 import { useProjectMembers } from "@/hooks/useProjectMembers"
 import { useMentionCandidates } from "@/hooks/useMentionCandidates"
 import { useMyScopeGrant } from "@/hooks/useMyScopes"
+import { fetchFileAudioAttachments } from "@/lib/sync/cell-audio-read"
 import { slotSelections } from "@/lib/sync/cell-audio-read-types"
 import { isInMemberScope } from "@/lib/sync/member-scopes"
 import { buildRepetitionCounts } from "@/lib/workflow/repetition-propagation"
@@ -742,6 +750,7 @@ import {
   type DraftRunChoices,
   type ValidateRunChoices,
 } from "@/lib/review/batch-file-options"
+import { BatchAudioDialog, type BatchAudioDialogHandle } from "@/components/batch/BatchAudioModal"
 import { BatchFileModal, type BatchFileModalRequest } from "@/components/batch/BatchFileModal"
 import { limitToPreviewedTargets, previewBookValidation } from "@/lib/review/book-validation-preview"
 import { BatchBooksDialog, type BatchBooksChoices, type BatchBooksDialogHandle, type BatchBooksRequest } from "@/components/batch/BatchBooksModal"
@@ -756,7 +765,7 @@ import { getBookName } from "@/lib/file-labeling/bible-book-names"
 import { BATCH_VALIDATE_ATTEMPTED } from "@/lib/event-names"
 import { visibleFootnoteEntriesFor } from "@/lib/footnotes/visible-entries"
 import { useExtensionEditorRev4 } from "./tools/useExtensionEditorRev4"
-import { audioBlockedReason, audioEntryFromCell, audioValidationScope, audioValidationTakes, myTakeVote, takeVoteState, type MyTakeVote } from "@/lib/audio/audio-validation-permissions"
+import { audioBlockedReason, audioEntryFromCell, myTakeVote, takeVoteState } from "@/lib/audio/audio-validation-permissions"
 import { audioVoteStepData, sendAudioVote } from "@/lib/history/audio-vote-step"
 import { clearSelection, getSelectedIds, setSelection } from "@/lib/audio/selection"
 import { useFileMilestones } from "@/hooks/useFileMilestones"
@@ -1828,6 +1837,26 @@ export function ProjectWorkspace() {
     if (nextSearch === current.search) return
     navigate(`${current.pathname}${nextSearch}${current.hash}`, { replace: true })
   }, [navigate])
+  // AQU-2956: stepping the comment list the reader opened this thread from.
+  // The position is derived from the focused comment in the address, not held
+  // as state, so a step is one navigate() and the existing `&comments=1`
+  // effect above reopens the drawer on the new cell — the same path a click in
+  // the list takes, which is why a stop in another file works for free.
+  const commentWalk = useCommentWalk()
+  const focusedCommentId = focusedCommentFromSearchParams(searchParams)
+  const commentWalkAt = useMemo(
+    () => commentWalkPosition(commentWalk, focusedCommentId),
+    [commentWalk, focusedCommentId],
+  )
+  // Reads the walk through `getCommentWalk` so this callback keeps one identity
+  // across a walk being replaced; `focusedCommentId` is the only input that has
+  // to be fresh.
+  const stepCommentPanel = useCallback((delta: -1 | 1) => {
+    if (!projectId) return
+    const stop = stepCommentWalk(getCommentWalk(), focusedCommentId, delta)
+    if (!stop) return
+    navigate(editorCommentHref(projectId, stop.fileId, stop.cellId, stop.commentId))
+  }, [projectId, focusedCommentId, navigate])
   // Phase 0.5 deterministic "Check file" (agentic-harness strategy §4, no
   // LLM). Findings are session-local: held here, never persisted or synced.
   const [checkOpen, setCheckOpen] = useState(false)
@@ -4787,11 +4816,12 @@ export function ProjectWorkspace() {
       // new window (AQU-1767): a hand-listed copy dropped `pieceOf`, `label`
       // and the placement, and a cut piece vanished from the timeline while
       // its trim saved. Votes ride along too (AQU-490: trim keeps them).
+      // AQU-2540: it paints the new window only, over the live take.
       injectOptimisticAudioTrim(takeFileId, cellId, {
         ...attachmentOutFrom(audioId, att, slot),
         trimStartMs: held.trimStartMs ?? null,
         trimEndMs: held.trimEndMs ?? null,
-      }, trimP)
+      }, trimP, ["trimStartMs", "trimEndMs"])
       await trimP
       await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
       notifyAudioAttachmentsChanged(takeFileId)
@@ -4849,7 +4879,7 @@ export function ProjectWorkspace() {
         ...(activeLane ? { targetLang: activeLane } : {}),
         author: currentUsername,
       })
-      injectOptimisticAudioTrim(owner.fileId, cellId, { ...attachmentOutFrom(audioId, att, slot), ...level }, p)
+      injectOptimisticAudioTrim(owner.fileId, cellId, { ...attachmentOutFrom(audioId, att, slot), ...level }, p, ["gainDb", "fadeInMs", "fadeOutMs"])
       await p
       await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
       notifyAudioAttachmentsChanged(owner.fileId)
@@ -4889,7 +4919,7 @@ export function ProjectWorkspace() {
         ...(activeLane ? { targetLang: activeLane } : {}),
         author: currentUsername,
       })
-      injectOptimisticAudioTrim(owner.fileId, cellId, { ...attachmentOutFrom(audioId, att, slot), evenTargetLufs: targetLufs }, p)
+      injectOptimisticAudioTrim(owner.fileId, cellId, { ...attachmentOutFrom(audioId, att, slot), evenTargetLufs: targetLufs }, p, ["evenTargetLufs"])
       const eventId = await p
       if (opts?.flush === false) return { fileId: owner.fileId, eventId }
       await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
@@ -4932,7 +4962,7 @@ export function ProjectWorkspace() {
           ...(activeLane ? { targetLang: activeLane } : {}),
           author: currentUsername,
         })
-        injectOptimisticAudioTrim(owner.fileId, cellId, { ...attachmentOutFrom(audioId, att, slot), ...reading }, p)
+        injectOptimisticAudioTrim(owner.fileId, cellId, { ...attachmentOutFrom(audioId, att, slot), ...reading }, p, Object.keys(reading) as AttachmentEditField[])
         await p
       },
     })
@@ -5244,7 +5274,12 @@ export function ProjectWorkspace() {
         validatorCount: firstVoters.length,
         validators: firstVoters,
         ...(labels.firstLabel ? { label: labels.firstLabel } : {}),
-      }, cutP)
+      }, cutP, [
+        // AQU-2540: what the cut changes on the first piece, and only that.
+        "trimEndMs", "validatorCount", "validators",
+        ...(Object.keys(levels.first) as AttachmentEditField[]),
+        ...(labels.firstLabel ? (["label"] as const) : []),
+      ])
       injectOptimisticAudioAttachment(takeFileId, cellId, {
         ...shared,
         ...levels.second,
@@ -5305,7 +5340,12 @@ export function ProjectWorkspace() {
         validatorCount: wholeVoters.length,
         validators: wholeVoters,
         ...(c.renamed ? { label: c.before.label } : {}),
-      }, batchP)
+      }, batchP, [
+        // AQU-2540: what the join changes, and only that.
+        "trimStartMs", "trimEndMs", "validatorCount", "validators",
+        ...(Object.keys(c.before.level ?? {}) as AttachmentEditField[]),
+        ...(c.renamed ? (["label"] as const) : []),
+      ])
       await batchP
       await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
       notifyAudioAttachmentsChanged(fileId)
@@ -10204,22 +10244,13 @@ export function ProjectWorkspace() {
   )
   const [focusedCellCanonicalRef, setFocusedCellCanonicalRef] = useState<string | null>(null)
 
-  // Scripture context for the chat dock's Summarize book/chapter buttons. A
-  // "Bible file" is one whose format is scripture (usfm/ebible/helloao), carries
-  // a corpus marker, or whose focused cell has a canonical ref. The chapter is
-  // the ref minus the verse, e.g. "GEN 1:1" → "GEN 1".
-  const bibleSummary = useMemo(() => {
-    if (!activeFile) return null
-    const isScripture =
-      ["usfm", "ebible", "helloao"].includes(activeFile.type) ||
-      Boolean(activeFile.corpusMarker) ||
-      Boolean(focusedCellCanonicalRef)
-    if (!isScripture) return null
-    const chapterRef = focusedCellCanonicalRef
-      ? focusedCellCanonicalRef.split(":")[0].trim()
-      : null
-    return { bookName: activeFile.name, chapterRef }
-  }, [activeFile, focusedCellCanonicalRef])
+  // Scripture context for the chat dock's Summarize book/chapter buttons.
+  // AQU-2497 (review, Nov 9): by the app's Scripture-content check, never by
+  // the sidebar folder (summary-prompts.ts says which files count).
+  const bibleSummary = useMemo(
+    () => bibleSummaryFor(activeFile, focusedCellCanonicalRef),
+    [activeFile, focusedCellCanonicalRef],
+  )
 
   // Parallel-bibles sidebar (helloao): open state persisted per project, plus
   // the canonical ref the panel follows. Fed by two signals, most recent
@@ -13928,39 +13959,54 @@ export function ProjectWorkspace() {
   }, [activeFileId, batchAudioCells, audioCueCells, synthTargets, tts.laneSettings])
 
   /**
-   * AQU-490: takes this viewer could still validate — the number the bulk
-   * audio action offers and then does. Counted the same way the action counts,
-   * through the same adapter, so the menu cannot promise work the run skips.
-   * Generated voices are excluded here as they are there: a TTS take is the
-   * AI-draft analogue and is signed off one at a time.
+   * AQU-490: the lines the bulk audio validation covers. On a file with an
+   * audio-cue sibling those are the heard lines, not the subtitle rows, so the
+   * count, the dialog and the run all take them from here.
    *
    * SEPARATE from `audioCounts` above, and reading the ungated map, because
-   * this number has to be true in the text lens — that is where both bulk
-   * surfaces live. Folding it back in would drag the transcribe and synth
-   * counts into that lens with it, which is the thing Sam asked to avoid.
+   * this has to be true in the text lens — that is where both bulk surfaces
+   * live. Folding it back in would drag the transcribe and synth counts into
+   * that lens with it, which is the thing Sam asked to avoid.
    */
-  const validatableTakes = useMemo(() => {
-    if (!activeFileId) return 0
-    const holders =
-      audioCueCells ??
-      mergeCellsWithAudio(readAtVersion(cellStoreVersion, getActiveCells), audioValidationByCellId)
-    let count = 0
-    for (const c of holders) {
-      for (const take of audioValidationTakes(
-        audioEntryFromCell(c),
-        project ?? {},
-        { roleLevel: project?.syncRole?.level ?? null, username: currentUsername },
-        () => "",
-      )) {
-        // AQU-2733: your automatic vote is not your approval yet; the run
-        // replaces it, so it counts.
-        if (take.canValidate && !take.isGenerated && myTakeVote(take, currentUsername) !== "mine") {
-          count++
-        }
-      }
-    }
-    return count
-  }, [activeFileId, cellStoreVersion, getActiveCells, audioValidationByCellId, audioCueCells, project, currentUsername])
+  const audioValidationLines = useMemo(
+    () => activeFileId
+      ? audioCueCells
+        ?? mergeCellsWithAudio(readAtVersion(cellStoreVersion, getActiveCells), audioValidationByCellId)
+      : [],
+    [activeFileId, cellStoreVersion, getActiveCells, audioValidationByCellId, audioCueCells],
+  )
+  const audioTakesFileId = audioCueCells ? (audioCueSibling?.id ?? null) : activeFileId
+  const readAudioValidationLines = useCallback(async () => {
+    if (!project?.id || !audioTakesFileId) return []
+    const mint = await getTokenForProjectFile(project.id, audioTakesFileId)
+    if (!mint.token) throw new Error(audioTakesFileId)
+    const { cells } = await fetchFileAudioAttachments(project.id, audioTakesFileId, mint.token, activeLane)
+    return mergeCellsWithAudio(audioCues && audioCueCells ? audioCues : getActiveCells(), new Map(Object.entries(cells)))
+  }, [project?.id, audioTakesFileId, getTokenForProjectFile, activeLane, audioCues, audioCueCells, getActiveCells])
+  const batchAudio = useBatchAudioValidation({
+    project,
+    activeFileId,
+    fileName: activeFile?.name ?? null,
+    activeLane,
+    laneFrozen: laneWriteFrozen,
+    username: currentUsername,
+    myScopes,
+    lines: audioValidationLines,
+    readLines: readAudioValidationLines,
+    flushNow: outboxFlushNow,
+    refreshPending: refreshOutboxPending,
+    getTokenForFile: getTokenForProjectFile,
+  })
+  // The chapter the table is showing, including the text view. A scroll writes
+  // the ref and does not re-render the workspace. The file id rides along so
+  // a chapter from the previous file cannot open the next book's dialog.
+  // The timeline's own pick stays on chosenScopeKey.
+  const viewChapterKeyRef = useRef<{ fileId: string | null; key: string | null }>({ fileId: null, key: null })
+  const audioDialogRef = useRef<BatchAudioDialogHandle>(null)
+  const openBatchAudioDialog = useCallback(() => {
+    const seen = viewChapterKeyRef.current
+    audioDialogRef.current?.open(seen.fileId === activeFileId ? seen.key : null)
+  }, [activeFileId])
 
   // Eager media strategy: prefetch every recording's waveform peaks into the
   // OPFS cache once the file is open, so even cells the user hasn't scrolled
@@ -14079,14 +14125,14 @@ export function ProjectWorkspace() {
     draftable,
     canExportByOrgPolicy,
     // The registry reads one shape; the two halves are counted apart only
-    // because they read different maps (see validatableTakes above).
-    audioCounts: { ...audioCounts, validatableTakes },
+    // because they read different maps (see audioValidationLines above).
+    audioCounts: { ...audioCounts, validatableTakes: batchAudio.offered },
     batchValidateSummary,
     canSplitAtQuotes,
     quoteSplitSummary,
     // AQU-2664: read through a ref — the takes are worked out further down.
     evenOutTakes: () => evenOutTakeCountRef.current,
-  }), [project, activeFileId, activeLaneDelivers, fileProgress, draftable, canExportByOrgPolicy, audioCounts, validatableTakes, batchValidateSummary, canSplitAtQuotes, quoteSplitSummary])
+  }), [project, activeFileId, activeLaneDelivers, fileProgress, draftable, canExportByOrgPolicy, audioCounts, batchAudio.offered, batchValidateSummary, canSplitAtQuotes, quoteSplitSummary])
 
   // AQU-481: source import emits `file.create` (+ N `source.cell.create`), and
   // `file.create` sits at PROJECT_LEAD (500) server-side. Read the role from
@@ -14409,125 +14455,7 @@ export function ProjectWorkspace() {
         }
       })()
     },
-    // AQU-490: bulk audio validation — a SEPARATE action beside the text one,
-    // per Sam. Never combined: a reviewer signing off translations has not
-    // listened to the recordings, and one button doing both would collect
-    // sign-off nobody meant to give.
-    runBatchValidateAudio: () => {
-      if (!project?.id || !activeFileId) return
-      if (!canPerform("cell.audio.validate", project.syncRole?.level ?? null)) return
-      // AQU-1463: audio validation names the lane it was recorded in.
-      if (laneWriteFrozen) return
-      const scope = audioValidationScope(project, {
-        roleLevel: project.syncRole?.level ?? null,
-        username: currentUsername,
-      })
-      if (!scope.canValidate) return
-      // The UNGATED map: this action runs from the text lens, where the
-      // workspace-wide one is empty by design, and reading that one here is
-      // why the run found nothing to do (AQU-490, 2026-09-21).
-      // THE CUE SIBLING, exactly as the count above already does. On a file
-      // with an audio-cue sibling the takes live on the heard lines, not the
-      // subtitle rows, so the menu counted takes on one set of cells and the
-      // run iterated the other — promising "validate N recordings" and then
-      // returning silently with nothing done. runTranscribeAll documents
-      // having shipped this same failure once already (adversarial review,
-      // 2026-09-22). No `activeFileId` filter either: the cells the takes are
-      // on belong to the sibling file, and `commitAudioValidation` takes a
-      // set of files precisely for that.
-      const cells = audioCueCells
-        ?? mergeCellsWithAudio(getActiveCells(), audioValidationByCellId)
-      const targets: Array<{ fileId: string; cellId: string; audioId: string; mine: MyTakeVote }> = []
-      for (const cell of cells) {
-        if (!isInMemberScope(myScopes, cell.fileId, activeLane)) continue
-        for (const take of audioValidationTakes(
-          audioEntryFromCell(cell),
-          project,
-          { roleLevel: project.syncRole?.level ?? null, username: currentUsername },
-          () => "",
-        )) {
-          // Skips, per Sam's ruling: already mine, out of scope, no take, and
-          // a GENERATED voice — the AI-draft analogue, which a person must
-          // choose to sign off one at a time rather than sweep up in a batch.
-          if (!take.canValidate) continue
-          if (take.isGenerated) continue
-          // AQU-2733: a take carrying only your automatic vote is not yet
-          // approved by you — the run replaces it with your own.
-          const mine = myTakeVote(take, currentUsername)
-          if (mine === "mine") continue
-          targets.push({ fileId: cell.fileId, cellId: cell.id, audioId: take.audioId, mine })
-        }
-      }
-      if (targets.length === 0) return
-      const projectId = project.id
-      void (async () => {
-        const total = targets.length
-        const progressToastId = toast.add({
-          type: "loading",
-          title: t("editor.batchValidate.audioProgress", { done: 0, total }),
-          timeout: 0,
-        })
-        try {
-          // AQU-1767 phase 2: the whole run is ONE history step.
-          await withGroup(
-            {
-              labelKey: "editor.history.stepValidateAudioMany",
-              labelParams: { count: targets.length },
-              fileId: activeFileId,
-              fileName: activeFileNameRef.current,
-            },
-            async () => {
-              let done = 0
-              for (const target of targets) {
-                await emitCellAudioValidate({
-                  projectId,
-                  fileId: target.fileId,
-                  cellId: target.cellId,
-                  audioId: target.audioId,
-                  ...(activeLane ? { targetLang: activeLane } : {}),
-                  author: currentUsername,
-                  surface: "batch", // AQU-1572
-                })
-                recordStep({
-                  kind: "vote.audio",
-                  data: audioVoteStepData(target.cellId, target.audioId, true, target.mine),
-                  labelKey: "editor.history.stepValidateAudio",
-                  fileId: activeFileId,
-                })
-                done += 1
-                toast.update(progressToastId, {
-                  type: "loading",
-                  title: t("editor.batchValidate.audioProgress", { done, total }),
-                })
-              }
-            },
-            { alwaysGroup: true, owns: { cells: targets.map((target) => target.cellId), kinds: ["vote.audio"] } },
-          )
-          await refreshOutboxPending()
-          // EVERY file the run touched, not just the open one. On a file with an
-          // audio-cue sibling the takes live on the heard lines, so poking only
-          // `activeFileId` left the file that actually changed stale — the same
-          // shape runTranscribeAll already guards against. The flush lives in
-          // the shared commit so every audio-validation path orders it the same
-          // way (AQU-490, 2026-09-22).
-          await commitAudioValidation(
-            targets.map((target) => target.fileId),
-            { getTokenForFile: getTokenForProjectFile },
-          )
-          toast.update(progressToastId, {
-            type: "success",
-            title: t("editor.batchValidate.audioDone", { count: total }),
-            timeout: 5000,
-          })
-        } catch {
-          toast.update(progressToastId, {
-            type: "error",
-            title: t("editor.batchValidate.failedTitle"),
-            timeout: 8000,
-          })
-        }
-      })()
-    },
+    openBatchValidateAudio: openBatchAudioDialog,
     runTranscribeAll: () => {
       if (!activeFileId || !project) return
       // AQU-646 P0: merge attachments in — needsTranscription gates on
@@ -14624,7 +14552,7 @@ export function ProjectWorkspace() {
     runSplitAtQuotes: () => { void handleSplitAtQuotes(quoteSplitFileCandidates().cellIds) },
     openEvenOut: () => openEvenOutRef.current([]),
     navigate,
-  }), [handleSplitAtQuotes, quoteSplitFileCandidates, activeFileId, completeBatch, getActiveCells, cellSummaries, project, audioProject, frontierSession, currentUsername, activeLane, navigate, openImportFlow, openExportFlow, getTokenForProjectFile, refreshOutboxPending, revalidateAuditStats, revalidateCell, revalidateCells, workspaceAudioByCellId, audioValidationByCellId, audioCueCells, myScopes, t, reportBatchValidate, batchValidateSummary, batchValidateChunk, tts.settings, tts.laneSettings, activeSourceLanguage, activeLaneTargetLanguage, runTranscriptionReported, activeFile])
+  }), [handleSplitAtQuotes, quoteSplitFileCandidates, activeFileId, completeBatch, getActiveCells, cellSummaries, project, audioProject, frontierSession, currentUsername, activeLane, navigate, openImportFlow, openExportFlow, getTokenForProjectFile, refreshOutboxPending, revalidateAuditStats, revalidateCell, revalidateCells, workspaceAudioByCellId, openBatchAudioDialog, audioCueCells, t, reportBatchValidate, batchValidateSummary, batchValidateChunk, tts.settings, tts.laneSettings, activeSourceLanguage, activeLaneTargetLanguage, runTranscriptionReported, activeFile])
 
   // AQU-661: the dynamic primary-action button was removed; its actions now live
   // in the ⋯ overflow menu. This preserves the button's confirmation flow —
@@ -14636,11 +14564,6 @@ export function ProjectWorkspace() {
     return planChangeVoiceAll(audioCueCells ?? batchAudioCells, tts.laneSettings)
   }, [pendingActionConfirm, audioCueCells, batchAudioCells, tts.laneSettings])
   const [batchFileModal, setBatchFileModal] = useState<(BatchFileModalRequest & { chapterKey: string | null }) | null>(null)
-  // The chapter the table is showing, including the text view. A scroll writes
-  // the ref and does not re-render the workspace. The file id rides along so
-  // a chapter from the previous file cannot open the next book's dialog.
-  // The timeline's own pick stays on chosenScopeKey.
-  const viewChapterKeyRef = useRef<{ fileId: string | null; key: string | null }>({ fileId: null, key: null })
   const booksDialogRef = useRef<BatchBooksDialogHandle>(null)
   const openBatchFileModal = useCallback((request: BatchFileModalRequest) => {
     const seen = viewChapterKeyRef.current
@@ -14653,6 +14576,9 @@ export function ProjectWorkspace() {
     () => listChapterLabels(activeFileId ? cellSummaries.filter((cell) => cell.fileId === activeFileId) : []),
     [cellSummaries, activeFileId],
   )
+  const openBookName = activeFile
+    ? (activeFile.bookCode ? (getBookName(activeFile.bookCode) ?? activeFile.name) : activeFile.name)
+    : undefined
   const batchBooks = useMemo(() => listBatchBooks(project?.files ?? []), [project?.files])
   const canValidateBooks = agentCaps.canValidate && !lanesPending && activeLaneDelivers !== "audio"
   const prepareImportedBooks = useCallback(async () => {
@@ -15814,12 +15740,14 @@ export function ProjectWorkspace() {
         const slot = resolveTakeCellRef.current(cellId)?.cell.attachments?.[audioId]?.slot
         const onLayer = slot != null && deriveTracksForFile(project.files.find((f) => f.id === activeFileId))
           .some((tr) => tr.kind === "audio" && tr.setsLineLengths === false && slotForTrack(tr.id) === slot)
-        if (onLayer) return t("editor.station.voiceUnavailable")
-        const state = timelineChangeVoiceState(cellId, audioId)
-        // AQU-2291: one conversion, no quality to pick — it runs when nothing
-        // blocks it, else the Station says why not.
-        if (state?.blocker === "shared") return t("editor.voice.changeVoiceShared", { count: state.sharedLines ?? 2 }) // AQU-2499 (review, Nov 9)
-        if (!state || state.blocker != null) return t("editor.station.voiceUnavailable")
+        // The role's reason first, as the take menu gives it (AQU-2585).
+        const refusal = stationChangeVoiceRefusal({
+          roleRefusal: timelineTakeMenuRefusals.changeVoice,
+          onLayer,
+          state: timelineChangeVoiceState(cellId, audioId),
+          t,
+        })
+        if (refusal != null) return refusal
         handleChangeTimelineVoice(cellId, { audioId })
         return null
       },
@@ -15872,7 +15800,7 @@ export function ProjectWorkspace() {
         return out
       },
     }
-  }, [project, currentUsername, frontierSession, readTake, getActiveCells, timelineVoteState, handleVoteTimelineTake, handleTrimTarget, handleGainTarget, handleEvenOut, handleClearEvenOut, timelineChangeVoiceState, handleChangeTimelineVoice, reportHistory, t, activeLane, audioCueCells, audioCueSibling, activeFileId, stationCells])
+  }, [project, currentUsername, frontierSession, readTake, getActiveCells, timelineVoteState, handleVoteTimelineTake, handleTrimTarget, handleGainTarget, handleEvenOut, handleClearEvenOut, timelineChangeVoiceState, handleChangeTimelineVoice, reportHistory, t, activeLane, audioCueCells, audioCueSibling, activeFileId, stationCells, timelineTakeMenuRefusals])
   // AQU-2327 (Q1): open a take in the Station from the timeline's take menu,
   // and — while the Station's tab shows — follow the take you click.
   const handleEditInStation = useCallback((cellId: string, audioId: string) => {
@@ -16958,10 +16886,15 @@ export function ProjectWorkspace() {
         hasVideo: Boolean(activeFile?.coreMediaUrl),
         isSubtitleFile,
         hasAudioCues: audioCueSibling !== null,
-        isScripture:
-          ["usfm", "ebible", "helloao"].includes(activeFile?.type ?? "") || Boolean(activeFile?.corpusMarker),
+        // AQU-2497 (review, Nov 9): by the app's Scripture-content check or a
+        // partner's Bible-edition import profile, not its sidebar folder.
+        isScripture: isScriptureBook({
+          type: activeFile?.type,
+          hasScriptureContent: activeFile?.hasScriptureContent,
+          importProfile: activeFile?.importProfile,
+        }),
       }),
-    [activeFile?.coreMediaUrl, activeFile?.type, activeFile?.corpusMarker, isSubtitleFile, audioCueSibling],
+    [activeFile?.coreMediaUrl, activeFile?.type, activeFile?.hasScriptureContent, activeFile?.importProfile, isSubtitleFile, audioCueSibling],
   )
   // AQU-2343: any file whose film panel shows starts from the film shares.
   const filmShown = showVideoPane && Boolean(activeFile?.coreMediaUrl)
@@ -16979,6 +16912,8 @@ export function ProjectWorkspace() {
     filmPresent: filmShown,
     start: mediaStart,
     left: dockLeft,
+    // AQU-2341 (review, Nov 9): under the search results its keys stand down.
+    covered: searchExpandedQuery !== null,
     // A hidden text panel stays mounted (frozen, or a tab behind the film), so
     // a cell being edited would keep focus and keep taking keystrokes out of
     // sight. Blurring runs the editor's real path: TipTap commits the text,
@@ -21768,7 +21703,13 @@ export function ProjectWorkspace() {
             className="relative flex h-full w-full flex-col"
             {...(timelineStacked ? { "data-media-editor": "" } : {})}
           >
+            {/* AQU-2341 (review, Nov 9): everything the expanded results cover
+                is inert while they do, so neither the focus nor a key reaches
+                a view nobody can see. Two stretches, because the results (and
+                the drafting pill over them) sit between and stay live. */}
+            <UnderSearchResults covered={searchExpandedQuery !== null}>
             <ExtensionsBar choice={extensionEditorChoice} fileId={activeFile?.id ?? null} />
+            </UnderSearchResults>
             {/* FRO-309: Expanded search results overlay */}
             {searchExpandedQuery !== null && (
               <div className="absolute inset-0 z-20 bg-background">
@@ -21800,6 +21741,7 @@ export function ProjectWorkspace() {
                 canControl={currentRoleLevel >= ROLE.CONTRIBUTOR}
               />
             )}
+            <UnderSearchResults covered={searchExpandedQuery !== null}>
             {timelineStacked && activeFile && project ? (
               // Media redesign, layout: ONE 40 px bar for the whole view, in
               // two groups (canvas board 55, option E). Left: the timeline's
@@ -21838,7 +21780,9 @@ export function ProjectWorkspace() {
                 }
               />
             ) : null}
-            <div className="min-h-0 flex-1">
+            {/* Its own stacking context, under the expanded search results
+                above (AQU-2341; see MEDIA_VIEW_BODY_CLASS). */}
+            <div className={MEDIA_VIEW_BODY_CLASS}>
               {/* 2026-08-07: ONE EditorTable across both lenses; the media lens
                   stacks the timeline above it. The provider wraps both so the
                   table's row actions work identically in either position. */}
@@ -21910,6 +21854,8 @@ export function ProjectWorkspace() {
                   <Suspense fallback={<LoadingPanel label={t("common.loading")} />}>
                   <TimelineEditor
                     cells={timelineCells}
+                    // AQU-2341 (review, Nov 9): under the search results its keys stand down.
+                    covered={searchExpandedQuery !== null}
                     sourceClipExtras={sourceClipExtras}
                     // AQU-1758: a book's text has no times to drag it to.
                     sequenceOrdered={!activeFileTimeOrdered}
@@ -22521,6 +22467,7 @@ export function ProjectWorkspace() {
                 onClose={() => setFootnoteViewMode("off")}
               />
             )}
+            </UnderSearchResults>
           </div>
         ) : (
           <CellAreaPlaceholder
@@ -22767,7 +22714,9 @@ export function ProjectWorkspace() {
                 currentUsername={currentUsername}
                 mentionRoster={mentionCandidates}
                 mentionRestricted={mentionRestricted}
-                focusCommentId={focusedCommentFromSearchParams(searchParams)}
+                focusCommentId={focusedCommentId}
+                walkPosition={commentWalkAt}
+                onWalkStep={stepCommentPanel}
                 isError={commentsIsError}
                 isLoadingRest={commentsIsLoadingRest}
                 onRetry={() => { void refreshComments() }}
@@ -23460,9 +23409,7 @@ export function ProjectWorkspace() {
           request={batchFileModal}
           batchSize={completionBatchSizeFor(project)}
           chunkSize={batchValidateChunk}
-          bookName={activeFile
-            ? (activeFile.bookCode ? (getBookName(activeFile.bookCode) ?? activeFile.name) : activeFile.name)
-            : undefined}
+          bookName={openBookName}
           chapters={openFileChapters}
           initialChapter={initialChapterScope(openFileChapters, batchFileModal.chapterKey)}
           canIncludeUntouchedAi={canIncludeUntouchedAiDrafts(project.syncRole?.level ?? null)}
@@ -23493,6 +23440,17 @@ export function ProjectWorkspace() {
             setBatchFileModal(null)
             runFileBatchAfterSync("draft", choices)
           }}
+        />
+      )}
+      {project && (
+        <BatchAudioDialog
+          ref={audioDialogRef}
+          bookName={openBookName}
+          lines={audioValidationLines}
+          takes={batchAudio.takes}
+          validationCount={audioValidationRequirement}
+          roleLevel={project.syncRole?.level ?? null}
+          onConfirm={batchAudio.run}
         />
       )}
       {project && (

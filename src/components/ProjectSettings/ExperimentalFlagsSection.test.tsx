@@ -10,6 +10,8 @@ import type { ProjectRecord } from "@/lib/parsers/types"
 
 vi.mock("@/components/checking/CheckingLinkCreator", () => ({ CheckingLinkCreator: () => <div>Checking link creator</div> }))
 
+vi.mock("@/components/published/PublishedBiblesPanel", () => ({ PublishedBiblesPanel: () => <div>Publishing panel</div> }))
+
 function makeProject(overrides: Partial<ProjectRecord> = {}): ProjectRecord {
   return {
     id: "p1",
@@ -331,6 +333,39 @@ describe("ExperimentalFlagsSection — Smart Extensions switch (AQU-1937)", () =
     const toggle = await screen.findByRole("switch", EXTENSIONS_SWITCH)
     expect(toggle).toBeChecked()
     expect(toggle).toHaveAttribute("aria-disabled", "true")
+  })
+})
+
+describe("ExperimentalFlagsSection — Public Bible links switch (AQU-2969)", () => {
+  // Links are readable by anyone on the internet, so the opt-in is the
+  // project's and a maintainer's to make, never one browser's.
+  const PUBLISHED_SWITCH = { name: "Public Bible links (experimental)" } as const
+
+  it("is off until a maintainer opts the project in, and only then offers publishing", async () => {
+    const onSet = vi.fn()
+    await createProject(makeProject({ experimentalFlags: { publishedBibles: true } }))
+    const props = { projectId: "p1", roleLevel: ROLE.MAINTAINER, onSetPublishedBiblesEnabled: onSet }
+    const { rerender } = render(<ExperimentalFlagsSection {...props} />)
+    const toggle = await screen.findByRole("switch", PUBLISHED_SWITCH)
+    expect(toggle).not.toBeChecked()
+    expect(screen.queryByText("Publishing panel")).not.toBeInTheDocument()
+    fireEvent.click(toggle)
+    expect(onSet).toHaveBeenCalledWith(true)
+    rerender(<ExperimentalFlagsSection {...props} publishedBiblesEnabled />)
+    expect(screen.getByText("Publishing panel")).toBeVisible()
+  })
+
+  it("below maintainer, shows the switch read-only and offers no publishing", async () => {
+    const onSet = vi.fn()
+    await createProject(makeProject())
+    render(
+      <ExperimentalFlagsSection
+        projectId="p1" roleLevel={ROLE.PROJECT_LEAD} publishedBiblesEnabled onSetPublishedBiblesEnabled={onSet}
+      />,
+    )
+    fireEvent.click(await screen.findByRole("switch", PUBLISHED_SWITCH))
+    expect(onSet).not.toHaveBeenCalled()
+    expect(screen.queryByText("Publishing panel")).not.toBeInTheDocument()
   })
 })
 

@@ -1190,6 +1190,11 @@ CREATE TABLE cell_audio (
     -- ASR heard). Every attach that writes words sets it; one without words
     -- (a trim) leaves it.
     transcript_by_person BOOLEAN,
+    -- AQU-2698 (migration 0227): the model that made this take's audio (an
+    -- ElevenLabs model id such as eleven_v3). Set when the take is made and
+    -- kept by every re-attach of the same audio. NULL: a recording, another
+    -- engine's take, or one made before 0227.
+    voice_model        TEXT,
     selected           INTEGER NOT NULL DEFAULT 0,
     deleted            INTEGER NOT NULL DEFAULT 0,
     event_id           TEXT NOT NULL,
@@ -1984,6 +1989,10 @@ CREATE TABLE IF NOT EXISTS api_credentials (
     -- sees stable per-project pseudonyms instead of usernames. Only an OWNER
     -- of the credential's scope may mint one with it on.
     pii          BOOLEAN NOT NULL DEFAULT false,
+    -- 0230: opt-IN autonomous CreateProject inside the credential's scoped org.
+    -- Default false — CreateProject stays ask-mode unless an org OWNER explicitly
+    -- grants this on an org-scoped act write credential.
+    can_create_projects BOOLEAN NOT NULL DEFAULT false,
     -- AQU-1242 (0113): may this token change anything at all? Orthogonal to
     -- `mode`, which is the autonomy dial for writes that ARE permitted. 'read'
     -- makes every write surface answer scope_denied; 'write' (the default, so
@@ -2120,6 +2129,9 @@ CREATE TABLE IF NOT EXISTS knowledge_docs (
     created_by TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- 0228 (AQU-2968): set by the connector; NULL = no type was given.
+    doc_type TEXT
+      CHECK (doc_type IN ('style_guide', 'reference_translation', 'glossary', 'other')),
     CHECK ((org_id IS NULL) <> (project_id IS NULL))
 );
 CREATE INDEX IF NOT EXISTS knowledge_docs_project ON knowledge_docs (project_id) WHERE project_id IS NOT NULL;
@@ -3346,6 +3358,26 @@ CREATE TABLE IF NOT EXISTS checking_links (
 );
 CREATE INDEX IF NOT EXISTS checking_links_project ON checking_links(project_id);
 
+-- 0229_published_bibles.sql
+-- Prototype: one translated file served publicly in the Free Use Bible API
+-- format, so Seed Bible can open it. Rows are credentials (the token is the
+-- public address) and confer no project membership. The route is off unless
+-- PUBLISHED_BIBLES_ENABLED is "true" (sync-worker/src/published/route.ts).
+CREATE TABLE IF NOT EXISTS published_bibles (
+  token TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  file_id TEXT NOT NULL,
+  lane_id TEXT NOT NULL,
+  created_by BIGINT NOT NULL REFERENCES users(id),
+  name TEXT NOT NULL,
+  -- Where a reader opens it: the first chapter that had translated verses.
+  start_book TEXT NOT NULL,
+  start_chapter INTEGER NOT NULL,
+  created_at BIGINT NOT NULL,
+  revoked_at BIGINT
+);
+CREATE INDEX IF NOT EXISTS published_bibles_project ON published_bibles(project_id);
+
 -- ──────────────────────── side-effect queue ledger ────────────────────────
 
 -- AQU-1824: idempotency ledger for the side-effect queue (sync-worker
@@ -3491,3 +3523,48 @@ CREATE TABLE IF NOT EXISTS course_certificates (
 
 CREATE INDEX IF NOT EXISTS idx_course_certificates_user_id
     ON course_certificates (user_id);
+
+-- 0231_org_files.sql: org-level source files tree and project subscriptions.
+CREATE TABLE IF NOT EXISTS org_file_nodes (
+    id                 TEXT PRIMARY KEY,
+    org_id             BIGINT NOT NULL,
+    parent_id          TEXT,
+    kind               TEXT NOT NULL CHECK (kind IN ('folder', 'file')),
+    name               TEXT NOT NULL,
+    source_provider    TEXT CHECK (source_provider IS NULL OR source_provider IN ('google_drive', 'dropbox', 'box', 'local_folder')),
+    source_external_id TEXT,
+    source_status      TEXT NOT NULL DEFAULT 'connected' CHECK (source_status IN ('connected', 'lost')),
+    save_back          BOOLEAN NOT NULL DEFAULT TRUE,
+    admins_only        BOOLEAN NOT NULL DEFAULT FALSE,
+    r2_key             TEXT,
+    byte_size          BIGINT,
+    content_sha256     TEXT,
+    mime_type          TEXT,
+    created_by         BIGINT NOT NULL,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    deleted_at         TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_file_nodes_org_parent
+    ON org_file_nodes (org_id, parent_id)
+    WHERE deleted_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_org_file_nodes_org_active
+    ON org_file_nodes (org_id, updated_at DESC)
+    WHERE deleted_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS org_file_project_uses (
+    node_id    TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    org_id     BIGINT NOT NULL,
+    added_by   BIGINT NOT NULL,
+    added_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (node_id, project_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_file_project_uses_org
+    ON org_file_project_uses (org_id, node_id);
+
+CREATE INDEX IF NOT EXISTS idx_org_file_project_uses_project
+    ON org_file_project_uses (project_id);

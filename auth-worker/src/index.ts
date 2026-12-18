@@ -88,6 +88,7 @@ import orgAccessRoutes from "./routes/org-access"
 import orgAccountsRoutes from "./routes/org-accounts"
 import orgAccessLaneRoutes from "./routes/org-access-lanes"
 import orgAccessPersonRoutes from "./routes/org-access-person"
+import orgFilesRoutes from "./routes/org-files"
 import accessAuditRoutes from "./routes/access-audit"
 import adminRoutes from "./routes/admin"
 import testResetRoutes from "./routes/test-reset"
@@ -127,6 +128,7 @@ import toolsRoutes from "./routes/tools"
 import agentSessionRoutes from "./routes/agent-sessions"
 import { projectKnowledge, orgKnowledge } from "./routes/knowledge"
 import knowledgeInternalRoutes from "./routes/knowledge-internal"
+import projectInvitesInternalRoutes from "./routes/project-invites-internal"
 import styleRulesRoutes from "./routes/style-rules"
 import editHistoryRoutes from "./routes/edit-history"
 import mondayRoutes from "./routes/monday"
@@ -351,6 +353,7 @@ app.route("/api/v2/orgs", orgSettingsRoutes)
 // termbase/*. The two path-spaces are disjoint so one router serves both.
 app.route("/api/v2/orgs", termbaseSubscriptionRoutes)
 app.route("/api/v2/orgs", orgsRoutes)
+app.route("/api/v2/orgs", orgFilesRoutes)
 app.route("/api/v2/orgs", orgKnowledge)
 // Platform-operator (site-wide admin) surface — cross-tenant.
 // Gated by the ADMIN_EMAILS allowlist via requirePlatformAdmin (see
@@ -486,6 +489,9 @@ app.route("/api/v1/ai/agent", aiBriefInternalRoutes)
 // only (sync-worker → here); runs the same uploader, extraction and indexing the
 // in-app route does (routes/knowledge-internal.ts).
 app.route("/api/v2/internal", knowledgeInternalRoutes)
+
+// The connector's invite by email (AQU-2966). Same shared-secret pattern.
+app.route("/api/v2/internal", projectInvitesInternalRoutes)
 // AQU-1386: seam classification for meaning-unit drafting. Session-authed;
 // batches a window of cell boundaries into one Jev decision call and falls back
 // to punctuation whenever the model is unavailable or unconfident.

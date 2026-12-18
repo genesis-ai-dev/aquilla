@@ -319,6 +319,13 @@ function detectLayout(header: string[]): Layout | null {
   return { source, renderings, status, notes }
 }
 
+/** True when a row names its columns, so it is a header and not a term. The
+ *  connector's document reader uses this to tell a table's header row apart
+ *  (AQU-2968). */
+export function isTermListHeader(row: string[]): boolean {
+  return detectLayout(row) !== null
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------

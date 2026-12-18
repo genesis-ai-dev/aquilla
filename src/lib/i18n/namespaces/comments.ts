@@ -119,6 +119,9 @@ export const comments = defineNamespace({
       one: "{count} comment you wrote wasn't posted — {reason}.",
       other: "{count} comments you wrote weren't posted — {reason}.",
     }),
+    "comments.drawer.walkPosition": "Comment {index} of {total}",
+    "comments.drawer.walkPrevious": "Previous comment",
+    "comments.drawer.walkNext": "Next comment",
 
     // In-app mention inbox (workspace header bell)
     "comments.inbox.title": "Notifications",
@@ -606,6 +609,31 @@ export const comments = defineNamespace({
           reason: "Lower-case clause naming why the server refused the comment.",
           count: "How many of this person's comments were refused.",
         },
+        screenshot: "cell-editor",
+      },
+      "comments.drawer.walkPosition": {
+        description:
+          "Position label at the top of the per-cell drawer while the reader is " +
+          "stepping through the comments they opened from the Comments list. " +
+          "{index} is the 1-based place of the comment on screen and {total} the " +
+          "number of comments in that list, with its filters applied. Sits beside " +
+          "the Previous/Next buttons.",
+        placeholders: {
+          index: "1-based position of the comment being read.",
+          total: "How many comments the list being stepped through holds.",
+        },
+        screenshot: "cell-editor",
+      },
+      "comments.drawer.walkPrevious": {
+        description:
+          "Accessible name of the back-chevron button that opens the previous " +
+          "comment in the list being stepped through. Disabled on the first one.",
+        screenshot: "cell-editor",
+      },
+      "comments.drawer.walkNext": {
+        description:
+          "Accessible name of the forward-chevron button that opens the next " +
+          "comment in the list being stepped through. Disabled on the last one.",
         screenshot: "cell-editor",
       },
       "comments.inbox.title": {

@@ -1010,6 +1010,62 @@ export const editor = defineNamespace({
       other: "All {count} cells here are already validated.",
     }),
     "editor.batchFile.confirmDraft": "Draft",
+    "editor.batchAudio.title": "Batch validate audio",
+    "editor.batchAudio.validateCountTitle": plural({
+      one: "Validate {count} recording?",
+      other: "Validate {count} recordings?",
+    }),
+    "editor.batchAudio.includeUnsigned": "Include recordings nobody else has validated",
+    "editor.batchAudio.includeUnsignedHelp": plural({
+      one: "{count} recording nobody else has validated.",
+      other: "{count} recordings nobody else has validated.",
+    }),
+    "editor.batchAudio.includeSignedByOthers": "Include recordings someone else has validated",
+    "editor.batchAudio.includeSignedByOthersHelp": plural({
+      one: "{count} recording someone else has validated.",
+      other: "{count} recordings someone else has validated.",
+    }),
+    "editor.batchAudio.includeStillShort": "Include recordings that still need a signature",
+    "editor.batchAudio.includeStillShortHelp": plural({
+      one: "{count} recording that still needs a signature.",
+      other: "{count} recordings that still need a signature.",
+    }),
+    "editor.batchAudio.includeEnough": "Include recordings that already have enough signatures",
+    "editor.batchAudio.includeEnoughHelp": plural({
+      one: "{count} recording that already has enough signatures.",
+      other: "{count} recordings that already have enough signatures.",
+    }),
+    "editor.batchAudio.generatedVoices": plural({
+      one: "{count} generated voice",
+      other: "{count} generated voices",
+    }),
+    "editor.batchAudio.generatedVoicesNoneHelp":
+      "Signs off voices made by text to speech instead of a person.",
+    "editor.batchAudio.generatedVoicesHelp":
+      "Leave this off to listen to each one yourself. Turn it on to sign them off together, under your name.",
+    "editor.batchAudio.generatedVoicesLocked":
+      "A translator validates generated voices one at a time. A reviewer or a project lead can include them here.",
+    "editor.batchAudio.noRecordings": "There are no recordings here.",
+    "editor.batchAudio.allAlreadyValidated": plural({
+      one: "You have already validated the {count} recording here.",
+      other: "You have already validated all {count} recordings here.",
+    }),
+    "editor.batchAudio.skip.alreadyMine": plural({
+      one: "{count} recording you have already validated",
+      other: "{count} recordings you have already validated",
+    }),
+    "editor.batchAudio.skip.ownRecording": plural({
+      one: "{count} recording you made, so someone else must validate it",
+      other: "{count} recordings you made, so someone else must validate them",
+    }),
+    "editor.batchAudio.skip.outOfScope": plural({
+      one: "{count} recording outside your assigned files or language lanes",
+      other: "{count} recordings outside your assigned files or language lanes",
+    }),
+    "editor.batchAudio.skip.notAllowed": plural({
+      one: "{count} recording this project does not let you validate",
+      other: "{count} recordings this project does not let you validate",
+    }),
     "editor.batchBooks.section": "Books",
     "editor.batchBooks.bookCounts": "{translated}/{total} translated · {count} eligible",
     "editor.batchBooks.remaining": "Still need work after validation ({count})",
@@ -1875,6 +1931,7 @@ export const editor = defineNamespace({
     "editor.dock.stateFull": "full screen",
     "editor.dock.fullNote": "Full screen hid {folded}. Restoring shows just those.",
     "editor.dock.fullOn": "Full screen is on",
+    "editor.dock.stillFolded": "Some still hidden",
     "editor.dock.fullInfoAria": "About full screen",
     "editor.dock.foldedTimeline": "the timeline",
     "editor.dock.foldedBottomLeft": "the bottom left",
@@ -4464,6 +4521,14 @@ export const editor = defineNamespace({
         description:
           "The one short line at the top of the Panels menu while a panel is full screen, " +
           "beside its Restore button. Its (i) opens editor.dock.fullNote beneath it.",
+        maxLength: 24,
+      },
+      "editor.dock.stillFolded": {
+        description:
+          "In place of editor.dock.fullOn, the same short line at the top of the Panels menu " +
+          "once full screen has ended but some of what it hid is still hidden (one panel was " +
+          "shown again by hand, or the page was reloaded). Beside the same Restore button; its (i) " +
+          "opens editor.dock.fullNote, which lists what is still hidden.",
         maxLength: 24,
       },
       "editor.dock.restoreShort": {
@@ -8318,6 +8383,140 @@ export const editor = defineNamespace({
       "editor.batchFile.wholeBook": {
         description: "Chapter dropdown option that keeps every chapter of the open book.",
         maxLength: 24,
+      },
+      "editor.batchAudio.title": {
+        description:
+          "Title of the dialog that validates the open file's recordings, shown "
+          + "when the current choices select none. Matches the menu item that "
+          + "opens it. Beside 'Batch validate text', never the same action.",
+        maxLength: 40,
+      },
+      "editor.batchAudio.validateCountTitle": {
+        description:
+          "Title of that dialog when the current ticks will sign off at least "
+          + "one recording. A line can hold several recordings, so this counts "
+          + "recordings and not cells.",
+        maxLength: 40,
+        placeholders: {
+          count: "How many recordings this click will validate. Selects the plural form.",
+        },
+      },
+      "editor.batchAudio.includeUnsigned": {
+        description:
+          "Checkbox in the batch audio dialog when the project needs one "
+          + "signature. Checked by default. Recordings no other person has validated.",
+        maxLength: 56,
+      },
+      "editor.batchAudio.includeUnsignedHelp": {
+        description: "Help under that checkbox. Names how many recordings it covers.",
+        placeholders: {
+          count: "How many recordings nobody else has validated. Selects the plural form.",
+        },
+      },
+      "editor.batchAudio.includeSignedByOthers": {
+        description:
+          "Checkbox in the batch audio dialog when the project needs one "
+          + "signature. Checked by default. Recordings a teammate has already validated.",
+        maxLength: 60,
+      },
+      "editor.batchAudio.includeSignedByOthersHelp": {
+        description: "Help under that checkbox. Names how many recordings it covers.",
+        placeholders: {
+          count: "How many recordings someone else has validated. Selects the plural form.",
+        },
+      },
+      "editor.batchAudio.includeStillShort": {
+        description:
+          "Checkbox in the batch audio dialog when the project needs more than "
+          + "one signature. Checked by default. Recordings that do not yet have "
+          + "enough signatures, including ones a teammate has started.",
+        maxLength: 60,
+      },
+      "editor.batchAudio.includeStillShortHelp": {
+        description: "Help under that checkbox. Names how many recordings it covers.",
+        placeholders: {
+          count: "How many recordings still need a signature. Selects the plural form.",
+        },
+      },
+      "editor.batchAudio.includeEnough": {
+        description:
+          "Checkbox in the batch audio dialog when the project needs more than "
+          + "one signature. Checked by default. Recordings that already have "
+          + "enough signatures; adding yours is an extra sign-off.",
+        maxLength: 68,
+      },
+      "editor.batchAudio.includeEnoughHelp": {
+        description: "Help under that checkbox. Names how many recordings it covers.",
+        placeholders: {
+          count: "How many recordings already have enough signatures. Selects the plural form.",
+        },
+      },
+      "editor.batchAudio.generatedVoices": {
+        description:
+          "Checkbox label in the batch audio dialog for recordings made by text "
+          + "to speech instead of a person. Off unless a reviewer or project "
+          + "lead turns it on.",
+        placeholders: {
+          count: "How many generated voices the chapter or file has. Selects the plural form.",
+        },
+      },
+      "editor.batchAudio.generatedVoicesNoneHelp": {
+        description:
+          "Help under that checkbox when the chapter or file has no generated "
+          + "voices, so the box is disabled. Says what the box is for.",
+      },
+      "editor.batchAudio.generatedVoicesHelp": {
+        description: "Help under that checkbox when the reader may turn it on.",
+      },
+      "editor.batchAudio.generatedVoicesLocked": {
+        description:
+          "Help under that checkbox when the reader is a contributor and cannot "
+          + "bulk-validate generated voices.",
+      },
+      "editor.batchAudio.noRecordings": {
+        description:
+          "The line under 'Nothing to validate in GEN 1' when that chapter, or "
+          + "the whole file, has no recordings at all.",
+      },
+      "editor.batchAudio.allAlreadyValidated": {
+        description:
+          "The line under that headline when this reader has signed off every "
+          + "recording in the chapter or file.",
+        placeholders: {
+          count: "How many recordings this reader has validated. Selects the plural form.",
+        },
+      },
+      "editor.batchAudio.skip.alreadyMine": {
+        description:
+          "One item in the list under that headline: recordings this reader has "
+          + "already signed off. A fragment, not a sentence.",
+        placeholders: {
+          count: "How many recordings this reader has already validated. Selects the plural form.",
+        },
+      },
+      "editor.batchAudio.skip.ownRecording": {
+        description:
+          "One item in that list: recordings this reader made, on a project that "
+          + "does not let people validate their own. A fragment, not a sentence.",
+        placeholders: {
+          count: "How many of the recordings are this reader's own. Selects the plural form.",
+        },
+      },
+      "editor.batchAudio.skip.outOfScope": {
+        description:
+          "One item in that list: recordings outside the files or target "
+          + "languages this member is assigned to. A fragment, not a sentence.",
+        placeholders: {
+          count: "How many recordings are outside this member's assignment. Selects the plural form.",
+        },
+      },
+      "editor.batchAudio.skip.notAllowed": {
+        description:
+          "One item in that list: recordings the project's role or named-validator "
+          + "settings stop this reader from validating. A fragment, not a sentence.",
+        placeholders: {
+          count: "How many recordings the project settings keep from this reader. Selects the plural form.",
+        },
       },
       "editor.batchBooks.section": {
         description:

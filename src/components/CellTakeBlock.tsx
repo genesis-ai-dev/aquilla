@@ -60,6 +60,7 @@ import type { ProjectRecord } from "@/lib/parsers/types"
 import type { CodexCell, WordTiming } from "@/lib/codex-editor/types"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { AudioValidationControl } from "./cell/AudioValidationControl"
+import { namedCellRef } from "@/lib/cell-named-ref"
 import { PiecesApproved } from "./audio/PiecesApproved"
 import { useAudioValidation } from "@/hooks/useAudioValidation"
 import { hasOwnRecordingLeft, removeTake, removeWholeTake, renameTake, renameWholeTake } from "@/lib/audio/take-actions"
@@ -157,6 +158,10 @@ export interface CellTakeBlockProps {
    * Offered on a person's take only. Absent hides it.
    */
   onTrainFromTake?: () => void
+  /** The line's name as its row reads it ("GEN 1:1", "row 4"): what a
+   *  screen reader hears on the approve check, for a holder with no name of
+   *  its own. */
+  cellRef?: string
 }
 
 type BadgeProps = React.ComponentProps<typeof CellTranscribeBadge>
@@ -221,6 +226,7 @@ function CellTakeBlockView({
   pieces,
   takesHistory,
   onTrainFromTake,
+  cellRef,
 }: CellTakeBlockProps & { controller: UseCellAudioResult }) {
   const { t, locale } = useI18n()
   const transcriptPreviewRef = useRef<HTMLDivElement | null>(null)
@@ -229,6 +235,7 @@ function CellTakeBlockView({
 
   const selectedAudioId = audioId ?? owner.selectedAudioId ?? undefined
   const attachment = selectedAudioId ? owner.attachments?.[selectedAudioId] : undefined
+  const lineRefFor = namedCellRef(owner) ?? cellRef ?? owner.id
   // AQU-490. This block shows ONE take, so the control gets one — but built
   // through the same adapter the gutter uses, so the project's role floor,
   // allowlist and self-validation rule all apply identically here.
@@ -645,7 +652,9 @@ function CellTakeBlockView({
         {validationTakes.length > 0 && (
           <span data-testid="cell-take-validation" className="flex items-center">
             <AudioValidationControl
-              cellRef={owner.context?.trim() || owner.id}
+              // The line's name, never its internal id (what a screen
+              // reader hears): the holder's own reference, else the row's.
+              cellRef={lineRefFor}
               takes={validationTakes}
               currentUsername={username}
               validationRequirement={audioValidation.validationRequirement}
@@ -814,6 +823,7 @@ function CellTakeBlockView({
         // choosing stays with the whole take.
         <TakesStrip
           variant="pieces"
+          cellRef={lineRefFor}
           projectId={project.id}
           project={project}
           fileId={owner.fileId}

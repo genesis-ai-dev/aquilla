@@ -56,6 +56,44 @@ describe("ViolationToast", () => {
     )
   })
 
+  // AQU-2942: the card is a fixed 24rem and its content box is
+  // `overflow-hidden`, so anything wider than the column is clipped off the
+  // card's right edge rather than scrolled — unreadable, and unreachable when
+  // the clipped part is the control that opens the rule's AI fix options. A
+  // rule name is raw user content (a term base headword), so it carries no
+  // break opportunity to rely on. happy-dom has no layout engine, so the
+  // containment is asserted the way `EditorTable.cellWidth.test.tsx` asserts
+  // the editor's: on the properties that produce it.
+  it("keeps a long unbreakable term inside the card instead of clipping it", async () => {
+    renderToast({ ruleName: "Term: lucrodesonestoganhoilicitoproveitoindevido" })
+
+    const title = await screen.findByText("Term: lucrodesonestoganhoilicitoproveitoindevido")
+    // The rule name IS the control that opens the rule, so it must wrap with
+    // the card rather than keep its own max-content width: a shrink-to-fit
+    // inline-block is sized by its longest unbreakable word, and `break-words`
+    // alone does not shrink that intrinsic width.
+    expect(title.tagName).toBe("BUTTON")
+    expect(title.className).toContain("block")
+    expect(title.className).toContain("w-full")
+    expect(title.className).toContain("break-words")
+
+    // And the column it sits in must be allowed to shrink to the card. A
+    // flex/grid item's `min-width: auto` would otherwise hold the intrinsic
+    // width open and the break would never happen.
+    const titleSlot = document.querySelector('[data-slot="toast-title"]')
+    expect(titleSlot?.className).toContain("min-w-0")
+    expect(titleSlot?.className).toContain("break-words")
+
+    // The reason line names the term and its rendering verbatim too.
+    const description = document.querySelector('[data-slot="toast-description"]')
+    expect(description?.className).toContain("min-w-0")
+    expect(description?.className).toContain("break-words")
+
+    // The card's own actions stay where they are — the fix is containment,
+    // not a different card.
+    expect(screen.getByRole("button", { name: /waive/i })).toBeInTheDocument()
+  })
+
   it("remains open when React replays effects in StrictMode", async () => {
     render(
       <StrictMode>

@@ -1,6 +1,0 @@
-﻿shared 605 ms
-swap 2509 ms; verses 4176; chapters 171
-{"study":4141,"bible":4164,"export":4164} issues 0
-shared 633 ms
-swap 1138 ms; verses 3779; chapters 89
-{"study":3757,"bible":3771,"export":3771} issues 0

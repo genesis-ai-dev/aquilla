@@ -861,6 +861,40 @@ describe("flushOutboxBatch", () => {
     expect(listener).toHaveBeenCalledTimes(1)
   })
 
+  // WHY: on desktop the offline adapter announces a rescued copy's loss once
+  // its winner is in the local copy; announced here first, the editor re-read
+  // the still-protected pre-offline row and chained on it (review of #2402).
+  it("leaves the stale notice for a copy rescued from the offline queue to the offline adapter", async () => {
+    markRescuedFromOfflineQueue([{ id: "e1", projectId: "proj" }])
+    try {
+      await enqueueOutboxEvent(makeEvent("e1", "f1"))
+      await enqueueOutboxEvent(makeEvent("e2", "f1"))
+      const fetchMock = vi.fn().mockResolvedValue(
+        jsonResponse({
+          accepted: [{ id: "e1" }, { id: "e2" }],
+          rejected: [],
+          stale: [{ id: "e1", fileId: "f1", cellId: "c1" }, { id: "e2", fileId: "f1", cellId: "c2" }],
+        }),
+      )
+      const onStaleSiblings = vi.fn()
+      const listener = vi.fn()
+      const unsub = subscribeStaleSiblings(listener)
+      try {
+        await flushOutboxBatch({ getTokenForFile: TOKEN_FN, fetchImpl: fetchMock as unknown as typeof fetch, onStaleSiblings })
+      } finally {
+        unsub()
+      }
+      expect(listener).toHaveBeenCalledWith([{ id: "e2", fileId: "f1", cellId: "c2" }])
+      // The toast still hears of both.
+      expect(onStaleSiblings).toHaveBeenCalledWith([
+        { id: "e1", fileId: "f1", cellId: "c1" },
+        { id: "e2", fileId: "f1", cellId: "c2" },
+      ])
+    } finally {
+      forgetStallRescueForTests()
+    }
+  })
+
   it("serializes concurrent callers per tab: the same pending rows are POSTed once, not twice", async () => {
     await enqueueOutboxEvent(makeEvent("e1", "f1"))
     await enqueueOutboxEvent(makeEvent("e2", "f1"))

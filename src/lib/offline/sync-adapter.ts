@@ -49,12 +49,10 @@ import {
 import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
 import { anyRescuedFromOfflineQueue, isRescuedFromOfflineQueue } from "@/lib/sync/offline-stall-rescue"
 import type { OutboxEventKind, OutboxPayloadFor, OutboxRawEvent } from "@/lib/sync/outbox-types"
-import type { CellRow } from "@/lib/sync/cells-read-types"
 import { dependencyIds, orderDependenciesFirst } from "@/lib/sync/dependency-order"
-import { notifyStaleSiblings } from "@/lib/sync/stale-siblings"
 import { cellRowId, events, localLaneKey, tables, type schema } from "./schema"
-import { markConflict } from "./conflicts"
-import { catchUpProject, heldByQueuedWrites, heldKey, landCellRows, sameAsLocal, toCellSyncedArgs, type CatchUpDeps } from "./catch-up"
+import { catchUpProject, sameAsLocal, toCellSyncedArgs, type CatchUpDeps } from "./catch-up"
+import { createStaleLosers } from "./stale-losers"
 import { markProjectAvailable, withAccessTracking } from "./project-access"
 import { desktopConnectivity, type ConnectivitySource } from "./connectivity"
 import { createRescuedRows, indexedDbOutbox, type RescueOutbox } from "./rescued-rows"
@@ -63,30 +61,6 @@ export type { RescueOutbox } from "./rescued-rows"
 
 /** Events per POST. sync-worker refuses more than 500 (413); a week offline can queue thousands. */
 export const MAX_FLUSH_BATCH = 200
-
-/** Cell ids per targeted read; sync-worker refuses more than 100 (cells-read-route.ts). */
-const CELL_READ_CHUNK = 100
-
-/** Per targeted read of stale writes' winners; past it the background pull lands them. */
-const LAND_WINNERS_TIMEOUT_MS = 15_000
-
-/**
- * Rows per page of a targeted read — sync-worker's maximum. Its default (500)
- * pages a 100-cell read of a project with several lanes, and a cell missing
- * from the rows reads as deleted to `landCellRows`; `nextCursor` is followed
- * regardless.
- */
-const CELL_READ_LIMIT = 2_000
-
-/** A queued write the server logged stale; `payload` names its lane. */
-interface StaleWrite {
-  id?: string
-  fileId: string | null
-  cellId: string | null
-  payload: unknown
-  /** The head the write chained on; a local row past it means the winner landed. */
-  parentId?: string | null
-}
 
 /** Matches buildProjectAwareMinter's signature (src/lib/sync/cqrs-bridge.ts) —
  *  callers typically pass that function directly. */
@@ -197,16 +171,26 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
   const frameCoalesceMs = options.frameCoalesceMs ?? 100
   // Rows rescued into IndexedDB when the leader stalled (rescued-rows.ts).
   const outbox = options.outbox ?? indexedDbOutbox
+  let closed = false
+  // Queued writes the server logged stale (stale-losers.ts).
+  const staleLosers = createStaleLosers({
+    projectId,
+    store,
+    mintToken,
+    baseUrl,
+    fetchFn,
+    isClosed: () => closed,
+    catchUpNow: () => catchUpNow(),
+  })
   const rescuedRows = createRescuedRows(store, projectId, outbox, (rows) => {
-    for (const row of rows) markRowConflict(row)
-    void announceStale(rows)
+    for (const row of rows) staleLosers.markConflict(row)
+    void staleLosers.announce(rows)
   })
 
   const connectivity = options.connectivity ?? desktopConnectivity
   // Unknown (no probe yet, or web) counts as online: try, and let a failure back off.
   const isOffline = (): boolean => connectivity.current() === false
 
-  let closed = false
   let flushInFlight = false
   let flushTimer: ReturnType<typeof setTimeout> | null = null
   let flushRetryDelay = minFlushRetryMs
@@ -265,229 +249,6 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
   }
 
   /**
-   * AQU-1614: the local lane key of the target row a queued write belongs to.
-   * The queued payload carries the lane TAG, so prefer the lane key of the
-   * local row already standing in that lane (which may be keyed by `lanes.id`
-   * once AQU-1616's backfill has run) and fall back to the tag key.
-   */
-  function queuedTargetLaneKey(fileId: string, cellId: string, payload: unknown): string {
-    const tag = (payload as { targetLang?: unknown } | null | undefined)?.targetLang
-    const targetLang = typeof tag === "string" ? tag : ""
-    const existing = store.query(
-      tables.cells.select().where({ projectId, fileId, cellId, side: "target", targetLang }).first(),
-    )
-    return existing?.laneKey ?? localLaneKey(null, targetLang)
-  }
-
-  /** A queued write the server logged stale: badge its cell (conflicts.ts). */
-  function markRowConflict(row: { id?: string; kind?: string; fileId: string | null; cellId: string | null; payload: unknown }): void {
-    if (!row.fileId || !row.cellId) return
-    // The offline text goes with the conflict: once the catch-up lands the
-    // winner, the badge (and the History drawer it opens) is how the user
-    // gets back to it.
-    const payload = row.payload as { value?: unknown; targetLang?: unknown } | null
-    const value = payload?.value
-    // Cell ids are UUIDs; the toast names lines by the reference people know.
-    const ref = store.query(
-      tables.cells.select("canonicalRef").where({ projectId, fileId: row.fileId, cellId: row.cellId }),
-    ).find((canonicalRef) => !!canonicalRef) ?? null
-    markConflict(
-      cellRowId(projectId, row.fileId, row.cellId, "target", queuedTargetLaneKey(row.fileId, row.cellId, row.payload)),
-      {
-        projectId,
-        fileId: row.fileId,
-        cellId: row.cellId,
-        // The lane the edit was made in, so the badge shows in that lane only.
-        targetLang: typeof payload?.targetLang === "string" ? payload.targetLang : "",
-        label: ref,
-        ...(row.id ? { eventId: row.id } : {}),
-        value: row.kind === "target.cell.commit" && typeof value === "string" ? value : null,
-      },
-    )
-  }
-
-  /**
-   * Queued writes the server logged stale, now out of the queue: the editor
-   * drops the losing text and forgets it as the cell's pending head
-   * (ProjectWorkspace's subscribeStaleSiblings) — otherwise every later edit
-   * to the cell chains on the loser and is logged stale too.
-   *
-   * The winner lands in the local copy FIRST. The editor re-reads the cell
-   * from this copy (useCells' revalidateCell reads the local store on
-   * desktop), and a queued write never touched the copy's row: told before
-   * the winner landed, it found the row as it stood before going offline,
-   * showed that older text, and chained the next edit on its head — which
-   * the server logged stale again. A targeted read is one request; the full
-   * pull is the fallback when it fails, since it lands the winner too.
-   *
-   * A cell that still has a write queued in the same lane is left out: the
-   * landing skipped it, so the copy still holds the old row, and that queued
-   * write is the editor's newer pending head — dropping it would wipe text
-   * typed after the loser. It comes back stale in its turn (it chains on the
-   * loser) and is announced then.
-   *
-   * The fallback pull runs in the background: after a month offline it can
-   * take minutes, and the queue must keep moving meanwhile.
-   */
-  async function announceStale(
-    rows: readonly StaleWrite[],
-    known?: { fileId: string; token: string },
-  ): Promise<void> {
-    const writes = rows.filter((row): row is StaleWrite & { id: string } => !!row.id)
-    if (writes.length === 0) return
-    let landed = false
-    try {
-      landed = await landWinners(writes, known)
-    } catch (err) {
-      console.warn(`[offline] could not read the cells whose offline edits lost in project ${projectId}`, err)
-    }
-    if (landed) {
-      notifyLanded(writes)
-      return
-    }
-    // Told only once the winner is in the local copy — after a pull that
-    // succeeded, or sooner if a live frame brought it: told before, the editor
-    // would drop its pending head, re-read the pre-offline row and chain the
-    // next edit on the loser again.
-    for (const write of writes) unlandedLosers.set(write.id, write)
-    releaseLandedLosers()
-    void catchUpNow()
-  }
-
-  /** Whether the copy's row for `write`'s cell and lane has moved past the head it chained on. */
-  function winnerLanded(write: StaleWrite & { id: string }): boolean {
-    if (!write.fileId || !write.cellId || write.parentId === undefined) return false
-    const lane = write.payload as { laneId?: unknown; targetLang?: unknown } | null
-    const laneKey = localLaneKey(
-      typeof lane?.laneId === "string" ? lane.laneId : null,
-      typeof lane?.targetLang === "string" ? lane.targetLang : "",
-    )
-    const head = store.query(
-      tables.cells
-        .select("eventId")
-        .where({ projectId, fileId: write.fileId, cellId: write.cellId, side: "target", laneKey })
-        .first(),
-    )
-    return head != null && head !== write.parentId && head !== write.id
-  }
-
-  /** Announces the unlanded losers whose winner reached the copy some other way (a live frame). */
-  function releaseLandedLosers(): void {
-    if (unlandedLosers.size === 0 || closed) return
-    const landed = [...unlandedLosers.values()].filter(winnerLanded)
-    if (landed.length === 0) return
-    for (const write of landed) unlandedLosers.delete(write.id)
-    notifyLanded(landed)
-  }
-
-  /**
-   * Losers not yet announced, by queued write id:
-   *  - `unlandedLosers`: the targeted read failed; the next pull that
-   *    succeeds lands their winners and announces them.
-   *  - `heldLosers`: a write still queued in the same cell and lane kept the
-   *    winner from landing. Announced (after a fresh read) once that lane's
-   *    queue drains — the queued write may be accepted rather than come back
-   *    stale (a validation never does), and nothing else would announce them.
-   */
-  const unlandedLosers = new Map<string, StaleWrite & { id: string }>()
-  const heldLosers = new Map<string, StaleWrite & { id: string; fileId: string; cellId: string }>()
-
-  function releaseDrainedLosers(): void {
-    if (heldLosers.size === 0 || closed) return
-    const byFile = new Map<string, (StaleWrite & { id: string; fileId: string; cellId: string })[]>()
-    for (const write of heldLosers.values()) {
-      const group = byFile.get(write.fileId)
-      if (group) group.push(write)
-      else byFile.set(write.fileId, [write])
-    }
-    const drained: (StaleWrite & { id: string })[] = []
-    for (const [fileId, group] of byFile) {
-      const held = heldByQueuedWrites(store, projectId, fileId, group)
-      for (const write of group) {
-        if (held.has(heldKey(write.cellId, write.payload))) continue
-        heldLosers.delete(write.id)
-        drained.push(write)
-      }
-    }
-    if (drained.length > 0) void announceStale(drained)
-  }
-
-  /** `notifyStaleSiblings` for the writes whose winner the copy now shows. */
-  function notifyLanded(writes: readonly (StaleWrite & { id: string })[]): void {
-    if (closed) return
-    type Located = StaleWrite & { id: string; fileId: string; cellId: string }
-    const byFile = new Map<string, Located[]>()
-    for (const write of writes) {
-      if (!write.fileId || !write.cellId) continue
-      const located: Located = { ...write, fileId: write.fileId, cellId: write.cellId }
-      const group = byFile.get(located.fileId)
-      if (group) group.push(located)
-      else byFile.set(located.fileId, [located])
-    }
-    const entries: { id: string; fileId: string | null; cellId: string | null }[] = []
-    for (const [fileId, group] of byFile) {
-      const held = heldByQueuedWrites(store, projectId, fileId, group)
-      for (const write of group) {
-        if (held.has(heldKey(write.cellId, write.payload))) {
-          heldLosers.set(write.id, write)
-          continue
-        }
-        entries.push({ id: write.id, fileId, cellId: write.cellId })
-      }
-    }
-    notifyStaleSiblings(entries)
-  }
-
-  /** The server's current rows for these cells, into the local copy (catch-up.ts's landCellRows). */
-  async function landWinners(
-    entries: readonly { fileId: string | null; cellId: string | null }[],
-    known?: { fileId: string; token: string },
-  ): Promise<boolean> {
-    const byFile = new Map<string, Set<string>>()
-    for (const { fileId, cellId } of entries) {
-      if (!fileId || !cellId) continue
-      const cells = byFile.get(fileId)
-      if (cells) cells.add(cellId)
-      else byFile.set(fileId, new Set([cellId]))
-    }
-    for (const [fileId, cellSet] of byFile) {
-      const token = known?.fileId === fileId ? known.token : (await mintToken(projectId, fileId)).token
-      if (!token || closed) return false
-      const cellIds = [...cellSet]
-      const rows: CellRow[] = []
-      for (let i = 0; i < cellIds.length; i += CELL_READ_CHUNK) {
-        const chunk = cellIds.slice(i, i + CELL_READ_CHUNK).join(",")
-        // Bounded: the flush awaits this, and a hung read would stall the queue.
-        // One deadline per chunk, its pages included.
-        const abort = new AbortController()
-        const timer = setTimeout(() => abort.abort(), LAND_WINNERS_TIMEOUT_MS)
-        try {
-          let cursor: string | null = null
-          do {
-            const params = new URLSearchParams({ cellIds: chunk, limit: String(CELL_READ_LIMIT) })
-            if (cursor !== null) params.set("cursor", cursor)
-            const res = await fetchFn(
-              `${baseUrl}/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/cells?${params}`,
-              { headers: { Authorization: `Bearer ${token}` }, signal: abort.signal },
-            )
-            if (!res.ok) return false
-            const body = (await res.json()) as { cells?: unknown; nextCursor?: unknown }
-            if (!Array.isArray(body.cells)) return false
-            rows.push(...(body.cells as CellRow[]))
-            // A cell left on an unread page would be removed as deleted.
-            cursor = typeof body.nextCursor === "string" && body.nextCursor !== "" ? body.nextCursor : null
-          } while (cursor !== null)
-        } finally {
-          clearTimeout(timer)
-        }
-      }
-      if (closed) return false
-      landCellRows(store, projectId, fileId, cellIds, rows)
-    }
-    return true
-  }
-
-  /**
    * Whether any frame reports a change its rows don't carry, which a catch-up
    * then fetches (dropped, it left the local copy stale until the next
    * reconnect):
@@ -534,7 +295,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       ...syncedRowsEvents(frames),
     ]
     if (toCommit.length > 0) store.commit(...toCommit)
-    releaseLandedLosers()
+    staleLosers.releaseLanded()
     // Resolved writes count as uploads, as they do from the flush response.
     if (dequeued.length > 0) recordOfflineUpload(projectId)
     // After the dequeue commit, so the catch-up no longer protects those cells.
@@ -553,8 +314,8 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       const queued = store.query(tables.eventQueue.select().where({ id: msg.id }).first())
       if (!queued) return
       store.commit(events.eventDequeued({ id: msg.id }))
-      markRowConflict(queued)
-      void announceStale([queued])
+      staleLosers.markConflict(queued)
+      void staleLosers.announce([queued])
     }
   }
 
@@ -708,7 +469,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
         dequeued.push(id)
         const row = rowById.get(id)
         if (row) {
-          markRowConflict(row)
+          staleLosers.markConflict(row)
           staleRows.push(row)
         }
         continue
@@ -751,14 +512,14 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       ...syncedRowsEvents([...buffered.frames, ...frames]),
     ]
     if (toCommit.length > 0) store.commit(...toCommit)
-    releaseLandedLosers()
+    staleLosers.releaseLanded()
     if (accepted > 0) recordOfflineUpload(projectId)
     if (needsCatchUp([...buffered.frames, ...frames])) void catchUpNow()
     // After the dequeue commit: landing the winners must no longer treat
     // these cells as protected by a queued edit. Awaited, so the next batch
     // goes up only once the editor has dropped the losing heads — unless the
     // targeted read fails, when the pull that lands them runs in the background.
-    if (staleRows.length > 0) await announceStale(staleRows, { fileId, token: mint.token })
+    if (staleRows.length > 0) await staleLosers.announce(staleRows, { fileId, token: mint.token })
     return "ok"
   }
 
@@ -835,6 +596,9 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
   /** Whether the pull completed, so the local copy is level with the server. */
   async function runCatchUp(): Promise<boolean> {
     if (closed) return false
+    // Before anything is read: a loser dequeued after this may sit in a file
+    // the pull reads first, with its lane still protected.
+    const losers = staleLosers.beforePull()
     const token = await getToken()
     if (!token || closed) return false
     try {
@@ -842,16 +606,11 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
     } catch (err) {
       // Best-effort: the next reconnect retries. Reads stay on the local copy.
       console.warn(`[offline] catch-up failed for project ${projectId}`, err)
-      releaseLandedLosers()
+      staleLosers.releaseLanded()
       return false
     }
     // The winners of stale writes whose targeted read failed are now local.
-    // A lane with a write still queued was skipped; notifyLanded holds those.
-    if (unlandedLosers.size > 0 && !closed) {
-      const writes = [...unlandedLosers.values()]
-      unlandedLosers.clear()
-      notifyLanded(writes)
-    }
+    staleLosers.pullLanded(losers)
     return true
   }
 
@@ -882,7 +641,7 @@ export function createOfflineSyncAdapter(options: OfflineSyncAdapterOptions): Of
       // Also while a flush runs: a rescued row it held returning to pending
       // is what lets the row be released.
       rescuedRows.release()
-      releaseDrainedLosers()
+      staleLosers.releaseDrained()
       if (flushInFlight) return
       armFlush(flushDebounceMs)
     },

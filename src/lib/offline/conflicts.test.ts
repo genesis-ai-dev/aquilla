@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest"
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { act, renderHook } from "@testing-library/react"
 import {
   resetClientLocalStorageOwnerForTests,
@@ -112,6 +112,31 @@ describe("persistence and details", () => {
     markConflict("k1", { projectId: "p", fileId: "f", cellId: "c", value: "x" })
     expect(conflictForCell(getConflictDetails(), "p", "f", "c", "")?.key).toBe("k1")
     expect(conflictForCell(getConflictDetails(), "p", "f", "c", "fr")?.key).toBe("k1")
+  })
+})
+
+describe("a long backlog", () => {
+  // WHY: past 1,000 the oldest entries used to vanish silently, and with them
+  // the user's only pointer back to those lost edits (review of #2402). Their
+  // text goes to bound storage; the badge, which opens the history holding
+  // the stale branch, stays.
+  it("keeps every badge past the text cap, dropping only the oldest entries' text", () => {
+    let now = 1_000
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 1))
+    try {
+      for (let i = 0; i < 1_200; i++) {
+        markConflict(`k${i}`, { projectId: "p", fileId: "f", cellId: `c${i}`, eventId: `e${i}`, value: `text ${i}` })
+      }
+    } finally {
+      clock.mockRestore()
+    }
+    const all = getConflictDetails()
+    expect(all.size).toBe(1_200)
+    expect(all.get("k0")?.value).toBeNull()
+    expect(all.get("k199")?.value).toBeNull()
+    expect(all.get("k200")?.value).toBe("text 200")
+    expect(all.get("k1199")?.value).toBe("text 1199")
+    expect(conflictForCell(all, "p", "f", "c0", "")?.key).toBe("k0")
   })
 })
 

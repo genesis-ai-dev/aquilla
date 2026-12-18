@@ -10,7 +10,8 @@
  * That is why it is persisted (localStorage) and carries the offline text:
  * a month of offline work can come back with dozens of these, and an app
  * restart or a dismissed toast must not leave the user unable to find them.
- * An entry goes only when the user dismisses that cell's badge.
+ * An entry goes only when the user dismisses that cell's badge (or, past
+ * MAX_ENTRIES, when it is among the oldest of a pathological backlog).
  *
  * The list holds the user's own translation text, so it lives behind the
  * account boundary (src/lib/frontier/client-local-storage.ts): each account
@@ -57,8 +58,15 @@ export interface ConflictDetails {
 /** Unscoped key an unreleased build of this module wrote; removed on sight. */
 const LEGACY_STORAGE_KEY = "aquilla:offline-conflicts:v1"
 const STORAGE_KEY = "aquilla:offline-conflicts:v2"
-/** Keeps a pathological backlog from filling localStorage; newest are kept. */
-const MAX_ENTRIES = 1_000
+/**
+ * Keeps a pathological backlog from filling localStorage. Past
+ * MAX_ENTRIES_WITH_TEXT the oldest entries give up their stored text but keep
+ * their badge — it still opens the line's history, where the server's stale
+ * branch holds the text — so a long offline stretch loses no pointer. Only
+ * past MAX_ENTRIES do the oldest badges go.
+ */
+const MAX_ENTRIES_WITH_TEXT = 1_000
+const MAX_ENTRIES = 5_000
 
 type Listener = () => void
 const listeners = new Set<Listener>()
@@ -131,9 +139,11 @@ function persist(): void {
 }
 
 function commit(next: Map<string, OfflineConflict>): void {
-  if (next.size > MAX_ENTRIES) {
-    const newest = [...next.values()].sort((a, b) => a.at - b.at).slice(-MAX_ENTRIES)
-    next = new Map(newest.map((e) => [e.key, e]))
+  if (next.size > MAX_ENTRIES_WITH_TEXT) {
+    const newestFirst = [...next.values()].sort((a, b) => b.at - a.at).slice(0, MAX_ENTRIES)
+    next = new Map(
+      newestFirst.map((e, i) => [e.key, i < MAX_ENTRIES_WITH_TEXT || e.value === null ? e : { ...e, value: null }]),
+    )
   }
   entries = next
   keys = new Set(next.keys())
@@ -186,6 +196,27 @@ export function getConflictDetails(): ReadonlyMap<string, OfflineConflict> {
   return entries
 }
 
+function cellIndexKey(projectId: string | null, cellId: string | null): string {
+  return `${projectId ?? ""}|${cellId ?? ""}`
+}
+
+/** Snapshots are immutable (see `entries`), so one index per snapshot. */
+const cellIndexes = new WeakMap<ReadonlyMap<string, OfflineConflict>, Map<string, OfflineConflict[]>>()
+
+function indexByCell(all: ReadonlyMap<string, OfflineConflict>): Map<string, OfflineConflict[]> {
+  let index = cellIndexes.get(all)
+  if (index) return index
+  index = new Map()
+  for (const entry of all.values()) {
+    const key = cellIndexKey(entry.projectId, entry.cellId)
+    const list = index.get(key)
+    if (list) list.push(entry)
+    else index.set(key, [entry])
+  }
+  cellIndexes.set(all, index)
+  return index
+}
+
 /**
  * The conflict standing on a cell in the lane being shown, if one does. An
  * entry whose lane is unknown shows in every lane rather than in none.
@@ -197,8 +228,9 @@ export function conflictForCell(
   cellId: string,
   targetLang: string,
 ): OfflineConflict | undefined {
-  for (const entry of all.values()) {
-    if (entry.projectId !== projectId || entry.cellId !== cellId) continue
+  // Every editor row asks on each render; the index keeps that to the cell's
+  // own entries instead of the whole list.
+  for (const entry of indexByCell(all).get(cellIndexKey(projectId, cellId)) ?? []) {
     if (fileId && entry.fileId !== fileId) continue
     if (entry.targetLang != null && entry.targetLang !== targetLang) continue
     return entry

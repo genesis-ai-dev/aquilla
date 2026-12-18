@@ -612,6 +612,83 @@ describe("flushNow", () => {
       vi.mocked(catchUpProject).mockImplementation(async () => ({ filesChecked: 0, rowsChanged: 0 }) as Awaited<ReturnType<typeof catchUpProject>>)
     })
 
+    // WHY: a pull already running when the loser left the queue may have read
+    // its file while the loser still protected the lane, and so never landed
+    // the winner; announcing on its success showed the pre-offline row
+    // (review of #2402). Only a pull that began after the dequeue may announce.
+    it("doesn't let a pull that began before the loss announce it", async () => {
+      seedStaleCell()
+      const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) =>
+        init?.method === "POST" ? staleResponse() : new Response("boom", { status: 503 }))
+      let finishFirstPull: () => void = () => {}
+      vi.mocked(catchUpProject)
+        .mockImplementationOnce(() => new Promise((resolve) => {
+          finishFirstPull = () => resolve({ filesChecked: 0, rowsChanged: 0 } as Awaited<ReturnType<typeof catchUpProject>>)
+        }))
+        .mockImplementation(async () => ({ filesChecked: 0, rowsChanged: 0 }) as Awaited<ReturnType<typeof catchUpProject>>)
+      const adapter = createOfflineSyncAdapter({
+        projectId: "proj1", store, mintToken: okMint, baseUrl: "https://sync.example.com",
+        webSocketCtor: FakeWsCtor, fetchImpl: fetchImpl as unknown as typeof fetch,
+      })
+      await drainMicrotasks()
+      vi.mocked(catchUpProject).mockClear()
+
+      const pullsAtNotice: number[] = []
+      const unsubscribe = subscribeStaleSiblings(() => pullsAtNotice.push(vi.mocked(catchUpProject).mock.calls.length))
+      const firstPull = adapter.catchUpNow()
+      await waitFor(() => vi.mocked(catchUpProject).mock.calls.length === 1)
+      await adapter.flushNow()
+      finishFirstPull()
+      await firstPull
+      await waitFor(() => pullsAtNotice.length > 0)
+      // Announced by the follow-up pull, not the one already running.
+      expect(pullsAtNotice).toEqual([2])
+      unsubscribe()
+      adapter.close()
+    })
+
+    // WHY: a live frame landing while the targeted read was out was then
+    // overwritten by the read's older rows; the editor showed stale text and
+    // chained the next edit on it (review of #2402).
+    it("doesn't overwrite a newer row a live frame landed while the read was out", async () => {
+      seedStaleCell()
+      const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method === "POST") return staleResponse()
+        FakeWebSocket.instances[0].receive({
+          t: "event.applied", id: "w2", kind: "target.cell.commit", project: "proj1", file: "file1",
+          rows: [{
+            cellId: "GEN 1:1", side: "target", targetLang: "", value: "newer, from a peer", valueHtml: null,
+            eventId: "w2", sourceEventId: null, validated: false, aiDrafted: false, sequenceIndex: 0,
+            canonicalRef: "GEN 1:1",
+          }],
+        })
+        await landFrames()
+        return new Response(JSON.stringify({
+          cells: [{
+            cellId: "GEN 1:1", side: "target", targetLang: "", value: "theirs, online", valueHtml: null,
+            eventId: "w1", sourceEventId: null, validated: false, aiDrafted: false, sequenceIndex: 0,
+            canonicalRef: "GEN 1:1",
+          }],
+        }), { status: 200 })
+      })
+      const adapter = createOfflineSyncAdapter({
+        projectId: "proj1", store, mintToken: okMint, baseUrl: "https://sync.example.com",
+        webSocketCtor: FakeWsCtor, fetchImpl: fetchImpl as unknown as typeof fetch, frameCoalesceMs: 0,
+      })
+      await drainMicrotasks()
+      FakeWebSocket.instances[0].open()
+
+      const heard: unknown[] = []
+      const unsubscribe = subscribeStaleSiblings((entries) => heard.push(...entries))
+      await adapter.flushNow()
+      await waitFor(() => heard.length > 0)
+
+      expect(targetRow()).toMatchObject({ value: "newer, from a peer", eventId: "w2" })
+      expect(heard).toEqual([{ id: "q1", fileId: "file1", cellId: "GEN 1:1" }])
+      unsubscribe()
+      adapter.close()
+    })
+
     // WHY: a queued validation holds the lane but is accepted, never stale,
     // so nothing announced the loser it held back (review of #2402).
     it("announces a held cell once the write holding it leaves the queue", async () => {
@@ -1029,6 +1106,66 @@ describe("flush triggering", () => {
     } finally {
       adapter.close()
       forgetStallRescueForTests()
+    }
+  })
+
+  // WHY: rescued rows were read back without the head they chained on, so a
+  // live frame bringing the winner never released them; the editor kept the
+  // losing pending head until a full pull (review of #2402).
+  it("announces a rescued stale row as soon as a live frame lands its winner", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
+    queueCommit("q1")
+    holdJournalUntilPersisted([{ id: "q1", event: { projectId: "proj1" } } as OutboxRecord], () => () => {}, () => {}, () => {})
+    expect(await rescueUnpersistedOfflineWrites(async () => {})).toBe(true)
+
+    const inOutbox = new Set(["q1"])
+    const listeners = new Set<() => void>()
+    const outbox = {
+      has: vi.fn(async (ids: readonly string[]) => new Set(ids.filter((id) => inOutbox.has(id)))),
+      subscribe: (cb: () => void) => {
+        listeners.add(cb)
+        return () => listeners.delete(cb)
+      },
+    }
+    // The targeted read fails and so does every pull: only the frame can land the winner.
+    const fetchImpl = vi.fn(async () => new Response("boom", { status: 503 }))
+    vi.mocked(catchUpProject).mockRejectedValue(new Error("offline again"))
+    const adapter = createOfflineSyncAdapter({
+      projectId: "proj1", store, mintToken: okMint, baseUrl: "https://sync.example.com",
+      webSocketCtor: FakeWsCtor, fetchImpl: fetchImpl as unknown as typeof fetch,
+      flushDebounceMs: 1, frameCoalesceMs: 0, outbox,
+    })
+    const heard: unknown[] = []
+    const unsubscribe = subscribeStaleSiblings((entries) => heard.push(...entries))
+    try {
+      await waitFor(() => FakeWebSocket.instances.length > 0)
+      const ws = FakeWebSocket.instances[0]
+      ws.open()
+      await waitFor(() => outbox.has.mock.calls.length > 0)
+      noteRescuedOutcomes({ stale: ["q1"], refused: [] })
+      inOutbox.delete("q1")
+      for (const cb of listeners) cb()
+      await waitFor(() => !isRescuedFromOfflineQueue("q1"))
+      await waitFor(() => vi.mocked(catchUpProject).mock.calls.length > 0)
+      await landFrames()
+      expect(heard).toEqual([])
+
+      ws.receive({
+        t: "event.applied", id: "w1", kind: "target.cell.commit", project: "proj1", file: "file1",
+        rows: [{
+          cellId: "GEN 1:1", side: "target", targetLang: "", value: "theirs, online", valueHtml: null,
+          eventId: "w1", sourceEventId: null, validated: false, aiDrafted: false, sequenceIndex: 0,
+          canonicalRef: "GEN 1:1",
+        }],
+      })
+      await waitFor(() => heard.length > 0)
+      expect(heard).toEqual([{ id: "q1", fileId: "file1", cellId: "GEN 1:1" }])
+    } finally {
+      unsubscribe()
+      adapter.close()
+      forgetStallRescueForTests()
+      vi.mocked(catchUpProject).mockImplementation(async () => ({ filesChecked: 0, rowsChanged: 0 }) as Awaited<ReturnType<typeof catchUpProject>>)
     }
   })
 

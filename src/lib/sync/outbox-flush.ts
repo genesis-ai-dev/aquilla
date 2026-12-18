@@ -21,7 +21,7 @@ import { orderDependenciesFirst } from "./dependency-order"
 import { notifyStaleSiblings, subscribeStaleSiblings, type StaleSiblingEntry } from "./stale-siblings"
 
 export type { StaleSiblingEntry }
-import { noteRescuedOutcomes } from "./offline-stall-rescue"
+import { isRescuedFromOfflineQueue, noteRescuedOutcomes } from "./offline-stall-rescue"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { syncWorkerHttpOrigin } from "./sync-worker-url"
 import { parseAppliedEventFrame } from "./ws-reconciler"
@@ -811,7 +811,11 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
       // caller can deep-link to the affected cells.
       if (shouldSurface()) {
         deps.onStaleSiblings?.(body.stale)
-        notifyStaleSiblings(body.stale)
+        // A copy rescued from the desktop offline queue is announced by the
+        // offline adapter once its winner is in the local copy (rescued-rows.ts):
+        // told now, the editor would re-read a row that queued write still
+        // protects, show the pre-offline text and chain the next edit on it.
+        notifyStaleSiblings(body.stale.filter((s) => !isRescuedFromOfflineQueue(s.id)))
       }
     }
     // F5: surface stale-source pins to the caller so a "source changed" hint can appear.

@@ -58,6 +58,8 @@ export interface StaleRow {
   fileId: string | null
   cellId: string | null
   payload: unknown
+  /** The head it chained on: a live frame moving the row past it releases the loser. */
+  parentId?: string | null
 }
 
 export function createRescuedRows(
@@ -121,7 +123,7 @@ export function createRescuedRows(
     for (let i = 0; i < stale.length; i += ID_LOOKUP_CHUNK) {
       const chunk = stale.slice(i, i + ID_LOOKUP_CHUNK)
       staleRows.push(...store.query(
-        tables.eventQueue.select("id", "kind", "fileId", "cellId", "payload").where({ projectId, id: { op: "IN", value: chunk } }),
+        tables.eventQueue.select("id", "kind", "fileId", "cellId", "payload", "parentId").where({ projectId, id: { op: "IN", value: chunk } }),
       ))
     }
     const discarded = settled.filter((id) => rescuedOutcome(id) === "discarded")

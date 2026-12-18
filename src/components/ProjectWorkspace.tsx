@@ -6,6 +6,11 @@ import { authorNameFor, useLocalAuthorName } from "@/lib/store/local-author-name
 import { fileDisplayName } from "@/lib/file-display-name"
 import { addableReferences, fileReferences, shouldLinkOnAdd, withoutReference, withReference } from "@/lib/files/file-references"
 import { useReferencedFileLines } from "@/hooks/useReferencedFileLines"
+import { useWrittenFileValues } from "@/hooks/useWrittenFileValues"
+import { useReferencesMenu } from "@/hooks/useReferencesMenu"
+import { useLineUpState } from "@/hooks/useLineUpState"
+import { useFilmLengthSec } from "@/hooks/useFilmLengthSec"
+import { useDubPullWindow, usePullAgainAsk } from "@/hooks/useDubPullDialogs"
 import { useShowExtensionDataFiles } from "@/lib/tools/show-data-files"
 import { recordModelCall, type RecordModelCall } from "@/lib/ai-interventions/client"
 import { useCharacterSheetCells } from "@/hooks/useCharacterSheetCells"
@@ -620,7 +625,6 @@ import {
   useVideoClockPlaying,
 } from "@/lib/timeline/video-clock"
 import { setVideoDurationSec, useVideoDurationSec } from "@/lib/timeline/video-duration"
-import { filmLinkDurationSec } from "@/lib/video/film-link-duration"
 import { uiSlotRef } from "@/lib/ui-slots"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { MediaPanelsMenu } from "@/components/timeline/MediaPanelsMenu"
@@ -773,7 +777,7 @@ import { useStableCallback, useChangeSignal } from "@/hooks/useStableCallback"
 import { memoWhileClosed } from "@/components/memoWhileClosed"
 import { useStableValue, mapsEqual, shallowEqualObjects } from "@/hooks/useStableValue"
 import { ChapterNavTrailingContext, CHAPTER_NAV_TRAILING_OUTLET, ChapterNavLeadingContext, CHAPTER_NAV_LEADING_OUTLET } from "@/components/ChapterNavTrailingSlot"
-import { ReferencesButton, ReferencesMenuContext, CLOSED_FILE_REFERENCES_MENU, referencesMenuFor, type FileReferencesMenuState } from "@/components/timeline/ReferencesMenu"
+import { ReferencesButton, ReferencesMenuContext, CLOSED_FILE_REFERENCES_MENU } from "@/components/timeline/ReferencesMenu"
 import type { ReferencesPanelProps } from "@/components/timeline/ReferencesPanel"
 import { RemoveReferenceDialog } from "@/components/timeline/RemoveReferenceDialog"
 import { showBulkValidateToast, useRepetitionValidation, type BulkRepetitionOutcome, type UseRepetitionValidation } from "@/hooks/useRepetitionValidation"
@@ -1158,6 +1162,13 @@ const attachChoiceSlot = workspaceSlot<AttachChoiceState | null>(null)
 const filmFailedSlot = workspaceSlot(false)
 const chosenScopeKeySlot = workspaceSlot<string | null>(null)
 const FILM_BUNDLE_SLOTS = [splitDialogSlot, attachChoiceSlot, filmFailedSlot, chosenScopeKeySlot] as const
+
+// A file's Delivers / references as this tab wrote them, until the project
+// read agrees (useWrittenFileValues). Module-level so they stay stable.
+const withWrittenDelivers = <F extends object>(f: F, delivers: LaneDelivers | null): F => ({ ...f, delivers })
+const deliversAgree = (f: Parameters<typeof ownDelivers>[0], v: LaneDelivers | null) => ownDelivers(f) === v
+const withWrittenReferences = <F extends object>(f: F, references: string[]): F => ({ ...f, references })
+const referencesAgree = (f: { references?: readonly string[] | null }, v: string[]) => (f.references ?? []).join("|") === v.join("|")
 
 export function ProjectWorkspace() {
   const analytics = useAccountAnalytics()
@@ -2455,26 +2466,7 @@ export function ProjectWorkspace() {
   // A Delivers change this tab wrote, shown (and undoable) before the project
   // read brings it back — the film's `filmWrittenRef` pattern. An entry
   // drops once the read agrees.
-  const [deliversWritten, setDeliversWritten] = useState<ReadonlyMap<string, LaneDelivers | null>>(() => new Map())
-  const deliversFiles = useMemo(() => {
-    const files = hydratedProject?.files ?? []
-    if (deliversWritten.size === 0) return files
-    return files.map((f) => (deliversWritten.has(f.id) ? { ...f, delivers: deliversWritten.get(f.id) ?? null } : f))
-  }, [hydratedProject?.files, deliversWritten])
-  useEffect(() => {
-    if (deliversWritten.size === 0) return
-    const files = hydratedProject?.files ?? []
-    const stale = [...deliversWritten].filter(([id, v]) => {
-      const f = files.find((x) => x.id === id)
-      return !f || ownDelivers(f) === v
-    })
-    if (stale.length === 0) return
-    setDeliversWritten((prev) => {
-      const next = new Map(prev)
-      for (const [id] of stale) next.delete(id)
-      return next
-    })
-  }, [hydratedProject?.files, deliversWritten])
+  const { files: deliversFiles, write: setDeliversWritten } = useWrittenFileValues(hydratedProject?.files, withWrittenDelivers, deliversAgree)
   const activeFileForDelivers = useMemo(
     () => (activeFileId ? deliversFiles.find((f) => f.id === activeFileId) ?? null : null),
     [activeFileId, deliversFiles],
@@ -5675,7 +5667,7 @@ export function ProjectWorkspace() {
           onRejected: (entries) => { refused ||= entries.some((r) => r.kind === "file.delivers.set" && r.fileId === fileId) },
         })
         if (refused) throw new Error("refused")
-        setDeliversWritten((prev) => new Map(prev).set(fileId, delivers))
+        setDeliversWritten(fileId, delivers)
         refresh()
         return true
       } catch {
@@ -5790,27 +5782,8 @@ export function ProjectWorkspace() {
   // (file-references.ts, q247–249; an import's link is none).
   // A file's added references (`file.references.set`, files.meta), shown
   // here before the project read brings them back — the Delivers pattern
-  // (`deliversWritten`). An entry drops once the read agrees.
-  const [referencesWritten, setReferencesWritten] = useState<ReadonlyMap<string, string[]>>(() => new Map())
-  const referenceFiles = useMemo(() => {
-    const files = hydratedProject?.files ?? []
-    if (referencesWritten.size === 0) return files
-    return files.map((f) => (referencesWritten.has(f.id) ? { ...f, references: referencesWritten.get(f.id) } : f))
-  }, [hydratedProject?.files, referencesWritten])
-  useEffect(() => {
-    if (referencesWritten.size === 0) return
-    const files = hydratedProject?.files ?? []
-    const stale = [...referencesWritten].filter(([id, v]) => {
-      const f = files.find((x) => x.id === id)
-      return !f || (f.references ?? []).join("|") === v.join("|")
-    })
-    if (stale.length === 0) return
-    setReferencesWritten((prev) => {
-      const next = new Map(prev)
-      for (const [id] of stale) next.delete(id)
-      return next
-    })
-  }, [hydratedProject?.files, referencesWritten])
+  // (`useWrittenFileValues`). An entry drops once the read agrees.
+  const { files: referenceFiles, write: setReferencesWritten } = useWrittenFileValues(hydratedProject?.files, withWrittenReferences, referencesAgree)
   const activeReferenceFile = useMemo(
     () => (activeFileId ? referenceFiles.find((f) => f.id === activeFileId) ?? null : null),
     [activeFileId, referenceFiles],
@@ -5819,15 +5792,9 @@ export function ProjectWorkspace() {
     () => fileReferences(activeReferenceFile, referenceFiles),
     [activeReferenceFile, referenceFiles],
   )
-  // Question 279: the References dropdown beside History (closed, at its
-  // button, or at a link mark in the files list), for the file it was opened
-  // on. It closes when another file opens, and when the file stops being
-  // joined (its button goes), so it never comes back open on its own.
-  const [referencesMenu, setReferencesMenu] = useState<FileReferencesMenuState>(CLOSED_FILE_REFERENCES_MENU)
+  // Question 279: the References dropdown beside History (useReferencesMenu).
   const referencesJoined = fileRefs.refersTo.length > 0 || fileRefs.referredBy.length > 0
-  useEffect(() => {
-    setReferencesMenu((menu) => referencesMenuFor(menu, activeFileId ?? null, referencesJoined))
-  }, [activeFileId, referencesJoined])
+  const [referencesMenu, setReferencesMenu] = useReferencesMenu(activeFileId ?? null, referencesJoined)
   // ── Line up (COMEANDSEE; Sam Dec 8: any file, any reference, q248) ──
   // The open file lines up with ONE of its references at a time: the one a
   // person last picked (Line up on its card, or the chooser), else the first.
@@ -5835,12 +5802,15 @@ export function ProjectWorkspace() {
   // work off that reference, the same on every file. Read up here because the
   // pairing writes below work from it. A file with an "Import Source cues"
   // sibling (AQU-646, dev) keeps that sibling's pairings instead, unchanged.
-  const [lineUpChoice, setLineUpChoice] = useState<ReadonlyMap<string, string>>(() => new Map())
-  const pairedReference = useMemo(() => {
-    if (audioCueSibling) return null
-    const chosen = activeFileId ? lineUpChoice.get(activeFileId) : undefined
-    return fileRefs.refersTo.find((f) => f.id === chosen) ?? fileRefs.refersTo[0] ?? null
-  }, [audioCueSibling, activeFileId, lineUpChoice, fileRefs.refersTo])
+  // The chooser's open state (board 79 B) and the per-file pick live in
+  // useLineUpState.
+  const {
+    open: lineUpOpen,
+    setOpen: setLineUpOpen,
+    pairedReference,
+    choose: chooseLineUp,
+    nonce: lineUpNonce,
+  } = useLineUpState(activeFileId, fileRefs.refersTo, Boolean(audioCueSibling))
   const dubLinked = useDubLinkedText({
     projectId: project?.id ?? null,
     dubFileId: pairedReference ? (activeFileId ?? null) : null,
@@ -12773,7 +12743,14 @@ export function ProjectWorkspace() {
   }, [runDubPull, planDubPull, reportDubPull])
   // Board 80 I / I2: Pull again. An untouched line is refilled at once; a
   // line edited since its pull asks first ("Pull again into line N?").
-  const [pullAgainAsk, setPullAgainAsk] = useState<{ cellId: string; line: string; mine: string; theirs: string; busy: boolean } | null>(null)
+  const announcePullAgainLineChanged = useCallback(() => {
+    toast.add({ type: "info", title: t("editor.dub.pullAgainLineChanged"), timeout: 6000 })
+  }, [toast, t])
+  const { ask: pullAgainAsk, setAsk: setPullAgainAsk, confirm: confirmPullAgain } = usePullAgainAsk({
+    readCell: getActiveCell,
+    runPull: runDubPull,
+    onLineChanged: announcePullAgainLineChanged,
+  })
   const pullAgainDubLine = useCallback((cellId: string) => {
     const cell = getActiveCell(cellId)
     if (!cell) return
@@ -12786,20 +12763,6 @@ export function ProjectWorkspace() {
     }
     setPullAgainAsk({ cellId, line: lineNumberFor(cellId) ?? "", mine, theirs, busy: false })
   }, [getActiveCell, dubLinked.links, dubLinked.subtitles, runDubPull, lineNumberFor])
-  const confirmPullAgain = useCallback(async () => {
-    const ask = pullAgainAsk
-    if (!ask) return
-    // Replace only what the window showed as "Yours": an edit made since
-    // (here or by someone else) is never overwritten without asking.
-    if ((getActiveCell(ask.cellId)?.translated ?? "") !== ask.mine) {
-      setPullAgainAsk(null)
-      toast.add({ type: "info", title: t("editor.dub.pullAgainLineChanged"), timeout: 6000 })
-      return
-    }
-    setPullAgainAsk((cur) => cur && { ...cur, busy: true })
-    await runDubPull([{ cellId: ask.cellId, text: ask.theirs }], "again")
-    setPullAgainAsk(null)
-  }, [pullAgainAsk, runDubPull, getActiveCell, t])
   // Sam, Dec 11: the reference card says how many pulled lines the
   // reference has changed under ("N lines changed in … since your pull").
   // Only lines still holding what was pulled: those are what the card's Pull
@@ -12849,27 +12812,21 @@ export function ProjectWorkspace() {
     }
   }, [pairedReference, dubPullReady, dubLinked.links, dubLinked.subtitles, dubPulled, pullDubLines, pullAgainDubLine])
   // Board 80 D: the whole file, from the file ⋯ menu, through its window.
-  const [dubPullWindow, setDubPullWindow] = useState<{ plan: PullPlan | null; status: "loading" | "ready" | "error" | "notLinedUp"; busy: boolean } | null>(null)
-  const reloadDubSubtitles = dubLinked.reload
-  const dubLinksUsable = dubLinked.linksLoaded && !dubLinked.linksError
-  const dubLinkCount = dubLinked.linkRows.length
-  const openDubPullWindow = useCallback(async () => {
-    setDubPullWindow({ plan: null, status: "loading", busy: false })
-    // A fresh read, so the counts are never older than the window. Without
-    // the pairings there is nothing honest to count, so that is an error too.
-    const fresh = await reloadDubSubtitles()
-    setDubPullWindow((cur) => cur && (fresh && dubLinksUsable
-      ? { ...cur, plan: planDubPull(null, fresh), status: dubLinkCount === 0 ? "notLinedUp" : "ready" }
-      : { ...cur, status: "error" }))
-  }, [reloadDubSubtitles, dubLinksUsable, dubLinkCount, planDubPull])
-  const confirmDubPullWindow = useCallback(async () => {
-    const plan = dubPullWindow?.plan
-    if (!plan) return
-    setDubPullWindow((cur) => cur && { ...cur, busy: true })
-    const count = await runDubPull(plan.fills)
-    setDubPullWindow(null)
-    reportDubPull(count)
-  }, [dubPullWindow, runDubPull, reportDubPull])
+  // A fresh read on open, so the counts are never older than the window
+  // (useDubPullWindow).
+  const {
+    state: dubPullWindow,
+    setState: setDubPullWindow,
+    open: openDubPullWindow,
+    confirm: confirmDubPullWindow,
+  } = useDubPullWindow({
+    reload: dubLinked.reload,
+    linksUsable: dubLinked.linksLoaded && !dubLinked.linksError,
+    linkCount: dubLinked.linkRows.length,
+    plan: planDubPull,
+    runPull: runDubPull,
+    report: reportDubPull,
+  })
 
   const editorActionsValue = useMemo(() => ({
     onInfractionClick: handleInfractionClick,
@@ -15873,7 +15830,7 @@ export function ProjectWorkspace() {
           onRejected: (entries) => { refused ||= entries.some((r) => r.kind === "file.references.set" && r.fileId === fileId) },
         })
         if (refused) throw new Error("refused")
-        setReferencesWritten((prev) => new Map(prev).set(fileId, references))
+        setReferencesWritten(fileId, references)
         refresh()
         return true
       } catch {
@@ -15923,7 +15880,6 @@ export function ProjectWorkspace() {
   // The pairings are kept on the open file, against that reference. When
   // there are none yet it pairs them by time first (today's re-pair, one Undo
   // step), then opens the Pairings list. Never moves a time (Q96).
-  const [lineUpOpen, setLineUpOpen] = useState(false)
   const linkingAddRef = useRef<string | null>(null)
   const [removeReferenceAsk, setRemoveReferenceAsk] = useState<{ fileId: string; refId: string; name: string } | null>(null)
   const canLineUp = canPerform("cell.link.set", project?.syncRole?.level ?? null)
@@ -15952,19 +15908,7 @@ export function ProjectWorkspace() {
   // read once from its stream's playlists. Unknown (offline, an uploaded film
   // not yet played) leaves the length off.
   const lineUpFilmUrl = lineUpOpen ? (activeFile?.coreMediaUrl ?? null) : null
-  const lineUpFilmKnownSec = useVideoDurationSec(lineUpFilmUrl)
-  const [lineUpFilmReadSec, setLineUpFilmReadSec] = useState<{ url: string; sec: number } | null>(null)
-  useEffect(() => {
-    if (!lineUpFilmUrl || lineUpFilmKnownSec != null || !/^https?:/i.test(lineUpFilmUrl)) return
-    const abort = new AbortController()
-    void filmLinkDurationSec(lineUpFilmUrl, { signal: abort.signal }).then((sec) => {
-      if (!abort.signal.aborted && sec != null) setLineUpFilmReadSec({ url: lineUpFilmUrl, sec })
-    })
-    return () => abort.abort()
-  }, [lineUpFilmUrl, lineUpFilmKnownSec])
-  const lineUpFilmSec = lineUpFilmKnownSec
-    ?? (lineUpFilmReadSec && lineUpFilmReadSec.url === lineUpFilmUrl ? lineUpFilmReadSec.sec : null)
-  const [lineUpNonce, setLineUpNonce] = useState(0)
+  const lineUpFilmSec = useFilmLengthSec(lineUpFilmUrl)
   // ── Timebase on linking (Sam, Dec 11) ──
   // "Import an audio VTT" corrected a 24 fps cue file against its 23.976
   // subtitles at import; a Dub imported on its own (Dec 8) has nothing to
@@ -16048,10 +15992,9 @@ export function ProjectWorkspace() {
     const fileId = activeFileId
     if (!fileId) return
     if (!fileRefs.refersTo.some((f) => f.id === refId) && !(await changeReferences(fileId, "add", refId))) return
-    setLineUpChoice((prev) => new Map(prev).set(fileId, refId))
     pendingLineUpRef.current = { target: fileId, ref: refId }
-    setLineUpNonce((n) => n + 1)
-  }, [activeFileId, fileRefs.refersTo, changeReferences])
+    chooseLineUp(fileId, refId)
+  }, [activeFileId, fileRefs.refersTo, changeReferences, chooseLineUp])
   useEffect(() => {
     const pending = pendingLineUpRef.current
     if (!pending) return

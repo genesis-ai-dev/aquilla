@@ -115,8 +115,9 @@ const NO_GUEST_ORGS: GuestOrg[] = []
  * Desktop: how long the project directory may take before it counts as
  * unreachable. The offline view waits for it, and a stalled network would
  * otherwise hold it for WebKit's ~60 s default. Matches `listMyOrgs`. Only
- * while the probe doesn't read the server as reachable: a directory that is
- * slow to build keeps waiting (see `keepWaiting` below).
+ * once the probe reads the server as unreachable: while it reads reachable or
+ * hasn't read at all (launch, an older shell), a directory that is slow to
+ * build keeps waiting, up to the same ~60 s (see `keepWaiting` below).
  */
 const DESKTOP_DIRECTORY_TIMEOUT_MS = 15_000
 
@@ -160,6 +161,11 @@ export function OrgProvider({ children }: { children: ReactNode }) {
   useEffect(() => { currentJwtRef.current = jwt }, [jwt])
   const orgRequestRef = useRef(0)
   const projectsRequestRef = useRef(0)
+  // The last directory request failed during a retry from the cached view
+  // and kept the last online list for the pages held open across the drop.
+  // That list is only good while the view stays cached: `refresh` drops it
+  // when `/orgs` answers and takes the view back online.
+  const keptStaleDirectoryRef = useRef(false)
   // Route changes update org scope in the dedicated effect below; they must
   // not recreate `refresh` and refetch the membership directory. Keep the
   // latest path in a ref so an explicit/account-driven refresh can still
@@ -244,8 +250,13 @@ export function OrgProvider({ children }: { children: ReactNode }) {
       setOrgLookupEpoch((epoch) => epoch + 1)
       setOrgsFromCache(false)
       // Leaving the cached view: the online pages must wait for a directory
-      // request that is still out rather than paint it as empty.
+      // request that is still out rather than paint it as empty…
       if (retryingFromCache && projectsInFlightRef.current) setAccessibleProjectsLoading(true)
+      // …and must not paint one this retry already failed to reload as current.
+      if (retryingFromCache && keptStaleDirectoryRef.current) {
+        keptStaleDirectoryRef.current = false
+        setAccessibleProjects([])
+      }
       return list
     } catch (e) {
       if (orgRequestRef.current !== requestId) return []
@@ -321,6 +332,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     if (pending?.jwt === jwt) return pending.promise
 
     const requestId = ++projectsRequestRef.current
+    keptStaleDirectoryRef.current = false
     const retryingFromCache = isRetryingFromCache()
     // `cachedGuestOrgs` stays until the server answers (see `orgsFromCache`).
     if (!retryingFromCache) setAccessibleProjectsLoading(true)
@@ -332,8 +344,9 @@ export function OrgProvider({ children }: { children: ReactNode }) {
       try {
         const result = await fetchAccessibleProjectsResult(jwt, undefined, undefined, undefined, {
           timeoutMs: isTauriRuntime() ? DESKTOP_DIRECTORY_TIMEOUT_MS : undefined,
-          // The server is known reachable: it is slow, not gone.
-          keepWaiting: () => serverReachability.current() === true,
+          // Not known unreachable: it is slow, not gone. A stalled network
+          // still ends at the next tick once the probe reads offline.
+          keepWaiting: () => serverReachability.current() !== false,
         })
         if (!result.ok) {
           if (result.reason === "unauthenticated") {
@@ -359,7 +372,9 @@ export function OrgProvider({ children }: { children: ReactNode }) {
           // A retry from the offline view that got no real answer keeps the
           // last online list: a page held open across the drop (`onlinePath`,
           // the New project hold) still reads it (see `offline`).
-          if (!(retryingFromCache && isRetryingFromCache() && keepsCachedView(e, true))) {
+          if (retryingFromCache && isRetryingFromCache() && keepsCachedView(e, true)) {
+            keptStaleDirectoryRef.current = true
+          } else {
             setAccessibleProjects([])
           }
           setCachedGuestOrgs(decideGuestOrgsOnFailure(e, cached?.guestOrgs ?? null))

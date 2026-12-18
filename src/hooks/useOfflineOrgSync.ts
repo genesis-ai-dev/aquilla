@@ -70,10 +70,15 @@ export function useOfflineOrgSync({
   // reports changes — a re-run that dropped the timer would never hear
   // "offline" again. It is cleared on a reading of online, and once the
   // offline view is showing, so leaving that view still waits for a change.
+  //
+  // The subscription stays up while the lists are still loading, too, only
+  // without arming: a drop while `/api/v2/projects` is out (the outage that
+  // then times it out) is a change heard then or never. It is noted here, and
+  // the timer picks it up once the session counts as loaded online.
   const offlineSinceRef = useRef<number | null>(null)
   useEffect(() => {
     if (offline) offlineSinceRef.current = null
-    if (!isTauriRuntime() || !jwt || jwtExpired || offline || !loadedOnline) return
+    if (!isTauriRuntime() || !jwt || jwtExpired || offline) return
     let confirm: ReturnType<typeof setTimeout> | null = null
     const cancel = () => {
       if (confirm != null) clearTimeout(confirm)
@@ -100,10 +105,14 @@ export function useOfflineOrgSync({
         offlineSinceRef.current = null
         return cancel()
       }
+      if (!loadedOnline) {
+        offlineSinceRef.current ??= Date.now()
+        return
+      }
       if (confirm == null) arm()
     })
     // A reading of offline that started before this run: pick its timer up.
-    if (offlineSinceRef.current != null && confirm == null) {
+    if (loadedOnline && offlineSinceRef.current != null && confirm == null) {
       if (serverReachability.current() === false) arm()
       else offlineSinceRef.current = null
     }

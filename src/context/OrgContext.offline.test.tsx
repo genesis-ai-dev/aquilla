@@ -158,12 +158,13 @@ describe("OrgProvider offline fallback (desktop)", () => {
     await waitFor(() => expect(fetchAccessibleProjects).toHaveBeenCalled())
     const opts = fetchAccessibleProjects.mock.calls[0][4] as { timeoutMs: number; keepWaiting: () => boolean }
     expect(opts.timeoutMs).toBe(15_000)
-    // …but only while the server isn't known reachable: then it's just slow.
+    // …but only once the probe reads offline. Reading online, or not yet
+    // (launch, an older shell), a slow directory build keeps waiting.
     currentConnectivity = true
     expect(opts.keepWaiting()).toBe(true)
-    currentConnectivity = false
-    expect(opts.keepWaiting()).toBe(false)
     currentConnectivity = null
+    expect(opts.keepWaiting()).toBe(true)
+    currentConnectivity = false
     expect(opts.keepWaiting()).toBe(false)
   })
 
@@ -280,6 +281,27 @@ describe("OrgProvider offline fallback (desktop)", () => {
     expect(screen.getByTestId("projects").textContent).toBe("")
   })
 
+  it("drops the last online directory when a retry's directory fails before the org list comes back", async () => {
+    await dropMidSession()
+
+    // The reverse order: the directory fails while the view is still cached
+    // (so it keeps the last list), then `/orgs` answers and leaves the cache.
+    let answerOrgs: (orgs: unknown) => void = () => {}
+    listMyOrgs.mockReturnValue(new Promise((resolve) => { answerOrgs = resolve }))
+    fetchAccessibleProjects.mockResolvedValue({ ok: false, reason: "unreachable" })
+    reportConnectivity(true)
+    await waitFor(() => expect(screen.getByTestId("projects-error").textContent).toBe("none"))
+    await waitFor(() => expect(fetchAccessibleProjects).toHaveBeenCalledTimes(2))
+    await act(async () => { await Promise.resolve() })
+    expect(screen.getByTestId("offline").textContent).toBe("yes")
+    expect(screen.getByTestId("projects").textContent).toBe("Shared")
+
+    await act(async () => { answerOrgs([memberOrg]) })
+    await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("no"))
+    expect(screen.getByTestId("projects-error").textContent).not.toBe("none")
+    expect(screen.getByTestId("projects").textContent).toBe("")
+  })
+
   it("drops the last online directory when a retry gets an auth answer", async () => {
     await dropMidSession()
 
@@ -339,6 +361,28 @@ describe("OrgProvider offline fallback (desktop)", () => {
     // The failure wiped the directory; the guest orgs come from the cache.
     expect(screen.getByTestId("guests").textContent).toBe("Guesthouse")
     expect(screen.getByTestId("orgs").textContent).toBe("Acme")
+  })
+
+  it("switches when the connection drops while the directory is still loading", async () => {
+    // The drop lands before the session counts as loaded online; the probe
+    // only reports changes, so a watcher not yet listening would never hear
+    // it, and the directory's timeout would leave the AQU-883 error card.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    rememberOrgDirectory("anna", { orgs: [memberOrg], guestOrgs: [{ id: 9, name: "Guesthouse" }] })
+    listMyOrgs.mockResolvedValue([memberOrg])
+    let answerDirectory: (r: unknown) => void = () => {}
+    fetchAccessibleProjects.mockReturnValue(new Promise((resolve) => { answerDirectory = resolve }))
+    reportConnectivity(true)
+    renderProvider()
+    await waitFor(() => expect(screen.getByTestId("orgs").textContent).toBe("Acme"))
+
+    reportConnectivity(false)
+    await act(async () => { await vi.advanceTimersByTimeAsync(OFFLINE_CONFIRM_MS) })
+    expect(screen.getByTestId("offline").textContent).toBe("no")
+    await act(async () => { answerDirectory({ ok: false, reason: "unreachable" }) })
+    await waitFor(() => expect(screen.getByTestId("offline").textContent).toBe("yes"))
+    expect(screen.getByTestId("guests").textContent).toBe("Guesthouse")
+    expect(screen.getByTestId("projects-error").textContent).toBe("none")
   })
 
   it("stays on the server's view when the connection drops with nothing remembered", async () => {

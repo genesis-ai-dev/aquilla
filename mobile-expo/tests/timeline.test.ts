@@ -120,7 +120,7 @@ describe('timeline edits', () => {
 describe('round 4: the English track, free clips, the mix, even out', () => {
   const opts = (store: AudioStore) => ({ targetName: 'Orrin', sourceName: 'English', approved: (t: Parameters<AudioStore['isApproved']>[0]) => store.isApproved(t), peaksFor: (t: { peaks: number[]; durationSec: number }) => ({ peaks: t.peaks, perSec: t.peaks.length / t.durationSec }), hidden: [] as string[], snap: true, colors: {} })
 
-  test('Psalms 2 has four tracks: Lines, Orrin, English, Film pictures; hiding one leaves it out', () => {
+  test('Psalms 2 has four tracks: Lines, Orrin, English, Film; hiding one leaves it out', () => {
     const { store, lines } = setup()
     const L = layout(lines('ps2'), store, 'original', 68)
     expect(L.st[0]!.src?.at).toBe(L.st[0]!.start)

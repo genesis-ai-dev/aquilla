@@ -12,6 +12,7 @@ import { BookA, CaseSensitive, ChevronDown, ChevronRight, ListChecks, SpellCheck
 import { useEffect, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { useBibleType } from '../components/bibleFont'
 import { Icon } from '../components/Icon'
 import { Hint } from '../components/rows'
 import { checkFile, findingRefs, findingsOf, type CheckSettings, type Finding } from '../data/checkFile'
@@ -23,6 +24,7 @@ const ICON = { rule: TriangleAlert, term: BookA, case: CaseSensitive, spelling: 
 
 export default function CheckPage() {
   const session = useSession()
+  const bible = useBibleType()
   const admin = useAdmin()
   const { ui: uiStore } = useApp()
   const [ui] = useUi()
@@ -92,7 +94,7 @@ export default function CheckPage() {
         data={findings}
         keyExtractor={(f) => f.key}
         estimatedItemSize={76}
-        extraData={open}
+        extraData={`${open}|${bible.sans}`}
         style={{ flex: 1 }}
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }}
         renderItem={({ item }) => {
@@ -117,7 +119,7 @@ export default function CheckPage() {
                       <Text className="w-20 font-sans text-sm font-semibold leading-5 text-accent" numberOfLines={1}>
                         {r.ref}
                       </Text>
-                      <Text className="flex-1 font-serif-text text-sm leading-5 text-foreground" numberOfLines={1}>
+                      <Text className="flex-1 font-serif-text text-sm text-foreground" style={[{ lineHeight: bible.line(20) }, bible.font(r.text)]} numberOfLines={1}>
                         {r.text || '(empty)'}
                       </Text>
                     </Pressable>

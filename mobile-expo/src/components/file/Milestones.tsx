@@ -13,6 +13,7 @@ import { Milestone as MilestoneIcon } from 'lucide-react-native'
 import { useEffect } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import type { ProjectStore } from '../../data/store'
+import { useBibleType } from '../bibleFont'
 import { useSession } from '../../state/app'
 import { useTextWork, type Milestone } from '../../state/textWork'
 import { fileLines, lineOfCell, refOf } from '../../data/milestones'
@@ -76,6 +77,7 @@ export function MilestoneForm({ store, startId, endId, name, setName, onPickEnd 
 
 /** The lines it can end at: the start line and every line after it in the file. Body for a sheet with scroll off. */
 export function EndPicker({ store, fileId, startId, value, onPick }: { store: ProjectStore; fileId: string; startId: string; value: string; onPick: (lineId: string) => void }) {
+  const bible = useBibleType()
   const all = fileLines(store, fileId)
   const from = Math.max(0, all.findIndex((l) => l.id === startId))
   const lines = all.slice(from)
@@ -85,6 +87,7 @@ export function EndPicker({ store, fileId, startId, value, onPick }: { store: Pr
       keyExtractor={(l) => l.id}
       estimatedItemSize={52}
       recycleItems
+      extraData={`${value}|${bible.sans}`}
       initialScrollIndex={Math.max(0, lines.findIndex((l) => l.id === value))}
       contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 96 }}
       renderItem={({ item }) => (
@@ -92,7 +95,7 @@ export function EndPicker({ store, fileId, startId, value, onPick }: { store: Pr
           <Text className={`w-24 font-sans text-sm font-semibold leading-5 ${item.id === value ? 'text-accent' : 'text-foreground'}`} numberOfLines={1}>
             {refOf(store, item.id)}
           </Text>
-          <Text className="flex-1 font-serif-text text-sm leading-5 text-muted" numberOfLines={1}>
+          <Text className="flex-1 font-serif-text text-sm text-muted" style={[{ lineHeight: bible.line(20) }, bible.font(item.target || item.source)]} numberOfLines={1}>
             {item.target || item.source}
           </Text>
           {item.id === value ? <Icon icon={MilestoneIcon} size={18} tone="accent" /> : null}

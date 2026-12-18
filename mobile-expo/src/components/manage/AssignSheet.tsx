@@ -1,10 +1,10 @@
 'use no memo'
 // Assign work (lane A, Dec 16): one bottom sheet, the website's Assign work dialog phone-shaped. Who, which file (and
-// which chapters, a nested step with ‹), which language when the project has several, translate or validate, and a
-// deadline (a quick one or an exact day from the phone's date picker, the same picker as the project deadline). Sent as the website sends it: an assignment.create event to the sync worker, awaited (data/manage.ts), so
+// which chapters, a step that opens as a sheet on top, q301), which language when the project has several, translate
+// or validate, and a deadline (a date row that opens the phone's own date picker, q303). Sent as the website sends it: an assignment.create event to the sync worker, awaited (data/manage.ts), so
 // the person sees it in their Assigned to you. Needs a connection and says so; the choices stay until it goes through.
 
-import { Button, Checkbox, type BottomSheetRef } from 'heroui-native'
+import { Button, type BottomSheetRef } from 'heroui-native'
 import { BookOpen, Calendar, CheckCheck, FolderOpen, Languages, Pencil, User } from 'lucide-react-native'
 import { useEffect, useState, type RefObject } from 'react'
 import { Pressable, Text, View } from 'react-native'
@@ -13,12 +13,12 @@ import { roleLevel } from '../../data/admin'
 import { atLeast, ROLE_NAME, ROLE_ORDER } from '../../data/server'
 import { useSession } from '../../state/app'
 import { Group, Hint, Row } from '../rows'
-import { useDatePick } from '../settings/DatePick'
-import { day, displayName, useChoice } from '../settings/parts'
-import { dayFrom } from '../settings/pick'
+import { DateRow, useDatePick } from '../settings/DatePick'
+import { dayOf, displayName, useChoice } from '../settings/parts'
 import { invalidate, useLoad } from '../settings/useLoad'
-import { Sheet, useSteps } from '../Sheet'
+import { Sheet, StepSheets, useSteps } from '../Sheet'
 import { notify } from '../toast'
+import { Tick } from '../choice'
 
 /** `projectId` fixes the project (a project's ⋯ or overview); without it the sheet asks which, from `orgId`'s. */
 export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObject<BottomSheetRef | null>; projectId?: string; orgId?: string }) {
@@ -55,10 +55,18 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
   const assignFloor = useLoad(`assign-floor:${pid ?? ''}`, () => (pid && leadRole ? session.server.admin.settings(pid).then((r) => r.orgPolicy?.assignmentMinRole ?? roleLevel('project_lead')) : Promise.resolve(roleLevel('project_lead'))))
   const floorLevel = assignFloor.data ?? (assignFloor.error ? roleLevel('project_lead') : undefined)
   const lead = leadRole && floorLevel !== undefined && roleLevel(project.role) >= floorLevel
+  // The form shows from the first draw for anyone whose project role can hand out work, while the organization's
+  // floor is still being asked (Assign waits for it). Swapping a short "Checking…" line for the whole form as the
+  // sheet rose left Android's sheet footer where the short sheet's bottom had been: the Assign button sat over the
+  // Translate row on the first open of each project (phone-round2, bug-assign-overlap). Only a floor that turns out
+  // higher swaps the form for the hint.
+  const showForm = leadRole && (floorLevel === undefined || lead)
   const floorName = floorLevel !== undefined ? (ROLE_ORDER[floorLevel / 100 - 1] ?? 'project_lead') : 'project_lead'
   const choosable = session.projects.filter((x) => !x.archived && (!orgId || x.orgId === orgId) && atLeast(x.role, 'project_lead'))
-  const members = useLoad(`assign-people:${pid ?? ''}`, () => (pid && lead ? session.server.admin.members(pid) : Promise.resolve([])))
-  const lanes = useLoad(`assign-lanes:${pid ?? ''}`, () => (pid && lead ? session.server.manage.lanes(pid) : Promise.resolve([] as Lane[])))
+  // Asked alongside the floor, not after it. (They used to wait for it under the same key, so the empty answer given
+  // before the floor came in was kept: the first open of a project found nobody to hand work to.)
+  const members = useLoad(`assign-people:${pid ?? ''}:${leadRole ? 'lead' : '-'}`, () => (pid && leadRole ? session.server.admin.members(pid) : Promise.resolve([])))
+  const lanes = useLoad(`assign-lanes:${pid ?? ''}:${leadRole ? 'lead' : '-'}`, () => (pid && leadRole ? session.server.manage.lanes(pid) : Promise.resolve([] as Lane[])))
   const chapterList = useLoad(`assign-chapters:${pid ?? ''}:${fileId ?? ''}`, () => (pid && fileId ? session.server.manage.chapters(pid, fileId) : Promise.resolve([] as string[])))
   const files = pid ? session.filesOf(pid) : []
   useEffect(() => {
@@ -110,7 +118,7 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
           return (
             <Pressable key={c} accessibilityRole="checkbox" accessibilityState={{ checked: on }} onPress={flip} className="min-h-12 flex-row items-center gap-3 px-4 py-2 active:opacity-70">
               <View pointerEvents="none">
-                <Checkbox isSelected={on} />
+                <Tick on={on} />
               </View>
               <Text className="flex-1 font-sans text-base leading-6 text-foreground">{`Chapter ${c}`}</Text>
             </Pressable>
@@ -122,15 +130,15 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
       <Hint>None ticked hands out the whole file.</Hint>
     </>
   )
-  const onChapters = steps.step === 'chapters'
-
+  const render = (step: 'form' | 'chapters', ref: RefObject<BottomSheetRef | null>) => {
+  const onChapters = step === 'chapters'
   return (
-    <>
       <Sheet
-        sheetRef={sheetRef}
+        sheetRef={ref}
+        closeX
         title={onChapters ? 'Chapters' : 'Assign work'}
         sub={onChapters ? file?.name : project?.name}
-        onBack={onChapters ? steps.back : undefined}
+        detents={onChapters ? [0.7, 1] : ['auto']}
         footer={
           onChapters ? (
             <Button className="flex-1" onPress={steps.back}>
@@ -158,11 +166,10 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
             />
           </Group>
         ) : null}
-        {!onChapters && project && leadRole && floorLevel === undefined ? <Hint>Checking who hands out work here…</Hint> : null}
-        {!onChapters && project && !lead && (!leadRole || floorLevel !== undefined) ? (
+        {!onChapters && project && !showForm ? (
           <Hint>{`${leadRole ? 'This organization keeps handing out work for ' : ''}${ROLE_NAME[floorName as keyof typeof ROLE_NAME]}s and up${leadRole ? '.' : ' hand out work.'} You are ${ROLE_NAME[project.role].toLowerCase()} here.`}</Hint>
         ) : null}
-        {!onChapters && project && lead ? (
+        {!onChapters && project && showForm ? (
           <>
             <Group label="Work">
               <Row
@@ -187,12 +194,13 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
               <Row
                 icon={User}
                 title={person ? displayName(person.username) : 'Who'}
-                sub={person ? ROLE_NAME[person.role] : members.loading ? 'Getting the people…' : undefined}
+                // No "Getting the people…" line under it: a line that comes and goes changes the sheet's height
+                sub={person ? ROLE_NAME[person.role] : undefined}
                 next
                 onPress={() =>
                   people.length
                     ? choice.open({ title: 'Who does it', value: who, options: people.map((m) => ({ key: m.userId, label: `${displayName(m.username)}${m.isMe ? ' (you)' : ''}`, sub: ROLE_NAME[m.role] })) }, setWho)
-                    : notify(members.error ?? (kind === 'validate' ? 'Nobody here can validate yet: it needs Reviewer or above.' : 'Nobody here can translate yet: it needs Contributor or above.'))
+                    : notify(members.loading ? 'Getting the people…' : (members.error ?? (kind === 'validate' ? 'Nobody here can validate yet: it needs Reviewer or above.' : 'Nobody here can translate yet: it needs Contributor or above.')))
                 }
               />
             </Group>
@@ -209,34 +217,18 @@ export function AssignSheet({ sheetRef, projectId, orgId }: { sheetRef: RefObjec
               ) : null}
             </Group>
             <Group label="When">
-              <Row
-                icon={Calendar}
-                title={deadline ? `Due ${day(dayFrom(deadline).getTime())}` : 'No deadline'}
-                next
-                onPress={() => {
-                  const quick = quickDeadlines(new Date())
-                  choice.open(
-                    {
-                      title: 'Deadline',
-                      value: deadline ?? 'none',
-                      options: [
-                        { key: 'pick', label: 'Pick a date…', sub: 'The phone’s calendar' },
-                        { key: 'none', label: 'No deadline' },
-                        ...quick.map((q) => ({ key: q.day, label: q.label, sub: day(dayFrom(q.day).getTime()) })),
-                      ],
-                    },
-                    (k) => {
-                      if (k === 'pick') datePick.open(deadline ?? quick[0]!.day, setDeadline)
-                      else setDeadline(k === 'none' ? null : k)
-                    },
-                  )
-                }}
-              />
+              <DateRow icon={Calendar} title="Deadline" value={deadline} onOpen={() => datePick.open(deadline ?? quickDeadlines(new Date())[0]!.day, setDeadline)} onClear={() => setDeadline(null)} quick={quickDeadlines(new Date()).map((q) => ({ label: `${q.label} (${dayOf(q.day)})`, day: q.day }))} onQuick={setDeadline} />
             </Group>
             <Hint>They see it in Assigned to you, and it opens at the first line still to do.</Hint>
           </>
         ) : null}
       </Sheet>
+  )
+  }
+
+  return (
+    <>
+      <StepSheets steps={steps} sheetRef={sheetRef} render={render} />
       {choice.sheet}
       {datePick.picker}
     </>

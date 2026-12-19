@@ -389,7 +389,7 @@ import { buildCellRemovalInventory, type CellRemovalInventory } from "@/lib/cell
 import { planQuoteSplits, quoteSplitCandidates, quoteSplitForRow } from "@/lib/cells/quote-split-plan"
 import { openTargetLaneCount } from "@/lib/lanes/open-target-lanes"
 import type { QuoteSplitPiece } from "@/lib/cells/quote-split"
-import { isHiddenCell } from "@/lib/cells/hidden"
+import { isHiddenCell, isVisibleCell } from "@/lib/cells/hidden"
 import { SplitAtQuotesDialog as SplitAtQuotesDialogImpl } from "@/components/SplitAtQuotesDialog"
 import type { MessageKey } from "@/lib/i18n/messages/en"
 import {
@@ -13962,11 +13962,15 @@ export function ProjectWorkspace() {
    * this has to be true in the text lens — that is where both bulk surfaces
    * live. Folding it back in would drag the transcribe and synth counts into
    * that lens with it, which is the thing Sam asked to avoid.
+   *
+   * AQU-2503: a hidden line is never counted or validated in bulk, here or in
+   * the run's fresh re-read below.
    */
   const audioValidationLines = useMemo(
     () => activeFileId
-      ? audioCueCells
+      ? (audioCueCells
         ?? mergeCellsWithAudio(readAtVersion(cellStoreVersion, getActiveCells), audioValidationByCellId)
+      ).filter(isVisibleCell)
       : [],
     [activeFileId, cellStoreVersion, getActiveCells, audioValidationByCellId, audioCueCells],
   )
@@ -13976,7 +13980,9 @@ export function ProjectWorkspace() {
     const mint = await getTokenForProjectFile(project.id, audioTakesFileId)
     if (!mint.token) throw new Error(audioTakesFileId)
     const { cells } = await fetchFileAudioAttachments(project.id, audioTakesFileId, mint.token, activeLane)
+    // The raw `audioCues` carry hidden heard lines too, so this filter matters.
     return mergeCellsWithAudio(audioCues && audioCueCells ? audioCues : getActiveCells(), new Map(Object.entries(cells)))
+      .filter(isVisibleCell)
   }, [project?.id, audioTakesFileId, getTokenForProjectFile, activeLane, audioCues, audioCueCells, getActiveCells])
   const batchAudio = useBatchAudioValidation({
     project,

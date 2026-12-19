@@ -97,7 +97,6 @@ export function DesktopUpdatePrompt({
   useFocusPresence()
   const connected = useConnectivity()
   const { active, coordinated, metered } = useDesktopUpdateActivity()
-  const online = connected && active
   const { store, loading: storeLoading } = useOfflineStore()
   const [shellUpdate, setShellUpdate] = useState<DownloadedUpdate | null>(null)
   const { ready: hasSpace, check: checkSpace } = useInstallerSpace(
@@ -122,10 +121,10 @@ export function DesktopUpdatePrompt({
   const staged = useStagedHotBundle({
     source: commands,
     coordinated,
-    online,
+    online: connected,
     onShellOutdated: requestShellCheck,
     recheckMs: bundleRecheckMs ?? (coordinated ? 60_000 : undefined),
-    paused: !hasRoom,
+    paused: !active || !hasRoom,
   })
   useMeteredOffers(connected === true && metered && !shellUpdate && hasRoom)
   const update = useMemo<PendingUpdate | null>(
@@ -144,11 +143,11 @@ export function DesktopUpdatePrompt({
       const found = await commands.download()
       if (found && !installing.current) setShellUpdate(old => old?.version === found.version ? old : found)
     },
-    online,
+    online: connected,
     lockName: "aquilla-shell-update",
     activeCheckMs: recheckMs,
     preserveInterval: !coordinated,
-    enabled: isTauriRuntime() && online === true && hasRoom,
+    enabled: isTauriRuntime() && active && hasRoom,
     restartKey: shellCheckNonce,
   })
 

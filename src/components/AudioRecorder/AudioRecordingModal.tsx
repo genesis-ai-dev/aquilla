@@ -386,7 +386,7 @@ function GroupedTakes({
             {showHeadings && (
               <div
                 data-testid={`rec-takes-group-${group.trackId}`}
-                className="sticky top-0 z-10 bg-muted/60 px-4 py-1 text-[11px] font-semibold text-muted-foreground"
+                className="sticky top-0 z-10 bg-muted px-4 py-1 text-[11px] font-semibold text-muted-foreground"
               >
                 {group.name}
               </div>

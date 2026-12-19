@@ -40,9 +40,9 @@ interface Options {
 
 /**
  * Tracks the hot web bundle the shell has staged for the next launch. Checks on
- * mount when online, on every offline→online transition (the shell fetches the
- * manifest on the same edges, so this picks up what it staged) and every
- * `recheckMs` while online, and listens for `bundle://staged` in between. Each
+ * mount when online and every `recheckMs` while online. A reconnect wakes a
+ * paused check without resetting a running timer. Between checks we listen
+ * for `bundle://staged` so a native download can surface immediately. Each
  * check has the shell ask the server again, so a newer release replaces the one
  * on offer and a single restart reaches the latest. The caller gates "Restart to update" on the
  * offline queues exactly as it does the shell update — this hook only reports.
@@ -73,7 +73,7 @@ export function useStagedHotBundle({
     lockName: "aquilla-bundle-update",
     activeCheckMs: recheckMs,
     preserveInterval: !coordinated,
-    enabled: isTauriRuntime() && online === true && !paused,
+    enabled: isTauriRuntime() && !paused,
   })
 
   useEffect(() => {

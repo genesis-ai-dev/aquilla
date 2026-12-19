@@ -210,6 +210,35 @@ describe("DesktopUpdatePrompt", () => {
     await act(async () => finish())
   })
 
+  // AQU-2988: a flapping connection used to rebuild the coordinator on every edge, and
+  // each rebuild checked at once — so a reconnect storm pulled one archive per edge.
+  it("collapses a reconnect storm into the one check the cadence allows", async () => {
+    const commands = fakeCommands(null, STAGED)
+    const view = renderPrompt(commands)
+    await settle()
+    expect(commands.checkBundle).toHaveBeenCalledTimes(1)
+
+    const flip = (next: boolean) => {
+      online = next
+      act(() =>
+        view.rerender(
+          <>
+            <Toaster />
+            <DesktopUpdatePrompt commands={commands} graceMs={60_000} />
+          </>,
+        ),
+      )
+    }
+    for (let i = 0; i < 4; i += 1) {
+      flip(false)
+      flip(true)
+    }
+    await settle()
+
+    expect(commands.checkBundle).toHaveBeenCalledTimes(1)
+    expect(commands.download).toHaveBeenCalledTimes(1)
+  })
+
   it("does not check for updates while offline", async () => {
     online = false
     const commands = fakeCommands()

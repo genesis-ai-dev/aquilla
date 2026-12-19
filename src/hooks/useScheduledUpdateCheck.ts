@@ -7,6 +7,7 @@ import {
   PRESENCE_HEARTBEAT_MS,
   startUpdateCoordinator,
   type PauseReason,
+  type UpdateCoordinator,
 } from "@/lib/offline/update-schedule"
 
 /** The parts of NetworkInformation we read. Absent in WKWebView and in Firefox. */
@@ -107,21 +108,34 @@ export function useScheduledUpdateCheck({
   enabled = true,
   onPause,
 }: ScheduledUpdateCheckOptions): void {
-  // Focus and connectivity changes may recreate a coordinator while its
+  // Changes to the schedule may recreate a coordinator while its
   // native command is still pending. Keep a single request across that gap.
   const pending = useRef<Promise<unknown> | null>(null)
   const attempt = useRef<{ at: number; key: number } | null>(null)
   const latestCheck = useRef(check)
   const latestOnPause = useRef(onPause)
+  const latestOnline = useRef(online)
+  const coordinator = useRef<UpdateCoordinator | null>(null)
   // Written in an effect, not during render: refs are not render values.
   useEffect(() => {
     latestCheck.current = check
     latestOnPause.current = onPause
   })
 
+  // Connectivity is read through a ref rather than depended on, so a flapping connection
+  // does not tear the coordinator down and build a new one. A rebuild checks immediately
+  // and starts over with a fresh away stretch, so a reconnect storm used to mean one
+  // check — and for the bundle channel one whole archive — per edge, instead of the one
+  // the cadence allows. Waking the live coordinator keeps the dedupe: `wake()` is a no-op
+  // while a timer is already pending, and revives a loop that paused with none (AQU-2988).
+  useEffect(() => {
+    latestOnline.current = online
+    coordinator.current?.wake()
+  }, [online])
+
   useEffect(() => {
     if (!enabled) return
-    const coordinator = startUpdateCoordinator({
+    const loop = startUpdateCoordinator({
       nextCheckAt: () => {
         const last = attempt.current
         if (!preserveInterval || !last || last.key !== restartKey || last.at > Date.now()) return 0
@@ -133,7 +147,7 @@ export function useScheduledUpdateCheck({
         pending.current = latestCheck.current().finally(() => { pending.current = null })
         return pending.current
       },
-      isOnline: () => online,
+      isOnline: () => latestOnline.current,
       isFocused: isWindowFocused,
       isSaveData: readSaveData,
       allowFinalCheck,
@@ -141,18 +155,20 @@ export function useScheduledUpdateCheck({
       lockName,
       onPause: (reason) => latestOnPause.current?.(reason),
     })
+    coordinator.current = loop
     // Coming back, or a connection that stops asking for reduced data, resumes a loop
     // that paused with no timer of its own.
-    const wake = () => coordinator.wake()
+    const wake = () => loop.wake()
     window.addEventListener("focus", wake)
     document.addEventListener("visibilitychange", wake)
     const connection = networkInformation()
     connection?.addEventListener?.("change", wake)
     return () => {
-      coordinator.stop()
+      loop.stop()
+      if (coordinator.current === loop) coordinator.current = null
       window.removeEventListener("focus", wake)
       document.removeEventListener("visibilitychange", wake)
       connection?.removeEventListener?.("change", wake)
     }
-  }, [enabled, online, lockName, allowFinalCheck, activeCheckMs, restartKey, preserveInterval])
+  }, [enabled, lockName, allowFinalCheck, activeCheckMs, restartKey, preserveInterval])
 }

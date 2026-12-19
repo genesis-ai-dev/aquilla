@@ -675,7 +675,7 @@ export function OrgProjectsDataTable({
         // Opaque so cells scrolling sideways pass under it. A row with a note
         // or menu open is washed on the <tr>, not on its cells as hover is,
         // so the cell steps aside there or it shows as a white block.
-        meta: { className: "sticky end-0 sm:end-10 z-[1] w-[6.75rem] whitespace-nowrap bg-card group-has-aria-expanded/row:bg-transparent", ...(embedded ? { hidden: true } : {}) },
+        meta: { className: "sticky end-0 md:end-10 z-[1] w-[6.75rem] whitespace-nowrap bg-card group-has-aria-expanded/row:bg-transparent", ...(embedded ? { hidden: true } : {}) },
         cell: ({ row }) => {
           const at = latestActivityAt(row.original)
           if (at == null) return <span className="text-muted-foreground">—</span>
@@ -692,10 +692,12 @@ export function OrgProjectsDataTable({
           id: "actions",
           enableSorting: false,
           header: () => <span className="sr-only">{t("org.orgProjectsDataTable.actionsColumnSrOnly")}</span>,
-          // Pinned beside Updated from `sm` up: on an iPad the table is a little
-          // wider than its card (744-820 portrait), and the row's ⋯ sat just past
-          // the card's edge, out of sight. Phones keep today's layout.
-          meta: { align: "right" as const, className: "w-10 sm:sticky sm:end-0 sm:z-[1] sm:bg-card sm:group-has-aria-expanded/row:bg-transparent" },
+          // Pinned to the right edge, with Updated just left of it, from `md` up: on
+          // an iPad in portrait (820) the table is a little wider than its card and
+          // the row's ⋯ sat past the card's edge, out of sight. Below `md` (iPad
+          // mini, phones) the table is far wider than the card and two pinned cells
+          // would cover Status, so there it keeps today's layout.
+          meta: { align: "right" as const, className: "w-10 md:sticky md:end-0 md:z-[1] md:bg-card md:group-has-aria-expanded/row:bg-transparent" },
           cell: ({ row }) => {
             const p = row.original
             // AQU-1070: an archived row has no menu (see renderRowMenuItems), so

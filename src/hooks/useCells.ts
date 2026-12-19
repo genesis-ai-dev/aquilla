@@ -19,7 +19,7 @@ import { streamFileCells, fetchCellsByIds, fetchCellsDelta } from "@/lib/sync/ce
 import { effectiveSourceContentHash } from "../../db/shared/file-revision"
 import type { CellRow } from "@/lib/sync/cells-read-types"
 import { grantsVersionFromSyncToken, readCellsCache, writeCellsCache, mergeCellsDelta } from "@/lib/sync/cells-cache"
-import { peekOutboxShared, subscribeToOutbox } from "@/lib/sync/outbox"
+import { readFileOutbox, subscribeToOutbox } from "@/lib/sync/outbox"
 import { formatVttTime } from "@/lib/video/vtt-generator"
 import { decodeHtmlEntities } from "@/lib/html-entities"
 import type { AiDraftProvenance } from "@/lib/sync/outbox-types"
@@ -1232,14 +1232,15 @@ export function useCells(opts: UseCellsOptions): UseCellsResult {
       return
     }
     let cancelled = false
+    let read = 0
+    const fid = fileId
     async function refresh() {
-      const all = await peekOutboxShared(2000)
-      if (cancelled) return
-      const fid = fileRef.current
+      const attempt = ++read
+      const all = await readFileOutbox(projectId ?? null, fid)
+      if (cancelled || attempt !== read || !all) return
       const next = new Map<string, QueuedTarget>()
       let shadowChanged = false
       for (const r of all) {
-        if (r.event.fileId !== fid || (projectId && r.event.projectId !== projectId)) continue
         const k = r.event.kind
         if (k !== "target.cell.commit" && k !== "target.cell.create") continue
         const cellId = r.event.cellId

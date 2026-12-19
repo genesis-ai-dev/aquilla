@@ -163,10 +163,10 @@ vi.mock("@/lib/sync/outbox", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/sync/outbox")>()
   return {
     ...actual,
-    // useCells reads through peekOutboxShared; the counter counts its reads.
-    peekOutboxShared: async (...args: Parameters<typeof actual.peekOutboxShared>) => {
+    // useCells reads through readFileOutbox; the counter counts its reads.
+    readFileOutbox: async (...args: Parameters<typeof actual.readFileOutbox>) => {
       peekOutboxBatchCallCount++
-      return actual.peekOutboxShared(...args)
+      return actual.readFileOutbox(...args)
     },
   }
 })

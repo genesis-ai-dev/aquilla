@@ -898,7 +898,14 @@ export async function peekOutboxBatch(
   limit: number,
   scope?: OutboxOwnerScope,
 ): Promise<OutboxRecord[]> {
-  const ownerKey = ownerForScope(scope)
+  return readOrderedOutbox(limit, ownerForScope(scope))
+}
+
+async function readOrderedOutbox(
+  limit: number,
+  ownerKey: OutboxRecord["ownerKey"],
+  file?: { projectId: string | null; fileId: string },
+): Promise<OutboxRecord[]> {
   try {
     const db = await openDb()
     return await new Promise((resolve, reject) => {
@@ -915,7 +922,9 @@ export async function peekOutboxBatch(
           return
         }
         const record = cursor.value as OutboxRecord
-        if (belongsToOwner(record, ownerKey)) out.push(record)
+        if (belongsToOwner(record, ownerKey) && (!file || (
+          record.event.fileId === file.fileId && (!file.projectId || record.event.projectId === file.projectId)
+        ))) out.push(record)
         cursor.continue()
       }
     })
@@ -958,6 +967,19 @@ export function peekOutboxShared(limit: number): Promise<OutboxRecord[]> {
     read = sharedRead = started
   }
   return read.promise.then((all) => (all.length > limit ? all.slice(0, limit) : all))
+}
+
+/** An editor needs the newest queued revision even after a long offline
+ * period. Share the ordinary read. Only a full page can hide later edits,
+ * in which case retain just this file from the ordered cursor. */
+export async function readFileOutbox(projectId: string | null, fileId: string): Promise<OutboxRecord[] | null> {
+  const version = activeOwnerVersion
+  const page = await peekOutboxShared(SHARED_READ_LIMIT)
+  if (version !== activeOwnerVersion) return null
+  const rows = page.length < SHARED_READ_LIMIT
+    ? page.filter(r => r.event.fileId === fileId && (!projectId || r.event.projectId === projectId))
+    : await readOrderedOutbox(Infinity, activeOwnerKey, { projectId, fileId })
+  return version === activeOwnerVersion ? rows : null
 }
 
 /**

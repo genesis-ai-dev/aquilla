@@ -12,7 +12,7 @@ import {
   scheduleCellsCacheWrite,
   walkAnchorChain,
 } from "@/lib/sync/cells-cache"
-import { peekOutboxShared, subscribeToOutbox } from "@/lib/sync/outbox"
+import { readFileOutbox, subscribeToOutbox, type OutboxRecord } from "@/lib/sync/outbox"
 import { isStructuralCell } from "@/lib/cells/structural"
 import { isHiddenCell } from "@/lib/cells/hidden"
 import { extractUsfmFootnotes, type ExtractedFootnote } from "@/lib/footnotes/extract"
@@ -3759,13 +3759,30 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
     const activeFileId = fileId
     const activeLane = lane
     let cancelled = false
+    let reading = false
+    let dirty = false
     async function refresh() {
-      const all = await peekOutboxShared(2000)
-      if (cancelled) return
+      // Full-file reads can outlast several outbox notifications. Serialize
+      // them so a slow older result cannot replace a newer one.
+      if (reading) {
+        dirty = true
+        return
+      }
+      reading = true
+      try {
+        do {
+          dirty = false
+          const rows = await readFileOutbox(activeProjectId, activeFileId)
+          if (!cancelled && rows) apply(rows)
+        } while (dirty && !cancelled)
+      } finally {
+        reading = false
+      }
+    }
+    function apply(all: OutboxRecord[]) {
       const next = new Map<string, PendingOverlay>()
       const pendingProgressEventIds: string[] = []
       for (const record of all) {
-        if (record.event.projectId !== activeProjectId || record.event.fileId !== activeFileId) continue
         const kind = record.event.kind
         const payload = record.event.payload as {
           value?: string

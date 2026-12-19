@@ -274,7 +274,7 @@ function SyncFreezeOverlay() {
   const titlebarDrag = useTopBannerDrag()
   if (!syncing) return null
   return (
-    <div {...titlebarDrag} className="fixed top-0 left-0 right-0 z-40 mac-titlebar-clear bg-amber-50 text-amber-800 border-b border-amber-200 px-3 py-1 text-xs text-center">
+    <div {...titlebarDrag} className="bg-amber-50 dark:bg-amber-950 dark:text-amber-200 dark:border-amber-900 text-amber-800 border-b border-amber-200 px-3 py-1 text-xs text-center">
       {t("workspace.syncFreezeOverlay")}
     </div>
   )
@@ -434,10 +434,12 @@ export default function App() {
       <TooltipProvider delay={600}>
         <SyncingProvider>
         <InFlowVersionProvider>
-          <PrivateModeBanner />
-          {/* AQU-1865: nearly-full origin storage — the caches shed themselves,
-              but only the user can free the disk. */}
-          <StorageFullBanner />
+          <div data-slot="app-banners" className="sticky top-0 z-40 shrink-0 *:mac-titlebar-clear">
+            <SessionExpiredBanner />
+            <PrivateModeBanner />
+            <StorageFullBanner />
+            <SyncFreezeOverlay />
+          </div>
           <ConflictToast />
           <OfflineLeaderWatchdog />
           <DesktopUpdatePrompt />
@@ -446,14 +448,11 @@ export default function App() {
           <NewerOfflineDataNotice />
           <OfflineProjectAccessWatch />
           <OfflineRefusedWritesNotice />
-          {/* AQU-293: session-expiry banner — must be inside Router (uses useLocation) */}
-          <SessionExpiredBanner />
           {/* AQU-1322: admin step-up dialog; renders nothing until a 403 "elevation required" lands. */}
           <AdminElevationPrompt />
           {/* AQU-885: a stored JWT that's already expired at boot goes straight to
               re-auth instead of rendering a shell that silently empties out. */}
           <ExpiredSessionGate />
-          <SyncFreezeOverlay />
           <OrgProvider>
             <OutboxProvider>
               {/* AQU-243: ProductTourProvider mounts once here; the tour portal

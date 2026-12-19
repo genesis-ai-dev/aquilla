@@ -41,7 +41,7 @@ export { useIsLgUp } from "@/hooks/useIsLgUp"
 //   z-20 — in-content floats (action rails, expansion glyphs)
 //   z-30 — fixed bottom action chips/bars (SelectionBar, AudioBulkProgressBanner)
 //          that float over the editor. AI model download/load uses a toast.
-//   z-40 — fixed overlay banners (PrivateMode, SyncFreeze), popovers, menus,
+//   z-40 — sticky app banners, popovers, menus,
 //          dropdowns, tooltips, autocomplete
 //   z-50 — modals, sheets, dialogs (+ their backdrops)
 //   z-60 — toasts / transient notices that must beat everything

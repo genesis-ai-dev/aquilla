@@ -1,0 +1,99 @@
+name: Release download bytes
+
+# AQU-2994: report what a release makes a returning browser download, and fail
+# when a metadata-only rebuild ships changed executable bytes.
+#
+# Two production-mode builds of the SAME commit, differing only in the build
+# identity they bake in (branch, sha, timestamp — scripts/build-info.ts). With
+# AQU-2993's content digest in place the second build's executable output should
+# be byte-identical to the first; `--metadata-only` is the gate that says so.
+#
+# The baseline lives in $RUNNER_TEMP, OUTSIDE the checkout, on purpose. Tailwind
+# v4 detects its own sources from the project tree, and a baseline kept inside it
+# gets scanned: build two picks class names out of build one's output and adds
+# CSS that no source asked for (7,550 bytes, measured locally on 18 December).
+# `assertBaselineOutsideInputTree` in the script refuses an inside-the-tree
+# baseline rather than trusting this file to keep remembering.
+#
+# Not a required check, and not a size limit: a small edit downloading under
+# 1 MB is a target. The one thing this fails on is a metadata-only rebuild that
+# moves executable bytes.
+#
+# Expected to be RED until AQU-2993 (#2445) merges. Measured on dev at a7ec0444:
+# two builds with identical metadata reuse 496 of 496 files and transfer nothing,
+# while two builds differing only in branch + sha transfer 2,844.7 KiB across 161
+# files — all 159 scripts among them matching a baseline file once hashed
+# references are normalized. The build is deterministic; the identity it bakes in
+# cascades. The first green run of this job is the proof that #2445 fixed it.
+# docs/RELEASE-DOWNLOAD-BYTES.md has the numbers.
+
+on:
+  push:
+    branches: ['release/**']
+  pull_request:
+    branches: [dev]
+    paths:
+      - 'scripts/release-download-bytes.mjs'
+      - 'scripts/release-download-bytes.test.mjs'
+      - '.github/workflows/release-download-bytes.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-download-bytes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    env:
+      VITE_AUTH_BASE: https://api.aquilla.app/identity
+      VITE_SYNC_WORKER_HOST: api.aquilla.app/sync
+      VITE_CHAT_BASE: https://api.aquilla.app/chat
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # Build one: the baseline. Its identity is a made-up branch and sha, so
+      # the second build differs in metadata and nothing else.
+      - name: Build baseline
+        env:
+          DEPLOY_REF_NAME: release/0000/00/00
+          WORKERS_CI_COMMIT_SHA: '0000000000000000000000000000000000000000'
+        run: pnpm exec vite build
+
+      # Outside the checkout: see the header. `cp -a` keeps mtimes, which the
+      # comparison ignores — it reads bytes.
+      - name: Park the baseline outside the input tree
+        run: |
+          rm -rf "$RUNNER_TEMP/baseline-dist"
+          cp -a dist "$RUNNER_TEMP/baseline-dist"
+          rm -rf dist
+
+      # Build two: this commit's real identity. Same sources, same lockfile.
+      - name: Rebuild with this release's identity
+        run: pnpm exec vite build
+
+      - name: Measure the download and gate on executable bytes
+        run: |
+          node scripts/release-download-bytes.mjs \
+            --baseline "$RUNNER_TEMP/baseline-dist" \
+            --candidate dist \
+            --report "$RUNNER_TEMP/release-download-bytes.json" \
+            --summary "$GITHUB_STEP_SUMMARY" \
+            --metadata-only
+
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-download-bytes
+          path: ${{ runner.temp }}/release-download-bytes.json
+          if-no-files-found: warn

@@ -2,7 +2,7 @@
  * AQU-293: In-place session-expiry banner.
  *
  * Subscribes to the session-expired signal (src/lib/errors/session-expired-signal.ts).
- * When the active credential is rejected, shows a fixed top banner with a
+ * When the active credential is rejected, shows a sticky top banner with a
  * credential-scoped, in-place login dialog. It is suppressed on /login itself.
  *
  * AQU-884: the banner persists across navigation. It used to clear itself on
@@ -22,6 +22,7 @@ import {
   onSessionExpired,
 } from "@/lib/errors/session-expired-signal"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { dismissBanner } from "./dismiss-banner"
 import { useTopBannerDrag } from "@/hooks/useMacTitlebarOverlay"
 import { useAccounts } from "@/hooks/useAccounts"
 import { SessionRecoveryButton } from "@/components/auth/SessionRecoveryButton"
@@ -42,24 +43,25 @@ export function SessionExpiredBanner() {
 
   return (
     <div
+      key={expiredJwt}
       role="alert"
       aria-live="assertive"
       {...titlebarDrag}
-      className="fixed top-0 start-0 end-0 z-50 mac-titlebar-clear flex items-center justify-between gap-2 bg-amber-50 border-b border-amber-200 px-4 py-2 text-sm text-amber-900 dark:bg-amber-950/80 dark:border-amber-800 dark:text-amber-100"
+      className="flex items-center justify-between gap-2 bg-orange-50 border-b border-orange-200 px-4 py-2 text-sm text-orange-900 dark:bg-orange-900 dark:border-orange-800 dark:text-orange-100"
     >
       <span>
         {t("auth.sessionExpired.message")}{" "}
         <SessionRecoveryButton username={active?.username}
-          className="font-medium underline underline-offset-2 hover:text-amber-700 dark:hover:text-amber-300" />{" "}
+          className="font-medium underline underline-offset-2 hover:text-orange-700 dark:hover:text-orange-300" />{" "}
         {t("auth.sessionExpired.continueSuffix")}
       </span>
       <Button
         type="button"
         variant="ghost"
         size="icon-xs"
-        onClick={() => setDismissedJwt(expiredJwt)}
+        onClick={event => dismissBanner(event.currentTarget, () => setDismissedJwt(expiredJwt))}
         aria-label={t("common.dismiss")}
-        className="shrink-0 text-amber-700 hover:text-amber-900 dark:text-amber-400 dark:hover:text-amber-100"
+        className="shrink-0 text-orange-700 hover:text-orange-900 dark:text-orange-200 dark:hover:text-orange-100"
       >
         <X />
       </Button>

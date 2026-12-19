@@ -663,6 +663,13 @@
   html[data-app-frame] body {
     overflow: hidden;
   }
+  /* Let wrapped notices take their natural height. Only the full-screen
+     shell shrinks into the remaining space. Document routes scroll normally. */
+  html[data-app-frame="true"] #root:has(> [data-slot="app-banners"]:not(:empty)) {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+  }
   html.dark {
     color-scheme: dark;
   }

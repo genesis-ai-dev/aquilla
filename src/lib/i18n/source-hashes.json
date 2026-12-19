@@ -196958,6 +196958,26 @@
     "projectSettings.published.open": "d976fe4294fb4b49",
     "projectSettings.published.stop": "076347ea70aa00ed",
     "projectSettings.published.signIn": "30cbe77a2c1b5fa1",
-    "projectSettings.published.failed": "4def98c892406e31"
+    "projectSettings.published.failed": "4def98c892406e31",
+    "editor.batchAudio.title": "288c6457df18b235",
+    "editor.batchAudio.validateCountTitle": "38a9c44c95199daf",
+    "editor.batchAudio.includeUnsigned": "eb9dc9059e64b199",
+    "editor.batchAudio.includeUnsignedHelp": "b22d15552524bb03",
+    "editor.batchAudio.includeSignedByOthers": "03525dea0493c573",
+    "editor.batchAudio.includeSignedByOthersHelp": "8910dcf237c01ad7",
+    "editor.batchAudio.includeStillShort": "c375e2c075b7a4b7",
+    "editor.batchAudio.includeStillShortHelp": "f06d15ec8cf5d2c3",
+    "editor.batchAudio.includeEnough": "3389521d37efe9e0",
+    "editor.batchAudio.includeEnoughHelp": "311d9a828f3964e4",
+    "editor.batchAudio.generatedVoices": "96d595c3a6639bd2",
+    "editor.batchAudio.generatedVoicesNoneHelp": "dcb32ab139d6e70f",
+    "editor.batchAudio.generatedVoicesHelp": "ba97fcc6ed37b5a8",
+    "editor.batchAudio.generatedVoicesLocked": "df49487d38b384ec",
+    "editor.batchAudio.noRecordings": "ddbf5ba9362706b0",
+    "editor.batchAudio.allAlreadyValidated": "d273c5527bc18e3e",
+    "editor.batchAudio.skip.alreadyMine": "835aeb1a895d2474",
+    "editor.batchAudio.skip.ownRecording": "55e707ceaa11e351",
+    "editor.batchAudio.skip.outOfScope": "aa1538bf3385b9c8",
+    "editor.batchAudio.skip.notAllowed": "cd522ef149b38456"
   }
 }

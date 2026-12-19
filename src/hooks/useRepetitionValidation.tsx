@@ -86,6 +86,8 @@ export interface UseRepetitionValidationArgs {
   /** The workspace chain-head resolver (knows commits still in the outbox). */
   resolveParentId: (cell: Pick<CellData, "id" | "targetEventId" | "sourceEventId">) => string | null
   applyOptimisticTargetEdit: (cellId: string, patch: { value: string; valueHtml?: string }) => void
+  reserveFill: (cellId: string, parentId: string | null) => { id: string; cancel: () => boolean }
+  applyOptimisticTargetEdits: (patches: { cellId: string; value: string; valueHtml?: string }[]) => void
   rememberPendingTargetCommit: (cellId: string, eventId: string, parentId: string | null) => void
   /** Flush the outbox and revalidate after a write. */
   afterWrite: () => Promise<void>
@@ -228,7 +230,7 @@ function once(run: () => Promise<void>): () => Promise<void> {
 export function useRepetitionValidation(args: UseRepetitionValidationArgs): UseRepetitionValidation {
   const {
     enabled, projectId, username, lane, canCommit, canValidateRepeats, getCells, isWritable,
-    resolveParentId, applyOptimisticTargetEdit, rememberPendingTargetCommit, afterWrite,
+    resolveParentId, applyOptimisticTargetEdit, applyOptimisticTargetEdits, reserveFill, rememberPendingTargetCommit, afterWrite,
     goToCell,
   } = args
   const t = useT()
@@ -286,9 +288,13 @@ export function useRepetitionValidation(args: UseRepetitionValidationArgs): UseR
   ): Promise<WrittenFill[] | null> => {
     if (!projectId) return null
     if (commits.length === 0) return []
-    for (const c of commits) applyOptimisticTargetEdit(c.cellId, { value: c.value, valueHtml: c.valueHtml })
+    // The user can enter another row before the batch reaches IndexedDB.
+    // Reserve first, so a correction chains on the fill even during that gap.
+    const reservations = commits.map(c => reserveFill(c.cellId, c.parentId))
     try {
-      const eventIds = await emitTargetCellCommits(commits.map((c) => ({
+      applyOptimisticTargetEdits(commits.map(({ cellId, value, valueHtml }) => ({ cellId, value, valueHtml })))
+      const eventIds = await emitTargetCellCommits(commits.map((c, i) => ({
+        id: reservations[i].id,
         projectId,
         fileId: c.fileId,
         cellId: c.cellId,
@@ -300,16 +306,16 @@ export function useRepetitionValidation(args: UseRepetitionValidationArgs): UseR
         targetLang: lane,
         propagatedFromCellId: fromFor(c),
       })))
-      commits.forEach((c, i) => rememberPendingTargetCommit(c.cellId, eventIds[i], c.parentId))
       return commits.map((commit, i) => ({ commit, eventId: eventIds[i] }))
     } catch (error) {
       console.warn("[repetition-propagation] enqueue failed:", error)
-      for (const c of commits) {
-        applyOptimisticTargetEdit(c.cellId, { value: c.previousValue, valueHtml: c.previousValueHtml ?? "" })
-      }
+      const restore = commits.filter((_, i) => reservations[i].cancel())
+      applyOptimisticTargetEdits(restore.map(c => ({
+        cellId: c.cellId, value: c.previousValue, valueHtml: c.previousValueHtml ?? "",
+      })))
       return null
     }
-  }, [projectId, username, lane, applyOptimisticTargetEdit, rememberPendingTargetCommit])
+  }, [projectId, username, lane, applyOptimisticTargetEdits, reserveFill])
 
   /** Commit each filled row's previous value back, chained on its fill. */
   const revertFills = useCallback(async (fills: readonly WrittenFill[]) => {

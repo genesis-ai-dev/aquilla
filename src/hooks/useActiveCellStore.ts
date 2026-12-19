@@ -3285,6 +3285,7 @@ export interface UseActiveCellStoreResult {
    * this restores the loading state while no authoritative rows are present. */
   retry: () => void
   revalidateCell: (cellId: string) => void
+  persistConfirmedBatch: (projectId: string, fileId: string) => void
   applyOptimisticTargetEdit: (cellId: string, patch: { value: string; valueHtml?: string; aiDrafted?: boolean; aiDraft?: AiDraftProvenance }) => void
   /** Bulk version of applyOptimisticTargetEdit — see CellStore.applyOptimisticTargetEdits. */
   applyOptimisticTargetEdits: (patches: { cellId: string; value: string; valueHtml?: string }[]) => void
@@ -3867,6 +3868,17 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
     )
   }, [persistCellsCache, store])
 
+  // A POST with projected rows skips the by-id GET. Save that same
+  // confirmed snapshot once per batch, never an outgoing file, a partial
+  // stream or a LiveStore view. Keep the last complete fetch's watermark.
+  const persistConfirmedBatch = useCallback((pid: string, fid: string) => {
+    if (!enabledRef.current || inFlightRef.current || isError || isLoading
+      || projectRef.current !== pid || fileRef.current !== fid
+      || store.getProjectId() !== pid || store.getLoadedRowsFileId() !== fid
+      || resolveOfflineStore(offlineStoreRef.current, pid)) return
+    refreshCellsCacheFromStore()
+  }, [isError, isLoading, refreshCellsCacheFromStore, store])
+
   const revalidateCellRef = useRef<(cellId: string) => void>(() => {})
   const revalidateCell = useCallback((cellId: string) => {
     const pid = projectRef.current
@@ -3994,7 +4006,7 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
     }
   }, [store])
 
-  return { store, viewLane, revalidate, retry, revalidateCell, applyOptimisticTargetEdit, applyOptimisticTargetEdits, applyOptimisticCellTiming, loadProgress, isLoading, isRefreshing, isError }
+  return { store, viewLane, revalidate, retry, revalidateCell, persistConfirmedBatch, applyOptimisticTargetEdit, applyOptimisticTargetEdits, applyOptimisticCellTiming, loadProgress, isLoading, isRefreshing, isError }
 }
 
 /**

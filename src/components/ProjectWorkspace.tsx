@@ -2886,12 +2886,13 @@ export function ProjectWorkspace() {
   // AQU-1578: the optimistic row of a just-filled empty cell carries
   // `targetEventId: ""` — resolveTargetCommitParent treats it as absent, so no
   // commit ever leaves with an empty parentId.
-  const resolveTargetCommitParentId = useCallback((cell: Pick<CellData, "id" | "targetEventId" | "sourceEventId">) => {
+  const resolveTargetCommitParentId = useCallback((cell: Pick<CellData, "id" | "targetEventId" | "sourceEventId" | "pendingTargetEventId">) => {
     const key = laneCellKey(cell.id)
     return resolveTargetCommitParent({
       pending: [
         pendingTargetCommitHeadsRef.current.get(key)?.eventId,
         pendingCompletionEventIdRef.current.get(key),
+        cell.pendingTargetEventId,
       ],
       targetEventId: cell.targetEventId,
       sourceEventId: cell.sourceEventId,

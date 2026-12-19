@@ -7502,9 +7502,11 @@ function EditorRow({
     // never leaves with an empty parentId.
     const parentId = resolveTargetCommitParent({
       pending: [
-        getPendingTargetEventId
-          ? getPendingTargetEventId(cell.id)
-          : pendingTargetEventIdRef.current,
+        getPendingTargetEventId?.(cell.id),
+        !getPendingTargetEventId && pendingTargetEventIdRef.current !== cell.targetEventId
+          ? pendingTargetEventIdRef.current
+          : null,
+        cell.pendingTargetEventId,
       ],
       targetEventId: cell.targetEventId,
       sourceEventId: cell.sourceEventId,
@@ -7637,7 +7639,7 @@ function EditorRow({
       })
       return false
     }
-  }, [editable, canValidate, project, cell.fileId, cell.id, cell.targetEventId, cell.translated, cell.translatedHtml, cell.originalHtml, cell.metadata, cell.sourceEventId, username, activeLane, onCellCommitted, getPendingTargetEventId, reservePendingTargetCommit, onOptimisticEdit, idmlConfiguration, t, settleOwedRepetitions, settleTextStep])
+  }, [editable, canValidate, project, cell.fileId, cell.id, cell.targetEventId, cell.pendingTargetEventId, cell.translated, cell.translatedHtml, cell.originalHtml, cell.metadata, cell.sourceEventId, username, activeLane, onCellCommitted, getPendingTargetEventId, reservePendingTargetCommit, onOptimisticEdit, idmlConfiguration, t, settleOwedRepetitions, settleTextStep])
 
   // The drag hook holds these two through refs; set them after each commit.
   useLayoutEffect(() => {

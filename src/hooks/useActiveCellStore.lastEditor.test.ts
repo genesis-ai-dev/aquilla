@@ -114,11 +114,18 @@ describe("CellStore lastEditor (AQU-1571)", () => {
     s.setPendingOverlay(new Map([["a", { value: "hallo welt", eventId: "e1", targetLang: "" }]]))
     expect(s.getCellView("a")?.lastEditor).toBe("dev")
     expect(s.getCellSummary("a")?.lastEditor).toBe("dev")
+    expect(s.getCellView("a")?.pendingTargetEventId).toBe("e1")
+    expect(s.getCellView("a")?.targetEventId).toBe("target-a-")
+    s.setPendingOverlay(new Map([["a", { value: "hallo welt", eventId: "e2" }]]))
+    expect(s.getCellView("a")?.pendingTargetEventId).toBe("e2")
+    s.setPendingOverlay(new Map())
+    expect(s.getCellView("a")?.pendingTargetEventId).toBeUndefined()
   })
 
   it("ignores a pending overlay from another lane", () => {
     const s = store()
     s.setPendingOverlay(new Map([["a", { value: "hola mundo", eventId: "e1", targetLang: "es" }]]))
+    expect(s.getCellView("a")?.pendingTargetEventId).toBeUndefined()
     expect(s.getCellView("a")?.lastEditor).toBe("ana")
   })
 

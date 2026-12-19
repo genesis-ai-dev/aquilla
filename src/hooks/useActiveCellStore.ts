@@ -2672,7 +2672,10 @@ export class CellStore {
     const activePending = pending?.targetLang === activeLane ? pending : undefined
     if (activePending) {
       cell.translated = activePending.value
-      if (activePending.valueHtml !== undefined) cell.translatedHtml = activePending.valueHtml
+      // Another window or a reload can paint this edit before its server echo.
+      // Carry the same revision as the text without claiming it was confirmed.
+      cell.pendingTargetEventId = activePending.eventId
+      cell.translatedHtml = activePending.valueHtml
       cell.status = deriveStatus(activePending.value, false)
       cell.aiDrafted = activePending.aiDrafted ?? false
       cell.aiDraft = activePending.aiDrafted ? activePending.aiDraft : undefined

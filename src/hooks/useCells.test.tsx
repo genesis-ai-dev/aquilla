@@ -1521,12 +1521,15 @@ describe("FRO-274: quarantined outbox filtering and shadow clear", () => {
     await waitFor(() => expect(result.current.cells[0].translated).toBe("pending-value"))
     expect(result.current.cells[0].hasPendingEdit).toBe(true)
 
+    expect(result.current.cells[0].pendingTargetEventId).toBe("ev-c1")
+
     // Quarantine the event (403 rejection) → overlay must STOP showing pending.
     await act(async () => {
       await quarantine(["ev-c1"], { status: 403, reason: "forbidden" })
     })
     // After quarantine the overlay no longer applies the rejected value.
     await waitFor(() => expect(result.current.cells[0].hasPendingEdit).toBeFalsy())
+    expect(result.current.cells[0].pendingTargetEventId).toBeUndefined()
     // Cell reverts to server value (shadow also cleared since the same value
     // was in both overlay and shadow).
     await waitFor(() => expect(result.current.cells[0].translated).toBe("server-value"))

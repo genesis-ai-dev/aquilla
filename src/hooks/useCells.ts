@@ -68,6 +68,8 @@ export interface CellData {
    *  When set, `translated` / `translatedHtml` reflect the *pending* value, not
    *  the server projection. UI can render a subtle "queued" indicator. */
   hasPendingEdit?: boolean
+  /** Shared outbox revision behind the visible edit, separate from the confirmed projection. */
+  pendingTargetEventId?: string
   /** Current target head is machine-generated and has not been human-edited or approved. */
   aiDrafted?: boolean
   /** Provenance for the current untouched AI draft; absent on human-owned text. */
@@ -259,6 +261,7 @@ function cellsEqual(a: CellData, b: CellData): boolean {
     a.id === b.id &&
     a.fileId === b.fileId &&
     a.hasPendingEdit === b.hasPendingEdit &&
+    a.pendingTargetEventId === b.pendingTargetEventId &&
     a.aiDrafted === b.aiDrafted &&
     a.aiDraft?.generatedAt === b.aiDraft?.generatedAt &&
     a.cellLabel === b.cellLabel &&
@@ -315,16 +318,23 @@ function cellArraysEqual(a: readonly CellData[], b: readonly CellData[]): boolea
   return true
 }
 
+interface QueuedTarget {
+  eventId: string
+  value: string
+  valueHtml?: string
+  aiDrafted?: boolean
+}
+
 function pendingOverlayMapsEqual(
-  a: ReadonlyMap<string, { value: string; valueHtml?: string; aiDrafted?: boolean }>,
-  b: ReadonlyMap<string, { value: string; valueHtml?: string; aiDrafted?: boolean }>,
+  a: ReadonlyMap<string, QueuedTarget>,
+  b: ReadonlyMap<string, QueuedTarget>,
 ): boolean {
   if (a === b) return true
   if (a.size !== b.size) return false
   for (const [cellId, av] of a) {
     const bv = b.get(cellId)
     if (!bv) return false
-    if (av.value !== bv.value || av.valueHtml !== bv.valueHtml || av.aiDrafted !== bv.aiDrafted) return false
+    if (av.eventId !== bv.eventId || av.value !== bv.value || av.valueHtml !== bv.valueHtml || av.aiDrafted !== bv.aiDrafted) return false
   }
   return true
 }
@@ -615,7 +625,7 @@ export function useCells(opts: UseCellsOptions): UseCellsResult {
   // on top of the server projection in rebuildFromCache so refreshes (and
   // initial loads) reflect locally-queued edits before sync lands. Cleared
   // entries roll off automatically as the flusher removes them from IDB.
-  const pendingOverlayRef = useRef<Map<string, { value: string; valueHtml?: string; aiDrafted?: boolean }>>(new Map())
+  const pendingOverlayRef = useRef<Map<string, QueuedTarget>>(new Map())
   // Optimistic-edit shadow: a local commit (AI predict, hand edit, promote) that
   // must stay visible even after its outbox event flushes — until a server read
   // actually shows the new value. The outbox overlay above clears the instant
@@ -735,7 +745,8 @@ export function useCells(opts: UseCellsOptions): UseCellsResult {
         const o = overlay.get(cell.id)
         if (!o) continue
         cell.translated = o.value
-        if (o.valueHtml !== undefined) cell.translatedHtml = o.valueHtml
+        cell.pendingTargetEventId = o.eventId
+        cell.translatedHtml = o.valueHtml
         cell.aiDrafted = o.aiDrafted ?? false
         // Pending edits are by definition unvalidated until they replay
         // through the server projection.
@@ -755,7 +766,7 @@ export function useCells(opts: UseCellsOptions): UseCellsResult {
         const o = optimistic.get(cell.id)
         if (!o) continue
         cell.translated = o.value
-        if (o.valueHtml !== undefined) cell.translatedHtml = o.valueHtml
+        cell.translatedHtml = o.valueHtml
         cell.aiDrafted = o.aiDrafted ?? false
         cell.status = deriveStatus(o.value, false)
         cell.hasPendingEdit = true
@@ -1225,10 +1236,10 @@ export function useCells(opts: UseCellsOptions): UseCellsResult {
       const all = await peekOutboxShared(2000)
       if (cancelled) return
       const fid = fileRef.current
-      const next = new Map<string, { value: string; valueHtml?: string; aiDrafted?: boolean }>()
+      const next = new Map<string, QueuedTarget>()
       let shadowChanged = false
       for (const r of all) {
-        if (fid && r.event.fileId !== fid) continue
+        if (r.event.fileId !== fid || (projectId && r.event.projectId !== projectId)) continue
         const k = r.event.kind
         if (k !== "target.cell.commit" && k !== "target.cell.create") continue
         const cellId = r.event.cellId
@@ -1259,7 +1270,7 @@ export function useCells(opts: UseCellsOptions): UseCellsResult {
         }
         const p = r.event.payload as { value?: string; valueHtml?: string; ai_suggestion?: true }
         if (typeof p.value !== "string") continue
-        next.set(cellId, { value: p.value, valueHtml: p.valueHtml, aiDrafted: p.ai_suggestion === true })
+        next.set(cellId, { eventId: r.event.id, value: p.value, valueHtml: p.valueHtml, aiDrafted: p.ai_suggestion === true })
       }
       const overlayChanged = !pendingOverlayMapsEqual(pendingOverlayRef.current, next)
       if (overlayChanged) pendingOverlayRef.current = next
@@ -1287,7 +1298,7 @@ export function useCells(opts: UseCellsOptions): UseCellsResult {
     // AQU-538: `lane` recomputes the overlay so a queued edit in the previous
     // lane stops painting when the user switches lane (and the new lane's
     // queued edits appear).
-  }, [enabled, fileId, lane, rebuildFromCache])
+  }, [enabled, projectId, fileId, lane, rebuildFromCache])
 
   // Cancel any pending token-retry on unmount.
   useEffect(() => () => {

@@ -1,0 +1,12 @@
+{
+  "_comment": "sha256 of every frozen eventlog fixture. A historical generation is immutable: a mismatch or a missing entry means a fixture was edited, reformatted or deleted. Only `pnpm offline:fixture` adds an entry, for a newly frozen generation.",
+  "generations": {
+    "1": "9822c39d788b36efb059cf4811f6d0c634a03dbffae7d93837f6e313fd61dc2a",
+    "2": "7338cb8e20273ed5714c5bb474e5a2338f9d755bc31da2e251635e4c66274fdc",
+    "3": "1407c5a5ee9c5070dedc3741f45d42afa83ea8ae14f4e902edf5197ac5f63909",
+    "4": "af438ce921ecc0dc90a305afabbffc01d64e0b7114f3f06af209d1d043c0be1e",
+    "5": "dd0ae56bc022e5f616a240f08dadce5a644d93fa518466a013466ef3d8485dd3",
+    "6": "5cedad6d7a04bd29699d5f4d802ed65ac6df5745a8360fee79f0c494fdc7fcee",
+    "7": "ac2084e260abbc9fee50194a44410c314ecf9c9b9a080fccac472ce58f1b0462"
+  }
+}

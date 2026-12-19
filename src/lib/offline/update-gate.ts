@@ -1,10 +1,10 @@
 // Install only after the queues drain, so an update can never cost unsent edits.
 import type { Store } from "@livestore/livestore"
-import { readOutboxCounts, type VerificationHold } from "@/lib/sync/outbox"
+import { readUpdateOutboxCounts, type VerificationHold } from "@/lib/sync/outbox"
 import { isInOutboxInstead } from "@/lib/sync/offline-stall-rescue"
 import { tables, type schema } from "./schema"
 
-/** A queue still non-empty after this is stuck; holding the update forever would block its fix too. */
+/** Explain a stalled queue after this delay. Elapsed time never grants permission. */
 export const UPDATE_DRAIN_GRACE_MS = 2 * 60_000
 
 export interface OfflineQueueSnapshot {
@@ -35,7 +35,7 @@ export function readOfflineQueue(store: Store<typeof schema>): OfflineQueueSnaps
 /** Desktop still routes writes the offline store doesn't take here. Null = unreadable, not empty. */
 export async function readOutboxQueue(): Promise<OfflineQueueSnapshot | null> {
   try {
-    return await readOutboxCounts()
+    return await readUpdateOutboxCounts()
   } catch (error) {
     console.warn("[update] couldn't read the outbox", error)
     return null

@@ -8,6 +8,7 @@ import { createStorePromise, Schema, type Store } from "@livestore/livestore"
 import { describe, expect, it } from "vitest"
 import { buildSampleSession } from "./__fixtures__/eventlog-sample"
 import { OFFLINE_DATA_GENERATION, schema, tables } from "./schema"
+import { toRawEvent } from "./sync-adapter"
 import { STORE_ID } from "./store"
 
 const FIXTURE_DIR = path.join(__dirname, "__fixtures__")
@@ -143,10 +144,39 @@ describe.each(fixtures.map((f) => [f.generation, f] as const))("a generation %i 
     const replayed = snapshot(store)
     expect(replayed.queue).toEqual(fixture.expected.queue)
     expect(replayed.counts).toEqual(fixture.expected.counts)
+    // The old snapshots check text and counts. Also prove the actual outbound
+    // envelope still targets the original file, project, cell, author and parent.
+    const queued = fixture.events.flatMap(({ name, args }) => {
+      if (name === "v1.EventQueued") return [args]
+      if (name === "v1.EventsQueued") return (args as { rows: unknown[] }).rows
+      return []
+    }) as Array<Record<string, unknown>>
+    for (const row of store.query(tables.eventQueue.select())) {
+      const original = queued.find(event => event.id === row.id)
+      if (!original) throw new Error("No original enqueue for " + row.id)
+      const { createdAt, clientTs, ...envelope } = original
+      expect(row.createdAt.toISOString()).toEqual(createdAt)
+      expect(toRawEvent(row)).toEqual({
+        ...envelope, fileId: original.fileId ?? undefined, cellId: original.cellId ?? undefined,
+        clientTs: Date.parse(String(clientTs)),
+      })
+    }
+    await store.shutdownPromise()
   })
 })
 
 describe("offline data compatibility tripwires", () => {
+  it("keeps the storage location for every generation", async () => {
+    const format = await liveStoreStorageFormatVersion()
+    for (const fixture of fixtures) {
+      expect(fixture).toMatchObject({ storeId: STORE_ID, storageFormatVersion: format })
+    }
+  })
+
+  it("refuses an event without a reader", async () => {
+    await expect(replay([{ name: "future.Unreadable", args: {} }])).rejects.toThrow("no longer declared")
+  })
+
   it("has a frozen eventlog for the current generation", () => {
     expect(
       newest?.generation,

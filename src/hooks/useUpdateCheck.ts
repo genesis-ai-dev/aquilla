@@ -1,3 +1,4 @@
+import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { useSyncExternalStore } from "react"
 import { parseContentHash, servedBuildIdentity } from "@/lib/build-identity"
 
@@ -73,7 +74,7 @@ async function check() {
 
 function subscribe(listener: () => void) {
   listeners.add(listener)
-  if (!timer && !import.meta.env.DEV) startPolling()
+  if (!timer && !isTauriRuntime() && !import.meta.env.DEV) startPolling()
   return () => {
     listeners.delete(listener)
     if (!listeners.size && timer) stopPolling()

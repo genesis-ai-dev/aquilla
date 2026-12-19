@@ -1121,6 +1121,13 @@ export async function handleEventsWriteRequest(
   const pendingStmts: AquillaStatement[] = []
   const pendingEntries: PendingEntry[] = []
   const seenEventIds = new Set<string>()
+  // A target commit projects a missing value as an empty cell. Reject it
+  // before idempotency can acknowledge the ID. An explicit "" is a real edit.
+  // If two entries share an ID, never both accept and reject it in one reply.
+  const missingTargetValues = new Set(rawEvents
+    .filter(event => event?.kind === 'target.cell.commit' &&
+      typeof (event.payload as { value?: unknown } | null)?.value !== 'string')
+    .map(event => event.id))
 
   // AQU-2143: files whose counter / progress recompute is owed by a REPLAY.
   //
@@ -1466,6 +1473,11 @@ export async function handleEventsWriteRequest(
         status: 409,
         reason: 'cell is mirrored from a live-linked upstream source; edits must be made upstream',
       })
+      continue
+    }
+
+    if (missingTargetValues.has(rawEvent.id)) {
+      rejected.push({ id: rawEvent.id, status: 422, reason: 'target.cell.commit requires a string payload.value' })
       continue
     }
 

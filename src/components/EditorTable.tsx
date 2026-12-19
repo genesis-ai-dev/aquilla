@@ -1,3 +1,4 @@
+import { useDesktopUpdateHold } from "@/lib/offline/update-blockers"
 import { showCellExamplesPref } from "@/lib/prefs/person-pref-list"
 import { usePersonPref } from "@/lib/prefs/person-prefs"
 import React, { useEffect, useLayoutEffect, useRef, useCallback, useMemo, useState, forwardRef, useImperativeHandle } from "react"
@@ -1557,6 +1558,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     setChapterNavigationSelection(null)
   }, [])
   const [activeEditorCellId, setActiveEditorCellId] = useState<string | null>(null)
+  useDesktopUpdateHold(activeEditorCellId !== null)
   // AQU-618: state alone cannot distinguish a late async focus restoration
   // from a newer user click because the completion and click may settle in
   // the same React batch. Keep a synchronous identity + version alongside it.

@@ -84,10 +84,10 @@ describe("presence", () => {
     expect(awayForMs(START + 3 * MINUTE, false, storage)).toBe(3 * MINUTE)
   })
 
-  it("stays active when no stamp is readable, rather than pausing on no evidence", () => {
-    expect(awayForMs(START, false, fakeStorage())).toBeNull()
-    expect(awayForMs(START, false, fakeStorage({ [PRESENCE_KEY]: "not-a-number" }))).toBeNull()
-    expect(awayForMs(START, false, null)).toBeNull()
+  it("waits for focus when no stamp is readable", () => {
+    expect(awayForMs(START, false, fakeStorage())).toBe(AWAY_DEADLINE_MS)
+    expect(awayForMs(START, false, fakeStorage({ [PRESENCE_KEY]: "not-a-number" }))).toBe(AWAY_DEADLINE_MS)
+    expect(awayForMs(START, false, null)).toBe(AWAY_DEADLINE_MS)
   })
 
   it("survives a storage that throws, as a private window's does", () => {
@@ -253,6 +253,30 @@ describe("startUpdateCoordinator", () => {
     expect(check).toHaveBeenCalledTimes(whilePaused + 1)
     await advance(ACTIVE_CHECK_MS)
     expect(check).toHaveBeenCalledTimes(whilePaused + 2)
+  })
+
+  it("wakes before the minute-ten timer without scheduling two checks", async () => {
+    const { check, coordinator, world } = start()
+    await advance(0)
+    world.focused = false
+    await advance(MINUTE)
+    world.focused = true
+    coordinator.wake()
+    coordinator.wake()
+    await advance(0)
+    expect(check).toHaveBeenCalledTimes(2)
+    await advance(MINUTE)
+    expect(check).toHaveBeenCalledTimes(3)
+  })
+
+  it("never polls an unfocused day with no presence stamp", async () => {
+    const { check, coordinator, world } = start({ focused: false, storage: fakeStorage() })
+    await advance(24 * 60 * MINUTE)
+    expect(check).not.toHaveBeenCalled()
+    world.focused = true
+    coordinator.wake()
+    await advance(0)
+    expect(check).toHaveBeenCalledOnce()
   })
 
   it("keeps the deadline across a reload and across sleep", async () => {

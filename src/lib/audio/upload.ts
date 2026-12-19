@@ -7,6 +7,7 @@
 // URL scheme stored on cell attachments stays `frontier-audio://<id>.<ext>`
 // for backwards compatibility with existing recordings.
 
+import { protectDesktopWork } from "@/lib/offline/update-work"
 import { syncWorkerHttpOrigin } from "@/lib/sync/sync-worker-url"
 // AQU-2086: the id convention lives in db/shared so the Agent API's LinkMedia
 // compile step (sync-worker) mints the same cell-seeded ids the recorder does.
@@ -155,7 +156,7 @@ function isRetryableAudioUploadStatus(status: number): boolean {
   return status === 408 || status === 425 || status === 429 || status >= 500
 }
 
-export async function uploadCellAudio(args: UploadCellAudioArgs): Promise<AudioUploadResult> {
+export const uploadCellAudio = protectDesktopWork(async function uploadCellAudio(args: UploadCellAudioArgs): Promise<AudioUploadResult> {
   const { projectId, fileId, audioId, ext, blob, artifactId, artifactName, getSyncToken } = args
   // AQU-1853: anything that won't fit in one request body goes to R2 as a
   // multipart upload instead of being rejected. Imported dynamically so the
@@ -215,7 +216,7 @@ export async function uploadCellAudio(args: UploadCellAudioArgs): Promise<AudioU
     }
   }
   throw lastError ?? new Error("audio upload failed")
-}
+})
 
 export interface FetchCellAudioArgs {
   projectId: string

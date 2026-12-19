@@ -141,7 +141,7 @@ function byQueueOrder(a: EventQueueRow, b: EventQueueRow): number {
   return a.clientTs.getTime() - b.clientTs.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 }
 
-function toRawEvent(row: EventQueueRow): OutboxRawEvent {
+export function toRawEvent(row: EventQueueRow): OutboxRawEvent {
   return {
     id: row.id,
     schemaVersion: row.schemaVersion,

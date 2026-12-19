@@ -30,6 +30,11 @@ describe("native smoke build isolation (AQU-2640)", () => {
     expect(build.env?.NODE_OPTIONS).toContain("--max-old-space-size=")
     expect(build.env?.AQUILLA_BUNDLE_PUBKEY).toBeUndefined()
     if (name === "tauri-release.yml") {
+      expect(workflow.jobs.build.needs).toBe("offline-storage")
+      const storage = workflow.jobs["offline-storage"]
+      expect(storage.permissions).toEqual({ contents: "read" })
+      expect(storage.environment).toBeUndefined()
+      expect(storage.steps.map((step: Step) => step.run)).toContain("node scripts/verify-migration-space.mjs")
       const smoke = steps.findIndex(step => step.name === "Run Tauri e2e smoke suite")
       const restore = steps.findIndex(step => step.name === "Restore hosted frontend after native smoke")
       const publish = steps.findIndex(step => step.uses?.startsWith("tauri-apps/tauri-action@"))

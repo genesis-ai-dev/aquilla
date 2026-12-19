@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom"
 import { I18nProvider } from "@/lib/i18n/I18nProvider"
 import { __setUpdateAvailableForTests, isEditorPath, isTypingSomewhere } from "@/hooks/useUpdateCheck"
+import { offerDesktopRefresh } from "@/lib/offline/desktop-refresh"
 import { UpdateIndicator, UpdateOnNavigate } from "./UpdateIndicator"
 
 // Hourly production deploys mean a tab routinely outlives its build. The
@@ -61,6 +62,29 @@ function mount(initial: string) {
 }
 
 describe("UpdateIndicator", () => {
+  it("hands desktop clicks to the current verified action without an ordinary reload", async () => {
+    vi.stubGlobal("__TAURI__", {})
+    const first = vi.fn(async () => {})
+    const second = vi.fn(async () => {})
+    const remove = offerDesktopRefresh("A", first)
+    const cleanup = offerDesktopRefresh("B", second)
+    remove()
+    try {
+      mount("/orgs")
+      act(() => __setUpdateAvailableForTests(true))
+      await userEvent.setup().click(screen.getByRole("button", { name: "Refresh to update" }))
+      expect(second).toHaveBeenCalledOnce()
+      expect(first).not.toHaveBeenCalled()
+      act(cleanup)
+      expect(screen.queryByRole("button", { name: "Refresh to update" })).toBeNull()
+      await userEvent.setup().click(screen.getByText("go /project/p1/settings"))
+      expect(reload).not.toHaveBeenCalled()
+    } finally {
+      act(cleanup)
+      vi.unstubAllGlobals()
+    }
+  })
+
   it("shows nothing until a newer build is seen, then a mark that reloads on click", async () => {
     mount("/orgs")
     expect(screen.queryByRole("button", { name: "Update available" })).toBeNull()

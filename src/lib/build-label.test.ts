@@ -98,3 +98,15 @@ describe("formatBuildInfo", () => {
     expect(formatBuildInfo({ ...desktop, bundle: "0.2.3" })).not.toContain("bundle:")
   })
 })
+
+it("keeps the same running web label while separating shell and waiting release", () => {
+  const web = { version: "0.2.4", sha: "abc1234", branch: "production", builtAt: "", environment: "production" }
+  const desktop = { ...web, shell: "0.2.5", bundle: "2026.12.18.01", waiting: "2026.12.18.08" }
+  expect(formatBuildLabel(desktop)).toBe(formatBuildLabel(web))
+  expect(formatBuildInfo(desktop)).toBe(
+    formatBuildInfo(web) + "\ndesktop: 0.2.5\nbundle: 2026.12.18.01\nwaiting: 2026.12.18.08",
+  )
+  expect(formatBuildInfo({ ...desktop, bundle: "v0.2.5", waiting: undefined })).toBe(
+    formatBuildInfo(web) + "\ndesktop: 0.2.5",
+  )
+})

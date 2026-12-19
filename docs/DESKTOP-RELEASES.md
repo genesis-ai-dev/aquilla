@@ -218,3 +218,16 @@ instead of being pushed to: a scheduled task that runs
 `pnpm desktop:release:verify <tag> --launch` against the newest release and
 posts the result. Those machines add what cloud runners lack, real Paratext 9,
 10 and Lite installs. That task is not built yet (see the spec).
+
+## Identifying the running application
+
+For the same web build, the browser and desktop footer show the version and
+commit of the document actually loaded. Copy the footer for the branch, commit
+time when available, and backend environment. Desktop diagnostics also name
+the installed shell, the active downloaded bundle when distinct, and a waiting
+web release when known. Use About to check the native version independently.
+
+A check for a newer release must never relabel an open document. During
+release verification compare the footer and copied details before download,
+while a release waits and after a verified boot. Cover both an embedded build
+and a downloaded build. A native patch can advance independently.

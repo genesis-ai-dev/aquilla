@@ -41,24 +41,63 @@ describe("claimOfflineGeneration", () => {
     expect(marker.writes).toBe(0)
   })
 
-  it("opens anyway when the marker can't be read, without overwriting it", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {})
+  it("refuses to open when the marker can't be read, without overwriting it", async () => {
     // Unreadable, but may be a newer build's claim.
     const marker = memoryMarker(3)
     marker.read = async () => {
       throw new Error("garbage")
     }
-    await expect(claimOfflineGeneration(marker, 2)).resolves.toBeUndefined()
+    await expect(claimOfflineGeneration(marker, 2)).rejects.toThrow("garbage")
     expect(marker.value).toBe(3)
     expect(marker.writes).toBe(0)
   })
 
-  it("opens anyway when the marker can't be written", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {})
+  it("refuses to open when the marker can't be written", async () => {
     const marker = memoryMarker(null)
     marker.write = async () => {
       throw new Error("quota")
     }
-    await expect(claimOfflineGeneration(marker, 2)).resolves.toBeUndefined()
+    await expect(claimOfflineGeneration(marker, 2)).rejects.toThrow("quota")
+  })
+
+  it("reconciles an ambiguous close without a second write", async () => {
+    const marker = memoryMarker(1)
+    marker.write = vi.fn(async generation => {
+      marker.value = generation
+      throw new DOMException("interrupted", "AbortError")
+    })
+    await claimOfflineGeneration(marker, 2)
+    expect(marker.write).toHaveBeenCalledOnce()
+  })
+
+  it("will not retry over a newer writer", async () => {
+    const marker = memoryMarker(1)
+    marker.write = vi.fn(async () => {
+      marker.value = 3
+      throw new DOMException("busy", "UnknownError")
+    })
+    await expect(claimOfflineGeneration(marker, 2)).rejects.toBeInstanceOf(NewerOfflineDataError)
+    expect(marker.write).toHaveBeenCalledOnce()
+  })
+
+  it("automatically retries transient reads and bounds persistent failures", async () => {
+    vi.useFakeTimers()
+    try {
+      const marker = memoryMarker(2)
+      const busy = new DOMException("locked", "NoModificationAllowedError")
+      const read = vi.spyOn(marker, "read").mockRejectedValueOnce(busy)
+      const success = claimOfflineGeneration(marker, 2)
+      await vi.runAllTimersAsync()
+      await success
+      expect(read).toHaveBeenCalledTimes(2)
+      read.mockClear().mockRejectedValue(busy)
+      const failed = expect(claimOfflineGeneration(marker, 2)).rejects.toBe(busy)
+      await vi.runAllTimersAsync()
+      await failed
+      expect(read).toHaveBeenCalledTimes(4)
+      expect(marker.writes).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

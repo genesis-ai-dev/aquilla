@@ -16,9 +16,23 @@ export const error = defineNamespace({
     "error.privateMode.message":
       "Private browsing is restricting local storage. Audio will stream and play, but " +
       "waveforms and downloads can't be cached — you'll see slower loads on each visit.",
+    "error.updateSpace.migration": "Free {size} MB more for Aquilla’s offline data. The upgrade will continue automatically.",
+    "error.updateSpace.migrationUnknown": "Aquilla is waiting to verify available storage before upgrading your offline data. It will check again automatically.",
+    "error.updateSpace.application": "Free {size} MB more on the drive where Aquilla is installed. Aquilla will check again automatically.",
+    "error.updateSpace.temporary": "Free {size} MB more on the drive used for temporary files. Aquilla will check again automatically.",
+    "error.updateSpace.installerUnknown": "Aquilla can’t verify installation space. It will check again automatically.",
+    "error.updateSpace.short": "Free {size} MB more on the drive holding Aquilla’s app data. The update will retry automatically.",
+    "error.updateSpace.unknown": "Aquilla can’t check free space on its app data drive. The update will retry automatically.",
     "error.storageNearlyFull.message":
       "This device is almost out of storage. Your work still saves and syncs, but " +
       "files will reload more slowly until you free up space.",
+    "error.updateSpace.originVolume": "this device's app storage",
+    "error.updateSpace.message":
+      "There isn't enough room on {volume} to finish the update. Free up {needed} and " +
+      "the update carries on by itself.",
+    "error.updateSpace.unknownMessage":
+      "Free space on {volume} can't be checked, so the update is waiting. It carries on " +
+      "by itself once free space can be read again.",
     "error.notFound.title": "Page not found",
     "error.notFound.description": "The link you followed doesn't exist or may have moved.",
     "error.notFound.goHome": "Go home",
@@ -115,6 +129,54 @@ export const error = defineNamespace({
         placeholders: {
           scopes: "One or more Airtable scope names, comma-separated, exactly as Airtable spells them (e.g. 'schema.bases:read'). Never translated.",
         },
+      },
+      "error.updateSpace.migration": {
+        description: "Desktop banner while Aquilla waits for enough space to upgrade local offline data automatically.",
+        placeholders: { size: "Additional megabytes needed, rounded up. Keep the unit MB after the number." },
+      },
+      "error.updateSpace.application": {
+        description: "Ask the user to free space on the drive containing the installed application. The installer checks again automatically.",
+        placeholders: { size: "Additional megabytes needed, rounded up. Keep the unit MB after the number." },
+      },
+      "error.updateSpace.temporary": {
+        description: "Ask the user to free space on the temporary files drive. It may differ from the application drive.",
+        placeholders: { size: "Additional megabytes needed, rounded up. Keep the unit MB after the number." },
+      },
+      "error.updateSpace.short": {
+        description: "Space needed on the app data drive to prepare an update. The download resumes automatically.",
+        placeholders: { size: "Additional megabytes needed, rounded up. Keep the unit MB after the number." },
+      },
+      "error.updateSpace.message": {
+        description:
+          "The one banner line shown on the desktop app when an update cannot fit on a " +
+          "volume it writes to (AQU-2982). It replaces the generic storage warning while " +
+          "it is up, because it is the one of the two with something the user can act on. " +
+          "It is rewritten in place as the shortfall moves and has no Retry button — the " +
+          "app rechecks free space by itself and carries on from the download it has " +
+          "already verified. There is no need to wait " +
+          "and click a retry button.",
+        placeholders: {
+          volume: "The name of the disk or volume that is short of space, exactly as the operating system spells it (e.g. 'Macintosh HD', 'C:'). Never translated.",
+          needed: "The additional space the user has to free, already formatted with its unit symbol (e.g. '230.0 MB', '2 GB'). The unit symbols MB and GB are not translated.",
+        },
+      },
+      "error.updateSpace.unknownMessage": {
+        description:
+          "The same banner as error.updateSpace.message, for the case where the app " +
+          "cannot read how much space is free on a volume an update writes to, rather " +
+          "than knowing it is short (AQU-2982). An update is held back rather than " +
+          "started blind, so this says it is waiting and will continue on its own; there " +
+          "is nothing for the user to do and no button to press.",
+        placeholders: {
+          volume: "The name of the disk or volume whose free space could not be read, exactly as the operating system spells it. Never translated.",
+        },
+      },
+      "error.updateSpace.originVolume": {
+        description:
+          "Stands in for a volume name in the two error.updateSpace lines when the space " +
+          "in question is the browser's own storage allowance for this app rather than a " +
+          "named disk (AQU-2982). A noun phrase, lowercase, that reads naturally in the " +
+          "middle of those sentences where a disk name would otherwise go.",
       },
       "error.generic.title": {
         description:

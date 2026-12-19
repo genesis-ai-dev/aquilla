@@ -1,4 +1,5 @@
-import { useEffect, useEffectEvent, useRef } from "react"
+import { migrationPressure, subscribeMigrationPressure } from "@/lib/offline/migration-space"
+import { useSyncExternalStore, useEffect, useEffectEvent, useRef } from "react"
 import { toast } from "@/components/ui/toast"
 import { useOfflineStore } from "@/context/OfflineStoreContext"
 import { useT } from "@/lib/i18n/I18nProvider"
@@ -94,6 +95,7 @@ export function OfflineLeaderWatchdog({
   rescueRetryMs = DEFAULT_RESCUE_RETRY_MS,
 }: Props): null {
   const { store, loading, error } = useOfflineStore()
+  const waitingForSpace = useSyncExternalStore(subscribeMigrationPressure, migrationPressure, () => 0) !== 0
   const t = useT()
   // Any boot that failed: a leader that stopped before the store opened
   // (OfflineLeaderBootError), a corrupted database, a crash in LiveStore's own
@@ -126,7 +128,7 @@ export function OfflineLeaderWatchdog({
   }, [bootFailed])
 
   useEffect(() => {
-    if (!loading) return
+    if (!loading || waitingForSpace) return
     const startedAt = Date.now()
     let shown: "preparing" | "slow" | null = null
     let loggedSlowRebuild = false
@@ -213,7 +215,7 @@ export function OfflineLeaderWatchdog({
       toast.close(SLOW_BOOT_TOAST_ID)
       toast.close(PREPARING_TOAST_ID)
     }
-  }, [loading, bootStallMs, showRebuildAfterMs, slowRebuildMs, hungRebuildMs, bootCheckEveryMs, restart, t])
+  }, [loading, waitingForSpace, bootStallMs, showRebuildAfterMs, slowRebuildMs, hungRebuildMs, bootCheckEveryMs, restart, t])
 
   // Effect events, so a language switch doesn't restart the liveness watch
   // (a fresh watcher would forget a stall it hadn't seen begin).

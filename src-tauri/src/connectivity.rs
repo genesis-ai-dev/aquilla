@@ -90,12 +90,14 @@ fn state_changed(prev: u8, next: u8) -> bool {
 
 pub fn start_connectivity_loop(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
+        crate::update_activity::refresh_cost(&app);
         loop {
             let Some(url) = probe_url() else {
                 // The SPA has not told us what to probe yet.
                 tokio::time::sleep(AWAITING_URL_INTERVAL).await;
                 continue;
             };
+            crate::update_activity::refresh_cost(&app);
             let online = check_connectivity_once(&url).await;
             let prev = STATE.swap(state_for(online), Ordering::Relaxed);
             if state_changed(prev, state_for(online)) {

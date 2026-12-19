@@ -12,6 +12,7 @@
 //     audible part is decoded, the parts are joined, and the result is
 //     uploaded as a WAV.
 
+import { protectDesktopWork } from "@/lib/offline/update-work"
 import type { FrontierSession } from "@/lib/frontier/types"
 import type { CellData } from "@/hooks/useCells"
 import { levelBeforeCut } from "@/lib/audio/cut-take"
@@ -159,7 +160,7 @@ async function bytesOf(url: string, args: JoinPiecesArgs, getSyncToken: ReturnTy
 }
 
 /** Join the pieces into one new take. Returns the new take's id. */
-export async function joinTakePieces(args: JoinPiecesArgs): Promise<string> {
+export const joinTakePieces = protectDesktopWork(async function joinTakePieces(args: JoinPiecesArgs): Promise<string> {
   if (!navigator.onLine) throw new Error(OFFLINE_MESSAGE)
   if (!args.session?.jwt) throw new Error("Sign in to join recordings")
   if (args.pieces.length < 2) throw new Error("there is nothing to join")
@@ -197,7 +198,7 @@ export async function joinTakePieces(args: JoinPiecesArgs): Promise<string> {
   notifyAudioAttachmentsChanged(args.fileId)
   landed(true)
   return audioId
-}
+})
 
 async function joinAs(
   args: JoinPiecesArgs,

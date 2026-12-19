@@ -12,6 +12,7 @@
 // anchored popover, the modal has a phase machine), and a plain function is
 // callable from a phase machine and testable without a renderer.
 
+import { protectDesktopWork } from "@/lib/offline/update-work"
 import type { FrontierSession } from "@/lib/frontier/types"
 import { buildAudioId, deleteCellAudio, uploadCellAudio } from "@/lib/audio/upload"
 import { audioCachePutBlob } from "@/lib/audio/bytes-cache"
@@ -158,7 +159,7 @@ export interface AttachAudioFileResult {
  * on that is slow, costly, and lands karaoke timings for the wrong content on
  * the cell.
  */
-export async function attachAudioFileToCell(args: AttachAudioFileArgs): Promise<AttachAudioFileResult> {
+export const attachAudioFileToCell = protectDesktopWork(async function attachAudioFileToCell(args: AttachAudioFileArgs): Promise<AttachAudioFileResult> {
   const { session, projectId, fileId, cellId, file, username, label, slot = RECORDING_SLOT } = args
 
   // Hard front gate, not a retry: audio bytes can NEVER be queued offline —
@@ -218,7 +219,7 @@ export async function attachAudioFileToCell(args: AttachAudioFileArgs): Promise<
   }
 
   return { audioId: fullAudioId, url: result.url, durationMs }
-}
+})
 
 export interface AttachUploadedTakeArgs {
   projectId: string
@@ -266,7 +267,7 @@ export interface AttachUploadedTakeArgs {
  * cell.audio.attach event, then the optimistic paint that flips `hasAudio`
  * before the outbox flushes. The caller pokes the attachments read.
  */
-export async function attachUploadedTake(args: AttachUploadedTakeArgs): Promise<string> {
+export const attachUploadedTake = protectDesktopWork(async function attachUploadedTake(args: AttachUploadedTakeArgs): Promise<string> {
   const { projectId, fileId, cellId, audioId, url, slot, mimeType, durationMs, label, username } = args
   let attachEventId: string
   try {
@@ -335,4 +336,4 @@ export async function attachUploadedTake(args: AttachUploadedTakeArgs): Promise<
     ...(level?.fadeOutMs != null ? { fadeOutMs: level.fadeOutMs } : {}),
   }, levelEventId ?? placeEventId ?? attachEventId)
   return attachEventId
-}
+})

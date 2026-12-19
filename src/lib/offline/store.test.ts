@@ -9,9 +9,9 @@ import { NewerOfflineDataError, type GenerationMarker } from "./generation-guard
 
 const markerAt = (generation: number | null): GenerationMarker => ({
   read: async () => generation,
-  write: async () => {},
+  write: async value => { generation = value },
 })
-const freshDevice = markerAt(null)
+const freshDevice = () => markerAt(null)
 
 const withTauriGlobal = () => {
   ;(window as unknown as { __TAURI__?: object }).__TAURI__ = {}
@@ -32,12 +32,12 @@ afterEach(() => {
 describe("getOfflineStore", () => {
   it("rejects outside the Tauri runtime", async () => {
     withoutTauriGlobal()
-    await expect(getOfflineStore(() => makeInMemoryAdapter(), freshDevice)).rejects.toThrow(/Tauri desktop app/)
+    await expect(getOfflineStore(() => makeInMemoryAdapter(), freshDevice())).rejects.toThrow(/Tauri desktop app/)
   })
 
   it("boots a working store when run inside Tauri", async () => {
     withTauriGlobal()
-    const store = await getOfflineStore(() => makeInMemoryAdapter(), freshDevice)
+    const store = await getOfflineStore(() => makeInMemoryAdapter(), freshDevice())
 
     store.commit(
       events.projectSynced({
@@ -61,10 +61,17 @@ describe("getOfflineStore", () => {
       return makeInMemoryAdapter()
     }
 
-    const [first, second] = await Promise.all([getOfflineStore(createAdapter, freshDevice), getOfflineStore(createAdapter, freshDevice)])
+    const [first, second] = await Promise.all([getOfflineStore(createAdapter, freshDevice()), getOfflineStore(createAdapter, freshDevice())])
 
     expect(first).toBe(second)
     expect(calls).toBe(1)
+  })
+
+  it("never creates an adapter if a generation write cannot be verified", async () => {
+    withTauriGlobal()
+    const adapter = vi.fn(() => makeInMemoryAdapter())
+    await expect(getOfflineStore(adapter, { read: async () => null, write: async () => {} })).rejects.toThrow("recorded")
+    expect(adapter).not.toHaveBeenCalled()
   })
 
   it("won't open offline data a newer build wrote", async () => {
@@ -90,7 +97,7 @@ describe("getOfflineStore", () => {
       failBootOnLeaderError(leader)
       return Effect.never
     }) as unknown as Adapter
-    const booting = getOfflineStore(() => neverBoots, freshDevice)
+    const booting = getOfflineStore(() => neverBoots, freshDevice())
     await new Promise((resolve) => setTimeout(resolve, 0))
 
     leader.dispatchEvent(new ErrorEvent("error", { message: "Error: [offline] a60q7b6rsy is still open in another leader" }))
@@ -106,7 +113,7 @@ describe("getOfflineStore", () => {
     const store = await getOfflineStore(() => {
       failBootOnLeaderError(leader)
       return makeInMemoryAdapter()
-    }, freshDevice)
+    }, freshDevice())
 
     leader.dispatchEvent(new ErrorEvent("error", { message: "late" }))
 
@@ -115,7 +122,7 @@ describe("getOfflineStore", () => {
 
   it("reports the store verified once the leader confirms the session's head", async () => {
     withTauriGlobal()
-    await getOfflineStore(() => makeInMemoryAdapter(), freshDevice)
+    await getOfflineStore(() => makeInMemoryAdapter(), freshDevice())
     await expect(whenOfflineStoreVerified()).resolves.toBeUndefined()
   })
 })

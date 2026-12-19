@@ -415,6 +415,42 @@ describe('POST /events — AD-2 first-child-of-parent', () => {
     expect(cell.event_id).toBe('evt-first')
   })
 
+  it('holds malformed target content without blanking a saved translation or its head', async () => {
+    const token = await makeToken()
+    const { db, snapshot } = await makeTestDb()
+    await handleEventsWriteRequest(await makeRequest([targetCreate()], token), makeEnv(db))
+    const malformed = [{ text: 'synthetic', html: '<p>synthetic</p>' }, {}, { value: null }, { value: 42 }, { value: [] }]
+      .map((payload, index) => ({ ...targetCommit(), id: 'invalid-' + index, payload }))
+    const sibling = targetCreate({ id: 'separate', cellId: 'cell-2', payload: { cellId: 'cell-2', value: 'safe' } })
+    const response = await handleEventsWriteRequest(await makeRequest([...malformed, sibling], token), makeEnv(db))
+    const body = await response!.json() as { accepted: { id: string }[]; rejected: { id: string; status: number }[] }
+    expect(body.accepted.map(e => e.id)).toEqual(['separate'])
+    expect(body.rejected.map(e => [e.id, e.status])).toEqual(malformed.map(e => [e.id, 422]))
+    const state = await snapshot()
+    expect(state.events).toHaveLength(2)
+    expect(state.cells).toContainEqual(expect.objectContaining({ value: 'hello', event_id: 'evt-create-001' }))
+    expect(state.cells).toContainEqual(expect.objectContaining({ value: 'safe', event_id: 'separate' }))
+  })
+
+  it('never acknowledges a malformed ID even if a sibling reuses it, and accepts an explicit clear', async () => {
+    const token = await makeToken()
+    const { db, snapshot } = await makeTestDb()
+    await handleEventsWriteRequest(await makeRequest([targetCreate()], token), makeEnv(db))
+    const clear = targetCommit({ payload: { value: '' } })
+    const invalid = { ...clear, payload: { text: 'unrecognized' } }
+    const mixed = await handleEventsWriteRequest(await makeRequest([clear, invalid], token), makeEnv(db))
+    expect(await mixed!.json()).toMatchObject({ accepted: [] })
+    expect((await snapshot()).cells[0].value).toBe('hello')
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await handleEventsWriteRequest(await makeRequest([clear], token), makeEnv(db))
+      expect(await result!.json()).toMatchObject({ accepted: [{ id: clear.id }] })
+    }
+    const late = await handleEventsWriteRequest(await makeRequest([invalid], token), makeEnv(db))
+    expect(await late!.json()).toMatchObject({ accepted: [], rejected: [{ id: clear.id, status: 422 }] })
+    expect((await snapshot()).events).toHaveLength(2)
+    expect((await snapshot()).cells[0]).toMatchObject({ value: '', event_id: clear.id })
+  })
+
   it('idempotent replay: the same event id replayed twice keeps the same chain head', async () => {
     const token = await makeToken()
     const { db, snapshot } = await makeTestDb()

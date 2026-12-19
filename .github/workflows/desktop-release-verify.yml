@@ -101,10 +101,11 @@ jobs:
         shell: bash
         env:
           TAG: ${{ steps.pick.outputs.tag }}
+          INDEX_SETTING: ${{ vars.AQUILLA_INSTALLER_INDEX }}
           STAGED_RUN: ${{ inputs.staged_run }}
         run: |
           if [ -n "$STAGED_RUN" ]; then
-            pnpm exec tsx scripts/desktop-release-verify.ts "$TAG" --launch --dir "$RUNNER_TEMP/release"
+            AQUILLA_REQUIRE_INSTALLER_INDEX="$INDEX_SETTING" pnpm exec tsx scripts/desktop-release-verify.ts "$TAG" --launch --dir "$RUNNER_TEMP/release"
           else
             pnpm exec tsx scripts/desktop-release-verify.ts "$TAG" --launch
           fi

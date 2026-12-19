@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { checkFloor, verifyDistribution } from "./desktop-promotion"
+import { REQUIRED_PLATFORMS } from "./desktop-release"
 import { spawnSync } from "node:child_process"
 import { createPublicKey, generateKeyPairSync } from "node:crypto"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -195,5 +197,29 @@ describe("tarball", () => {
     const { sha256, size } = await sha256File(out)
     expect(sha256).toMatch(/^[0-9a-f]{64}$/)
     expect(size).toBeGreaterThan(0)
+  })
+})
+
+describe("desktop publication", () => {
+  it("requires a promoted installer for every platform independent of the build number", () => {
+    const feed = (version: string, platforms = [...REQUIRED_PLATFORMS]) => JSON.stringify({
+      version, platforms: Object.fromEntries(platforms.map(key => [key, {
+        url: "https://api.github.com/repos/genesis-ai-dev/aquilla/releases/assets/123", signature: "sig",
+      }])),
+    })
+    expect(() => checkFloor("0.2.4", feed("0.2.10"))).not.toThrow()
+    expect(() => checkFloor("0.2.4", feed("0.2.3"))).toThrow()
+    expect(() => checkFloor("0.2.4", feed("0.2.4", REQUIRED_PLATFORMS.slice(1)))).toThrow()
+    expect(() => checkFloor("0.2.4", feed("0.2.4").replace("api.github.com", "wrong.example"))).toThrow()
+    expect(() => checkFloor("0.2.4", feed("0.2.4-beta"))).toThrow()
+  })
+
+  it("requires a complete byte match through the public URL", async () => {
+    const digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    await expect(verifyDistribution(new Response("abc"), 3, digest)).resolves.toBeUndefined()
+    for (const body of ["ab", "abd", "abcd"]) {
+      await expect(verifyDistribution(new Response(body), 3, digest)).rejects.toThrow()
+    }
+    await expect(verifyDistribution(new Response("abc", { status: 206 }), 3, digest)).rejects.toThrow()
   })
 })

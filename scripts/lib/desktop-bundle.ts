@@ -111,18 +111,18 @@ export function pickCalverTag(gitTagOutput: string): string | null {
   return tags[tags.length - 1]
 }
 
-/** `minShellVersion` is the shell's own `version` in src-tauri/tauri.conf.json. */
+/** `minShellVersion` is independent of the version being packaged. */
 export function readMinShellVersion(tauriConfJson: string): string {
   const parsed: unknown = JSON.parse(tauriConfJson)
   if (
     typeof parsed !== "object" || parsed === null
     || typeof (parsed as { version?: unknown }).version !== "string"
   ) {
-    throw new Error("src-tauri/tauri.conf.json has no string `version`")
+    throw new Error("desktop-minimum-shell.json has no string `version`")
   }
   const version = (parsed as { version: string }).version
   if (!/^\d+\.\d+\.\d+$/.test(version)) {
-    throw new Error(`src-tauri/tauri.conf.json version '${version}' is not MAJOR.MINOR.PATCH`)
+    throw new Error(`desktop-minimum-shell.json version '${version}' is not MAJOR.MINOR.PATCH`)
   }
   return version
 }

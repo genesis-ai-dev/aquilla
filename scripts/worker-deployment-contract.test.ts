@@ -719,6 +719,9 @@ describe("worker deployment environment contract", () => {
     ] as const) {
       const command = scripts[script]
       expect(command).toContain(`node scripts/retain-previous-assets.mjs dist ${origin}`)
+      const prepare = command.indexOf("tsx scripts/desktop-bundle-prepare.ts")
+      expect(prepare).toBeGreaterThan(command.indexOf("desktop-dist-snapshot.mjs"))
+      expect(prepare).toBeLessThan(command.indexOf("retain-previous-assets.mjs"))
       expect(command.indexOf("retain-previous-assets.mjs"))
         .toBeLessThan(command.indexOf("cloudflare-version-deploy.mjs"))
 
@@ -734,14 +737,11 @@ describe("worker deployment environment contract", () => {
         .toBeLessThan(command.indexOf("desktop-dist-snapshot.mjs"))
     }
 
-    // The publish at the end of deploy:aquilla packages that snapshot, never the
-    // deployed dist/ retention has written into.
-    const releaseChain = scripts["deploy:aquilla"]
-    expect(releaseChain).toContain("tsx scripts/desktop-bundle-publish.ts production --dist dist-desktop")
-    expect(releaseChain.indexOf("deploy:aquilla:spa"))
-      .toBeLessThan(releaseChain.indexOf("--dist dist-desktop"))
-    expect(releaseChain.indexOf("tag-release.sh"))
-      .toBeLessThan(releaseChain.indexOf("--dist dist-desktop"))
+    expect(scripts["deploy:aquilla"]).toBe("bash scripts/desktop-bundle-release.sh")
+    const release = readRepoFile("scripts", "desktop-bundle-release.sh")
+    expect(release).toContain("export AQUILLA_RELEASE_ARCHIVE=")
+    expect(release.indexOf("export AQUILLA_RELEASE_ARCHIVE=")).toBeLessThan(release.indexOf("npm run deploy:aquilla:spa"))
+    expect(release.lastIndexOf("desktop-bundle-publish.ts production --dist dist-desktop")).toBeGreaterThan(release.indexOf("tag-release.sh"))
 
     // AQU-2940: the sync worker goes out before the identity worker, and the
     // chain stops if it fails. Identity is what moves a project's voices into

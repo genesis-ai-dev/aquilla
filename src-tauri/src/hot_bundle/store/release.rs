@@ -142,10 +142,20 @@ impl Feed<'_> {
         Ok(())
     }
 
+    /// Choose the embedded app on the first native upgrade from an old
+    /// client. Never treat a damaged sealed installation as a legacy one.
+    pub(crate) fn select_installed(&self, store: &mut BundleStore, shell: &str) -> Result<(), String> {
+        store.cache_only = self.verify_installed(store, shell)?;
+        Ok(())
+    }
+
     /// A newer feed receipt may belong to the next update. Check an already
     /// selected installation against its own release, without network access.
-    pub(crate) fn verify_installed(&self, store: &BundleStore, shell: &str) -> Result<(), String> {
-        let Some(version) = store.current_version() else { return Ok(()) };
+    pub(crate) fn verify_installed(&self, store: &BundleStore, shell: &str) -> Result<Option<String>, String> {
+        let Some(version) = store.checked_pointer(super::CURRENT)? else { return Ok(None) };
+        if !store.is_usable(&version) {
+            return Err("selected desktop bundle is unavailable".into());
+        }
         let dir = store.version_dir(&version);
         if !dir.join(CHECKSUM).try_exists().map_err(|e| e.to_string())?
             && !dir.join(".archive-sha256").try_exists().map_err(|e| e.to_string())?
@@ -156,7 +166,9 @@ impl Feed<'_> {
                 || store.info(&version).is_none_or(|info| info.version != version) {
                 return Err("missing desktop release receipts".into());
             }
-            return Ok(());
+            // No signed receipt on disk. Return the revision to exclude from
+            // execution even if it claims support in shell-features.json.
+            return Ok(Some(version));
         }
         let (release, digest) = read_seal(&dir)?;
         self.validate(&release)?;
@@ -165,7 +177,8 @@ impl Feed<'_> {
             return Err("installed desktop identity changed".into());
         }
         crate::hot_bundle::manifest::shell_meets_floor(shell, &release.min_shell_version)?;
-        check_files(&dir, &release, &digest)
+        check_files(&dir, &release, &digest)?;
+        Ok(None)
     }
 
     /// Check every file again at launch, including chunks that the initial page never requests.
@@ -392,7 +405,9 @@ impl Feed<'_> {
         sync_parent(&store.root)?;
         fs::rename(fresh, &target).map_err(|e| e.to_string())?;
         sync_parent(&store.root)?;
-        self.verify_installed(store,shell)?;
+        if self.verify_installed(store, shell)?.is_some() {
+            return Err("repaired release lacks verification".into());
+        }
         // Only the directory moved by this call is eligible for deletion.
         if let Err(e) = fs::remove_dir_all(old) {
             log::warn!("[hot_bundle] previous repair files retained: {e}");
@@ -528,6 +543,56 @@ mod tests {
         assert!(!old.exists());
     }
     #[test]
+    fn legacy_web_code_is_cache_only_across_reopens_and_never_confirms_a_trial() {
+        let root = tempfile::tempdir().unwrap();
+        let key = pubkey_hex(&test_key());
+        let feed = feed(&key);
+        let mut store = BundleStore::new(root.path().into());
+        let b = fixture("2026.12.18.08");
+        let dir = store.version_dir(&b.version);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("index.html"), "old page").unwrap();
+        fs::write(dir.join("shell-features.json"), r#"["verified-boot-v1"]"#).unwrap();
+        let info = BundleInfo { sha: b.sha.clone(), version: b.version.clone() };
+        fs::write(dir.join(super::super::BUNDLE_META), serde_json::to_vec(&info).unwrap()).unwrap();
+        store.write_pointer(super::super::CURRENT, &b.version).unwrap();
+        for _ in 0..2 {
+            store = BundleStore::new(root.path().into());
+            store.launch_approved().unwrap();
+            feed.select_installed(&mut store, "0.2.5").unwrap();
+            assert_eq!(store.current_dir().unwrap(), None);
+            assert_eq!(store.served_version().unwrap(), None);
+            assert_eq!(store.current_version().as_ref(), Some(&b.version));
+            assert!(feed.observe(&store, &fixture("2026.12.18.07")).is_err());
+            assert_eq!(fs::read(dir.join("index.html")).unwrap(), b"old page");
+        }
+        let next = fixture("2026.12.18.09");
+        feed.observe(&store, &next).unwrap();
+        let staged = store.staging_dir();
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(staged.join("index.html"), "new page").unwrap();
+        seal_tree(&staged, &next).unwrap();
+        let info = BundleInfo { sha: next.sha.clone(), version: next.version.clone() };
+        store.stage(&info, &staged).unwrap();
+        feed.verify_waiting(&store, "0.2.5").unwrap();
+        store.approve(&next.version).unwrap();
+        assert_eq!(store.launch_approved().unwrap().applied.as_ref(), Some(&next.version));
+        assert_eq!(store.current_dir().unwrap(), Some(store.version_dir(&next.version)));
+
+        // A crash before the new page confirms startup must return to the
+        // embedded app even though recovery restores the old cache pointer.
+        let mut reopened = BundleStore::new(root.path().into());
+        assert_eq!(reopened.launch_approved().unwrap().rolled_back.as_ref(), Some(&next.version));
+        feed.select_installed(&mut reopened, "0.2.5").unwrap();
+        assert_eq!(reopened.current_dir().unwrap(), None);
+        assert!(reopened.is_quarantined(&next.version));
+        reopened.booted().unwrap();
+        assert_eq!(reopened.current_version().as_ref(), Some(&b.version));
+        assert_eq!(fs::read(dir.join("index.html")).unwrap(), b"old page");
+        assert!(feed.observe(&reopened, &b).is_err());
+    }
+
+    #[test]
     fn installed_tree_uses_its_own_receipt_even_after_feed_advances() {
         let root = tempfile::tempdir().unwrap();
         let key = pubkey_hex(&test_key());
@@ -543,7 +608,7 @@ mod tests {
         fs::write(dir.join(super::super::BUNDLE_META), serde_json::to_vec(&info).unwrap()).unwrap();
         store.write_pointer(super::super::CURRENT, &b.version).unwrap();
         let check = || feed.verify_installed(&store, "0.2.5");
-        check().unwrap(); // legacy installation
+        assert_eq!(check().unwrap().as_ref(), Some(&b.version)); // legacy installation
         fs::write(dir.join(super::super::BUNDLE_META), installed_metadata(&info).unwrap()).unwrap();
         assert!(check().is_err());
         seal_tree(&dir, &b).unwrap();

@@ -79,7 +79,7 @@ pub async fn metered_bundle(
     if manifest::shell_meets_floor(&shell, &release.min_shell_version).is_err()
         || store.is_quarantined(&release.version)
         || store.current_version().as_ref() == Some(&release.version)
-        || (store.current_version().is_none()
+        || (store.served_version()?.is_none()
             && (embedded == release.version || embedded_sha() == release.sha))
     {
         return Ok(None);

@@ -97,6 +97,9 @@ pub struct LaunchOutcome {
 
 pub struct BundleStore {
     root: PathBuf,
+    // A pre-receipt tree stays available for verified file reuse and the
+    // release sequence floor, but its JS cannot speak the new boot protocol.
+    cache_only: Option<String>,
     #[cfg(test)]
     interrupt: std::sync::atomic::AtomicIsize,
 }
@@ -105,6 +108,7 @@ impl BundleStore {
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
+            cache_only: None,
             #[cfg(test)]
             interrupt: std::sync::atomic::AtomicIsize::new(-1),
         }
@@ -135,6 +139,11 @@ impl BundleStore {
         self.read_pointer(CURRENT)
     }
 
+    pub(super) fn served_version(&self) -> Result<Option<String>, String> {
+        let current = self.checked_pointer(CURRENT)?;
+        Ok(current.filter(|version| Some(version) != self.cache_only.as_ref()))
+    }
+
     pub(super) fn repair_sources(&self, installed: &str) -> Vec<PathBuf> {
         [Some(installed.to_owned()), self.read_pointer(PREVIOUS), self.staged_version()]
             .into_iter().flatten().map(|version| self.version_dir(&version)).collect()
@@ -150,7 +159,7 @@ impl BundleStore {
 
     /// The directory to serve from, or `None` when the embedded assets should be used.
     pub fn current_dir(&self) -> Result<Option<PathBuf>, String> {
-        let Some(version) = self.checked_pointer(CURRENT)? else { return Ok(None) };
+        let Some(version) = self.served_version()? else { return Ok(None) };
         if !self.is_usable(&version) {
             return Err("selected desktop bundle is unavailable".into());
         }

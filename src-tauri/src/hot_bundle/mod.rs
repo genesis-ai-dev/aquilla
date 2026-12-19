@@ -120,7 +120,7 @@ pub fn prepare(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 fn select_bundle(app: &AppHandle) -> Result<(), String> {
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?.join("bundles");
     let state = app.state::<HotBundleState>();
-    let store = BundleStore::new(root);
+    let mut store = BundleStore::new(root);
     store::release::Feed {
         url: &manifest_url(), key: &public_key().unwrap_or_default(),
         embedded: &embedded_version(app.app_handle()),
@@ -154,16 +154,15 @@ fn select_bundle(app: &AppHandle) -> Result<(), String> {
     if let Some(v) = &outcome.rolled_back {
         log::warn!("[hot_bundle] bundle {v} never booted; rolled back and quarantined");
     }
-    let selected = store.current_dir()?;
     // A staged or resumed release already passed a complete tree check.
     if outcome.applied.is_none() {
         let feed = store::release::Feed {
             url: &manifest_url(), key: &public_key().unwrap_or_default(),
             embedded: &embedded_version(app.app_handle()),
         };
-        feed.verify_installed(&store, &app.package_info().version.to_string())?;
+        feed.select_installed(&mut store, &app.package_info().version.to_string())?;
     }
-    *state.serve_root.write().map_err(|e| e.to_string())? = selected;
+    *state.serve_root.write().map_err(|e| e.to_string())? = store.current_dir()?;
     *state.launch_outcome.lock().map_err(|e| e.to_string())? = Some(outcome);
     state.store.set(store).map_err(|_| "desktop store already selected")?;
     Ok(())
@@ -335,12 +334,11 @@ pub fn new_document(app: &AppHandle) {
 fn boot_target(app: &AppHandle, state: &HotBundleState) -> Result<(String, String), String> {
     let store = state.store()?;
     let root = state.serve_root.read().map_err(|e| e.to_string())?;
-    match (&*root, store.current_version()) {
+    match (&*root, store.served_version()?) {
         (Some(dir), Some(version)) if store.version_dir(&version) == *dir => {
             let document = archive::sha256_hex_of_file(&dir.join("index.html"))?;
             let release = match std::fs::read_to_string(dir.join(".archive-sha256")) {
                 Ok(hash) if hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) => hash,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => "legacy".into(),
                 _ => return Err("unreadable release digest".into()),
             };
             Ok((version, format!("{release}:{document}")))
@@ -378,7 +376,7 @@ pub fn bundle_booted(
 pub fn current_bundle_version(app: &AppHandle) -> String {
     let downloaded = app.try_state::<HotBundleState>().and_then(|state| {
         let store = state.store().ok()?;
-        store.current_version().and_then(|v| store.info(&v)).map(|i| i.version)
+        store.served_version().ok().flatten().and_then(|v| store.info(&v)).map(|i| i.version)
     });
     downloaded.unwrap_or_else(|| embedded_version(app))
 }
@@ -388,7 +386,7 @@ pub fn get_bundle_status(
     app: AppHandle, window: tauri::WebviewWindow, state: State<'_, HotBundleState>, for_boot: Option<bool>,
 ) -> Result<BundleStatus, String> {
     let store = state.store()?;
-    let current = store.current_version().and_then(|v| store.info(&v));
+    let current = store.served_version()?.and_then(|v| store.info(&v));
     let (version, sha, source) = match current {
         Some(info) => (info.version, info.sha, "downloaded"),
         None => (embedded_version(&app), embedded_sha().to_string(), "embedded"),
@@ -516,6 +514,8 @@ async fn stage_latest(app: &AppHandle, store: &BundleStore, background: bool) ->
         }
     }
     if store.current_version().as_ref() == Some(&manifest.version) {
+        // A pre-receipt installation cannot be executed or re-sealed in place.
+        if store.served_version()?.is_none() { return Ok(None); }
         // Never replace a directory that is being served.
         store::release::verify_tree(&store.version_dir(&manifest.version), &manifest)?;
         return Ok(None);
@@ -531,7 +531,7 @@ async fn stage_latest(app: &AppHandle, store: &BundleStore, background: bool) ->
         log::info!("[hot_bundle] bundle {} is quarantined; skipping", manifest.version);
         return Ok(None);
     }
-    if store.current_version().is_none() && (embedded == manifest.version || embedded_sha() == manifest.sha) {
+    if store.served_version()?.is_none() && (embedded == manifest.version || embedded_sha() == manifest.sha) {
         return Ok(None);
     }
 

@@ -3524,26 +3524,29 @@ CREATE TABLE IF NOT EXISTS course_certificates (
 CREATE INDEX IF NOT EXISTS idx_course_certificates_user_id
     ON course_certificates (user_id);
 
--- 0231_org_files.sql: org-level source files tree and project subscriptions.
+-- 0231_org_files.sql + 0232_org_file_versions_and_archive.sql: org-level source files tree, versions, and project subscriptions.
 CREATE TABLE IF NOT EXISTS org_file_nodes (
-    id                 TEXT PRIMARY KEY,
-    org_id             BIGINT NOT NULL,
-    parent_id          TEXT,
-    kind               TEXT NOT NULL CHECK (kind IN ('folder', 'file')),
-    name               TEXT NOT NULL,
-    source_provider    TEXT CHECK (source_provider IS NULL OR source_provider IN ('google_drive', 'dropbox', 'box', 'local_folder')),
-    source_external_id TEXT,
-    source_status      TEXT NOT NULL DEFAULT 'connected' CHECK (source_status IN ('connected', 'lost')),
-    save_back          BOOLEAN NOT NULL DEFAULT TRUE,
-    admins_only        BOOLEAN NOT NULL DEFAULT FALSE,
-    r2_key             TEXT,
-    byte_size          BIGINT,
-    content_sha256     TEXT,
-    mime_type          TEXT,
-    created_by         BIGINT NOT NULL,
-    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
-    deleted_at         TIMESTAMPTZ
+    id                     TEXT PRIMARY KEY,
+    org_id                 BIGINT NOT NULL,
+    parent_id              TEXT,
+    kind                   TEXT NOT NULL CHECK (kind IN ('folder', 'file')),
+    name                   TEXT NOT NULL,
+    source_provider        TEXT CHECK (source_provider IS NULL OR source_provider IN ('google_drive', 'dropbox', 'box', 'local_folder')),
+    source_external_id     TEXT,
+    source_status          TEXT NOT NULL DEFAULT 'connected' CHECK (source_status IN ('connected', 'lost')),
+    save_back              BOOLEAN NOT NULL DEFAULT TRUE,
+    admins_only            BOOLEAN NOT NULL DEFAULT FALSE,
+    r2_key                 TEXT,
+    byte_size              BIGINT,
+    content_sha256         TEXT,
+    mime_type              TEXT,
+    current_version_number INTEGER NOT NULL DEFAULT 1,
+    created_by             BIGINT NOT NULL,
+    updated_by             BIGINT,
+    created_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+    archived_at            TIMESTAMPTZ,
+    deleted_at             TIMESTAMPTZ
 );
 
 CREATE INDEX IF NOT EXISTS idx_org_file_nodes_org_parent
@@ -3553,6 +3556,29 @@ CREATE INDEX IF NOT EXISTS idx_org_file_nodes_org_parent
 CREATE INDEX IF NOT EXISTS idx_org_file_nodes_org_active
     ON org_file_nodes (org_id, updated_at DESC)
     WHERE deleted_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_org_file_nodes_org_archived
+    ON org_file_nodes (org_id, archived_at DESC)
+    WHERE deleted_at IS NULL AND archived_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS org_file_versions (
+    id             TEXT PRIMARY KEY,
+    node_id        TEXT NOT NULL,
+    org_id         BIGINT NOT NULL,
+    version_number INTEGER NOT NULL CHECK (version_number >= 1),
+    name           TEXT NOT NULL,
+    r2_key         TEXT NOT NULL,
+    byte_size      BIGINT NOT NULL,
+    content_sha256 TEXT NOT NULL,
+    mime_type      TEXT,
+    uploaded_by    BIGINT NOT NULL,
+    uploaded_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    diff_summary   JSONB,
+    UNIQUE (node_id, version_number)
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_file_versions_node
+    ON org_file_versions (org_id, node_id, version_number DESC);
 
 CREATE TABLE IF NOT EXISTS org_file_project_uses (
     node_id    TEXT NOT NULL,

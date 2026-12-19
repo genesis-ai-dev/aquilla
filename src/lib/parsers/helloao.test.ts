@@ -12,7 +12,7 @@ import {
   type HelloaoChapter,
   type HelloaoComplete,
 } from "./helloao"
-import { parseCanonicalRef } from "@/components/ParallelBiblesSidebar"
+import { parseCanonicalRef } from "@/components/parallel-bibles/ReferenceBibles"
 
 function chapter(number: number, content: HelloaoChapter["content"]): HelloaoChapter {
   return { number, content }

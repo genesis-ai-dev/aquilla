@@ -86,6 +86,21 @@ test("rules page create, edit, delete, and dialogs surface session", async ({ al
     await expect(ruleText.first()).not.toBeVisible({ timeout: 5_000 })
   })
 
+  async function saveOrgRule() {
+    // The optimistic row appears before the settings read and conditional
+    // PATCH finish. Check the write itself before timing the dialog close.
+    const dialog = alice.getByRole("dialog")
+    const save = dialog.getByRole("button", { name: /^Create rule$/ })
+    await expect(save).toBeEnabled({ timeout: 3_000 })
+    const saved = alice.waitForResponse(response =>
+      response.request().method() === "PATCH" && /\/orgs\/[^/]+\/settings$/.test(new URL(response.url()).pathname),
+    )
+    await save.click()
+    const response = await saved
+    expect(response.ok(), `Organization settings returned ${response.status()}`).toBe(true)
+    await expect(dialog).not.toBeVisible({ timeout: 5_000 })
+  }
+
   const orgRuleName = `OrgRule ${Date.now()}`
   await test.step("Add check → organization check creates an org-scoped rule", async () => {
     await startAddCheck(alice, "Write an organization check")
@@ -95,10 +110,7 @@ test("rules page create, edit, delete, and dialogs surface session", async ({ al
     await dialog.locator('input[placeholder="e.g. Preserve numbers"]').fill(orgRuleName)
     await dialog.locator("#re-pat").fill("org-pattern")
 
-    const saveBtn = dialog.getByRole("button", { name: /Create rule/i })
-    await expect(saveBtn).toBeEnabled({ timeout: 3_000 })
-    await saveBtn.click()
-    await expect(dialog).not.toBeVisible({ timeout: 5_000 })
+    await saveOrgRule()
     await expect(alice.getByText(orgRuleName).first()).toBeVisible({ timeout: 5_000 })
   })
 
@@ -111,10 +123,7 @@ test("rules page create, edit, delete, and dialogs surface session", async ({ al
     await dialog.locator("#re-name").fill(editRuleNameOrg)
     await dialog.locator("#re-pat").fill("edit-test-pattern")
 
-    const saveBtn = dialog.getByRole("button", { name: /^Create rule$/ })
-    await expect(saveBtn).toBeEnabled({ timeout: 3_000 })
-    await saveBtn.click()
-    await expect(dialog).not.toBeVisible({ timeout: 5_000 })
+    await saveOrgRule()
     await expect(alice.getByText(editRuleNameOrg)).toBeVisible({ timeout: 5_000 })
 
     // Prior step left another org rule — scope Edit to this row.

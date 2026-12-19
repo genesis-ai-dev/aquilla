@@ -2,6 +2,7 @@ import { v7 as uuidv7 } from "uuid"
 import type { OutboxRecord } from "./outbox"
 
 const PREFIX = "aquilla:outbox-recovery:v1:"
+const CONFLICT_PREFIX = "aquilla:outbox-recovery:conflict:v1:"
 const BATCH_PREFIX = "aquilla:outbox-recovery:batch:v1:"
 
 // Largest batch journal entry, in UTF-16 code units (~2 bytes each). The
@@ -45,22 +46,30 @@ function lockJournalKey(key: string): void {
 }
 
 /**
- * Journal keys another live page is still writing (its lock held or
- * requested), so recovery leaves them to it. Empty without Web Locks.
+ * Claim the writer's lock before reading. A snapshot of the lock list can
+ * become stale, and failure to query it never means that a writer is gone.
+ * Resolve the caller on acquisition, retaining the lock through persistence.
  */
-export async function journalKeysLockedElsewhere(): Promise<ReadonlySet<string>> {
+async function claimJournalKey(key: string): Promise<boolean> {
+  if (inFlight.has(key)) return false
   const locks = webLocks()
-  if (!locks) return new Set()
-  try {
-    const { held = [], pending = [] } = await locks.query()
-    const keys = new Set<string>()
-    for (const { name } of [...held, ...pending]) {
-      if (name?.startsWith(LOCK_PREFIX)) keys.add(name.slice(LOCK_PREFIX.length))
-    }
-    return keys
-  } catch {
-    return new Set()
+  if (!locks) {
+    inFlight.add(key)
+    return true
   }
+  return new Promise<boolean>(claimed => {
+    void locks.request(LOCK_PREFIX + key, { ifAvailable: true }, lock => {
+      if (!lock || inFlight.has(key)) {
+        claimed(false)
+        return
+      }
+      return new Promise<void>(release => {
+        inFlight.add(key)
+        lockReleases.set(key, release)
+        claimed(true)
+      })
+    }).catch(() => claimed(false))
+  })
 }
 
 /**
@@ -163,11 +172,15 @@ export function clearJournalBatch(key: string): void {
   clearJournalKey(key)
 }
 
-function clearJournalKey(key: string): void {
+function releaseKey(key: string): void {
   inFlight.delete(key)
   lockReleases.get(key)?.()
   lockReleases.delete(key)
+}
+
+function clearJournalKey(key: string): void {
   try { localStorage.removeItem(key) } catch { /* unavailable storage */ }
+  releaseKey(key)
 }
 
 function isReplayable(record: OutboxRecord | null | undefined): record is OutboxRecord {
@@ -181,54 +194,137 @@ function isReplayable(record: OutboxRecord | null | undefined): record is Outbox
 export interface JournalContents {
   /** Records to replay, each batch whole and in order. */
   records: OutboxRecord[]
-  /** Every entry read, replayable or not; clear them once the records land. */
-  keys: string[]
+  /** Only entries eligible for replay, with the bytes we actually read. */
+  keys: { key: string; raw: string; held: boolean; rows: OutboxRecord[] }[]
+}
+
+/** Leave unreadable entries, incomplete batches and live writes on disk. */
+export async function readJournal(): Promise<JournalContents> {
+  const empty: JournalContents = { keys: [], records: [] }
+  let candidates: string[]
+  try {
+    candidates = Object.keys(localStorage).filter(key => key.startsWith(BATCH_PREFIX) || key.startsWith(PREFIX))
+    if (!candidates.length) return empty
+    const locks = webLocks()
+    if (!locks) return collectJournal(candidates)
+    // Otherwise two opening windows could each claim half of a conflicting
+    // pair. Serialize collection, then keep the individual locks until commit.
+    return await locks.request("aquilla:outbox-recovery", { ifAvailable: true }, lock =>
+      lock ? collectJournal(candidates) : empty)
+  } catch { return empty }
+}
+
+async function collectJournal(candidates: readonly string[]): Promise<JournalContents> {
+  const keys: JournalContents["keys"] = []
+  for (const key of candidates) {
+    const batch = key.startsWith(BATCH_PREFIX)
+    let claimed = false
+    let keep = false
+    try {
+      claimed = await claimJournalKey(key)
+      if (!claimed) continue
+      const held = localStorage.getItem(CONFLICT_PREFIX + key) !== null
+      const raw = localStorage.getItem(key)
+      if (!raw) continue
+      const value = JSON.parse(raw)
+      if (batch) {
+        // A partial batch could replay a commit without its parent.
+        if (!Array.isArray(value) || !value.length || !value.every(isReplayable)) continue
+        keys.push({ key, raw, held, rows: value })
+      } else {
+        if (!isReplayable(value) || value.event.kind !== "target.cell.commit" || key !== PREFIX + value.id) continue
+        keys.push({ key, raw, held, rows: [value] })
+      }
+      keep = true
+    } catch { /* Leave this entry intact and recover the others. */ }
+    finally {
+      if (claimed && !keep) releaseKey(key)
+    }
+  }
+  return { records: keys.flatMap(entry => entry.rows), keys }
 }
 
 /**
- * Reads the entries a previous page left behind, skipping this page's own
- * in-flight writes and those another live page holds a lock on
- * (`journalKeysLockedElsewhere`). Malformed entries are listed in `keys` (to clear) but
- * contribute no records. The keys stay marked in flight until cleared, so a
- * recovery that hasn't finished isn't read twice.
+ * An ID match is a retry only for the same account and event. Compare the
+ * event, never the attempts or quarantine state that can change after enqueue.
+ * Keep a whole conflicting batch pending, even after the original ID drains.
  */
-export function readJournal(lockedElsewhere: ReadonlySet<string> = new Set()): JournalContents {
-  const records: OutboxRecord[] = []
-  const keys: string[] = []
+export async function recoverableJournal(db: IDBDatabase, store: string): Promise<JournalContents> {
+  const journal = await readJournal()
+  if (!journal.records.length) return journal
   try {
-    for (const key of Object.keys(localStorage)) {
-      if (inFlight.has(key) || lockedElsewhere.has(key)) continue
-      if (key.startsWith(BATCH_PREFIX)) {
-        keys.push(key)
-        try {
-          const batch = JSON.parse(localStorage.getItem(key) ?? "null") as OutboxRecord[] | null
-          // All or nothing: a partial batch could replay a commit without its parent.
-          if (Array.isArray(batch) && batch.length > 0 && batch.every(isReplayable)) records.push(...batch)
-        } catch { /* malformed data cannot be replayed */ }
-        continue
-      }
-      if (!key.startsWith(PREFIX)) continue
-      keys.push(key)
-      try {
-        const record = JSON.parse(localStorage.getItem(key) ?? "null") as OutboxRecord | null
-        if (isReplayable(record) && record.event.kind === "target.cell.commit"
-          && key === PREFIX + record.id) records.push(record)
-      } catch { /* malformed data cannot be replayed */ }
+    const seen = new Map<string, OutboxRecord>()
+    const conflicts = new Set<string>()
+    // Only duplicate IDs pay for comparing their JSON payloads. Object key
+    // order is irrelevant, array order and missing owners are significant.
+    const canonical = (row: OutboxRecord) => JSON.stringify(row.event, (_, value) =>
+      value && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+        : value)
+    const compare = (row: OutboxRecord) => {
+      const prior = seen.get(row.id)
+      if (!prior) seen.set(row.id, row)
+      else if (prior.ownerKey !== row.ownerKey || canonical(prior) !== canonical(row)) conflicts.add(row.id)
     }
-  } catch { return { records: [], keys: [] } }
-  // Locked as well as marked: recovery can hold these until the offline
-  // store's leader persists them, and another page's recovery mustn't replay
-  // them meanwhile.
-  for (const key of keys) {
-    inFlight.add(key)
-    lockJournalKey(key)
+    journal.records.forEach(compare)
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(store, "readonly")
+      tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(new Error("Cannot check journal identities"))
+      const outbox = tx.objectStore(store)
+      for (const id of seen.keys()) {
+        const request = outbox.get(id)
+        request.onsuccess = () => {
+          if (request.result === undefined) return
+          try { compare(request.result) } catch { conflicts.add(id) }
+        }
+      }
+    })
+    // A partial hold write (quota or crash) must not free the other half
+    // of a conflict next launch. Propagate to batches and dependent edits.
+    for (const entry of journal.keys) {
+      if (entry.held) for (const row of entry.rows) conflicts.add(row.id)
+    }
+    if (!conflicts.size) return journal
+    const dependents = new Map<string, Set<string>>()
+    function link(parent: string, child: string) {
+      if (!dependents.has(parent)) dependents.set(parent, new Set())
+      dependents.get(parent)!.add(child)
+    }
+    for (const { rows } of journal.keys) {
+      const first = rows[0].id
+      for (const row of rows) {
+        link(first, row.id)
+        link(row.id, first)
+        if (typeof row.event.parentId === "string") link(row.event.parentId, row.id)
+      }
+    }
+    // Set iteration includes newly discovered IDs and ends even on cycles.
+    for (const id of conflicts) {
+      for (const child of dependents.get(id) ?? []) conflicts.add(child)
+    }
+    const keys = journal.keys.filter(entry => {
+      if (!entry.rows.some(row => conflicts.has(row.id))) return true
+      // Only store a hold bit. The original bytes stay where the writer left them.
+      if (!entry.held) localStorage.setItem(CONFLICT_PREFIX + entry.key, "1")
+      releaseJournal([entry])
+      return false
+    })
+    return { keys, records: keys.flatMap(entry => entry.rows) }
+  } catch (error) {
+    releaseJournal(journal.keys)
+    throw error
   }
-  return { records, keys }
 }
 
 /** Clears the entries `readJournal` returned, once their records have landed. */
-export function clearJournal(keys: readonly string[]): void {
-  for (const key of keys) clearJournalKey(key)
+export function clearJournal(keys: JournalContents["keys"]): void {
+  for (const { key, raw } of keys) {
+    try {
+      if (localStorage.getItem(key) === raw) localStorage.removeItem(key)
+    } catch { /* Leave unreadable entries for the next launch. */ }
+  }
+  releaseJournal(keys)
 }
 
 /** Forgets this page's in-flight keys, as a reload would (tests only). */
@@ -239,12 +335,8 @@ export function forgetInFlightJournalForTests(): void {
 }
 
 /** Gives up on recovering `keys` in this page, leaving them for the next one. */
-export function releaseJournal(keys: readonly string[]): void {
-  for (const key of keys) {
-    inFlight.delete(key)
-    lockReleases.get(key)?.()
-    lockReleases.delete(key)
-  }
+export function releaseJournal(keys: JournalContents["keys"]): void {
+  for (const { key } of keys) releaseKey(key)
 }
 
 /**
@@ -276,4 +368,14 @@ export function addOutboxRecords(
       }
     }
   })
+}
+
+/** This probe must never claim, parse or clear another window's journal. */
+export function hasRecoveryJournal(): boolean {
+  if (inFlight.size || lockReleases.size) return true
+  for (let index = 0; index < localStorage.length; index++) {
+    const key = localStorage.key(index)
+    if (key === null || key.startsWith("aquilla:outbox-recovery:")) return true
+  }
+  return false
 }

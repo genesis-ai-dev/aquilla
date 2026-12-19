@@ -16,6 +16,8 @@ on:
   pull_request:
     paths:
       - "src-tauri/**"
+      - "scripts/rehearse-desktop-index.ts"
+      - "scripts/lib/desktop-bundle-index.ts"
       - ".github/workflows/tauri-build.yml"
 
 concurrency:
@@ -89,6 +91,12 @@ jobs:
           VITE_AUTH_BASE: https://api.aquilla.app/identity
           VITE_SYNC_WORKER_HOST: api.aquilla.app/sync
           VITE_CHAT_BASE: https://api.aquilla.app/chat
+
+      # The actual hosted tree, temporary keys and a loopback-only feed.
+      # Exercise each host before any smoke rebuild or installer signing.
+      - name: Rehearse a signed desktop asset update
+        if: matrix.target != 'x86_64-apple-darwin' && hashFiles('src-tauri/src/hot_bundle/incremental.rs') != ''
+        run: pnpm exec tsx scripts/rehearse-desktop-index.ts dist
 
       - name: Build unsigned installers
         run: pnpm tauri build --target ${{ matrix.target }} --config src-tauri/tauri.unsigned.conf.json

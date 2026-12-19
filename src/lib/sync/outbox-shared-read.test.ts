@@ -7,6 +7,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import "fake-indexeddb/auto"
 import {
   enqueueOutboxEvent,
+  enqueueOutboxEvents,
+  readFileOutbox,
+  setActiveOutboxOwner,
   holdOutboxNotifications,
   peekOutboxShared,
   removeOutboxEvents,
@@ -107,5 +110,38 @@ describe("peekOutboxShared", () => {
     expect(two.map((r) => r.id)).toEqual(["e1", "e2"])
     expect(all.map((r) => r.id)).toEqual(["e1", "e2", "e3"])
     expect(scans).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("readFileOutbox", () => {
+  it("shares a short page and discards results across an account switch", async () => {
+    await enqueueOutboxEvent(event("e1"))
+    const scans = countScans()
+    const [rows, other] = await Promise.all([readFileOutbox("p", "f"), readFileOutbox("p", "other")])
+    expect(rows?.map(r => r.id)).toEqual(["e1"])
+    expect(other).toEqual([])
+    expect(scans).toHaveBeenCalledTimes(1)
+    const stale = readFileOutbox("p", "f")
+    setActiveOutboxOwner("another")
+    setActiveOutboxOwner(null)
+    expect(await stale).toBeNull()
+  })
+
+  it("finds edits beyond a full page without mixing files, projects or accounts", async () => {
+    setActiveOutboxOwner("first")
+    try {
+      await enqueueOutboxEvent(event("foreign"))
+      setActiveOutboxOwner("second")
+      await enqueueOutboxEvents([
+        event("a"),
+        ...Array.from({ length: 2000 }, (_, i) => ({ ...event("b" + i), fileId: "other" })),
+        { ...event("y"), projectId: "other" },
+        event("z"),
+      ])
+      const rows = await readFileOutbox("p", "f")
+      expect(rows?.map(r => r.id)).toEqual(["a", "z"])
+    } finally {
+      setActiveOutboxOwner(null)
+    }
   })
 })

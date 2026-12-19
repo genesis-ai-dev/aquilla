@@ -60,6 +60,9 @@ export const workspace = defineNamespace({
     // Desktop update prompt (DesktopUpdatePrompt.tsx).
     "workspace.update.readyToast": "Aquilla {version} is ready to install.",
     "workspace.update.restartToUpdate": "Restart to update",
+    "workspace.update.localCheckTitle": "Update paused",
+    "workspace.update.checkPendingDetail": "Aquilla couldn’t check for unsent changes. The update will wait until this check succeeds.",
+    "workspace.update.localCheckDetail": "Aquilla couldn’t verify all local changes. Keep the app installed and contact support if this message persists.",
     // Calm headline (readyToast) on top; the caveat is a secondary line so it reads
     // as an explanation, not an alarm (2026-11-05 desktop hot-bundle review).
     "workspace.update.stuckDetail": plural({
@@ -455,7 +458,11 @@ export const workspace = defineNamespace({
 
     // -- UpdateBanner --
     "workspace.updateBanner.updateAvailable": "Update available",
+    "workspace.updateIndicator.download": "Download ≤ {size} MB",
+    "workspace.updateIndicator.retry": "Retry ≤ {size} MB",
+    "workspace.updateIndicator.downloading": "Downloading…",
     "workspace.updateIndicator.short": "Update",
+    "workspace.updateIndicator.refresh": "Refresh to update",
     "workspace.updateIndicator.tooltip": "A newer version is available. Click to reload now, or it loads the next time you leave the editor.",
 
     // -- ProjectWorkspace: legacy-measure batch toast (pre-merge takes with
@@ -747,6 +754,15 @@ export const workspace = defineNamespace({
         placeholders: {
           version: "The new app version number, e.g. 1.4.0.",
         },
+      },
+      "workspace.update.checkPendingDetail": {
+        description: "Local storage is unavailable. Updating waits for a successful check.",
+      },
+      "workspace.update.localCheckTitle": {
+        description: "Persistent desktop update notice while local edits await verification.",
+      },
+      "workspace.update.localCheckDetail": {
+        description: "Protect unsent edits without revealing the account or document. Never suggest clearing data.",
       },
       "workspace.update.restartToUpdate": {
         description:
@@ -2058,6 +2074,17 @@ export const workspace = defineNamespace({
           "shown when a newer build of the app has been deployed; clicking " +
           "it reloads the page to pick it up.",
         maxLength: 24,
+      },
+      "workspace.updateIndicator.download": {
+        description: "Purple desktop update button on a limited connection. Starts one download without restarting. The amount is an upper bound.",
+        placeholders: { size: "Maximum update response size in whole decimal megabytes, rounded up." },
+      },
+      "workspace.updateIndicator.retry": {
+        description: "Purple desktop update button after a failed download. A new click permits one more attempt.",
+        placeholders: { size: "Maximum update response size in whole decimal megabytes, rounded up." },
+      },
+      "workspace.updateIndicator.downloading": {
+        description: "Disabled purple button while a requested desktop update downloads.",
       },
       "workspace.updateIndicator.short": {
         description:

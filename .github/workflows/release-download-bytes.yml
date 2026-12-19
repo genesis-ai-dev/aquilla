@@ -33,6 +33,12 @@ on:
   pull_request:
     branches: [dev]
     paths:
+      - 'vite.config.ts'
+      - 'scripts/vite-catalog-assets.ts'
+      - 'scripts/locale-catalog-shape.mjs'
+      - 'scripts/frontend-bandwidth.mjs'
+      - 'src/lib/i18n/catalog-asset.ts'
+      - 'src/lib/i18n/messages/index.ts'
       - 'scripts/release-download-bytes.mjs'
       - 'scripts/release-download-bytes.test.mjs'
       - '.github/workflows/release-download-bytes.yml'
@@ -89,6 +95,28 @@ jobs:
             --report "$RUNNER_TEMP/release-download-bytes.json" \
             --summary "$GITHUB_STEP_SUMMARY" \
             --metadata-only
+
+      # Exercise the real import graph. Keep the changed catalog and the
+      # synthetic output confined to this disposable measurement job.
+      - name: Verify that a French edit changes only its catalog and release metadata
+        run: |
+          catalog=src/lib/i18n/messages/fr.ts
+          cp "$catalog" "$RUNNER_TEMP/fr.ts"
+          trap 'cp "$RUNNER_TEMP/fr.ts" "$catalog"' EXIT
+          sed -i '0,/^  "common.save": "/s/^  "common.save": "/  "common.save": "AQUILLA_PROBE_/' "$catalog"
+          pnpm exec vite build
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict"
+          import { compare } from "./scripts/frontend-bandwidth.mjs"
+          const result = compare(process.env.RUNNER_TEMP + "/baseline-dist", "dist")
+          console.log(result)
+          const catalog = /^assets\/catalog-fr-[a-f0-9]{64}\.json$/
+          assert.equal(result.sameContent, false)
+          assert.equal(result.removed.length, 1)
+          assert.match(result.removed[0], catalog)
+          assert.equal(result.changed.length, 3)
+          assert.deepEqual(result.changed.filter(file => !catalog.test(file)).sort(), ["index.html", "version.json"])
+          JS
 
       - name: Upload the report
         if: ${{ !cancelled() }}

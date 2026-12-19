@@ -86,6 +86,7 @@ export interface ScheduledUpdateCheckOptions {
   activeCheckMs?: number
   /** Changing this restarts the loop, which checks at once — for "check again now". */
   restartKey?: number
+  preserveInterval?: boolean
   /** False suspends the channel entirely (nothing to offer, or not on desktop). */
   enabled?: boolean
   onPause?: (reason: PauseReason) => void
@@ -103,9 +104,14 @@ export function useScheduledUpdateCheck({
   allowFinalCheck = false,
   activeCheckMs,
   restartKey = 0,
+  preserveInterval = false,
   enabled = true,
   onPause,
 }: ScheduledUpdateCheckOptions): void {
+  // Changes to the schedule may recreate a coordinator while its
+  // native command is still pending. Keep a single request across that gap.
+  const pending = useRef<Promise<unknown> | null>(null)
+  const attempt = useRef<{ at: number; key: number } | null>(null)
   const latestCheck = useRef(check)
   const latestOnPause = useRef(onPause)
   const latestOnline = useRef(online)
@@ -130,7 +136,17 @@ export function useScheduledUpdateCheck({
   useEffect(() => {
     if (!enabled) return
     const loop = startUpdateCoordinator({
-      check: () => latestCheck.current(),
+      nextCheckAt: () => {
+        const last = attempt.current
+        if (!preserveInterval || !last || last.key !== restartKey || last.at > Date.now()) return 0
+        return last.at + (activeCheckMs ?? 0)
+      },
+      check: () => {
+        if (pending.current) return pending.current
+        attempt.current = { at: Date.now(), key: restartKey }
+        pending.current = latestCheck.current().finally(() => { pending.current = null })
+        return pending.current
+      },
       isOnline: () => latestOnline.current,
       isFocused: isWindowFocused,
       isSaveData: readSaveData,
@@ -154,5 +170,5 @@ export function useScheduledUpdateCheck({
       document.removeEventListener("visibilitychange", wake)
       connection?.removeEventListener?.("change", wake)
     }
-  }, [enabled, lockName, allowFinalCheck, activeCheckMs, restartKey])
+  }, [enabled, lockName, allowFinalCheck, activeCheckMs, restartKey, preserveInterval])
 }

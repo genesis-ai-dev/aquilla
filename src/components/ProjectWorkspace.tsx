@@ -2518,6 +2518,7 @@ export function ProjectWorkspace() {
     revalidate: revalidateCells,
     retry: retryCells,
     revalidateCell,
+    persistConfirmedBatch,
     applyOptimisticTargetEdit,
     applyOptimisticTargetEdits,
     applyOptimisticCellTiming,
@@ -2859,13 +2860,15 @@ export function ProjectWorkspace() {
     () => subscribeAppliedEvents((frames, sent) => {
       // One response is one announcement, however many frames it carries.
       cellStore.batch(() => flushAppliedTracker.onFrames(frames, sent))
+      const current = frames.find(frame => frame.rows?.length && frame.project === project?.id && frame.file === activeFileIdRef.current)
+      if (current?.file) persistConfirmedBatch(current.project, current.file)
       // AQU-2654: the server is pushing these writes' progress numbers; the
       // pending overlay's drain must not read them back.
       for (const frame of frames) {
         if (frame.progressPushed && frame.file) expectPushedFileProgress(frame.project, frame.file)
       }
     }),
-    [cellStore, flushAppliedTracker],
+    [cellStore, flushAppliedTracker, persistConfirmedBatch, project?.id],
   )
   /** Post-flush confirmation for a single committed cell: refetch only what
    *  the POST response did not already land (older server, >cap batch,
@@ -2886,12 +2889,13 @@ export function ProjectWorkspace() {
   // AQU-1578: the optimistic row of a just-filled empty cell carries
   // `targetEventId: ""` — resolveTargetCommitParent treats it as absent, so no
   // commit ever leaves with an empty parentId.
-  const resolveTargetCommitParentId = useCallback((cell: Pick<CellData, "id" | "targetEventId" | "sourceEventId">) => {
+  const resolveTargetCommitParentId = useCallback((cell: Pick<CellData, "id" | "targetEventId" | "sourceEventId" | "pendingTargetEventId">) => {
     const key = laneCellKey(cell.id)
     return resolveTargetCommitParent({
       pending: [
         pendingTargetCommitHeadsRef.current.get(key)?.eventId,
         pendingCompletionEventIdRef.current.get(key),
+        cell.pendingTargetEventId,
       ],
       targetEventId: cell.targetEventId,
       sourceEventId: cell.sourceEventId,
@@ -19732,11 +19736,28 @@ export function ProjectWorkspace() {
   // until a count really changes.
   const repetitionCounts = useStableValue(repetitionCountsNow, mapsEqual)
 
+  // A delayed validation can land after Tab has moved to another
+  // repetition. Never fill over its live editor or a queued human edit.
   const isRepetitionWritable = useCallback(
     (cell: { id: string; fileId: string }) =>
-      !checkLockHolder(cell.id) && isInMemberScope(myScopes, cell.fileId, activeLane),
-    [checkLockHolder, myScopes, activeLane],
+      focusedCellIdRef.current !== cell.id
+      && !getPendingTargetEventId(cell.id)
+      && !getActiveCell(cell.id)?.pendingTargetEventId
+      && !checkLockHolder(cell.id) && isInMemberScope(myScopes, cell.fileId, activeLane),
+    [checkLockHolder, myScopes, activeLane, getPendingTargetEventId, getActiveCell],
   )
+  const reserveFill = useCallback((cellId: string, parentId: string | null) => {
+    const id = uuidv7()
+    const release = reservePendingTargetCommit(cellId, id, parentId)
+    return {
+      id,
+      cancel: () => {
+        if (getPendingTargetEventId(cellId) !== id) return false
+        release()
+        return true
+      },
+    }
+  }, [getPendingTargetEventId, reservePendingTargetCommit])
   const flushRepetitionWrites = useCallback(() => handleCellCommitted(), [handleCellCommitted])
 
   /**
@@ -19791,6 +19812,8 @@ export function ProjectWorkspace() {
     // Never write a cell somebody else holds, or one outside the caller's
     // assigned scope — a guaranteed 403 that would only dead-letter.
     isWritable: isRepetitionWritable,
+    reserveFill,
+    applyOptimisticTargetEdits,
     resolveParentId: resolveTargetCommitParentId,
     applyOptimisticTargetEdit,
     rememberPendingTargetCommit,

@@ -182,5 +182,5 @@ export function injectBuildIdentityMeta(
   options: { contentHash?: boolean } = {},
 ): string {
   const block = `    ${renderBuildIdentityMeta(identity, options)}\n  `
-  return html.includes("</head>") ? html.replace("</head>", `${block}</head>`) : `${html}\n${block}`
+  return html.includes("</head>") ? html.replace("</head>", () => `${block}</head>`) : `${html}\n${block}`
 }

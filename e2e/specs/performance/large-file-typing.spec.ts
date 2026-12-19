@@ -29,7 +29,10 @@ test("typing and Tab preserve edits with 31,215 loaded source cells", async ({ a
       lines.push(`\\c ${chapter}`)
       const verses = Math.floor(count / 1189) + Number(chapterIndex < count % 1189)
       for (let verse = 1; verse <= verses; verse++) {
-        lines.push(`\\v ${verse} Source passage with enough words to exercise the editor health and progress calculations.`)
+        // Exercise repeated rows beside distinct ones. Making every verse
+        // identical queues 31,214 automatic fills before the second keystroke.
+        const suffix = chapterIndex === 0 && verse <= 4 ? "" : ` ${book} ${chapter}:${verse}`
+        lines.push(`\\v ${verse} Source passage with enough words to exercise the editor health and progress calculations.${suffix}`)
       }
     }
   }
@@ -82,6 +85,9 @@ test("typing and Tab preserve edits with 31,215 loaded source cells", async ({ a
   for (let i = 0; i < actionCount; i++) {
     await expect(editorFor(i)).toBeFocused()
     const text = `Translation number ${i + 1} stays in the correct cell`
+    // Tab may have landed on a repetition that was already filled.
+    // Replace the suggestion while keeping the real typing and Tab path.
+    if (await editorFor(i).textContent()) await editorFor(i).fill("")
     const start = performance.now()
     await alice.keyboard.type(text)
     const typed = performance.now()
@@ -91,16 +97,21 @@ test("typing and Tab preserve edits with 31,215 loaded source cells", async ({ a
   }
   // Cross the outbox → worker → Postgres boundary, rather than treating a
   // correct optimistic render as proof of a successful save.
+  let confirmed: { cellId: string; eventId: string; targetLang: string; value: string }[] = []
   await expect.poll(async () => {
     const rows = await readProjectedCells(jwt, seeded, "target")
-    return actions.map((_, i) => rows.find((row) => row.cellId === seeded.cellIds[i])?.value)
+    confirmed = actions.flatMap((_, i) => rows
+      .filter(row => row.cellId === seeded.cellIds[i])
+      .map(({ cellId, eventId, targetLang, value }) => ({ cellId, eventId, targetLang: targetLang ?? "", value })))
+    return confirmed.map(row => row.value)
   }, { timeout: 30_000 }).toEqual(actions.map((action) => action.text))
   // Read back the browser cache as well as Postgres: large snapshots use a
   // worker, and must retain all source rows plus every acknowledged edit.
   await expect.poll(async () => alice.evaluate(async ({ projectId, fileId, ids }) => {
     // Read the persisted public storage shape, so this works in both Vite
     // development and production-preview runs without importing app internals.
-    const cached = await new Promise<{ rows: { cellId: string; side: string; targetLang?: string; value: string }[] } | undefined>((resolve, reject) => {
+    type CachedRow = { cellId: string; side: string; targetLang?: string; eventId: string; value: string }
+    const cached = await new Promise<{ rows: CachedRow[] } | undefined>((resolve, reject) => {
       const open = indexedDB.open("aquilla-cells-cache")
       open.onerror = () => reject(open.error)
       open.onsuccess = () => {
@@ -115,11 +126,15 @@ test("typing and Tab preserve edits with 31,215 loaded source cells", async ({ a
     })
     return {
       sources: cached?.rows.filter((row: { side: string }) => row.side === "source").length,
-      values: ids.map(id => cached?.rows.find((row: { cellId: string; side: string; targetLang?: string }) =>
-        row.cellId === id && row.side === "target" && !row.targetLang)?.value),
+      // A seeded target can have a nonempty lane tag. Require the exact
+      // confirmed revision and lane, not just matching text from any lane.
+      values: ids.map(id => {
+        const row = cached?.rows.find(row => row.cellId === id && row.side === "target")
+        return row && { cellId: id, eventId: row.eventId, targetLang: row.targetLang ?? "", value: row.value }
+      }),
     }
   }, { projectId: seeded.projectId, fileId: seeded.fileId, ids: seeded.cellIds.slice(0, actionCount) }),
-  { timeout: 30_000 }).toEqual({ sources: count, values: actions.map(action => action.text) })
+  { timeout: 30_000 }).toEqual({ sources: count, values: confirmed })
   await alice.waitForFunction(() =>
     (window as unknown as { __typingDiagnostic: { pending: number } }).__typingDiagnostic.pending === 0,
   )

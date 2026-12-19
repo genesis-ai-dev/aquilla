@@ -12,7 +12,7 @@ import {
   scheduleCellsCacheWrite,
   walkAnchorChain,
 } from "@/lib/sync/cells-cache"
-import { peekOutboxShared, subscribeToOutbox } from "@/lib/sync/outbox"
+import { readFileOutbox, subscribeToOutbox, type OutboxRecord } from "@/lib/sync/outbox"
 import { isStructuralCell } from "@/lib/cells/structural"
 import { isHiddenCell } from "@/lib/cells/hidden"
 import { extractUsfmFootnotes, type ExtractedFootnote } from "@/lib/footnotes/extract"
@@ -2672,7 +2672,10 @@ export class CellStore {
     const activePending = pending?.targetLang === activeLane ? pending : undefined
     if (activePending) {
       cell.translated = activePending.value
-      if (activePending.valueHtml !== undefined) cell.translatedHtml = activePending.valueHtml
+      // Another window or a reload can paint this edit before its server echo.
+      // Carry the same revision as the text without claiming it was confirmed.
+      cell.pendingTargetEventId = activePending.eventId
+      cell.translatedHtml = activePending.valueHtml
       cell.status = deriveStatus(activePending.value, false)
       cell.aiDrafted = activePending.aiDrafted ?? false
       cell.aiDraft = activePending.aiDrafted ? activePending.aiDraft : undefined
@@ -3282,6 +3285,7 @@ export interface UseActiveCellStoreResult {
    * this restores the loading state while no authoritative rows are present. */
   retry: () => void
   revalidateCell: (cellId: string) => void
+  persistConfirmedBatch: (projectId: string, fileId: string) => void
   applyOptimisticTargetEdit: (cellId: string, patch: { value: string; valueHtml?: string; aiDrafted?: boolean; aiDraft?: AiDraftProvenance }) => void
   /** Bulk version of applyOptimisticTargetEdit — see CellStore.applyOptimisticTargetEdits. */
   applyOptimisticTargetEdits: (patches: { cellId: string; value: string; valueHtml?: string }[]) => void
@@ -3755,13 +3759,30 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
     const activeFileId = fileId
     const activeLane = lane
     let cancelled = false
+    let reading = false
+    let dirty = false
     async function refresh() {
-      const all = await peekOutboxShared(2000)
-      if (cancelled) return
+      // Full-file reads can outlast several outbox notifications. Serialize
+      // them so a slow older result cannot replace a newer one.
+      if (reading) {
+        dirty = true
+        return
+      }
+      reading = true
+      try {
+        do {
+          dirty = false
+          const rows = await readFileOutbox(activeProjectId, activeFileId)
+          if (!cancelled && rows) apply(rows)
+        } while (dirty && !cancelled)
+      } finally {
+        reading = false
+      }
+    }
+    function apply(all: OutboxRecord[]) {
       const next = new Map<string, PendingOverlay>()
       const pendingProgressEventIds: string[] = []
       for (const record of all) {
-        if (record.event.projectId !== activeProjectId || record.event.fileId !== activeFileId) continue
         const kind = record.event.kind
         const payload = record.event.payload as {
           value?: string
@@ -3863,6 +3884,17 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
       store.getProjectEpoch() ?? undefined,
     )
   }, [persistCellsCache, store])
+
+  // A POST with projected rows skips the by-id GET. Save that same
+  // confirmed snapshot once per batch, never an outgoing file, a partial
+  // stream or a LiveStore view. Keep the last complete fetch's watermark.
+  const persistConfirmedBatch = useCallback((pid: string, fid: string) => {
+    if (!enabledRef.current || inFlightRef.current || isError || isLoading
+      || projectRef.current !== pid || fileRef.current !== fid
+      || store.getProjectId() !== pid || store.getLoadedRowsFileId() !== fid
+      || resolveOfflineStore(offlineStoreRef.current, pid)) return
+    refreshCellsCacheFromStore()
+  }, [isError, isLoading, refreshCellsCacheFromStore, store])
 
   const revalidateCellRef = useRef<(cellId: string) => void>(() => {})
   const revalidateCell = useCallback((cellId: string) => {
@@ -3991,7 +4023,7 @@ export function useActiveCellStore(opts: UseActiveCellStoreOptions): UseActiveCe
     }
   }, [store])
 
-  return { store, viewLane, revalidate, retry, revalidateCell, applyOptimisticTargetEdit, applyOptimisticTargetEdits, applyOptimisticCellTiming, loadProgress, isLoading, isRefreshing, isError }
+  return { store, viewLane, revalidate, retry, revalidateCell, persistConfirmedBatch, applyOptimisticTargetEdit, applyOptimisticTargetEdits, applyOptimisticCellTiming, loadProgress, isLoading, isRefreshing, isError }
 }
 
 /**

@@ -49,7 +49,13 @@ jobs:
         working-directory: sync-worker
       - run: pnpm run type-check
         working-directory: auth-worker
+      - name: Check target edits and retry safety
+        run: pnpm vitest run src/__tests__/events-route.test.ts
+        working-directory: sync-worker
       - run: pnpm run type-check
+        working-directory: sync-worker
+      - name: Check offline edits against the current Postgres schema
+        run: pnpm vitest run src/__tests__/desktop-replay.test.ts src/__tests__/event-lane-id.test.ts
         working-directory: sync-worker
 
   build:
@@ -66,8 +72,21 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Replay all frozen offline generations and check reconnect retries
+        run: pnpm vitest run src/lib/offline/eventlog-compat.test.ts src/lib/offline/sync-adapter.test.ts
       - run: pnpm run build
       - run: bash scripts/verify-dist-host.sh api.aquilla.app
+      - name: Check that release metadata leaves frontend assets unchanged
+        env:
+          DEPLOY_REF_NAME: ci-metadata-probe
+          WORKERS_CI_COMMIT_SHA: a000000000000000000000000000000000000001
+        run: |
+          probe=$(mktemp -d)
+          # Keep generated HTML/JS out of the second build's CSS source scan.
+          mv dist "$probe/original"
+          trap 'mv "$probe/original" dist && rm -rf -- "$probe"' EXIT
+          pnpm exec vite build --outDir "$probe/rebuilt"
+          node scripts/frontend-bandwidth.mjs "$probe/original" "$probe/rebuilt" --metadata-only
 
   # The one check name release-deploy.yml reads for the branch HEAD. A
   # skipped or cancelled job fails it.

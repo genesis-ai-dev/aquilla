@@ -193,3 +193,9 @@ describe("frontend content digest", () => {
     expect(html).not.toContain("aq-content-hash")
   })
 })
+
+it("preserves dollar replacement patterns in the served branch", () => {
+  const html = injectBuildIdentityMeta("<head></head>", { sha: "abc1234", branch: "release/$&", builtAt: "today" })
+  expect(html).toContain('content="release/$&amp;"')
+  expect(html.split("</head>")).toHaveLength(2)
+})

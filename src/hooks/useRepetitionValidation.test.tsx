@@ -10,6 +10,7 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { act, render, screen, waitFor, fireEvent, within } from "@testing-library/react"
+import { emitTargetCellCommits } from "@/lib/sync/events-emit"
 import type { CellData } from "@/hooks/useCells"
 import { getRepetitionChoice } from "@/lib/store/repetition-choice-pref"
 import {
@@ -66,6 +67,7 @@ function makeCell(over: Partial<CellData> & { id: string }): CellData {
 
 function setup(cells: CellData[], over: Partial<UseRepetitionValidationArgs> = {}) {
   const pending = new Map<string, string>()
+  let sequence = 0
   const args: UseRepetitionValidationArgs = {
     enabled: true,
     projectId: "p1",
@@ -79,6 +81,14 @@ function setup(cells: CellData[], over: Partial<UseRepetitionValidationArgs> = {
     applyOptimisticTargetEdit: (cellId, patch) => {
       const i = cells.findIndex((c) => c.id === cellId)
       cells[i] = { ...cells[i], translated: patch.value, status: patch.value ? "unvalidated" : "empty" }
+    },
+    reserveFill: (cellId) => {
+      const id = `commit-${++sequence}`
+      pending.set(cellId, id)
+      return { id, cancel: () => pending.get(cellId) === id && pending.delete(cellId) }
+    },
+    applyOptimisticTargetEdits: patches => {
+      for (const patch of patches) args.applyOptimisticTargetEdit(patch.cellId, patch)
     },
     rememberPendingTargetCommit: (cellId, eventId) => { pending.set(cellId, eventId) },
     afterWrite: async () => {},
@@ -104,6 +114,34 @@ beforeEach(() => {
 })
 
 describe("useRepetitionValidation", () => {
+  it("reserves fills before enqueue and never restores over a newer correction on failure", async () => {
+    const cells = [
+      makeCell({ id: "seed", translated: "Original", status: "validated" }),
+      makeCell({ id: "next" }),
+      makeCell({ id: "other", translated: "Old" }),
+    ]
+    const pending = new Map<string, string>()
+    const api = setup(cells, {
+      reserveFill: cellId => {
+        const id = "fill-" + cellId
+        pending.set(cellId, id)
+        return { id, cancel: () => pending.get(cellId) === id && pending.delete(cellId) }
+      },
+    })
+    const before: Array<[string, string | undefined, string | undefined]> = []
+    vi.mocked(emitTargetCellCommits).mockImplementationOnce(async inputs => {
+      for (const input of inputs) before.push([input.cellId, input.id, pending.get(input.cellId)])
+      pending.set("next", "manual")
+      cells[1].translated = "My correction"
+      throw new Error("outbox full")
+    })
+    await act(() => api.current.handleCellValidated("seed", "typed"))
+    expect(before).toEqual([["next", "fill-next", "fill-next"], ["other", "fill-other", "fill-other"]])
+    expect([...pending]).toEqual([["next", "manual"]])
+    expect(cells.map(cell => cell.translated)).toEqual(["Original", "My correction", "Old"])
+    expect(toasts).toHaveLength(0)
+  })
+
   it("a typed edit never asks; its toast's Validate all signs the fills off, and Undo reverts them", async () => {
     const cells = [
       makeCell({ id: "seed", translated: "Neema.", status: "validated", activeValidators: ["me"] }),

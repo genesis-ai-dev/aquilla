@@ -197,6 +197,23 @@ function holdNextCommit() {
 const commitCall = (n: number) => vi.mocked(emitTargetCellCommit).mock.calls[n][0]
 
 describe("EditorTable — AQU-1578 a quick re-edit of a just-filled cell chains on the first commit", () => {
+  it("chains on the visible outbox edit after reload or in a second tab, before its echo", async () => {
+    const host = makeWorkspaceHost()
+    const store = renderTable(host)
+    act(() => store.setPendingOverlay(new Map([
+      ["cell-1", { value: "first draft", eventId: "shared-edit" }],
+    ])))
+    expect(store.getCellView("cell-1")?.targetEventId).toBeUndefined()
+    await typeAndLeave("second draft")
+    await waitFor(() => expect(emitTargetCellCommit).toHaveBeenCalledOnce())
+    expect(commitCall(0).parentId).toBe("shared-edit")
+
+    // A reservation made here wins while the shared queue still shows its parent.
+    await typeAndLeave("third draft")
+    await waitFor(() => expect(emitTargetCellCommit).toHaveBeenCalledTimes(2))
+    expect(commitCall(1).parentId).toBe(commitCall(0).id)
+  })
+
   it("chains the second commit on the first while the first is still being enqueued", async () => {
     const host = makeWorkspaceHost()
     const store = renderTable(host)

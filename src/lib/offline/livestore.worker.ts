@@ -12,6 +12,7 @@ import { warnLeader } from "./leader-warnings"
 import { waitForOpfsFilesFree } from "./opfs-handles"
 import { makeLocalSyncBackend } from "./local-sync-backend"
 import { schema } from "./schema"
+import { verifyOfflineGeneration } from "./generation-guard"
 import { STORE_ID } from "./store-id"
 
 if (import.meta.env.DEV) installLeaderLogForwarder()
@@ -32,6 +33,9 @@ void holdLeaderLock(
     })
     // A newer leader may have stolen the lock while this one waited on the
     // files; booting now would put two leaders on the same OPFS pool.
+    signal.throwIfAborted()
+    // A different generation may have won while this worker waited for the files.
+    await verifyOfflineGeneration()
     signal.throwIfAborted()
     await Effect.runPromise(makeWorkerEffect({ schema, sync: { backend: makeLocalSyncBackend } }))
   },

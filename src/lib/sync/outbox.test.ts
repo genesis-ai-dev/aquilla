@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import "fake-indexeddb/auto"
+import { forceCloseDatabase } from "fake-indexeddb"
 import { makeInMemoryAdapter } from "@livestore/adapter-web"
 import { createStorePromise, type Store } from "@livestore/livestore"
 import {
@@ -8,6 +9,7 @@ import {
   events as offlineEvents,
 } from "@/lib/offline/schema"
 import {
+  lookupOutboxIds,
   enqueueOutboxEvent,
   enqueueOutboxEvents,
   markOutboxAttempt,
@@ -16,6 +18,7 @@ import {
   outboxPendingCount,
   outboxFailedCount,
   readOutboxCounts,
+  readUpdateOutboxCounts,
   peekPendingOutboxBatch,
   getOutboxRecordsForCell,
   quarantineOutboxEvents,
@@ -120,6 +123,152 @@ describe("cqrs outbox", () => {
     expect(peek[0].lastError).toBe(null)
     await removeOutboxEvents(["e1"])
     expect(await outboxPendingCount()).toBe(0)
+  })
+
+  it.each(["owner", "payload", "batch"])("preserves conflicting %s through recovery even after the original drains", async conflict => {
+    setActiveOutboxOwner("alice")
+    await enqueueOutboxEvent(sample)
+    const [saved] = await peekOutboxBatch(10)
+    const conflicting = conflict === "owner" ? { ...saved, ownerKey: "bob" }
+      : { ...saved, event: { ...sample, payload: { value: "new", valueHtml: "<p>new</p>" } } }
+    const child = { ...saved, id: "child", event: { ...sample, id: "child", parentId: sample.id } }
+    const key = conflict === "batch" ? "aquilla:outbox-recovery:batch:v1:cut" : "aquilla:outbox-recovery:v1:e1"
+    const raw = JSON.stringify(conflict === "batch" ? [conflicting, child] : conflicting)
+    localStorage.setItem(key, raw)
+    const neighbor = { ...saved, id: "ok", event: { ...sample, id: "ok" } }
+    localStorage.setItem("aquilla:outbox-recovery:v1:ok", JSON.stringify(neighbor))
+    await resetOutboxConnectionForTests()
+    expect((await peekOutboxBatch(10)).sort((a, b) => a.id.localeCompare(b.id))).toEqual([saved, neighbor])
+    expect(localStorage.getItem(key)).toBe(raw)
+    await removeOutboxEvents([sample.id, neighbor.id])
+    await resetOutboxConnectionForTests()
+    expect(await peekOutboxBatch(10)).toEqual([])
+    expect(localStorage.getItem(key)).toBe(raw)
+  })
+
+  it("accepts an exact retry with different property order but holds two disagreeing journals", async () => {
+    setActiveOutboxOwner("alice")
+    await enqueueOutboxEvent(sample)
+    const [saved] = await peekOutboxBatch(10)
+    const reordered = { ...saved, event: { ...sample, payload: { valueHtml: "<p>x</p>", value: "x" } } }
+    const retry = "aquilla:outbox-recovery:v1:e1"
+    localStorage.setItem(retry, JSON.stringify(reordered))
+    const one = "aquilla:outbox-recovery:v1:conflict"
+    const batch = "aquilla:outbox-recovery:batch:v1:collision"
+    const row = { ...saved, id: "conflict", event: { ...sample, id: "conflict" } }
+    localStorage.setItem(one, JSON.stringify(row))
+    localStorage.setItem(batch, JSON.stringify([{ ...row, ownerKey: "different" }]))
+    await resetOutboxConnectionForTests()
+    expect(await peekOutboxBatch(10)).toEqual([saved])
+    expect(localStorage.getItem(retry)).toBeNull()
+    expect(localStorage.getItem(one)).toBe(JSON.stringify(row))
+    expect(localStorage.getItem(batch)).toBe(JSON.stringify([{ ...row, ownerKey: "different" }]))
+  })
+
+  it("keeps the journal if a conflict hold cannot be persisted", async () => {
+    setActiveOutboxOwner("alice")
+    await enqueueOutboxEvent(sample)
+    const [saved] = await peekOutboxBatch(10)
+    const key = "aquilla:outbox-recovery:v1:e1"
+    const raw = JSON.stringify({ ...saved, ownerKey: "different" })
+    localStorage.setItem(key, raw)
+    await resetOutboxConnectionForTests()
+    const storage = localStorage
+    const setItem = vi.fn(() => { throw Error("quota") })
+    vi.stubGlobal("localStorage", new Proxy(storage, {
+      get(target, prop) {
+        if (prop === "setItem") return setItem
+        const value = Reflect.get(target, prop)
+        return typeof value === "function" ? value.bind(target) : value
+      },
+    }))
+    try {
+      await expect(lookupOutboxIds([sample.id])).rejects.toThrow("quota")
+      expect(setItem).toHaveBeenCalledOnce()
+    } finally { vi.unstubAllGlobals() }
+    expect(await peekOutboxBatch(10)).toEqual([saved])
+    expect(localStorage.getItem(key)).toBe(raw)
+  })
+
+  it("keeps linked edits together after only one conflict marker survived", async () => {
+    const prefix = "aquilla:outbox-recovery:v1:"
+    const rows = [
+      { id: "grandchild", parentId: "child" },
+      { id: "child", parentId: "parent" },
+      { id: "parent", parentId: "server" },
+    ]
+    for (const row of rows) {
+      localStorage.setItem(prefix + row.id, JSON.stringify({
+        id: row.id, event: { ...sample, ...row }, ownerKey: "alice", status: "pending", enqueuedAt: 1,
+      }))
+    }
+    localStorage.setItem("aquilla:outbox-recovery:conflict:v1:" + prefix + "parent", "1")
+    expect(await peekOutboxBatch(10)).toEqual([])
+    for (const row of rows) {
+      expect(localStorage.getItem(prefix + row.id)).not.toBeNull()
+      expect(localStorage.getItem("aquilla:outbox-recovery:conflict:v1:" + prefix + row.id)).toBe("1")
+    }
+  })
+
+  it("withholds update counts before account hydration and across account switches", async () => {
+    setActiveOutboxOwner("alice")
+    await enqueueOutboxEvent(sample)
+    await resetOutboxConnectionForTests()
+    expect(await readUpdateOutboxCounts()).toBeNull()
+    setActiveOutboxOwner("alice")
+    const previous = readUpdateOutboxCounts()
+    setActiveOutboxOwner("bob")
+    expect(await previous).toBeNull()
+    expect(await readUpdateOutboxCounts()).toMatchObject({ count: 0, failed: 0 })
+    setActiveOutboxOwner("alice")
+    expect(await readUpdateOutboxCounts()).toMatchObject({ count: 1, failed: 0 })
+  })
+
+  it("shares a failed open and retries without losing queued edits", async () => {
+    setActiveOutboxOwner("alice")
+    await enqueueOutboxEvent(sample)
+    await resetOutboxConnectionForTests()
+    setActiveOutboxOwner("alice")
+    const open = indexedDB.open.bind(indexedDB)
+    // A lower version reliably triggers an asynchronous open error.
+    const spy = vi.spyOn(indexedDB, "open").mockImplementationOnce(name => open(name, 1))
+    try {
+      const results = await Promise.allSettled([readUpdateOutboxCounts(), readUpdateOutboxCounts()])
+      expect(results.map(result => result.status)).toEqual(["rejected", "rejected"])
+      expect(spy).toHaveBeenCalledOnce()
+      expect(await readUpdateOutboxCounts()).toMatchObject({ count: 1 })
+      expect(spy).toHaveBeenCalledTimes(2)
+    } finally { spy.mockRestore() }
+  })
+
+  it("reopens the outbox after storage unexpectedly closes the connection", async () => {
+    setActiveOutboxOwner("alice")
+    const spy = vi.spyOn(indexedDB, "open")
+    try {
+      await enqueueOutboxEvent(sample)
+      const db = (spy.mock.results[0].value as IDBOpenDBRequest).result
+      const closed = new Promise<void>(resolve => db.addEventListener("close", () => resolve()))
+      // fake-indexeddb 6.2.7 types the helper with the constructor, but its
+      // runtime accepts the open connection returned by the request.
+      const forceClose = forceCloseDatabase as unknown as (connection: IDBDatabase) => void
+      forceClose(db)
+      await closed
+      expect(await readUpdateOutboxCounts()).toMatchObject({ count: 1 })
+      expect(spy).toHaveBeenCalledTimes(2)
+    } finally { spy.mockRestore() }
+  })
+
+  it("rejects a count if IndexedDB aborts after the cursor opened", async () => {
+    setActiveOutboxOwner("alice")
+    await readUpdateOutboxCounts()
+    const open = IDBObjectStore.prototype.openCursor
+    const cursor = vi.spyOn(IDBObjectStore.prototype, "openCursor").mockImplementationOnce(function (this: IDBObjectStore) {
+      const request = open.call(this)
+      this.transaction.abort()
+      return request
+    })
+    try { await expect(readUpdateOutboxCounts()).rejects.toThrow() }
+    finally { cursor.mockRestore() }
   })
 
   it("journals a target commit synchronously before IndexedDB can finish", async () => {
@@ -521,14 +670,14 @@ describe("cqrs outbox", () => {
     expect(journalKeys()).toEqual([])
   })
 
-  it("recovers nothing from a batch entry with any unreplayable record", async () => {
+  it("preserves the entire batch for forward repair when any record is unreplayable", async () => {
     localStorage.setItem("aquilla:outbox-recovery:batch:v1:x1", JSON.stringify([
       { id: "x1", event: { ...ev("x1", "c1") }, ownerKey: "alice", status: "pending" },
       { id: "x2", event: { ...ev("other", "c2") }, ownerKey: "alice", status: "pending" },
     ]))
     setActiveOutboxOwner("alice")
     expect(await peekOutboxBatch(10)).toEqual([])
-    expect(journalKeys()).toEqual([])
+    expect(journalKeys()).toEqual(["aquilla:outbox-recovery:batch:v1:x1"])
   })
 
   it("enqueueOutboxEvents keeps a batch in the owner scope that initiated it", async () => {
@@ -598,11 +747,14 @@ describe("cqrs outbox", () => {
     // A minimal Web Locks: names held across "pages", granted at once.
     const held = new Set<string>()
     const locks = {
-      request: async (name: string, callback: () => Promise<void>) => {
+      request: async (name: string, options: LockOptions | (() => Promise<void>), claim: (lock: object | null) => Promise<void>) => {
+        if (typeof options !== "function") {
+          expect(options).toEqual({ ifAvailable: true })
+          if (held.has(name)) return claim(null)
+        }
         held.add(name)
-        try { await callback() } finally { held.delete(name) }
+        try { return await (typeof options === "function" ? options() : claim({ name })) } finally { held.delete(name) }
       },
-      query: async () => ({ held: [...held].map((name) => ({ name, mode: "exclusive" })), pending: [] }),
     }
     Object.defineProperty(navigator, "locks", { value: locks, configurable: true })
     try {
@@ -637,17 +789,32 @@ describe("cqrs outbox", () => {
     }
   })
 
-  it("leaves this page's in-flight journal entries out of recovery", () => {
+  it("leaves the entry untouched if a lock request fails", async () => {
+    const key = "aquilla:outbox-recovery:v1:e1"
+    const raw = JSON.stringify({ id: sample.id, event: sample, ownerKey: "alice", status: "pending" })
+    localStorage.setItem(key, raw)
+    const request = vi.fn()
+      .mockImplementationOnce((_name, _options, claim) => claim({ name: "aquilla:outbox-recovery" }))
+      .mockRejectedValue(Error("denied"))
+    Object.defineProperty(navigator, "locks", { value: { request }, configurable: true })
+    try {
+      expect(await peekOutboxBatch(10)).toEqual([])
+      expect(request).toHaveBeenCalledWith("aquilla:outbox-journal:" + key, { ifAvailable: true }, expect.any(Function))
+      expect(localStorage.getItem(key)).toBe(raw)
+    } finally { Reflect.deleteProperty(navigator, "locks") }
+  })
+
+  it("leaves this page's in-flight journal entries out of recovery", async () => {
     const rec = { id: "f1", event: ev("f1", "c1"), ownerKey: "alice", enqueuedAt: 1,
       attempts: 0, lastAttemptAt: null, lastError: null, status: "pending" as const }
     journalBatch([rec])
     journalTargetCommit(rec)
-    expect(readJournal()).toEqual({ records: [], keys: [] })
+    expect(await readJournal()).toEqual({ records: [], keys: [] })
     forgetInFlightJournalForTests() // a reload
-    const journal = readJournal()
+    const journal = await readJournal()
     expect(journal.records.map((r) => r.id)).toEqual(["f1", "f1"])
     // Read once: a second open in the same page doesn't replay it again.
-    expect(readJournal().records).toEqual([])
+    expect((await readJournal()).records).toEqual([])
     clearJournal(journal.keys)
   })
 

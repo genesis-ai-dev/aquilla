@@ -3,7 +3,8 @@ import { readFileSync, readdirSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { renderCatalogModule } from "../src/lib/i18n/catalog-export"
 import type { Catalog } from "../src/lib/i18n/messages/en"
-import { catalogFileIssue } from "./locale-catalog-shape.mjs"
+import { CATALOGS } from "../src/lib/i18n/messages/all"
+import { catalogFileIssue, readCatalogData } from "./locale-catalog-shape.mjs"
 
 const FR = "src/lib/i18n/messages/fr.ts"
 const catalog = { "common.save": "Enregistrer", "search.resultCount": { forms: { one: "{count} résultat", other: "{count} résultats" }, countVar: "count" } } as unknown as Catalog
@@ -23,6 +24,15 @@ describe("catalogFileIssue", () => {
     expect(files.length).toBeGreaterThan(10)
     for (const file of [...files, "src/lib/i18n/source-hashes.json", "src/lib/i18n/translation-baseline.json"]) {
       expect([file, catalogFileIssue(file, readFileSync(file, "utf8"))]).toEqual([file, null])
+    }
+  })
+
+  it("reproduces every lazy catalog exactly from data, including Windows checkouts", () => {
+    for (const [code, expected] of Object.entries(CATALOGS)) {
+      if (code === "en") continue
+      const file = `src/lib/i18n/messages/${code}.ts`
+      const text = readFileSync(file, "utf8").replace(/\r?\n/g, "\r\n")
+      expect(readCatalogData(file, text)).toEqual(expected)
     }
   })
 

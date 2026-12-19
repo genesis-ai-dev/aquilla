@@ -140,16 +140,11 @@ export function readLastFocusAt(storage?: PresenceStorage | null): number | null
   }
 }
 
-/**
- * How long the app has been away, for `planUpdateCheck`. Null — treated as active —
- * while this window has focus, and also when no stamp is readable: with no evidence
- * that anyone left, the safe answer is to keep the app current rather than to pause a
- * channel that might never resume.
- */
+/** Without a timestamp an unfocused window waits for real focus. */
 export function awayForMs(now: number, focused: boolean, storage?: PresenceStorage | null): number | null {
   if (focused) return null
   const last = readLastFocusAt(storage)
-  if (last === null) return null
+  if (last === null) return AWAY_DEADLINE_MS
   return Math.max(0, now - last)
 }
 
@@ -172,6 +167,7 @@ export interface UpdateCoordinatorOptions {
   locks?: LockManager | null
   storage?: PresenceStorage | null
   now?: () => number
+  nextCheckAt?: () => number
   onPause?: (reason: PauseReason) => void
   onError?: (error: unknown) => void
 }
@@ -201,6 +197,7 @@ export function startUpdateCoordinator({
   locks,
   storage,
   now = Date.now,
+  nextCheckAt,
   onPause,
   onError = (error) => console.warn("[update] scheduled check failed", error),
 }: UpdateCoordinatorOptions): UpdateCoordinator {
@@ -208,6 +205,7 @@ export function startUpdateCoordinator({
   let leading = false
   let inFlight = false
   let finalCheckDone = false
+  let waitingForFocus = false
   let timer: ReturnType<typeof setTimeout> | undefined
   const release = new AbortController()
 
@@ -215,6 +213,7 @@ export function startUpdateCoordinator({
     if (stopped || !leading) return
     timer = undefined
     const away = awayForMs(now(), isFocused(), storage)
+    waitingForFocus = away !== null
     // A fresh away stretch gets its own single check.
     if (away === null) finalCheckDone = false
     const plan = planUpdateCheck({
@@ -230,6 +229,11 @@ export function startUpdateCoordinator({
       return
     }
     if (plan.action === "check") {
+      const delay = (nextCheckAt?.() ?? 0) - now()
+      if (away === null && delay > 0) {
+        timer = setTimeout(run, Math.min(delay, activeCheckMs ?? ACTIVE_CHECK_MS))
+        return
+      }
       if (away !== null) finalCheckDone = true
       if (!inFlight) {
         inFlight = true
@@ -277,7 +281,11 @@ export function startUpdateCoordinator({
       release.abort()
     },
     wake: () => {
-      if (stopped || !leading || timer !== undefined) return
+      if (stopped || !leading) return
+      if (timer !== undefined) {
+        if (!waitingForFocus || !isFocused()) return
+        clearTimeout(timer)
+      }
       run()
     },
   }

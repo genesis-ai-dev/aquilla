@@ -19,9 +19,10 @@ pub async fn fetch_manifest(url: &str) -> Result<Manifest, String> {
     crate::install_default_tls_provider();
     let client = reqwest::Client::builder()
         .timeout(MANIFEST_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())?;
-    let response = client
+    let mut response = client
         .get(url)
         .header(reqwest::header::CACHE_CONTROL, "no-cache")
         .send()
@@ -29,10 +30,13 @@ pub async fn fetch_manifest(url: &str) -> Result<Manifest, String> {
         .map_err(|e| format!("manifest fetch failed: {e}"))?
         .error_for_status()
         .map_err(|e| format!("manifest fetch failed: {e}"))?;
-    response
-        .json::<Manifest>()
-        .await
-        .map_err(|e| format!("manifest is not valid JSON: {e}"))
+    if response.status() != reqwest::StatusCode::OK { return Err("unexpected manifest status".into()); }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+        if bytes.len() + chunk.len() > 64 * 1024 { return Err("oversized manifest".into()); }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).map_err(|e| format!("manifest is not valid JSON: {e}"))
 }
 
 /// Streams `url` into `dest`, giving up when no chunk arrives for `DOWNLOAD_STALL_TIMEOUT`.
@@ -44,6 +48,7 @@ pub async fn download_to_file(url: &str, dest: &Path, expected_size: u64) -> Res
     crate::install_default_tls_provider();
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())?;
     let mut response = client
@@ -53,7 +58,8 @@ pub async fn download_to_file(url: &str, dest: &Path, expected_size: u64) -> Res
         .map_err(|e| format!("bundle download failed: {e}"))?
         .error_for_status()
         .map_err(|e| format!("bundle download failed: {e}"))?;
-    let mut file = std::fs::File::create(dest).map_err(|e| format!("create {}: {e}", dest.display()))?;
+    if response.status() != reqwest::StatusCode::OK { return Err("unexpected download status".into()); }
+    let mut file = std::fs::File::create_new(dest).map_err(|e| format!("create {}: {e}", dest.display()))?;
     let mut written: u64 = 0;
     loop {
         let chunk = tokio::time::timeout(DOWNLOAD_STALL_TIMEOUT, response.chunk())

@@ -11,6 +11,11 @@ import { NewerOfflineDataError } from "@/lib/offline/generation-guard"
 
 type Status = { isSynced: boolean; pendingCount: number; localHead: string; upstreamHead: string }
 
+const migration = vi.hoisted(() => vi.fn(() => 0))
+vi.mock("@/lib/offline/migration-space", () => ({
+  subscribeMigrationPressure: () => () => {}, migrationPressure: migration,
+}))
+
 let status: Status
 const fakeStore = { syncStatus: () => status }
 let offlineStore: { store: typeof fakeStore | null; loading: boolean; error: Error | null } = {
@@ -253,6 +258,19 @@ describe("OfflineLeaderWatchdog", () => {
           />
         </>,
       )
+
+    it("does not suggest restarting while waiting for upgrade space", async () => {
+      booting()
+      migration.mockReturnValue(230_000_000)
+      try {
+        renderBooting()
+        await act(() => new Promise(resolve => setTimeout(resolve, 120)))
+        expect(screen.queryByText(/taking a while to open/)).toBeNull()
+        expect(screen.queryByRole("button", { name: /restart app/i })).toBeNull()
+      } finally {
+        migration.mockReturnValue(0)
+      }
+    })
 
     it("prompts a restart once boot has taken too long", async () => {
       vi.spyOn(console, "error").mockImplementation(() => {})

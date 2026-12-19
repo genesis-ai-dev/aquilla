@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 // every build), so outside Tauri they must resolve without ever touching
 // @tauri-apps/api — there is no IPC bridge, and the dynamic import would drag
 // Tauri into the browser bundle.
+const verifyLocalBoot = vi.fn()
+vi.mock("./verify-local-boot", () => ({ verifyLocalBoot }))
 const invoke = vi.fn()
 const listen = vi.fn()
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
@@ -46,16 +48,124 @@ describe("bundle-update inside Tauri", () => {
     delete (window as unknown as Record<string, unknown>).__TAURI__
   })
 
+  it("rechecks a waiting web update after boot and ignores older replies", async () => {
+    ;(window as unknown as Record<string, unknown>).__TAURI__ = {}
+    const { watchRefreshEligibility } = await import("./desktop-refresh")
+    const { bundleBooted } = await load()
+    let finish!: (ready: boolean) => void
+    const first = new Promise<boolean>(resolve => { finish = resolve })
+    let attempts = 0
+    invoke.mockImplementation(async (command: string) => {
+      if (command === "get_bundle_status") return { version: "A", source: "embedded" }
+      if (command === "can_refresh_bundle") return ++attempts === 1 ? first : true
+    })
+    const report = vi.fn()
+    const stop = watchRefreshEligibility("B", 7, report)
+    try {
+      await vi.waitFor(() => expect(attempts).toBe(1))
+      await bundleBooted()
+      await vi.waitFor(() => expect(report).toHaveBeenCalledWith("B"))
+      finish(false)
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(report).toHaveBeenCalledOnce()
+    } finally {
+      stop()
+      invoke.mockReset()
+    }
+  })
+
+  it("does not retry on failed boot or after the pending release is replaced", async () => {
+    ;(window as unknown as Record<string, unknown>).__TAURI__ = {}
+    const { watchRefreshEligibility } = await import("./desktop-refresh")
+    const { bundleBooted } = await load()
+    const report = vi.fn()
+    let rejectBoot = true
+    invoke.mockImplementation(async (command: string) => {
+      if (command === "get_bundle_status") return { version: "A", source: "embedded" }
+      if (command === "bundle_booted" && rejectBoot) throw new Error("not confirmed")
+      return false
+    })
+    const stop = watchRefreshEligibility("B", 7, report)
+    try {
+      await vi.waitFor(() => expect(report).toHaveBeenCalledWith(null))
+      await expect(bundleBooted()).rejects.toThrow("not confirmed")
+      stop()
+      rejectBoot = false
+      await bundleBooted()
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(invoke.mock.calls.filter(([command]) => command === "can_refresh_bundle")).toHaveLength(1)
+    } finally {
+      stop()
+      invoke.mockReset()
+    }
+  })
+
   it("forwards the commands and treats an undefined staged result as null", async () => {
     ;(window as unknown as Record<string, unknown>).__TAURI__ = {}
     invoke.mockResolvedValueOnce(undefined)
     const mod = await load()
     await expect(mod.checkBundleUpdate()).resolves.toBeNull()
     expect(invoke).toHaveBeenCalledWith("check_bundle_update")
+    invoke.mockResolvedValueOnce({ version: "A", source: "embedded" })
     await mod.bundleBooted()
     expect(invoke).toHaveBeenCalledWith("bundle_booted")
     await mod.restartApp()
     expect(invoke).toHaveBeenCalledWith("restart_app")
+  })
+
+  it("requires a matching document, local verification and a live receipt", async () => {
+    ;(window as unknown as Record<string, unknown>).__TAURI__ = {}
+    const { bundleBooted } = await load()
+    const proof = { attempt: "nonce", version: "B", digest: "digest" }
+    const status = { source: "downloaded", sha: "abcdef123456", version: "B", bootProof: proof }
+    const meta = document.createElement("meta")
+    meta.name = "aq-build-sha"
+    meta.content = "abcdef1"
+    document.head.append(meta)
+    try {
+      invoke.mockResolvedValueOnce({ ...status, sha: "1234567" })
+      await expect(bundleBooted()).rejects.toThrow("document")
+      invoke.mockResolvedValueOnce({ ...status, version: "C" })
+      await expect(bundleBooted()).rejects.toThrow("receipt")
+      invoke.mockResolvedValue(status)
+      verifyLocalBoot.mockRejectedValueOnce(new Error("disk"))
+      await expect(bundleBooted()).rejects.toThrow("disk")
+      const controller = new AbortController()
+      verifyLocalBoot.mockImplementationOnce(async () => controller.abort())
+      await bundleBooted(controller.signal)
+      expect(invoke.mock.calls.every(([cmd]) => cmd === "get_bundle_status")).toBe(true)
+      await bundleBooted()
+      expect(invoke).toHaveBeenLastCalledWith("bundle_booted", { proof })
+    } finally {
+      meta.remove()
+    }
+  })
+
+  it("serializes storage holds and requires a successful boot before confirmation", async () => {
+    ;(window as unknown as Record<string, unknown>).__TAURI__ = {}
+    const { bundleBooted } = await load()
+    const proof = { attempt: "nonce", version: "B", digest: "digest" }
+    const stop = vi.fn()
+    let waiting = true
+    let report!: () => void
+    invoke.mockResolvedValue(null).mockResolvedValueOnce({
+      source: "embedded", version: "B", bootProof: proof, reportsStorageWait: true,
+    })
+    verifyLocalBoot.mockImplementationOnce(async () => {
+      report()
+      waiting = false
+      report()
+    })
+    await bundleBooted(undefined, {
+      waiting: () => waiting,
+      subscribe: listener => { report = listener; return stop },
+    })
+    expect(invoke.mock.calls.slice(1)).toEqual([
+      ["bundle_storage_wait", { proof, waiting: true }],
+      ["bundle_storage_wait", { proof, waiting: false }],
+      ["bundle_booted", { proof }],
+    ])
+    expect(stop).toHaveBeenCalled()
   })
 
   it("reports the installed shell's version, not the one the web bundle was built from", async () => {

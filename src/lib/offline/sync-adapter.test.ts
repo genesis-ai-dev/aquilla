@@ -258,6 +258,7 @@ describe("flushNow", () => {
     [403, "role too low for target.cell.commit"],
     [422, 'unknown lane "fr"; name an existing lane with laneId, or create the lane first'],
     [400, "event missing fileId"],
+    [422, "target.cell.commit requires a string payload.value"],
   ])("keeps a write the server refuses with %i as failed, not dequeued", async (status, reason) => {
     vi.spyOn(console, "warn").mockImplementation(() => {})
     store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
@@ -531,6 +532,31 @@ describe("flush triggering", () => {
     expect(body.events.map((e) => e.id)).toEqual(["q1", "q2"])
 
     adapter.close()
+  })
+
+  it("retries unchanged identities after the server committed but the reply was lost", async () => {
+    store.commit(events.fileSynced({ id: "file1", projectId: "proj1", name: "Genesis", type: "usfm", sequenceIndex: 0 }))
+    const attempts: string[] = []
+    const fetchImpl = vi.fn(async (_url: unknown, init: RequestInit) => {
+      attempts.push(String(init.body))
+      if (attempts.length === 1) throw new Error("response lost")
+      return Response.json({ accepted: [{ id: "q1" }, { id: "q2" }] })
+    })
+    const adapter = createOfflineSyncAdapter({
+      projectId: "proj1", store, mintToken: okMint, baseUrl: "https://sync.example.com",
+      webSocketCtor: FakeWsCtor, fetchImpl: fetchImpl as typeof fetch,
+      flushDebounceMs: 1, minFlushRetryMs: 20, maxFlushRetryMs: 500,
+    })
+    try {
+      await drainMicrotasks()
+      queueCommit("q1")
+      queueCommit("q2")
+      await waitFor(() => attempts.length >= 2 && store.query(tables.eventQueue.count()) === 0)
+      expect(attempts).toEqual([attempts[0], attempts[0]])
+      expect(JSON.parse(attempts[0]).events.map((event: { id: string }) => event.id)).toEqual(["q1", "q2"])
+    } finally {
+      adapter.close()
+    }
   })
 
   it("retries a failed flush on a backoff rather than spinning", async () => {

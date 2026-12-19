@@ -14,6 +14,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { verifyInventory } from "./desktop-installer-inventory"
 import { manifestProblems, parseUpdaterManifest, verifyUpdaterSignature, type UpdaterManifest } from "./lib/desktop-release"
 
 const root = path.resolve(import.meta.dirname, "..")
@@ -74,13 +75,29 @@ const fileFor = (key: string): string | null => {
   const asset = entry && assets.assets.find((a) => a.apiUrl === entry.url || a.url === entry.url)
   return asset ? path.join(dir, asset.name) : null
 }
-const verified = new Map<string, boolean>()
+// An alias can carry a different signature for the same file. Verify each
+// entry exactly as a client selecting that platform would.
+const verified = new Set<string>()
 for (const [key, entry] of Object.entries(manifest.platforms)) {
   const file = fileFor(key)
   if (!file || !existsSync(file)) { fail(`${key}: latest.json points at a file the release does not have`); continue }
-  if (!verified.has(file)) verified.set(file, verifyUpdaterSignature(readFileSync(file), entry.signature, pubkey))
-  if (verified.get(file)) ok(`${key}: ${path.basename(file)} is signed by the updater key`)
-  else fail(`${key}: ${path.basename(file)} fails the updater signature check, so apps would refuse it`)
+  if (verifyUpdaterSignature(readFileSync(file), entry.signature, pubkey)) {
+    verified.add(key)
+    ok(`${key}: ${path.basename(file)} is signed by the updater key`)
+  } else fail(`${key}: ${path.basename(file)} fails the updater signature check, so apps would refuse it`)
+}
+
+if (process.env.AQUILLA_REQUIRE_INSTALLER_INDEX === "on") {
+  const targets: Record<string, string> = {
+    "darwin-x86_64": "x86_64-apple-darwin", "darwin-aarch64": "aarch64-apple-darwin",
+    "linux-x86_64": "x86_64-unknown-linux-gnu", "windows-x86_64": "x86_64-pc-windows-msvc",
+  }
+  for (const [platform, target] of Object.entries(targets)) {
+    const file = fileFor(platform)
+    if (!file || !verified.has(platform) || !verifyInventory(dir, readFileSync(file), manifest.version, target, pubkey)) {
+      fail(`Missing or invalid signed inventory for ${platform}`)
+    }
+  }
 }
 
 // 3. This OS's build installs and starts.
@@ -136,7 +153,7 @@ async function launchThisOs(): Promise<void> {
     const other = mine === "darwin-aarch64" ? "darwin-x86_64" : "darwin-aarch64"
     macApp(other) // signatures only: this machine cannot be both architectures
     const app = macApp(mine)
-    if (!app) return
+    if (!app || problems.length > 0) return
     const exe = run("/usr/libexec/PlistBuddy", ["-c", "Print :CFBundleExecutable", path.join(app, "Contents/Info.plist")]).out.trim()
     await staysUp(path.join(app, "Contents/MacOS", exe), [], `${mine}: the app`)
   } else if (process.platform === "win32") {

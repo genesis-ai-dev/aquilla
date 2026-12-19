@@ -89,6 +89,30 @@ describe("emulated desktop shell", () => {
     ])
   })
 
+  it("keeps connection hints inside the emulated shell", async () => {
+    installShell()
+    expect(await invoke("set_update_limit", { limited: true })).toBeNull()
+    await expect(invoke("metered_bundle", { approved: null })).rejects.toMatch(/needs the native desktop app/)
+  })
+
+  it("keeps refresh authorization inside the emulated shell", async () => {
+    installShell()
+    expect(await invoke("can_refresh_bundle")).toBe(false)
+    await expect(invoke("refresh_bundle")).rejects.toMatch(/needs the native desktop app/)
+  })
+
+  it("keeps installer capacity inside the emulated shell", async () => {
+    installShell()
+    expect(await invoke("update_space_report")).toEqual([])
+    await expect(invoke("check_installer_space")).rejects.toMatch(/needs the native desktop app/)
+  })
+
+  it("keeps startup and focus permissions inside the emulated shell", async () => {
+    installShell()
+    expect(await invoke("desktop_transition")).toBeNull()
+    await expect(invoke("bundle_storage_wait")).rejects.toMatch(/needs the native desktop app/)
+  })
+
   it("delivers shell events to @tauri-apps/api listeners until they unlisten", async () => {
     const shell = installShell()
     const seen: unknown[] = []

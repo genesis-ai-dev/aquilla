@@ -155,21 +155,46 @@ type Response = http::Response<Vec<u8>>;
 pub fn serve_request<R: Runtime>(ctx: UriSchemeContext<'_, R>, request: http::Request<Vec<u8>>) -> Response {
     let app = ctx.app_handle();
     let path = request.uri().path().to_string();
-    let bundle_dir = app
-        .try_state::<HotBundleState>()
-        .and_then(|state| state.serve_root.read().ok().and_then(|r| r.clone()));
+    let Some(state) = app.try_state::<HotBundleState>() else { return waiting_for_storage() };
+    if state.store.get().is_none() {
+        return waiting_for_storage();
+    }
+    let Ok(root) = state.serve_root.read() else { return waiting_for_storage() };
+    let bundle_dir = root.clone();
+    drop(root);
     match bundle_dir {
-        Some(dir) => serve_from_dir(app, &dir, &path),
+        Some(dir) => {
+            let navigation = request.headers().get(http::header::ACCEPT)
+                .and_then(|h| h.to_str().ok())
+                .is_some_and(|accept| accept.contains("text/html"));
+            serve_from_dir(app, &dir, &path, navigation)
+        }
         None => serve_embedded(app, &path),
     }
 }
 
-fn serve_from_dir<R: Runtime>(app: &AppHandle<R>, dir: &Path, request_path: &str) -> Response {
+/// A native startup failure must never fall through to an older embedded SPA.
+/// No application script, account data or storage access on this page.
+fn waiting_for_storage() -> Response {
+    let html = r#"<!doctype html><html lang="en"><meta charset="utf-8"><title>Aquilla</title>
+<body><main><h1>Aquilla couldn’t open its update files</h1>
+<p>Aquilla will try again automatically. This check leaves your project data unchanged.</p>
+<p>Check that your drive is available and has free space. If files are missing, reconnect to the internet and keep Aquilla open.</p></main></body></html>"#;
+    http::Response::builder()
+        .header(http::header::CONTENT_TYPE, "text/html; charset=utf-8")
+        .header(http::header::CACHE_CONTROL, "no-store")
+        .header(http::header::CONTENT_SECURITY_POLICY, "default-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+        .body(html.as_bytes().to_vec()).expect("static response is well-formed")
+}
+
+fn serve_from_dir<R: Runtime>(app: &AppHandle<R>, dir: &Path, request_path: &str, navigation: bool) -> Response {
     let mut relative = resolve_request_path(request_path);
-    let mut file = dir.join(&relative);
-    if !file.is_file() {
+    if navigation && !relative.starts_with("assets") && !dir.join(&relative).is_file() {
         relative = PathBuf::from("index.html");
-        file = dir.join(&relative);
+    }
+    let file = dir.join(&relative);
+    if !file.is_file() {
+        return plain(http::StatusCode::NOT_FOUND, "not found");
     }
     let bytes = match std::fs::read(&file) {
         Ok(bytes) => bytes,
@@ -181,6 +206,7 @@ fn serve_from_dir<R: Runtime>(app: &AppHandle<R>, dir: &Path, request_path: &str
     let relative_str = relative.to_string_lossy();
     let mut response = http::Response::builder()
         .status(http::StatusCode::OK)
+        .header(http::header::CACHE_CONTROL, "no-store")
         .header(http::header::CONTENT_TYPE, content_type_for(&relative_str));
     if relative_str.ends_with(".html") {
         if let Some(csp) = app.config().app.security.csp.as_ref() {
@@ -204,6 +230,7 @@ fn serve_embedded<R: Runtime>(app: &AppHandle<R>, request_path: &str) -> Respons
     };
     let mut response = http::Response::builder()
         .status(http::StatusCode::OK)
+        .header(http::header::CACHE_CONTROL, "no-store")
         .header(http::header::CONTENT_TYPE, asset.mime_type.as_str());
     if let Some(csp) = asset.csp_header.as_deref() {
         response = response.header(http::header::CONTENT_SECURITY_POLICY, csp);
@@ -224,6 +251,18 @@ fn plain(status: http::StatusCode, body: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_wait_page_is_uncached_and_runs_no_application_code() {
+        let page = waiting_for_storage();
+        assert_eq!(page.headers()["cache-control"], "no-store");
+        assert!(page.headers()["content-security-policy"].to_str().unwrap().contains("default-src 'none'"));
+        let html = std::str::from_utf8(page.body()).unwrap();
+        assert!(html.contains("try again automatically"));
+        assert!(html.contains("free space"));
+        assert!(html.contains("reconnect to the internet"));
+        assert!(!html.contains("<script"));
+    }
 
     #[test]
     fn content_types_cover_every_asset_kind_vite_emits() {

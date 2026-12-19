@@ -1,8 +1,10 @@
+import { servedBuildIdentity } from "@/lib/build-identity"
 // Typed wrappers for the desktop hot-bundle channel (src-tauri/src/hot_bundle/mod.rs;
 // docs/superpowers/specs/2026-11-05-desktop-hot-bundle.md). Every wrapper is a
 // no-op / null outside Tauri, and `@tauri-apps/api/*` is imported dynamically so
 // nothing Tauri reaches the browser bundle — same convention as connectivity.ts.
 import { isTauriRuntime } from "./is-tauri"
+import type { VolumeReport } from "./update-space"
 
 /** A newer web bundle the shell has downloaded, verified and staged for the next launch. */
 export interface StagedBundle {
@@ -17,6 +19,8 @@ export interface BundleStatus {
   source: "embedded" | "downloaded"
   staged: StagedBundle | null
   lastRollback: string | null
+  reportsStorageWait?: boolean
+  bootProof?: { attempt: string; version: string; digest: string }
 }
 
 export interface ShellOutdatedPayload {
@@ -29,6 +33,7 @@ export interface BundleRolledBackPayload {
 
 export interface BundleEventPayloads {
   "bundle://staged": StagedBundle
+  "bundle://superseded": { version: string }
   "bundle://shell-outdated": ShellOutdatedPayload
   "bundle://rolled-back": BundleRolledBackPayload
 }
@@ -42,11 +47,57 @@ export async function checkBundleUpdate(): Promise<StagedBundle | null> {
   return (await invoke<StagedBundle | null>("check_bundle_update")) ?? null
 }
 
-/** Tells the shell this bundle booted, so it clears the `pending` marker and never rolls it back. */
-export async function bundleBooted(): Promise<void> {
-  if (!isTauriRuntime()) return
+/** Capture the receipt before any slow work. A cancelled document must never request a fresh one. */
+interface SpaceMonitor {
+  waiting(): boolean
+  subscribe(listener: () => void): () => void
+}
+
+export async function bundleBooted(signal?: AbortSignal, space?: SpaceMonitor): Promise<void> {
+  if (!isTauriRuntime() || signal?.aborted) return
   const { invoke } = await import("@tauri-apps/api/core")
-  await invoke("bundle_booted")
+  const status = await invoke<BundleStatus>("get_bundle_status", { forBoot: true })
+  if (signal?.aborted) return
+  if (!status?.version || !["downloaded", "embedded"].includes(status.source)) throw new Error("Missing launch identity")
+  const proof = status.bootProof
+  if (proof !== undefined && (!proof?.attempt || !proof.digest || proof.version !== status.version)) {
+    throw new Error("Invalid launch receipt")
+  }
+  if (status.source === "downloaded") {
+    const { sha } = servedBuildIdentity()
+    if (!/^[a-f0-9]{7}$/.test(sha) || !status.sha.startsWith(sha)) throw new Error("Unexpected launch document")
+  }
+  const { verifyLocalBoot } = await import("./verify-local-boot")
+  // Serialize changes so a delayed "waiting" can never supersede "ready".
+  // This reports a hold, never a successful startup or permission to install.
+  let reports = Promise.resolve()
+  let stop: (() => void) | undefined
+  if (status.reportsStorageWait && proof && space && !signal?.aborted) {
+    let previous: boolean | undefined
+    const report = () => {
+      const waiting = space.waiting()
+      if (signal?.aborted || waiting === previous) return
+      previous = waiting
+      reports = reports.then(async () => {
+        if (!signal?.aborted) await invoke("bundle_storage_wait", { proof, waiting })
+      }).catch(() => { previous = undefined })
+    }
+    stop = space.subscribe(report)
+    signal?.addEventListener("abort", stop, { once: true })
+    report()
+  }
+  try {
+    await verifyLocalBoot()
+    await reports
+  } finally {
+    stop?.()
+    if (stop) signal?.removeEventListener("abort", stop)
+  }
+  if (signal?.aborted || space?.waiting()) return
+  // Old shells ignore forBoot and only support the original acknowledgement.
+  if (proof) await invoke("bundle_booted", { proof })
+  else await invoke("bundle_booted")
+  window.dispatchEvent(new Event("aquilla:bundle-confirmed"))
 }
 
 export async function getBundleStatus(): Promise<BundleStatus | null> {
@@ -113,5 +164,26 @@ export function subscribeBundleEvent<Name extends BundleEventName>(
   return () => {
     cancelled = true
     unlisten?.()
+  }
+}
+
+/**
+ * Free space on each volume an update writes to, as the shell reports it
+ * (AQU-2982). `[]` outside Tauri and on any failure — including a shell that
+ * predates the command, which is the usual reason it fails. An unreported
+ * volume is not gated (see `update-space.ts` → `evaluateUpdateSpace`), so an
+ * older shell keeps updating exactly as it did.
+ *
+ * The browser origin's own quota is not in here; `readOriginVolume` reads that
+ * from the Storage API, on desktop and in the browser alike.
+ */
+export async function getUpdateVolumes(): Promise<VolumeReport[]> {
+  if (!isTauriRuntime()) return []
+  try {
+    const { invoke } = await import("@tauri-apps/api/core")
+    return (await invoke<VolumeReport[]>("update_space_report")) ?? []
+  } catch {
+    // Older shells do not expose this IPC command.
+    return []
   }
 }

@@ -1,3 +1,4 @@
+import { useDesktopUpdateHold } from "@/lib/offline/update-blockers"
 import { showCellExamplesPref } from "@/lib/prefs/person-pref-list"
 import { usePersonPref } from "@/lib/prefs/person-prefs"
 import React, { useEffect, useLayoutEffect, useRef, useCallback, useMemo, useState, forwardRef, useImperativeHandle } from "react"
@@ -1557,6 +1558,7 @@ export const EditorTable = React.memo(forwardRef<EditorTableHandle, EditorTableP
     setChapterNavigationSelection(null)
   }, [])
   const [activeEditorCellId, setActiveEditorCellId] = useState<string | null>(null)
+  useDesktopUpdateHold(activeEditorCellId !== null)
   // AQU-618: state alone cannot distinguish a late async focus restoration
   // from a newer user click because the completion and click may settle in
   // the same React batch. Keep a synchronous identity + version alongside it.
@@ -7500,9 +7502,11 @@ function EditorRow({
     // never leaves with an empty parentId.
     const parentId = resolveTargetCommitParent({
       pending: [
-        getPendingTargetEventId
-          ? getPendingTargetEventId(cell.id)
-          : pendingTargetEventIdRef.current,
+        getPendingTargetEventId?.(cell.id),
+        !getPendingTargetEventId && pendingTargetEventIdRef.current !== cell.targetEventId
+          ? pendingTargetEventIdRef.current
+          : null,
+        cell.pendingTargetEventId,
       ],
       targetEventId: cell.targetEventId,
       sourceEventId: cell.sourceEventId,
@@ -7635,7 +7639,7 @@ function EditorRow({
       })
       return false
     }
-  }, [editable, canValidate, project, cell.fileId, cell.id, cell.targetEventId, cell.translated, cell.translatedHtml, cell.originalHtml, cell.metadata, cell.sourceEventId, username, activeLane, onCellCommitted, getPendingTargetEventId, reservePendingTargetCommit, onOptimisticEdit, idmlConfiguration, t, settleOwedRepetitions, settleTextStep])
+  }, [editable, canValidate, project, cell.fileId, cell.id, cell.targetEventId, cell.pendingTargetEventId, cell.translated, cell.translatedHtml, cell.originalHtml, cell.metadata, cell.sourceEventId, username, activeLane, onCellCommitted, getPendingTargetEventId, reservePendingTargetCommit, onOptimisticEdit, idmlConfiguration, t, settleOwedRepetitions, settleTextStep])
 
   // The drag hook holds these two through refs; set them after each commit.
   useLayoutEffect(() => {

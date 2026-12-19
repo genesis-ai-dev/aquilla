@@ -109,6 +109,10 @@ export class FakeLocks {
           .finally(() => this.release(name, token))
       }
       if (!this.held.has(name)) return grant()
+      if (options.ifAvailable) {
+        Promise.resolve().then(() => callback(null)).then(resolve, reject)
+        return
+      }
       const entry = { name, grant }
       this.waiting.push(entry)
       options.signal?.addEventListener("abort", () => {

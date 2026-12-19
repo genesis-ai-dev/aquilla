@@ -202,6 +202,35 @@ describe("flushOutboxBatch", () => {
     expect(await outboxPendingCount({ ownerKey: "alice" })).toBe(1)
   })
 
+  it("cancels a foreground flush queued before an account switch", async () => {
+    setActiveOutboxOwner("bob")
+    await enqueueOutboxEvent(makeEvent("bob-event", "f1"))
+    setActiveOutboxOwner("alice")
+    const mint = vi.fn(TOKEN_FN)
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ accepted: [{ id: "bob-event" }] }))
+    const waiting = flushOutboxBatch({ getTokenForFile: mint, fetchImpl: fetchMock })
+    setActiveOutboxOwner("bob")
+    expect(await waiting).toMatchObject({ posted: 0 })
+    expect(mint).not.toHaveBeenCalled()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(await outboxPendingCount()).toBe(1)
+  })
+
+  it("keeps a replacement row and suppresses a foreground acknowledgement after switching accounts", async () => {
+    setActiveOutboxOwner("alice")
+    await enqueueOutboxEvent(makeEvent("shared-id", "f1"))
+    const stale = vi.fn()
+    const fetchMock = vi.fn(async () => {
+      setActiveOutboxOwner("bob")
+      await removeOutboxEvents(["shared-id"], { ownerKey: "alice" })
+      await enqueueOutboxEvent(makeEvent("shared-id", "f1", { author: "bob" }))
+      return jsonResponse({ accepted: [{ id: "shared-id" }], stale: [{ id: "shared-id" }] })
+    })
+    await flushOutboxBatch({ getTokenForFile: TOKEN_FN, fetchImpl: fetchMock, onStaleSiblings: stale })
+    expect(await outboxPendingCount()).toBe(1)
+    expect(stale).not.toHaveBeenCalled()
+  })
+
   it("does not remove a different owner's replacement row from a stale server acknowledgement", async () => {
     setActiveOutboxOwner("alice")
     await enqueueOutboxEvent(makeEvent("shared-id", "f1", { author: "alice" }))
@@ -1439,6 +1468,42 @@ describe("flushOutboxUntilSettled (AQU-579)", () => {
   beforeEach(async () => {
     _eventSeq = 0
     await resetIdb()
+  })
+
+  it("shares a concurrent POST timeout with an identical foreground save but lets a later retry through", async () => {
+    await enqueueOutboxEvent(makeEvent("draft", "f1"))
+    const fetchMock = vi.fn()
+      .mockRejectedValueOnce(new DOMException("hung POST", "TimeoutError"))
+      .mockResolvedValue(jsonResponse({ accepted: [{ id: "draft" }], rejected: [] }))
+    const deps = { getTokenForFile: TOKEN_FN, fetchImpl: fetchMock as unknown as typeof fetch }
+    const [first, waiting, another] = await Promise.all([
+      flushOutboxBatch(deps),
+      flushOutboxUntilSettled(["draft"], deps),
+      flushOutboxUntilSettled(["draft"], deps),
+    ])
+    expect(first.networkError).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    for (const result of [waiting, another]) {
+      expect(result).toMatchObject({ posted: 0, accepted: 0, networkError: true, settled: false })
+    }
+    expect(await outboxPendingCount()).toBe(1)
+    expect(await flushOutboxUntilSettled(["draft"], deps)).toMatchObject({ settled: true, accepted: 1 })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(await outboxPendingCount()).toBe(0)
+  })
+
+  it("still posts a changed batch queued while the earlier request timed out", async () => {
+    await enqueueOutboxEvent(makeEvent("first", "f1"))
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(async () => {
+        await enqueueOutboxEvent(makeEvent("second", "f1"))
+        throw new DOMException("hung POST", "TimeoutError")
+      })
+      .mockResolvedValue(jsonResponse({ accepted: [{ id: "first" }, { id: "second" }], rejected: [] }))
+    const deps = { getTokenForFile: TOKEN_FN, fetchImpl: fetchMock as unknown as typeof fetch }
+    const [, next] = await Promise.all([flushOutboxBatch(deps), flushOutboxUntilSettled(["second"], deps)])
+    expect(next).toMatchObject({ accepted: 2, settled: true })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
   it("keeps flushing until the watched events leave the queue when an older file wins the first batch", async () => {

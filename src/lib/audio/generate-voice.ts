@@ -8,6 +8,7 @@
 // the caller can play immediately without a second fetch (for library voices
 // the blob is the converted clip, fetched back from R2).
 
+import { protectDesktopWork } from "@/lib/offline/update-work"
 import { synthesizeForCell } from "./tts"
 import { GENERATED_VOICE_SLOT } from "@/lib/timeline/track-slots"
 import { canEncodeOpus, encodeMonoToWebmOpus } from "./opus-encode"
@@ -99,7 +100,7 @@ export interface GenerateAndAttachResult {
   blob: Blob
 }
 
-export async function generateAndAttachCellVoice(
+export const generateAndAttachCellVoice = protectDesktopWork(async function generateAndAttachCellVoice(
   args: GenerateAndAttachArgs,
 ): Promise<GenerateAndAttachResult> {
   const text = args.text.trim()
@@ -359,7 +360,7 @@ export async function generateAndAttachCellVoice(
   recordGenerated(args, objectName)
 
   return { audioId: objectName, url, blob: playable }
-}
+})
 
 /** Decision 11: the generated take is an Undo step, when the caller asks. */
 function recordGenerated(args: GenerateAndAttachArgs, audioId: string): void {

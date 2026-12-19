@@ -1,3 +1,4 @@
+import { useDesktopUpdateHold } from "@/lib/offline/update-blockers"
 /**
  * ChatComposer.tsx — chip-aware composer for the AI agent dock.
  *
@@ -96,6 +97,7 @@ const ScopedChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fun
   const draft = useComposerDraft(draftStore)
   const { text: draftText, chips: draftChips } = serializeDocJSON(draft.document)
   const isEmpty = !draftText.trim() && draftChips.length === 0
+  useDesktopUpdateHold(!isEmpty || draft.isSending || isStreaming === true)
 
   // Latest props for the view-driven send path (avoids stale closures in the
   // editor's keydown handler, which is bound once at editor creation).

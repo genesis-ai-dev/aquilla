@@ -17,13 +17,13 @@
 import { ELEVATION_HOLD_REASON, type CqrsRawEvent } from "./outbox-types"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import {
+  hasRecoveryJournal,
   journalTargetCommit,
   clearJournalRecord,
   journalBatch,
   splitForJournal,
   clearJournalBatch,
-  readJournal,
-  journalKeysLockedElsewhere,
+  recoverableJournal,
   clearJournal,
   releaseJournal,
   forgetInFlightJournalForTests,
@@ -301,16 +301,17 @@ async function openDb(): Promise<IDBDatabase> {
     return Promise.reject(new Error("indexedDB unavailable"))
   }
   if (!dbPromise) {
-    dbPromise = new Promise((resolve, reject) => {
+    const opening = new Promise<IDBDatabase>((resolve, reject) => {
       const req = indexedDB.open(DB_NAME, DB_VERSION)
       req.onerror = () => reject(req.error ?? new Error("IDB open failed"))
       req.onsuccess = () => {
         const db = req.result
+        db.onclose = invalidate
         // Entries another live tab or window is still writing are its own;
         // replaying them here would queue them a second time.
-        void journalKeysLockedElsewhere().then((lockedElsewhere) => {
-          // Recover before exposing the database to readers or the flusher.
-          const journal = readJournal(lockedElsewhere)
+        // Recover before exposing the database to readers or the flusher.
+        const read = recoverableJournal(db, STORE)
+        void read.then(journal => {
           if (journal.records.length === 0) {
             clearJournal(journal.keys)
             resolve(db)
@@ -332,9 +333,11 @@ async function openDb(): Promise<IDBDatabase> {
           }, (error: unknown) => {
             releaseJournal(journal.keys)
             db.close()
-            dbPromise = null
             reject(error)
           })
+        }, (error: unknown) => {
+          db.close()
+          reject(error)
         })
       }
       req.onupgradeneeded = (ev) => {
@@ -371,6 +374,13 @@ async function openDb(): Promise<IDBDatabase> {
         }
       }
     })
+    // Keep concurrent callers on one attempt. A rejected open or an unexpected
+    // close must not poison every subsequent retry in this window.
+    function invalidate() {
+      if (dbPromise === opening) dbPromise = null
+    }
+    dbPromise = opening
+    void opening.catch(invalidate)
   }
   return dbPromise
 }
@@ -888,7 +898,14 @@ export async function peekOutboxBatch(
   limit: number,
   scope?: OutboxOwnerScope,
 ): Promise<OutboxRecord[]> {
-  const ownerKey = ownerForScope(scope)
+  return readOrderedOutbox(limit, ownerForScope(scope))
+}
+
+async function readOrderedOutbox(
+  limit: number,
+  ownerKey: OutboxRecord["ownerKey"],
+  file?: { projectId: string | null; fileId: string },
+): Promise<OutboxRecord[]> {
   try {
     const db = await openDb()
     return await new Promise((resolve, reject) => {
@@ -905,7 +922,9 @@ export async function peekOutboxBatch(
           return
         }
         const record = cursor.value as OutboxRecord
-        if (belongsToOwner(record, ownerKey)) out.push(record)
+        if (belongsToOwner(record, ownerKey) && (!file || (
+          record.event.fileId === file.fileId && (!file.projectId || record.event.projectId === file.projectId)
+        ))) out.push(record)
         cursor.continue()
       }
     })
@@ -948,6 +967,19 @@ export function peekOutboxShared(limit: number): Promise<OutboxRecord[]> {
     read = sharedRead = started
   }
   return read.promise.then((all) => (all.length > limit ? all.slice(0, limit) : all))
+}
+
+/** An editor needs the newest queued revision even after a long offline
+ * period. Share the ordinary read. Only a full page can hide later edits,
+ * in which case retain just this file from the ordered cursor. */
+export async function readFileOutbox(projectId: string | null, fileId: string): Promise<OutboxRecord[] | null> {
+  const version = activeOwnerVersion
+  const page = await peekOutboxShared(SHARED_READ_LIMIT)
+  if (version !== activeOwnerVersion) return null
+  const rows = page.length < SHARED_READ_LIMIT
+    ? page.filter(r => r.event.fileId === fileId && (!projectId || r.event.projectId === projectId))
+    : await readOrderedOutbox(Infinity, activeOwnerKey, { projectId, fileId })
+  return version === activeOwnerVersion ? rows : null
 }
 
 /**
@@ -1365,6 +1397,16 @@ export interface VerificationHold {
   projectId: string
 }
 
+/** Never show one account's counts or verification action during a switch. */
+export async function readUpdateOutboxCounts() {
+  const owner = activeOwnerKey
+  const version = activeOwnerVersion
+  if (owner === undefined) return null
+  const result = await readOutboxCounts({ ownerKey: owner })
+  if (version !== activeOwnerVersion) return null
+  return owner === null ? { count: result.count, failed: result.failed } : result
+}
+
 /** Throws when IndexedDB is unreadable (unlike `outboxPendingCount`), so unreadable ≠ empty. */
 export async function readOutboxCounts(scope?: OutboxOwnerScope): Promise<{ count: number; failed: number; verificationHold?: VerificationHold }> {
   const ownerKey = ownerForScope(scope)
@@ -1372,16 +1414,15 @@ export async function readOutboxCounts(scope?: OutboxOwnerScope): Promise<{ coun
   return await new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, "readonly")
     tx.onerror = () => reject(tx.error ?? new Error("count tx failed"))
+    tx.onabort = () => reject(tx.error ?? new Error("count tx aborted"))
     let count = 0
     let failed = 0
     let verificationHold: VerificationHold | undefined
+    tx.oncomplete = () => resolve({ count, failed, verificationHold })
     const req = tx.objectStore(STORE).openCursor()
     req.onsuccess = () => {
       const cursor = req.result
-      if (!cursor) {
-        resolve({ count, failed, verificationHold })
-        return
-      }
+      if (!cursor) return
       const record = cursor.value as OutboxRecord
       if (belongsToOwner(record, ownerKey)) {
         count++
@@ -1434,4 +1475,45 @@ export async function outboxRecordCountAllOwners(): Promise<number> {
 
 export function isAdminVerificationHold(record: OutboxRecord): boolean {
   return record.status === "pending" && record.lastError?.status === 403 && record.lastError.reason === ELEVATION_HOLD_REASON
+}
+
+/** A boolean only. Owner-filtered counts and best-effort reads cannot authorize an update. */
+export async function deviceOutboxIdle(): Promise<boolean> {
+  const owner = activeOwnerVersion
+  const version = outboxChangeVersion
+  const busy = () => owner !== activeOwnerVersion || version !== outboxChangeVersion ||
+    notifyHolds > 0 || heldIds.size > 0 || writeDestinations.size > 0 ||
+    anyUnconfirmableAwaitingPersist() || hasRecoveryJournal()
+  if (busy()) return false
+  const db = await openDb()
+  const empty = await new Promise<boolean>((resolve, reject) => {
+    const tx = db.transaction(STORE, "readonly")
+    const count = tx.objectStore(STORE).count()
+    tx.oncomplete = () => resolve(count.result === 0)
+    tx.onabort = () => reject(new Error("Unable to inspect the device outbox"))
+  })
+  return empty && !busy()
+}
+
+/** Device health only. Never expose another account's rows or treat a failed scan as empty. */
+export async function verifyDeviceOutbox(): Promise<void> {
+  const db = await openDb()
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, "readonly")
+    tx.onabort = () => reject(new Error("Cannot verify local outbox"))
+    tx.oncomplete = () => resolve()
+    // The index omits records with missing timestamps, so scan the primary keys.
+    const request = tx.objectStore(STORE).openCursor()
+    request.onsuccess = () => {
+      const cursor = request.result
+      if (!cursor) return
+      const row = cursor.value as OutboxRecord
+      if (!row?.id || row.id !== cursor.primaryKey || row.event?.id !== row.id ||
+          !Number.isFinite(row.enqueuedAt) || !["pending", "failed"].includes(row.status)) {
+        tx.abort()
+        return
+      }
+      cursor.continue()
+    }
+  })
 }

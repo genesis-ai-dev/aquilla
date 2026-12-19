@@ -12,6 +12,15 @@ describe("native smoke build isolation (AQU-2640)", () => {
   it.each(["tauri-build.yml", "tauri-release.yml"])("%s preserves local smoke config and hosted installers", name => {
     const workflow = parse(read(`.github/workflows/${name}`))
     const steps = Object.values(workflow.jobs).flatMap(job => (job as { steps?: Step[] }).steps ?? [])
+    const hosted = steps.findIndex(step => step.run === "pnpm run build:hosted")
+    const rehearsal = steps.findIndex(step => step.run === "pnpm exec tsx scripts/rehearse-desktop-index.ts dist")
+    const packageStep = steps.findIndex(step =>
+      step.name === "Build unsigned installers" || step.name === "Build e2e binary")
+    expect(hosted).toBeGreaterThanOrEqual(0)
+    expect(rehearsal).toBeGreaterThan(hosted)
+    expect(packageStep).toBeGreaterThan(rehearsal)
+    expect(steps[rehearsal].env).toBeUndefined()
+    expect(steps[rehearsal].if).toContain("src-tauri/src/hot_bundle/incremental.rs")
     const build = steps.find(step => step.name === "Build e2e binary")!
     // Tauri merges configuration left-to-right. The former final unsigned
     // override erased the local build command and embedded production assets.
@@ -21,6 +30,11 @@ describe("native smoke build isolation (AQU-2640)", () => {
     expect(build.env?.NODE_OPTIONS).toContain("--max-old-space-size=")
     expect(build.env?.AQUILLA_BUNDLE_PUBKEY).toBeUndefined()
     if (name === "tauri-release.yml") {
+      expect(workflow.jobs.build.needs).toBe("offline-storage")
+      const storage = workflow.jobs["offline-storage"]
+      expect(storage.permissions).toEqual({ contents: "read" })
+      expect(storage.environment).toBeUndefined()
+      expect(storage.steps.map((step: Step) => step.run)).toContain("node scripts/verify-migration-space.mjs")
       const smoke = steps.findIndex(step => step.name === "Run Tauri e2e smoke suite")
       const restore = steps.findIndex(step => step.name === "Restore hosted frontend after native smoke")
       const publish = steps.findIndex(step => step.uses?.startsWith("tauri-apps/tauri-action@"))

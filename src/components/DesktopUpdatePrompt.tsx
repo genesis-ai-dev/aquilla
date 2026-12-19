@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { notifyElevationRequired } from "@/lib/errors/elevation-required-signal"
 import { toast } from "@/components/ui/toast"
 import { useOfflineStore } from "@/context/OfflineStoreContext"
+import { useFocusPresence, useScheduledUpdateCheck } from "@/hooks/useScheduledUpdateCheck"
 import { useStagedHotBundle, type HotBundleSource } from "@/hooks/useStagedHotBundle"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { checkBundleUpdate, restartApp, subscribeBundleEvent } from "@/lib/offline/bundle-update"
@@ -21,7 +22,16 @@ import {
 } from "@/lib/offline/update-gate"
 
 const UPDATE_TOAST_ID = "desktop-update"
+/**
+ * The shell check is not lightweight — `download_app_update` fetches the installer when
+ * one is newer — so it keeps its slow cadence while the app is in use. What it gains from
+ * the schedule is the pause: no installer starts downloading in the background once every
+ * window has been away for 15 minutes, or while the platform asks for reduced data use
+ * (update-schedule.ts, AQU-2988).
+ */
 const RECHECK_MS = 6 * 60 * 60_000
+/** Web Lock name: one window checks the shell channel, however many are open. */
+export const SHELL_UPDATE_LOCK = "aquilla-shell-update"
 
 /** Mirrors app_update.rs `DownloadedUpdate`. */
 export interface DownloadedUpdate {
@@ -74,6 +84,8 @@ export function DesktopUpdatePrompt({
   graceMs = UPDATE_DRAIN_GRACE_MS,
 }: Props): null {
   const t = useT()
+  // Every window stamps its focus, so the two channels share one away deadline.
+  useFocusPresence()
   const online = useConnectivity()
   const { store, loading: storeLoading } = useOfflineStore()
   const [shellUpdate, setShellUpdate] = useState<DownloadedUpdate | null>(null)
@@ -90,7 +102,7 @@ export function DesktopUpdatePrompt({
     source: commands,
     online,
     onShellOutdated: requestShellCheck,
-    recheckMs: bundleRecheckMs,
+    activeCheckMs: bundleRecheckMs,
   })
   const update = useMemo<PendingUpdate | null>(
     () =>
@@ -102,24 +114,24 @@ export function DesktopUpdatePrompt({
     [shellUpdate, staged],
   )
 
-  useEffect(() => {
-    if (!isTauriRuntime() || online !== true || shellUpdate) return
-    let cancelled = false
-    const check = () => {
-      commands
-        .download()
-        .then((found) => {
-          if (!cancelled && found) setShellUpdate(found)
-        })
-        .catch((error: unknown) => console.warn("[update] check failed", error))
-    }
-    check()
-    const timer = setInterval(check, recheckMs)
-    return () => {
-      cancelled = true
-      clearInterval(timer)
-    }
-  }, [commands, online, shellUpdate, recheckMs, shellCheckNonce])
+  const checkShell = useCallback(
+    () =>
+      commands.download().then((found) => {
+        if (found) setShellUpdate(found)
+      }),
+    [commands],
+  )
+  useScheduledUpdateCheck({
+    check: checkShell,
+    online,
+    lockName: SHELL_UPDATE_LOCK,
+    activeCheckMs: recheckMs,
+    // An installer is the "large archive" minute 10 must not start.
+    allowFinalCheck: false,
+    enabled: isTauriRuntime() && !shellUpdate,
+    restartKey: shellCheckNonce,
+    onPause: (reason) => console.debug(`[update] automatic shell checks paused: ${reason}`),
+  })
 
   useEffect(() => {
     if (!store) return

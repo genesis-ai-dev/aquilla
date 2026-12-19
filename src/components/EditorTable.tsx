@@ -4612,6 +4612,9 @@ function CellSourceMenu({
           // label on the left, so the right corner is the free one whichever
           // way the source text runs.
           "absolute right-1 top-1 flex size-5 shrink-0 items-center justify-center rounded-md",
+          // Touch screens: drawn the same, but taps land on a 32px square around it
+          // (the hit-area pattern CellAudioPlayControl uses).
+          "pointer-coarse:after:absolute pointer-coarse:after:-inset-1.5 pointer-coarse:after:content-['']",
           // AQU-1134: the term action rail pops up over this corner and must
           // render in FRONT of it. Both layers are owned by
           // source-cell-layers.ts — don't hand-edit this one.

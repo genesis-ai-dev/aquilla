@@ -23,8 +23,10 @@ import { useT } from "@/lib/i18n/I18nProvider"
 import { FADER_MAX_DB, FADER_TICKS, faderDb, faderPos, formatDbValue, parseDbValue } from "@/lib/audio/fader-scale"
 import { TRACK_VOLUME_FLOOR_DB, clampTrackVolumeDb } from "@/lib/audio/track-volume-store"
 
-/** One button's box: 20×18, a 1px border, the letter 11px bold. */
-const BOX = "inline-flex h-[18px] w-5 shrink-0 items-center justify-center border p-0 text-[11px] leading-none font-bold outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+/** One button's box: 20×18, a 1px border, the letter 11px bold. On a touch screen it
+ *  is drawn the same but takes taps 8px above and below it too (never sideways:
+ *  M and S touch). */
+const BOX = "relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2 pointer-coarse:after:content-[''] inline-flex h-[18px] w-5 shrink-0 items-center justify-center border p-0 text-[11px] leading-none font-bold outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
 const OFF = "border-[var(--lg-btn-bd)] bg-[var(--lg-btn)] text-[var(--lg-ink)]"
 const LIT = {
   m: "relative z-[2] border-[var(--lg-m)] bg-[var(--lg-m)] text-[var(--lg-m-ink)]",

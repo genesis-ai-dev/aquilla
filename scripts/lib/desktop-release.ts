@@ -25,6 +25,20 @@ export function nextPatchVersion(version: string): string {
   return `${m[1]}.${m[2]}.${Number(m[3]) + 1}`
 }
 
+/**
+ * The next patch version nobody has taken. A backport leaves a higher version
+ * tagged on a history that is not dev's (v0.2.5 beside a dev still at 0.2.4),
+ * and the plain next patch is then a version users may already be running.
+ * Bumping into it asks the release line to publish a version that exists, and
+ * the run after it asks for yet another bump instead of tagging (AQU-2975).
+ */
+export function nextFreeVersion(version: string, taken: readonly string[]): string {
+  const occupied = new Set(taken)
+  let next = nextPatchVersion(version)
+  while (occupied.has(next)) next = nextPatchVersion(next)
+  return next
+}
+
 export type CutPlan =
   /** dev's version has no tag yet: tag it. Covers a bump merged by hand too. */
   | { action: "tag"; version: string; reason: string }
@@ -41,6 +55,13 @@ export interface CutInputs {
   changedSinceTag: readonly string[]
   /** A bump is already in flight: its `desktop-release/*` branch exists in this repository. */
   bumpPrOpen: boolean
+  /**
+   * Versions spoken for without a `v*` tag: a draft release an earlier run
+   * left behind, and the `desktop-release/v*` branch of a bump in flight. They
+   * are as occupied as a tag — a draft becomes a published release, and the
+   * open bump's version is the one that will be tagged when it merges.
+   */
+  reservedVersions?: readonly string[]
 }
 
 /**
@@ -49,7 +70,7 @@ export interface CutInputs {
  * considered; only a shell change earns a new version.
  */
 export function planCut(inputs: CutInputs): CutPlan {
-  const { headVersion, taggedVersions, changedSinceTag, bumpPrOpen } = inputs
+  const { headVersion, taggedVersions, changedSinceTag, bumpPrOpen, reservedVersions = [] } = inputs
   if (!SEMVER.test(headVersion)) throw new Error(`version '${headVersion}' is not MAJOR.MINOR.PATCH`)
   if (!taggedVersions.includes(headVersion)) {
     return { action: "tag", version: headVersion, reason: `dev is at ${headVersion} and v${headVersion} does not exist` }
@@ -61,13 +82,66 @@ export function planCut(inputs: CutInputs): CutPlan {
   if (bumpPrOpen) {
     return { action: "none", reason: "a version bump pull request is already open" }
   }
+  const to = nextFreeVersion(headVersion, [...taggedVersions, ...reservedVersions])
+  const first = nextPatchVersion(headVersion)
+  const last = previousPatchVersion(to)
+  const skipped = to === first ? "" : `; ${first === last ? `${first} is` : `${first} to ${last} are`} already taken`
   return {
     action: "bump",
     from: headVersion,
-    to: nextPatchVersion(headVersion),
+    to,
     changed,
-    reason: `${changed.length} shell file(s) changed since v${headVersion}`,
+    reason: `${changed.length} shell file(s) changed since v${headVersion}${skipped}`,
   }
+}
+
+const previousPatchVersion = (version: string): string => {
+  const m = SEMVER.exec(version)
+  if (!m) throw new Error(`version '${version}' is not MAJOR.MINOR.PATCH`)
+  return `${m[1]}.${m[2]}.${Number(m[3]) - 1}`
+}
+
+export interface TagGuard {
+  /** The version the plan asked to tag. */
+  version: string
+  /** Versions that have a `v*` tag, re-read immediately before tagging. */
+  taggedVersions: readonly string[]
+  /** Draft releases and in-flight bumps, as in `CutInputs`. */
+  reservedVersions?: readonly string[]
+  /** What each version file carries at the commit about to be tagged; null when it could not be read. */
+  versionCopies: Readonly<Partial<Record<VersionFile, string | null>>>
+}
+
+/**
+ * Problems that must stop a tag, checked immediately before it is pushed
+ * rather than when the release was planned: a tag or a draft can appear in
+ * between (another run, a backport, a person), and the tag push is what
+ * builds, signs and offers a shell to every installed app. Empty when tagging
+ * is safe.
+ */
+export function tagProblems(guard: TagGuard): string[] {
+  const { version, taggedVersions, reservedVersions = [], versionCopies } = guard
+  if (!SEMVER.test(version)) return [`version '${version}' is not MAJOR.MINOR.PATCH: refusing to tag it`]
+  const problems: string[] = []
+  if (taggedVersions.includes(version)) {
+    problems.push(
+      `v${version} already exists: it was tagged after this run planned the release. Do not retag it — re-run desktop-release-cut, which picks the next free version.`,
+    )
+  }
+  if (reservedVersions.includes(version)) {
+    problems.push(
+      `v${version} is reserved by a draft release or an open version bump: publishing it would replace a release users may already have. Resolve that draft or bump first.`,
+    )
+  }
+  for (const file of VERSION_FILES) {
+    const copy = versionCopies[file]
+    if (copy === undefined || copy === null) {
+      problems.push(`${file}: the version could not be read, so it cannot be shown to match v${version}`)
+    } else if (copy !== version) {
+      problems.push(`${file} carries ${copy}, not ${version}: the four version copies must agree before a tag`)
+    }
+  }
+  return problems
 }
 
 /**
@@ -76,15 +150,35 @@ export function planCut(inputs: CutInputs): CutPlan {
  * of releasing a shell whose copies disagree.
  */
 export function bumpVersionFile(file: VersionFile, text: string, from: string, to: string): string {
-  const patterns: Record<VersionFile, RegExp> = {
-    "src-tauri/tauri.conf.json": new RegExp(`^(\\s*"version":\\s*")${escapeRe(from)}(")`, "m"),
-    "package.json": new RegExp(`^(\\s*"version":\\s*")${escapeRe(from)}(")`, "m"),
-    "src-tauri/Cargo.toml": new RegExp(`^(\\[package\\][^[]*?^version\\s*=\\s*")${escapeRe(from)}(")`, "ms"),
-    "src-tauri/Cargo.lock": new RegExp(`^(name = "app"\\nversion = ")${escapeRe(from)}(")`, "m"),
-  }
-  const pattern = patterns[file]
+  const pattern = versionPattern(file, escapeRe(from))
   if (!pattern.test(text)) throw new Error(`${file}: version ${from} not found where it is expected`)
   return text.replace(pattern, `$1${to}$2`)
+}
+
+/**
+ * The version one file carries, or null when it is not where that file keeps
+ * it. Null is "unverifiable", not "fine": `tagProblems` refuses to tag on it,
+ * because a copy nobody can read is a copy nobody can show to agree.
+ */
+export function readVersionFile(file: VersionFile, text: string): string | null {
+  return versionPattern(file, '([^"\\n]+)').exec(text)?.[2] ?? null
+}
+
+/**
+ * Where each file keeps the version. `value` is a pattern for the version
+ * itself: an escaped literal to rewrite that one version, or a capture group
+ * to read whatever is there.
+ */
+function versionPattern(file: VersionFile, value: string): RegExp {
+  switch (file) {
+    case "src-tauri/tauri.conf.json":
+    case "package.json":
+      return new RegExp(`^(\\s*"version":\\s*")${value}(")`, "m")
+    case "src-tauri/Cargo.toml":
+      return new RegExp(`^(\\[package\\][^[]*?^version\\s*=\\s*")${value}(")`, "ms")
+    case "src-tauri/Cargo.lock":
+      return new RegExp(`^(name = "app"\\nversion = ")${value}(")`, "m")
+  }
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")

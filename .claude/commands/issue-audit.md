@@ -1,5 +1,5 @@
 ---
-description: Reconcile the Linear board (team Aquilla, or one project) against what's actually merged to dev and shipped in production release tags — surface status drift and untracked commits
+description: Reconcile the Leisure board (team Aquilla, or one project) against what's actually merged to dev and shipped in production release tags — surface status drift and untracked commits
 argument-hint: [<project name | P-AQU-###>] [--since <git-ref> | --tag <calver tag>]
 ---
 
@@ -13,11 +13,10 @@ Arguments: $ARGUMENTS
 
 ## Constants
 
-- Linear team: `Aquilla` (id `de0f5d29-418f-4f62-ade7-02f77974c598`)
-- Linear scope: the whole team by default — the `<Area> V1` projects under the **Road to V1**
-  initiative plus `Prototype Debugging` (id `215cff7b-1a95-443d-9343-1f1528754462`, the
-  maintenance bucket). Audit by team, not by project, or the V1 projects' issues are missed.
-  If a project name or `P-AQU-###` is passed, scope Step 2 to that project only.
+- Issue tracker: **Leisure** (key `AQU`, dashboard `https://dash.aquilla.app`, MCP server `leisure` or `aq` CLI)
+- Scope: the whole board by default — the `<Area> V1` projects plus `Prototype Debugging`
+  (the maintenance bucket). Audit across all projects by default, or the V1 projects' issues
+  are missed. If a project name is passed, scope Step 2 to that project only.
 - Release flow (`docs/DEPLOYMENT-ENVIRONMENTS.md` → "Cutting a release",
   `e2e/journeys/QA-BOT-REGIMEN.md`): `PR → dev → release/YYYY/MM/DD[-NN] → prod + tag YYYY.MM.DD.NN`.
   **`main` is retired** — it stopped moving when release branches started. Never use it as a baseline.
@@ -56,8 +55,8 @@ For a single-project audit, narrow untracked commits to the paths that project o
 
 ## Step 2 — Pull the board
 
-`list_issues` for the team (or the project, if one was passed), `limit: 250`, paging until
-`hasNextPage` is false. Capture each issue's identifier + status.
+`list_issues` (Leisure MCP or `aq list --json`), paging via `limit`/`offset` until all
+issues are collected. Capture each issue's identifier + status.
 
 ## Step 3 — Cross-check and classify
 
@@ -74,7 +73,7 @@ For each issue, test membership in `prod-tickets.txt` and `dev-tickets.txt`, the
    (`git log --grep 'Revert' --grep AQU-### --all-match`); a reverted feature is correctly not done.
 4. **Expected in flight** — `Fixed` / `Ready for QA` not on `dev` yet, or `Awaiting
    Deployment` on `dev` but not in prod. Normal. Count only.
-5. **Stale `Dispatched`** — status `Dispatched`, Linear `updatedAt` older than **3 days**, and no
+5. **Stale `Dispatched`** — status `Dispatched`, Leisure `updatedAt` older than **3 days**, and no
    branch/PR commit in the last 3 days (`get_issue` → `gitBranchName`, attachments). `Dispatched` means a
    live agent owns the issue; a stale one is stranded work. List each with its age, last
    comment, whether code exists (category 3 test), and the suggested outcome per `/swarm` Step 0.5

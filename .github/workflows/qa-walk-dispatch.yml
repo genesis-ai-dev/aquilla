@@ -10,7 +10,7 @@ run-name: "Dispatch QA walk — ${{ github.event_name }}${{ (github.event.issue.
 #   `aquilla-bots`'s free preflight job enforces CI-green, migration, conflict,
 #   and already-walked checks before spending any AI tokens.
 # - `qa_pr_closed`: fires when an unmerged org-branch PR closes so any open
-#   `[qa-walk-failure:pr-N]` Linear ticket transitions to `Canceled`.
+#   `[qa-walk-failure:pr-N]` Leisure ticket transitions to `Canceled`.
 #
 # Uses the dedicated `aquilla-dispatch` GitHub App (installed ONLY on private
 # `aquilla-bots` with `Contents: Read and write` for `repository_dispatch`).

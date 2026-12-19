@@ -124,6 +124,13 @@ const DOMAIN_RULES: Array<{ source: RegExp; sentinels: string[] }> = [
     sentinels: ["e2e/specs/ai/completion.smoke.spec.ts"],
   },
   {
+    // AQU-2995: parallel passages are read and reused inside the editor, and
+    // what they write is an ordinary target commit — the import-and-edit
+    // journey, not collab.
+    source: /(?:sync-worker\/.*parallels|src\/(?:components|lib)\/parallels\/|src\/lib\/sync\/parallels-read)/i,
+    sentinels: ["e2e/specs/editor/import-and-edit.smoke.spec.ts"],
+  },
+  {
     source: /^(?:src\/(?:components|lib|pages)\/.*knowledge|auth-worker\/.*knowledge|db\/shared\/knowledge)/i,
     sentinels: ["e2e/specs/projects/project-settings.smoke.spec.ts"],
   },

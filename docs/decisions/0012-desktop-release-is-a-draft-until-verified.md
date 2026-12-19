@@ -27,7 +27,12 @@ days. Hot bundles never carry Rust.
 3. The version on `dev` is the request to release.
    `scripts/lib/desktop-release.ts::planCut` tags a version that has no tag,
    and opens the bump only when a file under the shell's folder changed since
-   the last tag.
+   the last tag. The bump takes the next version nobody has taken
+   (`scripts/lib/desktop-release.ts::nextFreeVersion`: a tag, a draft release
+   or an open bump takes one), and
+   `scripts/lib/desktop-release.ts::tagProblems` re-checks that at the tag
+   itself, so a version taken while the bump's checks ran stops the cut instead
+   of replacing a release users already have.
 4. The signing approval is not replaced by any of this. It decides whether a
    commit may be signed, which is not a property a test of the build can show.
 

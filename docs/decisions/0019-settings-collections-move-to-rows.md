@@ -118,3 +118,6 @@ its reader checked before it goes.
 No collection's rows are reachable on their own yet — there is no per-item
 route and no per-item event for `livingMemoryEntries`, so a concurrent edit to
 two different entries still contends on the settings version.
+
+*Amended 2026-12-14 (AQU-2940):* `ttsSettings` followed, and its rows are
+written per item through a route. Record 0023 has the shape and the reasons.

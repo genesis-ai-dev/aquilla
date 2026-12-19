@@ -87,18 +87,22 @@ function ConceptPanel({ concept, onViewConcept }: ConceptPanelProps) {
         {concept.sourceTerm}
       </p>
 
-      {/* How to say it. A subscribed termbase's clip is in another project's
-          storage, which this project's token cannot read, so only its
-          spelling is shown. */}
-      {(concept.pronunciation?.phonetic || (concept.pronunciation?.audioId && !concept.termbaseProjectId)) && (
+      {/* How to say it. A subscribed termbase's clip sits in that project's
+          storage, read with this project's token plus the subscription
+          (AQU-2825) — so a subscribed term plays here like a local one. */}
+      {(concept.pronunciation?.phonetic || concept.pronunciation?.audioId) && (
         <div className="flex flex-wrap items-center gap-2" data-testid="term-lookup-pronunciation">
           {concept.pronunciation.phonetic && (
             <span className="text-xs text-muted-foreground" dir="auto">
               {concept.pronunciation.phonetic}
             </span>
           )}
-          {concept.pronunciation.audioId && !concept.termbaseProjectId && (
-            <PronunciationPlayButton audioId={concept.pronunciation.audioId} term={concept.sourceTerm} />
+          {concept.pronunciation.audioId && (
+            <PronunciationPlayButton
+              audioId={concept.pronunciation.audioId}
+              term={concept.sourceTerm}
+              {...(concept.termbaseProjectId ? { termbaseProjectId: concept.termbaseProjectId } : {})}
+            />
           )}
         </div>
       )}

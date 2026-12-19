@@ -9,6 +9,7 @@
 // workspace root so the same modal opens in place, seeded to the line's take,
 // without switching the dock.
 
+import { projectElevenLabsModel } from "@/lib/audio/elevenlabs/settings"
 import { NewVoiceModal } from "./NewVoiceModal"
 import { upsertVoice } from "@/lib/audio/voices"
 import { resolveTtsProvider } from "@/lib/audio/tts-providers"
@@ -89,6 +90,7 @@ export function CloneVoiceModalHost({
       archivedLanes={archivedLanes}
       isDefault={false}
       paletteIndex={tts.allVoices.length}
+      elevenLabsProjectModel={projectElevenLabsModel(tts.settings)}
       projectId={projectId}
       fileId={fileId}
       session={session}

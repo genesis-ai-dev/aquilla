@@ -34,24 +34,33 @@ export interface DownloadSourceArgs {
    * download.
    */
   chapter?: number
+  /**
+   * AQU-2930: these bytes are for an ON-SCREEN preview, not a download. Reads
+   * `…/files/:fileId/preview-source`, which the worker gates on read access to
+   * the file in this lane instead of on the org's export floor — so a Project
+   * Lead or a translator, who may not export, still sees the document. Only
+   * the preview may set it: a download must stay on the export floor.
+   */
+  preview?: boolean
 }
 
-function sourceExportUrl(
-  projectId: string,
-  fileId: string,
-  targetLang?: string,
-  mode?: "raw",
-  validatedOnly?: boolean,
-  chapter?: number,
-): string {
+function sourceExportUrl(args: {
+  projectId: string
+  fileId: string
+  targetLang?: string
+  mode?: "raw"
+  validatedOnly?: boolean
+  chapter?: number
+  preview?: boolean
+}): string {
   const base =
-    `${syncWorkerHttpOrigin()}/api/v1/projects/${encodeURIComponent(projectId)}` +
-    `/files/${encodeURIComponent(fileId)}/source`
+    `${syncWorkerHttpOrigin()}/api/v1/projects/${encodeURIComponent(args.projectId)}` +
+    `/files/${encodeURIComponent(args.fileId)}/${args.preview ? "preview-source" : "source"}`
   const params = new URLSearchParams()
-  if (targetLang) params.set("lane", targetLang)
-  if (mode) params.set("mode", mode)
-  if (validatedOnly) params.set("validated", "1")
-  if (chapter !== undefined) params.set("chapter", String(chapter))
+  if (args.targetLang) params.set("lane", args.targetLang)
+  if (args.mode) params.set("mode", args.mode)
+  if (args.validatedOnly) params.set("validated", "1")
+  if (args.chapter !== undefined) params.set("chapter", String(args.chapter))
   const qs = params.toString()
   return qs ? `${base}?${qs}` : base
 }
@@ -82,7 +91,13 @@ export interface DownloadSourceResult {
 export async function downloadSourceFile(args: DownloadSourceArgs): Promise<DownloadSourceResult> {
   const token = await args.getToken(args.fileId)
   if (!token) throw new SourceExportError("Couldn't get an export token — sign in and try again.")
-  const url = sourceExportUrl(args.projectId, args.fileId, args.targetLang, undefined, args.validatedOnly, args.chapter)
+  const url = sourceExportUrl({
+    projectId: args.projectId,
+    fileId: args.fileId,
+    ...(args.targetLang !== undefined ? { targetLang: args.targetLang } : {}),
+    ...(args.validatedOnly !== undefined ? { validatedOnly: args.validatedOnly } : {}),
+    ...(args.chapter !== undefined ? { chapter: args.chapter } : {}),
+  })
 
   const res = await fetch(url, {
     method: "GET",
@@ -118,7 +133,14 @@ export async function fetchSourceSidecar(
 ): Promise<ArrayBuffer> {
   const token = await args.getToken(args.fileId)
   if (!token) throw new SourceExportError("Couldn't get an export token — sign in and try again.")
-  const url = sourceExportUrl(args.projectId, args.fileId, args.targetLang)
+  const url = sourceExportUrl({
+    projectId: args.projectId,
+    fileId: args.fileId,
+    ...(args.targetLang !== undefined ? { targetLang: args.targetLang } : {}),
+    ...(args.validatedOnly !== undefined ? { validatedOnly: args.validatedOnly } : {}),
+    ...(args.chapter !== undefined ? { chapter: args.chapter } : {}),
+    ...(args.preview !== undefined ? { preview: args.preview } : {}),
+  })
 
   const res = await fetch(url, {
     method: "GET",
@@ -192,7 +214,13 @@ export async function fetchRawOriginalSource(
 ): Promise<{ bytes: ArrayBuffer; rawOriginal: boolean }> {
   const token = await args.getToken(args.fileId)
   if (!token) throw new SourceExportError("Couldn't get an export token — sign in and try again.")
-  const url = sourceExportUrl(args.projectId, args.fileId, args.targetLang, "raw")
+  const url = sourceExportUrl({
+    projectId: args.projectId,
+    fileId: args.fileId,
+    mode: "raw",
+    ...(args.targetLang !== undefined ? { targetLang: args.targetLang } : {}),
+    ...(args.preview !== undefined ? { preview: args.preview } : {}),
+  })
 
   const res = await fetch(url, {
     method: "GET",
@@ -222,7 +250,12 @@ export async function fetchInjectedSourceText(
 ): Promise<string> {
   const token = await args.getToken(args.fileId)
   if (!token) throw new SourceExportError("Couldn't get an export token — sign in and try again.")
-  const url = sourceExportUrl(args.projectId, args.fileId, args.targetLang, undefined, args.validatedOnly)
+  const url = sourceExportUrl({
+    projectId: args.projectId,
+    fileId: args.fileId,
+    ...(args.targetLang !== undefined ? { targetLang: args.targetLang } : {}),
+    ...(args.validatedOnly !== undefined ? { validatedOnly: args.validatedOnly } : {}),
+  })
 
   const res = await fetch(url, {
     method: "GET",

@@ -6,6 +6,10 @@
  *  (`icon-sm`), so a 16px control reads as one of those buttons. */
 const CORNER_BUTTON_RADIUS = "rounded-[min(var(--radius-md),12px)]"
 
+/** Phones: the 16px corner button takes taps over a 32px square around it,
+ *  drawn the same (tablets, mouse unchanged). */
+const CORNER_BUTTON_TOUCH_AREA = "phone:after:absolute phone:after:-inset-2 phone:after:content-['']"
+
 /** A corner button's classes. `reveal: "hover"` is the timeline's — invisible
  *  until the pointer is over the chip. `"always"` is for surfaces that are not
  *  a chip in a crowded lane (a card, a recorder), where a control you have to
@@ -13,7 +17,7 @@ const CORNER_BUTTON_RADIUS = "rounded-[min(var(--radius-md),12px)]"
 export function chipCornerButtonClass(side: "left" | "right", reveal: "hover" | "always" = "hover"): string {
   return reveal === "hover"
     ? `absolute ${side === "left" ? "left-2" : "right-2"} top-1 z-10 flex h-4 w-4 items-center justify-center ${CORNER_BUTTON_RADIUS} bg-background/80 opacity-0 shadow-sm ring-1 ring-border hover:bg-background group-hover/chip:opacity-100 focus-visible:opacity-100`
-    : `absolute ${side === "left" ? "left-2" : "right-2"} top-1 z-10 flex h-4 w-4 items-center justify-center ${CORNER_BUTTON_RADIUS} bg-background/80 shadow-sm ring-1 ring-border transition-colors hover:bg-background`
+    : `absolute ${side === "left" ? "left-2" : "right-2"} top-1 z-10 flex h-4 w-4 items-center justify-center ${CORNER_BUTTON_RADIUS} bg-background/80 shadow-sm ring-1 ring-border transition-colors hover:bg-background ${CORNER_BUTTON_TOUCH_AREA}`
 }
 
 /** The validated tick's classes (bottom-right). */

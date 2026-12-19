@@ -1,16 +1,17 @@
-// The migration gate's "old code, new schema" leg (risk-label.yml
-// `migration-gate`, docs/RELEASE-RISK-GATES.md): the base commit's replay
-// harness runs on the PR's schema.sql and is compared with the base commit's
-// golden. The harness hashes whole rows, so a column the PR adds changed
-// every hash of that table with no row content changing, and the leg failed
-// for exactly the migration the gate's first leg calls additive (seen on
-// AQU-2664: five nullable columns on cell_audio, NULL on every row, red in
-// every corpus with audio).
+// Replay corpus canonical hashing & baseline column tests.
 //
-// With the base commit's column list (REPLAY_BASELINE_SCHEMA) the harness
-// hashes only what the base commit's code can know about. These tests pin
-// both directions on the committed synthetic corpus: what the leg now lets
-// through, and that everything it existed to catch is still caught.
+// 1. Constant-default omission (replay-gate, deps-gate, migration-gate):
+//    canonicalRows omits values equal to a column's constant SQL default (NULL
+//    when no DEFAULT is declared, or the evaluated literal for a constant
+//    DEFAULT). Adding an additive nullable or constant-defaulted column leaves
+//    golden.json unchanged as long as historical events leave it at its
+//    default, while any non-default value (or NULL in a column with a non-null
+//    default, or a computed/generated default) still changes the hash.
+//
+// 2. Baseline columns (REPLAY_BASELINE_SCHEMA, migration-gate "old code, new
+//    schema" leg): pins that no baseline column was dropped or renamed (even
+//    on empty tables) and ignores added computed/generated columns that base
+//    code has never heard of.
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -19,6 +20,7 @@ import {
   OUTPUT_TABLES,
   corpusProjectId,
   diffDigest,
+  isConstantDefaultExpr,
   loadCorpus,
   readGolden,
   readManifest,
@@ -75,15 +77,80 @@ describe("replay corpus: baseline columns (migration gate, old code on new schem
     expect(result.ignoredColumns).toEqual([])
   })
 
-  it("without a baseline every column is hashed: an added column changes the hash with no row changing", async () => {
-    // The replay gate's own behaviour, and the reason for the baseline: the
-    // PR's golden is written from the PR's schema, so there this is a golden
-    // diff a person reviews.
+  it("classifies constant SQL default expressions and rejects computed or volatile ones", () => {
+    const cases: Array<[string, boolean]> = [
+      ["NULL", true],
+      ["NULL::text", true],
+      ["true", true],
+      ["false", true],
+      ["0", true],
+      ["(-1)", true],
+      ["(-0.5)::double precision", true],
+      ["''::text", true],
+      ["'dub'::text", true],
+      ["'it''s'::text", true],
+      ["'foo)::bar'::text", true],
+      ["'[]'::jsonb", true],
+      ["'{}'::text[]", true],
+      ["'draft'::character varying(64)", true],
+      ["now()", false],
+      ["CURRENT_TIMESTAMP", false],
+      ["gen_random_uuid()", false],
+      ["nextval('events_seq'::regclass)", false],
+      ["(1 + 1)", false],
+      ["lower('a')", false],
+      ["(0", false],
+      ["0)", false],
+    ]
+    for (const [expr, expected] of cases) {
+      expect(isConstantDefaultExpr(expr), expr).toBe(expected)
+    }
+  })
+
+  it("without a baseline, added nullable and constant-defaulted columns stay hash-identical when historical rows hold the default", async () => {
     const result = await replayCorpus(projectId, corpus, { migration: ADDITIVE })
+    expect(result.digest).toEqual(golden)
+  })
+
+  it("without a baseline, writing a non-default value into a newly added column fails the hash", async () => {
+    const result = await replayCorpus(projectId, corpus, {
+      migration: `${ADDITIVE}
+        CREATE FUNCTION probe_fill() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN NEW.probe_nullable := 1.5; RETURN NEW; END $$;
+        CREATE TRIGGER probe_fill BEFORE INSERT ON comments FOR EACH ROW EXECUTE FUNCTION probe_fill();`,
+    })
     expect(diffDigest(golden, result.digest)).toEqual([
+      `comments: rows ${golden.comments.rows} -> ${golden.comments.rows}, hash changed`,
+    ])
+  })
+
+  it("without a baseline, storing NULL in a column with a non-null constant default fails the hash", async () => {
+    const result = await replayCorpus(projectId, corpus, {
+      migration: `
+        ALTER TABLE comments ADD COLUMN probe_tag TEXT DEFAULT 'draft';
+        CREATE FUNCTION probe_null() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN NEW.probe_tag := NULL; RETURN NEW; END $$;
+        CREATE TRIGGER probe_null BEFORE INSERT ON comments FOR EACH ROW EXECUTE FUNCTION probe_null();`,
+    })
+    expect(diffDigest(golden, result.digest)).toEqual([
+      `comments: rows ${golden.comments.rows} -> ${golden.comments.rows}, hash changed`,
+    ])
+  })
+
+  it("without a baseline, computed or generated columns are always hashed (and still ignored with a baseline)", async () => {
+    const computed = `
+      ALTER TABLE comments ADD COLUMN probe_computed TEXT NOT NULL DEFAULT lower('X');
+      ALTER TABLE cells ADD COLUMN probe_gen INTEGER GENERATED ALWAYS AS (1 + 1) STORED;
+    `
+    const withoutBaseline = await replayCorpus(projectId, corpus, { migration: computed })
+    expect(diffDigest(golden, withoutBaseline.digest)).toEqual([
       `cells: rows ${golden.cells.rows} -> ${golden.cells.rows}, hash changed`,
       `comments: rows ${golden.comments.rows} -> ${golden.comments.rows}, hash changed`,
     ])
+
+    const withBaseline = await replayCorpus(projectId, corpus, { baselineColumns, migration: computed })
+    expect(withBaseline.digest).toEqual(golden)
+    expect(withBaseline.ignoredColumns).toEqual(["cells.probe_gen", "comments.probe_computed"])
   })
 
   it("with the baseline, added nullable and defaulted columns pass and are named", async () => {

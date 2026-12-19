@@ -294,8 +294,21 @@ export async function seedProjectWithFile(
     })
   }
 
+  const { fileId, fileName, cellIds } = await importFixtureIntoProject(
+    jwt, projectId, opts.fixturePath ?? DEFAULT_FIXTURE,
+  )
+  return { projectId, projectName, fileId, fileName, cellIds }
+}
+
+/** Import a markdown or USFM fixture as one more file of an existing project,
+ * through the same `/import` path and with the same cell shape as
+ * {@link seedProjectWithFile} (which calls this for its first file). */
+export async function importFixtureIntoProject(
+  jwt: string,
+  projectId: string,
+  fixturePath: string,
+): Promise<{ fileId: string; fileName: string; cellIds: string[] }> {
   const fileId = randomUUID()
-  const fixturePath = opts.fixturePath ?? DEFAULT_FIXTURE
   const fileName = path.basename(fixturePath)
   const fileType = path.extname(fixturePath).toLowerCase() === ".usfm" ? "usfm" : "md"
   const contents = await fs.readFile(fixturePath, "utf8")
@@ -368,7 +381,7 @@ export async function seedProjectWithFile(
     operation: "import finalize",
   })
 
-  return { projectId, projectName, fileId, fileName, cellIds: strings.map((s) => s.id) }
+  return { fileId, fileName, cellIds: strings.map((s) => s.id) }
 }
 
 /** The projected-row fields specs assert on; the route returns more. */

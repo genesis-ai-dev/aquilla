@@ -19,8 +19,9 @@
 // whose source was edited after import — is untouched: same prompt source, the
 // answer passed through as it is.
 
-const MARK_TAGS: Record<string, "b" | "i" | "u" | "s"> = {
-  b: "b", strong: "b", i: "i", em: "i", u: "u", s: "s", strike: "s",
+// `mark` is a highlight: an editor's note-to-self on words, carried like bold.
+const MARK_TAGS: Record<string, "b" | "i" | "u" | "s" | "mark"> = {
+  b: "b", strong: "b", i: "i", em: "i", u: "u", s: "s", strike: "s", mark: "mark",
 }
 
 export interface MarkedCompletionCell {
@@ -42,7 +43,7 @@ function isWordLine(cell: MarkedCompletionCell): boolean {
 export interface ParsedMarkedHtml {
   /** The text, tags removed and entities decoded. */
   text: string
-  /** The same content, tags normalised to b/i/u/s and text escaped. */
+  /** The same content, tags normalised to b/i/u/s/mark and text escaped. */
   html: string
   /** True when at least one mark is present. */
   marked: boolean
@@ -120,7 +121,7 @@ export function markedPromptSource(cell: MarkedCompletionCell, fallbackSource: s
 
 /** The mark tags (with or without attributes) and line breaks an answer may
  *  carry: the only tags the fallback removes. */
-const MARK_TAG_RE = /<\/?(?:b|i|u|s|strong|em|strike)\b[^<>]*>|<br\s*\/?>/gi
+const MARK_TAG_RE = /<\/?(?:b|i|u|s|strong|em|strike|mark)\b[^<>]*>|<br\s*\/?>/gi
 
 /** An answer's words with its mark tags removed (a `<br>` is a line break);
  *  any other `<…>` is text and stays. */

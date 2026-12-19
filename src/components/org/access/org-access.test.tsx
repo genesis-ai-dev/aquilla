@@ -10,7 +10,7 @@
  * who reaches it from a folder above.
  */
 import type { ReactNode } from "react"
-import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react"
 import { createMemoryRouter, Outlet, RouterProvider, Navigate } from "react-router-dom"
 import { describe, expect, it, vi } from "vitest"
 
@@ -553,13 +553,27 @@ describe("OrgAccessPage", () => {
     expect(new Set(scopes)).toEqual(new Set(shown))
     expect(scopes).toHaveLength(shown.length)
     expect(csv).not.toContain("Ruth")
+
+    // AQU-2766: the report lists every grant of every person, so it stays
+    // unmounted until the browser actually prints — `display: none` still cost
+    // a large org five times the roster table's DOM on every render.
+    expect(screen.queryByTestId("people-print-report")).toBeNull()
+    act(() => { window.dispatchEvent(new Event("beforeprint")) })
     const printed = within(screen.getByTestId("people-print-report")).getAllByTestId("scope-breadcrumb").map((crumb) => crumb.getAttribute("aria-label"))
     expect(new Set(printed)).toEqual(new Set(shown))
+    act(() => { window.dispatchEvent(new Event("afterprint")) })
+    expect(screen.queryByTestId("people-print-report")).toBeNull()
 
-    const print = vi.fn()
+    // AQU-2766: the Print button flushes the report in itself rather than
+    // trusting `beforeprint` to arrive — it must be in the page by the time the
+    // browser captures the sheet, and gone again afterwards.
+    const print = vi.fn(() => {
+      expect(within(screen.getByTestId("people-print-report")).getAllByTestId("scope-breadcrumb").length).toBe(printed.length)
+    })
     Object.defineProperty(window, "print", { configurable: true, value: print })
     fireEvent.click(screen.getByRole("button", { name: /^Print/ }))
     expect(print).toHaveBeenCalledOnce()
+    expect(screen.queryByTestId("people-print-report")).toBeNull()
 
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Naladda" } })
     fireEvent.click(peopleFilter("Everyone"))

@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
 import { categorizeAiError } from "@/lib/audio/ai-error"
-import { DEFAULT_ELEVENLABS_MODEL, elevenLabsLanguageCode } from "@/lib/audio/elevenlabs/settings"
+import { elevenLabsLanguageCode } from "@/lib/audio/elevenlabs/settings"
 import { audioSyncTokenFetcherForSession } from "@/lib/audio/sync-token-fetcher"
 import { newVoiceId, VOICE_PALETTE } from "@/lib/audio/voices"
 import {
@@ -148,7 +148,7 @@ export function AddVoicePanel({
         color: VOICE_PALETTE[voices.length % VOICE_PALETTE.length],
         provider: "elevenlabs",
         ...(language ? { language } : {}),
-        elevenLabs: { voiceId, voiceName: row.name, category: row.category ?? "professional", modelId: DEFAULT_ELEVENLABS_MODEL },
+        elevenLabs: { voiceId, voiceName: row.name, category: row.category ?? "professional" },
       })
       if (row.library) setLibrary((cur) => cur?.filter((v) => v.id !== row.library!.id) ?? cur)
       setAccount((cur) => (cur && !cur.some((v) => v.id === voiceId)

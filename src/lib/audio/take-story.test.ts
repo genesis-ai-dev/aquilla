@@ -39,4 +39,19 @@ describe("takeStory", () => {
     expect(read("vc-3-gone.wav")).toEqual(["revoiced", null, null, null])
     expect(read("nope")).toBeNull()
   })
+
+  // AQU-2698. WHY: the story used to name the model the voice uses today, so
+  // choosing v3 for the project relabelled takes that were made with v2.
+  it("names the model each step was made with from the take, not from the voice", () => {
+    const c = cell({
+      "old.mp3": audio({ voiceId: "layla" }),
+      "tts.mp3": audio({ voiceId: "layla", voiceModel: "eleven_v3" }),
+      "vc-1-tts.mp3": audio({ voiceId: "chip", referenceAudioId: "tts.mp3", voiceModel: "eleven_multilingual_sts_v2" }),
+    })
+    const v4 = { ...settings, elevenLabsModel: "eleven_v4" }
+    expect(takeStory(c, "tts.mp3", v4)).toMatchObject({ readerModel: "eleven_v3", characterModel: null })
+    expect(takeStory(c, "vc-1-tts.mp3", v4)).toMatchObject({ readerModel: "eleven_v3", characterModel: "eleven_multilingual_sts_v2" })
+    // A take made before models were recorded says nothing rather than guess.
+    expect(takeStory(c, "old.mp3", v4)).toMatchObject({ readerModel: null })
+  })
 })

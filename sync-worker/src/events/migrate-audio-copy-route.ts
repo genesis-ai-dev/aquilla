@@ -96,7 +96,9 @@ export async function handleMigrateAudioCopyRequest(
   try {
     await env.SNAPSHOTS.put(destKey, src.body, { httpMetadata: { contentType } })
   } catch (err) {
-    return Response.json({ copied: false, reason: "put-failed", error: String(err) }, { status: 500 })
+    // [Pen test] API security 2026-12-17: log the driver/R2 detail, don't echo it.
+    console.error("[migrate-audio-copy] R2 put failed", err)
+    return Response.json({ copied: false, reason: "put-failed" }, { status: 500 })
   }
   return Response.json({ copied: true, key: destKey })
 }

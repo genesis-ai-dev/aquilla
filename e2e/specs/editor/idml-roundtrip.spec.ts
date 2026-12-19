@@ -215,3 +215,142 @@ test("IDML import, protected edit, and strict artifact export preserve original 
   )
   await expect(dialog.getByText(/1 paragraph translated/i)).toBeVisible()
 })
+
+async function writeRepeatedParagraphsIdml(filePath: string): Promise<void> {
+  const plain = 'AppliedCharacterStyle="CharacterStyle/Plain"'
+  const bold = 'AppliedCharacterStyle="CharacterStyle/Bold"'
+  const story = [
+    '<ParagraphStyleRange Self="plain" AppliedParagraphStyle="ParagraphStyle/Body">',
+    `<CharacterStyleRange ${plain}><Content>Objectives</Content></CharacterStyleRange>`,
+    "</ParagraphStyleRange>",
+    '<ParagraphStyleRange Self="withBreak" AppliedParagraphStyle="ParagraphStyle/Body">',
+    `<CharacterStyleRange ${plain}><Content>Objectives</Content><Br/></CharacterStyleRange>`,
+    "</ParagraphStyleRange>",
+    '<ParagraphStyleRange Self="twoSlots" AppliedParagraphStyle="ParagraphStyle/Body">',
+    `<CharacterStyleRange ${plain}><Content>Objec</Content></CharacterStyleRange>`,
+    `<CharacterStyleRange ${bold}><Content>tives</Content></CharacterStyleRange>`,
+    "</ParagraphStyleRange>",
+  ].join("")
+  const zip = new JSZip()
+  zip.file("mimetype", IDML_MIME, { compression: "STORE", createFolders: false })
+  zip.file(
+    "designmap.xml",
+    `<?xml version="1.0"?><Document ${IDPKG}><idPkg:Story src="${STORY_PATH}"/></Document>`,
+    { compression: "DEFLATE", createFolders: false },
+  )
+  zip.file(
+    STORY_PATH,
+    `<?xml version="1.0"?><idPkg:Story ${IDPKG}><Story Self="u100">${story}</Story></idPkg:Story>`,
+    { compression: "DEFLATE", createFolders: false },
+  )
+  await writeFile(filePath, await zip.generateAsync({
+    type: "nodebuffer",
+    compression: "DEFLATE",
+  }))
+}
+
+// AQU-2923: typing into an untranslated IDML cell saves an unplaced preview
+// (empty editable slot + plain value). Repetition auto-fill must still rebuild
+// a repeated paragraph on THAT row's own contract (preserving its <Br/> token),
+// skip a row whose slots split differently, and let Find & replace degrade per
+// cell — naming refused rows in the dialog without a browser alert().
+test("IDML repetition auto-fill rebuilds repeated cells on their own contract and Find & replace degrades per cell", async ({
+  alice,
+}, testInfo) => {
+  test.setTimeout(120_000)
+  const fixture = testInfo.outputPath("repeated-paragraphs.idml")
+  await writeRepeatedParagraphsIdml(fixture)
+
+  const alerts: string[] = []
+  alice.on("dialog", async (dialog) => {
+    alerts.push(`${dialog.type()}: ${dialog.message()}`)
+    await dialog.dismiss()
+  })
+
+  const dash = new Dashboard(alice)
+  await dash.goto()
+  const name = `IDML repetitions ${Date.now()}`
+  await dash.createProject({ name, source: "en", target: "fr" })
+  await dash.openProject(name)
+
+  const ws = new Workspace(alice)
+  await ws.importFile(fixture)
+  await ws.openFileBySubstring("repeated-paragraphs")
+  await ws.waitForEditor()
+
+  // Type into row 1 (plain, preview mode) and leave the cell.
+  await ws.editCell(0, "Objectifs")
+  await ws.expectSelfValidated(0)
+
+  // Row 2 (withBreak) is filled on its own contract; only row 3 (twoSlots) is left alone.
+  await expect(alice.getByText("Applied to 1 repeated row")).toBeVisible({ timeout: 10_000 })
+  await expect(
+    alice.getByText("Left 1 repeated row as it was: its InDesign layout can't hold this translation."),
+  ).toBeVisible({ timeout: 10_000 })
+  await expect.poll(() => ws.readTargetText(1), { timeout: 10_000 }).toContain("Objectifs")
+  await expect.poll(() => ws.readTargetText(2), { timeout: 10_000 }).toBe("")
+
+  // Survives reload.
+  await alice.reload()
+  await ws.openFileBySubstring("repeated-paragraphs")
+  await ws.waitForEditor()
+  await expect.poll(() => ws.readTargetText(0), { timeout: 10_000 }).toContain("Objectifs")
+  await expect.poll(() => ws.readTargetText(1), { timeout: 10_000 }).toContain("Objectifs")
+  await expect.poll(() => ws.readTargetText(2), { timeout: 10_000 }).toBe("")
+
+  // Also type into row 3 (twoSlots, stays unplaced preview so Find & replace refuses it).
+  await ws.editCell(2, "Objectifs")
+  await expect.poll(() => ws.readTargetText(2), { timeout: 10_000 }).toContain("Objectifs")
+
+  // Find & replace -> File -> Replace -> Objectifs -> Buts: replaces rows 1 and 2,
+  // refuses row 3 inside the dialog (no browser alert), and jumps to row 3 on click.
+  await alice.keyboard.press("Control+Shift+r")
+  const panel = alice.getByRole("dialog", { name: /Find & replace/i })
+  await expect(panel).toBeVisible({ timeout: 10_000 })
+  await panel.getByRole("tab", { name: /^File$/i }).click()
+  const findInput = panel.getByRole("combobox").first()
+  await findInput.fill("Objectifs")
+  await panel.getByRole("textbox", { name: /Replacement/i }).fill("Buts")
+
+  const applyButton = panel.getByRole("button", { name: /Replace 3 cells/i })
+  await expect(applyButton).toBeVisible({ timeout: 10_000 })
+  await applyButton.click()
+
+  const blockedRowBtn = panel.getByRole("button", {
+    name: /Go to row 3, which could not be replaced/i,
+  })
+  await expect(blockedRowBtn).toBeVisible({ timeout: 10_000 })
+  await expect(
+    panel.getByText(/1 cell could not be replaced/i),
+  ).toBeVisible({ timeout: 10_000 })
+  expect(alerts).toEqual([])
+
+  await blockedRowBtn.click()
+  await expect(panel).not.toBeVisible({ timeout: 10_000 })
+
+  await expect.poll(() => ws.readTargetText(0), { timeout: 10_000 }).toContain("Buts")
+  await expect.poll(() => ws.readTargetText(1), { timeout: 10_000 }).toContain("Buts")
+  await expect.poll(() => ws.readTargetText(2), { timeout: 10_000 }).toContain("Objectifs")
+
+  // Clear row 3 so the file exports cleanly, then verify both plain and withBreak
+  // exported "Buts" and withBreak kept its <Br/>.
+  await ws.replaceCell(2, "")
+  await expect.poll(() => ws.readTargetText(2), { timeout: 10_000 }).toBe("")
+
+  await ws.openExportDialog()
+  const exportDialog = alice.getByRole("dialog", { name: /Export/i })
+  const [download] = await Promise.all([
+    alice.waitForEvent("download", { timeout: 30_000 }),
+    exportDialog.getByRole("button", { name: /^Download repeated-paragraphs\.idml$/i }).click(),
+  ])
+  const downloadedPath = await download.path()
+  expect(downloadedPath).not.toBeNull()
+  const output = await JSZip.loadAsync(await readFile(downloadedPath!))
+  const exportedStory = await output.file(STORY_PATH)!.async("string")
+  expect(exportedStory).toContain(
+    '<ParagraphStyleRange Self="plain" AppliedParagraphStyle="ParagraphStyle/Body"><CharacterStyleRange AppliedCharacterStyle="CharacterStyle/Plain"><Content>Buts</Content></CharacterStyleRange></ParagraphStyleRange>',
+  )
+  expect(exportedStory).toContain(
+    '<ParagraphStyleRange Self="withBreak" AppliedParagraphStyle="ParagraphStyle/Body"><CharacterStyleRange AppliedCharacterStyle="CharacterStyle/Plain"><Content>Buts</Content><Br/></CharacterStyleRange></ParagraphStyleRange>',
+  )
+})

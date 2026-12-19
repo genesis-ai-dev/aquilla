@@ -116,26 +116,30 @@ export async function mergeVirtualSourceSearchPage<Row extends SearchResultOut>(
   if (virtualFiles.length === 0) return pgPage
 
   const virtualByFile = new Map(virtualFiles.map((vf) => [vf.head.fileId, vf]))
+  const positionByFile = new Map<string, Map<string, number>>()
+  for (const vf of virtualFiles) {
+    const positions = new Map<string, number>()
+    let pos = 0
+    for (const r of vf.rows) {
+      if (r.hidden_at != null || r.tombstoned_at != null) continue
+      pos++
+      positions.set(r.cell_id, pos)
+    }
+    positionByFile.set(vf.head.fileId, positions)
+  }
 
   // 1. Hydrate missing source metadata (`pairedValue`, `canonicalRef`, `cellType`,
   //    `placeLabel`, `position`) on Postgres TARGET hits belonging to virtual files!
+  //    Virtual files have no `side = 'source'` rows in Postgres, so Postgres's
+  //    `POSITION_BY_ROW` fallback returns `1` for every cell; the virtual
+  //    manifest's visible row index is authoritative and must override it.
   const hydratedPgResults = pgPage.results.map((hit) => {
     if (hit.side !== 'target') return hit
     const vf = virtualByFile.get(hit.fileId)
     if (!vf) return hit
     const src = vf.byCellId.get(hit.cellId)
     if (!src) return hit
-    const visiblePos =
-      hit.position ??
-      (() => {
-        let pos = 0
-        for (const r of vf.rows) {
-          if (r.hidden_at != null || r.tombstoned_at != null) continue
-          pos++
-          if (r.cell_id === hit.cellId) return pos
-        }
-        return null
-      })()
+    const visiblePos = positionByFile.get(hit.fileId)?.get(hit.cellId) ?? hit.position
     return {
       ...hit,
       pairedValue: hit.pairedValue ?? src.value,

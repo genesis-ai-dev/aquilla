@@ -1,0 +1,4 @@
+[install]
+# Keep one flat node_modules, the layout the NitroUI build and the routes types expect. With a workspace module
+# (Modules/PhoneNative) bun would otherwise switch to its isolated layout.
+linker = "hoisted"

@@ -35,13 +35,18 @@ export function rowGrant(scope: ScopeRef): GrantRef {
   return { type: scope.type, id: scope.id }
 }
 
-/** The People-lens id of an invite drawn on a node as `invite:<token>`. */
+/**
+ * The People-lens id of an invite drawn on a node as `invite:<ref>`.
+ *
+ * The Places tree names a pending invite by its ref, never its token (AQU-2318);
+ * this only re-scopes that ref, so the tail is carried through untouched (AQU-2776).
+ */
 export function inviteRowId(scope: ScopeRef, path: readonly ScopeRef[], rowId: string): string | null {
   if (!rowId.startsWith("invite:")) return null
-  const token = rowId.slice("invite:".length)
-  if (scope.type === "org") return `invite:org:${token}`
+  const ref = rowId.slice("invite:".length)
+  if (scope.type === "org") return `invite:org:${ref}`
   const project = path.find((s) => s.type === "project")
-  return project ? `invite:project:${project.id}:${token}` : null
+  return project ? `invite:project:${project.id}:${ref}` : null
 }
 
 const grantability = (grantable: Readonly<Record<string, PlaceGrantability>> | undefined, place: { type: string; id: string }) =>

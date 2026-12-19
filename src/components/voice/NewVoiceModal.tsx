@@ -127,6 +127,8 @@ export interface NewVoiceModalProps {
   seedAudioId?: string | null
   /** The project's current cast, so the Characters tab marks ones already added. */
   existingVoices?: readonly Voice[]
+  /** AQU-2698: the project's ElevenLabs model, shown as a voice's first model option. */
+  elevenLabsProjectModel?: string
 }
 
 export function NewVoiceModal(props: NewVoiceModalProps) {
@@ -169,7 +171,7 @@ function seedDraft(args: {
 
 function NewVoiceModalBody({
   onClose, voice, provider, targetLanguage, targetLanes, archivedLanes, isDefault, paletteIndex, projectId, fileId,
-  session, cells, onSave, onDelete, onMakeDefault, initialMode, seedCellId, seedAudioId, existingVoices,
+  session, cells, onSave, onDelete, onMakeDefault, initialMode, seedCellId, seedAudioId, existingVoices, elevenLabsProjectModel,
 }: NewVoiceModalProps) {
   const t = useT()
   const isNew = voice === null
@@ -589,6 +591,7 @@ function NewVoiceModalBody({
                 cells={cells}
                 targetLanguage={inworldLocaleLanguage}
                 editing={!isNew}
+                projectModelId={elevenLabsProjectModel}
                 onCloningChange={setElevenLabsCloning}
               />
             )}

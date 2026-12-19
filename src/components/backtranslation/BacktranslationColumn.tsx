@@ -94,10 +94,6 @@ interface BacktranslationColumnValue {
 
 const BacktranslationColumnContext = createContext<BacktranslationColumnValue | null>(null)
 
-export function useBacktranslationColumnLayout(): BacktranslationColumnLayout {
-  return useContext(BacktranslationColumnContext)?.layout ?? "none"
-}
-
 function useElementWidth(ref: RefObject<HTMLElement | null>): number {
   const [width, setWidth] = useState(0)
   useEffect(() => {

@@ -3,6 +3,11 @@
  * names the person by userId, so it lands on the account the dry run
  * described — and each of those routes sends the live-session eject. A role
  * change by name writes the roster's username and checks the account written.
+ *
+ * AQU-2776: an invite row id carries the invite *ref*, not the token. These
+ * fixtures were token-shaped, which is why they did not catch a cancel that sent
+ * the wrong thing — they are ref-shaped now and pin that the tail is forwarded
+ * verbatim.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -36,6 +41,15 @@ beforeEach(() => {
   state.inviteRemoved = true
 })
 
+/**
+ * Row-id tails as the server really writes them (auth-worker/src/services/invite-ref.ts):
+ * a ref is 24 hex characters, a token 32, so one is never read as the other. The
+ * platform-admin screen still names invites by token, so both must pass through.
+ */
+const ORG_REF = "3f1c9a20b7e4d6f8a1c2b3d4"
+const PROJECT_REF = "a1b2c3d4e5f60718293a4b5c"
+const RAW_TOKEN = "0123456789abcdef0123456789abcdef"
+
 describe("removeGrants", () => {
   it("sends each grant to its own route, by userId, in order", async () => {
     const outcome = await removeGrants("jwt", 1, { userId: "2" }, [{ type: "team", id: "3" }, { type: "project", id: "q1" }, { type: "org", id: "1" }])
@@ -56,12 +70,30 @@ describe("removeGrants", () => {
     expect(state.calls.map((c) => c[0])).toEqual(["removeTeamMember", "removeProjectMember"])
   })
 
-  it("cancels an org or project invite by its token, and an invite already gone is a failure", async () => {
-    await removeGrants("jwt", 1, { inviteId: "invite:org:tok-a" }, [])
-    await removeGrants("jwt", 1, { inviteId: "invite:project:q1:tok-b" }, [])
-    expect(state.calls).toEqual([["revokeOrgInvite", "jwt", 1, "tok-a"], ["revokeProjectInvite", "jwt", "q1", "tok-b"]])
+  it("cancels an org or project invite by the ref its row id carries, and an invite already gone is a failure", async () => {
+    await removeGrants("jwt", 1, { inviteId: `invite:org:${ORG_REF}` }, [])
+    await removeGrants("jwt", 1, { inviteId: `invite:project:q1:${PROJECT_REF}` }, [])
+    // Verbatim: the ref is resolved server-side, so the SPA must not decode or hash it.
+    expect(state.calls).toEqual([
+      ["revokeOrgInvite", "jwt", 1, ORG_REF],
+      ["revokeProjectInvite", "jwt", "q1", PROJECT_REF],
+    ])
     state.inviteRemoved = false
-    expect((await removeGrants("jwt", 1, { inviteId: "invite:project:q1:tok-b" }, [])).error).not.toBeNull()
+    expect((await removeGrants("jwt", 1, { inviteId: `invite:project:q1:${PROJECT_REF}` }, [])).error).not.toBeNull()
+  })
+
+  it("forwards a raw token tail unchanged too, so the admin screen's token ids still revoke (AQU-2776)", async () => {
+    await removeGrants("jwt", 1, { inviteId: `invite:org:${RAW_TOKEN}` }, [])
+    await removeGrants("jwt", 1, { inviteId: `invite:project:q1:${RAW_TOKEN}` }, [])
+    expect(state.calls).toEqual([
+      ["revokeOrgInvite", "jwt", 1, RAW_TOKEN],
+      ["revokeProjectInvite", "jwt", "q1", RAW_TOKEN],
+    ])
+  })
+
+  it("refuses a row id that is neither an org nor a project invite", async () => {
+    expect((await removeGrants("jwt", 1, { inviteId: "invite:nowhere" }, [])).error).not.toBeNull()
+    expect(state.calls).toEqual([])
   })
 })
 

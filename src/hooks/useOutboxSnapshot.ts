@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { peekOutboxShared, readOutboxCounts, subscribeToOutbox, type OutboxRecord } from "@/lib/sync/outbox"
+import { isAdminVerificationHold, type VerificationHold, peekOutboxShared, readOutboxCounts, subscribeToOutbox, type OutboxRecord } from "@/lib/sync/outbox"
 import { recordsEqual } from "@/hooks/usePendingOutboxRecords"
 
 /** Rows read per notification. A longer queue is counted with a second read. */
@@ -16,6 +16,7 @@ export interface OutboxSnapshot {
   records: OutboxRecord[]
   /** All statuses (SUB-9): for the inspector only. */
   inspectorRecords: OutboxRecord[]
+  verificationHold?: VerificationHold
 }
 
 interface Options {
@@ -23,7 +24,8 @@ interface Options {
   enabled: boolean
   /** The flusher's own counts. They are the fallback while disabled, and a
    *  change in them that this hook has not seen (another tab drained the
-   *  queue, which sends no in-process notification) asks for a re-read. */
+   *  queue, in a browser with no BroadcastChannel to announce it on) asks
+   *  for a re-read. */
   flusherPendingCount: number
   flusherFailedCount: number
 }
@@ -73,10 +75,15 @@ export function useOutboxSnapshot(options: Options): OutboxSnapshot {
             ? { count: all.length, failed: all.filter((r) => r.status === "failed").length }
             : await readOutboxCounts().catch(() => ({ count: all.length, failed: all.filter((r) => r.status === "failed").length }))
           if (cancelled) return
+          const held = all.find(isAdminVerificationHold)
+          const verificationHold = held
+            ? { projectId: held.event.projectId, ownerKey: held.ownerKey }
+            : "verificationHold" in counts ? counts.verificationHold : undefined
           const prev = publishedRef.current
           const records = all.filter((r) => (r.status ?? "pending") !== "failed").slice(0, VIEW_LIMIT)
           const inspectorRecords = all.slice(0, VIEW_LIMIT)
           const next: OutboxSnapshot = {
+            verificationHold,
             pendingCount: counts.count,
             failedCount: counts.failed,
             records: recordsEqual(prev.records, records) ? prev.records : records,
@@ -85,6 +92,8 @@ export function useOutboxSnapshot(options: Options): OutboxSnapshot {
           if (
             next.pendingCount !== prev.pendingCount
             || next.failedCount !== prev.failedCount
+            || verificationHold?.projectId !== prev.verificationHold?.projectId
+            || verificationHold?.ownerKey !== prev.verificationHold?.ownerKey
             || next.records !== prev.records
             || next.inspectorRecords !== prev.inspectorRecords
           ) {

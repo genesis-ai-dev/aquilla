@@ -15,8 +15,8 @@ import { StatBar, StatTile } from "@/components/progress/StatTiles"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { useParatextDiscovery, type BridgeProject } from "@/lib/paratext-bridge/use-paratext-discovery"
 import { useParatextProgress, type BookProgress, type BookStatus } from "@/lib/paratext-bridge/use-paratext-progress"
-import { bridgeStore, type MirrorLink } from "@/lib/paratext-bridge/store"
-import { otherCopies } from "@/lib/paratext-bridge/copies"
+import { bridgeStore } from "@/lib/paratext-bridge/store"
+import { openTarget, useMirrorLink } from "@/lib/paratext-bridge/use-mirror-link"
 import { ParatextCopiesCard } from "@/components/paratext/ParatextCopiesCard"
 import type { UserAccess } from "@/lib/paratext-bridge/access"
 import { projectOverviewPath } from "@/lib/navigation/org-paths"
@@ -26,15 +26,6 @@ const STATUSES: BookStatus[] = ["not-started", "in-progress", "complete"]
 
 function bookPath(project: BridgeProject, fileName: string): string {
   return `/paratext/book?${new URLSearchParams({ project: project.path, file: fileName }).toString()}`
-}
-
-/** Where "Open project" goes: a mirrored project's editor, else the import flow. */
-function openTarget(project: BridgeProject, link: MirrorLink | null): string {
-  if (link) {
-    const first = project.books.map((b) => link.books[b.code]?.fileId).find(Boolean)
-    return first ? `/project/${link.projectId}/editor/file/${first}` : `/project/${link.projectId}/editor`
-  }
-  return `/paratext/open?${new URLSearchParams({ project: project.path }).toString()}`
 }
 
 function Card({ title, hint, children, testId }: { title: string; hint?: string; children: React.ReactNode; testId?: string }) {
@@ -87,33 +78,10 @@ export function ParatextProjectPage() {
   const reading = progress
     ? t("paratextBridge.project.readingCount", { done: progress.books.length, total: progress.total })
     : t("paratextBridge.project.reading")
-  const [link, setLink] = useState<MirrorLink | null>(null)
+  const { link, otherLink, liveLink, others, onMoved } = useMirrorLink(project, d.projects)
   const stateId = project?.stateId ?? null
   const [held, setHeld] = useState(0)
   const heldBooks = link ? held : 0
-
-  useEffect(() => {
-    if (!stateId) return
-    let cancelled = false
-    void bridgeStore.link(stateId).then((l) => { if (!cancelled) setLink(l) }).catch(() => undefined)
-    return () => { cancelled = true }
-  }, [stateId])
-
-  // Other folders holding this project, and the link of whichever of them
-  // Aquilla writes to: opening this copy then goes to that Aquilla project.
-  const others = useMemo(() => (project ? otherCopies(project, d.projects) : []), [project, d.projects])
-  const [otherLink, setOtherLink] = useState<MirrorLink | null>(null)
-  useEffect(() => {
-    let cancelled = false
-    void (async () => {
-      let found: MirrorLink | null = null
-      for (const o of others) found ??= await bridgeStore.link(o.stateId).catch(() => null)
-      if (!cancelled) setOtherLink(found)
-    })()
-    return () => { cancelled = true }
-  }, [others])
-  const liveLink = link ?? otherLink
-  const onMoved = (moved: MirrorLink) => { setLink(moved); setOtherLink(null) }
 
   useEffect(() => {
     if (!stateId || !link) return

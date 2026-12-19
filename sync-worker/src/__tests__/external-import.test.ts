@@ -28,6 +28,7 @@ import {
   MAX_ARTIFACT_BYTES,
 } from '../external/artifacts-route'
 import { handleExternalChangesetsRequest } from '../external/changesets-route'
+import { handleExternalReadRequest } from '../external/read-routes'
 import { handleEventsWriteRequest } from '../events/route'
 import { handleExportSourceRequest } from '../events/export-route'
 import { mintApiToken } from '../../../db/shared/api-credentials'
@@ -58,7 +59,11 @@ function makeStubBucket() {
       const body = options?.range
         ? obj.body.slice(options.range.offset, options.range.offset + options.range.length)
         : obj.body
-      return { arrayBuffer: async () => body, httpMetadata: obj.httpMetadata }
+      return {
+        arrayBuffer: async () => body,
+        text: async () => new TextDecoder().decode(body),
+        httpMetadata: obj.httpMetadata,
+      }
     },
     async put(
       key: string,
@@ -1030,5 +1035,151 @@ describe('PlanImport — commit replay (crash-retry idempotency)', () => {
     const cs = await tdb.rows<{ status: string }>('changesets')
     expect(cs).toHaveLength(1)
     expect(cs[0].status).toBe('committed')
+  })
+})
+
+describe('PlanImport — virtual source cells (AQU-2459 Phase B)', () => {
+  beforeEach(async () => {
+    tdb = await seedProject()
+    await ensureProjectLanes(tdb.db, PROJECT, { languages: { source: 'eng', target: 'mgh' } })
+    bucket = makeStubBucket()
+    env = makeEnv(tdb.db, bucket)
+  })
+
+  it('commits virtual PlanImport with zero Postgres source rows, R2 manifest, readback, and externalAiDraft translation', async () => {
+    const token = await credToken(tdb, { credentialId: CRED_LEAD, userId: 1, username: 'lead' })
+    const usfmBytes = new TextEncoder().encode('\\id GEN\n\\c 1\n\\v 1 In the beginning\n\\v 2 And the earth')
+    const up = (await handleExternalArtifactsRequest(uploadReq(token, '01_GEN.usfm', usfmBytes), env))!
+    const artifactId = ((await up.json()) as { artifactId: string }).artifactId
+
+    const prepRes = (await handleExternalChangesetsRequest(
+      prepareReq(token, {
+        kind: 'PlanImport',
+        fileName: 'GEN',
+        fileType: 'usfm',
+        artifactId,
+        virtual: true,
+        cells: [
+          { id: 'gen-1-1', content: 'In the beginning', canonicalRef: 'GEN 1:1', type: 'verse' },
+          { id: 'gen-1-2', content: 'And the earth', canonicalRef: 'GEN 1:2', type: 'verse' },
+        ],
+      }),
+      env,
+    ))!
+    expect(prepRes.status).toBe(200)
+    const prep = (await prepRes.json()) as { changeset: { id: string } }
+
+    const commitRes = (await handleExternalChangesetsRequest(
+      commitReq(token, prep.changeset.id, { model: 'project-rosetta' }),
+      env,
+    ))!
+    expect(commitRes.status).toBe(200)
+    const commit = (await commitRes.json()) as { receipt: { appliedCount: number; fileId: string } }
+    const fileId = commit.receipt.fileId
+    expect(commit.receipt.appliedCount).toBe(4) // file.create + file.delete + file.revision + file.restore
+
+    // File is marked source_virtual = true with head_revision_n = 1 and visible.
+    const files = await tdb.rows<{ id: string; source_virtual: boolean; head_revision_n: number; deleted_at: number | null }>('files')
+    const createdFile = files.find((f) => f.id === fileId)
+    expect(createdFile?.source_virtual).toBe(true)
+    expect(createdFile?.head_revision_n).toBe(1)
+    expect(createdFile?.deleted_at).toBeNull()
+
+    // Zero Postgres source rows written!
+    const sourceRows = (await tdb.rows<{ side: string; file_id: string }>('cells')).filter(
+      (c) => c.side === 'source' && c.file_id === fileId,
+    )
+    expect(sourceRows).toHaveLength(0)
+
+    // Zero source.cell.create events; provenance stamped on file.revision too.
+    const events = await tdb.rows<{ kind: string; provenance: unknown }>('events')
+    expect(events.filter((e) => e.kind === 'source.cell.create')).toHaveLength(0)
+    const revEvent = events.find((e) => e.kind === 'file.revision')
+    expect(revEvent).toBeTruthy()
+    const revProv = typeof revEvent?.provenance === 'string' ? JSON.parse(revEvent.provenance) : revEvent?.provenance
+    expect(revProv?.changeset_id).toBe(prep.changeset.id)
+
+    const laneRow = await tdb.db
+      .prepare(`SELECT id FROM lanes WHERE project_id = ? AND role = 'target' LIMIT 1`)
+      .bind(PROJECT)
+      .first<{ id: string }>()
+
+    // External read surface hydrates virtual source cells transparently.
+    const readRes = (await handleExternalReadRequest(
+      new Request(`https://sync.test/api/v1/external/projects/${PROJECT}/files/${fileId}/cells?lane=${encodeURIComponent(laneRow!.id)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      env,
+    ))!
+    expect(readRes.status).toBe(200)
+    const readBody = (await readRes.json()) as { data: Array<{ side: string; cellId: string; value: string; canonicalRef?: string }> }
+    const virtualSources = readBody.data.filter((c) => c.side === 'source')
+    expect(virtualSources).toHaveLength(2)
+    expect(virtualSources.map((c) => c.cellId)).toEqual(['gen-1-1', 'gen-1-2'])
+
+    // Translate a virtual cell with externalAiDraft -> ai_drafted = 1 + source_content_hash pinned.
+    const setPrepRes = (await handleExternalChangesetsRequest(
+      prepareReq(token, {
+        kind: 'SetTranslation',
+        fileId,
+        cellId: 'gen-1-1',
+        laneId: laneRow!.id,
+        value: 'Uchokholhoni',
+        externalAiDraft: { model: 'Qwen3-4B (Project Rosetta)', provider: 'project-rosetta' },
+      }),
+      env,
+    ))!
+    expect(setPrepRes.status).toBe(200)
+    const setPrep = (await setPrepRes.json()) as { changeset: { id: string } }
+    const setCommitRes = (await handleExternalChangesetsRequest(commitReq(token, setPrep.changeset.id), env))!
+    expect(setCommitRes.status).toBe(200)
+
+    const targets = (await tdb.rows<{ side: string; cell_id: string; value: string; ai_drafted: number; source_content_hash: string | null }>('cells')).filter(
+      (c) => c.side === 'target' && c.cell_id === 'gen-1-1',
+    )
+    expect(targets).toHaveLength(1)
+    expect(targets[0].value).toBe('Uchokholhoni')
+    expect(targets[0].ai_drafted).toBe(1)
+    expect(targets[0].source_content_hash).toBeTruthy()
+  })
+
+  it('artifact parse route forwards virtual: true into PlanImport and commits with zero source rows', async () => {
+    const token = await credToken(tdb, { credentialId: CRED_LEAD, userId: 1, username: 'lead' })
+    const usfmBytes = new TextEncoder().encode('\\id RUT\n\\c 1\n\\v 1 In the days when the judges ruled\n')
+    const up = (await handleExternalArtifactsRequest(uploadReq(token, '08_RUT.usfm', usfmBytes), env))!
+    const artifactId = ((await up.json()) as { artifactId: string }).artifactId
+
+    const parseRes = (await handleExternalArtifactsRequest(
+      new Request(`https://sync.test/api/v1/external/projects/${PROJECT}/artifacts/${artifactId}/parse`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          stage: true,
+          fileType: 'usfm',
+          fileName: 'RUT',
+          sourceLanguage: 'eng',
+          targetLanguage: 'mgh',
+          excludeFrontMatter: true,
+          virtual: true,
+        }),
+      }),
+      env,
+    ))!
+    expect(parseRes.status).toBe(200)
+    const staged = (await parseRes.json()) as { changeset: { id: string } }
+
+    const commitRes = (await handleExternalChangesetsRequest(commitReq(token, staged.changeset.id), env))!
+    expect(commitRes.status).toBe(200)
+    const { receipt } = (await commitRes.json()) as { receipt: { fileId: string } }
+    const fileRow = await tdb.db
+      .prepare(`SELECT source_virtual, head_revision_n FROM files WHERE id = ? AND project_id = ?`)
+      .bind(receipt.fileId, PROJECT)
+      .first<{ source_virtual: boolean; head_revision_n: number }>()
+    expect(fileRow?.source_virtual).toBe(true)
+    expect(fileRow?.head_revision_n).toBe(1)
+    const srcRows = (await tdb.rows<{ side: string; file_id: string }>('cells')).filter(
+      (c) => c.side === 'source' && c.file_id === receipt.fileId,
+    )
+    expect(srcRows).toHaveLength(0)
   })
 })

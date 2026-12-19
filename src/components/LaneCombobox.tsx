@@ -31,6 +31,7 @@ import {
   ComboboxSeparator,
 } from "@/components/ui/combobox"
 import { useT } from "@/lib/i18n/I18nProvider"
+import { shallowEqualObjects, useStableValue } from "@/hooks/useStableValue"
 
 export interface LaneComboboxOption {
   value: string
@@ -47,6 +48,8 @@ type RevealRow = { kind: "reveal" }
 type Row = LaneComboboxOption | RevealRow
 const isReveal = (row: Row): row is RevealRow =>
   (row as RevealRow).kind === "reveal"
+const sameOption = (a: LaneComboboxOption | null, b: LaneComboboxOption | null): boolean =>
+  a !== null && b !== null && shallowEqualObjects(a, b)
 
 interface LaneComboboxProps {
   options: readonly LaneComboboxOption[]
@@ -82,7 +85,10 @@ export function LaneCombobox({
   const [revealed, setRevealed] = useState(false)
 
   const archivedCount = options.filter((o) => o.archived).length
-  const selected = options.find((o) => o.value === value) ?? null
+  // Callers rebuild `options` on every render. Base UI copies `value` into its
+  // store in a layout effect keyed on identity, so a new-but-equal option
+  // re-renders the trigger in a commit of its own (PERF-BACKLOG item 41).
+  const selected = useStableValue(options.find((o) => o.value === value) ?? null, sameOption)
   const searching = query.trim() !== ""
   const disclosureLabel = revealed
     ? t("editor.lane.hideArchived", { count: archivedCount })

@@ -7,13 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Toaster, toast } from "@/components/ui/toast"
 import type { BundleEventName, BundleEventPayloads, StagedBundle } from "@/lib/offline/bundle-update"
 import { events, schema } from "@/lib/offline/schema"
+import { PRESENCE_KEY } from "@/lib/offline/update-schedule"
 import { DesktopUpdatePrompt, type DesktopUpdateCommands } from "./DesktopUpdatePrompt"
 
 let store: Store<typeof schema> | null
 let storeLoading: boolean
 let online: boolean | null
 let storeId = 0
-let outbox = { count: 0, failed: 0 }
+let outbox: { count: number; failed: number; verificationHold?: { projectId: string } } = { count: 0, failed: 0 }
 let outboxUnreadable = false
 const outboxListeners = new Set<() => void>()
 
@@ -122,6 +123,34 @@ function renderPrompt(commands: DesktopUpdateCommands, graceMs = 60_000, bundleR
 const settle = () => act(() => new Promise((r) => setTimeout(r, 30)))
 
 describe("DesktopUpdatePrompt", () => {
+  // AQU-2988: a machine left running overnight used to pull a complete archive for every
+  // hourly release. Neither channel starts anything once every window has been away past
+  // the 15-minute deadline, and coming back reconciles the newest release.
+  it("starts no update check once every window has been away, and checks again on return", async () => {
+    const hadFocus = document.hasFocus.bind(document)
+    let focused = false
+    document.hasFocus = () => focused
+    localStorage.setItem(PRESENCE_KEY, String(Date.now() - 20 * 60_000))
+    try {
+      const commands = fakeCommands("1.2.0", STAGED)
+      renderPrompt(commands)
+      await settle()
+      expect(commands.download).not.toHaveBeenCalled()
+      expect(commands.checkBundle).not.toHaveBeenCalled()
+      expect(screen.queryByText(/is ready/)).toBeNull()
+
+      focused = true
+      act(() => {
+        window.dispatchEvent(new Event("focus"))
+      })
+      await waitFor(() => expect(commands.checkBundle).toHaveBeenCalled())
+      expect(commands.download).toHaveBeenCalled()
+    } finally {
+      document.hasFocus = hadFocus
+      localStorage.removeItem(PRESENCE_KEY)
+    }
+  })
+
   it("does not check for updates while offline", async () => {
     online = false
     const commands = fakeCommands()
@@ -222,6 +251,17 @@ describe("DesktopUpdatePrompt", () => {
 
     act(() => setOutbox({ count: 0, failed: 0 }))
     expect(await screen.findByText("Aquilla 1.2.0 is ready to install.")).toBeInTheDocument()
+  })
+
+  it("explains verification holds and clears the warning when sync finishes", async () => {
+    outbox = { count: 2, failed: 0, verificationHold: { projectId: "project" } }
+    renderPrompt(fakeCommands(), 20)
+    expect(await screen.findByText(/2 changes.*Admin verification is required/)).toBeInTheDocument()
+    expect(screen.queryByText(/send after the restart/)).toBeNull()
+    expect(screen.getByRole("button", { name: "Verify to sync" })).toBeInTheDocument()
+    act(() => setOutbox({ count: 0, failed: 0 }))
+    expect(await screen.findByRole("button", { name: "Restart to update" })).toBeInTheDocument()
+    expect(screen.queryByText(/Admin verification is required/)).toBeNull()
   })
 
   it("counts both queues in the Update now warning", async () => {

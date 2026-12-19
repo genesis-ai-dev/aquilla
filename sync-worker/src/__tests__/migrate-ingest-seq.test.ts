@@ -44,7 +44,10 @@ interface IngestEventIn {
   payload: unknown
 }
 
-function ingestRequest(events: IngestEventIn[], opts: { eventsOnly?: boolean } = {}): Request {
+function ingestRequest(
+  events: IngestEventIn[],
+  opts: { eventsOnly?: boolean; laneLanguages?: { source?: string; target?: string } } = {},
+): Request {
   return new Request("https://sync.test/migrate/ingest", {
     method: "POST",
     headers: { Authorization: `Bearer ${SECRET}`, "Content-Type": "application/json" },
@@ -495,5 +498,120 @@ describe("migrate-ingest seq pre-allocation (AQU-1005)", () => {
     const defaultId = cells.rows.find((r) => r.side === "target" && r.target_lang === "")?.lane_id
     const esId = cells.rows.find((r) => r.side === "target" && r.target_lang === "es")?.lane_id
     expect(new Set([sourceId, defaultId, esId]).size).toBe(3)
+  })
+
+  describe("a Codex project's languages and film (Dec 11)", () => {
+    const fileCreate: IngestEventIn = {
+      id: "f1",
+      kind: "file.create",
+      fileId: FILE,
+      cellId: null,
+      parentId: null,
+      author: "legacy-import",
+      clientTs: 1600000000000,
+      payload: { name: "Harbour · Episode 1", fileType: "vtt", sourceLanguage: "eng", targetLanguage: "fra" },
+    }
+    const commit: IngestEventIn = {
+      id: "t1",
+      kind: "target.cell.commit",
+      fileId: FILE,
+      cellId: "cell-1",
+      parentId: "s1",
+      author: "legacy-import",
+      clientTs: 1600000000001,
+      payload: { value: "Bonjour" },
+    }
+    const laneLanguages = { source: "English", target: "French" }
+    const lanes = async () => (await t.pg.query<{ role: string; legacy_tag: string | null; language: string | null }>(
+      `SELECT role, legacy_tag, language FROM lanes WHERE project_id=$1 ORDER BY role, legacy_tag NULLS FIRST`,
+      [PROJECT],
+    )).rows
+
+    it("fills the source lane and the default target lane, even from a chunk with no translation", async () => {
+      // The first chunk holds only the file (the IDML prerequisite pass sends
+      // exactly this); the translations follow in a later chunk.
+      let res = await handleMigrateIngestRequest(ingestRequest([fileCreate], { laneLanguages }), env())
+      expect(res?.status).toBe(200)
+      expect(await lanes()).toEqual([
+        { role: "source", legacy_tag: null, language: "English" },
+        { role: "target", legacy_tag: "", language: "French" },
+      ])
+      res = await handleMigrateIngestRequest(
+        ingestRequest([cellCreate("s1", "cell-1", "Hello"), commit], { laneLanguages }),
+        env(),
+      )
+      expect(res?.status).toBe(200)
+      // Still one target lane: the translation landed on the one Codex named.
+      expect(await lanes()).toEqual([
+        { role: "source", legacy_tag: null, language: "English" },
+        { role: "target", legacy_tag: "", language: "French" },
+      ])
+    })
+
+    it("fills blank lanes a project already has and never replaces a typed language", async () => {
+      // Migrated before this fix: lanes with no language.
+      await handleMigrateIngestRequest(ingestRequest([fileCreate, cellCreate("s1", "cell-1", "Hello"), commit]), env())
+      expect((await lanes()).map((l) => l.language ?? "")).toEqual(["", ""])
+      await t.pg.query(`UPDATE lanes SET language = 'Québécois' WHERE project_id=$1 AND role='target'`, [PROJECT])
+      const res = await handleMigrateIngestRequest(ingestRequest([cellCreate("s2", "cell-2", "More")], { laneLanguages }), env())
+      expect(res?.status).toBe(200)
+      expect(await lanes()).toEqual([
+        { role: "source", legacy_tag: null, language: "English" },
+        { role: "target", legacy_tag: "", language: "Québécois" },
+      ])
+    })
+
+    it("leaves the default lane blank when a person already has a lane called that, and keeps a lane a person named", async () => {
+      await handleMigrateIngestRequest(ingestRequest([fileCreate, cellCreate("s1", "cell-1", "Hello"), commit]), env())
+      // A lead added a "French" lane by hand and named the source lane.
+      await t.pg.query(
+        `INSERT INTO lanes (id, project_id, role, language, legacy_tag, position) VALUES ('fr000001', $1, 'target', 'French', 'French', 5)`,
+        [PROJECT],
+      )
+      await t.pg.query(`UPDATE lanes SET name = 'Studio script' WHERE project_id=$1 AND role='source'`, [PROJECT])
+      const res = await handleMigrateIngestRequest(ingestRequest([cellCreate("s2", "cell-2", "More")], { laneLanguages }), env())
+      expect(res?.status).toBe(200)
+      expect((await lanes()).map((l) => ({ ...l, language: l.language ?? "" }))).toEqual([
+        { role: "source", legacy_tag: null, language: "" },
+        { role: "target", legacy_tag: "", language: "" },
+        { role: "target", legacy_tag: "French", language: "French" },
+      ])
+    })
+
+    it("without laneLanguages, lanes are made exactly as before", async () => {
+      await handleMigrateIngestRequest(ingestRequest([fileCreate]), env())
+      expect(await lanes()).toEqual([{ role: "source", legacy_tag: null, language: "" }])
+    })
+
+    it("a migrated file's film lands as its coreMediaUrl, and a replay leaves a film linked since alone", async () => {
+      const withFilm: IngestEventIn = {
+        ...fileCreate,
+        payload: {
+          ...(fileCreate.payload as Record<string, unknown>),
+          projectionMeta: { coreMediaUrl: "https://films.example.org/ep01.mp4" },
+        },
+      }
+      const res = await handleMigrateIngestRequest(ingestRequest([withFilm], { laneLanguages }), env())
+      expect(res?.status).toBe(200)
+      const row = await t.pg.query<{ name: string; meta: string }>(
+        `SELECT name, meta FROM files WHERE project_id=$1 AND id=$2`,
+        [PROJECT, FILE],
+      )
+      expect(row.rows[0].name).toBe("Harbour · Episode 1")
+      expect(JSON.parse(row.rows[0].meta)).toMatchObject({
+        coreMediaUrl: "https://films.example.org/ep01.mp4",
+        declaredSourceLanguage: "eng",
+        declaredTargetLanguage: "fra",
+      })
+      // Someone links another film in Aquilla; the next migration run replays
+      // the same file.create and must not put the Codex film back.
+      await t.pg.query(
+        `UPDATE files SET meta = (meta::jsonb || '{"coreMediaUrl":"https://mine.example.org/cut.mp4"}')::text WHERE id=$1`,
+        [FILE],
+      )
+      await handleMigrateIngestRequest(ingestRequest([withFilm, cellCreate("s9", "cell-9", "x")], { laneLanguages }), env())
+      const after = await t.pg.query<{ meta: string }>(`SELECT meta FROM files WHERE id=$1`, [FILE])
+      expect(JSON.parse(after.rows[0].meta).coreMediaUrl).toBe("https://mine.example.org/cut.mp4")
+    })
   })
 })

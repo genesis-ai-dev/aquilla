@@ -1,0 +1,10 @@
+{
+  "extends": "nitro-ui-cli/tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      // Shared Aquilla code lives in the repo's own src/ (one copy for web, desktop and mobile).
+      "@/*": ["../src/*"]
+    }
+  },
+  "include": ["src"]
+}

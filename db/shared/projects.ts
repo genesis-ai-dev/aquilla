@@ -37,6 +37,16 @@ import {
   planLivingMemoryWrite,
   rowsToLivingMemoryEntries,
 } from "./living-memory-entries"
+import { TTS_SETTINGS_KEY } from "./tts-ops"
+import {
+  isUndefinedTableError,
+  mergeTtsSettings,
+  planTtsSave,
+  rowsToTts,
+  TTS_ROWS_SELECT,
+  ttsDocumentHoldsRows,
+  ttsRowStmts,
+} from "./tts-settings-rows"
 
 // ──────────────────────────────────────────────────────────────────────────
 // Create project
@@ -182,6 +192,28 @@ interface ProjectSettingsRow {
   /** AQU-2719: the `LIVING_MEMORY_SELECT` aggregate. Absent (not null) on any
    *  caller that does not select it, which reads as "fall back to the blob". */
   living_memory_entries?: unknown
+  /** AQU-2940: the two `TTS_ROWS_SELECT` aggregates. Absent on a caller that
+   *  does not select them, which reads as "the document is the whole value". */
+  tts_voices?: unknown
+  tts_entries?: unknown
+}
+
+/**
+ * What the write path needs beyond the response a reader gets (AQU-2940).
+ */
+export interface ProjectSettingsState extends ProjectSettingsResponse {
+  /**
+   * `ttsSettings` as the document holds it, before the rows are merged in. A
+   * save reads it to tell a project that has moved to rows (the document
+   * keeps only the skeleton) from one that has not (this save is its move).
+   */
+  storedTts: unknown
+  /**
+   * False when the voice tables are not there: a worker deployed before 0226
+   * was applied. A save then stores `ttsSettings` in the document as it
+   * always did, and the per-item route answers that it is not available.
+   */
+  ttsRowsAvailable: boolean
 }
 
 export interface ProjectSettingsResponse {
@@ -298,7 +330,9 @@ function validationProjectionStmts(
   ]
 }
 
-function rowToResponse(row: ProjectSettingsRow): ProjectSettingsResponse {
+function rowToResponse(
+  row: ProjectSettingsRow,
+): ProjectSettingsResponse & { storedTts: unknown } {
   let settings: Record<string, unknown> = {}
   try {
     const parsed = JSON.parse(row.settings)
@@ -325,65 +359,83 @@ function rowToResponse(row: ProjectSettingsRow): ProjectSettingsResponse {
   } else {
     settings = { ...settings, [LIVING_MEMORY_KEY]: merged }
   }
+  // AQU-2940: the voice library and the per-line maps of `ttsSettings` live
+  // in `project_tts_voices` / `project_tts_entries`. Put them back the same
+  // way: the rows first, then whatever the document still holds that they do
+  // not carry. With no rows `mergeTtsSettings` returns the stored value
+  // itself, so a project that has not moved reads exactly what is stored.
+  const storedTts = settings[TTS_SETTINGS_KEY]
+  const mergedTts = mergeTtsSettings(storedTts, rowsToTts(row.tts_voices, row.tts_entries))
+  if (mergedTts !== storedTts) settings = { ...settings, [TTS_SETTINGS_KEY]: mergedTts }
   return {
     projectId: row.project_id,
     settings: normalizeSettings(settings),
     version: row.version,
     updatedAt: row.updated_at,
     updatedBy: row.updated_by,
+    storedTts,
   }
 }
 
 const SETTINGS_COLUMNS = `ps.project_id, ps.settings, ps.version, ps.updated_at, ps.updated_by`
 
 /**
- * The settings row, with the living-memory entries (AQU-2719) alongside it.
+ * The settings row, with the collections that moved to rows alongside it: the
+ * living-memory entries (AQU-2719) and the voices and per-line voice data
+ * (AQU-2940).
  *
- * The aggregate rides along as a correlated subquery, so a project whose
- * entries moved to rows costs no extra round-trip — this runs on the write
- * path too, which loads settings up to three times per save.
+ * Each rides along as a correlated subquery, so a project whose collections
+ * moved costs no extra round-trip — this runs on the write path too, which
+ * loads settings up to three times per save.
  *
- * It falls back to the plain columns when the entries table is not there. No
- * reader may assume the rows exist, and that has to hold in SQL too: the
- * worker may be deployed before 0210 is applied (either order is allowed), and
+ * It falls back, one step at a time, when a table is not there. No reader may
+ * assume the rows exist, and that has to hold in SQL too: the worker may be
+ * deployed before a migration is applied (either order is allowed), and
  * several test harnesses build only the tables they need. The fallback is NOT
  * memoized and catches only "undefined table" — a transient error that got
- * remembered as "no table" would silently read a migrated project's entries as
+ * remembered as "no table" would silently read a migrated project's rows as
  * absent, which is the one failure worse than an error.
  */
 async function loadSettingsRow(
   db: AquillaDb,
   projectId: string,
-): Promise<ProjectSettingsRow | null> {
-  try {
-    return await db
+): Promise<{ row: ProjectSettingsRow | null; ttsRowsAvailable: boolean }> {
+  const read = (columns: string) =>
+    db
       .prepare(
-        `SELECT ${SETTINGS_COLUMNS}, ${LIVING_MEMORY_SELECT}
+        `SELECT ${columns}
            FROM project_settings ps
           WHERE ps.project_id = ?`,
       )
       .bind(projectId)
       .first<ProjectSettingsRow>()
-  } catch (err) {
-    if (!isUndefinedTableError(err)) throw err
-    console.warn("[living-memory] entries table absent; reading settings from the blob alone")
-    return await db
-      .prepare(
-        `SELECT ${SETTINGS_COLUMNS}
-           FROM project_settings ps
-          WHERE ps.project_id = ?`,
-      )
-      .bind(projectId)
-      .first<ProjectSettingsRow>()
+  // Most to least: both collections, then each alone, then the document only.
+  // "Each alone" matters for the voices: a database that has the voice tables
+  // must never be written as if it had none, whatever else it is missing.
+  const attempts: { columns: string; tts: boolean; warn?: string }[] = [
+    { columns: `${SETTINGS_COLUMNS}, ${LIVING_MEMORY_SELECT}, ${TTS_ROWS_SELECT}`, tts: true },
+    {
+      columns: `${SETTINGS_COLUMNS}, ${LIVING_MEMORY_SELECT}`,
+      tts: false,
+      warn: "[tts-settings] voice tables absent; reading ttsSettings from the document alone",
+    },
+    {
+      columns: `${SETTINGS_COLUMNS}, ${TTS_ROWS_SELECT}`,
+      tts: true,
+      warn: "[living-memory] entries table absent; reading living memory from the blob alone",
+    },
+  ]
+  for (const attempt of attempts) {
+    try {
+      const row = await read(attempt.columns)
+      if (attempt.warn) console.warn(attempt.warn)
+      return { row, ttsRowsAvailable: attempt.tts }
+    } catch (err) {
+      if (!isUndefinedTableError(err)) throw err
+    }
   }
-}
-
-/** Postgres 42P01, however the driver in use surfaces it. */
-function isUndefinedTableError(err: unknown): boolean {
-  const code = (err as { code?: unknown } | null)?.code
-  if (code === "42P01") return true
-  const message = err instanceof Error ? err.message : String(err)
-  return /relation .* does not exist/i.test(message)
+  console.warn("[project-settings] collection tables absent; reading settings from the document alone")
+  return { row: await read(SETTINGS_COLUMNS), ttsRowsAvailable: false }
 }
 
 /**
@@ -394,12 +446,26 @@ export async function loadProjectSettings(
   db: AquillaDb,
   projectId: string,
 ): Promise<ProjectSettingsResponse> {
-  const row = await loadSettingsRow(db, projectId)
+  const { storedTts, ttsRowsAvailable, ...response } = await loadProjectSettingsState(db, projectId)
+  void storedTts
+  void ttsRowsAvailable
+  return response
+}
+
+/**
+ * `loadProjectSettings`, plus what a writer of `ttsSettings` has to know
+ * about how it is stored (AQU-2940). Readers want `loadProjectSettings`.
+ */
+export async function loadProjectSettingsState(
+  db: AquillaDb,
+  projectId: string,
+): Promise<ProjectSettingsState> {
+  const { row, ttsRowsAvailable } = await loadSettingsRow(db, projectId)
 
   if (row) {
     const response = rowToResponse(row)
     response.lanes = await listProjectLanes(db, projectId)
-    return response
+    return { ...response, ttsRowsAvailable }
   }
 
   // No row yet — treat as empty defaults at version 0. We don't auto-create
@@ -411,6 +477,8 @@ export async function loadProjectSettings(
     updatedAt: null,
     updatedBy: null,
     lanes: await listProjectLanes(db, projectId),
+    storedTts: undefined,
+    ttsRowsAvailable,
   }
 }
 
@@ -528,7 +596,9 @@ export async function updateProjectSettingsShared(
   db: AquillaDb,
   input: UpdateProjectSettingsInput,
 ): Promise<UpdateProjectSettingsResult> {
-  const current = await loadProjectSettings(db, input.projectId)
+  // `current` is the plain response: it is handed back on a conflict, and the
+  // stored `ttsSettings` beside it has not been through the lane read wall.
+  const { storedTts, ttsRowsAvailable, ...current } = await loadProjectSettingsState(db, input.projectId)
 
   if (input.ifMatchVersion !== current.version) {
     return { status: "conflict", current }
@@ -566,9 +636,25 @@ export async function updateProjectSettingsShared(
     current.settings[LIVING_MEMORY_KEY],
     normalizedSettings[LIVING_MEMORY_KEY],
   )
-  const storedSettings = livingMemory.kind === "untouched"
+  let storedSettings = livingMemory.kind === "untouched"
     ? normalizedSettings
     : applyLivingMemoryBlobValue(normalizedSettings, livingMemory.blobValue)
+  // AQU-2940: the voices and the per-line maps of `ttsSettings` are stored as
+  // rows, and the document keeps the rest. This is also the move for a
+  // project whose document still holds them. A client echoes the whole value
+  // on every save of any setting, so the plan writes only the rows that
+  // differ from what was loaded: an unchanged echo writes none. With the
+  // voice tables absent the value is stored in the document as it always was.
+  const ttsPlan = ttsRowsAvailable
+    ? planTtsSave(
+        current.settings[TTS_SETTINGS_KEY],
+        normalizedSettings[TTS_SETTINGS_KEY],
+        ttsDocumentHoldsRows(storedTts),
+      )
+    : ({ kind: "untouched" } as const)
+  if (ttsPlan.kind === "rows") {
+    storedSettings = { ...storedSettings, [TTS_SETTINGS_KEY]: ttsPlan.document }
+  }
   // Whether the ROWS need rewriting is a separate question from what the blob
   // stores. The SPA's save echoes every key it did not touch, so an edit to
   // some other setting arrives carrying the same entries — and rewriting them
@@ -601,6 +687,16 @@ export async function updateProjectSettingsShared(
         SETTINGS_ROW_GUARD,
         [input.projectId, newVersion, newSettingsJson],
       )
+  // AQU-2940: and so do the voice rows, for the same reason.
+  const ttsStmts = ttsPlan.kind !== "rows"
+    ? []
+    : ttsRowStmts(
+        db,
+        input.projectId,
+        ttsPlan.changes,
+        SETTINGS_ROW_GUARD,
+        [input.projectId, newVersion, newSettingsJson],
+      )
   // AQU-2223: a settings write never creates a lane. Lanes are made by the
   // lane routes and by project create / import / migrate, from the languages
   // those callers are given — not from keys left in the blob.
@@ -622,6 +718,7 @@ export async function updateProjectSettingsShared(
         ))
       }
       stmts.push(...livingMemoryStmts)
+      stmts.push(...ttsStmts)
       await db.batch(stmts)
     } catch (err) {
       // Race: another request inserted between our load and insert. Re-read and
@@ -653,6 +750,7 @@ export async function updateProjectSettingsShared(
       ))
     }
     stmts.push(...livingMemoryStmts)
+    stmts.push(...ttsStmts)
     // H3: catch DB errors on the version-guarded UPDATE (e.g. a projection
     // statement failing) and return the discriminated `error` result rather than
     // letting the exception propagate uncaught. The caller (auth-worker route /

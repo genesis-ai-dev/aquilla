@@ -89,8 +89,3 @@ function subscribe(listener: () => void): () => void {
 export function useBibleDocumentViewPref(): BibleDocumentViewPref {
   return useSyncExternalStore(subscribe, peek, () => DEFAULTS)
 }
-
-/** Test helper: forget the cached snapshot so a fresh localStorage is read. */
-export function resetBibleDocumentViewPrefForTests(): void {
-  cached = undefined
-}

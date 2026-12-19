@@ -24,6 +24,9 @@ import { MakeSpeechPanel, type MakeSpeechLine, type MakeSpeechTextActions } from
 import { viewAfterClipLeaves, type RailView } from "./rail-view"
 import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { useElevenLabsKey } from "@/lib/audio/elevenlabs/key"
+import { isElevenLabsVoice, projectElevenLabsModel } from "@/lib/audio/elevenlabs/settings"
+import { ROLE } from "@/lib/frontier/roles"
+import { ElevenLabsProjectModel } from "./elevenlabs/ElevenLabsProjectModel"
 import { voiceBlocker, voiceUsableContext } from "@/lib/audio/voice-usable"
 import { useCustomVoiceStates } from "@/hooks/useCustomVoiceStatus"
 import { useTimelineSelection } from "@/lib/audio/timeline-selection"
@@ -115,6 +118,10 @@ export function VoiceSidebar({
   const [createRequest, setCreateRequest] = useState<{ mode: MakeVoiceMode; seq: number } | null>(null)
   const canEdit = canManageVoices(project.syncRole?.level ?? null, leadsManageVoices ?? project.projectLeadsManageVoices === true)
   const laneVoices = tts.voices
+  // AQU-2698: the project's ElevenLabs model, for whoever may change a
+  // project-wide voice setting, once the project has an ElevenLabs voice.
+  const showProjectModel = (project.syncRole?.level == null || project.syncRole.level >= ROLE.MAINTAINER)
+    && tts.allVoices.some(isElevenLabsVoice)
   // Every line selected on the timeline; the workspace only knows the primary one.
   const timelineSelection = useTimelineSelection()
   // Which voices can speak this lane's lines now; Make speech won't offer the rest.
@@ -198,6 +205,7 @@ export function VoiceSidebar({
         onSaveDelivery={saveDelivery}
         onLineState={makeSpeech.onLineState}
         blockerOf={blockerOf}
+        projectModelId={projectElevenLabsModel(tts.settings)}
         onBack={() => { makeSpeech.onClearPicked(); setView("cast") }}
       />,
     )
@@ -239,6 +247,7 @@ export function VoiceSidebar({
         onSaveDelivery={saveDelivery}
         onLineState={makeSpeech.onLineState}
         blockerOf={blockerOf}
+        projectModelId={projectElevenLabsModel(tts.settings)}
         onBack={() => setView("cast")}
       />,
     )
@@ -251,6 +260,9 @@ export function VoiceSidebar({
           <AudioLines data-icon="inline-start" />
           {t("audio.makeSpeech.title")}
         </Button>
+      )}
+      {showProjectModel && (
+        <ElevenLabsProjectModel settings={tts.settings} allVoices={tts.allVoices} onSaveSettings={tts.saveTts} />
       )}
       <div className="min-h-0 flex-1 overflow-hidden rounded-xl border bg-background">
         <div className="h-full w-full overflow-x-hidden">

@@ -2,9 +2,10 @@
 // key row only. Connected → one muted account line, then the voice grid; its
 // last card, "Clone a voice", swaps the grid for the clone step. A fresh clone
 // comes back to the grid selected, marked "Cloned", ready to Create. "Adjust"
-// (model, stability, speed) appears once a voice is picked.
+// (model and the voice's sliders) appears once a voice is picked. A new voice
+// stores no model of its own: it speaks with the project's (AQU-2698).
 import { useCallback, useEffect, useState } from "react"
-import { DEFAULT_ELEVENLABS_MODEL, elevenLabsSettingsOf } from "@/lib/audio/elevenlabs/settings"
+import { elevenLabsSettingsOf } from "@/lib/audio/elevenlabs/settings"
 import { CUSTOM_VOICE_CONSENT_VERSION } from "@/lib/audio/custom-voice"
 import type { CellData } from "@/hooks/useCells"
 import type { FrontierSession } from "@/lib/frontier/types"
@@ -27,13 +28,15 @@ export interface ElevenLabsVoiceFieldsProps {
   targetLanguage?: string
   /** Editing an existing voice: cloning is a new voice, so only "Use" shows. */
   editing?: boolean
+  /** AQU-2698: the project's ElevenLabs model, which a voice with none of its own speaks with. */
+  projectModelId?: string
   /** True while the clone step is showing: its own Clone button is the action,
    *  so the dialog hides Create voice until the clone comes back selected. */
   onCloningChange?: (cloning: boolean) => void
 }
 
 export function ElevenLabsVoiceFields({
-  draft, onChange, projectId, fileId, session, cells, targetLanguage, editing = false, onCloningChange,
+  draft, onChange, projectId, fileId, session, cells, targetLanguage, editing = false, projectModelId, onCloningChange,
 }: ElevenLabsVoiceFieldsProps) {
   const connection = useElevenLabsAccount({ projectId, fileId, session })
   const [source, setSource] = useState<"use" | "clone">("use")
@@ -52,7 +55,6 @@ export function ElevenLabsVoiceFields({
         voiceId: voice.id,
         voiceName: voice.name,
         category: voice.category,
-        modelId: ref?.modelId ?? DEFAULT_ELEVENLABS_MODEL,
       },
       // A different account voice is not the clone the consent was given for.
       ...(voice.id !== ref?.voiceId ? { elevenLabsClone: undefined } : {}),
@@ -73,7 +75,7 @@ export function ElevenLabsVoiceFields({
     setReloadToken((n) => n + 1)
     setSource("use")
     onChange({
-      elevenLabs: { ...(ref ?? {}), voiceId: row.id, voiceName: row.name, category: "cloned", modelId: ref?.modelId ?? DEFAULT_ELEVENLABS_MODEL },
+      elevenLabs: { ...(ref ?? {}), voiceId: row.id, voiceName: row.name, category: "cloned" },
       elevenLabsClone: {
         consentAttestedAt: result.attestedAt,
         consentAttestedBy: session?.username ?? "",
@@ -120,8 +122,12 @@ export function ElevenLabsVoiceFields({
           {ref?.voiceId && (
             <ElevenLabsVoiceTuning
               modelId={ref.modelId}
+              projectModelId={projectModelId}
               settings={elevenLabsSettingsOf(draft)}
-              onModelChange={(modelId) => onChange({ elevenLabs: { ...ref, modelId } })}
+              onModelChange={(modelId) => {
+                const { modelId: _own, ...rest } = ref
+                onChange({ elevenLabs: modelId ? { ...rest, modelId } : rest })
+              }}
               onSettingsChange={(settings) => onChange({ elevenLabs: { ...ref, settings } })}
               voiceId={ref.voiceId}
               projectId={projectId}

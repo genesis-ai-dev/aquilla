@@ -96,15 +96,15 @@ export function parseWebmFrameRate(bytes: Uint8Array): number | null {
   for (let i = 0; i + 4 < bytes.length; i++) {
     if (bytes[i] !== 0x23 || bytes[i + 1] !== 0xe3 || bytes[i + 2] !== 0x83) continue
     // EBML size: the leading 1 bit's position gives the length of the size.
-    const first = bytes[i + 3]!
+    const first = bytes[i + 3]
     let len = 1
     while (len <= 8 && !(first & (0x80 >> (len - 1)))) len++
     if (len > 8) continue
     let size = first & (0xff >> len)
-    for (let k = 1; k < len; k++) size = size * 256 + bytes[i + 3 + k]!
+    for (let k = 1; k < len; k++) size = size * 256 + bytes[i + 3 + k]
     if (size < 1 || size > 8 || i + 3 + len + size > bytes.length) continue
     let ns = 0
-    for (let k = 0; k < size; k++) ns = ns * 256 + bytes[i + 3 + len + k]!
+    for (let k = 0; k < size; k++) ns = ns * 256 + bytes[i + 3 + len + k]
     if (ns > 0) return 1e9 / ns
   }
   return null

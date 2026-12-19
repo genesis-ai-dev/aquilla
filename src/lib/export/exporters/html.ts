@@ -90,6 +90,13 @@ export interface HtmlExportOptions {
    *  Bible document's reading preview can follow the verse being edited.
    *  Off for downloads: the exported file stays as it was. */
   verseAnchors?: boolean
+  /** The page is shown inside the app (an iframe's srcdoc), not downloaded:
+   *  no "Exported from Aquilla" footer, and a base URL of its own. Without one
+   *  a srcdoc page resolves `#chapter` against the app's URL, so a click on the
+   *  chapter index navigates the frame away and leaves it blank. */
+  embedded?: boolean
+  /** Reading direction of the page; unset leaves it to the browser. */
+  dir?: "rtl"
 }
 
 /** The "back to the index" link a zip's book page carries (AQU-2183). */
@@ -210,9 +217,9 @@ export function buildHtmlPage(cells: readonly HtmlExportCell[], opts: HtmlExport
       )
     }
   }
-  parts.push(htmlExportFooter(opts, untranslated))
+  if (!opts.embedded) parts.push(htmlExportFooter(opts, untranslated))
 
-  return htmlPageShell({ title, lang: opts.lang, body: parts.join("\n") })
+  return htmlPageShell({ title, lang: opts.lang, dir: opts.dir, embedded: opts.embedded, body: parts.join("\n") })
 }
 
 /**
@@ -220,10 +227,10 @@ export function buildHtmlPage(cells: readonly HtmlExportCell[], opts: HtmlExport
  * Shared so a zip's index.html is the same page as the books beside it
  * (AQU-2183) — same stylesheet, same shell — rather than a second lookalike.
  */
-export function htmlPageShell(opts: { title: string; lang?: string | null; body: string }): string {
+export function htmlPageShell(opts: { title: string; lang?: string | null; dir?: "rtl"; embedded?: boolean; body: string }): string {
   const lang = isLanguageTag(opts.lang) ? ` lang="${escapeHtml(opts.lang)}"` : ""
   return (
-    `<!DOCTYPE html>\n<html${lang}>\n<head>\n<meta charset="utf-8">\n` +
+    `<!DOCTYPE html>\n<html${lang}${opts.dir ? ` dir="${opts.dir}"` : ""}>\n<head>\n<meta charset="utf-8">\n${opts.embedded ? `<base href="about:srcdoc">\n` : ""}` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">\n` +
     `<title>${escapeHtml(opts.title)}</title>\n<style>\n${CSS}\n</style>\n</head>\n<body>\n<main>\n` +
     opts.body +

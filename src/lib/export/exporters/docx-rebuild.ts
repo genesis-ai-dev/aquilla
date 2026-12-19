@@ -30,7 +30,7 @@
 
 import { isElement, type XmlElement } from "@/lib/parsers/xml-lite"
 import type { DocxPiece } from "@/lib/parsers/docx-structure"
-import { directRprChild, escapeXml, rPrWithMarks, textRunXml, type Mark } from "./docx-runs"
+import { directRprChild, escapeXml, rPrWithMarks, textRunXml, type Mark } from "./docx-runs-core"
 
 type Leaf = Exclude<DocxPiece, { kind: "container" }>
 type TextPiece = Extract<DocxPiece, { kind: "text" }>
@@ -78,6 +78,10 @@ export interface RebuildInput {
   writtenText?: string
   /** The base run look, "" for none. */
   baseRpr: string
+  /** Per character of `text`: the source highlighting element its highlight
+   *  is written with (the translation's n-th highlighted stretch takes the
+   *  source's n-th, so each keeps its colour); absent: yellow. */
+  highlightAt?: readonly (string | undefined)[]
   /** Applied to every run look of TRANSLATED text (not to unchanged stretches). */
   translatedLook?: (rPr: string) => string
   /** Per character: the source look to write it in, for a line with no
@@ -368,7 +372,7 @@ export function rebuildParagraphInner(input: RebuildInput): RebuildResult {
         continue
       }
       const next = Math.min(to, markers.find((m) => m.start > k)?.start ?? to, lineEnds[nextEnd]?.at ?? to, inline[nextInline]?.at ?? to)
-      stream += runsByLook(written, k, next, (i) => input.sourceLooks?.[i] ?? lookFor(input, input.marks[i] ?? new Set()))
+      stream += runsByLook(written, k, next, (i) => input.sourceLooks?.[i] ?? lookFor(input, input.marks[i] ?? new Set(), input.highlightAt?.[i]))
       k = next
     }
   }
@@ -411,7 +415,7 @@ export function rebuildParagraphInner(input: RebuildInput): RebuildResult {
 
 /** The mark kinds a translator can give words (bold, italic, underline,
  *  strike), as `Mark`s, that a run look turns on. */
-const KIND_OF: readonly [string, Mark][] = [["b", "b"], ["i", "i"], ["u", "u"], ["strike", "s"], ["dstrike", "s"]]
+const KIND_OF: readonly [string, Mark][] = [["b", "b"], ["i", "i"], ["u", "u"], ["strike", "s"], ["dstrike", "s"], ["highlight", "h"]]
 function kindsOf(rPr: string): Set<Mark> {
   const kinds = new Set<Mark>()
   for (const [name, kind] of KIND_OF) {
@@ -436,18 +440,18 @@ function lostLooksOf(
 ): string[] {
   const seen = lost.filter((l) => seenDifferently(l.look, input.baseRpr))
   const written = new Set<Mark>()
-  for (const set of input.marks) for (const mark of set) if (mark === "b" || mark === "i" || mark === "u" || mark === "s") written.add(mark)
+  for (const set of input.marks) for (const mark of set) if (mark === "b" || mark === "i" || mark === "u" || mark === "s" || mark === "h") written.add(mark)
   if (written.size === 0) return seen.map((l) => l.text)
   for (const kind of kindsOf(input.baseRpr)) written.add(kind)
   for (const match of matches.values()) for (const look of match.looks ?? []) for (const kind of kindsOf(look)) written.add(kind)
   return seen.filter((l) => [...kindsOf(l.look)].some((kind) => !written.has(kind))).map((l) => l.text)
 }
 
-function lookFor(input: RebuildInput, marks: ReadonlySet<Mark>): string {
+function lookFor(input: RebuildInput, marks: ReadonlySet<Mark>, highlightXml?: string): string {
   const key = markKey(marks)
   const look = key === ""
     ? input.baseRpr
-    : rPrWithMarks(input.baseRpr || null, marks)
+    : rPrWithMarks(input.baseRpr || null, marks, highlightXml)
   return input.translatedLook ? input.translatedLook(look) : look
 }
 

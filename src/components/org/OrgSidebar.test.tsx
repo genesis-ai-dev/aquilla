@@ -509,3 +509,20 @@ describe("OrgSidebar settings link — AQU-1338 ambiguous link purpose", () => {
     expect(screen.queryByRole("link", { name: "Settings" })).not.toBeInTheDocument()
   })
 })
+
+describe("OrgSidebar Files link — org-level files tree", () => {
+  it("shows Files below Projects for Maintainers and Owners and hides it for Contributors and Guests", async () => {
+    listMyOrgs.mockResolvedValue([{ id: 1, name: "Come and See", role: { level: 600, name: "maintainer" } }])
+    fetchAccessibleProjects.mockResolvedValue([])
+
+    const first = renderSidebar("/orgs/1")
+    const filesLink = await screen.findByRole("link", { name: "Files" })
+    expect(filesLink).toHaveAttribute("href", "/orgs/1/files")
+    first.unmount()
+
+    listMyOrgs.mockResolvedValue([{ id: 1, name: "Come and See", role: { level: 400, name: "contributor" } }])
+    renderSidebar("/orgs/1")
+    await screen.findByRole("link", { name: "Projects" })
+    expect(screen.queryByRole("link", { name: "Files" })).not.toBeInTheDocument()
+  })
+})

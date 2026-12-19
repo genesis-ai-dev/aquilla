@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/resizable"
 import { useIsLgUp } from "@/hooks/useIsLgUp"
 import { useAppFrame } from "@/hooks/useAppFrame"
+import { usePhoneTyping } from "@/hooks/usePhoneTyping"
 import { useAppShellTitlebar } from "@/hooks/useAppShellTitlebar"
 
 export { useIsLgUp } from "@/hooks/useIsLgUp"
@@ -198,7 +199,10 @@ export function AppShell({
   ) : null)
 
   const dockPanelRef = usePanelRef()
-  const [dockWidth] = useState(() => readStoredDockWidth(dockStorageKey, dockDefaultWidth))
+  // Changing defaultSize re-registers the panel and ends an active drag.
+  const [initialDockWidth] = useState(() => railCollapsed
+    ? DOCK_COLLAPSED_WIDTH
+    : readStoredDockWidth(dockStorageKey, dockDefaultWidth))
   /** The dock's last reported width, to tell a reopening clamp from a drag. */
   const snappedState = useRef<boolean | null>(null)
   const dockSizeRef = useRef<number | null>(null)
@@ -236,6 +240,13 @@ export function AppShell({
   // `html[data-app-frame]` while on screen: no document scroll, no title-bar band.
   useAppFrame()
 
+  // Phones, while a translation box has focus (keyboard up): the header, the
+  // file tabs and the status bar step aside and the frame fits the space
+  // above the keyboard (see the hook). Back as soon as the box loses focus
+  // or the keyboard closes.
+  const frameRef = useRef<HTMLDivElement | null>(null)
+  const phoneTyping = usePhoneTyping(frameRef)
+
   useEffect(() => {
     if (lgUp) setNavOpen(false)
   }, [lgUp])
@@ -253,11 +264,8 @@ export function AppShell({
       panel.resize(DOCK_COLLAPSED_WIDTH)
       return
     }
-    // A frame later: the panel's open limits (200–520 px) land after this
-    // effect, and until they do a resize is held to the rail's 48 px.
     const width = readStoredDockWidth(dockStorageKey, dockDefaultWidth)
-    const frame = requestAnimationFrame(() => dockPanelRef.current?.resize(width))
-    return () => cancelAnimationFrame(frame)
+    panel.resize(width)
   }, [railCollapsed, useDockResize, dockStorageKey, dockDefaultWidth, dockPanelRef, mobileNav])
 
   // Status / playback sit at the bottom of the MAIN column (not under `aside`)
@@ -270,7 +278,7 @@ export function AppShell({
           {main}
         </ErrorBoundary>
       </div>
-      {statusBar ? <div className="shrink-0">{statusBar}</div> : null}
+      {statusBar ? <div className={cn("shrink-0", phoneTyping && "hidden")}>{statusBar}</div> : null}
     </div>
   )
 
@@ -436,7 +444,7 @@ export function AppShell({
       <div
         data-slot="app-shell-header"
         {...headerProps}
-        className="flex h-[52px] min-h-[52px] shrink-0 items-center"
+        className={cn("flex h-[52px] min-h-[52px] shrink-0 items-center", phoneTyping && "hidden")}
       >
         {mobileNav ? (
           <div className="flex shrink-0 items-center pl-2" data-slot="app-shell-sidebar-trigger">
@@ -470,7 +478,7 @@ export function AppShell({
       </div>
       {aboveCard ? (
         <div className="mx-2 mb-2 flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="min-w-0 shrink-0 pb-1">{aboveCard}</div>
+          <div className={cn("min-w-0 shrink-0 pb-1", phoneTyping && "hidden")}>{aboveCard}</div>
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-background">
             {cardBody}
           </div>
@@ -491,13 +499,17 @@ export function AppShell({
   // card's main column (alongside any right aside) so they stay aligned with
   // the editor shell on both edges.
   return (
-    <div className="flex h-screen min-w-0 overflow-hidden bg-sidebar">
+    <div
+      ref={frameRef}
+      data-phone-typing={phoneTyping ? "" : undefined}
+      className={cn("flex h-screen min-w-0 overflow-hidden bg-sidebar", phoneTyping && "pt-2")}
+    >
       {useDockResize && !mobileNav ? (
         <ResizablePanelGroup orientation="horizontal" className="h-full w-full">
           <ResizablePanel
             id="shell-dock"
             panelRef={dockPanelRef}
-            defaultSize={railCollapsed ? DOCK_COLLAPSED_WIDTH : dockWidth}
+            defaultSize={initialDockWidth}
             collapsible
             collapsedSize={DOCK_COLLAPSED_WIDTH}
             minSize={DOCK_MIN_WIDTH}
@@ -508,7 +520,7 @@ export function AppShell({
               // minimum before the effect above restores the stored width.
               // That clamp is not a choice: storing it would reopen the panel
               // at 200 px every time.
-              const closed = size.inPixels <= DOCK_COLLAPSED_WIDTH
+              const closed = Math.round(size.inPixels) <= DOCK_COLLAPSED_WIDTH
               if (dockSizeRef.current !== null && closed !== Boolean(railCollapsed) && snappedState.current !== closed) {
                 snappedState.current = closed
                 onDockSnap?.(closed)

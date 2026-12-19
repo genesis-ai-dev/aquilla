@@ -106,11 +106,34 @@ export function resolveVoice(
 // (AQU-1941) and the size cap — applies to a character's entry unchanged, and
 // a client that predates this reads it as a line nobody has.
 
+/**
+ * Finds the voice a speaker name belongs to. A voice with exactly that name
+ * wins; otherwise names match without regard to case, the first voice winning
+ * a case-only clash (so "NARRATOR" finds the built-in "Narrator", library[0]).
+ * Exact first: a project migrated before case-blind matching already has its
+ * own "NARRATOR" voice, which someone may have set up, and its lines stay on it.
+ */
+export function voiceLookup(voices: readonly Voice[]): {
+  get(name: string): string | undefined
+  add(name: string, voiceId: string): void
+} {
+  const exact = new Map<string, string>()
+  const folded = new Map<string, string>()
+  const fold = (name: string) => name.trim().toLowerCase()
+  const add = (name: string, voiceId: string) => {
+    if (!exact.has(name.trim())) exact.set(name.trim(), voiceId)
+    if (!folded.has(fold(name))) folded.set(fold(name), voiceId)
+  }
+  for (const v of voices) add(v.name, v.id)
+  return { get: (name) => exact.get(name.trim()) ?? folded.get(fold(name)), add }
+}
+
 /** The key prefix that marks a whole character's entry in a cast map. */
 export const CHARACTER_CAST_PREFIX = "character:"
 
-/** The cast-map key for one character. Names are matched trimmed, exactly as
- *  the character sheet and `buildCastAdditions` match them. */
+/** The cast-map key for one character: the name trimmed, case kept. (Which
+ *  VOICE a character gets is matched without regard to case — see
+ *  `buildCastAdditions` — but the character's own entry is its name.) */
 export function characterCastKey(name: string): string {
   return CHARACTER_CAST_PREFIX + name.trim()
 }

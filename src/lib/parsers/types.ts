@@ -317,7 +317,8 @@ export interface ElevenLabsVoiceRef {
   voiceName?: string
   /** premade | cloned | generated | professional. */
   category?: string
-  /** TTS model; absent → eleven_multilingual_v2. */
+  /** TTS model this voice chose for itself; absent → the project's
+   *  (`ProjectTtsSettings.elevenLabsModel`, AQU-2698). */
   modelId?: string
   settings?: ElevenLabsVoiceSettings
 }
@@ -532,6 +533,12 @@ export interface ProjectTtsSettings {
    * (src/lib/audio/line-delivery.ts); never part of the text or an export.
    */
   lineDelivery?: Record<string, LineDelivery>
+  /**
+   * AQU-2698: the ElevenLabs model every ElevenLabs voice in this project
+   * speaks with, unless a voice names its own (`elevenLabs.modelId`). Absent:
+   * Multilingual v2, as before the project could choose.
+   */
+  elevenLabsModel?: string
 }
 
 /** One line's delivery over its voice's settings (AQU-2577). ElevenLabs voices only. */
@@ -1471,16 +1478,6 @@ export interface ProjectSnapshot {
   schemaVersion?: number  // NEW — omitted/1 = pre-M9, 2 = M9+
   files: SnapshotFile[]
   projectRecord: ProjectRecord
-}
-
-export interface VideoAttachment {
-  videoUrl?: string
-  videoLocalFileId?: string
-  videoFileName?: string
-  // Seconds to shift cue-space relative to raw video time. Example: if the
-  // video has 5s of intro before subtitles should start, set to 5 — a cue at
-  // "00:00:01" will display at video time 6s.
-  videoStartOffset?: number
 }
 
 export interface ProjectOrigin {

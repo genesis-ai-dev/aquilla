@@ -174,6 +174,9 @@ const OrgAccessPage = lazy(() =>
 const OrgAccessPersonPage = lazy(() =>
   import("@/pages/OrgAccessPersonPage").then((m) => ({ default: m.OrgAccessPersonPage })),
 )
+const OrgFilesPage = lazy(() =>
+  import("@/pages/OrgFilesPage").then((m) => ({ default: m.OrgFilesPage })),
+)
 // AQU-1958: org-wide comments view — the project Comments page's list across
 // every project in the org the caller can see.
 const OrgCommentsPage = lazy(() =>
@@ -550,6 +553,7 @@ function AppRoutes() {
           <Route index element={<OrgHomeRoute />} />
           <Route path="overview" element={<OrgOverview />} />
           <Route path="projects" element={<OrgProjectsPage />} />
+          <Route path="files" element={<OrgLazyRoute><OrgFilesPage /></OrgLazyRoute>} />
           <Route path="assigned" element={<OrgLazyRoute><AssignedToMe /></OrgLazyRoute>} />
           <Route path="archived" element={<OrgLazyRoute><ArchivedProjects /></OrgLazyRoute>} />
           <Route path="archived/files" element={<OrgLazyRoute><ArchivedProjects /></OrgLazyRoute>} />

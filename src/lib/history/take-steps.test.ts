@@ -390,6 +390,7 @@ describe("pieces the Station saved (AQU-2492, review round 2)", () => {
   const DONE = { kind: "done" }
   const CHANGED = { kind: "skipped", reason: "changed" }
   const S2: Take = { url: STN, trimStartMs: 1000, durationMs: 4200, pieceOf: "T", referenceAudioId: "P2" }
+  const live = (takes: Record<string, Take>, id: string) => (takes[id] && !takes[id].isDeleted ? takes[id] : null)
 
   beforeEach(async () => {
     resetHistoryForTests()
@@ -413,6 +414,44 @@ describe("pieces the Station saved (AQU-2492, review round 2)", () => {
     // Redo, oldest part first: the version back, then the old piece gone.
     expect(await h["take.add"].redo(stationAdd)).toEqual(DONE)
     expect(await h["take.remove"].redo(stationRemove)).toEqual(DONE)
+  })
+
+  // AQU-2541: carol approved bob's saved piece; bob undoes his Save. The
+  // version's half is skipped (her approval), so the old piece must not come
+  // back either: both would play the same stretch.
+  it("someone else approved the saved piece: the Undo of the Save leaves both halves, and nothing plays twice", async () => {
+    const { takes, ctx, h } = sequence({ T: { url: ORIG, trimEndMs: 1000, durationMs: 4000 }, P2: { url: ORIG, trimStartMs: 1000, durationMs: 4000, pieceOf: "T", isDeleted: true }, S2: { ...S2, validators: ["carol"] } })
+    ctx.approvedByOthers = (_c, id) => (live(takes, id)?.validators ?? []).find((v) => v !== "bob") ?? null
+    const skipped = { kind: "skipped", reason: "approved", by: "carol" }
+    // Newest part first, as the group runs them.
+    expect(await h["take.remove"].undo(stationRemove)).toEqual(skipped)
+    expect(await h["take.add"].undo(stationAdd)).toEqual(skipped)
+    expect(takes.P2.isDeleted).toBe(true)
+    expect(takes.S2.isDeleted).toBeFalsy()
+    expect(ctx.select).not.toHaveBeenCalled()
+  })
+
+  it("a whole take saved over is not held by an approval of the new one: the old take comes back beside it", async () => {
+    const { takes, ctx, h } = sequence({ W: { url: ORIG, isDeleted: true }, V: { url: STN, validators: ["carol"] } })
+    ctx.approvedByOthers = (_c, id) => (live(takes, id)?.validators ?? []).find((v) => v !== "bob") ?? null
+    const wholeRemove: TakeRemoveData = { cellId: "c1", audioId: "W", slot: "recording", wasSelected: true, selectedBefore: "W", replacedBy: "V" }
+    expect(await h["take.remove"].undo(wholeRemove)).toEqual(DONE)
+    expect(takes.W.isDeleted).toBe(false)
+  })
+
+  it("…and the Redo the same: someone else approved the old piece after the Undo, so neither half goes", async () => {
+    const { takes, ctx, h } = sequence({ T: { url: ORIG, trimEndMs: 1000, durationMs: 4000 }, P2: { url: ORIG, trimStartMs: 1000, durationMs: 4000, pieceOf: "T", validators: ["alice", "carol"] }, S2: { ...S2, isDeleted: true } })
+    ctx.approvedByOthers = (_c, id, except) => (live(takes, id)?.validators ?? []).find((v) => v !== "bob" && !except?.includes(v)) ?? null
+    const add = { ...stationAdd, replacesApprovedBy: ["alice"] }
+    const remove = { ...stationRemove, approvedBy: { P2: ["alice"] } }
+    const skipped = { kind: "skipped", reason: "approved", by: "carol" }
+    // Oldest part first, as the group redoes them.
+    expect(await h["take.add"].redo(add)).toEqual(skipped)
+    expect(await h["take.remove"].redo(remove)).toEqual(skipped)
+    expect(takes.S2.isDeleted).toBe(true)
+    // The approvals it had at the Save are not new.
+    takes.P2 = { ...takes.P2, validators: ["alice"] }
+    expect(await h["take.add"].redo(add)).toEqual(DONE)
   })
 
   // Review, round 2, item 1: dev cut; bob saved the second half over and then

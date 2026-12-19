@@ -126,6 +126,11 @@ export interface SubtitleCueRepair {
 export interface ParsedTextFileResult {
   name: string
   strings: TranslatableString[]
+  /** USFM 3-letter book code when the parsed text declares a known Bible book
+   *  (`\id RUT` → `"RUT"`). Persisted into `files.book_code` so single-file
+   *  USFM uploads match eBible/Paratext/Macula imports across the sidebar,
+   *  re-import matching, and whole-book batch actions. */
+  bookCode?: string
   /** Raw source text for round-trip-fidelity formats (USFM today). */
   rawSource?: string
   rawSourceFormat?: SourceArtifactFormat

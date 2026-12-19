@@ -42,6 +42,7 @@ import type { Env, Variables } from "../types"
 import { ROLE } from "../types"
 import { authMiddleware } from "../middleware/auth"
 import { resolveProjectRole } from "../services/project-permissions"
+import { resolveProjectWriteRole } from "../services/elevation-gate"
 import { enforceRateLimit, userRateLimitIdentifier } from "../../../db/shared/rate-limit"
 import { callJev } from "../lib/jev/client"
 import { JEV_MODEL } from "../../../src/lib/completion/seam-request"
@@ -72,6 +73,7 @@ import { admitPaidCall } from "../lib/billing/paid-call"
 import { getPlatformSettingsCached } from "../lib/platform-settings"
 import { openRouterExtras } from "../lib/llm-vendor"
 import { DEFAULT_LLM_MODEL_ID } from "../lib/model-defaults"
+import { projectChatModel } from "../lib/project-models"
 import type { Observation } from "../../../src/lib/smart-edits/suggest"
 import {
   logVendorTimeout,
@@ -247,7 +249,10 @@ aiSmartEdits.post("/suggest", authMiddleware, zValidator("json", suggestSchema),
 aiSmartEdits.post("/feedback", authMiddleware, zValidator("json", feedbackSchema), async (c) => {
   const input = c.req.valid("json")
   const user = c.get("user")
-  const role = await resolveProjectRole(c.env, user, input.projectId)
+  // OPS-64: a WRITE, even at a Viewer floor — a `dismiss` is counter-evidence
+  // the scorer reads, so this row steers what this project's translators are
+  // shown next. Platform power is stripped unless the session is elevated.
+  const role = await resolveProjectWriteRole(c, user, input.projectId)
   if (!role || role.level < ROLE.VIEWER) {
     return c.json({ error: "permission_denied", message: "Project access is required." }, 403)
   }
@@ -310,7 +315,10 @@ aiSmartEdits.post("/llm", authMiddleware, zValidator("json", llmSchema), async (
   const user = c.get("user")
   if (c.env.SMART_EDITS?.trim().toLowerCase() === "off") return c.json({ suggestions: [], disabled: true })
   // Spends credits and proposes changes: contributors and up.
-  const role = await resolveProjectRole(c.env, user, input.projectId)
+  // OPS-64: the credits are the PROJECT's org's (`orgId` below is read off the
+  // project, not the caller), so platform power is stripped unless the session
+  // is elevated — otherwise an operator spends a tenant's balance.
+  const role = await resolveProjectWriteRole(c, user, input.projectId)
   if (!role || role.level < ROLE.CONTRIBUTOR) {
     return c.json({ error: "permission_denied", message: "Contributor access is required." }, 403)
   }
@@ -318,7 +326,11 @@ aiSmartEdits.post("/llm", authMiddleware, zValidator("json", llmSchema), async (
 
   const db = c.env.AQUILLA_PG
   const settings = await getPlatformSettingsCached(c.env)
-  const model = settings.defaultLlmModel || c.env.DEFAULT_LLM_MODEL || DEFAULT_LLM_MODEL_ID
+  const model =
+    projectChatModel(settings, input.projectId) ||
+    settings.defaultLlmModel ||
+    c.env.DEFAULT_LLM_MODEL ||
+    DEFAULT_LLM_MODEL_ID
   const aiGuard = await runAiGuard(model, user.id, db, c.env)
   if (!aiGuard.ok) return c.json(aiGuard.body, aiGuard.status)
 

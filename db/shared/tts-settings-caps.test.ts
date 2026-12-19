@@ -4,10 +4,12 @@
 import { describe, it, expect } from 'vitest'
 import {
   MAX_TTS_CAST_ASSIGNMENTS,
+  MAX_TTS_LINE_ENTRIES,
   MAX_TTS_SETTINGS_BYTES,
   MAX_TTS_VOICES,
   measureTtsSettings,
   ttsSettingsCapProblem,
+  ttsSettingsGrowthProblem,
 } from './tts-settings-caps'
 
 const voices = (count: number) =>
@@ -74,11 +76,82 @@ describe('ttsSettingsCapProblem', () => {
     expect(ttsSettingsCapProblem(undefined)).toBeNull()
     expect(ttsSettingsCapProblem(null)).toBeNull()
     expect(ttsSettingsCapProblem('voices')).toBeNull()
-    expect(measureTtsSettings([])).toEqual({ voices: 0, assignments: 0, bytes: 0 })
+    expect(measureTtsSettings([])).toEqual({ voices: 0, assignments: 0, lineEntries: 0, bytes: 0 })
   })
 
   it('ignores a voices/castAssignments value of the wrong shape — that is a shape refusal, not a size one', () => {
     expect(measureTtsSettings({ voices: 'many', castAssignments: [] }))
       .toMatchObject({ voices: 0, assignments: 0 })
+  })
+})
+
+// AQU-2940: the cast and the per-line settings are rows, one per line. They
+// no longer count toward the size of the value, which is what locked a
+// project with 31,000 cast lines out of saving a voice. Their counts are
+// still limited, so a runaway writer is still stopped.
+describe('the size limit does not count what is stored as rows (AQU-2940)', () => {
+  const cellId = (i: number) => `0193a7c2-0000-7abc-8def-${String(i).padStart(12, '0')}`
+  const cast = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, i) => [cellId(i), 'v0']))
+
+  it('a 31,000-line cast is over 1 MB as JSON and is not over any limit', () => {
+    const value = {
+      voices: voices(40),
+      castAssignments: cast(31_000),
+      laneCastAssignments: { es: cast(2_000) },
+      lineDelivery: Object.fromEntries(Array.from({ length: 500 }, (_, i) => [cellId(i), { tags: ['whispers'] }])),
+    }
+    expect(JSON.stringify(value).length).toBeGreaterThan(MAX_TTS_SETTINGS_BYTES)
+    expect(ttsSettingsCapProblem(value)).toBeNull()
+    const size = measureTtsSettings(value)
+    expect(size.assignments).toBe(33_000)
+    expect(size.lineEntries).toBe(500)
+    expect(size.bytes).toBeLessThan(10_000)
+  })
+
+  it('an entry that cannot be a row stays in the document, and still counts toward its size', () => {
+    // A cast value that is not a voice id is kept where it was. If it did not
+    // count, the size limit could be walked around with malformed entries.
+    const value = { voices: voices(1), castAssignments: { c1: 'v0', c2: { blob: 'x'.repeat(MAX_TTS_SETTINGS_BYTES) } } }
+    const over = ttsSettingsCapProblem(value)
+    expect(over?.message).toContain(String(MAX_TTS_SETTINGS_BYTES))
+    expect(over?.size.assignments).toBe(2)
+  })
+
+  it('refuses one per-line entry over its own limit', () => {
+    const entries = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, i) => [`c${i}`, {}]))
+    expect(ttsSettingsCapProblem({ lineDelivery: entries(MAX_TTS_LINE_ENTRIES) })).toBeNull()
+    const over = ttsSettingsCapProblem({
+      lineDelivery: entries(MAX_TTS_LINE_ENTRIES),
+      characterResolutions: { 'c1 c2': {} },
+    })
+    expect(over?.size.lineEntries).toBe(MAX_TTS_LINE_ENTRIES + 1)
+    expect(over?.message).toContain(String(MAX_TTS_LINE_ENTRIES))
+  })
+})
+
+describe('ttsSettingsGrowthProblem: the limit for an edit to one item (AQU-2940)', () => {
+  const over = { voices: voices(MAX_TTS_VOICES + 5), castAssignments: { c1: 'v0' } }
+
+  it('refuses an edit that makes an over-limit part larger', () => {
+    const grown = { ...over, voices: [...over.voices, { id: 'one-more', name: 'One more' }] }
+    const problem = ttsSettingsGrowthProblem(over, grown)
+    expect(problem?.message).toContain(String(MAX_TTS_VOICES))
+    expect(problem?.size.voices).toBe(MAX_TTS_VOICES + 6)
+    // And the edit that first crosses a limit.
+    expect(ttsSettingsGrowthProblem({ voices: voices(MAX_TTS_VOICES) }, { voices: voices(MAX_TTS_VOICES + 1) })).not.toBeNull()
+  })
+
+  it('lets a project that is already over rename, delete, and edit its other parts', () => {
+    const renamed = { ...over, voices: over.voices.map((voice, i) => (i === 3 ? { ...voice, name: 'R' } : voice)) }
+    expect(ttsSettingsGrowthProblem(over, renamed)).toBeNull()
+    expect(ttsSettingsGrowthProblem(over, { ...over, voices: over.voices.slice(1) })).toBeNull()
+    // The cast is under its own limit, so it may grow while the voices are over theirs.
+    expect(ttsSettingsGrowthProblem(over, { ...over, castAssignments: { c1: 'v0', c2: 'v1' } })).toBeNull()
+  })
+
+  it('is null for an ordinary edit to an ordinary project', () => {
+    const before = { voices: voices(3), castAssignments: { c1: 'v0' } }
+    expect(ttsSettingsGrowthProblem(before, { ...before, voices: voices(4) })).toBeNull()
+    expect(ttsSettingsGrowthProblem(undefined, before)).toBeNull()
   })
 })

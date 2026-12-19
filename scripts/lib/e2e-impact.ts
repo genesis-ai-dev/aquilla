@@ -124,6 +124,13 @@ const DOMAIN_RULES: Array<{ source: RegExp; sentinels: string[] }> = [
     sentinels: ["e2e/specs/ai/completion.smoke.spec.ts"],
   },
   {
+    // AQU-2995: parallel passages are read and reused inside the editor, and
+    // what they write is an ordinary target commit — the import-and-edit
+    // journey, not collab.
+    source: /(?:sync-worker\/.*parallels|src\/(?:components|lib)\/parallels\/|src\/lib\/sync\/parallels-read)/i,
+    sentinels: ["e2e/specs/editor/import-and-edit.smoke.spec.ts"],
+  },
+  {
     source: /^(?:src\/(?:components|lib|pages)\/.*knowledge|auth-worker\/.*knowledge|db\/shared\/knowledge)/i,
     sentinels: ["e2e/specs/projects/project-settings.smoke.spec.ts"],
   },
@@ -162,11 +169,11 @@ const DOMAIN_RULES: Array<{ source: RegExp; sentinels: string[] }> = [
 ]
 
 const NON_RUNTIME = /^(?:docs\/|\.github\/|\.claude\/|\.agents\/|test-results|playwright-report|.*\.(?:md|mdx|txt|png|jpe?g|gif|svg|mp4|mov|csv))$/i
-// src/lib/sync/offline-gate/ is a Vitest harness (docs/RELEASE-RISK-GATES.md,
-// the offline-sync gate): its table, fakes and golden sit beside the test
-// file and nothing in the app imports them, so a change there is a unit-test
-// change, not a change to the sync journey.
-const UNIT_TEST = /(?:^|\/)(?:__tests__\/.*|[^/]+\.(?:test|spec)\.[cm]?[jt]sx?)$|^src\/lib\/sync\/offline-gate\//i
+// Gate harnesses and goldens (docs/RELEASE-RISK-GATES.md): their fixtures and
+// goldens sit beside the Vitest suites and nothing in the app or workers
+// imports them, so a change there is a unit-test change, not a runtime journey.
+const UNIT_TEST =
+  /(?:^|\/)(?:__tests__\/.*|[^/]+\.(?:test|spec)\.[cm]?[jt]sx?)$|^src\/lib\/sync\/offline-gate\/|^sync-worker\/replay-corpus\/|^(?:auth-worker|sync-worker)\/permission-matrix\//i
 const E2E_INFRA = /^(?:e2e\/(?:config|helpers|reporters)\/|scripts\/(?:e2e-|lib\/spawn-worker)|package\.json$|pnpm-lock\.yaml$|vite\.config|tsconfig)/i
 const PRODUCT_RUNTIME = /^(?:db\/postgres\/migrations\/0206_login_method_security\.sql$|plugins\/aquilla\/|db\/shared\/api-credentials|db\/postgres\/migrations\/.*mcp_oauth|src\/|auth-worker\/|sync-worker\/|packages\/|shared\/timeline-import|index\.html$|config\/pricing\/|db\/shared\/(?:billing|workspace-access)|db\/postgres\/migrations\/.*(?:workspace_(?:billing|checkout|subscription|plan_change|usage)|weekly_allowance|live_workspace_checkout))/
 

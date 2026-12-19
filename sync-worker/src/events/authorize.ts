@@ -4,7 +4,7 @@
 // module boundary so the type system AND lint together form a two-layer guard.
 
 import type { EventKind, EventClaims, RawEvent } from './types'
-import { requiredRoleFor, ROLE, roleLabel } from './role-policy'
+import { isServerOnlyKind, requiredRoleFor, ROLE, roleLabel } from './role-policy'
 import { verifyTokenForDoc, verifyTokenForProject, type SyncTokenClaims } from '../auth'
 import { resolveAssignmentAuthority } from './assignment-authority'
 import { isLockedTimingEvent, isUserInsertedCell, resolveTimingLocked } from './timing-authority'
@@ -428,6 +428,11 @@ export async function authorize<K extends EventKind>(
   // 2. Token must be present — unauthenticated client.
   if (!token) {
     return { ok: false, status: 401, reason: 'missing token' }
+  }
+  // 2a. Kinds only the server writes are refused for every caller, whatever
+  //     the token's role (role-policy.ts::SERVER_ONLY_KINDS).
+  if (isServerOnlyKind(raw.kind)) {
+    return { ok: false, status: 403, reason: `${raw.kind} is written by the server, not POST /events` }
   }
   // 3a. Project-scoped comment.* and term.* events use the sentinel
   //     '__project__' fileId. For these, we verify via verifyTokenForProject

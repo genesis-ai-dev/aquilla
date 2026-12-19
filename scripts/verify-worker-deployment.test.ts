@@ -2,13 +2,23 @@ import { describe, expect, it, vi } from "vitest"
 import { deploymentExpectation } from "./cloudflare-deployment-manifest.mjs"
 import { runVerifiedDeployment } from "./cloudflare-version-deploy.mjs"
 import {
+  isVersionNotFound,
   validateActiveDeployment,
   validateProductionDeployment,
   validateWorkerVersion,
+  verifyActiveDeployment,
   verifyWorkerVersion,
 } from "./verify-worker-deployment.mjs"
 
 const PRODUCTION_VERSION_ID = "def9652f-2843-4b94-bb52-b9d03a4cd25b"
+
+// What `wrangler versions view` printed for a version uploaded one second
+// earlier, in the production deploy of 2026-12-11.
+const VERSION_NOT_FOUND = new Error([
+  `pnpm exited with status 1: ✘ [ERROR] A request to the Cloudflare API (/accounts/account/workers/scripts/aquilla-identity/versions/${PRODUCTION_VERSION_ID}) failed.`,
+  "",
+  "  The requested Worker version could not be found, please check the ID being passed and try again. [code: 100146]",
+].join("\n"))
 
 function deployment(versionId = PRODUCTION_VERSION_ID) {
   return {
@@ -175,5 +185,93 @@ describe("Worker deployment verifier", () => {
       ]),
       expect.any(Object),
     )
+  })
+
+  it("asks again when Cloudflare cannot find a version it has just been handed", async () => {
+    const run = vi.fn()
+      .mockRejectedValueOnce(VERSION_NOT_FOUND)
+      .mockRejectedValueOnce(VERSION_NOT_FOUND)
+      .mockResolvedValue(JSON.stringify(identityVersion("development")))
+    const poll = vi.fn().mockResolvedValue(undefined)
+    const log = vi.fn()
+
+    await expect(
+      verifyWorkerVersion("identity", "development", PRODUCTION_VERSION_ID, { run, poll, log }),
+    ).resolves.toBe(PRODUCTION_VERSION_ID)
+
+    expect(run).toHaveBeenCalledTimes(3)
+    expect(poll.mock.calls).toEqual([[10_000], [10_000]])
+    expect(log).toHaveBeenCalledWith(expect.stringContaining(
+      `Cloudflare cannot find version ${PRODUCTION_VERSION_ID} yet (attempt 1 of 19)`,
+    ))
+  })
+
+  it("gives up on a version Cloudflare still cannot find after three minutes", async () => {
+    const run = vi.fn().mockRejectedValue(VERSION_NOT_FOUND)
+    const poll = vi.fn().mockResolvedValue(undefined)
+
+    await expect(
+      verifyWorkerVersion("identity", "development", PRODUCTION_VERSION_ID, { run, poll, log: vi.fn() }),
+    ).rejects.toThrow("[code: 100146]")
+
+    expect(run).toHaveBeenCalledTimes(19)
+    expect(poll.mock.calls.reduce((waited, [delay]) => waited + delay, 0)).toBe(180_000)
+  })
+
+  it("fails on the first answer for any other wrangler failure", async () => {
+    const failure = new Error("pnpm exited with status 1: ✘ [ERROR] Authentication error [code: 10000]")
+    const run = vi.fn().mockRejectedValue(failure)
+    const poll = vi.fn()
+
+    await expect(
+      verifyWorkerVersion("identity", "development", PRODUCTION_VERSION_ID, { run, poll, log: vi.fn() }),
+    ).rejects.toThrow("Authentication error")
+
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(poll).not.toHaveBeenCalled()
+    expect(isVersionNotFound(failure)).toBe(false)
+  })
+
+  it("does not wait on bindings that are wrong", async () => {
+    const run = vi.fn().mockResolvedValue(JSON.stringify(identityVersion("development")))
+    const poll = vi.fn()
+
+    await expect(
+      verifyWorkerVersion("identity", "production", PRODUCTION_VERSION_ID, { run, poll, log: vi.fn() }),
+    ).rejects.toThrow("ENVIRONMENT expected production, received development")
+
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(poll).not.toHaveBeenCalled()
+  })
+
+  it("rides out the same lag after promotion, and waits it out only once", async () => {
+    const versionReads = (run: ReturnType<typeof vi.fn>) =>
+      run.mock.calls.filter(([, args]) => (args as string[]).includes("view")).length
+    const statusReads = (run: ReturnType<typeof vi.fn>) =>
+      run.mock.calls.filter(([, args]) => (args as string[]).includes("status")).length
+    const poll = vi.fn().mockResolvedValue(undefined)
+
+    let misses = 2
+    const settling = vi.fn(async (_command: string, args: string[]) => {
+      if (args.includes("status")) return JSON.stringify(deployment())
+      if (misses > 0) {
+        misses -= 1
+        throw VERSION_NOT_FOUND
+      }
+      return JSON.stringify(identityVersion())
+    })
+    await expect(
+      verifyActiveDeployment("identity", "production", PRODUCTION_VERSION_ID, { run: settling, poll, log: vi.fn() }),
+    ).resolves.toBe(PRODUCTION_VERSION_ID)
+    expect([statusReads(settling), versionReads(settling)]).toEqual([1, 3])
+
+    const missing = vi.fn(async (_command: string, args: string[]) => {
+      if (args.includes("status")) return JSON.stringify(deployment())
+      throw VERSION_NOT_FOUND
+    })
+    await expect(
+      verifyActiveDeployment("identity", "production", PRODUCTION_VERSION_ID, { run: missing, poll, log: vi.fn() }),
+    ).rejects.toThrow("[code: 100146]")
+    expect([statusReads(missing), versionReads(missing)]).toEqual([1, 19])
   })
 })

@@ -209,6 +209,15 @@ export const audio = defineNamespace({
     "audio.playbackBar.playbackSpeed": "Playback speed",
     "audio.playbackBar.unmute": "Unmute",
     "audio.playbackBar.mute": "Mute",
+    // AQU-2434 (review, Nov 9): the speaker's tooltip, one whole sentence for
+    // each thing it can silence. It was the verb above with English words
+    // glued on after it, which no translation could reach. The two bare verbs
+    // above are no longer shown; they stay because the translated catalogs
+    // carry them.
+    "audio.playbackBar.mutePlayback": "Mute playback",
+    "audio.playbackBar.unmutePlayback": "Unmute playback",
+    "audio.playbackBar.muteFilmSound": "Mute the film's own sound",
+    "audio.playbackBar.unmuteFilmSound": "Unmute the film's own sound",
 
     // CombinedBoundaryEditor — split a multi-line "Voice together" clip.
     "audio.boundaryEditor.title": "Split the combined clip by line",
@@ -723,6 +732,9 @@ export const audio = defineNamespace({
     "audio.elevenLabs.pausePreviewAriaLabel": "Pause the preview of {name}",
     "audio.elevenLabs.selectVoiceAriaLabel": "Use {name}",
     "audio.elevenLabs.modelLabel": "Model",
+    "audio.elevenLabs.modelProject": "Project's model ({model})",
+    "audio.elevenLabs.projectModelLabel": "ElevenLabs model",
+    "audio.elevenLabs.projectModelHelp": "Every ElevenLabs voice in this project speaks with this model. A voice can choose its own under Adjust.",
     "audio.elevenLabs.modelMultilingualV2": "Most natural; best for long narration",
     "audio.elevenLabs.modelV4": "Most emotive; reads tags like [whispers]",
     "audio.elevenLabs.modelV3": "Expressive delivery; reads tags like [whispers]",
@@ -766,6 +778,8 @@ export const audio = defineNamespace({
     "audio.inspector.scopeVoice": "All {name} lines",
     "audio.inspector.expressiveness": "Expressiveness",
     "audio.inspector.closeness": "Stay close to voice",
+    "audio.inspector.characterVoice": "{name}'s voice",
+    "audio.inspector.characterVoiceNote": "Used whenever a line is changed into {name}'s voice. Regenerate to hear it on this line.",
     "audio.inspector.tags": "Tags on this line",
     "audio.inspector.otherTag": "Other…",
     "audio.inspector.otherTagAriaLabel": "A tag of your own",
@@ -1855,6 +1869,33 @@ export const audio = defineNamespace({
         description:
           "Tooltip and accessible name for the volume button when audio is " +
           "currently audible (pressing it mutes).",
+      },
+      "audio.playbackBar.mutePlayback": {
+        description:
+          "Tooltip and accessible name for the playback bar's speaker button " +
+          "while the sound is on, on a file whose recordings are what is " +
+          "playing: pressing it silences all of the playback. Verb plus " +
+          "what goes quiet, as one sentence.",
+      },
+      "audio.playbackBar.unmutePlayback": {
+        description:
+          "The opposite of audio.playbackBar.mutePlayback: the same speaker " +
+          "button while the playback is silent, so pressing it brings the " +
+          "sound back.",
+      },
+      "audio.playbackBar.muteFilmSound": {
+        description:
+          "Tooltip and accessible name for the playback bar's speaker button " +
+          "while the sound is on, on a file with a film: pressing it silences " +
+          "only the sound that came with the film (its original soundtrack), " +
+          "not the recordings playing over the picture. Verb plus what goes " +
+          "quiet, as one sentence.",
+      },
+      "audio.playbackBar.unmuteFilmSound": {
+        description:
+          "The opposite of audio.playbackBar.muteFilmSound: the same speaker " +
+          "button while the film's original soundtrack is silent, so pressing " +
+          "it brings that sound back.",
       },
       "audio.boundaryEditor.title": {
         description:
@@ -3395,6 +3436,18 @@ export const audio = defineNamespace({
       "audio.inspector.closeness": {
         description: "Label of a slider in the clip inspector: how closely the speech sticks to the original voice (ElevenLabs 'similarity').",
       },
+      "audio.inspector.characterVoice": {
+        description: "Section title in the clip inspector, shown for a take that was changed into a character's voice: the sliders under it tune that character's voice.",
+        placeholders: {
+          "name": "The character voice's name in the project, e.g. 'Chip'.",
+        },
+      },
+      "audio.inspector.characterVoiceNote": {
+        description: "Note under the character voice's sliders in the clip inspector. 'Regenerate' is the button below that speaks the line again; match its translation.",
+        placeholders: {
+          "name": "The character voice's name in the project, e.g. 'Chip'.",
+        },
+      },
       "audio.inspector.tags": {
         description: "Label above the row of tag chips in the clip inspector. A tag is a delivery direction such as 'whispers' or 'sighs' that the voice performs; it is not part of the translation.",
       },
@@ -3710,6 +3763,18 @@ export const audio = defineNamespace({
       },
       "audio.elevenLabs.modelLabel": {
         description: "Label of the select choosing which ElevenLabs speech model reads the lines.",
+      },
+      "audio.elevenLabs.modelProject": {
+        description: "First option of a voice's model select: the voice has no model of its own and speaks with the one chosen for the whole project.",
+        placeholders: {
+          "model": "The project's ElevenLabs model, by product name, e.g. 'Eleven v3'. Not translated.",
+        },
+      },
+      "audio.elevenLabs.projectModelLabel": {
+        description: "Label of the select in the Voices panel that chooses one ElevenLabs speech model for the whole project. 'ElevenLabs' is a product name.",
+      },
+      "audio.elevenLabs.projectModelHelp": {
+        description: "Help line under the project's ElevenLabs model select. 'Adjust' is the name of the button in a voice's settings that opens its own model and sliders; match its translation.",
       },
       "audio.elevenLabs.modelMultilingualV2": {
         description: "One-line description under the 'Multilingual v2' model option (product name, not translated).",

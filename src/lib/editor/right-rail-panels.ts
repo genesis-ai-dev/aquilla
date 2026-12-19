@@ -43,10 +43,17 @@ export interface RightRailInputs {
   documentPreviewAvailable: boolean
   /** Persisted per-project open flag for the document preview. */
   documentPreviewOpen: boolean
+  /**
+   * AQU-2995: the center surface is the editor's text view on any file. The
+   * Parallels panel compares source text, so it needs no scripture structure.
+   */
+  parallelsAvailable: boolean
+  /** Persisted per-project open flag for the Parallels panel. */
+  parallelsOpen: boolean
 }
 
 /** One of the side panels the rail switches between. */
-export type RightRailPanel = "bibles" | "resources" | "people" | "preview"
+export type RightRailPanel = "parallels" | "bibles" | "resources" | "people" | "preview"
 
 export interface RightRailSurfaces {
   /**
@@ -78,8 +85,11 @@ export function computeRightRailSurfaces({
   whosWhoOpen,
   documentPreviewAvailable,
   documentPreviewOpen,
+  parallelsAvailable,
+  parallelsOpen,
 }: RightRailInputs): RightRailSurfaces {
   const tabs: RightRailPanel[] = []
+  if (parallelsAvailable) tabs.push("parallels")
   if (inScriptureEditor) {
     tabs.push("bibles")
     // AQU-461: Verse Resources also needs the project's Bible-resources gate.
@@ -89,6 +99,7 @@ export function computeRightRailSurfaces({
   }
   if (documentPreviewAvailable) tabs.push("preview")
   const open: Record<RightRailPanel, boolean> = {
+    parallels: parallelsOpen,
     bibles: parallelBiblesOpen,
     resources: verseResourcesOpen,
     people: whosWhoOpen,

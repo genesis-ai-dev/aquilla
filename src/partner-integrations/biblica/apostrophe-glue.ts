@@ -33,7 +33,11 @@
 
 import type { IdmlFormatMetadataV2 } from "@aquilla/idml-roundtrip"
 import { isStructuralApostropheContent, isStructuralApostropheSegment } from "./note-rules"
-import { parseInertHtml } from "@/lib/richtext/inert-html"
+import {
+  isSingleProtectedParagraph,
+  readProtectedIdmlSlots,
+  replaceProtectedIdmlSlotTexts,
+} from "@/lib/idml/protected-html-core"
 
 /** Cell metadata bucket written by the Biblica study-notes importer. */
 interface BiblicaCellMetadata {
@@ -102,13 +106,11 @@ export function biblicaApostropheGlueSlots(
   metadata: IdmlFormatMetadataV2,
 ): ReadonlySet<number> {
   const glue = new Set<number>()
-  if (typeof document === "undefined") return glue
-  const container = parseInertHtml(sourceHtml)
+  const slots = readProtectedIdmlSlots(sourceHtml)
   for (const index of metadata.editableSlotIndexes) {
-    const slot = container.querySelector<HTMLElement>(`span[data-idml-slot="${index}"]`)
+    const slot = slots.get(index)
     if (!slot) continue
-    const characterStyle = slot.getAttribute("data-idml-character-style") ?? undefined
-    if (isStructuralApostropheSegment(slot.textContent ?? "", characterStyle)) glue.add(index)
+    if (isStructuralApostropheSegment(slot.text, slot.characterStyle)) glue.add(index)
   }
   return glue
 }
@@ -127,21 +129,16 @@ export function clearBiblicaApostropheGlue(
   targetHtml: string,
   metadata: IdmlFormatMetadataV2,
 ): string {
-  if (!isBiblicaGlueEligibleCell(cellMetadata) || typeof document === "undefined") return targetHtml
+  if (!isBiblicaGlueEligibleCell(cellMetadata)) return targetHtml
   const glue = biblicaApostropheGlueSlots(sourceHtml, metadata)
-  if (glue.size === 0) return targetHtml
+  if (glue.size === 0 || !isSingleProtectedParagraph(targetHtml)) return targetHtml
 
-  const container = parseInertHtml(targetHtml)
-  const paragraph = container.firstElementChild
-  if (!(paragraph instanceof HTMLParagraphElement) || container.children.length !== 1) {
-    return targetHtml
-  }
-  let changed = false
+  const targetSlots = readProtectedIdmlSlots(targetHtml)
+  const replacements = new Map<number, string>()
   for (const index of glue) {
-    const slot = paragraph.querySelector<HTMLElement>(`span[data-idml-slot="${index}"]`)
-    if (!slot || !isStructuralApostropheContent(slot.textContent ?? "")) continue
-    slot.replaceChildren()
-    changed = true
+    const slot = targetSlots.get(index)
+    if (!slot || !isStructuralApostropheContent(slot.text)) continue
+    replacements.set(index, "")
   }
-  return changed ? paragraph.outerHTML : targetHtml
+  return replaceProtectedIdmlSlotTexts(targetHtml, replacements)
 }

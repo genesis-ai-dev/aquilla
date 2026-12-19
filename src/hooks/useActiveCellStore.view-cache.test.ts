@@ -134,10 +134,21 @@ describe("CellStore view cache (AQU-1104)", () => {
     const first = store.getFileProgressSnapshot()!
     const navigation = store.getNavigationIndex()
     const rebuild = vi.spyOn(store as unknown as { computeDerivedIndexes(): void }, "computeDerivedIndexes")
+    const view = store.getCellView("a")
+    const version = store.getCellVersion("a")
+    const cellListener = vi.fn()
+    store.subscribeCell("a", cellListener)
+    // The delta re-delivers rows the store already holds (a tab return after
+    // this tab's own commits): the cell is not bumped and its row not woken.
     store.replaceRows([{ ...source }, { ...target }], { changedCellIds: ["a"], maxServerSeq: 2 })
     expect(store.getFileProgressSnapshot()).toEqual({ ...first, revision: 2 })
     expect(store.getNavigationIndex()).toBe(navigation)
     expect(rebuild).not.toHaveBeenCalled()
+    expect(store.getCellVersion("a")).toBe(version)
+    expect(store.getCellView("a")).toBe(view)
+    expect(cellListener).not.toHaveBeenCalled()
+    expect(store.toRows()).toEqual([source, target])
+    expect(store.toRows()[0]).toBe(source)
     store.replaceRows([source, { ...target, value: "" }], { changedCellIds: ["a"], maxServerSeq: 3 })
     expect(store.getFileProgressSnapshot()?.file.filledCount).toBe(0)
     expect(rebuild).toHaveBeenCalledTimes(1)

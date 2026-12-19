@@ -60,6 +60,7 @@ import {
   type MilestoneProgressView,
 } from "@/lib/progress/milestone-progress-view"
 import { deliversView, type LaneDelivers } from "@/lib/lanes/lane-delivers"
+import { useStableValue } from "@/hooks/useStableValue"
 
 /** AQU-2110: the figures a row carries, and the per-file choice of which to show. */
 export type { MilestoneProgress, MilestoneProgressView }
@@ -121,6 +122,16 @@ const ROW_ACTION_LABEL: Record<MilestoneRowAction, MessageKey> = {
 }
 
 /** What a row's edit control offers — none for book headings. */
+/** Equal for everything Base UI reads off the selected row: its key and its label. */
+function sameSelectedRow(a: NavigationRow | null, b: NavigationRow | null): boolean {
+  return a !== null && b !== null
+    && a.key === b.key
+    && a.bookHeader === b.bookHeader
+    && a.named === b.named
+    && a.milestone.label === b.milestone.label
+    && a.subsection?.label === b.subsection?.label
+}
+
 function rowActionsFor(row: NavigationRow): readonly MilestoneRowAction[] {
   if (row.bookHeader) return []
   return row.subsection
@@ -870,7 +881,11 @@ export function MilestoneNavigator({
   const activeRowKey = activeSubsection && active?.key === expandedKey
     ? activeSubsection.key
     : active?.key ?? ""
-  const activeRow = rows.find((row) => row.key === activeRowKey) ?? null
+  // `items` is rebuilt whenever a progress count moves. Base UI copies `value`
+  // into its store in a layout effect keyed on identity, so a new-but-equal
+  // row re-renders the trigger in a commit of its own (PERF-BACKLOG item 41).
+  // Base UI reads the value only through `key` and `itemToStringLabel`.
+  const activeRow = useStableValue(rows.find((row) => row.key === activeRowKey) ?? null, sameSelectedRow)
 
   const activeSummary = activeSubsection ? `(${activeSubsection.label})` : active?.description ?? ""
 

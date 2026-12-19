@@ -11,8 +11,10 @@ const REBUILD_DELAY_MS = 350
 
 export type DocumentPreviewState =
   | { status: "loading" }
-  /** "forbidden": this person's role may not export. "missing": the server
-   *  holds no original for this file, so there is nothing to draw. */
+  /** "forbidden": this person may not read this file in this lane (AQU-2930 —
+   *  NOT "may not export": the preview is not gated on the export floor).
+   *  "missing": the server holds no original for this file, so there is
+   *  nothing to draw. */
   | { status: "forbidden" | "missing" | "error" }
   /** `updating`: these bytes are older than the cells; newer ones are on the way.
    *  `behind`: the export refused the cells as they are now, so these bytes
@@ -57,7 +59,10 @@ export function useDocumentPreview(args: {
     void (async () => {
       try {
         const [original, removed] = await Promise.all([
-          fetchSourceSidecar({ projectId, fileId, getToken, ...(lane ? { targetLang: lane } : {}) }),
+          // AQU-2930: `preview: true` reads the preview path, which is gated on
+          // read access to the file rather than on the org's export floor — the
+          // panel is for everyone who can open the file, exporters or not.
+          fetchSourceSidecar({ projectId, fileId, getToken, preview: true, ...(lane ? { targetLang: lane } : {}) }),
           fetchRemovedCells({ projectId, fileId, getToken }),
         ])
         if (!cancelled) setLoaded({ key, outcome: "ready", original, removed })

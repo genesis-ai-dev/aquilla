@@ -1,7 +1,8 @@
 import { GoogleLoginButton } from "@/components/auth/GoogleLoginButton"
 import { useForm } from "@tanstack/react-form"
 import { z } from "zod"
-import { useNavigate, useSearchParams, useLocation, Navigate, Link } from "react-router-dom"
+import { useNavigate, useSearchParams, useLocation, Link } from "react-router-dom"
+import { AuthRedirect } from "@/components/auth/AuthRedirect"
 import { Button } from "@/components/ui/button"
 import { AuthPage, AuthPanel } from "@/components/auth/AuthPage"
 import { CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -17,7 +18,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { useFrontierSession } from "@/hooks/useFrontierSession"
 import { FrontierAuthError, isJwtExpired } from "@/lib/frontier/auth"
 import { onboardingForBillingNext } from "@/lib/billing/intent"
-import { safeLoginNext } from "@/lib/navigation/login-path"
+import { navigateAfterAuth, safeLoginNext } from "@/lib/navigation/login-path"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { THIS_COMPUTER_PATH } from "@/components/this-computer/routes"
 import { FrontierForgotPasswordForm } from "@/components/git-import/FrontierForgotPasswordForm"
@@ -66,7 +67,7 @@ export function Login() {
         await login(value.username, value.password, {
           onMigrationRequired: () => setIsMigrating(true),
         })
-        navigate(next, { replace: true })
+        navigateAfterAuth(navigate, next)
       } catch (err) {
         setSubmitError(err instanceof FrontierAuthError ? err.message : t("auth.login.failed"))
       }
@@ -82,7 +83,7 @@ export function Login() {
   }
 
   if (alreadySignedIn && !forceLogin) {
-    return <Navigate to={next} replace />
+    return <AuthRedirect to={next} />
   }
 
   return (

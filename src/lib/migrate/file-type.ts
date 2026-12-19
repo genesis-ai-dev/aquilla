@@ -30,6 +30,7 @@
 // `legacyBookCodeFor`.
 import type { CodexNotebookFile } from "../codex-editor/types"
 import type { FileType } from "../parsers/types"
+import { youTubeVideoId } from "../video/youtube"
 
 /** The Aquilla types a Codex notebook can resolve to. Never `idml` (see above). */
 export type LegacyFileType = Extract<
@@ -172,4 +173,44 @@ export function legacyFileTypeFor(meta: LegacyCodexFileMeta | undefined): Legacy
   }
   const ext = fileExtensionOf(meta.originalFileName) ?? fileExtensionOf(meta.originalName)
   return ext ? FILE_TYPES_BY_EXT.get(ext) : undefined
+}
+
+const TIME_ORDERED_TYPES: ReadonlySet<string> = new Set<SubtitleFileType>(["vtt", "srt", "sbv"])
+
+function isYouTubeHost(host: string): boolean {
+  const h = host.toLowerCase()
+  return h === "youtu.be" || h === "youtube.com" || h.endsWith(".youtube.com")
+    || h === "youtube-nocookie.com" || h.endsWith(".youtube-nocookie.com")
+}
+
+/**
+ * The film a migrated file links to, the way a native file does
+ * (`files.meta.coreMediaUrl`, written by `file.video.set`), or undefined.
+ *
+ * Codex keeps a subtitle notebook's picture in `metadata.videoUrl`. Only a
+ * time-ordered file (VTT, SRT, SBV) gets it, and only when the link is an
+ * http(s) address the video pane can stream straight away, which is what the
+ * app's own "link a video" accepts. Two kinds stay in `meta.legacyCodex` only:
+ *   - YouTube links. Codex plays them through YouTube's player; Aquilla's
+ *     linked YouTube picture is a separate path whose sound cannot be read
+ *     into rows, so they are not carried over as the file's film.
+ *   - Paths inside the Codex project (`.project/attachments/files/...`). The
+ *     bytes live in the project's Git LFS store and have to be uploaded before
+ *     anything can play them; the migration does not upload films.
+ */
+export function migratedFilmUrl(
+  meta: LegacyCodexFileMeta | undefined,
+  fileType: string,
+): string | undefined {
+  const raw = meta?.videoUrl
+  if (!raw || !TIME_ORDERED_TYPES.has(fileType)) return undefined
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return undefined
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return undefined
+  if (isYouTubeHost(url.hostname) || youTubeVideoId(raw) !== null) return undefined
+  return raw
 }

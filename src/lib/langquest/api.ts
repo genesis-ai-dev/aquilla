@@ -1,7 +1,7 @@
 /**
  * Client for the LangQuest link API (auth-worker /api/v2/langquest/*) — the
  * same fetch/auth style as src/lib/airtable/api.ts. The browser sends the
- * pasted token once (inspect, link) and never sees it again: every LangQuest
+ * pasted token once (connect, link) and never sees it again: every LangQuest
  * read after that goes through the project's link on the server.
  */
 
@@ -10,7 +10,6 @@ import type {
   KnownPassage,
   LangQuestChange,
   LangQuestConnection,
-  LangQuestInspection,
   LangQuestLanguage,
   LangQuestLink,
   LangQuestPassage,
@@ -57,9 +56,6 @@ async function call<T>(jwt: string, path: string, init: RequestInit = {}): Promi
 }
 
 const project = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`
-
-export const inspectLangQuestToken = (jwt: string, token: string) =>
-  call<LangQuestInspection>(jwt, "/inspect", { method: "POST", body: JSON.stringify({ token }) })
 
 export const fetchLangQuestLink = async (jwt: string, projectId: string) =>
   (await call<{ link: LangQuestLink | null }>(jwt, `${project(projectId)}/link`)).link

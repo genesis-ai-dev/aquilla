@@ -31,8 +31,10 @@ psql "$E2E_PG_ADMIN_URL" -Atc "SELECT 1 FROM pg_database WHERE datname = 'aquill
   || psql "$E2E_PG_ADMIN_URL" -c "CREATE DATABASE aquilla_dev OWNER aquilla" >&2
 
 [ -d node_modules ] || pnpm i --frozen-lockfile >&2
+# The two workers install with pnpm, as .github/workflows/ci.yml does. Their
+# package-lock.json is not what CI installs from and can lag pnpm-lock.yaml.
 for worker in sync-worker auth-worker; do
-  [ -d "$worker/node_modules" ] || (cd "$worker" && npm ci --no-audit --no-fund >&2)
+  [ -d "$worker/node_modules" ] || (cd "$worker" && pnpm install --frozen-lockfile >&2)
 done
 
 mkdir -p .perf

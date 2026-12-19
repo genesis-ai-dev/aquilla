@@ -16,6 +16,8 @@ export function AdminAuthenticator({ jwt }: { jwt: string }) {
 function Authenticator({ jwt }: { jwt: string }) {
   const [status, setStatus] = useState<{
     enabled: boolean
+    accountLinked?: boolean
+    availableAccountGeneration?: string
     configured: boolean
   } | null>(null)
   const [setup, setSetup] = useState<{ secret: string; qr: string } | null>(
@@ -86,6 +88,18 @@ function Authenticator({ jwt }: { jwt: string }) {
             : "Authenticator app setup is currently unavailable. Please contact the Aquilla team."}
           {" "}You can still use your existing verification method.
         </p>
+      ) : status.accountLinked ? (
+        <p>
+          Your account authenticator verifies admin actions. Manage it in
+          account security settings.
+        </p>
+      ) : status.availableAccountGeneration ? (
+        <AdminElevationGate
+          jwt={jwt}
+          email={null}
+          compact
+          onElevated={() => window.location.reload()}
+        />
       ) : status.enabled ? (
         <>
           {!removing ? (

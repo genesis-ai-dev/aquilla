@@ -951,6 +951,8 @@ export const org = defineNamespace({
     // that read like the project's roster, while the card only ever lists
     // open assignments. The roster is the Members card below it.
     "org.projectOverview.teamAssignmentsTitle": "Team assignments",
+    // A failed read must not look like an empty list. Paired with common.retry.
+    "org.projectOverview.teamAssignmentsLoadError": "Couldn't load team assignments.",
     "org.projectOverview.noOpenAssignments": "No open assignments in this project yet.",
     // AQU-2479: under that empty state, so "no assignments" is never read as
     // "no team". Opens the Members card, which is the actual roster.
@@ -1731,6 +1733,14 @@ export const org = defineNamespace({
     "org.switcher.guestRole": "Guest",
     // Tag on the caller's own personal workspace row (pinned first; replaces the Owner role).
     "org.switcher.personalWorkspace": "Personal",
+    // AQU-2886: pinning an organization to the top of the switcher. The two
+    // commands are a right-click menu item and the accessible name of the pin
+    // control on the row; the group label heads the pinned section.
+    "org.switcher.pinToTop": "Pin to top",
+    "org.switcher.unpin": "Unpin",
+    "org.switcher.pinnedGroupLabel": "Pinned",
+    "org.switcher.pinAriaLabel": "Pin {org} to the top",
+    "org.switcher.unpinAriaLabel": "Unpin {org}",
     // Platform-admin chip on viaPlatformAdmin rows → org.orgSidebar.admin (identical text)
     // "All projects" → org.switcher.allProjects (identical text)
     // "Retry loading organizations" aria-label → org.switcher.retryOrganizationsAriaLabel (identical text)
@@ -1842,8 +1852,13 @@ export const org = defineNamespace({
     // setting that counts more cells, a line added, an edit that un-validated
     // one. It stays done (that is a person's call); this says what came back.
     "org.projectOverview.plan.markedDoneWithWork": "Marked done \u00b7 {work}",
-    "org.projectOverview.plan.doneBelowFullNudge":
-      "Validated is at {validated}%. Marking done records your judgment, not the numbers — the bars stay visible beside the mark.",
+    // AQU-2498 (review, Nov 9): the same pause, naming the half that is short.
+    "org.projectOverview.plan.doneShortText":
+      "Text validated is at {validated}%. Marking done records your judgment, not the numbers — the bars stay visible beside the mark.",
+    "org.projectOverview.plan.doneShortAudio":
+      "Audio validated is at {validated}%. Marking done records your judgment, not the numbers — the bars stay visible beside the mark.",
+    "org.projectOverview.plan.doneShortBoth":
+      "Text validated is at {text}%, audio at {audio}%. Marking done records your judgment, not the numbers — the bars stay visible beside the mark.",
     "org.projectOverview.plan.progress": "Progress",
     "org.projectOverview.plan.lastActivity": "Last activity {when}.",
     "org.projectOverview.plan.noActivity": "No activity yet.",
@@ -2141,6 +2156,60 @@ export const org = defineNamespace({
     "org.access.person.history.changedNoActor": "{path} changed from {before} to {after}",
     "org.access.person.history.removed": "{by} removed {role} at {path}",
     "org.access.person.history.removedNoActor": "{role} at {path} was removed",
+
+    // -- Organization-level Files ("One tree"): folders, files, project chips --
+    // Note: "Files" → nav.dock.filesTab, "Add" → common.add, "Done" → common.done,
+    // "Cancel" → common.cancel, "Show {count} more" → common.listShowMore,
+    // "Upload files" → importExport.landing.upload.title,
+    // "New folder" / "Folder name" / "Create folder" / "from {name}" → org.access.tree.*,
+    // "Undo" → editor.history.undoThis, "Google Drive" → importExport.landing.gdrive.title,
+    // "Reconnect" → langquest.wizard.reconnect, "Try again" → auth.join.tryAgain.
+    "org.files.connectFolder": "Connect a folder",
+    "org.files.searchPlaceholder": "Search files",
+    "org.files.noMatches": "No files match your search.",
+    "org.files.loadError": "Couldn't load organization files.",
+    "org.files.forbidden": "You don't have access to organization files.",
+    "org.files.emptyTitle": "No files yet",
+    "org.files.emptyBody": "Upload files, or connect a folder from Google Drive, Dropbox or your computer. Then choose which projects use them.",
+    "org.files.adminsOnly": "Admins only",
+    "org.files.folderSettings": "Folder settings",
+    "org.files.lostConnection": "Lost connection",
+    "org.files.reconnected": "Reconnected {name}",
+    "org.files.moveLabel": "Move {name}",
+    "org.files.moveTo": "Move to",
+    "org.files.noOtherFolders": "No other folders",
+    "org.files.folderFailed": "Couldn't create folder.",
+    "org.files.uploadSuccess": "Uploaded {name}",
+    "org.files.uploadFailed": "Couldn't upload {name}.",
+    "org.files.provider.dropbox": "Dropbox",
+    "org.files.provider.box": "Box",
+    "org.files.provider.local_folder": "Local folder",
+    "org.files.drag.dropOnFolder": "Drop on a folder",
+    "org.files.drag.alreadyHere": "Already here",
+    "org.files.drag.moveTo": "Move to {name}",
+    "org.files.refuse.connectedChild": "Organized in {source}. Move it there.",
+    "org.files.refuse.cycle": "Can't go inside itself.",
+    "org.files.refuse.connectedTarget": "Add files to this folder in {source}.",
+    "org.files.moved": "Moved to {place}.",
+    "org.files.movedNowUsed": "Moved to {place}. Now used in {projects}.",
+    "org.files.movedNoLongerUsed": "Moved to {place}. No longer used in {projects}.",
+    "org.files.movedBoth": "Moved to {place}. Now used in {added}. No longer used in {lost}.",
+    "org.files.moveFailed": "Couldn't move {name}.",
+    "org.files.useInProjects": "Use in projects",
+    "org.files.projectsUsing": "Projects using {name}: {projects}",
+    "org.files.noneAddedHere": "none added here",
+    "org.files.folderIncludesFuture": "Includes files added to this folder later.",
+    "org.files.noProjects": "No projects in this organization yet.",
+    "org.files.projectToggleFailed": "Couldn't update project assignment.",
+    "org.files.settings.connectedTo": "Connected to",
+    "org.files.settings.sourceAquilla": "Aquilla",
+    "org.files.settings.saveBack": "Save translations back to this folder",
+    "org.files.settings.pathPreview": "translations / {language} / {file}",
+    "org.files.settings.languageExample": "French",
+    "org.files.settings.fileNameFallback": "file name",
+    "org.files.settings.adminsOnly": "Only admins can see this folder",
+    "org.files.settings.saveFailed": "Couldn't save folder settings.",
+    "org.files.connectDialog.body": "Live folder connections for Google Drive, Dropbox and local folders are coming next. For now, upload files or organize them into folders here and choose which projects use them.",
 
   },
   context: {
@@ -2899,6 +2968,16 @@ export const org = defineNamespace({
       "org.switcher.searchFailed": {
         description:
           "Empty-state copy in the org switcher when a server-side organization search failed. Distinct from the member-list load failure, which replaces the whole switcher with a retry affordance.",
+      },
+      "org.switcher.pinAriaLabel": {
+        description:
+          "AQU-2886: accessible name for the pin control on an org-switcher row, which lifts that organization into the pinned section at the top of the list. {org} is the organization's own name — never translated. The visible right-click menu item for the same action is org.switcher.pinToTop.",
+        placeholders: { org: "The organization's name, as it is shown on the row." },
+      },
+      "org.switcher.unpinAriaLabel": {
+        description:
+          "AQU-2886: accessible name for the same control on a row that is already pinned; pressing it returns the organization to its alphabetical place. {org} is the organization's own name — never translated.",
+        placeholders: { org: "The organization's name, as it is shown on the row." },
       },
       "org.laneChips.tooltip": {
         description:
@@ -4459,9 +4538,23 @@ export const org = defineNamespace({
           work: "What is left, already translated: one or two shortfall terms, e.g. '6 cells to translate' or '2 to translate \u00b7 3 to validate'.",
         },
       },
-      "org.projectOverview.plan.doneBelowFullNudge": {
-        description: "Shown when marking a unit done whose validated share is under 100%. Informative, not blocking — the mark is a judgment the numbers cannot make.",
-        placeholders: { validated: "Percent validated — a number." },
+      "org.projectOverview.plan.doneShortText": {
+        description:
+          "Shown on the plan's details panel when someone presses Mark done on a unit whose TEXT is not all validated, in a language where text counts toward done. Informative, not blocking — the mark is a judgment the numbers cannot make. 'The bars' are the TXT and AUD progress bars above it.",
+        placeholders: { validated: "Percent of the unit's lines whose text is validated — a number." },
+      },
+      "org.projectOverview.plan.doneShortAudio": {
+        description:
+          "The same note as doneShortText, for a unit whose RECORDINGS are not all validated (approved), in a language where audio counts toward done.",
+        placeholders: { validated: "Percent of the unit's lines whose recording is validated — a number." },
+      },
+      "org.projectOverview.plan.doneShortBoth": {
+        description:
+          "The same note as doneShortText, for a unit in a Text and audio language where both its text and its recordings are short.",
+        placeholders: {
+          text: "Percent of the unit's lines whose text is validated — a number.",
+          audio: "Percent of the unit's lines whose recording is validated — a number.",
+        },
       },
       "org.projectOverview.plan.progress": {
         description: "Section label above the four progress bars.",
@@ -5143,6 +5236,98 @@ export const org = defineNamespace({
         description: "AQU-2323: history entry for a removed grant when who removed it is not recorded.",
         placeholders: { role: "Localized role label.", path: "Scope breadcrumb; never translated." },
       },
+      "org.files.connectFolder": { description: "Add-menu item and empty-state button on the organization Files page to connect an external folder." },
+      "org.files.searchPlaceholder": { description: "Search input placeholder and aria-label on the organization Files tree." },
+      "org.files.noMatches": { description: "Shown inside the organization Files tree when search matches nothing." },
+      "org.files.loadError": { description: "Error heading shown when organization files fail to load." },
+      "org.files.forbidden": { description: "Permission-denied message shown when the viewer cannot access organization files." },
+      "org.files.emptyTitle": { description: "Empty-state card heading on the organization Files page." },
+      "org.files.emptyBody": { description: "Empty-state explanation under No files yet on the organization Files page." },
+      "org.files.adminsOnly": { description: "Tooltip and aria-label on the padlock icon beside an admins-only organization folder." },
+      "org.files.folderSettings": { description: "Accessible label on the settings button next to a connected organization folder." },
+      "org.files.lostConnection": { description: "Inline status label beside a connected folder that lost access." },
+      "org.files.reconnected": {
+        description: "Toast shown after reconnecting a connected folder.",
+        placeholders: { name: "Folder name." },
+      },
+      "org.files.moveLabel": {
+        description: "Accessible label on the drag grip and Move menu trigger of a file or folder row.",
+        placeholders: { name: "File or folder name." },
+      },
+      "org.files.moveTo": { description: "Heading inside the keyboard/click Move-to menu on an organization file or folder." },
+      "org.files.noOtherFolders": { description: "Disabled menu item shown when no other folder destinations exist for moving an item." },
+      "org.files.folderFailed": { description: "Error message shown when creating a new folder in organization Files fails." },
+      "org.files.uploadSuccess": {
+        description: "Toast shown after uploading a file to organization Files.",
+        placeholders: { name: "Uploaded file name." },
+      },
+      "org.files.uploadFailed": {
+        description: "Error toast shown when uploading a file to organization Files fails.",
+        placeholders: { name: "Uploaded file name." },
+      },
+      "org.files.provider.dropbox": { description: "Provider name shown beside a connected Dropbox folder." },
+      "org.files.provider.box": { description: "Provider name shown beside a connected Box folder." },
+      "org.files.provider.local_folder": { description: "Provider label shown beside a connected local folder on this computer." },
+      "org.files.drag.dropOnFolder": { description: "Drag ghost hint while dragging outside a valid drop target." },
+      "org.files.drag.alreadyHere": { description: "Drag ghost hint when hovering the item's current parent folder." },
+      "org.files.drag.moveTo": {
+        description: "Drag ghost hint while hovering a valid destination folder.",
+        placeholders: { name: "Destination folder name or Files." },
+      },
+      "org.files.refuse.connectedChild": {
+        description: "Refusal hint/toast when trying to move an item organized inside a connected source folder.",
+        placeholders: { source: "Connected source name (e.g. Google Drive)." },
+      },
+      "org.files.refuse.cycle": { description: "Refusal hint when trying to drop a folder into itself or a subfolder." },
+      "org.files.refuse.connectedTarget": {
+        description: "Refusal hint/toast when trying to drop an item into a connected external folder.",
+        placeholders: { source: "Connected source name (e.g. Google Drive)." },
+      },
+      "org.files.moved": {
+        description: "Toast shown after moving an item when no project assignments changed.",
+        placeholders: { place: "Destination folder name or Files." },
+      },
+      "org.files.movedNowUsed": {
+        description: "Toast shown after moving an item into a folder that gives new project assignments.",
+        placeholders: { place: "Destination folder name or Files.", projects: "Comma-separated project names." },
+      },
+      "org.files.movedNoLongerUsed": {
+        description: "Toast shown after moving an item out of a folder that removes project assignments.",
+        placeholders: { place: "Destination folder name or Files.", projects: "Comma-separated project names." },
+      },
+      "org.files.movedBoth": {
+        description: "Toast shown after moving an item between folders when some projects are gained and others are lost.",
+        placeholders: {
+          place: "Destination folder name or Files.",
+          added: "Comma-separated gained project names.",
+          lost: "Comma-separated lost project names.",
+        },
+      },
+      "org.files.moveFailed": {
+        description: "Error toast shown when moving an organization file or folder fails.",
+        placeholders: { name: "File or folder name." },
+      },
+      "org.files.useInProjects": { description: "Heading of the popover where a file or folder is attached to projects." },
+      "org.files.projectsUsing": {
+        description: "Accessible label on the row button that opens project assignments.",
+        placeholders: { name: "File or folder name.", projects: "Project names or none-added message." },
+      },
+      "org.files.noneAddedHere": { description: "Accessible fallback snippet when no projects are attached directly at this row." },
+      "org.files.folderIncludesFuture": { description: "Helper note under the project checklist when editing a folder." },
+      "org.files.noProjects": { description: "Shown inside the Use-in-projects popover when the organization has no active projects." },
+      "org.files.projectToggleFailed": { description: "Error toast shown when attaching or detaching a project fails." },
+      "org.files.settings.connectedTo": { description: "Field label above the connected provider name in Folder settings." },
+      "org.files.settings.sourceAquilla": { description: "Provider fallback label when a folder lives directly in Aquilla." },
+      "org.files.settings.saveBack": { description: "Checkbox label in Folder settings to export translations back into the connected folder." },
+      "org.files.settings.pathPreview": {
+        description: "Example output path shown below the save-back checkbox in Folder settings.",
+        placeholders: { language: "Example language/project name.", file: "Example file name inside the folder." },
+      },
+      "org.files.settings.languageExample": { description: "Example language name used in the Folder settings output path preview." },
+      "org.files.settings.fileNameFallback": { description: "Fallback placeholder filename shown when the folder has no files yet." },
+      "org.files.settings.adminsOnly": { description: "Checkbox label in Folder settings restricting folder visibility to org admins." },
+      "org.files.settings.saveFailed": { description: "Error toast shown when saving folder settings fails." },
+      "org.files.connectDialog.body": { description: "Body text in the Connect-a-folder dialog explaining live folder support and current options." },
     },
   },
   surfaces: [],

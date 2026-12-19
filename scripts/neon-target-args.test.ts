@@ -33,6 +33,9 @@ describe("neon-target hands the backfill its flags", () => {
       .toEqual(["scripts/neon-backfill-book-codes.ts", "--apply", "--verbose"])
     expect(childArgs("backfill-file-kinds", ["--only", "47", "--apply"]))
       .toEqual(["scripts/neon-backfill-file-kinds.ts", "--only", "47", "--apply"])
+    // The Codex migration repair's --apply is its write gate, like the backfills'.
+    expect(childArgs("repair-codex-migration", ["--only", "47", "--apply"]))
+      .toEqual(["scripts/neon-repair-codex-migration.ts", "--only", "47", "--apply"])
     // AQU-1240: the lane backfill takes --apply / --project / --limit the same way.
     expect(childArgs("backfill-lanes", ["--apply", "--project", "p1", "--limit", "5"]))
       .toEqual(["scripts/neon-backfill-lanes.ts", "--apply", "--project", "p1", "--limit", "5"])
@@ -55,6 +58,10 @@ describe("neon-target hands the backfill its flags", () => {
       .toEqual(["scripts/neon-prune-phantom-voices.ts", "--apply", "--production", "--only", "p1"])
     expect(childArgs("fold-cast-by-character", ["--apply", "--production", "--only", "p1"]))
       .toEqual(["scripts/neon-fold-cast-by-character.ts", "--apply", "--production", "--only", "p1"])
+    // AQU-2940: the same write gate. Without --apply reaching it the move
+    // would stay a dry run, and without --only it would cover every project.
+    expect(childArgs("move-tts-to-rows", ["--apply", "--production", "--only", "p1"]))
+      .toEqual(["scripts/neon-move-tts-to-rows.ts", "--apply", "--production", "--only", "p1"])
     // AQU-1953: the seed extract reads --no-upload itself (one-off hand-off, no R2 put).
     expect(childArgs("seed-extract", ["--no-upload"]))
       .toEqual(["scripts/seed-extract.ts", "--no-upload"])

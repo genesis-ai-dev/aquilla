@@ -2,6 +2,7 @@
 //
 //   PUT /api/v1/projects/:projectId/term-audio/:audioId   store a clip
 //   GET /api/v1/projects/:projectId/term-audio/:audioId   read it back
+//   GET …/term-audio/:audioId?subscriberProjectId=…       read a SUBSCRIBED one
 //
 // R2 layout:
 //   {prefix}projects/{projectId}/term-audio/{audioId}
@@ -20,6 +21,21 @@
 // clip may be attached to an enforced concept is decided where the event is
 // authorized (termbase-authority.ts), not here.
 //
+// SUBSCRIBED CLIPS (AQU-2825): a concept that reaches a project through an org
+// termbase subscription carries its clip under the TERMBASE's project id, and
+// the subscriber is usually not a member there — so its own token can never
+// name that project and the clip 404'd for everyone downstream. A read may
+// therefore present a token for the SUBSCRIBER and name it in
+// `?subscriberProjectId=`: the path project is then the termbase, the token is
+// checked against the subscriber, and the subscription itself is what licenses
+// the read (`subscriptionGrantsTermbaseRead`, db/shared/termbase-subscription.ts
+// — the same rule auth-worker's `canReadTermbase` applies to the concept that
+// names the clip, so the two can never diverge). Nothing else widens: the
+// termbase must still be published, unarchived and in the subscriber's org, and
+// a project with no subscription row reads nothing. The parameter is READ-ONLY
+// — a PUT carrying it is refused rather than quietly written to the termbase,
+// because editing a subscribed term's pronunciation is a different feature.
+//
 // A clip is never overwritten: `audioId` is minted by the client per upload,
 // and a second PUT to the same name is refused. So a name a concept already
 // carries always plays the bytes it was saved with.
@@ -34,8 +50,13 @@ import {
   MAX_PRONUNCIATION_AUDIO_BYTES,
   pronunciationAudioIdOf,
 } from "../../src/lib/terminology/pronunciation"
+import { subscriptionGrantsTermbaseRead } from "../../db/shared/termbase-subscription"
+import type { AquillaDb } from "../../db/shim/postgres"
 
-export type TermPronunciationEnv = Pick<AudioEnv, "SNAPSHOTS" | "SYNC_SECRET_KEY" | "R2_KEY_PREFIX">
+export type TermPronunciationEnv = Pick<AudioEnv, "SNAPSHOTS" | "SYNC_SECRET_KEY" | "R2_KEY_PREFIX"> & {
+  /** Only a subscriber's read needs it (the subscription lives in Postgres). */
+  AQUILLA_PG?: AquillaDb
+}
 
 const PATH_RE = /^\/api\/v1\/projects\/([^/]+)\/term-audio\/([^/]+)$/
 
@@ -89,12 +110,34 @@ export async function handleTermPronunciationRequest(
   const audioId = pronunciationAudioIdOf(decodeURIComponent(match[2]))
   if (!audioId) return new Response("invalid audioId", { status: 400 })
 
+  // The subscriber reading an org termbase's clip. Read-only, so a PUT naming
+  // one is refused outright rather than silently storing under the termbase.
+  const subscriberProjectId = url.searchParams.get("subscriberProjectId")
+  if (subscriberProjectId && request.method !== "GET") {
+    return new Response("subscriberProjectId is read-only", { status: 400 })
+  }
+
   // Header only, for reads too. The client plays the clip from the bytes it
-  // fetched, so a token never has to travel in a URL.
+  // fetched, so a token never has to travel in a URL. A subscriber's read
+  // presents a token for ITS OWN project — it holds none for the termbase.
+  const tokenProjectId = subscriberProjectId ?? projectId
   const header = request.headers.get("Authorization") ?? ""
   const token = header.startsWith("Bearer ") ? header.slice("Bearer ".length) : null
-  const verified = await verifyTokenForProject(token, projectId, env.SYNC_SECRET_KEY)
+  const verified = await verifyTokenForProject(token, tokenProjectId, env.SYNC_SECRET_KEY)
   if (!verified.ok) return new Response(verified.reason, { status: verified.status })
+
+  // A token for the subscriber says nothing about the termbase on its own; the
+  // subscription row is the whole authority for this read.
+  if (subscriberProjectId) {
+    if (!env.AQUILLA_PG) {
+      return new Response("AQUILLA_PG not bound", { status: 500 })
+    }
+    const granted = await subscriptionGrantsTermbaseRead(env.AQUILLA_PG, {
+      subscriberProjectId,
+      termbaseProjectId: projectId,
+    })
+    if (!granted) return new Response("no termbase read access", { status: 403 })
+  }
 
   const key = termAudioObjectKey(env, projectId, audioId)
 

@@ -37,6 +37,7 @@ import {
   MAX_KB_TEXT_CHARS,
   type KnowledgeScopeRef,
   type KnowledgeDocMeta,
+  type KnowledgeDocType,
 } from "../../../db/shared/knowledge"
 import { MAX_DOCX_BYTES } from "../../../shared/docx-limit"
 
@@ -426,7 +427,20 @@ export async function handleUpload(
   createdBy: string,
   /** "api": the Agent API, which has no browser to read a PDF first. */
   via: "app" | "api" = "app",
+  /** The connector's approved plan (AQU-2968) fixes the document's id, so a
+   *  retried commit finds the document it already stored, and its type. */
+  planned: { docId?: string; docType?: KnowledgeDocType } = {},
 ): Promise<Response> {
+  if (planned.docId) {
+    const existing = await getDocMeta(c.env.AQUILLA_PG, planned.docId)
+    if (existing) {
+      if (!("projectId" in scope) || existing.projectId !== scope.projectId) {
+        const { body, status } = errorJson("validation_failed", "that document id is already in use", 409)
+        return c.json(body, status)
+      }
+      return c.json({ doc: existing }, 200)
+    }
+  }
   const bucket = c.env.SNAPSHOTS
   if (!bucket) {
     const { body, status } = errorJson(
@@ -511,7 +525,7 @@ export async function handleUpload(
     return c.json(body, status)
   }
 
-  const id = crypto.randomUUID()
+  const id = planned.docId ?? crypto.randomUUID()
   const sha256 = await sha256Hex(bytes)
   const r2Key = kbR2Key(c.env.R2_KEY_PREFIX, scope, id)
 
@@ -530,6 +544,7 @@ export async function handleUpload(
       r2Key,
       extractedText: extracted.text,
       createdBy,
+      docType: planned.docType ?? null,
     })
   } catch (err) {
     // Roll back the orphaned R2 object so a failed insert leaves no dangling blob.

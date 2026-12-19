@@ -1,0 +1,768 @@
+// Who is signed in and everything around the projects: organizations, the projects list, the Inbox, recent places,
+// what is kept on the phone, and the one project open now (q199: one file at a time). Lists are kept on the phone
+// as last seen, so Home opens at once and still shows something with no signal (weak networks); a refresh replaces
+// them when the server answers.
+
+import { HttpServer, HttpSyncTransport } from '../data/httpServer'
+import { LiveConnection, socketOpener } from '../data/live'
+import { canProbe, checkConnection, onReach, setProbeUrl, within } from '../data/net'
+import { SampleServer, SAMPLE_PROJECT_ID } from '../data/sampleServer'
+import { ServerError, type AppServer, type Assignment, type FileSummary, type Invitation, type NewSourceFile, type Notice, type OrgSummary, type Place, type ProjectSummary, type Session } from '../data/server'
+import type { KeyValueStorage } from '../data/storage'
+import { OUTBOX_KEY, PROJECT_KEY, ProjectStore, SETTINGS_KEY } from '../data/store'
+import type { ProjectData } from '../data/types'
+import { AUDIO_KEY, AUDIO_OUTBOX_KEY, AUDIO_SETTINGS_KEY, AudioStore, emptyAudio } from '../data/audio'
+import { makeSampleAudio } from '../data/sampleAudio'
+import { PRETEND_OFFLINE_SWITCH } from './testBuild'
+import { SampleAudioTransport } from '../data/transport'
+
+/** What the audio store needs from the phone (native/audio.ts); tests pass nothing. */
+export type AudioDeps = { recordingsDir: () => string; deleteFile: (path: string) => void }
+
+export type ServerChoice = { id: 'aquilla' | 'local' | 'sample'; label: string; identity?: string; sync?: string }
+
+/** Where the phone can sign in. The emulator reaches the Mac at 10.0.2.2. */
+export const SERVERS: ServerChoice[] = [
+  { id: 'aquilla', label: 'Aquilla', identity: 'https://api.aquilla.app/identity', sync: 'https://api.aquilla.app/sync' },
+  { id: 'local', label: 'Local test server', identity: 'http://10.0.2.2:9301', sync: 'http://10.0.2.2:9302' },
+  { id: 'sample', label: 'Sample, no server' },
+]
+
+/** While offline, the app asks the signed-in server's sync worker (/health) on its own until it answers (net.ts). */
+function probeFor(server: AppServer) {
+  setProbeUrl(server instanceof HttpServer ? `${server.syncBase}/health` : undefined)
+}
+
+export function makeServer(choice: { identity?: string; sync?: string; label?: string; sample?: boolean }): AppServer {
+  if (choice.sample || !choice.identity || !choice.sync) return new SampleServer()
+  return new HttpServer(choice.identity, choice.sync, choice.label ?? 'Aquilla')
+}
+
+/** A recent place: a chapter someone had open (Home's "Pick up where you left off", q199). */
+export type Recent = Place & { fileId: string; chapterId: string; title: string; projectName: string; at: number; validated?: number; total?: number
+  /** One letter per line for the pick-up bar: v validated, t translated, a AI draft, e empty (first 80 lines). */
+  marks?: string }
+
+export type HomeShow = 'org' | 'all' | 'shared'
+export type Prefs = {
+  homeShow: HomeShow
+  homeSort: 'recent' | 'updated' | 'name' | 'progress'
+  theme: 'system' | 'light' | 'dark'
+  textSize: number
+  lowMemory: boolean
+  notifyEmail: boolean
+  audioLoad: 'tap' | 'around' | 'all'
+  saveMobileData: boolean
+  /** "Use phone's font": the phone's own font instead of Aquilla's (design/type.ts). Kept on this phone. */
+  systemFont?: boolean
+  /** Organizations whose Getting started card was closed with its ×. */
+  hiddenGettingStarted?: string[]
+}
+
+const defaultPrefs: Prefs = { homeShow: 'org', homeSort: 'recent', theme: 'system', textSize: 1, lowMemory: false, notifyEmail: true, audioLoad: 'around', saveMobileData: true }
+
+type Persisted = {
+  session?: Session
+  orgId?: string
+  orgs: OrgSummary[]
+  projects: ProjectSummary[]
+  notices: Notice[]
+  readNotices: string[]
+  deletedNotices: string[]
+  assignments: Assignment[]
+  invitations: Invitation[]
+  recent: Recent[]
+  /** Project ids kept on this phone, with who I was when it was downloaded. */
+  kept: Record<string, { meId: string; at: number; bytes: number }>
+  prefs: Prefs
+  listsAt?: number
+}
+
+const KEY = 'aquilla.session.v1'
+/** Where "Pretend there is no signal" is kept across a restart (app/state.tsx writes it). */
+export const PRETEND_OFFLINE_KEY = 'aquilla.pretendOffline'
+/** Recordings in progress (path → where), and ones a killed app left behind, waiting for their project to open. */
+const RECORDING_KEY = 'aquilla.recordings.v1'
+export type Orphan = { path: string; format: 'wav' | 'compressed'; startedAt: number; sizeBytes: number }
+type RecordingNotes = { going: Record<string, { projectId?: string; lineId?: string }>; left: (Orphan & { projectId?: string; lineId?: string })[] }
+
+/** Each project gets its own corner of the phone's storage, so two projects never share an outbox. */
+export class ScopedStorage implements KeyValueStorage {
+  constructor(
+    private readonly inner: KeyValueStorage,
+    private readonly prefix: string,
+  ) {}
+  get(key: string) {
+    return this.inner.get(this.prefix + key)
+  }
+  set(key: string, value: string) {
+    this.inner.set(this.prefix + key, value)
+  }
+  remove(key: string) {
+    this.inner.remove(this.prefix + key)
+  }
+}
+
+export type OpenState =
+  | { kind: 'none' }
+  | { kind: 'downloading'; projectId: string; done: number; total: number; what: string }
+  | { kind: 'failed'; projectId: string; message: string; isOffline: boolean }
+  | { kind: 'open'; projectId: string }
+
+export class SessionStore {
+  /** How long opening a project (its record and file list) may take before the page says so and offers Try again. */
+  static OPEN_LIMIT_MS = 60_000
+  private p: Persisted
+  private listeners = new Set<() => void>()
+  private revision = 0
+  server: AppServer
+  /** False while the last request found no server. */
+  isOnline = true
+  /** "Pretend there is no signal" (You → Testing, Preferences → Data). Only test builds can turn it on. */
+  pretendOffline = false
+  /** Whether this build shows the pretend switches (app/testBuild.ts); tests turn it on. */
+  pretendAllowed = PRETEND_OFFLINE_SWITCH
+  /** The connection came back while the lists were already being read: read them again when that round ends. */
+  private refreshAgain = false
+  isRefreshing = false
+  listError: string | undefined
+  progress: Record<string, FileSummary[]> = {}
+  open: OpenState = { kind: 'none' }
+  project: ProjectStore | undefined
+  /** The open project's takes and their uploads (data/audio.ts); made with the project, in its corner of storage. */
+  audio: AudioStore | undefined
+  private projectUnsub: (() => void) | undefined
+  private pollTimer: ReturnType<typeof setInterval> | undefined
+  /** The open project's Live socket (data/live.ts); none for the sample or without a socket on this platform. */
+  live: LiveConnection | undefined
+  /** In the background the socket is closed (and opens again on coming back). */
+  private inBackground = false
+
+  constructor(
+    private readonly storage: KeyValueStorage,
+    private readonly audioDeps: AudioDeps = { recordingsDir: () => '', deleteFile: () => {} },
+  ) {
+    let saved: Partial<Persisted> = {}
+    try {
+      const raw = storage.get(KEY)
+      if (raw) saved = JSON.parse(raw) as Partial<Persisted>
+    } catch {
+      saved = {}
+    }
+    this.p = {
+      orgs: [],
+      projects: [],
+      notices: [],
+      readNotices: [],
+      deletedNotices: [],
+      assignments: [],
+      invitations: [],
+      recent: [],
+      kept: {},
+      ...saved,
+      prefs: { ...defaultPrefs, ...saved.prefs },
+    }
+    const s = this.p.session
+    this.server = s ? makeServer({ identity: s.server === 'sample' ? undefined : s.server, sync: s.syncBase, sample: s.server === 'sample' }) : new SampleServer()
+    if (s) this.server.resume(s)
+    probeFor(this.server)
+    onReach((ok) => {
+      if (ok !== this.isOnline) {
+        this.isOnline = ok
+        this.live?.setAllowed(this.canReach)
+        this.emit()
+        // Back online: Home's lists ("Lists as of 19 min ago") are read again now, not on the next tab change
+        if (ok && this.p.session && !this.pretendOffline) {
+          if (this.isRefreshing) this.refreshAgain = true
+          else void this.refresh()
+        }
+      }
+    })
+  }
+
+  // ---------------------------------------------------------------- subscription
+
+  subscribe = (l: () => void) => {
+    this.listeners.add(l)
+    return () => {
+      this.listeners.delete(l)
+    }
+  }
+  getRevision = () => this.revision
+  private emit() {
+    this.revision += 1
+    for (const l of this.listeners) l()
+  }
+  private save() {
+    this.storage.set(KEY, JSON.stringify(this.p))
+  }
+
+  // ---------------------------------------------------------------- reading
+
+  get session() {
+    return this.p.session
+  }
+  /** The server ended the session (the sign-in page says so; nothing on the phone is lost). */
+  get sessionEnded() {
+    return this.listError?.startsWith('Your session') ?? false
+  }
+
+  get isSignedIn() {
+    return !!this.p.session
+  }
+  get me() {
+    return this.p.session?.account
+  }
+  get prefs() {
+    return this.p.prefs
+  }
+  get orgs() {
+    return this.p.orgs
+  }
+  get org(): OrgSummary | undefined {
+    return this.p.orgs.find((o) => o.id === this.p.orgId) ?? this.p.orgs.find((o) => !o.personal) ?? this.p.orgs[0]
+  }
+  get projects() {
+    const only = this.p.session?.onlyProjectId
+    return only ? this.p.projects.filter((p) => p.id === only) : this.p.projects
+  }
+  projectById(id: string) {
+    return this.p.projects.find((p) => p.id === id)
+  }
+  orgProjects(orgId = this.org?.id) {
+    return this.projects.filter((p) => p.orgId === orgId && !p.archived)
+  }
+  filesOf(projectId: string): FileSummary[] {
+    return this.progress[projectId] ?? this.projectById(projectId)?.files ?? []
+  }
+  get notices() {
+    return this.p.notices.filter((n) => !this.p.deletedNotices.includes(n.id)).map((n) => ({ ...n, read: n.read || this.p.readNotices.includes(n.id) }))
+  }
+  get unreadCount() {
+    return this.notices.filter((n) => !n.read).length
+  }
+  get assignments() {
+    return this.p.assignments
+  }
+  get invitations() {
+    return this.p.invitations
+  }
+  get recent() {
+    return this.p.recent
+  }
+  isKept(projectId: string) {
+    return projectId in this.p.kept
+  }
+  get kept() {
+    return this.p.kept
+  }
+  get listsAt() {
+    return this.p.listsAt
+  }
+  /** Online as far as the phone can tell, and not pretending otherwise. */
+  get canReach() {
+    return this.isOnline && !this.pretendOffline
+  }
+
+  // ---------------------------------------------------------------- signing in and out
+
+  async signIn(choice: ServerChoice, username: string, password: string) {
+    const server = makeServer({ identity: choice.identity, sync: choice.sync, label: choice.label, sample: choice.id === 'sample' })
+    const session = await server.signIn(username, password)
+    this.startSession(server, session)
+  }
+
+  /** Sends a new source file to the server, then reads the project again so it shows. */
+  async importSource(projectId: string, file: NewSourceFile) {
+    if (!this.canReach) throw new ServerError('Importing source text needs a connection.', 'offline')
+    this.project?.flush()
+    const r = await this.server.importSource(projectId, file, this.storage)
+    await this.refresh()
+    // The phone's copy doesn't know the new file: read the project again (only when nothing waits to send; else
+    // the file shows after Keep on this phone is turned off and on, and the caller says so)
+    const again = this.removeKept(projectId).ok
+    if (again) await this.openProject(projectId)
+    return { ...r, shown: again }
+  }
+
+  /** Accepts an invitation link for the signed-in person; the project then shows on Home. */
+  async acceptInvite(token: string) {
+    if (!this.canReach) throw new ServerError('Opening an invitation needs a connection.', 'offline')
+    await this.server.acceptInvite(token)
+    this.p.invitations = this.p.invitations.filter((i) => i.id !== token)
+    this.save()
+    await this.refresh()
+  }
+
+  async redeemPin(choice: ServerChoice, linkToken: string, pin: string) {
+    const server = makeServer({ identity: choice.identity, sync: choice.sync, label: choice.label, sample: choice.id === 'sample' })
+    const session = await server.redeemPin(linkToken, pin)
+    this.startSession(server, session)
+    return session.onlyProjectId
+  }
+
+  private startSession(server: AppServer, session: Session) {
+    const sameAccount = this.p.session?.account.username === session.account.username && this.p.session?.server === session.server
+    this.server = server
+    probeFor(server)
+    this.p.session = session
+    if (!sameAccount) {
+      // Another person on this phone: their lists, not the last person's
+      this.closeProject()
+      this.p = { ...this.p, orgs: [], projects: [], notices: [], readNotices: [], deletedNotices: [], assignments: [], invitations: [], recent: [], kept: {}, orgId: undefined }
+    }
+    this.save()
+    this.emit()
+    void this.refresh()
+  }
+
+  /** Signing out keeps unsent changes on the phone (they send when the same person signs back in). */
+  async signOut() {
+    this.project?.flush()
+    this.closeProject()
+    const server = this.server
+    this.p.session = undefined
+    this.save()
+    this.emit()
+    await server.signOut()
+  }
+
+  // ---------------------------------------------------------------- lists
+
+  async refresh(): Promise<void> {
+    if (!this.p.session || this.isRefreshing) return
+    if (this.pretendOffline) {
+      this.emit()
+      return
+    }
+    this.isRefreshing = true
+    this.emit()
+    try {
+      await this.server.refresh()
+      const [orgs, projects] = await Promise.all([this.server.listOrgs(), this.server.listProjects()])
+      this.p.orgs = orgs
+      this.p.projects = projects
+      if (!orgs.some((o) => o.id === this.p.orgId)) this.p.orgId = (orgs.find((o) => !o.personal) ?? orgs[0])?.id
+      this.p.listsAt = Date.now()
+      this.listError = undefined
+      this.save()
+      this.emit()
+      // The rest can trail behind: none of it holds Home up
+      const [notices, assignments, invitations] = await Promise.all([
+        this.server.notices().catch(() => this.p.notices),
+        this.server.assignments().catch(() => this.p.assignments),
+        this.server.invitations().catch(() => this.p.invitations),
+      ])
+      this.p.notices = notices
+      this.p.assignments = assignments
+      this.p.invitations = invitations
+      this.save()
+      for (const p of this.orgProjects().slice(0, 12)) void this.loadProgress(p.id)
+    } catch (e) {
+      if (e instanceof ServerError && e.kind === 'auth') {
+        this.listError = 'Your session ended. Sign in again; nothing on this phone is lost.'
+      } else {
+        this.listError = e instanceof ServerError && e.kind === 'offline' ? undefined : e instanceof Error ? e.message : 'The list didn’t load.'
+      }
+    } finally {
+      this.isRefreshing = false
+      this.emit()
+      if (this.refreshAgain) {
+        this.refreshAgain = false
+        if (this.canReach) void this.refresh()
+      }
+    }
+  }
+
+  async loadProgress(projectId: string) {
+    try {
+      this.progress[projectId] = await this.server.projectFiles(projectId)
+      this.emit()
+    } catch {
+      // Keeps the last numbers
+    }
+  }
+
+  setOrg(orgId: string) {
+    this.p.orgId = orgId
+    this.p.prefs.homeShow = 'org'
+    this.save()
+    this.emit()
+    for (const p of this.orgProjects().slice(0, 12)) if (!this.progress[p.id]) void this.loadProgress(p.id)
+  }
+
+  setPrefs(patch: Partial<Prefs>) {
+    this.p.prefs = { ...this.p.prefs, ...patch }
+    this.save()
+    this.emit()
+  }
+
+  markNotice(id: string, read: boolean) {
+    this.p.readNotices = read ? [...new Set([...this.p.readNotices, id])] : this.p.readNotices.filter((x) => x !== id)
+    this.save()
+    this.emit()
+  }
+  markAllRead() {
+    const before = this.p.readNotices
+    this.p.readNotices = [...new Set([...before, ...this.p.notices.map((n) => n.id)])]
+    this.save()
+    this.emit()
+    return () => {
+      this.p.readNotices = before
+      this.save()
+      this.emit()
+    }
+  }
+  deleteNotices(ids: string[]) {
+    const before = this.p.deletedNotices
+    this.p.deletedNotices = [...new Set([...before, ...ids])]
+    this.save()
+    this.emit()
+    return () => {
+      this.p.deletedNotices = before
+      this.save()
+      this.emit()
+    }
+  }
+
+  setPretendOffline(on: boolean) {
+    // A build for other people has no such switch: nothing turns it on there
+    if (on && !this.pretendAllowed) return
+    this.pretendOffline = on
+    const t = this.project?.transportRef as { setOnline?: (v: boolean) => void } | undefined
+    t?.setOnline?.(!on)
+    this.live?.setAllowed(this.canReach)
+    this.emit()
+    if (!on) void this.refresh()
+  }
+
+  /**
+   * At start: "Pretend there is no signal" lasts across a restart in a test build, so waiting edits stay waiting
+   * until it is switched off. A build without the switch drops a stored "on" (an older build's), whatever it says.
+   */
+  restorePretendOffline() {
+    if (!this.pretendAllowed) {
+      this.storage.remove(PRETEND_OFFLINE_KEY)
+      return
+    }
+    if (this.storage.get(PRETEND_OFFLINE_KEY) === '1') this.setPretendOffline(true)
+  }
+
+  // ---------------------------------------------------------------- the open project
+
+  private projectStorage(projectId: string) {
+    return new ScopedStorage(this.storage, `p:${this.p.session?.account.username ?? ''}:${projectId}:`)
+  }
+
+  /** The sample project was kept under unscoped keys before projects had their own corner: move it once. */
+  private adoptLegacySample(scoped: KeyValueStorage) {
+    if (scoped.get(PROJECT_KEY) !== undefined) return
+    for (const k of [PROJECT_KEY, OUTBOX_KEY, SETTINGS_KEY, AUDIO_KEY, AUDIO_OUTBOX_KEY, AUDIO_SETTINGS_KEY]) {
+      const v = this.storage.get(k)
+      if (v !== undefined) {
+        scoped.set(k, v)
+        this.storage.remove(k)
+      }
+    }
+  }
+
+  /**
+   * Opens a project: the copy on the phone when there is one (no network needed), else downloads it. Resolves to
+   * the store, or undefined with `open` saying why not.
+   */
+  async openProject(projectId: string): Promise<ProjectStore | undefined> {
+    if (this.open.kind === 'open' && this.open.projectId === projectId && this.project) return this.project
+    if (this.open.kind === 'downloading' && this.open.projectId === projectId) return undefined
+    this.closeProject()
+    const storage = this.projectStorage(projectId)
+    if (this.server.kind === 'sample' && projectId === SAMPLE_PROJECT_ID) this.adoptLegacySample(storage)
+    const kept = this.p.kept[projectId]
+    let data: ProjectData | undefined
+    let meId = kept?.meId ?? this.p.session?.account.username ?? ''
+    if (!kept || storage.get(PROJECT_KEY) === undefined) {
+      if (!this.canReach) {
+        this.open = { kind: 'failed', projectId, message: 'This project isn’t on this phone yet. It opens when you’re back online.', isOffline: true }
+        this.emit()
+        return undefined
+      }
+      this.open = { kind: 'downloading', projectId, done: 0, total: 1, what: '' }
+      this.emit()
+      try {
+        // The record and the file list only (each file's lines come after, loadAllFiles below), under one time
+        // limit: the page never waits on a server that doesn't answer
+        const d = await within(
+          this.server.downloadProject(
+            projectId,
+            (pr) => {
+              if (this.open.kind !== 'downloading' || this.open.projectId !== projectId) return
+              this.open = { kind: 'downloading', projectId, done: pr.done, total: pr.total, what: pr.what }
+              this.emit()
+            },
+            storage,
+          ),
+          SessionStore.OPEN_LIMIT_MS,
+        )
+        data = d.data
+        meId = d.meId
+      } catch (e) {
+        if (this.open.kind !== 'downloading' || this.open.projectId !== projectId) return undefined
+        const offline = (e instanceof ServerError && e.kind === 'offline') || !this.canReach
+        const late = !(e instanceof ServerError) && e instanceof Error && e.message === 'No answer in time'
+        this.open = {
+          kind: 'failed',
+          projectId,
+          message: offline
+            ? 'The connection dropped while opening this project. Try again when you have signal.'
+            : late || (e instanceof ServerError && e.kind === 'failed')
+              ? 'The server didn’t send this project’s file list in time. Try again.'
+              : e instanceof Error && e.message
+                ? `This project didn’t open: ${e.message}`
+                : 'This project didn’t open. Try again.',
+          isOffline: offline,
+        }
+        this.emit()
+        return undefined
+      }
+    }
+    const placeholder: ProjectData = data ?? { id: projectId, name: this.projectById(projectId)?.name ?? '', people: [], files: {}, chapters: {}, lines: {}, otherBibles: [] }
+    const transport = this.server.transportFor(projectId, placeholder, storage)
+    const store = new ProjectStore(placeholder, meId, transport, storage)
+    store.transportRef = transport
+    if (this.pretendOffline) (transport as { setOnline?: (v: boolean) => void }).setOnline?.(false)
+    // Opening a project keeps it: the website's offline copy works the same way (Keep on this phone can remove it)
+    this.p.kept[projectId] = { meId, at: Date.now(), bytes: (storage.get(PROJECT_KEY)?.length ?? 0) * 2 }
+    this.save()
+    // Its audio: the sample has made-up takes; a real project starts empty and reads the server's (audioTransportFor)
+    const audioTransport = this.server.audioTransportFor?.(projectId, transport, storage) ?? new SampleAudioTransport(transport)
+    const initialAudio = this.server.kind === 'sample' && projectId === SAMPLE_PROJECT_ID ? makeSampleAudio(this.audioDeps.recordingsDir()) : emptyAudio()
+    const audio = new AudioStore(initialAudio, meId, () => store.me.role, audioTransport, storage, { deleteFile: this.audioDeps.deleteFile })
+    this.audio = audio
+    this.recovered = this.adoptOrphans(projectId, audio)
+    this.project = store
+    this.open = { kind: 'open', projectId }
+    this.projectUnsub = store.subscribe(() => this.emit())
+    // Others' changes: Live tells the phone the moment someone changes a line (data/live.ts); asking every 30 s still
+    // runs underneath (cheap: an unchanged file answers with nothing), every 2 minutes while the socket is open
+    let lastPoll = Date.now()
+    this.pollTimer = setInterval(() => {
+      if (!transport.isOnline) return
+      if (this.live?.isOpen && Date.now() - lastPoll < SessionStore.LIVE_POLL_MS - 1_000) return
+      lastPoll = Date.now()
+      void store.syncNow()
+      void audio.pull()
+      void this.refreshRules(projectId, store, audio)
+    }, 30_000)
+    this.startLive(projectId, store, audio, transport)
+    void store.syncNow().then(() => audio.pull())
+    void this.refreshRules(projectId, store, audio)
+    // Each file's lines, one at a time, while the list is already on screen (a tapped file goes first)
+    void store.loadAllFiles()
+    this.emit()
+    return store
+  }
+
+  /**
+   * A real refresh (pull to refresh, Sync now): asks the server whether it answers right now, then sends everything
+   * waiting on this phone (text and recordings), reads every change since the last pull for the open project (its
+   * lines, comments, takes and rules) and the project lists. There is no socket to reconnect: the phone asks on each
+   * round (httpServer.ts), so a fresh round is the reconnect. Resolves when all of that has finished, with the
+   * failure if there was one; nothing here stops on a timer.
+   */
+  async refreshNow(): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (this.pretendOffline) return { ok: false, reason: '“Pretend to be offline” is on. Turn it off to refresh.' }
+    if (canProbe() && !(await checkConnection())) {
+      this.emit()
+      return { ok: false, reason: 'No connection: the server didn’t answer. Your work is saved on this phone and sends when it’s back.' }
+    }
+    const store = this.project
+    const audio = this.audio
+    const projectId = this.open.kind === 'open' ? this.open.projectId : undefined
+    const [text, audioFailure] = await Promise.all([
+      store ? store.refreshNow() : Promise.resolve({ ok: true as const }),
+      audio ? this.syncAudio(audio) : Promise.resolve(undefined),
+      store && audio && projectId ? this.refreshRules(projectId, store, audio) : Promise.resolve(),
+      this.p.session ? this.refreshLists() : Promise.resolve(),
+    ])
+    this.emit()
+    if (!text.ok) return text
+    if (audioFailure) return { ok: false, reason: `Recordings didn’t send: ${audioFailure}` }
+    if (this.listError) return { ok: false, reason: this.listError }
+    return { ok: true }
+  }
+
+  /**
+   * The recordings' part of a refresh: waits for an upload round already on the way (sync() skips while one runs),
+   * runs a fresh one, reads others' takes, and returns what went wrong, if anything.
+   */
+  private async syncAudio(audio: AudioStore): Promise<string | undefined> {
+    while (audio.status.sending) await new Promise<void>((resolve) => { const off = audio.subscribe(() => { if (!audio.status.sending) { off(); resolve() } }) })
+    await audio.sync()
+    await audio.pull()
+    return audio.status.failure
+  }
+
+  /** The lists' refresh, waiting for one already on the way instead of skipping it. */
+  private async refreshLists() {
+    while (this.isRefreshing) await new Promise<void>((resolve) => { const off = this.subscribe(() => { if (!this.isRefreshing) { off(); resolve() } }) })
+    await this.refresh()
+  }
+
+  /**
+   * My role and the project's rules as the server has them now (opened, and with each pull): a role or a floor changed
+   * on a computer greys or opens actions here without downloading the project again. Offline, the last ones stay.
+   */
+  async refreshRules(projectId: string, store: ProjectStore, audio: AudioStore) {
+    if (!this.server.projectRules || !this.canReach) return
+    try {
+      const rules = await this.server.projectRules(projectId)
+      if (this.project !== store) return
+      store.setRules({ role: rules.role, policy: rules.policy })
+      audio.setPolicy(rules.audio)
+    } catch {
+      // The last rules stay until the next round
+    }
+  }
+
+  private notes(): RecordingNotes {
+    try {
+      return { going: {}, left: [], ...(JSON.parse(this.storage.get(RECORDING_KEY) ?? '{}') as Partial<RecordingNotes>) }
+    } catch {
+      return { going: {}, left: [] }
+    }
+  }
+
+  /** The recorder started a file: remember which project and line it is for, in case the app is killed. */
+  recordingStarted(path: string, lineId?: string) {
+    const n = this.notes()
+    n.going[path] = { projectId: this.open.kind === 'open' ? this.open.projectId : undefined, lineId }
+    this.storage.set(RECORDING_KEY, JSON.stringify(n))
+  }
+
+  /** The recording finished (kept or thrown away) the normal way. */
+  recordingEnded(path: string) {
+    const n = this.notes()
+    delete n.going[path]
+    this.storage.set(RECORDING_KEY, JSON.stringify(n))
+  }
+
+  /**
+   * At launch: takes the recordings a killed app left behind from the native recorder (each one once), with where
+   * they were for; each comes back in its project when that opens (adoptOrphans).
+   */
+  collectOrphans(next: () => Orphan | undefined, clear: () => void) {
+    const n = this.notes()
+    for (let i = 0, o = next(); o && i < 10; i++, o = next()) {
+      if (!n.left.some((x) => x.path === o!.path)) n.left.push({ ...o, ...n.going[o.path] })
+      delete n.going[o.path]
+      clear()
+    }
+    this.storage.set(RECORDING_KEY, JSON.stringify(n))
+  }
+
+  /** Recordings left behind for this project (or for no known project) come back in it. Resolves to how many. */
+  private adoptOrphans(projectId: string, audio: AudioStore): number {
+    const n = this.notes()
+    const mine = n.left.filter((o) => !o.projectId || o.projectId === projectId)
+    if (mine.length === 0) return 0
+    for (const o of mine) audio.recover({ ...o, lineId: o.projectId === projectId ? o.lineId : undefined })
+    n.left = n.left.filter((o) => !mine.includes(o))
+    this.storage.set(RECORDING_KEY, JSON.stringify(n))
+    return mine.length
+  }
+
+  static LIVE_POLL_MS = 120_000
+
+  private startLive(projectId: string, store: ProjectStore, audio: AudioStore, transport: unknown) {
+    const server = this.server
+    if (!(server instanceof HttpServer) || !(transport instanceof HttpSyncTransport) || !socketOpener()) return
+    const TOKEN_FILE = '__offline_download__'
+    const live: LiveConnection = new LiveConnection({
+      syncBase: server.syncBase,
+      projectId,
+      username: server.me,
+      token: () => server.syncToken(projectId, TOKEN_FILE),
+      freshToken: () => {
+        server.forgetSyncToken(projectId, TOKEN_FILE)
+        return server.syncToken(projectId, TOKEN_FILE)
+      },
+      isMine: (id) => transport.sentByMe(id),
+      pull: (files, withAudio) => {
+        if (files.length > 0) void store.pullFiles(files)
+        if (withAudio) void audio.pull()
+      },
+      syncNow: () => {
+        void store.syncNow().then(() => audio.pull())
+      },
+      onChange: () => {
+        if (this.live !== live) return
+        store.setOthersEditing(live.editing())
+        this.emit()
+      },
+    })
+    this.live = live
+    live.setAllowed(this.canReach)
+    if (!this.inBackground) live.start()
+  }
+
+  /** The app went to the background (true) or came back to the front: the Live socket closes and opens with it. */
+  setInBackground(on: boolean) {
+    if (on === this.inBackground) return
+    this.inBackground = on
+    if (on) this.live?.stop()
+    else this.live?.start()
+  }
+
+  /** The Live chip: "Live" only while the socket is open; the sample has no server to be live with. */
+  get liveState(): 'live' | 'connecting' | 'offline' {
+    if (!this.canReach) return 'offline'
+    if (this.server.kind === 'sample' || !socketOpener()) return 'live'
+    return this.live?.isOpen ? 'live' : 'connecting'
+  }
+
+  /** How many recordings came back when the open project opened (the app says so once). */
+  recovered = 0
+
+  closeProject() {
+    // Its stores stop hearing the network and never write again: a closed copy can't sync stale changes or land over
+    // the storage of the project opened next (or the same one opened again)
+    this.project?.dispose()
+    this.audio?.dispose()
+    this.projectUnsub?.()
+    this.projectUnsub = undefined
+    if (this.pollTimer !== undefined) clearInterval(this.pollTimer)
+    this.pollTimer = undefined
+    this.live?.stop()
+    this.live = undefined
+    this.project = undefined
+    this.audio = undefined
+    this.open = { kind: 'none' }
+  }
+
+  /** Keep on this phone → off: removes the copy (refused while changes still wait to send). */
+  removeKept(projectId: string): { ok: boolean; reason?: string } {
+    const storage = this.projectStorage(projectId)
+    const outbox = storage.get(OUTBOX_KEY)
+    const audioOutbox = storage.get(AUDIO_OUTBOX_KEY)
+    if ((outbox && outbox.includes('"lineId"')) || (audioOutbox && audioOutbox.includes('"takeId"'))) return { ok: false, reason: 'Some changes here haven’t been sent yet. Remove it once they have.' }
+    if (this.open.kind === 'open' && this.open.projectId === projectId) this.closeProject()
+    for (const k of [PROJECT_KEY, OUTBOX_KEY, SETTINGS_KEY, 'aquilla.serverstate.v1', AUDIO_KEY, AUDIO_OUTBOX_KEY]) storage.remove(k)
+    delete this.p.kept[projectId]
+    this.save()
+    this.emit()
+    return { ok: true }
+  }
+
+  /** Remembers where I was (Home's "Pick up where you left off" and All recent places). */
+  visit(r: Omit<Recent, 'at'>) {
+    const at = Date.now()
+    this.p.recent = [{ ...r, at }, ...this.p.recent.filter((x) => !(x.projectId === r.projectId && x.chapterId === r.chapterId))].slice(0, 12)
+    this.save()
+    this.emit()
+  }
+}
+
+/**
+ * Test builds' update check: the test page's latest.json (data/selfUpdate.ts). Empty here, which hides the feature;
+ * the phone-test build patch sets it, next to its test server URLs. Play Store builds never set it.
+ */
+export const TEST_UPDATE_URL: string = ''

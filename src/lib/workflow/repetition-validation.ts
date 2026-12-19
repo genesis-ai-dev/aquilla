@@ -11,11 +11,14 @@
 
 import { normalizeRepetitionSource } from "./autopropagation"
 import {
+  addToPlan,
+  emptyPlan,
+  planRepetitionCommit,
   planRepetitionPropagation,
-  repetitionCommitFor,
   repetitionSourceOf,
   type RepetitionCell,
   type RepetitionCommit,
+  type RepetitionSkip,
   type PlanRepetitionPropagationInput,
 } from "./repetition-propagation"
 import { isVisibleCell } from "@/lib/cells/hidden"
@@ -51,6 +54,12 @@ export interface RepetitionPlan {
    * write — which is why this set is computed apart from `fills`.
    */
   validateIds: string[]
+  /**
+   * AQU-2923: rows that repeat the text but could not take it — an IDML
+   * paragraph built differently enough that rebuilding its target on its own
+   * contract is not safe. Nothing was written to them; the caller says so.
+   */
+  skipped: RepetitionSkip[]
 }
 
 function sameGroup(
@@ -101,13 +110,17 @@ export function planRepetitionValidation({
 }): RepetitionPlan {
   const seed = cells.find((c) => c.id === seedId && isVisibleCell(c))
   const key = seed ? normalizeRepetitionSource(repetitionSourceOf(seed)) : ""
-  if (!seed || !key || !seed.translated.trim()) return { fills: [], validateIds: [] }
+  if (!seed || !key || !seed.translated.trim()) return { fills: [], validateIds: [], skipped: [] }
 
-  const fills = planRepetitionPropagation({
+  const planned = planRepetitionPropagation({
     confirmedCellId: seedId,
     cells: [...cells],
     resolveParentId,
-  }).filter((c) => isWritable({ id: c.cellId, fileId: c.fileId }))
+  })
+  const writable = (c: { cellId: string; fileId: string }) =>
+    isWritable({ id: c.cellId, fileId: c.fileId })
+  const fills = planned.commits.filter(writable)
+  const skipped = planned.skipped.filter(writable)
 
   const filled = new Set(fills.map((c) => c.cellId))
   const identical = identicalToValidate(
@@ -119,7 +132,7 @@ export function planRepetitionValidation({
   )
   // A filled row's earlier votes are reset by the fill commit itself, so it
   // always needs this reader's vote — even if it carried one before.
-  return { fills, validateIds: [...filled, ...identical] }
+  return { fills, validateIds: [...filled, ...identical], skipped }
 }
 
 /** One distinct translation the run's own rows hold for a repeated source. */
@@ -128,6 +141,12 @@ export interface RepetitionCandidate {
   valueHtml?: string
   /** The run's rows holding it, in document order. */
   cellIds: string[]
+  /**
+   * The first row holding it. AQU-2923 reads its IDML contract to rebuild
+   * each receiving cell's target on that cell's own shell, so the candidate
+   * has to carry the cell and not only its text.
+   */
+  origin: RepetitionValidationCell
 }
 
 /** One repeated source touched by a bulk validation. */
@@ -175,7 +194,7 @@ export function planBulkRepetitionGroups({
     }
     const existing = group.candidates.find((c) => c.value.trim() === value.trim())
     if (existing) existing.cellIds.push(cell.id)
-    else group.candidates.push({ value, valueHtml: cell.translatedHtml, cellIds: [cell.id] })
+    else group.candidates.push({ value, valueHtml: cell.translatedHtml, cellIds: [cell.id], origin: cell })
   }
 
   const out: BulkRepetitionGroup[] = []
@@ -226,13 +245,22 @@ export function planGroupRepetition({
   resolveParentId?: ResolveParentId
 }): RepetitionPlan {
   const text = candidate.value.trim()
-  const fills = group.targets
-    .filter((c) => c.translated.trim() !== text)
-    .map((c) => repetitionCommitFor(c, candidate.value, candidate.valueHtml, resolveParentId))
+  const planned = emptyPlan()
+  for (const cell of group.targets) {
+    if (cell.translated.trim() === text) continue
+    addToPlan(planned, planRepetitionCommit({
+      cell,
+      value: candidate.value,
+      valueHtml: candidate.valueHtml,
+      origin: candidate.origin,
+      resolveParentId,
+    }))
+  }
+  const fills = planned.commits
   const filled = new Set(fills.map((c) => c.cellId))
   // Targets are already writable-filtered.
   const identical = identicalToValidate(group.targets, candidate.value, filled, username, () => true)
-  return { fills, validateIds: [...filled, ...identical] }
+  return { fills, validateIds: [...filled, ...identical], skipped: planned.skipped }
 }
 
 /**

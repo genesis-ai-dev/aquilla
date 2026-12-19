@@ -9,7 +9,7 @@
 import { env } from "cloudflare:test"
 import { describe, it, expect } from "vitest"
 import app from "../index"
-import { seedUser, jwtFor, authHeader } from "./helpers/db"
+import { seedUser, jwtFor, authHeader, storedProjectSettings } from "./helpers/db"
 import {
   MAX_TTS_CAST_ASSIGNMENTS,
   MAX_TTS_SETTINGS_BYTES,
@@ -42,11 +42,13 @@ const patchSettings = async (
     env,
   )
 
+// AQU-2940: voices and cast are rows, so `ttsSettings` is read back through
+// the reader (see `storedProjectSettings`). The version is the row's own.
 const storedRow = async () => {
   const row = (await env.AQUILLA_PG
-    .prepare("SELECT settings, version FROM project_settings WHERE project_id = 'p1'")
-    .first<{ settings: string; version: number }>())!
-  return { settings: JSON.parse(row.settings) as Record<string, unknown>, version: row.version }
+    .prepare("SELECT version FROM project_settings WHERE project_id = 'p1'")
+    .first<{ version: number }>())!
+  return { settings: await storedProjectSettings("p1"), version: row.version }
 }
 
 const voices = (count: number) =>

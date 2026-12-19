@@ -458,18 +458,21 @@ Receipt-only (clears \`projects.archived_at\`), OWNER 700 only — the same floo
   {
     kind: 'InviteMember',
     title: 'Invite member',
-    oneLiner: 'Grant a person direct access to the project at a role.',
+    oneLiner: 'Give a person access to the project at a role, by email or username.',
     minRoleLevel: MAINTAINER,
     tier: 'governance',
     agentReachable: true,
     paramsDoc: `### InviteMember
-Params: \`{ projectId, username, role }\` — \`role\` is a canonical level (100 viewer · 200 commenter · 300 reviewer · 400 contributor · 500 project_lead · 600 maintainer · 700 owner).
+Params: \`{ projectId, email, role }\` or \`{ projectId, username, role }\` — \`role\` is a canonical level (100 viewer · 200 commenter · 300 reviewer · 400 contributor · 500 project_lead · 600 maintainer · 700 owner).
 Requires project MAINTAINER (600). Always ask-mode: every membership change passes a human at /approve/:id regardless of the credential's mode.
 Gotchas:
 - You cannot grant a role above your own (permission_denied \`role_above_caller\`), act on yourself (\`self_target\`), or touch anyone whose effective role is >= yours unless you are OWNER (\`target_outranks_caller\`).
+- An \`email\` with a verified Aquilla account adds that account directly. Any other address is emailed an invite when the change commits, for every language in the project, at contributor (400) at most (\`email_invite_role_cap\`). The receipt entry then carries \`invite: { status: 'pending', emailed, expiresAt }\`, and \`list_members\` shows the person under \`pendingInvites\` until they join.
+- Someone with a pending invite is refused with \`conflict\` (\`already_invited\`).
+- An unknown \`username\` is refused with \`not_found\` at prepare, so nobody is asked to approve it.
 - Fails with \`conflict\` when the person already holds a direct membership — use SetRole to change it.
 - Membership commands batch with each other (max 25, one person each) but never with other command kinds.
-Example: \`{ "kind": "InviteMember", "projectId": "p1", "username": "ana", "role": 400 }\``,
+Example: \`{ "kind": "InviteMember", "projectId": "p1", "email": "ana@example.org", "role": 400 }\``,
   },
   {
     kind: 'SetRole',
@@ -580,6 +583,22 @@ Gotchas:
 - ALL OR NOTHING. Commit checks every decision against the live rows and writes only if all pass. A missing rule, an org-inherited rule (managed at the org level, shown with \`inherited: true\` on the list), a rule in the wrong state for its action, or a stale version refuses the whole commit with \`details.decisions: [{ index, ruleId, code: not_found|org_inherited|invalid_state|stale_version, message }]\` and changes nothing. Prepare runs the same check, so most of these surface before a human is asked.
 - The receipt lists each rule's \`ruleId\`, \`action\`, new \`status\` and \`version\`. Approve and reject leave \`version\` as it was; only \`update\` bumps it.
 Example: \`{ "kind": "ReviewStyleRules", "projectId": "p1", "decisions": [{ "ruleId": "01J...", "action": "approve", "ifMatchVersion": 1 }, { "ruleId": "01K...", "action": "reject", "ifMatchVersion": 1 }, { "ruleId": "01L...", "action": "update", "ifMatchVersion": 1, "patch": { "severity": "major" } }] }\``,
+  },
+  {
+    kind: 'AddKnowledgeDocument',
+    title: 'Add knowledge document',
+    oneLiner: 'Add an uploaded file to the project’s knowledge base, with a title and a type.',
+    minRoleLevel: MAINTAINER,
+    tier: 'structural',
+    agentReachable: true,
+    paramsDoc: `### AddKnowledgeDocument
+Params: \`{ projectId, artifactId, title, documentType }\` — sole command. \`projectId\` must match the changeset's project. \`documentType\` is \`style_guide\`, \`reference_translation\`, \`glossary\` or \`other\`. Over MCP use the \`prepare_add_knowledge_document\` tool.
+Upload the file as an artifact first. Commit stores it in the knowledge base under \`title\` (the file's extension is added) and starts indexing it; the receipt's \`document\` carries its id, name, type and \`indexStatus\`.
+Gotchas:
+- MAINTAINER(600)+, checked at prepare and again at commit.
+- .md, .txt and .docx only (a .docx up to 2 MB). A PDF is refused at prepare: send its text as .txt or .md.
+- A \`glossary\` stored here is reference text and enforces nothing. To add enforced terms, stage \`term.create\` / \`term.update\` events (MCP: \`prepare_set_terms\`).
+Example: \`{ "kind": "AddKnowledgeDocument", "projectId": "p1", "artifactId": "01J...", "title": "Swahili style guide", "documentType": "style_guide" }\``,
   },
   {
     kind: 'InsertCell',

@@ -14,9 +14,10 @@ import { looksLikeIdmlHtml, type IdmlStyleCatalog } from "@/lib/richtext/idml-st
 import { resolveIdmlEditorConfiguration } from "@/lib/richtext/idml-editor"
 import { RightSidebarPanel } from "./RightSidebarPanel"
 import { AiTracePanel } from "./AiTracePanel"
-import { useT } from "@/lib/i18n/I18nProvider"
+import { useI18n, useT } from "@/lib/i18n/I18nProvider"
 import { RichMessage } from "@/lib/i18n/RichMessage"
-import { DateTooltip } from "@/components/ui/date-tooltip"
+import { AppTooltip } from "@/components/ui/tooltip"
+import { formatDate, formatDateTime, formatTime } from "@/lib/i18n/format"
 import { derivePostEditSeries, type HistoryPostEdit } from "@/lib/metrics/history-post-edit"
 
 interface HistoryDrawerProps {
@@ -214,6 +215,23 @@ export function HistoryDrawer({ cell, onClose, projectId, fileId, getTokenForFil
     [enabled, d1History, cell.history],
   )
 
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const today = new Date(now).toDateString()
+    const midnight = new Date(now)
+    midnight.setHours(24, 0, 0, 0)
+    let next = midnight.getTime()
+    for (const entry of history) {
+      const timestamp = Date.parse(entry.timestamp)
+      if (!Number.isFinite(timestamp) || new Date(timestamp).toDateString() !== today) continue
+      const elapsed = Math.max(0, now - timestamp)
+      const unit = elapsed < 3_600_000 ? 60_000 : 3_600_000
+      next = Math.min(next, timestamp + (Math.floor(elapsed / unit) + 1) * unit)
+    }
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(1, next - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [history, now])
+
   // AQU-1321: how much of each AI draft survived the revision under it. Memoised
   // because it runs a Levenshtein per draft/revision pair, unlike the cheap
   // string comparisons grouping does.
@@ -334,6 +352,7 @@ export function HistoryDrawer({ cell, onClose, projectId, fileId, getTokenForFil
                     // replaces the locally pending one, and remounting on that
                     // swap collapses an expanded group under the reader.
                     key={group.terminal.eventId ?? `${group.terminal.timestamp}-${group.startIndex}`}
+                    now={now}
                     group={group}
                     isCurrent={i === currentGroupIndex}
                     postEdit={postEditSeries[group.terminalIndex] ?? null}
@@ -368,7 +387,41 @@ function keptColor(keptFraction: number): string {
   return "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-400"
 }
 
+function RevisionTime({ timestamp, now }: { timestamp: string; now: number }) {
+  const { t, locale } = useI18n()
+  const date = new Date(timestamp)
+  if (!Number.isFinite(date.getTime())) return null
+
+  const today = new Date(now)
+  today.setHours(0, 0, 0, 0)
+  const yesterday = new Date(today)
+  yesterday.setDate(yesterday.getDate() - 1)
+  const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" })
+  let label: string
+  if (date.toDateString() === today.toDateString()) {
+    const minutes = Math.floor((now - date.getTime()) / 60_000)
+    if (minutes < 1) label = t("editor.history.justNow")
+    else if (minutes < 60) label = relative.format(-minutes, "minute")
+    else label = relative.format(-Math.floor(minutes / 60), "hour")
+  } else if (date.toDateString() === yesterday.toDateString()) {
+    label = t("editor.history.yesterday")
+  } else {
+    label = formatDate(date, locale, {
+      month: "short", day: "numeric",
+      year: date.getFullYear() === today.getFullYear() ? undefined : "numeric",
+    })
+  }
+  return (
+    <AppTooltip content={formatDateTime(date, locale, { dateStyle: "full", timeStyle: "long" })}>
+      <time dateTime={date.toISOString()} className="cursor-default tabular-nums">
+        {label} · {formatTime(date, locale, { timeStyle: "medium" })}
+      </time>
+    </AppTooltip>
+  )
+}
+
 function GroupItem({
+  now,
   group,
   isCurrent,
   postEdit,
@@ -377,6 +430,7 @@ function GroupItem({
   projectId,
   idmlStyle,
 }: {
+  now: number
   group: EntryGroup
   isCurrent: boolean
   /** Post-editing distance for this entry, when it revised an AI draft. */
@@ -428,6 +482,11 @@ function GroupItem({
       )}
     >
       <div className="mb-1 flex flex-wrap items-center gap-1 text-xs">
+        {isCurrent && (
+          <span className="rounded bg-blue-700 px-1.5 py-0.5 font-semibold text-white dark:bg-blue-300 dark:text-blue-950">
+            {t("editor.history.currentBadge")}
+          </span>
+        )}
         <span className={cn("flex items-center gap-0.5 rounded px-1.5 py-0.5 font-medium", sourceColor)}>
           <Icon className="h-3 w-3" />
           {terminal.source}
@@ -483,7 +542,7 @@ function GroupItem({
           </span>
         )}
         <span className="ms-auto text-muted-foreground">
-          <DateTooltip value={terminal.timestamp} />
+          <RevisionTime timestamp={terminal.timestamp} now={now} />
         </span>
       </div>
       <div className="text-xs text-muted-foreground">
@@ -493,7 +552,6 @@ function GroupItem({
           k="editor.history.author"
           values={{ author: <span className="font-medium">{terminal.author}</span> }}
         />
-        {isCurrent && <span className="ms-1.5 text-primary">{t("editor.history.currentMarker")}</span>}
         {isStale && (
           <span className="ms-1.5 text-amber-700 dark:text-amber-300">
             {t("editor.history.bumpedMarker")}
@@ -561,7 +619,7 @@ function GroupItem({
                   className="rounded bg-muted/20 p-1 text-[10px]"
                 >
                   <div className="text-muted-foreground">
-                    <DateTooltip value={entry.timestamp} />
+                    <RevisionTime timestamp={entry.timestamp} now={now} />
                   </div>
                   <div className="mt-0.5">
                     <EntryValue entry={entry} idmlStyle={idmlStyle} />

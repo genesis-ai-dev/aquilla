@@ -337,6 +337,8 @@ describe("audio R2 endpoints", () => {
   it("records imported media as an immutable audio artifact and binding", async () => {
     const { db } = await makeTestDb({
       projects: [{ id: "p1", name: "Test", created_by: 1 }],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [{ id: "f1", project_id: "p1", name: "Interview", event_id: "ev1" }],
     })
     const env = { ...makeEnv(), AQUILLA_PG: db }
@@ -386,6 +388,8 @@ describe("audio R2 endpoints", () => {
   it("upserts the audio binding on the lane key", async () => {
     const { db } = await makeTestDb({
       projects: [{ id: "p1", name: "Test", created_by: 1 }],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [{ id: "f1", project_id: "p1", name: "Interview", event_id: "ev1" }],
     })
     const env = { ...makeEnv(), AQUILLA_PG: db }
@@ -419,6 +423,8 @@ describe("audio R2 endpoints", () => {
         { id: "p1", name: "First", created_by: 1 },
         { id: "p2", name: "Second", created_by: 1 },
       ],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }, { project_id: "p2", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [
         { id: "f1", project_id: "p1", name: "Interview", event_id: "ev1" },
         { id: "f2", project_id: "p2", name: "Other", event_id: "ev2" },
@@ -701,6 +707,8 @@ describe("audio R2 endpoints", () => {
     // (F8) for bytes no live take plays — AQU-2682 reads that from the database.
     const { db } = await makeTestDb({
       projects: [{ id: "p1", name: "Test", created_by: 1 }],
+      // [Pen test 2026-12-14] the token's user is a real member: the write routes re-check it live.
+      project_members: [{ project_id: "p1", user_id: 1, role_level: 600, granted_by: 1 }],
       files: [{ id: "f1", project_id: "p1", name: "Interview", event_id: "ev1" }],
     })
     Object.assign(env, { AQUILLA_PG: db })

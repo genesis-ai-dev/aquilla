@@ -109,6 +109,15 @@ routes, which would require an upstream role the implicit grant intentionally
 withholds. An upstream with no concepts, or with a corrupt legacy blob, gives
 `[]`.
 
+**Pronunciation (AQU-2825):** a concept carries `pronunciation` — a phonetic
+spelling, the name of a recorded clip, or both — and `readProjectConcepts`
+carries it to the subscriber, because a voice actor downstream has to say the
+Greek or Hebrew term as correctly as one in the termbase's own project. `{}`
+(how a clear is stored) and a malformed value both read as **no** pronunciation,
+so the key is absent rather than an empty control. The CLIP's bytes are not in
+this response: they live under the termbase project in R2 and are fetched from
+sync-worker — see "A subscribed term's clip" below.
+
 **Lane mapping (AQU-1777):** a rendering's `laneId` is a `lanes.id` of the
 project the concept is read in (AQU-1508), and the upstream's rows carry the
 UPSTREAM's lane ids. Route #8 rewrites each rendering onto the subscriber's
@@ -123,6 +132,33 @@ SUBSCRIBER's, and the editor's lane filter needs no subscription awareness.
 Autopilot (`loadSubscribedConcepts`) and the Agent API prompt preview apply the
 same function.
 
+## A subscribed term's clip (AQU-2825)
+
+`GET /api/v1/projects/:termbaseProjectId/term-audio/:audioId?subscriberProjectId=<id>`
+on **sync-worker** (`sync-worker/src/term-pronunciation.ts`).
+
+A clip is stored at `projects/{projectId}/term-audio/{audioId}` under the
+project whose concept names it, so a subscribed term's clip is under the
+TERMBASE's project — which the listener is usually no member of, and whose id
+their own sync-token can never name. The read therefore names the termbase in
+the path and the subscriber in `subscriberProjectId`, and presents a sync-token
+for the **subscriber**: the subscription is the authority, exactly as it is for
+route #8 above.
+
+- Both sides apply the same rule,
+  `subscriptionGrantsTermbaseRead` (`db/shared/termbase-subscription.ts`): the
+  subscription row, the upstream's publish consent, unarchived, same org.
+  `canReadTermbase` is that function plus the caller's membership of the
+  subscriber; sync-worker's is that function plus a verified sync-token for the
+  subscriber. A clip must never be reachable on different terms from the
+  concept that names it.
+- 403 when the subscription does not grant the read (no row, unpublished,
+  archived, cross-org, or a project naming itself as its own subscriber).
+- The parameter is READ-ONLY: a `PUT` carrying it answers
+  400 `subscriberProjectId is read-only`. Editing a subscribed term's
+  pronunciation from the subscriber project is a separate feature and is not
+  built.
+
 ## Implicit grant (Q19) — RESOLVED
 
 A subscription row confers an implicit **viewer** read on the upstream termbase
@@ -133,8 +169,10 @@ write is performed (so unsubscribing instantly revokes it, and it never leaks
 into the members UI).
 
 The resolver `canReadTermbase(env, user, { subscriberProjectId,
-termbaseProjectId })` lives in `auth-worker/src/services/org-permissions.ts` and
-returns true iff ALL hold:
+termbaseProjectId })` lives in `auth-worker/src/services/org-permissions.ts`;
+gates 2-4 are `subscriptionGrantsTermbaseRead`
+(`db/shared/termbase-subscription.ts`), which sync-worker's clip read applies
+too (AQU-2825). It returns true iff ALL hold:
 
 1. The user is a member of `subscriberProjectId` (any role, via
    `resolveProjectRole`).

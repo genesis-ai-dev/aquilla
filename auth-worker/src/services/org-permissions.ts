@@ -2,6 +2,7 @@
 
 import { mediaDefaultsFromOrgSettings } from "../../../db/shared/media-setting-defaults"
 import { isSourceTextTier } from "../../../db/shared/source-text-floor"
+import { subscriptionGrantsTermbaseRead } from "../../../db/shared/termbase-subscription"
 import type { Env, AuthUser } from "../types"
 import { langquestStateByProject, type ProjectLangQuestState } from "../lib/langquest/connections"
 import { ORG_WIDE_ACCESS_FLOOR, resolveProjectRole, resolveProjectRoles } from "./project-permissions"
@@ -1044,15 +1045,6 @@ export async function listOrgGroupsPage(
 }
 
 /** Groups in an org, with counts and whether the viewer is a member. */
-export async function listOrgGroups(
-  env: Env,
-  orgId: number,
-  viewerId: number,
-): Promise<OrgGroupSummary[]> {
-  const { groups } = await listOrgGroupsPage(env, orgId, viewerId, null, { memberOnly: false })
-  return groups
-}
-
 /** ISO-8601 for JSON; Hyperdrive may hand back a Date or a timestamp string. */
 function timestampIso(value: string | Date | null | undefined): string | null {
   if (value == null) return null
@@ -2835,45 +2827,21 @@ export async function canReadTermbase(
   user: AuthUser,
   args: { subscriberProjectId: string; termbaseProjectId: string },
 ): Promise<boolean> {
+  // Kept ahead of the role resolution so a project asking for its own termbase
+  // costs nothing, exactly as it did before the rule moved to db/shared.
   if (args.subscriberProjectId === args.termbaseProjectId) return false
 
-  // 1. User must be a member of the subscriber project.
+  // 1. User must be a member of the subscriber project. This half is ours: it
+  //    is the only evidence auth-worker holds that sync-worker does not.
   const subscriberRole = await resolveProjectRole(env, user, args.subscriberProjectId)
   if (!subscriberRole) return false
 
-  // 2. An active subscription row must link subscriber → termbase.
-  const sub = await env.AQUILLA_PG.prepare(
-    `SELECT 1 AS ok
-       FROM project_termbase_subscriptions
-      WHERE project_id = ? AND termbase_project_id = ?`,
-  )
-    .bind(args.subscriberProjectId, args.termbaseProjectId)
-    .first<{ ok: number }>()
-  if (!sub) return false
-
-  // 3. The upstream must still be published, unarchived, and same-org as the
-  //    subscriber. A subscription left dangling after an unpublish (TERM3 #2)
-  //    is inert — the grant evaporates the moment publishing stops.
-  const subscriber = await env.AQUILLA_PG.prepare(
-    "SELECT org_id FROM projects WHERE id = ?",
-  )
-    .bind(args.subscriberProjectId)
-    .first<{ org_id: number | null }>()
-  if (!subscriber) return false
-
-  const upstream = await env.AQUILLA_PG.prepare(
-    "SELECT org_id, org_published_termbase FROM projects WHERE id = ? AND archived_at IS NULL",
-  )
-    .bind(args.termbaseProjectId)
-    .first<{ org_id: number | null; org_published_termbase: number | boolean | null }>()
-  if (!upstream) return false
-
-  const isPublished =
-    upstream.org_published_termbase === 1 || upstream.org_published_termbase === true
-  if (!isPublished) return false
-  if (upstream.org_id == null || upstream.org_id !== subscriber.org_id) return false
-
-  return true
+  // 2-4. The subscription itself — the row, the upstream's publish consent, no
+  //    archive, same org. Shared with sync-worker's clip read
+  //    (db/shared/termbase-subscription.ts, AQU-2825) so a subscribed term's
+  //    pronunciation clip can never be reachable on different terms from the
+  //    concept that names it.
+  return await subscriptionGrantsTermbaseRead(env.AQUILLA_PG, args)
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -3011,11 +2979,6 @@ export const DEFAULT_TERMBASE_EDIT_MIN_ROLE = 500 // ROLE.PROJECT_LEAD
  * only translated content opts out, and a project may still override it.
  */
 export const DEFAULT_COUNT_STRUCTURAL_CELLS = true
-
-export async function getOrgCountStructuralCells(env: Env, orgId: number): Promise<boolean> {
-  const settings = await loadOrgSettingsBlob(env, orgId)
-  return countStructuralCellsFromSettings(settings)
-}
 
 function countStructuralCellsFromSettings(settings: Record<string, unknown>): boolean {
   const raw = settings.countStructuralCells

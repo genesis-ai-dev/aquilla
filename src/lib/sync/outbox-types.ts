@@ -16,6 +16,7 @@
  */
 
 import type { CameraState } from "@/lib/sync/cells-read-types"
+import type { GainPoint } from "@/lib/audio/volume-line"
 import type { ConceptExternalIds, ConceptPronunciation, TermRendering, TermMatchOptions } from "@/lib/terminology/types"
 
 // ── Kind union (must mirror sync-worker/src/events/types.ts) ──────────────
@@ -530,6 +531,10 @@ export interface OutboxEventPayloads {
     gainDb: number | null
     fadeInMs: number | null
     fadeOutMs: number | null
+    /** AQU-2668: the volume line (lib/audio/volume-line.ts); null/[] clears
+     *  it, ABSENT keeps it (an older client's edit). With points, `gainDb`
+     *  is their average, for copies that predate the line. */
+    gainPoints?: GainPoint[] | null
     /** AQU-1462: see `cell.audio.attach`. */
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */
@@ -602,6 +607,13 @@ export interface OutboxEventPayloads {
     newAudioId: string
     newLabel?: string
     firstLabel?: string
+    /** AQU-2668: the volume line split at the cut (`splitLineAt`); absent =
+     *  the first piece keeps the line and the new piece gets a copy. */
+    firstGainPoints?: GainPoint[] | null
+    secondGainPoints?: GainPoint[] | null
+    /** Review N2: the line the halves were split from; they land only while
+     *  the take still has it. */
+    splitFromGainPoints?: readonly GainPoint[] | null
     /** AQU-1462: see `cell.audio.attach`. */
     targetLang?: string
     /** AQU-1612: the lane row's id. Stamped alongside `targetLang`; both must name the same lane. */

@@ -18,6 +18,7 @@
 // build has to fall back to the default rather than select a format that is no
 // longer offered, or open a section that no longer renders.
 
+import { audioFormatById } from "@/lib/export/audio-format/formats"
 import { EPISODE_LAYOUTS, type EpisodeLayout } from "@/lib/export/episode-overrun"
 
 const STORAGE_KEY = "aq.exportdlg.v1"
@@ -62,6 +63,10 @@ export interface ExportDialogMemory {
   /** AQU-2811: the full episode keeps lines from overlapping (a long take
    *  pushes the next line later) or keeps every line at its own time. */
   episodeLayout: EpisodeLayout
+  /** AQU-2489 (Sam, Nov 9): the file format of the joined audio exports (Full
+   *  episode, By character, By chapter), a format module id. Checked against
+   *  what this browser can write where it is shown (AudioFormatOption). */
+  audioFormat: string
 }
 
 export const DEFAULT_EXPORT_MEMORY: ExportDialogMemory = {
@@ -80,6 +85,7 @@ export const DEFAULT_EXPORT_MEMORY: ExportDialogMemory = {
   // second late after a run of long takes (Wendi, 2026-12-04: a line cued at
   // 1:03.05 exported at 1:04.22). A voice-only dub opts into "no-overlap".
   episodeLayout: "timed",
+  audioFormat: "wav-16-48k-mono",
 }
 
 interface Entry {
@@ -138,6 +144,11 @@ export function normalizeExportMemory(raw: unknown): ExportDialogMemory {
     lineAudioFormat: oneOf(v.lineAudioFormat, LINE_AUDIO_FORMATS, DEFAULT_EXPORT_MEMORY.lineAudioFormat),
     monoLoudness: oneOf(v.monoLoudness, MONO_LOUDNESS, DEFAULT_EXPORT_MEMORY.monoLoudness),
     episodeLayout: oneOf(v.episodeLayout, EPISODE_LAYOUTS, DEFAULT_EXPORT_MEMORY.episodeLayout),
+    // Only an id the format module knows; whether this browser can write it
+    // is the dialog's call (shownAudioFormat), and an M4A stays remembered.
+    audioFormat: typeof v.audioFormat === "string" && audioFormatById(v.audioFormat)
+      ? v.audioFormat
+      : DEFAULT_EXPORT_MEMORY.audioFormat,
   }
 }
 

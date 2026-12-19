@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
 import { __resetStationTargetForTests, openInStation } from "@/lib/station/target"
 import { StationPanel } from "./StationPanel"
-import { StationScroll } from "./StationTransport"
+import { StationOverview } from "./StationTransport"
 import type { StationHost, StationTake } from "./station-host"
 import type { StationEditor } from "./useStationEditor"
 
@@ -86,8 +86,9 @@ describe("the Station in a right-to-left interface (AQU-2498)", () => {
   })
 
   it("pins the zoom's scroll bar left to right, so it moves the way the waveform does", () => {
-    const ed = { view: { zoom: 2, w: 2, va: 0 }, length: 4, setViewStart: vi.fn() } as unknown as StationEditor
-    render(<StationScroll ed={ed} />)
+    // AQU-2670: the scroll bar is now the overview strip under the lane.
+    const ed = { view: { whole: false, w: 2, va: 0 }, length: 4, pcm: null, setViewStart: vi.fn() } as unknown as StationEditor
+    render(<StationOverview ed={ed} />)
     expect(directionOf(screen.getByRole("slider"))).toBe("ltr")
   })
 

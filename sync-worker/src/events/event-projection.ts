@@ -20,6 +20,7 @@
 
 import { parseFileExtension } from '../../../shared/tools/file-extension'
 import type { AquillaDb, AquillaStatement } from '../../../db/shim/postgres'
+import { buildImportValidationStmts, isValidatedOnImport } from './import-validation'
 import type { EventKind, EventPayloads, CommentScope } from './types'
 import type { ChainSlot } from './chain-claims'
 import { eventQualifiedParentKey } from './chain-claims'
@@ -1759,9 +1760,17 @@ export function buildEventProjectionStmts(
         }
       }
 
+      // AQU-2997: an import's commit that carries the flag is validated by the
+      // importer in this same transaction. Last, so it reads the head the
+      // statements above just wrote; a commit that lost its slot matches no row.
+      const importValidated = event.kind === 'target.cell.commit' && isValidatedOnImport(p)
+      if (importValidated) {
+        stmts.push(...buildImportValidationStmts(db, [event as PersistedEvent<'target.cell.commit'>]))
+      }
+
       if (!opts?.deferFileCounters)
         stmts.push(fileCountersRecomputeStmt(db, event.projectId, event.fileId, event.serverTs))
-      return ['cells', 'files']
+      return importValidated ? ['cells', 'files', 'cell_validators'] : ['cells', 'files']
     }
 
     case 'source.cell.delete':

@@ -2880,8 +2880,10 @@ export function ProjectWorkspace() {
   }, [flushAppliedTracker, revalidateCellStats, revalidateCell])
 
   const getPendingTargetEventId = useCallback((cellId: string) => {
-    return pendingTargetCommitHeadsRef.current.get(laneCellKey(cellId))?.eventId ?? null
-  }, [laneCellKey])
+    // A synchronous reservation here is newer than the shared outbox.
+    return pendingTargetCommitHeadsRef.current.get(laneCellKey(cellId))?.eventId
+      ?? cellStore.getPendingTargetEventId(cellId, activeLane)
+  }, [activeLane, cellStore, laneCellKey])
 
   // AQU-1578: the optimistic row of a just-filled empty cell carries
   // `targetEventId: ""` — resolveTargetCommitParent treats it as absent, so no

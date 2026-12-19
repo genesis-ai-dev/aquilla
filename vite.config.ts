@@ -8,6 +8,7 @@ import babel from "@rolldown/plugin-babel"
 import tailwindcss from "@tailwindcss/vite"
 import { nodePolyfills } from "vite-plugin-node-polyfills"
 import { brandingHtmlPlugin } from "./scripts/vite-html-branding.ts"
+import { catalogAssets } from "./scripts/vite-catalog-assets.ts"
 import { stripI18nContextPlugin } from "./scripts/vite-strip-i18n-context.ts"
 import { resolveBuildBranch, resolveBuildDate, resolveBuildSha } from "./scripts/build-info.ts"
 import { injectBuildIdentityMeta, stampContentDigest } from "./scripts/content-digest.ts"
@@ -115,6 +116,7 @@ export default defineConfig(({ mode }) => ({
     brandingHtmlPlugin(brand),
     // AQU-2090: translator notes are for the catalog tooling, never the browser.
     stripI18nContextPlugin(),
+    catalogAssets(),
     {
       name: "build-identity",
       // AQU-1023 / AQU-2993: the build's identity goes into the document it is

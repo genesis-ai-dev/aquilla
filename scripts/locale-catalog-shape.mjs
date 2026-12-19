@@ -55,6 +55,20 @@ function isMessageValue(value) {
 
 /** Why `text` is not a generated catalog at `file`, or null when it is one. */
 export function catalogFileIssue(file, text) {
+  return inspectCatalog(file, text, null)
+}
+
+// Build the same data the source modules export without executing the
+// generated TypeScript or loading every locale into the Vite config.
+export function readCatalogData(file, text) {
+  const catalog = Object.create(null)
+  if (!MODULE.test(file)) throw new Error("Expected a catalog module")
+  const issue = inspectCatalog(file, text.replaceAll("\r\n", "\n"), catalog)
+  if (issue) throw new Error(`${file} ${issue}`)
+  return catalog
+}
+
+function inspectCatalog(file, text, catalog) {
   if (SIDECAR.test(file)) {
     try {
       JSON.parse(text)
@@ -76,8 +90,9 @@ export function catalogFileIssue(file, text) {
     if (!entry) return `has a line that is not "key": value: ${line.slice(0, 80)}`
     let value
     try {
-      JSON.parse(entry[1])
+      const key = JSON.parse(entry[1])
       value = JSON.parse(entry[2])
+      if (catalog) catalog[key] = value
     } catch {
       return `has a value that is not JSON: ${line.slice(0, 80)}`
     }

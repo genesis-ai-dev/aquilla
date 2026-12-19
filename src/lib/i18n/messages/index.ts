@@ -4,7 +4,7 @@
  *
  * English ships with the app: it is the source of every key and the per-key
  * fallback, so the UI is complete before anything else arrives. Every other
- * locale is its own chunk, fetched the first time something asks for it: the
+ * locale is its own data file, fetched the first time something asks for it: the
  * app downloads the visitor's language, not all of them.
  *
  * Measured on a production `vite build` of this tree (AQU-1583, 18 non-English
@@ -26,27 +26,33 @@
  */
 
 import { en, type Catalog } from "./en"
+import { fetchCatalog } from "../catalog-asset"
 
-const LOADERS: Record<string, () => Promise<Catalog>> = {
-  th: () => import("./th").then((m) => m.th),
-  my: () => import("./my").then((m) => m.my),
-  ms: () => import("./ms").then((m) => m.ms),
-  id: () => import("./id").then((m) => m.id),
-  ar: () => import("./ar").then((m) => m.ar),
-  "zh-Hans": () => import("./zh-Hans").then((m) => m.zh_Hans),
-  "zh-Hant": () => import("./zh-Hant").then((m) => m.zh_Hant),
-  ru: () => import("./ru").then((m) => m.ru),
-  fr: () => import("./fr").then((m) => m.fr),
-  es: () => import("./es").then((m) => m.es),
-  pt: () => import("./pt").then((m) => m.pt),
-  sw: () => import("./sw").then((m) => m.sw),
-  hi: () => import("./hi").then((m) => m.hi),
-  ha: () => import("./ha").then((m) => m.ha),
-  ur: () => import("./ur").then((m) => m.ur),
-  bn: () => import("./bn").then((m) => m.bn),
-  am: () => import("./am").then((m) => m.am),
-  pa: () => import("./pa").then((m) => m.pa),
-}
+// Only built apps have a release document. Dev, tests and CLI tools read the
+// source modules directly. The production branch contains no catalog imports.
+declare const __AQ_CATALOG_LOCALES__: readonly string[]
+const LOADERS: Record<string, () => Promise<Catalog>> = typeof __AQ_CATALOG_LOCALES__ !== "undefined"
+  ? Object.fromEntries(__AQ_CATALOG_LOCALES__.map(code => [code, () => fetchCatalog(code)]))
+  : {
+      th: () => import("./th").then((m) => m.th),
+      my: () => import("./my").then((m) => m.my),
+      ms: () => import("./ms").then((m) => m.ms),
+      id: () => import("./id").then((m) => m.id),
+      ar: () => import("./ar").then((m) => m.ar),
+      "zh-Hans": () => import("./zh-Hans").then((m) => m.zh_Hans),
+      "zh-Hant": () => import("./zh-Hant").then((m) => m.zh_Hant),
+      ru: () => import("./ru").then((m) => m.ru),
+      fr: () => import("./fr").then((m) => m.fr),
+      es: () => import("./es").then((m) => m.es),
+      pt: () => import("./pt").then((m) => m.pt),
+      sw: () => import("./sw").then((m) => m.sw),
+      hi: () => import("./hi").then((m) => m.hi),
+      ha: () => import("./ha").then((m) => m.ha),
+      ur: () => import("./ur").then((m) => m.ur),
+      bn: () => import("./bn").then((m) => m.bn),
+      am: () => import("./am").then((m) => m.am),
+      pa: () => import("./pa").then((m) => m.pa),
+    }
 
 /** Every locale that has a catalog, English first. */
 export const CATALOG_LOCALES: readonly string[] = ["en", ...Object.keys(LOADERS)]
@@ -70,8 +76,8 @@ export function catalogFor(locale: string): Catalog | undefined {
 export function loadCatalog(locale: string): Promise<Catalog | undefined> {
   const have = catalogFor(locale)
   if (have) return Promise.resolve(have)
+  if (!Object.hasOwn(LOADERS, locale)) return Promise.resolve(undefined)
   const load = LOADERS[locale]
-  if (!load) return Promise.resolve(undefined)
   let inFlight = pending.get(locale)
   if (!inFlight) {
     inFlight = load().then(

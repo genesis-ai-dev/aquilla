@@ -3,6 +3,8 @@ import { notifyElevationRequired } from "@/lib/errors/elevation-required-signal"
 import { toast } from "@/components/ui/toast"
 import { useOfflineStore } from "@/context/OfflineStoreContext"
 import { useStagedHotBundle, type HotBundleSource } from "@/hooks/useStagedHotBundle"
+import { useUpdateSpace } from "@/hooks/useUpdateSpace"
+import { updatesMayProceedUnattended } from "@/lib/offline/update-space"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { checkBundleUpdate, restartApp, subscribeBundleEvent } from "@/lib/offline/bundle-update"
 import { useConnectivity } from "@/lib/offline/connectivity"
@@ -64,6 +66,7 @@ type Props = {
   recheckMs?: number
   bundleRecheckMs?: number
   graceMs?: number
+  spaceRecheckMs?: number
 }
 
 /** Offers a downloaded desktop update once both offline queues have drained (see update-gate.ts). */
@@ -72,6 +75,7 @@ export function DesktopUpdatePrompt({
   recheckMs = RECHECK_MS,
   bundleRecheckMs,
   graceMs = UPDATE_DRAIN_GRACE_MS,
+  spaceRecheckMs,
 }: Props): null {
   const t = useT()
   const online = useConnectivity()
@@ -86,11 +90,19 @@ export function DesktopUpdatePrompt({
   const [graceOver, setGraceOver] = useState(false)
 
   const requestShellCheck = useCallback(() => setShellCheckNonce((n) => n + 1), [])
+  // AQU-2982: this mount owns the readiness clock for the whole app. While a
+  // volume is short (or unsizeable) no unattended download, extraction or
+  // migration starts; `hasRoom` flipping back to true re-runs the effects below,
+  // which is the automatic resume — the shell's checks are idempotent and keep
+  // their verified staging, so they carry on rather than start again.
+  const space = useUpdateSpace({ recheckMs: spaceRecheckMs })
+  const hasRoom = updatesMayProceedUnattended(space)
   const staged = useStagedHotBundle({
     source: commands,
     online,
     onShellOutdated: requestShellCheck,
     recheckMs: bundleRecheckMs,
+    paused: !hasRoom,
   })
   const update = useMemo<PendingUpdate | null>(
     () =>
@@ -103,7 +115,7 @@ export function DesktopUpdatePrompt({
   )
 
   useEffect(() => {
-    if (!isTauriRuntime() || online !== true || shellUpdate) return
+    if (!isTauriRuntime() || online !== true || shellUpdate || !hasRoom) return
     let cancelled = false
     const check = () => {
       commands
@@ -119,7 +131,7 @@ export function DesktopUpdatePrompt({
       cancelled = true
       clearInterval(timer)
     }
-  }, [commands, online, shellUpdate, recheckMs, shellCheckNonce])
+  }, [commands, online, shellUpdate, recheckMs, shellCheckNonce, hasRoom])
 
   useEffect(() => {
     if (!store) return

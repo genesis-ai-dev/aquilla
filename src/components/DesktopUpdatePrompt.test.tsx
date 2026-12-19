@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Toaster, toast } from "@/components/ui/toast"
 import type { BundleEventName, BundleEventPayloads, StagedBundle } from "@/lib/offline/bundle-update"
 import { events, schema } from "@/lib/offline/schema"
+import { __resetUpdateSpaceForTests } from "@/lib/offline/update-space"
 import { DesktopUpdatePrompt, type DesktopUpdateCommands } from "./DesktopUpdatePrompt"
 
 let store: Store<typeof schema> | null
@@ -72,6 +73,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   toast.close()
+  __resetUpdateSpaceForTests()
   vi.restoreAllMocks()
 })
 
@@ -110,11 +112,21 @@ function fakeCommands(version: string | null = "1.2.0", staged: StagedBundle | n
 
 const STAGED: StagedBundle = { version: "2026.11.05.03", sha: "abc123" }
 
-function renderPrompt(commands: DesktopUpdateCommands, graceMs = 60_000, bundleRecheckMs?: number) {
+function renderPrompt(
+  commands: DesktopUpdateCommands,
+  graceMs = 60_000,
+  bundleRecheckMs?: number,
+  spaceRecheckMs?: number,
+) {
   return render(
     <>
       <Toaster />
-      <DesktopUpdatePrompt commands={commands} graceMs={graceMs} bundleRecheckMs={bundleRecheckMs} />
+      <DesktopUpdatePrompt
+        commands={commands}
+        graceMs={graceMs}
+        bundleRecheckMs={bundleRecheckMs}
+        spaceRecheckMs={spaceRecheckMs}
+      />
     </>,
   )
 }
@@ -429,5 +441,61 @@ describe("DesktopUpdatePrompt", () => {
       await user.click(button)
       expect(commands.restart).toHaveBeenCalledTimes(2)
     })
+  })
+})
+
+/**
+ * AQU-2982: nothing unattended starts while a volume the update writes to is
+ * short of room, and freeing room starts it again with nobody clicking anything.
+ */
+describe("DesktopUpdatePrompt — not enough room", () => {
+  const MB = 1024 * 1024
+  let freeBytes = 0
+
+  function reportOriginQuota() {
+    Object.defineProperty(navigator, "storage", {
+      configurable: true,
+      writable: true,
+      value: { estimate: async () => ({ usage: 1000 * MB - freeBytes, quota: 1000 * MB }) },
+    })
+  }
+
+  beforeEach(() => {
+    // Under the write reserve: every phase is refused on this volume.
+    freeBytes = 5 * MB
+    reportOriginQuota()
+  })
+
+  afterEach(() => {
+    Object.defineProperty(navigator, "storage", { configurable: true, writable: true, value: {} })
+  })
+
+  it("starts neither the shell download nor the bundle check", async () => {
+    const commands = fakeCommands()
+    renderPrompt(commands, 60_000, undefined, 20)
+    await settle()
+    expect(commands.download).not.toHaveBeenCalled()
+    expect(commands.checkBundle).not.toHaveBeenCalled()
+  })
+
+  it("resumes both by itself once the room comes back, with nothing to click", async () => {
+    const commands = fakeCommands()
+    renderPrompt(commands, 60_000, undefined, 20)
+    await settle()
+    expect(commands.download).not.toHaveBeenCalled()
+
+    freeBytes = 800 * MB
+    await waitFor(() => expect(commands.download).toHaveBeenCalled(), { timeout: 2000 })
+    expect(commands.checkBundle).toHaveBeenCalled()
+  })
+
+  it("keeps offering a bundle the shell staged before the room ran out", async () => {
+    // The staged bundle is already downloaded and verified: a full disk now is
+    // no reason to drop it, and restarting into it costs no further bytes.
+    const commands = fakeCommands(null)
+    renderPrompt(commands, 60_000, undefined, 20)
+    await settle()
+    act(() => commands.emit("bundle://staged", STAGED))
+    expect(await screen.findByText(`Aquilla ${STAGED.version} is ready to install.`)).toBeInTheDocument()
   })
 })

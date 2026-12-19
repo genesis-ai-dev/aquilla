@@ -525,6 +525,11 @@ import {
 } from "@/lib/editor/right-rail-panels"
 import { ScriptureSideRail } from "./ScriptureSideRail"
 import { ParallelBiblesSidebar, readParallelBiblesOpen, writeParallelBiblesOpen } from "./ParallelBiblesSidebar"
+import { ParallelsSidebar } from "./parallels/ParallelsSidebar"
+import { useParallelsFeature, type ApplyParallelOutcome } from "./parallels/useParallelsFeature"
+import { useParallelsOpen, writeParallelsOpen } from "@/lib/parallels/open-state"
+import { onParallelsPanelRequested } from "@/lib/parallels/parallels-store"
+import type { ParallelMatch } from "@/lib/sync/parallels-read"
 import type { EditorParallelBiblesConfig } from "./parallel-bibles/EditorBibleColumns"
 import { VerseResourcesSidebar, readVerseResourcesOpen, writeVerseResourcesOpen } from "./VerseResourcesSidebar"
 import { readWhosWhoOpen, writeWhosWhoOpen } from "./bible-data/whos-who-open-state"
@@ -10273,6 +10278,14 @@ export function ProjectWorkspace() {
   const documentPreviewOpen = useDocumentPreviewOpen(projectId)
   const activeDocumentPreviewKind = centerSurface === "editor" ? documentPreviewKind(activeFile?.type) : null
   const documentPreviewShown = activeDocumentPreviewKind !== null && documentPreviewOpen
+  // AQU-2995: parallel passages compare source text, so the panel is offered
+  // on any file in the editor's text view, scripture or not.
+  const parallelsOpen = useParallelsOpen(projectId)
+  const parallelsAvailable = centerSurface === "editor" && !!activeFileId && lens === "text"
+  // A row's parallel chip opens the panel through this; the handler itself is
+  // assigned where the rail's panels are switched, further down.
+  const openParallelsPanelRef = useRef<() => void>(() => {})
+  useEffect(() => onParallelsPanelRequested(() => openParallelsPanelRef.current()), [])
   // AQU-1016: was `useState` here — every scroll step re-rendered this whole
   // shell to feed a value only the parallel-bibles panel reads. It now lives
   // in the shared editor-viewport store (src/hooks/useEditorViewportStore.ts);
@@ -12328,7 +12341,7 @@ export function ProjectWorkspace() {
     [healthCardNamer, cellStoreVersion, activeFileOrderedBy, t],
   )
 
-  async function handleSearchSelect(result: WorkspaceSearchResult, _query: string) {
+  async function handleSearchSelect(result: Pick<WorkspaceSearchResult, "cellId" | "fileId">, _query: string) {
     const flash = () => {
       editorRef.current?.scrollToCellId(result.cellId, { flash: true })
     }
@@ -13366,6 +13379,68 @@ export function ProjectWorkspace() {
     rebuildSearchIndex()
     return { blocked }
   }, [project?.id, laneWriteFrozen, getActiveCell, activeFileId, applyOptimisticTargetEdit, activeLane, resolveTargetCommitParentId, rememberPendingTargetCommit, currentUsername, getTokenForProjectFile, refreshOutboxPending, revalidateAuditStats, revalidateCell, rebuildSearchIndex])
+
+  /**
+   * AQU-2995: put a parallel passage's wording into a row of the open file.
+   *
+   * The same path a replace-all takes: optimistic edit, chain head via
+   * `resolveTargetCommitParentId`, pending-commit bookkeeping, outbox flush,
+   * revalidation. A plain commit, so the row is not validated by it — the
+   * translator still reviews what was copied. A page-layout (IDML) row keeps
+   * its protected runs and is refused rather than flattened.
+   */
+  const applyParallelTarget = useCallback(async (cellId: string, text: string): Promise<ApplyParallelOutcome> => {
+    if (!project?.id || laneWriteFrozen) return "failed"
+    const cell = getActiveCell(cellId)
+    if (!cell || cell.fileId !== activeFileId) return "failed"
+    if (hasIdmlMetadata(cell)) return "blocked"
+    applyOptimisticTargetEdit(cell.id, { value: text })
+    const parentId = resolveTargetCommitParentId(cell)
+    const eventId = await emitTargetCellCommit({
+      projectId: project.id,
+      fileId: cell.fileId,
+      cellId: cell.id,
+      parentId,
+      sourceEventId: cell.sourceEventId ?? null,
+      ...(cell.sourceContentHash ? { sourceContentHash: cell.sourceContentHash } : {}),
+      value: text,
+      author: currentUsername,
+      targetLang: activeLane,
+    })
+    rememberPendingTargetCommit(cell.id, eventId, parentId)
+    await flushOutboxBatch({ getTokenForFile: getTokenForProjectFile })
+    await refreshOutboxPending()
+    revalidateAuditStats()
+    revalidateCell(cell.id)
+    rebuildSearchIndex()
+    return "ok"
+  }, [project?.id, laneWriteFrozen, getActiveCell, activeFileId, applyOptimisticTargetEdit, activeLane, resolveTargetCommitParentId, rememberPendingTargetCommit, currentUsername, getTokenForProjectFile, refreshOutboxPending, revalidateAuditStats, revalidateCell, rebuildSearchIndex])
+
+  const parallelFileNameFor = useCallback(
+    (fileId: string) => projectFiles.find((f) => f.id === fileId)?.name,
+    [projectFiles],
+  )
+  const openParallelVerse = (match: ParallelMatch) => {
+    void handleSearchSelect({ cellId: match.cellId, fileId: match.fileId }, "")
+  }
+  const notifyParallels = useCallback(
+    (kind: "success" | "error", message: string) => toast.add({ type: kind, title: message }),
+    [],
+  )
+  const parallelsFeature = useParallelsFeature({
+    enabled: parallelsAvailable,
+    projectId: project?.id,
+    fileId: activeFileId,
+    fileName: activeFile?.name ?? "",
+    lane: activeLane ?? "",
+    getJwt: getTokenForFile,
+    cells: cellSummaries,
+    fileNameFor: parallelFileNameFor,
+    canWrite: !laneWriteFrozen,
+    applyTarget: applyParallelTarget,
+    onOpenVerse: openParallelVerse,
+    notify: notifyParallels,
+  })
 
   /**
    * AQU-1805: commit a rule fix the user reviewed in the rule drawer.
@@ -20886,6 +20961,8 @@ export function ProjectWorkspace() {
   const fileChapterToolbar = activeFileId ? (
     <FileChapterToolbar
       historyControl={<HistoryPanel onResult={reportHistory} laneName={historyLaneName} />}
+      // The open panel carries the same button, and takes the room this needs.
+      parallelsControl={parallelsOpen ? undefined : parallelsFeature.control}
       layoutSwitch={documentLayoutOffered ? (
         <EditorLayoutSwitch
           document={documentLayoutActive}
@@ -20996,11 +21073,14 @@ export function ProjectWorkspace() {
     whosWhoOpen,
     documentPreviewAvailable: activeDocumentPreviewKind !== null,
     documentPreviewOpen,
+    parallelsAvailable,
+    parallelsOpen,
   })
   // The rail's buttons act like tabs: opening one panel closes the other two,
   // and `null` closes whichever is open.
   const selectRightRailPanel = (panel: RightRailPanel | null) => {
     const next = {
+      parallels: panel === "parallels",
       bibles: panel === "bibles",
       resources: panel === "resources",
       people: panel === "people",
@@ -21014,8 +21094,10 @@ export function ProjectWorkspace() {
       writeVerseResourcesOpen(projectId, next.resources)
       writeWhosWhoOpen(projectId, next.people)
       writeDocumentPreviewOpen(projectId, next.preview)
+      writeParallelsOpen(projectId, next.parallels)
     }
   }
+  openParallelsPanelRef.current = () => selectRightRailPanel("parallels")
 
   return (
     <TermAudioContext.Provider value={termAudio}>
@@ -22510,6 +22592,16 @@ export function ProjectWorkspace() {
             <>
               {/* Parallel Bibles (helloao): open panel only — collapsed edge tab
                   rides in asideEdge so it isn't stretched by Resizable. */}
+              {rightRail.openPanel === "parallels" && (
+                <ParallelsSidebar
+                  fileNameFor={parallelFileNameFor}
+                  onOpenVerse={openParallelVerse}
+                  onCheckFile={parallelsFeature.openCheck}
+                  pairCount={parallelsFeature.pairCount}
+                  differCount={parallelsFeature.differCount}
+                  onClose={() => selectRightRailPanel(null)}
+                />
+              )}
               {rightRail.openPanel === "bibles" && (
                 <ParallelBiblesSidebar
                   key={`${activeFile!.id}-bibles`}
@@ -23211,6 +23303,7 @@ export function ProjectWorkspace() {
       />
       {/* Label-import / direction-role results use toast (see toast.add above). */}
       <Suspense fallback={null}>
+        {parallelsFeature.dialog}
         <ExportDialog
           open={exportOpen}
           onOpenChange={setExportOpen}

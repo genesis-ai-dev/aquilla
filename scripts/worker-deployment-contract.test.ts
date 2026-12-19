@@ -721,7 +721,27 @@ describe("worker deployment environment contract", () => {
       expect(command).toContain(`node scripts/retain-previous-assets.mjs dist ${origin}`)
       expect(command.indexOf("retain-previous-assets.mjs"))
         .toBeLessThan(command.indexOf("cloudflare-version-deploy.mjs"))
+
+      // AQU-2985: and the desktop hot bundle's tree is copied aside BEFORE that
+      // retention step, so the archive holds the build and not a day of
+      // superseded browser chunks the shell can never load. Both SPA chains take
+      // the snapshot: the dev chain is the rehearsal for production, and a drift
+      // between the two is how this bug came back the first time.
+      expect(command).toContain("node scripts/desktop-dist-snapshot.mjs dist dist-desktop")
+      expect(command.indexOf("desktop-dist-snapshot.mjs"))
+        .toBeLessThan(command.indexOf("retain-previous-assets.mjs"))
+      expect(command.indexOf("build:hosted"))
+        .toBeLessThan(command.indexOf("desktop-dist-snapshot.mjs"))
     }
+
+    // The publish at the end of deploy:aquilla packages that snapshot, never the
+    // deployed dist/ retention has written into.
+    const releaseChain = scripts["deploy:aquilla"]
+    expect(releaseChain).toContain("tsx scripts/desktop-bundle-publish.ts production --dist dist-desktop")
+    expect(releaseChain.indexOf("deploy:aquilla:spa"))
+      .toBeLessThan(releaseChain.indexOf("--dist dist-desktop"))
+    expect(releaseChain.indexOf("tag-release.sh"))
+      .toBeLessThan(releaseChain.indexOf("--dist dist-desktop"))
 
     // AQU-2940: the sync worker goes out before the identity worker, and the
     // chain stops if it fails. Identity is what moves a project's voices into

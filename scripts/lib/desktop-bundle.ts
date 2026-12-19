@@ -53,7 +53,9 @@ export const DESKTOP_BUNDLE_USAGE =
 export function parseDesktopBundleArgs(argv: string[]): PublishArgs {
   let env: DesktopBundleEnv | undefined
   let dryRun = false
-  let dist = "dist"
+  // AQU-2985: the pre-retention copy of the build, not the deployed `dist/`.
+  // Kept in step with DESKTOP_DIST_DIR in ../desktop-dist-snapshot.mjs by a test.
+  let dist = "dist-desktop"
   let preflight = false
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
@@ -262,6 +264,11 @@ export function tarArgs(outFile: string): string[] {
   // after extraction. gzip output is not byte-reproducible across tar builds;
   // the manifest's sha256 is what the shell checks, so that is acceptable.
   return ["-czf", outFile, "."]
+}
+
+/** Arguments for listing an archive's members, to check it against the tree it came from. */
+export function tarListArgs(file: string): string[] {
+  return ["-tzf", file]
 }
 
 /** Arguments for `wrangler r2 object put` against the remote bucket. */

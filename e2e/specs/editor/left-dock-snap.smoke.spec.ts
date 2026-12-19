@@ -32,11 +32,6 @@ test("the dock snaps both ways and keeps resizing until the pointer is released"
   await move(320, railY, 320)
   await alice.mouse.up()
 
-  // WebKit's ephemeral context may show a storage warning over the title bar.
-  const storageWarning = alice.getByText("Private browsing is restricting local storage.", { exact: false })
-  if (await storageWarning.isVisible()) {
-    await storageWarning.locator("xpath=../..").getByRole("button", { name: "Dismiss" }).click()
-  }
   await dock.getByRole("button", { name: "Hide sidebar panel", exact: true }).click()
   await expect.poll(width).toBe(48)
   await dock.getByRole("button", { name: "Expand sidebar", exact: true }).click()

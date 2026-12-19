@@ -359,6 +359,48 @@ test("a second tab of the same user sees the first tab's commit and chains on it
   await tab2.close()
 })
 
+// Hold delivery across both tabs so the second editor can only have learned
+// the first revision from the shared outbox, never from a server echo.
+test("a second tab chains on the visible edit before either queued edit reaches the server", async ({ alice }) => {
+  const jwt = await jwtFor("alice")
+  const seeded = await seedProjectWithFile(jwt, { name: `Queued cross-tab edits ${Date.now()}` })
+  const cellId = seeded.cellIds[CELL_INDEX]
+  const sync = waitForProjectSyncReady(alice, seeded.projectId)
+  const first = await openSeededProject(alice, seeded)
+  await sync
+  const tab = await alice.context().newPage()
+  const connected = waitForProjectSyncReady(tab, seeded.projectId)
+  await tab.goto(`/project/${seeded.projectId}/editor/file/${seeded.fileId}`)
+  await connected
+  const second = new Workspace(tab)
+  await second.waitForEditor(cellId)
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await alice.context().route(/\/events$/, async route => {
+    if (commitEventsIn(route.request(), cellId).length) await gate
+    await route.continue()
+  })
+  try {
+    await first.activateTargetCell(CELL_INDEX)
+    await first.replaceActiveTargetText(CELL_INDEX, "queued one")
+    await first.blurEditor()
+    await expect.poll(() => second.readTargetText(CELL_INDEX)).toBe("queued one")
+    await second.activateTargetCell(CELL_INDEX)
+    await second.replaceActiveTargetText(CELL_INDEX, "queued two")
+    await second.blurEditor()
+    const commits = async () => (await pendingCellEvents(tab, cellId)).filter(e => e.kind === "target.cell.commit")
+    await expect.poll(commits).toHaveLength(2)
+    const queued = await commits()
+    const parent = queued.find(e => e.payload.value === "queued one")
+    expect(parent).toBeDefined()
+    expect(queued.find(e => e.payload.value === "queued two")?.parentId).toBe(parent!.id)
+  } finally {
+    release()
+  }
+  await expectLinearChain(jwt, seeded, cellId, ["queued one", "queued two"])
+  await tab.close()
+})
+
 // AQU-1309: force the reported ordering without depending on network speed.
 // Both saves cross the real SPA/outbox/worker/Postgres boundary. Only their
 // delivery is gated; the AI provider supplies deterministic draft text.

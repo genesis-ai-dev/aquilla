@@ -9501,7 +9501,9 @@ function EditorRow({
               onPointerDown={onSelectionPointerDown}
               onClick={(e) => e.stopPropagation()}
               className={cn(
-                "grid h-5 w-5 place-items-center rounded-md border",
+                "relative grid h-5 w-5 place-items-center rounded-md border",
+                // Touch screens: drawn the same, taps land on a 32px square.
+                "pointer-coarse:after:absolute pointer-coarse:after:-inset-1.5 pointer-coarse:after:content-['']",
                 "touch-none cursor-ns-resize transition-[opacity,transform,color,background-color] duration-150 ease-out",
                 "focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2",
                 isMultiSelected

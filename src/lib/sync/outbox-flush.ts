@@ -404,6 +404,14 @@ export function subscribeRejected(listener: RejectedListener): () => void {
 // pending rows and POST them twice. Callers queue behind the running flush;
 // the queued run is a no-op when the earlier one drained the queue.
 let flushChain: Promise<unknown> = Promise.resolve()
+// A save can be waiting behind a background POST of its own rows. Avoid
+// waiting a second 15s for the identical hung request. Keep only identities,
+// never the events, credentials or a result from another account.
+let lastTimeout: { batch: string } | undefined
+
+function batchIdentity(batch: OutboxRecord[]): string {
+  return JSON.stringify(batch.map(row => [row.ownerKey, row.id]))
+}
 
 /**
  * Flush one batch: oldest slice grouped by file of the oldest row.
@@ -411,7 +419,17 @@ let flushChain: Promise<unknown> = Promise.resolve()
  * Serialized per tab — see `flushChain`.
  */
 export function flushOutboxBatch(deps: FlushDeps): Promise<FlushOutboxResult> {
-  const run = flushChain.then(() => flushOutboxBatchUnserialized(deps))
+  return queueFlush(deps, false)
+}
+
+function queueFlush(deps: FlushDeps, settling: boolean, ownerVersion = getActiveOutboxOwnerVersion()): Promise<FlushOutboxResult> {
+  const seen = lastTimeout
+  const run = flushChain.then(() => {
+    // Only a timeout that happened while this save waited in line counts.
+    // A fresh retry, even in the same tick, always makes a real attempt.
+    const concurrent = settling && lastTimeout !== seen ? lastTimeout?.batch : undefined
+    return flushOutboxBatchUnserialized(deps, ownerVersion, concurrent)
+  })
   flushChain = run.catch(() => undefined)
   return run
 }
@@ -460,6 +478,8 @@ export async function flushOutboxUntilSettled(
   deps: FlushDeps,
   opts: { maxRounds?: number } = {},
 ): Promise<FlushUntilSettledResult> {
+  // Preserve the initiating foreground account across queue waits and rounds.
+  const ownerVersion = getActiveOutboxOwnerVersion()
   const maxRounds = Math.max(1, opts.maxRounds ?? MAX_SETTLE_ROUNDS)
   const watched = [...new Set(eventIds.filter(Boolean))]
   const total: FlushOutboxResult = {
@@ -473,7 +493,7 @@ export async function flushOutboxUntilSettled(
   }
   let settled = watched.length === 0
   for (let round = 0; round < maxRounds && !settled; round++) {
-    const result = await flushOutboxBatch(deps)
+    const result = await queueFlush(deps, true, ownerVersion)
     total.posted += result.posted
     total.accepted += result.accepted
     total.quarantined += result.quarantined
@@ -484,6 +504,7 @@ export async function flushOutboxUntilSettled(
     total.networkError = result.networkError
     total.authError = result.authError
     if (result.authStatus !== undefined) total.authStatus = result.authStatus
+    if (!deps.ownerScope && ownerVersion !== getActiveOutboxOwnerVersion()) break
     settled = await watchedEventsSettled(watched)
     if (settled) break
     // Nothing posted, or the transport is down: another round would re-peek
@@ -493,24 +514,33 @@ export async function flushOutboxUntilSettled(
   return { ...total, settled }
 }
 
-async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutboxResult> {
+async function flushOutboxBatchUnserialized(deps: FlushDeps, ownerVersion: number, concurrentTimeout?: string): Promise<FlushOutboxResult> {
   const analytics = posthog.scope(undefined, deps.ownerScope?.ownerKey ?? undefined, "storage")
-  const ownerVersion = deps.ownerScope ? null : getActiveOutboxOwnerVersion()
-  const outboxScope: OutboxOwnerScope | undefined = deps.ownerScope
+  const readScope: OutboxOwnerScope | undefined = deps.ownerScope
     ? { ownerKey: deps.ownerScope.ownerKey }
     : undefined
   const isCredentialCurrent = async (): Promise<boolean> => {
     if (deps.ownerScope) return deps.ownerScope.isSessionCurrent()
     return ownerVersion === getActiveOutboxOwnerVersion()
   }
-  const shouldSurface = (): boolean => deps.ownerScope?.shouldSurface?.() ?? true
+  const shouldSurface = (): boolean => deps.ownerScope
+    ? deps.ownerScope.shouldSurface?.() ?? true
+    : ownerVersion === getActiveOutboxOwnerVersion()
   const fetchFn = deps.fetchImpl ?? fetch
   const offlineWaiting = isTauriRuntime() ? await offlineQueueWaitingIds() : null
-  const records = await peekPendingOutboxBatch(MAX_BATCH * 2, outboxScope, holdBackFor(offlineWaiting))
+  const records = await peekPendingOutboxBatch(MAX_BATCH * 2, readScope, holdBackFor(offlineWaiting))
   if (records.length === 0 || !(await isCredentialCurrent())) {
     return { posted: 0, accepted: 0, networkError: false, authError: false, quarantined: 0, staleSiblingCount: 0, staleSourceCount: 0 }
   }
   const batch = groupOldestFileFirst(records)
+  // A response can arrive after a switch. Apply it only to the original
+  // owner's rows, even when the foreground call had no explicit scope.
+  const ownerKey = batch[0].ownerKey
+  const outboxScope = readScope ?? (ownerKey === undefined ? undefined : { ownerKey })
+  if (concurrentTimeout !== undefined && concurrentTimeout === batchIdentity(batch)) {
+    return { posted: 0, accepted: 0, networkError: true, authError: false, quarantined: 0, staleSiblingCount: 0, staleSourceCount: 0 }
+  }
+  lastTimeout = undefined
   const fileId = batch[0].event.fileId
   if (!fileId) {
     // AQU-228: comment.* events with project scope carry no fileId in the
@@ -555,7 +585,7 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
         { status: 403, reason: ELEVATION_HOLD_REASON },
         outboxScope,
       )
-      return flushOutboxBatchUnserialized(deps)
+      return flushOutboxBatchUnserialized(deps, ownerVersion)
     }
     if (mint.status === 403) {
       // No access to THIS event's project — e.g. it was queued under a
@@ -673,6 +703,7 @@ async function flushOutboxBatchUnserialized(deps: FlushDeps): Promise<FlushOutbo
       // burn the attempt budget. Use stampOutboxError (same policy as token-mint
       // failures) so the flusher can auto-recover when connectivity is restored.
       const isTimeout = err instanceof Error && err.name === "TimeoutError"
+      if (isTimeout) lastTimeout = { batch: batchIdentity(batch) }
       const reason = isTimeout ? "request timed out" : (err instanceof Error ? err.message : "network error")
       await stampOutboxError(
         batch.map((r) => r.id),

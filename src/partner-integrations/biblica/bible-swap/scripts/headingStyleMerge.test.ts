@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import fs from "fs";
 import JSZip from "jszip";
 import {
+    applyTranslatedBiblePreferences,
+    applyTranslatedBibleTypography,
     mergeBibleHeadingStylesIntoStudyStylesXml,
     retargetFootnoteCharacterFonts,
     stampPortugueseHyphenationLanguage,
@@ -136,6 +138,42 @@ describe("mergeBibleHeadingStylesIntoStudyStylesXml", () => {
         expect(stamped).toContain('AppliedLanguage="$ID/English: USA"');
         expect(stamped).not.toContain('Self="ParagraphStyle/notes%3af" AppliedLanguage');
         expect(stamped).not.toContain('Self="ParagraphStyle/text%3aq1" AppliedLanguage');
+    });
+
+    it("copies the translated Bible's language and hyphenation onto the study styles", () => {
+        const study = [
+            '<ParagraphStyle Self="ParagraphStyle/$ID/[No paragraph style]" AppliedLanguage="$ID/English: USA" Hyphenation="true" HyphenateWordsLongerThan="5" Composer="HL Composer"></ParagraphStyle>',
+            '<ParagraphStyle Self="ParagraphStyle/#base.text" AppliedLanguage="$ID/English: UK" HyphenateWordsLongerThan="9" HyphenateLadderLimit="0"><BasedOn type="string">$ID/[No paragraph style]</BasedOn></ParagraphStyle>',
+            '<ParagraphStyle Self="ParagraphStyle/text%3aq1" Hyphenation="true" HyphenateWordsLongerThan="25"><BasedOn type="object">ParagraphStyle/#base.text</BasedOn></ParagraphStyle>',
+            '<ParagraphStyle Self="ParagraphStyle/notes%3af" AppliedLanguage="$ID/English: UK" Hyphenation="true"><BasedOn type="object">ParagraphStyle/#base.text</BasedOn></ParagraphStyle>',
+        ].join("");
+        const bible = [
+            '<ParagraphStyle Self="ParagraphStyle/$ID/[No paragraph style]" AppliedLanguage="$ID/English: USA" Hyphenation="true" HyphenateWordsLongerThan="5" Composer="HL Composer"></ParagraphStyle>',
+            '<ParagraphStyle Self="ParagraphStyle/#base.text" AppliedLanguage="[No Language]" HyphenateWordsLongerThan="6" HyphenateLadderLimit="2"><BasedOn type="string">$ID/[No paragraph style]</BasedOn></ParagraphStyle>',
+            '<ParagraphStyle Self="ParagraphStyle/text%3aq1" Hyphenation="true" HyphenateWordsLongerThan="25"><BasedOn type="object">ParagraphStyle/#base.text</BasedOn></ParagraphStyle>',
+        ].join("");
+        const stamped = applyTranslatedBibleTypography(study, bible);
+        expect(stamped).toContain(
+            'Self="ParagraphStyle/#base.text" AppliedLanguage="[No Language]"'
+        );
+        expect(stamped).toContain('HyphenateWordsLongerThan="6"');
+        expect(stamped).toContain(
+            'Self="ParagraphStyle/notes%3af" AppliedLanguage="[No Language]"'
+        );
+        const poetry = stamped.match(
+            /<ParagraphStyle Self="ParagraphStyle\/text%3aq1"[^>]*>/
+        )?.[0];
+        expect(poetry).toContain('HyphenateWordsLongerThan="25"');
+        expect(poetry).not.toContain("AppliedLanguage");
+        expect(stamped).toContain('AppliedLanguage="$ID/English: USA"');
+    });
+
+    it("copies the document language from the translated Bible preferences", () => {
+        const study = '<DocumentPreference AppliedLanguage="$ID/English: USA"></DocumentPreference>';
+        const bible = '<DocumentPreference AppliedLanguage="[No Language]"></DocumentPreference>';
+        expect(applyTranslatedBiblePreferences(study, bible)).toContain(
+            'AppliedLanguage="[No Language]"'
+        );
     });
 
     it("points the footnote space and drop-cap call at the note fonts", () => {

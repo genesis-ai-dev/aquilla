@@ -53,6 +53,16 @@ export interface BibleSwapLanguageStrategy {
     /** Volumes that always run structure swap (heavy versification deltas). */
     forceStructureVolumes?: readonly StudyVolumeId[];
     /**
+     * Which engine a Structure swap runs.
+     *
+     * `"splice"` (default) looks each study chapter up in the Bible by number
+     * and splices its verse ranges in. `"stream"` writes the Bible's scripture
+     * in the Bible's own order and slots the study's paragraphs between the
+     * verses, so chapters the translation numbers, joins or splits differently
+     * need no mapping (`streamSwap/index.ts`).
+     */
+    structureEngine?: "splice" | "stream";
+    /**
      * Floor kept for the usability check on a caller-supplied plan. Export does
      * not load a stored plan, so this no longer gates a swap.
      */

@@ -93,6 +93,7 @@ import {
   parseHelloaoComplete,
   type HelloaoTranslation,
 } from "./parsers/helloao"
+import { resolveValidateOnImport } from "./import/validate-on-import"
 import { parseXliff } from "./parsers/xliff"
 import { parseTmx } from "./parsers/tmx"
 import { parseMaculaTsv } from "./parsers/macula"
@@ -329,7 +330,7 @@ export async function prepareEBibleTargetImport(
 export async function applyEBibleTargetImport(
   matchResult: EBibleMatchResult,
   selectedCellIds: Set<string>,
-  ctx: Pick<ImportContext, "projectId" | "author" | "getToken" | "signal" | "targetLang"> & {
+  ctx: Pick<ImportContext, "projectId" | "author" | "getToken" | "signal" | "targetLang" | "validateImportedTargets"> & {
     sourceArtifact?: TargetImportArtifact
   },
   onProgress?: (p: EBibleTargetProgress) => void,
@@ -402,6 +403,7 @@ export async function applyEBibleTargetImport(
     projectId: ctx.projectId,
     author: ctx.author,
     targetLang: ctx.targetLang,
+    validateOnImport: resolveValidateOnImport(ctx),
     groups,
     getToken: ctx.getToken,
     signal: ctx.signal,
@@ -543,6 +545,14 @@ export interface ImportContext {
   targetLanguage?: string
   /** Target-lane storage key. Empty/absent means the project's default lane. */
   targetLang?: string
+  /**
+   * AQU-2997: an import that brings in an existing translation validates it as
+   * it lands, once, by the importer. Absent, the import dialog's choice decides
+   * (`lib/import/validate-on-import.ts`, on by default). The server does it in
+   * the transaction that saves the text, and leaves the text unvalidated when
+   * the importer may not validate on this project.
+   */
+  validateImportedTargets?: boolean
   /** Identity JWT used only for AI-assisted classification of unknown text. */
   identityToken?: string
   /** AQU-1720: what one imported cell is for docx/txt/md. `paragraph` keeps a
@@ -738,6 +748,8 @@ function manifestWithOrigin(
 }
 
 // A receipt for this import only. Keep it off persisted project file metadata.
+// AQU-2997: only an import that did NOT validate its own text leaves one, since
+// the receipt exists to offer "Validate imported books" afterwards.
 const importedWithTargetText = new WeakSet<FileReference>()
 
 export function importedBookIdsForValidation(refs: readonly FileReference[]): string[] {
@@ -1983,6 +1995,7 @@ export async function emitParsedFile(
     artifactFidelity: normalized.fidelity,
     targets,
     targetLang: ctx.targetLang,
+    validateTargets: resolveValidateOnImport(ctx),
     getToken: ctx.getToken,
     onProgress: ctx.onCellEnqueued,
     signal: ctx.signal,
@@ -2080,7 +2093,9 @@ export async function emitParsedFile(
     ...(result.bookCode ? { bookCode: result.bookCode } : {}),
     ...(result.rawBytes || result.rawSource ? { hasOriginalSource: true as const } : {}),
   }
-  if (ref.bookCode && targets.some(target => target.value.trim())) importedWithTargetText.add(ref)
+  if (ref.bookCode && !resolveValidateOnImport(ctx) && targets.some(target => target.value.trim())) {
+    importedWithTargetText.add(ref)
+  }
   return { ref, speakerPairs }
 }
 
@@ -2870,6 +2885,7 @@ export async function importParatextAsTarget(
           artifactFidelity: "native",
           targets,
           targetLang: ctx.targetLang,
+          validateTargets: resolveValidateOnImport(ctx),
           ...(!existingFileId && REVISION_IMPORT_ENABLED && VIRTUAL_SOURCE_CELLS_ENABLED
             ? {
                 revision: {
@@ -2896,7 +2912,9 @@ export async function importParatextAsTarget(
           ...(bookPlan.corpusMarker ? { corpusMarker: bookPlan.corpusMarker } : {}),
           bookCode: bookPlan.bookId,
         }
-        if (targets.some(target => target.value.trim())) importedWithTargetText.add(ref)
+        if (!resolveValidateOnImport(ctx) && targets.some(target => target.value.trim())) {
+          importedWithTargetText.add(ref)
+        }
         bookResults[idx] = {
           ref,
           binding: {

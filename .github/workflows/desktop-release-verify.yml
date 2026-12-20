@@ -58,6 +58,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -103,13 +105,20 @@ jobs:
           INDEX_SETTING: ${{ vars.AQUILLA_INSTALLER_INDEX }}
           STAGED_RUN: ${{ inputs.staged_run }}
         run: |
+          export AQUILLA_UPGRADE_HOME="$RUNNER_TEMP/upgrade-home"
+          mkdir -p "$AQUILLA_UPGRADE_HOME"
           if [ -n "$STAGED_RUN" ]; then
             baseline="$(gh release view --json tagName -q .tagName)"
             [[ "$baseline" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$baseline" != "$TAG" ]]
-            export AQUILLA_UPGRADE_HOME="$RUNNER_TEMP/upgrade-home"
-            mkdir -p "$AQUILLA_UPGRADE_HOME"
             pnpm exec tsx scripts/desktop-release-verify.ts "$baseline" --launch
             AQUILLA_REQUIRE_AUTHENTICODE=1 AQUILLA_REQUIRE_INSTALLER_INDEX="$INDEX_SETTING" pnpm exec tsx scripts/desktop-release-verify.ts "$TAG" --launch --dir "$RUNNER_TEMP/release"
           else
+            # Keep the historical pair pinned even when a new latest is published.
+            if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+              pnpm exec tsx scripts/desktop-release-verify.ts v0.2.4 --launch
+              if [ "$TAG" != v0.2.5 ]; then
+                pnpm exec tsx scripts/desktop-release-verify.ts v0.2.5 --launch
+              fi
+            fi
             pnpm exec tsx scripts/desktop-release-verify.ts "$TAG" --launch
           fi

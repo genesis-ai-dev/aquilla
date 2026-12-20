@@ -38,7 +38,20 @@ describe("native smoke build isolation (AQU-2640)", () => {
       const storage = workflow.jobs["offline-storage"]
       expect(storage.permissions).toEqual({ contents: "read" })
       expect(storage.environment).toBeUndefined()
-      expect(storage.steps.map((step: Step) => step.run)).toContain("node scripts/verify-migration-space.mjs")
+      expect(storage.uses).toBe("./.github/workflows/desktop-storage-verify.yml")
+      const check = parse(read(storage.uses))
+      expect(check.on.pull_request.paths).toContain("src/lib/offline/**")
+      expect(check.on).toHaveProperty("workflow_call")
+      const job = check.jobs["offline-storage"]
+      expect(job.permissions).toEqual({ contents: "read" })
+      expect(job.environment).toBeUndefined()
+      expect(job.steps.map((step: Step) => step.run)).toEqual(expect.arrayContaining([
+        "pnpm exec tsx scripts/rehearse-desktop-storage.mjs",
+        "node scripts/verify-migration-space.mjs",
+        "node scripts/verify-offline-generation.mjs",
+        "node scripts/verify-historical-outbox.mjs historical-writers",
+        "node scripts/verify-historical-store.mjs historical-writers --require-storage",
+      ]))
       const smoke = steps.findIndex(step => step.name === "Run Tauri e2e smoke suite")
       const restore = steps.findIndex(step => step.name === "Restore hosted frontend after native smoke")
       const publish = steps.findIndex(step => step.uses?.startsWith("tauri-apps/tauri-action@"))
@@ -51,6 +64,8 @@ describe("native smoke build isolation (AQU-2640)", () => {
       const gate = verify.steps.find((step: Step) => step.name === "Verify").run
       expect(gate).toContain('desktop-release-verify.ts "$baseline" --launch')
       expect(gate).toContain("AQUILLA_REQUIRE_AUTHENTICODE=1")
+      expect(gate).toContain("desktop-release-verify.ts v0.2.4 --launch")
+      expect(gate).toContain("desktop-release-verify.ts v0.2.5 --launch")
       expect(restore).toBeGreaterThan(smoke)
       expect(publish).toBeGreaterThan(restore)
       expect(steps[restore].if).toBe(build.if)

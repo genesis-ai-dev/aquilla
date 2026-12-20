@@ -235,15 +235,58 @@ it("uses only a disposable bucket for conditional probes and refuses unmanaged d
   const missing = () => new Response("<Error><Code>NoSuchKey</Code></Error>", { status: 404 })
   const responses = [missing(), new Response(), new Response('{"value":1}', { headers: { etag: '"a"' } }),
     new Response(null, { status: 412 }), new Response(), new Response(null, { status: 412 }),
-    new Response('{"value":2}', { headers: { etag: '"b"' } }), new Response(null, { status: 204 }), missing()]
+    new Response('{"value":2}', { headers: { etag: '"b"' } }), new Response(), new Response(null, { status: 412 }),
+    new Response('{"value":3}', { headers: { etag: '"c"' } }), new Response(null, { status: 204 }), missing()]
   vi.stubGlobal("fetch", async (request: Request) => { requests.push(request); return responses.shift()! })
   const account = "a".repeat(32)
   await expect(desktopStorage(account, "id", "secret").remove(latest)).rejects.toThrow("unmanaged")
   await expect(probeStorage(account, "id", "secret", "production")).rejects.toThrow("disposable")
   expect(requests).toHaveLength(0)
   await probeStorage(account, "id", "secret", "aquilla-test")
-  expect(requests[7].method).toBe("DELETE")
+  expect(requests[10].method).toBe("DELETE")
+  expect(requests.slice(7, 9).map(r => r.headers.get("if-match"))).toEqual(['"b"', '"b"'])
   expect(new Set(requests.map(request => request.url)).size).toBe(1)
   expect(requests[0].url).toContain("/aquilla-test/probe/")
   expect(requests[5].headers.get("if-match")).toBe('"a"')
+})
+
+it("preserves a restored archive and stops a sweep if promotion races the last check", async () => {
+  const { run, objects, remove, list } = await retentionFixture()
+  await run()
+  const restored = "production/" + first + "/bundle.tar.gz"
+  const recent = await list()
+  recent.get(restored)!.modified = Date.now()
+  expect((await run(true, async () => recent)).batch).toEqual([])
+  const pointer = objects.get(latest)!
+  let calls = 0
+  const changed = async () => {
+    const snapshot = await list()
+    if (++calls === 2) objects.set(latest, { ...pointer, etag: "other" })
+    return snapshot
+  }
+  await expect(run(true, changed)).rejects.toThrow("changed")
+  expect(remove).not.toHaveBeenCalled()
+})
+
+it("fails a probe if storage accepts both publishers and still removes only the test key", async () => {
+  let stored: string | null = null
+  let attempts = 0
+  const removed: string[] = []
+  vi.stubGlobal("fetch", async (request: Request) => {
+    if (request.method === "GET") return stored === null
+      ? new Response("<Code>NoSuchKey</Code>", { status: 404 })
+      : new Response(stored, { headers: { etag: '"' + attempts + '"' } })
+    if (request.method === "DELETE") {
+      removed.push(request.url)
+      return new Response(null, { status: 204 })
+    }
+    attempts++
+    if (attempts === 2 || attempts === 4) return new Response(null, { status: 412 })
+    stored = await request.text()
+    return new Response()
+  })
+  await expect(probeStorage("a".repeat(32), "id", "secret", "aquilla-test")).rejects.toThrow("exactly one")
+  expect(attempts).toBe(6)
+  expect(removed).toHaveLength(1)
+  expect(removed[0]).toContain("/aquilla-test/probe/")
 })

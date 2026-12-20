@@ -227,7 +227,9 @@ async function verify(engine, version, generation, server) {
   // previous pending parent and its owner through a second cold launch.
   const parent = original.rows.find(row => row.kind === "target.cell.commit" && row.status === "pending")
   assert.ok(parent, "missing pending parent")
-  const timestamp = "2026-12-18T13:00:00.000Z"
+  // Model edits separated by long offline intervals, including a second
+  // interruption after migration. The first queued parent must stay intact.
+  const timestamp = new Date(new Date(parent.clientTs).getTime() + 245 * 86400000).toISOString()
   const edit = {
     id: "after-upgrade", parentId: parent.id, kind: parent.kind, author: parent.author,
     projectId: parent.projectId, fileId: parent.fileId, cellId: parent.cellId,
@@ -247,7 +249,16 @@ async function verify(engine, version, generation, server) {
     assert.deepEqual(blocked, { blockedBy: written.generation, build: generation })
     console.log(engine.name(), version, "refused interrupted generation", written.generation)
   }
-  for (let pass = 1; pass <= 2; pass++) {
+  for (let pass = 1; pass <= 3; pass++) {
+    if (pass === 2) {
+      const at = new Date(Date.parse(timestamp) + 245 * 86400000)
+      const child = { ...edit, id: "second-reopen", parentId: edit.id, createdAt: at.toISOString(),
+        clientTs: at.toISOString(), payload: { value: "九 — café", valueHtml: "<p>九 — café</p>" } }
+      const saved = await open(engine, profile, "current", [], server, child)
+      assert.equal(saved.generation, written.generation)
+      expected.push({ ...child, clientTs: at, createdAt: at, status: "pending" })
+      expected.sort((a, b) => a.id.localeCompare(b.id))
+    }
     // No seed events are available to the new reader.
     const next = await open(engine, profile, "current", [], server)
     assert.equal(next.generation, written.generation)

@@ -69,18 +69,22 @@ export async function retainDesktop(storage: ReleaseStorage & { remove(key: stri
     }
     const marker = "production/retired/" + version
     if (position && !items.has(marker)) mark.push(marker)
-    if (position >= 3 && (items.get(marker)?.modified ?? Infinity) < cutoff) {
-      for (const name of [index, signature, prefix + "bundle.tar.gz"]) {
-        if (items.has(name)) remove.push(name)
-      }
-      continue
-    }
+    const retired = position >= 3 && (items.get(marker)?.modified ?? Infinity) < cutoff
+    const files = [index, signature, prefix + "bundle.tar.gz"].filter(name => items.has(name))
+    if (retired && !files.length) continue
     const record = await storage.read(receipt, 16384)
     if (!record) throw new Error("Missing publication record")
     const { manifest, incremental } = JSON.parse(record.data.toString())
     if (manifest.version !== version || manifest.url !== bundleUrl("production", version) ||
         !verifyManifest(manifest, publicKey) || (!position && manifest.signature !== latest.signature)) {
       throw new Error("Invalid publication record")
+    }
+    if (retired) {
+      // Respect a recent restore even if a stale marker still exists.
+      if (files.every(name => items.get(name)!.modified < cutoff)) {
+        remove.push(...files)
+        continue
+      }
     }
     if (incremental === false && !items.has(index) && !items.has(signature)) continue
     const [body, sig] = await Promise.all([storage.read(index, 2 * 1024 * 1024), storage.read(signature, 64)])
@@ -104,11 +108,16 @@ export async function retainDesktop(storage: ReleaseStorage & { remove(key: stri
   if (apply && (mark.length || batch.length)) {
     const check = await list()
     if (items.size !== check.size || [...items].some(([k, v]) => check.get(k)?.etag !== v.etag ||
-        check.get(k)?.modified !== v.modified) || (await storage.read(pointer, 16384))?.etag !== head.etag) {
+        check.get(k)?.modified !== v.modified || check.get(k)?.size !== v.size) || (await storage.read(pointer, 16384))?.etag !== head.etag) {
       throw new Error("Storage changed during retention")
     }
     for (const name of mark.slice(0, 100)) await storage.put(name, Buffer.from(latest.version), null)
-    for (const name of batch) await storage.remove(name)
+    for (const [offset, name] of batch.entries()) {
+      if (offset % 50 === 0 && (await storage.read(pointer, 16384))?.etag !== head.etag) {
+        throw new Error("Feed changed during cleanup")
+      }
+      await storage.remove(name)
+    }
   }
   return { apply, latest: latest.version, retirements: mark.length, candidates: remove.length,
     batch, bytes: batch.reduce((sum, name) => sum + items.get(name)!.size, 0) }

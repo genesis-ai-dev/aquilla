@@ -28,6 +28,7 @@ import {
   chunkLoadKey,
   isChunkLoadError,
   probeChunkHost,
+  requestWebRefresh,
   recoverFromChunkErrorWhenReachable,
 } from "@/lib/chunk-reload"
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
@@ -124,6 +125,8 @@ if (typeof window !== "undefined") {
 // ---------------------------------------------------------------------------
 function ErrorFallback({
   onReload,
+  status,
+  onRetry,
   isChunkError,
   offlineChunk,
   online,
@@ -131,6 +134,8 @@ function ErrorFallback({
   boundary,
 }: {
   onReload: () => void
+  status: State["reloadStatus"]
+  onRetry: () => void
   isChunkError?: boolean
   offlineChunk?: boolean
   online?: boolean
@@ -165,10 +170,13 @@ function ErrorFallback({
             ? t(online ? "workspace.errorBoundary.reconnectedDescription" : "workspace.errorBoundary.offlineDescription")
             : isChunkError
             ? "This part of the app could not load. Save any open edits before reloading."
-            : "An unexpected error occurred. Your work is saved locally — reload to continue."}
+            : "An unexpected error occurred. Retry this screen or reload when your changes are saved."}
         </p>
-        <div className="mt-2">
-          <Button type="button" variant="outline" disabled={offlineChunk && !online} onClick={onReload}>
+        {status === "busy" && <p role="status">{t("workspace.update.localCheckDetail")}</p>}
+        {status === "offline" && <p role="status">{t("workspace.errorBoundary.offlineTitle")}</p>}
+        <div className="mt-2 flex gap-2">
+          {!isChunkError && <Button type="button" disabled={status === "checking"} onClick={onRetry}>{t("common.retry")}</Button>}
+          <Button type="button" variant="outline" disabled={status === "checking" || (offlineChunk && !online)} onClick={onReload}>
             {t("workspace.errorBoundary.reload")}
           </Button>
         </div>
@@ -199,6 +207,7 @@ interface Props {
 }
 
 interface State {
+  reloadStatus?: "checking" | "busy" | "offline"
   hasError: boolean
   isChunkError: boolean
   offlineChunk: boolean
@@ -213,7 +222,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
   static getDerivedStateFromError(error: Error): State {
     const chunk = isChunkLoadError(error)
-    return { hasError: true, isChunkError: chunk, offlineChunk: chunk && !navigator.onLine, online: navigator.onLine }
+    return { hasError: true, isChunkError: chunk, offlineChunk: chunk && !isTauriRuntime() && !navigator.onLine, online: navigator.onLine }
   }
 
   // Keep the offline explanation after reconnect; a rejected React.lazy import
@@ -287,14 +296,27 @@ export class ErrorBoundary extends Component<Props, State> {
     recoverChunk(error)
   }
 
-  private handleReload = () => {
-    window.location.reload()
+  private handleReload = async () => {
+    if (this.state.reloadStatus === "checking") return
+    this.setState({ reloadStatus: "checking" })
+    const current = () => this.mounted && this.state.hasError
+    try {
+      if (isTauriRuntime()) {
+        const { reloadDesktopDocument } = await import("@/lib/offline/apply-update")
+        if (current()) await reloadDesktopDocument(current)
+      } else {
+        const result = await requestWebRefresh(current)
+        if (current()) this.setState({ reloadStatus: result === "busy" || result === "offline" ? result : undefined })
+      }
+    } catch {
+      if (current()) this.setState({ reloadStatus: "busy" })
+    }
   }
 
   /** Clears the boundary so the subtree remounts — the in-place recovery a
    * panel-level fallback offers instead of a page reload. */
   private handleReset = () => {
-    this.setState({ hasError: false, isChunkError: false, offlineChunk: false })
+    this.setState({ reloadStatus: undefined, hasError: false, isChunkError: false, offlineChunk: false })
   }
 
   render() {
@@ -306,7 +328,9 @@ export class ErrorBoundary extends Component<Props, State> {
       }
       return (
         <ErrorFallback
-          onReload={this.handleReload}
+          status={this.state.reloadStatus}
+          onRetry={this.handleReset}
+          onReload={() => { void this.handleReload() }}
           isChunkError={this.state.isChunkError}
           offlineChunk={this.state.offlineChunk}
           online={this.state.online}

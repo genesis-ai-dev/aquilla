@@ -131,8 +131,10 @@ installed executable. Set the release secrets `WINDOWS_CERTIFICATE` (base64
 PFX) and `WINDOWS_CERTIFICATE_PASSWORD` and pin the expected SHA-1 certificate
 thumbprint in `WINDOWS_SIGNING_THUMBPRINT`. The build uses SHA-256 signatures
 and requires a timestamp. Use this path only with a signing identity approved
-for an ephemeral Windows runner. An unsigned historical Windows installer
-produces a warning during baseline verification.
+for an ephemeral Windows runner. Only the historical v0.2.0 through v0.2.5 Windows installers can pass
+baseline verification without Authenticode. PR builds sign disposable copies
+with an untrusted temporary identity. That check cannot qualify the release
+publisher or timestamp.
 
 The staged check starts the previous published build and then the candidate
 on the same disposable runner, including separate Intel and Apple Silicon
@@ -148,9 +150,10 @@ pnpm desktop:release:verify v0.2.4 --launch
 It starts the app with a temporary `HOME`, so it does not touch your installed
 Aquilla's data folder.
 
-A pull request that changes the verifier runs it against the latest published
-release on all three operating systems, so a verifier that would wrongly fail
-the next release is caught on the pull request that broke it.
+A pull request that changes the verifier starts v0.2.4 and v0.2.5 in order
+on each disposable runner, followed by the latest release if it differs.
+Windows installs over the previous version and checks the installed product
+version. Linux and macOS unpack each build separately and reuse the profile.
 
 ### Promoting
 
@@ -243,12 +246,18 @@ and a downloaded build. A native patch can advance independently.
 
 ## Desktop storage qualification
 
+The read-only CI workflow runs `pnpm exec tsx scripts/rehearse-desktop-storage.mjs`
+against ephemeral local R2 buckets. It checks competing writes, publication,
+idempotent retry and retention. The same workflow exercises historical queues,
+SQLite data and audio in Chromium and WebKit before a tagged native build.
+
 1. Use an isolated empty R2 bucket whose name ends in `-test`. Configure
    `CLOUDFLARE_ACCOUNT_ID`, `DESKTOP_R2_TEST_BUCKET`,
    `DESKTOP_R2_TEST_ACCESS_KEY_ID` and `DESKTOP_R2_TEST_SECRET_ACCESS_KEY`
    with credentials restricted to that bucket. Run
    `pnpm exec tsx scripts/desktop-storage-probe.ts`. Require a successful
-   create, rejection of duplicate creation and stale replacement, exact read
+   create, rejection of duplicate creation and stale replacement, one winner
+   between competing publishers, exact read
    back and removal of the unique probe. Keep the production feed held if
    verification fails. A mock result cannot qualify live storage.
 2. Leave `DESKTOP_RETENTION_MODE` unset until the production workflow is the

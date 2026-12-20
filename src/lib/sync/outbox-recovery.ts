@@ -80,21 +80,29 @@ async function claimJournalKey(key: string): Promise<boolean> {
  * journal entry is removed. Single events journal only target commits;
  * `journalBatch` covers bulk writes small enough to fit.
  */
-export function journalTargetCommit(record: OutboxRecord): void {
+export function journalTargetCommit(record: OutboxRecord): (() => void) | undefined {
   if (record.event.kind !== "target.cell.commit") return
   const key = PREFIX + record.id
-  inFlight.add(key)
-  lockJournalKey(key)
   try {
-    localStorage.setItem(key, JSON.stringify(record))
+    // Never reuse a key owned by a pending, damaged or conflicting edit.
+    if (inFlight.has(key) || localStorage.getItem(key) !== null || localStorage.getItem(CONFLICT_PREFIX + key) !== null) {
+      const own = journalBatch([record])
+      return own ? () => clearJournalBatch(own) : undefined
+    }
+    const raw = JSON.stringify(record)
+    inFlight.add(key)
+    try {
+      lockJournalKey(key)
+      localStorage.setItem(key, raw)
+    } catch (error) {
+      releaseKey(key)
+      throw error
+    }
+    return () => clearJournal([{ key, raw, held: false, rows: [record] }])
   } catch {
     // IndexedDB remains the normal writer when Web Storage is unavailable.
     console.warn("[outbox] Reload recovery storage unavailable; keep the page open until saved")
   }
-}
-
-export function clearJournalRecord(id: string): void {
-  clearJournalKey(PREFIX + id)
 }
 
 /**
@@ -248,27 +256,32 @@ async function collectJournal(candidates: readonly string[]): Promise<JournalCon
   return { records: keys.flatMap(entry => entry.rows), keys }
 }
 
+// Only duplicate IDs pay for comparing their JSON payloads. Object key
+// order is irrelevant, array order and missing owners are significant.
+const canonical = (row: OutboxRecord) => JSON.stringify(row.event, (_, value) =>
+  value && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+    : value)
+
+function matches(a: OutboxRecord, b: OutboxRecord) {
+  return a.ownerKey === b.ownerKey && canonical(a) === canonical(b)
+}
+
 /**
  * An ID match is a retry only for the same account and event. Compare the
  * event, never the attempts or quarantine state that can change after enqueue.
  * Keep a whole conflicting batch pending, even after the original ID drains.
  */
-export async function recoverableJournal(db: IDBDatabase, store: string): Promise<JournalContents> {
-  const journal = await readJournal()
+export async function recoverableJournal(db: IDBDatabase, store: string) {
+  const journal = { ...await readJournal(), present: new Set<string>() }
   if (!journal.records.length) return journal
   try {
     const seen = new Map<string, OutboxRecord>()
     const conflicts = new Set<string>()
-    // Only duplicate IDs pay for comparing their JSON payloads. Object key
-    // order is irrelevant, array order and missing owners are significant.
-    const canonical = (row: OutboxRecord) => JSON.stringify(row.event, (_, value) =>
-      value && typeof value === "object" && !Array.isArray(value)
-        ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
-        : value)
     const compare = (row: OutboxRecord) => {
       const prior = seen.get(row.id)
       if (!prior) seen.set(row.id, row)
-      else if (prior.ownerKey !== row.ownerKey || canonical(prior) !== canonical(row)) conflicts.add(row.id)
+      else if (!matches(prior, row)) conflicts.add(row.id)
     }
     journal.records.forEach(compare)
     await new Promise<void>((resolve, reject) => {
@@ -280,6 +293,7 @@ export async function recoverableJournal(db: IDBDatabase, store: string): Promis
         const request = outbox.get(id)
         request.onsuccess = () => {
           if (request.result === undefined) return
+          journal.present.add(id)
           try { compare(request.result) } catch { conflicts.add(id) }
         }
       }
@@ -314,7 +328,7 @@ export async function recoverableJournal(db: IDBDatabase, store: string): Promis
       releaseJournal([entry])
       return false
     })
-    return { keys, records: keys.flatMap(entry => entry.rows) }
+    return { keys, records: keys.flatMap(entry => entry.rows), present: journal.present }
   } catch (error) {
     releaseJournal(journal.keys)
     throw error
@@ -352,6 +366,7 @@ export function addOutboxRecords(
   db: IDBDatabase,
   store: string,
   records: readonly OutboxRecord[],
+  recovering?: JournalContents["keys"],
 ): Promise<string[]> {
   if (records.length === 0) return Promise.resolve([])
   return new Promise<string[]>((resolve, reject) => {
@@ -368,6 +383,21 @@ export function addOutboxRecords(
         if (request.error?.name === "ConstraintError") {
           event.preventDefault()
           event.stopPropagation()
+          if (!recovering) return
+          // Another window can win the insert after the earlier read.
+          // Compare inside the same write transaction before clearing anything.
+          const check = objectStore.get(record.id)
+          check.onsuccess = () => {
+            try {
+              if (check.result && matches(record, check.result)) return
+            } catch { /* an unreadable duplicate is not proof of a retry */ }
+            tx.abort()
+            for (const entry of recovering) {
+              if (entry.rows.some(row => row.id === record.id)) {
+                try { localStorage.setItem(CONFLICT_PREFIX + entry.key, "1") } catch { /* keep original bytes */ }
+              }
+            }
+          }
         }
       }
     }

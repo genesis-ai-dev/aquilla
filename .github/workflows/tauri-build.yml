@@ -17,6 +17,8 @@ on:
     paths:
       - "src-tauri/**"
       - "scripts/rehearse-desktop-index.ts"
+      - "scripts/rehearse-windows-signing.ps1"
+      - "scripts/windows-release-signing.ps1"
       - "scripts/lib/desktop-bundle-index.ts"
       - ".github/workflows/tauri-build.yml"
 
@@ -109,6 +111,11 @@ jobs:
           AQUILLA_BUNDLE_PUBKEY: ${{ secrets.AQUILLA_BUNDLE_PUBKEY }}
           AQUILLA_BUNDLE_VERSION: ${{ github.sha }}
           AQUILLA_BUNDLE_SHA: ${{ github.sha }}
+
+      - name: Rehearse Authenticode on disposable Windows copies
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/rehearse-windows-signing.ps1
 
       # .dmg/.exe/.msi/.deb/.rpm only: upload-artifact drops the executable bit,
       # so a bare .app or AppImage would arrive broken.

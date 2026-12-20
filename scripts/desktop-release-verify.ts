@@ -19,7 +19,7 @@ import { manifestProblems, parseUpdaterManifest, verifyUpdaterSignature, type Up
 
 const root = path.resolve(import.meta.dirname, "..")
 const argv = process.argv.slice(2)
-const tag = argv.find((a) => /^v\d/.test(a))
+const tag = argv.find((a) => /^v\d+\.\d+\.\d+$/.test(a))
 const launch = argv.includes("--launch")
 const dirFlag = argv.indexOf("--dir")
 if (!tag) {
@@ -104,7 +104,13 @@ if (process.env.AQUILLA_REQUIRE_INSTALLER_INDEX === "on") {
 async function staysUp(cmd: string, args: string[], what: string): Promise<void> {
   const home = process.env.AQUILLA_UPGRADE_HOME || mkdtempSync(path.join(tmpdir(), "aquilla-verify-home-"))
   // A fresh HOME keeps the run away from any real profile on a developer's machine.
-  const child = spawn(cmd, args, { env: { ...process.env, HOME: home }, stdio: "ignore" })
+  // xvfb-run spawns the AppImage and a display server. Give only this
+  // launch a separate process group so neither can survive into the next test.
+  const grouped = process.platform === "linux"
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home }
+  delete env.GH_TOKEN
+  delete env.GITHUB_TOKEN
+  const child = spawn(cmd, args, { env, stdio: "ignore", detached: grouped })
   let exit: number | null | undefined
   let spawnError: string | undefined
   child.on("exit", (code) => { exit = code })
@@ -115,7 +121,18 @@ async function staysUp(cmd: string, args: string[], what: string): Promise<void>
   else ok(`${what} was still running after ${ALIVE_MS / 1000} s`)
   if (exit === undefined && child.pid) {
     if (process.platform === "win32") run("taskkill", ["/T", "/F", "/PID", String(child.pid)])
-    else child.kill("SIGKILL")
+    else {
+      const closed = new Promise<void>(resolve => child.once("close", () => resolve()))
+      const stop = (signal: NodeJS.Signals) => {
+        if (grouped) {
+          try { process.kill(-child.pid!, signal) }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error }
+        } else child.kill(signal)
+      }
+      stop("SIGTERM")
+      const force = setTimeout(() => stop("SIGKILL"), 5000)
+      try { await closed } finally { clearTimeout(force) }
+    }
   }
 }
 
@@ -148,7 +165,7 @@ function macApp(key: string): string | null {
 }
 
 function checkWindowsSignature(file: string, installed = false): boolean {
-  const required = process.env.AQUILLA_REQUIRE_AUTHENTICODE === "1" || dirFlag >= 0
+  const required = process.env.AQUILLA_REQUIRE_AUTHENTICODE === "1" || dirFlag >= 0 || !/^v0\.2\.[0-5]$/.test(tag!)
   const expected = process.env.WINDOWS_SIGNING_THUMBPRINT ?? ""
   const script = [
     "$ErrorActionPreference = 'Stop'",

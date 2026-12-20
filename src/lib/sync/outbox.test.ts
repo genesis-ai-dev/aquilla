@@ -48,7 +48,7 @@ import { STALL_WATCHDOG_MS } from "@/test-utils/timeouts"
 afterEach(() => {
   forgetStallRescueForTests()
 })
-import { journalBatch, journalTargetCommit, readJournal, clearJournal, forgetInFlightJournalForTests } from "./outbox-recovery"
+import { journalBatch, journalTargetCommit, readJournal, clearJournal, forgetInFlightJournalForTests, addOutboxRecords, recoverableJournal, releaseJournal } from "./outbox-recovery"
 
 // ── Tauri offline routing (Phase 4) test harness ───────────────────────────
 // outbox.ts dynamically `import()`s "@/lib/offline/store" only when
@@ -125,6 +125,55 @@ describe("cqrs outbox", () => {
     expect(peek[0].lastError).toBe(null)
     await removeOutboxEvents(["e1"])
     expect(await outboxPendingCount()).toBe(0)
+  })
+
+  it("leaves an unreadable earlier journal and a concurrent replacement untouched", async () => {
+    setActiveOutboxOwner("alice")
+    const key = "aquilla:outbox-recovery:v1:" + sample.id
+    localStorage.setItem(key, "{")
+    await enqueueOutboxEvent(sample)
+    expect(localStorage.getItem(key)).toBe("{")
+    const finish = journalTargetCommit({ id: "other", event: { ...sample, id: "other" }, ownerKey: "alice",
+      enqueuedAt: 1, status: "pending", attempts: 0, lastAttemptAt: null, lastError: null })
+    const other = "aquilla:outbox-recovery:v1:other"
+    localStorage.setItem(other, "different")
+    expect(finish).toBeDefined()
+    finish?.()
+    expect(localStorage.getItem(other)).toBe("different")
+  })
+
+  it.each(["owner", "content", "exact"])("rechecks a late %s collision inside recovery", async kind => {
+    setActiveOutboxOwner("alice")
+    await peekOutboxBatch(1)
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("aquilla-cqrs-outbox")
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    const key = "aquilla:outbox-recovery:v1:" + sample.id
+    const row: OutboxRecord = { id: sample.id, event: sample, ownerKey: "alice", enqueuedAt: 1,
+      status: "pending", attempts: 0, lastAttemptAt: null, lastError: null }
+    localStorage.setItem(key, JSON.stringify(row))
+    const journal = await recoverableJournal(db, "outbox")
+    try {
+      const winner = { ...row, ownerKey: kind === "owner" ? "bob" : "alice",
+        event: kind === "content" ? { ...sample, payload: { value: "new edit" } } : sample }
+      await addOutboxRecords(db, "outbox", [winner])
+      const save = addOutboxRecords(db, "outbox", journal.records, journal.keys)
+      if (kind === "exact") {
+        await expect(save).resolves.toEqual([])
+        clearJournal(journal.keys)
+        expect(localStorage.getItem(key)).toBeNull()
+      } else {
+        await expect(save).rejects.toThrow()
+        expect(localStorage.getItem(key)).toBe(JSON.stringify(row))
+        expect(localStorage.getItem("aquilla:outbox-recovery:conflict:v1:" + key)).toBe("1")
+      }
+      expect(await peekOutboxBatch(1, { ownerKey: winner.ownerKey })).toEqual([winner])
+    } finally {
+      releaseJournal(journal.keys)
+      db.close()
+    }
   })
 
   it("retries after startup without touching damaged or conflicting records", async () => {

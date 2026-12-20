@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { protectDesktopWork, setDesktopHandoff } from "./update-work"
-import { applyDesktopUpdate } from "./apply-update"
+import { applyDesktopUpdate, reloadDesktopDocument } from "./apply-update"
 
 const { head, shutdown, synced, ready, invoke } = vi.hoisted(() => ({
   head: vi.fn(), shutdown: vi.fn(), synced: vi.fn(), ready: vi.fn(), invoke: vi.fn(),
@@ -88,3 +88,18 @@ it.each(["install_app_update", "restart_app", "refresh_bundle"] as const)(
     expect(document.body.inert).toBe(false)
   },
 )
+
+it("reopens only the current desktop document after a safe shutdown", async () => {
+  const reload = vi.spyOn(window.location, "reload").mockImplementation(() => {})
+  try {
+    await expect(reloadDesktopDocument(() => false)).rejects.toThrow("deferred")
+    ready.mockResolvedValueOnce(false)
+    await expect(reloadDesktopDocument(() => true)).rejects.toThrow("deferred")
+    expect(shutdown).not.toHaveBeenCalled()
+    expect(reload).not.toHaveBeenCalled()
+    await reloadDesktopDocument(() => true)
+    expect(shutdown).toHaveBeenCalledBefore(reload)
+    expect(reload).toHaveBeenCalledOnce()
+    expect(invoke).not.toHaveBeenCalled()
+  } finally { reload.mockRestore() }
+})

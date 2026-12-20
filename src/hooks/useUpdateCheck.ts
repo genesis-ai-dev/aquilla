@@ -130,8 +130,7 @@ const NON_TEXT_INPUT_TYPES = new Set([
  * wherever it is being typed: a cell editor, the agent composer, a comment
  * box, any form field. The update flag is sticky, so a reload skipped here
  * is only deferred — the next navigation with the caret out of a field
- * takes the new build. A click on the indicator still reloads at once:
- * that is the user asking for it.
+ * takes the new build. An explicit click also checks pending work and host availability.
  */
 export function isTypingSomewhere(doc: Document | undefined = globalThis.document): boolean {
   const el = doc?.activeElement

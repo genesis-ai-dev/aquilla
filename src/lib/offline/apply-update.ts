@@ -13,12 +13,25 @@ async function preflight() {
   return await deviceReadyForUpdate(store) ? store : null
 }
 
-export async function applyDesktopUpdate(command: "install_app_update" | "restart_app" | "refresh_bundle", version: string, transition?: Transition, currentCheck?: () => boolean) {
+type UpdateCommand = "install_app_update" | "restart_app" | "refresh_bundle"
+
+export async function applyDesktopUpdate(command: UpdateCommand, version: string, transition?: Transition, currentCheck?: () => boolean) {
+  return handoff({ command, version, transition }, currentCheck)
+}
+
+// Recovery reopens the current local document. Never activate a staged
+// release or switch data generations as a side effect of a crash.
+export function reloadDesktopDocument(currentCheck: () => boolean) {
+  return handoff(null, currentCheck)
+}
+
+async function handoff(target: { command: UpdateCommand; version: string; transition?: Transition } | null,
+  currentCheck?: () => boolean): Promise<void> {
   // The account can change and change back between two empty outbox reads.
   const owner = getActiveOutboxOwnerVersion()
   const revision = updateRevision()
   const interrupted = () => owner !== getActiveOutboxOwnerVersion() || revision !== updateRevision()
-  const { invoke } = await import("@tauri-apps/api/core")
+  const invoke = target ? (await import("@tauri-apps/api/core")).invoke : null
   let timer: ReturnType<typeof setTimeout> | undefined
   const store = await Promise.race([
     preflight(),
@@ -42,7 +55,8 @@ export async function applyDesktopUpdate(command: "install_app_update" | "restar
     if (!await deviceOutboxIdle() || hasUpdateBlocker() || interrupted()) {
       throw new Error("Update cancelled after shutdown")
     }
-    await invoke(command, { confirmedVersion: version, ...(transition && { transition }) })
+    if (!target || !invoke) return window.location.reload()
+    await invoke(target.command, { confirmedVersion: target.version, ...(target.transition && { transition: target.transition }) })
   } catch (error) {
     if (closed) window.location.reload()
     else {

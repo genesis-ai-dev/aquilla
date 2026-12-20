@@ -67,7 +67,7 @@ describe("ErrorBoundary", () => {
     )
     // Branded recovery screen must be visible (not white screen).
     expect(screen.getByText("Something went wrong")).toBeInTheDocument()
-    expect(screen.getByText(/Your work is saved locally/)).toBeInTheDocument()
+    expect(screen.getByText(/Retry this screen/)).toBeInTheDocument()
     expect(screen.getByRole("button", { name: /reload/i })).toBeInTheDocument()
   })
 
@@ -121,7 +121,33 @@ describe("ErrorBoundary", () => {
     )
   })
 
-  it("reload button calls window.location.reload", () => {
+  it("can retry a transient render failure without a document reload", () => {
+    let broken = true
+    function Recoverable() {
+      if (broken) throw Error("temporary")
+      return <p>restored</p>
+    }
+    render(<ErrorBoundary><Recoverable /></ErrorBoundary>)
+    broken = false
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+    expect(screen.getByText("restored")).toBeVisible()
+  })
+
+  it("refuses a manual reload while work remains unresolved", async () => {
+    const reload = vi.spyOn(window.location, "reload").mockImplementation(() => {})
+    const release = holdDesktopUpdate()
+    try {
+      render(<ErrorBoundary><AlwaysThrows /></ErrorBoundary>)
+      fireEvent.click(screen.getByRole("button", { name: "Reload" }))
+      expect(await screen.findByRole("status")).toHaveTextContent("local changes")
+      expect(reload).not.toHaveBeenCalled()
+    } finally {
+      release()
+      reload.mockRestore()
+    }
+  })
+
+  it("reload button calls window.location.reload", async () => {
     const reloadSpy = vi.fn()
     Object.defineProperty(window, "location", {
       value: { ...window.location, reload: reloadSpy },
@@ -135,7 +161,7 @@ describe("ErrorBoundary", () => {
     )
     const button = screen.getByRole("button", { name: /reload/i })
     fireEvent.click(button)
-    expect(reloadSpy).toHaveBeenCalledOnce()
+    await waitFor(() => expect(reloadSpy).toHaveBeenCalledOnce())
   })
 })
 
@@ -384,13 +410,13 @@ describe("offline screen assets", () => {
     await waitFor(() => expect(button).toBeEnabled())
     expect(reload).not.toHaveBeenCalled()
     fireEvent.click(button)
-    expect(reload).toHaveBeenCalledOnce()
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce())
   })
 
   it.each([
     "Unable to preload CSS for https://app.test/assets/editor.css",
     "Failed to fetch dynamically imported module: https://app.test/assets/editor.js",
-  ])("waits for connectivity and explicit reload: %s", message => {
+  ])("waits for connectivity and explicit reload: %s", async message => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false)
     const reload = vi.fn()
     Object.defineProperty(window, "location", { value: { ...window.location, reload }, writable: true })
@@ -411,7 +437,7 @@ describe("offline screen assets", () => {
     online.mockReturnValue(true)
     fireEvent(window, new Event("online"))
     fireEvent.click(button)
-    expect(reload).toHaveBeenCalledOnce()
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce())
   })
 
   it("keeps ordinary offline render exceptions on the crash path", () => {

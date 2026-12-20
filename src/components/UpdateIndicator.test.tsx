@@ -1,5 +1,7 @@
+import "fake-indexeddb/auto"
+import { holdDesktopUpdate } from "@/lib/offline/update-work"
 import { useEffect } from "react"
-import { act, render, screen } from "@testing-library/react"
+import { act, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom"
@@ -16,10 +18,12 @@ import { UpdateIndicator, UpdateOnNavigate } from "./UpdateIndicator"
 const reload = vi.fn()
 
 beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }))
   Object.defineProperty(window, "location", { configurable: true, value: { ...window.location, reload } })
   __setUpdateAvailableForTests(false)
 })
 afterEach(() => {
+  vi.unstubAllGlobals()
   reload.mockReset()
   __setUpdateAvailableForTests(false)
 })
@@ -85,12 +89,39 @@ describe("UpdateIndicator", () => {
     }
   })
 
+  it("refuses both the button and navigation while a save is active, then allows retry", async () => {
+    mount("/orgs")
+    const release = holdDesktopUpdate()
+    try {
+      act(() => __setUpdateAvailableForTests(true))
+      await userEvent.click(screen.getByText("go /project/p1/settings"))
+      await userEvent.click(screen.getByRole("button", { name: "Update available" }))
+      expect(await screen.findByText("Update paused")).toBeVisible()
+      expect(reload).not.toHaveBeenCalled()
+    } finally { release() }
+    await userEvent.click(screen.getByRole("button", { name: "Update paused" }))
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce())
+  })
+
+  it("drops a delayed refresh after returning to the editor", async () => {
+    let finish!: (response: Response) => void
+    vi.mocked(fetch).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    mount("/orgs")
+    act(() => __setUpdateAvailableForTests(true))
+    await userEvent.click(screen.getByText("go /project/p1/settings"))
+    await userEvent.click(screen.getByText("go /project/p1/editor/file/f1"))
+    finish(new Response())
+    const { deviceOutboxIdle } = await import("@/lib/sync/outbox")
+    await deviceOutboxIdle()
+    expect(reload).not.toHaveBeenCalled()
+  })
+
   it("shows nothing until a newer build is seen, then a mark that reloads on click", async () => {
     mount("/orgs")
     expect(screen.queryByRole("button", { name: "Update available" })).toBeNull()
     act(() => __setUpdateAvailableForTests(true))
     await userEvent.setup().click(screen.getByRole("button", { name: "Update available" }))
-    expect(reload).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
   })
 })
 
@@ -113,7 +144,7 @@ describe("UpdateOnNavigate", () => {
     mount("/project/p1/editor/file/f1")
     act(() => __setUpdateAvailableForTests(true))
     await userEvent.setup().click(screen.getByText("go /project/p1/settings"))
-    expect(reload).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
   })
 
   it("does nothing on navigation while no update is known", async () => {
@@ -140,7 +171,7 @@ describe("UpdateOnNavigate — input in flight (AQU-2335)", () => {
     expect(reload).not.toHaveBeenCalled()
   })
 
-  it("takes the build on the next navigation once the caret has left the field", () => {
+  it("takes the build on the next navigation once the caret has left the field", async () => {
     mount("/orgs")
     act(() => __setUpdateAvailableForTests(true))
     screen.getByTestId("field").focus()
@@ -148,15 +179,15 @@ describe("UpdateOnNavigate — input in flight (AQU-2335)", () => {
     expect(reload).not.toHaveBeenCalled()
     act(() => screen.getByTestId("field").blur())
     act(() => navigateWithoutFocusChange?.("/orgs"))
-    expect(reload).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
   })
 
-  it("still reloads when the focused element is not typable", () => {
+  it("still reloads when the focused element is not typable", async () => {
     mount("/orgs")
     act(() => __setUpdateAvailableForTests(true))
     screen.getByTestId("tickbox").focus()
     act(() => navigateWithoutFocusChange?.("/project/p1/settings"))
-    expect(reload).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
   })
 })
 

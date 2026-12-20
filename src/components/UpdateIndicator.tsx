@@ -1,5 +1,6 @@
 import { useMeteredDownload } from "@/lib/offline/metered-download"
-import { useEffect, useRef } from "react"
+import { requestWebRefresh, type RefreshResult } from "@/lib/chunk-reload"
+import { useEffect, useRef, useState } from "react"
 import { useLocation } from "react-router-dom"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -20,10 +21,19 @@ export function UpdateIndicator({ className }: { className?: string }) {
   const available = useUpdateCheck()
   const refresh = useDesktopRefresh()
   const desktop = isTauriRuntime()
+  const [result, setResult] = useState<RefreshResult | "checking">()
   const metered = useMeteredDownload()
   const download = desktop && !refresh ? metered : null
   if (desktop ? !refresh && !download : !available) return null
 
+  const click = async () => {
+    if (download) return download.run()
+    if (desktop) return refresh?.run()
+    setResult("checking")
+    setResult(await requestWebRefresh())
+  }
+  const reason = result === "offline" ? t("workspace.errorBoundary.offlineTitle")
+    : result === "busy" ? t("workspace.update.localCheckTitle") : undefined
   const label = download
     ? download.busy ? t("workspace.updateIndicator.downloading")
       : download.failed ? t("workspace.updateIndicator.retry", { size: download.megabytes })
@@ -38,20 +48,20 @@ export function UpdateIndicator({ className }: { className?: string }) {
             variant="ghost"
             size="xs"
             data-slot="update-indicator"
-            onClick={() => { if (download) void download.run(); else if (desktop) void refresh?.run(); else window.location.reload() }}
-            disabled={download?.busy}
-            aria-label={label}
+            onClick={() => { void click() }}
+            disabled={download?.busy || result === "checking"}
+            aria-label={reason ?? label}
             className={cn("h-auto min-w-0 gap-1 rounded-md px-1 py-1 font-mono text-[10px] leading-none text-violet-600 hover:text-violet-700 dark:text-violet-300", className)}
           >
             <span className="relative flex h-1.5 w-1.5" aria-hidden>
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-violet-400 opacity-75" />
               <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-violet-500" />
             </span>
-            {desktop ? label : t("workspace.updateIndicator.short")}
+            {reason ?? (desktop ? label : t("workspace.updateIndicator.short"))}
           </Button>
         }
       />
-      <TooltipContent>{desktop ? label : t("workspace.updateIndicator.tooltip")}</TooltipContent>
+      <TooltipContent>{reason ? t("common.retry") : desktop ? label : t("workspace.updateIndicator.tooltip")}</TooltipContent>
     </Tooltip>
   )
 }
@@ -75,8 +85,11 @@ export function UpdateOnNavigate() {
   useEffect(() => {
     const moved = previous.current !== pathname
     previous.current = pathname
-    if (!isTauriRuntime() && moved && available && !isEditorPath(pathname) && !isTypingSomewhere()) window.location.reload()
-  }, [pathname, available])
+    if (isTauriRuntime() || !moved || !available || isEditorPath(pathname) || isTypingSomewhere()) return
+    let current = true
+    void requestWebRefresh(() => current)
+    return () => { current = false }
+  }, [pathname, search, hash, available])
 
   return null
 }

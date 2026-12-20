@@ -19,7 +19,6 @@ import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import {
   hasRecoveryJournal,
   journalTargetCommit,
-  clearJournalRecord,
   journalBatch,
   splitForJournal,
   clearJournalBatch,
@@ -28,7 +27,6 @@ import {
   releaseJournal,
   forgetInFlightJournalForTests,
   addOutboxRecords,
-  type JournalContents,
 } from "./outbox-recovery"
 import { planOfflineRouting } from "./offline-routing"
 import {
@@ -327,7 +325,7 @@ async function openDb(): Promise<IDBDatabase> {
             void recoverIntoQueues(db, journal).finally(() => resolve(db))
             return
           }
-          addOutboxRecords(db, STORE, journal.records).then(() => {
+          addOutboxRecords(db, STORE, journal.records, journal.keys).then(() => {
             clearJournal(journal.keys)
             resolve(db)
           }, (error: unknown) => {
@@ -439,11 +437,10 @@ async function lookupOutboxIdsIn(db: IDBDatabase, ids: readonly string[]): Promi
  * anything else, and everything when no account is known yet, waits in
  * IndexedDB under its own owner. On failure the journal stays for next launch.
  */
-async function recoverIntoQueues(db: IDBDatabase, { records, keys }: JournalContents): Promise<void> {
+async function recoverIntoQueues(db: IDBDatabase, { records, keys, present }: Awaited<ReturnType<typeof recoverableJournal>>): Promise<void> {
   try {
     // Already queued in IndexedDB: the crash came after that write landed.
     const lookup = (ids: readonly string[]) => lookupOutboxIdsIn(db, ids)
-    const present = await lookup(records.map((record) => record.id))
     const pending = records.filter((record) => !present.has(record.id))
     const owner = activeOwnerKey
     const routable = owner === undefined ? [] : pending.filter((record) => record.ownerKey === owner)
@@ -451,14 +448,14 @@ async function recoverIntoQueues(db: IDBDatabase, { records, keys }: JournalCont
       ? await planOfflineRouting(routable.map((record) => record.event), lookup)
       : null
     const routedIds = new Set(routing?.routed.map((event) => event.id))
-    await addOutboxRecords(db, STORE, pending.filter((record) => !routedIds.has(record.id)))
+    await addOutboxRecords(db, STORE, pending.filter((record) => !routedIds.has(record.id)), keys)
     let whenPersisted: WhenPersisted | null = null
     if (routing && routedIds.size > 0) {
       try {
         whenPersisted = routing.commit()
       } catch (error) {
         console.warn("[outbox] Offline queue refused recovered edits; using the HTTP outbox", error)
-        await addOutboxRecords(db, STORE, pending.filter((record) => routedIds.has(record.id)))
+        await addOutboxRecords(db, STORE, pending.filter((record) => routedIds.has(record.id)), keys)
       }
     }
     if (whenPersisted) {
@@ -571,7 +568,7 @@ export async function enqueueOutboxEvent(event: CqrsRawEvent, scope?: OutboxOwne
   // pagehide cannot await the offline store, openDb or a transaction. Persist
   // the same event synchronously first, preserving the account that
   // initiated this write.
-  if (ownerKey !== undefined) journalTargetCommit(rec)
+  const clearEntry = ownerKey === undefined ? undefined : journalTargetCommit(rec)
   // Tauri desktop offline routing (Phase 4): eligible kinds on a
   // ready-for-offline project bypass IndexedDB entirely — LiveStore's
   // event_queue (+ its own sync adapter) fully replaces the IDB outbox for
@@ -583,7 +580,7 @@ export async function enqueueOutboxEvent(event: CqrsRawEvent, scope?: OutboxOwne
   // handling (the journal entry goes either way: a refusal means not queued).
   await writeOutboxRecords([rec], {
     routeOffline: !scope && isTauriRuntime(),
-    clearJournal: () => clearJournalRecord(event.id),
+    clearJournal: clearEntry ?? noJournalEntry,
   })
 }
 
@@ -667,8 +664,7 @@ async function writeJournaledBatch(
     if (journalKey) {
       clearEntry = () => clearJournalBatch(journalKey)
     } else if (commit) {
-      journalTargetCommit(commit)
-      clearEntry = () => clearJournalRecord(commit.id)
+      clearEntry = journalTargetCommit(commit) ?? noJournalEntry
     }
   }
   // Nothing journaled, so nothing can pile up in localStorage: the next run
@@ -1513,7 +1509,7 @@ export function retryRecoveryJournal(): Promise<void> {
     }
     if (isTauriRuntime()) return recoverIntoQueues(db, journal)
     try {
-      await addOutboxRecords(db, STORE, journal.records)
+      await addOutboxRecords(db, STORE, journal.records, journal.keys)
       clearJournal(journal.keys)
       notifyOutboxChanged()
     } catch (error) {

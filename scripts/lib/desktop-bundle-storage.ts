@@ -21,10 +21,17 @@ interface MaintenanceStorage extends ReleaseStorage {
   remove(key: string): Promise<void>
 }
 
-function connect(account: string, accessKeyId: string, secretAccessKey: string, bucket: string): MaintenanceStorage {
+// Separate, loopback-only test entry point. No configurable endpoint for the publisher.
+export function localStorageRehearsal(port: number, id: string, secret: string) {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Expected local R2 port")
+  const open = (name: string) => connect("0".repeat(32), id, secret, name, port)
+  return { store: open(DESKTOP_BUNDLE_BUCKET), probe: () => checkConditions(open("aquilla-test")) }
+}
+
+function connect(account: string, accessKeyId: string, secretAccessKey: string, bucket: string, port?: number): MaintenanceStorage {
   if (!/^[a-f0-9]{32}$/.test(account) || !accessKeyId || !secretAccessKey) throw new Error("Missing desktop bucket credentials")
   const client = new AwsClient({ accessKeyId, secretAccessKey, service: "s3", region: "auto", retries: 0 })
-  const base = `https://${account}.r2.cloudflarestorage.com/${bucket}/`
+  const base = port ? `http://127.0.0.1:${port}/cdn-cgi/local/r2/s3/${bucket}/` : `https://${account}.r2.cloudflarestorage.com/${bucket}/`
   const request = (key: string, init: RequestInit) => client.fetch(base + key, {
     ...init, redirect: "error", signal: AbortSignal.timeout(120_000),
   })
@@ -84,7 +91,10 @@ export async function probeStorage(account: string, id: string, secret: string, 
   if (!/^[a-z0-9][a-z0-9-]{0,56}-test$/.test(bucket) || bucket === DESKTOP_BUNDLE_BUCKET) {
     throw new Error("Use a disposable bucket ending in -test")
   }
-  const storage = connect(account, id, secret, bucket)
+  return checkConditions(connect(account, id, secret, bucket))
+}
+
+async function checkConditions(storage: MaintenanceStorage) {
   const key = `probe/${randomUUID()}/latest.json`
   const a = Buffer.from('{"value":1}'), b = Buffer.from('{"value":2}')
   if (await storage.read(key, 128) || !await storage.put(key, a, null)) throw new Error("Probe key unavailable")
@@ -92,8 +102,18 @@ export async function probeStorage(account: string, id: string, secret: string, 
     const first = await storage.read(key, 128)
     if (!first?.data.equals(a) || await storage.put(key, b, null)) throw new Error("Create-only check failed")
     if (!await storage.put(key, b, first.etag) || await storage.put(key, a, first.etag)) throw new Error("ETag check failed")
+    const second = await storage.read(key, 128)
+    if (!second?.data.equals(b) || second.etag === first.etag) throw new Error("Unexpected replacement bytes")
+    // Both publishers observed the same head. Wait for BOTH writes before
+    // reading or cleaning up, even when a transport error loses one reply.
+    const candidates = [Buffer.from('{"value":3}'), Buffer.from('{"value":4}')]
+    const outcomes = await Promise.allSettled(candidates.map(body => storage.put(key, body, second.etag)))
+    const won = outcomes.map(result => result.status === "fulfilled" && result.value)
+    if (outcomes.some(result => result.status === "rejected") || won.filter(Boolean).length !== 1) {
+      throw new Error("Expected exactly one conditional publisher to succeed")
+    }
     const last = await storage.read(key, 128)
-    if (!last?.data.equals(b) || last.etag === first.etag) throw new Error("Unexpected final bytes")
+    if (!last?.data.equals(candidates[won.indexOf(true)]) || last.etag === second.etag) throw new Error("Unexpected final bytes")
   } finally {
     await storage.remove(key)
   }

@@ -4,9 +4,10 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { marker } from "../smart-tests/adversarial/fingerprint"
 import {
-  AuditLinearClient, auditFingerprint, cargoFindings, groupFindings, holdFor, parseHolds, planTickets,
+  AuditLeisureClient, auditFingerprint, cargoFindings, groupFindings, holdFor, parseHolds, planTickets,
   ticketBody, ticketTitle, type AuditFinding,
 } from "./audit-tickets"
+import type { LeisureIssue } from "../smart-tests/adversarial/leisure"
 
 const finding = (over: Partial<AuditFinding>): AuditFinding => ({
   dir: ".", ecosystem: "npm", module: "nanoid", severity: "high", title: "nanoid: loop", ghsa: "GHSA-aaaa-bbbb-cccc",
@@ -94,57 +95,68 @@ describe("ticket text", () => {
   })
 })
 
-/** Answers Linear GraphQL by operation and records every call. */
-function fakeLinear(existing: { id: string; identifier: string; description: string } | null) {
-  const calls: { query: string; variables: Record<string, any> }[] = []
-  const fetchImpl = (async (_url: string, init: RequestInit) => {
-    const call = JSON.parse(String(init.body))
-    calls.push(call)
-    const q: string = call.query
-    const data = q.includes("parent: issue") ? {
-      parent: { id: "p", team: { id: "team", states: { nodes: [{ id: "todo", name: "Todo" }, { id: "triage", name: "Triage" }] } } },
-      rollup: { id: "r" }, issueLabels: { nodes: [] }, projects: { nodes: [] },
-    } : q.includes("issueLabels(first: 250)") ? { issueLabels: { nodes: [
-      { id: "bug", name: "Bug", team: { id: "team" } }, { id: "hitl", name: "HITL", team: { id: "team" } },
-      { id: "dep", name: "Infra & Deploy", team: null }, { id: "otherbug", name: "Bug", team: { id: "else" } },
-    ] } } : q.includes("issues(first: 1") ? { issues: { nodes: existing ? [existing] : [] } }
-      : q.includes("issueCreate") ? { issueCreate: { issue: { identifier: "AQU-5000" } } }
-        : { issueUpdate: { success: true } }
-    return new Response(JSON.stringify({ data }), { status: 200 })
+/** Answers Leisure REST calls by route and records every request. */
+function fakeLeisure(existing: LeisureIssue | null) {
+  const calls: { method: string; url: string; body: Record<string, unknown> | null }[] = []
+  const fetchImpl = (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = String(input)
+    const method = init.method ?? "GET"
+    const body = init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : null
+    calls.push({ method, url, body })
+    if (method === "GET" && url.includes("/v1/issues?")) {
+      return new Response(JSON.stringify({ total: existing ? 1 : 0, issues: existing ? [existing] : [] }), { status: 200 })
+    }
+    if (method === "POST" && url.endsWith("/v1/issues")) {
+      return new Response(JSON.stringify({ id: "AQU-5000", status: "Triage", title: body?.title ?? "" }), { status: 201 })
+    }
+    if (method === "PATCH" && url.includes("/v1/issues/")) {
+      return new Response(JSON.stringify({ id: existing?.id ?? "AQU-4000", status: existing?.status ?? "Triage" }), { status: 200 })
+    }
+    return new Response(JSON.stringify({ error: "unexpected" }), { status: 404 })
   }) as typeof fetch
-  return { calls, client: new AuditLinearClient("key", fetchImpl) }
+  return { calls, client: new AuditLeisureClient("leisure_test_token", fetchImpl, { baseUrl: "https://leisure.test" }) }
 }
 
 describe("create versus update", () => {
   const [ticket] = planTickets([finding({})], holds)
 
-  it("creates in Triage with Bug, the dependency label and HITL, never creating a label", async () => {
-    const { calls, client } = fakeLinear(null)
+  it("creates in Triage with Bug, the dependency label and HITL", async () => {
+    const { calls, client } = fakeLeisure(null)
     expect(await client.fileTicket(ticket)).toEqual({ identifier: "AQU-5000", action: "created" })
-    const input = calls.find((c) => c.query.includes("issueCreate"))?.variables.i
-    expect(input).toMatchObject({ teamId: "team", stateId: "triage", labelIds: ["bug", "dep", "hitl"], title: ticket.title })
-    expect(calls.some((c) => c.query.includes("issueLabelCreate"))).toBe(false)
+    const created = calls.find((c) => c.method === "POST" && c.url.endsWith("/v1/issues"))
+    expect(created?.body).toMatchObject({
+      status: "Triage",
+      project: "Prototype Debugging",
+      labels: ["Bug", "Infra & Deploy", "HITL"],
+      title: ticket.title,
+    })
   })
 
   it("updates title and description only when the advisory set changed, and never touches state", async () => {
-    const { calls, client } = fakeLinear({ id: "x", identifier: "AQU-4000", description: `old\n\n${marker(ticket.fingerprint)}` })
+    const { calls, client } = fakeLeisure({
+      id: "AQU-4000", title: "old", status: "Done", description: `old\n\n${marker(ticket.fingerprint)}`,
+    })
     expect(await client.fileTicket(ticket)).toEqual({ identifier: "AQU-4000", action: "updated" })
-    const update = calls.find((c) => c.query.includes("issueUpdate"))
-    expect(Object.keys(update!.variables.i).sort()).toEqual(["description", "title"])
-    expect(calls.some((c) => c.query.includes("issueCreate"))).toBe(false)
+    const update = calls.find((c) => c.method === "PATCH")
+    expect(Object.keys(update!.body!).sort()).toEqual(["description", "title"])
+    expect(calls.some((c) => c.method === "POST")).toBe(false)
   })
 
   it("leaves a ticket untouched when its description already matches", async () => {
-    const { calls, client } = fakeLinear({ id: "x", identifier: "AQU-4000", description: `${ticket.body}\n` })
+    const { calls, client } = fakeLeisure({
+      id: "AQU-4000", title: ticket.title, status: "Triage", description: `${ticket.body}\n`,
+    })
     expect(await client.fileTicket(ticket)).toEqual({ identifier: "AQU-4000", action: "unchanged" })
-    expect(calls.some((c) => c.query.includes("issueUpdate") || c.query.includes("issueCreate"))).toBe(false)
+    expect(calls.some((c) => c.method === "PATCH" || c.method === "POST")).toBe(false)
   })
 
-  it("finds the ticket in any state by its marker", async () => {
-    const { calls, client } = fakeLinear(null)
+  it("finds the ticket in any state (including archived) by its marker", async () => {
+    const { calls, client } = fakeLeisure(null)
     await client.fileTicket(ticket)
-    const search = calls.find((c) => c.query.includes("issues(first: 1"))!
-    expect(search.query).not.toContain("state")
-    expect(search.variables.m).toBe(marker(ticket.fingerprint))
+    const search = calls.find((c) => c.method === "GET")!
+    const params = new URL(search.url).searchParams
+    expect(params.get("status")).toBeNull()
+    expect(params.get("includeArchived")).toBe("true")
+    expect(params.get("query")).toBe(marker(ticket.fingerprint))
   })
 })

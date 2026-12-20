@@ -36,6 +36,18 @@ export interface RunSummary {
   evidencePath: string
 }
 
+export interface LeisureIssue {
+  id: string
+  uuid?: string
+  title: string
+  description: string | null
+  status: string
+  archivedAt?: string | null
+}
+
+export const DEFAULT_LEISURE_API_URL = "https://aquilla-leisure.blue-darkness-7674.workers.dev"
+const CLOSED_STATUSES = new Set(["Deployed", "Done", "Canceled", "Duplicate"])
+
 export const ticketTitle = (finding: Finding) =>
   `Adversarial: ${finding.attackId} — ${finding.failedChecks[0] ?? "outcome"} failed`
 
@@ -89,94 +101,105 @@ export function rollupBody(summary: RunSummary): string {
 
 type Fetch = typeof fetch
 
-export interface Resolved { teamId: string; triageId: string; bugLabelId: string | null; projectId: string | null; parentId: string; rollupId: string }
+export interface LeisureClientOptions {
+  baseUrl?: string
+  parent?: string
+  rollup?: string
+}
 
-/** Minimal Linear GraphQL client. Everything it needs is resolved by name at run time. */
-export class LinearClient {
-  private resolved: Promise<Resolved> | null = null
-  private readonly apiKey: string
+/** Minimal Leisure HTTP API client for automated CI ticket filing. */
+export class LeisureClient {
+  private readonly token: string
   private readonly fetchImpl: Fetch
+  private readonly baseUrl: string
   private readonly parent: string
   private readonly rollup: string
 
-  constructor(apiKey: string, fetchImpl: Fetch = fetch, parent = "AQU-1330", rollup = "AQU-1338") {
-    this.apiKey = apiKey
+  constructor(token: string, fetchImpl: Fetch = fetch, options: LeisureClientOptions = {}) {
+    this.token = token
     this.fetchImpl = fetchImpl
-    this.parent = parent
-    this.rollup = rollup
+    this.baseUrl = (options.baseUrl ?? process.env.LEISURE_API_URL ?? DEFAULT_LEISURE_API_URL).replace(/\/+$/u, "")
+    this.parent = options.parent ?? "AQU-1330"
+    this.rollup = options.rollup ?? "AQU-1338"
   }
 
-  protected async request<T>(query: string, variables: Record<string, unknown>): Promise<T> {
-    const response = await this.fetchImpl("https://api.linear.app/graphql", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: this.apiKey },
-      body: JSON.stringify({ query, variables }),
-    })
-    const body = await response.json() as { data?: T; errors?: { message: string }[] }
-    if (!response.ok || body.errors?.length || !body.data) {
-      throw new Error(`Linear request failed: ${body.errors?.[0]?.message ?? response.status}`)
-    }
-    return body.data
-  }
-
-  protected resolve(): Promise<Resolved> {
-    this.resolved ??= this.request<{
-      parent: { id: string; team: { id: string; states: { nodes: { id: string; name: string }[] } } }
-      rollup: { id: string }
-      issueLabels: { nodes: { id: string; team: { id: string } | null }[] }
-      projects: { nodes: { id: string }[] }
-    }>(`query($p: String!, $r: String!) {
-      parent: issue(id: $p) { id team { id states { nodes { id name } } } }
-      rollup: issue(id: $r) { id }
-      issueLabels(filter: { name: { eq: "Bug" } }) { nodes { id team { id } } }
-      projects(filter: { name: { eq: "Prototype Debugging" } }) { nodes { id } }
-    }`, { p: this.parent, r: this.rollup }).then((data) => {
-      const triage = data.parent.team.states.nodes.find((state) => state.name === "Triage")
-      // Automation never files into Todo: humans promote from Triage.
-      if (!triage) throw new Error("Linear team has no Triage state")
-      const labels = data.issueLabels.nodes
-      return {
-        teamId: data.parent.team.id,
-        triageId: triage.id,
-        bugLabelId: (labels.find((l) => l.team?.id === data.parent.team.id) ?? labels.find((l) => !l.team))?.id ?? null,
-        projectId: data.projects.nodes[0]?.id ?? null,
-        parentId: data.parent.id,
-        rollupId: data.rollup.id,
+  protected async request<T>(
+    path: string,
+    { method = "GET", body, query }: { method?: string; body?: unknown; query?: Record<string, string | undefined> } = {},
+  ): Promise<T> {
+    let url = `${this.baseUrl}${path}`
+    if (query) {
+      const qs = new URLSearchParams()
+      for (const [k, v] of Object.entries(query)) {
+        if (v !== undefined && v !== "") qs.set(k, v)
       }
+      const str = qs.toString()
+      if (str) url += `?${str}`
+    }
+    const headers: Record<string, string> = { Authorization: `Bearer ${this.token}` }
+    const init: RequestInit = { method, headers }
+    if (body !== undefined) {
+      headers["Content-Type"] = "application/json"
+      init.body = JSON.stringify(body)
+    }
+    const response = await this.fetchImpl(url, init)
+    const parsed = await response.json().catch(() => null) as (T & { error?: string }) | null
+    if (!response.ok || !parsed) {
+      throw new Error(`Leisure request failed: ${parsed?.error ?? response.status}`)
+    }
+    return parsed
+  }
+
+  protected async findByMarker(
+    needle: string,
+    { openOnly = false, includeArchived = false } = {},
+  ): Promise<LeisureIssue | null> {
+    const res = await this.request<{ issues: LeisureIssue[] }>("/v1/issues", {
+      query: {
+        query: needle,
+        limit: "20",
+        ...(includeArchived ? { includeArchived: "true" } : {}),
+      },
     })
-    return this.resolved
+    for (const issue of res.issues ?? []) {
+      if (!(issue.description ?? "").includes(needle)) continue
+      if (openOnly && (issue.archivedAt || CLOSED_STATUSES.has(issue.status))) continue
+      return issue
+    }
+    return null
   }
 
   /** Comment on an open ticket with the same fingerprint, or create one in Triage. Returns its identifier. */
   async fileFinding(finding: Finding): Promise<string> {
-    const found = await this.request<{ issues: { nodes: { id: string; identifier: string }[] } }>(
-      `query($m: String!) { issues(first: 1, filter: {
-        description: { contains: $m }, state: { type: { nin: ["completed", "canceled"] } } }) { nodes { id identifier } } }`,
-      { m: marker(finding.fingerprint) })
-    const existing = found.issues.nodes[0]
+    const existing = await this.findByMarker(marker(finding.fingerprint), { openOnly: true })
     if (existing) {
       await this.comment(existing.id, `Seen again in run \`${finding.runId}\``
         + (finding.deployedSha ? ` on build \`${finding.deployedSha}\`` : "") + `. Evidence: \`${finding.evidencePath}\`.`)
-      return existing.identifier
+      return existing.id
     }
-    const ids = await this.resolve()
-    const created = await this.request<{ issueCreate: { issue: { identifier: string } } }>(
-      `mutation($i: IssueCreateInput!) { issueCreate(input: $i) { issue { identifier } } }`,
-      { i: {
-        teamId: ids.teamId, stateId: ids.triageId, parentId: ids.parentId,
-        ...(ids.projectId ? { projectId: ids.projectId } : {}),
-        ...(ids.bugLabelId ? { labelIds: [ids.bugLabelId] } : {}),
-        title: ticketTitle(finding), description: ticketBody(finding),
-      } })
-    return created.issueCreate.issue.identifier
+    // Automation never files into Todo: humans promote from Triage.
+    const created = await this.request<LeisureIssue>("/v1/issues", {
+      method: "POST",
+      body: {
+        title: ticketTitle(finding),
+        description: ticketBody(finding),
+        status: "Triage",
+        project: "Prototype Debugging",
+        labels: ["Bug"],
+        relatedTo: [this.parent],
+      },
+    })
+    return created.id
   }
 
   async postRollup(summary: RunSummary): Promise<void> {
-    await this.comment((await this.resolve()).rollupId, rollupBody(summary))
+    await this.comment(this.rollup, rollupBody(summary))
   }
 
-  private async comment(issueId: string, body: string): Promise<void> {
-    await this.request(`mutation($i: CommentCreateInput!) { commentCreate(input: $i) { success } }`,
-      { i: { issueId, body } })
+  protected async comment(issueId: string, body: string): Promise<void> {
+    await this.request(`/v1/issues/${encodeURIComponent(issueId)}/comments`, {
+      method: "POST",
+      body: { body },
+    })
   }
 }

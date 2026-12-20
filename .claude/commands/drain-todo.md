@@ -9,11 +9,13 @@ truth** for the scheduled routine. The routine's own prompt is only a pointer to
 
 Arguments: $ARGUMENTS
 
-Goal each run: move the Linear board forward for team `Aquilla` (key `AQU`), and **never let a ticket
-sit stranded**. Two repos should be checked out: `aquilla` (the app, your working repo) and
-`aquilla-specs` (the behavior spec, the source of truth).
+Goal each run: move the **Leisure** board forward for team `Aquilla` (key `AQU`,
+`https://dash.aquilla.app`), and **never let a ticket sit stranded**. Two repos should be
+checked out: `aquilla` (the app, your working repo) and `aquilla-specs` (the behavior spec,
+the source of truth).
 
-If the Linear MCP is unavailable, stop and report that the Linear connector is not attached.
+If the Leisure MCP server (`leisure`) and the `aq` CLI are both unavailable, stop and report
+that the Leisure connector is not attached. **Never fall back to Linear.**
 
 ## Step 1 — Read the current rules (they change)
 
@@ -29,7 +31,7 @@ Where this file and those files disagree, `AGENTS.md` wins, then `issue.md`, the
 ## Step 2 — Sweep stale `Dispatched` claims (team-wide)
 
 Run `swarm.md` Step 0.5 exactly as written, for the **whole team**. This is how stranded tickets
-get fixed or re-queued. An issue is stale when its Linear `updatedAt` is older than 3 days and no
+get fixed or re-queued. An issue is stale when its Leisure `updatedAt` is older than 3 days and no
 branch or PR for it has a commit in the last 3 days. Anything not stale is owned by a live run:
 do not touch it.
 
@@ -58,7 +60,7 @@ Follow `.claude/commands/issue.md` Steps 1 to 2.5 for this issue:
 - Commit with `AQU-###` in the message.
 - Reconcile the spec in the `aquilla-specs` checkout as a regression-guard acceptance criterion. Commit
   there with `AQU-###`, staging only your files. Commit only: Step 6 says when to push it. If no spec
-  change is needed, say so in the Linear comment and name the section you checked.
+  change is needed, say so in the Leisure comment and name the section you checked.
 
 When verified, committed, **pushed and its PR is open (Step 6)**, move the issue to `Fixed` and comment
 what changed and exactly how it was verified. Check first that `git ls-remote --heads origin <branch>`
@@ -82,18 +84,18 @@ not advance past `Fixed`.** Never claim `Fixed` if a verification gate was bypas
 ## Step 6 — Branch and PR (one issue = one branch = one PR)
 
 - Run `git fetch origin`, then cut a fresh branch from the latest `origin/dev`, named with the
-  `gitBranchName` that Linear returns from `get_issue` (for example `aqu-341-file-name-truncation`).
+  `gitBranchName` that Leisure returns from `get_issue` / `aq brief --json` (for example `aqu-341-file-name-truncation`).
   Do not invent a different name: the `prepare-commit-msg` hook adds the `AQU-###` reference only on
-  `aqu-` branches, and Linear links the branch to the issue by this name. Never branch from another
+  `aqu-` branches. Never branch from another
   agent branch. The `agent-integration-*` scheme
   is retired: do not create, reuse or extend those branches, and leave any open ones to the dev team.
   Never force-push, rewrite history, or push directly to `main` or `dev`.
 - **Save the work before you push, every time.** A commit that exists only in this run's container is
   lost when the container is reclaimed, and a refused push used to mean exactly that (AQU-2546).
   Before the first `git push`:
-  1. Run `git format-patch origin/dev --stdout > AQU-###.patch` and attach the file to the Linear issue,
-     in a comment that gives the base commit (`git rev-parse origin/dev`). If the attachment fails, paste
-     the patch into the comment in a fenced block. `git am AQU-###.patch` on that base recovers the work.
+  1. Run `git format-patch origin/dev --stdout > AQU-###.patch` and post the patch in a Leisure
+     comment (`save_comment` / `aq ticket comment`) along with the base commit (`git rev-parse origin/dev`)
+     in a fenced block so `git am AQU-###.patch` on that base recovers the work.
   2. Do the same in the `aquilla-specs` checkout if you committed there. **Push the spec commit only
      after the app branch is on `origin`.** A pushed spec for an unpushed fix describes behaviour the
      app does not have.
@@ -114,9 +116,9 @@ not advance past `Fixed`.** Never claim `Fixed` if a verification gate was bypas
      `Triage` issue (search first, and add your evidence to an open one instead of filing a second).
 - Open exactly one PR into `dev`, titled `AQU-### — <issue title>`. If a PR already exists, push to its
   branch and update its description. Keep the diff scoped to this issue; surface unrelated problems in the
-  run summary or a new Linear issue (created in `Triage`).
+  run summary or a new Leisure issue (created in `Triage`).
 - If the fix depends on another unmerged agent PR, still branch from `origin/dev`, and state
-  "depends on #NNN; merge that first" at the top of the PR and in the Linear comment. Do not stack branches.
+  "depends on #NNN; merge that first" at the top of the PR and in the Leisure comment. Do not stack branches.
 - PR body: structure it per `.github/pull_request_template.md`, and include:
   - one or two lines on root cause and fix;
   - the exact verification commands and their results;

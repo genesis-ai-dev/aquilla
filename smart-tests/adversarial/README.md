@@ -3,7 +3,7 @@
 Jev attacks the deployed dev build under hostile conditions and reworded
 goals, and scripted red-team probes send hostile requests straight to the
 API. Independent server reads decide every verdict. Each
-verified product failure becomes a Linear Triage ticket under AQU-1330.
+verified product failure becomes a Leisure Triage ticket linked to AQU-1330.
 The suite is advisory. It never gates a merge or a release.
 
 Design: [the spec](../../docs/superpowers/specs/2026-09-22-jev-adversarial-suite-design.md).
@@ -38,7 +38,8 @@ TEXT_MODEL_API_KEY=<text-provider-key>
 TEXT_MODEL_BASE_URL=https://openrouter.ai/api/v1
 TEXT_MODEL_REASONING=none
 TEXT_MODEL=inception/mercury-2.5
-LINEAR_API_KEY=<optional; without it findings are printed only>
+LEISURE_TOKEN=<optional; without it findings are printed only>
+LEISURE_API_URL=<optional; defaults to https://aquilla-leisure.blue-darkness-7674.workers.dev>
 ```
 
 The launcher refuses to start attacks unless both provider URLs are set.
@@ -83,14 +84,14 @@ gh workflow run adversarial-jev.yml --ref dev -f canary_only=true   # with the r
   VERIFIED** (`runStatus` in `comment.ts`). A dead canary once read green
   on every PR for days (AQU-1899).
 - **nightly** attacks deployed dev at 09:00 UTC, or on dispatch, and files
-  Linear tickets.
+  Leisure tickets.
 
 A release preview is not a target for either job: that preview writes to the
 shared dev database, and a preview sync worker cannot call a preview auth
 worker.
 
 Secrets: `ADVERSARIAL_USER_1..3`, `TYPESAFE_API_KEY`, and
-`TEXT_MODEL_API_KEY` as repository secrets. `LINEAR_API_KEY` goes only in
+`TEXT_MODEL_API_KEY` as repository secrets. `LEISURE_TOKEN` goes only in
 the `adversarial-nightly` environment, restricted to the `dev` branch, so
 no PR run can read it. Logs and artifacts are public in this repository;
 evidence carries goals, actions, and fixture ids, never tokens.

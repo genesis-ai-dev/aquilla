@@ -1,7 +1,7 @@
 /**
  * Online/offline status (Phase 5 task 5) — reads the Rust-side connectivity
- * loop (`src-tauri/src/connectivity.rs`, started at app boot, polling every
- * 10s) instead of re-implementing polling on the JS side. `get_connectivity`
+ * loop (`src-tauri/src/connectivity.rs`, woken by network and activity hints).
+ * `get_connectivity`
  * gives the current value on mount; `connectivity://changed` pushes updates in
  * between polls.
  *
@@ -12,6 +12,7 @@
  */
 import { useEffect, useState } from "react"
 import { isTauriRuntime } from "./is-tauri"
+import { watchNetworkHints } from "./network-hints"
 import { AUTH_BASE } from "@/lib/frontier/auth"
 
 interface ConnectivityChangedPayload {
@@ -31,6 +32,12 @@ function ensureProbeUrl(): Promise<void> {
   probeUrlSent ??= (async () => {
     const { invoke } = await import("@tauri-apps/api/core")
     await invoke("set_connectivity_probe_url", { url: AUTH_BASE })
+    // One observer per webview, even when multiple components subscribe.
+    // Older shells continue using their original loop.
+    let supported = true
+    watchNetworkHints(kind => {
+      if (supported) void invoke("connectivity_hint", { kind }).catch(() => { supported = false })
+    })
   })().catch(() => {
     // Let a later call retry rather than wedging connectivity as Unknown for
     // the life of the process (e.g. IPC bridge not ready yet).

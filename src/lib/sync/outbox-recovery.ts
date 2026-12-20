@@ -80,14 +80,14 @@ async function claimJournalKey(key: string): Promise<boolean> {
  * journal entry is removed. Single events journal only target commits;
  * `journalBatch` covers bulk writes small enough to fit.
  */
-export function journalTargetCommit(record: OutboxRecord): (() => void) | undefined {
+export function journalTargetCommit(record: OutboxRecord): ((hold?: boolean) => void) | undefined {
   if (record.event.kind !== "target.cell.commit") return
   const key = PREFIX + record.id
   try {
     // Never reuse a key owned by a pending, damaged or conflicting edit.
     if (inFlight.has(key) || localStorage.getItem(key) !== null || localStorage.getItem(CONFLICT_PREFIX + key) !== null) {
       const own = journalBatch([record])
-      return own ? () => clearJournalBatch(own) : undefined
+      return own ? hold => clearJournalBatch(own, hold) : undefined
     }
     const raw = JSON.stringify(record)
     inFlight.add(key)
@@ -98,7 +98,7 @@ export function journalTargetCommit(record: OutboxRecord): (() => void) | undefi
       releaseKey(key)
       throw error
     }
-    return () => clearJournal([{ key, raw, held: false, rows: [record] }])
+    return hold => hold ? holdConflict(key) : clearJournal([{ key, raw, held: false, rows: [record] }])
   } catch {
     // IndexedDB remains the normal writer when Web Storage is unavailable.
     console.warn("[outbox] Reload recovery storage unavailable; keep the page open until saved")
@@ -176,8 +176,23 @@ export function splitForJournal(records: readonly OutboxRecord[]): OutboxRecord[
   return runs
 }
 
-export function clearJournalBatch(key: string): void {
-  clearJournalKey(key)
+export class OutboxConflictError extends Error {
+  readonly eventId: string
+  constructor(eventId: string) {
+    super("Conflicting outbox event ID. The existing edit was left unchanged.")
+    this.eventId = eventId
+  }
+}
+
+export function holdConflict(key: string): void {
+  try { localStorage.setItem(CONFLICT_PREFIX + key, "1") }
+  catch { console.warn("[outbox] Cannot mark conflict, retaining the original journal") }
+  finally { releaseKey(key) }
+}
+
+export function clearJournalBatch(key: string, hold = false): void {
+  if (hold) holdConflict(key)
+  else clearJournalKey(key)
 }
 
 function releaseKey(key: string): void {
@@ -258,13 +273,13 @@ async function collectJournal(candidates: readonly string[]): Promise<JournalCon
 
 // Only duplicate IDs pay for comparing their JSON payloads. Object key
 // order is irrelevant, array order and missing owners are significant.
-const canonical = (row: OutboxRecord) => JSON.stringify(row.event, (_, value) =>
+export const canonicalEvent = (event: unknown) => JSON.stringify(event, (_, value) =>
   value && typeof value === "object" && !Array.isArray(value)
     ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
     : value)
 
 function matches(a: OutboxRecord, b: OutboxRecord) {
-  return a.ownerKey === b.ownerKey && canonical(a) === canonical(b)
+  return a.ownerKey === b.ownerKey && canonicalEvent(a.event) === canonicalEvent(b.event)
 }
 
 /**
@@ -373,8 +388,9 @@ export function addOutboxRecords(
     const added: string[] = []
     const tx = db.transaction(store, "readwrite")
     tx.oncomplete = () => resolve(added)
-    tx.onabort = () => reject(tx.error ?? new Error("outbox write aborted"))
-    tx.onerror = () => reject(tx.error ?? new Error("outbox write failed"))
+    let conflict: OutboxConflictError | undefined
+    tx.onabort = () => reject(conflict ?? tx.error ?? new Error("outbox write aborted"))
+    tx.onerror = () => reject(conflict ?? tx.error ?? new Error("outbox write failed"))
     const objectStore = tx.objectStore(store)
     for (const record of records) {
       const request = objectStore.add(record)
@@ -383,7 +399,6 @@ export function addOutboxRecords(
         if (request.error?.name === "ConstraintError") {
           event.preventDefault()
           event.stopPropagation()
-          if (!recovering) return
           // Another window can win the insert after the earlier read.
           // Compare inside the same write transaction before clearing anything.
           const check = objectStore.get(record.id)
@@ -391,8 +406,9 @@ export function addOutboxRecords(
             try {
               if (check.result && matches(record, check.result)) return
             } catch { /* an unreadable duplicate is not proof of a retry */ }
+            conflict = new OutboxConflictError(record.id)
             tx.abort()
-            for (const entry of recovering) {
+            for (const entry of recovering ?? []) {
               if (entry.rows.some(row => row.id === record.id)) {
                 try { localStorage.setItem(CONFLICT_PREFIX + entry.key, "1") } catch { /* keep original bytes */ }
               }

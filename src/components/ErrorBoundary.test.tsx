@@ -38,7 +38,7 @@ function AlwaysThrows(): never {
 let consoleErrorSpy: ReturnType<typeof vi.spyOn>
 beforeEach(() => {
   consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }))
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => Response.json({ sha: "abcdef1" })))
 })
 afterEach(() => {
   consoleErrorSpy.mockRestore()
@@ -405,7 +405,7 @@ describe("offline screen assets", () => {
     expect(button).toBeDisabled()
     expect(reload).not.toHaveBeenCalled()
     expect(sessionStorage.getItem("aq:chunk-reload-attempted")).toBeNull()
-    request.mockResolvedValue({ ok: true } as Response)
+    request.mockImplementation(async () => Response.json({ sha: "abcdef1" }))
     fireEvent(window, new Event("focus"))
     await waitFor(() => expect(button).toBeEnabled())
     expect(reload).not.toHaveBeenCalled()

@@ -3,6 +3,7 @@ import {
   ALARM_MIN_DELAY_MS,
   AUTO_RESPONSE_PING_FRAME,
   AUTO_RESPONSE_PONG_FRAME,
+  deploymentPong,
   CONNECTION_ATTACHMENT_VERSION,
   foldAutoResponse,
   nextSweepDeadlineAt,
@@ -131,6 +132,11 @@ describe("foldAutoResponse", () => {
 
   it("pairs a ping frame with the pong the client recognises", () => {
     expect(JSON.parse(AUTO_RESPONSE_PING_FRAME)).toEqual({ t: "ping" })
+    expect(deploymentPong()).toBe(AUTO_RESPONSE_PONG_FRAME)
+    expect(deploymentPong("unsafe input")).toBe(AUTO_RESPONSE_PONG_FRAME)
+    const pong = deploymentPong("dc36691a-0c3e-498c-adf8-4816df5faf29")
+    expect(pong.length).toBeLessThanOrEqual(64)
+    expect(JSON.parse(pong)).toEqual({ t: "pong", v: "4816df5faf29" })
     expect(JSON.parse(AUTO_RESPONSE_PONG_FRAME)).toEqual({ t: "pong" })
   })
 })

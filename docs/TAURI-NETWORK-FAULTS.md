@@ -24,8 +24,8 @@ pnpm mitm:mode pass             # …and comes back
 | `pass` | Everything forwards untouched. The "back online" switch. | online |
 | `offline` | The listener stops. Live sockets — including the sync WebSocket — drop with close code `1006`, and every new connection gets `ECONNREFUSED`. | **offline** |
 | `blackhole` | Requests are held open and never answered. The captive-portal case. | **offline** (via the 3s probe timeout) |
-| `error` | Requests get an HTTP status back (`--status`, default 503). | **stays online** — see below |
-| `flap` | Alternates `offline`/`pass` on a timer (`--period`, default 20s). | flips |
+| `error` | Requests get an HTTP status back (`--status`, default 503). | **offline** after identity verification fails |
+| `flap` | Alternates `offline`/`pass` on a timer (`--period`, default 20s). | can miss short outages between checks |
 
 ```bash
 pnpm mitm:mode error --status 429
@@ -40,18 +40,17 @@ later `error` runs in the same session.
 
 ### Two gotchas worth knowing
 
-**`error` does not take the connectivity chip offline.**
-`check_connectivity_once` in `src-tauri/src/connectivity.rs` is:
+**`error` also affects the identity health endpoint.** The desktop checks
+`GET /api/v2/health` on its configured identity service and requires a 200
+response with `ok: true` and `name: "aquilla-identity"`. Redirects, HTML and
+HTTP errors fail verification. A healthy project WebSocket can coexist
+with an unreachable identity service.
 
-```rust
-client.head(url).send().await.is_ok()
-```
-
-`send()` returns `Ok` for *any* response that arrives, 503 included. So `error`
-mode gives you a genuinely useful divergence — writes failing while the chip
-still reads "online" — but it is not the way to simulate a disconnect. Use
-`offline` or `blackhole` for that. (This also means a real backend 503ing
-everything currently reads as "online" in the app.)
+Network events, stale focus and failed identity requests can prompt a
+check. The idle fallback runs every five minutes and recent successful
+identity traffic can defer it. Failed probes retry after 5, 10, 20, 40
+and then 60 seconds. Changing the proxy mode alone sends no OS network
+event. Trigger an identity request when testing a short outage.
 
 **`blackhole` stalls HTTP only.** A sync WebSocket that is already open keeps
 streaming, because mitmproxy relays reverse-proxied WebSockets raw (see below).

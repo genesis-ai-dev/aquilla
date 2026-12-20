@@ -23,4 +23,8 @@ const list = () => inventory(async token => JSON.parse(execFileSync("aws", [
 ], { encoding: "utf8", timeout: 60_000, maxBuffer: 4194304,
   env: { PATH: process.env.PATH, AWS_ACCESS_KEY_ID: id, AWS_SECRET_ACCESS_KEY: secret, AWS_PAGER: "" },
 })))
-console.log(JSON.stringify(await retainDesktop(store, list, publicKey, mode === "apply")))
+const report = await retainDesktop(store, list, publicKey, mode === "apply")
+if (report.incomplete.length) {
+  console.warn("::warning::Desktop deletions paused for incomplete releases " + report.incomplete.join(", "))
+}
+console.log(JSON.stringify(report))

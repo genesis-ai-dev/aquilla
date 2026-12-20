@@ -1,3 +1,4 @@
+import { observeDeployment } from "@/lib/release-hints"
 import { makeInMemoryAdapter } from "@livestore/adapter-web"
 import { createStorePromise, type Store } from "@livestore/livestore"
 import { act, render, screen, waitFor } from "@testing-library/react"
@@ -181,11 +182,25 @@ describe("DesktopUpdatePrompt", () => {
     expect(commands.download).toHaveBeenCalledOnce()
   })
 
+  it("asks the bundle feed once per worker change without starting another native check", async () => {
+    const commands = fakeCommands(null)
+    renderPrompt(commands)
+    await waitFor(() => expect(commands.checkBundle).toHaveBeenCalledOnce())
+    act(() => observeDeployment("001122aabb11"))
+    await waitFor(() => expect(commands.checkBundle).toHaveBeenCalledTimes(2))
+    act(() => observeDeployment("001122aabb11"))
+    await settle()
+    expect(commands.checkBundle).toHaveBeenCalledTimes(2)
+    expect(commands.download).toHaveBeenCalledOnce()
+    expect(commands.restart).not.toHaveBeenCalled()
+  })
+
   it("keeps legacy archive and installer intervals across repeated focus changes", async () => {
     coordinated = false
     const commands = fakeCommands(null)
     const view = render(<DesktopUpdatePrompt commands={commands} />)
     await waitFor(() => expect(commands.checkBundle).toHaveBeenCalledOnce())
+    act(() => observeDeployment("001122aabb12"))
     for (focused of [false, true, false, true]) {
       view.rerender(<DesktopUpdatePrompt commands={commands} />)
       await settle()
@@ -714,6 +729,7 @@ describe("DesktopUpdatePrompt — not enough room", () => {
   it("starts neither the shell download nor the bundle check", async () => {
     const commands = fakeCommands()
     renderPrompt(commands, 60_000, undefined, 20)
+    act(() => observeDeployment("001122aabb13"))
     await settle()
     expect(commands.download).not.toHaveBeenCalled()
     expect(commands.checkBundle).not.toHaveBeenCalled()

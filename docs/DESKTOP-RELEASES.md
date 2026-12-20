@@ -267,11 +267,14 @@ SQLite data and audio in Chromium and WebKit before a tagged native build.
    listing. Any independent publisher or manual bucket edit invalidates that
    protection. Disable maintenance before such work.
 3. Apply starts a 30-day grace period on observing supersession. It retains
-   the three highest version directories, original reservation records,
+   the three newest complete releases, original reservation records,
    retirement markers, legacy archives and objects referenced by retained
    signed inventories. The job checks the listing and feed again before
    writing, marks up to 100 retirements and removes up to 1,000 files per pass.
-   An interrupted pass can resume on a later run. A failed check stops cleanup.
+   A superseded reservation with a missing incremental inventory starts
+   its grace period but suspends deletions while references are uncertain.
+   Once it ages out behind three complete releases, cleanup can resume.
+   Missing current files or invalid retained signatures stop cleanup.
    Investigate any warning before resuming. Never apply a bucket-wide age rule.
 4. Test a long-absent installation using its full archive or compatible native
    update first. Confirm that the installed client can then reuse matching
@@ -281,3 +284,25 @@ SQLite data and audio in Chromium and WebKit before a tagged native build.
    Test once with a draft open and once after sync. Preserve unresolved local
    journals and contact support if retries fail. Never clear application data
    or downgrade the database to unblock an update.
+
+## Desktop update switches
+
+The tagged build reads six GitHub Actions variables. Each defaults to `0`.
+Set a variable to `1` only for a qualified signing run. All four platforms
+must use the same settings. Changing a variable later requires another shell
+build. Keep the previous compatible full archive available.
+
+| Variable | Qualification |
+| --- | --- |
+| `AQUILLA_ENABLE_INCREMENTAL` | Verify live storage and signed object publication before enabling downloads. |
+| `AQUILLA_ENABLE_INSTALLER_REUSE` | Requires incremental downloads and a verified installer inventory for each platform. |
+| `AQUILLA_ENABLE_METERED_DOWNLOAD` | Confirm metered pause and explicit approval on each supported OS. |
+| `AQUILLA_ENABLE_WEB_REFRESH` | Verify manual refresh, including interrupted startup, pending writes and offline reopen. |
+| `AQUILLA_ENABLE_NAVIGATION_REFRESH` | Requires web refresh. Check that editing, dialogs and queued work prevent activation. |
+| `AQUILLA_ENABLE_BACKGROUND_REFRESH` | Requires web refresh. Check focus restoration, multiple windows and pending work. |
+
+The project heartbeat carries a short worker deployment identifier. The
+worker can change before the website or desktop release is ready. Check the
+normal release endpoints again after publication and retain the 30-minute
+fallback for active clients. A hint cannot authorize a download or activation.
+Older shells keep their existing schedule.

@@ -34,6 +34,12 @@ describe("native smoke build isolation (AQU-2640)", () => {
     expect(build.env?.NODE_OPTIONS).toContain("--max-old-space-size=")
     expect(build.env?.AQUILLA_BUNDLE_PUBKEY).toBeUndefined()
     if (name === "tauri-release.yml") {
+      for (const feature of ["INCREMENTAL", "INSTALLER_REUSE", "METERED_DOWNLOAD",
+        "WEB_REFRESH", "NAVIGATION_REFRESH", "BACKGROUND_REFRESH"]) {
+        const flag = "AQUILLA_ENABLE_" + feature
+        expect(workflow.jobs.build.env[flag]).toBe("${{ vars." + flag + " || '0' }}")
+        for (const step of steps) expect(step.env?.[flag]).toBeUndefined()
+      }
       expect(workflow.jobs.build.needs).toBe("offline-storage")
       const storage = workflow.jobs["offline-storage"]
       expect(storage.permissions).toEqual({ contents: "read" })

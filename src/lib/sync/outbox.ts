@@ -27,6 +27,9 @@ import {
   releaseJournal,
   forgetInFlightJournalForTests,
   addOutboxRecords,
+  OutboxConflictError,
+  canonicalEvent,
+  holdConflict,
 } from "./outbox-recovery"
 import { planOfflineRouting } from "./offline-routing"
 import {
@@ -454,6 +457,12 @@ async function recoverIntoQueues(db: IDBDatabase, { records, keys, present }: Aw
       try {
         whenPersisted = routing.commit()
       } catch (error) {
+        if (error instanceof OutboxConflictError) {
+          for (const entry of keys) {
+            if (entry.rows.some(row => row.id === error.eventId)) holdConflict(entry.key)
+          }
+          throw error
+        }
         console.warn("[outbox] Offline queue refused recovered edits; using the HTTP outbox", error)
         await addOutboxRecords(db, STORE, pending.filter((record) => routedIds.has(record.id)), keys)
       }
@@ -643,7 +652,7 @@ export interface EnqueueBatchOptions {
   splitToJournal?: boolean
 }
 
-const noJournalEntry = (): void => {}
+const noJournalEntry = (_hold?: boolean): void => {}
 
 /** One batch write, journaled whole when it fits (or, for a target commit
  *  too big for a batch entry, under its own per-commit entry).
@@ -662,7 +671,7 @@ async function writeJournaledBatch(
     const journalKey = journalBatch(records)
     const commit = journalKey ? null : commitJournaledAlone(records)
     if (journalKey) {
-      clearEntry = () => clearJournalBatch(journalKey)
+      clearEntry = hold => clearJournalBatch(journalKey, hold)
     } else if (commit) {
       clearEntry = journalTargetCommit(commit) ?? noJournalEntry
     }
@@ -672,8 +681,8 @@ async function writeJournaledBatch(
   if (clearEntry === noJournalEntry) markCleared()
   await writeOutboxRecords(records, {
     routeOffline,
-    clearJournal: () => {
-      clearEntry()
+    clearJournal: hold => {
+      clearEntry(hold)
       markCleared()
     },
   })
@@ -699,12 +708,12 @@ function commitJournaledAlone(records: readonly OutboxRecord[]): OutboxRecord | 
  * The write behind both enqueue entry points: routes what it can to the
  * offline queue (when `routeOffline`), adds the rest to IndexedDB without
  * overwriting ids already there, and clears the caller's journal entry once
- * the write has settled, failed or not — a refusal means nothing was queued,
- * so nothing may be replayed on the next launch either.
+ * the write settles. Conflicting IDs keep a held journal for inspection,
+ * never automatically replayed as a new edit.
  */
 async function writeOutboxRecords(
   records: readonly OutboxRecord[],
-  { routeOffline, clearJournal }: { routeOffline: boolean; clearJournal: () => void },
+  { routeOffline, clearJournal }: { routeOffline: boolean; clearJournal: (hold?: boolean) => void },
 ): Promise<void> {
   const events = records.map((rec) => rec.event)
   const byEvent = new Map(records.map((rec) => [rec.event, rec]))
@@ -723,6 +732,14 @@ async function writeOutboxRecords(
   const destination = new Promise<ReadonlySet<string>>((resolve) => { settle = resolve })
   for (const rec of records) writeDestinations.set(rec.id, destination)
   try {
+    if (routeOffline && records.length > 1) {
+      const seen = new Map<string, CqrsRawEvent>()
+      for (const event of events) {
+        const previous = seen.get(event.id)
+        if (previous && canonicalEvent(previous) !== canonicalEvent(event)) throw new OutboxConflictError(event.id)
+        seen.set(event.id, event)
+      }
+    }
     const routing = routeOffline ? await planOfflineRouting(events, lookupOutboxIds) : null
     // IndexedDB first: if it fails, nothing has reached the offline queue
     // either, so a refusal means none of the batch was queued.
@@ -740,6 +757,7 @@ async function writeOutboxRecords(
       try {
         offlineCommit = { routed: toRecords(routing.routed), whenPersisted: routing.commit() }
       } catch (error) {
+        if (error instanceof OutboxConflictError) throw error
         // The offline store refused them (shut down, a materializer error):
         // send them over HTTP instead, so the batch still lands whole.
         console.warn("[outbox] Offline queue refused a batch; using the HTTP outbox", error)
@@ -757,7 +775,7 @@ async function writeOutboxRecords(
         console.warn("[outbox] Couldn't undo a partly queued batch", cleanupError)
       })
     }
-    clearJournal()
+    clearJournal(error instanceof OutboxConflictError)
     throw error
   } finally {
     for (const id of held) heldIds.delete(id)

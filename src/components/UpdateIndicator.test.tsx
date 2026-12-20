@@ -18,7 +18,7 @@ import { UpdateIndicator, UpdateOnNavigate } from "./UpdateIndicator"
 const reload = vi.fn()
 
 beforeEach(() => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }))
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => Response.json({ sha: "abcdef1" })))
   Object.defineProperty(window, "location", { configurable: true, value: { ...window.location, reload } })
   __setUpdateAvailableForTests(false)
 })
@@ -110,7 +110,7 @@ describe("UpdateIndicator", () => {
     act(() => __setUpdateAvailableForTests(true))
     await userEvent.click(screen.getByText("go /project/p1/settings"))
     await userEvent.click(screen.getByText("go /project/p1/editor/file/f1"))
-    finish(new Response())
+    finish(Response.json({ sha: "abcdef1" }))
     const { deviceOutboxIdle } = await import("@/lib/sync/outbox")
     await deviceOutboxIdle()
     expect(reload).not.toHaveBeenCalled()

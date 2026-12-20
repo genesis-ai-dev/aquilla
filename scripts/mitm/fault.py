@@ -24,12 +24,9 @@ blackhole  Hold the request open and never answer. The captive-portal case:
            the Rust probe gives up at its own 3s timeout, but webview `fetch`
            has no timeout and hangs indefinitely.
            Switching modes releases held requests within a fraction of a second.
-error      Answer with an HTTP status (default 503). Note this does NOT flip
-           the connectivity chip: `check_connectivity_once` in
-           `src-tauri/src/connectivity.rs` is `send().await.is_ok()`, which is
-           true for any response that arrives. That divergence -- writes
-           failing while the chip still reads "online" -- is the point of
-           having this mode.
+error      Answer with an HTTP status (default 503). This also affects the
+           identity health endpoint. The desktop reports offline when its
+           next check fails, even if an existing project socket stays open.
 """
 
 from __future__ import annotations

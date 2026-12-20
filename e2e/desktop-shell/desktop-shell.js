@@ -58,6 +58,7 @@
   const ANSWERED = {
     get_connectivity: () => state.online,
     set_connectivity_probe_url: () => null,
+    connectivity_hint: () => null,
     set_llm_config: () => null,
     google_login_supported: () => false,
     google_private_session_supported: () => false,

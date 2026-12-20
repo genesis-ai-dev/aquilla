@@ -50,6 +50,8 @@ export async function retainDesktop(storage: ReleaseStorage & { remove(key: stri
   const versions = new Set<string>()
   const keep = new Set<string>()
   const remove: string[] = [], mark: string[] = []
+  const incomplete: string[] = []
+  let protectedReleases = 0
   const cutoff = Date.now() - grace
   for (const name of items.keys()) {
     const match = part.exec(name)
@@ -69,7 +71,7 @@ export async function retainDesktop(storage: ReleaseStorage & { remove(key: stri
     }
     const marker = "production/retired/" + version
     if (position && !items.has(marker)) mark.push(marker)
-    const retired = position >= 3 && (items.get(marker)?.modified ?? Infinity) < cutoff
+    const retired = protectedReleases >= 3 && (items.get(marker)?.modified ?? Infinity) < cutoff
     const files = [index, signature, prefix + "bundle.tar.gz"].filter(name => items.has(name))
     if (retired && !files.length) continue
     const record = await storage.read(receipt, 16384)
@@ -86,6 +88,15 @@ export async function retainDesktop(storage: ReleaseStorage & { remove(key: stri
         continue
       }
     }
+    // The receipt is reserved before uploading any bytes. A newer promotion
+    // can supersede a writer that never finished. Record its grace period,
+    // but freeze deletions until all retained references are known again.
+    // Missing releases never displace one of the three protected versions.
+    if (incremental === true && position > 0 && (!items.has(index) || !items.has(signature))) {
+      incomplete.push(version)
+      continue
+    }
+    if (items.get(prefix + "bundle.tar.gz")?.size === manifest.size) protectedReleases++
     if (incremental === false && !items.has(index) && !items.has(signature)) continue
     const [body, sig] = await Promise.all([storage.read(index, 2 * 1024 * 1024), storage.read(signature, 64)])
     if (incremental !== true || !body || !sig || !verify(null,
@@ -104,7 +115,7 @@ export async function retainDesktop(storage: ReleaseStorage & { remove(key: stri
     if (/^production\/objects\/[a-f0-9]{64}$/.test(name) && entry.modified < cutoff && !keep.has(name)) remove.push(name)
   }
   // Bound each pass. Version-specific inventories always disappear before their objects.
-  const batch = remove.slice(0, 1000)
+  const batch = incomplete.length ? [] : remove.slice(0, 1000)
   if (apply && (mark.length || batch.length)) {
     const check = await list()
     if (items.size !== check.size || [...items].some(([k, v]) => check.get(k)?.etag !== v.etag ||
@@ -119,6 +130,6 @@ export async function retainDesktop(storage: ReleaseStorage & { remove(key: stri
       await storage.remove(name)
     }
   }
-  return { apply, latest: latest.version, retirements: mark.length, candidates: remove.length,
+  return { apply, latest: latest.version, incomplete, retirements: mark.length, candidates: remove.length,
     batch, bytes: batch.reduce((sum, name) => sum + items.get(name)!.size, 0) }
 }

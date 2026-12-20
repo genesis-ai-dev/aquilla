@@ -430,7 +430,9 @@ The Tauri shell (`src-tauri/`) updates on two channels
   shared files by upload age. Before enabling cleanup, test a dry run that
   preserves live releases, supported repair inventories, in-progress publications
   and their referenced objects. Recheck references before deleting anything.
-  No automatic bucket cleanup is implemented here.
+  Keep `DESKTOP_RETENTION_MODE` unset until the isolated storage probe passes.
+  Start with `report` and review the candidates before enabling `apply`.
+  See [desktop qualification](DESKTOP-RELEASES.md#desktop-storage-qualification).
 - **Native shell — rare, signed.** `tauri-release.yml` on a `v*` tag, gated by the
   `desktop-release-signing` environment; its `pnpm run build:hosted` step embeds a
   production-host fallback bundle. The existing Tauri updater (GitHub Releases

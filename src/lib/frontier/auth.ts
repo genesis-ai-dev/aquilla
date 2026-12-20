@@ -1,3 +1,4 @@
+import { fetchIdentity } from "../offline/network-hints"
 import { classifyApiHost } from "@/lib/deployment-environment"
 import { sessionClaims as jwtClaims } from "./session-claims"
 import { passwordResetReturnTo } from "../../../shared/password-reset-return-to"
@@ -53,7 +54,7 @@ interface AuthResponse {
 }
 
 function requestLogin(args: LoginArgs, continueMigration = false): Promise<Response> {
-  return fetch(`${AUTH_BASE}/api/v2/auth/token`, {
+  return fetchIdentity(`${AUTH_BASE}/api/v2/auth/token`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -119,7 +120,7 @@ export async function logout(jwt: string): Promise<void> {
     timer = setTimeout(() => { controller.abort(); resolve(); }, 5_000);
   });
   try {
-    await Promise.race([deadline, fetch(`${AUTH_BASE}/api/v2/auth/logout`, {
+    await Promise.race([deadline, fetchIdentity(`${AUTH_BASE}/api/v2/auth/logout`, {
       method: "POST",
       headers: { Authorization: `Bearer ${jwt}` },
       signal: controller.signal,
@@ -132,7 +133,7 @@ export async function logout(jwt: string): Promise<void> {
 }
 
 export async function register(args: RegisterArgs): Promise<FrontierSession> {
-  const res = await fetch(`${AUTH_BASE}/api/v2/auth/register`, {
+  const res = await fetchIdentity(`${AUTH_BASE}/api/v2/auth/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(args),
@@ -170,7 +171,7 @@ export async function devLogin(username = "dev"): Promise<FrontierSession | null
   if (!import.meta.env.DEV) return null;
   let res: Response;
   try {
-    res = await fetch(`${AUTH_BASE}/__dev__/login`, {
+    res = await fetchIdentity(`${AUTH_BASE}/__dev__/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username }),
@@ -197,7 +198,7 @@ export async function devLogin(username = "dev"): Promise<FrontierSession | null
 export async function marketingLogin(): Promise<FrontierSession | null> {
   let res: Response;
   try {
-    res = await fetch(`${AUTH_BASE}/__marketing__/login`, { method: "POST" });
+    res = await fetchIdentity(`${AUTH_BASE}/__marketing__/login`, { method: "POST" });
   } catch {
     return null;
   }
@@ -230,7 +231,7 @@ export interface AccessLinkResult {
 export async function redeemAccessLink(token: string, pin: string): Promise<AccessLinkResult> {
   let res: Response;
   try {
-    res = await fetch(`${AUTH_BASE}/api/v2/access-links/${encodeURIComponent(token)}/redeem`, {
+    res = await fetchIdentity(`${AUTH_BASE}/api/v2/access-links/${encodeURIComponent(token)}/redeem`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ pin }),
@@ -260,7 +261,7 @@ export async function redeemAccessLink(token: string, pin: string): Promise<Acce
 async function recoveryFetch(url: string, init: RequestInit): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15_000);
-  try { return await fetch(url, { ...init, signal: controller.signal }); }
+  try { return await fetchIdentity(url, { ...init, signal: controller.signal }); }
   catch { throw new FrontierAuthError(t("auth.resetPassword.networkRetry"), 0); }
   finally { clearTimeout(timer); }
 }
@@ -318,7 +319,7 @@ export async function verifyResetToken(token: string, username: string): Promise
  *   404 → invalid / already-used · 410 → expired
  */
 export async function verifyEmail(token: string): Promise<void> {
-  const res = await fetch(`${AUTH_BASE}/api/v2/auth/verify-email`, {
+  const res = await fetchIdentity(`${AUTH_BASE}/api/v2/auth/verify-email`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ token }),
@@ -348,7 +349,7 @@ export async function verifyEmail(token: string): Promise<void> {
 export async function resendVerificationEmail(jwt: string): Promise<string> {
   let res: Response;
   try {
-    res = await fetch(`${AUTH_BASE}/api/v2/auth/me/resend-verification`, {
+    res = await fetchIdentity(`${AUTH_BASE}/api/v2/auth/me/resend-verification`, {
       method: "POST",
       cache: "no-store",
       headers: { Authorization: `Bearer ${jwt}` },
@@ -438,7 +439,7 @@ export function isJwtExpired(token: string | null | undefined, skewSeconds = 30)
  * reads COALESCE(display_name, username). Empty clears it. Throws on refusal.
  */
 export async function updateMyDisplayName(jwt: string, displayName: string): Promise<void> {
-  const res = await fetch(`${AUTH_BASE}/api/v2/auth/me`, {
+  const res = await fetchIdentity(`${AUTH_BASE}/api/v2/auth/me`, {
     method: "PATCH",
     headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },
     body: JSON.stringify({ display_name: displayName }),
@@ -449,7 +450,7 @@ export async function updateMyDisplayName(jwt: string, displayName: string): Pro
 /** Best-effort email from GET /auth/me — JWTs only carry `sub` today. */
 async function resolveAccountEmail(jwt: string): Promise<string | undefined> {
   try {
-    const res = await fetch(`${AUTH_BASE}/api/v2/auth/me`, {
+    const res = await fetchIdentity(`${AUTH_BASE}/api/v2/auth/me`, {
       headers: { Authorization: `Bearer ${jwt}` },
     });
     if (!res.ok) return undefined;
@@ -508,7 +509,7 @@ export async function finalizeSession(
     if (previous) {
       // Even an expired historical credential can prove which account owns
       // existing local work. It grants no access: the new JWT authenticates.
-      const response = await fetch(`${AUTH_BASE}/api/v2/auth/me/local-data-owner`, {
+      const response = await fetchIdentity(`${AUTH_BASE}/api/v2/auth/me/local-data-owner`, {
         method: "POST", cache: "no-store", signal: AbortSignal.timeout(15_000),
         headers: { Authorization: `Bearer ${session.jwt}`, "Content-Type": "application/json" },
         body: JSON.stringify({ previousToken: previous.session.jwt }),

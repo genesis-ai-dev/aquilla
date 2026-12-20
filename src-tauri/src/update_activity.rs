@@ -240,7 +240,7 @@ pub fn track(window: &Window, event: &WindowEvent) {
     };
 }
 
-// Reuse the connectivity timer even when the webview has been suspended.
+// Check local cost independently of network probes even when the webview has been suspended.
 pub fn refresh_cost(app: &tauri::AppHandle) {
     use tauri::Emitter;
     let native = crate::network_cost::limited();

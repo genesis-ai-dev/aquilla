@@ -217,6 +217,8 @@ it("stops before deleting on incomplete, changed, corrupt or in-flight releases"
   objects.get(sig)!.data[0] ^= 1
   await expect(run()).rejects.toThrow("Invalid asset index")
   objects.delete(sig)
+  expect(await run()).toMatchObject({ incomplete: [next], batch: [] })
+  objects.delete("production/2026.12.19.04/assets.sig")
   await expect(run()).rejects.toThrow("Invalid asset index")
   expect(remove).not.toHaveBeenCalled()
 })
@@ -290,3 +292,27 @@ it("fails a probe if storage accepts both publishers and still removes only the 
   expect(removed).toHaveLength(1)
   expect(removed[0]).toContain("/aquilla-test/probe/")
 })
+
+it.each([["assets.json"], ["assets.sig"], ["assets.json", "assets.sig", "bundle.tar.gz"]])(
+  "ages superseded partial publications without guessing shared references (%s)", async (...missing) => {
+    const { objects, remove, run, list } = await retentionFixture()
+    const prefix = "production/" + first + "/"
+    const marker = "production/retired/" + first
+    for (const name of missing) objects.delete(prefix + name)
+    expect(await run(false)).toMatchObject({ incomplete: [first], batch: [] })
+    expect(objects.has(marker)).toBe(false)
+    expect(await run()).toMatchObject({ incomplete: [first], batch: [] })
+    expect(objects.has(marker)).toBe(true)
+    expect((await run(true, async () => {
+      const snapshot = await list()
+      snapshot.get(marker)!.modified = Date.now()
+      return snapshot
+    })).batch).toEqual([])
+    expect(remove).not.toHaveBeenCalled()
+    const result = await run()
+    expect(result.incomplete).toEqual([])
+    expect(result.batch.some(name => name.startsWith("production/objects/"))).toBe(true)
+    expect(objects.has(prefix + "publication.json")).toBe(true)
+    expect((await run()).batch).toEqual([])
+  },
+)

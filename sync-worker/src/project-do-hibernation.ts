@@ -35,6 +35,15 @@ export const DENIED_USERS_STORAGE_KEY = "denied-users"
 export const AUTO_RESPONSE_PING_FRAME = '{"t":"ping"}'
 export const AUTO_RESPONSE_PONG_FRAME = '{"t":"pong"}'
 
+// Keep legacy clients' 64-character pong limit and the runtime auto-response.
+// No project lookup, session data or new websocket frame is needed.
+export function deploymentPong(id?: string): string {
+  if (!id || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id)) {
+    return AUTO_RESPONSE_PONG_FRAME
+  }
+  return JSON.stringify({ t: "pong", v: id.slice(-12) })
+}
+
 /** Don't move the alarm for sub-second differences — it only churns storage. */
 export const ALARM_SLACK_MS = 1_000
 /** Never arm an alarm tighter than this, however overdue a deadline looks. */

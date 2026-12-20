@@ -253,11 +253,31 @@ it("bounds and shares a stalled reachability probe, then permits a fresh check",
     expect(await first).toBe(false)
     expect(signal?.aborted).toBe(true)
     expect(request).toHaveBeenCalledOnce()
-    request.mockResolvedValue({ ok: true } as Response)
+    request.mockImplementation(async () => Response.json({ sha: "abcdef1" }))
     expect(await probeChunkHost()).toBe(true)
     expect(request).toHaveBeenCalledTimes(2)
   } finally {
     vi.unstubAllGlobals()
     vi.useRealTimers()
   }
+})
+
+it("rejects login pages, redirects, unusable identities and unexpected origins", async () => {
+  const request = vi.fn()
+  vi.stubGlobal("fetch", request)
+  try {
+    for (const response of [
+      new Response("<html>Sign in</html>", { headers: { "content-type": "text/html" } }),
+      new Response("oops", { headers: { "content-type": "application/json" } }),
+      Response.json({ sha: "unknown" }), Response.json(null), Response.json({ sha: "f".repeat(41) }),
+      Object.defineProperty(Response.json({ sha: "abcdef1" }), "redirected", { value: true }),
+      Object.defineProperty(Response.json({ sha: "abcdef1" }), "url", { value: "https://other.test/version.json" }),
+    ]) {
+      request.mockResolvedValueOnce(response)
+      expect(await probeChunkHost()).toBe(false)
+    }
+    expect(request).toHaveBeenCalledWith("/version.json", expect.objectContaining({
+      redirect: "error", mode: "same-origin", cache: "no-store",
+    }))
+  } finally { vi.unstubAllGlobals() }
 })

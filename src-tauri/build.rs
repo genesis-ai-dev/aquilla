@@ -1,4 +1,30 @@
+fn validate_update_flags() {
+    let enabled = |name: &str| {
+        println!("cargo:rerun-if-env-changed={name}");
+        match std::env::var(name).as_deref() {
+            Ok("1") => true,
+            Err(std::env::VarError::NotPresent) | Ok("0") => false,
+            _ => panic!("{name} must be 0 or 1"),
+        }
+    };
+    let incremental = enabled("AQUILLA_ENABLE_INCREMENTAL");
+    let reuse = enabled("AQUILLA_ENABLE_INSTALLER_REUSE");
+    let refresh = enabled("AQUILLA_ENABLE_WEB_REFRESH");
+    let navigation = enabled("AQUILLA_ENABLE_NAVIGATION_REFRESH");
+    let background = enabled("AQUILLA_ENABLE_BACKGROUND_REFRESH");
+    enabled("AQUILLA_ENABLE_METERED_DOWNLOAD");
+    assert!(
+        !reuse || incremental,
+        "installer reuse requires incremental downloads"
+    );
+    assert!(
+        !(navigation || background) || refresh,
+        "automatic activation requires web refresh"
+    );
+}
+
 fn main() {
+    validate_update_flags();
     #[cfg(target_os = "macos")]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         cc::Build::new()

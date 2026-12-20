@@ -1,3 +1,4 @@
+import { onDeployment } from "@/lib/release-hints"
 import { useScheduledUpdateCheck } from "@/hooks/useScheduledUpdateCheck"
 import { useCallback, useEffect, useState } from "react"
 import { toast } from "@/components/ui/toast"
@@ -64,7 +65,23 @@ export function useStagedHotBundle({
     setStaged(old => old && old.version >= next.version ? old : next)
   }, [])
 
+  // A deployment is a hint only. Consult the signed feed through the
+  // existing schedule and retry once after the production watch window.
+  const [deployment, setDeployment] = useState(0)
+  useEffect(() => {
+    if (!coordinated || !isTauriRuntime()) return
+    let followUp: ReturnType<typeof setTimeout> | undefined
+    const request = () => setDeployment(value => value + 1)
+    const unsubscribe = onDeployment(() => {
+      request()
+      clearTimeout(followUp)
+      followUp = setTimeout(request, 12 * 60_000)
+    })
+    return () => { unsubscribe(); clearTimeout(followUp) }
+  }, [coordinated])
+
   useScheduledUpdateCheck({
+    restartKey: deployment,
     check: async () => {
       const found = await source.checkBundle()
       if (found) accept(found)

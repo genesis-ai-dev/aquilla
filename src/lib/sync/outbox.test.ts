@@ -767,6 +767,29 @@ describe("cqrs outbox", () => {
     expect((await peekOutboxBatch(10)).map((record) => record.id)).toEqual(["o1"])
   })
 
+  it.each(["alice", "bob"])("refuses a conflicting live ID for %s and holds the edit across reopen", async owner => {
+    setActiveOutboxOwner("alice")
+    await enqueueOutboxEvent(sample)
+    setActiveOutboxOwner(owner)
+    const change = owner === "alice" ? { ...sample, payload: { value: "new edit" } } : sample
+    await expect(enqueueOutboxEvent(change)).rejects.toThrow("Conflicting outbox event ID")
+    expect(journalKeys()).toHaveLength(2)
+    expect((await peekOutboxBatch(10, { ownerKey: "alice" }))[0].event).toEqual(sample)
+    setActiveOutboxOwner("alice")
+    await removeOutboxEvents([sample.id])
+    await resetOutboxConnectionForTests()
+    expect(await peekOutboxBatch(10, { ownerKey: owner })).toEqual([])
+    expect(journalKeys()).toHaveLength(2)
+  })
+
+  it("aborts the entire live transaction on a conflicting ID within a batch", async () => {
+    setActiveOutboxOwner("alice")
+    await expect(enqueueOutboxEvents([ev("other", "c"), ev("dup", "a"), ev("dup", "b"), ev("other", "d")]))
+      .rejects.toThrow("Conflicting outbox event ID")
+    expect(await peekOutboxBatch(10)).toEqual([])
+    expect(journalKeys()).toHaveLength(2)
+  })
+
   it("enqueueOutboxEvents is idempotent on duplicate ids", async () => {
     await enqueueOutboxEvents([ev("dup", "c1")])
     await enqueueOutboxEvents([ev("dup", "c1")])
@@ -997,6 +1020,22 @@ describe("Tauri offline routing", () => {
     expect(getOfflineStoreMock).not.toHaveBeenCalled()
     expect(await outboxPendingCount()).toBe(1)
     expect(currentOfflineStore!.query(offlineTables.eventQueue.select())).toHaveLength(0)
+  })
+
+  it("holds offline conflicts without falling back to HTTP or changing the first edit", async () => {
+    setTauriRuntime(true)
+    setActiveOutboxOwner("alice")
+    markProjectOfflineReady("proj1")
+    try {
+      await enqueueOutboxEvent(commitEvent)
+      await enqueueOutboxEvent(commitEvent)
+      const conflict = { ...commitEvent, payload: { value: "other edit" } }
+      await expect(enqueueOutboxEvent(conflict)).rejects.toThrow("Conflicting outbox event ID")
+      await expect(enqueueOutboxEvents([{ ...commitEvent, id: "new" }, { ...conflict, id: "new" }]))
+        .rejects.toThrow("Conflicting outbox event ID")
+      expect(await outboxPendingCount()).toBe(0)
+      expect(currentOfflineStore!.query(offlineTables.eventQueue.select("payload"))).toEqual([commitEvent.payload])
+    } finally { localStorage.clear() }
   })
 
   it("routes target.cell.commit, cell.validate, and cell.unvalidate into event_queue when Tauri + offline-ready, and NOT into IndexedDB", async () => {

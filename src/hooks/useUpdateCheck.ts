@@ -1,8 +1,12 @@
 import { isTauriRuntime } from "@/lib/offline/is-tauri"
 import { useSyncExternalStore } from "react"
 import { parseContentHash, servedBuildIdentity } from "@/lib/build-identity"
+import { onDeployment, RELEASE_FALLBACK_MS } from "@/lib/release-hints"
 
-const POLL_MS = 60_000
+let unsubscribe: (() => void) | undefined
+let lastCheck = -Infinity
+let checking: AbortController | undefined
+let followUp: ReturnType<typeof setTimeout> | undefined
 
 // One poller for the whole app, however many places show the indicator
 // (the left-rail VersionTag, the floating VersionBadge, the navigation
@@ -18,17 +22,26 @@ let timer: ReturnType<typeof setInterval> | null = null
 let skippedWhileHidden = false
 
 function tick() {
+  if (available) return
   if (typeof document !== "undefined" && document.hidden) {
     skippedWhileHidden = true
     return
   }
-  void check()
+  const elapsed = Date.now() - lastCheck
+  if (!checking && (elapsed < 0 || elapsed >= 30_000)) void check()
+}
+
+function onOffline() {
+  // A failed launch check must not suppress a quick reconnect.
+  checking?.abort()
+  checking = undefined
+  lastCheck = -Infinity
 }
 
 function onVisibilityChange() {
   if (document.hidden || !skippedWhileHidden) return
   skippedWhileHidden = false
-  void check()
+  tick()
 }
 
 /** What `/version.json` publishes. Only `sha` is guaranteed: see AQU-2993. */
@@ -59,16 +72,23 @@ export function isNewBuildPublished(
 }
 
 async function check() {
+  const controller = new AbortController()
+  checking = controller
+  lastCheck = Date.now()
+  const timeout = setTimeout(() => controller.abort(), 10_000)
   try {
-    const res = await fetch(`/version.json?_=${Date.now()}`, { cache: "no-store" })
+    const res = await fetch(`/version.json?_=${Date.now()}`, { cache: "no-store", redirect: "error", signal: controller.signal })
     if (!res.ok) return
     const published = (await res.json()) as PublishedBuild
-    if (!available && isNewBuildPublished(servedBuildIdentity(), published)) {
+    if (!controller.signal.aborted && !available && isNewBuildPublished(servedBuildIdentity(), published)) {
       available = true
       for (const listener of listeners) listener()
     }
   } catch {
-    /* network blip — retry next tick */
+    /* retry on the next hint or fallback */
+  } finally {
+    clearTimeout(timeout)
+    if (checking === controller) checking = undefined
   }
 }
 
@@ -82,13 +102,27 @@ function subscribe(listener: () => void) {
 }
 
 function startPolling() {
-  timer = setInterval(tick, POLL_MS)
+  timer = setInterval(tick, RELEASE_FALLBACK_MS)
+  unsubscribe = onDeployment(() => {
+    tick()
+    // The web asset deploy may finish after the worker switch.
+    clearTimeout(followUp)
+    followUp = setTimeout(tick, 2 * 60_000)
+  })
+  window.addEventListener("online", tick)
+  window.addEventListener("offline", onOffline)
+  tick()
   if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibilityChange)
 }
 
 function stopPolling() {
   if (timer) clearInterval(timer)
   timer = null
+  unsubscribe?.()
+  clearTimeout(followUp)
+  window.removeEventListener("online", tick)
+  window.removeEventListener("offline", onOffline)
+  onOffline()
   skippedWhileHidden = false
   if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibilityChange)
 }
@@ -99,7 +133,7 @@ export function __startUpdatePollingForTests(): () => void {
   return stopPolling
 }
 
-/** True once a build newer than this one is deployed. Polls /version.json every minute while the tab is visible. */
+/** True once a build newer than this one is deployed. Uses deployment hints and a visible-tab fallback. */
 export function useUpdateCheck(): boolean {
   return useSyncExternalStore(subscribe, () => available, () => false)
 }

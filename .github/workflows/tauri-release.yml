@@ -39,6 +39,14 @@ jobs:
     # required reviewers (and, if desired, a deployment tag policy of `v*` scoped
     # to protected branches) — that repo setting is what gives this line teeth.
     environment: desktop-release-signing
+    # Compile the same approved switches into tests, smoke, and both signing attempts.
+    env:
+      AQUILLA_ENABLE_INCREMENTAL: ${{ vars.AQUILLA_ENABLE_INCREMENTAL || '0' }}
+      AQUILLA_ENABLE_INSTALLER_REUSE: ${{ vars.AQUILLA_ENABLE_INSTALLER_REUSE || '0' }}
+      AQUILLA_ENABLE_METERED_DOWNLOAD: ${{ vars.AQUILLA_ENABLE_METERED_DOWNLOAD || '0' }}
+      AQUILLA_ENABLE_WEB_REFRESH: ${{ vars.AQUILLA_ENABLE_WEB_REFRESH || '0' }}
+      AQUILLA_ENABLE_NAVIGATION_REFRESH: ${{ vars.AQUILLA_ENABLE_NAVIGATION_REFRESH || '0' }}
+      AQUILLA_ENABLE_BACKGROUND_REFRESH: ${{ vars.AQUILLA_ENABLE_BACKGROUND_REFRESH || '0' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 

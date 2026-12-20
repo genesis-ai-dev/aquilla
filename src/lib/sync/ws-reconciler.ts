@@ -49,6 +49,7 @@
  */
 
 import type { OutboxRawEvent, OutboxEventKind } from "./outbox-types"
+import { observeDeployment } from "../release-hints"
 import { recordSyncBytes } from "./connection-activity"
 import type { CellRow } from "./cells-read-types"
 import type { TargetPresenceSelection } from "./presence-store"
@@ -399,7 +400,10 @@ const PING_FRAME = JSON.stringify({ t: "ping" } satisfies ProjectWsClientMessage
 function isPongFrame(raw: string): boolean {
   if (raw.length > 64 || !raw.includes('"pong"')) return false
   try {
-    return (JSON.parse(raw) as { t?: unknown }).t === "pong"
+    const frame = JSON.parse(raw)
+    if (frame?.t !== "pong") return false
+    observeDeployment(frame.v)
+    return true
   } catch {
     return false
   }

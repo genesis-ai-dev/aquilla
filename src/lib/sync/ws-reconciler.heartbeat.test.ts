@@ -1,3 +1,4 @@
+import { onDeployment } from "../release-hints"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { __resetHeartbeatForTests, createWsReconciler, type WsReconcilerHandlers } from "./ws-reconciler"
 
@@ -150,4 +151,21 @@ describe("ws-reconciler heartbeat", () => {
     await vi.advanceTimersByTimeAsync(INTERVAL * 5)
     expect(ws.pings()).toBe(0)
   })
+})
+
+it("coalesces deployment hints on pongs without changing heartbeat delivery", async () => {
+  const hint = vi.fn()
+  const stop = onDeployment(hint)
+  const onMessage = vi.fn()
+  const onError = vi.fn()
+  const rec = makeReconciler({ onMessage, onError })
+  try {
+    const ws = await openFirstSocket()
+    for (const v of [undefined, "invalid", "abc012def345", "abc012def345", "aba012def345"]) {
+      ws.receive({ t: "pong", v })
+    }
+    expect(hint).toHaveBeenCalledTimes(2)
+    expect(onError).not.toHaveBeenCalled()
+    expect(onMessage).not.toHaveBeenCalled()
+  } finally { rec.close(); stop() }
 })

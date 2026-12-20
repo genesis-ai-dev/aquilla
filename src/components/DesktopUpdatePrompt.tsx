@@ -1,3 +1,4 @@
+import { RELEASE_FALLBACK_MS } from "@/lib/release-hints"
 import { useFocusPresence, useScheduledUpdateCheck } from "@/hooks/useScheduledUpdateCheck"
 import { useMeteredOffers } from "@/lib/offline/metered-download"
 import { useInstallerSpace } from "@/hooks/useInstallerSpace"
@@ -123,7 +124,7 @@ export function DesktopUpdatePrompt({
     coordinated,
     online: connected,
     onShellOutdated: requestShellCheck,
-    recheckMs: bundleRecheckMs ?? (coordinated ? 60_000 : undefined),
+    recheckMs: bundleRecheckMs ?? (coordinated ? RELEASE_FALLBACK_MS : undefined),
     paused: !active || !hasRoom,
   })
   useMeteredOffers(connected === true && metered && !shellUpdate && hasRoom)

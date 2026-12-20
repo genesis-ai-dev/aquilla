@@ -1,3 +1,4 @@
+import { fetchIdentity } from "../offline/network-hints"
 import { FRONTIER_BASE } from "./auth";
 import { UserError } from "@/lib/errors/user-error";
 import { throwIfElevationRequired } from "./elevation";
@@ -39,7 +40,8 @@ export async function fetchWithTimeout(
       ? AbortSignal.any([callerSignal, timeoutSignal])
       : timeoutSignal;
   try {
-    return await fetch(url, { ...init, signal });
+    const request = url.startsWith(FRONTIER_BASE + "/") ? fetchIdentity : fetch;
+    return await request(url, { ...init, signal });
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") {
       if (callerSignal?.aborted) throw err;

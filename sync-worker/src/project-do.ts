@@ -68,7 +68,7 @@ import {
 import {
   ALARM_SLACK_MS,
   AUTO_RESPONSE_PING_FRAME,
-  AUTO_RESPONSE_PONG_FRAME,
+  deploymentPong,
   DENIED_USERS_STORAGE_KEY,
   foldAutoResponse,
   LOCKS_STORAGE_KEY,
@@ -247,6 +247,7 @@ interface ConnectionState {
 }
 
 interface DOEnv {
+  CF_VERSION_METADATA?: { id: string }
   SYNC_SECRET_KEY?: string
   /** AQU-730: same switch the read routes use. See ConnectionState.rowsWalled. */
   LANE_READ_WALL?: string
@@ -351,7 +352,7 @@ export class ProjectSync extends DurableObject<DOEnv> {
     // `getWebSocketAutoResponseTimestamp` still records that the socket is
     // alive, which is what the stale sweep reads (see foldAutoResponse).
     ctx.setWebSocketAutoResponse(
-      new WebSocketRequestResponsePair(AUTO_RESPONSE_PING_FRAME, AUTO_RESPONSE_PONG_FRAME),
+      new WebSocketRequestResponsePair(AUTO_RESPONSE_PING_FRAME, deploymentPong(env.CF_VERSION_METADATA?.id)),
     )
     // Rebuild the caches before any event is delivered: after a hibernation
     // the sockets are back but every field above is a fresh empty map.

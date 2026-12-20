@@ -1,3 +1,4 @@
+import { observeDeployment, RELEASE_FALLBACK_MS } from "@/lib/release-hints"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { renderHook } from "@testing-library/react"
 import {
@@ -43,6 +44,7 @@ describe("useUpdateCheck — the poll pauses in a hidden tab", () => {
     vi.stubGlobal("fetch", fetchMock)
     serveDocument({ sha: "same" })
     stop = __startUpdatePollingForTests()
+    fetchMock.mockClear() // ignore the launch check
   })
   afterEach(() => {
     stop()
@@ -59,16 +61,36 @@ describe("useUpdateCheck — the poll pauses in a hidden tab", () => {
     document.dispatchEvent(new Event("visibilitychange"))
   }
 
-  it("checks every minute while the tab is visible", async () => {
-    await vi.advanceTimersByTimeAsync(60_000)
+  it("uses a half-hour fallback while visible", async () => {
+    await vi.advanceTimersByTimeAsync(RELEASE_FALLBACK_MS)
     expect(versionChecks()).toBe(1)
-    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.advanceTimersByTimeAsync(RELEASE_FALLBACK_MS)
+    expect(versionChecks()).toBe(2)
+  })
+
+  it("checks on a fast reconnect without waiting for the fallback", async () => {
+    window.dispatchEvent(new Event("offline"))
+    window.dispatchEvent(new Event("online"))
+    window.dispatchEvent(new Event("online"))
+    expect(versionChecks()).toBe(1)
+  })
+
+  it("coalesces hints, checks after deployment settles and stops on unmount", async () => {
+    await vi.advanceTimersByTimeAsync(61_000)
+    observeDeployment("001122aabbcc")
+    observeDeployment("001122aabbcc")
+    expect(versionChecks()).toBe(1)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(versionChecks()).toBe(2)
+    stop()
+    observeDeployment("001122aabbdd")
+    await vi.advanceTimersByTimeAsync(RELEASE_FALLBACK_MS)
     expect(versionChecks()).toBe(2)
   })
 
   it("sends nothing while hidden, then checks once on return", async () => {
     show(false)
-    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    await vi.advanceTimersByTimeAsync(5 * RELEASE_FALLBACK_MS)
     expect(versionChecks()).toBe(0)
     show(true)
     await vi.advanceTimersByTimeAsync(0)
@@ -87,7 +109,7 @@ describe("useUpdateCheck — the poll pauses in a hidden tab", () => {
     show(true)
     await vi.advanceTimersByTimeAsync(0)
     expect(versionChecks()).toBe(0)
-    await vi.advanceTimersByTimeAsync(20_000)
+    await vi.advanceTimersByTimeAsync(RELEASE_FALLBACK_MS - 40_000)
     expect(versionChecks()).toBe(1)
   })
 })

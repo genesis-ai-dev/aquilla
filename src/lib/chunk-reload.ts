@@ -247,8 +247,18 @@ export function probeChunkHost(): Promise<boolean> {
     let timeout: ReturnType<typeof setTimeout> | undefined
     try {
       return await Promise.race([
-        Promise.resolve().then(() => fetch("/version.json", { method: "HEAD", cache: "no-store", signal: controller.signal }))
-          .then(response => response.ok, () => false),
+        Promise.resolve().then(async () => {
+          // A captive portal or the SPA fallback can answer HEAD with 200.
+          // Require the same-origin build stamp before abandoning this document.
+          const response = await fetch("/version.json", {
+            cache: "no-store", redirect: "error", mode: "same-origin", signal: controller.signal,
+          })
+          if (response.status !== 200 || response.redirected ||
+              (response.url && response.url !== new URL("/version.json", location.href).href) ||
+              response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") return false
+          const identity = await response.json()
+          return typeof identity?.sha === "string" && /^[0-9a-f]{7,40}$/i.test(identity.sha)
+        }).catch(() => false),
         new Promise<boolean>(resolve => {
           timeout = setTimeout(() => { controller.abort(); resolve(false) }, 5_000)
         }),

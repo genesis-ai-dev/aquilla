@@ -147,11 +147,13 @@ function macApp(key: string): string | null {
   return app
 }
 
-function checkWindowsSignature(file: string): boolean {
+function checkWindowsSignature(file: string, installed = false): boolean {
   const required = process.env.AQUILLA_REQUIRE_AUTHENTICODE === "1" || dirFlag >= 0
   const expected = process.env.WINDOWS_SIGNING_THUMBPRINT ?? ""
   const script = [
     "$ErrorActionPreference = 'Stop'",
+    // An installer may return success without replacing an existing app.
+    ...(installed ? ["Write-Output (Get-Item -LiteralPath $env:AQUILLA_VERIFY_FILE).VersionInfo.ProductVersion"] : []),
     "$s = Get-AuthenticodeSignature -LiteralPath $env:AQUILLA_VERIFY_FILE",
     "Write-Output $s.Status.ToString()",
     "Write-Output $s.SignerCertificate.Thumbprint",
@@ -160,7 +162,12 @@ function checkWindowsSignature(file: string): boolean {
   const result = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], {
     encoding: "utf8", env: { ...process.env, AQUILLA_VERIFY_FILE: file },
   })
-  const [status, signer, timestamp] = (result.stdout ?? "").trim().split(/\r?\n/)
+  const fields = (result.stdout ?? "").trim().split(/\r?\n/)
+  if (installed && fields.shift() !== manifest.version) {
+    fail("windows-x86_64: the installed executable does not match " + manifest.version)
+    return false
+  }
+  const [status, signer, timestamp] = fields
   if (result.status === 0 && status === "Valid" && (!required ||
       (/^[a-f0-9]{40}$/i.test(expected) && signer?.toUpperCase() === expected.toUpperCase() && !!timestamp))) {
     ok("windows-x86_64: verified Authenticode for " + path.basename(file))
@@ -190,9 +197,9 @@ async function launchThisOs(): Promise<void> {
     const install = run(setup, ["/S"])
     if (install.status !== 0) { fail(`windows-x86_64: silent install exited ${install.status}`); return }
     const base = path.join(process.env.LOCALAPPDATA ?? "", "Aquilla")
-    const exe = existsSync(base) ? find(base, (n) => n.endsWith(".exe") && !/uninstall/i.test(n)) : null
-    if (!exe) { fail(`windows-x86_64: nothing was installed under ${base}`); return }
-    if (!checkWindowsSignature(exe)) return
+    const exe = path.join(base, "app.exe")
+    if (!existsSync(exe)) { fail(`windows-x86_64: nothing was installed under ${base}`); return }
+    if (!checkWindowsSignature(exe, true)) return
     ok(`windows-x86_64: installed ${exe}`)
     await staysUp(exe, [], "windows-x86_64: the installed app")
   } else {

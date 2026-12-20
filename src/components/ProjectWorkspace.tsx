@@ -524,11 +524,11 @@ import {
   type RightRailPanel,
 } from "@/lib/editor/right-rail-panels"
 import { ScriptureSideRail } from "./ScriptureSideRail"
-import { ParallelBiblesSidebar, readParallelBiblesOpen, writeParallelBiblesOpen } from "./ParallelBiblesSidebar"
+import { ReferenceBibles, parseCanonicalRef } from "./parallel-bibles/ReferenceBibles"
 import { ParallelsSidebar } from "./parallels/ParallelsSidebar"
 import { useParallelsFeature, type ApplyParallelOutcome } from "./parallels/useParallelsFeature"
 import { useParallelsOpen, writeParallelsOpen } from "@/lib/parallels/open-state"
-import { onParallelsPanelRequested } from "@/lib/parallels/parallels-store"
+import { onParallelsPanelRequested, useActiveParallelCell } from "@/lib/parallels/parallels-store"
 import type { ParallelMatch } from "@/lib/sync/parallels-read"
 import type { EditorParallelBiblesConfig } from "./parallel-bibles/EditorBibleColumns"
 import { VerseResourcesSidebar, readVerseResourcesOpen, writeVerseResourcesOpen } from "./VerseResourcesSidebar"
@@ -10259,15 +10259,10 @@ export function ProjectWorkspace() {
     [activeFile, focusedCellCanonicalRef],
   )
 
-  // Parallel-bibles sidebar (helloao): open state persisted per project, plus
-  // the canonical ref the panel follows. Fed by two signals, most recent
-  // wins: the first visible editor row (scroll) and the focused cell
-  // (click / tab navigation in handleClaimCell).
-  const [parallelBiblesOpen, setParallelBiblesOpen] = useState<boolean>(() =>
-    projectId ? readParallelBiblesOpen(projectId) : false,
-  )
-  // Verse-resources sidebar (AQU-461, Aquifer): same tracked ref as the
-  // parallel bibles, its own open state.
+  // The canonical ref the scripture side panels follow is fed by two signals,
+  // most recent wins: the first visible editor row (scroll) and the focused
+  // cell (click / tab navigation in handleClaimCell).
+  // Verse-resources sidebar (AQU-461, Aquifer): its own open state.
   const [verseResourcesOpen, setVerseResourcesOpen] = useState<boolean>(() =>
     projectId ? readVerseResourcesOpen(projectId) : false,
   )
@@ -10283,6 +10278,7 @@ export function ProjectWorkspace() {
   // AQU-2995: parallel passages compare source text, so the panel is offered
   // on any file in the editor's text view, scripture or not.
   const parallelsOpen = useParallelsOpen(projectId)
+  const activeParallelCell = useActiveParallelCell()
   const parallelsAvailable = centerSurface === "editor" && !!activeFileId && lens === "text"
   // A row's parallel chip opens the panel through this; the handler itself is
   // assigned where the rail's panels are switched, further down.
@@ -10337,7 +10333,7 @@ export function ProjectWorkspace() {
   // Only while one of the panels that reads it is open: the table follows
   // playback, and each row it scrolls past re-rendered this whole shell.
   const trackedCellRef = useEditorViewportTrackedCellRef(
-    parallelBiblesPanelActive && (parallelBiblesOpen || verseResourcesOpen || whosWhoOpen),
+    parallelBiblesPanelActive && (parallelsOpen || verseResourcesOpen || whosWhoOpen),
   )
   // Drop the tracked ref when switching files so the previous file's verse
   // doesn't leak into the new file's panel (the new EditorTable re-fires).
@@ -21070,12 +21066,13 @@ export function ProjectWorkspace() {
     whosWhoAvailable:
       !!project && isBibleDataExperimentOn(project)
       && resolveBibleEnrichment(project, "whos-who", projectHasScriptureFiles(project.files)),
-    parallelBiblesOpen,
     verseResourcesOpen,
     whosWhoOpen,
     documentPreviewAvailable: activeDocumentPreviewKind !== null,
     documentPreviewOpen,
-    parallelsAvailable,
+    // AQU-2996: the panel also holds the reference Bibles, which are read in
+    // every view of a Bible book, so it is offered there too.
+    parallelsAvailable: parallelsAvailable || parallelBiblesPanelActive,
     parallelsOpen,
   })
   // The rail's buttons act like tabs: opening one panel closes the other two,
@@ -21083,16 +21080,13 @@ export function ProjectWorkspace() {
   const selectRightRailPanel = (panel: RightRailPanel | null) => {
     const next = {
       parallels: panel === "parallels",
-      bibles: panel === "bibles",
       resources: panel === "resources",
       people: panel === "people",
       preview: panel === "preview",
     }
-    setParallelBiblesOpen(next.bibles)
     setVerseResourcesOpen(next.resources)
     setWhosWhoOpen(next.people)
     if (projectId) {
-      writeParallelBiblesOpen(projectId, next.bibles)
       writeVerseResourcesOpen(projectId, next.resources)
       writeWhosWhoOpen(projectId, next.people)
       writeDocumentPreviewOpen(projectId, next.preview)
@@ -22592,32 +22586,33 @@ export function ProjectWorkspace() {
           if (!hasRightAside) return undefined
           return (
             <>
-              {/* Parallel Bibles (helloao): open panel only — collapsed edge tab
-                  rides in asideEdge so it isn't stretched by Resizable. */}
+              {/* Parallels: open panel only — the rail's buttons ride in
+                  asideEdge so they aren't stretched by Resizable. On a Bible
+                  book it also holds the reference Bibles (AQU-2996), for the
+                  verse the panel is on, else the one the editor tracks. */}
               {rightRail.openPanel === "parallels" && (
                 <ParallelsSidebar
+                  showProjectParallels={parallelsAvailable}
+                  referenceBibles={parallelBiblesPanelActive ? (
+                    <ReferenceBibles
+                      key={`${activeFile!.id}-bibles`}
+                      trackedRef={
+                        activeParallelCell?.label && parseCanonicalRef(activeParallelCell.label)
+                          ? activeParallelCell.label
+                          : trackedCellRef
+                      }
+                      projectId={projectId}
+                      projectDefaults={parallelBibleDefaults}
+                      canSetProjectDefaults={canSetParallelBibleDefaults}
+                      onSetProjectDefaults={editorParallelBibles?.onSetProjectDefaults}
+                    />
+                  ) : undefined}
                   fileNameFor={parallelFileNameFor}
                   onOpenVerse={openParallelVerse}
                   onCheckFile={parallelsFeature.openCheck}
                   pairCount={parallelsFeature.pairCount}
                   differCount={parallelsFeature.differCount}
                   onClose={() => selectRightRailPanel(null)}
-                />
-              )}
-              {rightRail.openPanel === "bibles" && (
-                <ParallelBiblesSidebar
-                  key={`${activeFile!.id}-bibles`}
-                  trackedRef={trackedCellRef}
-                  projectId={projectId}
-                  projectDefaults={parallelBibleDefaults}
-                  canSetProjectDefaults={canSetParallelBibleDefaults}
-                  onSetProjectDefaults={editorParallelBibles?.onSetProjectDefaults}
-                  open
-                  onToggle={() => {
-                    const next = !parallelBiblesOpen
-                    setParallelBiblesOpen(next)
-                    if (projectId) writeParallelBiblesOpen(projectId, next)
-                  }}
                 />
               )}
               {/* AQU-461: Verse Resources (Aquifer) — open panel only; the

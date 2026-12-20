@@ -12,9 +12,15 @@ function openStateKey(projectId: string): string {
   return `${OPEN_STORAGE_KEY_PREFIX}${projectId}:open`
 }
 
+/** AQU-2996: the Bibles panel became part of this one. A device that left the
+ *  Bibles panel open, and has never opened or closed Parallels, opens here. */
+const LEGACY_BIBLES_KEY_PREFIX = "aquilla:parallel-bibles:"
+
 export function readParallelsOpen(projectId: string): boolean {
   try {
-    return window.localStorage.getItem(openStateKey(projectId)) === "true"
+    const own = window.localStorage.getItem(openStateKey(projectId))
+    if (own !== null) return own === "true"
+    return window.localStorage.getItem(`${LEGACY_BIBLES_KEY_PREFIX}${projectId}:open`) === "true"
   } catch {
     return false
   }

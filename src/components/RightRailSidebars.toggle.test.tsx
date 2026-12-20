@@ -1,5 +1,11 @@
 /**
- * AQU-1316 — the right rail's two scripture sidebars toggle, and say so.
+ * AQU-1316 — the right rail's scripture sidebars toggle, and say so.
+ *
+ * Since AQU-2996 the Parallel Bibles panel is a section of the Parallels panel
+ * (`parallel-bibles/ReferenceBibles`), so only Verse Resources still has a
+ * panel-or-edge-tab pair of its own to pin here; the Parallels open flag keeps
+ * its persistence checks, including the one that carries an open Bibles panel
+ * over.
  *
  * The report was that the X in the panel header did nothing and that clicking
  * an edge tab piled up duplicate Parallel Bibles panels. The layout rule that
@@ -14,11 +20,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
-import {
-  ParallelBiblesSidebar,
-  readParallelBiblesOpen,
-  writeParallelBiblesOpen,
-} from "./ParallelBiblesSidebar"
+import { readParallelsOpen, writeParallelsOpen } from "@/lib/parallels/open-state"
 import {
   VerseResourcesSidebar,
   readVerseResourcesOpen,
@@ -44,12 +46,6 @@ vi.mock("@/lib/aquifer/passage-resources", () => ({
 
 const PROJECT_ID = "project-1316"
 
-function renderBibles(open: boolean, onToggle: () => void) {
-  return render(
-    <ParallelBiblesSidebar trackedRef="GEN 1:1" open={open} onToggle={onToggle} />,
-  )
-}
-
 function renderResources(open: boolean, onToggle: () => void) {
   return render(
     <VerseResourcesSidebar
@@ -63,12 +59,6 @@ function renderResources(open: boolean, onToggle: () => void) {
 }
 
 describe.each([
-  {
-    name: "Parallel Bibles",
-    renderSidebar: renderBibles,
-    hideLabel: "Hide parallel Bibles",
-    showLabel: "Show parallel Bibles",
-  },
   {
     name: "Verse Resources",
     renderSidebar: renderResources,
@@ -134,10 +124,10 @@ describe.each([
 // the state the workspace seeds from on the next load is the state it wrote.
 describe.each([
   {
-    name: "aquilla:parallel-bibles:<projectId>:open",
-    read: readParallelBiblesOpen,
-    write: writeParallelBiblesOpen,
-    key: `aquilla:parallel-bibles:${PROJECT_ID}:open`,
+    name: "aquilla:parallels:<projectId>:open",
+    read: readParallelsOpen,
+    write: writeParallelsOpen,
+    key: `aquilla:parallels:${PROJECT_ID}:open`,
   },
   {
     name: "aquilla:verse-resources:<projectId>:open",
@@ -165,5 +155,22 @@ describe.each([
   it("keeps each project's flag separate", () => {
     write(PROJECT_ID, true)
     expect(read("another-project")).toBe(false)
+  })
+})
+
+// AQU-2996: a device that left the old Bibles panel open finds its versions
+// where they went, without having to discover the new tab first.
+describe("Parallels open flag takes over from the Bibles panel's", () => {
+  beforeEach(() => localStorage.clear())
+
+  it("opens when the Bibles panel was left open and Parallels was never set", () => {
+    localStorage.setItem(`aquilla:parallel-bibles:${PROJECT_ID}:open`, "true")
+    expect(readParallelsOpen(PROJECT_ID)).toBe(true)
+  })
+
+  it("lets the translator's own choice for Parallels win from then on", () => {
+    localStorage.setItem(`aquilla:parallel-bibles:${PROJECT_ID}:open`, "true")
+    writeParallelsOpen(PROJECT_ID, false)
+    expect(readParallelsOpen(PROJECT_ID)).toBe(false)
   })
 })

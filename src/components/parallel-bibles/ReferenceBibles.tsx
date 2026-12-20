@@ -1,6 +1,7 @@
-// Parallel Bibles sidebar — translator's helps backed by the Free Use Bible
-// API (bible.helloao.org). Shows the currently-viewed verse across the bible
-// versions the user has pinned, auto-tracking scroll position in the editor.
+// AQU-2996: reference Bibles — published versions read beside the project's
+// own text, backed by the Free Use Bible API (bible.helloao.org). This is a
+// section of the Parallels panel, and an optional one: the panel is useful
+// with no version added, and a translator who wants one adds it here.
 //
 // The same versions also show as Bible columns in the editor itself
 // (parallel-bibles/EditorBibleColumns): both read one set of pins — the
@@ -12,44 +13,20 @@ import { useMemo, useRef, useState } from "react"
 import { cn } from "@/lib/utils"
 import { BookMarked, Plus, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { EmptyState } from "@/components/ui/empty"
 import { Spinner } from "@/components/ui/spinner"
-import { ErrorBoundary } from "./ErrorBoundary"
-import { ResourcePaneCrash, ResourcePaneError } from "./ResourcePaneError"
-import { RightSidebarPanel } from "./RightSidebarPanel"
+import { ErrorBoundary } from "@/components/ErrorBoundary"
+import { ResourcePaneCrash, ResourcePaneError } from "@/components/ResourcePaneError"
 import { useT } from "@/lib/i18n/I18nProvider"
 import { sameVersionList } from "@/lib/parallel-bibles/pinned-versions"
 import { alignVersion, mapEnglishRef, versificationScheme } from "@/lib/parallel-bibles/versification"
 import { verseTextPresentation, verseTextStyle } from "@/lib/parallel-bibles/version-display"
-import { referenceShape } from "./parallel-bibles/bible-cells"
-import { chapterKey } from "./parallel-bibles/chapter-data"
-import { useHelloaoCatalogue, usePinnedVersions, versionLabel } from "./parallel-bibles/useBibleVersions"
-import { useParallelChapters } from "./parallel-bibles/useParallelChapters"
-import { VersificationMark } from "./parallel-bibles/VersificationMark"
-import { VersionCredit } from "./parallel-bibles/VersionCredit"
-import { VersionPicker } from "./parallel-bibles/VersionPicker"
-
-const OPEN_STORAGE_KEY_PREFIX = "aquilla:parallel-bibles:"
-
-function openStateKey(projectId: string): string {
-  return `${OPEN_STORAGE_KEY_PREFIX}${projectId}:open`
-}
-
-export function readParallelBiblesOpen(projectId: string): boolean {
-  try {
-    return window.localStorage.getItem(openStateKey(projectId)) === "true"
-  } catch {
-    return false
-  }
-}
-
-export function writeParallelBiblesOpen(projectId: string, value: boolean): void {
-  try {
-    window.localStorage.setItem(openStateKey(projectId), value ? "true" : "false")
-  } catch {
-    // localStorage may be unavailable — ignore
-  }
-}
+import { referenceShape } from "./bible-cells"
+import { chapterKey } from "./chapter-data"
+import { useHelloaoCatalogue, usePinnedVersions, versionLabel } from "./useBibleVersions"
+import { useParallelChapters } from "./useParallelChapters"
+import { VersificationMark } from "./VersificationMark"
+import { VersionCredit } from "./VersionCredit"
+import { VersionPicker } from "./VersionPicker"
 
 /** Parse a canonical ref ("GEN 1:1", "GEN 1", "GEN 1:s:1") into its parts.
  *  The verse is absent for chapter-scoped and heading refs. */
@@ -65,11 +42,9 @@ export function parseCanonicalRef(
   }
 }
 
-interface ParallelBiblesSidebarProps {
-  /** Canonical ref of the first visible editor row (e.g. "GEN 1:1"). */
+export interface ReferenceBiblesProps {
+  /** Canonical ref of the verse to show (e.g. "GEN 1:1"). */
   trackedRef: string | null
-  open: boolean
-  onToggle: () => void
   className?: string
   /** Keys the translator's own pins per project. Absent: the one global list. */
   projectId?: string
@@ -81,30 +56,28 @@ interface ParallelBiblesSidebarProps {
   onSetProjectDefaults?: (ids: string[]) => Promise<boolean>
 }
 
-/** A render throw inside the pane stays inside the pane (AQU-849) — without
+/** A render throw inside the section stays inside it (AQU-849) — without
  *  this the nearest boundary is AppShell's, which takes the whole workspace
  *  down until the translator reloads the page. */
-export function ParallelBiblesSidebar(props: ParallelBiblesSidebarProps) {
+export function ReferenceBibles(props: ReferenceBiblesProps) {
   return (
     <ErrorBoundary
-      label="parallel-bibles-sidebar"
+      label="reference-bibles"
       fallback={(reset) => <ResourcePaneCrash onRetry={reset} />}
     >
-      <ParallelBiblesSidebarBody {...props} />
+      <ReferenceBiblesBody {...props} />
     </ErrorBoundary>
   )
 }
 
-function ParallelBiblesSidebarBody({
+function ReferenceBiblesBody({
   trackedRef,
-  open,
-  onToggle,
   className,
   projectId,
   projectDefaults,
   canSetProjectDefaults = false,
   onSetProjectDefaults,
-}: ParallelBiblesSidebarProps) {
+}: ReferenceBiblesProps) {
   const t = useT()
   const pins = usePinnedVersions(projectId, projectDefaults)
   const { pinned } = pins
@@ -122,7 +95,7 @@ function ParallelBiblesSidebarBody({
   const tracked = parsed ?? lastParsedRef.current
 
   // Names, credits, script and numbering all come from the catalogue.
-  const catalogue = useHelloaoCatalogue(pickerOpen || (open && pinned.length > 0))
+  const catalogue = useHelloaoCatalogue(pickerOpen || pinned.length > 0)
   const translationById = catalogue.byId
 
   const trackedKey = tracked ? `${tracked.book} ${tracked.chapter} ${tracked.verse ?? ""}` : ""
@@ -132,7 +105,7 @@ function ParallelBiblesSidebarBody({
     return [{ book, chapter: Number(chapter), verse: verse ? Number(verse) : null }]
   }, [trackedKey])
   const { chapterData, forget } = useParallelChapters({
-    open,
+    open: true,
     pinned,
     refs,
     translationById,
@@ -145,27 +118,6 @@ function ParallelBiblesSidebarBody({
     const ok = await onSetProjectDefaults([...pinned])
     if (ok) pins.followProjectDefaults()
     setDefaultsStatus(ok ? "saved" : "failed")
-  }
-
-  // Closed: slim edge tab so the helps are one click away while reading.
-  if (!open) {
-    return (
-      // Its word names it: no hover (AQU-2260).
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-label={t("editor.bibles.show")}
-        className={cn(
-          "hidden h-full w-9 shrink-0 flex-col items-center gap-1.5 border-l bg-background pt-3 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:flex",
-          className,
-        )}
-      >
-        <BookMarked className="h-4 w-4" />
-        <span className="text-sm font-semibold tracking-wide [writing-mode:vertical-rl]">
-          {t("editor.bibles.edgeTab")}
-        </span>
-      </button>
-    )
   }
 
   const trackedLabel = tracked
@@ -184,49 +136,38 @@ function ParallelBiblesSidebarBody({
     pins.source === "personal" && (projectDefaults?.length ?? 0) > 0 && differsFromDefaults
 
   return (
-    <RightSidebarPanel
-      storageKey="parallel-bibles"
-      defaultWidth={320}
-      minWidth={300}
-      className={cn("hidden sm:flex", className)}
-      resizeLabel={t("editor.panel.resizeParallelBibles")}
-    >
-    <div className="flex h-full w-full flex-col border-l bg-card text-sm">
-      {/* Header — p-2 matches the other side panels' header strip. */}
-      <div className="flex items-center justify-between border-b p-2">
-        <div className="flex items-center gap-1.5 font-medium">
-          <BookMarked className="h-4 w-4 text-muted-foreground" />
-          <span>{t("editor.bibles.title")}</span>
-          {trackedLabel && (
-            <span className="rounded bg-muted px-1 py-0.5 text-xs font-mono text-muted-foreground">
+    <section className={cn("text-sm", className)} data-testid="reference-bibles">
+      <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-1">
+        <h3 className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+          <BookMarked className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{t("parallels.reference.title")}</span>
+          {trackedLabel && pinned.length > 0 && (
+            <span className="truncate rounded bg-muted px-1 py-0.5 font-mono text-[11px] font-normal">
               {trackedLabel}
             </span>
           )}
-        </div>
-        <Button
+        </h3>
+        <button
           type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={t("editor.bibles.hide")}
-          onClick={onToggle}
-          className="text-muted-foreground"
+          data-testid="reference-bibles-add"
+          onClick={() => setPickerOpen((v) => !v)}
+          className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
         >
-          <X />
-        </Button>
+          <Plus className="h-3.5 w-3.5" />
+          {pickerOpen ? t("editor.bibles.closePicker") : t("editor.bibles.addVersion")}
+        </button>
       </div>
 
-      {/* Body */}
-      <div className="flex-1 overflow-y-auto">
-        {!tracked ? (
-          <EmptyState
-            variant="inline"
-            icon={BookMarked}
-            title={t("editor.bibles.noReferences")}
-            description={t("editor.bibles.noReferencesDescription")}
-          />
-        ) : pinned.length === 0 && !pickerOpen ? (
-          <p className="p-4 text-xs text-muted-foreground">
-            {t("editor.bibles.noVersions")}
+      <div>
+        {pinned.length === 0 ? (
+          !pickerOpen && (
+            <p className="px-3 pb-3 text-xs text-muted-foreground">
+              {t("parallels.reference.none")}
+            </p>
+          )
+        ) : !tracked ? (
+          <p className="px-3 pb-3 text-xs text-muted-foreground">
+            {t("parallels.reference.noVerse")}
           </p>
         ) : (
           <div className="divide-y">
@@ -326,17 +267,9 @@ function ParallelBiblesSidebarBody({
         )}
       </div>
 
-      {/* Footer: add-version, project defaults, attribution */}
-      <div className="border-t px-3 py-2">
+      {(pinned.length > 0 || pickerOpen || showFollowDefaults) && (
+      <div className="px-3 pt-1 pb-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <button
-            type="button"
-            onClick={() => setPickerOpen((v) => !v)}
-            className="flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {pickerOpen ? t("editor.bibles.closePicker") : t("editor.bibles.addVersion")}
-          </button>
           {showMakeDefaults && (
             <button
               type="button"
@@ -379,7 +312,7 @@ function ParallelBiblesSidebarBody({
           </a>
         </p>
       </div>
-    </div>
-    </RightSidebarPanel>
+      )}
+    </section>
   )
 }

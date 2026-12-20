@@ -1,10 +1,10 @@
 #!/usr/bin/env sh
-# Auto-link the Linear ticket (AQU-###) into the commit message.
+# Auto-link the Leisure ticket (AQU-###) into the commit message.
 #
-# Why: QA reviews a PR-to-main by scanning which AQU tickets its commits carry
+# Why: QA reviews a PR-to-dev by scanning which AQU tickets its commits carry
 # (see AGENTS.md → "Issue workflow"). Every commit should map to a ticket so the
 # board and the merge stay reconcilable. This hook derives the ticket from the
-# branch name (the `ryder/aqu-###-…` convention Linear suggests) and injects it
+# branch name (the `aqu-###-…` convention Leisure suggests) and injects it
 # when missing. It is **non-blocking**: if it can't derive a ticket it just warns.
 
 msg_file="$1"

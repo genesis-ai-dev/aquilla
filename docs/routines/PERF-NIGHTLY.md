@@ -24,7 +24,7 @@ written record (the log below), and a rare escalation (a comment on the standing
 Create a routine (claude.ai → Routines, or `create_trigger` from a session) with:
 
 - **Repositories:** `genesis-ai-dev/aquilla`.
-- **Connectors:** GitHub and Linear.
+- **Connectors:** GitHub and Leisure.
 - **Schedule:** once a night. Each run changes at most one thing.
 - **Prompt:** paste exactly this, and nothing else. Do not copy the procedure into the prompt.
 

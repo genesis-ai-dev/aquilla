@@ -1,7 +1,12 @@
 // AQU-2995: the Parallels side panel. For the verse being edited it lists the
 // other verses in the project that say nearly the same thing, with the team's
 // translation of each and a one-click reuse.
+//
+// AQU-2996: on a Bible book the panel also carries the reference Bibles, as a
+// second, optional section. The first section needs no setup, so the panel is
+// never empty waiting for a version to be added.
 
+import type { ReactNode } from "react"
 import { ArrowLeftRight, CheckCheck, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { RightSidebarPanel } from "@/components/RightSidebarPanel"
@@ -33,11 +38,16 @@ export interface ParallelsSidebarProps {
   onCheckFile?: () => void
   pairCount: number
   differCount: number
+  /** The reference Bibles section, on a Bible book. Absent on any other file. */
+  referenceBibles?: ReactNode
+  /** False outside the text view, where rows carry no parallels: the panel
+   *  then holds the reference Bibles alone. Defaults to true. */
+  showProjectParallels?: boolean
   className?: string
 }
 
 export function ParallelsSidebar({
-  onClose, fileNameFor, onOpenVerse, onCheckFile, pairCount, differCount, className,
+  onClose, fileNameFor, onOpenVerse, onCheckFile, pairCount, differCount, referenceBibles, showProjectParallels = true, className,
 }: ParallelsSidebarProps) {
   const t = useT()
   const active = useActiveParallelCell()
@@ -77,7 +87,12 @@ export function ParallelsSidebar({
         </div>
 
         <div className="flex-1 overflow-y-auto">
-          {!active ? (
+          {showProjectParallels && referenceBibles && (
+            <h3 className="px-3 pt-3 pb-1 text-xs font-semibold text-muted-foreground">
+              {t("parallels.section.project")}
+            </h3>
+          )}
+          {!showProjectParallels ? null : !active ? (
             <p className="p-4 text-xs text-muted-foreground">{t("parallels.empty.noCell")}</p>
           ) : loading ? (
             <p className="p-4 text-xs text-muted-foreground">{t("common.loading")}</p>
@@ -155,8 +170,12 @@ export function ParallelsSidebar({
               ))}
             </div>
           )}
+          {referenceBibles && (
+            <div className={cn(showProjectParallels && "border-t")}>{referenceBibles}</div>
+          )}
         </div>
 
+        {showProjectParallels && (
         <div className="space-y-2 border-t px-3 py-2">
           {onCheckFile && (
             <Button
@@ -179,6 +198,7 @@ export function ParallelsSidebar({
             {t("parallels.footer", { percent: Math.round(PARALLEL_FLOOR * 100) })}
           </p>
         </div>
+        )}
       </div>
     </RightSidebarPanel>
   )

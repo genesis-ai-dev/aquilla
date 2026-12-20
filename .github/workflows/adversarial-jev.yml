@@ -1,7 +1,7 @@
 # Adversarial Jev suite (smart-tests/adversarial). Advisory: never a merge
 # or release gate.
 #
-# nightly: attacks the deployed dev build at 09:00 UTC and files Linear
+# nightly: attacks the deployed dev build at 09:00 UTC and files Leisure
 #          Triage tickets. It does not affect the cut or the deploy.
 #
 # There is no per-PR job since 2026-11-27. From 2026-10-01 it ran 2,041
@@ -17,7 +17,7 @@
 #
 # Repository secrets: ADVERSARIAL_USER_1..3 (username:password on dev
 # storage; each account's email must be on the dev access list, see
-# docs/security/preview-access.md), TYPESAFE_API_KEY, TEXT_MODEL_API_KEY. LINEAR_API_KEY lives only
+# docs/security/preview-access.md), TYPESAFE_API_KEY, TEXT_MODEL_API_KEY. LEISURE_TOKEN lives only
 # in the `adversarial-nightly` environment, restricted to the dev branch,
 # so no pull-request workflow can read it.
 
@@ -67,7 +67,8 @@ jobs:
       group: adversarial-nightly
       cancel-in-progress: false
     env:
-      LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+      LEISURE_TOKEN: ${{ secrets.LEISURE_TOKEN }}
+      LEISURE_API_URL: ${{ vars.LEISURE_API_URL || 'https://aquilla-leisure.blue-darkness-7674.workers.dev' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1

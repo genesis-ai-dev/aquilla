@@ -310,6 +310,7 @@
     "@wdio/mocha-framework": "^10.2.0",
     "@wdio/spec-reporter": "^10.2.0",
     "@wdio/tauri-service": "^1.5.1",
+    "aws4fetch": "1.0.20",
     "babel-plugin-react-compiler": "^1.0.0",
     "eslint": "10.14.0",
     "eslint-plugin-react-hooks": "7.1.1",

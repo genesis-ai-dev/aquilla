@@ -22,10 +22,11 @@
 // than after the tag, where it left 2026.11.06.04 … 2026.11.09.01 red.
 
 import { checkFloor, verifyDistribution } from "./lib/desktop-promotion"
-import { publishIndex } from "./lib/desktop-bundle-index"
+import { publishRelease } from "./lib/desktop-bundle-publication"
+import { desktopStorage } from "./lib/desktop-bundle-storage"
 import { mkdirSync } from "node:fs"
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -38,9 +39,7 @@ import {
   type DesktopDistReport,
 } from "./desktop-dist-snapshot.mjs"
 import {
-  bundleObjectKey,
   bundleUrl,
-  manifestObjectKey,
   MANIFEST_SCHEMA,
   parseDesktopBundleArgs,
   pickCalverTag,
@@ -51,7 +50,6 @@ import {
   SIGNING_KEY_ENV,
   tarArgs,
   tarListArgs,
-  wranglerPutArgs,
   type ManifestFields,
 } from "./lib/desktop-bundle"
 
@@ -224,37 +222,28 @@ async function main(): Promise<void> {
       createdAt: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
     }
     const manifest = signManifest(fields, signing.privateKey)
-    const manifestPath = path.join(work, "latest.json")
-    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
-    log(`manifest:\n${JSON.stringify(manifest, null, 2)}`)
-
     if (dryRun) {
-      log(`dry run: not uploading to ${bundleObjectKey(env, version)} / ${manifestObjectKey(env)}`)
+      log(`dry run: no uploads. Candidate manifest ${JSON.stringify(manifest)}`)
       return
     }
-    for (const name of ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]) {
-      if (!process.env[name]) fail(`${name} is required to upload to R2`)
+    const storage = desktopStorage(process.env.CLOUDFLARE_ACCOUNT_ID ?? "",
+      process.env.DESKTOP_R2_ACCESS_KEY_ID ?? "", process.env.DESKTOP_R2_SECRET_ACCESS_KEY ?? "")
+    const incremental = process.env.AQUILLA_PUBLISH_INCREMENTAL === "1"
+    const directory = path.join(work, "clean")
+    if (incremental) {
+      mkdirSync(directory)
+      run("tar", ["-xzf", tarball], directory)
     }
-    const wrangler = path.join(repoRoot, "node_modules/.bin/wrangler")
-    // The bundle first, the manifest last: a manifest never points at a missing object.
-    run(wrangler, wranglerPutArgs(bundleObjectKey(env, version), tarball, "application/gzip"), repoRoot)
-    if (env === "production") {
-      const response = await fetch(fields.url, { redirect: "error", signal: AbortSignal.timeout(120_000) })
-      await verifyDistribution(response, size, sha256)
-    }
-    if (process.env.AQUILLA_PUBLISH_INCREMENTAL === "1") {
-      // Sign only files in the already verified, locally prepared tarball.
-      const clean = path.join(work, "clean")
-      mkdirSync(clean)
-      run("tar", ["-xzf", tarball], clean)
-      const object = path.join(work, "object")
-      await publishIndex(clean, manifest, signing.privateKey, async (name, data) => {
-        writeFileSync(object, data)
-        run(wrangler, wranglerPutArgs(`${env}/${name}`, object, "application/octet-stream"), repoRoot)
-      })
-    }
-    run(wrangler, wranglerPutArgs(manifestObjectKey(env), manifestPath, "application/json"), repoRoot)
-    log(`published ${version} to ${env}`)
+    const result = await publishRelease({
+      env, candidate: manifest, key: signing.privateKey, archive: readFileSync(tarball),
+      directory, incremental, storage,
+      async verifyPublicArchive(release) {
+        if (env !== "production") return
+        const response = await fetch(release.url, { redirect: "error", signal: AbortSignal.timeout(120_000) })
+        await verifyDistribution(response, release.size, release.sha256)
+      },
+    })
+    log(`${result.promoted ? "published" : "already published"} ${version} to ${env}. Uploaded ${result.uploaded}, reused ${result.reused}.`)
   } finally {
     rmSync(work, { recursive: true, force: true })
   }

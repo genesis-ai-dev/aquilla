@@ -271,16 +271,6 @@ export function tarListArgs(file: string): string[] {
   return ["-tzf", file]
 }
 
-/** Arguments for `wrangler r2 object put` against the remote bucket. */
-export function wranglerPutArgs(key: string, file: string, contentType: string): string[] {
-  return [
-    "r2", "object", "put", `${DESKTOP_BUNDLE_BUCKET}/${key}`,
-    "--file", file,
-    "--content-type", contentType,
-    "--remote",
-  ]
-}
-
 export async function sha256File(file: string): Promise<{ sha256: string; size: number }> {
   const hash = createHash("sha256")
   await new Promise<void>((resolve, reject) => {

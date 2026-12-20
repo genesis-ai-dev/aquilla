@@ -405,21 +405,32 @@ closed on a pending migration, and nothing publishes until it passes.
 The Tauri shell (`src-tauri/`) updates on two channels
 (`docs/superpowers/specs/2026-11-05-desktop-hot-bundle.md`):
 
-- **Web bundle — hourly, automatic.** `deploy:aquilla` opens with
-  `tsx scripts/desktop-bundle-publish.ts production --preflight`, which parses the
-  signing key (and `tauri.conf.json`'s shell version) before the SPA build so a
-  secret that is set but malformed stops the chain before anything reaches
-  production, and ends with `tsx scripts/desktop-bundle-publish.ts production`,
-  after `tag-release.sh`, so the calver tag is the bundle version. The publish
-  tars `dist/`, signs a manifest
-  (ed25519 over the spec's canonical string) and uploads
-  `production/<calver>/bundle.tar.gz` and `production/latest.json` to the R2
-  bucket `aquilla-desktop-bundles`, public at `https://desktop-bundles.aquilla.app`
-  (custom domain attached in the Cloudflare dashboard, not in this repo). The
-  shell fetches `latest.json` on launch and when it comes online, verifies the
-  signature, stages the bundle and applies it on the next launch. `pnpm
-  desktop:bundle:publish development --dry-run` builds and prints the manifest
-  without uploading.
+- **Desktop web bundle.** The release job verifies the signing configuration,
+  snapshots `dist-desktop/` and prepares the complete archive before browser
+  retention. Browser tabs can request superseded assets for 24 hours after
+  replacement. Each desktop archive contains just one complete offline build.
+  After the release watch reports a healthy deployment, the job promotes the
+  bundle unless `HOLD_DESKTOP_UPDATES` is `on`. Missing conditional storage
+  credentials hold the desktop feed and produce a workflow warning.
+- **Publication and retries.** In the `aquilla-desktop-bundles` bucket, each
+  channel reserves `<version>/publication.json` once. Retain the exact archive
+  and its preparation receipt for retries. Reuse the original signed timestamp
+  and publication mode. A rebuild with different bytes, even from the same
+  commit, requires a new version. Never overwrite or delete a reservation to
+  force a retry. Verify `<version>/bundle.tar.gz` before promotion. Older
+  compatible shells use that complete archive from the signed schema 1 feed.
+  Set `AQUILLA_PUBLISH_INCREMENTAL` to `1` only after storage qualification.
+  This additionally verifies or creates shared `objects/<digest>` and writes
+  `assets.sig` and `assets.json` under the version. The final conditional write
+  to `latest.json` prevents a stale run from replacing another publisher's
+  update. After an uncertain response, read the feed and retry the same inputs.
+  If a newer release has won, leave it in place. Repair conflicts by issuing a
+  new version. Keep the public feed uncached and avoid caching missing objects.
+- **Retention.** A shared object can remain current indefinitely. Do not expire
+  shared files by upload age. Before enabling cleanup, test a dry run that
+  preserves live releases, supported repair inventories, in-progress publications
+  and their referenced objects. Recheck references before deleting anything.
+  No automatic bucket cleanup is implemented here.
 - **Native shell — rare, signed.** `tauri-release.yml` on a `v*` tag, gated by the
   `desktop-release-signing` environment; its `pnpm run build:hosted` step embeds a
   production-host fallback bundle. The existing Tauri updater (GitHub Releases
@@ -431,6 +442,7 @@ Secrets:
 | Secret | Used by |
 | --- | --- |
 | `DESKTOP_BUNDLE_SIGNING_KEY` | `release-deploy.yml` → `desktop-bundle-publish.ts`. PKCS#8 PEM ed25519 private key from `pnpm desktop:bundle:keygen`, pasted whole with its line breaks. Unset: the publish prints a `::warning::` and the web release still succeeds. Set but not that PEM (one line, literal `\n`, the hex pubkey, …): the `--preflight` at the head of `deploy:aquilla` fails with what the value looks like, before any deploy. |
+| `DESKTOP_R2_ACCESS_KEY_ID`, `DESKTOP_R2_SECRET_ACCESS_KEY` | R2 S3 credentials scoped to object read and write in `aquilla-desktop-bundles`. Only the desktop promotion step receives them. |
 | `AQUILLA_BUNDLE_PUBKEY` | `tauri-release.yml`; the matching raw 32-byte public key (hex), compiled into the shell via `option_env!`. The workflow fails if it is empty. |
 | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Tauri updater signature for the shell (`npx tauri signer generate`; public half in `tauri.conf.json` `plugins.updater.pubkey`). |
 | `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY` | macOS code signing + notarization. |
@@ -438,8 +450,10 @@ Secrets:
 
 **Version-bump rule.** A change to any `#[tauri::command]`, IPC event name or
 capability bumps `version` in `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`.
-That version is published as `minShellVersion` in every bundle from that commit on;
-an older shell does not download such a bundle and instead prompts for a shell update.
+Set `scripts/desktop-minimum-shell.json` to the minimum shell required by the
+web bundle. Verify the native update is available on every supported platform
+before raising this floor. A shell below the floor skips that bundle and
+requests a native update.
 
 ## Deployment ownership
 

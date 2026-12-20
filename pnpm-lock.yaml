@@ -292,6 +292,9 @@ importers:
       '@wdio/tauri-service':
         specifier: ^1.5.1
         version: 1.5.1(expect-webdriverio@8.0.0(@wdio/types@10.2.0)(webdriverio@10.2.0(bare-buffer@3.7.1)(yauzl@2.10.0)))(tsx@4.23.15)(webdriverio@10.2.0(bare-buffer@3.7.1)(yauzl@2.10.0))
+      aws4fetch:
+        specifier: 1.0.20
+        version: 1.0.20
       babel-plugin-react-compiler:
         specifier: ^1.0.0
         version: 1.0.0
@@ -3468,6 +3471,9 @@ packages:
     peerDependenciesMeta:
       react-native-b4a:
         optional: true
+
+  aws4fetch@1.0.20:
+    resolution: {integrity: sha512-/djoAN709iY65ETD6LKCtyyEI04XIBP5xVvfmNxsEP0uJB5tyaGBztSryRr4HqMStr9R06PisQE7m9zDTXKu6g==}
 
   babel-plugin-react-compiler@1.0.0:
     resolution: {integrity: sha512-Ixm8tFfoKKIPYdCCKYTsqv+Fd4IJ0DQqMyEimo+pxUOMUR9cVPlwTrFt9Avu+3cb6Zp3mAzl+t1MrG2fxxKsxw==}
@@ -10062,6 +10068,8 @@ snapshots:
       possible-typed-array-names: 1.1.0
 
   b4a@1.9.0: {}
+
+  aws4fetch@1.0.20: {}
 
   babel-plugin-react-compiler@1.0.0:
     dependencies:

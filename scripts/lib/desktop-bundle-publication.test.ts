@@ -1,0 +1,164 @@
+import { createHash, generateKeyPairSync } from "node:crypto"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, expect, it, vi } from "vitest"
+import { bundleUrl, signManifest, type BundleManifest } from "./desktop-bundle"
+import { publishRelease } from "./desktop-bundle-publication"
+import { desktopStorage, type ReleaseStorage, type StoredObject } from "./desktop-bundle-storage"
+
+const { privateKey: key } = generateKeyPairSync("ed25519")
+const dirs: string[] = []
+const latest = "production/latest.json"
+const first = "2026.12.19.01"
+const next = "2026.12.19.02"
+const archive = Buffer.from("archive")
+function candidate(version = first, seconds = 0, data = archive) {
+  return signManifest({
+    schema: 1, sha: "a".repeat(40), version, url: bundleUrl("production", version),
+    sha256: createHash("sha256").update(data).digest("hex"), size: data.length,
+    minShellVersion: "0.2.4", createdAt: `2026-12-19T00:00:0${seconds}Z`,
+  }, key)
+}
+
+function fixture() {
+  const directory = mkdtempSync(join(tmpdir(), "desktop-publication-"))
+  dirs.push(directory)
+  writeFileSync(join(directory, "index.html"), "test")
+  writeFileSync(join(directory, "app.js"), "one")
+  const objects = new Map<string, StoredObject>()
+  const writes: string[] = []
+  const storage: ReleaseStorage = {
+    async read(name) { return objects.get(name) ?? null },
+    async put(name, data, match) {
+      if ((objects.get(name)?.etag ?? null) !== match) return false
+      writes.push(name)
+      objects.set(name, { data, etag: '"v' + writes.length + '"' })
+      return true
+    },
+  }
+  const input = {
+    env: "production" as const, key, directory, archive, storage, incremental: true,
+    candidate: candidate(), verifyPublicArchive: vi.fn(async (_: BundleManifest) => {}),
+  }
+  return { input, objects, writes }
+}
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  vi.unstubAllGlobals()
+})
+
+it("resumes each interrupted write including lost replies without changing the release", async () => {
+  const control = fixture()
+  await publishRelease(control.input)
+  expect(control.writes.at(-1)).toBe(latest)
+  for (const failure of control.writes) {
+    for (const lostReply of [false, true]) {
+      const { input, objects, writes } = fixture()
+      const put = input.storage.put
+      input.storage.put = async (name, data, match) => {
+        if (name !== failure) return put(name, data, match)
+        if (lostReply) await put(name, data, match)
+        throw new Error("interrupted")
+      }
+      await expect(publishRelease(input)).rejects.toThrow("interrupted")
+      expect(objects.has(latest)).toBe(lostReply && failure === latest)
+      input.storage.put = put
+      const retry = candidate(first, 1)
+      const release = await publishRelease({ ...input, candidate: retry })
+      const expected = failure.endsWith("publication.json") && !lostReply ? retry : input.candidate
+      expect(release.manifest).toEqual(expected)
+      expect(JSON.parse(objects.get(latest)!.data.toString())).toEqual(expected)
+      expect(JSON.parse(objects.get("production/" + first + "/assets.json")!.data.toString()).release).toBe(expected.signature)
+      expect(new Set(writes).size).toBe(writes.length)
+    }
+  }
+})
+
+it("reuses unchanged objects across releases and rejects stale or different builds", async () => {
+  const { input, objects, writes } = fixture()
+  await publishRelease(input)
+  const initial = writes.length
+  await publishRelease({ ...input, candidate: candidate(first, 2) })
+  const replacement = Buffer.from("changed")
+  await expect(publishRelease({ ...input, candidate: candidate(first, 1, replacement), archive: replacement })).rejects.toThrow("different")
+  expect(writes).toHaveLength(initial)
+  writeFileSync(join(input.directory, "app.js"), "two")
+  const result = await publishRelease({ ...input, archive: replacement, candidate: candidate(next, 0, replacement) })
+  expect(result.reused).toBe(1)
+  expect(writes.slice(initial).filter(name => name.includes("/objects/"))).toHaveLength(1)
+  const current = objects.get(latest)
+  await expect(publishRelease(input)).rejects.toThrow("newer")
+  expect(objects.get(latest)).toBe(current)
+})
+
+it("only one timestamp wins concurrent publication and an older writer cannot move the feed backwards", async () => {
+  const { input, objects } = fixture()
+  const [a, b] = await Promise.all([publishRelease(input), publishRelease({ ...input, candidate: candidate(first, 3) })])
+  expect(a.manifest).toEqual(b.manifest)
+  expect(a.promoted).not.toBe(b.promoted)
+  const race = fixture()
+  const { storage } = race.input
+  const put = storage.put
+  storage.put = async (name, data, match) => {
+    if (name === latest) {
+      storage.put = put
+      await publishRelease({ ...race.input, candidate: candidate(next) })
+    }
+    return put(name, data, match)
+  }
+  await expect(publishRelease(race.input)).rejects.toThrow("feed changed")
+  expect(JSON.parse(race.objects.get(latest)!.data.toString()).version).toBe(next)
+  expect(objects.get(latest)).toBeDefined()
+})
+
+it("holds the old feed on corruption, unreadable storage, failed distribution checks or a mode switch", async () => {
+  const { input, objects, writes } = fixture()
+  await publishRelease(input)
+  const current = objects.get(latest)
+  const other = { ...input, candidate: candidate(next) }
+  input.verifyPublicArchive.mockRejectedValueOnce(new Error("unavailable"))
+  await expect(publishRelease(other)).rejects.toThrow("unavailable")
+  await expect(publishRelease({ ...other, incremental: false })).rejects.toThrow("mode")
+  const asset = writes.find(name => name.includes("/objects/"))!
+  objects.get(asset)!.data = Buffer.from("corrupt")
+  await expect(publishRelease(other)).rejects.toThrow("mismatch")
+  expect(objects.get(latest)).toBe(current)
+  objects.get(latest)!.data = Buffer.from("{}")
+  await expect(publishRelease(other)).rejects.toThrow("Invalid")
+  expect(writes.filter(k => k === latest)).toHaveLength(1)
+})
+
+it("publishes a full legacy archive with no object inventory when disabled", async () => {
+  const { input, objects, writes } = fixture()
+  await publishRelease({ ...input, incremental: false })
+  expect(writes).toEqual([`production/${first}/publication.json`, `production/${first}/bundle.tar.gz`, latest])
+  expect(JSON.parse(objects.get(latest)!.data.toString())).toEqual(input.candidate)
+})
+
+it("sends conditional writes to the bucket and treats only a missing key as absent", async () => {
+  const requests: Request[] = []
+  const responses = [
+    new Response("<Error><Code>NoSuchKey</Code></Error>", { status: 404 }),
+    new Response("missing bucket", { status: 404 }),
+    new Response("abc", { headers: { etag: '"v1"' } }),
+    new Response(null, { status: 200 }), new Response(null, { status: 412 }),
+    new Response(null, { status: 403 }),
+  ]
+  vi.stubGlobal("fetch", async (request: Request) => {
+    requests.push(request)
+    return responses.shift()!
+  })
+  const store = desktopStorage("a".repeat(32), "test", "test")
+  expect(await store.read(latest, 12)).toBeNull()
+  await expect(store.read(latest, 12)).rejects.toThrow("404")
+  const head = await store.read(latest, 12)
+  expect(head?.data.toString()).toBe("abc")
+  expect(await store.put("production/objects/abc", archive, null)).toBe(true)
+  expect(await store.put(latest, archive, head!.etag)).toBe(false)
+  await expect(store.put(latest, archive, head!.etag)).rejects.toThrow("403")
+  expect(requests[3].headers.get("if-none-match")).toBe("*")
+  expect(requests[4].headers.get("if-match")).toBe('"v1"')
+  expect(requests[4].headers.get("cache-control")).toBe("no-store")
+  expect(requests[4].redirect).toBe("error")
+})

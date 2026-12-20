@@ -22,7 +22,6 @@ import {
   SIGNING_KEY_ENV,
   tarArgs,
   verifyManifest,
-  wranglerPutArgs,
   type ManifestFields,
 } from "./desktop-bundle"
 import { DESKTOP_DIST_DIR } from "../desktop-dist-snapshot.mjs"
@@ -169,10 +168,6 @@ describe("inputs from the release", () => {
   it("lays objects out as <env>/<version>/bundle.tar.gz under the public base", () => {
     expect(bundleUrl("production", "2026.11.05.03"))
       .toBe(`${DESKTOP_BUNDLE_PUBLIC_BASE}/production/2026.11.05.03/bundle.tar.gz`)
-    expect(wranglerPutArgs("production/latest.json", "/x/latest.json", "application/json")).toEqual([
-      "r2", "object", "put", "aquilla-desktop-bundles/production/latest.json",
-      "--file", "/x/latest.json", "--content-type", "application/json", "--remote",
-    ])
   })
 })
 

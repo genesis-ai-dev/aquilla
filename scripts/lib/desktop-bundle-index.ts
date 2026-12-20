@@ -55,7 +55,11 @@ export async function publishIndex(
   if (!/^20\d{2}\.\d{2}\.\d{2}\.\d{2}$/.test(manifest.version)) throw new Error("Invalid release")
   const objects = new Map<string, Buffer>()
   const { body, signature } = buildAssetIndex(dir, manifest, key, (id, data) => objects.set(id, data))
-  for (const [id, data] of objects) await put("objects/" + id, data)
+  // Bound storage requests and finish every check before advertising the index.
+  const entries = Array.from(objects)
+  for (let offset = 0; offset < entries.length; offset += 8) {
+    await Promise.all(entries.slice(offset, offset + 8).map(([id, data]) => put("objects/" + id, data)))
+  }
   await put(manifest.version + "/assets.sig", signature)
   await put(manifest.version + "/assets.json", body)
 }

@@ -374,10 +374,17 @@ jobs:
         env:
           DESKTOP_BUNDLE_SIGNING_KEY: ${{ secrets.DESKTOP_BUNDLE_SIGNING_KEY }}
           AQUILLA_RELEASE_ARCHIVE: ${{ runner.temp }}/desktop-release.tar.gz
+          DESKTOP_R2_ACCESS_KEY_ID: ${{ secrets.DESKTOP_R2_ACCESS_KEY_ID }}
+          DESKTOP_R2_SECRET_ACCESS_KEY: ${{ secrets.DESKTOP_R2_SECRET_ACCESS_KEY }}
+          AQUILLA_PUBLISH_INCREMENTAL: ${{ vars.AQUILLA_PUBLISH_INCREMENTAL }}
           AQUILLA_DESKTOP_WATCH: ${{ steps.watch.outputs.action }}
         run: |
           if [[ ! -f scripts/desktop-minimum-shell.json ]]; then
             echo "::warning::Older release branch. Keeping the previous desktop feed."
+            exit 0
+          fi
+          if [[ ! -f scripts/lib/desktop-bundle-publication.ts || -z "$DESKTOP_R2_ACCESS_KEY_ID" || -z "$DESKTOP_R2_SECRET_ACCESS_KEY" ]]; then
+            echo "::warning::Conditional R2 publishing unavailable. Keeping the previous desktop feed."
             exit 0
           fi
           pnpm exec tsx scripts/desktop-bundle-publish.ts production

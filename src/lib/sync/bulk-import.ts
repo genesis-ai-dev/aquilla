@@ -191,6 +191,10 @@ export interface BulkUploadArgs {
    * background outbox. */
   targets?: TargetCommit[]
   targetLang?: string
+  /** AQU-2997: validate `targets` as they land. The server does it in the same
+   * transaction as the commits, and ignores it when the importer may not
+   * validate on this project. */
+  validateTargets?: boolean
   /** Keep the imported file hidden after its cells and source artifact land.
    * Call `publishStagedImport` after any required secondary data (media,
    * morphology, shared package artifacts) has been persisted. */
@@ -365,6 +369,7 @@ export async function reconcileSourceImport(args: ReconcileSourceArgs): Promise<
       ...target,
       ...(args.targetLang ? { targetLang: args.targetLang } : {}),
     })),
+    ...(args.validateTargets && (args.targets?.length ?? 0) > 0 ? { validateTargets: true } : {}),
     ...(uploadedArtifactId && sourceFormat
       ? { artifactId: uploadedArtifactId, rawSourceFormat: sourceFormat }
       : {}),
@@ -724,7 +729,10 @@ async function uploadSourceChunks(args: BulkUploadArgs): Promise<void> {
     const targets = (args.targets ?? [])
       .filter((target) => sourceEventIds.has(target.parentId))
       .map((target) => ({ ...target, ...(args.targetLang ? { targetLang: args.targetLang } : {}) }))
-    if (targets.length > 0) payload.targets = targets
+    if (targets.length > 0) {
+      payload.targets = targets
+      if (args.validateTargets) payload.validateTargets = true
+    }
     if (isFirst) {
       payload.file = args.file
       payload.stageEventId = stageEventId
@@ -932,6 +940,7 @@ async function uploadSourceChunks(args: BulkUploadArgs): Promise<void> {
           fileId: args.fileId,
           cells: [],
           targets: targetsSlice,
+          ...(args.validateTargets ? { validateTargets: true } : {}),
           clientTs: Date.now(),
           ...(args.toolOrigin ? { toolOrigin: args.toolOrigin } : {}),
         }
@@ -1138,6 +1147,9 @@ export interface BulkTargetCommitArgs {
   author: string
   /** Target-lane storage key. Empty/absent addresses the default lane. */
   targetLang?: string
+  /** AQU-2997: mark every commit `validatedOnImport`, so the server validates
+   *  it in the transaction that saves it. */
+  validateOnImport?: boolean
   commits: TargetCommit[]
   getToken: (fileId: string) => Promise<string | null>
   onProgress?: (uploaded: number, total: number) => void
@@ -1174,6 +1186,8 @@ export async function enqueueTargetCommitBatch(args: BulkTargetCommitBatchArgs):
       ...(commit.valueHtml !== undefined ? { valueHtml: commit.valueHtml } : {}),
       sourceEventId: commit.parentId,
       ...(args.targetLang ? { targetLang: args.targetLang } : {}),
+      // An empty translation is never validated.
+      ...(args.validateOnImport && commit.value.trim() !== "" ? { validatedOnImport: true as const } : {}),
     },
     clientTs,
   })))

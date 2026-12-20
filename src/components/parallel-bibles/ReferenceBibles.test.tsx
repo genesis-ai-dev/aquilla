@@ -1,8 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
-import userEvent from "@testing-library/user-event"
-import { TooltipProvider } from "@/components/ui/tooltip"
-import { ParallelBiblesSidebar } from "./ParallelBiblesSidebar"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { ReferenceBibles } from "./ReferenceBibles"
 import {
   fetchHelloaoChapter,
   fetchHelloaoTranslations,
@@ -39,26 +37,17 @@ function chapterResponse(...nodes: ChapterResponse["chapter"]["content"]): Chapt
   } as unknown as ChapterResponse
 }
 
-describe("ParallelBiblesSidebar missing references", () => {
+describe("ReferenceBibles missing references", () => {
   beforeEach(() => localStorage.clear())
 
   it.each([null, "GEN"])(
-    "explains missing references for %s, even with pinned versions",
+    "asks for a verse when the reference is %s and a version is pinned",
     (trackedRef) => {
       localStorage.setItem(
         "aquilla:parallel-bibles:versions", JSON.stringify(["BSB"]),
       )
-      render(
-        <ParallelBiblesSidebar
-          trackedRef={trackedRef} open onToggle={() => {}}
-        />,
-      )
-      expect(screen.getByText("No Bible references")).toBeInTheDocument()
-      expect(screen.getByText(
-        "The current cells have no Bible references with chapter and verse " +
-        "numbers. Parallel Bibles needs these references to show matching text.",
-      )).toBeInTheDocument()
-      expect(screen.queryByText(/Scroll the editor/)).not.toBeInTheDocument()
+      render(<ReferenceBibles trackedRef={trackedRef} />)
+      expect(screen.getByText("Click a verse to read it in these versions.")).toBeInTheDocument()
       fireEvent.click(screen.getByRole("button", { name: "Add version" }))
       expect(screen.getByRole("textbox", {
         name: "Search Bible versions",
@@ -66,25 +55,22 @@ describe("ParallelBiblesSidebar missing references", () => {
     },
   )
 
-  it("replaces the empty state when a Bible reference becomes available", () => {
-    const { rerender } = render(
-      <ParallelBiblesSidebar trackedRef="GEN" open onToggle={() => {}} />,
-    )
-    rerender(
-      <ParallelBiblesSidebar trackedRef="GEN 1:1" open onToggle={() => {}} />,
-    )
-    expect(screen.queryByText("No Bible references")).not.toBeInTheDocument()
-    expect(screen.getByText("GEN 1:1")).toBeInTheDocument()
+  // AQU-2996: the section is optional. With no version added it is one quiet
+  // line and an Add button, whatever verse is open: nothing to set up first.
+  it.each([null, "GEN 1:1"])("says it is optional when no version is added (reference %s)", (trackedRef) => {
+    render(<ReferenceBibles trackedRef={trackedRef} />)
     expect(screen.getByText(
-      "No versions added yet. Add a Bible version to read alongside your text.",
+      "Optional. Add a published Bible to read it beside this verse.",
     )).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Add version" })).toBeInTheDocument()
+    expect(fetchChapter).not.toHaveBeenCalled()
   })
 })
 
 // AQU-849 — a partner's parallel-resource pane went dead mid-demo and only a
 // full page refresh brought it back. Every failure the pane can latch must be
 // recoverable from inside the pane.
-describe("ParallelBiblesSidebar failure recovery (AQU-849)", () => {
+describe("ReferenceBibles failure recovery (AQU-849)", () => {
   beforeEach(() => {
     localStorage.clear()
     localStorage.setItem("aquilla:parallel-bibles:versions", JSON.stringify(["BSB"]))
@@ -99,7 +85,7 @@ describe("ParallelBiblesSidebar failure recovery (AQU-849)", () => {
       .mockRejectedValueOnce(new Error("Failed to fetch BSB/GEN/1 (503)"))
       .mockResolvedValueOnce(chapterResponse({ type: "verse", number: 1, content: [] }))
 
-    render(<ParallelBiblesSidebar trackedRef="GEN 1:1" open onToggle={() => {}} />)
+    render(<ReferenceBibles trackedRef="GEN 1:1" />)
 
     const retry = await screen.findByRole("button", { name: "Retry BSB" })
     expect(screen.getByText("Failed to fetch BSB/GEN/1 (503)")).toBeInTheDocument()
@@ -114,7 +100,7 @@ describe("ParallelBiblesSidebar failure recovery (AQU-849)", () => {
   it("renders a version without that chapter as 'no text', not as an error", async () => {
     fetchChapter.mockRejectedValue(new HelloaoChapterNotFoundError("BSB/GEN/1"))
 
-    render(<ParallelBiblesSidebar trackedRef="GEN 1:1" open onToggle={() => {}} />)
+    render(<ReferenceBibles trackedRef="GEN 1:1" />)
 
     expect(
       await screen.findByText("No text for GEN 1:1 in this version."),
@@ -145,7 +131,7 @@ describe("ParallelBiblesSidebar failure recovery (AQU-849)", () => {
         },
       ])
 
-    render(<ParallelBiblesSidebar trackedRef="GEN 1:1" open onToggle={() => {}} />)
+    render(<ReferenceBibles trackedRef="GEN 1:1" />)
     fireEvent.click(screen.getByRole("button", { name: "Add version" }))
 
     const retry = await screen.findByRole("button", { name: "Retry loading versions" })
@@ -163,7 +149,7 @@ describe("ParallelBiblesSidebar failure recovery (AQU-849)", () => {
       throw new Error("boom")
     })
 
-    render(<ParallelBiblesSidebar trackedRef="GEN 1:1" open onToggle={() => {}} />)
+    render(<ReferenceBibles trackedRef="GEN 1:1" />)
 
     expect(
       await screen.findByText(
@@ -174,21 +160,7 @@ describe("ParallelBiblesSidebar failure recovery (AQU-849)", () => {
     fetchChapter.mockReset().mockResolvedValue(chapterResponse())
     fireEvent.click(screen.getByRole("button", { name: "Retry" }))
 
-    await waitFor(() => expect(screen.getByText("Parallel Bibles")).toBeInTheDocument())
-  })
-})
-
-/** AQU-2260 (Sam, Oct 29): a control that carries its own words has no hover. */
-async function expectNoHoverTip(el: Element) {
-  await userEvent.setup().hover(el)
-  await act(() => new Promise((r) => setTimeout(r, 30)))
-  expect(screen.queryByRole("tooltip")).toBeNull()
-}
-
-describe("ParallelBiblesSidebar — the closed edge tab", () => {
-  it("carries its own word, so it has no hover", async () => {
-    render(<TooltipProvider delay={0}><ParallelBiblesSidebar trackedRef="GEN 1:1" open={false} onToggle={() => {}} /></TooltipProvider>)
-    await expectNoHoverTip(screen.getByRole("button", { name: "Show parallel Bibles" }))
+    await waitFor(() => expect(screen.getByText("Reference Bibles")).toBeInTheDocument())
   })
 })
 
@@ -214,11 +186,11 @@ function verses(from: number, to: number, label: string) {
   }))
 }
 
-describe("ParallelBiblesSidebar — credits, right to left, numbering, defaults", () => {
+describe("ReferenceBibles — credits, right to left, numbering, defaults", () => {
   it("searches a catalogue whose entries leave out the language name", async () => {
     const { languageName: _a, languageEnglishName: _b, ...bare } = translation("XYZ", { englishName: "Bare entry" })
     fetchTranslations.mockReset().mockResolvedValue([bare, ...CATALOGUE])
-    render(<ParallelBiblesSidebar trackedRef="GEN 1:1" open onToggle={() => {}} />)
+    render(<ReferenceBibles trackedRef="GEN 1:1" />)
     fireEvent.click(screen.getByRole("button", { name: "Add version" }))
     fireEvent.change(await screen.findByRole("textbox", { name: "Search Bible versions" }), { target: { value: "hbo" } })
     expect(await screen.findByText("Westminster Leningrad Codex Hebrew OT")).toBeInTheDocument()
@@ -236,7 +208,7 @@ describe("ParallelBiblesSidebar — credits, right to left, numbering, defaults"
   })
 
   it("lines English MAL 4:1 up with Hebrew MAL 3:19, right to left, with a credit under each version", async () => {
-    render(<ParallelBiblesSidebar projectId="p1" projectDefaults={["BSB", "hbo_wlc"]} trackedRef="MAL 4:1" open onToggle={() => {}} />)
+    render(<ReferenceBibles projectId="p1" projectDefaults={["BSB", "hbo_wlc"]} trackedRef="MAL 4:1" />)
 
     const hebrew = await screen.findByText("WLC 3 19")
     expect(fetchChapter).toHaveBeenCalledWith("hbo_wlc", "MAL", 3)
@@ -258,7 +230,7 @@ describe("ParallelBiblesSidebar — credits, right to left, numbering, defaults"
         ? chapterResponse({ type: "hebrew_subtitle", content: ["A Psalm of David"] }, ...verses(1, 8, "BSB"))
         : chapterResponse(...verses(1, 9, "WLC"))
     })
-    render(<ParallelBiblesSidebar projectDefaults={["grc_sbl", "BSB", "hbo_wlc"]} trackedRef="PSA 3:4" open onToggle={() => {}} />)
+    render(<ReferenceBibles projectDefaults={["grc_sbl", "BSB", "hbo_wlc"]} trackedRef="PSA 3:4" />)
 
     expect(await screen.findByText("WLC 5")).toBeInTheDocument()
     expect(screen.getByText("This version counts the psalm title as a verse, so its numbers run 1 ahead.")).toBeInTheDocument()
@@ -268,13 +240,13 @@ describe("ParallelBiblesSidebar — credits, right to left, numbering, defaults"
     localStorage.setItem("aquilla:parallel-bibles:p1:versions", JSON.stringify(["hbo_wlc", "BSB"]))
     const onSet = vi.fn().mockResolvedValue(true)
     const { rerender } = render(
-      <ParallelBiblesSidebar projectId="p1" projectDefaults={["BSB"]} trackedRef="GEN 1:1" open onToggle={() => {}} onSetProjectDefaults={onSet} />,
+      <ReferenceBibles projectId="p1" projectDefaults={["BSB"]} trackedRef="GEN 1:1" onSetProjectDefaults={onSet} />,
     )
     expect(screen.queryByRole("button", { name: "Make these the project defaults" })).toBeNull()
     expect(screen.getByRole("button", { name: "Use the project defaults" })).toBeInTheDocument()
 
     rerender(
-      <ParallelBiblesSidebar projectId="p1" projectDefaults={["BSB"]} trackedRef="GEN 1:1" open onToggle={() => {}} onSetProjectDefaults={onSet} canSetProjectDefaults />,
+      <ReferenceBibles projectId="p1" projectDefaults={["BSB"]} trackedRef="GEN 1:1" onSetProjectDefaults={onSet} canSetProjectDefaults />,
     )
     fireEvent.click(screen.getByRole("button", { name: "Make these the project defaults" }))
     await waitFor(() => expect(onSet).toHaveBeenCalledWith(["hbo_wlc", "BSB"]))
